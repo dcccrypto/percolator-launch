@@ -22,7 +22,7 @@ import { marketOffsets } from "@/lib/v22/market-offsets";
 import { parsePortfolio, portfolioLegGeometry } from "@/lib/v22/layout";
 import { decodeGrowthRecord } from "@/lib/v21/growth-market";
 import { readTradeFeeInputsApp, utilFeeMaxBpsOf } from "@/lib/limits/trade-fee-resolve";
-import { v22Slab, decodeStakePoolV5, resolveLayout, resolvePortfolioLayout, ACCOUNT_KIND, STAKE_POOL_SIZE_V5, encodeInitMarketTrailerV22 } from "@/lib/v22/sdk";
+import { v22Slab, decodeStakePoolV5, resolveLayout, resolveMarketGeometry, resolvePortfolioLayout, ACCOUNT_KIND, STAKE_POOL_SIZE_V5, encodeInitMarketTrailerV22 } from "@/lib/v22/sdk";
 import { decodeAssetRiskLimitsP1 } from "@/lib/v22/sdk/records/risk-limits-p1";
 import { decodeAssetVaultLpP3, decodeVaultLpStateP3 } from "@/lib/v22/sdk/records/p3-vault-lp";
 import { decodeAssetGrowthV19, utilFeeMaxEffectiveBps } from "@/lib/v22/sdk/records/growth-v19";
@@ -64,7 +64,7 @@ describe("D-1: market header + asset slot (decodeMarketEngineView)", () => {
   for (const [name, m] of Object.entries(MARKETS)) {
     it(`${name}: every field agrees with the SDK parsers / the LAYOUT_V22 table, for every asset slot`, () => {
       const d = b(m.marketB64);
-      const L = resolveLayout(d, { parser: "t", kind: ACCOUNT_KIND.Market });
+      const L = resolveMarketGeometry(d, { parser: "t", strictLength: false }).layout;
       const g = L.marketGroupOff;
       const wcfg = v22Slab.parseWrapperConfigV17(d);
       const oi = v22Slab.parseMarketGroupV17OI(d);

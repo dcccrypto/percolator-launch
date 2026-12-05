@@ -10,7 +10,7 @@
  * Flag off: the v21 table, `hd = sd = 0`, `g = 592`: byte-identical to the constants these readers always used.
  */
 import { isDevnetV22Enabled } from "./flag";
-import { ACCOUNT_KIND, LAYOUT_V21, resolveLayout, type LayoutTable } from "./sdk";
+import { LAYOUT_V21, resolveMarketGeometry, type LayoutTable } from "./sdk";
 
 const V21_CURRENT_SLOT = 613;
 const V21_ASSET_STATE_LEN = 515;
@@ -54,7 +54,7 @@ const V21 = build(LAYOUT_V21);
  */
 export function marketOffsets(data: Uint8Array, parser = "marketOffsets"): MarketOffsets {
   if (!isDevnetV22Enabled()) return V21;
-  return build(resolveLayout(data, { parser, kind: ACCOUNT_KIND.Market }));
+  return build(resolveMarketGeometry(data, { parser, strictLength: false }).layout);
 }
 
 /** Same, but null instead of throwing (for the readers that return null on anything they cannot read). */

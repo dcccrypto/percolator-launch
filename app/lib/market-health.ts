@@ -36,7 +36,7 @@
  * (STONK 2026-10-07 at 0.84 USDC; COLLECT/TEXTIT/Murphy 2026-09-29 at 0).
  */
 import { decodeAssetVaultLpP3 } from "@/lib/v22/records";
-import { layoutOf, UnknownLayoutError } from "@/lib/v22/layout";
+import { layoutOf, marketGeometry, UnknownLayoutError } from "@/lib/v22/layout";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { ACCOUNT_KIND, LAYOUT_V21, LAYOUT_V22 } from "@/lib/v22/sdk";
 import { decodeMarketLiveness, planLivenessRepairs } from "@/lib/self-heal";
@@ -150,12 +150,23 @@ export function decodeMarketHealth(
 ): MarketHealth {
   // VERSION-keyed geometry; an unknown VERSION throws the typed UnknownLayoutError (flag on). Resolved BEFORE the length
   // check, so a bad magic / VERSION / kind is named as such rather than as a short buffer.
-  const L = layoutOf(data, "decodeMarketHealth", ACCOUNT_KIND.Market);
-  if (data.length < MARKET_HEALTH_SLICE_LEN) {
+  const versionLayout = layoutOf(data, "decodeMarketHealth", ACCOUNT_KIND.Market);
+  // Fetch size is the longest cap-1 market (4107). Live pre-migrate 4059 B accounts must still decode as variant B.
+  // A 3,675 B v2.1 market, flag on, is still the typed TOO_SHORT refusal (AUD-T4-2).
+  const cap1 = (l: { marketGroupOff: number; marketGroupLen: number; assetSlotStride: number }) =>
+    l.marketGroupOff + l.marketGroupLen + l.assetSlotStride;
+  if (isDevnetV22Enabled() && versionLayout.version !== 19) {
     const msg = `need ${MARKET_HEALTH_SLICE_LEN} bytes, got ${data.length}`;
-    // AUD-T4-2: flag on, the slice is sized for the larger (v2.2, 4,059 B) layout, so a 3,675 B v2.1 market lands here. That is
-    // a layout this build does not read health from: the typed refusal (calm "unsupported layout" UI via isUnsupportedLayout),
-    // not a plain Error. Flag off keeps the historical plain Error.
+    if (data.length < MARKET_HEALTH_SLICE_LEN) {
+      throw new UnknownLayoutError("TOO_SHORT", "decodeMarketHealth", msg, { version: versionLayout.version, kind: data[10] });
+    }
+  }
+  const geo = isDevnetV22Enabled() && versionLayout.version === 19
+    ? marketGeometry(data, "decodeMarketHealth")
+    : { layout: versionLayout, groupOff: versionLayout.marketGroupOff, slotsBase: versionLayout.marketGroupOff + versionLayout.marketGroupLen };
+  const L = geo.layout;
+  if (data.length < cap1(L)) {
+    const msg = `need ${MARKET_HEALTH_SLICE_LEN} bytes, got ${data.length}`;
     if (isDevnetV22Enabled()) throw new UnknownLayoutError("TOO_SHORT", "decodeMarketHealth", msg, { version: L.version, kind: data[10] });
     throw new Error(`decodeMarketHealth: ${msg}`);
   }

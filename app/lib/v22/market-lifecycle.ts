@@ -21,7 +21,7 @@
  *
  * Pure: no RPC, no React. Unknown VERSION / magic / short bytes decode to null: nothing is claimed about them.
  */
-import { ACCOUNT_KIND, LAYOUTS_BY_VERSION, WRAPPER_ACCOUNT_MAGIC, readWrapperHeader } from "./sdk/layout";
+import { ACCOUNT_KIND, LAYOUTS_BY_VERSION, SAME_VERSION_MARKET_ROWS, WRAPPER_ACCOUNT_MAGIC, readWrapperHeader, resolveMarketGeometry } from "./sdk/layout";
 import { staleResolveStatusV22 } from "./stale-resolve";
 
 export type MarketLifecycleState = "live" | "stale" | "settling" | "settled" | "retired";
@@ -32,7 +32,12 @@ export const LIFECYCLE_STATES: readonly MarketLifecycleState[] = ["live", "stale
  * Bytes to read per market (`dataSlice` 0..N): the whole market-group header of the longest known layout, which is what
  * `staleResolveStatusV22` needs and covers the wrapper config and the `mode` / `resolved_slot` bytes. Derived from the layout table.
  */
-export const LIFECYCLE_SLICE_LEN: number = Math.max(...[...LAYOUTS_BY_VERSION.values()].map((l) => Math.max(l.marketGroupOff + l.marketGroupLen, l.marketGroupOff + l.group.mode + 9)));
+const layoutSliceEnd = (l: { marketGroupOff: number; marketGroupLen: number; group: { mode: number } }): number =>
+  Math.max(l.marketGroupOff + l.marketGroupLen, l.marketGroupOff + l.group.mode + 9);
+export const LIFECYCLE_SLICE_LEN: number = Math.max(
+  ...[...LAYOUTS_BY_VERSION.values()].map(layoutSliceEnd),
+  ...[...SAME_VERSION_MARKET_ROWS.values()].flat().map(layoutSliceEnd),
+);
 
 /** `permissionless_resolve_stale_slots` etc. live in the wrapper config, which starts at account offset 16. */
 const CONFIG_OFF = 16;
@@ -72,8 +77,8 @@ export function decodeMarketLifecycleFields(data: Uint8Array | null | undefined)
       return { kind, mode: null, resolvedSlot: 0n, materializedPortfolios: 0n, staleSlots: 0n, forceCloseDelaySlots: 0n, lastGoodOracleSlot: 0n };
     }
     if (kind !== ACCOUNT_KIND.Market) return null;
-    const layout = LAYOUTS_BY_VERSION.get(version);
-    if (!layout) return null;
+    if (!LAYOUTS_BY_VERSION.get(version)) return null;
+    const layout = resolveMarketGeometry(data, { parser: "decodeMarketLifecycleFields", strictLength: false }).layout;
     const g = layout.marketGroupOff;
     const need = g + layout.group.mode + 9;
     if (data.length < need || data.length < CONFIG_OFF + CFG_LAST_GOOD_ORACLE_SLOT + 8) return null;
