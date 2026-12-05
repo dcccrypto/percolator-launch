@@ -45,10 +45,10 @@ export const DEFAULT_SLAB_SIZE = v17MarketAccountLen(LAUNCH_ASSET_SLOTS);
 
 /**
  * The slab a fresh launch allocates in the ACTIVE layout: `DEFAULT_SLAB_SIZE` (3,675 B) flag off, 592 + 790 + 1 x 2,725
- * = 4,059 B flag on. ONE slot on v2.2 too: the app only ever uses asset index 0, the v2.2 seed kit's markets use 1 slot,
- * and every extra slot costs 2,661 B of rent (0.0185 SOL) while being a tradable asset index nobody watches. Nothing in
- * the v2.2 design needs more: the 4-leg cap bounds a PORTFOLIO, and a multi-asset market is created by growth after the
- * fact, not at launch.
+ * = 4,107 B flag on (variant D). ONE slot on v2.2 too: the app only ever uses asset index 0, the v2.2 seed kit's markets use 1 slot,
+ * and every extra slot costs 2,725 B of rent while being a tradable asset index nobody watches. Live pre-migrate markets are
+ * still 4,059 B (variant B). Nothing in the v2.2 design needs more than one slot at launch: the 4-leg cap bounds a PORTFOLIO,
+ * and a multi-asset market is created by growth after the fact, not at launch.
  */
 export function defaultSlabSize(): number {
   return marketAccountLen(LAUNCH_ASSET_SLOTS);

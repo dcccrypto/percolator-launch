@@ -41,6 +41,7 @@ import {
   portfolioFilterForLayout,
   resolveLayout,
   resolvePortfolioLayout,
+  knownVersionedMarketLength,
   resolveMarketGeometry,
   v22Slab,
   type LayoutTable,
@@ -173,9 +174,20 @@ export function layoutOf(data: Uint8Array, parser: string, kind?: number): Layou
   }
   if (kind === ACCOUNT_KIND.Market || kind === undefined) {
     try {
-      return resolveMarketGeometry(data, { parser, strictLength: false }).layout;
+      const layout = resolveMarketGeometry(data, { parser, strictLength: false }).layout;
+      if (layout.version === 19 && !knownVersionedMarketLength(19, data.length)) {
+        throw new UnknownLayoutError(
+          "BAD_LENGTH",
+          parser,
+          `market length ${data.length} tiles no known VERSION 19 row; refusing to guess`,
+          { version: 19, kind: ACCOUNT_KIND.Market },
+        );
+      }
+      return layout;
     } catch (e) {
       if (kind === ACCOUNT_KIND.Market) throw e;
+      // A sliced VERSION 19 prefix that tiles no B/C/D row must not fall through to default D.
+      if (isUnsupportedLayout(e) && (e.code === "BAD_LENGTH" || e.code === "TOO_SHORT")) throw e;
       // kind omitted on a non-market account: fall through to VERSION-only resolveLayout.
     }
   }

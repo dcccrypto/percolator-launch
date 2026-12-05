@@ -61,10 +61,13 @@ describe("decode (real CHILLHOUSE-T bytes)", () => {
     expect(f.lastGoodOracleSlot).toBeGreaterThan(511_000_000n);
     expect(f.resolvedSlot).toBe(0n);
   });
-  it("the dataSlice length is derived from the layouts: it is the whole group header (1,398 for VERSION 19) and decodes", () => {
-    expect(LIFECYCLE_SLICE_LEN).toBe(592 + 806);
-    expect(fields(fixture().slice(0, LIFECYCLE_SLICE_LEN)).mode).toBe(0);
-    expect(derive(fixture().slice(0, LIFECYCLE_SLICE_LEN), fields(fixture()).lastGoodOracleSlot + 20_000n).state).toBe("stale");
+  it("the dataSlice length is a full cap-1 (4,107): a live 4,059 B market still decodes as B, a short prefix does not", () => {
+    expect(LIFECYCLE_SLICE_LEN).toBe(4107);
+    const hookSlice = fixture().slice(0, Math.min(LIFECYCLE_SLICE_LEN, fixture().length));
+    expect(hookSlice.length).toBe(4059);
+    expect(fields(hookSlice).mode).toBe(0);
+    expect(derive(hookSlice, fields(fixture()).lastGoodOracleSlot + 20_000n).state).toBe("stale");
+    expect(decodeMarketLifecycleFields(fixture().slice(0, 1398))).toBeNull();
     expect(decodeMarketLifecycleFields(fixture().slice(0, 1270))).toBeNull();
   });
   it("reads the Resolved fields at the keeper's offsets", () => {

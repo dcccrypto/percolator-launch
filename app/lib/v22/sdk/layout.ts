@@ -517,6 +517,20 @@ export const SAME_VERSION_MARKET_ROWS: ReadonlyMap<number, readonly LayoutTable[
   [19, [LAYOUT_V22_VARIANT_B, LAYOUT_V22_VARIANT_C]],
 ]);
 
+/** True when `len` is a whole number of slots (≥1) under this row. */
+export function marketRowFits(layout: LayoutTable, len: number): boolean {
+  const body = len - layout.marketGroupOff - layout.marketGroupLen;
+  return body >= layout.assetSlotStride && body % layout.assetSlotStride === 0;
+}
+
+/** True when `len` tiles the default row or a same-VERSION alt (B/C/D for VERSION 19). */
+export function knownVersionedMarketLength(version: number, len: number): boolean {
+  const def = LAYOUTS_BY_VERSION.get(version);
+  if (def && marketRowFits(def, len)) return true;
+  return (SAME_VERSION_MARKET_ROWS.get(version) ?? []).some((row) => marketRowFits(row, len));
+}
+
+
 /**
  * Wrapper VERSION 19 BEFORE engine #299: variant B without the 4 B `loss_provenance` (portfolio 10,603 B, engine
  * discriminator 19). FROZEN: it is what the old devnet v2.2 wrapper 6kpg2wi7 wrote and still holds (census 2026-11-08: all 211
@@ -699,8 +713,10 @@ export function resolveMarketGeometry(data: Uint8Array, opts: MarketGeometryOpti
   // 790+2725) and no version byte that tells them apart. When the default row does not tile the account exactly,
   // use the same-VERSION row that does. Default registry only.
   if (opts.registry === undefined) {
-    const fits = (row: LayoutTable) => data.length >= row.marketGroupOff + row.marketGroupLen
-      && (data.length - row.marketGroupOff - row.marketGroupLen) % row.assetSlotStride === 0;
+    // At least one whole slot is required. A 1,398 B prefix equals the B group end, so
+    // (len-end)%stride===0 with 0 slots would snap a D account to B (and a 1,400 B
+    // prefix would stay on default D). Neither is a real market length.
+    const fits = (row: LayoutTable) => marketRowFits(row, data.length);
     if (!fits(layout)) {
       const alt = (SAME_VERSION_MARKET_ROWS.get(layout.version) ?? []).find(fits);
       if (alt) layout = alt;

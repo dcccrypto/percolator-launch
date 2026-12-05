@@ -10,7 +10,7 @@
  * Flag off: the v21 table, `hd = sd = 0`, `g = 592`: byte-identical to the constants these readers always used.
  */
 import { isDevnetV22Enabled } from "./flag";
-import { LAYOUT_V21, resolveMarketGeometry, type LayoutTable } from "./sdk";
+import { LAYOUT_V21, UnknownLayoutError, knownVersionedMarketLength, resolveMarketGeometry, type LayoutTable } from "./sdk";
 
 const V21_CURRENT_SLOT = 613;
 const V21_ASSET_STATE_LEN = 515;
@@ -54,7 +54,16 @@ const V21 = build(LAYOUT_V21);
  */
 export function marketOffsets(data: Uint8Array, parser = "marketOffsets"): MarketOffsets {
   if (!isDevnetV22Enabled()) return V21;
-  return build(resolveMarketGeometry(data, { parser, strictLength: false }).layout);
+  const g = resolveMarketGeometry(data, { parser, strictLength: false });
+  if (g.layout.version === 19 && !knownVersionedMarketLength(19, data.length)) {
+    throw new UnknownLayoutError(
+      "BAD_LENGTH",
+      parser,
+      `market length ${data.length} tiles no known VERSION 19 row; refusing to guess`,
+      { version: 19, kind: 1 },
+    );
+  }
+  return build(g.layout);
 }
 
 /** Same, but null instead of throwing (for the readers that return null on anything they cannot read). */
