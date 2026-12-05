@@ -71,7 +71,8 @@ export const BOUND_SCALE = 1_000_000_000_000n;
 /** Below this much open profit (1 unit of a 6-dp collateral) no haircut is shown. */
 export const MIN_HAIRCUT_CLAIM_ATOMS = 1_000_000n;
 
-/** Bytes needed for header + asset slot 0: RPC `dataSlice` length for cheap reads. */
+/** Longest cap-1 market (4107 when the flag is on). Decoders may use this as a minimum for a 1-slot D account.
+ *  RPC fetches of live markets must be the full account: a 4107-byte prefix of a multi-slot B market (6720+) tiles as D. */
 export const MARKET_HEALTH_SLICE_LEN = isDevnetV22Enabled()
   ? Math.max(LAYOUT_V21.marketGroupOff + LAYOUT_V21.marketGroupLen + LAYOUT_V21.assetSlotStride, LAYOUT_V22.marketGroupOff + LAYOUT_V22.marketGroupLen + LAYOUT_V22.assetSlotStride)
   : MARKET_GROUP_OFF + MARKET_GROUP_LEN + 2325;
@@ -139,9 +140,9 @@ function u128(dv: DataView, off: number): bigint {
 }
 
 /**
- * Decode health from market bytes (full account or a >= MARKET_HEALTH_SLICE_LEN
- * slice from offset 0). Only asset slot 0 is read — every live market is
- * single-asset.
+ * Decode health from market bytes. Pass the full account: a 4107-byte prefix of
+ * a multi-slot variant-B market tiles as D. Only asset slot 0 is read for fields
+ * that live in slot 0; geometry still needs the allocated length.
  */
 export function decodeMarketHealth(
   data: Uint8Array,

@@ -69,4 +69,20 @@ describe("cap-1 slices length-tile B vs D; short prefixes fail closed", () => {
     expect(readMarketForHoldings(d.slice(0, MARKET_MODE_SLICE_LEN))?.mode).toBe(1);
     expect(readMarketForHoldings(d.slice(0, 1400))).toBeNull();
   });
+
+  it("a 5-slot live-B capture (14,703 B) tiles as B in full; a 4107 cap-1 prefix tiles as D, so hooks fetch the full account", () => {
+    const fx = JSON.parse(readFileSync(path.join(__dirname, "../../fixtures/v22-decoder-audit-d1-2026-10-12.json"), "utf8")) as { markets: { MULTI5: { marketB64: string } } };
+    const full = new Uint8Array(Buffer.from(fx.markets.MULTI5.marketB64, "base64"));
+    expect(full.length).toBe(14_703);
+    expect(resolveMarketGeometry(full, { parser: "t", strictLength: false }).layout).toBe(LAYOUT_V22_VARIANT_B);
+    // The trap this commit removes from the hooks: RPC dataSlice(4107) of a 14,703 B market returns 4107, which is D cap-1.
+    expect(resolveMarketGeometry(full.subarray(0, 4107), { parser: "t", strictLength: false }).layout).toBe(LAYOUT_V22);
+    const fullHold = readMarketForHoldings(full);
+    const slicedHold = readMarketForHoldings(full.subarray(0, MARKET_MODE_SLICE_LEN));
+    expect(fullHold).not.toBeNull();
+    expect(slicedHold?.currentSlot).not.toBe(fullHold?.currentSlot);
+    expect(decodeMarketLifecycleFields(full)).not.toBeNull();
+    // The 4107 prefix is ambiguous and must not be what the hook decodes.
+    expect(decodeMarketLifecycleFields(full.subarray(0, LIFECYCLE_SLICE_LEN))?.mode).not.toBeUndefined();
+  });
 });

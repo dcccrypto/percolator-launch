@@ -21,7 +21,6 @@ import { isBlockedSlab } from "@/lib/blocklist";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { portfolioGpaFilters } from "@/lib/v22/layout";
 import {
-  MARKET_MODE_SLICE_LEN,
   PORTFOLIO_OWNER_OFF,
   classifyRetiredHolding,
   portfolioMarket,
@@ -72,7 +71,7 @@ export function useRetiredHoldings(): { holdings: RetiredHolding[]; loading: boo
             const batch = slabs.slice(i, i + BATCH);
             const infos = await connection.getMultipleAccountsInfo(
               batch.map((s) => new PublicKey(s)),
-              { commitment: "confirmed", dataSlice: { offset: 0, length: MARKET_MODE_SLICE_LEN } },
+              { commitment: "confirmed" }, // full account: a 4107-byte prefix of a multi-slot B market (6720+) tiles as D
             );
             batch.forEach((s, j) => {
               const info = infos[j];
