@@ -5,6 +5,7 @@
  */
 import { v17MarketAccountLen, type InitMarketV17Args } from "@percolatorct/sdk";
 import { marketAccountLen } from "@/lib/v22/layout";
+import { LAYOUT_V22, LAYOUT_V22_VARIANT_B, LAYOUT_V22_VARIANT_C } from "@/lib/v22/sdk/layout";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import type { deriveMarketParams } from "@/lib/market-params";
 import { withGrowthInitArgs, type GrowthLaunch } from "@/lib/v21/growth-launch";
@@ -19,7 +20,7 @@ export const V17_MAX_PORTFOLIO_ASSETS = 14;
 /**
  * v2.2 (wrapper VERSION 19): the program caps a portfolio, and therefore a market's asset slots, at 4
  * (percolator-prog#546; founder-confirmed 2026-10-08, FINAL). InitMarket refuses `max_portfolio_assets` of 0 or
- * above 4 (error 14). Capacity-4 slab = 592 + 806 + 4 x 2,661 = 12,042 B. Only the upper bound of "which slot
+ * above 4 (error 14). Capacity-4 slab = 592 + 790 + 4 x 2,725 = 12,282 B. Only the upper bound of "which slot
  * counts can an existing v2.2 slab have"; a launch allocates {@link LAUNCH_ASSET_SLOTS}.
  */
 export const V22_MAX_PORTFOLIO_ASSETS = 4;
@@ -43,11 +44,11 @@ export const LAUNCH_ASSET_SLOTS = 1;
 export const DEFAULT_SLAB_SIZE = v17MarketAccountLen(LAUNCH_ASSET_SLOTS);
 
 /**
- * The slab a fresh launch allocates in the ACTIVE layout: `DEFAULT_SLAB_SIZE` (3,675 B) flag off, 592 + 806 + 1 x 2,661
- * = 4,059 B flag on. ONE slot on v2.2 too: the app only ever uses asset index 0, the v2.2 seed kit's markets use 1 slot,
- * and every extra slot costs 2,661 B of rent (0.0185 SOL) while being a tradable asset index nobody watches. Nothing in
- * the v2.2 design needs more: the 4-leg cap bounds a PORTFOLIO, and a multi-asset market is created by growth after the
- * fact, not at launch.
+ * The slab a fresh launch allocates in the ACTIVE layout: `DEFAULT_SLAB_SIZE` (3,675 B) flag off, 592 + 790 + 1 x 2,725
+ * = 4,107 B flag on (variant D). ONE slot on v2.2 too: the app only ever uses asset index 0, the v2.2 seed kit's markets use 1 slot,
+ * and every extra slot costs 2,725 B of rent while being a tradable asset index nobody watches. Live pre-migrate markets are
+ * still 4,059 B (variant B). Nothing in the v2.2 design needs more than one slot at launch: the 4-leg cap bounds a PORTFOLIO,
+ * and a multi-asset market is created by growth after the fact, not at launch.
  */
 export function defaultSlabSize(): number {
   return marketAccountLen(LAUNCH_ASSET_SLOTS);
@@ -75,6 +76,14 @@ export function marketAssetSlotsFor(p: { p3?: unknown; assetSlots?: number }): n
  * (a pre-change 14-slot launch still in flight) instead of assuming today's default.
  */
 export function assetSlotsForSlabLen(len: number): number | null {
+  if (isDevnetV22Enabled()) {
+    for (const L of [LAYOUT_V22, LAYOUT_V22_VARIANT_B, LAYOUT_V22_VARIANT_C]) {
+      for (let n = 1; n <= maxPortfolioAssets(); n++) {
+        if (L.marketGroupOff + L.marketGroupLen + n * L.assetSlotStride === len) return n;
+      }
+    }
+    return null;
+  }
   for (let n = 1; n <= maxPortfolioAssets(); n++) if (marketAccountLen(n) === len) return n;
   return null;
 }

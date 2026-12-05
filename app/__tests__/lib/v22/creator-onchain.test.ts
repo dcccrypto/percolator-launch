@@ -69,8 +69,8 @@ describe("findCreatorSlabKeys", () => {
     const getProgramAccounts = portfolioScan(LP.data);
     const keys = await findCreatorSlabKeys({ getProgramAccounts, getMultipleAccountsInfo: multi } as never, PROGRAM, WALLET);
     expect(keys.map((k) => k.toBase58())).toEqual([SLAB.toBase58()]);
-    expect(getProgramAccounts).toHaveBeenCalledTimes(4);
-    const [pCall, aCall, adminCall, juniorCall] = getProgramAccounts.mock.calls as unknown as Array<[PublicKey, { filters: Array<Record<string, unknown>>; dataSlice: unknown }]>;
+    expect(getProgramAccounts).toHaveBeenCalledTimes(5);
+    const [pCall, aCall, juniorCall, adminCallD, adminCallB] = getProgramAccounts.mock.calls as unknown as Array<[PublicKey, { filters: Array<Record<string, unknown>>; dataSlice: unknown }]>;
     expect(pCall[1].dataSlice).toEqual({ offset: CONTROL_OFF, length: 8 });
     expect(pCall[1].filters).toContainEqual({ memcmp: { offset: 116, bytes: WALLET.toBase58() } });
     expect(pCall[1].filters.some((f) => "dataSize" in f && f.dataSize === LP.data.length)).toBe(true);
@@ -79,16 +79,21 @@ describe("findCreatorSlabKeys", () => {
       { memcmp: { offset: 10, bytes: bs58.encode(Uint8Array.of(1)) } },
       { memcmp: { offset: 16, bytes: WALLET.toBase58() } },
     ]);
-    expect(adminCall[1].dataSlice).toEqual({ offset: 0, length: 0 }); // asset 0 asset_admin, keys only
-    expect(adminCall[1].filters).toEqual([
-      { memcmp: { offset: 10, bytes: bs58.encode(Uint8Array.of(1)) } },
-      { memcmp: { offset: 1766, bytes: WALLET.toBase58() } },
-    ]);
     expect(juniorCall[1].dataSlice).toEqual({ offset: 16, length: 32 }); // VaultLpState.market_group
     expect(juniorCall[1].filters).toEqual([
       { dataSize: 272 }, // 16 + size_of::<VaultLpStateV18>() == 256 (percolator-prog aca02ba6 v16_program.rs:6785)
       { memcmp: { offset: 10, bytes: bs58.encode(Uint8Array.of(9)) } },
       { memcmp: { offset: 112, bytes: WALLET.toBase58() } },
+    ]);
+    expect(adminCallD[1].dataSlice).toEqual({ offset: 0, length: 0 }); // variant D asset_admin (1750)
+    expect(adminCallD[1].filters).toEqual([
+      { memcmp: { offset: 10, bytes: bs58.encode(Uint8Array.of(1)) } },
+      { memcmp: { offset: 1750, bytes: WALLET.toBase58() } },
+    ]);
+    expect(adminCallB[1].dataSlice).toEqual({ offset: 0, length: 0 }); // live variant B asset_admin (1766)
+    expect(adminCallB[1].filters).toEqual([
+      { memcmp: { offset: 10, bytes: bs58.encode(Uint8Array.of(1)) } },
+      { memcmp: { offset: 1766, bytes: WALLET.toBase58() } },
     ]);
     expect(multi).toHaveBeenCalledTimes(1);
     expect((multi.mock.calls[0] as unknown[])[1]).toEqual({ dataSlice: { offset: 16, length: 32 } });

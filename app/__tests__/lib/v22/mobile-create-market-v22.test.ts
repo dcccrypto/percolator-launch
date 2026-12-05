@@ -58,8 +58,8 @@ describe("flag ON", () => {
     const ixs = txs.flatMap((t) => t.instructions);
     const slab = ixs.filter((i) => i.programId.equals(SystemProgram.programId) && i.data.readUInt32LE(0) === 3).map((i) => SystemInstruction.decodeCreateWithSeed(i)).filter((c) => assetSlotsForSlabLen(c.space) !== null);
     expect(slab).toHaveLength(1);
-    expect(slab[0].space).toBe(4_059);
-    expect(slab[0].lamports).toBe(rent(4_059));
+    expect(slab[0].space).toBe(4_107);
+    expect(slab[0].lamports).toBe(rent(4_107));
     const init = ixs.find((i) => i.data.length === 219 && i.data[0] === IX_TAG.InitMarket)!;
     expect(decodeInitMarketData(init.data)!.maxPortfolioAssets).toBe(1);
     const tx4 = txs[txs.length - 1]!;

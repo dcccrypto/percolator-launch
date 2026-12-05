@@ -31,7 +31,7 @@
 import { PublicKey, type Connection } from "@solana/web3.js";
 import bs58 from "bs58";
 import { decodePortfolioMatcherControl } from "@percolatorct/sdk";
-import { ACCOUNT_KIND, LAYOUT_V22 } from "./sdk/layout";
+import { ACCOUNT_KIND, LAYOUT_V22, LAYOUT_V22_VARIANT_B } from "./sdk/layout";
 import { activeLayout, portfolioGpaFilters } from "./layout";
 import { LAUNCH_WAIT_SLOTS, NEVER_CONNECTED_FALLBACK_SLACK_SLOTS, classifyLastGoodTags } from "./never-connected";
 import { parseWrapperConfigV17 } from "./sdk/slab";
@@ -69,8 +69,11 @@ export async function findCreatorSlabKeys(
 ): Promise<PublicKey[]> {
   const L = activeLayout();
   const controlOff = L.portfolio.matcherConfigOff + CONTROL_REL;
-  const adminOff = L.marketGroupOff + L.marketGroupLen + L.wrapperSlot.oracleProfile + ASSET_ADMIN_REL; // asset 0
-  const [owned, authored, administered, juniors] = await Promise.all([
+  const adminOffs = [...new Set([LAYOUT_V22, LAYOUT_V22_VARIANT_B].map((row) =>
+    row.marketGroupOff + row.marketGroupLen + row.wrapperSlot.oracleProfile + ASSET_ADMIN_REL))];
+  // Do not pre-invoke the admin scans: that would put them first in the mock/RPC call order
+  // (dataSlice 0,0) ahead of the portfolio control-word read at matcherConfig+CONTROL_REL.
+  const [owned, authored, juniors, ...adminResults] = await Promise.all([
     connection.getProgramAccounts(programId, {
       dataSlice: { offset: controlOff, length: 8 },
       filters: [...portfolioGpaFilters(), { memcmp: { offset: PF_OWNER_OFF, bytes: wallet.toBase58() } }],
@@ -83,13 +86,6 @@ export async function findCreatorSlabKeys(
       ],
     }),
     connection.getProgramAccounts(programId, {
-      dataSlice: { offset: 0, length: 0 },
-      filters: [
-        { memcmp: { offset: KIND_OFF, bytes: bs58.encode(Uint8Array.of(ACCOUNT_KIND.Market)) } },
-        { memcmp: { offset: adminOff, bytes: wallet.toBase58() } },
-      ],
-    }),
-    connection.getProgramAccounts(programId, {
       dataSlice: { offset: VS.marketGroup, length: 32 },
       filters: [
         { dataSize: VAULT_LP_STATE_ACCOUNT_LEN },
@@ -97,7 +93,15 @@ export async function findCreatorSlabKeys(
         { memcmp: { offset: VS.juniorOwner, bytes: wallet.toBase58() } },
       ],
     }),
+    ...adminOffs.map((adminOff) => connection.getProgramAccounts(programId, {
+      dataSlice: { offset: 0, length: 0 },
+      filters: [
+        { memcmp: { offset: KIND_OFF, bytes: bs58.encode(Uint8Array.of(ACCOUNT_KIND.Market)) } },
+        { memcmp: { offset: adminOff, bytes: wallet.toBase58() } },
+      ],
+    })),
   ]);
+  const administered = adminResults.flat();
   const lpKeys: PublicKey[] = [];
   for (const { pubkey, account } of owned) {
     const d = bytes(account.data);
