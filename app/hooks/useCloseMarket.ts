@@ -35,7 +35,8 @@ import { plainMessage } from "@/lib/limits/user-message";
 import { isWrapperAccount } from "@/lib/v22/layout";
 import { CLOSE_SLAB_AUX_RENT_OPEN_ERROR_V22, fetchCloseSlabAuxTailV22 } from "@/lib/v22/sdk/close-slab-aux-v22";
 import { resolveMarketGeometry } from "@/lib/v22/sdk/layout";
-import { V22_CLOSE_AUX_RENT_COPY } from "@/lib/v22/close-aux-copy";
+import { V22_CLOSE_AUX_RENT_COPY, V22_CLOSE_AUX_RENT_REFUSED_COPY } from "@/lib/v22/close-aux-copy";
+import { parseAssetOracleProfileV17 as parseAssetOracleProfileV17V22 } from "@/lib/v22/sdk/slab";
 import { EARN_FLOOR_COPY, earnDeadShareFloorPresent, othersWithPositions } from "@/lib/v22/resolved-claims";
 import { staleResolveStatusV22 } from "@/lib/v22/stale-resolve";
 import { decodeResolvedPortfolio } from "@/lib/limits/decode";
@@ -43,19 +44,31 @@ import { looksEmpty } from "@/lib/limits/resolved-exit";
 import { KIND_PORTFOLIO } from "@/lib/limits/constants";
 import { deriveLpVaultRegistry } from "@percolatorct/sdk";
 import { readAssetControlSeqs, readMarketGroupHeader } from "@/lib/v18-wire";
-/** prog #816: the close refused (or would refuse) Custom 137 CloseSlabAuxRentOpen. */
+/** prog #816: Custom 137 CloseSlabAuxRentOpen, caught BEFORE anything was signed or sent ("Nothing was sent"). */
 export const CLOSE_AUX_RENT_COPY = V22_CLOSE_AUX_RENT_COPY;
+/** prog #816: Custom 137 seen after the batch was signed and broadcast (fee paid; earlier batch txs may have landed). */
+export const CLOSE_AUX_RENT_REFUSED_COPY = V22_CLOSE_AUX_RENT_REFUSED_COPY;
 
 const NATIVE_MINT_V22 = new PublicKey("So11111111111111111111111111111111111111112");
 
 /**
- * prog #816 CloseSlab tail, appended after the six fixed accounts. The handler reads its positional optionals first
- * ([6] primary mint and, on a native mint, [7] the insurance authority's ATA, both only when unbudgeted residue is
- * retired; surplus accounts are ignored), so when an aux tail is needed the mint (and the escheat ATA) go first,
- * then the aux PDAs (lib/v22/sdk/close-slab-aux-v22, mirroring the program's `close_slab_aux_accounts`).
- * Returns `[]` for an aux-free market (unchanged 6-account close) and "missing" when a recorded CreatorFeePayee
- * could not be found (the close would refuse 137). An unreadable marker sends the plain close: the program then
- * refuses 137 and the catch maps it to the same copy.
+ * CloseSlab trailing accounts for a v2.2 wrapper market, appended after the six fixed accounts.
+ *
+ * The handler reads two positional optionals by index, only when the close retires unbudgeted residue: [6] the
+ * primary mint (burn), and on a native (wSOL) mint [7] the asset-0 insurance authority's ATA (escheat). Surplus
+ * accounts are ignored, and the aux-PDA scan (`close_slab_close_aux_pdas`, accounts[6..]) matches by derived key,
+ * so the positional accounts are ALWAYS sent first: a market that retires residue no longer fails for want of
+ * [6]/[7] (the pre-#816 6-account close did). Then the aux PDAs (lib/v22/sdk/close-slab-aux-v22, mirroring the
+ * program's `close_slab_aux_accounts`).
+ *
+ * `insurance_authority` comes from the vendored v2.2 SDK profile parser (`parseAssetOracleProfileV17`, asset 0).
+ *
+ * Returns "missing" when a recorded CreatorFeePayee could not be found (the close would refuse 137). An unreadable
+ * marker still sends the positional accounts; the program then refuses 137 if an aux PDA was recorded and the
+ * catch maps it.
+ *
+ * NOT SUPPORTED (unchanged by #816): secondary-collateral markets, whose [6]/[7] are the secondary vault/dest and
+ * whose primary mint sits at [8].
  */
 export async function closeSlabAuxTail(
   connection: Pick<Connection, "getAccountInfo" | "getMultipleAccountsInfo">,
@@ -64,23 +77,25 @@ export async function closeSlabAuxTail(
   data: Uint8Array,
   collateralMint: PublicKey,
 ): Promise<AccountMeta[] | "missing"> {
+  const w = (pubkey: PublicKey): AccountMeta => ({ pubkey, isSigner: false, isWritable: true });
+  const positional = [w(collateralMint)];
+  if (collateralMint.equals(NATIVE_MINT_V22)) {
+    try {
+      const g = resolveMarketGeometry(data, { parser: "closeSlabAuxTail", strictLength: false });
+      const { insuranceAuthority } = parseAssetOracleProfileV17V22(data, g.slotOff(0) + g.layout.wrapperSlot.oracleProfile);
+      positional.push(w(getAssociatedTokenAddressSync(NATIVE_MINT_V22, insuranceAuthority, true)));
+    } catch (e) {
+      console.warn("[useCloseMarket] asset-0 profile unreadable; sending the close without the native escheat account:", e);
+    }
+  }
   let tail: Awaited<ReturnType<typeof fetchCloseSlabAuxTailV22>>;
   try {
     tail = await fetchCloseSlabAuxTailV22(connection, programId, slab, { marketData: data, commitment: "confirmed" });
   } catch (e) {
-    console.warn("[useCloseMarket] aux-rent marker unreadable; sending the plain close:", e);
-    return [];
+    console.warn("[useCloseMarket] aux-rent marker unreadable; sending the close without aux PDAs:", e);
+    return positional;
   }
   if (tail.missingCreatorFeePayees > 0) return "missing";
-  if (tail.metas.length === 0) return [];
-  const w = (pubkey: PublicKey): AccountMeta => ({ pubkey, isSigner: false, isWritable: true });
-  const positional = [w(collateralMint)];
-  if (collateralMint.equals(NATIVE_MINT_V22)) {
-    const g = resolveMarketGeometry(data, { parser: "closeSlabAuxTail", strictLength: false });
-    const off = g.slotOff(0) + g.layout.wrapperSlot.oracleProfile + 24; // asset-0 profile insurance_authority
-    const insuranceAuthority = new PublicKey(data.subarray(off, off + 32));
-    positional.push(w(getAssociatedTokenAddressSync(NATIVE_MINT_V22, insuranceAuthority, true)));
-  }
   return [...positional, ...tail.metas];
 }
 
@@ -372,7 +387,9 @@ export function useCloseMarket() {
           setError(msg);
         } else if (new RegExp(`custom program error:\\s*0x${CLOSE_SLAB_AUX_RENT_OPEN_ERROR_V22.toString(16)}\\b`, "i").test(msg) || msg.includes("CloseSlabAuxRentOpen")) {
           // prog #816: Custom 137, an aux PDA the market recorded was not passed (raced a new one, or an RPC lagged).
-          setError(CLOSE_AUX_RENT_COPY);
+          // The pre-sign simulation refusing means nothing was signed or sent; anything later was broadcast (a refused
+          // tx pays its fee, and the cleanups / resolve before it may have landed).
+          setError(err instanceof SimulationRefusal ? CLOSE_AUX_RENT_COPY : CLOSE_AUX_RENT_REFUSED_COPY);
         } else if (msg.includes("0xd") || msg.includes("EngineInsufficientBalance")) {
           setError(
             "Cannot close: the slab vault or insurance fund still has tokens. " +

@@ -9,7 +9,10 @@ import { describe, it, expect, vi } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { deriveLpVaultRegistry } from "@percolatorct/sdk";
-import { closeSlabAuxTail, CLOSE_AUX_RENT_COPY } from "@/hooks/useCloseMarket";
+import { closeSlabAuxTail, CLOSE_AUX_RENT_COPY, CLOSE_AUX_RENT_REFUSED_COPY } from "@/hooks/useCloseMarket";
+import { parseAssetOracleProfileV17 } from "@/lib/v22/sdk/slab";
+import { V22_ERROR_CODE_MAP } from "@/lib/v22/error-copy";
+import { v22WrapperMessage } from "@/lib/v22/error-message";
 import { LAYOUT_V22, deriveInsuranceUnitsV22, PERCOLATOR_ERRORS_V22 } from "@/lib/v22/sdk";
 import { AUX_RENT_MARKER_PROFILE_OFF_V22, readAuxRentMarkerV22 } from "@/lib/v22/sdk/close-slab-aux-v22";
 import { WRAPPER_ERR_V22 } from "@/lib/v22/wrapper-errors";
@@ -23,7 +26,11 @@ function market(marker: number[], slots = 2, insuranceAuthority?: PublicKey): Ui
   const d = syntheticMarket(L, slots);
   const prof = L.marketGroupOff + L.marketGroupLen + L.wrapperSlot.oracleProfile;
   d.set(marker, prof + AUX_RENT_MARKER_PROFILE_OFF_V22);
-  if (insuranceAuthority) d.set(insuranceAuthority.toBytes(), prof + 24);
+  if (insuranceAuthority) {
+    // Fixture write at the struct offset; the parser read-back below pins it, and the hook itself reads via the parser.
+    d.set(insuranceAuthority.toBytes(), prof + 24);
+    expect(parseAssetOracleProfileV17(d, prof).insuranceAuthority.toBase58()).toBe(insuranceAuthority.toBase58());
+  }
   return d;
 }
 const cfpPda = (programId: PublicKey, mkt: PublicKey, i: number) => {
@@ -34,9 +41,11 @@ const cfpPda = (programId: PublicKey, mkt: PublicKey, i: number) => {
 
 describe("closeSlabAuxTail", () => {
   const programId = pk(), slab = pk(), mint = pk();
-  it("aux-free market: no tail, no RPC (unchanged 6-account close)", async () => {
+  it("aux-free market: only the primary mint at [6] (residue burn), no RPC", async () => {
     const conn = { getAccountInfo: vi.fn(), getMultipleAccountsInfo: vi.fn() };
-    expect(await closeSlabAuxTail(conn as never, programId, slab, market([0, 0, 0, 0, 0, 0, 0, 0]), mint)).toEqual([]);
+    const t = (await closeSlabAuxTail(conn as never, programId, slab, market([0, 0, 0, 0, 0, 0, 0, 0]), mint)) as { pubkey: PublicKey; isWritable: boolean; isSigner: boolean }[];
+    expect(t.map((k) => k.pubkey.toBase58())).toEqual([mint.toBase58()]);
+    expect(t[0]!.isWritable && !t[0]!.isSigner).toBe(true);
     expect(conn.getMultipleAccountsInfo).not.toHaveBeenCalled();
     expect(conn.getAccountInfo).not.toHaveBeenCalled();
   });
@@ -65,9 +74,30 @@ describe("closeSlabAuxTail", () => {
     const conn = { getAccountInfo: vi.fn(), getMultipleAccountsInfo: vi.fn(async (keys: PublicKey[]) => keys.map(() => null)) };
     expect(await closeSlabAuxTail(conn as never, programId, slab, market([0, 1, 0, 0, 0, 0, 0, 0]), mint)).toBe("missing");
   });
-  it("unreadable market bytes -> plain close (the program's 137 is then mapped by the catch)", async () => {
+  it("aux-free native market: mint + the insurance authority's wSOL ATA (residue escheat), nothing else", async () => {
+    const ia = pk();
     const conn = { getAccountInfo: vi.fn(), getMultipleAccountsInfo: vi.fn() };
-    expect(await closeSlabAuxTail(conn as never, programId, slab, new Uint8Array(40), mint)).toEqual([]);
+    const t = (await closeSlabAuxTail(conn as never, programId, slab, market([0, 0, 0, 0, 0, 0, 0, 0], 1, ia), NATIVE)) as { pubkey: PublicKey }[];
+    expect(t.map((k) => k.pubkey.toBase58())).toEqual([NATIVE, getAssociatedTokenAddressSync(NATIVE, ia, true)].map((k) => k.toBase58()));
+  });
+  it("NEGATIVE CONTROL: the escheat ATA follows the parsed insurance_authority and nothing else in the profile", async () => {
+    const ia = pk(), other = pk();
+    const d = market([0, 0, 0, 0, 0, 0, 0, 0], 1, ia);
+    const prof = LAYOUT_V22.marketGroupOff + LAYOUT_V22.marketGroupLen + LAYOUT_V22.wrapperSlot.oracleProfile;
+    const conn = { getAccountInfo: vi.fn(), getMultipleAccountsInfo: vi.fn() };
+    // Scribble every profile byte except insurance_authority and the aux-rent marker: the ATA must not move.
+    for (let i = 0; i < AUX_RENT_MARKER_PROFILE_OFF_V22; i++) if (i < 24 || i >= 56) d[prof + i] = 0xab;
+    const t1 = (await closeSlabAuxTail(conn as never, programId, slab, d, NATIVE)) as { pubkey: PublicKey }[];
+    expect(t1[1]!.pubkey.toBase58()).toBe(getAssociatedTokenAddressSync(NATIVE, ia, true).toBase58());
+    // Change insurance_authority itself: the ATA must follow it.
+    d.set(other.toBytes(), prof + 24);
+    const t2 = (await closeSlabAuxTail(conn as never, programId, slab, d, NATIVE)) as { pubkey: PublicKey }[];
+    expect(t2[1]!.pubkey.toBase58()).toBe(getAssociatedTokenAddressSync(NATIVE, other, true).toBase58());
+  });
+  it("unreadable market bytes -> mint only, no aux PDAs (the program's 137 is then mapped by the catch)", async () => {
+    const conn = { getAccountInfo: vi.fn(), getMultipleAccountsInfo: vi.fn() };
+    const t = (await closeSlabAuxTail(conn as never, programId, slab, new Uint8Array(40), mint)) as { pubkey: PublicKey }[];
+    expect(t.map((k) => k.pubkey.toBase58())).toEqual([mint.toBase58()]);
   });
   it("NEGATIVE CONTROL: the marker is read at asset 0 profile +488 only", () => {
     const d = market([0, 0, 0, 0, 0, 0, 0, 0]);
@@ -82,5 +112,14 @@ describe("error 137", () => {
     expect(PERCOLATOR_ERRORS_V22[137]?.name).toBe("CloseSlabAuxRentOpen");
     expect(CLOSE_AUX_RENT_COPY).toMatch(/Nothing was sent/);
     expect(CLOSE_AUX_RENT_COPY).not.toMatch(/0x89|137|PDA/);
+  });
+  it("after-send / generic lookups never claim nothing was sent, and mention the fee and earlier steps", () => {
+    for (const c of [CLOSE_AUX_RENT_REFUSED_COPY, V22_ERROR_CODE_MAP[137]!, (v22WrapperMessage(137, { surface: "any" } as never, ((_k: string, _v: string, _t: string, body: string) => ({ body })) as never) as unknown as { body: string }).body]) {
+      expect(c).not.toMatch(/Nothing was sent/i);
+      expect(c).toMatch(/fee was paid/);
+      expect(c).toMatch(/earlier steps/);
+      expect(c).not.toMatch(/0x89|137|PDA/);
+    }
+    expect(CLOSE_AUX_RENT_REFUSED_COPY).not.toBe(CLOSE_AUX_RENT_COPY);
   });
 });
