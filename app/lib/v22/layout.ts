@@ -2,7 +2,7 @@
  * Layout resolution for the app: the ONE place that decides account geometry.
  *
  * Why: the wrapper hand-lays every account and the engine grows its structs between releases (v2.1 is
- * wrapper VERSION 18, v2.2 is VERSION 19: market group 758 -> 806 B, asset slot 2,325 -> 2,629 B,
+ * wrapper VERSION 18, v2.2 default (engine 514e416d variant D) is VERSION 19: market group 758 -> 790 B, asset slot 2,325 -> 2,725 B,
  * portfolio 9,563 -> 10,603 B, leg 152 -> 217 B). A reader that picks its geometry from constants or from
  * the buffer LENGTH reads a v2.2 market with v2.1 offsets and shows plausible, wrong numbers. So geometry
  * is chosen from the account's VERSION through the SDK's table, and an unknown VERSION is refused with the
@@ -41,6 +41,7 @@ import {
   portfolioFilterForLayout,
   resolveLayout,
   resolvePortfolioLayout,
+  knownVersionedMarketLength,
   resolveMarketGeometry,
   v22Slab,
   type LayoutTable,
@@ -99,7 +100,7 @@ export function createPortfolioAccountIx(payer: PublicKey, portfolio: PublicKey,
 
 /**
  * Exact market-account (slab) length for `n` asset slots in the ACTIVE layout:
- * `marketGroupOff + marketGroupLen + n * assetSlotStride` (v2.2: 592 + 806 + n * 2,661; 4,059 for one slot). The wrapper
+ * `marketGroupOff + marketGroupLen + n * assetSlotStride` (v2.2 default D, engine 514e416d: 592 + 790 + n * 2,725; 4,107 for one slot). The wrapper
  * derives the slot capacity from the exact length, so a v2.1-sized slab (3,675 B) is not a whole number of v2.2 strides
  * and InitMarket reverts. Flag off this is the SDK's `v17MarketAccountLen(n)` (3,675 for one slot), unchanged.
  */
@@ -161,9 +162,35 @@ export function marketGeometry(data: Uint8Array, parser = "marketGeometry"): App
   };
 }
 
-/** Table for ANY wrapper account (market, portfolio, ...) by VERSION (flag on) or v2.1 (flag off). */
+/**
+ * Table for ANY wrapper account (market, portfolio, ...) by VERSION (flag on) or v2.1 (flag off).
+ * Markets length-tile same-VERSION rows (live 4,059 B vs default 4,107 D) so callers such as
+ * the bankruptcy h-lock reader do not use variant-D group.mode on a live B account.
+ */
 export function layoutOf(data: Uint8Array, parser: string, kind?: number): LayoutTable {
   if (!isDevnetV22Enabled()) return LAYOUT_V21;
+  if (kind === ACCOUNT_KIND.Portfolio) {
+    return resolveLayout(data, { parser, kind, registry: portfolioRegistry() });
+  }
+  if (kind === ACCOUNT_KIND.Market || kind === undefined) {
+    try {
+      const layout = resolveMarketGeometry(data, { parser, strictLength: false }).layout;
+      if (layout.version === 19 && !knownVersionedMarketLength(19, data.length)) {
+        throw new UnknownLayoutError(
+          "BAD_LENGTH",
+          parser,
+          `market length ${data.length} tiles no known VERSION 19 row; refusing to guess`,
+          { version: 19, kind: ACCOUNT_KIND.Market },
+        );
+      }
+      return layout;
+    } catch (e) {
+      if (kind === ACCOUNT_KIND.Market) throw e;
+      // A sliced VERSION 19 prefix that tiles no B/C/D row must not fall through to default D.
+      if (isUnsupportedLayout(e) && (e.code === "BAD_LENGTH" || e.code === "TOO_SHORT")) throw e;
+      // kind omitted on a non-market account: fall through to VERSION-only resolveLayout.
+    }
+  }
   return resolveLayout(data, { parser, kind, registry: kind === ACCOUNT_KIND.Portfolio ? portfolioRegistry() : undefined });
 }
 

@@ -35,6 +35,8 @@ export const WRAPPER_ERR_V22 = {
   LevGuardRefused: 133,
   LevGuardInvalid: 134,
   LpStopNotTriggered: 135,
+  // prog #816 (6814fad9): CloseSlab while an aux PDA recorded in asset 0's marker was not passed.
+  CloseSlabAuxRentOpen: 137,
 } as const;
 
 export type WrapperErrorV22Name = keyof typeof WRAPPER_ERR_V22;

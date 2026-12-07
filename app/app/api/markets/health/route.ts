@@ -3,7 +3,7 @@ import { PublicKey } from "@solana/web3.js";
 import { getConfig } from "@/lib/config";
 import { getServerConnection } from "@/lib/server-rpc";
 import { getKnownMarketLpCapitals, scanEnabledMarketLpCapitals } from "@/lib/lp-portfolio";
-import { decodeMarketHealth, healthBadges, MARKET_HEALTH_SLICE_LEN, MAX_HEALTH_SLABS, parseSlabsParam } from "@/lib/market-health";
+import { decodeMarketHealth, healthBadges, MAX_HEALTH_SLABS, parseSlabsParam } from "@/lib/market-health";
 import type { MarketHealthRow } from "@/lib/market-health";
 import { createMemoryRateLimiter } from "@/lib/memory-rate-limit";
 import { getClientIp } from "@/lib/get-client-ip";
@@ -72,7 +72,7 @@ export async function GET(req: NextRequest) {
     const [res, lp] = await Promise.all([
       connection.getMultipleAccountsInfoAndContext(
         slabs.map((s) => new PublicKey(s)),
-        { dataSlice: { offset: 0, length: MARKET_HEALTH_SLICE_LEN }, commitment: "confirmed" },
+        { commitment: "confirmed" }, // full account: a 4107-byte prefix of a multi-slot B market tiles as D
       ),
       lpCapitals(slabs).catch(() => new Map<string, bigint>()),
     ]);
@@ -82,7 +82,7 @@ export async function GET(req: NextRequest) {
     const decoded: Record<string, ReturnType<typeof decodeMarketHealth> | null> = {};
     slabs.forEach((slab, i) => {
       const info = res.value[i];
-      if (!info || info.owner.toBase58() !== programId || info.data.length < MARKET_HEALTH_SLICE_LEN) {
+      if (!info || info.owner.toBase58() !== programId) {
         decoded[slab] = null;
         return;
       }
