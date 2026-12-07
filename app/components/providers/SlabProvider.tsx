@@ -1,6 +1,8 @@
 "use client";
 
 import { observeLotExp } from "@/lib/v22/lot-registry";
+import { applyOnChainPoll } from "@/lib/priceStore/priceStore";
+import { sanitizePriceE6 } from "@/lib/oraclePrice";
 import {
   FC,
   ReactNode,
@@ -36,6 +38,8 @@ import {
 } from "@percolatorct/sdk";
 import { isMockSlab, getMockSlabState } from "@/lib/mock-trade-data";
 import { isMockMode } from "@/lib/mock-mode";
+import { requestFreshScans } from "@/lib/userAccountScan";
+import { invalidateRpcReadDedupe } from "@/lib/batchRpc";
 import { isKnownProgram } from "@/lib/programAllowlist";
 import { parseV17RiskParams } from "@/lib/v17-engine-config";
 import { parseAssetAdlFactors, type AssetAdlFactors } from "@/lib/v17-adl";
@@ -52,6 +56,12 @@ export interface SlabState {
   accounts: { idx: number; account: Account }[];
   loading: boolean;
   error: string | null;
+  /**
+   * Council r4 N5: the slab READ is failing (RPC down) while the last good bytes are still on screen: the market
+   * data is stale, not live. `error` stays null in that case (the terminal keeps its data), so this is the signal
+   * the header badge and the ticket use. Set after 2 consecutive failed polls; cleared by the next good read.
+   */
+  readFailing?: boolean;
   /** v2.2 flag on only: the account carries the wrapper magic but a VERSION this build does not decode (calm fallback, no numbers). */
   layoutUnsupported?: boolean;
   /** The on-chain program that owns this slab account */
@@ -127,6 +137,17 @@ const POLL_INTERVAL_MS = 3000;
 // roughly every ~7s, so 5s catches every on-chain change even with a fully dead
 // socket, while staying gentle on the RPC. `bytesEqual` dedups no-op re-parses.
 const WS_BACKUP_POLL_MS = 5000;
+/** Backup-poll ceiling while the RPC keeps failing (Council r4 R3-8: no flat-rate retry storm). */
+const WS_BACKUP_POLL_MAX_MS = 60_000;
+
+/**
+ * Delay before the next backup poll: the steady cadence while healthy, doubling per consecutive FAILED
+ * poll and capped at WS_BACKUP_POLL_MAX_MS. The first success returns it to the steady cadence.
+ */
+export function slabPollDelayMs(consecutiveFailures: number): number {
+  if (consecutiveFailures <= 0) return WS_BACKUP_POLL_MS;
+  return Math.min(WS_BACKUP_POLL_MS * 2 ** consecutiveFailures, WS_BACKUP_POLL_MAX_MS);
+}
 
 /**
  * Byte-for-byte comparison of two Uint8Arrays. Used to detect when a poll/WS
@@ -207,6 +228,12 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
     // a re-render through every SlabContext consumer.
     let lastRawData: Uint8Array | null = null;
     let lastOwnerKey: string | null = null;
+    // Whether the last processed bytes came from a fresh read: identical bytes from the network after a seed-cache parse
+    // must still reach the price store.
+    let lastParseFresh = false;
+    // The last fresh mark written to the price store. Identical bytes carry the same mark, but the feed may have gone
+    // silent since (its tick aged past 10 s): the mark must be re-offered so the store can fall back to it.
+    let lastMarkE6 = 0n;
     // Tracks whether the last committed state update carries a non-null `error`.
     // The byte-equality short-circuit below must NOT fire while an error is
     // outstanding — otherwise a byte-identical successful poll that follows a
@@ -218,22 +245,27 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
     // this true; every branch that sets `error: null` flips it back to false.
     let lastHadError = false;
 
-    function parseSlab(data: Uint8Array, owner?: PublicKey) {
+    // `fresh`: the bytes were just read from chain (not the seed cache, which can be minutes old).
+    function parseSlab(data: Uint8Array, owner?: PublicKey, fresh = true) {
       if (cancelled) return;
       const ownerKey = owner ? owner.toBase58() : null;
       if (
         lastRawData !== null &&
         ownerKey === lastOwnerKey &&
         !lastHadError &&
+        (lastParseFresh || !fresh) &&
         bytesEqual(lastRawData, data)
       ) {
         // Identical bytes (and owner) to the last processed update, and no
         // outstanding error to clear — nothing changed on-chain, skip the
-        // parse + setState entirely.
+        // parse + setState entirely. Except the mark: a feed that went silent since the last write lets it back in, and
+        // the ticket (which reads the store during render) needs one render to pick the new price up.
+        if (fresh && lastMarkE6 > 0n && applyOnChainPoll(slabAddress, lastMarkE6)) setState((s) => ({ ...s }));
         return;
       }
       lastRawData = data;
       lastOwnerKey = ownerKey;
+      lastParseFresh = fresh;
       // Refuse to surface programId for slabs owned by a program we did not
       // deploy. The slab address in the URL is user-controlled, and Solana
       // lets anyone create an account owned by any BPF program — so without
@@ -384,6 +416,15 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
           // hardcoded ?? 500n/1000n fallbacks. See lib/v17-engine-config.ts.
           const v17Params = parseV17RiskParams(data, wrapperConfigV17.tradeFeeBps);
           observeLotExp(slabAddress, data); // N1: the exponent is a property of the market (no-op flag off)
+          // The on-chain mark keeps the live price current when the feed does not tick this slab (an unlisted or v2.2
+          // slab, skipped pool reads, a dead socket): the price used to stay at its first value and the ticket sized orders
+          // from it. Same value PositionsBar writes; a live tick under 10 s old still wins. Written before setState so a
+          // reader of getLivePriceSnapshot sees it in the render these bytes trigger.
+          const markE6 = sanitizePriceE6(wrapperConfigV17.markEwmaE6);
+          if (fresh && markE6 > 0n) {
+            lastMarkE6 = markE6;
+            applyOnChainPoll(slabAddress, markE6);
+          }
           lastHadError = false;
           setState((s) => ({
             slabAddress,
@@ -396,6 +437,8 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
             loading: false,
             error: null,
             programId: owner ?? s.programId,
+            // A WS update must not clear an HTTP-read-failure flag; only a successful poll does.
+            readFailing: s.readFailing,
             wrapperConfigV17,
             assetProfile,
             adlFactors,
@@ -427,6 +470,7 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
           slabAddress, raw: data, header, config, engine, params, accounts,
           loading: false, error: null,
           programId: owner ?? s.programId,
+          readFailing: s.readFailing, // only a successful HTTP poll clears it, not a WS update
           wrapperConfigV17: null,
           assetProfile: null,
           adlFactors: null,
@@ -474,10 +518,14 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
     } catch { /* ws not available */ }
 
     let timer: ReturnType<typeof setInterval> | undefined;
+    let pollFailures = 0;
     async function poll() {
       if (cancelled) return;
       try {
         const info = await connection.getAccountInfo(slabPk);
+        pollFailures = 0; // the RPC answered (even "no account"): reset the backoff and readFailing count
+        // A good read ends "read failing" even when the bytes are unchanged (parseSlab then skips its setState).
+        setState((s) => (s.readFailing ? { ...s, readFailing: false } : s));
         if (info) {
           const bytes = new Uint8Array(info.data);
           setCachedSlab(slabAddress, bytes, info.owner);
@@ -493,6 +541,7 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
           setState((s) => ({ ...s, loading: false, error: "Market not found on-chain. It may have been closed or the address is invalid." }));
         }
       } catch (e) {
+        pollFailures++;
         console.error("[SlabProvider] RPC poll error:", e);
         // Set error on first load so page doesn't show loading forever, but keep already-loaded
         // data on a transient background poll error (e.g. RPC 429) instead of blanking the
@@ -500,7 +549,12 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
         // guarding on it was a no-op there and a single background 429 would wipe good v17
         // state with a full-screen error. `config` is the version-agnostic "loaded" signal
         // (set for both v12 and v17) — same guard as `hasNoPriceData` in trade/[slab]/page.tsx.
-        setState((s) => s.config ? s : { ...s, loading: false, error: `RPC error: ${e instanceof Error ? e.message : "connection failed"}` });
+        // One counter (incremented once above) drives both the backoff (#3786) and readFailing (N5).
+        setState((s) =>
+          s.config
+            ? pollFailures >= 2 && !s.readFailing ? { ...s, readFailing: true } : s
+            : { ...s, loading: false, error: `RPC error: ${e instanceof Error ? e.message : "connection failed"}` },
+        );
       }
     }
 
@@ -527,7 +581,7 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
           return;
         }
         poll().then(schedulePoll);
-      }, WS_BACKUP_POLL_MS);
+      }, slabPollDelayMs(pollFailures));
     }
 
     fetchRef.current = poll;
@@ -540,7 +594,7 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
     // strict 20s getCachedSlab tier here, anyone browsing /markets for >20s
     // before clicking missed the seed and ate a ~560ms full-page skeleton.
     const cachedSeed = getSeedSlab(slabAddress);
-    if (cachedSeed) parseSlab(cachedSeed.data, cachedSeed.owner);
+    if (cachedSeed) parseSlab(cachedSeed.data, cachedSeed.owner, false);
     poll().then(schedulePoll);
 
     return () => {
@@ -560,7 +614,14 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
     return () => document.removeEventListener("visibilitychange", handler);
   }, []);
 
-  const refresh = useCallback(() => { fetchRef.current(); }, []);
+  const refresh = useCallback(() => {
+    // An explicit refresh means the user just acted (trade / deposit / mint ...): let the
+    // dependent portfolio / NFT scans run unthrottled for a while (lib/userAccountScan.ts).
+    requestFreshScans();
+    // ...and identical reads (getBalance, getAccountInfo) must not join a request sent before it landed.
+    invalidateRpcReadDedupe();
+    fetchRef.current();
+  }, []);
 
   // Memoize the context value so its identity only changes when `state` changes
   // (i.e. when on-chain data actually changed). Without this, the inline

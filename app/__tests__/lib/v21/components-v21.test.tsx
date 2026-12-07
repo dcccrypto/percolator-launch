@@ -1,5 +1,6 @@
 import "@testing-library/jest-dom";
-import { describe, expect, it, vi, afterEach } from "vitest";
+import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
+import { __setDevnetV22ForTest } from "@/lib/v22/flag";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { GrowthTicketPanel } from "@/components/trade/GrowthTicketPanel";
 import { CloseOnlyBannerView } from "@/components/trade/CloseOnlyBanner";
@@ -38,7 +39,7 @@ describe("GrowthTicketPanel", () => {
   it("the busy-side fee appears only when this order owes one", () => {
     const v = view(60_000_000n, -50_000_000n);
     const { rerender } = render(<GrowthTicketPanel view={v} decision={growthTicketDecision(v, "long", 0n, 20_000_000n)} direction="long" />);
-    expect(screen.getByTestId("growth-fee")).toHaveTextContent(/small extra fee of 3\.00%/);
+    expect(screen.getByTestId("growth-fee")).toHaveTextContent(/high extra fee of 3\.00%/);
     rerender(<GrowthTicketPanel view={v} decision={growthTicketDecision(v, "long", -20_000_000n, 20_000_000n)} direction="long" />);
     expect(screen.queryByTestId("growth-fee")).toBeNull();
   });
@@ -67,6 +68,10 @@ describe("CloseOnlyBannerView", () => {
 });
 
 describe("GrowthLaunchControls", () => {
+  // The v2.1 wizard ($1 junior minimum); with the v2.2 flag on the minimum is $500 (product review 2026-10-28,
+  // covered in growth-launch.test.ts), so pin the flag this block describes.
+  beforeEach(() => __setDevnetV22ForTest(false));
+  afterEach(() => __setDevnetV22ForTest(null));
   const props = { engineImrBps: 1000, maintenanceMarginBps: 500, maxPriceMoveBpsPerSlot: 4, baseFeeBps: 30, juniorAtoms: 5_000_000n, collateralDecimals: 6, collateralSymbol: "USDC" };
   const mount = (value: GrowthLaunchState, onChange = vi.fn()) => ({ onChange, ...render(<GrowthLaunchControls {...props} value={value} onChange={onChange} />) });
   it("off: only the toggle and the one-line promise", () => {

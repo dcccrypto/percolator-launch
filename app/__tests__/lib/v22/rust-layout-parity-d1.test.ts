@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fx from "../../fixtures/v22-rust-layout-aca02ba6.json";
 import { __setDevnetV22ForTest } from "@/lib/v22/flag";
-import { ACCOUNT_KIND, LAYOUT_V22, WRAPPER_ACCOUNT_MAGIC } from "@/lib/v22/sdk";
+import { ACCOUNT_KIND, LAYOUT_V22, LAYOUT_V22_VARIANT_B, WRAPPER_ACCOUNT_MAGIC } from "@/lib/v22/sdk";
 import { BOND_POSITION_FIELD_OFF_V22, BOND_TRANCHE_FIELD_OFF_V22, INSURANCE_UNITS_FIELD_OFF_V22 } from "@/lib/v22/sdk/v22-state";
 import {
   BACKING_BUCKET_FIELD_OFF_P2B,
@@ -64,17 +64,17 @@ beforeEach(() => __setDevnetV22ForTest(true));
 afterEach(() => __setDevnetV22ForTest(null));
 
 describe("D-1 parity: the fixture is the deployed set", () => {
-  it("wrapper VERSION 19, engine discriminator 19, the v2.2 sizes", () => {
+  it("wrapper VERSION 19, engine discriminator 20 (engine #299, fixture hand-patched), the v2.2 sizes", () => {
     expect(K.VERSION).toBe(19);
-    expect(K.V16_LAYOUT_DISCRIMINATOR).toBe(19);
-    expect(K.PORTFOLIO_ACCOUNT_LEN).toBe(10603);
+    expect(K.V16_LAYOUT_DISCRIMINATOR).toBe(20);
+    expect(K.PORTFOLIO_ACCOUNT_LEN).toBe(10607);
     expect(K.MARKET_ASSET_SLOT_LEN).toBe(2661);
     expect(SIZE.Market1024).toBe(K.MARKET_ASSET_SLOT_LEN);
   });
 });
 
-describe("D-1 parity: LAYOUT_V22 (lib/v22/sdk/layout.ts) vs rustc", () => {
-  const L = LAYOUT_V22;
+describe("D-1 parity: LAYOUT_V22_VARIANT_B (deployed aca02ba6 / 4059 B) vs rustc", () => {
+  const L = LAYOUT_V22_VARIANT_B;
   it("header, config, group, slot and portfolio lengths", () => {
     expect(L.version).toBe(K.VERSION);
     expect(L.engineDiscriminator).toBe(K.V16_LAYOUT_DISCRIMINATOR);

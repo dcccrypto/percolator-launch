@@ -11,23 +11,31 @@ import { useWalletCompat } from '@/hooks/useWalletCompat';
 import { formatCompact } from '@/lib/formatters';
 import { limitsFlags } from '@/lib/limits/flags';
 import { COPY } from '@/lib/limits/copy';
+import { isDevnetV22Enabled } from '@/lib/v22/flag';
+import { V22_COPY } from '@/lib/v22/copy';
 
 const EarnHeader = dynamic(
   () => import('@/components/earn/EarnHeader').then((m) => m.EarnHeader),
   {
     ssr: false,
     loading: () => (
-      <div className="relative mx-auto max-w-6xl px-4 pt-10 pb-6">
-        <ShimmerSkeleton className="mb-2 h-3 w-16" />
-        <ShimmerSkeleton className="h-7 w-48" />
-        <ShimmerSkeleton className="mt-2 h-4 w-96 max-w-full" />
-        <div className="mt-6 grid grid-cols-2 gap-px border border-[var(--border)] bg-[var(--border)] sm:grid-cols-4 animate-fade-in">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="bg-[var(--panel-bg)] p-4 sm:p-5 space-y-2">
-              <ShimmerSkeleton className="h-3 w-24" />
-              <ShimmerSkeleton className="h-6 w-16" />
-            </div>
-          ))}
+      // Same shape as EarnHeader: title block, then the three stats (beside it from xl).
+      <div className="relative mx-auto max-w-[1400px] px-4 pt-10 pb-6 lg:px-6">
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,40rem)] xl:items-end xl:gap-10">
+          <div>
+            <ShimmerSkeleton className="mb-2 h-3 w-16" />
+            <ShimmerSkeleton className="h-7 w-64 max-w-full" />
+            <ShimmerSkeleton className="mt-3 h-4 w-[36rem] max-w-full" />
+            <ShimmerSkeleton className="mt-2 h-4 w-80 max-w-full" />
+          </div>
+          <div className="grid grid-cols-1 gap-px border border-[var(--border)] bg-[var(--border)] sm:grid-cols-3 animate-fade-in">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="bg-[var(--panel-bg)] p-4 sm:p-5 space-y-2">
+                <ShimmerSkeleton className="h-3 w-24" />
+                <ShimmerSkeleton className="h-6 w-16" />
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     ),
@@ -170,50 +178,108 @@ export function EarnVaultView() {
   );
 }
 
-/* ── Secondary info strip — slim row of small cards below the table+rail ── */
+/* ── Secondary info: one row each, closed until asked for, one open at a time ── */
+
+type InfoKey = 'how' | 'insurance' | 'risk';
 
 /** `totalInsurance` null = not read yet, or unknown for every market (no stats row carries it). */
 function EarnInfoStrip({ totalInsurance }: { totalInsurance: number | null }) {
+  const [open, setOpen] = useState<InfoKey | null>(null);
+  const toggle = (key: InfoKey) => setOpen((cur) => (cur === key ? null : key));
   return (
-    <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
-      {/* How it works */}
-      <div className="border border-[var(--border)] bg-[var(--panel-bg)] p-4 hud-corners">
-        <h3 className="mb-3 text-[12px] font-medium text-[var(--text)]" style={{ fontFamily: 'var(--font-display)' }}>
-          How It Works
-        </h3>
-        <ol className="space-y-2">
-          <MiniStep num={1} title="Deposit" desc="Provide sim-USDC as counterparty backing" />
+    <div data-testid="earn-info" className="mt-8 divide-y divide-[var(--border)] border border-[var(--border)] bg-[var(--panel-bg)]">
+      <InfoRow id="how" title="How it works" open={open === 'how'} onToggle={toggle}>
+        <ol className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <MiniStep num={1} title="Deposit" desc={isDevnetV22Enabled() ? V22_COPY.earnPage.howDeposit : "Provide USDC as counterparty backing"} />
           <MiniStep num={2} title="Earn fees" desc="Every trade on that market pays a fee share into the vault" />
           <MiniStep num={3} title="Withdraw" desc="Request a withdrawal; it pays out after a short wait" />
         </ol>
-      </div>
+      </InfoRow>
 
-      {/* Insurance fund */}
-      <div className="border border-[var(--border)] bg-[var(--panel-bg)] p-4 hud-corners">
-        <div className="mb-1 flex items-center gap-2">
-          <span aria-hidden="true" className="text-xs">🛡️</span>
-          <h3 className="text-[12px] font-medium text-[var(--text)]" style={{ fontFamily: 'var(--font-display)' }}>
-            Insurance Fund
-          </h3>
-        </div>
-        <div className="mb-2 text-lg font-bold tabular-nums text-[var(--text)]" style={{ fontFamily: 'var(--font-mono)' }}>
-          {totalInsurance == null ? "—" : `$${formatCompact(totalInsurance)}`}
-        </div>
+      <InfoRow
+        id="insurance"
+        title="Insurance fund"
+        open={open === 'insurance'}
+        onToggle={toggle}
+        aside={
+          <span data-testid="earn-insurance-figure" className="tabular-nums text-[var(--text)]" style={{ fontFamily: 'var(--font-mono)' }}>
+            {totalInsurance == null ? "—" : `$${formatCompact(totalInsurance)}`}
+          </span>
+        }
+      >
         <ul className="space-y-1 text-[11px] text-[var(--text-secondary)]">
           <li>· Absorbs liquidation shortfalls</li>
-          <li>· Covers losses before they reach Earn deposits</li>
+          <li>· {isDevnetV22Enabled() ? V22_COPY.earnPage.insuranceOrder : "Covers losses before they reach Earn deposits"}</li>
           <li>· Backstops protocol solvency</li>
         </ul>
-      </div>
+      </InfoRow>
 
-      {/* Risk notice */}
-      <div className="border border-[var(--border)] bg-[var(--panel-bg)] p-4 hud-corners">
-        <div className="mb-2 text-[10px] uppercase tracking-[0.15em] text-[var(--warning)]">⚠ Risk Notice</div>
-        <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+      <InfoRow id="risk" title="Risk notice" warning open={open === 'risk'} onToggle={toggle}>
+        {isDevnetV22Enabled() && (
+          <>
+            <p data-testid="earn-risk-v22-line" className="mb-2 max-w-[90ch] text-[11px] leading-relaxed text-[var(--text)]">{V22_COPY.earnRisk.line}</p>
+            <p data-testid="earn-risk-v22-stop" className="mb-2 max-w-[90ch] text-[11px] leading-relaxed text-[var(--text-secondary)]">
+              {V22_COPY.lpStop.notice}{" "}
+              <a href={V22_COPY.earnRisk.linkHref} className="text-[var(--accent-text)] underline decoration-dotted underline-offset-4">{V22_COPY.earnRisk.linkLabel}</a>
+            </p>
+          </>
+        )}
+        <p className="max-w-[90ch] text-[11px] leading-relaxed text-[var(--text-secondary)]">
           {limitsFlags().p3
             ? COPY.howLossesWork
             : "Earn deposits are exposed to trader profit and loss: when traders win, the vault can go down. The insurance fund provides a buffer. Only deposit what you can afford to lose."}
         </p>
+      </InfoRow>
+    </div>
+  );
+}
+
+function InfoRow({
+  id,
+  title,
+  open,
+  onToggle,
+  aside,
+  warning = false,
+  children,
+}: {
+  id: InfoKey;
+  title: string;
+  open: boolean;
+  onToggle: (key: InfoKey) => void;
+  aside?: React.ReactNode;
+  warning?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <h3 className="text-[12px] font-medium" style={{ fontFamily: 'var(--font-display)' }}>
+        <button
+          type="button"
+          id={`earn-info-${id}-button`}
+          aria-expanded={open}
+          aria-controls={`earn-info-${id}`}
+          onClick={() => onToggle(id)}
+          className="flex min-h-[44px] w-full items-center gap-3 px-4 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--bg-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+        >
+          <span className={warning ? 'text-[var(--warning)]' : 'text-[var(--text)]'}>
+            {warning && <span aria-hidden="true">⚠ </span>}
+            {title}
+          </span>
+          {aside && <span className="ml-auto text-[12px]">{aside}</span>}
+          <span aria-hidden="true" className={`${aside ? '' : 'ml-auto '}text-[var(--text-secondary)] transition-transform duration-150 ${open ? 'rotate-180' : ''}`}>
+            ▾
+          </span>
+        </button>
+      </h3>
+      <div
+        id={`earn-info-${id}`}
+        role="region"
+        aria-labelledby={`earn-info-${id}-button`}
+        hidden={!open}
+        className="px-4 pb-4 pt-1"
+      >
+        {children}
       </div>
     </div>
   );

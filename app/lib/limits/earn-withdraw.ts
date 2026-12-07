@@ -30,6 +30,44 @@ export function previewDepositShares(usdcAtoms: bigint, totalShares: bigint, dep
   return seniorSharesForDeposit(usdcAtoms, totalShares, depositClaim);
 }
 
+/** Wrapper `LP_VAULT_MINIMUM_LIQUIDITY`: the genesis deposit's dead shares (never minted to anyone). */
+export const LP_VAULT_MINIMUM_LIQUIDITY = 1_000n;
+
+const U64_MAX = (1n << 64n) - 1n;
+
+/**
+ * What tag 75 actually MINTS to the depositor, or null when the program refuses the deposit
+ * (prog#627 family: a share price over a zero / dust base must never preview as 1:1):
+ *  - genesis (`totalShares == 0`): `amount - LP_VAULT_MINIMUM_LIQUIDITY`, refused if that is <= 0
+ *    (LpVaultDepositBelowMinimumLiquidity);
+ *  - shares outstanding at a zero price: refused (the senior value is 0);
+ *  - a deposit that floors to 0 shares: refused (LpVaultZeroSharesMinted).
+ */
+export function previewDepositSharesMinted(usdcAtoms: bigint, totalShares: bigint, depositClaim: bigint | null): bigint | null {
+  // amount_to_u64 / u64::try_from(shares_to_mint): above u64 the program refuses (overflow).
+  if (usdcAtoms <= 0n || usdcAtoms > U64_MAX) return null;
+  if (totalShares === 0n) {
+    const minted = usdcAtoms - LP_VAULT_MINIMUM_LIQUIDITY;
+    return minted > 0n ? minted : null;
+  }
+  const shares = previewDepositShares(usdcAtoms, totalShares, depositClaim);
+  return shares !== null && shares > 0n && shares <= U64_MAX ? shares : null;
+}
+
+/** Why tag 75 would refuse a deposit, or null when it would mint (or the price is unknown). */
+export type DepositRefusal = "genesis-minimum" | "no-value" | "zero-shares" | "too-large";
+
+export function depositRefusalReason(usdcAtoms: bigint, totalShares: bigint, depositClaim: bigint | null): DepositRefusal | null {
+  if (usdcAtoms <= 0n) return null;
+  if (usdcAtoms > U64_MAX) return "too-large";
+  if (totalShares === 0n) return usdcAtoms > LP_VAULT_MINIMUM_LIQUIDITY ? null : "genesis-minimum";
+  if (depositClaim === null) return null; // unknown pricing is not a refusal
+  if (depositClaim === 0n) return "no-value";
+  const shares = previewDepositShares(usdcAtoms, totalShares, depositClaim);
+  if (shares === null || shares === 0n) return "zero-shares";
+  return shares > U64_MAX ? "too-large" : null;
+}
+
 /** USDC `shares` redeem for at the (withdraw-side) senior value. */
 export function previewWithdrawAtoms(shares: bigint, totalShares: bigint, seniorValue: bigint | null): bigint | null {
   if (seniorValue === null || shares <= 0n) return null;
@@ -77,6 +115,10 @@ export const EARN_WITHDRAW_COPY = {
   pendingTitle: (amount: string) => `Withdrawal in progress: ${amount}`,
   readyIn: (clock: string) => `Ready in ${clock}`,
   ready: "Ready to collect",
+  stepRequest: "Step 1 of 2: request. Your shares are set aside now; you collect the money in step 2 after a short wait.",
+  stepCollect: "Step 2 of 2: collect. Check today's price first, then confirm to receive the money.",
+  clamped: (all: string) => `That is more than you have, so this withdraws your whole position (${all}).`,
+  overShares: (have: string) => `That is more than your ${have} shares. Enter up to ${have}, or switch to USDC.`,
   collecting: "Collecting…",
   finish: "Finish withdrawal",
   payoutPrompt: "Approve payout (2 of 2)",
@@ -87,6 +129,13 @@ export const EARN_WITHDRAW_COPY = {
     `Part of this vault's money is in use by open trades right now. You can withdraw up to ${max} now, or the rest once those trades close.`,
   maxNowAction: (max: string) => `Withdraw ${max}`,
   depositPreview: (shares: string, pct: string) => `You'll get ≈ ${shares} shares (${pct} of the vault)`,
+  /** Tag 75 would refuse this amount; one line per reason (`depositRefusalReason`). */
+  depositRefused: {
+    "genesis-minimum": "Too small for this vault's first deposit (a tiny amount stays locked in the vault). Try a larger amount.",
+    "no-value": "This vault has no value left to price new shares against, so it can't take deposits right now.",
+    "zero-shares": "Too small: this amount would mint no shares. Try a larger amount.",
+    "too-large": "Too large for one deposit at this vault's share price. Try a smaller amount.",
+  } as Record<DepositRefusal, string>,
   /** Two-pot vault: the full pending amount can't be paid in one go right now (Custom 21 / 25 before signing). */
   maxAvailableTitle: "Partly available now",
   maxAvailableBody: "The full amount can't be paid in one go right now. Nothing moved. You can withdraw the max available now; the rest stays in the vault.",

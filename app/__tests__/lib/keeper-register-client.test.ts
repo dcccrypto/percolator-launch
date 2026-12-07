@@ -5,12 +5,19 @@
  * "Live price connected." Backoff 5, 10, 20, 40, 60, 60 s, then every 2 min; "slow" copy after 5 min;
  * a final refusal (403) stops the loop.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   KEEPER_REGISTER_BACKOFF_MS,
   KEEPER_REGISTER_COPY,
   KEEPER_REGISTER_MAX_SERVER_RETRIES,
   KEEPER_REGISTER_STEADY_MS,
+  USER_FACING_REGISTRATION_REASONS,
+  userFacingRegistrationReason,
+  isFinalRegistrationRefusal,
+  PERMANENT_PROOF_REFUSALS,
+  KEEPER_NO_PROOF_STATE,
   postKeeperRegistration,
   runKeeperRegistration,
 } from "@/lib/keeper-register-client";
@@ -59,7 +66,7 @@ describe("AC2: 503, 503, 200 -> connected, no user action", () => {
   });
 
   it("CONTROL: a final refusal (403) stops the loop; a 409 (not landed yet) keeps it going", async () => {
-    const refused = vi.fn().mockResolvedValue(res(403, { error: "Registration proof refused: x" }));
+    const refused = vi.fn().mockResolvedValue(res(403, { error: "Registration proof refused: the memo's signer is not this market's creator" }));
     const phase = await runKeeperRegistration({
       attempt: () => postKeeperRegistration(REQ, refused as unknown as typeof fetch),
       onStatus: () => undefined,
@@ -104,7 +111,7 @@ describe("re-review I-R2: 'locked to another price source' is final", () => {
   it("422 -> not retryable, the reason is the message", async () => {
     const f = vi.fn(async () => res(422, { error: "This market is already registered with a different price source." }));
     const a = await postKeeperRegistration(REQ, f as unknown as typeof fetch);
-    expect(a).toEqual({ registered: false, retryable: false, message: "This market is already registered with a different price source.", status: 422 });
+    expect(a).toEqual({ registered: false, retryable: false, transient: false, message: "This market is already registered with a different price source.", status: 422 });
   });
 });
 
@@ -140,5 +147,153 @@ describe("5xx is retried a bounded number of times, then 'failed' with calm copy
       sleep: async () => undefined,
     });
     expect(p2).toBe("ready");
+  });
+});
+
+describe("#3637: a final refusal is surfaced with its reason, never swallowed", () => {
+  const notKeeper = () => res(403, { error: "Market is not ready for the live price: oracle-not-keeper", code: "oracle-not-keeper" });
+
+  it("final 403 oracle-not-keeper -> failed status carrying final, the code and creator copy", async () => {
+    const f = vi.fn().mockResolvedValue(notKeeper());
+    const seen: Array<{ phase: string; message: string; final?: boolean; code?: string }> = [];
+    const phase = await runKeeperRegistration({
+      attempt: () => postKeeperRegistration(REQ, f as unknown as typeof fetch),
+      onStatus: (s) => seen.push(s),
+      sleep: async () => undefined,
+    });
+    expect(phase).toBe("failed");
+    expect(f).toHaveBeenCalledTimes(1);
+    const last = seen[seen.length - 1];
+    expect(last.phase).toBe("failed");
+    expect(last.final).toBe(true);
+    expect(last.code).toBe("oracle-not-keeper");
+    expect(last.message).toBe(KEEPER_REGISTER_COPY.oracleNotKeeper);
+    expect(last.message).not.toMatch(/oracle-not-keeper|connecting|try again in a moment/i);
+    expect(USER_FACING_REGISTRATION_REASONS).toContain(KEEPER_REGISTER_COPY.oracleNotKeeper);
+  });
+
+  it("#3637 B1: an unlisted 4xx is NOT final: retried, then a non-final failure that keeps Retry (never 'never')", async () => {
+    for (const [status, error] of [[400, "Slab account does not exist on-chain"], [400, "Invalid dexType"], [403, "Registration proof refused: no matching registration memo signed in the proof transaction"]] as const) {
+      const f = vi.fn().mockResolvedValue(res(status, { error }));
+      const seen: Array<{ phase: string; message: string; final?: boolean }> = [];
+      await runKeeperRegistration({ attempt: () => postKeeperRegistration(REQ, f as unknown as typeof fetch), onStatus: (s) => seen.push(s), sleep: async () => undefined });
+      expect(f).toHaveBeenCalledTimes(KEEPER_REGISTER_MAX_SERVER_RETRIES + 1);
+      expect(seen.every((s) => !s.final)).toBe(true);
+      const last = seen[seen.length - 1];
+      expect(last.phase).toBe("failed");
+      expect(last.message).toBe(KEEPER_REGISTER_COPY.generic);
+      expect(last.message).not.toMatch(/won't change that|will not show a price/i);
+    }
+  });
+
+  it("#3637 B1: a one-slot RPC lag ('Slab account does not exist') that clears is registered, not given up on", async () => {
+    const f = vi.fn().mockResolvedValueOnce(res(400, { error: "Slab account does not exist on-chain" })).mockResolvedValue(res(200, { registered: true }));
+    const phase = await runKeeperRegistration({ attempt: () => postKeeperRegistration(REQ, f as unknown as typeof fetch), onStatus: () => undefined, sleep: async () => undefined });
+    expect(phase).toBe("ready");
+  });
+
+  it("#3637 B1: the allowlist is exactly the permanent refusals", () => {
+    const f = (status: number, message: string, code?: string) => isFinalRegistrationRefusal({ status, message, code });
+    expect(f(403, "Market is not ready for the live price: oracle-not-keeper", "oracle-not-keeper")).toBe(true);
+    expect(f(403, "x", "per-creator-cap")).toBe(true);
+    expect(f(422, "This market is already registered with a different price source.")).toBe(true);
+    expect(f(403, "This market's live price was turned off by a maintainer.")).toBe(true);
+    for (const r of PERMANENT_PROOF_REFUSALS) expect(f(403, `Registration proof refused: ${r}`)).toBe(true);
+    expect(f(403, "Registration proof refused: no matching registration memo signed in the proof transaction")).toBe(false);
+    expect(f(409, "Registration proof refused: proof transaction not found")).toBe(false);
+    expect(f(400, "Slab account does not exist on-chain")).toBe(false);
+    expect(f(400, "Slab account is not a market of this deployment's program")).toBe(false);
+    expect(f(503, "x")).toBe(false);
+  });
+
+  it("the proof-refusal texts match lib/keeper-register-memo.ts", () => {
+    const src = readFileSync(join(__dirname, "../../lib/keeper-register-memo.ts"), "utf8");
+    for (const r of PERMANENT_PROOF_REFUSALS) expect(src).toContain(r);
+    expect(src).toContain("no matching registration memo signed in the proof transaction");
+  });
+
+  it("the final refusal line never says 'try again in a moment'", () => {
+    expect(KEEPER_REGISTER_COPY.refused).not.toMatch(/try again in a moment/i);
+  });
+
+  it("a 5xx keeps retrying: not final until the retry cap, then the retryable server-trouble line", async () => {
+    const seen: Array<{ phase: string; message: string; final?: boolean }> = [];
+    const f = vi.fn().mockResolvedValue(res(502, { error: "Bad Gateway" }));
+    await runKeeperRegistration({
+      attempt: () => postKeeperRegistration(REQ, f as unknown as typeof fetch),
+      onStatus: (s) => seen.push(s),
+      sleep: async () => undefined,
+    });
+    expect(f).toHaveBeenCalledTimes(KEEPER_REGISTER_MAX_SERVER_RETRIES + 1);
+    expect(seen.slice(0, -1).every((s) => s.phase === "connecting" && !s.final)).toBe(true);
+    expect(seen[seen.length - 1]).toMatchObject({ phase: "failed", message: KEEPER_REGISTER_COPY.serverTrouble });
+    expect(seen[seen.length - 1].final).toBeFalsy();
+  });
+
+  it("the slow copy is true: retries only run while the page is open", () => {
+    expect(KEEPER_REGISTER_COPY.slow).not.toMatch(/you can close this page/i);
+    expect(KEEPER_REGISTER_COPY.slow).toMatch(/keep this page open/i);
+    expect(KEEPER_REGISTER_COPY.slow).toMatch(/this browser/i);
+  });
+
+  it("no copy promises a refund or recovery of funds", () => {
+    for (const c of Object.values(KEEPER_REGISTER_COPY)) expect(c).not.toMatch(/refund|recover|get your .* back|contact the team/i);
+  });
+
+  it("a non-allow-listed reason maps to the retry line only while retryable, else the final line", () => {
+    expect(userFacingRegistrationReason("boom")).toBe(KEEPER_REGISTER_COPY.generic);
+    expect(userFacingRegistrationReason("boom", undefined, false)).toBe(KEEPER_REGISTER_COPY.refused);
+    expect(userFacingRegistrationReason("whatever", "oracle-not-keeper")).toBe(KEEPER_REGISTER_COPY.oracleNotKeeper);
+  });
+
+  it("a final refusal after retries of 5xx still ends final (a later 403 is not softened)", async () => {
+    const f = vi.fn().mockResolvedValueOnce(res(502, {})).mockResolvedValue(res(403, { error: "x", code: "oracle-not-keeper" }));
+    const seen: Array<{ phase: string; final?: boolean }> = [];
+    await runKeeperRegistration({ attempt: () => postKeeperRegistration(REQ, f as unknown as typeof fetch), onStatus: (s) => seen.push(s), sleep: async () => undefined });
+    expect(seen[seen.length - 1]).toMatchObject({ phase: "failed", final: true });
+  });
+
+  it("#3637: an attempt in flight when the loop is aborted (a manual retry ended it) never overwrites the status", async () => {
+    const ac = new AbortController();
+    const seen: string[] = [];
+    type Attempt = Awaited<ReturnType<typeof postKeeperRegistration>>;
+    let release: (v: Attempt) => void = () => undefined;
+    const blip = new Promise<Attempt>((r) => { release = r; });
+    const p = runKeeperRegistration({ attempt: () => blip, signal: ac.signal, onStatus: (s) => seen.push(s.phase), sleep: async () => undefined });
+    ac.abort();
+    release({ registered: false, retryable: true, message: "Failed to fetch" });
+    await p;
+    expect(seen).toEqual([]);
+  });
+
+  it("#3637: no creation tx on this device is a final failure state", () => {
+    expect(KEEPER_NO_PROOF_STATE).toMatchObject({ keeperPhase: "failed", keeperFinal: true, keeperMessage: KEEPER_REGISTER_COPY.noProof });
+  });
+});
+
+describe("#3637: markRegistrationRefused records a live final refusal", () => {
+  const store = () => {
+    const m = new Map<string, string>();
+    return { m, s: { get length() { return m.size; }, key: () => null, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) } };
+  };
+  it("writes the marker the resume pass writes, and never downgrades a registered market", async () => {
+    const { markRegistrationRefused, isRegistrationRefused } = await import("@/lib/keeper-register-client");
+    const a = store();
+    markRegistrationRefused("S", a.s);
+    expect(isRegistrationRefused("S", a.s)).toBe(true);
+    const b = store();
+    b.m.set("perc.keeperRegistered.S", "1");
+    markRegistrationRefused("S", b.s);
+    expect(b.m.get("perc.keeperRegistered.S")).toBe("1");
+  });
+});
+
+describe("#3637: isRegistrationRefused reads the resume pass's final marker", () => {
+  const mem = (v: string | null) => ({ length: 0, key: () => null, getItem: () => v, setItem: () => undefined });
+  it("only 'refused' counts (registered '1' and absent do not)", async () => {
+    const { isRegistrationRefused } = await import("@/lib/keeper-register-client");
+    expect(isRegistrationRefused("S", mem("refused"))).toBe(true);
+    expect(isRegistrationRefused("S", mem("1"))).toBe(false);
+    expect(isRegistrationRefused("S", mem(null))).toBe(false);
   });
 });

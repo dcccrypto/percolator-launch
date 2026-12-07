@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Connection, Keypair, PublicKey, SystemInstruction, SystemProgram, Transaction } from "@solana/web3.js";
 import { NextRequest } from "next/server";
+import { POST } from "@/app/api/mobile/create-market/route";
 import { IX_TAG } from "@percolatorct/sdk";
 import { __setDevnetV22ForTest } from "@/lib/v22/flag";
 import { assetSlotsForSlabLen } from "@/lib/create-market-args";
@@ -15,6 +16,8 @@ import { METAPLEX_TOKEN_METADATA_PROGRAM_ID_V22 } from "@/lib/v22/sdk";
 
 // The route's own 5 req/min limiter is not under test here.
 vi.mock("@/lib/create-market-rate-limit", () => ({ checkCreateMarketRateLimit: async () => ({ allowed: true, retryAfterSecs: 0 }), CREATE_MARKET_RATE_LIMIT: 5 }));
+// r7: the route now checks the market's underlying (mainnet_ca / pool) against mainnet; these tests are about tx building, not that check.
+vi.mock("@/lib/v22/stablecoin-resolve", () => ({ checkStablecoinUnderlying: async () => ({ ok: true }) }));
 
 const rent = (bytes: number) => (bytes + 128) * 5080;
 const originalNetwork = process.env.NEXT_PUBLIC_DEFAULT_NETWORK;
@@ -33,7 +36,6 @@ afterEach(() => {
 });
 
 async function post(extra: Record<string, unknown> = {}) {
-  const { POST } = await import("@/app/api/mobile/create-market/route");
   const res = await POST(
     new NextRequest("http://localhost/api/mobile/create-market", {
       method: "POST",
@@ -56,8 +58,8 @@ describe("flag ON", () => {
     const ixs = txs.flatMap((t) => t.instructions);
     const slab = ixs.filter((i) => i.programId.equals(SystemProgram.programId) && i.data.readUInt32LE(0) === 3).map((i) => SystemInstruction.decodeCreateWithSeed(i)).filter((c) => assetSlotsForSlabLen(c.space) !== null);
     expect(slab).toHaveLength(1);
-    expect(slab[0].space).toBe(4_059);
-    expect(slab[0].lamports).toBe(rent(4_059));
+    expect(slab[0].space).toBe(4_107);
+    expect(slab[0].lamports).toBe(rent(4_107));
     const init = ixs.find((i) => i.data.length === 219 && i.data[0] === IX_TAG.InitMarket)!;
     expect(decodeInitMarketData(init.data)!.maxPortfolioAssets).toBe(1);
     const tx4 = txs[txs.length - 1]!;

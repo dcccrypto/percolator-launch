@@ -80,6 +80,11 @@ export const V22LaunchOptions: FC<V22LaunchOptionsProps> = ({ value, onChange, p
         </ul>
       )}
       <p className="text-[11px] text-[var(--text-secondary)]" data-testid="v22-creator-seed">{V22_COPY.growth.creatorSeed}</p>
+      {/* Creator share disclosure (L5 FC-B2): the wizard always launches a fee-only pool, stated before signing. */}
+      <div className="space-y-0.5 text-[11px] text-[var(--text-secondary)]" data-testid="v22-creator-share">
+        <p data-testid="v22-creator-share-fee-only">{V22_COPY.stake.creatorShare.feeOnly}</p>
+      </div>
+      <p className="text-[11px] text-[var(--text-secondary)]" data-testid="v22-creator-vesting">{V22_COPY.stake.creatorShare.vesting}</p>
       {plan.protection && tierBounds && (
         <TierControls
           value={value.tiers ?? EMPTY_TIER_EDIT}

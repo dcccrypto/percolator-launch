@@ -9,6 +9,9 @@ import { getConfig } from "@/lib/config";
 import { isMoveFlowEnabled } from "@/lib/v21/move/flag";
 import { isV1CloseOnly } from "@/lib/v21/move/ids";
 import { WithdrawOnlyBadge } from "@/components/market/WithdrawOnlyBadge";
+import { MarketLifecycleBadge } from "@/components/market/MarketLifecycleBadge";
+import { useMarketLifecycles } from "@/hooks/useMarketLifecycles";
+import { LIFECYCLE_HINTS, LIFECYCLE_LABELS, LIFECYCLE_STATES, matchesLifecycleFilter, parseLifecycleFilter, type LifecycleFilter, type MarketLifecycleState } from "@/lib/v22/market-lifecycle";
 import { V1CloseOnlyBadge } from "@/components/move/V1CloseOnlyNotice";
 import { useEffect, useState, useMemo, useRef, Suspense } from "react";
 import type { Metadata } from "next";
@@ -19,7 +22,7 @@ import { numericToBigInt, openInterestOf, isSupabaseSentinel } from "@/lib/supab
 import { setMarketIdentity } from "@/lib/marketIdentityCache";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMarketDiscovery } from "@/hooks/useMarketDiscovery";
-import { computeMarketHealth, computeMarketHealthFromStats, sanitizeOnChainValue } from "@/lib/health";
+import { computeMarketHealth, computeMarketHealthFromStats, sanitizeOnChainValue, type HealthLevel } from "@/lib/health";
 import { HealthBadge, HEALTH_HEADER_TOOLTIP } from "@/components/market/HealthBadge";
 import { formatTokenAmount } from "@/lib/format";
 import type { Database } from "@/lib/database.types";
@@ -37,7 +40,6 @@ import { WatchButton } from "@/components/market/WatchButton";
 import { MarketHealthBadges } from "@/components/market/MarketHealthBadges";
 import { useMarketHealth } from "@/hooks/useMarketHealth";
 import { liveHealthLevel } from "@/lib/market-health-overlay";
-import { MAX_HEALTH_SLABS } from "@/lib/market-health";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { detectOracleMode, resolveMarketPriceE6, priceE6ToUsd, sanitizePriceE6, applyInvert } from "@/lib/oraclePrice";
 import { LiveRowPrice } from "@/components/market/LiveRowPrice";
@@ -52,6 +54,9 @@ import { isListedMarketRow, isOwnAwaitingPriceRow, isWithdrawOnlyMarket, MAX_SAN
  *  DB values (keeper bug, row injection, data corruption). 200x is well above any
  *  legitimate max leverage on Percolator devnet (MAX_LEVERAGE_X, lib/market-params.ts). */
 const MAX_DISPLAY_LEVERAGE = 200;
+
+/** Health levels where no new position can open: the phone card names these (N19). */
+const OPEN_REFUSED_LEVELS: ReadonlySet<HealthLevel> = new Set<HealthLevel>(["close-only", "needs-liquidity", "oracle-down"]);
 
 function formatNum(n: number | null | undefined): string {
   if (n === null || n === undefined) return "\u2014";
@@ -179,6 +184,8 @@ function MarketsPageInner() {
   // is opt-in via ?usd=false. A markets list of raw base-token quantities (25.0M
   // BONK next to 24.38 SOL) reads as garbage — USD is the sane default.
   const [showUsd, setShowUsd] = useState<boolean>(searchParams.get("usd") !== "false");
+  // Lifecycle filter (?state=): "all" lists every market except retired ones; a state lists just that state.
+  const [lifecycleFilter, setLifecycleFilter] = useState<LifecycleFilter>(parseLifecycleFilter(searchParams.get("state")));
   
   // P-MED-3: Pagination state for infinite scroll
   const [displayCount, setDisplayCount] = useState(20);
@@ -198,7 +205,8 @@ function MarketsPageInner() {
     if (debouncedSearch) params.set("q", debouncedSearch);
     if (sortBy !== "volume") params.set("sort", sortBy);
     if (!showUsd) params.set("usd", "false");
-    
+    if (lifecycleFilter !== "all") params.set("state", lifecycleFilter);
+
     // Mirror the filters into the address bar WITHOUT navigating. router.replace()
     // is an App Router soft-nav: it re-fetches the route's RSC payload, re-suspends
     // the page's <Suspense>, and remounts the whole list — so even guarded against
@@ -210,7 +218,7 @@ function MarketsPageInner() {
     const nextSearch = params.toString() ? `?${params.toString()}` : "";
     if (nextSearch === window.location.search) return;
     window.history.replaceState(null, "", nextSearch || "/markets");
-  }, [debouncedSearch, sortBy, showUsd]);
+  }, [debouncedSearch, sortBy, showUsd, lifecycleFilter]);
 
   const merged = useMemo<MergedMarket[]>(() => {
     const result: MergedMarket[] = [];
@@ -400,8 +408,26 @@ function MarketsPageInner() {
   // a display error from corrupted on-chain data. We clamp in the display layer.
   // MAX_SANE_PRICE_USD is defined at module level (shared with active-market filtering).
 
+  // P0b: v18 health (LP depleted / ADL close-only / payout haircut) for EVERY listed market, read
+  // before sorting: the Health sort ranks by it and the row badges show it. Choosing the set from
+  // the sorted, visible rows would loop: a demoted row leaves the set, loses its read and sorts
+  // back up. Keyed on a sorted string so a re-sort or a poll with the same markets never refetches.
+  // Lifecycle (live / stale / settling / settled / retired) read from the market accounts; unread = live (or retired when blocklisted).
+  const lifecycleSlabs = useMemo(() => activeMarkets.map((m) => m.slabAddress), [activeMarkets]);
+  const { lifecycles, ready: lifecycleReady } = useMarketLifecycles(lifecycleSlabs);
+  const lifecycleOf = (slab: string): MarketLifecycleState => lifecycles.get(slab)?.state ?? "live";
+  // The markets the current lifecycle filter lists (retired ones only when asked for). Counts and the list both start here.
+  const shownMarkets = useMemo(
+    () => activeMarkets.filter((m) => matchesLifecycleFilter(lifecycles.get(m.slabAddress)?.state ?? "live", lifecycleFilter)),
+    [activeMarkets, lifecycles, lifecycleFilter],
+  );
+
+  const healthSlabsKey = useMemo(() => activeMarkets.map((m) => m.slabAddress).sort().join(","), [activeMarkets]);
+  const healthSlabs = useMemo(() => (healthSlabsKey ? healthSlabsKey.split(",") : []), [healthSlabsKey]);
+  const { health: marketHealth } = useMarketHealth(healthSlabs);
+
   const filtered = useMemo(() => {
-    let list = activeMarkets;
+    let list = shownMarkets;
     // Text search — matches on-chain symbol, name, slab address, mint address,
     // OR Supabase market name/symbol (e.g. "BTC-PERP-1", "BTC") — fixes #1132
     // Fix #1146: address fields (slab/mint) are only searched when query is ≥8 chars
@@ -488,10 +514,13 @@ function MarketsPageInner() {
           // GH#1637: oracle-down sort rank — below Warning but above Empty.
           // GH#1643: Markets with valid oracle but c_tot=0 (health="empty") were ranking
           // after oracle-down markets because "empty"=4 > "oracle-down"=3. Fix: add a
-          // "empty-oracle-up" rank (3) for markets that have a working oracle but no capital.
+          // "empty-oracle-up" rank for markets that have a working oracle but no capital.
           // These have working oracle feeds so they should rank above oracle-down markets.
-          // New order: healthy=0 < caution=1 < warning=2 < empty-oracle-up=3 < oracle-down=4 < empty=5.
-          const order: Record<string, number> = { healthy: 0, caution: 1, warning: 2, "empty-oracle-up": 3, "oracle-down": 4, empty: 5 };
+          // N18: the live grades rank below warning, since no position can open there: needs-liquidity
+          // (funding fixes it) above empty-oracle-up, close-only (waits on the engine) below it.
+          // Order: healthy=0 < caution=1 < warning=2 < needs-liquidity=3 < empty-oracle-up=4
+          //   < close-only=5 < oracle-down=6 < empty=7.
+          const order: Record<string, number> = { healthy: 0, caution: 1, warning: 2, "needs-liquidity": 3, "empty-oracle-up": 4, "close-only": 5, "oracle-down": 6, empty: 7 };
           const numericOrNullForSort = (v: unknown): number | null => {
             if (v == null) return null;
             const n = Number(v);
@@ -549,14 +578,17 @@ function MarketsPageInner() {
           };
           // GH#1643: Markets with a working oracle but c_tot=0 should sort above oracle-down.
           // Use "empty-oracle-up" rank for empty markets that are NOT oracle-down.
-          const getEffectiveSortLevel = (m: MergedMarket, baseLevel: string): string => {
+          // N18: then the live grade the row badge shows (liveHealthLevel), so a market that refuses
+          // every open (LP depleted, ADL close-only) no longer sorts with the healthy ones.
+          const getEffectiveSortLevel = (m: MergedMarket, baseLevel: HealthLevel): string => {
             if (computeIsOracleDown(m)) return "oracle-down";
-            if (baseLevel === "empty") return "empty-oracle-up";
-            return baseLevel;
+            const level = liveHealthLevel(baseLevel, marketHealth[m.slabAddress]);
+            if (level === "empty") return "empty-oracle-up";
+            return level;
           };
           const levelA = getEffectiveSortLevel(a, ha.level);
           const levelB = getEffectiveSortLevel(b, hb.level);
-          return (order[levelA] ?? 5) - (order[levelB] ?? 5);
+          return (order[levelA] ?? 7) - (order[levelB] ?? 7);
         }
         case "recent": {
           // Sort by created_at descending; fall back to slab address if missing
@@ -580,7 +612,7 @@ function MarketsPageInner() {
     return list;
   // activeMarkets, not effectiveMarkets: it is what the list reads, and it also changes with the
   // wallet (a creator's own awaiting-price market), which effectiveMarkets does not.
-  }, [activeMarkets, debouncedSearch, sortBy, showUsd, tokenMetaMap, lotExps]);
+  }, [shownMarkets, debouncedSearch, sortBy, showUsd, tokenMetaMap, lotExps, marketHealth]);
 
   // P-MED-3: Progressive reveal + intersection observer backup
   // Auto-load items in batches via requestAnimationFrame for instant display.
@@ -637,13 +669,8 @@ function MarketsPageInner() {
   }, [debouncedSearch, sortBy]);
 
   const displayedMarkets = filtered.slice(0, displayCount);
-  // P0b: v18 health (LP depleted / payout haircut / resolved) for the visible rows.
-  const healthSlabs = useMemo(
-    () => displayedMarkets.slice(0, MAX_HEALTH_SLABS).map((m) => m.slabAddress),
-    [displayedMarkets],
-  );
-  const { health: marketHealth } = useMarketHealth(healthSlabs);
-  const loading = discoveryLoading || statsLoading;
+  // The first lifecycle read is part of loading: until it lands a retired market would flash in the list and ?state=stale would read as empty.
+  const loading = discoveryLoading || statsLoading || !lifecycleReady;
   const showDegradedBanner = Boolean(loadErrorMessage && !loading && filtered.length > 0);
 
   const clearSearch = () => {
@@ -748,9 +775,9 @@ function MarketsPageInner() {
               <span className="md:hidden ml-auto shrink-0 whitespace-nowrap text-sm font-semibold uppercase tracking-[0.08em] text-[var(--text)] tabular-nums" style={{ fontFamily: "var(--font-mono)" }}>
                 {loading
                   ? <>&hellip; MARKETS</>
-                  : (hasSearch) && filtered.length !== activeMarkets.length
-                    ? <>{filtered.length} / {activeMarkets.length} {activeMarkets.length !== 1 ? "MARKETS" : "MARKET"}</>
-                    : <>{activeMarkets.length} {activeMarkets.length !== 1 ? "MARKETS" : "MARKET"}</>}
+                  : (hasSearch) && filtered.length !== shownMarkets.length
+                    ? <>{filtered.length} / {shownMarkets.length} {shownMarkets.length !== 1 ? "MARKETS" : "MARKET"}</>
+                    : <>{shownMarkets.length} {shownMarkets.length !== 1 ? "MARKETS" : "MARKET"}</>}
               </span>
             </div>
           </div>
@@ -789,14 +816,36 @@ function MarketsPageInner() {
               </button>
             </div>
 
+            {/* Lifecycle filter: the default list leaves retired markets out; they are one click away. */}
+            {isDevnetV22Enabled() && (
+            <div className="flex gap-1 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] p-0.5 shrink-0" role="group" aria-label="Market state" data-testid="lifecycle-filter">
+              {(["all", ...LIFECYCLE_STATES] as const).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setLifecycleFilter(f)}
+                  title={f === "all" ? "Every market except retired ones." : LIFECYCLE_HINTS[f]}
+                  className={[
+                    "rounded-sm px-2.5 py-1.5 sm:py-1 text-[10px] font-bold uppercase tracking-[0.08em] transition-all duration-200 min-h-[36px] sm:min-h-[32px]",
+                    lifecycleFilter === f
+                      ? "bg-[var(--accent)]/10 text-[var(--accent)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text)]",
+                  ].join(" ")}
+                  aria-pressed={lifecycleFilter === f}
+                >
+                  {f === "all" ? "ALL" : LIFECYCLE_LABELS[f]}
+                </button>
+              ))}
+            </div>
+            )}
+
             {/* Results count — desktop only, in filter row */}
             <span className="hidden md:inline-block ml-auto text-xs font-semibold uppercase tracking-[0.08em] text-[var(--text)] shrink-0 whitespace-nowrap tabular-nums" style={{ fontFamily: "var(--font-mono)" }}>
               {/* Same as the mobile count: activeMarkets is empty until stats load, so not "0 MARKETS". */}
               {loading
                 ? "… MARKETS"
-                : (hasSearch) && filtered.length !== activeMarkets.length
-                  ? `${filtered.length} / ${activeMarkets.length} MARKETS`
-                  : `${activeMarkets.length} ${activeMarkets.length !== 1 ? "MARKETS" : "MARKET"}`}
+                : (hasSearch) && filtered.length !== shownMarkets.length
+                  ? `${filtered.length} / ${shownMarkets.length} MARKETS`
+                  : `${shownMarkets.length} ${shownMarkets.length !== 1 ? "MARKETS" : "MARKET"}`}
             </span>
           </div>
         </ScrollReveal>
@@ -828,7 +877,7 @@ function MarketsPageInner() {
               </div>
             ) : filtered.length === 0 ? (
             <div className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] p-16 text-center">
-              {hasSearch ? (
+              {hasSearch || lifecycleFilter !== "all" ? (
                 <>
                   <h3 className="text-2xl font-medium tracking-tight text-[var(--text)]" style={{ fontFamily: "var(--font-display)" }}>nothing here.</h3>
                   <p className="mt-1 text-sm text-[var(--text-secondary)]">try a different search or filter.</p>
@@ -1056,6 +1105,7 @@ function MarketsPageInner() {
                             <span className="truncate text-sm font-semibold text-[var(--text)]">{displaySymbol ? `${baseSymbol(displaySymbol)}/USD` : shortenAddress(m.slabAddress)}{awaitingOwnPrice.has(m.slabAddress) && <span className="ml-1.5 text-[9px] font-medium uppercase tracking-wider text-[var(--warning)]">awaiting live price</span>}</span>
                             {v1Label && <V1CloseOnlyBadge />}
                             {m.supabase && isWithdrawOnlyMarket(m.supabase) && <WithdrawOnlyBadge />}
+                            <MarketLifecycleBadge state={lifecycleOf(m.slabAddress)} />
                             <span className="shrink-0 text-sm tabular-nums text-[var(--text)]" style={{ fontFamily: "var(--font-jetbrains-mono)" }}>
                               <LiveRowPrice slab={m.slabAddress} fallback={lastPrice} />
                             </span>
@@ -1063,6 +1113,17 @@ function MarketsPageInner() {
                           <div className="truncate text-[11px] text-[var(--text-secondary)]" style={{ fontFamily: "var(--font-mono)" }}>
                             OI {oiDisplay} · Vol {volumeDisplay ?? "\u2014"} · up to {m.maxLeverage}×
                           </div>
+                          {/* N19: the desktop Health column is hidden on phones, yet the phone sort offers Health.
+                              A market that refuses new positions says so on the card. Caution and Low Liq
+                              don't change what a user can do (nearly every devnet market reads Low Liq);
+                              Empty from stats is weak evidence (reduced schema), and a real no-LP market
+                              reads Needs liquidity. The creator's own unpriced market already says
+                              "awaiting live price" by the symbol. */}
+                          {OPEN_REFUSED_LEVELS.has(effectiveHealth.level) && !awaitingOwnPrice.has(m.slabAddress) && (
+                            <div data-testid="market-card-health" className="mt-1">
+                              <HealthBadge level={effectiveHealth.level} />
+                            </div>
+                          )}
                         </div>
                         <span aria-hidden="true" className="shrink-0 text-[var(--text-secondary)]">›</span>
                       </div>
@@ -1087,6 +1148,7 @@ function MarketsPageInner() {
                           </span>
                           {v1Label && <V1CloseOnlyBadge />}
                             {m.supabase && isWithdrawOnlyMarket(m.supabase) && <WithdrawOnlyBadge />}
+                          <MarketLifecycleBadge state={lifecycleOf(m.slabAddress)} />
                           {awaitingOwnPrice.has(m.slabAddress) && (
                             <span data-testid="awaiting-live-price" className="shrink-0 border border-[var(--warning)]/30 bg-[var(--warning)]/[0.08] px-1.5 py-0.5 text-[8px] font-medium uppercase tracking-wider text-[var(--warning)]">awaiting live price</span>
                           )}

@@ -245,7 +245,7 @@ describe("resume helpers", () => {
 });
 void IX_TAG;
 
-import fs from "fs";
+import { readSource } from "../helpers/source-scan";
 import path from "path";
 import { applyRecoveredLaunch, canResumeLaunch, chainResumeRefusal, CHAIN_RESUME_MISMATCH_COPY, unboundResumeValues, type RecoveredLaunch } from "@/lib/launch-recovery";
 
@@ -293,14 +293,15 @@ describe("a chain-recovered resume pins the launch's parameters", () => {
     expect(applyRecoveredLaunch(live, null)).toBe(live);
   });
   it("the wizard routes every create() call through it", () => {
-    const src = fs.readFileSync(path.resolve(__dirname, "../../components/create/CreateMarketWizard.tsx"), "utf8");
+    const src = readSource(path.resolve(__dirname, "../../components/create/CreateMarketWizard.tsx"));
     expect(src).toContain("create(applySameBrowserPin(applyRecoveredLaunch(params, gate.resume), activeSameBrowserPin), resumeFromStep ?? undefined);");
     expect(src).toContain("create(applySameBrowserPin(applyRecoveredLaunch(params, gate.resume), activeSameBrowserPin), createState.step);");
     expect(src).toContain("restoreSlabAddress(resumeSlabParam);");
     // security review C: the resume belongs to one slab and one wallet, and is gated before every launch/retry
     expect(src).toContain("chainResumeRefusal(r, resumeSlab, walletB58)");
     expect(src).toContain("useChainResumeWalletGuard(walletB58, !!chainResume");
-    expect(src.match(/const gate = gateChainResume\(\);\n\s+if \(!gate\.ok\) return;/g)?.length).toBe(2);
+    // (`return false;` in launch(), which reports whether it started: #3623 follow-up)
+    expect(src.match(/const gate = gateChainResume\(\);\n\s+if \(!gate\.ok\) return( false)?;/g)?.length).toBe(2);
     // a local resume replaces any chain resume
     expect(src).toMatch(/setChainResume\(null\);\n\s+setChainResumeError\(null\);\n\s+\/\/ Set resumeFromStep so handleLaunch/);
   });

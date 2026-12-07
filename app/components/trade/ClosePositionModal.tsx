@@ -6,10 +6,23 @@ import gsap from "gsap";
 import { usePrefersReducedMotion } from "@/hooks/usePrefersReducedMotion";
 import { useLockBodyScroll } from "@/hooks/useLockBodyScroll";
 import { ClosePositionForm } from "@/components/trade/ClosePositionForm";
+import { useCloseFeeEstimate } from "@/hooks/useCloseFeeEstimate";
+import { useSpreadQuoter } from "@/hooks/useSpreadQuoter";
+import type { MarketLimits } from "@/hooks/useMarketLimits";
 
 interface ClosePositionModalProps {
   positionSize: bigint;
   entryPrice: bigint;
+  /** #3534: the risk entry the balance-after is valued from (see ClosePositionForm). Omitted = `entryPrice`. */
+  riskEntryPrice?: bigint;
+  /** r9: the busy-side fee paid when the position was opened (atoms, whole position); null / omitted = unknown. */
+  busyOpenFeeAtoms?: bigint | null;
+  /** r10: funding the position has paid so far (atoms, whole position, negative = received); null = unknown; omitted = not supplied. */
+  fundingPaidAtoms?: bigint | null;
+  /** Council r10 recheck: see ClosePositionForm. */
+  fundingLoading?: boolean;
+  /** r10: the market may charge a holding fee that the net result does not include. */
+  holdingFeeExcluded?: boolean;
   currentPrice: bigint;
   capital: bigint;
   /** Index asset symbol for position size (e.g. "SOL") */
@@ -24,6 +37,8 @@ interface ClosePositionModalProps {
   loading: boolean;
   /** B-3: Trading fee basis points — subtracted from Est. Account Balance After so the preview matches on-chain. */
   tradingFeeBps?: bigint;
+  /** #3726: the market's limits, when the caller already reads them (the dock); omitted = read here while open. */
+  marketLimits?: MarketLimits | null;
   /** GH#1842: Block submission when oracle price is stale or unavailable */
   oracleStale?: boolean;
   /** Price older than 60 s but the chain would accept the close — note only, never blocks. */
@@ -64,6 +79,11 @@ const FOCUSABLE_SELECTOR =
 export const ClosePositionModal: FC<ClosePositionModalProps> = ({
   positionSize,
   entryPrice,
+  riskEntryPrice,
+  busyOpenFeeAtoms,
+  fundingPaidAtoms,
+  fundingLoading,
+  holdingFeeExcluded,
   currentPrice,
   capital,
   symbol,
@@ -74,6 +94,7 @@ export const ClosePositionModal: FC<ClosePositionModalProps> = ({
   isLong,
   loading,
   tradingFeeBps,
+  marketLimits,
   oracleStale = false,
   oraclePriceBehind = false,
   priceAgeSecs = 0,
@@ -94,6 +115,10 @@ export const ClosePositionModal: FC<ClosePositionModalProps> = ({
   // Ref-based callback to prevent WS price ticks from replaying the GSAP animation
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
+  // #3726: the whole close fee for this market (every caller mounts the modal inside that market's SlabProvider).
+  const closeFeeBpsFor = useCloseFeeEstimate(positionSize, tradingFeeBps ?? 0n, currentPrice, marketLimits);
+  // M7: the matcher's spread / price impact for the close (the dialog is open, so read it now).
+  const spreadEstimateFor = useSpreadQuoter(true);
   // Mid-close the modal stays open: dismissing it unmounted the /portfolio flow and lost the
   // result (an error had nowhere to show). Cancel is already disabled while loading.
   const loadingRef = useRef(loading);
@@ -180,6 +205,12 @@ export const ClosePositionModal: FC<ClosePositionModalProps> = ({
           variant="modal"
           positionSize={positionSize}
           entryPrice={entryPrice}
+          riskEntryPrice={riskEntryPrice}
+          busyOpenFeeAtoms={busyOpenFeeAtoms}
+          fundingPaidAtoms={fundingPaidAtoms}
+          fundingLoading={fundingLoading}
+          holdingFeeExcluded={holdingFeeExcluded}
+          busyFeeMayApply={closeFeeBpsFor.busyFeeMayApply === true}
           currentPrice={currentPrice}
           capital={capital}
           symbol={symbol}
@@ -190,6 +221,8 @@ export const ClosePositionModal: FC<ClosePositionModalProps> = ({
           isLong={isLong}
           loading={loading}
           tradingFeeBps={tradingFeeBps}
+          closeFeeBpsFor={closeFeeBpsFor}
+          spreadEstimateFor={spreadEstimateFor}
           oracleStale={oracleStale}
           oraclePriceBehind={oraclePriceBehind}
           priceAgeSecs={priceAgeSecs}

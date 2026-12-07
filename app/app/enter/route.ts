@@ -72,7 +72,14 @@ async function handle(req: NextRequest, token: string | null, team: string | nul
 export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams;
   // "t" is what percolator.trade sends (main lib/playground-access.ts HANDOFF_PARAM).
-  return handle(req, q.get("t") ?? q.get("token") ?? q.get("h"), q.get("team"), q.get("judge"));
+  // The team and judge codes are POST-only: in a URL a code lands in history, logs and Referer.
+  // A GET carrying ?team= or ?judge= is refused outright (no cookie); it does not fall through to
+  // another door. The signed handoff token is short-lived and single-use, so it may stay on GET.
+  if (q.has("judge") || q.has("team")) {
+    console.warn("[playground/enter] refused (access code on GET)");
+    return finish(req, null);
+  }
+  return handle(req, q.get("t") ?? q.get("token") ?? q.get("h"), null);
 }
 
 export async function POST(req: NextRequest) {

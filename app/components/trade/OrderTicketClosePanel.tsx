@@ -9,6 +9,9 @@ import type { PublicKey } from "@solana/web3.js";
 import { useClosePosition } from "@/hooks/useClosePosition";
 import { useLivePrice } from "@/hooks/useLivePrice";
 import { ClosePositionForm } from "@/components/trade/ClosePositionForm";
+import { useCloseFeeEstimate } from "@/hooks/useCloseFeeEstimate";
+import { useSpreadQuoter } from "@/hooks/useSpreadQuoter";
+import type { MarketLimits } from "@/hooks/useMarketLimits";
 import { NFT_MENU_COPY } from "@/components/trade/PositionNftMenu";
 import { useNftWrappedPosition } from "@/hooks/useNftWrappedPosition";
 import { isMockMode } from "@/lib/mock-mode";
@@ -27,17 +30,33 @@ export interface OrderTicketClosePanelProps {
   accountPending?: boolean;
   /** Resolved entry price (E6), or 0n when UNKNOWN (#2660) — never the mark placeholder. */
   entryPriceE6: bigint;
+  /** #3534: the risk entry the close preview's balance-after is valued from. Omitted = `entryPriceE6`. */
+  riskEntryPriceE6?: bigint;
+  /** r9: the busy-side fee paid when the position was opened (atoms, whole position); null / omitted = unknown. */
+  busyOpenFeeAtoms?: bigint | null;
+  /** r10: funding the position has paid so far (atoms, whole position, negative = received); null = unknown; omitted = not supplied. */
+  fundingPaidAtoms?: bigint | null;
+  /** Council r10 recheck: see ClosePositionForm. */
+  fundingLoading?: boolean;
+  /** r10: the market may charge a holding fee that the net result does not include. */
+  holdingFeeExcluded?: boolean;
   capital: bigint;
   symbol: string;
   collateralSymbol: string;
   decimals: number;
   tradingFeeBps?: bigint;
+  /** #3726: the ticket's own market-limits read, reused for the close-fee estimate (no second read). */
+  marketLimits?: MarketLimits | null;
   /** Per-fill cap (matcherCaps.maxFillAbs), surfaced when a close batches. */
   maxFillAbs: bigint | null;
   /** The market's LP has no capital: a close cannot fill (mirrors PositionsDock). */
   lpUnderfunded: boolean;
   /** Engine lag beyond the app's own catch-up (UX WP-2 SH-3; mirrors PositionsDock); clears itself. */
   engineStale: boolean;
+  /** v2.2 band: the close the stale price would favour is refused (104) while the price walks to its target (mirrors PositionsDock). */
+  bandCloseHold?: boolean;
+  /** Estimated catch-up wait (ms) for the band market; null/absent = "usually a few minutes". */
+  catchUpMs?: number | null;
   /** Oracle unavailable/stale (already mock-mode aware) — blocks the close. */
   oracleBlocked: boolean;
   /** Price older than 60 s but the chain would still accept the close: show a calm note, do not block. */
@@ -76,14 +95,22 @@ export const OrderTicketClosePanel: FC<OrderTicketClosePanelProps> = ({
   lotExp = 0,
   accountPending = false,
   entryPriceE6,
+  riskEntryPriceE6,
+  busyOpenFeeAtoms,
+  fundingPaidAtoms,
+  fundingLoading,
+  holdingFeeExcluded,
   capital,
   symbol,
   collateralSymbol,
   decimals,
   tradingFeeBps,
+  marketLimits,
   maxFillAbs,
   lpUnderfunded,
-  engineStale,
+  engineStale: engineStaleProp,
+  bandCloseHold = false,
+  catchUpMs = null,
   oracleBlocked,
   oraclePriceBehind = false,
   priceAgeSecs = 0,
@@ -103,6 +130,9 @@ export const OrderTicketClosePanel: FC<OrderTicketClosePanelProps> = ({
   const hasValidMark = currentPriceE6 > 0n;
   const hasPosition = positionSize !== 0n;
   const isLong = positionSize > 0n;
+  // #3726: the whole close fee (base + the matcher's requested fee where the fee channel charges it).
+  const closeFeeBpsFor = useCloseFeeEstimate(positionSize, tradingFeeBps ?? 0n, currentPriceE6, marketLimits);
+  const spreadEstimateFor = useSpreadQuoter(true);
 
   // `positionSize` comes from useUserAccount, which only sees portfolios the
   // wallet OWNS. Wrapping a position as a Position NFT moves the portfolio's
@@ -191,6 +221,8 @@ export const OrderTicketClosePanel: FC<OrderTicketClosePanelProps> = ({
     );
   }
 
+  // The engine lag or the band hold: either way the close waits on the price catching up.
+  const engineStale = engineStaleProp || bandCloseHold;
   // Gates that block the close beyond the form's own loading/oracleStale: no
   // live mark (can't preview or fill), engine catching up past the app's own repair, or an LP with no
   // capital. Mirrors the labels/tooltips the old button used.
@@ -199,7 +231,7 @@ export const OrderTicketClosePanel: FC<OrderTicketClosePanelProps> = ({
   const submitTitle = !hasValidMark
     ? "Waiting for price data…"
     : engineStale
-      ? catchUpAvailableLine(null, "close")
+      ? catchUpAvailableLine(catchUpMs, "close")
       : lpUnderfunded
         ? "The LP has no capital, so a close cannot fill."
         : undefined;
@@ -211,6 +243,12 @@ export const OrderTicketClosePanel: FC<OrderTicketClosePanelProps> = ({
         positionSize={positionSize}
         lotExp={lotExp}
         entryPrice={entryPriceE6}
+        riskEntryPrice={riskEntryPriceE6}
+        busyOpenFeeAtoms={busyOpenFeeAtoms}
+        fundingPaidAtoms={fundingPaidAtoms}
+          fundingLoading={fundingLoading}
+        holdingFeeExcluded={holdingFeeExcluded}
+        busyFeeMayApply={closeFeeBpsFor.busyFeeMayApply === true}
         currentPrice={currentPriceE6}
         capital={capital}
         symbol={symbol}
@@ -220,8 +258,12 @@ export const OrderTicketClosePanel: FC<OrderTicketClosePanelProps> = ({
         isLong={isLong}
         loading={loading}
         tradingFeeBps={tradingFeeBps}
+        closeFeeBpsFor={closeFeeBpsFor}
+        spreadEstimateFor={spreadEstimateFor}
         oracleStale={oracleBlocked}
         oraclePriceBehind={oraclePriceBehind}
+        engineCatchingUp={engineStale}
+        catchUpMs={catchUpMs}
         priceAgeSecs={priceAgeSecs}
         settleMarkE6={settleMarkE6}
         error={error}

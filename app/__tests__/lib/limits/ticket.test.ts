@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** deriveTicketLimits: every ticket decision (clamp, halt, same-owner, quote, step-down). */
 import { describe, it, expect } from "vitest";
-import { deriveTicketLimits, sizeQToInput } from "@/lib/limits/ticket";
+import { deriveTicketLimits, maxFillWithHeadroomQ, sizeQToInput } from "@/lib/limits/ticket";
 import { marketLimits, OWNER_A, OWNER_LP } from "./fixtures";
 
 const input = (over: Partial<Parameters<typeof deriveTicketLimits>[0]> = {}) => ({
@@ -93,5 +93,44 @@ describe("sizeQToInput", () => {
     expect(sizeQToInput(600_000_000n, "token", 1_000_000n)).toBe("600");
     expect(sizeQToInput(1_234_567n, "token", 1_000_000n)).toBe("1.234567");
     expect(sizeQToInput(1_234_567n, "usd", 2_000_000n)).toBe("2.46");
+  });
+
+  // GO1106 verify (low): "Use 1 lot" in dollar mode filled $65.47 for a $65.4712 lot, which is still under one lot.
+  it("Use 1 lot (USD, rounded up): the filled dollars re-read as at least one lot", () => {
+    const LOT = 1_000_000n; // POS_SCALE_V22: one lot in q
+    const lotPriceE6 = 65_471_200n; // $65.4712 per lot
+    expect(sizeQToInput(LOT, "usd", lotPriceE6)).toBe("65.47"); // the default (max clamp) still floors
+    const up = sizeQToInput(LOT, "usd", lotPriceE6, 0, "up");
+    expect(up).toBe("65.48");
+    const usdAtoms = BigInt(up.replace(".", "")) * 10_000n;
+    expect((usdAtoms * 1_000_000n) / lotPriceE6).toBeGreaterThanOrEqual(LOT);
+    // An exact-cent notional is not bumped a cent.
+    expect(sizeQToInput(LOT, "usd", 65_470_000n, 0, "up")).toBe("65.47");
+    // Token mode is exact either way.
+    expect(sizeQToInput(LOT, "token", lotPriceE6, 0, "up")).toBe("1");
+  });
+});
+
+describe("r9 MED-2: maxFillWithHeadroomQ never takes headroom below the closing size", () => {
+  it("token units: no closing size keeps the headroom; a Max equal to the close fills the exact close", () => {
+    expect(maxFillWithHeadroomQ(5_000_000n, "token", 1_000_000n)).toBe(4_987_499n);
+    expect(maxFillWithHeadroomQ(234_000n, "token", 1_000_000n, 234_000n)).toBe(234_000n);
+  });
+  it("token units: past the close (a flip) the headroom comes off only the part above it, never below the close", () => {
+    const q = maxFillWithHeadroomQ(5_000_000n, "token", 1_000_000n, 4_999_000n);
+    expect(q).toBe(4_999_000n);
+    const q2 = maxFillWithHeadroomQ(5_000_000n, "token", 1_000_000n, 1_000_000n);
+    expect(q2).toBe(4_987_499n);
+  });
+  it("usd units: a Max equal to the close fills the exact close", () => {
+    expect(maxFillWithHeadroomQ(234_000_000n, "usd", 1_000_000n, 234_000_000n)).toBe(234_000_000n);
+    expect(maxFillWithHeadroomQ(234_000_000n, "usd", 1_000_000n)).toBeLessThan(234_000_000n);
+  });
+  it("lot market: 100 lots closing fills 100 lots, not 99", () => {
+    expect(maxFillWithHeadroomQ(100n, "token", 1_000_000n)).toBe(99n);
+    expect(maxFillWithHeadroomQ(100n, "token", 1_000_000n, 100n)).toBe(100n);
+  });
+  it("a closing size above Max never raises the fill above Max", () => {
+    expect(maxFillWithHeadroomQ(100n, "token", 1_000_000n, 500n)).toBe(100n);
   });
 });

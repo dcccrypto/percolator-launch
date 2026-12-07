@@ -19,6 +19,8 @@
 // the rate-limiting, blocklist, redirect, and CSP-nonce guarantees are intact.
 // NOTE: `proxy.ts` must export a `proxy` (or default) function; a route-segment
 // `export const runtime = ...` is NOT allowed (proxy is always Node.js).
+import { priceWsConnectSrc } from "@/lib/price-ws-csp";
+import { resolveServerPriceWsUrl } from "@/lib/price-ws-url";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { Redis } from "@upstash/redis";
@@ -588,11 +590,18 @@ export async function middleware(request: NextRequest) {
   // this drops the nonce defense-in-depth layer, a deliberate trade for the
   // devnet playground's load speed. No per-request nonce → HTML is cacheable.
   const response = NextResponse.next();
-  addSecurityHeaders(response);
+  // The TradingView library's files carry their own, stricter CSP from next.config.ts (TV_FRAME_CSP:
+  // connect-src 'self', frame-ancestors 'self', data: fonts). A header set here would replace it, so
+  // leave CSP to next.config for that folder and add the rest.
+  addSecurityHeaders(response, undefined, { skipCsp: isChartingLibraryPath(request.nextUrl.pathname) });
   return response;
 }
 
-function addSecurityHeaders(response: NextResponse, nonce?: string) {
+function isChartingLibraryPath(pathname: string): boolean {
+  return pathname.startsWith("/charting_library/");
+}
+
+function addSecurityHeaders(response: NextResponse, nonce?: string, opts: { skipCsp?: boolean } = {}) {
   // CSP with nonce-based inline script protection
   // - 'unsafe-eval' REMOVED (issue #633): audited all 241 production chunks — zero eval(),
   //   new Function(), or string-arg setTimeout calls found. Wallet adapters (Phantom, Solflare)
@@ -615,6 +624,10 @@ function addSecurityHeaders(response: NextResponse, nonce?: string) {
   // on-chain seed only, with no other visible symptom). Dev-only, gated the
   // same way as devEval above — never present in a production CSP.
   const devLocalWs = isDev ? "ws://localhost:* http://localhost:* " : "";
+  // The configured price-WS origin itself (exact host only; lib/price-ws-csp.ts), resolved per request the same way
+  // /api/runtime-config resolves it for the browser (PRICE_WS_URL, else NEXT_PUBLIC_WS_URL; lib/price-ws-url.ts).
+  // Built from the same predicate's output (lib/price-ws-csp.ts): served ⇔ allowed. Production: wss:// only.
+  const priceWs = priceWsConnectSrc(resolveServerPriceWsUrl(process.env), { allowLocalWs: process.env.NODE_ENV !== "production" });
   const csp = [
     "default-src 'self'",
     // challenges.cloudflare.com: Turnstile widget script (api.js). Loaded
@@ -636,7 +649,7 @@ function addSecurityHeaders(response: NextResponse, nonce?: string) {
     // challenges.cloudflare.com is appended for the Turnstile widget's
     // XHR back-channel (telemetry + challenge-state checks). Same
     // origin as the script load.
-    `connect-src 'self' https://privy.percolator.trade wss://privy.percolator.trade ${devLocalWs}https://*.solana.com wss://*.solana.com https://*.supabase.co wss://*.supabase.co https://*.vercel-insights.com https://api.coingecko.com https://api.geckoterminal.com https://*.helius-rpc.com wss://*.helius-rpc.com https://api.dexscreener.com https://*.up.railway.app wss://*.up.railway.app https://lite.jup.ag https://token.jup.ag https://tokens.jup.ag https://auth.privy.io https://embedded-wallets.privy.io https://*.privy.systems https://*.rpc.privy.systems https://explorer-api.walletconnect.com wss://relay.walletconnect.com wss://relay.walletconnect.org wss://www.walletlink.org https://challenges.cloudflare.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://cloudflareinsights.com blob:`,
+    `connect-src 'self' https://privy.percolator.trade wss://privy.percolator.trade ${devLocalWs}${priceWs}https://*.solana.com wss://*.solana.com https://*.supabase.co wss://*.supabase.co https://*.vercel-insights.com https://api.coingecko.com https://api.geckoterminal.com https://*.helius-rpc.com wss://*.helius-rpc.com https://api.dexscreener.com https://*.up.railway.app wss://*.up.railway.app https://lite.jup.ag https://token.jup.ag https://tokens.jup.ag https://auth.privy.io https://embedded-wallets.privy.io https://*.privy.systems https://*.rpc.privy.systems https://explorer-api.walletconnect.com wss://relay.walletconnect.com wss://relay.walletconnect.org wss://www.walletlink.org https://challenges.cloudflare.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://cloudflareinsights.com blob:`,
     // Removed https://*.vercel.app wildcard (issue #635) — no legitimate use case for embedding
     // arbitrary Vercel-hosted content in iframes. frame-src controls outbound iframe embedding.
     // challenges.cloudflare.com is the iframe origin the Turnstile widget
@@ -652,7 +665,7 @@ function addSecurityHeaders(response: NextResponse, nonce?: string) {
     "base-uri 'self'",
   ].join("; ");
 
-  response.headers.set("Content-Security-Policy", csp);
+  if (!opts.skipCsp) response.headers.set("Content-Security-Policy", csp);
   // HSTS: enforce HTTPS for 2 years, include subdomains, allow preload list submission.
   // Vercel may add this at the edge, but explicit is defense-in-depth.
   response.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
@@ -667,13 +680,14 @@ function addSecurityHeaders(response: NextResponse, nonce?: string) {
 
 export const config = {
   matcher: [
-    // Image-extension skip is TOP-LEVEL only ([^/]+): a nested /trade/x.png used
-    // to skip middleware entirely and would render the [slab] page shell past
-    // the playground gate. public/ asset folders are skipped by name instead.
-    // charting_library/ + tv-theme/: the TradingView library's ~2,300 static
-    // files and our theme CSS for it (the chart iframe loads them) — no gate
-    // redirect inside the iframe, no per-asset middleware cost. Their headers
-    // (CSP for the iframe document, caching) come from next.config.ts.
-    "/((?!_next/static|_next/image|favicon.ico|images/|icons/|audio/|token-metadata/|charting_library/|tv-theme/|[^/]+\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    // Only build output that is public by construction skips the proxy: /_next/static/ and the
+    // exact /_next/image. There are no extension or public-folder skips: every other path (public/
+    // assets, /favicon.ico, /x.txt, /.well-known/*, /_vercel/*) reaches the gate, which exempts an
+    // explicit list of exact paths (lib/playground-gate.ts).
+    // Council r4 R3-12: the /_next/static/ skip applies only when the rest of the path has no
+    // dot-segment / encoded dot-slash / backslash, so `/_next/static/../trade` is NOT skipped.
+    // Council r5 #6: `_next/image$` is anchored and the directory skip needs its trailing slash, so
+    // `/_next/image/x` and `/_next/staticx` reach the gate.
+    "/((?!_next/static/(?!.*(?:\\.\\.|%2[eEfF]|%5[cC]|\\\\))|_next/image$).*)",
   ],
 };

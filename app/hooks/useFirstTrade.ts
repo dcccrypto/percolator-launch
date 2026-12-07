@@ -41,12 +41,15 @@ import {
 import { invalidatePortfolio } from "@/lib/portfolio-invalidation";
 import { measureFill, recordFillResult } from "@/lib/limits/fill-check";
 import { recordFeeRaise, type FeeRaise } from "@/lib/v22/fee-raise-note";
-import { measurePositionChange, readBeforeTrade, recordPositionChange } from "@/lib/position-change";
+import { measurePositionChange, readBeforeTradeFull, recordPositionChange } from "@/lib/position-change";
+import { newPortfolioFundingMemoIx, openFundingMemoIx, sendWithFundingMemo } from "@/lib/funding-memo";
 import { signedPositionForAsset } from "@/lib/limits/decode";
 import { readU64LE } from "@/lib/u64le";
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
-import { fetchTradeFeeBps, sendWithUtilFeeRetry } from "@/lib/limits/trade-fee-resolve";
+import { fetchTradeFeeBps, sendWithConfirmedFeeCap } from "@/lib/limits/trade-fee-resolve";
+import { BusyFeeRoseError, assertBusyFeeNotRisen, readFreshBusyFeeBps, type BusyGuard } from "@/lib/v22/fresh-busy-fee";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
+import { levGuardExists } from "@/lib/v22/lev-guard";
 import { marketAssetSlots } from "@/lib/v22/trade-refresh";
 import { planTradeRefresh, sendMultiAssetOrder, sendWithRefreshRetry } from "@/lib/v22/trade-refresh-wire";
 import type { MultiAssetSendKind } from "@/lib/v22/trade-refresh";
@@ -89,6 +92,10 @@ export interface FundAndTradeParams {
   depositAtoms: bigint;
   limitPriceE6: bigint;
   feeBps?: bigint;
+  /** Council r9 Attacker A: the order came through the confirm screen: a 98 is one refusal asking for a new review, never a silent raise. */
+  confirmedFeeCap?: boolean;
+  /** Delta review MED-A: the confirmed busy-side rate; re-read fresh right before the wallet opens, refused (nothing signed) if now higher. */
+  busyGuard?: BusyGuard;
   /** "12.50 USDC" for the deposit-failure line. */
   amountLabel: string;
   /** The id race happened: the UI labels the extra prompt. */
@@ -172,8 +179,21 @@ export function useFirstTrade(slabAddress: string) {
         // Q-1 (v2.2 QA): sign the SDK rule (base + worst-case matcher fee + 5, capped at the market
         // maximum; lib/limits/trade-fee-resolve.ts), else Custom 9 on the first fill. Flag off: unchanged.
         let feeBps = isDevnetV22Enabled()
-          ? await fetchTradeFeeBps(connection, market, lp.matcherCtx, { fallback: p.feeBps ?? wrapperConfigV17?.tradeFeeBps })
+          ? await fetchTradeFeeBps(connection, market, lp.matcherCtx, {
+              fallback: p.feeBps ?? wrapperConfigV17?.tradeFeeBps,
+              // Council r9 recheck NEW-1: room for the confirmed busy-side rate (0 = the old cap exactly).
+              ...(p.confirmedFeeCap && p.busyGuard ? { confirmedUtilFeeBps: p.busyGuard.confirmedBusyFeeBps } : {}),
+              // Owner decision 3 (round 10): a confirmed order never signs on fee terms it could not read (refused before the wallet).
+              ...(p.busyGuard ? { strict: true, fallbackIncludesBusy: p.feeBps !== undefined } : {}),
+            })
           : p.feeBps;
+        // Delta review MED-A: after a 98 on a confirmed order, say "busy-side fee rose" only if a fresh read shows it did.
+        const explainBusy = p.busyGuard
+          ? async (): Promise<Error | null> => {
+              const fresh = await readFreshBusyFeeBps(connection, programId, market, p.busyGuard as BusyGuard);
+              return fresh !== null && fresh > (p.busyGuard as BusyGuard).confirmedBusyFeeBps ? new BusyFeeRoseError(fresh) : null;
+            }
+          : undefined;
         // v2.2 QA U-2: on a 98 the body is rebuilt ONCE with the cap that covers the utilisation fee (sendWithUtilFeeRetry).
         let feeRaise: FeeRaise | null = null;
         const raiseFee = async (): Promise<void> => {
@@ -189,9 +209,11 @@ export function useFirstTrade(slabAddress: string) {
           market,
           catchUp: { portfolio: lp.accountB, oracleTail: crankOracleTail(pythCrankAccount(mktConfig, wrapperConfigV17?.oracleMode)) },
         };
+        // v2.2 leverage guard (tag 124): appended to the TradeCpi when the market has its guard account (else the open fails 132).
+        const levGuard = isDevnetV22Enabled() ? await levGuardExists(connection, programId, market) : false;
         const ixp = (portfolio: PublicKey): FirstTradeIxParams => ({
           programId, owner, market, portfolio, userAta, vaultTokenAta, depositAtoms: p.depositAtoms,
-          lp, lpId, marketId, size: p.size, limitPriceE6: p.limitPriceE6, feeBps, marketTradeFeeBps: wrapperConfigV17?.tradeFeeBps,
+          lp, lpId, marketId, size: p.size, limitPriceE6: p.limitPriceE6, feeBps, marketTradeFeeBps: wrapperConfigV17?.tradeFeeBps, levGuard,
         });
         // A confirmed TradeCpi is not proof the requested size filled: the matcher clips an
         // order to the LP's inventory room and the trade still returns Ok (a $100 order into a
@@ -204,7 +226,7 @@ export function useFirstTrade(slabAddress: string) {
 
         // v2.2 QA U-1 / R-1 / Q-7b (lib/v22/trade-refresh.ts): the multi-asset refresh shape when the LP or the taker
         // holds >= 3 legs, and the stale peers' refresh cranks in the SAME tx when the order is refused 121.
-        const sendRefreshed = async (body: TransactionInstruction[], takerPortfolio: PublicKey | null, o: { signers?: Keypair[]; cap: number }): Promise<string> => {
+        const sendRefreshedBody = async (body: TransactionInstruction[], takerPortfolio: PublicKey | null, o: { signers?: Keypair[]; cap: number }): Promise<string> => {
           // `kind` (multi-asset markets): a refresh tx or an order carrying cranks may need up to the 1.4M maximum and
           // never gets the self-heal catch-up crank in front; the order alone keeps today's cap and self-heal. Only the
           // order carries the new portfolio's keypair signer (a refresh tx has no account to create).
@@ -215,6 +237,7 @@ export function useFirstTrade(slabAddress: string) {
               computeUnitsFromSim: { cap: kind === "order" ? o.cap : MAX_TX_COMPUTE_UNITS },
               onProgress: p.onConfirming,
               ...(kind === "order" ? { selfHeal } : {}),
+              ...(p.busyGuard ? { preSignCheck: () => assertBusyFeeNotRisen(p.busyGuard, () => readFreshBusyFeeBps(connection, programId, market, p.busyGuard as BusyGuard)) } : {}),
             });
           if (!isDevnetV22Enabled() || !slabRaw) return send(body);
           const multiAsset = (marketAssetSlots(slabRaw) ?? 1) > 1;
@@ -245,6 +268,14 @@ export function useFirstTrade(slabAddress: string) {
           }
         };
 
+        // Council r10 recheck D1: an open from flat carries the funding counter in a memo (lib/funding-memo.ts). It goes INTO the order body, so
+        // the 121 peer refresh and the multi-asset shapes (which rebuild the order from the body) keep it. Only when it fits; a too-large
+        // transaction is sent once more without it.
+        const sendRefreshed = (body: TransactionInstruction[], takerPortfolio: PublicKey | null, o: { signers?: Keypair[]; cap: number; memo?: TransactionInstruction | null }): Promise<string> =>
+          isDevnetV22Enabled() && slabRaw
+            ? sendWithFundingMemo(body, o.memo ?? null, (b) => sendRefreshedBody(b, takerPortfolio, o), owner)
+            : sendRefreshedBody(body, takerPortfolio, o);
+
         // ── Returning user: the account exists — [Deposit, Trade] in ONE tx (1 prompt). ──
         const existing = await findV17Portfolio(connection, programId, market, owner);
         if (existing) {
@@ -252,15 +283,17 @@ export function useFirstTrade(slabAddress: string) {
           // #3314: the ADL-effective position before the trade, for the saved entry (as useTrade).
           // Without it an add or flip through a bundled deposit left OrderTicket nothing to measure:
           // it cleared the entry and saved none, so Entry / PnL fell back to "--" or an estimate.
-          const beforeEffectiveQ = readBeforeTrade(connection, existing, market);
+          const beforeFull = readBeforeTradeFull(connection, existing, market).catch(() => null);
+          const beforeEffectiveQ = beforeFull.then((r) => (r === null ? null : r.q));
+          const memo = openFundingMemoIx(await beforeFull);
           // The position BEFORE the trade, for the fill measurement (null = unread -> "unknown").
           const beforeInfo = await connection.getAccountInfo(existing, "confirmed").catch(() => null);
           const beforeQ = beforeInfo ? signedPositionForAsset(new Uint8Array(beforeInfo.data), 0, marketId) : null;
           const signature = await withPresignWait(() =>
-            sendWithUtilFeeRetry(async (raised) => {
+            sendWithConfirmedFeeCap(async (raised) => {
               if (raised) await raiseFee();
-              return sendRefreshed(buildFundAndTradeIxs(ixp(existing), { portfolioId: id.portfolioId, sequence: id.matcherSequence, positionEpoch: id.positionEpoch }), existing, { cap: FUND_AND_TRADE_CU_CAP });
-            }),
+              return sendRefreshed(buildFundAndTradeIxs(ixp(existing), { portfolioId: id.portfolioId, sequence: id.matcherSequence, positionEpoch: id.positionEpoch }), existing, { cap: FUND_AND_TRADE_CU_CAP, memo });
+            }, p.confirmedFeeCap === true, explainBusy),
           );
           recordFeeRaise(signature, feeRaise);
           recordPositionChange(
@@ -290,10 +323,10 @@ export function useFirstTrade(slabAddress: string) {
           ];
           try {
             const signature = await withPresignWait(() =>
-              sendWithUtilFeeRetry(async (raised) => {
+              sendWithConfirmedFeeCap(async (raised) => {
                 if (raised) await raiseFee();
-                return sendRefreshed(buildIxs(), null, { signers: [kp], cap: FIRST_TRADE_CU_CAP });
-              }),
+                return sendRefreshed(buildIxs(), null, { signers: [kp], cap: FIRST_TRADE_CU_CAP, memo: newPortfolioFundingMemoIx() });
+              }, p.confirmedFeeCap === true, explainBusy),
             );
             // A brand-new portfolio holds no position before this transaction.
             recordFeeRaise(signature, feeRaise);

@@ -16,6 +16,7 @@ import type { Connection, PublicKey } from "@solana/web3.js";
 import { decodeAssetRiskLimits, decodeMarketEngineView, decodeMatcherCtx } from "./decode";
 import { decodeGrowthRecord } from "@/lib/v21/growth-market";
 import { utilFeeMaxEffectiveBps } from "@/lib/v22/sdk/records/growth-v19";
+import { BusyFeeUnreadableError, withTimeout } from "@/lib/v22/busy-fee-unreadable";
 import { computeTradeFeeBpsToSignV22, type TradeFeeInputsV22, type TradeFeeToSignV22 } from "@/lib/v22/sdk/v22-trade-fee";
 
 /** The SDK's `TradeFeeInputsV22`, read with the app decoders. null = the market bytes are not decodable. */
@@ -41,14 +42,18 @@ export function utilFeeMaxBpsOf(marketData: Uint8Array, assetIndex = 0): number 
 }
 
 /** Pure: the SDK rule on raw bytes. null when the market cannot be decoded or its base exceeds its maximum. */
-export function resolveTradeFeeBps(i: { marketData: Uint8Array; matcherCtxData: Uint8Array | null; assetIndex?: number; withUtilMax?: boolean }): TradeFeeToSignV22 | null {
+export function resolveTradeFeeBps(i: { marketData: Uint8Array; matcherCtxData: Uint8Array | null; assetIndex?: number; withUtilMax?: boolean; confirmedUtilFeeBps?: bigint }): TradeFeeToSignV22 | null {
   const inputs = readTradeFeeInputsApp(i.marketData, i.assetIndex ?? 0, i.matcherCtxData);
   if (!inputs) return null;
   try {
     // v2.2 QA U-2: after a 98 the cap also covers the asset's utilisation fee at its maximum (the growth record's
     // util_fee_max; 0 when growth is off). The fill still charges only base + the matcher's request + the fee for THIS
     // fill (wrapper RC 6c078a0e handle_trade_cpi: `base + requested + util <= fee_bps` and `<= max_trading_fee_bps`).
-    const utilFeeBps = i.withUtilMax ? utilFeeMaxBpsOf(i.marketData, i.assetIndex ?? 0) : 0;
+    // Council r9 recheck NEW-1: a CONFIRMED order signs room for the busy-side rate the trader confirmed (not the util max a silent raise would
+    // use): base + worst-case matcher + that rate + margin, still bounded by the market's max_trading_fee_bps. With a rate of 0 this is exactly
+    // the old cap.
+    const confirmed = i.confirmedUtilFeeBps !== undefined && i.confirmedUtilFeeBps > 0n ? Number(i.confirmedUtilFeeBps) : 0;
+    const utilFeeBps = i.withUtilMax ? utilFeeMaxBpsOf(i.marketData, i.assetIndex ?? 0) : confirmed;
     return computeTradeFeeBpsToSignV22(inputs, utilFeeBps > 0 ? { utilFeeBps } : {});
   } catch {
     return null;
@@ -56,23 +61,58 @@ export function resolveTradeFeeBps(i: { marketData: Uint8Array; matcherCtxData: 
 }
 
 /**
- * Reads the market + matcher context and returns the fee to sign (the SDK rule). Read / decode failure =>
- * `fallback` (the legacy base fee) so a flaky RPC never blocks a trade the pre-sign simulation would accept.
+ * Reads the market + matcher context and returns the fee to sign (the SDK rule).
+ *
+ * Fail closed for a confirmed order (round 10, owner decision 3): with `strict` (set for every order that came through the confirm
+ * screen) an RPC error, a missing market account or an unreadable market is retried once and then thrown as BusyFeeUnreadableError, so an
+ * order is never signed on fee terms the app could not read. The legacy fallback (the base fee, or the ticket's cap) is only for callers
+ * without a confirm screen (closes, the util-max rebuild), which pay no busy-side fee and are still checked by the pre-sign simulation.
  */
 export async function fetchTradeFeeBps(
   connection: Pick<Connection, "getMultipleAccountsInfo">,
   market: PublicKey,
   matcherCtx: PublicKey,
-  p: { fallback?: bigint; assetIndex?: number; withUtilMax?: boolean },
+  p: {
+    fallback?: bigint;
+    assetIndex?: number;
+    withUtilMax?: boolean;
+    confirmedUtilFeeBps?: bigint;
+    /** The fallback is the ticket's `feeCapToSign`, which already includes the quoted busy fee: the confirmed busy rate is not added again. */
+    fallbackIncludesBusy?: boolean;
+    /** Fail closed: never fall back; an unreadable market refuses the order. */
+    strict?: boolean;
+  },
 ): Promise<bigint | undefined> {
-  try {
-    const [m, c] = await connection.getMultipleAccountsInfo([market, matcherCtx], "confirmed");
-    if (!m) return p.fallback;
-    const r = resolveTradeFeeBps({ marketData: new Uint8Array(m.data), matcherCtxData: c ? new Uint8Array(c.data) : null, assetIndex: p.assetIndex, withUtilMax: p.withUtilMax });
-    return r ? r.feeBps : p.fallback;
-  } catch {
-    return p.fallback;
+  let maxKnown: bigint | undefined;
+  const attempts = p.strict ? 2 : 1;
+  let cause: unknown;
+  for (let i = 0; i < attempts; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 300));
+    try {
+      const [m, c] = await withTimeout(() => connection.getMultipleAccountsInfo([market, matcherCtx], "confirmed"), 4_000);
+      if (!m) { cause = new Error("market account missing"); continue; }
+      const marketData = new Uint8Array(m.data);
+      maxKnown = decodeMarketEngineView(marketData, p.assetIndex ?? 0)?.maxTradingFeeBps;
+      const r = resolveTradeFeeBps({ marketData, matcherCtxData: c ? new Uint8Array(c.data) : null, assetIndex: p.assetIndex, withUtilMax: p.withUtilMax, confirmedUtilFeeBps: p.confirmedUtilFeeBps });
+      if (r) return r.feeBps;
+      cause = new Error("market bytes not readable");
+    } catch (e) {
+      cause = e;
+    }
   }
+  if (p.strict) throw new BusyFeeUnreadableError(cause);
+  return withConfirmedBusy(p.fallback, p.confirmedUtilFeeBps, p.fallbackIncludesBusy === true, maxKnown);
+}
+
+/**
+ * The fallback (no readable market) plus the confirmed busy-side rate, so an unreadable market still leaves room for it. Round 10 (r9 #3814
+ * LOW-1): the rate is added only when the fallback is the wrapper's base fee; the ticket's cap already includes the quoted busy fee, so adding
+ * it again counted it twice. The result never exceeds the market's maximum when that is known.
+ */
+export function withConfirmedBusy(fallback: bigint | undefined, busy: bigint | undefined, fallbackIncludesBusy = false, max?: bigint): bigint | undefined {
+  if (fallback === undefined) return fallback;
+  const total = !fallbackIncludesBusy && busy !== undefined && busy > 0n ? fallback + busy : fallback;
+  return max !== undefined && max > 0n && total > max ? max : total;
 }
 
 /** 98 GrowthUtilisationFeeNotCovered from the wrapper (or unattributed), in any of the error shapes. */
@@ -99,6 +139,35 @@ export async function sendWithUtilFeeRetry<T>(send: (raised: boolean) => Promise
       if (isUtilFeeNotCovered(e2)) throw new UtilFeeOverMaxError(e2);
       throw e2;
     }
+  }
+}
+
+/**
+ * Council r9 Attacker A: an order that came through the confirm screen is never silently re-signed at a raised cap (that could charge a
+ * busy-side fee the confirm never showed). A 98 for it is one refusal that asks for a new review; the first refusal is the pre-sign
+ * simulation, so nothing was sent. `explain` is a FRESH read of the order's busy-side bps: only when it shows the rate rose does the line say
+ * so (`BusyFeeRoseError`); otherwise the line is generic (devnet's matcher fee is adaptive, so a 98 does not prove the busy rate moved).
+ * Without a confirm screen (`confirmedCap` false: closes, other callers) the silent raise-and-retry stands.
+ */
+export async function sendWithConfirmedFeeCap<T>(
+  send: (raised: boolean) => Promise<T>,
+  confirmedCap: boolean,
+  explain?: () => Promise<Error | null>,
+): Promise<T> {
+  if (!confirmedCap) return sendWithUtilFeeRetry(send);
+  try {
+    return await send(false);
+  } catch (e) {
+    if (isUtilFeeNotCovered(e)) throw (await explain?.().catch(() => null)) ?? new FeeChangedAfterReviewError(e);
+    throw e;
+  }
+}
+
+/** The signed cap no longer covers the fee the engine asks for, and a fresh read does not show the busy-side rate rising. */
+export class FeeChangedAfterReviewError extends Error {
+  constructor(cause: unknown) {
+    super("The fee changed while you were reviewing. Review it again. Nothing was charged.", { cause });
+    this.name = "FeeChangedAfterReviewError";
   }
 }
 

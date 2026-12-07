@@ -45,8 +45,17 @@ import { readSweepableCapital, SWEEP_COPY } from "@/lib/close-sweep";
 import { useOptionalToast } from "@/hooks/useToast";
 import { formatTokenAmount } from "@/lib/format";
 import { closeLimitFromEngine } from "@/lib/close-limit";
-import { clearEntryPrice } from "@/lib/entry-price";
+import { clearEntryPrice, getSavedEntry, keepEntryAfterReduce } from "@/lib/entry-price";
 import { parsePortfolio, isWrapperAccount } from "@/lib/v22/layout";
+import { isDevnetV22Enabled } from "@/lib/v22/flag";
+import { effectivePriceE6, readExecFill } from "@/lib/v22/exec-fill";
+import { holdChainSync, setChainSyncHold } from "@/lib/entry-chain-hold";
+import { prevChangeBeforeFill } from "@/lib/entry-chain-prev";
+import { loadBook, recordFill } from "@/lib/trade-book";
+import { readFundingSample } from "@/lib/funding-flow";
+import { formatLotPriceE6 } from "@/lib/v22/lot";
+import { closeResultText, recordRealized } from "@/lib/realized-pnl";
+import { holdingFeeMayApply } from "@/lib/v22/lot-registry";
 import { PortfolioTargetError, TARGET_COPY, isPortfolioTargetError, verifyPortfolioTarget } from "@/lib/portfolio-target";
 
 /** M-3: the leg is a prior-reset obligation (owns 0 effective quantity). */
@@ -171,6 +180,55 @@ function getFreshPortfolioData(
   return p;
 }
 
+/**
+ * M7: what a landed close actually did, from the FILL event of its own transaction: the price the trader EFFECTIVELY received (booked
+ * price adjusted by the spread part of the fee, lib/v22/exec-fill.ts) and, when the app saw the whole trade, the trade's result over
+ * its lifetime (lib/trade-book.ts: price PnL on booked prices minus every fee and the funding paid). The book is updated whatever the toast waits for;
+ * the toast waits at most `budgetMs`. Either half is null when unknown; nothing is guessed. No account re-read is involved, so a
+ * lagging node cannot hand back a pre-close balance.
+ */
+async function measureCloseResult(o: {
+  connection: Connection;
+  programId: PublicKey;
+  slabAddress: string;
+  sig: string;
+  taker?: PublicKey | null;
+  baseFeeBps: bigint | null;
+  wallet: string;
+  /** The signed effective position the chain had before this close. */
+  onChainQBefore: bigint;
+  /** The entry-store index of the closed account (null = a non-canonical target: its entry is not this key's to touch). */
+  entryIdx?: number | null;
+  budgetMs?: number;
+}): Promise<{ effectiveE6: bigint | null; result: bigint | null }> {
+  const work = (async (): Promise<{ effectiveE6: bigint | null; result: bigint | null }> => {
+    const fill = await readExecFill(o.connection, o.sig, o.programId, { market: new PublicKey(o.slabAddress), taker: o.taker ?? null }, undefined, 3).catch(() => null);
+    if (!fill) return { effectiveE6: null, result: null };
+    // Council r10 round 2 MED: the stored book and Entry count only if their newest fill is the position's newest change before this close
+    // on chain. A same-size close + reopen on another device keeps the size, so size alone would hand the OLD trade's numbers to this result.
+    const recordSig = loadBook(o.wallet, o.slabAddress, fill.taker.toBase58())?.lastSig ?? (o.entryIdx != null ? getSavedEntry(o.slabAddress, o.entryIdx, o.wallet)?.lastSig : null) ?? null;
+    const prev = await prevChangeBeforeFill(o.connection, o.programId, { market: new PublicKey(o.slabAddress), portfolio: fill.taker, sig: o.sig, recordSig, wallet: new PublicKey(o.wallet) });
+    // Council r10 recheck D6: a partial close keeps the Entry of what is left (a reduce never moves the average). Without this the saved
+    // record stayed at the old size and the rest of the position read "unknown entry" on the device that closed it.
+    if (o.entryIdx != null) keepEntryAfterReduce(o.slabAddress, o.entryIdx, o.wallet, o.onChainQBefore, o.onChainQBefore + fill.executedQ, o.sig, prev);
+    // r10: the funding counters at the fill's own slot, so the result includes the funding the chain moved on this position.
+    const funding = fill.slot !== undefined ? await readFundingSample(o.connection, fill.taker, fill.slot) : null;
+    const result = recordFill(o.wallet, o.slabAddress, fill.taker.toBase58(), { q: fill.executedQ, bookedPriceE6: fill.bookedPriceE6, feeAtoms: fill.feeAtoms, funding, sig: o.sig }, o.onChainQBefore, prev);
+    if (result !== null) recordRealized(o.wallet, o.slabAddress, result);
+    // r10 (#3817 MED-1): holding rent has no counter, so on a market that may charge it the result is unknown (recordRealized skips it too).
+    return { effectiveE6: effectivePriceE6(fill, o.baseFeeBps), result: holdingFeeMayApply(o.slabAddress) ? null : result };
+  })().catch(() => ({ effectiveE6: null, result: null }));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const budget = new Promise<{ effectiveE6: null; result: null }>((resolve) => {
+    timer = setTimeout(() => resolve({ effectiveE6: null, result: null }), o.budgetMs ?? 6000);
+  });
+  try {
+    return await Promise.race([work, budget]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function useClosePosition(slabAddress: string): UseClosePositionReturn {
   const { connection } = useConnectionCompat();
   const wallet = useWalletCompat();
@@ -212,6 +270,13 @@ export function useClosePosition(slabAddress: string): UseClosePositionReturn {
         setError(COPY.closeNotLoaded);
         throw new Error("No user account");
       }
+      // N6: a named account still needs the market itself. Before the first slab read lands (a fresh
+      // SlabProvider), `raw` is null and the market isn't known to be v17 yet: that is "not loaded",
+      // not the "couldn't match" a loaded legacy market gets below.
+      if (targetPk && !mockMode && raw == null) {
+        setError(COPY.closeNotLoaded);
+        throw new Error("Market not loaded");
+      }
       if (closePercent < 1 || closePercent > 100) throw new Error("Close percent must be 1-100");
       // v2.2 (N2): a market with lots is not traded (closes included) until every surface is lot-aware.
       {
@@ -226,6 +291,7 @@ export function useClosePosition(slabAddress: string): UseClosePositionReturn {
       const userIdx = userAccount?.idx ?? 0;
 
       inflightRef.current = true;
+      holdChainSync(slabAddress, 12 * 60 * 1000); // r10: a close in flight rewrites the entry; no chain rebuild meanwhile (the end of the call shortens it to 30 s)
       setLoading(true);
       setError(null);
       setPhase("submitting");
@@ -637,7 +703,7 @@ export function useClosePosition(slabAddress: string): UseClosePositionReturn {
         if (closeState.alreadyClosed) {
           // An earlier attempt landed (or the position is already flat): nothing was resent. Say so as the close it is.
           setLastSig(sig ?? null);
-          if (closePercent === 100 && (!targetPk || userAccount?.pubkey?.equals(targetPk))) clearEntryPrice(slabAddress, userIdx, publicKey?.toBase58());
+          if (closePercent === 100 && (!targetPk || userAccount?.pubkey?.equals(targetPk))) clearEntryPrice(slabAddress, userIdx, publicKey?.toBase58(), { flat: true });
           toast(COPY.closeDone, "success");
           setPhase("confirming");
           setTimeout(() => setPhase("idle"), 2000);
@@ -669,18 +735,41 @@ export function useClosePosition(slabAddress: string): UseClosePositionReturn {
         // The entry store is keyed per wallet+market, not per account: clearing it for a NON-canonical
         // target would erase the entry of the account the market shows by default (#3301).
         if (closePercent === 100 && outcome === "closed" && (!targetPk || userAccount?.pubkey?.equals(targetPk))) {
-          clearEntryPrice(slabAddress, userIdx, publicKey?.toBase58());
+          clearEntryPrice(slabAddress, userIdx, publicKey?.toBase58(), { flat: true });
         }
         // The one confirmation a close gets: every close surface (dock, ticket, portfolio rows) closes
         // its modal on resolve, so without this a partial close just vanished. A clipped fill already
         // said what filled (toast above), so it gets no success line.
+        // M7: v2.2 closes report what the chain did: the effective price (booked price adjusted by the spread part of the fee) and, when the
+        // app saw the whole trade, its lifetime result (fees and spread included, funding not). The trade book is updated here too.
+        let measured: { effectiveE6: bigint | null; result: bigint | null } | null = null;
+        if (isDevnetV22Enabled() && isV17Market && programId && publicKey && sig) {
+          measured = await measureCloseResult({
+            connection, programId, slabAddress, sig,
+            taker: targetPk ?? userAccount?.pubkey ?? null,
+            baseFeeBps: freshEngine ? freshEngine.tradeFeeBaseBps : null,
+            wallet: publicKey.toBase58(),
+            onChainQBefore: freshPositionSize,
+            entryIdx: !targetPk || userAccount?.pubkey?.equals(targetPk) ? userIdx : null,
+          });
+        }
+        const closeDetail = (base: string): string =>
+          measured
+            ? closeResultText({
+                base,
+                execPriceText: measured.effectiveE6 !== null && getLotExp(slabAddress) !== null ? formatLotPriceE6(measured.effectiveE6, getLotExp(slabAddress) as number) : null,
+                result: measured.result,
+                decimals: 6, // playground collateral is sim-USDC (6 decimals) on every market
+                symbol: "USDC",
+              })
+            : base;
         if (outcome !== "partial") {
           const closedAbs = closeSize < 0n ? -closeSize : closeSize;
           // The tx is confirmed (sendTx returns only after confirmation; a timeout throws above), but a
           // fill the app could not measure (post-trade read failed, or the position moved the other
           // way) does not prove the position is closed: say only what is known.
           if (fill?.kind === "unknown") toast(COPY.closeConfirmedUnmeasured, "info");
-          else toast(closePercent >= 100 ? COPY.closeDone : COPY.closeDonePart(fmtQ(closedAbs), fmtQ(freshAbs)), "success");
+          else toast(closeDetail(closePercent >= 100 ? COPY.closeDone : COPY.closeDonePart(fmtQ(closedAbs), fmtQ(freshAbs))), "success");
         }
         setPhase("confirming");
         setTimeout(() => setPhase("idle"), 2000);
@@ -764,6 +853,7 @@ export function useClosePosition(slabAddress: string): UseClosePositionReturn {
           freshReadCache.delete(freshReadKey(programId, slabAddress, publicKey, targetPk));
         }
         inflightRef.current = false;
+        setChainSyncHold(slabAddress, 30_000); // landed or failed: the entry is written within seconds
         setLoading(false);
       }
     },

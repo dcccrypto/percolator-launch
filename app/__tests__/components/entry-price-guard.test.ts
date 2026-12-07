@@ -61,9 +61,6 @@ const EXEMPT: Record<string, string> = {
     "Renders pre-v17 accounts only: SlabProvider hands it `accounts: []` on a v17 market and fills it " +
     "from parseAllAccounts otherwise, where entry_price IS decoded from chain — so `entryPrice > 0n` is a " +
     "real test there, not the structural zero it is on v17.",
-  "components/trade/OrderTicket.tsx":
-    "Its 'Entry' DiffRow is the PROJECTED fill for the order about to be placed, not a held position's " +
-    "recovered entry. The held entry it passes to the Close panel is checked by the call-site guard below.",
   "components/trade/TradingChart.tsx":
     "Draws an entry LINE (no row/cell) from a cached entry or a PnL-derived one; source 'unknown' draws " +
     "no line at all — an absent line makes no claim and never falls back to the mark. The call-site check " +
@@ -91,7 +88,7 @@ describe("the entry-price surface list is discovered, not hand-maintained", () =
     );
     // Pinned exactly: adding a surface must fail here and get a reviewed edit.
     // 10: + components/trade/perp/PerpChart.tsx (exempt above), + the public trader profile (#3479).
-    expect(names.length).toBe(10);
+    expect(names.length).toBe(9); // OrderTicket no longer shows an "Entry" label: its quote is "Est. fill" (Council r4 N7)
   });
 
   it("every exemption still names a discovered surface, with a real reason", () => {
@@ -132,7 +129,10 @@ describe("every entry-price readout gates on whether the entry resolved", () => 
 
 describe("the helper is an ALLOWLIST (#2671)", () => {
   const ENTRY = 19_400n;
-  it.each<[EntryPriceSource]>([["server"], ["cache"], ["derived"]])("%s → known", (source) => {
+  it("derived → NOT known (a back-solve from the portfolio-wide pnl is never displayed as an entry)", () => {
+    expect(isEntryKnown(1_000_000n, "derived")).toBe(false);
+  });
+  it.each<[EntryPriceSource]>([["server"], ["cache"]])("%s → known", (source) => {
     expect(isEntryKnown(ENTRY, source)).toBe(true);
     expect(displayEntryE6(ENTRY, source)).toBe(ENTRY);
   });
@@ -210,7 +210,6 @@ function enclosingConditions(src: string, at: number): string[] {
 // v2.2: lot-aware formatters take the lot exponent as a 2nd argument (formatLotPriceE6(entryE6, lotExp)); still a readout.
 const ENTRY_FORMAT = /format\w*\(\s*([\w?.]*[eE]ntry[\w?.]*)\s*(?:,[^()]*(?:\([^()]*\)[^()]*)*)?\)/g;
 const FORMAT_EXEMPT: Record<string, string> = {
-  "components/trade/OrderTicket.tsx|estEntry": "projected fill for the order being placed, not a held entry",
   "components/trade/AccountsCard.tsx|row.entryPrice": "pre-v17 accounts only; entry_price decoded from chain there",
   "components/share/PnlShareCard.tsx|v.avgEntryUsd":
     "Pure presentation: v.avgEntryUsd is derived from the already-resolved entryE6 its callers pass, " +
@@ -232,7 +231,6 @@ describe("#2673: every formatted entry sits under a resolved-entry gate (per cal
       "components/share/PnlShareCard.tsx|v.avgEntryUsd",
       "components/trade/AccountsCard.tsx|row.entryPrice",
       "components/trade/ClosePositionForm.tsx|entryPrice",
-      "components/trade/OrderTicket.tsx|estEntry",
       "components/trade/OtherMarketPositions.tsx|entryE6",
       "components/trade/PositionPanel.tsx|entryPriceE6",
       "components/trade/PositionsDock.tsx|entryPriceE6",
@@ -334,10 +332,11 @@ describe("TradingChart's exempt Entry line still goes through the display allowl
 });
 
 describe("the shared chart-line hook draws Entry only from the shared PnL resolution (#3077)", () => {
-  it("usePositionLinePrices goes through terminalPositionPnl and gates on pnlKnown and a known source", () => {
+  it("usePositionLinePrices goes through terminalPositionPnl and gates the liq line on riskKnown and the entry line on pnlKnown", () => {
     const src = fs.readFileSync(path.join(APP_ROOT, "hooks/usePositionLinePrices.ts"), "utf8");
     expect(src).toMatch(/terminalPositionPnl\(/);
-    expect(src).toMatch(/!pnl\.pnlKnown \|\| pnl\.entrySource === "unknown"/);
+    expect(src).toMatch(/!pnl \|\| !pnl\.riskKnown/);
+    expect(src).toMatch(/pnl\.pnlKnown && pnl\.entry > 0n/);
     expect(src).toMatch(/pnl\.liquidationPriceE6/);
     // control: the hook never reads the raw account entry or the local cache itself
     expect(src).not.toMatch(/getEntryPrice|account\.entryPrice/);

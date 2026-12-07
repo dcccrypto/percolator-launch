@@ -18,7 +18,7 @@
  */
 
 import { formatLiqPrice, LIQ_PRICE_UNLIQUIDATABLE } from "@/lib/format";
-import { computeLiquidationDistancePct } from "@/lib/liquidation-distance";
+import { computeLiquidationMovePct } from "@/lib/liquidation-distance";
 import {
   computeMarginHealthPct,
   unliquidatableHealthThresholdPct,
@@ -32,6 +32,15 @@ export type LiqPriceDisplayKind =
   | "covered"
   /** Not computable (no position / entry / mark) — never presented as safe. */
   | "unknown";
+
+/**
+ * Newcomer wording for the new-order preview (ticket receipt + confirm): "110% mgn" is margin health, not a price, and a first-timer
+ * cannot read it as one (Council r4 R3-13). A covered position has no liquidation price at this size; the margin health stays in the tooltip.
+ */
+export const COVERED_PLAIN_TEXT = "None (fully covered)";
+export function liqPricePlainText(d: Pick<LiqPriceDisplay, "kind" | "text">): string {
+  return d.kind === "covered" ? COVERED_PLAIN_TEXT : d.text;
+}
 
 export interface LiqPriceDisplay {
   kind: LiqPriceDisplayKind;
@@ -160,11 +169,11 @@ export function describeLiqPrice(input: LiqPriceDisplayInput): LiqPriceDisplay {
 
 /**
  * The small "5.3% to liq" line under a liquidation price: how far the mark is
- * from it, with the same directional distance (and denominators) as the
- * portfolio card's "Liquidation Distance" (computeLiquidationDistancePct).
+ * from it, as a share of the mark for both sides (computeLiquidationMovePct,
+ * unclamped, so a short can read over 100%).
  *
  * Only under a REAL price (`kind: "price"`) with a live mark. The covered
- * ("% mgn") and unknown cells get nothing: computeLiquidationDistancePct's
+ * ("% mgn") and unknown cells get nothing: the distance helpers'
  * finite fallback must never be printed as a distance, because a missing risk
  * number is not evidence of safety (#2412). A crossed price reads 0.0%.
  */
@@ -175,6 +184,6 @@ export function describeLiqDistance(
   liqPriceE6: bigint | null | undefined,
 ): string | null {
   if (display.kind !== "price" || markPriceE6 == null || liqPriceE6 == null) return null;
-  const pct = computeLiquidationDistancePct(positionSize, markPriceE6, liqPriceE6, Number.NaN);
+  const pct = computeLiquidationMovePct(positionSize, markPriceE6, liqPriceE6, Number.NaN);
   return Number.isFinite(pct) ? `${pct.toFixed(1)}% to liq` : null;
 }

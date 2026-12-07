@@ -10,7 +10,8 @@ import { LP_EXPOSURE_DEFAULT_BPS } from "@/lib/matcher-params";
 import { FeeBreakdown } from "@/components/FeeBreakdown";
 import { WizardTranchePanel } from "@/components/limits/CreatorLimits";
 import { PositionLimit } from "./PositionLimit";
-import { PAYOUT_RESERVE_COPY } from "@/lib/wizard-copy";
+import { CREATOR_END_COPY, PAYOUT_RESERVE_COPY } from "@/lib/wizard-copy";
+import { isDevnetV22Enabled } from "@/lib/v22/flag";
 
 /**
  * GH#2621: this dial used to floor initial margin at the OLD
@@ -66,6 +67,11 @@ export interface StepControlRoomProps {
   /** The market account size: one fixed size per launch in v17 (one asset slot) — there is no tier to pick. */
   slabBytes: number;
   rentSol: number | null;
+  /**
+   * Everything the launch costs in SOL (all accounts' rent + fees; the header's "≈ X SOL"). Council GO1106-UX Creator:
+   * the pre-flight listed only the market's own rent (0.021) under a 0.14 header, so the rest looked missing.
+   */
+  totalSol?: number | null;
 
   initialMarginBps: number;
   /** Displayed as a fixed readout — NOT creator-settable. One rate for every
@@ -100,6 +106,8 @@ export interface StepControlRoomProps {
   onLaunch: () => void;
   launchDisabled?: boolean;
   launchDisabledReason?: string;
+  /** The wallet can't cover the seed (or its balance isn't known): a notice under the launch key, with the faucet link on devnet. */
+  seedNotice?: { message: string; faucetHref?: string; onRetry?: () => void };
   instantLaunch?: boolean;
   /** Resuming an unfinished launch: it runs step by step (never the one-approval batch). */
   resuming?: boolean;
@@ -142,6 +150,7 @@ export const StepControlRoom: FC<StepControlRoomProps> = ({
   startPrice,
   slabBytes,
   rentSol,
+  totalSol = null,
   initialMarginBps,
   tradingFeeBps,
   lpCollateral,
@@ -162,6 +171,7 @@ export const StepControlRoom: FC<StepControlRoomProps> = ({
   onLaunch,
   launchDisabled,
   launchDisabledReason,
+  seedNotice,
   instantLaunch,
   resuming = false,
   onBack,
@@ -278,6 +288,11 @@ export const StepControlRoom: FC<StepControlRoomProps> = ({
           <Readout k="Market size" v={`${slabBytes.toLocaleString()} B`} />
           {/* #2954: the cost estimate is dimmed when this market cannot be registered. */}
           <Readout k="Market rent" v={rentSol === null ? "—" : `${rentSol.toFixed(3)} SOL`} dimmed={!registrable} />
+          <Readout
+            k="Total SOL (all accounts + fees)"
+            v={totalSol == null ? "—" : `≈ ${totalSol.toFixed(2)} SOL`}
+            dimmed={!registrable}
+          />
           {/* GH#2622: set expectations UP FRONT, before launch — not only after
               a creator gets stuck (RecoverSolBanner's gated RECLAIM handles that
               case). Rent is reclaimable only if setup stops before any deposit
@@ -301,7 +316,9 @@ export const StepControlRoom: FC<StepControlRoomProps> = ({
           <Readout k="Trading fee" v={`${bpsPct(tradingFeeBps)} · set by token liquidity`} />
           {/* A creator is never told they earn a share of this anywhere. #2565. */}
           <div className="col-span-full pt-1">
-            <FeeBreakdown highlight="creator" feeBps={tradingFeeBps} />
+            {/* v2.2: every wizard launch gets a FEE-ONLY stake pool (V22_COPY.stake.creatorShare), so the insurance leg
+                must not promise stakers that share (Council GO1106-UX Creator: it contradicted /stake). */}
+            <FeeBreakdown highlight="creator" feeBps={tradingFeeBps} stakersFeeOnly={isDevnetV22Enabled()} />
           </div>
           {/* LP + insurance alone understated it ~3x: both backing domains are seeded at 100% of LP. */}
           <Readout k="You seed" v={`${seedTotal.toLocaleString()} ${collateralSymbol}`} dimmed={!registrable} />
@@ -311,12 +328,44 @@ export const StepControlRoom: FC<StepControlRoomProps> = ({
         </div>
 
         <div className="flex flex-col items-center justify-center rounded-[4px] border border-[var(--border)] bg-[var(--panel-bg)] p-4">
+          {/* Council M12: say how the market ends and how capital comes back BEFORE the launch button. v2.2 facts only. */}
+          {isDevnetV22Enabled() && (
+            <div data-testid="creator-commitment" className="mb-4 w-full space-y-1.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
+              <div className="text-[10px] uppercase tracking-[0.16em] text-[var(--text-secondary)]">{CREATOR_END_COPY.title}</div>
+              <p>{CREATOR_END_COPY.firstLoss}</p>
+              <p>{CREATOR_END_COPY.withdraw}</p>
+              <p>{CREATOR_END_COPY.rent}</p>
+              <p>{CREATOR_END_COPY.refund}</p>
+              <p>{CREATOR_END_COPY.ends}</p>
+              <p>{CREATOR_END_COPY.admin}</p>
+              <p>{CREATOR_END_COPY.positions}</p>
+              <p>{CREATOR_END_COPY.insurance}</p>
+              <p>{CREATOR_END_COPY.undecided}</p>
+            </div>
+          )}
           <HoldToLaunch
             onLaunch={onLaunch}
             disabled={launchDisabled}
             disabledReason={launchDisabledReason}
             instant={instantLaunch}
           />
+          {seedNotice && (
+            <p data-testid="seed-notice" role="status" className="mt-3 text-center text-[11px] leading-relaxed text-[var(--warning)]">
+              {seedNotice.message}
+              {seedNotice.faucetHref && (
+                <>
+                  {" "}
+                  <a href={seedNotice.faucetHref} className="underline decoration-dotted underline-offset-2 hover:text-[var(--text)]">Get test USDC</a>
+                </>
+              )}
+              {seedNotice.onRetry && (
+                <>
+                  {" "}
+                  <button type="button" onClick={seedNotice.onRetry} className="underline decoration-dotted underline-offset-2 hover:text-[var(--text)]">Retry</button>
+                </>
+              )}
+            </p>
+          )}
           {/* Skip when HoldToLaunch already shows this exact text (one status region, not two). */}
           {!registrable && !(launchDisabled && launchDisabledReason === (notRegistrableReason ?? "This token cannot be priced")) && (
             <p data-testid="not-registrable-reason" role="status" className="mt-3 text-center text-[11px] leading-relaxed text-[var(--warning)]">

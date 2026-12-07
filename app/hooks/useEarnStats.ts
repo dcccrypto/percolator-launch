@@ -21,6 +21,8 @@ import { splitPotLedgerKeys, splitPotStateFromAccounts, vaultValue } from '@/lib
 import { atomsToUsd, vaultWithdrawView } from '@/lib/limits/earn-withdrawable';
 import type { BlockedBy, WithdrawStatus } from '@/lib/limits/earn-withdrawable';
 import { isWrapperAccount } from "@/lib/v22/layout";
+import { decodeLpVaultRegistryBound, decodeMarketEngineView } from '@/lib/limits/decode';
+import { readBoundVaultPricings } from '@/lib/limits/earn-bound-pricing';
 import { fetchMarketsList, listedMarketRows } from '@/lib/markets-list-client';
 
 // ═══════════════════════════════════════════════════════════════
@@ -41,8 +43,15 @@ export interface MarketVaultInfo {
   maxOI: number;
   /** Insurance fund balance (collateral atoms); null when no stats row carries it (not $0). */
   insuranceFund: number | null;
-  /** 24h volume in USD */
+  /** 24h volume in USD (0 when unknown: see volumeKnown) */
   volume24h: number;
+  /**
+   * False when no indexer reported this market's volume, so the 0 above is a placeholder, not a quiet day: no row, a
+   * no-indexer row from /api/markets (stats_collected: false: on-chain discovery / static fallback), or a Supabase
+   * registry-only row with no market_stats (volume_24h and trade_count_24h null). Any real trades / volume count as
+   * known. Council 2026-11-07: the v2.2 fresh set has no indexer. See rowVolumeKnown.
+   */
+  volumeKnown?: boolean;
   /** Trading fee bps */
   tradingFeeBps: number;
   /** Max leverage */
@@ -91,8 +100,8 @@ export interface EarnStats {
   totalInsurance: number | null;
   /** Per-market vault breakdown */
   markets: MarketVaultInfo[];
-  /** Total 24h fee revenue estimate (USD) */
-  dailyFeeRevenue: number;
+  /** Total 24h fee revenue estimate (USD) over the markets whose volume is known; null when none is (not $0). */
+  dailyFeeRevenue: number | null;
   /** Symbols of the vaults left out of `tvl` because their value can't be determined. */
   unvaluedSymbols: string[];
 }
@@ -104,7 +113,7 @@ const DEFAULT_STATS: EarnStats = {
   oiUtilPct: 0,
   totalInsurance: null,
   markets: [],
-  dailyFeeRevenue: 0,
+  dailyFeeRevenue: null,
   unvaluedSymbols: [],
 };
 
@@ -470,6 +479,21 @@ export async function fetchCuratedVaultsOnChain(
       });
       if (unpriced) return { data: result, ok: false };
     }
+
+    // App bug 2026-10-29: a BOUND vault (every leverage market) is worth what its shares redeem
+    // for at the program's senior value (tag 77, losses included), as on its own page and in the
+    // withdraw preview, never shares + fees. Unpriceable this cycle => unvalued, per vault.
+    const bound = slabs.filter((slab, i) => {
+      const info = infos[i];
+      return !!info && result[slab].found && !result[slab].unvalued && decodeLpVaultRegistryBound(new Uint8Array(info.data)) === true;
+    });
+    const priced = await readBoundVaultPricings(connection, programId, bound.map((slab) => new PublicKey(slab)));
+    bound.forEach((slab) => {
+      const p = priced.get(slab) ?? null;
+      if (p && p.totalShares === 0n) result[slab] = { ...result[slab], tvlAtoms: 0n };
+      else if (p && p.withdrawSeniorValue !== null) result[slab] = { ...result[slab], tvlAtoms: p.withdrawSeniorValue };
+      else result[slab] = { ...result[slab], tvlAtoms: 0n, unvalued: true };
+    });
   } catch (err) {
     console.error('[useEarnStats] Failed to fetch LP vault registries on-chain:', err);
     return { data: result, ok: false };
@@ -510,11 +534,25 @@ export function computeMaxLeverageFromBps(bps: bigint | null | undefined): numbe
  * fetchCuratedVaultsOnChain: `ok` is false only when the batched RPC call
  * itself failed, not when an individual slab simply isn't a v17 account yet.
  */
+/** The charged trade fee in bps from a wrapper slab (engine `trade_fee_base_bps`), or null when it can't be decoded. */
+export function chargedFeeBpsFromSlab(data: Uint8Array): number | null {
+  try {
+    const bps = decodeMarketEngineView(data, 0)?.tradeFeeBaseBps;
+    if (bps === undefined || bps === null || bps < 0n || bps > 5_000n) return null;
+    return Number(bps);
+  } catch {
+    return null;
+  }
+}
+
 async function fetchOnChainMaxLeverage(
   slabs: string[],
-): Promise<{ data: Record<string, number>; ok: boolean }> {
+): Promise<{ data: Record<string, number>; feeBps: Record<string, number>; ok: boolean }> {
   const result: Record<string, number> = {};
-  if (slabs.length === 0) return { data: result, ok: true };
+  // Council GO1106-UX #2: the CHARGED fee (engine trade_fee_base_bps), read from the same slab bytes. The vault table
+  // read the DB row's trading_fee_bps (default 10 = "0.10%") while the rail shows the charged fee ("0.30%").
+  const feeBps: Record<string, number> = {};
+  if (slabs.length === 0) return { data: result, feeBps, ok: true };
 
   try {
     const connection = getSharedEarnStatsConnection();
@@ -531,13 +569,31 @@ async function fetchOnChainMaxLeverage(
       // elsewhere that also need the real trading fee.
       const params = parseV17RiskParams(data, 0n);
       if (params) result[slabs[i]] = computeMaxLeverageFromBps(params.initialMarginBps);
+      const fee = chargedFeeBpsFromSlab(data);
+      if (fee !== null) feeBps[slabs[i]] = fee;
     });
   } catch (err) {
     console.error('[useEarnStats] Failed to fetch on-chain max leverage:', err);
-    return { data: result, ok: false };
+    return { data: result, feeBps, ok: false };
   }
 
-  return { data: result, ok: true };
+  return { data: result, feeBps, ok: true };
+}
+
+/**
+ * Whether a /api/markets row's 24h volume (in USD, `volume24h`) is a real figure (see MarketVaultInfo.volumeKnown).
+ * - a positive USD volume is known;
+ * - trades or raw volume reported but no USD value (no usable price, a sentinel) is unknown: the 0 would understate it;
+ * - stats_collected === false (no-indexer discovery / static rows) is unknown;
+ * - otherwise (Supabase markets_with_stats) a reported number, including 0, is known; null volume AND null trades
+ *   (registry-only market, no market_stats row) is unknown.
+ */
+export function rowVolumeKnown(row: Record<string, unknown> | undefined, volume24h: number): boolean {
+  if (row == null) return false;
+  if (volume24h > 0) return true;
+  if (Number(row.trade_count_24h ?? 0) > 0 || Number(row.volume_24h ?? 0) > 0) return false;
+  if (row.stats_collected === false) return false;
+  return row.volume_24h != null || row.trade_count_24h != null;
 }
 
 /**
@@ -553,6 +609,7 @@ export function buildMarketVaultInfo(
   curatedVaults: Record<string, CuratedVaultOnChain>,
   supabaseBySlab: Map<string, Record<string, unknown>>,
   onChainMaxLeverage: Record<string, number> = {},
+  onChainFeeBps: Record<string, number> = {},
 ): MarketVaultInfo {
   const isSentinel = (v: number) => v > 1e18;
   const row = supabaseBySlab.get(slab);
@@ -589,7 +646,8 @@ export function buildMarketVaultInfo(
   // 10 only as the genuine last resort (both sources unavailable).
   const maxLeverage = onChainMaxLeverage[slab] ?? (Number(row?.max_leverage) || 10);
   const tradingFeeBpsRaw = Number(row?.trading_fee_bps ?? 10);
-  const tradingFeeBps = tradingFeeBpsRaw > 5_000 ? 0 : tradingFeeBpsRaw;
+  // The charged on-chain fee wins (the rail and the ticket show it); the DB row only where the slab can't be decoded.
+  const tradingFeeBps = onChainFeeBps[slab] ?? (tradingFeeBpsRaw > 5_000 ? 0 : tradingFeeBpsRaw);
 
   // volume_24h is engine Q (base-asset amount, scale 1e6) — NOT dollars. It was
   // divided by the collateral decimals only, so it read as USD without the
@@ -599,6 +657,7 @@ export function buildMarketVaultInfo(
   const volume24h = isSentinel(volume24hRaw)
     ? 0
     : (rowVolumeUsd(row as { volume_24h?: number | null; volume_24h_usd?: number | null; last_price?: number | null } | undefined) ?? 0);
+  const volumeKnown = rowVolumeKnown(row, volume24h);
 
   // No stats row (a registered-only market) or no readable value is unknown, not an empty fund.
   const insuranceRaw = row?.insurance_fund == null ? NaN : Number(row.insurance_fund);
@@ -624,6 +683,7 @@ export function buildMarketVaultInfo(
     maxOI,
     insuranceFund,
     volume24h,
+    volumeKnown,
     tradingFeeBps,
     maxLeverage,
     oiUtilPct,
@@ -680,6 +740,7 @@ export function buildLiveMarkets(
    * cold start hides every market from the grid.
    */
   vaultsTrusted = true,
+  onChainFeeBps: Record<string, number> = {},
 ): MarketVaultInfo[] {
   const live = liveMarkets
     .filter((m) => !isBlockedSlab(m.slabAddress) && !isHiddenFromListing(m.slabAddress))
@@ -690,7 +751,7 @@ export function buildLiveMarkets(
     // An entry with no row at all is unknown, not unpriced: it stays listed (and must not throw).
     .filter((m) => PLAYGROUND_SLAB_META[m.slabAddress] !== undefined || !m.row || !hasNoPriceSource(m.row))
     .map((m) => {
-      const info = buildMarketVaultInfo(m.slabAddress, m.symbol, m.name, m.mainnetCa, curatedVaults, supabaseBySlab, onChainMaxLeverage);
+      const info = buildMarketVaultInfo(m.slabAddress, m.symbol, m.name, m.mainnetCa, curatedVaults, supabaseBySlab, onChainMaxLeverage, onChainFeeBps);
       return vaultsTrusted ? info : { ...info, hasVault: undefined };
     });
 
@@ -708,7 +769,7 @@ export function buildLiveMarkets(
     // never a fabricated $0 phantom for a market that hasn't created one yet.
     .filter((m) => curatedVaults[m.slabAddress]?.found === true)
     .map((m) =>
-      buildMarketVaultInfo(m.slabAddress, m.symbol, m.name, m.mainnetCa, curatedVaults, supabaseBySlab, onChainMaxLeverage),
+      buildMarketVaultInfo(m.slabAddress, m.symbol, m.name, m.mainnetCa, curatedVaults, supabaseBySlab, onChainMaxLeverage, onChainFeeBps),
     );
 
   return [...live, ...registered];
@@ -729,10 +790,11 @@ export function computeAggregates(markets: MarketVaultInfo[]): Omit<EarnStats, '
     ? insured.reduce((s, m) => s + (m.insuranceFund as number) / (10 ** m.decimals), 0)
     : null;
   const unvaluedSymbols = markets.filter((m) => m.unvalued).map((m) => m.symbol);
-  const dailyFeeRevenue = markets.reduce(
-    (s, m) => s + (m.volume24h * m.tradingFeeBps) / 10_000,
-    0,
-  );
+  // undefined (fixtures, mock data) counts as known; only an explicit false is a placeholder 0.
+  const volumeKnown = markets.filter((m) => m.volumeKnown !== false);
+  const dailyFeeRevenue = volumeKnown.length > 0
+    ? volumeKnown.reduce((s, m) => s + (m.volume24h * m.tradingFeeBps) / 10_000, 0)
+    : null;
   return {
     unvaluedSymbols,
     tvl,
@@ -861,6 +923,7 @@ export function useEarnStats() {
         registeredMarkets,
         onChainMaxLeverage,
         curatedVaultsResult.ok,
+        maxLeverageResult.feeBps,
       );
       setStats({ markets, ...computeAggregates(markets) });
 

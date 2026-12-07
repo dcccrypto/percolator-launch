@@ -42,12 +42,32 @@ import { getServerConnection } from "@/lib/server-rpc";
 import { getDevnetMintSigner } from "@/lib/devnet-signer";
 import { assertSuccessfulConfirmation } from "@/lib/transaction-confirmation";
 import * as Sentry from "@sentry/nextjs";
+import { findRecentOnchainClaim, onchainClaimCheckFailure } from "@/lib/sim-usdc-onchain-claim";
+import {
+  SIM_USDC_ALREADY_CLAIMED,
+  SIM_USDC_CLAIM_FUND_TYPE,
+  recordSimUsdcClaimInMemory,
+  simUsdcClaimInMemory,
+} from "@/lib/sim-usdc-claim";
+import {
+  SIM_USDC_CLAIM_IN_PROGRESS,
+  buildClaimMarkerInstructions,
+  isClaimMarkerCollision,
+  tryAcquireClaimLock,
+} from "@/lib/sim-usdc-claim-guard";
 
 // ── In-memory rate-limit fallback (when Supabase unavailable) ─────────────────
 const _faucetClaims = new Map<string, number>();
 const _FAUCET_RATE_MS = 24 * 60 * 60 * 1000;
 
+/** A Sim-USDC key ("<wallet>:usdc") uses the map /api/playground/faucet shares (lib/sim-usdc-claim.ts). */
+function _simUsdcWallet(key: string): string | null {
+  return key.endsWith(`:${SIM_USDC_CLAIM_FUND_TYPE}`) ? key.slice(0, -(SIM_USDC_CLAIM_FUND_TYPE.length + 1)) : null;
+}
+
 function _faucetIsLimited(key: string): { limited: boolean; nextClaimAt: string | null } {
+  const simWallet = _simUsdcWallet(key);
+  if (simWallet !== null) return simUsdcClaimInMemory(simWallet);
   const last = _faucetClaims.get(key);
   if (last === undefined) return { limited: false, nextClaimAt: null };
   const elapsed = Date.now() - last;
@@ -58,6 +78,11 @@ function _faucetIsLimited(key: string): { limited: boolean; nextClaimAt: string 
 }
 
 function _faucetRecord(key: string): void {
+  const simWallet = _simUsdcWallet(key);
+  if (simWallet !== null) {
+    recordSimUsdcClaimInMemory(simWallet);
+    return;
+  }
   _faucetClaims.set(key, Date.now());
 }
 
@@ -110,6 +135,8 @@ export async function POST(req: NextRequest) {
    * from the shared DEVNET_MINT_AUTHORITY_KEYPAIR — worse than the leak this fixes.
    */
   let releaseGateClaimOnExit: (() => Promise<void>) | null = null;
+  // N4: per-wallet in-flight lock (layer 1) for Sim-USDC claims, held for the whole request.
+  let releaseClaimLock: (() => void) | null = null;
 
   try {
     if (NETWORK !== "devnet") {
@@ -183,10 +210,23 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // N4 layer 1: one in-flight Sim-USDC claim per wallet on this instance (shared with /api/playground/faucet).
+    if (type === "usdc") {
+      releaseClaimLock = tryAcquireClaimLock(walletAddress);
+      if (!releaseClaimLock) {
+        return NextResponse.json(
+          { error: SIM_USDC_CLAIM_IN_PROGRESS, funded: false, nextClaimAt: null },
+          { status: 429 },
+        );
+      }
+    }
+
     // Rate limit: DB-backed when Supabase available, in-memory fallback otherwise.
     let supabase: ReturnType<typeof import("@/lib/supabase").getServiceClient> | null = null;
     let gate: { allowed: boolean; nextClaimAt: string | null; claimId?: number } = { allowed: true, nextClaimAt: null };
     const rateKey = `${walletAddress}:${type}`;
+    // R3 M8: true when no durable gate answered; the Sim-USDC limit then also comes from chain history.
+    let durableGateUnavailable = false;
     try {
       const sbMod = await import("@/lib/supabase");
       const gateMod = await import("@/lib/faucet-rate-gate");
@@ -194,14 +234,16 @@ export async function POST(req: NextRequest) {
       gate = await gateMod.tryFaucetGate(supabase, walletAddress, type);
     } catch {
       // Supabase unavailable — use in-memory limiter
+      durableGateUnavailable = true;
       const { limited, nextClaimAt } = _faucetIsLimited(rateKey);
       gate = { allowed: !limited, nextClaimAt };
     }
 
     if (!gate.allowed) {
+      const alreadyClaimed = type === "usdc" ? SIM_USDC_ALREADY_CLAIMED : "Already claimed in the last 24 hours";
       return NextResponse.json(
         {
-          error: "Already claimed in the last 24 hours",
+          error: alreadyClaimed,
           funded: false,
           nextClaimAt: gate.nextClaimAt,
         },
@@ -486,12 +528,45 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // R3 M8: no durable gate, so the per-process map above is not enough (it resets on every cold start and
+    // per instance). Refuse a wallet whose Sim-USDC ATA shows a recent faucet-paid tx; fail closed if the chain
+    // cannot be read. Nothing is reserved yet, so there is nothing to release.
+    if (durableGateUnavailable) {
+      try {
+        const claimedUntil = await findRecentOnchainClaim(
+          connection,
+          await getAssociatedTokenAddress(usdcMint, walletPk),
+          mintAuthPk.toBase58(),
+        );
+        if (claimedUntil) {
+          return NextResponse.json(
+            { error: SIM_USDC_ALREADY_CLAIMED, funded: false, nextClaimAt: claimedUntil },
+            { status: 429 },
+          );
+        }
+      } catch (verifyErr) {
+        Sentry.captureException(verifyErr, {
+          tags: { endpoint: "/api/faucet", step: "onchain_claim_check" },
+          extra: { walletAddress },
+        });
+        return NextResponse.json(onchainClaimCheckFailure(verifyErr), { status: 503 },
+        );
+      }
+    }
+
     // Build, send, confirm on-chain first. If anything fails before confirmation,
     // release the faucet gate so the user is not locked out for 24h with no tokens.
     let sig: string;
+    // N4 layer 2: no durable gate => marker account create first in the tx (see lib/sim-usdc-claim-guard.ts).
+    let markerCount = 0;
     try {
       const ata = await getAssociatedTokenAddress(usdcMint, walletPk);
       const tx = new Transaction();
+      if (durableGateUnavailable) {
+        const markerIxs = await buildClaimMarkerInstructions(mintAuthPk, walletAddress);
+        markerCount = markerIxs.length;
+        for (const ix of markerIxs) tx.add(ix);
+      }
 
       let ataExists = false;
       try {
@@ -555,6 +630,17 @@ export async function POST(req: NextRequest) {
         // else: the mint confirmed on re-check — fall through to success.
       }
     } catch (chainErr) {
+      if (markerCount > 0 && isClaimMarkerCollision(chainErr, markerCount)) {
+        // Marker exists: another claim for this wallet and UTC day already landed; this tx minted nothing.
+        return NextResponse.json(
+          {
+            error: SIM_USDC_ALREADY_CLAIMED,
+            funded: false,
+            nextClaimAt: new Date((Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000).toISOString(),
+          },
+          { status: 429 },
+        );
+      }
       if (supabase && gate.claimId) { try { const { releaseFaucetClaim } = await import("@/lib/faucet-rate-gate"); await releaseFaucetClaim(supabase, gate.claimId); } catch { /* best-effort */ } }
       throw chainErr;
     }
@@ -602,5 +688,7 @@ export async function POST(req: NextRequest) {
     // UX WP-10 AC3: raw internal text (which can name env vars) stays in the server log.
     console.error("[faucet] failed:", error instanceof Error ? error.message || String(error) : String(error));
     return NextResponse.json({ error: "Something went wrong and nothing was sent. Try again in a moment." }, { status: 500 });
+  } finally {
+    releaseClaimLock?.();
   }
 }

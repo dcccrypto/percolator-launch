@@ -35,17 +35,18 @@
  * market order — nothing about that path changes here.
  */
 
+import { ticketFillIn } from "@/lib/funding-memo";
 import { errorText } from "@/lib/error-text";
-import { FC, memo, useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { FC, memo, useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { balanceKey, NO_BALANCE_KNOWN, resolveTokenBalance, type KnownBalance, type TokenRead } from "@/lib/token-balance";
 import { useWalletBalanceRefreshKey } from "@/lib/wallet-balance-invalidation";
 import { useWalletCompat, useConnectionCompat } from "@/hooks/useWalletCompat";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { computeNotionalNative } from "@/lib/notional";
-import { availableLeverage as availableLeverageFor, nextLeverageInputState, clampSliderLeverage, LEVERAGE_STEP } from "@/lib/leverage-control";
+import { availableLeverage as availableLeverageFor, nextLeverageInputState, clampSliderLeverage, leverageToPct, pctToLeverage, LEVERAGE_STEP } from "@/lib/leverage-control";
 import { useTrade, prewarmTradeSubmission, resolveLpTradeAccounts } from "@/hooks/useTrade";
 import { useFirstTrade } from "@/hooks/useFirstTrade";
-import { FIRST_TRADE_COPY, FirstTradeDepositError, engineGateBps, engineOpenNeedAtoms, firstTradeCancelledExtras, fundDepositAtoms, tradableMarginAtoms } from "@/lib/first-trade";
+import { FIRST_TRADE_COPY, FirstTradeDepositError, engineGateBps, engineOpenNeedAtoms, firstTradeCancelledExtras, fundDepositAtoms, maxWalletDepositAtoms, tradableMarginAtoms } from "@/lib/first-trade";
 import { useMarketFillCap } from "@/hooks/useMarketFillCap";
 import { UNLIMITED_CAPACITY } from "@/lib/marketCapacity";
 import { isBlockedSlab } from "@/lib/blocklist";
@@ -56,6 +57,7 @@ import { PublicKey } from "@solana/web3.js";
 import { diagnoseTradeRejection, isCustom9Error } from "@/lib/tradeRejectDiagnosis";
 import { explorerTxUrl, getNetwork } from "@/lib/config";
 import { useUserAccount, useUserAccountScanPending } from "@/hooks/useUserAccount";
+import { ACCOUNT_LOADING_COPY, useSlowFlag } from "@/hooks/useSlowFlag";
 import { OrderTicketClosePanel } from "@/components/trade/OrderTicketClosePanel";
 import { terminalPositionPnl } from "@/lib/position-pnl";
 import { riskEntryFromSettled, riskLegOf, settledRiskAnchorE6 } from "@/lib/risk-entry";
@@ -81,9 +83,13 @@ import { isMockSlab, getMockUserAccountIdle } from "@/lib/mock-trade-data";
 import { sanitizeSymbol } from "@/lib/symbol-utils";
 import { useMarketInfo } from "@/hooks/useMarketInfo";
 import { formatTokenAmount, toE6, normalizeTokenDecimals } from "@/lib/format";
-import { describeLiqPrice, type LiqPriceDisplay } from "@/lib/liq-price-display";
+import { describeLiqPrice, liqPricePlainText, type LiqPriceDisplay } from "@/lib/liq-price-display";
 import { computeRiskLeverage, formatLeverageValue } from "@/lib/leverage-display";
-import { saveEntryPrice, getEntryPrice, clearEntryPrice, entryAfterTrade, getSavedEntry } from "@/lib/entry-price";
+import { isEntryKnown } from "@/lib/entry-price-display";
+import { holdChainSync, setChainSyncHold } from "@/lib/entry-chain-hold";
+import { prevChangeBeforeFill } from "@/lib/entry-chain-prev";
+import { saveEntryPrice, clearEntryPrice, markUnpricedFill, clearEntryUnknownMark, entryAfterTrade, entryRecordCurrent, getSavedEntry, busyFeeAfterTrade } from "@/lib/entry-price";
+import { confirmDriftRefusal, marketMayChargeBusyFee, type ConfirmedTerms } from "@/lib/v22/busy-fee";
 import { takePositionChange, type PositionChange } from "@/lib/position-change";
 import { classifyOrderChange, orderResultBody } from "@/lib/order-result";
 import { isSentinelValue } from "@/lib/health";
@@ -98,18 +104,26 @@ import { checkSignatureLanded, timedOutSignature } from "@/lib/tx";
 import { watchPendingSignature } from "@/lib/pending-signature";
 import { FEE_LEGS, legPercent, splitFeeAtoms } from "@/lib/fee-breakdown";
 import { useMarketLimits } from "@/hooks/useMarketLimits";
-import { closeLimitNotice, deriveTicketLimits, feeFitSizeQ, sizeQToInput, type TicketLimitsInput } from "@/lib/limits/ticket";
+import { closeLimitNotice, deriveTicketLimits, feeFitSizeQ, maxFillWithHeadroomQ, shrinkSizeInput, sizeQToInput, type TicketLimitsInput } from "@/lib/limits/ticket";
 import { sameOwnerRoomQ } from "@/lib/limits/risk-limits";
-import { balanceMaxQ, deriveTicketState, maxInUnit, oneMaxQ, sideRoomIsFull, type TicketRow } from "@/lib/limits/ticket-state";
+import { balanceMaxQ, buyingPowerAtoms, deriveTicketState, maxInUnit, oneMaxQ, sideRoomIsFull, type TicketRow } from "@/lib/limits/ticket-state";
 import { publishTicketRow } from "@/lib/limits/ticket-status-store";
 import { fmtQ as fmtQLots } from "@/lib/limits/format";
 import { takeFillResult } from "@/lib/limits/fill-check";
 import { feeRaiseCopy, takeFeeRaise } from "@/lib/v22/fee-raise-note";
 import { sizeWithLots } from "@/lib/v22/growth-room";
+import { growthDepositFloorAtoms, growthGate } from "@/lib/v22/growth-gate";
 import { clippedFillBody, readClippedFill } from "@/lib/v22/clipped-fill";
+import { feeBpsWithSpread, quotedFillPriceE6 } from "@/lib/v22/spread-estimate";
+import { busyFeeAtoms, effectivePriceE6, readExecFill, type ExecFill } from "@/lib/v22/exec-fill";
+import { loadBook, recordFill, saveBook } from "@/lib/trade-book";
+import { recordRealized } from "@/lib/realized-pnl";
+import { useSpreadQuoter } from "@/hooks/useSpreadQuoter";
 import { isPortfolioClosable } from "@/lib/close-trading-account";
 import { defaultFeeCapMarginBps } from "@/lib/limits/fee-channel";
 import { OrderTicketLimits, reasonCopy } from "@/components/limits/OrderTicketLimits";
+import { estimatedTotalFeeBps, feeHasExtras, feeExtrasLabel, gateFeeBps, ticketFeeForEstimate } from "@/lib/limits/estimated-fee";
+import { sideOverFillable } from "@/lib/limits/fillable-quote";
 import { isUsdLikeCollateral } from "@/lib/v22/tier-config";
 import { GrowthTicketPanelLive } from "@/components/trade/GrowthTicketPanelLive";
 import { CloseOnlyBanner } from "@/components/trade/CloseOnlyBanner";
@@ -121,11 +135,12 @@ import { v1BlocksOrder } from "@/lib/v21/move/close-only";
 import { V1CloseOnlyBanner } from "@/components/move/V1CloseOnlyNotice";
 import { V21_REFRESHING_POSITIONS } from "@/lib/v21/loss-stale-retry";
 import { StatusLine } from "@/components/ui/StatusLine";
+import { BUSY_FEE_LABEL, busyFeeNotice, busyFeeValue } from "@/lib/busy-side-fee";
 import { V22_COPY } from "@/lib/v22/copy";
 import { parseHumanAmount } from "@/lib/parseAmount";
 import { recordCloseTx } from "@/lib/last-close-tx";
 import { LastCloseTxLink } from "@/components/trade/LastCloseTxLink";
-import { bandCatchUpMs, bandMinLeg, bandMinLegExactQ, legBelowBandMin } from "@/lib/v22/band-rent-state";
+import { bandCatchUpMs, bandMinLeg, closeBlockedByBand, bandMinLegExactQ, legBelowBandMin, minNotionalUnitsUp, orderBlockedByBand } from "@/lib/v22/band-rent-state";
 import { POS_SCALE_V22, formatLotPriceE6, lotExpOf, lotOrderQ, tokenUsdOfLotUsd } from "@/lib/v22/lot";
 import { BandMarketNotice } from "@/components/v22/BandMarketNotice";
 import { OpenModeMarketNotes } from "@/components/v22/OpenModeMarketNotes";
@@ -133,7 +148,7 @@ import { useBandRentView } from "@/hooks/useBandRentView";
 import { useLotTradingGuard } from "@/hooks/useLotTradingGuard";
 import { FixPricingAction } from "@/components/trade/FixPricingAction";
 import { waitPolicy } from "@/lib/limits/price-stall";
-import { CATCHUP_COPY, catchUpBudgetMs, catchUpEstimate, catchUpLine, measureSlotMs, retryOnceAfterShortLag, SLOT_MS_DEFAULT } from "@/lib/limits/catchup-estimate";
+import { CATCHUP_COPY, bandWalkEstimate, catchUpAvailableLine, catchUpBudgetMs, catchUpLine, measureSlotMs, retryOnceAfterShortLag, SLOT_MS_DEFAULT } from "@/lib/limits/catchup-estimate";
 import { resolveUserMessage, type UserMessage, type UserMessageAction } from "@/lib/limits/user-message";
 import { PRICES_OUT_OF_SYNC_COPY, TICKET_COPY } from "@/lib/limits/copy";
 import { decodeMarketEngineView } from "@/lib/limits/decode";
@@ -142,10 +157,10 @@ import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { FirstDepositCard } from "@/components/trade/FirstDepositCard";
 import { diagnoseV22TradeCustom9, positionCapBlocksOpen, positionCapCopy } from "@/lib/v22/trade-refusal-9";
 import { readMaxPortfolioAssets } from "@/lib/v22/market-cap";
-import { growthMaxLeverageForOrder } from "@/lib/v21/growth-market";
+import { growthMaxLeverageForOrder, isReducingOrder } from "@/lib/v21/growth-market";
 import { getPortfolioRawSnapshot, makePortfolioScanKey } from "@/lib/userAccountScan";
 import { sanitizeDecimalInput } from "@/lib/decimal-input";
-import { useDecimalInput } from "@/hooks/useDecimalInput";
+import { useDecimalInput, useStrictDecimalInput } from "@/hooks/useDecimalInput";
 
 const SIZE_PRESETS = [25, 50, 75, 100];
 const MAX_DISPLAY_LEVERAGE = 200;
@@ -261,6 +276,8 @@ function DiffRow({
  * `TradingChart`/`PositionsDock` already documented, no custom comparator
  * needed.
  */
+const TRADE_HOLD_MS = 12 * 60 * 1000; // the longest wait budget (10 min) plus margin
+
 const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   const { connected: walletConnected, publicKey, wallet: connectedWallet } = useWalletCompat();
   const walletAdapterName = (connectedWallet as { adapter?: { name?: string } } | null | undefined)?.adapter?.name ?? null;
@@ -274,6 +291,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   // account-dependent action (fund-and-trade, deposit, onboarding) locked.
   const scanPending = useUserAccountScanPending();
   const accountPending = !mockMode && walletConnected && !userAccount && scanPending;
+  const accountScanSlow = useSlowFlag(accountPending);
   const { trade, loading: tradeLoading, error } = useTrade(slabAddress);
   const { fundAndTrade, loading: fundLoading } = useFirstTrade(slabAddress);
   const loading = tradeLoading || fundLoading;
@@ -289,7 +307,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   // The market's per-trade size ceiling (immutable, resolved once).
   const fillCaps = useMarketFillCap(slabAddress);
   const { engine, params, insuranceBalance: liveInsuranceBalance, totalOI: liveTotalOI, hasData: engineHasData } = useEngineState();
-  const { accounts, config: mktConfig, header, refresh: refreshSlab, programId: slabProgramId, raw: slabRaw, adlFactors: slabAdlFactors, wrapperConfigV17: slabWrapperV17 } = useSlabState();
+  const { accounts, config: mktConfig, header, refresh: refreshSlab, programId: slabProgramId, raw: slabRaw, adlFactors: slabAdlFactors, wrapperConfigV17: slabWrapperV17, error: slabError, readFailing: slabReadFailing } = useSlabState();
   // F-3 / R1 (not flag-gated — deployed engine behaviour): ADL reduce-only after a bankruptcy.
   // The slab's engine view, decoded once per slab update (ADL reduce-only below, and #3459's open limit).
   const engineView = useMemo(() => (slabRaw ? decodeMarketEngineView(slabRaw) : null), [slabRaw]);
@@ -319,7 +337,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   const bandView = useBandRentView();
   // Round i: how long the price catch-up will take, from the market account (cap, effective, target); null without a gap source.
   const [slotMs, setSlotMs] = useState(SLOT_MS_DEFAULT);
-  const catchUp = bandView?.band.enabled ? catchUpEstimate({ effectiveE6: bandView.price.markE6, targetE6: bandView.price.targetE6, capBpsPerSlot: bandView.price.capBpsPerSlot, slotMs }) : null;
+  const catchUp = bandView?.band.enabled ? bandWalkEstimate({ effectiveE6: bandView.price.markE6, targetE6: bandView.price.targetE6, capBpsPerSlot: bandView.price.capBpsPerSlot, bandBps: bandView.band.bandBps, slotMs }) : null;
   const catchUpMsRef = useRef<number | null>(null);
   catchUpMsRef.current = catchUp ? catchUp.ms : null;
   // v2.2 (N2): a market with lots is not traded until every surface is lot-aware (null with the flag off).
@@ -405,12 +423,27 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   };
   const [engineLockError, setEngineLockError] = useState<string | null>(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  // M7: the matcher's spread / price impact for the confirm dialog (read at mount for the Fee cell, and again each time the confirm opens, so its figure is not from page load).
+  const [confirmOpens, setConfirmOpens] = useState(0);
+  const spreadFor = useSpreadQuoter(isDevnetV22Enabled(), 0, confirmOpens);
   const [confirmSnapshot, setConfirmSnapshot] = useState<{
     positionSize: bigint;
     marginNative: bigint;
     estimatedLiqPrice: bigint;
     estimatedLiqDisplay: LiqPriceDisplay;
     tradingFee: bigint;
+    tradingFeeEstimated?: boolean;
+    /** L-7: the parts of the fee estimate, so the confirm recomputes the fee from the REFRESHED quote at render. */
+    feeBaseBps: bigint;
+    feeQuoteCharged: boolean;
+    feeNotional: bigint;
+    /** Owner decision 2026-11-12 (item 3): the busy-side part, its own line on the confirm screen (0 / 0n = none). */
+    busyFeeBps: bigint;
+    busyFeeAtoms: bigint;
+    busyFixed1x: boolean;
+    /** Council r9 Attacker A / B: the side, the leverage and the signed fee cap the trader reviewed: what is signed, and refused if they moved. */
+    direction: "long" | "short";
+    leverage: number;
     worstFillPriceE6: bigint;
     riskLeverage: number | null;
     depositAtoms: bigint;
@@ -424,6 +457,15 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   const [inlineDepositMode, setInlineDepositMode] = useState<"deposit" | "withdraw">("deposit");
   // SOL-2 (v2.2): the new-account "+ Deposit" card (create account + deposit, no trade).
   const [showFirstDeposit, setShowFirstDeposit] = useState(false);
+  // Council GO1106 (first-timer): "Claim profit" opened the withdraw card below the fold (or toggled an already-open one
+  // shut), so the click read as doing nothing. The claim entry always OPENS the card and brings it into view.
+  const inlineFundsRef = useRef<HTMLDivElement | null>(null);
+  const openClaimCard = () => {
+    setInlineDepositMode("withdraw");
+    setShowInlineDeposit(true);
+    requestAnimationFrame(() => inlineFundsRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }));
+  };
+
   const toggleInlineDeposit = (target: "deposit" | "withdraw") => {
     if (showInlineDeposit && inlineDepositMode === target) {
       setShowInlineDeposit(false);
@@ -472,6 +514,10 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   // wallet on a market whose asset_admin is renounced (cached per market); normal
   // markets, visitors without a wallet and mock mode pay for no extra read.
   const marketLimits = useMarketLimits(slabAddress, 0, mockMode ? null : publicKey?.toBase58() ?? null);
+  // M9 (round 4): a room-limited v2.2 market whose room is still loading / failed to read is NOT fillable: Max, the deposit quote and submit all fail closed.
+  const roomUnknownRaw = !mockMode && (marketLimits.growthRoom === "loading" || marketLimits.growthRoom === "error");
+  // Still "loading" after the slow threshold: say so honestly instead of "Checking room…" forever.
+  const roomSlow = useSlowFlag(roomUnknownRaw && marketLimits.growthRoom === "loading");
   /** WP-3 row 9: the size was just reduced to the max; the helper turns --warning for 4 s. */
   const [clampedToQ, setClampedToQ] = useState<bigint | null>(null);
   /** WP-3 result line (§3.3): full / partial / zero fill of the last order, in the status slot. */
@@ -535,7 +581,6 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
     growthSideCap,
   );
 
-  const availableLeverage = useMemo(() => availableLeverageFor(maxLeverage), [maxLeverage]);
   const capital = userAccount ? userAccount.account.capital : 0n;
   // Margin already "locked" by this market's existing open position (if
   // any), so balance/buying-power reflect what's actually free to size a
@@ -549,9 +594,29 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   // maxLeverage/liq-price everywhere else.
   const existingPositionSize = userAccount?.account.positionSize ?? 0n;
   const rawExistingEntryPrice = userAccount?.account.entryPrice ?? 0n;
-  const cachedExistingEntryPrice = userAccount && rawExistingEntryPrice === 0n
-    ? getEntryPrice(slabAddress, userAccount.idx, publicKey?.toBase58())
-    : 0n;
+  // r8: the entry cached on this device counts only while the position measured on chain (ADL-effective size) is still the one it was
+  // saved for; a trade from another device leaves it stale, and then the entry is unknown here like everywhere else. The effective size
+  // is the one every surface resolves (terminalPositionPnl).
+  const savedExistingEntry = userAccount && rawExistingEntryPrice === 0n && existingPositionSize !== 0n
+    ? getSavedEntry(slabAddress, userAccount.idx, publicKey?.toBase58())
+    : null;
+  const existingEffectiveQ = userAccount && savedExistingEntry !== null
+    ? terminalPositionPnl({
+        account: userAccount.account,
+        slabAddress,
+        accountIdx: userAccount.idx,
+        adlFactors: slabAdlFactors ?? null,
+        adlApplicable: slabWrapperV17 !== null,
+        markE6: livePriceE6 ?? 0n,
+        initialMarginBps: 1000n,
+      }).effectiveSize
+    : null;
+  const savedExistingCurrent = savedExistingEntry !== null && entryRecordCurrent(savedExistingEntry, existingEffectiveQ);
+  const cachedExistingEntryPrice = savedExistingCurrent ? savedExistingEntry.entryPriceE6 : 0n;
+  // The engine's basis for that fill (booked price), for risk math: the spread is already out of capital as a fee.
+  const cachedExistingBookedPrice = savedExistingCurrent ? savedExistingEntry.bookedPriceE6 : 0n;
+  // r9: the busy-side fee paid when that position was opened (atoms, whole position); null = unknown (shown as such by the close panel).
+  const existingBusyFeePaidAtoms = savedExistingCurrent ? savedExistingEntry.busyFeeAtoms : null;
   // E: guard the sentinel BEFORE it feeds estimateEntryFromPnl's math — same
   // fix as PositionsDock/usePortfolio's identical call sites (an unguarded
   // u64::MAX-class account.pnl can poison the derived entry/liq/margin math
@@ -575,13 +640,14 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   const existingEntryPriceE6 = existingResolved?.entry ?? 0n;
   // #3534: the before/after liquidation preview is risk math: a fully settled single leg is priced from the settled
   // back-solve (lib/risk-entry.ts), so a loss settlement already moved out of `capital` is not counted twice.
+  const existingBasisE6 = existingResolved?.source === "cache" && cachedExistingBookedPrice > 0n && rawExistingEntryPrice === 0n ? cachedExistingBookedPrice : existingEntryPriceE6;
   const existingRiskEntryE6 = (() => {
-    if (!userAccount || existingPositionSize === 0n) return existingEntryPriceE6;
+    if (!userAccount || existingPositionSize === 0n) return existingBasisE6;
     const { riskLeg, activeLegCount } = riskLegOf(userAccount.account);
-    if (!riskLeg || riskLeg.side !== (existingPositionSize > 0n ? 0 : 1)) return existingEntryPriceE6;
+    if (!riskLeg || riskLeg.side !== (existingPositionSize > 0n ? 0 : 1)) return existingBasisE6;
     const anchor = settledRiskAnchorE6(slabAdlFactors?.settle, riskLeg, activeLegCount);
     const e = anchor === null ? null : riskEntryFromSettled(existingPositionSize, safeExistingPnl, anchor);
-    return e ?? existingEntryPriceE6;
+    return e ?? existingBasisE6;
   })();
   // The Close tab previews size/PnL/balance for a close that acts on the leg's
   // EFFECTIVE size (engine plan_delta, v16.rs:6075), so it is handed that size -
@@ -598,6 +664,8 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
       })
     : null;
   const existingEntryKnown = existingResolved != null && existingResolved.source !== "unknown" && existingEntryPriceE6 > 0n;
+  // The Close tab's displayed entry / PnL need a RECORDED entry (server / cache); a back-solve is risk-math only (`existingEntryKnown`).
+  const existingRecordedEntryKnown = isEntryKnown(existingEntryPriceE6, existingResolved?.source);
   const lockedMargin = computePositionInitialMargin(existingPositionSize, existingEntryPriceE6, initialMarginBps);
   const availableBalance = userAccount ? (capital > lockedMargin ? capital - lockedMargin : 0n) : 0n;
   const effectiveBalance = userAccount ? availableBalance : (walletAtaBalance ?? 0n);
@@ -612,25 +680,33 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   // The engine charges IM and the fee at ITS price (plus a lag penalty that depends on the side);
   // the ticket sizes from the display feed (lib/first-trade.ts engineGateBps).
   const engineGate = engineGateBps(livePriceE6, engineView, direction);
-  const tradableBalance = mockMode
-    ? effectiveBalance
-    : tradableMarginAtoms({
-        inMarketAvailable: userAccount ? availableBalance : 0n,
-        walletAtoms: walletAtaBalance ?? 0n,
-        leverage100: leverage * 100,
-        feeBps: tradingFeeBps,
-        initialMarginBps,
-        gate: engineGate,
-        decimals,
-      });
-  // Buying power: how large a position (in collateral notional) the user could
-  // open at the current max leverage with their full AVAILABLE (not total)
-  // balance — capital already locked by an open position can't back a
-  // second one too.
-  // Fractional-safe: maxLeverage can be 6.66, so scale by 100 rather than
-  // Math.round (which would overshoot to 7x and make "Max" size a rejected order).
-  const buyingPower = (tradableBalance * BigInt(Math.max(100, Math.round(maxLeverage * 100)))) / 100n;
-
+  // #3553: the engine charges the WHOLE fee (base + the matcher's quote fee + the busy-side fee) before its IM gate, so the gate sizing needs
+  // that total, not the base alone (at 10x / IM 10% the base-only Max left equity short by the extras: Custom 49). One probe at the size the
+  // base-fee Max would place; a smaller order's fee is no higher, so the sized margin is never over.
+  const feeProbe = (sizeQ: bigint): TicketLimitsInput | null =>
+    mockMode || !marketLimits
+      ? null
+      : {
+          limits: marketLimits, direction, sizeQ, takerPosQ: existingPositionSize, takerOwner: publicKey ? publicKey.toBytes() : null, leverage,
+          limitPriceE6: 0n, markE6: livePriceE6 ?? undefined, feeMarginBps, growth: marketLimits.growth ?? null, takerEquity: null,
+        };
+  const tradableFor = (feeBps: bigint): bigint =>
+    tradableMarginAtoms({
+      inMarketAvailable: userAccount ? availableBalance : 0n,
+      walletAtoms: walletAtaBalance ?? 0n,
+      leverage100: leverage * 100,
+      feeBps,
+      initialMarginBps,
+      gate: engineGate,
+      decimals,
+    });
+  const tradableAtBaseFee = mockMode ? effectiveBalance : tradableFor(tradingFeeBps);
+  const maxOrderFeeBps = (() => {
+    if (mockMode || !livePriceE6 || livePriceE6 <= 0n || tradableAtBaseFee <= 0n) return tradingFeeBps;
+    const refQ = (computeNotionalNative(tradableAtBaseFee, leverage) * 1_000_000n) / livePriceE6;
+    return gateFeeBps(tradingFeeBps, feeProbe(refQ));
+  })();
+  const tradableBalance = mockMode || maxOrderFeeBps <= tradingFeeBps ? tradableAtBaseFee : tradableFor(maxOrderFeeBps);
   useEffect(() => {
     if (!publicKey || !mktConfig?.collateralMint || mockMode) {
       setOnChainDecimals(null);
@@ -683,8 +759,10 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
 
   // Reset form state on market switch (mirrors TradeForm's bug #1a12dab5 fix).
   useEffect(() => {
+    maxPinned.current = null;
     setDirection("long");
     setSizeInput("");
+    resetSizeText(); // forget a refused "-5"/"abc" too, or it comes back in the cleared box
     setMarginInput("");
     // A typed deposit belongs to this market's first trade, not the next market's.
     setFundInput("");
@@ -721,6 +799,14 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   );
 
   /** Set the size WITHOUT clearing the status slot (the ticket's own clamp). */
+  /**
+   * r8: the Max pin. Set ONLY by the Max chip; while it holds, the size box is re-pinned to the live Max on every tick. It is valid only
+   * while the user's last size action was Max on the same side, unit and market: `written` is the exact string the pin last put in the box,
+   * so any other writer (a post-submit clear, a market reset, one lot, a % chip) leaves the box different and the pin is dead at once,
+   * and every such writer also clears it explicitly. A leverage change does NOT clear it: the size was Max, so it follows the Max at the
+   * new leverage (Max is a function of leverage); typing, a %, a unit switch, a direction switch, a submit or a market switch end it.
+   */
+  const maxPinned = useRef<{ dir: "long" | "short"; unit: "token" | "usd"; written: string; /** Council r9 Trader: Max chose a size that pays a busy-side fee, so leverage is fixed at 1x and Max fills what 1x allows. */ busy1x?: boolean } | null>(null);
   const applySize = useCallback(
     (val: string) => {
       const cleaned = sanitizeDecimalInput(val);
@@ -735,6 +821,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
       setRefusal(null);
       setResult(null);
       setClampedToQ(null);
+      maxPinned.current = null; // a typed size is the trader's own: Max no longer owns it
       // A finished timeout outcome was about the old size; a running watch stays on screen.
       setPendingTx((p) => (p?.state === "watching" ? p : null));
       applySize(val);
@@ -742,9 +829,31 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
     [applySize],
   );
   // Shows the typed text ("1,", "1,000") while sizeInput holds the dot value (N27 follow-up).
-  const sizeField = useDecimalInput(sizeInput, handleSizeChange);
+  // Council r4 R3-13: the size box refuses what is not exactly one amount ("-5" was read as 5, "1e3" as 13, "abc12" as 12, all quoted and
+  // submittable). The text stays as typed, the size is empty, and the reason shows under the box (same grammar as the Earn amount fields).
+  const { field: sizeField, rejection: sizeRejection, reset: resetSizeText } = useStrictDecimalInput(sizeInput, handleSizeChange);
+
+  /**
+   * "Use 1 lot" (v22-mediums 1107, live 5e54bab7d): fill exactly ONE lot, in TOKEN units. A dollar fill ($64.33) is
+   * re-divided by the ticking live price on every render, so an uptick of more than a cent per lot put the order back
+   * under the minimum. A typed whole-lot token size is pinned by lotOrderQ, so it holds whatever the next tick. The unit
+   * is passed explicitly (applySize would still read the old "usd" unit in this same click).
+   */
+  const fillOneLot = useCallback(() => {
+    if (!livePriceE6) return;
+    const oneLot = sizeQToInput(POS_SCALE_V22, "token", livePriceE6, lotExp);
+    setRefusal(null);
+    setResult(null);
+    setClampedToQ(null);
+    setPendingTx((p) => (p?.state === "watching" ? p : null));
+    maxPinned.current = null;
+    setSizeUnit("token");
+    setSizeInput(oneLot);
+    recomputeFromSize(oneLot, "token", leverage);
+  }, [livePriceE6, lotExp, leverage, recomputeFromSize]);
 
   const toggleSizeUnit = useCallback(() => {
+    maxPinned.current = null;
     setSizeUnit((prev) => {
       const next = prev === "token" ? "usd" : "token";
       const n = parseFloat(sizeInput);
@@ -787,6 +896,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   const setSizePercent = useCallback(
     (pct: number) => {
       if (tradableBalance <= 0n) return;
+      maxPinned.current = null;
       let marginAmount = (tradableBalance * BigInt(pct)) / 100n;
       if (marginAmount === 0n && pct > 0) marginAmount = 1n;
       const marginStr = formatTokenAmount(marginAmount, decimals);
@@ -801,12 +911,12 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
     [tradableBalance, decimals, leverage, typedPrice, sizeUnit],
   );
 
-  const marginNative = marginInput ? parsePercToNative(marginInput, decimals) : 0n;
+  const typedMarginNative = marginInput ? parsePercToNative(marginInput, decimals) : 0n;
   // GH#2616: shared with TradeConfirmationModal, which renders the confirmation
   // for this very quote. It was a second copy of this expression and did not get
   // the fractional-safe fix, so it threw on any fractional leverage.
-  const notionalNative = computeNotionalNative(marginNative, leverage);
-  const rawPositionSize = livePriceE6 && livePriceE6 > 0n ? (notionalNative * 1_000_000n) / livePriceE6 : 0n;
+  const typedNotionalNative = computeNotionalNative(typedMarginNative, leverage);
+  const rawPositionSize = livePriceE6 && livePriceE6 > 0n ? (typedNotionalNative * 1_000_000n) / livePriceE6 : 0n;
   // v2.2 lots: whole lots only (the typed token size rounds DOWN to a lot multiple; the remainder is shown, never sent).
   let typedTokenQ: bigint | null = null;
   if (lotExp > 0 && sizeUnit === "token" && sizeInput) {
@@ -818,7 +928,20 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   }
   const lotQuantised = lotOrderQ(rawPositionSize, typedTokenQ, lotExp);
   const positionSize = lotQuantised.q;
+  // A reduce / close of the open position needs no room (opposite side, no larger than the position): never held on the room read.
+  const roomUnknown = roomUnknownRaw && !isReducingOrder(existingPositionSize, direction, positionSize);
   const lotRemainderQ = lotQuantised.remainderQ;
+  // Council GO1106 (trader): on a lot market the ticket quoted the TYPED size ("Covers 33.33 margin + fee for this 99.99
+  // position", Order Lev 3x) while the fill was one whole lot (10,000 PENGU = $66, 1.8x). The order IS the rounded size,
+  // so the notional, margin, fee and deposit below all follow it; the margin scales with it, keeping the chosen leverage.
+  const lotRoundedDown = lotExp > 0 && positionSize < rawPositionSize && !!livePriceE6 && livePriceE6 > 0n && typedNotionalNative > 0n;
+  const notionalNative = lotRoundedDown ? (positionSize * livePriceE6!) / 1_000_000n : typedNotionalNative;
+  const marginNative = lotRoundedDown
+    ? (typedMarginNative * notionalNative + typedNotionalNative - 1n) / typedNotionalNative
+    : typedMarginNative;
+  // A typed size below ONE lot rounds to nothing: say so (and what one lot costs) instead of a silent disabled button.
+  const belowOneLot = lotExp > 0 && typedMarginNative > 0n && rawPositionSize > 0n && positionSize === 0n;
+  const oneLotNotional = lotExp > 0 && livePriceE6 && livePriceE6 > 0n ? (POS_SCALE_V22 * livePriceE6) / 1_000_000n : null;
   // GH#2953: the engine's initial margin is max(notional x IM bps, min_nonzero_im_req) (engine
   // v16.rs:23050 margin_requirement), so a NEW position needs at least the market's floor ($2 on
   // the wizard markets) however small it is: a $1 first trade deposited $1.11 and was refused
@@ -829,7 +952,9 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   const imFloor = params?.minNonzeroImReq ?? 0n;
   const belowImFloor = existingPositionSize === 0n && marginNative > 0n && marginNative < imFloor;
   // The engine's own IM for this size, at its price (the order is sized off the display feed).
-  const openNeed = engineOpenNeedAtoms(notionalNative, initialMarginBps, tradingFeeBps, engineGate);
+  // #3553: at the fee this order is charged (base + quote + busy-side), not the base alone.
+  const orderFeeBps = gateFeeBps(tradingFeeBps, feeProbe(positionSize));
+  const openNeed = engineOpenNeedAtoms(notionalNative, initialMarginBps, orderFeeBps, engineGate);
   const typedNeed = belowImFloor ? imFloor : marginNative;
   // The engine floors the base IM, then adds the lag penalty: max(IM, floor) + lag.
   const engineIm = existingPositionSize === 0n && imFloor > openNeed.im ? imFloor : openNeed.im;
@@ -867,7 +992,28 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   const walletHasTokens = (walletAtaBalance ?? 0n) > 0n;
   // UX WP-6 (§3.2): with sim-USDC in the wallet, "fund and trade" is ONE approval — no account
   // yet: [InitUser] + [Deposit, Trade] signed together; account short of margin: [Deposit, Trade].
-  const fundingMode = !mockMode && connected && !accountPending && walletHasTokens && (needsAccount || needsDeposit || exceedsBalance);
+  // Growth market: the deployed wrapper's gate compares the account's equity AFTER the order's deposit with the post-fill requirement, which
+  // can exceed the order's own margin (a higher leverage needs LESS margin but the same gate equity). An order the in-market balance
+  // backs but the gate does not is a deposit order too: the ticket bundles the gate's shortfall, so the Max it offers (bounded at the equity
+  // the wallet could add) is achievable at every leverage. Independent of fundingMode (which it feeds).
+  // The matcher's requested fee on this order: the Max cap's gate (lib/limits/ticket.ts) charges it, so the deposit's gate must too.
+  const gateQuoteFeeBps = (() => {
+    const probe = feeProbe(positionSize);
+    return probe ? deriveTicketLimits(probe).fee?.requestedBps ?? 0n : 0n;
+  })();
+  const growthEquityNow = userAccount && !needsAccount
+    ? capital +
+      (safeExistingPnl < 0n ? safeExistingPnl : 0n) +
+      (!isSentinelValue(userAccount.account.feeCredits) && userAccount.account.feeCredits < 0n ? userAccount.account.feeCredits : 0n)
+    : 0n;
+  const needsGrowthDeposit =
+    !mockMode && !!marketLimits.growth && !!userAccount && marginNative > 0n && positionSize > 0n &&
+    !isReducingOrder(existingPositionSize, direction, positionSize) &&
+    (() => {
+      const g = growthGate({ view: marketLimits.growth as NonNullable<typeof marketLimits.growth>, direction, takerEffQ: existingPositionSize, askQ: positionSize, takerEquity: growthEquityNow, quoteFeeBps: gateQuoteFeeBps });
+      return !g.closed && g.extraEquityNeeded > 0n;
+    })();
+  const fundingMode = !mockMode && connected && !accountPending && walletHasTokens && (needsAccount || needsDeposit || exceedsBalance || needsGrowthDeposit);
 
   // ── Receipt (before -> after) ──
   const oracleE6 = priceUsd ? toE6(priceUsd) : 0n;
@@ -876,20 +1022,28 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   const fee = hasOrder ? computeTradingFee((positionSize * oracleE6) / 1_000_000n, tradingFeeBps) : 0n;
   // The deposit this order needs (margin + fee + 10%), editable; never more than the wallet holds.
   // GH#2953: the bundled deposit covers the IM floor (marginNeed, above).
-  const marginShort = needsAccount
+  const marginShortEngine = needsAccount
     ? marginNeed
     : vsPosition
       ? vsPosition.shortBy
       : marginNeed > availableBalance
         ? marginNeed - availableBalance
         : 0n;
+  // N2: on a growth market the deployed wrapper checks the WHOLE position after the fill against the dynamic IMR (growth_v19.rs
+  // growth_gate; Custom 92 / 49). A bundled deposit sized to this order's margin alone left an open position at a higher leverage
+  // short of it, and the chain refused. The deposit is at least the equity the gate still needs (lib/v22/growth-gate.ts).
   // The engine charges the fee at its price, which can sit above the receipt's feed-priced fee.
   const fundFee = openNeed.fee > fee ? openNeed.fee : fee;
+  const growthDepositFloor =
+    !fundingMode || !hasOrder || !marketLimits.growth || isReducingOrder(existingPositionSize, direction, positionSize)
+      ? 0n
+      : growthDepositFloorAtoms({ view: marketLimits.growth, direction, takerEffQ: existingPositionSize, askQ: positionSize, equityNow: growthEquityNow, fundFee, quoteFeeBps: gateQuoteFeeBps });
+  const marginShort = growthDepositFloor > marginShortEngine ? growthDepositFloor : marginShortEngine;
   const fundNeededAtoms = fundingMode && hasOrder ? fundDepositAtoms(marginShort, fundFee, walletAtaBalance ?? 0n, decimals) : 0n;
   const fundMinAtoms = fundingMode && hasOrder ? marginShort + fundFee : 0n;
   const fundEnteredAtoms = fundInput ? parsePercToNative(fundInput, decimals) : 0n;
   const fundAtoms = fundEnteredAtoms > 0n ? fundEnteredAtoms : fundNeededAtoms;
-  const fundOverWallet = fundingMode && fundAtoms > (walletAtaBalance ?? 0n);
+  const fundOverWallet = !roomUnknown && fundingMode && fundAtoms > (walletAtaBalance ?? 0n);
   const fundTooSmall = fundingMode && hasOrder && fundAtoms < fundMinAtoms;
   const fundLabel = `${usd2(fundAtoms, decimals)} ${collateralSymbol}`;
   // The liquidation preview prices the account as it will be AFTER the bundled deposit.
@@ -1057,6 +1211,15 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
           (safeExistingPnl < 0n ? safeExistingPnl : 0n) +
           (!isSentinelValue(userAccount.account.feeCredits) && userAccount.account.feeCredits < 0n ? userAccount.account.feeCredits : 0n)
         : null,
+    // Max / buying power bound by the equity the account could have after bundling the whole wallet: independent of size, leverage and of
+    // whether THIS order needs a deposit (takerEquity above is null exactly when one is bundled, which switched Max's formula mid-slider).
+    maxEquity:
+      marketLimits.growth && userAccount && !mockMode
+        ? capital +
+          (safeExistingPnl < 0n ? safeExistingPnl : 0n) +
+          (!isSentinelValue(userAccount.account.feeCredits) && userAccount.account.feeCredits < 0n ? userAccount.account.feeCredits : 0n) +
+          maxWalletDepositAtoms(walletAtaBalance, decimals)
+        : null,
     minLegQ: bandMinLegExactQ(bandView),
     sizeStepQ: lotExp > 0 ? POS_SCALE_V22 : 100n,
     format: {
@@ -1065,6 +1228,36 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
     },
   };
   const ticketLimits = deriveTicketLimits(limitsInput);
+  // Product review T-1: show what the fill is expected to charge (base + matcher quote fee + busy-side fee), not the base alone.
+  // M9: the busy-side surcharge is part of it even with no matcher quote (ticketFeeForEstimate). The signed cap is unchanged, but the
+  // same estimate (gateFeeBps, via ticketFeeForEstimate) now also sizes the engine gate: openNeed / the bundled deposit,
+  // exceedsBalance and the balance-bound Max include the busy-side fee on a no-matcher growth market (#3553: the engine charges it before the IM gate).
+  // L-2 / M-B: on a fee-channel market the chain charges base + the matcher's requested fee whether or not the P2 flag put the QUOTE in the
+  // estimate. Add it unless the estimate's quote is already charged in it (a busy-side fee above base says nothing about the quote).
+  const quoteChargedInEstimate = !!ticketFeeForEstimate(ticketLimits)?.charged;
+  const spreadQuote = hasOrder ? spreadFor(positionSize, direction === "long", isReducingOrder(existingPositionSize, direction, positionSize)) : null;
+  const estFeeBps = feeBpsWithSpread(estimatedTotalFeeBps(tradingFeeBps, ticketFeeForEstimate(ticketLimits)), spreadQuote, quoteChargedInEstimate, feeMarginBps);
+  // L-5: the quote fee is named in the Fee tooltip whenever it is in the number, whether the P2 estimate or the spread add put it there.
+  const quoteFeeAdded = !!spreadQuote?.inFee && !quoteChargedInEstimate;
+  const feeExtrasText = quoteFeeAdded
+    ? [ "the market maker's quote fee", ...((ticketFeeForEstimate(ticketLimits)?.utilFeeBps ?? 0n) > 0n ? ["the busy-side fee"] : []) ].join(" and ")
+    : feeExtrasLabel(ticketFeeForEstimate(ticketLimits));
+  // Round 10 (owner decision 4): the est. fill follows the matcher's spread for THIS order's size (the chain charges more on a big order), the same
+  // price the position's Entry takes after the fill. Without an exact per-size quote it stays the mark adjusted for the base fee.
+  // Where the ticket's own quote is charged it is the source of the Fee row, so the est. fill reads the SAME rounded value (`fee.requestedBps`, the quoted
+  // price rounded up) and the two cannot differ; otherwise the per-size read of the quoter. The margin is the trader's own, the one shown in the Fee row (what is signed on v2.2 is the chain worst case, not this figure).
+  const ticketFeeQuoteBps = ticketLimits.fee?.charged ? Number(ticketLimits.fee.requestedBps) : null;
+  const quotedFill = hasOrder
+    ? ticketFeeQuoteBps !== null
+      ? quotedFillPriceE6(oracleE6, { kind: "quote", bps: ticketFeeQuoteBps, execPriceE6: null, inFee: true }, direction === "long", feeMarginBps)
+      : quotedFillPriceE6(oracleE6, spreadQuote, direction === "long", feeMarginBps)
+    : null;
+  const estFillShown = quotedFill ?? estEntry;
+  const estFee = hasOrder ? computeTradingFee((positionSize * oracleE6) / 1_000_000n, estFeeBps) : 0n;
+  const estFeeHasExtras = feeHasExtras(tradingFeeBps, estFeeBps);
+  // Owner decision 2026-11-12 (item 3): the busy-side part is shown on its own line (and never in the Entry). It stays inside estFee above.
+  const busyFeeBps = ticketFeeForEstimate(ticketLimits)?.utilFeeBps ?? 0n;
+  const busyFee = hasOrder && busyFeeBps > 0n ? computeTradingFee((positionSize * oracleE6) / 1_000_000n, busyFeeBps) : 0n;
   // P1 99165722 (F-7): a close that GROWS a halted / capped LP is refused or clipped too.
   const limitsCloseNotice = closeLimitNotice(existingPositionSize, ticketLimits.sideLimits);
 
@@ -1083,6 +1276,11 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   const marketMaxQFor = (side: "long" | "short") =>
     oneMaxQ([ticketLimits.sideLimits?.[side]?.maxQ, fillCapQ, legacySideCapQ(side), side === direction ? ticketLimits.growthCapQ : null]);
   const marketMaxQ = marketMaxQFor(direction);
+  // The market-ROOM part of that cap (no collateral bound): the only thing that may be labelled "Limited by market room".
+  const marketRoomQ = oneMaxQ([ticketLimits.sideLimits?.[direction]?.maxQ, fillCapQ, legacySideCapQ(direction), ticketLimits.growthRoomQ]);
+  // M9: the typed size is above what this side can fill (the program clips it). The size input is clamped to the room below, but until
+  // that lands (and whenever it cannot) the ticket must not price, deposit for or submit the ask: it would quote more than it fills.
+  const overFillable = !roomUnknown && sideOverFillable(positionSize, marketMaxQ) && marketMaxQ !== null && marketMaxQ > 0n;
   // A sub-cent room is full too: it can't be expressed as an order ("Max $0.00"), and clamping
   // to it rewrote the size to "0.00" on every keystroke instead of saying the side is paused.
   const sidePaused = {
@@ -1091,18 +1289,65 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   };
   // The Max the trader sees (and the Max chip fills): the market's cap or what the balance can
   // margin at this leverage, whichever is smaller, in the input's unit.
-  const displayMaxQ = oneMaxQ([marketMaxQ, balanceMaxQ(tradableBalance, leverage, livePriceE6)]);
+  // While the room is unknown (whatever size is typed): nothing on the adding side, and on the reducing side at most the open position (a full close).
+  const reduceOnlyMaxQ = existingPositionSize !== 0n && (existingPositionSize > 0n) !== (direction === "long") ? (existingPositionSize < 0n ? -existingPositionSize : existingPositionSize) : 0n;
+  const displayMaxQ = roomUnknownRaw ? reduceOnlyMaxQ : oneMaxQ([marketMaxQ, balanceMaxQ(tradableBalance, leverage, livePriceE6)]);
+  // Buying power (display only): the notional the Max above would fill at the SELECTED leverage: the balance's margin x leverage, or
+  // the market's cap when that is smaller (then `capped` says so). It used to be tradable margin x the MAX leverage, which fell as
+  // leverage rose (the fee scales with leverage) and ignored the caps, so it read far above any size that could be opened.
+  const buyingPowerInfo = roomUnknownRaw ? null : buyingPowerAtoms({ tradableAtoms: tradableBalance, leverage, marketMaxQ, roomMaxQ: marketRoomQ, priceE6: livePriceE6 });
+  const buyingPower = buyingPowerInfo?.atoms ?? 0n;
 
   // Row 9 (AUTO): over the max, the size is reduced to it and the helper says so for 4 s.
   // Never on a paused side: there is nothing to reduce to, and the paused label says why.
   const clampTarget =
-    !sidePaused[direction] && marketMaxQ !== null && marketMaxQ > 0n && positionSize > marketMaxQ ? marketMaxQ : null;
-  useEffect(() => {
-    if (clampTarget === null || !livePriceE6 || livePriceE6 <= 0n) return;
-    applySize(sizeQToInput(clampTarget, sizeUnit, livePriceE6, lotExp));
+    !roomUnknown && !sidePaused[direction] && marketMaxQ !== null && marketMaxQ > 0n && positionSize > marketMaxQ ? marketMaxQ : null;
+  // The size box holds a USD or token string that is re-divided by the ticking price and rounded, so one application of the room can
+  // leave the order a hair over it (a tick between Max and the next render, or a rounding up): the clamp must then run AGAIN, one display
+  // step lower, until the order is within the room. It used to fire only when the room changed, so a Max click that drifted over left the
+  // ticket blocked ("Over the max fillable size") with nothing to clear it. Keyed on the size and the price too, never loops: each pass
+  // lowers the string or ends.
+  const clampPasses = useRef(0);
+  // Layout effect: the corrected size lands before the browser paints, so a tick never shows the over-fillable state for a frame.
+  useLayoutEffect(() => {
+    if (clampTarget === null) {
+      clampPasses.current = 0;
+      return;
+    }
+    if (!livePriceE6 || livePriceE6 <= 0n) return;
+    const base = sizeQToInput(clampTarget, sizeUnit, livePriceE6, lotExp);
+    let next = shrinkSizeInput(base, sizeUnit, clampPasses.current);
+    // Re-applying what the box already holds would change nothing and never run this effect again: take one more step down.
+    while (next === sizeInput && next !== "0.00" && next !== "0") {
+      clampPasses.current += 1;
+      next = shrinkSizeInput(base, sizeUnit, clampPasses.current);
+    }
+    clampPasses.current += 1;
+    if (maxPinned.current && maxPinned.current.written === sizeInput) maxPinned.current.written = next; // the clamp keeps a live pin alive
+    applySize(next);
     setClampedToQ(clampTarget);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fire only when a new clamp is required
-  }, [clampTarget]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new clamp is required when the room, the size or the price moves
+  }, [clampTarget, sizeInput, livePriceE6, sizeUnit]);
+  // A size chosen by Max follows the live Max (less the headroom) on each mark / room tick, both ways, so drift can neither push it over
+  // the room nor leave it stranded far under. Submit still checks the room (overFillable) on whatever the box holds.
+  // Only when the MARKET ROOM is what binds Max (a balance-bound Max does not drift over the room, and keeps filling the whole balance).
+  const maxIsRoomBound = !roomUnknownRaw && marketMaxQ !== null && displayMaxQ !== null && displayMaxQ >= marketMaxQ;
+  const pin = maxPinned.current;
+  const pinLive = pin !== null && pin.dir === direction && pin.unit === sizeUnit && pin.written === sizeInput;
+  // Council r9 Trader MED (owner decision 3): Max on a busy side keeps 1x, whatever the wallet holds. Set by the Max chip when the size it chose
+  // pays a busy-side fee; it lasts while that Max size stands (a typed size, a % chip, a side switch or a submit end it with the pin).
+  const maxFixed1x = pinLive && pin !== null && pin.busy1x === true;
+  const pinTargetQ = pinLive && (maxIsRoomBound || maxFixed1x) && displayMaxQ !== null && displayMaxQ > 0n && livePriceE6 && livePriceE6 > 0n && !sidePaused[direction] && !showConfirmModal
+    ? maxIsRoomBound ? maxFillWithHeadroomQ(displayMaxQ, sizeUnit, livePriceE6, reduceOnlyMaxQ) : displayMaxQ : null;
+  useLayoutEffect(() => {
+    if (pinTargetQ === null || !livePriceE6 || livePriceE6 <= 0n) return;
+    const next = sizeQToInput(pinTargetQ, sizeUnit, livePriceE6, lotExp);
+    if (next !== sizeInput) {
+      if (maxPinned.current) maxPinned.current.written = next;
+      applySize(next);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-pin when the target, the price or the unit moves
+  }, [pinTargetQ, livePriceE6, sizeUnit]);
   useEffect(() => {
     if (clampedToQ === null) return;
     const t = setTimeout(() => setClampedToQ(null), 4000);
@@ -1111,11 +1356,31 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
 
   // Row 8 (AUTO): a busy side's step-down lowers the slider max; a chosen leverage above the
   // cap for this size is set to it.
-  const levCapForSize = Math.min(maxLeverage, ticketLimits.stepDown?.maxLeverageAtSize ?? Number.POSITIVE_INFINITY);
+  // N2 (Council round 4): on a growth market the cap for THIS size is the "Max leverage now" the panel shows (the program's limit at
+  // the post-fill open interest), not the zero-size side cap: 10x was selectable while the panel read 6.8x and the chain refused it.
+  const levCapForSize = Math.min(
+    maxLeverage,
+    ticketLimits.stepDown?.maxLeverageAtSize ?? Number.POSITIVE_INFINITY,
+    ticketLimits.growth?.fillMaxLeverage ?? Number.POSITIVE_INFINITY,
+    maxFixed1x ? 1 : Number.POSITIVE_INFINITY,
+  );
   useEffect(() => {
     if (levCapForSize >= 1 && leverage > levCapForSize) updateLeverage(Math.floor(levCapForSize * 100) / 100);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the cap drops below the choice
   }, [levCapForSize, leverage]);
+  // The selector (input, slider, presets) tops out at that same cap, so no choice above it is ever offered.
+  const selectorMaxLeverage = Math.max(1, Math.floor(levCapForSize * 100) / 100);
+  // N2 follow-up: the selector's floor is 1x, so a growth cap below 1x for THIS size means no leverage it can offer passes the
+  // wrapper's growth gate. Then 1x is not offered and submit is blocked (a smaller size has a higher cap). Fail-closed only: on the
+  // deployed wrapper (growth_v19::MAX_IMR_BPS = 10_000) the cap bottoms out at exactly 1x. Null on a reduce / close / non-growth market.
+  const growthFillCap = ticketLimits.growth?.fillMaxLeverage ?? null;
+  const growthCapBelowOne = !mockMode && growthFillCap !== null && growthFillCap < 1;
+  // Max on a busy side forces 1x ("1x (fixed)" in the selector): the case where the separate fee and its notice matter most.
+  const busyFixed1x = busyFee > 0n && selectorMaxLeverage <= 1 && !growthCapBelowOne;
+  // Review of #3778 (security, Low): the cap was enforced only by the clamp effect above. Submit also refuses a leverage above the cap
+  // for this size, so a render where the effect has not yet lowered the choice can never be signed (the effect then sets it to the cap).
+  const leverageOverCap = levCapForSize >= 1 && leverage > Math.floor(levCapForSize * 100) / 100 + 1e-9;
+  const availableLeverage = useMemo(() => availableLeverageFor(selectorMaxLeverage), [selectorMaxLeverage]);
 
   const feeOverMax = ticketLimits.issues.some((x) => x.kind === "fee-over-max");
   const feeFitQ = feeOverMax ? feeFitSizeQ(limitsInput) : null;
@@ -1154,8 +1419,9 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   });
   // Row 5 (LIMIT): the selected side is paused and the other is open => select the open one.
   useEffect(() => {
-    if (ticketState.autoSelect) setDirection(ticketState.autoSelect);
-  }, [ticketState.autoSelect]);
+    // Council r9 Attacker B: never flip the side under an open confirm screen (the trader is reviewing THIS side).
+    if (ticketState.autoSelect && !showConfirmModal) { maxPinned.current = null; setDirection(ticketState.autoSelect); }
+  }, [ticketState.autoSelect, showConfirmModal]);
   // Row 2: ADL reduce-only moves the ticket to Close when it starts (the Open tab says why).
   const adlWasOn = useRef(false);
   useEffect(() => {
@@ -1176,12 +1442,41 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   // the button funds and trades in one approval (UX WP-6).
   const ticketLocked = needsWallet || accountPending || ((needsAccount || needsDeposit) && !walletHasTokens) || lotGuard !== null;
 
-  const fmtUsdMin = (atoms: bigint, dec: number): string => (Number(atoms) / 10 ** dec).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  // Rounded UP to the cent: a minimum shown rounded down (100.0012 as "100") is refused again when typed (#3604).
+  const fmtUsdMin = (atoms: bigint, dec: number): string => minNotionalUnitsUp(atoms, dec).toLocaleString("en-US", { maximumFractionDigits: 2 });
   async function handleTrade(
     snapshotSize?: bigint,
     snapshotLimitPriceE6?: bigint,
+    snapshotDepositAtoms?: bigint,
+    snapshotBusyFeeBps?: bigint,
+    confirmed?: ConfirmedTerms,
   ) {
+    // r9 review LOW-2: the Entry split uses the busy-side rate the confirm screen showed, not a live one read at submit.
+    // r9 Risk LOW: a rate is QUOTED (0 included) on a market that can charge a busy-side fee; elsewhere none (the old behaviour).
+    const busyMayApply = marketMayChargeBusyFee(marketLimits);
+    const entryBusyFeeBps = snapshotBusyFeeBps ?? busyFeeBps;
+    const entryBusyQuoted: bigint | null = busyMayApply || entryBusyFeeBps > 0n ? entryBusyFeeBps : null;
+    // The cap signed is what it was before (the P2 fee-channel cap when on, else the hook's chain cap). Council r9 Attacker A is answered by
+    // `confirmedFeeCap` (no silent raise on a 98) and `busyGuard` (a fresh read of the busy-side rate right before the wallet).
+    // NOTE (round 10): on a v2.2 market useTrade does NOT sign this value: it signs the chain's worst-case cap (fetchTradeFeeBps: base + worst-case matcher fee + 5, round 9
+    // behaviour), and this is only its FALLBACK (and the signed value on non-v2.2 builds). The size-aware quote fixes the SHOWN spread; it does not change what is signed.
+    const feeCapToSign: bigint | undefined = ticketLimits.fee?.channel.enabled ? ticketLimits.fee.signedFeeBps : undefined;
+    const busyGuard = confirmed
+      ? { confirmedBusyFeeBps: confirmed.busyFeeBps, direction, takerEffQ: existingPositionSize, sizeQ: snapshotSize ?? positionSize }
+      : undefined;
     const effectiveSize = snapshotSize ?? positionSize;
+    // The confirm screen's deposit is what is signed (the live one can drift while the modal is open).
+    // r9 review LOW-A: a confirm that showed NO deposit signs none. If the live order now needs one (capital moved while the confirm was
+    // open), refuse and ask for a fresh review: never sign a deposit the trader did not see.
+    // The live deposit by the SAME rule the confirm snapshot uses (fundingMode && hasOrder): a deposit typed earlier whose box is now hidden
+    // (funding mode ended) is not a live deposit.
+    const liveDepositAtoms = fundingMode && hasOrder ? fundAtoms : 0n;
+    const signedDepositAtoms = snapshotDepositAtoms !== undefined ? snapshotDepositAtoms : fundAtoms;
+    const depositAppearedAfterReview = snapshotDepositAtoms === 0n && liveDepositAtoms > 0n;
+    // The reverse: the confirm showed a deposit but funding mode has ended since, so the plain trade would drop it. Re-review instead.
+    const depositDroppedAfterReview = snapshotDepositAtoms !== undefined && snapshotDepositAtoms > 0n && !fundingMode;
+    const signedFundLabel = signedDepositAtoms === fundAtoms ? fundLabel : `${usd2(signedDepositAtoms, decimals)} ${collateralSymbol}`;
+    maxPinned.current = null; // a submit (sent, refused or failed) ends the Max pin: the box is the trader's order now
     // SILENT-1: every exit of this handler before the wallet leaves a visible line (it used to just return).
     if (!marginInput) { setHumanError("Enter an amount to trade. Nothing was sent."); return; }
     if (effectiveSize <= 0n) {
@@ -1202,20 +1497,47 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
     if (bandView && legBelowBandMin(bandView, existingPositionSize, direction === "long" ? effectiveSize : -effectiveSize)) {
       const real = bandMinLeg(bandView);
       if (real) {
-        setHumanError(`Below the minimum position size here: ${real.lots} lots (about ${fmtUsdMin(real.notionalAtoms, decimals)} ${collateralSymbol}) or more, or close fully. Nothing was sent.`);
+        // #3604: no lot count on a market without lots (lotExp 0), where the minimum is a fraction of a token.
+        const minLabel = real.wholeLots ? `${real.lots} lots (about ${fmtUsdMin(real.notionalAtoms, decimals)} ${collateralSymbol})` : `${fmtUsdMin(real.notionalAtoms, decimals)} ${collateralSymbol}`;
+        setHumanError(`Below the minimum position size here: ${minLabel} or more, or close fully. Nothing was sent.`);
         return;
       }
     }
+    // #3609: the band refuses (104) a reduce, close or flip on the side the lagging price favours; the dock's reason, before the wallet.
+    if (orderBlockedByBand(bandView, existingPositionSize, direction === "long" ? effectiveSize : -effectiveSize)) {
+      setHumanError(`${catchUpAvailableLine(bandCatchUpMs(bandView, slotMs), "close")} Nothing was sent.`);
+      return;
+    }
 
     if (mockMode) {
+      holdChainSync(slabAddress, 60_000); // r10: no chain Entry rebuild while this device is writing the entry itself
       setTradePhase("submitting");
-      setTimeout(() => { setTradePhase("confirming"); setMarginInput(""); setSizeInput(""); setFundInput(""); }, 800);
+      setTimeout(() => { setTradePhase("confirming"); maxPinned.current = null; setMarginInput(""); setSizeInput(""); resetSizeText(); setFundInput(""); }, 800);
       setTimeout(() => setTradePhase("idle"), 2000);
       return;
     }
     if (!connected) {
       setHumanError("Wallet disconnected. Please reconnect your wallet.");
       return;
+    }
+    // After every other pre-wallet check (their lines are more specific): the deposit signed must be the one the confirm screen showed.
+    if (depositAppearedAfterReview) {
+      setHumanError(`Your balance changed while you were reviewing: this order now needs a deposit of ${fundLabel}. Review it again. Nothing was sent.`);
+      return;
+    }
+    if (depositDroppedAfterReview) {
+      setHumanError("Your balance changed while you were reviewing: this order no longer needs the deposit you saw. Review it again. Nothing was sent.");
+      return;
+    }
+
+    // Council r9 Attacker A / B: the side, leverage, busy-side fee and fee cap signed are the reviewed ones, or nothing is sent.
+    if (confirmed) {
+      const drift = confirmDriftRefusal(confirmed, {
+        direction,
+        leverage,
+        busyFeeBps: busyFee > 0n ? busyFeeBps : 0n,
+      });
+      if (drift) { setHumanError(drift); return; }
     }
 
     setHumanError(null);
@@ -1230,13 +1552,14 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
     const waitAbort = new AbortController();
     waitAbortRef.current = waitAbort;
     const submitPriceE6 = getLivePriceSnapshot(slabAddress).priceE6 ?? livePriceE6 ?? 0n;
+    holdChainSync(slabAddress, TRADE_HOLD_MS); // r10: no chain Entry rebuild while this device is writing the entry itself; the landing or an error shortens it to 30 s
     setTradePhase("submitting");
     // Round i: the wait budget follows the estimate (max(2 min, 1.5 x estimate), at most 10 min); one silent retry covers a lag
     // that clears in about a keeper sweep (a 21 right after the approval).
     const measuredSlotMs = isDevnetV22Enabled() ? await measureSlotMs(connection).catch(() => SLOT_MS_DEFAULT) : SLOT_MS_DEFAULT;
     setSlotMs(measuredSlotMs);
     const submitEstimate = bandView?.band.enabled
-      ? catchUpEstimate({ effectiveE6: bandView.price.markE6, targetE6: bandView.price.targetE6, capBpsPerSlot: bandView.price.capBpsPerSlot, slotMs: measuredSlotMs })
+      ? bandWalkEstimate({ effectiveE6: bandView.price.markE6, targetE6: bandView.price.targetE6, capBpsPerSlot: bandView.price.capBpsPerSlot, bandBps: bandView.band.bandBps, slotMs: measuredSlotMs })
       : null;
     const waitBudgetMs = catchUpBudgetMs(submitEstimate ? submitEstimate.ms : null);
     const lagRetry = <T,>(run: () => Promise<T>): Promise<T> =>
@@ -1257,15 +1580,16 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         ? (
             await lagRetry(() => fundAndTrade({
               size,
-              depositAtoms: fundAtoms,
+              depositAtoms: signedDepositAtoms,
               // The confirmed worst fill; else built the same way. `> 0n`, not `??`: a 0n here was
               // sent as limit 0, i.e. no slippage limit at all (#3459).
               limitPriceE6:
                 snapshotLimitPriceE6 !== undefined && snapshotLimitPriceE6 > 0n
                   ? snapshotLimitPriceE6
                   : buildOpenLimitE6(direction === "short" ? -size : size),
-              ...(ticketLimits.fee?.channel.enabled ? { feeBps: ticketLimits.fee.signedFeeBps } : {}),
-              amountLabel: fundLabel,
+              ...(feeCapToSign !== undefined ? { feeBps: feeCapToSign } : {}),
+              ...(confirmed ? { confirmedFeeCap: true, busyGuard } : {}),
+              amountLabel: signedFundLabel,
               // The race re-opens the wallet, so the button goes back to "Confirm in wallet…".
               onRace: () => { setRaceNote(true); setTradePhase("submitting"); },
               onConfirming: () => setTradePhase("pending"),
@@ -1294,7 +1618,8 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
                 size,
                 // P2 fee channel: sign base + the quote's fee (the taker's consent cap); only when
                 // the protocol enabled the channel for this asset — else the base fee as before.
-                ...(ticketLimits.fee?.channel.enabled ? { feeBps: ticketLimits.fee.signedFeeBps } : {}),
+                ...(feeCapToSign !== undefined ? { feeBps: feeCapToSign } : {}),
+                ...(confirmed ? { confirmedFeeCap: true, busyGuard } : {}),
                 // UX WP-2: the app waits for the market (no prompt) instead of failing.
                 // Only "waiting" steps back to "submitting": sendTxWaiting also calls onWaiting(false)
                 // after the send confirmed, which must not undo "Confirming…" (#49).
@@ -1329,6 +1654,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         // Never "Confirmed!" for a no-op: nothing filled, nothing to save. Offer a smaller size.
         const room = marketMaxQFor(direction);
         const tryQ = room !== null && room > 0n && room < effectiveSize ? room : effectiveSize / 2n;
+        setChainSyncHold(slabAddress, 0); // nothing changed: release the hold
         setResult({ kind: "zero", body: TICKET_COPY.result.zero, sig: sig ?? null, tryQ: tryQ > 0n ? tryQ : null });
         setLastSig(sig ?? null);
         setTradePhase("idle");
@@ -1342,7 +1668,24 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
       // entry, so it is awaited ONCE and shared with the saved-entry step below. Until it
       // resolves the line is the neutral "went through" (true for any order).
       const sigKey = sig ?? null;
-      const price = formatLotPriceE6(submitPriceE6, lotExp);
+      // M7: on v2.2 the price the trader EFFECTIVELY paid is the FILL event's booked price (the mark at execution) adjusted by the spread part
+      // of fee_atoms (lib/v22/exec-fill.ts): the matcher's spread is charged through the fee channel, not through the booked price. Read
+      // from the landed transaction, from the user's own portfolio's FILL only. Until it is read, and when it cannot be, no price is claimed.
+      // Pre-v2.2 markets keep the submit price (their fills settle at the mark).
+      const v22Fill = isDevnetV22Enabled() && !!sigKey && !!slabProgramId;
+      const baseFeeBps = engineView?.tradeFeeBaseBps ?? null;
+      const execFillP: Promise<ExecFill | null> = v22Fill
+        ? readExecFill(connection, sigKey as string, slabProgramId as PublicKey, { market: new PublicKey(slabAddress), taker: userAccount?.pubkey ?? null }).catch(() => null)
+        : Promise.resolve(null);
+      // Council r10 round 2 MED: the position's newest change on chain before this fill. The saved Entry and the trade book carry on into this
+      // fill only if they include that change: a same-size close + reopen on another device keeps the size, not the history. Read once, shared.
+      let prevP: Promise<string | null> | null = null;
+      const entryIdxForCheck = userAccount?.idx ?? (fundingMode ? 0 : null);
+      const prevChange = (portfolio: PublicKey): Promise<string | null> =>
+        (prevP ??= prevChangeBeforeFill(connection, slabProgramId as PublicKey, {
+          market: new PublicKey(slabAddress), portfolio, sig: sigKey as string, wallet: publicKey ?? null,
+          recordSig: (publicKey ? loadBook(publicKey.toBase58(), slabAddress, portfolio.toBase58())?.lastSig : null) ?? (entryIdxForCheck !== null ? getSavedEntry(slabAddress, entryIdxForCheck, publicKey?.toBase58())?.lastSig : null) ?? null,
+        }).catch(() => null));
       const measured = takePositionChange(sig).then((change): PositionChange | null => {
         if (change) return change;
         // Fund-and-trade with no measured change (a new portfolio, or a read that failed) leaves
@@ -1353,7 +1696,10 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         return null;
       });
       setResult({ kind: "sent", body: TICKET_COPY.result.unmeasured, sig: sigKey, tryQ: null });
-      void measured.then((change) => {
+      void Promise.all([measured, execFillP]).then(([change, execFill]) => {
+        // Council r9 Attacker C: a fee raise for this signature means the fee charged is not the one quoted: no price is claimed.
+        const effective = execFill && !raisedFee ? effectivePriceE6(execFill, baseFeeBps, entryBusyQuoted) : null;
+        const price = v22Fill ? (effective !== null ? formatLotPriceE6(effective, lotExp) : null) : formatLotPriceE6(submitPriceE6, lotExp);
         const outcome = classifyOrderChange(direction, effectiveSize, change);
         let next: NonNullable<typeof result>;
         if (outcome.effect === "zero") {
@@ -1384,14 +1730,20 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
       recordCloseTx(slabAddress, sig, Date.now(), false, existingPositionSize === 0n ? "Position opened." : sameDirection ? "Position increased." : "Order placed.");
       setEngineLockError(null);
       setMarginInput("");
+      maxPinned.current = null;
       setSizeInput("");
+      resetSizeText();
       setFundInput("");
       // A first fund-and-trade runs with no account in this closure (fundingMode allows it), and the
       // portfolio it just created is a v17 one: idx 0, like every v17 account (lib/userAccountScan.ts).
       const entryIdx = userAccount?.idx ?? (fundingMode ? 0 : null);
       // The fill's price, read now rather than from this render (which may be minutes old after a
-      // long wait in the wallet). Same source as before: the live mark, as for every saved entry.
-      const fillPriceE6 = getLivePriceSnapshot(slabAddress).priceE6 ?? livePriceE6 ?? 0n;
+      // long wait in the wallet). Pre-v2.2: the live mark (those fills settle at it). v2.2 (M7): the BOOKED price from the FILL event
+      // (applied below once read); the mark is never the entry of a v2.2 fill.
+      const markFillPriceE6 = getLivePriceSnapshot(slabAddress).priceE6 ?? livePriceE6 ?? 0n;
+      // `fillPriceE6` is the entry the surfaces show (the price paid); `bookedPriceE6` the engine's basis for the same fill (risk math only).
+      setChainSyncHold(slabAddress, 30_000); // the wait is over: the landed fill's entry is written within seconds (measured read, up to 8 s)
+      const applyEntryFill = (fillPriceE6: bigint, bookedPriceE6: bigint = fillPriceE6, fillBusyFeeAtoms: bigint | null = 0n) => {
       if (fillPriceE6 > 0n && entryIdx !== null) {
         const wallet = publicKey?.toBase58();
         const slab = slabAddress;
@@ -1402,7 +1754,9 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         // an existing one clears it (BUG 9: never let this fill's raw price stand in for the
         // position's entry), so nothing shows an out-of-date entry as exact in the meantime.
         if (existingPositionSize === 0n) {
-          saveEntryPrice(slab, entryIdx, fillPriceE6, orderLeverage, wallet);
+          // r8: this save has no size yet (it is measured below). It is flagged pending so the opening device keeps showing it in the
+          // meantime; the measured save replaces it, and once the short window passes an unmeasured one stops counting.
+          saveEntryPrice(slab, entryIdx, fillPriceE6, orderLeverage, wallet, undefined, { bookedPriceE6, pending: true, busyFeeAtoms: fillBusyFeeAtoms, lastSig: sigKey });
         } else {
           clearEntryPrice(slab, entryIdx, wallet);
         }
@@ -1410,19 +1764,86 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         // (ADL-effective, lib/position-change.ts): an add averages the saved entry with this fill,
         // a reduce keeps it, a flip or new position takes this fill (lib/entry-price.ts
         // entryAfterTrade). No measurement (read failed, legacy market): the step above stands.
-        void measured.then((change) => {
+        void measured.then(async (change) => {
           if (!change) return;
-          const next = entryAfterTrade({ beforeQ: change.beforeQ, afterQ: change.afterQ, saved: prior, fillPriceE6 });
+          // An add or a reduce carries the saved Entry on only when it includes the chain's newest change before this fill (v2.2: read from chain).
+          let base = prior;
+          const carries = change.beforeQ !== 0n && change.afterQ !== 0n && (change.beforeQ > 0n) === (change.afterQ > 0n);
+          if (carries && v22Fill) {
+            const pk = (await execFillP.catch(() => null))?.taker ?? userAccount?.pubkey ?? null;
+            const prev = pk ? await prevChange(pk) : null;
+            if (!base || base.lastSig === null || base.lastSig !== prev) base = null;
+          }
+          const next = entryAfterTrade({ beforeQ: change.beforeQ, afterQ: change.afterQ, saved: base, fillPriceE6 });
           if (next === null) {
-            clearEntryPrice(slab, entryIdx, wallet);
+            clearEntryPrice(slab, entryIdx, wallet, { flat: change.afterQ === 0n });
             return;
           }
+          // The same average over the BOOKED prices (the engine's basis) for risk math: an add averages fills, a reduce keeps the basis.
+          const nextBooked =
+            entryAfterTrade({
+              beforeQ: change.beforeQ,
+              afterQ: change.afterQ,
+              saved: base ? { entryPriceE6: base.bookedPriceE6, sizeQ: base.sizeQ } : null,
+              fillPriceE6: bookedPriceE6,
+            }) ?? next;
           const opened = change.beforeQ === 0n || (change.beforeQ > 0n) !== (change.afterQ > 0n);
           // The saved leverage describes the order that opened the position (PositionPanel's
           // "Order Lev."), so an add or a reduce keeps it.
-          const lev = opened ? orderLeverage : prior?.leverage ?? undefined;
-          saveEntryPrice(slab, entryIdx, next, lev, wallet, change.afterQ);
+          const lev = opened ? orderLeverage : base?.leverage ?? undefined;
+          const nextBusy = busyFeeAfterTrade({ beforeQ: change.beforeQ, afterQ: change.afterQ, saved: base, fillBusyFeeAtoms });
+          saveEntryPrice(slab, entryIdx, next, lev, wallet, change.afterQ, { bookedPriceE6: nextBooked, busyFeeAtoms: nextBusy, lastSig: sigKey });
         });
+      }
+      };
+      if (v22Fill) {
+        void execFillP.then(async (ef) => {
+          // Owner decision (r8): the ENTRY is the price the trader actually paid, the fill's effective price (booked +/- the spread part of
+          // the fee, the same price the toast and the result line show), so the PnL shown is net of the spread. The BOOKED price is kept
+          // beside it for risk math only (liquidation price, equity): the engine's basis is the booked price and the spread already left
+          // capital as a fee, so valuing risk from the fill price would count it twice (lib/position-pnl.ts riskEntry).
+          const paid = ef && !raisedFee ? effectivePriceE6(ef, baseFeeBps, entryBusyQuoted) : null;
+          // The busy-side fee paid, from the same quoted rate the split used (its residual check passed): kept with the entry for the close dialogs.
+          if (ef && paid !== null) applyEntryFill(paid, ef.bookedPriceE6, busyFeeAtoms(ef, entryBusyQuoted));
+          // The fill could not be read (or its price cannot be split from the fee): keep no entry at all (the position panel then shows an
+          // unknown one) rather than the mark or the booked price, which is gross of the spread.
+          else if (entryIdx !== null) {
+            const w = publicKey?.toBase58();
+            // r10 decision 2: a fill that WAS read but cannot be priced honestly (busy rate differs from the quote, raised-fee Custom order) is
+            // an explicit "unknown" no other source (the chain rebuild) may fill in. An unreadable fill is not marked: the chain may know it.
+            // The marker is written BEFORE the entry is cleared (another tab must never see a cleared entry without it), from the size this
+            // order should leave, then corrected with the measured size. A reduce never marks.
+            const wrote = ef ? markUnpricedFill(slabAddress, entryIdx, w, sig ?? null, existingPositionSize, existingPositionSize + ef.executedQ) : false;
+            clearEntryPrice(slabAddress, entryIdx, w);
+            if (ef) {
+              const ch = await measured.catch(() => null);
+              if (ch) {
+                const wroteMeasured = markUnpricedFill(slabAddress, entryIdx, w, sig ?? null, ch.beforeQ, ch.afterQ);
+                if (wrote && !wroteMeasured) clearEntryUnknownMark(slabAddress, entryIdx, w);
+              }
+            }
+          }
+          // The trade book follows every fill so a finished trade's result (open + adds + close, fees and spread included) is known.
+          if (ef && publicKey) {
+            // The size the chain had BEFORE this fill: the measured change (ADL-effective, read around the trade) is fresher than the
+            // render-time position, which can be stale (e.g. the position was closed on another device). Without a measurement the book is dropped
+            // (below) unless the position was flat, in which case the size before is 0.
+            const change = await measured.catch(() => null);
+            // L-3: no measurement and the render-time position is not flat: that size may be stale (closed on another device), so a book
+            // cannot be reconciled with it. Fail closed: drop the book, claim nothing (costs only this trade's result).
+            if (!change && existingPositionSize !== 0n) {
+              saveBook(publicKey.toBase58(), slabAddress, ef.taker.toBase58(), null);
+              return;
+            }
+            const before = change ? change.beforeQ : 0n;
+            // A book carried on from before this fill must include the chain's newest change before it (Council r10 round 2 MED).
+            const prev = before !== 0n ? await prevChange(ef.taker) : undefined;
+            const r = recordFill(publicKey.toBase58(), slabAddress, ef.taker.toBase58(), { ...ticketFillIn(ef, change?.funding, before, sig), sig: sigKey }, before, prev);
+            if (r !== null) recordRealized(publicKey.toBase58(), slabAddress, r);
+          }
+        });
+      } else {
+        applyEntryFill(markFillPriceE6);
       }
       // The site-wide PositionsBar reads usePortfolio, which refreshes its
       // position list on a 30s interval and learns nothing from refreshSlab()
@@ -1438,6 +1859,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         setTradePhase("idle");
       }, 1500);
     } catch (e) {
+      setChainSyncHold(slabAddress, 30_000); // the wait ended in an error: a landed-late trade may still write its entry
       setWaitingLong(false);
       setRaceNote(false);
       setTwoTxNote(false);
@@ -1487,7 +1909,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         // GH#2953: fund-and-trade does not wait and resend; never promise "goes through automatically".
         oneShot: fundingMode,
         // MIN-1: error 113 names the real minimum for this market at this mark.
-        ...(bandMinLeg(bandView) ? { minPositionLabel: `${bandMinLeg(bandView)!.lots} lots (about ${fmtUsdMin(bandMinLeg(bandView)!.notionalAtoms, decimals)} ${collateralSymbol})` } : {}),
+        ...(bandMinLeg(bandView) ? { minPositionLabel: bandMinLeg(bandView)!.wholeLots ? `${bandMinLeg(bandView)!.lots} lots (about ${fmtUsdMin(bandMinLeg(bandView)!.notionalAtoms, decimals)} ${collateralSymbol})` : `${fmtUsdMin(bandMinLeg(bandView)!.notionalAtoms, decimals)} ${collateralSymbol}` } : {}),
         // GH#2959: a 49 on a new position below the market's floor is the floor, not the size.
         ...(belowImFloor ? { imFloorLabel: `$${usd2(imFloor, decimals).replace(/\.00$/, "")}` } : {}),
       });
@@ -1510,7 +1932,9 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
           setPendingTx({ sig: timedOutSig, state: outcome });
           if (outcome === "landed") {
             setMarginInput("");
+            maxPinned.current = null;
             setSizeInput("");
+            resetSizeText();
             setFundInput("");
             // The fill price is unknown here, so don't leave a cached entry for the position.
             if (entryIdx !== null) clearEntryPrice(slabAddress, entryIdx, wallet);
@@ -1581,6 +2005,11 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
     }
   }
 
+  // #3609: while the band price lags, the wrapper refuses (104) any order that reduces or flips a position on the side the
+  // stale price favours (the dock's Close is held by the same rule). An order that grows the position is not held here.
+  const bandReduceHold = orderBlockedByBand(bandView, existingPositionSize, direction === "long" ? positionSize : -positionSize);
+  const bandReduceHoldLine = bandReduceHold ? catchUpAvailableLine(bandCatchUpMs(bandView, slotMs), "close") : null;
+
   // #2976: while the post-burn LP owner is first being resolved (bounded), hold only an
   // order that would OPEN / grow / flip this wallet. A close (within the reducing room) is
   // never held; an unresolved owner never blocks (on-chain 67 + pre-sign simulation refuse).
@@ -1602,7 +2031,12 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
     ? positionCapBlocksOpen(ownPortfolioRaw.portfolio.legs.filter((l) => l.active).map((l) => l.assetIndex), 0, maxPositions ?? undefined)
     : false;
 
+  // Council r4 N5: market reads failing (RPC down) greys the ticket; say why instead of a silent grey-out.
+  const marketReadFailed = !mockMode && (!!slabReadFailing || (!!slabError && !mktConfig));
+
   const submitDisabled =
+    marketReadFailed ||
+    bandReduceHold ||
     positionCapReached ||
     v1Blocked ||
     accountPending ||
@@ -1612,6 +2046,10 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
     ticketState.blocks ||
     limitsBlocking ||
     fundTooSmall ||
+    overFillable ||
+    roomUnknown ||
+    growthCapBelowOne ||
+    leverageOverCap ||
     !marginInput ||
     positionSize <= 0n ||
     (exceedsBalance && !fundingMode && ticketState.row !== "exceeds-balance");
@@ -1665,6 +2103,13 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         </div>
       );
     }
+    if (bandReduceHoldLine) {
+      return (
+        <div data-testid="trade-band-close-hold">
+          <StatusLine message={{ kind: "band-close-hold", variant: "wait", title: CATCHUP_COPY.title, body: bandReduceHoldLine }} />
+        </div>
+      );
+    }
     // Round i: while the order waits for the price walk, say how long (live from the market account), with Stop from the start.
     if (tradePhase === "waiting" && catchUp && catchUp.ms > 0 && catchUpLine(catchUp.ms)) {
       return (
@@ -1698,6 +2143,13 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
       return <StatusLine message={{ kind: "first-trade-race", variant: "info", title: "One more approval", body: FIRST_TRADE_COPY.race }} />;
     }
     if (pendingLine) return pendingLine;
+    if (marketReadFailed) {
+      return (
+        <div data-testid="trade-rpc-down">
+          <StatusLine message={{ kind: "rpc-down", variant: "error", title: "Can't reach the network", body: "Market data isn't loading, so orders are paused. Nothing was sent. This retries on its own." }} />
+        </div>
+      );
+    }
     const why = networkWarning ?? undefined;
     if (refusal) {
       return (
@@ -1845,12 +2297,18 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         ) : (
           <OrderTicketClosePanel
             slabAddress={slabAddress}
+            marketLimits={mockMode ? null : marketLimits}
             positionSize={closeView?.effectiveSize ?? existingPositionSize}
             lotExp={lotExp}
             previewUnavailable={closeView != null && !closeView.adlKnown}
             portfolioPk={userAccount?.pubkey}
             accountPending={accountPending}
-            entryPriceE6={existingEntryKnown ? existingEntryPriceE6 : 0n}
+            entryPriceE6={existingRecordedEntryKnown ? existingEntryPriceE6 : 0n}
+            riskEntryPriceE6={existingRecordedEntryKnown ? existingRiskEntryE6 : 0n}
+            busyOpenFeeAtoms={existingBusyFeePaidAtoms}
+            fundingPaidAtoms={closeView?.fundingPaidAtoms ?? null}
+            fundingLoading={closeView?.fundingLoading === true}
+            holdingFeeExcluded={closeView?.holdingFeeExcluded}
             capital={capital}
             symbol={baseTicker}
             collateralSymbol={collateralSymbol}
@@ -1859,6 +2317,8 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
             maxFillAbs={fillCaps?.maxFillAbs ?? null}
             lpUnderfunded={lpUnderfunded}
             engineStale={engineStale}
+            bandCloseHold={existingPositionSize !== 0n && closeBlockedByBand(bandView, existingPositionSize > 0n ? "long" : "short")}
+            catchUpMs={bandCatchUpMs(bandView, slotMs)}
             oracleBlocked={!mockMode && closeGate.blocked}
             oraclePriceBehind={!mockMode && closeGate.behind}
             priceAgeSecs={oracleAgeSecs(oracleLastMs, oracleElapsed)}
@@ -1883,13 +2343,30 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   const showMax = displayMaxQ !== null && displayMaxQ > 0n && !!livePriceE6 && livePriceE6 > 0n && !ticketState.blocks;
   const maxLabel = showMax ? maxInUnit(displayMaxQ!, sizeUnit, livePriceE6!, baseTicker, lotExp) : null;
   const fillFraction = (pct: number) => {
+    if (roomUnknownRaw && !(displayMaxQ !== null && displayMaxQ > 0n && livePriceE6 && livePriceE6 > 0n)) return;
     if (displayMaxQ !== null && displayMaxQ > 0n && livePriceE6 && livePriceE6 > 0n) {
-      handleSizeChange(sizeQToInput((displayMaxQ * BigInt(pct)) / 100n, sizeUnit, livePriceE6, lotExp));
+      const roomBound = !roomUnknownRaw && marketMaxQ !== null && displayMaxQ >= marketMaxQ;
+      const q = pct === 100 ? (roomBound ? maxFillWithHeadroomQ(displayMaxQ, sizeUnit, livePriceE6, reduceOnlyMaxQ) : displayMaxQ) : (displayMaxQ * BigInt(pct)) / 100n;
+      handleSizeChange(sizeQToInput(q, sizeUnit, livePriceE6, lotExp));
+      const written = sizeQToInput(q, sizeUnit, livePriceE6, lotExp);
+      // Council r9 Trader MED: does the size Max chose pay a busy-side fee (this side, this size)? Then Max is fixed at 1x and refills at 1x
+      // (the cap clamp above lowers the leverage; the pin follows the 1x Max). A typed size or another chip is never forced.
+      const probe = pct === 100 ? feeProbe(q) : null;
+      let busyAtMax = 0n;
+      if (probe) { try { busyAtMax = ticketFeeForEstimate(deriveTicketLimits(probe))?.utilFeeBps ?? 0n; } catch { busyAtMax = 0n; } }
+      const busy1x = pct === 100 && busyAtMax > 0n;
+      maxPinned.current = pct === 100 && (roomBound || busy1x) ? { dir: direction, unit: sizeUnit, written: sanitizeDecimalInput(written), ...(busy1x ? { busy1x: true } : {}) } : null;
       return;
     }
     setSizePercent(pct);
   };
   const clampReason = ticketLimits.sideLimits ? reasonCopy(ticketLimits, marketLimits, direction) : "";
+
+  // L-7: the confirm's fee is computed at render from the quote read when the confirm opened (the same read as its spread row), not from
+  // the click-time estimate, so a refreshed quote moves both rows together.
+  const confirmQuoteNow = confirmSnapshot ? spreadFor(confirmSnapshot.positionSize, direction === "long", isReducingOrder(existingPositionSize, direction, confirmSnapshot.positionSize)) : null;
+  const confirmFeeBpsNow = confirmSnapshot ? feeBpsWithSpread(confirmSnapshot.feeBaseBps, confirmQuoteNow, confirmSnapshot.feeQuoteCharged, feeMarginBps) : tradingFeeBps;
+  const confirmFeeNow = confirmSnapshot ? computeTradingFee(confirmSnapshot.feeNotional, confirmFeeBpsNow) : 0n;
 
   return (
     <div className="relative p-3.5" data-testid="order-ticket" data-ticket-row={ticketState.row}>
@@ -1919,7 +2396,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
           sublabel, 40% opacity and can't be selected; the ticket selects the open side. */}
       <div className="mb-3 flex gap-1">
         <button
-          onClick={() => setDirection("long")}
+          onClick={() => { maxPinned.current = null; setDirection("long"); }}
           data-testid="trade-side-long"
           data-side="long"
           data-limits-halted={sidePaused.long ? "true" : undefined}
@@ -1940,7 +2417,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
           )}
         </button>
         <button
-          onClick={() => setDirection("short")}
+          onClick={() => { maxPinned.current = null; setDirection("short"); }}
           data-testid="trade-side-short"
           data-side="short"
           data-limits-halted={sidePaused.short ? "true" : undefined}
@@ -1991,6 +2468,11 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
             {sizeUnit === "token" ? baseTicker : "USD"}
           </button>
         </div>
+        {sizeRejection && (
+          <p data-testid="trade-size-rejection" role="alert" className="mt-1 text-[11px] text-[var(--warning)]">
+            {sizeRejection}
+          </p>
+        )}
         {clampedToQ !== null ? (
           <p
             data-testid="limits-clamp-notice"
@@ -2028,6 +2510,24 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
             )}
           </div>
         )}
+        {belowOneLot && oneLotNotional !== null && (
+          <p data-testid="lot-below-min" role="status" className="mt-1 text-[11px] leading-relaxed text-[var(--warning)]">
+            {V22_COPY.lot.belowOne(fmtQ(POS_SCALE_V22), baseTicker, formatTokenAmount(oneLotNotional, decimals, 2))}{" "}
+            <button
+              type="button"
+              data-testid="lot-use-one"
+              onClick={fillOneLot}
+              className="font-semibold text-[var(--accent)] underline underline-offset-2 hover:brightness-110"
+            >
+              Use 1 lot
+            </button>
+          </p>
+        )}
+        {lotRoundedDown && !roomUnknown && positionSize > 0n && (
+          <p data-testid="lot-rounded" className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            {V22_COPY.lot.rounded(fmtQ(positionSize), baseTicker, (positionSize / POS_SCALE_V22).toString(), formatTokenAmount(notionalNative, decimals, 2))}
+          </p>
+        )}
         {capital === 0n && (walletAtaBalance ?? 0n) > 0n && !fundingMode && (
           <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
             {formatTokenAmount(walletAtaBalance ?? 0n, decimals, 2)} {collateralSymbol} in your wallet. Deposit it to start trading.
@@ -2064,12 +2564,13 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
               type="text"
               inputMode="decimal"
               value={leverageText}
+              disabled={growthCapBelowOne}
               onChange={(e) => {
                 // GH#2628. Both halves matter and both are in the helper:
                 // the text is kept verbatim so a "." survives long enough to
                 // finish typing, and the value is quantised DOWN rather than
                 // Math.round'ed up. See lib/leverage-control.ts.
-                const next = nextLeverageInputState(e.target.value, maxLeverage);
+                const next = nextLeverageInputState(e.target.value, selectorMaxLeverage);
                 setLeverageText(next.text);
                 if (next.leverage !== null) updateLeverageFromText(next.leverage);
               }}
@@ -2080,30 +2581,49 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
             <span className="text-[11px] pointer-coarse:text-base font-medium text-[var(--text)]">x</span>
           </div>
         </div>
-        {maxLeverage > 1 ? (() => {
-          const n = availableLeverage.length;
-
-          // Maps a leverage value → uniform display % — interpolates between
-          // snap-point INDICES, not raw numeric values, so labels stay evenly
-          // spaced regardless of the gap between them (e.g. 1/3/5/10/20 would
-          // bunch up on a linear numeric scale; this keeps them uniform).
-          const valueToPct = (val: number): number => {
-            if (n <= 1) return 0;
-            for (let i = 0; i < n - 1; i++) {
-              if (val <= availableLeverage[i + 1]) {
-                const lo = availableLeverage[i], hi = availableLeverage[i + 1];
-                return ((i + (hi > lo ? (val - lo) / (hi - lo) : 0)) / (n - 1)) * 100;
-              }
-            }
-            return 100;
+        {growthCapBelowOne ? (
+          <p data-testid="leverage-below-one" role="status" className="text-[9px] text-[var(--text-secondary)] font-mono">
+            {V22_COPY.growth.maxNow}: {formatLeverageValue(Math.floor(growthFillCap! * 100) / 100)}x for this size, below the 1x minimum. Use a smaller size.
+          </p>
+        ) : selectorMaxLeverage > 1 ? (() => {
+          // Thumb, fill and labels sit on the preset INDEX scale, so 1/3/5/10/20 stay evenly
+          // spaced (lib/leverage-control.ts leverageToPct).
+          const thumbPct = leverageToPct(leverage, availableLeverage);
+          // N3: the pointer maps through the same scale, so a click or drag lands on the leverage
+          // drawn under it. The native input below maps linearly, so it only takes the keyboard
+          // and screen readers (pointer-events-none), which step in leverage units.
+          const fromPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            if (r.width <= 0) return;
+            const next = pctToLeverage((e.clientX - r.left) / r.width, availableLeverage, selectorMaxLeverage);
+            if (next !== leverage) updateLeverage(next);
           };
-
-          const thumbPct = valueToPct(leverage);
 
           return (
             <div className="relative pb-1">
-              {/* Track wrapper — gives the invisible input a well-defined bounding box */}
-              <div className="relative mx-0 mt-3 h-6">
+              {/* Track wrapper — takes clicks and drags, and gives the invisible input its box */}
+              <div
+                className="relative mx-0 mt-3 h-6 cursor-pointer select-none"
+                // pan-y: a vertical swipe still scrolls the mobile order sheet.
+                style={{ touchAction: "pan-y" }}
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  // A touch that turns into that scroll is cancelled; put the leverage back then.
+                  e.currentTarget.dataset.leverageAtDown = String(leverage);
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                  fromPointer(e);
+                }}
+                onPointerCancel={(e) => {
+                  const before = Number(e.currentTarget.dataset.leverageAtDown);
+                  delete e.currentTarget.dataset.leverageAtDown;
+                  if (Number.isFinite(before) && before !== leverage) updateLeverage(before);
+                }}
+                onPointerMove={(e) => {
+                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) fromPointer(e);
+                }}
+                // After the mousedown default (which would blur it), so arrows keep working.
+                onPointerUp={(e) => e.currentTarget.querySelector("input")?.focus()}
+              >
                 {/* Visual track line, vertically centred */}
                 <div className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-[var(--border)]/30">
                   {/* Fill */}
@@ -2120,11 +2640,11 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
                   }`}
                   style={{ left: `${thumbPct}%` }}
                 />
-                {/* Invisible native input — same bounding box as the wrapper (h-6), handles all drag/click */}
+                {/* Invisible native input — keyboard and screen readers only; the wrapper takes the pointer */}
                 <input
                   type="range"
                   min={1}
-                  max={maxLeverage}
+                  max={selectorMaxLeverage}
                   step={LEVERAGE_STEP}
                   value={leverage}
                   onChange={(e) => {
@@ -2134,13 +2654,14 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
                     // the computed radius was 1, which at a 0.5 step would pull
                     // every half-step near a preset onto it and make the finer
                     // step decorative. The presets are still one click away.
-                    updateLeverage(clampSliderLeverage(Number(e.target.value), maxLeverage));
+                    updateLeverage(clampSliderLeverage(Number(e.target.value), selectorMaxLeverage));
                   }}
                   onFocus={() => setLeverageFocused(true)}
                   onBlur={() => setLeverageFocused(false)}
-                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
                   style={{ height: "100%" }}
                   aria-label="Leverage"
+                  aria-valuetext={`${formatLeverageValue(leverage)}x`}
                   data-testid="trade-leverage-slider"
                 />
               </div>
@@ -2166,7 +2687,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
             </div>
           );
         })() : (
-          <p className="text-[9px] text-[var(--text-dim)] font-mono">{formatLeverageValue(maxLeverage)}x (fixed)</p>
+          <p className="text-[9px] text-[var(--text-dim)] font-mono">{formatLeverageValue(selectorMaxLeverage)}x (fixed)</p>
         )}
       </div>
 
@@ -2185,33 +2706,62 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
       )}
 
       {/* Summary (§4.2): entry / liq / fee / margin. Everything else is in Details. */}
-      {hasOrder && (
+      {hasOrder && roomUnknown && (
+        <p data-testid="room-unknown-note" role="status" className="mb-2 text-[11px] leading-snug text-[var(--text-secondary)]">
+          {marketLimits.growthRoom === "error" || roomSlow ? "Market room unavailable. Fee, margin and deposit are not quoted until it loads." : "Checking room… Fee, margin and deposit are quoted once the market's room is known."}
+        </p>
+      )}
+      {hasOrder && !roomUnknown && (
         <div className="mb-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]" data-testid="ticket-summary" style={{ fontVariantNumeric: "tabular-nums" }}>
-          <SummaryCell label="Entry" value={formatLotPriceE6(estEntry, lotExp)} />
+          {/* Council r4 N7: "Entry" is the position's own entry (positions table, close dialog). This is the quote: the price the order is expected to fill at. */}
+          <SummaryCell
+            label="Est. fill"
+            value={formatLotPriceE6(estFillShown, lotExp)}
+            tooltip={quotedFill !== null ? "The price this order is expected to fill at: the live mark price moved by the market maker's spread for this order size. A bigger order pays a bigger spread. The real fill, shown in the confirmation after you trade, can differ slightly; your position's Entry is set from it." : "The price this order is expected to fill at: the live mark price adjusted for the base trading fee (spread is not included). The real fill, shown in the confirmation after you trade, can differ slightly; your position's Entry is set from it."}
+          />
           <SummaryCell
             label="Liq. price"
-            value={beforeLiqDisplay.text !== "—" && beforeLiqDisplay.text !== afterLiqDisplay.text ? `${beforeLiqDisplay.text} → ${afterLiqDisplay.text}` : afterLiqDisplay.text}
+            value={beforeLiqDisplay.text !== "—" && liqPricePlainText(beforeLiqDisplay) !== liqPricePlainText(afterLiqDisplay) ? `${liqPricePlainText(beforeLiqDisplay)} → ${liqPricePlainText(afterLiqDisplay)}` : liqPricePlainText(afterLiqDisplay)}
             // Neutral, like the dock/panel for a safe position: a new order always opens at tier
             // "safe" (#3019), and green/red here read as profit/loss, not risk.
             valueClass="text-[var(--text-secondary)]"
-            tooltip={`Estimated liquidation price if this order fills at the estimated entry.${afterLiqDisplay.title ? ` ${afterLiqDisplay.title}` : ""}`}
+            tooltip={`Estimated liquidation price if this order fills at the est. fill price.${afterLiqDisplay.title ? ` ${afterLiqDisplay.title}` : ""}`}
           />
           <SummaryCell
-            label="Fee"
-            value={`${formatTokenAmount(fee, decimals)} ${collateralSymbol}`}
-            /* A trader saw what they pay and nothing about where it goes. #2565. */
-            tooltip={feeDestinationTitle}
+            label={estFeeHasExtras ? "Fee (est.)" : "Fee"}
+            value={`${formatTokenAmount(estFee, decimals)} ${collateralSymbol}`}
+            /* A trader saw what they pay and nothing about where it goes. #2565. Product review T-1: the extras are named too. */
+            tooltip={
+              estFeeHasExtras
+                ? `Estimated ${(Number(estFeeBps) / 100).toFixed(2)}%: the market's ${(Number(tradingFeeBps) / 100).toFixed(2)}% base fee plus ${feeExtrasText}. The extra parts go to the market's liquidity (Earn). Your signature caps the total.${feeDestinationTitle ? ` Base fee split: ${feeDestinationTitle}` : ""}`
+                : feeDestinationTitle
+            }
           />
           <SummaryCell
             label="Margin"
             value={`${formatTokenAmount(marginNative, decimals)} ${collateralSymbol}`}
             tooltip="Collateral this order sets aside from your account to back the position, returned (plus or minus PnL) when it closes. Not a fee."
           />
+          {/* Owner decision 2026-11-12 (item 3): the busy-side fee has its own line AND is included in the total "Fee (est.)" above (it is not charged on top); it is never part of the Entry. */}
+          {busyFee > 0n && (
+            <div className="col-span-2" data-testid="ticket-busy-fee">
+              <SummaryCell
+                label={BUSY_FEE_LABEL}
+                value={busyFeeValue(busyFeeBps, `${formatTokenAmount(busyFee, decimals)} ${collateralSymbol}`)}
+                tooltip="An extra fee a busy side charges when you open. It is already counted in the total fee above and is not part of your entry price."
+              />
+            </div>
+          )}
+        </div>
+      )}
+      {hasOrder && !roomUnknown && busyFee > 0n && (
+        <div className="mb-2" data-testid="ticket-busy-fee-notice">
+          <StatusLine message={{ kind: "busy-side-fee", variant: "paused", title: "Busy side", body: busyFeeNotice(busyFeeBps, `${formatTokenAmount(busyFee, decimals)} ${collateralSymbol}`, busyFixed1x) }} />
         </div>
       )}
 
       {/* UX WP-6: the deposit that rides with this trade (margin + fee + 10%), editable. */}
-      {fundingMode && hasOrder && (
+      {fundingMode && hasOrder && !roomUnknown && (
         <div className="mb-2">
           <div className="flex items-center gap-1.5 border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5">
             <label htmlFor="first-trade-deposit" className="whitespace-nowrap text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">
@@ -2240,7 +2790,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
           </div>
           {!fundOverWallet && !fundTooSmall && (
             <p data-testid="fund-explain" className="mt-1 text-[11px] leading-snug text-[var(--text-secondary)]">
-              {`${belowImFloor ? `New positions on this market need at least $${usd2(imFloor, decimals).replace(/\.00$/, "")} of margin. ` : ""}Covers ${formatTokenAmount(marginShort, decimals, 2)} margin + fee for this ${formatTokenAmount(notionalNative, decimals, 2)} position${!needsAccount && !vsPosition && availableBalance > 0n ? `; ${formatTokenAmount(availableBalance, decimals, 2)} already on this market` : ""}. Anything unused stays in your account.`}
+              {`${belowImFloor ? `New positions on this market need at least $${usd2(imFloor, decimals).replace(/\.00$/, "")} of margin. ` : ""}Covers ${formatTokenAmount(marginShort, decimals, 2)} ${collateralSymbol} ${growthDepositFloor > marginShortEngine ? "of the collateral this market requires for this size" : "margin"} + ${formatTokenAmount(fundFee, decimals, 2)} ${collateralSymbol} fee${fundAtoms > marginShort + fundFee ? `, plus ${fundEnteredAtoms > 0n ? `${formatTokenAmount(fundAtoms - marginShort - fundFee, decimals, 2)} ${collateralSymbol} extra that stays available in your account` : `a ${formatTokenAmount(fundAtoms - marginShort - fundFee, decimals, 2)} ${collateralSymbol} cushion for price moves before the fill`}` : ""}, for this ${formatTokenAmount(notionalNative, decimals, 2)} ${collateralSymbol} position${!needsAccount && !vsPosition && availableBalance > 0n ? `; ${formatTokenAmount(availableBalance, decimals, 2)} ${collateralSymbol} already on this market` : ""}. Anything unused stays in your account.`}
             </p>
           )}
           {fundOverWallet && (
@@ -2419,6 +2969,13 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
             {FIRST_TRADE_COPY.line}
           </p>
         )}
+        {/* v22-mediums 1107 M11: below lg the ticket lives in the order sheet's scroll area, and the submit sat under the
+            fold (y 914-958 in an 844 px viewport). The footer pins it to the sheet's bottom edge (with the home-indicator
+            safe area); everything else, validation lines included, scrolls above it. Desktop: no sticky, unchanged. */}
+        <div
+          data-testid="trade-submit-footer"
+          className="max-lg:sticky max-lg:bottom-0 max-lg:z-10 max-lg:-mx-3.5 max-lg:border-t max-lg:border-[var(--border)]/50 max-lg:bg-[var(--bg)] max-lg:px-3.5 max-lg:pt-2 max-lg:pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]"
+        >
         <button
           data-testid="trade-submit"
           data-state={ticketState.row}
@@ -2457,7 +3014,16 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
               marginNative,
               estimatedLiqPrice: afterLiqPrice,
               estimatedLiqDisplay: afterLiqDisplay,
-              tradingFee: fee,
+              tradingFee: estFee,
+              tradingFeeEstimated: estFeeHasExtras,
+              feeBaseBps: estimatedTotalFeeBps(tradingFeeBps, ticketFeeForEstimate(ticketLimits)),
+              feeQuoteCharged: quoteChargedInEstimate,
+              feeNotional: (positionSize * oracleE6) / 1_000_000n,
+              busyFeeBps: busyFee > 0n ? busyFeeBps : 0n,
+              busyFeeAtoms: busyFee,
+              busyFixed1x,
+              direction,
+              leverage,
               worstFillPriceE6,
               // The account after this trade: the resulting position and the bundled deposit, as
               // the liq row uses, over capital + deposit + pnl, as the position panel's Lev.
@@ -2467,6 +3033,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
               createsAccount: needsAccount && fundingMode,
             });
             setShowConfirmModal(true);
+            setConfirmOpens((n) => n + 1);
             // Prewarm the entire submission path (blockhash, priority fee,
             // v17 trade-account resolution) while the user reads the confirm
             // modal — their confirm click then reaches the wallet popup with
@@ -2475,7 +3042,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
           }}
           disabled={submitDisabled}
           className={`w-full rounded-none py-3 text-[12px] font-bold uppercase tracking-[0.12em] transition-[filter] duration-150 hover:brightness-110 disabled:cursor-not-allowed disabled:hover:brightness-100 ${
-            ticketState.blocks
+            ticketState.blocks || roomUnknown
               ? "bg-[var(--bg-elevated)] text-[var(--text-secondary)] disabled:opacity-100"
               : `disabled:opacity-50 ${direction === "long" ? "bg-[var(--long)] text-black" : "bg-[var(--short)] text-white"}`
           }`}
@@ -2494,13 +3061,24 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
               : sameOwnerOpenPending
                 ? "Loading market…"
                 : accountPending
-                ? "Loading account…"
+                ? accountScanSlow
+                  ? ACCOUNT_LOADING_COPY.slow
+                  : ACCOUNT_LOADING_COPY.loading
+                : roomUnknown
+                ? marketLimits.growthRoom === "error" || roomSlow ? "Market room unavailable" : "Checking room…"
+                : growthCapBelowOne && !ticketState.blocks
+                ? "Max leverage below 1x: use a smaller size"
+                : belowOneLot && !ticketState.blocks
+                ? "Below the 1-lot minimum"
+                : overFillable && !ticketState.blocks
+                ? "Over the max fillable size"
                 : fundOverWallet && !ticketState.blocks
                 ? "Get test funds"
                 : fundingMode && ticketState.row === "ok" && sizeEntered
                   ? FIRST_TRADE_COPY.button(fundLabel, direction === "long" ? "Long" : "Short")
                   : ticketState.buttonLabel}
         </button>
+        </div>
         </>
       )}
 
@@ -2512,9 +3090,16 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         <div>
           <div className="flex items-center gap-1 text-[9px] uppercase tracking-[0.1em] text-[var(--text-secondary)]">
             Buying power
-            <InfoIcon tooltip="Available balance x max leverage - the largest notional you could open right now." />
+            <InfoIcon tooltip="The largest position the Max button allows at the leverage you picked: your available balance x that leverage, or the market's room if that is smaller." />
           </div>
-          <div className="font-mono tabular-nums text-[var(--text)]">{accountPending ? "—" : formatTokenAmount(buyingPower, decimals)} {collateralSymbol}</div>
+          {/* Council GO1106 (first-timer): "199366.68411 USDC" - 2 dp with thousands separators like every other amount. */}
+          <div data-testid="buying-power" className="font-mono tabular-nums text-[var(--text)]">{accountPending || buyingPowerInfo === null ? "—" : `${formatTokenAmount(buyingPower, decimals, 2).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ${collateralSymbol}`}</div>
+          {buyingPowerInfo?.noBalance && !accountPending && (
+            <div data-testid="buying-power-nobalance" className="text-[9px] text-[var(--text-muted)]">No available balance</div>
+          )}
+          {buyingPowerInfo?.capped && !accountPending && (
+            <div data-testid="buying-power-capped" className="text-[9px] text-[var(--text-muted)]">Limited by market room</div>
+          )}
         </div>
         {/* SOL-2 (v2.2): a new user with tokens can deposit without trading first. */}
         {isDevnetV22Enabled() && connected && !accountPending && needsAccount && walletHasTokens && (
@@ -2531,11 +3116,15 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         {withdrawEntryAtZero && (
           <div className="flex shrink-0 items-center gap-1.5">
             <button
-              onClick={() => toggleInlineDeposit("withdraw")}
+              onClick={() => (claimableProfit ? openClaimCard() : toggleInlineDeposit("withdraw"))}
               data-testid="withdraw-toggle"
+              // Council GO1106 (first-timer): "Claim profit" after a trade that lost money overall read as wrong. The
+              // engine keeps the price gain in pnl while fees came out of the deposit, so a net loser can still hold a
+              // small positive pnl: name the amount and say where it comes from.
+              title={claimableProfit ? "Price gain left in this market account after your last close (fees were paid from your deposit). Claiming moves it to your wallet." : undefined}
               className="rounded-sm border border-[var(--long)]/50 bg-[var(--long)]/[0.1] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--long)] transition-all duration-150 hover:bg-[var(--long)]/[0.18] hover:brightness-110"
             >
-              {claimableProfit ? "Claim profit" : "Close account"}
+              {claimableProfit ? `Claim ~${formatTokenAmount(safeExistingPnl, decimals, 3)} ${collateralSymbol}` : "Close account"}
             </button>
           </div>
         )}
@@ -2559,7 +3148,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         )}
       </div>
       {connected && !accountPending && showInlineDeposit && (!((needsAccount || needsDeposit) && !walletHasTokens) || (withdrawEntryAtZero && inlineDepositMode === "withdraw")) && (
-        <div className="mt-1.5" data-deposit-trigger>
+        <div ref={inlineFundsRef} className="mt-1.5" data-deposit-trigger>
           <DepositWithdrawCard slabAddress={slabAddress} initialMode={inlineDepositMode} offerFaucet={fundOverWallet} />
         </div>
       )}
@@ -2586,8 +3175,14 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
           leverage={leverage}
           estimatedLiqPrice={confirmSnapshot.estimatedLiqPrice}
           estimatedLiqDisplay={confirmSnapshot.estimatedLiqDisplay}
-          tradingFee={confirmSnapshot.tradingFee}
+          tradingFee={confirmFeeNow}
+          tradingFeeEstimated={confirmFeeBpsNow > tradingFeeBps}
+          quoteInFee={confirmSnapshot.feeQuoteCharged || !!confirmQuoteNow?.inFee}
+          busyFeeBps={confirmSnapshot.busyFeeBps}
+          busyFeeAtoms={confirmSnapshot.busyFeeAtoms}
+          busyFixed1x={confirmSnapshot.busyFixed1x}
           worstFillPriceE6={confirmSnapshot.worstFillPriceE6}
+          spreadEstimate={spreadFor(confirmSnapshot.positionSize, direction === "long", isReducingOrder(existingPositionSize, direction, confirmSnapshot.positionSize))}
           accountEquity={userAccount ? capital : null}
           riskLeverage={confirmSnapshot.riskLeverage}
           depositAmount={confirmSnapshot.depositAtoms}
@@ -2600,9 +3195,14 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
             const snapshot = confirmSnapshot;
             setShowConfirmModal(false);
             setConfirmSnapshot(null);
+            if (roomUnknown) return; // the room read was lost after the modal opened
+            if (growthCapBelowOne || leverageOverCap) return; // the growth cap for this size fell below the choice after the modal opened
             void handleTrade(
               snapshot.positionSize,
               snapshot.worstFillPriceE6,
+              snapshot.depositAtoms,
+              snapshot.busyFeeBps,
+              { direction: snapshot.direction, leverage: snapshot.leverage, busyFeeBps: snapshot.busyFeeBps },
             );
           }}
           onCancel={() => { setShowConfirmModal(false); setConfirmSnapshot(null); }}

@@ -12,6 +12,9 @@ import { useRouter } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
 import { useWalletCompat, useConnectionCompat } from "@/hooks/useWalletCompat";
 import { useSolBalance } from "@/hooks/useSolBalance";
+import { useCollateralBalance } from "@/hooks/useCollateralBalance";
+import { usePreFundStatus } from "@/hooks/usePreFundStatus";
+import { checkSeedBalance, decideSeed } from "@/lib/create-seed-check";
 import {
   useCreateMarket,
   wizardSlabBytes,
@@ -34,6 +37,7 @@ import { WizardProgress } from "./WizardProgress";
 import { StepTokenSelect } from "./StepTokenSelect";
 import { StepControlRoom, leverageToMarginBps, marginBpsToLeverage } from "./StepControlRoom";
 import { LaunchProgress } from "./LaunchProgress";
+import { LEV_GUARD_MISSING_BLOCK, levGuardApplies } from "@/lib/v22/lev-guard";
 import { retryBlockedReason } from "@/lib/retry-blocked";
 import { LaunchSuccess } from "./LaunchSuccess";
 import { GrowthLaunchControls, type GrowthLaunchState } from "./GrowthLaunchControls";
@@ -42,10 +46,10 @@ import { V21_COPY } from "@/lib/v21/copy";
 import { defaultGrowthLaunch, growthTierX100, validateGrowthLaunch, type GrowthLaunch } from "@/lib/v21/growth-launch";
 import { EMPTY_TIER_EDIT, collateralDecimalsIssue, isUsdLikeCollateral, validateTierEdit } from "@/lib/v22/tier-config";
 import { V22LaunchOptions, type V22OptionsState } from "./V22LaunchOptions";
+import { STABLECOIN_PERP_REASON, isStablecoinPerpBlocked, priceFloorMessage } from "@/lib/creator-copy";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { lotMarketsEnabled } from "@/lib/v22/lot";
-import { lotExpForTokenPriceV22 } from "@/lib/v22/sdk/v22-math";
-import { planLaunchV22, toLaunchParams } from "@/lib/v22/launch-plan";
+import { launchInitialPriceE6, lotLaunchPrice, planLaunchV22, toLaunchParams } from "@/lib/v22/launch-plan";
 import { ResumeFromChainCard } from "./ResumeFromChainCard";
 import { ChainResumeNotice } from "./ChainResumeNotice";
 import { dropChainResume, useChainResumeWalletGuard } from "@/hooks/useChainResumeWalletGuard";
@@ -60,6 +64,8 @@ import { isValidBase58Pubkey } from "@/lib/createWizardUtils";
 import { isMockMode } from "@/lib/mock-mode";
 import { lowestLeverageTrackablePriceUsd } from "@/lib/launch-price-floor";
 import { pickInitialPrice, toInitialPriceE6, withTrackableFloor } from "@/lib/initial-price";
+import { bondBundleTooLargeMessage, bondNeedsSingleTxMessage, bondResumeMessage } from "@/lib/v22/launch-wire";
+import { bondRetryAction, freshLaunchOnce } from "@/lib/v22/bond-relaunch";
 
 type WizardStep = 1 | 2;
 
@@ -495,7 +501,14 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
   // shows "Connect wallet to continue" in place of Continue). Gates both the
   // Continue click and the one-shot auto-advance, which then fires as soon as
   // the user connects.
-  const step1CanAdvance = step1Valid && !duplicateCheck.checking && duplicateCheck.duplicates.length === 0 && !!publicKey;
+  // v2.2: a dollar stablecoin (the whole USD-stable class: USDC, USDT, PYUSD, USDS, FDUSD, USDe, USDG, ...) is not a perp underlying
+  // (owner 2026-11-09, Council R2-11 / R3-10; r5 #2). Gates the Continue click and the auto-advance here (StepTokenSelect unmounts on
+  // advance) and, below, the launch itself. The token's own symbol / name (and the chosen pool's base symbol) count too; the server
+  // re-derives them from chain and never trusts these.
+  const stablecoinBlocked =
+    isStablecoinPerpBlocked(wizard.mintAddress, { symbol: wizard.tokenMeta?.symbol, name: wizard.tokenMeta?.name }) ||
+    isStablecoinPerpBlocked(null, { symbol: wizard.dexPool?.baseSymbol });
+  const step1CanAdvance = step1Valid && !duplicateCheck.checking && duplicateCheck.duplicates.length === 0 && !!publicKey && !stablecoinBlocked;
 
   // Control Room (dial) validation — trading fee, leverage margin, and seed amounts.
   const paramsValid =
@@ -516,9 +529,11 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
   // lamports." Delegates to computeCreateMarketSolCost() (CostEstimate.tsx), the SAME formula
   // the Control Room's rent readout uses, so the gate and the displayed number can't drift
   // apart.
+  // v2.2: the leverage guard's rent (the launch creates one with a growth block) is part of the cost and of the gate.
+  const levGuardOn = levGuardApplies({ v22On: isDevnetV22Enabled(), growth: !!growthLaunch, p3: p3WizardEnabled() });
   const solCostBreakdown = useMemo(
-    () => computeCreateMarketSolCost({ p3: p3WizardEnabled() }),
-    [],
+    () => computeCreateMarketSolCost({ p3: p3WizardEnabled(), levGuard: levGuardOn }),
+    [levGuardOn],
   );
   // Resuming a stuck launch: only the steps still to run need SOL (the slab is about a sixth of the
   // total, not the bulk; the LP accounts are the largest part once step 2 has landed). Still a
@@ -539,7 +554,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
   // CONFIGS), collateral remains the user-entered mint, unchanged.
   const simUsdcMint = (getConfig() as Record<string, unknown>).testUsdcMint as string | undefined;
   const collateralMintAddress = isDevnet && simUsdcMint ? simUsdcMint : wizard.mintAddress;
-  const collateralSymbol = isDevnet ? "Sim-USDC" : symbol;
+  const collateralSymbol = isDevnet ? "USDC" : symbol;
   // GH#1301 (superseded): tokens used to be auto-airdropped only for Percolator-managed
   // mirror mints. Now that devnet collateral is ALWAYS Sim-USDC and is ALWAYS auto-funded
   // via /api/devnet-pre-fund (called from useCreateMarket.ts's create() before every
@@ -558,19 +573,35 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
   const devnetFaucetCeilingExceeded =
     isDevnet && !mockBypass && totalTokensRequired > MAX_FUNDABLE_REQUIREMENT;
 
+  // R10: does the wallet hold the seed the launch takes? On devnet the launch itself tops the wallet up first
+  // (/api/devnet-pre-fund mints the shortfall, one top-up per wallet per hour; a refused top-up ends the launch before
+  // anything is sent). So a short wallet only blocks HOLD when that top-up is known not to be available, and a balance
+  // that is unread or unreadable never lets HOLD on silently (lib/create-seed-check.ts). Not for a resume (the earlier
+  // steps already took their share) or mock mode.
+  const resumingForSeed = resumeFromStep !== null || chainResume !== null;
+  const seedCheckOn = isDevnet && !mockBypass && !resumingForSeed;
+  const collateralBal = useCollateralBalance(publicKey, connection, collateralMintAddress, seedCheckOn);
+  const seedCheck = seedCheckOn
+    ? checkSeedBalance({ balanceAtoms: collateralBal.balance, readFailed: collateralBal.readFailed, needAtoms: totalTokensRequired })
+    : ({ kind: "ok" } as const);
+  const topUp = usePreFundStatus(publicKey?.toBase58(), collateralMintAddress, seedCheck.kind === "short");
+  const seedVerdict = decideSeed(seedCheck, topUp, collateralSymbol, decimals);
+
   // Build oracle feed for create — also used below to gate launch on a real price
   // being available (no on-chain InitMarket call should ever ship a priceE6 of 0).
   // Devnet v2.2: a market for a token under $10 prices a LOT of 10^k tokens (the same k planLaunchV22 picks below, from
-  // the raw per-token price), and InitMarket gets the per-lot price, so the trackable floor applies per lot. Without
-  // this, a sub-$0.0025 token was zeroed here before the plan ever saw it, and could not be launched at all.
-  const rawTokenPriceE6 = (() => {
-    if (wizard.oracleType === "pyth") return 0n;
-    const r = toInitialPriceE6(wizard.oracleType === "hyperp_ema" ? (wizard.dexPool?.priceUsd != null ? String(wizard.dexPool.priceUsd) : null) : wizard.adminPrice);
-    return r.ok ? r.e6 : 0n;
-  })();
+  // the unrounded per-token price, #3610), and InitMarket gets the per-lot price, so the trackable floor applies per lot.
+  // Without this, a sub-$0.0025 token was zeroed here before the plan ever saw it, and could not be launched at all.
+  // The per-token price as the active branch's source gave it (decimal string, unrounded).
+  const tokenPriceText: string | null =
+    wizard.oracleType === "pyth"
+      ? null
+      : wizard.oracleType === "hyperp_ema"
+        ? (wizard.dexPool?.priceUsd != null ? String(wizard.dexPool.priceUsd) : null)
+        : (wizard.adminPrice ?? null);
   const floorLotExp =
     isDevnetV22Enabled() && growthLaunch && (wizard.oracleType === "keeper" || wizard.oracleType === "admin") && lotMarketsEnabled()
-      ? (lotExpForTokenPriceV22(rawTokenPriceE6) ?? 0)
+      ? (lotLaunchPrice(tokenPriceText)?.lotExp ?? 0)
       : 0;
   const getOracleFeedAndPrice = (): { oracleFeed: string; priceE6: bigint } => {
     if (wizard.oracleType === "pyth") {
@@ -744,14 +775,14 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
   // P3 wizard: the junior tranche requirement (floor range, junior >= floor of the Earn seed).
   const p3Issue = useMemo(() => {
     if (!p3WizardEnabled()) return null;
-    // Same decimals handleLaunch parses the Liquidity amount with.
-    const j = parseHumanAmount(wizard.lpCollateral || "0", wizard.tokenMeta?.decimals ?? 6);
+    // Same decimals handleLaunch parses the Liquidity amount with: always 6 (Sim-USDC), never the base token's own decimals.
+    const j = parseHumanAmount(wizard.lpCollateral || "0", 6);
     return validateP3Wizard({
       juniorFloorBps: wizard.juniorFloorBps ?? DEFAULT_JUNIOR_FLOOR_BPS,
       juniorAtoms: j,
       seedNavAtoms: 2n * backingSeedPerDomain(j),
     });
-  }, [wizard.lpCollateral, wizard.juniorFloorBps, wizard.tokenMeta?.decimals]);
+  }, [wizard.lpCollateral, wizard.juniorFloorBps]);
   const growthIssue = growthLaunch
     ? validateGrowthLaunch({
         engineImrBps: growthDerived.initialMarginBps,
@@ -760,7 +791,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
         baseFeeBps: wizard.tradingFeeBps,
         lLaunchX100: growthLaunch.lLaunchX100,
         rGapBps: growthLaunch.rGapBps,
-        juniorAtoms: parseHumanAmount(wizard.lpCollateral || "0", wizard.tokenMeta?.decimals ?? 6),
+        juniorAtoms: parseHumanAmount(wizard.lpCollateral || "0", 6),
         collateralDecimals: 6,
         singleAsset: true,
       })
@@ -771,6 +802,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
     isDevnetV22Enabled() && growthLaunch
       ? planLaunchV22({
           tokenPriceE6: currentPriceE6,
+          tokenPrice: tokenPriceText,
           collateralDecimals: decimals,
           collateralSymbol,
           oracleMode: wizard.oracleType === "hyperp_ema" ? "hyperp" : wizard.oracleType,
@@ -791,8 +823,11 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
     ? { ...growthLaunch, collateralDecimals: decimals, ...(tierResult?.config && tierBounds ? { tiers: tierResult.config, lTierX100: tierBounds.lTierX100 } : {}) }
     : undefined;
   const v22Issue = v22Plan?.issues[0] ?? null;
-  /** The launch price: per LOT when a v2.2 lot applies, else the per-token price as before. */
-  const launchPriceE6 = (tokenE6: bigint): bigint => (v22Params ? tokenE6 * 10n ** BigInt(v22Params.lotExp) : tokenE6);
+  /**
+   * The launch price: per LOT when a v2.2 lot applies (the plan's per-lot price, rounded once from the unrounded token
+   * price, #3610), else the per-token price as before. Both InitMarket paths (launch, retry) take it from here.
+   */
+  const launchPriceE6 = (tokenE6: bigint): bigint => launchInitialPriceE6(v22Plan, v22Params, tokenE6);
   // #3320: a wallet already at its per-creator live-price ceiling would launch a market keeper-register
   // refuses for good: it would list and sit with no live price (the outcome the unsupported-pool gate
   // above prevents), after spending its rent, LP and insurance. Block it before anything is built or
@@ -801,9 +836,13 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
   const resumingLaunch = resumeFromStep !== null || chainResume !== null;
   const livePriceLimit = useLivePriceLimit(walletB58, isDevnet && resolvedOracleType === "keeper" && !resumingLaunch);
   const atLivePriceLimit = blocksNewLaunch(livePriceLimit, { keeperPriced: resolvedOracleType === "keeper", resuming: resumingLaunch });
-  const launchDisabled = !allValid || !oracleSettled || !publicKey || p3Issue !== null || growthIssue !== null || v22Issue !== null || tierIssue !== null || decimalsIssue !== null || atLivePriceLimit;
+  // A NEW stablecoin launch never starts; continuing one that already started (its market exists) stays the creator's call.
+  const stablecoinLaunchBlocked = stablecoinBlocked && !resumingLaunch;
+  const launchDisabled = !allValid || !oracleSettled || !publicKey || p3Issue !== null || growthIssue !== null || v22Issue !== null || tierIssue !== null || decimalsIssue !== null || atLivePriceLimit || stablecoinLaunchBlocked || seedVerdict.blocked;
   const launchDisabledReason: string | undefined = !publicKey
     ? "Connect wallet"
+    : stablecoinLaunchBlocked
+      ? STABLECOIN_PERP_REASON
     : p3Issue
       ? LIMITS_COPY.p3Wizard.issue[p3Issue]
     : growthIssue
@@ -834,7 +873,13 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
                   : priceAboveMaximum
                     ? `${wizard.tokenMeta?.symbol ?? "This token"} trades at ${formatMarkPrice(priceAboveMaximum.price)}, above the $1,000,000 maximum a market can price`
                     : priceBelowTrackable
-                      ? `${wizard.tokenMeta?.symbol ?? "This token"} trades at ${formatMarkPrice(priceBelowTrackable.price)}, below the ${formatMarkPrice(priceBelowTrackable.minPrice)} a ${maxLeverage}x market needs to track its price${priceBelowTrackable.price >= lowestLeverageMinPrice ? " — try lower leverage" : ""}`
+                      ? priceFloorMessage({
+                          symbol: wizard.tokenMeta?.symbol ?? "This token",
+                          price: formatMarkPrice(priceBelowTrackable.price),
+                          minPrice: formatMarkPrice(priceBelowTrackable.minPrice),
+                          maxLeverage,
+                          priceAboveLowestLeverageMin: priceBelowTrackable.price >= lowestLeverageMinPrice,
+                        })
                       : "Waiting on price feed")
               : !mockBypass && !hasSufficientSol
                 ? `Need ~${requiredSol.toFixed(3)} SOL`
@@ -842,7 +887,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
                   ? `Devnet faucet caps a launch at ${(Number(MAX_FUNDABLE_REQUIREMENT) / 10 ** decimals).toLocaleString()} ${collateralSymbol} — reduce LP collateral`
                   : !skipTokenBalanceCheck && (!hasTokens || !hasSufficientTokensForSeed)
                     ? "Insufficient token balance"
-                    : undefined;
+                    : seedVerdict.holdReason;
 
   // Demo-launch state machine. When mockBypass is on and the user clicks
   // LAUNCH MARKET, fake the 5-step deploy progress over ~3 seconds, then
@@ -1011,22 +1056,31 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
   }, []);
 
   // Launch market (or resume from a stuck slab when resumeFromStep is set)
-  const handleLaunch = () => {
-    if (!allValid || !oracleSettled || !publicKey) return;
+  // #3601: `withoutBond` launches the same market with the v2.2 capacity bond left out (the user's explicit choice
+  // after the bond refusal); otherwise the launch is exactly what the wizard shows.
+  // Returns false when it stopped before calling create() (nothing started), so a caller holding a one-shot guard can re-arm it.
+  const launch = (withoutBond: boolean): boolean => {
+    if (!allValid || !oracleSettled || !publicKey) return false;
+    if (seedVerdict.blocked) return false;
     // #3320: the button is disabled at a known limit; this keeps any other caller of handleLaunch
     // from building a transaction for a market that would be refused a live price.
-    if (atLivePriceLimit) return;
+    if (atLivePriceLimit) return false;
+    // Owner 2026-11-09: a NEW stablecoin launch never starts, whichever caller got here (the button and step 1 already refuse it).
+    if (stablecoinLaunchBlocked) {
+      setRetryNote(STABLECOIN_PERP_REASON);
+      return false;
+    }
     const { oracleFeed, priceE6 } = getOracleFeedAndPrice();
     // PERC-470 security: block hyperp launch without valid DEX price
     if (wizard.oracleType === "hyperp_ema" && priceE6 === 0n) {
       alert("Cannot create market: no DEX price available for this token. Try again or switch to Admin oracle.");
-      return;
+      return false;
     }
     // C-10: block admin/keeper launch if initial oracle price is 0 or unset.
     // InitMarket rejects priceE6=0 on-chain; guard here for a cleaner error.
     if ((wizard.oracleType === "admin" || wizard.oracleType === "keeper") && priceE6 === 0n) {
       alert("Cannot create market: enter a valid initial oracle price greater than 0.");
-      return;
+      return false;
     }
 
     // PERC-470: Map wizard oracle type to CreateMarketParams oracleMode
@@ -1066,7 +1120,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
       // InvalidSlabLen. v17 has no slab tiers; maxAccounts is deliberately omitted too.
       // P3: vault-owned LP + the creator's junior tranche (= the Liquidity amount).
       ...(growthWithTiers ? { growth: growthWithTiers } : {}),
-      ...(v22Params ? { v22: v22Params } : {}),
+      ...(v22Params ? { v22: withoutBond ? { ...v22Params, bond: undefined } : v22Params } : {}),
       p3: wizardP3Params(
         p3WizardEnabled(),
         parseHumanAmount(wizard.lpCollateral || "0", decimals),
@@ -1101,16 +1155,64 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
     // PERC-513: If resuming from a stuck slab, skip slab creation (step 0).
     // The existing slab keypair is already in slabKpRef (loaded from localStorage).
     const gate = gateChainResume();
-    if (!gate.ok) return;
+    if (!gate.ok) return false;
     create(applySameBrowserPin(applyRecoveredLaunch(params, gate.resume), activeSameBrowserPin), resumeFromStep ?? undefined);
+    return true;
   };
+  const handleLaunch = () => launch(false);
+  // #3601: after the bond refusal nothing is on chain, so both choices are a fresh launch: the same one again (the
+  // single-transaction path can fail on a passing RPC blip), or the same market without the bond, unticked in the
+  // form too so what the user sees matches what launches.
+  const bondRefusal = createState.error === bondNeedsSingleTxMessage || createState.error === bondBundleTooLargeMessage;
+  // I-1: a resume past step 0 refused the bond (it can't be added once a launch is under way); nothing was sent.
+  const bondResumeRefusal = createState.error === bondResumeMessage;
+  // One fresh launch per refusal: each click makes a new slab keypair, so a double click would start two launches.
+  // Re-armed when the error changes (the next attempt clears it, a new refusal sets it again).
+  const bondChoiceUsedRef = useRef(false);
+  useEffect(() => {
+    bondChoiceUsedRef.current = false;
+  }, [createState.error]);
+  // One fresh launch per error (lib/v22/bond-relaunch): a launch that stopped before create() re-arms the guard.
+  // Never a silent no-op: a fresh launch that cannot run (no wallet, invalid form) says why, as Retry does.
+  const freshFromPanel = (run: () => boolean) => {
+    const blocked = retryBlockedReason({ hasWallet: !!publicKey, configValid, step: 0, hasSlab: false });
+    setRetryNote(blocked);
+    if (blocked) return;
+    freshLaunchOnce(bondChoiceUsedRef, run);
+  };
+  const handleBondTryAgain = () => freshFromPanel(() => launch(false));
+  // The form is unticked only once the launch has started, so what the user sees matches what launches.
+  const handleLaunchWithoutBond = () =>
+    freshFromPanel(() => {
+      const started = launch(true);
+      if (started) setWizard((prev) => ({ ...prev, v22: { ...(prev.v22 ?? {}), bond: false } }));
+      return started;
+    });
+  // A bond launch that was sent but never confirmed may have landed in full: no Continue then (a fresh launch could
+  // create a second market).
+  const bondRetry = bondRetryAction({ bond: !!v22Params?.bond, step: createState.step, resumeFromStep, outcomeUnknown: !!createState.outcomeUnknown });
 
-  // Retry from failed step
-  const handleRetry = () => {
+  // Retry from failed step. `withoutBond` (I-1): the same retry with the bond left out, after the resume refused it.
+  // Returns false when it stopped before calling create().
+  const retry = (withoutBond: boolean, acceptNoLevGuard = false): boolean => {
+    // #3601: a bond launch that failed at step 0 (declined prompt, simulation) left nothing on chain and can only go as
+    // one transaction: Continue is a fresh launch, not the step-by-step path (which refuses a bond).
+    if (!withoutBond) {
+      if (bondRetry === "hidden") return false;
+      if (bondRetry === "fresh") {
+        freshFromPanel(() => launch(false));
+        return false;
+      }
+    }
     // Never a silent no-op: a Retry that does nothing reads as a hung launch. Say why.
     const blocked = retryBlockedReason({ hasWallet: !!publicKey, configValid, step: createState.step, hasSlab: !!createState.slabAddress });
     setRetryNote(blocked);
-    if (blocked) return;
+    if (blocked) return false;
+    // A retry with no slab yet (step 0) is a NEW launch: a stablecoin one never starts. A retry that has a slab continues a market that exists.
+    if (stablecoinLaunchBlocked && !createState.slabAddress) {
+      setRetryNote(STABLECOIN_PERP_REASON);
+      return false;
+    }
     const { oracleFeed, priceE6 } = getOracleFeedAndPrice();
 
     // PERC-470: Include oracleMode + dexPoolAddress in retry params (fixes #810)
@@ -1129,6 +1231,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
     });
 
     const params: CreateMarketParams = {
+      ...(acceptNoLevGuard ? { acceptNoLevGuard: true } : {}),
       mint: new PublicKey(collateralMintAddress),
       initialPriceE6: launchPriceE6(priceE6),
       lpCollateral: parseHumanAmount(wizard.lpCollateral || "0", decimals),
@@ -1141,7 +1244,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
       // Slab size and slot count derive from marketAssetSlotsFor, as in handleLaunch above.
       // P3: vault-owned LP + the creator's junior tranche (= the Liquidity amount).
       ...(growthWithTiers ? { growth: growthWithTiers } : {}),
-      ...(v22Params ? { v22: v22Params } : {}),
+      ...(v22Params ? { v22: withoutBond ? { ...v22Params, bond: undefined } : v22Params } : {}),
       p3: wizardP3Params(
         p3WizardEnabled(),
         parseHumanAmount(wizard.lpCollateral || "0", decimals),
@@ -1167,9 +1270,28 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
       } : {}),
     };
     const gate = gateChainResume();
-    if (!gate.ok) return;
+    if (!gate.ok) return false;
     create(applySameBrowserPin(applyRecoveredLaunch(params, gate.resume), activeSameBrowserPin), createState.step);
+    return true;
   };
+  const guardMissingBlock = createState.error === LEV_GUARD_MISSING_BLOCK;
+  const handleRetry = () => {
+    retry(false);
+  };
+  // v2.2: the explicit acknowledgement for a market that has no guard and cannot get one from the creator.
+  const handleContinueWithoutGuard = () => {
+    console.error("[wizard] user chose to continue a launch without the leverage guard");
+    retry(false, true);
+  };
+  // I-1: continue the refused resume without the bond, the way it was started (a resume from the banner or the
+  // chain re-runs launch at resumeFromStep; an in-session retry re-runs at the failed step). The form is unticked
+  // once it has started, so what the user sees matches what is sent. One click per refusal.
+  const handleContinueWithoutBond = () =>
+    freshLaunchOnce(bondChoiceUsedRef, () => {
+      const started = resumeFromStep !== null ? launch(true) : retry(true);
+      if (started) setWizard((prev) => ({ ...prev, v22: { ...(prev.v22 ?? {}), bond: false } }));
+      return started;
+    });
 
   // Retry ONLY the keeper-register step for an already-live market (LaunchSuccess's
   // "Retry registration" action — see useCreateMarket.ts's retryKeeperRegistration
@@ -1243,6 +1365,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
   if (isSuccess) {
     return (
       <LaunchSuccess
+        newMarketOpenDelay={levGuardOn}
         tokenSymbol={symbol}
         tradingFeeBps={wizard.tradingFeeBps}
         maxLeverage={maxLeverage}
@@ -1259,6 +1382,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
         onRetryKeeperRegistration={handleRetryKeeperRegistration}
         priceFeedRequired={createState.priceFeedRequired}
         keeperPhase={createState.keeperPhase ?? null}
+        keeperFinal={createState.keeperFinal ?? false}
       />
     );
   }
@@ -1274,10 +1398,27 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
         )}
         {/* A Retry refused by the chain-resume gate must say why here too: this view replaces the main one. */}
         <ChainResumeNotice message={chainResumeError} />
+        {guardMissingBlock && (
+          <div data-testid="lev-guard-missing" role="alert" className="mx-4 mt-4 border border-[var(--warning)]/40 bg-[var(--warning)]/[0.06] px-4 py-3 text-[11px] text-[var(--text)] sm:mx-6">
+            <p>{LEV_GUARD_MISSING_BLOCK}</p>
+            <button type="button" data-testid="lev-guard-continue" onClick={handleContinueWithoutGuard} className="mt-2 border border-[var(--warning)]/60 px-3 py-1 text-[11px] uppercase">
+              I understand, continue without the guard
+            </button>
+          </div>
+        )}
         <LaunchProgress
           state={createState}
           onReset={handleReset}
-          onRetry={handleRetry}
+          onRetry={bondRetry === "hidden" || guardMissingBlock ? undefined : handleRetry}
+          bondChoice={bondRefusal ? {
+            // Too large is not a passing failure: the same launch would be refused the same way.
+            onTryAgain: createState.error === bondNeedsSingleTxMessage ? handleBondTryAgain : undefined,
+            onLaunchWithoutBond: handleLaunchWithoutBond,
+          } : bondResumeRefusal ? {
+            // Retrying with the bond would be refused the same way: the only way on is without it.
+            onLaunchWithoutBond: handleContinueWithoutBond,
+            withoutBondLabel: "Continue without the bond",
+          } : undefined}
         />
       </>
     );
@@ -1536,6 +1677,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
             startPrice={startPrice}
             slabBytes={wizardSlabBytes(p3WizardEnabled())}
             rentSol={solCostBreakdown.slabRentSol}
+            totalSol={requiredSol}
             initialMarginBps={wizard.initialMarginBps}
             tradingFeeBps={wizard.tradingFeeBps}
             lpCollateral={wizard.lpCollateral}
@@ -1557,6 +1699,11 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
             onLaunch={handleLaunch}
             launchDisabled={launchDisabled}
             launchDisabledReason={launchDisabledReason}
+            seedNotice={
+              seedVerdict.notice
+                ? { message: seedVerdict.notice.message, faucetHref: seedVerdict.notice.faucetHref, onRetry: seedVerdict.notice.retry === "balance" ? collateralBal.retry : undefined }
+                : undefined
+            }
             instantLaunch={mockBypass}
             // The value create() itself is called with: a reset clears it (chainResume can outlive it).
             resuming={resumeFromStep !== null}
@@ -1572,7 +1719,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
             maintenanceMarginBps={growthDerived.maintenanceMarginBps}
             maxPriceMoveBpsPerSlot={growthDerived.maxPriceMoveBpsPerSlot}
             baseFeeBps={wizard.tradingFeeBps}
-            juniorAtoms={parseHumanAmount(wizard.lpCollateral || "0", wizard.tokenMeta?.decimals ?? 6)}
+            juniorAtoms={parseHumanAmount(wizard.lpCollateral || "0", 6)}
             collateralDecimals={6}
             collateralSymbol={collateralSymbol}
           />

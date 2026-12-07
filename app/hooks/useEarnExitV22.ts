@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * v2.2 Earn exit: quote (simulate first), show the minimum, then send. Only mounted under NEXT_PUBLIC_DEVNET_V22
+ * v2.2 Earn exit: quote (simulate first), show the minimum, then send. Only mounted under NEXT_PUBLIC_V22
  * (components/earn/EarnExitQuote). The orchestration is lib/v22/earn-exit-run.ts; this hook wires the app's
  * connection, wallet and send path (sendUserBundle, one group, explicit compute budget).
  */
@@ -10,7 +10,7 @@ import { PublicKey, Transaction, VersionedTransaction, type Connection, type Tra
 import { getAssociatedTokenAddress } from '@solana/spl-token';
 import { useWalletCompat, useConnectionCompat } from '@/hooks/useWalletCompat';
 import { sendUserBundle } from '@/lib/tx-v1/user-bundle';
-import { parseFailure, resolveUserMessage } from '@/lib/limits/user-message';
+import { keepAppMessage, parseFailure, plainMessage } from '@/lib/limits/user-message';
 import { readEarnP3Context } from '@/lib/limits/earn-p3-read';
 import { deriveVaultAuthority, deriveInsuranceLpMint } from '@percolatorct/sdk';
 import { portfolioScanFilters } from '@/lib/v22/layout';
@@ -26,6 +26,7 @@ import {
   type SimResult,
 } from '@/lib/v22/earn-exit-run';
 import { V22_COPY } from '@/lib/v22/copy';
+import { EXIT_LINES } from '@/lib/v22/exit-retry';
 import { buildLpCrankIx } from '@/lib/pre-resolve';
 import { fetchMarketTailsV22 } from '@/lib/v22/market-tails';
 import { makeStaleReader } from '@/lib/v22/stale-scan';
@@ -62,6 +63,7 @@ export interface EarnExitState {
 }
 
 const IDLE: EarnExitState = { phase: 'idle', quote: null, requoted: false, message: null, signature: null, bound: null };
+const RUNNER_LINES = new Set<string>([...Object.values(EXIT_LINES), V22_COPY.earnExit.floorStuck]);
 
 /** The runner's own floor-stuck failure (lib/v22/earn-exit-run.ts, execute mode, 117 on every quote). */
 const isFloorStuck = (e: unknown): boolean => e instanceof Error && e.message === V22_COPY.earnExit.floorStuck;
@@ -71,6 +73,19 @@ export const __clock = { now: () => Date.now() };
 function tokenAmountOf(data: Uint8Array | Buffer | null | undefined): bigint | null {
   if (!data || data.length < 72) return null;
   return new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(64, true);
+}
+
+/**
+ * #3612: the exit's "before" balance. A token account that does not exist yet holds 0 (getAccountInfo answers null);
+ * a failed read (429, timeout) or data that is not a token account REJECTS, so the quote fails instead of counting
+ * the wallet's existing balance as payout.
+ */
+export async function readDestBalanceV22(connection: Pick<Connection, 'getAccountInfo'>, dest: PublicKey): Promise<bigint> {
+  const info = await connection.getAccountInfo(dest, 'confirmed');
+  if (info === null) return 0n;
+  const amount = tokenAmountOf(info.data);
+  if (amount === null) throw new Error('the destination is not a token account');
+  return amount;
 }
 
 /** Simulate `[budget, ...ixs]` and return the redeemer destination balance of the post-state. */
@@ -121,6 +136,9 @@ export function useEarnExitV22(p: EarnExitParams) {
   const currentKey = exitQuoteKey({ market: p.market?.toBase58() ?? null, programId: p.programId?.toBase58() ?? null, collateralMint: p.collateralMint?.toBase58() ?? null, sourceDomain: p.sourceDomain, shares: p.shares, mode: p.mode, redeemer: wallet.publicKey?.toBase58() ?? null });
   const keyRef = useRef(currentKey);
   keyRef.current = currentKey;
+  // True from the moment `confirm` starts sending until its send loop ends (incl. 118 refresh retries, where the phase
+  // reads 'refreshing' / 'quoting' while the loop will still call the wallet again).
+  const sendInFlight = useRef(false);
 
   const build = useCallback(async (): Promise<{ input: ExitRunInput; deps: ExitRunDeps } | null> => {
     const payer = wallet.publicKey;
@@ -173,13 +191,7 @@ export function useEarnExitV22(p: EarnExitParams) {
     const deps: ExitRunDeps = {
       readStale: () => staleReader.current.read(),
       rescanStale: () => staleReader.current.rescan(),
-      readDestBalance: async () => {
-        try {
-          return BigInt((await connection.getTokenAccountBalance(redeemerDest, 'confirmed')).value.amount);
-        } catch {
-          return 0n;
-        }
-      },
+      readDestBalance: () => readDestBalanceV22(connection, redeemerDest),
       simulate: (ixs, units) => simulateExitTx(connection, payer, redeemerDest, ixs, units),
       send: async (ixs, units) => {
         const r = await sendUserBundle({ connection, wallet, groups: [{ instructions: ixs, computeUnits: units }], simulate: 'all' });
@@ -193,12 +205,13 @@ export function useEarnExitV22(p: EarnExitParams) {
     return { input: { ctx, mode: p.mode, estimateAtoms: p.estimateAtoms }, deps };
   }, [wallet, connection, p.market, p.programId, p.collateralMint, p.sourceDomain, p.shares, p.mode, p.estimateAtoms]);
 
+  // #3605: a mapped refusal gets its line; of the rest only the runner's own lines are shown (raw RPC / JS text never is).
   const failMessage = (e: unknown): string => {
-    const m = resolveUserMessage(e, { surface: 'earn-withdraw' });
-    return m.body;
+    return plainMessage(e, { surface: 'earn-withdraw' }, (raw) => (RUNNER_LINES.has(raw) ? raw : keepAppMessage('')));
   };
 
   const getQuote = useCallback(async () => {
+    if (sendInFlight.current) return;
     const id = ++runId.current;
     const keyAtStart = keyRef.current;
     newExit.current = true; // a new exit: scan once, then re-read only those accounts
@@ -221,6 +234,7 @@ export function useEarnExitV22(p: EarnExitParams) {
 
   const confirm = useCallback(async () => {
     const quote = state.quote;
+    if (sendInFlight.current) return;
     if (!quote || state.phase !== 'quoted') return;
     // F6: never sign a floor made for other inputs or an old moment.
     if (!quoteUsable(state.bound ?? null, keyRef.current, __clock.now())) {
@@ -230,6 +244,7 @@ export function useEarnExitV22(p: EarnExitParams) {
     }
     const keyAtStart = keyRef.current;
     const id = ++runId.current;
+    sendInFlight.current = true;
     setState((s) => ({ ...s, phase: 'sending' }));
     try {
       const b = await build();
@@ -239,9 +254,12 @@ export function useEarnExitV22(p: EarnExitParams) {
       if (r.status === 'sent') setState({ phase: 'sent', quote: r.quote, requoted: false, message: null, signature: r.signature });
       else if (r.status === 'requoted') setState({ phase: 'quoted', quote: r.quote, requoted: true, message: V22_COPY.earnExit.requote, signature: null, bound: { key: keyAtStart, at: __clock.now() } });
       else if (r.status === 'wait-for-sweep') setState({ ...IDLE, phase: 'wait', message: V22_COPY.earnExit.wait });
-      else setState({ ...IDLE, phase: 'error', message: failMessage(r.error) });
+      // #3615: a collect whose send-time re-quote hits the stored floor is just as stuck as one refused at quote time.
+      else setState({ ...IDLE, phase: 'error', message: failMessage(r.error), floorStuck: isFloorStuck(r.error) });
     } catch (e) {
       if (id === runId.current) setState({ ...IDLE, phase: 'error', message: failMessage(e) });
+    } finally {
+      sendInFlight.current = false;
     }
   }, [state.quote, state.phase, build]);
 
@@ -255,6 +273,9 @@ export function useEarnExitV22(p: EarnExitParams) {
   useEffect(() => {
     if (prevKey.current === currentKey) return;
     prevKey.current = currentKey;
+    // A send already handed to the wallet is not undone by an edit: dropping it re-enables Get quote -> Withdraw while it
+    // may still land (a second send), and loses its result. The edited inputs hide any later quote through `view`.
+    if (sendInFlight.current) return;
     runId.current++;
     setState((s) => (s.phase === 'sent' ? s : IDLE));
   }, [currentKey]);

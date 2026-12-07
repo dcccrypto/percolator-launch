@@ -2,9 +2,11 @@
 
 import { catchUpAvailableLine } from "@/lib/limits/catchup-estimate";
 import { priceBehindLine } from "@/lib/oracle-stale-gate";
-import { FC, useId, useMemo, useState } from "react";
+import { FC, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatTokenAmount } from "@/lib/format";
+import { SPREAD_LABEL, feeBpsWithSpread, spreadValueText, type SpreadEstimate } from "@/lib/v22/spread-estimate";
 import { formatLotPriceE6, formatLotQ } from "@/lib/v22/lot";
+import { busyFeeShareAtoms } from "@/lib/v22/busy-fee";
 import { computeMarkPnl, computeMarkPnlLinear, clampClosePercent, UNKNOWN_ENTRY_TOOLTIP } from "@/lib/trading";
 
 /**
@@ -29,6 +31,39 @@ export interface ClosePositionFormProps {
    * Est. Account Balance After marked "excl. PnL".
    */
   entryPrice: bigint;
+  /**
+   * #3534: the entry the balance-after is valued from (`capital + q x (mark - riskEntry)` is the account's equity). Omitted = `entryPrice`.
+   * It differs from the display entry (the price paid) in two cases: a fully settled leg (the fill price would take a loss out of a capital
+   * that already paid it) and a v2.2 fill (the engine's basis is the booked price; the spread already left capital as a fee, so the balance
+   * is valued from the booked price while Est. PnL, from the price paid, is net of it).
+   */
+  riskEntryPrice?: bigint;
+  /**
+   * r9 Risk MED: the growth busy-side (utilisation) fee paid when the position was opened, in collateral atoms for the WHOLE position (the
+   * saved entry's `busyFeeAtoms`, current record only). It is not in the Entry (#3810), so the net result subtracts the closed part's share
+   * and shows it as its own row. null / omitted = unknown.
+   */
+  busyOpenFeeAtoms?: bigint | null;
+  /**
+   * This market can charge a busy-side fee at open (a growth market). With the amount unknown a positive net is then neutral and tagged
+   * "excl. busy-side fee" (never a green profit that the realised result could contradict). false / omitted = as before.
+   */
+  busyFeeMayApply?: boolean;
+  /**
+   * r10 owner decision 1: funding the position has paid so far (collateral atoms, WHOLE position, negative = received): what the chain has
+   * already moved since the trade opened plus what has accrued and is not yet settled (lib/funding-flow.ts). It is part of the net result, so
+   * the estimate and the realised "Trade result" agree. On a device that did not place the trade it comes from the book rebuilt from chain (the
+   * opening fill's funding memo). null = the chain cannot state it (no memo on the opening fill, a read failed): the net then stands but is tagged
+   * "excl. funding" (never green). Omitted = the caller does not supply it (no tag, nothing subtracted).
+   */
+  fundingPaidAtoms?: bigint | null;
+  /**
+   * Council r10 recheck: `fundingPaidAtoms` is null only for a moment (the market and portfolio reads are out of order around a keeper crank).
+   * With no held figure the net shows as loading ("--"), never as "excl. funding".
+   */
+  fundingLoading?: boolean;
+  /** r10 (#3817 MED-1): the market may charge holding rent, which no figure here includes: the net is tagged "excl. holding fee" (never green). */
+  holdingFeeExcluded?: boolean;
   currentPrice: bigint;
   capital: bigint;
   /** Index asset symbol for position size (e.g. "SOL"). */
@@ -42,6 +77,20 @@ export interface ClosePositionFormProps {
   isLong: boolean;
   loading: boolean;
   tradingFeeBps?: bigint;
+  /**
+   * #3726: the fee a close of `closeAbs` is expected to be charged (bps): base + the matcher's requested fee on a fee-channel market.
+   * Omitted = `tradingFeeBps` alone. A larger value shows the row as "Trading Fee (est.)", as the confirm screen does for opens.
+   */
+  closeFeeBpsFor?: (closeAbs: bigint) => bigint;
+  /**
+   * M7: the matcher's pre-trade spread / price impact for a close of `closeAbs` (`takerBuys` = closing a short), shown for INFORMATION.
+   * The close books at the mark; the spread is charged only through the fee channel (already inside the fee estimate where it is on,
+   * nothing extra where it is off), so it is never subtracted from the balance preview. Omitted / null = "Not available before the trade".
+   */
+  spreadEstimateFor?: ((closeAbs: bigint, takerBuys: boolean, takerReducing?: boolean) => SpreadEstimate | null) & {
+    /** The quote will not arrive (failed read, no matcher, mock): the net then comes from the base-fee estimate, labelled as excluding the spread. */
+    unavailable?: boolean;
+  };
   /** Blocks close + shows the oracle-stale warning (matured oracle / no price — what the chain refuses). */
   oracleStale?: boolean;
   /** Price older than 60 s but the chain would accept the close — shows one calm line, never blocks. */
@@ -78,6 +127,37 @@ export interface ClosePositionFormProps {
   onSubmitIntent?: () => void;
 }
 
+/** How long the last good funding figure of the same position is kept while the figure is being read again. After that it is "excl. funding". */
+export const FUNDING_HOLD_MS = 20_000;
+
+/**
+ * r10 live check: a funding read that fails for a moment (public RPC rate limits) must not flip the dialog to "excl. funding". While `value` is
+ * null, the last good value is kept for the SAME position (same side, size and entry: `key`) for up to FUNDING_HOLD_MS. A different position or
+ * size never gets it. After the hold, or with nothing good to hold, null stays null.
+ */
+function useHeldFunding(value: bigint | null | undefined, key: string): bigint | null | undefined {
+  const good = useRef<{ key: string; value: bigint } | null>(null);
+  const nullSince = useRef<number | null>(null);
+  const [, bump] = useState(0);
+  const now = Date.now();
+  if (typeof value === "bigint") {
+    good.current = { key, value };
+    nullSince.current = null;
+  } else if (value === null) {
+    if (nullSince.current === null) nullSince.current = now;
+  } else {
+    nullSince.current = null; // omitted: the caller does not supply funding
+  }
+  if (good.current && good.current.key !== key) good.current = null; // another position or size: never reuse
+  const holding = value === null && good.current !== null && nullSince.current !== null && now - nullSince.current < FUNDING_HOLD_MS;
+  useEffect(() => {
+    if (!holding || nullSince.current === null) return;
+    const t = setTimeout(() => bump((n) => n + 1), Math.max(0, FUNDING_HOLD_MS - (Date.now() - nullSince.current)) + 5);
+    return () => clearTimeout(t);
+  }, [holding, key]);
+  return holding ? good.current!.value : value;
+}
+
 function abs(n: bigint): bigint {
   return n < 0n ? -n : n;
 }
@@ -87,6 +167,12 @@ const PRESETS = [25, 50, 75, 100];
 export const ClosePositionForm: FC<ClosePositionFormProps> = ({
   positionSize,
   entryPrice,
+  riskEntryPrice,
+  busyOpenFeeAtoms = null,
+  busyFeeMayApply = false,
+  fundingPaidAtoms: fundingPaidAtomsRaw,
+  fundingLoading,
+  holdingFeeExcluded,
   currentPrice: liveCurrentPrice,
   capital,
   symbol,
@@ -97,6 +183,8 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
   isLong,
   loading,
   tradingFeeBps = 0n,
+  closeFeeBpsFor,
+  spreadEstimateFor,
   oracleStale = false,
   oraclePriceBehind = false,
   priceAgeSecs = 0,
@@ -122,6 +210,7 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
 
   const colSym = collateralSymbol ?? symbol;
   const absPosition = abs(positionSize);
+  const fundingPaidAtoms = useHeldFunding(fundingPaidAtomsRaw, `${isLong ? "L" : "S"}:${absPosition}:${entryPrice}`);
 
   const closeAbsForFills =
     percent >= 100 ? absPosition : (absPosition * BigInt(clampClosePercent(percent))) / 100n;
@@ -148,12 +237,25 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
     const pnl = entryPrice > 0n ? computeMarkPnlLinear(closePositionSigned, entryPrice, currentPrice) : 0n;
 
     const closeNotional = currentPrice > 0n ? (closeAbs * currentPrice) / 1_000_000n : 0n;
-    const closeFee = tradingFeeBps > 0n ? (closeNotional * tradingFeeBps) / 10_000n : 0n;
+    const spread = spreadEstimateFor ? spreadEstimateFor(closeAbs, !isLong, true) : null;
+    // #3726: the whole close fee (base + the requested fee where the fee channel charges it), never below the base.
+    const estBps = closeFeeBpsFor ? closeFeeBpsFor(closeAbs) : tradingFeeBps;
+    let feeBps = estBps > tradingFeeBps ? estBps : tradingFeeBps;
+    // F1: the chain charges base + the matcher's requested fee on a fee-channel market whether or not the ticket's P2 flag put it in the
+    // estimate above (flag off = base only). When the channel is on and the estimate holds the base only, the displayed fee adds the quote's
+    // requested bps (display only; what is signed is unchanged), so "included in the trading fee" is true and the preview is not high.
+    // A close never carries the busy-side fee (growth_v19.rs), so an estimate above base on a close IS the charged quote.
+    feeBps = feeBpsWithSpread(feeBps, spread, feeBps > tradingFeeBps);
+    const feeEstimated = feeBps > tradingFeeBps;
+    const closeFee = feeBps > 0n ? (closeNotional * feeBps) / 10_000n : 0n;
 
     // A close settles inside the trading account: nothing goes to the wallet, and the whole capital
     // stays (it still backs any remaining position). So the preview is the account balance after the
     // close: capital + the closed part's PnL − the fee, never capital × percent.
-    const rawBalanceAfter = capital + pnl - closeFee;
+    // #3534: the closed part's PnL on the RISK entry: a loss a settle already moved out of `capital` is not charged again.
+    const riskBasis = riskEntryPrice != null && riskEntryPrice > 0n ? riskEntryPrice : entryPrice;
+    const balancePnl = riskBasis > 0n ? computeMarkPnlLinear(closePositionSigned, riskBasis, currentPrice) : 0n;
+    const rawBalanceAfter = capital + balancePnl - closeFee;
     const balanceAfter = rawBalanceAfter > 0n ? rawBalanceAfter : 0n;
 
     const pnlUsd =
@@ -161,17 +263,57 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
         ? (Number(pnlNative) / 10 ** decimals) * priceUsd
         : null;
 
-    return { closeAbs, remainingAbs, pnl, pnlUsd, closeFee, balanceAfter };
-  }, [percent, absPosition, isLong, entryPrice, currentPrice, capital, priceUsd, tradingFeeBps, decimals]);
+    // r8 Council: Est. PnL is mark-to-market from the fill entry and gross of the closing fee + spread, so a trade that loses when closed
+    // could read green. The headline is the NET result: that PnL less the same closing-fee estimate shown below (spread included).
+    // While the spread-inclusive estimate is still loading (a quoter is wired but has not answered) there is no honest net: null.
+    // A quoter that failed or is unavailable will never answer: show the net from the base-fee close estimate, labelled "excl. spread"
+    // (never green: the spread could still turn it into a loss), instead of waiting forever.
+    const spreadMissing = spreadEstimateFor != null && spread === null;
+    const spreadUnavailable = spreadMissing && spreadEstimateFor?.unavailable === true;
+    const feeLoading = spreadMissing && !spreadUnavailable;
+    // r9 live verification: the realised trade result (the post-close "Trade result" and the chain) also carries the BASE fee paid when the
+    // closed part was opened (the fill Entry holds the spread, not the base fee). Leaving it out let a trade that loses overall read green
+    // when the mark sat just above the closing costs. Estimated on the booked (risk) entry the engine charged it on, for the closed part.
+    const openFee = riskBasis > 0n && tradingFeeBps > 0n ? (((closeAbs * riskBasis) / 1_000_000n) * tradingFeeBps) / 10_000n : 0n;
+    // r9 Risk MED: the busy-side fee paid at open (not in the Entry since #3810) is part of the realised result. Known: the closed part's share.
+    // Unknown on a market that can charge one: the net stands but is "excl. busy-side fee" (never green).
+    const busyKnown = busyOpenFeeAtoms !== null && busyOpenFeeAtoms >= 0n;
+    const busyOpenFee = busyKnown ? busyFeeShareAtoms(busyOpenFeeAtoms, closeAbs, absPosition) : 0n;
+    const netExclBusy = !busyKnown && busyFeeMayApply;
+    // r10: the closed part's share of the funding the position has paid so far (signed, toward zero), never a guess when unknown.
+    const fundingKnown = fundingPaidAtoms != null;
+    const fundingShare = fundingKnown && absPosition > 0n ? (fundingPaidAtoms * closeAbs) / absPosition : 0n;
+    const fundingWait = fundingPaidAtoms === null && fundingLoading === true;
+    const netExclFunding = fundingPaidAtoms === null && !fundingWait;
+    const netExclHolding = holdingFeeExcluded === true;
+    const netResult = entryPrice > 0n && !feeLoading && !fundingWait ? pnl - closeFee - openFee - busyOpenFee - fundingShare : null;
+
+    return { closeAbs, remainingAbs, pnl, pnlUsd, closeFee, openFee, busyOpenFee, fundingShare, netExclFunding, netExclHolding, netExclBusy, netResult, feeLoading, fundingWait, netExclSpread: spreadUnavailable, feeEstimated, balanceAfter, spread };
+  }, [percent, absPosition, isLong, entryPrice, riskEntryPrice, currentPrice, capital, priceUsd, tradingFeeBps, closeFeeBpsFor, spreadEstimateFor, decimals, busyOpenFeeAtoms, busyFeeMayApply, fundingPaidAtoms, fundingLoading, holdingFeeExcluded]);
 
   // #2660: 0n = unknown entry (see the prop doc) — never a confident zero PnL.
   const entryKnown = entryPrice > 0n;
-  const pnlColor =
-    preview.pnl === 0n
+  const rawNet = preview.netResult;
+  // A net inside half a cent of the collateral unit reads "0.00", neutral: never a red "-0.00" or a green "+0.00".
+  // On a coin-margined market (the collateral is the asset itself) the band is half a cent of USD value: half a unit of a 9-decimal coin
+  // is about $1. Otherwise (a stable collateral, or no price) it stays half a cent of the collateral unit.
+  const collateralUsd = (collateralSymbol == null || collateralSymbol === symbol) && priceUsd !== null && priceUsd > 0 ? priceUsd : null;
+  const netNearZero =
+    rawNet !== null &&
+    (collateralUsd !== null
+      ? (Number(abs(rawNet)) / 10 ** decimals) * collateralUsd < 0.005
+      : abs(rawNet) * 200n < 10n ** BigInt(decimals));
+  const net = netNearZero ? 0n : rawNet;
+  // Excluding the spread, a positive figure is not a safe "profit": it stays neutral (a loss is still red).
+  const netColor =
+    net === null || net === 0n || (net > 0n && (preview.netExclSpread || preview.netExclBusy || preview.netExclFunding || preview.netExclHolding))
       ? "text-[var(--text-muted)]"
-      : preview.pnl > 0n
+      : net > 0n
         ? "text-[var(--long)]"
         : "text-[var(--short)]";
+  // Est. result is valued from the FILL entry; Est. Account Balance After from the account's RISK entry (a settle may already have moved a
+  // loss out of capital, #3534). When the two differ, say so, or the two rows look inconsistent.
+  const entriesDiffer = entryPrice > 0n && riskEntryPrice != null && riskEntryPrice > 0n && riskEntryPrice !== entryPrice;
 
   const closeBlocked = loading || oracleStale || engineCatchingUp || submitDisabled;
 
@@ -282,13 +424,55 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
           </span>
         </div>
         <div className="flex justify-between border-t border-[var(--border)]/30 pt-2">
-          <span className="text-[var(--text-dim)]">Est. PnL:</span>
+          <span className="font-medium text-[var(--text)]">Est. result if closed now:</span>
+          {!entryKnown ? (
+            <span className="font-mono font-medium text-[var(--text-muted)]" title={UNKNOWN_ENTRY_TOOLTIP} data-testid="close-net-unknown">
+              --
+            </span>
+          ) : net === null ? (
+            <span className="font-mono font-medium text-[var(--text-muted)]" title={preview.fundingWait ? "Waiting for the funding figure" : "Waiting for the closing fee and spread estimate"} data-testid="close-net-loading">
+              --
+            </span>
+          ) : (
+            <span className={`font-mono font-medium ${netColor}`} data-testid="close-net-result" data-sign={net > 0n ? "positive" : net < 0n ? "negative" : "zero"}>
+              {net > 0n ? "+" : net < 0n ? "-" : ""}
+              {netNearZero ? "0.00" : formatTokenAmount(abs(net), decimals)} {colSym}
+              {preview.netExclSpread && (
+                <span className="ml-1 text-[10px] text-[var(--text-muted)]" title="The spread estimate could not be read, so this result excludes it" data-testid="close-net-excl-spread">
+                  excl. spread
+                </span>
+              )}
+              {preview.netExclFunding && (
+                <span className="ml-1 text-[10px] text-[var(--text-muted)]" title="The funding this position has paid or received could not be worked out here, so this result excludes it" data-testid="close-net-excl-funding">
+                  excl. funding
+                </span>
+              )}
+              {preview.netExclHolding && (
+                <span className="ml-1 text-[10px] text-[var(--text-muted)]" title="This market charges a holding fee, and it is not counted in this result" data-testid="close-net-excl-holding">
+                  excl. holding fee
+                </span>
+              )}
+              {preview.netExclBusy && (
+                <span className="ml-1 text-[10px] text-[var(--text-muted)]" title="This position may have paid a busy-side fee when it was opened, and the amount is not recorded on this device, so this result excludes it" data-testid="close-net-excl-busy">
+                  excl. busy-side fee
+                </span>
+              )}
+            </span>
+          )}
+        </div>
+        {entriesDiffer && (
+          <p className="-mt-1 text-[9px] leading-relaxed text-[var(--text-dim)]" data-testid="close-net-basis">
+            This result is measured from your fill price. The account balance below starts from what your account already settled, so the two can differ.
+          </p>
+        )}
+        <div className="flex justify-between">
+          <span className="text-[var(--text-dim)]">Est. PnL (before closing fees):</span>
           {!entryKnown ? (
             <span className="font-mono font-medium text-[var(--text-muted)]" title={UNKNOWN_ENTRY_TOOLTIP} data-testid="close-pnl-unknown">
               --
             </span>
           ) : (
-          <span className={`font-mono font-medium ${pnlColor}`}>
+          <span className="font-mono font-medium text-[var(--text-secondary)]" data-testid="close-gross-pnl">
             {preview.pnl > 0n ? "+" : preview.pnl < 0n ? "-" : ""}
             {formatTokenAmount(abs(preview.pnl), decimals)} {colSym}
             {preview.pnlUsd !== null && (
@@ -301,12 +485,42 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
         </div>
         {preview.closeFee > 0n && (
           <div className="flex justify-between">
-            <span className="text-[var(--text-dim)]">Trading Fee:</span>
+            <span className="text-[var(--text-dim)]">{preview.feeEstimated ? "Trading Fee (est.):" : "Trading Fee:"}</span>
             <span className="font-mono font-medium text-[var(--text-secondary)]">
               −{formatTokenAmount(preview.closeFee, decimals)} {colSym}
             </span>
           </div>
         )}
+        {entryKnown && preview.openFee > 0n && (
+          <div className="flex justify-between" data-testid="close-open-fee">
+            <span className="text-[var(--text-dim)]">Opening fee (base, paid when you opened, est.):</span>
+            <span className="font-mono font-medium text-[var(--text-secondary)]">
+              −{formatTokenAmount(preview.openFee, decimals)} {colSym}
+            </span>
+          </div>
+        )}
+        {entryKnown && preview.busyOpenFee > 0n && (
+          <div className="flex justify-between" data-testid="close-busy-open-fee">
+            <span className="text-[var(--text-dim)]">Busy-side fee (paid when you opened):</span>
+            <span className="font-mono font-medium text-[var(--text-secondary)]">
+              −{formatTokenAmount(preview.busyOpenFee, decimals)} {colSym}
+            </span>
+          </div>
+        )}
+        {entryKnown && preview.fundingShare !== 0n && (
+          <div className="flex justify-between" data-testid="close-funding">
+            <span className="text-[var(--text-dim)]">{preview.fundingShare > 0n ? "Funding paid so far:" : "Funding received so far:"}</span>
+            <span className="font-mono font-medium text-[var(--text-secondary)]">
+              {preview.fundingShare > 0n ? "−" : "+"}{formatTokenAmount(abs(preview.fundingShare), decimals)} {colSym}
+            </span>
+          </div>
+        )}
+        <div className="flex justify-between gap-3" data-testid="close-spread">
+          <span className="text-[var(--text-dim)]">{SPREAD_LABEL}:</span>
+          <span className="text-right font-mono font-medium text-[var(--text-secondary)]">
+            {spreadValueText(preview.spread)}
+          </span>
+        </div>
         <div className="flex justify-between">
           <span className="text-[var(--text-dim)]">Est. Account Balance After:</span>
           <span className="font-mono font-medium text-[var(--text)]" title={entryKnown ? undefined : "Excludes PnL — the entry price is unknown, so the PnL settled on close can't be previewed."}>

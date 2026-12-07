@@ -28,6 +28,9 @@ import { validateSymbol, validateName } from "@/lib/market-metadata-validation";
 import { sanitizeLogoUrl } from "@/lib/token-metadata-validators";
 import { computeMarketHealthFromStats } from "@/lib/health";
 import { BLOCKED_SLAB_ADDRESSES } from "@/lib/blocklist";
+import { STABLECOIN_PERP_REASON, STABLECOIN_UNVERIFIABLE_REASON, STABLECOIN_MISMATCH_REASON, STABLECOIN_NO_IDENTITY_REASON, STABLECOIN_POOL_MISMATCH_REASON, isStablecoinPerpBlocked } from "@/lib/v22/stablecoin-perps";
+import { checkStablecoinUnderlying, slabPinnedPoolMismatch } from "@/lib/v22/stablecoin-resolve";
+import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { SLUG_ALIASES } from "@/lib/symbol-utils";
 import {
   buildMarketRegistrationMessage,
@@ -90,6 +93,7 @@ const MAINNET_MARKET_DIRECTORY_FALLBACK: Record<string, unknown>[] = [
     vault_balance: 70_000_000,
     created_at: "2026-05-04T00:32:02.380Z",
     stats_updated_at: null,
+    stats_collected: false, // static row: volume / trades are placeholders
     oracle_mode: "admin",
     dex_pool_address: "3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv",
     mainnet_ca: "So11111111111111111111111111111111111111112",
@@ -112,6 +116,8 @@ const DEVNET_ROW_TEMPLATE: Record<string, unknown> = {
   oracle_mode: "hyperp",
   created_at: null,
   stats_updated_at: null,
+  // Static rows: volume_24h / trade_count_24h are placeholders, not a quiet day (Earn reads "—").
+  stats_collected: false,
   is_zombie: false,
   last_price: null,
   mark_price: null,
@@ -185,6 +191,14 @@ function numericOrNull(v: unknown): number | null {
  * falling back to the static devnetMarketDirectoryFallback() list on failure.
  * The rows come from lib/discovered-market-rows.ts, which /api/stats counts too.
  */
+/**
+ * v2.2: a row whose token identity (mainnet_ca, or its stored symbol / name) is a dollar stablecoin is never listed, so a market built by script
+ * (InitMarket is permissionless) and registered before this gate existed does not show. Off v2.2 always true.
+ */
+function listable(m: { mainnet_ca?: unknown; symbol?: unknown; name?: unknown }): boolean {
+  return !isStablecoinPerpBlocked(typeof m.mainnet_ca === "string" ? m.mainnet_ca : null, { symbol: typeof m.symbol === "string" ? m.symbol : null, name: typeof m.name === "string" ? m.name : null });
+}
+
 async function onChainOrStaticResponse(request: NextRequest, reason: string): Promise<NextResponse> {
   try {
     const programIdParam = request?.nextUrl?.searchParams?.get("program_id") ?? null;
@@ -197,6 +211,7 @@ async function onChainOrStaticResponse(request: NextRequest, reason: string): Pr
     const rows = await loadDiscoveredMarketRows({
       filter: (m) => {
         if (programIdParam && m.program_id !== programIdParam) return false;
+        if (!listable(m)) return false;
         if (!searchTrimmed) return true;
         const symbol = String(m.symbol ?? "").toLowerCase();
         const name = String(m.name ?? "").toLowerCase();
@@ -263,6 +278,7 @@ function fallbackMarketsResponse(request: NextRequest, reason: string): NextResp
   const filtered = rows
     .filter((m) => !BLOCKED_SLAB_ADDRESSES.has(m.slab_address as string))
     .filter((m) => !programIdParam || m.program_id === programIdParam)
+    .filter(listable)
     .filter((m) => {
       if (!searchTrimmed) return true;
       const symbol = String(m.symbol ?? "").toLowerCase();
@@ -453,6 +469,7 @@ export async function GET(request: NextRequest) {
     // Degrades to exactly the previous behaviour: a slab missing from the map
     // keeps whatever the registry row had.
     const sanitized = mergedRows
+      .filter(listable)
       .map((m) => {
       let oracle_mode = m.oracle_mode as string | null;
       if (!oracle_mode) {
@@ -998,6 +1015,8 @@ export async function POST(req: NextRequest) {
     );
   }
   const isBypass = !isProd && bypassEnabled && bypassSecret && bypassHeader === bypassSecret;
+  // v2.2: result of the mainnet token-identity check when it was run before the nonce was claimed (reused below, never read twice).
+  let preStable: Awaited<ReturnType<typeof checkStablecoinUnderlying>> | null = null;
 
   if (!isBypass) {
     if (!nonce || !signature) {
@@ -1091,6 +1110,26 @@ export async function POST(req: NextRequest) {
         { error: "Signature verification failed. Ensure you signed the exact market-registration payload with the deployer keypair." },
         { status: 401 }
       );
+    }
+
+    // v2.2: the mainnet token-identity check runs HERE: only after the ed25519 signature has verified against the deployer key (a request
+    // with a missing or bad signature never reaches it, so it makes no mainnet RPC), and BEFORE the nonce is claimed, so a retryable 503
+    // (mainnet RPC down) does not burn the nonce and the client can retry the same signed request. A valid signature only proves the caller
+    // holds SOME keypair, so a self-signed or replayed request does still cost this RPC before the nonce claim rejects it (bounded by the
+    // general per-IP rate limit). Any other verdict is applied at the usual place below. Unparseable keys are left to the 400s below.
+    if (isDevnetV22Enabled()) {
+      let ca: string | null = null;
+      let poolAddr: string | null = null;
+      try {
+        if (mainnet_ca) ca = new PublicKey(mainnet_ca).toBase58();
+        if (dex_pool_address) poolAddr = new PublicKey(dex_pool_address).toBase58();
+        preStable = await checkStablecoinUnderlying({ mainnetCa: ca, pool: poolAddr, symbol, name });
+      } catch {
+        preStable = null;
+      }
+      if (preStable && !preStable.ok && preStable.kind === "unverifiable" && preStable.retryable) {
+        return NextResponse.json({ error: "Could not verify this market's token on mainnet right now. Try again in a moment." }, { status: 503, headers: { "Retry-After": "5" } });
+      }
     }
 
     // Atomically-enough claim the nonce (see lib/playground-nonce-store.ts header for
@@ -1206,6 +1245,14 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // v2.2: dollar stablecoins are not perp underlyings (owner 2026-11-09; whole USD-stable class, Council r5 #2). Cheap synchronous
+  // refusal on the token identity (canonical mainnet_ca) and on a client-supplied symbol / name (refuse-only: a client value can never
+  // lift a refusal). The pool-only case and the on-chain symbol rule need the mainnet chain: they run below, once the pool is
+  // canonical (checkStablecoinUnderlying). Off v2.2 none of this fires.
+  if (isStablecoinPerpBlocked(canonicalMainnetCa, { symbol: typeof symbol === "string" ? symbol : null, name: typeof name === "string" ? name : null })) {
+    return NextResponse.json({ error: STABLECOIN_PERP_REASON }, { status: 400 });
+  }
+
   // GH#1963: Validate symbol — alphanumeric + dash/dot/underscore, 1–20 chars.
   // Prevents deceptive or garbage metadata from entering the registry.
   const symbolCheck = validateSymbol(symbol, mint_address.slice(0, 4).toUpperCase());
@@ -1243,6 +1290,23 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+  }
+
+  // v2.2: the pool's own tokens and the underlying's on-chain symbol / name, read server-side from mainnet. This closes the
+  // pool-only registration (no mainnet_ca): the pool's base mint is resolved and checked, and a pool that cannot be resolved is
+  // refused rather than waved through.
+  // A registration with neither a pool nor a mainnet_ca is refused (no token identity to check).
+  if (isDevnetV22Enabled()) {
+    const stable = preStable ?? (await checkStablecoinUnderlying({ mainnetCa: canonicalMainnetCa, pool: canonicalDexPool, symbol, name }));
+    if (!stable.ok) {
+      if (stable.kind === "stablecoin") return NextResponse.json({ error: STABLECOIN_PERP_REASON }, { status: 400 });
+      if (stable.kind === "mismatch") return NextResponse.json({ error: STABLECOIN_MISMATCH_REASON }, { status: 400 });
+      if (stable.kind === "no-identity") return NextResponse.json({ error: STABLECOIN_NO_IDENTITY_REASON }, { status: 400 });
+      return stable.retryable
+        ? NextResponse.json({ error: "Could not verify this market's token on mainnet right now. Try again in a moment." }, { status: 503, headers: { "Retry-After": "5" } })
+        : NextResponse.json({ error: STABLECOIN_UNVERIFIABLE_REASON }, { status: 400 });
+    }
+    if (stable.suspect) Sentry.captureMessage(`stablecoin-lookalike registration (allowed): ${stable.suspect}`, { level: "warning" });
   }
 
   // A pool quoted in a token that is neither WSOL nor a USD stable can't be priced in USD
@@ -1355,6 +1419,15 @@ export async function POST(req: NextRequest) {
           },
           { status: 400 },
         );
+      }
+
+      // v2.2: the registered pool must be the pool the slab pins on-chain (dex_pool), where the layout carries one. The v17+ wrapper
+      // config has no such field (nothing to contradict); the legacy config does.
+      if (isDevnetV22Enabled() && !isV17) {
+        const pinned = parseConfig(accountInfo.data).dexPool?.toBase58() ?? null;
+        if (slabPinnedPoolMismatch(canonicalDexPool, pinned)) {
+          return NextResponse.json({ error: STABLECOIN_POOL_MISMATCH_REASON }, { status: 400 });
+        }
       }
 
       // Cross-check oracle_authority against on-chain slab config.

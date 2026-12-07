@@ -22,7 +22,7 @@ import * as Sentry from "@sentry/nextjs";
 import { isListableStakePool, stakePoolScanSize } from "@/lib/v22/stake-pool-scan";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { deriveInsuranceUnitsV22 } from "@/lib/v22/sdk";
-import { atomsToUsd, stakePoolValueView, type StakePoolValueView } from "@/lib/v22/stake-pool-value";
+import { atomsToUsd, liveFreeInsuranceAtoms, stakePoolValueView, type StakePoolValueView } from "@/lib/v22/stake-pool-value";
 import { isMissingColumnError } from "@/lib/supabase-missing-column";
 
 export const dynamic = "force-dynamic";
@@ -246,9 +246,14 @@ export async function GET() {
     // stay under the 100-key getMultipleAccountsInfo cap (see lib/rpc-chunk.ts).
     const slabKeys = curatedFiltered.map(p => new PublicKey(p.pool.slab));
     const slabInfos = await getMultipleAccountsInfoChunked(connection, slabKeys);
-    const parsed = curatedFiltered.filter(
-      (p, i) => slabInfos[i] !== null && !isBlockedSlab(p.pool.slab),
-    );
+    // The market (slab) bytes are kept for the v2.2 live free-insurance clamp below (no second read).
+    const slabDataByPool = new Map<string, Uint8Array>();
+    const parsed = curatedFiltered.filter((p, i) => {
+      const info = slabInfos[i];
+      if (info === null || isBlockedSlab(p.pool.slab)) return false;
+      slabDataByPool.set(p.pubkey, new Uint8Array(info.data));
+      return true;
+    });
 
     // 3. Fetch vault token balances (SPL token amount in each vault)
     const vaultAddresses = parsed.map((p) => p.pool.vault);
@@ -298,7 +303,9 @@ export async function GET() {
         if (info) unitsByPool.set(u.pubkey, new Uint8Array(info.data));
       });
       for (const [pubkey, data] of kinds) {
-        const v = stakePoolValueView(data, unitsByPool.get(pubkey));
+        // The units snapshot lags the market both ways (high after a loss, AUD-FC-B3; low after growth): price at the market's live
+        // free reading, exactly as /stake does, from the slab bytes read above. A market that can't be decoded keeps the snapshot (as the page).
+        const v = stakePoolValueView(data, unitsByPool.get(pubkey), liveFreeInsuranceAtoms(slabDataByPool.get(pubkey)));
         if (v) valueViews.set(pubkey, v);
       }
     }
@@ -399,8 +406,11 @@ export async function GET() {
           registeredBySlab.get(pool.slab)?.symbol ??
           pool.slab.slice(0, 8),
         logoUrl: market?.logo_url ?? null,
-        /** TVL = vault balance in USDC */
-        tvl: valueView?.kind === "first-loss" && valueView.totalAtoms !== null ? atomsToUsd(valueView.totalAtoms) : toUsdcFloat(vaultBalRaw),
+        /**
+         * TVL in USDC: the vault balance; for a v2.2 first-loss pool, its full value (vault + deployed insurance). #3611: a
+         * first-loss pool whose insurance units could not be read is null (the page shows a dash), never the vault alone.
+         */
+        tvl: valueView?.kind === "first-loss" ? atomsToUsd(valueView.totalAtoms) : toUsdcFloat(vaultBalRaw),
         /** TVL in raw token units (6 dec for USDC) */
         tvlRaw: vaultBalRaw.toString(),
         /** Pool value (deposited - withdrawn - flushed + returned) */

@@ -16,9 +16,11 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { getServiceClient } from "@/lib/supabase";
+import { getServiceClient, getServerNetwork } from "@/lib/supabase";
 import { PublicKey } from "@solana/web3.js";
 import { signKeeperRequest, verifyKeeperSignature } from "@/lib/keeper-hmac";
+import { STABLECOIN_PERP_REASON, STABLECOIN_UNVERIFIABLE_REASON } from "@/lib/v22/stablecoin-perps";
+import { checkStablecoinUnderlying } from "@/lib/v22/stablecoin-resolve";
 
 export const dynamic = "force-dynamic";
 
@@ -96,6 +98,21 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // v2.2: dollar stablecoins are not perp underlyings (whole USD-stable class, Council r5 #2). This route writes mainnet_ca AND
+    // hot-registers the market with the keeper, so it is an intake path too: refuse by address, by the client symbol (refuse-only) and by
+    // the token's on-chain symbol / name. Off v2.2 this never fires.
+    {
+      const stable = await checkStablecoinUnderlying({ mainnetCa: new PublicKey(mainnetCA).toBase58(), symbol });
+      if (!stable.ok) {
+        if (stable.kind === "stablecoin") return NextResponse.json({ error: STABLECOIN_PERP_REASON }, { status: 400 });
+        // Fail closed with a retryable error when the mainnet metadata read failed.
+        if (stable.kind === "unverifiable" && stable.retryable) {
+          return NextResponse.json({ error: "Could not verify this market's token on mainnet right now. Try again in a moment." }, { status: 503, headers: { "Retry-After": "5" } });
+        }
+        return NextResponse.json({ error: STABLECOIN_UNVERIFIABLE_REASON }, { status: 400 });
+      }
+    }
+
     // Step 1: Write mainnet_ca to Supabase so oracle service can look up the token price
     let dbResult: { slab_address: string; mainnet_ca: string | null; symbol?: string } | null = null;
     try {
@@ -106,6 +123,7 @@ export async function POST(req: NextRequest) {
           mainnet_ca: mainnetCA,
         })
         .eq("slab_address", slabAddress)
+        .eq("network", getServerNetwork())
         .select("slab_address, mainnet_ca, symbol")
         .single();
 

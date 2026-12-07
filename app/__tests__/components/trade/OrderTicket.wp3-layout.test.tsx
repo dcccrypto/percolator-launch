@@ -9,6 +9,7 @@
  * Plus: side paused auto-selects the open side, the clamp helper, the long wait + Stop.
  */
 import { StrictMode } from "react";
+import { chainSyncHeld } from "@/lib/entry-chain-hold";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { PublicKey } from "@solana/web3.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -187,7 +188,7 @@ describe("WP-3 AC1/AC2: live ticket", () => {
   it("the Max figure fills the size; Max chip = the same one max", async () => {
     render(<OrderTicket slabAddress={SLAB} />);
     fireEvent.click(screen.getByTestId("limits-max-size-inline"));
-    expect((screen.getByTestId("trade-size-input") as HTMLInputElement).value).toBe("83.76");
+    expect((screen.getByTestId("trade-size-input") as HTMLInputElement).value).toBe("83.54"); // r8: a room-bound Max fills with headroom (0.25% + one cent) under the live room
     await snap("live-order");
     fireEvent.change(screen.getByTestId("trade-size-input"), { target: { value: "" } });
     fireEvent.click(screen.getAllByTestId("trade-size-preset").find((b) => b.dataset.percent === "50")!);
@@ -305,6 +306,7 @@ describe("WP-3 result lines", () => {
     expect(within(line).getByTestId("status-line-action").textContent).toMatch(/^Try /);
     expect(ticket().textContent).not.toMatch(/Tx:|Confirmed!/);
     expect(screen.queryByTestId("status-line-tx")).toBeNull();
+    expect(chainSyncHeld(SLAB)).toBe(false); // a zero fill changed nothing: the trade hold is released, not left at 12 minutes
     await snap("zero-fill");
     fireEvent.click(within(line).getByTestId("status-line-why"));
     expect(screen.getByTestId("status-line-tx").getAttribute("href")).toContain("5igSigZero");

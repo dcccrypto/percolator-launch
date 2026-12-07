@@ -54,7 +54,7 @@ describe("ResolvedExitPanelView (WP-8)", () => {
     );
     expect(getByTestId("earn-resolved-exit-status").textContent).toBe(COPY.resolvedExit.status);
     const eta = getByTestId("earn-resolved-exit-eta");
-    expect(eta.textContent).toMatch(/^Your 1,250.00 USDC will be ready to withdraw by about Thu 1 Oct, 12:10 \(in about 24 hours\)\.$/);
+    expect(eta.textContent).toMatch(/^Your 1,250.00 USDC can be withdrawn from about Thu 1 Oct, 12:10 \(in about 24 hours\) if the automation runs the steps; sooner if you finish them yourself\.$/);
     expect(container.textContent).not.toMatch(/slot|217000|217,000|216000/i);
   });
   it("without an Earn position: the generic line", () => {
@@ -65,7 +65,7 @@ describe("ResolvedExitPanelView (WP-8)", () => {
     const onFinish = vi.fn();
     const { getByTestId } = render(view({ plan: sweep, estimate: { steps: 3, sol: "0.004" }, onFinish }));
     expect(getByTestId("earn-resolved-exit-finish-explain").textContent).toBe(
-      "Anyone can speed this up. Finish the remaining 3 steps now (about 0.004 SOL in network fees).",
+      "You can speed this up. Finish the remaining 3 steps now (about 0.004 SOL in network fees).",
     );
     const b = getByTestId("earn-resolved-exit") as HTMLButtonElement;
     expect(b.textContent).toBe(COPY.resolvedExit.finishLink);
@@ -194,6 +194,28 @@ describe("Your creator stake (96 / 97)", () => {
       expect(onWithdraw).not.toHaveBeenCalled();
     });
   }
+  it("D1 interim: after a loss the panel says why, offers nothing, and Withdraw never fires; with room it shows the rule as a note", async () => {
+    const NET = { deposited: 500_000_000n, withdrawn: 0n, minAtoms: 500_000_000n };
+    const onWithdraw = vi.fn();
+    const lost = await panel({ stake: stake({ vaultValue: C0 + 400_000_000n, netRule: NET }), onWithdraw });
+    expect(lost.getByTestId("limits-junior-reason").dataset.reason).toBe("net-minimum");
+    expect(lost.getByTestId("limits-junior-reason").textContent).toBe("Locked until the market settles after a loss; withdrawals must leave at least $500 in deposits.");
+    expect(lost.getByTestId("limits-junior-withdrawable").textContent).toContain("0 USDC");
+    expect(lost.queryByTestId("limits-junior-max")).toBeNull();
+    fireEvent.change(lost.getByTestId("limits-junior-amount-input"), { target: { value: "200" } });
+    const wd = lost.getByTestId("limits-junior-withdraw") as HTMLButtonElement;
+    expect(wd.disabled).toBe(true);
+    fireEvent.click(wd);
+    expect(onWithdraw).not.toHaveBeenCalled();
+    lost.unmount();
+    const open = await panel({ stake: stake({ vaultValue: C0 + 1_100_000_000n, netRule: { ...NET, deposited: 1_000_000_000n } }), onWithdraw });
+    expect(open.getByTestId("limits-junior-net-rule").textContent).toBe("Withdrawals must leave at least $500 in deposits, or take everything out.");
+    fireEvent.click(open.getByTestId("limits-junior-max"));
+    expect((open.getByTestId("limits-junior-amount-input") as HTMLInputElement).value).toBe("500");
+    fireEvent.change(open.getByTestId("limits-junior-amount-input"), { target: { value: "700" } });
+    fireEvent.click(open.getByTestId("limits-junior-withdraw"));
+    expect(onWithdraw).toHaveBeenCalledWith(500_000_000n); // 700 would leave 300 in (0, 500): never offered
+  });
   it("a 75 refusal from the simulation shows the reason line, not a raw error", async () => {
     const { getByTestId, queryByTestId } = await panel({ stake: stake({ drawOutstandingAtoms: 1n }), refusedReason: "draw-pending", error: "Not withdrawable yet" });
     expect(getByTestId("limits-junior-reason").dataset.reason).toBe("draw-pending");
@@ -218,6 +240,31 @@ describe("Your creator stake: resolved (102)", () => {
     expect(getByTestId("limits-junior-release-resolved").textContent).toBe("Withdraw 2.5 USDC");
     fireEvent.click(getByTestId("limits-junior-release-resolved"));
     expect(onRelease).toHaveBeenCalledWith(2_500_000n);
+  });
+  it("steps this wallet can run now: 'Finish now' with the Earn panel's own line, and it runs the finish", async () => {
+    const { JuniorTrancheActionsView } = await import("@/components/limits/CreatorLimits");
+    const onFinish = vi.fn();
+    const finish = { steps: 2, sol: "0.0001", running: false, error: null, onFinish };
+    const r = render(<JuniorTrancheActionsView {...props} resolved={{ surplusAtoms: null, waitingUntil: "Thu 1 Oct, 12:10, in about 24 hours", onRelease: () => undefined, finish }} />);
+    expect(r.getByTestId("limits-junior-resolved-surplus").textContent).toBe("Available once the market's last settlement steps have run. You can run them now.");
+    expect(r.getByTestId("limits-junior-finish-explain").textContent).toBe(COPY.resolvedExit.finishNow(2, "0.0001"));
+    expect(r.getByTestId("limits-junior-finish").textContent).toBe(COPY.resolvedExit.finishLink);
+    expect(r.queryByTestId("limits-junior-release-resolved")).toBeNull();
+    fireEvent.click(r.getByTestId("limits-junior-finish"));
+    expect(onFinish).toHaveBeenCalledTimes(1);
+    r.unmount();
+    const run = render(<JuniorTrancheActionsView {...props} resolved={{ surplusAtoms: null, waitingUntil: null, onRelease: () => undefined, finish: { ...finish, running: true, error: "Blockhash not found" } }} />);
+    const b = run.getByTestId("limits-junior-finish") as HTMLButtonElement;
+    expect(b.disabled).toBe(true);
+    expect(b.textContent).toBe(COPY.resolvedExit.running);
+    expect(run.getByTestId("limits-junior-finish-error").textContent).toBe("Blockhash not found");
+  });
+  it("CONTROL: once the stake is available the finish is not offered, only Withdraw", async () => {
+    const { JuniorTrancheActionsView } = await import("@/components/limits/CreatorLimits");
+    const finish = { steps: 1, sol: "0.0001", running: false, error: null, onFinish: () => undefined };
+    const r = render(<JuniorTrancheActionsView {...props} resolved={{ surplusAtoms: 2_500_000n, waitingUntil: null, onRelease: () => undefined, finish }} />);
+    expect(r.queryByTestId("limits-junior-finish")).toBeNull();
+    expect(r.getByTestId("limits-junior-release-resolved")).toBeTruthy();
   });
   it("before the final payouts: when, as a time; no button", async () => {
     const { JuniorTrancheActionsView } = await import("@/components/limits/CreatorLimits");

@@ -169,6 +169,46 @@ describe("PerpChart", () => {
     });
   });
 
+  it("an empty chart caused by a missing candle store says so, instead of blaming the price feed", async () => {
+    // A deployment with no CANDLES_DATABASE_URL 503s, which the provider reports as
+    // unavailable:"not-configured". Before, that rendered "Waiting for the first price
+    // tick…" - a claim about the market, not about the deployment (#3663).
+    h.getBars.mockResolvedValue({ bars: [], noMoreHistory: true, source: "perp-mark", unavailable: "not-configured" });
+    await mount();
+    expect(await screen.findByText(/Price history isn't recorded on this test build yet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/isn't available on this deployment/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Waiting for the first price tick/i)).not.toBeInTheDocument();
+  });
+
+  it("an empty chart with no stated reason still reads as waiting for the feed (negative control)", async () => {
+    h.getBars.mockResolvedValue({ bars: [], noMoreHistory: true, source: "perp-mark" });
+    await mount();
+    expect(await screen.findByText(/Waiting for the first price tick/i)).toBeInTheDocument();
+  });
+
+  // v22-mediums 1107 M11: an EMPTY chart used to hold the full 460-700 px mobile height (an empty block pushing the order
+  // ticket and positions a screen down). Empty/error is capped on mobile; loading and ready keep the full height (no layout
+  // shift on the normal path); desktop (lg:h-full) is unchanged in every state.
+  it("M11: an empty chart is height-capped on mobile; a chart with bars keeps the full height; desktop is unchanged", async () => {
+    h.getBars.mockResolvedValue({ bars: [], noMoreHistory: true, source: "perp-mark" });
+    const empty = await mount();
+    await screen.findByText(/Waiting for the first price tick/i);
+    const cls = screen.getByTestId("perp-chart").className;
+    expect(cls).toContain("h-[clamp(220px,32svh,280px)]");
+    expect(cls).not.toContain("h-[clamp(460px,68svh,700px)]");
+    expect(cls).toContain("lg:h-full");
+    empty.unmount();
+
+    h.getBars.mockResolvedValue({ bars: [bar(0, 100), bar(1, 101)], noMoreHistory: false, source: "perp-mark" });
+    await mount();
+    const candle = () => created.series.find((s) => s.kind === "Candlestick");
+    await waitFor(() => expect(candle()?.setData).toHaveBeenCalled());
+    const full = screen.getByTestId("perp-chart").className;
+    expect(full).toContain("h-[clamp(460px,68svh,700px)]");
+    expect(full).not.toContain("h-[clamp(220px,32svh,280px)]");
+    expect(full).toContain("lg:h-full");
+  });
+
   it("the Last series adds a volume plot and an honest empty state", async () => {
     h.getBars.mockResolvedValue({ bars: [], noMoreHistory: true, source: "percolator" });
     const { store } = await mount();
@@ -307,11 +347,52 @@ describe("PerpChart", () => {
     expect(created.removed).toBe(1);
   });
 
+  // The real getLiveClient (lib/tv/data) stamps the shared freshness clock on every tick before the chart sees it;
+  // this mock replaces it, so the test stamps the clock the same way (lib/price-freshness.ts).
+  const emitTick = async (m: TickMessage) => {
+    const { markPriceFresh } = await import("@/lib/price-freshness");
+    act(() => { markPriceFresh(SLAB); h.tickHandlers!.onTick(m); });
+  };
+
   it("the header goes Offline with no ticks and Live right after one", async () => {
     await mount();
     expect(await screen.findByText("Offline")).toBeInTheDocument();
     await waitFor(() => expect(h.tickHandlers).not.toBeNull());
-    act(() => h.tickHandlers!.onTick(tick(1, 1, 1)));
+    await emitTick(tick(1, 1, 1));
     expect(await screen.findByText(/^Live \d/)).toBeInTheDocument();
+  });
+
+  // Council 2026-11-06-go1106-ux, Trader + First-timer: "the chart box says 'Offline' ... while the header shows LIVE."
+  // The v2.2 price-WS pushes the display price (type "price"), not the indexer's `tick` channel. A live display price
+  // stamps the shared clock in the price store (lib/priceStore/priceStore.ts), and the marker reads that clock.
+  it("the header reads Live when the display price is fresh, even with no tick channel", async () => {
+    h.getBars.mockResolvedValue({ bars: [], noMoreHistory: true, source: "perp-mark", unavailable: "not-configured" });
+    await mount();
+    expect(await screen.findByText("Offline")).toBeInTheDocument();
+    const { markPriceFresh } = await import("@/lib/price-freshness");
+    act(() => markPriceFresh(SLAB));
+    expect(await screen.findByText(/^Live \d/)).toBeInTheDocument();
+    expect(screen.queryByText("Offline")).not.toBeInTheDocument();
+  });
+
+  // Council council-leftovers run 2, finding 1 (dead feed): the marker must age on its own, once a second.
+  it("a dead feed ages the marker: a price 30 s old reads Delayed, one 61 s old reads Offline", async () => {
+    await mount();
+    const { markPriceFresh, __resetPriceFreshnessForTests } = await import("@/lib/price-freshness");
+    act(() => markPriceFresh(SLAB, Date.now() - 30_000));
+    expect(await screen.findByText(/^Delayed \d+s/, undefined, { timeout: 2500 })).toBeInTheDocument();
+    act(() => { __resetPriceFreshnessForTests(); markPriceFresh(SLAB, Date.now() - 61_000); });
+    expect(await screen.findByText("Offline", undefined, { timeout: 2500 })).toBeInTheDocument();
+  });
+
+  // Council council-leftovers run 2, finding 1: chart PRICE read "—" next to a "$" header price. With no series value
+  // of its own (no history, no ticks) the chart shows the page header's display price from the same store.
+  it("with no series value the chart price is the display price, not \"—\"", async () => {
+    h.getBars.mockResolvedValue({ bars: [], noMoreHistory: true, source: "perp-mark", unavailable: "not-configured" });
+    await mount();
+    expect(await screen.findByTestId("perp-price")).toHaveTextContent("—");
+    const { applyOnChainPoll } = await import("@/lib/priceStore/priceStore");
+    act(() => { applyOnChainPoll(SLAB, 151_250_000n); });
+    await waitFor(() => expect(screen.getByTestId("perp-price").textContent).toMatch(/151\.2/));
   });
 });

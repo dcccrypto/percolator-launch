@@ -99,7 +99,7 @@ import { __setLotMarketsEnabledForTest } from "@/lib/v22/lot";
 import { buildV17InitMarketArgs, slabSizeFor } from "@/lib/create-market-args";
 import { deriveLaunchMarketParams } from "@/lib/market-params";
 import { defaultGrowthLaunch, type GrowthLaunch } from "@/lib/v21/growth-launch";
-import { planLaunchV22, toLaunchParams } from "@/lib/v22/launch-plan";
+import { launchInitialPriceE6, planLaunchV22, toLaunchParams } from "@/lib/v22/launch-plan";
 import { encodeConfigurePermissionlessResolveV22, staleWindowRepair } from "@/lib/v22/launch-wire";
 import { canonicalVaultLpMatcher, wizardP3Params } from "@/lib/limits/p3-wizard";
 import { encodeInitMarket } from "@percolatorct/sdk";
@@ -132,7 +132,7 @@ function wizardParams(opts: { p3: boolean; tokenPriceE6: bigint }): CreateMarket
     : undefined;
   const plan = growthLaunch ? planLaunchV22({ tokenPriceE6: opts.tokenPriceE6, collateralDecimals: 6, collateralSymbol: "TST", oracleMode: "keeper", growthOn: true }) : null;
   const v22 = plan ? toLaunchParams(plan) : undefined;
-  const launchPrice = v22 ? opts.tokenPriceE6 * 10n ** BigInt(v22.lotExp) : opts.tokenPriceE6;
+  const launchPrice = launchInitialPriceE6(plan, v22, opts.tokenPriceE6); // the wizard's launchPriceE6 (#3610)
   return {
     mint: MINT,
     initialPriceE6: launchPrice,
@@ -311,11 +311,11 @@ describe("wizard -> v2.2 wrapper: the program set and the slab", () => {
     expect(getConfig().programId).not.toBe(DEVNET_PROGRAM_IDS.wrapper);
   });
   it("the slab is v2.2 sized (4,059 B for one asset) whether or not P3 is on: it follows the V22 flag, not the P3 flag", () => {
-    expect(LAYOUT_V22.marketGroupOff + LAYOUT_V22.marketGroupLen + LAYOUT_V22.assetSlotStride).toBe(4_059);
+    expect(LAYOUT_V22.marketGroupOff + LAYOUT_V22.marketGroupLen + LAYOUT_V22.assetSlotStride).toBe(4_107);
     __setLimitsFlagsForTest({ p1: false, p2: false, p2FeeCharged: false, p3: false });
-    expect(slabSizeFor(wizardParams({ p3: false, tokenPriceE6: TOKEN_PRICE_E6 }))).toBe(4_059);
+    expect(slabSizeFor(wizardParams({ p3: false, tokenPriceE6: TOKEN_PRICE_E6 }))).toBe(4_107);
     __setLimitsFlagsForTest({ p1: true, p2: true, p2FeeCharged: true, p3: true });
-    expect(slabSizeFor(wizardParams({ p3: true, tokenPriceE6: TOKEN_PRICE_E6 }))).toBe(4_059);
+    expect(slabSizeFor(wizardParams({ p3: true, tokenPriceE6: TOKEN_PRICE_E6 }))).toBe(4_107);
   });
 });
 
@@ -484,7 +484,7 @@ describe("wizard -> v2.2 wrapper: with LIMITS_P3 unset (the claim)", () => {
     expect(im!.data.length).toBe(219); // tag + the 218-byte body
     const create = m1!.instructions.find((x) => x.programId.equals(SystemProgram.programId));
     expect(Buffer.from(create!.data).readBigUInt64LE(12)).toBe(BigInt(slabSizeFor(params)));
-    expect(slabSizeFor(params)).toBe(4_059);
+    expect(slabSizeFor(params)).toBe(4_107);
     const t38 = m1!.instructions.filter((x) => x.programId.equals(PROGRAM) && x.data[0] === 38);
     expect(t38).toHaveLength(1);
     expect(Buffer.from(t38[0]!.data).readBigUInt64LE(9)).toBe(18_000n);

@@ -14,10 +14,12 @@ import { V21_COPY } from '@/lib/v21/copy';
 import { isDevnetV22Enabled } from '@/lib/v22/flag';
 import { EarnExitQuote } from '@/components/earn/EarnExitQuote';
 import { useEarnExitV22, type EarnExitParams } from '@/hooks/useEarnExitV22';
+import { useLatchedShares } from '@/hooks/useLatchedShares';
 import {
   EARN_WITHDRAW_COPY as WC,
   cooldownPhrase,
-  previewDepositShares,
+  previewDepositSharesMinted,
+  depositRefusalReason,
   previewWithdrawAtoms,
   sharesForUsdc,
   withdrawFlow,
@@ -28,7 +30,8 @@ import { watchPendingSignature } from '@/lib/pending-signature';
 import { explorerTxUrl } from '@/lib/config';
 import { ConnectButton } from "@/components/wallet/ConnectButtonLazy";
 import { lpShareWalletNote, lpShareWalletNoteV22 } from '@/lib/lp-share-wallet-note';
-import { useDecimalInput } from '@/hooks/useDecimalInput';
+import { useStrictDecimalInput } from '@/hooks/useDecimalInput';
+import { amountPrecisionProblem } from '@/lib/decimal-input';
 
 
 type Tab = 'deposit' | 'withdraw';
@@ -137,20 +140,38 @@ interface DepositWithdrawPanelProps {
    * existing one-step withdraw button is rendered, untouched.
    */
   exitV22?: Pick<EarnExitParams, 'market' | 'programId' | 'collateralMint' | 'sourceDomain'>;
+  /** A v2.2 exit landed: the caller's own stats (hub table / market stats). Balances re-read through onRefresh. */
+  onExitSent?: () => void;
+}
+
+/** A v2.2 exit landed (phase 'sent', after confirmation): call `onSent` once per landed signature, as the legacy path's awaited refresh did. */
+function useOnSent(state: { phase: string; signature: string | null }, onSent?: () => void) {
+  const cb = useRef(onSent);
+  cb.current = onSent;
+  const sent = state.phase === 'sent' ? state.signature : null;
+  useEffect(() => {
+    if (sent) cb.current?.();
+  }, [sent]);
 }
 
 /** v2.2 quote-first exit (own component so the v2.1 render path has no extra hook). */
-function ExitV22Step({ ex, shares, estimate, flow, decimals, symbol, valid }: { ex: NonNullable<DepositWithdrawPanelProps['exitV22']>; shares: bigint; estimate: bigint; flow: 'one-tx' | 'two-step'; decimals: number; symbol: string; valid: boolean }) {
-  const exit = useEarnExitV22({ ...ex, shares, mode: flow === 'one-tx' ? 'pair' : 'request', estimateAtoms: estimate });
-  return <EarnExitQuote exit={exit} decimals={decimals} symbol={symbol} canQuote={valid && shares > 0n} />;
+function ExitV22Step({ ex, shares, inputKey, amountKey, estimate, flow, decimals, symbol, valid, onSent }: { ex: NonNullable<DepositWithdrawPanelProps['exitV22']>; shares: bigint; inputKey: string; amountKey: string; estimate: bigint; flow: 'one-tx' | 'two-step'; decimals: number; symbol: string; valid: boolean; onSent?: () => void }) {
+  // Council GO1106-UX #1: `shares` is re-derived from the typed USDC at the live share price, so every background
+  // poll that moved the price by a hair changed the share count, which is part of the quote key (F6), and wiped the
+  // quote 2-4 s after it appeared. Hold the share count while what the user typed is unchanged.
+  const stableShares = useLatchedShares(shares, inputKey);
+  const exit = useEarnExitV22({ ...ex, shares: stableShares, mode: flow === 'one-tx' ? 'pair' : 'request', estimateAtoms: estimate });
+  useOnSent(exit.state, onSent);
+  return <EarnExitQuote exit={exit} decimals={decimals} symbol={symbol} canQuote={valid && shares > 0n} amountKey={amountKey} stepLabel={flow === 'two-step' ? WC.stepRequest : undefined} />;
 }
 
 /**
  * v2.2: collecting a pending redemption is tag 77 too, so it needs the same floor, the inline refresh and the quote
  * shown first (the legacy one-step claim sends a bare 77 that a v2.2 vault answers with 118 on a book that is not loss-current).
  */
-function PendingClaimV22({ ex, shares, decimals, symbol, onRerequest }: { ex: NonNullable<DepositWithdrawPanelProps['exitV22']>; shares: bigint; decimals: number; symbol: string; onRerequest?: (shares: bigint) => Promise<void> }) {
+function PendingClaimV22({ ex, shares, amountLabel, decimals, symbol, onRerequest, onSent }: { ex: NonNullable<DepositWithdrawPanelProps['exitV22']>; shares: bigint; amountLabel: string; decimals: number; symbol: string; onRerequest?: (shares: bigint) => Promise<void>; onSent?: () => void }) {
   const exit = useEarnExitV22({ ...ex, shares, mode: 'execute', estimateAtoms: 0n });
+  useOnSent(exit.state, onSent);
   const [rerequesting, setRerequesting] = useState(false);
   const [rerequestError, setRerequestError] = useState<string | null>(null);
   // #3615: a request whose stored floor is above today's payout is refused (117) on every collect, and this card
@@ -172,9 +193,12 @@ function PendingClaimV22({ ex, shares, decimals, symbol, onRerequest }: { ex: No
     }
   };
   return (
-    <div data-testid="earn-pending-claim-v22" className="mx-5 mt-3">
+    <div data-testid="earn-pending-claim-v22" className="mx-5 mt-3 border border-[var(--accent)]/30 bg-[var(--accent)]/5 p-3">
+      {/* Council GO1106-UX #1: after a reload this card was a bare "See exit price" button with no amount or state. */}
+      <p data-testid="earn-pending-claim-v22-title" className="text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--text-secondary)]">{WC.pendingTitle(amountLabel)}</p>
+      <p data-testid="earn-pending-claim-v22-ready" className="mb-2 mt-1 font-mono text-[13px] text-[var(--text)]">{WC.ready}</p>
       {/* No collect while the cancel is in flight: a 77 would race the 81. */}
-      <EarnExitQuote exit={exit} decimals={decimals} symbol={symbol} canQuote={shares > 0n && !rerequesting} />
+      <EarnExitQuote exit={exit} decimals={decimals} symbol={symbol} canQuote={shares > 0n && !rerequesting} quoteLabel={`Collect ${amountLabel}`} confirmLabel="Confirm and collect" stepLabel={WC.stepCollect} />
       {/* Only the floor-stuck refusal: an RPC failure or a declined wallet prompt is fixed by trying again, and a
           cancel would restart the wait for nothing. */}
       {exit.state.phase === 'error' && exit.state.floorStuck && onRerequest && (
@@ -223,12 +247,14 @@ export function DepositWithdrawPanel({
   onRefresh,
   onResizeRedemption,
   exitV22,
+  onExitSent,
 }: DepositWithdrawPanelProps) {
   const { connected } = useWalletCompat();
   const { connection } = useConnectionCompat();
   const [tab, setTab] = useState<Tab>('deposit');
   const [amount, setAmount] = useState('');
-  const amountField = useDecimalInput(amount, setAmount);
+  // Strict: "-5" / "1e3" / "5 USDC" are refused with a reason, never read as 5 / 13 / 5 (Council GO1106-UX, LP).
+  const { field: amountField, rejection: amountRejection, echo: amountEcho, reset: resetAmountText } = useStrictDecimalInput(amount, setAmount);
   const [submitting, setSubmitting] = useState(false);
   const [txError, setTxError] = useState<string | null>(null);
   const [txSuccess, setTxSuccess] = useState<string | null>(null);
@@ -239,6 +265,8 @@ export function DepositWithdrawPanel({
   const [claimSuccess, setClaimSuccess] = useState<string | null>(null);
   // UX WP-4: the withdrawal is asked for in USDC (a "shares" toggle for those who think in shares).
   const [withdrawUnit, setWithdrawUnit] = useState<'usdc' | 'shares'>('usdc');
+  // A tab or unit switch starts the field fresh: a refused "-5" typed on Deposit must not follow the user to Withdraw (run 2, LP).
+  useEffect(() => resetAmountText(), [tab, withdrawUnit, resetAmountText]);
   // Requested in this page session: the payout prompt opens by itself when the cooldown ends.
   const [armed, setArmed] = useState(false);
   // The payout was refused before signing because the vault can pay only part of it right now.
@@ -278,9 +306,14 @@ export function DepositWithdrawPanel({
   // Preview shares for deposit
   const previewShares = useMemo(() => {
     if (!vaultAvailable || rawAmount <= 0n) return 0n;
-    if (shareTotal === 0n || (depositValue ?? 0n) === 0n) return rawAmount; // 1:1 initial mint
-    return previewDepositShares(rawAmount, shareTotal, depositValue) ?? 0n;
+    // What tag 75 mints (genesis less the dead shares; 0 where the program refuses: a zero price
+    // with shares outstanding, or a deposit that floors to no shares). Never a 1:1 fallback.
+    return previewDepositSharesMinted(rawAmount, shareTotal, depositValue ?? null) ?? 0n;
   }, [vaultAvailable, rawAmount, shareTotal, depositValue]);
+  // The program would refuse this deposit (genesis at/below the dead shares, a zero value with
+  // shares outstanding, a mint that floors to 0 or overflows u64). Unknown pricing (null) is not a refusal.
+  const depositRefused =
+    tab === 'deposit' && vaultAvailable ? depositRefusalReason(rawAmount, shareTotal, depositValue ?? null) : null;
 
   // What the whole position redeems for: the Max / 100% amount in USDC.
   const userWithdrawableAtoms = useMemo(
@@ -311,6 +344,11 @@ export function DepositWithdrawPanel({
   // 88 before it happens (§3.6 item 6): more than the vault can pay out now.
   const maxNow = pricing?.maxNowAtoms ?? null;
   const overMaxNow = tab === 'withdraw' && maxNow !== null && previewCollateral > maxNow;
+  // The typed amount is more than the whole position: the request is for everything, and the user is told.
+  // Shares mode never clamps (the button stays disabled), so it gets its own "more than you have" note instead.
+  const overClamped =
+    tab === 'withdraw' && rawAmount > 0n && withdrawUnit !== 'shares' && userWithdrawableAtoms > 0n && rawAmount > userWithdrawableAtoms;
+  const overShares = tab === 'withdraw' && rawAmount > 0n && withdrawUnit === 'shares' && rawAmount > userLpBalance;
   const flow = withdrawFlow(cooldownSlots ?? 0n);
   // v2.2: shares are printed in the mint's own decimals, so the count matches the wallet's; the note survives only as the chain says it should
   // (lib/lp-share-wallet-note.ts lpShareWalletNoteV22).
@@ -324,6 +362,8 @@ export function DepositWithdrawPanel({
     return formatRaw(raw, inputDecimals);
   }, [tab, userBalance, withdrawMaxRaw, inputDecimals]);
   const unitLabel = tab === 'deposit' ? collateralSymbol : withdrawUnit === 'shares' ? 'shares' : collateralSymbol;
+  // What is wrong with the typed amount itself (not the balance): shown under the field, and the form stays shut.
+  const amountError = amountRejection ?? amountPrecisionProblem(amount, inputDecimals, unitLabel);
 
   const displayMaxAmount = loading || !vaultAvailable ? '—' : maxAmount;
 
@@ -459,12 +499,29 @@ export function DepositWithdrawPanel({
     }
   }, [resizeOffer, onResizeRedemption, claimSubmitting, p3Bound]);
 
+  // v2.2 exit landed: re-read the vault and refresh the caller's stats, as the legacy path's awaited refresh did. A collect
+  // keeps the legacy "Sent ≈ X to your wallet." line (its card goes once the re-read shows no pending request) and leaves
+  // the form alone; a withdraw clears the form.
+  const handleExitSent = (collect: boolean) => {
+    if (collect) setClaimSuccess(`Sent${pendingAtoms !== null ? ` ≈ ${formatUsdc(pendingAtoms, decimals)} ${collateralSymbol}` : ''} to your wallet.`);
+    else setAmount('');
+    for (const refresh of [onRefresh, onExitSent]) {
+      try {
+        void Promise.resolve(refresh?.()).catch(() => {});
+      } catch {
+        /* a refresh failure must not mask the outcome */
+      }
+    }
+  };
+
   // Validation
   const isValid = useMemo(() => {
     if (loading || !vaultAvailable) return false;
+    if (amountError !== null) return false;
     if (rawAmount <= 0n) return false;
     if (tab === 'deposit' && rawAmount > userBalance) return false;
     if (tab === 'deposit' && depositBlockedReason) return false;
+    if (depositRefused) return false;
     if (tab === 'withdraw') {
       if (hasPendingRedemption) return false;
       if (withdrawShares <= 0n || withdrawShares > userLpBalance) return false;
@@ -475,6 +532,7 @@ export function DepositWithdrawPanel({
   }, [
     loading,
     vaultAvailable,
+    amountError,
     rawAmount,
     tab,
     userBalance,
@@ -482,6 +540,7 @@ export function DepositWithdrawPanel({
     withdrawShares,
     withdrawUnit,
     hasPendingRedemption,
+    depositRefused,
     overMaxNow,
     depositBlockedReason,
   ]);
@@ -489,7 +548,21 @@ export function DepositWithdrawPanel({
   if (!connected) {
     return (
       <div className="border border-[var(--border)] bg-[var(--panel-bg)] rounded-sm p-8 text-center hud-corners">
-        <div className="text-4xl mb-3">🔐</div>
+        {/* A wallet on a tile in the landing headline's gradient (was a 🔐 emoji). Decorative: the text
+            and the button below say what to do. */}
+        <div
+          aria-hidden="true"
+          data-testid="earn-connect-icon"
+          className="mx-auto mb-4 flex h-[52px] w-[52px] items-center justify-center rounded-[12px] text-white shadow-[0_8px_22px_-8px_rgba(153,69,255,0.65)]"
+          style={{ backgroundImage: "linear-gradient(135deg, #B97AFF 0%, #9945FF 45%, #14F195 100%)" }}
+        >
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M7 7.2V5.6A1.6 1.6 0 0 1 8.6 4h6.8A1.6 1.6 0 0 1 17 5.6v1.6" />
+            <rect x="3.5" y="7.2" width="17" height="12.3" rx="2.2" />
+            <path d="M20.5 10.8h-3.7a2.2 2.2 0 0 0 0 4.4h3.7" />
+            <circle cx="16.9" cy="13" r="0.85" fill="currentColor" stroke="none" />
+          </svg>
+        </div>
         <p className="text-[13px] text-[var(--text-secondary)] mb-4">
           Connect your wallet to deposit or withdraw
         </p>
@@ -529,7 +602,7 @@ export function DepositWithdrawPanel({
       {/* UX WP-4: the pending withdrawal card (both tabs). A full request escrows every share, so
           this is also what keeps the payout reachable (S1). It counts as an active position. */}
       {hasPendingRedemption && isDevnetV22Enabled() && exitV22 && cooldownElapsed ? (
-        <PendingClaimV22 ex={exitV22} shares={pendingRedemptionShares} decimals={decimals} symbol={collateralSymbol} onRerequest={onResizeRedemption} />
+        <PendingClaimV22 ex={exitV22} shares={pendingRedemptionShares} amountLabel={pendingAtoms !== null ? `${formatUsdc(pendingAtoms, decimals)} ${collateralSymbol}` : `${formatRaw(pendingRedemptionShares, shareDecimals)} shares`} decimals={decimals} symbol={collateralSymbol} onRerequest={onResizeRedemption} onSent={() => handleExitSent(true)} />
       ) : hasPendingRedemption && (
         <EarnPendingWithdrawal
           amountLabel={pendingAtoms !== null ? `${formatUsdc(pendingAtoms, decimals)} ${collateralSymbol}` : `${formatRaw(pendingRedemptionShares, shareDecimals)} shares`}
@@ -587,6 +660,8 @@ export function DepositWithdrawPanel({
               inputMode="decimal"
               placeholder="0.00"
               {...amountField}
+              aria-invalid={amountError !== null ? true : undefined}
+              aria-describedby={amountError !== null ? 'earn-amount-input-error' : undefined}
               disabled={loading || !vaultAvailable}
               className="w-full h-12 px-4 pr-16 text-2xl font-mono tabular-nums bg-[var(--bg)] border border-[var(--border)] rounded-sm text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]/40 transition-colors"
             />
@@ -623,17 +698,31 @@ export function DepositWithdrawPanel({
           </div>
         </div>
 
-        {tab === 'deposit' && !loading && rawAmount > userBalance && (
+        {amountError === null && amountEcho !== null && amount !== '' && (
+          // Any comma: say the amount read, in a form no locale misreads (Council council-leftovers run 2, #5).
+          <p role="status" data-testid="earn-amount-echo" className="mb-3 text-[11px] font-mono tabular-nums text-[var(--text-secondary)]">
+            Reads as {amountEcho.amount} {unitLabel}.
+            {amountEcho.alternative !== null && ` For ${amountEcho.alternative} ${unitLabel}, type ${amountEcho.alternative}.`}
+          </p>
+        )}
+
+        {amountError !== null && (
+          <p id="earn-amount-input-error" role="alert" data-testid="earn-amount-input-error" className="mb-3 text-[11px] text-[var(--short)]">
+            {amountError}
+          </p>
+        )}
+
+        {tab === 'deposit' && !loading && amountError === null && rawAmount > userBalance && (
           <p role="alert" data-testid="earn-deposit-amount-error" className="mb-3 text-[11px] text-[var(--short)]">
             Exceeds your wallet balance ({maxAmount} {collateralSymbol} available)
           </p>
         )}
 
         {/* Preview */}
-        {vaultAvailable && rawAmount > 0n && tab === 'deposit' && (
+        {vaultAvailable && amountError === null && rawAmount > 0n && tab === 'deposit' && (
           <div className="mb-4 p-3 bg-[var(--bg)] border border-[var(--border)] rounded-sm">
             <p data-testid="earn-deposit-preview" className="text-[12px] font-mono tabular-nums text-[var(--text)]">
-              {WC.depositPreview(
+              {depositRefused ? WC.depositRefused[depositRefused] : WC.depositPreview(
                 formatShares(previewShares, shareDecimals),
                 formatPercent(shareTotal + previewShares > 0n ? (Number(previewShares) / Number(shareTotal + previewShares)) * 100 : 100),
               )}
@@ -655,11 +744,23 @@ export function DepositWithdrawPanel({
 
         {/* Withdrawal: one receive line (never "LP tokens will be permanently burned": burning
             shares for USDC IS the withdrawal), and 88 before it happens (max_now). */}
-        {vaultAvailable && rawAmount > 0n && tab === 'withdraw' && (
+        {vaultAvailable && amountError === null && rawAmount > 0n && tab === 'withdraw' && (
           <div className="mb-4 space-y-2">
-            <p data-testid="earn-withdraw-receive" className="text-[12px] font-mono tabular-nums text-[var(--text)]">
-              {WC.receive(`${formatUsdc(previewCollateral, decimals)} ${collateralSymbol}`, formatShares(withdrawShares, shareDecimals))}
-            </p>
+            {!overShares && (
+              <p data-testid="earn-withdraw-receive" className="text-[12px] font-mono tabular-nums text-[var(--text)]">
+                {WC.receive(`${formatUsdc(previewCollateral, decimals)} ${collateralSymbol}`, formatShares(withdrawShares, shareDecimals))}
+              </p>
+            )}
+            {overShares && (
+              <p data-testid="earn-withdraw-over-shares" role="status" className="text-[11px] text-[var(--text-secondary)]">
+                {WC.overShares(formatShares(userLpBalance, shareDecimals))}
+              </p>
+            )}
+            {overClamped && (
+              <p data-testid="earn-withdraw-clamped" role="status" className="text-[11px] text-[var(--text-secondary)]">
+                {WC.clamped(`${formatUsdc(userWithdrawableAtoms, decimals)} ${collateralSymbol}`)}
+              </p>
+            )}
             {overMaxNow && maxNow !== null && (
               <StatusLine
                 message={{
@@ -754,7 +855,7 @@ export function DepositWithdrawPanel({
           </p>
         )}
         {tab === 'withdraw' && isDevnetV22Enabled() && exitV22 ? (
-          <ExitV22Step ex={exitV22} shares={withdrawShares} estimate={previewCollateral} flow={flow} decimals={decimals} symbol={collateralSymbol} valid={isValid} />
+          <ExitV22Step ex={exitV22} shares={withdrawShares} inputKey={`${amount}|${withdrawUnit}|${userLpBalance}`} amountKey={`${amount}|${withdrawUnit}`} estimate={previewCollateral} flow={flow} decimals={decimals} symbol={collateralSymbol} valid={isValid} onSent={() => handleExitSent(false)} />
         ) : (
         <div className="flex gap-2">
           <GlowButton

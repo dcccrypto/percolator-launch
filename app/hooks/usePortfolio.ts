@@ -52,6 +52,8 @@ import {
 } from "@/lib/portfolio-invalidation";
 import { parsePortfolio, isWrapperAccount } from "@/lib/v22/layout";
 import { riskLegFields } from "@/lib/risk-entry";
+import { fundingFields } from "@/lib/funding-flow";
+import { shouldSyncPosition, syncChainEntry } from "@/lib/entry-chain-sync";
 
 const MAINNET_STATIC_MARKETS = [
   {
@@ -181,6 +183,11 @@ function resolveSymbol(slabAddrStr: string, symbolBySlab: Map<string, string>): 
   return symbolBySlab.get(slabAddrStr) ?? PLAYGROUND_SLAB_META[slabAddrStr]?.symbol ?? null;
 }
 
+/** #3534: the PnL that adds to a position's capital in the account's value (see `PortfolioPosition.riskUnrealizedPnl`). */
+export function positionValuePnl(pos: { unrealizedPnl: bigint; riskUnrealizedPnl?: bigint }): bigint {
+  return pos.riskUnrealizedPnl ?? pos.unrealizedPnl;
+}
+
 export interface PortfolioPosition {
   slabAddress: string;
   symbol: string | null;
@@ -206,6 +213,8 @@ export interface PortfolioPosition {
    * else `effectiveEntryPrice`. Absent on legacy v12 rows (= effectiveEntryPrice). Never displayed.
    */
   riskEntryPrice?: bigint;
+  /** Wallet key the device's open-time entry cache is read under (v17 rows); see portfolioPositionPnl. */
+  entryCacheWallet?: string;
   /** Last effective oracle price in e6 format */
   oraclePriceE6: bigint;
   /** Liquidation price in e6 format */
@@ -220,6 +229,12 @@ export interface PortfolioPosition {
   liquidationState: LiquidationState;
   /** Unrealized PnL (mark-to-market using oracle) */
   unrealizedPnl: bigint;
+  /**
+   * #3534: the PnL that adds to `capital` to give the account's value (`q x (mark - riskEntry)`). Differs from `unrealizedPnl`
+   * only on a fully settled leg, where adding the since-entry figure to the capital counts the settled loss twice. VALUE sums
+   * use this (`positionValuePnl`); `unrealizedPnl` stays the since-entry figure for display.
+   */
+  riskUnrealizedPnl?: bigint;
   /**
    * How trustworthy `effectiveEntryPrice` / `unrealizedPnl` are — see
    * `resolveEntryPrice`. When "unknown" the entry price could not be
@@ -543,6 +558,8 @@ export function buildV17Position(
     adlEpochSnap: activeLeg ? activeLeg.epochSnap : 0n,
     // #3534: see lib/userAccountScan.ts portfolioV17ToAccount.
     ...riskLegFields(portfolio.legs),
+    // r10: the net funding counter, for the funding paid so far (lib/funding-flow.ts).
+    ...fundingFields(portfolio),
     schedPresent: null,
     schedRemainingQ: null,
     schedAnchorQ: null,
@@ -577,6 +594,8 @@ export function buildV17Position(
     markE6: oraclePriceE6,
     serverEntryE6: knownEntries.serverEntryE6,
     cachedEntryE6: knownEntries.cachedEntryE6,
+    cachedRiskEntryE6: knownEntries.cachedRiskEntryE6,
+    cachedEntryCheck: knownEntries.cachedEntryCheck,
     onChainPnl: account.pnl,
     initialMarginBps,
     maintenanceMarginBps,
@@ -626,11 +645,13 @@ export function buildV17Position(
     collateralMint,
     effectiveEntryPrice,
     riskEntryPrice: pnlResult.riskEntry,
+    entryCacheWallet: walletStr,
     oraclePriceE6,
     liquidationPriceE6,
     liquidationDistancePct,
     liquidationState,
     unrealizedPnl,
+    riskUnrealizedPnl: pnlResult.riskUnrealizedPnl ?? unrealizedPnl,
     entryPriceSource,
     realizedLoss: portfolio.residualCrystallizedLossAtomsTotal,
     effectiveSize,
@@ -742,6 +763,8 @@ export async function fetchPortfolioSnapshot(
   let pnlSum = 0n;
   let depositSum = 0n;
   let unrealizedPnlSum = 0n;
+  // #3534: what adds to capital in the account's value (== unrealizedPnlSum unless a settle already took a loss out of capital).
+  let valuePnlSum = 0n;
   let riskCount = 0;
 
   // Batch fetch all slab accounts using getMultipleAccountsInfo
@@ -965,6 +988,7 @@ export async function fetchPortfolioSnapshot(
             pnlSum += isSentinelValue(account.pnl) ? 0n : account.pnl;
             depositSum += account.capital;
             unrealizedPnlSum += unrealizedPnl;
+            valuePnlSum += unrealizedPnl;
           }
         }
       }
@@ -1072,6 +1096,7 @@ export async function fetchPortfolioSnapshot(
         pnlSum += isSentinelValue(pos.account.pnl) ? 0n : pos.account.pnl;
         depositSum += pos.account.capital;
         unrealizedPnlSum += pos.unrealizedPnl;
+        valuePnlSum += positionValuePnl(pos);
       } catch (error) {
         console.debug(
           `[usePortfolio] skipping unparseable v17 portfolio account ${pubkey?.toBase58?.() ?? "?"}:`,
@@ -1169,6 +1194,7 @@ export async function fetchPortfolioSnapshot(
           pnlSum += isSentinelValue(pos.account.pnl) ? 0n : pos.account.pnl;
           depositSum += pos.account.capital;
           unrealizedPnlSum += pos.unrealizedPnl;
+        valuePnlSum += positionValuePnl(pos);
         } catch {
           // Resilient per-NFT: skip on any parse error.
         }
@@ -1209,7 +1235,7 @@ export async function fetchPortfolioSnapshot(
     positions: allPositions,
     totalPnl: pnlSum,
     totalDeposited: depositSum,
-    totalValue: depositSum + unrealizedPnlSum,
+    totalValue: depositSum + valuePnlSum,
     totalUnrealizedPnl: unrealizedPnlSum,
     atRiskCount: riskCount,
   };
@@ -1218,6 +1244,8 @@ export async function fetchPortfolioSnapshot(
 interface PortfolioCacheEntry {
   snapshot: PortfolioSnapshot;
   ts: number;
+  /** Start order of the scan that produced it; a late older scan never overwrites a newer one. */
+  seq?: number;
 }
 
 /** How long a cached snapshot is served to a NEW (non-forced) caller before a
@@ -1244,9 +1272,12 @@ const PORTFOLIO_CACHE_TTL_MS = 12_000;
 const PORTFOLIO_SEED_MAX_AGE_MS = 5 * 60_000;
 
 const portfolioSnapshotCache = new Map<string, PortfolioCacheEntry>();
-const portfolioInflight = new Map<string, Promise<PortfolioSnapshot>>();
+const portfolioInflight = new Map<string, { promise: Promise<PortfolioSnapshot>; startedAt: number }>();
+let portfolioScanSeq = 0;
+/** A scan still running after this long is treated as hung: the next periodic refresh starts a fresh read instead of joining it. */
+export const PORTFOLIO_HUNG_SCAN_MS = 100_000;
 
-function portfolioCacheKey(walletBase58: string, network: string): string {
+export function portfolioCacheKey(walletBase58: string, network: string): string {
   return `${network}:${walletBase58}`;
 }
 
@@ -1291,19 +1322,32 @@ export function loadPortfolioShared(
     }
   }
 
+  // A scan that is slow but working is JOINED, not replaced: the 30s refresh waits for it instead of piling up new scans.
+  // Only a scan that has run past its limit is passed over: an explicit refresh (Retry, after a close) after one load timeout,
+  // the periodic refresh after PORTFOLIO_HUNG_SCAN_MS (a scan that truly never answers must not block every later read).
   const existing = portfolioInflight.get(key);
-  if (existing) return existing;
+  if (existing) {
+    const age = Date.now() - existing.startedAt;
+    if (age < (force ? PORTFOLIO_LOAD_TIMEOUT_MS : PORTFOLIO_HUNG_SCAN_MS)) return existing.promise;
+  }
 
-  const p = fetcher()
+  const seq = ++portfolioScanSeq;
+  const startedAt = Date.now();
+  const promise: Promise<PortfolioSnapshot> = fetcher()
     .then((snapshot) => {
-      portfolioSnapshotCache.set(key, { snapshot, ts: Date.now() });
+      // A late answer is still used, unless a scan that STARTED after this one has already landed newer data.
+      const cached = portfolioSnapshotCache.get(key);
+      if (!cached || cached.seq === undefined || cached.seq <= seq) {
+        portfolioSnapshotCache.set(key, { snapshot, ts: Date.now(), seq });
+      }
       return snapshot;
     })
     .finally(() => {
-      portfolioInflight.delete(key);
+      // Only free the slot if it is still this scan's: a superseded scan settling must not evict the newer one.
+      if (portfolioInflight.get(key)?.promise === promise) portfolioInflight.delete(key);
     });
-  portfolioInflight.set(key, p);
-  return p;
+  portfolioInflight.set(key, { promise, startedAt });
+  return promise;
 }
 
 /**
@@ -1324,6 +1368,19 @@ export function loadPortfolioShared(
  *   (Concurrent ENABLED instances are cheap: `loadPortfolioShared` dedups
  *   them into one scan cycle.)
  */
+/** How long one portfolio scan may take before the hook reports a load error instead of loading forever. */
+export const PORTFOLIO_LOAD_TIMEOUT_MS = 25_000;
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("Timed out reading your positions")), ms);
+    p.then(
+      (v) => { clearTimeout(t); resolve(v); },
+      (e: unknown) => { clearTimeout(t); reject(e); },
+    );
+  });
+}
+
 export function usePortfolio(enabled: boolean = true): PortfolioData {
   const { connection } = useConnectionCompat();
   const { publicKey } = useWalletCompat();
@@ -1440,11 +1497,18 @@ export function usePortfolio(enabled: boolean = true): PortfolioData {
         // mounted for this same (wallet, network) — see loadPortfolioShared's
         // doc comment. This hook instance only applies the result to ITS OWN
         // component state, gated on ITS OWN `cancelled` flag.
-        const snapshot = await loadPortfolioShared(cacheKey, force, () =>
-          // Non-null: this closure only runs inside the `!publicKey` early-return
-          // guard above, same as every other publicKey! use in this file (TS
-          // can't narrow a closed-over value inside a nested function).
-          fetchPortfolioSnapshot(connection, publicKey!, programIds),
+        // Council r4 N5: a scan that never answers (RPC returning 503 / hanging behind retries) left the page on
+        // "Loading" forever. Bound the wait: past PORTFOLIO_LOAD_TIMEOUT_MS this instance reports a load error
+        // (retry offered), and the next 30s refresh tries again.
+        // The timeout only bounds THIS wait; the scan keeps running and a later refresh joins it (or starts a fresh one once it has outlived its limit).
+        const snapshot = await withTimeout(
+          loadPortfolioShared(cacheKey, force, () =>
+            // Non-null: this closure only runs inside the `!publicKey` early-return
+            // guard above, same as every other publicKey! use in this file (TS
+            // can't narrow a closed-over value inside a nested function).
+            fetchPortfolioSnapshot(connection, publicKey!, programIds),
+          ),
+          PORTFOLIO_LOAD_TIMEOUT_MS,
         );
         if (!cancelled) {
           setPositions(snapshot.positions);
@@ -1540,6 +1604,27 @@ export function usePortfolio(enabled: boolean = true): PortfolioData {
       clearInterval(interval);
     };
   }, [enabled]);
+
+  // r10 owner decision 6: an open position this device has no current entry for (another browser, a lost session, a partial close made
+  // elsewhere) gets its Entry rebuilt from the chain's own fills. Bounded and cooled down inside syncChainEntry; the entry lands in the cache
+  // every surface reads, so one rescan afterwards is all the UI needs.
+  useEffect(() => {
+    if (!enabled || !publicKey) return;
+    let cancelled = false;
+    const wallet = publicKey.toBase58();
+    for (const p of positions) {
+      if (!shouldSyncPosition(p, wallet) || !p.portfolioPk) continue;
+      void syncChainEntry(connection, { slab: p.slabAddress, idx: p.idx, wallet, portfolio: p.portfolioPk, wrapper: p.market.programId, qNow: p.effectiveSize }).then((v) => {
+        if ((v === "chain" || v === "unexplained") && !cancelled) {
+          forceNextLoad.current = true;
+          setRefreshCounter((c) => c + 1);
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, connection, publicKey, positions]);
 
   const unknownPnlCount = countUnknownPnl(positions);
   return { positions, totalPnl, totalDeposited, totalValue, totalUnrealizedPnl, unknownPnlCount, atRiskCount, loading, isRefreshing, error, refresh };

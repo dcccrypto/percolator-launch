@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { subscribeSlab, getSnapshot } from "@/lib/priceStore/priceStore";
 import { UNKNOWN_ENTRY_TOOLTIP } from "@/lib/trading";
-import { describeEntryPrice, displayEntryE6, isExactEntrySource, DERIVED_ENTRY_TOOLTIP, ESTIMATE_LABEL } from "@/lib/entry-price-display";
+import { describeEntryPrice, displayEntryE6, isExactEntrySource } from "@/lib/entry-price-display";
 import { onChainMarkE6, portfolioPositionPnl, unknownPnlCaveat } from "@/lib/position-pnl";
 import { adlReductionTooltip } from "@/lib/v17-adl";
 import { SlabProvider, useSlabState } from "@/components/providers/SlabProvider";
@@ -25,6 +25,7 @@ import {
   liveLiquidationSeverity,
   liveMarginCushion,
   positionRowKeys,
+  positionValuePnl,
   type PortfolioPosition,
 } from "@/hooks/usePortfolio";
 import { classifyLiquidation } from "@/lib/liquidation-state";
@@ -32,10 +33,10 @@ import { describeLiqPrice } from "@/lib/liq-price-display";
 import { LiqPriceValue } from "@/components/trade/LiqPriceValue";
 import { useLiveSlabPrices } from "@/hooks/useLiveSlabPrices";
 import { useLpPositions } from "@/hooks/useLpPositions";
+import { combinePortfolioValue, portfolioValueBreakdownText } from "@/lib/portfolio-value";
 import { AtRiskBanner } from "@/components/portfolio/AtRiskBanner";
 import { formatTokenAmount, formatUsdPriceE6 } from "@/lib/format";
-import { isSentinelValue } from "@/lib/health";
-import { releasedPnlFace } from "@/lib/convert-released-pnl";
+import { pendingProfit } from "@/lib/convert-released-pnl";
 import { positionSizeUsdText } from "@/lib/q-usd";
 import dynamic from "next/dynamic";
 import { ConnectButton } from "@/components/wallet/ConnectButtonLazy";
@@ -52,9 +53,12 @@ import { invalidatePortfolio } from "@/lib/portfolio-invalidation";
 import { computePositionLeverage, describePositionLeverage, POSITION_LEVERAGE_LABEL } from "@/lib/position-leverage";
 import { formatSignedUsd } from "@/lib/pnl-card";
 import { InfoIcon } from "@/components/ui/Tooltip";
+import { getLastResult, getRealized, pendingTag } from "@/lib/realized-pnl";
 
 
 /** Same mechanics wording as the trade page's withdraw card (settlingProfitMessage). */
+const CLAIM_PENDING_TITLE =
+  "This is released value waiting to be claimed. It is not labelled profit: the app has no finished-trade gain recorded for this market on this device. Convert and withdraw it on this market's Withdraw tab.";
 const SETTLING_PROFIT_TITLE =
   "Your profit becomes withdrawable once the other side of your trade settles, which happens automatically. Convert and withdraw it on this market's Withdraw tab.";
 
@@ -176,7 +180,15 @@ function PortfolioCloseFlow({
     <ClosePositionModal
       positionSize={posSize}
       previewUnavailable={!closePnl.adlKnown}
+      // Lot markets: the row shows size / entry per lot (pos.lotExp); without this the modal read lotExp 0 and disagreed with
+      // the row it was opened from (product review T-5).
+      lotExp={pos.lotExp ?? 0}
       entryPrice={closePnl.pnlKnown ? closePnl.entry : 0n}
+      riskEntryPrice={closePnl.pnlKnown ? closePnl.riskEntry : 0n}
+      busyOpenFeeAtoms={closePnl.busyFeePaidAtoms ?? null}
+      fundingPaidAtoms={closePnl.fundingPaidAtoms ?? null}
+            fundingLoading={closePnl.fundingLoading === true}
+      holdingFeeExcluded={closePnl.holdingFeeExcluded}
       currentPrice={markE6}
       capital={pos.account?.capital ?? 0n}
       symbol={baseSymbol}
@@ -247,8 +259,6 @@ function PositionCard({
   // must not be shown as the entry, nor feed the live PnL (live mark − polled
   // mark is drift, not PnL) — `displayEntryE6` returns 0n there, which
   // computeLivePositionPnl already treats as "no entry".
-  const entryDisplay = describeEntryPrice({ entryE6: pos.effectiveEntryPrice, source: pos.entryPriceSource, formatPrice: (p) => formatLotPriceE6(p, pos.lotExp ?? 0) });
-  const posEntry = displayEntryE6(pos.effectiveEntryPrice, pos.entryPriceSource);
   const side = posSize > 0n ? "Long" : posSize < 0n ? "Short" : "Flat";
   const sizeAbs = posSize < 0n ? -posSize : posSize;
   const { liquidationPriceE6 } = pos;
@@ -275,6 +285,10 @@ function PositionCard({
   // margin chain. Shared verbatim with PositionsBar's PositionChip and the
   // portfolio hero's live totals below.
   const livePnl = portfolioPositionPnl(pos, livePriceE6);
+  // Entry from the same resolution as the PnL (cache read live), not the poll-time snapshot, so the row, the close dialog and
+  // the trade page's dock show one entry.
+  const entryDisplay = describeEntryPrice({ entryE6: livePnl.entry, source: livePnl.entrySource, formatPrice: (p) => formatLotPriceE6(p, pos.lotExp ?? 0) });
+  const posEntry = displayEntryE6(livePnl.entry, livePnl.entrySource);
   const pnlTokens = livePnl.unrealizedPnl ?? 0n;
   const pnlPct = livePnl.roe ?? 0;
   const liquidationDistancePct = liveLiquidationDistancePct(pos, livePriceE6);
@@ -287,7 +301,7 @@ function PositionCard({
     posSize,
     markE6,
     liquidationPriceE6,
-    entryDisplay.known,
+    livePnl.riskKnown,
   );
   const severity = getLiquidationSeverityForState(liveLiquidationState, liveMarginCushion(pos, livePriceE6));
   // The risk figure that survives a missing liquidation price: equity over
@@ -304,8 +318,8 @@ function PositionCard({
     effectiveSize: pos.adlKnown ? pos.effectiveSize : null,
     markPriceE6: markE6,
     maintenanceMarginBps: pos.maintenanceMarginBps,
-    // Same verdict as the Entry cell, so the two cannot contradict (#2671).
-    hasResolvedEntry: entryDisplay.known,
+    // Liquidation is equity-based: it needs a risk entry (recorded or back-solved), not the recorded entry the Entry cell shows.
+    hasResolvedEntry: livePnl.riskKnown,
     formatPrice: (p) => formatLotPriceE6(p, pos.lotExp ?? 0),
     unknownText: "—",
   });
@@ -394,9 +408,6 @@ function PositionCard({
                     >
                       {formatPnlPct(pnlPct)}
                     </span>
-                    {livePnl.isEstimate && (
-                      <span className="ml-1 text-[9px] font-medium text-[var(--text-dim)]" title={DERIVED_ENTRY_TOOLTIP}>{ESTIMATE_LABEL}</span>
-                    )}
                   </>
                 ) : (
                   <span
@@ -416,7 +427,7 @@ function PositionCard({
                 // that gets shared as a fact.
                 liveSlabCapacity
                 data={
-                  hasPosition && livePnl.pnlKnown && isExactEntrySource(pos.entryPriceSource) && posEntry > 0n && markE6 > 0n
+                  hasPosition && livePnl.pnlKnown && isExactEntrySource(livePnl.entrySource) && posEntry > 0n && markE6 > 0n
                     ? {
                         slab: pos.slabAddress,
                         symbol: baseSymbol,
@@ -429,6 +440,7 @@ function PositionCard({
                         entryE6: posEntry,
                         lotExp: pos.lotExp ?? 0,
                         initialMarginBps: pos.initialMarginBps,
+                        ...((((pos.account as { activeLegCount?: number | null } | null)?.activeLegCount ?? 1) <= 1 && (pos.account?.capital ?? 0n) > 0n) ? { capital: pos.account?.capital } : {}),
                         initialMarkE6: markE6,
                       } satisfies PnlCardData
                     : null
@@ -625,7 +637,8 @@ export function PortfolioPositionsView() {
 
   // Earn deposits and stake positions (neither adds to the insurance balance)
   const lpPositions = useLpPositions();
-  const lpUnread = lpPositions.error != null && lpPositions.positions.length === 0;
+  // A held stake whose value can't be read (v2.2 first-loss, units unreadable) makes the total unknown too: a dash.
+  const lpUnread = (lpPositions.error != null && lpPositions.positions.length === 0) || lpPositions.totalRedeemable === null;
   const isRefreshing = portfolio.isRefreshing || lpPositions.isRefreshing;
 
   // PERC-481: Aggregate trade statistics
@@ -652,17 +665,6 @@ export function PortfolioPositionsView() {
   // Formula: depositedUsd = rawCapital / 10^decimals
   // Matches PositionsDock's pnlUsdRaw convention (divide by decimals only) and
   // this hook's own usePortfolio totals (which never multiply capital by price).
-  // Realized profit the engine can still convert on a flat account (pnl minus the
-  // reserved part, the exact ConvertReleasedPnl cap). A full close sweeps capital to
-  // the wallet but leaves this in `pnl` until the user converts it from the market's
-  // Withdraw tab — so a flat account can hold money with capital 0. Sentinel first:
-  // v12 flat accounts carry u64::MAX pnl, and MAX minus reserved is still "profit".
-  const pendingProfit = (pos: PortfolioPosition): bigint => {
-    const pnl = pos.account?.pnl ?? 0n;
-    if ((pos.account?.positionSize ?? 0n) !== 0n || isSentinelValue(pnl)) return 0n;
-    return releasedPnlFace(pnl, pos.account?.reservedPnl ?? 0n);
-  };
-
   // Filter out empty/closed accounts (FLAT with zero capital and no pending
   // profit) — they clutter the list
   const activePositions = positions.filter(
@@ -674,6 +676,9 @@ export function PortfolioPositionsView() {
   // (and counting deposits in the POSITIONS stat) read as bogus data.
   const openPositions = activePositions.filter((pos) => (pos.account?.positionSize ?? 0n) !== 0n);
   const idleDeposits = activePositions.filter((pos) => (pos.account?.positionSize ?? 0n) === 0n);
+  // M7: "profit settling" only where the recorded result is a gain; a market the user lost on reads "claim pending".
+  const tagOf = (pos: (typeof activePositions)[number]) =>
+    pendingTag(pendingProfit(pos), walletPublicKey ? getLastResult(walletPublicKey.toBase58(), pos.slabAddress) : null);
   // A card holds its open close modal in state, so its key must not move to another
   // position when the list re-sorts (an owned and a wrapped row can share a market).
   const openKeys = positionRowKeys(openPositions);
@@ -698,6 +703,9 @@ export function PortfolioPositionsView() {
   const computeUsdTotals = () => {
     let depositedUsd = 0;
     let unrealizedPnlUsd = 0;
+    // r8: the VALUE-side PnL (booked basis): capital + this is the engine's equity. The spread already left capital as a fee, so the
+    // fill-based `unrealizedPnlUsd` (the displayed PnL line) must not be added to capital to form a value.
+    let valuePnlUsd = 0;
     // Losses already taken out of capital. The engine crystallizes a realized
     // loss out of `capital` and resets `pnl` to 0 (percolator/src/v16.rs:9382-9437),
     // so without this line a drained balance has NO explanation anywhere in the
@@ -706,7 +714,19 @@ export function PortfolioPositionsView() {
     // Realized-but-unconverted profit on flat accounts (the swept-close case).
     // Part of the portfolio's value, NOT of "Total Deposited" — it never was a deposit.
     let pendingProfitUsd = 0;
+    // M7: the measured result of this device's closes (capital + settled pnl deltas, fees and spread included), per market once.
+    let realizedNetUsd = 0;
+    let realizedRecorded = false;
+    const seenSlabs = new Set<string>();
     for (const pos of activePositions) {
+      if (walletPublicKey && !seenSlabs.has(pos.slabAddress)) {
+        seenSlabs.add(pos.slabAddress);
+        const r = getRealized(walletPublicKey.toBase58(), pos.slabAddress);
+        if (r !== null) {
+          realizedRecorded = true;
+          realizedNetUsd += Number(r) / 10 ** getDecimals(pos);
+        }
+      }
       const decimals = getDecimals(pos);
       const divisor = 10 ** decimals;
       const capital = Number(pos.account.capital ?? 0n) / divisor;
@@ -717,14 +737,16 @@ export function PortfolioPositionsView() {
       // divide by decimals only, same as PositionsDock's pnlUsdRaw and raw
       // capital above (collateral is sim-USDC dollars, no price factor).
       unrealizedPnlUsd += Number(pos.unrealizedPnl) / divisor;
+      // Booked-basis PnL for every position (a position with no recorded entry shows no PnL, but its on-chain value still counts).
+      valuePnlUsd += Number(positionValuePnl(pos)) / divisor;
     }
-    return { depositedUsd, pendingProfitUsd, unrealizedPnlUsd, realizedLossUsd, valueUsd: depositedUsd + pendingProfitUsd + unrealizedPnlUsd };
+    return { depositedUsd, pendingProfitUsd, unrealizedPnlUsd, realizedLossUsd, realizedNetUsd, realizedRecorded, valueUsd: depositedUsd + pendingProfitUsd + valuePnlUsd };
   };
   // Don't compute USD totals until token metadata (decimals) has loaded —
   // using the default 6 decimals for a 9-decimal token inflates values 1000x
   const usdTotals = activePositions.length > 0 && !tokenMetasLoading
     ? computeUsdTotals()
-    : { depositedUsd: 0, pendingProfitUsd: 0, unrealizedPnlUsd: 0, realizedLossUsd: 0, valueUsd: 0 };
+    : { depositedUsd: 0, pendingProfitUsd: 0, unrealizedPnlUsd: 0, realizedLossUsd: 0, realizedNetUsd: 0, realizedRecorded: false, valueUsd: 0 };
 
   // PERF PLAN #3: the hero tiles (Portfolio Value / Unrealized PnL) tick
   // LIVE off the shared WS price store, instead of only refreshing on
@@ -741,6 +763,7 @@ export function PortfolioPositionsView() {
   const liveUsdTotals = activePositions.length > 0 && !tokenMetasLoading
     ? (() => {
         let unrealizedPnlUsd = 0;
+        let valuePnlUsd = 0;
         let unknownPnlCount = 0;
         for (const pos of activePositions) {
           const decimals = getDecimals(pos);
@@ -751,13 +774,23 @@ export function PortfolioPositionsView() {
           // than a wrong number. Flat positions are 0 by construction.
           const livePnl = portfolioPositionPnl(pos, liveE6);
           if (!livePnl.pnlKnown) unknownPnlCount++;
+          // VALUE uses the booked-basis PnL (riskUnrealizedPnl), the PnL line below the fill-based one.
+          valuePnlUsd += Number(livePnl.riskUnrealizedPnl ?? 0n) / divisor;
           unrealizedPnlUsd += Number(livePnl.unrealizedPnl ?? 0n) / divisor;
         }
         // Deposited and pending-profit totals aren't price-dependent — reuse
         // usdTotals' values rather than re-summing them a second time.
-        return { unrealizedPnlUsd, unknownPnlCount, valueUsd: usdTotals.depositedUsd + usdTotals.pendingProfitUsd + unrealizedPnlUsd };
+        return { unrealizedPnlUsd, unknownPnlCount, valueUsd: usdTotals.depositedUsd + usdTotals.pendingProfitUsd + valuePnlUsd };
       })()
     : { unrealizedPnlUsd: 0, unknownPnlCount: 0, valueUsd: 0 };
+
+  // Portfolio Value = trading value + Earn/stake value (the Overview header uses the same rule).
+  const valueBreakdown = combinePortfolioValue(liveUsdTotals.valueUsd, {
+    totalRedeemable: lpPositions.totalRedeemable,
+    loading: lpPositions.loading,
+    error: lpPositions.error,
+    positionCount: lpPositions.positions.length,
+  });
 
   // Idle (parked, non-position) collateral value — its own Tier-2 tile now
   // that "Positions" no longer conflates open positions with idle deposits.
@@ -840,12 +873,17 @@ export function PortfolioPositionsView() {
             >
               {!walletConnected
                 ? "\u2014"
-                : (loading || tokenMetasLoading)
+                : (loading || tokenMetasLoading || valueBreakdown.lpLoading)
                   ? "\u2026"
                   : loadError
                     ? "\u2014"
-                    : `$${liveUsdTotals.valueUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                    : `$${valueBreakdown.totalUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
             </p>
+            {walletConnected && !loadError && !loading && !tokenMetasLoading && !valueBreakdown.lpLoading && (
+              <p className="mt-1 text-xs text-[var(--text-secondary)]" data-testid="value-breakdown">
+                {portfolioValueBreakdownText(valueBreakdown)}
+              </p>
+            )}
             {walletConnected && !loadError && !loading && !tokenMetasLoading && (
               liveUsdTotals.unknownPnlCount > 0 && liveUsdTotals.unknownPnlCount >= openPositions.length ? (
                 <div className="mt-3 flex items-baseline gap-2" data-testid="hero-pnl-unknown">
@@ -876,7 +914,20 @@ export function PortfolioPositionsView() {
             {/* Realized loss is settled straight out of capital on-chain, so it
                 never appears in the unrealized figure above. Surfacing it is
                 what makes a shrinking Portfolio Value explainable. */}
-            {walletConnected && !loading && !tokenMetasLoading && usdTotals.realizedLossUsd > 0 && (
+            {walletConnected && !loading && !tokenMetasLoading && usdTotals.realizedRecorded && (
+              <div className="mt-1.5 flex items-baseline gap-2" data-testid="realized-net">
+                <span
+                  className={`text-xs font-medium ${usdTotals.realizedNetUsd >= 0 ? "text-[var(--long)]" : "text-[var(--short)]"}`}
+                  style={{ fontFamily: "var(--font-jetbrains-mono)", fontVariantNumeric: "tabular-nums" }}
+                >
+                  {formatSignedUsd(usdTotals.realizedNetUsd)}
+                </span>
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  realized from trades made on this device (trading fees, spread, other fees and funding included). A trade on another device can make this figure wrong.
+                </span>
+              </div>
+            )}
+            {walletConnected && !loading && !tokenMetasLoading && !usdTotals.realizedRecorded && usdTotals.realizedLossUsd > 0 && (
               <div className="mt-1.5 flex items-baseline gap-2">
                 <span
                   className="text-xs font-medium text-[var(--short)]"
@@ -885,7 +936,7 @@ export function PortfolioPositionsView() {
                   -${usdTotals.realizedLossUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
                 <span className="text-xs font-medium text-[var(--text-secondary)]">
-                  realized loss, already deducted from your capital
+                  realized loss taken from your capital (the on-chain counter; it leaves out the spread)
                 </span>
               </div>
             )}
@@ -905,8 +956,8 @@ export function PortfolioPositionsView() {
               {
                 label: "LP Value",
                 // A failed read with nothing read is unknown, not $0 (as loadError on the tiles beside it).
-                value: !walletConnected ? "\u2014" : lpPositions.loading ? "\u2026" : lpUnread ? "\u2014" : `$${lpPositions.totalRedeemable.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-                color: !walletConnected || lpUnread ? "text-[var(--text-dim)]" : lpPositions.totalRedeemable > 0 ? "text-[var(--cyan)]" : "text-[var(--text-secondary)]",
+                value: !walletConnected ? "\u2014" : lpPositions.loading ? "\u2026" : lpUnread || lpPositions.totalRedeemable === null ? "\u2014" : `$${lpPositions.totalRedeemable.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                color: !walletConnected || lpUnread ? "text-[var(--text-dim)]" : (lpPositions.totalRedeemable ?? 0) > 0 ? "text-[var(--cyan)]" : "text-[var(--text-secondary)]",
                 sub: walletConnected && lpPositions.positions.length > 0
                   ? `${lpPositions.positions.length} pool${lpPositions.positions.length > 1 ? "s" : ""}`
                   : undefined,
@@ -1036,9 +1087,10 @@ export function PortfolioPositionsView() {
                       </span>
                       <span
                         className="rounded bg-[var(--bg-elevated)] px-2 py-0.5 text-[9px] font-medium uppercase tracking-[0.1em] text-[var(--text-secondary)]"
-                        title={pendingProfit(pos) > 0n ? SETTLING_PROFIT_TITLE : undefined}
+                        title={pendingProfit(pos) > 0n ? (tagOf(pos) === "profit settling" ? SETTLING_PROFIT_TITLE : CLAIM_PENDING_TITLE) : undefined}
+                        data-testid="deposit-tag"
                       >
-                        {pendingProfit(pos) > 0n ? "profit settling" : "idle collateral"}
+                        {tagOf(pos)}
                       </span>
                     </div>
                     <div className="flex items-center gap-4">
@@ -1048,8 +1100,8 @@ export function PortfolioPositionsView() {
                           {tokenMetaMap.get(pos.collateralMint.toBase58())?.symbol ?? "USDC"}
                         </span>
                         {pendingProfit(pos) > 0n && (
-                          <>{" "}<span data-testid="pending-profit" className="ml-2 text-[11px] text-[var(--long)]" title={SETTLING_PROFIT_TITLE}>
-                            up to +{formatTokenAmount(pendingProfit(pos), getDecimals(pos), 3)} profit
+                          <>{" "}<span data-testid="pending-profit" className={`ml-2 text-[11px] ${tagOf(pos) === "profit settling" ? "text-[var(--long)]" : "text-[var(--text-secondary)]"}`} title={tagOf(pos) === "profit settling" ? SETTLING_PROFIT_TITLE : CLAIM_PENDING_TITLE}>
+                            {tagOf(pos) === "profit settling" ? "up to +" : "up to "}{formatTokenAmount(pendingProfit(pos), getDecimals(pos), 3)}{tagOf(pos) === "profit settling" ? " profit" : " to claim"}
                           </span></>
                         )}
                       </span>

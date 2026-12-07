@@ -154,13 +154,11 @@ export function orderAgainstPosition(
  * The same math as `valueAtMark` (lib/position-pnl.ts), re-run with a fresher mark:
  *   1. `computeMarkPnlLinear` — collateral-scale PnL in one floor division, as the
  *      engine credits it (no truncation to whole base atoms in between).
- *   2. ROE (`pnlPercent`) divides by the position's OWN locked initial
- *      margin (`computePositionInitialMargin`), not total account capital —
- *      capital can include collateral not backing this specific position.
- *      Falls back to `capitalFallback` (typically account capital) when the
- *      position has no computable initial margin (e.g. a flat/closed leg),
- *      then to `pnlPercentFallback` (typically the position's last-polled
- *      `pnlPercent`) if that's also unavailable.
+ *   2. ROE (`pnlPercent`) divides by the position's capital (M7; `capitalFallback`,
+ *      typically the account's capital), not by notional / max leverage. With no
+ *      capital it falls back to the position's own locked initial margin
+ *      (`computePositionInitialMargin`), then to `pnlPercentFallback`
+ *      (typically the position's last-polled `pnlPercent`) if that's also unavailable.
  *
  * `entryPriceE6 <= 0n` / `markPriceE6 <= 0n` / a flat `positionSize` all fall
  * back to `unrealizedPnlFallback`/`pnlPercentFallback` (typically the
@@ -187,9 +185,10 @@ export function computeLivePositionPnl(
 
   const pnlPercent = (() => {
     try {
+      // M7: the return on the position's capital (what the trader put up), the same basis as valueAtMark (lib/position-pnl.ts).
+      if (capitalFallback > 0n) return computePnlPercent(pnl, capitalFallback);
       const initialMargin = computePositionInitialMargin(positionSize, entryPriceE6, initialMarginBps);
-      if (initialMargin > 0n) return computePnlPercent(pnl, initialMargin);
-      return capitalFallback > 0n ? computePnlPercent(pnl, capitalFallback) : pnlPercentFallback;
+      return initialMargin > 0n ? computePnlPercent(pnl, initialMargin) : pnlPercentFallback;
     } catch {
       return pnlPercentFallback;
     }
@@ -246,7 +245,7 @@ export type EntryPriceSource = "server" | "cache" | "derived" | "unknown";
  * same on-chain fact the same way instead of drifting apart.
  */
 export const UNKNOWN_ENTRY_TOOLTIP =
-  "Entry price for this position isn't recoverable on this device, so PnL can't be shown. " +
+  "Entry unknown on this device: this position's entry price isn't recoverable here, so PnL can't be shown. " +
   "Percolator doesn't store entry price on-chain, and a realized loss is settled straight " +
   "out of your capital rather than being carried as negative PnL — so an on-chain PnL of 0 " +
   "does NOT mean the position is flat. Check Realized loss and your capital balance, or " +

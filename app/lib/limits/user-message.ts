@@ -12,6 +12,7 @@
 import { WRAPPER_ERR } from "../wrapper-errors";
 import { NETWORK_BUSY_MESSAGE, PRICES_OUT_OF_SYNC_COPY, TICKET_FUNDS_LINE } from "./copy";
 import { V21_COPY } from "../v21/copy";
+import { V22_COPY } from "../v22/copy";
 import { isDevnetV21Enabled } from "../v21/flag";
 import { WRAPPER_ERR_V21 } from "../v21/wrapper-errors";
 import { isDevnetV22Enabled } from "../v22/flag";
@@ -254,7 +255,8 @@ function v21WrapperMessage(
     case V.VaultLpSeniorCapitalHalt:
       return m("growth-senior-halt", "paused", "Paused while it rebuilds", "This side is paused while the market's first-loss capital is rebuilt. Closing is always allowed.");
     case V.EngineAdlReduceOnly:
-      return m("adl-reduce-only", "paused", "Close-only for now", `${V21_COPY.lock.closeOnly} ${V21_COPY.lock.closeOnlySub}`);
+      // v2.2 band markets: a partial band liquidation is the usual cause (L7 D1); say what happens next and roughly when.
+      return m("adl-reduce-only", "paused", "Close-only for now", isDevnetV22Enabled() ? V22_COPY.band.closeOnlyAfterLiquidation : `${V21_COPY.lock.closeOnly} ${V21_COPY.lock.closeOnlySub}`);
     case V.EngineLossStale:
       return m("loss-stale", "wait", "Refreshing positions", "Positions are being refreshed after a price move. Opening is paused for a moment; closing still works. Try again shortly.", { autoRetry: ctx.surface === "trade" });
     case V.EarnExitWouldUnderBackClaims:
@@ -310,6 +312,18 @@ function resolveUserMessageInner(err: unknown, ctx: MessageContext): UserMessage
   }
   // v2.2 QA U-2 / P-3b: base + matcher + utilisation fee is over the market's maximum for this size (a second 98 after
   // the cap was raised): one true line, no "Try again" loop.
+  // Council r9 Attacker A: the order was confirmed at one busy-side fee and the engine now asks for more: review again, never a silent raise.
+  if ((err as { name?: string } | null)?.name === "FeeChangedAfterReviewError") {
+    return m("fee-changed-after-review", "paused", "Fee changed", (err as Error).message);
+  }
+  // Delta review MED-A: a fresh read right before signing showed the busy-side rate above the confirmed one (nothing was sent).
+  if ((err as { name?: string } | null)?.name === "BusyFeeRoseError") {
+    return m("busy-fee-rose", "paused", "Fee changed", (err as Error).message);
+  }
+  // Owner decision 3 (round 10): the busy-side fee could not be checked, so the order was not sent (nothing signed).
+  if ((err as { name?: string } | null)?.name === "BusyFeeUnreadableError") {
+    return m("busy-fee-unreadable", "paused", "Not sent", (err as Error).message, { action: { id: "try-again", label: "Try again" } });
+  }
   if ((err as { name?: string } | null)?.name === "UtilFeeOverMaxError") {
     return m("side-too-busy", "paused", "Side too busy", (err as Error).message);
   }
@@ -355,6 +369,11 @@ function resolveUserMessageInner(err: unknown, ctx: MessageContext): UserMessage
     return m("network-slow", "error", "Network was slow", "The network was slow. Nothing was sent.", {
       action: { id: "try-again", label: "Try again" },
     });
+  }
+  // The wallet sent atomically and gave no signature (lib/tx.ts, signAndSendTransaction failed ambiguously): nothing can
+  // watch it, so never promise an update and never auto-retry. Tell the user to check before trying again.
+  if (/did not say whether this transaction was sent/i.test(lower)) {
+    return m("still-confirming", "info", "Check before retrying", "This may still have gone through. Check your wallet activity or positions before trying again.");
   }
   if (/confirmation timeout|was not confirmed in|timed out waiting for confirmation/i.test(lower)) {
     return m("still-confirming", "wait", "Still confirming", "Still confirming. We'll update this when it lands.", { autoRetry: true });
@@ -442,14 +461,14 @@ function resolveUserMessageInner(err: unknown, ctx: MessageContext): UserMessage
     return m("market-unavailable", "paused", "Temporarily unavailable", "This market is temporarily unavailable. We've been notified.");
   }
 
-  // ── Devnet v2.2 (flag-gated): stake v5 33..45, wrapper 104..119 / 123 / 124 ─────────────
+  // ── Devnet v2.2 (flag-gated): stake v5 33..48, wrapper 104..119 / 123 / 124 ─────────────
   if (p.code !== null && isDevnetV22Enabled()) {
     if (origin === "stake") {
       const sv = v22StakeMessage(p.code, m);
       if (sv) return sv;
     }
     if (wrapperish) {
-      const wv = v22WrapperMessage(p.code, ctx, m);
+      const wv = v22WrapperMessage(p.code, { ...ctx, levGuardLogs: [p.raw, ...p.logs] }, m);
       if (wv) return wv;
     }
   }

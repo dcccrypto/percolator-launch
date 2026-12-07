@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { __setDevnetV22ForTest } from "@/lib/v22/flag";
+import { __setRc23OpenLimitsForTest } from "@/lib/v21/growth-market";
 import { bandDefaultsV22, encodeInitMarketTrailerV22, IX_TAG_V22 } from "@/lib/v22/sdk";
 import { placeBondTranche } from "@/lib/v22/launch-wire";
 import { DEFAULT_BOND, DEFAULT_RENT } from "@/lib/v22/launch-plan";
@@ -289,6 +290,48 @@ describe("v2.2 launch", () => {
     expect(trailer).toHaveLength(29);
     expect(Buffer.from(data.subarray(data.length - 29)).equals(Buffer.from(trailer))).toBe(true);
     expect(findIx(d, PROGRAM, IX_TAG_V22.InitBondTranche)).toHaveLength(0);
+  });
+
+  it("leverage guard: flag ON + growth: the ONE launch tx carries tag 124 op 0 (t0 = 0) right after the junior deposit, before the stake InitPool; the real keeper route accepts it", async () => {
+    __setDevnetV22ForTest(true);
+    const { outcome } = await launch({ singleTx: true, params: params({ growth: GROWTH, v22: { lotExp: 3, rent: { ...DEFAULT_RENT }, band: bandDefaultsV22(6) } }) });
+    expect(outcome).toEqual({ status: "success" });
+    expect(sent).toHaveLength(1);
+    const d = decodeV1Message(splitV1Wire(sent[0]!).message);
+    const kinds = kindsOf(d);
+    const g = findIx(d, PROGRAM, 124);
+    expect(g).toHaveLength(1);
+    const ix = d.instructions[g[0]!]!;
+    expect(Array.from(ix.data)).toEqual([124, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(kinds[g[0]! - 1]).toBe(`w${IX_TAG_P3.DepositJuniorTranche}`);
+    expect(g[0]!).toBeLessThan(findIx(d, STAKE, STAKE_IX.InitPool)[0]!);
+    expect(g[0]!).toBeGreaterThan(findIx(d, PROGRAM, IX_TAG_P3.InitVaultLp)[0]!);
+  });
+
+  it("leverage guard NEGATIVE CONTROLS: flag OFF, or no growth block, sends no tag 124", async () => {
+    __setDevnetV22ForTest(false);
+    await launch({ singleTx: true, params: params({ growth: GROWTH }) });
+    expect(findIx(decodeV1Message(splitV1Wire(sent[0]!).message), PROGRAM, 124)).toHaveLength(0);
+    sent = [];
+    __setDevnetV22ForTest(true);
+    await launch({ singleTx: true, params: params({}) });
+    expect(sent.length === 0 || findIx(decodeV1Message(splitV1Wire(sent[0]!).message), PROGRAM, 124).length === 0).toBe(true);
+  });
+
+  it("leverage guard D9: flag ON + growth on a pre-rc23 build (NEXT_PUBLIC_RC23_OPEN_LIMITS=0): the ONE launch tx lands with no tag 124; the real keeper route accepts it", async () => {
+    __setDevnetV22ForTest(true);
+    __setRc23OpenLimitsForTest(false);
+    try {
+      const { outcome } = await launch({ singleTx: true, params: params({ growth: GROWTH, v22: { lotExp: 3, rent: { ...DEFAULT_RENT }, band: bandDefaultsV22(6) } }) });
+      expect(outcome).toEqual({ status: "success" });
+      expect(sent).toHaveLength(1);
+      const d = decodeV1Message(splitV1Wire(sent[0]!).message);
+      expect(findIx(d, PROGRAM, 124)).toHaveLength(0);
+      expect(findIx(d, PROGRAM, IX_TAG_P3.DepositJuniorTranche)).toHaveLength(1);
+      expect(findIx(d, STAKE, STAKE_IX.InitPool)).toHaveLength(1);
+    } finally {
+      __setRc23OpenLimitsForTest(null);
+    }
   });
 
   it("NEGATIVE CONTROL: flag OFF drops the v2.2 params; InitMarket is the plain growth form (4-byte trailer)", async () => {

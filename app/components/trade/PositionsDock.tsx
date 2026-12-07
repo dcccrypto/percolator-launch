@@ -68,7 +68,7 @@ import {
   UNKNOWN_ENTRY_TOOLTIP,
   computePositionInitialMargin,
 } from "@/lib/trading";
-import { isEntryKnown, isExactEntrySource, DERIVED_ENTRY_TOOLTIP, ESTIMATE_LABEL } from "@/lib/entry-price-display";
+import { isEntryKnown, isExactEntrySource } from "@/lib/entry-price-display";
 import {
   adlSideFactor,
   effectiveExposureQ,
@@ -357,7 +357,7 @@ const PositionRow: FC<{ slabAddress: string; wrappedRow?: boolean }> = memo(func
     markPriceE6: currentPriceE6,
     maintenanceMarginBps: maintenanceBps,
     // #2660: `entryPriceE6 > 0n` is always true — on "unknown" it is the mark.
-    hasResolvedEntry: pnlIsKnown,
+    hasResolvedEntry: pnlResult.riskKnown,
     ...(lotExp > 0 ? { formatPrice: (e6: bigint) => formatLotPriceE6(e6, lotExp) } : {}),
   });
   // "5.3% to liq" under a real price only; the "% mgn" / unknown cells stay as they are.
@@ -403,6 +403,7 @@ const PositionRow: FC<{ slabAddress: string; wrappedRow?: boolean }> = memo(func
           effectiveSizeQ: effectiveSize,
           entryE6: entryPriceE6,
           initialMarginBps,
+          ...((((account as { activeLegCount?: number | null }).activeLegCount ?? 1) <= 1 && account.capital > 0n) ? { capital: account.capital } : {}),
           initialMarkE6: currentPriceE6,
           lotExp,
         }
@@ -440,6 +441,12 @@ const PositionRow: FC<{ slabAddress: string; wrappedRow?: boolean }> = memo(func
       {!wrappedRow && engineStale && !oracleStale && (
         <div className="border-b border-[var(--warning)]/20 bg-[var(--warning)]/5 px-4 py-1.5 text-center">
           <span className="text-[9px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">Catching up with the latest prices</span>
+        </div>
+      )}
+      {/* GAP-12: the close the stale price would favour is refused (104) while the price walks to its target: say when it reopens. */}
+      {!wrappedRow && bandCloseBlocked && !engineStale && !oracleStale && !marketIsResolved && (
+        <div data-testid="band-close-on-hold" className="border-b border-[var(--warning)]/20 bg-[var(--warning)]/5 px-4 py-1.5 text-center">
+          <span className="text-[9px] font-medium tracking-[0.04em] text-[var(--text-secondary)]">{catchUpAvailableLine(bandCatchUpMs(bandView), "close")}</span>
         </div>
       )}
       {isNftWrapped && (
@@ -567,9 +574,6 @@ const PositionRow: FC<{ slabAddress: string; wrappedRow?: boolean }> = memo(func
                   <>
                     <div className="flex items-center justify-end gap-1 max-lg:justify-start">
                       {formatPnl(pnlTokens, decimals)} {collateralSymbol}
-                      {pnlResult.isEstimate && (
-                        <span className="text-[9px] font-normal text-[var(--text-dim)]" title={DERIVED_ENTRY_TOOLTIP}>{ESTIMATE_LABEL}</span>
-                      )}
                       {pnlIsCapped && (
                         <InfoIcon tooltip={`Vault + insurance can currently pay up to ${formatTokenAmount(payableCapacity, decimals)} ${collateralSymbol} of profit on this market. Your paper PnL exceeds that — payout may be capped at close, same as any pool-backed perp.`} />
                       )}
@@ -625,7 +629,7 @@ const PositionRow: FC<{ slabAddress: string; wrappedRow?: boolean }> = memo(func
                     onClick={() => { resetPhase(); prewarmClose(closeTarget); setShowCloseModal(true); }}
                     data-testid="position-close"
                     disabled={closeLoading || lpUnderfunded || !hasValidMark || engineStale || bandCloseBlocked || lotGuard !== null || marketIsResolved}
-                    title={!hasValidMark ? "Waiting for price data…" : engineStale ? catchUpAvailableLine(bandCatchUpMs(bandView), "close") : bandCloseBlocked ? V22_COPY.band.catchingUp : lotGuard ?? undefined}
+                    title={!hasValidMark ? "Waiting for price data…" : engineStale || bandCloseBlocked ? catchUpAvailableLine(bandCatchUpMs(bandView), "close") : lotGuard ?? undefined}
                     className="rounded-none border border-[var(--short)]/30 px-3 py-1 text-[9px] font-medium uppercase tracking-[0.1em] text-[var(--short)] transition-colors duration-150 hover:bg-[var(--short)]/8 hover:border-[var(--short)]/50 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Close
@@ -685,6 +689,11 @@ const PositionRow: FC<{ slabAddress: string; wrappedRow?: boolean }> = memo(func
           positionSize={effectiveSize}
           previewUnavailable={!pnlResult.adlKnown}
           entryPrice={pnlIsKnown ? entryPriceE6 : 0n}
+          riskEntryPrice={pnlIsKnown ? riskEntryE6 : 0n}
+          busyOpenFeeAtoms={pnlResult.busyFeePaidAtoms ?? null}
+          fundingPaidAtoms={pnlResult.fundingPaidAtoms ?? null}
+            fundingLoading={pnlResult.fundingLoading === true}
+          holdingFeeExcluded={pnlResult.holdingFeeExcluded}
           currentPrice={currentPriceE6}
           capital={account.capital}
           symbol={symbol}
@@ -696,6 +705,7 @@ const PositionRow: FC<{ slabAddress: string; wrappedRow?: boolean }> = memo(func
           loading={closeLoading}
           error={closeError}
           tradingFeeBps={params?.tradingFeeBps}
+          marketLimits={marketLimits}
           // Defense-in-depth: the row-level Close button above is already
           // disabled on engineStale (with its own correctly-labeled title),
           // but if the modal is somehow already open when engine-staleness

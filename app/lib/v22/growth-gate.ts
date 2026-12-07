@@ -133,3 +133,16 @@ export function growthFillCapQ(p: Omit<GrowthGateParams, "askQ">): bigint | null
   const g = growthGate({ ...p, askQ: closing + room });
   return g.passes ? g.clipQ : g.maxPassingQ;
 }
+
+/**
+ * The part of a bundled deposit that exists only for the growth gate: the margin-like amount that, with the fee the ticket adds on top
+ * (`fundFee`), brings the account's equity to what the gate needs for `askQ` (0 when it passes or the side is closed). The deposit is then
+ * `floor + fundFee` = exactly the gate's `extraEquityNeeded` (which already contains the gate's own fee). Netting the WHOLE ticket fee, not
+ * the gate's share of it, keeps the bundled deposit from overshooting what the Max (bounded at equity + the wallet) assumed, so a submit at
+ * Max stays within the wallet. The order's own margin shortfall is the other side of the max in the ticket.
+ */
+export function growthDepositFloorAtoms(p: Omit<GrowthGateParams, "takerEquity"> & { equityNow: bigint; fundFee: bigint }): bigint {
+  const g = growthGate({ view: p.view, direction: p.direction, takerEffQ: p.takerEffQ, askQ: p.askQ, takerEquity: p.equityNow, quoteFeeBps: p.quoteFeeBps, otherLegsImReq: p.otherLegsImReq });
+  if (g.closed) return 0n;
+  return g.extraEquityNeeded > p.fundFee ? g.extraEquityNeeded - p.fundFee : 0n;
+}

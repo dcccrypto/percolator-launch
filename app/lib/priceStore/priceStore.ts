@@ -39,6 +39,8 @@ import { applyInvert, sanitizePriceE6 } from "@/lib/oraclePrice";
 import { toE6 } from "@/lib/format";
 import { startPerfSpan } from "@/lib/perf/perfTiming";
 import { getWsManager } from "./wsManager";
+import { getPriceWsUrl } from "@/lib/price-ws-url";
+import { markPriceFresh } from "@/lib/price-freshness";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { ensureLotExp, getLotExp, onLotExp } from "@/lib/v22/lot-registry";
 
@@ -85,12 +87,12 @@ export const EMPTY_PRICE_STATE: PriceState = Object.freeze({
  * Still to decide before mainnet: whether this client should carry an HMAC
  * token so it keeps the WS path in production instead of degrading to REST. */
 function getWsUrl(): string {
-  // Only the explicit price-WS URL. Production sets NEXT_PUBLIC_WS_URL to the Railway price-ws
-  // service; the old fallback derived ws(s):// from the retired percolator-api URL, which could
-  // only ever point at a dead host. Unset/empty means "WS disabled" (see wsManager).
-  return process.env.NEXT_PUBLIC_WS_URL ?? "";
+  // Only the explicit price-WS URL: the runtime value from /api/runtime-config, else the build-time
+  // NEXT_PUBLIC_WS_URL (lib/price-ws-url.ts). The old fallback derived ws(s):// from the retired
+  // percolator-api URL, which could only ever point at a dead host. Empty means "WS disabled" (see
+  // wsManager). Resolved per subscribe, not once at module load, so the runtime value is the one used.
+  return getPriceWsUrl();
 }
-const WS_URL = getWsUrl();
 let warnedNoUrl = false;
 
 /* ── Per-slab store entries ── */
@@ -210,12 +212,16 @@ function flushEntry(entry: SlabEntry): void {
     entry.lastLiveTickAt = Date.now();
     const prevHigh = entry.snapshot.high24h;
     const prevLow = entry.snapshot.low24h;
+    // Council GO1106-UX #3: the 24h stats are per TOKEN (GeckoTerminal, setStats24h) while the tick is per LOT
+    // (tokenToLotE6). Folding the per-lot tick in raw made 24H HIGH read 10^lotExp too high ("24H HIGH $35.78" against a
+    // $0.003578 mark on a lot-4 market) while 24H LOW stayed right. Compare in per-token units.
+    const tokenUsd = entry.lotExp === 0 ? tick.usd : tick.usd / 10 ** entry.lotExp;
     applyPatch(entry, {
       price: tick.usd,
       priceUsd: tick.usd,
       priceE6: tick.priceE6,
-      high24h: prevHigh !== null ? Math.max(prevHigh, tick.usd) : prevHigh,
-      low24h: prevLow !== null ? Math.min(prevLow, tick.usd) : prevLow,
+      high24h: prevHigh !== null ? Math.max(prevHigh, tokenUsd) : prevHigh,
+      low24h: prevLow !== null ? Math.min(prevLow, tokenUsd) : prevLow,
       loading: false,
     });
   }
@@ -287,6 +293,8 @@ function handleRawMessage(slab: string, entry: SlabEntry, data: unknown): void {
   const e6 = sanitizePriceE6(tokenToLotE6(applyInvert(rawE6, entry.invert), entry.lotExp));
   if (e6 === 0n) return; // reject corrupt/out-of-band WS prices, same guard as pre-refactor
   const usd = Number(e6) / 1_000_000;
+  // The shared freshness clock (lib/price-freshness.ts): stamped on receipt, not on the rAF flush.
+  markPriceFresh(slab);
 
   if (!entry.pendingTick) {
     entry.pendingSpanFinish = startPerfSpan("price-push-to-paint");
@@ -310,13 +318,14 @@ export function subscribeSlab(slab: string, onStoreChange: () => void): () => vo
   if (!entry.lotKnown) ensureLotExp(slab);
 
   if (!entry.releaseWs) {
-    if (!WS_URL && typeof window !== "undefined" && !warnedNoUrl) {
+    const wsUrl = getWsUrl();
+    if (!wsUrl && typeof window !== "undefined" && !warnedNoUrl) {
       warnedNoUrl = true;
       console.warn(
-        "[priceStore] No WebSocket URL configured — live price streaming disabled, falling back to REST/on-chain seed only. Set NEXT_PUBLIC_WS_URL.",
+        "[priceStore] No WebSocket URL configured — live price streaming disabled, falling back to REST/on-chain seed only. Set PRICE_WS_URL (runtime) or NEXT_PUBLIC_WS_URL (build time).",
       );
     }
-    const manager = getWsManager(WS_URL);
+    const manager = getWsManager(wsUrl);
     entry.releaseWs = manager.subscribeChannel(slab);
     entry.releaseMsg = manager.onMessageForChannel(slab, (data) => handleRawMessage(slab, entry, data));
   }
@@ -453,25 +462,30 @@ export function seedFromDbIfEmpty(slab: string, dbPrice: number, invert: number 
 const LIVE_TICK_STALE_MS = 10_000;
 
 /**
- * Recurring on-chain poll update (PositionsBar's ≤4s freshness floor for
- * markets the WS feed isn't covering). Unlike `seedFromOnChain` (one-shot,
+ * Recurring on-chain update for markets the WS feed isn't covering: SlabProvider on every fresh slab read, and
+ * PositionsBar's ≤4s poll of slabs with an open position. Unlike `seedFromOnChain` (one-shot,
  * only-if-empty), this MAY overwrite an existing price — but never a live
  * one: it applies only when the slab has no live WS tick in the last
  * `LIVE_TICK_STALE_MS`, so a streaming feed always outranks the poll and
  * the flicker-to-stale-price bug `seedFromDbIfEmpty`'s doc describes can't
- * come back through this path.
+ * come back through this path. Returns whether the stored price changed.
  *
  * Expects an already-sanitized post-invert e6 price (callers read
  * `wrapperConfigV17.markEwmaE6` via `sanitizePriceE6`, exactly the value
  * `usePortfolio` publishes as `oraclePriceE6`).
  */
-export function applyOnChainPoll(slab: string, onChainE6: bigint): void {
-  if (onChainE6 <= 0n) return;
+export function applyOnChainPoll(slab: string, onChainE6: bigint): boolean {
+  if (onChainE6 <= 0n) return false;
   const entry = getOrCreateEntry(slab);
-  if (entry.source === "live" && Date.now() - entry.lastLiveTickAt < LIVE_TICK_STALE_MS) return;
+  if (entry.source === "live" && Date.now() - entry.lastLiveTickAt < LIVE_TICK_STALE_MS) return false;
+  const before = entry.snapshot.priceE6;
   const usd = Number(onChainE6) / 1_000_000;
-  if (entry.source === null) entry.source = "seed-onchain";
+  // The chain value now owns the entry: a DB seed's invert / lotExp retro-correction must not rewrite over it.
+  entry.source = "seed-onchain";
   applyPatch(entry, { price: usd, priceUsd: usd, priceE6: onChainE6, loading: false });
+  // A moved on-chain price is a fresh price; an unchanged re-read of a stalled mark is not (lib/price-freshness.ts).
+  if (before !== onChainE6) markPriceFresh(slab);
+  return before !== onChainE6;
 }
 
 /** On-chain oracle fallback — only-if-empty, same semantics as the pre-refactor hook. */

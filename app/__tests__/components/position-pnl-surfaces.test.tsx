@@ -121,7 +121,7 @@ import { PositionsBar } from "@/components/layout/PositionsBar";
 import { ChartPnlBadge } from "@/components/trade/ChartPnlBadge";
 import { PositionsDock } from "@/components/trade/PositionsDock";
 import { computePnlCardStats } from "@/lib/pnl-card";
-import { onChainMarkE6, portfolioPositionPnl, terminalPositionPnl, valueAtMark } from "@/lib/position-pnl";
+import { computePositionPnl, onChainMarkE6, portfolioPositionPnl, terminalPositionPnl, valueAtMark } from "@/lib/position-pnl";
 import { computeEngineLiqPrice } from "@/lib/liquidation-risk";
 import { parseAssetAdlFactors } from "@/lib/v17-adl";
 import { computeMarginCushion } from "@/lib/liquidation-risk";
@@ -175,7 +175,11 @@ const usd = (atoms: bigint | null): string => {
 
 function setup(s: Scenario): { pos: PortfolioPosition } {
   localStorage.clear();
-  if (s.cached > 0n) saveEntryPrice(SLAB, 0, s.cached, undefined, OWNER.toBase58());
+  if (s.cached > 0n) {
+    // r8: the entry counts only for the size it was saved for: the leg's ADL-effective size (the one every surface resolves).
+    const eff = computePositionPnl({ basisQ: s.basis, aBasis: s.aBasis, epochSnap: s.epochSnap ?? 0n, adlFactors: s.factors as never, markE6: s.mark, onChainPnl: 0n, initialMarginBps: 1000n, capital: 0n }).effectiveSize;
+    saveEntryPrice(SLAB, 0, s.cached, undefined, OWNER.toBase58(), eff ?? undefined);
+  }
   h.priceE6 = s.mark;
   h.adlFactors = s.factors;
   h.rawOnChainE6 = s.rawOnChain;
@@ -326,8 +330,8 @@ describe("one position, every surface, one PnL (#3077)", () => {
     // ROE is one number too (raw-basis initial margin: 80 x $99.875 x 10%).
     expect(f.roe.builder).toBe(f.roe.portfolio);
     expect(f.roe.builder).toBe(f.roe.terminal);
-    // ... and it is the engine's ROE: +$5.00 on 40 EFFECTIVE tokens x $99.875 x 10% = $399.50 margin.
-    expect(f.roe.builder).toBeCloseTo(1.25, 1);
+    // ... and it is the return on the position's CAPITAL (M7): +$5.00 on $1,000 = 0.5% (it was on notional / 10 = $399.50 -> 1.25%).
+    expect(f.roe.builder).toBeCloseTo(0.5, 1);
     // NEGATIVE CONTROL: the raw-basis denominator (80 tokens) would read 0.63%.
     expect(f.roe.builder).not.toBeCloseTo(0.63, 1);
   });
@@ -341,14 +345,13 @@ describe("one position, every surface, one PnL (#3077)", () => {
     expectAll(f, "+10.00"); // surfaces still agree with EACH OTHER: the divergence was in the inputs
   });
 
-  it("ADL'd position, DERIVED entry (second device): all surfaces read +5.00, marked as an estimate", () => {
+  it("ADL'd position, DERIVED entry (no saved entry on this device): every surface withholds PnL ('--'), no estimate is shown", () => {
     const f = allFigures({ ...BASE, cached: 0n });
-    expectAll(f, "+5.00");
+    expectAll(f, "--");
     expect(f.pos.entryPriceSource).toBe("derived");
-    expect(f.pos.isEstimate).toBe(true);
-    // The estimate is labelled "est." on the bar chip.
+    expect(f.pos.pnlKnown).toBe(false);
     const { container } = render(<PositionsBar />);
-    expect(container.textContent).toContain("est.");
+    expect(container.textContent).not.toContain("est.");
   });
 
   it("NEGATIVE CONTROL: back-solving over RAW basis (the dock's old bug) prints +2.50, not +5.00", () => {
@@ -395,9 +398,9 @@ describe("one position, every surface, one PnL (#3077)", () => {
     expectAll(f, "+5.00");
   });
 
-  it("INVERTED v17 market, derived entry: the estimate is anchored on the un-reinverted mark on every surface", () => {
+  it("INVERTED v17 market, derived entry: PnL is withheld on every surface (no saved entry)", () => {
     const f = allFigures({ ...BASE, rawOnChain: 100_000_000n, invert: 1, cached: 0n });
-    expectAll(f, "+5.00");
+    expectAll(f, "--");
     expect(f.pos.entryPriceSource).toBe("derived");
   });
 
@@ -441,9 +444,9 @@ describe("one position, every surface, one PnL (#3077)", () => {
     expectAll(f, "+5.00");
   });
 
-  it("a loss reads as a loss everywhere (derived, negative on-chain pnl)", () => {
+  it("no saved entry: PnL is withheld everywhere (never a back-solved figure), whatever the on-chain pnl's sign", () => {
     const f = allFigures({ ...BASE, cached: 0n, onChainPnl: -5_000_000n });
-    expectAll(f, "-5.00");
+    expectAll(f, "--");
   });
 });
 
@@ -594,8 +597,10 @@ describe("dust positions (Discord: a tiny position read \"SOL 0\" in the positio
   it("PnL is valued in one division, as the engine does: 144 atoms, not 0, and its real ROE", () => {
     const v = valueAtMark(dust);
     expect(v.unrealizedPnl).toBe(144n);
-    // Initial margin: 72 x $150 x 10% = 1080 atoms; 144 / 1080 = 13.33%.
-    expect(v.roe).toBeCloseTo(13.33, 1);
+    // M7: on the position's capital (1,000,000 atoms): 144 / 1e6 = 0.0144%. Initial margin (72 x $150 x 10% = 1080 atoms) is the
+    // basis only when the capital is shared by several legs: 144 / 1080 = 13.33%.
+    expect(v.roe).toBeCloseTo(0.01, 2); // the SDK rounds to 2 decimals: 0.0144% -> 0.01
+    expect(valueAtMark({ ...dust, capitalIsPositionMargin: false }).roe).toBeCloseTo(13.33, 1);
   });
 
   it("a loss on the same dust position is negative, not 0", () => {

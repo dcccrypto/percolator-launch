@@ -1,10 +1,11 @@
 "use client";
 
-import { stakePoolsUrl } from "@/lib/stake-pools-url";
-import { STAKE_COPY, cooldownDuration } from "@/lib/stake-copy";
+import { RecoverToStakers } from "@/components/stake/RecoverToStakers";
+import { stakePoolsUrl, markStakeTx } from "@/lib/stake-pools-url";
+import { STAKE_COPY, cooldownDuration, stakeCopy, stakeCoverageCopy } from "@/lib/stake-copy";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useStakeCooldown } from "@/hooks/useStakeCooldown";
-import { useEffect, useId, useState, useCallback, useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useId, useState, useRef, useCallback, useSyncExternalStore, type CSSProperties } from "react";
 import { DEVNET_PROGRAM_IDS } from "@/lib/program-ids";
 import { useWalletCompat, useConnectionCompat } from "@/hooks/useWalletCompat";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
@@ -28,9 +29,10 @@ import type { StakeWithdrawCapView } from "@/lib/v22/stake-pool-value";
 import { useStakeWithdrawByPool } from "@/hooks/useStakeWithdrawByPool";
 import { parseHumanAmount, formatHumanAmount } from "@/lib/parseAmount";
 import { formatTokenAmount } from "@/lib/format";
-import { checkDepositAmount, depositAmountMessage } from "@/lib/deposit-guard";
+import { checkDepositAmount, depositAmountMessage, depositInputMessage } from "@/lib/deposit-guard";
 import { orderStakePools, stakedOrderValue } from "@/lib/stake-pool-order";
 import { subscribeSlab, getSnapshot } from "@/lib/priceStore/priceStore";
+import { tokenUsdOfLotUsd } from "@/lib/v22/lot";
 import { formatMarkPrice } from "@/lib/format";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
@@ -41,6 +43,8 @@ import Link from "next/link";
 import { FeeBreakdown } from "@/components/FeeBreakdown";
 import { ConnectWalletCta } from "@/components/wallet/ConnectWalletCta";
 import { stakeErrorMessage } from "@/lib/earnErrors";
+import { useWalletBalanceRefreshKey } from "@/lib/wallet-balance-invalidation";
+import { GradientText } from "@/components/ui/GradientText";
 
 /* ── Types ── */
 
@@ -54,7 +58,8 @@ interface StakePool {
   mainnetCa?: string;
   /** SPL mint for pool collateral (USDC). Used to query wallet ATA balance. */
   collateralMint?: string;
-  tvl: number;
+  /** null = unknown (#3611: a first-loss pool whose insurance units could not be read); shown as a dash. */
+  tvl: number | null;
   /** null = not tracked (the API has no fee history), never a real 0%. */
   apr: number | null;
   capUsed: number;
@@ -80,7 +85,8 @@ interface UserPosition {
   lpBalanceRaw: bigint;
   /** Decimals of the LP mint — needed to parse partial withdraw amounts */
   lpDecimals: number;
-  estimatedValue: number;
+  /** null = unknown (#3611): neither the chain read nor the API could value the pool; shown as a dash. */
+  estimatedValue: number | null;
   cooldownRemaining: number;
   cooldownTotal: number;
   cooldownElapsed: boolean;
@@ -98,7 +104,8 @@ interface ApiPool {
   name: string;
   symbol: string;
   logoUrl: string | null;
-  tvl: number;
+  /** null for a first-loss pool whose value could not be read (#3611). */
+  tvl: number | null;
   tvlRaw: string;
   poolValue: number;
   apr: number | null;
@@ -142,6 +149,11 @@ function apiPoolToStakePool(p: ApiPool): StakePool {
 
 /* ── Helpers ── */
 
+/** #3611: an unknown value is a dash, never a number. */
+function formatUsdOrDash(n: number | null): string {
+  return n === null ? "—" : formatUsd(n);
+}
+
 function formatUsd(n: number): string {
   if (n >= 1_000_000_000) return `$${(n / 1_000_000_000).toFixed(1)}B`;
   if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`;
@@ -182,7 +194,11 @@ function LivePoolPrice({
 }) {
   const subscribe = useCallback((cb: () => void) => subscribeSlab(slab, cb), [slab]);
   const getSnap = useCallback(() => getSnapshot(slab).priceUsd, [slab]);
-  const priceUsd = useSyncExternalStore(subscribe, getSnap, () => null);
+  const lotPriceUsd = useSyncExternalStore(subscribe, getSnap, () => null);
+  // Council GO1106-UX #3 (LP/Creator): "'Percolator $35.83' against a market price of $0.003583 (10,000x)". The store
+  // price is per LOT on a v2.2 lot market; show it per token like /markets (LiveRowPrice) and the trade header.
+  const lotExp = useSyncExternalStore(subscribe, useCallback(() => getSnapshot(slab).lotExp ?? 0, [slab]), () => 0);
+  const priceUsd = lotPriceUsd == null ? null : tokenUsdOfLotUsd(lotPriceUsd, lotExp);
   return (
     <span className={className} style={style}>
       {formatMarkPrice(priceUsd)}
@@ -259,7 +275,8 @@ async function fetchPoolPosition(
     // fall back to the API snapshot below
   }
   // v2.2 first-loss pool: the stake is worth its share of vault + deployed insurance, read fresh. Unreadable units
-  // leave the base null so the valuation falls back to the API snapshot (whose TVL already includes deployed).
+  // leave the base null so the valuation falls back to the API snapshot, whose first-loss TVL includes deployed or is
+  // null when the API could not read it either (#3611); then the value is unknown (a dash), never vault-only.
   let withdrawCap: StakeWithdrawCapView | null = null;
   if (isDevnetV22Enabled() && pool.stakeKind === "first-loss") {
     const vaultTokenAtoms = chainVaultAtoms;
@@ -268,7 +285,7 @@ async function fetchPoolPosition(
       const [unitsKey] = deriveInsuranceUnitsV22(decodeStakePoolV5(poolInfo.data).percolatorProgram, slabPk);
       const unitsInfo = await connection.getAccountInfo(unitsKey);
       const unitsBytes = unitsInfo ? new Uint8Array(unitsInfo.data) : null;
-      // The units snapshot is stale-high after a loss: clamp to the live free reading read from the market (AUD-FC-B3).
+      // The units snapshot lags the market both ways (high after a loss, AUD-FC-B3; low after growth): price at the live free reading read from the market.
       const marketInfo = await connection.getAccountInfo(slabPk);
       const liveFree = liveFreeInsuranceAtoms(marketInfo ? new Uint8Array(marketInfo.data) : null);
       chainVaultAtoms = stakePoolValueView(poolInfo.data, unitsBytes, liveFree)?.totalAtoms ?? null;
@@ -306,9 +323,11 @@ async function fetchPoolPosition(
       const currentSlot = BigInt(await connection.getSlot());
       const slotsElapsed = currentSlot - userDepositSlot;
       const cooldownTotal = BigInt(pool.cooldownSlots);
-      if (slotsElapsed < cooldownTotal) {
+      // The program's boundary is exclusive: a withdrawal needs `slot > last_deposit_slot + cooldown_slots` (percolator-stake GH#268),
+      // so the exact boundary slot is still cooling down (product review S-12).
+      if (slotsElapsed <= cooldownTotal) {
         cooldownElapsed = false;
-        cooldownRemaining = Number(cooldownTotal - slotsElapsed);
+        cooldownRemaining = Number(cooldownTotal - slotsElapsed + 1n);
       }
     } catch {
       cooldownElapsed = false;
@@ -344,19 +363,34 @@ const withdrawCapLine = (cap: StakeWithdrawCapView): string => V22_COPY.stake.wi
 function StakeHeader({
   pools,
   totalUserDeposited,
+  depositsUnknown = false,
   loading,
+  loadError = false,
+  onRetry,
 }: {
   pools: StakePool[];
   totalUserDeposited: number | null;
+  /** #3611: a position's value can't be read (its pool has no TVL and its own units read failed): a dash, not "…". */
+  depositsUnknown?: boolean;
   loading: boolean;
+  /** Council r4 N5: the pools fetch failed with nothing loaded. On v2.2 the header says so (with a retry) rather than
+   *  guessing a pool kind: the legacy v1 intro it fell back to describes a pool that is not on offer. */
+  loadError?: boolean;
+  onRetry?: () => void;
 }) {
   const { connected } = useWalletCompat();
-  const totalStaked = pools.reduce((s, p) => s + p.tvl, 0);
+  // The full fee split is reference material: the intro says what staking does, the split opens on request.
+  const [splitOpen, setSplitOpen] = useState(false);
+  // #3611: one pool the API could not value makes the total unknown (a dash), not an under-count.
+  const totalStaked = pools.some((p) => p.tvl === null) ? null : pools.reduce((s, p) => s + (p.tvl ?? 0), 0);
   const activePools = pools.length;
   // Only first-loss pools are insurance staking; any fee-only / legacy pool keeps the "Fee staking" name.
   const insuranceOnly = isInsuranceOnly(pools);
   // v2.2 pools carry a kind: the close-out rule (not "fees while the market runs") is what a fee-only staker is told.
   const v22Pools = pools.some((p) => p.stakeKind !== undefined);
+  // The fee split's "Stakers earn nothing while the market runs" row is true only when EVERY listed pool is fee-only: a
+  // first-loss pool beside them is paid the insurance leg (tag 87), so a mixed page keeps the paid-share row.
+  const allFeeOnly = pools.length > 0 && pools.every((p) => p.stakeKind === "fee-only");
   // Over the pools that report one; null when none does (not tracked), shown as "—", not "0%".
   const aprs = pools.map((p) => p.apr).filter((a): a is number => a !== null);
   const avgApr = aprs.length > 0 ? aprs.reduce((s, a) => s + a, 0) / aprs.length : null;
@@ -365,13 +399,13 @@ function StakeHeader({
     !connected
       ? "—"
       : totalUserDeposited === null
-        ? "…"
+        ? depositsUnknown ? "—" : "…"
         : totalUserDeposited > 0
           ? formatUsd(totalUserDeposited)
           : "$—";
 
   const stats: { label: string; value: string; muted?: boolean }[] = [
-    { label: "Total Staked", value: loading ? "…" : formatUsd(totalStaked) },
+    { label: "Total Staked", value: loading ? "…" : formatUsdOrDash(totalStaked), muted: !loading && totalStaked === null },
     { label: "Your Deposits", value: yourDeposits, muted: !connected || totalUserDeposited === null || (totalUserDeposited ?? 0) <= 0 },
     { label: "Active Pools", value: loading ? "…" : String(activePools) },
     { label: "Avg APR", value: avgApr === null ? "—" : `${avgApr.toFixed(1)}%`, muted: avgApr === null || avgApr <= 0 },
@@ -382,68 +416,106 @@ function StakeHeader({
       {/* Background grid fade — same idiom as EarnHeader */}
       <div className="absolute inset-x-0 top-0 h-48 bg-grid pointer-events-none" />
 
-      <div className="relative mx-auto max-w-6xl px-4 pt-10 pb-6">
-        <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.25em] text-[var(--accent)]/60">
-          // insurance stake
-        </div>
-
-        <h1
-          className="text-2xl font-medium tracking-[-0.01em] text-[var(--text)]"
-          style={{ fontFamily: "var(--font-display)" }}
-        >
-          {insuranceOnly ? (
-            <span data-testid="stake-title-insurance"><span className="font-normal text-[var(--text-secondary)]">Insurance </span>staking</span>
-          ) : (
-            <><span className="font-normal text-[var(--text-secondary)]">Fee </span>staking</>
-          )}
-        </h1>
-        {insuranceOnly ? (
-          <p className="mt-2 max-w-lg text-[13px] text-[var(--text-secondary)]" data-testid="stake-intro-insurance">{V22_COPY.stake.insuranceIntro}</p>
-        ) : v22Pools ? (
-          <p className="mt-2 max-w-lg text-[13px] text-[var(--text-secondary)]" data-testid="stake-intro-feeonly">{V22_COPY.stake.closeOut.feeOnly}</p>
-        ) : (
-        <p className="mt-2 max-w-lg text-[13px] text-[var(--text-secondary)]">
-          Stake into a market&apos;s pool to receive a share of that market&apos;s trading fees —
-          fully on-chain and transparent.
-        </p>
-        )}
-        {/* E2E B4 (2026-09-30): stakers ARE paid. The insurance fee leg accrues to the wrapper's
-            insurance reserve and the keeper (b004a0c) pushes it into the bound stake pool:
-            wrapper tag 87 WithdrawInsuranceReserveToStake -> stake tag 12 AccrueFees, which takes
-            insurance pools (pool_mode 0; see lib/pre-resolve.ts decideStakeLeg). Measured: stakers
-            C3 +5.86 USDC, U3 +7.01 USDC. The old zero-yield caption was false. */}
-        {!insuranceOnly && !v22Pools && (
-        <p className="mt-1.5 max-w-lg text-[11px] text-[var(--text-muted)]">
-          Stakers are paid the insurance share of every trading fee, moved into the stake pool
-          automatically. The pool admin can move staked funds into the market&apos;s insurance
-          fund, where trading losses can use them, so your stake can lose value. This has not
-          happened so far.
-        </p>
-        )}
-        {/* The 0% above reads as an oversight without the other shares beside
-            it — "16% to insurance" is the number it gets mistaken for. #2565. */}
-        <div className="mt-3 max-w-lg border border-[var(--border)] bg-[var(--panel-bg)] p-3">
-          <FeeBreakdown highlight="staker" showStaker />
-        </div>
-
-        {/* Stats strip */}
-        <div
-          className="mt-5 grid grid-cols-2 gap-px border border-[var(--border)] bg-[var(--border)] sm:grid-cols-4"
-          aria-label="Fee staking statistics"
-        >
-          {stats.map((s) => (
-            <div key={s.label} className="min-w-0 bg-[var(--panel-bg)] p-4 sm:p-5">
-              <div className="mb-1 truncate text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)]">
-                {s.label}
-              </div>
-              <div
-                className={`truncate text-2xl font-bold tabular-nums ${s.muted ? "text-[var(--text-muted)]" : "text-[var(--text)]"}`}
-                style={{ fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums" }}
-              >
-                {s.value}
-              </div>
+      {/* Same width and gutters as the pool table below, so the header spans the page with it. */}
+      <div className="relative mx-auto max-w-[1400px] px-4 pt-10 pb-6 lg:px-6">
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,48rem)] xl:items-end xl:gap-10">
+          <div className="min-w-0">
+            <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.25em] text-[var(--accent)]/60">
+              // staking
             </div>
-          ))}
+
+            {/* First word plain, "staking" in the landing headline's gradient (as Earn's title). */}
+            <h1
+              className="text-2xl font-medium tracking-[-0.01em] text-[var(--text)]"
+              style={{ fontFamily: "var(--font-display)" }}
+            >
+              {insuranceOnly ? (
+                <span data-testid="stake-title-insurance">
+                  Insurance{" "}
+                  <GradientText variant="headline">staking</GradientText>
+                </span>
+              ) : (
+                <>
+                  Fee{" "}
+                  <GradientText variant="headline">staking</GradientText>
+                </>
+              )}
+            </h1>
+            {insuranceOnly ? (
+              <p className="mt-2 max-w-[68ch] text-[14px] leading-relaxed text-[var(--text-secondary)] xl:max-w-none" data-testid="stake-intro-insurance">{V22_COPY.stake.insuranceIntro}</p>
+            ) : v22Pools ? (
+              <p className="mt-2 max-w-[68ch] text-[14px] leading-relaxed text-[var(--text-secondary)] xl:max-w-none" data-testid="stake-intro-feeonly">{V22_COPY.stake.closeOut.feeOnly}</p>
+            ) : isDevnetV22Enabled() && pools.length === 0 ? (
+              // v2.2 and no pool known yet (still loading, empty, or the read failed): never the legacy v1 intro.
+              loadError ? (
+                <p role="alert" className="mt-2 max-w-[68ch] text-[14px] leading-relaxed text-[var(--text-secondary)] xl:max-w-none" data-testid="stake-intro-error">
+                  Couldn&apos;t load the staking pools, so what a pool pays and risks can&apos;t be shown yet.{" "}
+                  <button type="button" onClick={onRetry} className="text-[var(--accent-text)] underline decoration-dotted underline-offset-4 hover:text-[var(--text)]">
+                    Try again
+                  </button>
+                </p>
+              ) : null
+            ) : (
+              <p className="mt-2 max-w-[68ch] text-[14px] leading-relaxed text-[var(--text-secondary)] xl:max-w-none" data-testid="stake-intro-legacy">
+                Stake into a market&apos;s pool to receive a share of that market&apos;s trading fees —
+                fully on-chain and transparent.{" "}
+                {/* Always visible (the fee split and Risk notice start closed): staked funds can cover losses. */}
+                <span data-testid="stake-loss-line">
+                  The pool admin can move staked funds into the market&apos;s insurance fund, where trading losses
+                  can use them, so your stake can lose value. This has not happened so far.
+                </span>
+              </p>
+            )}
+            <button
+              type="button"
+              data-testid="stake-fee-split-toggle"
+              aria-expanded={splitOpen}
+              aria-controls="stake-fee-split"
+              onClick={() => setSplitOpen((o) => !o)}
+              className="mt-2 inline-flex min-h-[44px] items-center gap-1.5 text-[12px] text-[var(--accent-text)] underline decoration-dotted underline-offset-4 hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:min-h-0 sm:py-1"
+            >
+              Where does each trading fee go?
+              <span aria-hidden="true" className={`transition-transform duration-150 ${splitOpen ? "rotate-180" : ""}`}>▾</span>
+            </button>
+          </div>
+
+          {/* Stats strip */}
+          <div
+            className="grid grid-cols-2 gap-px border border-[var(--border)] bg-[var(--border)] sm:grid-cols-4"
+            aria-label="Fee staking statistics"
+          >
+            {stats.map((s) => (
+              <div key={s.label} className="min-w-0 bg-[var(--panel-bg)] p-4 sm:p-5">
+                <div className="mb-1 truncate text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)]">
+                  {s.label}
+                </div>
+                <div
+                  className={`truncate text-2xl font-bold tabular-nums ${s.muted ? "text-[var(--text-muted)]" : "text-[var(--text)]"}`}
+                  style={{ fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums" }}
+                >
+                  {s.value}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div id="stake-fee-split" data-testid="stake-fee-split" hidden={!splitOpen} className="mt-4 max-w-3xl border border-[var(--border)] bg-[var(--panel-bg)] p-3">
+          {/* E2E B4 (2026-09-30): stakers ARE paid. The insurance fee leg accrues to the wrapper's
+              insurance reserve and the keeper (b004a0c) pushes it into the bound stake pool:
+              wrapper tag 87 WithdrawInsuranceReserveToStake -> stake tag 12 AccrueFees, which takes
+              insurance pools (pool_mode 0; see lib/pre-resolve.ts decideStakeLeg). Measured: stakers
+              C3 +5.86 USDC, U3 +7.01 USDC. The old zero-yield caption was false. */}
+          {!insuranceOnly && !v22Pools && !isDevnetV22Enabled() && (
+            <p className="mb-2 text-[11px] text-[var(--text-secondary)]">
+              Stakers are paid the insurance share of every trading fee, moved into the stake pool
+              automatically.
+            </p>
+          )}
+          {/* The 0% above reads as an oversight without the other shares beside
+              it — "16% to insurance" is the number it gets mistaken for. #2565. */}
+          {/* Same condition as the fee-only intro above: its Stakers row must not contradict it. */}
+          <FeeBreakdown highlight="staker" showStaker stakersFeeOnly={allFeeOnly} />
         </div>
       </div>
     </div>
@@ -514,7 +586,7 @@ function PositionCard({
           <div>
             <div className="text-[9px] uppercase tracking-[0.15em] text-[var(--text-secondary)]">Est. Value</div>
             <div className="text-sm font-mono tabular-nums text-[var(--text)]">
-              {formatUsd(position.estimatedValue)}
+              {formatUsdOrDash(position.estimatedValue)}
             </div>
           </div>
         </div>
@@ -542,6 +614,9 @@ function PositionCard({
         {withdrawError && !txStatus && (
           <p data-testid="stake-error" data-kind="withdraw" className="text-[11px] text-[var(--short)]">{withdrawError}</p>
         )}
+
+        {/* A settled market: recover its insurance to stakers first (stake tag 29, anyone), then Withdraw. Renders nothing on a live pool. */}
+        <RecoverToStakers slabAddress={position.slabAddress} canAct />
 
         {/* Action buttons */}
         <div className="space-y-2">
@@ -669,6 +744,7 @@ function DepositWidget({
   setSelectedPool,
   mode,
   setMode,
+  positionRefreshKey,
 }: {
   pools: StakePool[];
   onTxSuccess?: () => void;
@@ -680,6 +756,7 @@ function DepositWidget({
   setSelectedPool: (poolId: string) => void;
   mode: "deposit" | "withdraw";
   setMode: (mode: "deposit" | "withdraw") => void;
+  positionRefreshKey: number;
 }) {
   const { connected, publicKey } = useWalletCompat();
   const { connection } = useConnectionCompat();
@@ -702,6 +779,7 @@ function DepositWidget({
   // The key whose balance could not be read (#2706): unknown, not "no balance".
   const [withdrawErrorKey, setWithdrawErrorKey] = useState<string | null>(null);
   const [withdrawReading, setWithdrawReading] = useState(false);
+  const withdrawReadKeyRef = useRef<string | null>(null);
   const withdrawPosition = withdrawRead !== null && withdrawRead.key === withdrawKey ? withdrawRead.position : null;
   const withdrawPositionError = withdrawKey !== null && withdrawErrorKey === withdrawKey;
   // Loading while a read runs, and for a selected pair that hasn't been read yet.
@@ -721,6 +799,8 @@ function DepositWidget({
   }
   const depositStatus = depositRaw === null ? "empty" : checkDepositAmount(depositRaw, walletBalanceRaw);
   const depositAmountError = depositAmountMessage(depositStatus, walletBalanceRaw, balanceDecimals, "USDC");
+  // A box value the deposit can't use ("1e3", "1,5", too many decimals) used to leave the button dead with no reason.
+  const depositInputError = depositInputMessage(amount, balanceDecimals);
   const withdrawAmountNum = parseFloat(withdrawAmount) || 0;
   // handleWithdraw refuses more than the staked balance; say so here instead of a button that does nothing.
   // Never throws (extra decimals would make parseHumanAmount throw mid-render).
@@ -741,6 +821,9 @@ function DepositWidget({
   // Devnet v2.2 (flag-gated): a stake-v5 first-loss pool gets the consent deposit instead of the plain form.
   // `firstLoss.pool` is null with the flag off and for every other pool, so nothing changes there.
   const firstLoss = useStakeFirstLoss(pool?.slabAddress ?? "", pool?.collateralMint ?? "");
+  // #3607: the API already knows the pool's kind. A first-loss pool never gets the plain form (its 9-byte deposit is
+  // refused with 33 ConsentRequired), even while its own account is still being read or that read failed.
+  const apiFirstLoss = isDevnetV22Enabled() && pool?.stakeKind === "first-loss";
 
   // Withdraw for the currently SELECTED pool — same tx builder YourPositionPanel
   // uses, just parameterized by whichever pool is picked in the dropdown here
@@ -769,7 +852,9 @@ function DepositWidget({
     setWithdrawTxStatus(null);
   }, [selectedPool, mode]);
 
-  // Fetch real SPL token balance for the selected pool's collateral mint
+  // Fetch real SPL token balance for the selected pool's collateral mint, again after any stake
+  // deposit or withdraw (here or PositionCard's Withdraw All), which changes it.
+  const walletBalanceKey = useWalletBalanceRefreshKey();
   useEffect(() => {
     if (!publicKey || !pool?.collateralMint) { setWalletBalanceRaw(null); return; }
     let cancelled = false;
@@ -785,7 +870,7 @@ function DepositWidget({
       } catch { if (!cancelled) setWalletBalanceRaw(null); }
     })();
     return () => { cancelled = true; };
-  }, [publicKey, pool?.collateralMint, connection]);
+  }, [publicKey, pool?.collateralMint, connection, walletBalanceKey]);
 
   // Fetch the selected pool's staked-LP position for the Withdraw tab. Reuses
   // fetchPoolPosition — the exact same on-chain detection the multi-pool scan
@@ -793,6 +878,7 @@ function DepositWidget({
   // currently-selected pool instead of scanning all pools for the first match.
   useEffect(() => {
     if (!connected || !publicKey || !pool?.slabAddress) {
+      withdrawReadKeyRef.current = null;
       setWithdrawRead(null);
       setWithdrawReading(false);
       setWithdrawErrorKey(null);
@@ -800,7 +886,8 @@ function DepositWidget({
     }
     let cancelled = false;
     const readKey = `${publicKey.toBase58()}:${pool.slabAddress}`;
-    setWithdrawReading(true);
+    // A re-read of a pair already on screen (the 30 s recovery refresh) is silent: no "Checking…" flash.
+    if (withdrawReadKeyRef.current !== readKey) setWithdrawReading(true);
     setWithdrawErrorKey(null);
     (async () => {
       try {
@@ -811,12 +898,16 @@ function DepositWidget({
           ?? DEVNET_PROGRAM_IDS.stake
         );
         const found = await fetchPoolPosition(pool, publicKey, connection, stakeProgramId);
-        if (!cancelled) setWithdrawRead({ key: readKey, position: found });
+        if (!cancelled) {
+          withdrawReadKeyRef.current = readKey;
+          setWithdrawRead({ key: readKey, position: found });
+        }
       } catch (err) {
         // fetchPoolPosition throws only when the pool could not be read; a confirmed
         // "no position" resolves to null. So this is unknown, not empty.
         console.error("[DepositWidget] Failed to fetch withdraw position:", err);
         if (!cancelled) {
+          withdrawReadKeyRef.current = null;
           setWithdrawRead(null);
           setWithdrawErrorKey(readKey);
         }
@@ -825,7 +916,7 @@ function DepositWidget({
       }
     })();
     return () => { cancelled = true; };
-  }, [connected, publicKey, pool, connection, withdrawRefreshKey]);
+  }, [connected, publicKey, pool, connection, withdrawRefreshKey, positionRefreshKey]);
 
   // Human-readable balance (null = unknown / not fetched)
   const walletBalance: number | null = walletBalanceRaw !== null
@@ -836,9 +927,13 @@ function DepositWidget({
   // When pool is empty (first depositor), LP tokens = deposit amount (1:1 ratio).
   // totalLpSupply from API is raw (6 decimals), so divide to get human-readable.
   const lpSupplyHuman = pool ? pool.totalLpSupply / 1e6 : 0;
+  // prog#627 family: LP outstanding at a zero pool value is not a first deposit -- the stake
+  // program refuses it (math.rs: supply > 0, value 0 -> None), so the estimate is 0, not 1:1.
   const lpEstimate = pool
-    ? pool.vaultBalance > 0 && lpSupplyHuman > 0
-      ? (amountNum / pool.vaultBalance) * lpSupplyHuman
+    ? lpSupplyHuman > 0
+      ? pool.vaultBalance > 0
+        ? (amountNum / pool.vaultBalance) * lpSupplyHuman
+        : 0
       : amountNum // First depositor: 1:1 ratio
     : 0;
 
@@ -846,6 +941,8 @@ function DepositWidget({
 
   const handleDeposit = useCallback(async () => {
     if (!pool || depositLoading) return;
+    // #3607: never the 9-byte deposit to a pool the API marks first-loss (the plain form is not rendered for it either).
+    if (apiFirstLoss) return;
     setTxStatus(null);
     try {
       // Use string-based BigInt parsing to avoid float precision loss at large amounts.
@@ -868,7 +965,7 @@ function DepositWidget({
       const msg = stakeErrorMessage(e); // #26: never raw chain text
       setTxStatus({ type: "error", msg });
     }
-  }, [pool, amount, balanceDecimals, walletBalanceRaw, deposit, depositLoading, onTxSuccess]);
+  }, [pool, apiFirstLoss, amount, balanceDecimals, walletBalanceRaw, deposit, depositLoading, onTxSuccess]);
 
   const handleWithdraw = useCallback(async () => {
     if (!pool || !withdrawPosition || withdrawLoading) return;
@@ -949,11 +1046,13 @@ function DepositWidget({
           )}
         </div>
 
-        {mode === "deposit" && firstLoss.pool ? (
+        {mode === "deposit" && (firstLoss.pool || apiFirstLoss) ? (
           <FirstLossDeposit
             slabAddress={pool?.slabAddress ?? ""}
             collateralMint={pool?.collateralMint ?? ""}
             decimals={balanceDecimals}
+            state={firstLoss}
+            expected={apiFirstLoss}
             deployedUsd={pool?.deployedValue}
             onDone={() => { setWithdrawRefreshKey((k) => k + 1); onTxSuccess?.(); }}
           />
@@ -978,13 +1077,13 @@ function DepositWidget({
               <div className="flex gap-2">
                 <input
                   id={`${fieldId}-deposit`}
-                  type="number"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
                   data-testid="stake-deposit-input"
                   value={amount}
                   onChange={(e) => { setAmount(e.target.value); setTxStatus(null); }}
                   placeholder="0.00"
-                  min="0"
-                  step="any"
                   className="flex-1 border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2.5 text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none transition-colors focus:border-[var(--accent)]/50 tabular-nums"
                   style={{ fontFamily: "var(--font-mono)" }}
                 />
@@ -1020,6 +1119,11 @@ function DepositWidget({
               )}
             </div>
 
+            {depositInputError && (
+              <p role="alert" data-testid="stake-deposit-input-error" className="text-[11px] text-[var(--short)]">
+                {depositInputError}
+              </p>
+            )}
             {depositStatus === "exceeds" && (
               <p role="alert" data-testid="stake-deposit-amount-error" className="text-[11px] text-[var(--short)]">
                 {depositAmountError}
@@ -1074,10 +1178,10 @@ function DepositWidget({
             ) : (
               <button
                 data-testid="stake-deposit-submit"
-                disabled={amountNum <= 0 || depositLoading || depositStatus === "exceeds"}
+                disabled={amountNum <= 0 || depositLoading || depositStatus === "exceeds" || depositInputError !== null || depositStatus === "empty"}
                 onClick={handleDeposit}
                 className={`w-full rounded-sm py-3 text-[12px] font-semibold uppercase tracking-[0.1em] transition-all duration-200 ${
-                  amountNum > 0 && !depositLoading && depositStatus !== "exceeds"
+                  amountNum > 0 && !depositLoading && depositStatus !== "exceeds" && depositInputError === null && depositStatus !== "empty"
                     ? "border border-[var(--accent)]/50 bg-[var(--accent)]/[0.10] text-[var(--accent-text)] hover:border-[var(--accent)] hover:bg-[var(--accent)]/[0.18]"
                     : "border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] cursor-not-allowed"
                 }`}
@@ -1270,7 +1374,7 @@ function PoolRow({
   positionsPending?: boolean;
 }) {
   const yourStake = position
-    ? formatUsd(position.estimatedValue)
+    ? formatUsdOrDash(position.estimatedValue)
     : connected
       ? positionsPending ? "…" : "$—"
       : "—";
@@ -1287,6 +1391,9 @@ function PoolRow({
       {/* Pool / market — symbol links to the market's chart; the rest of the row selects the pool to stake */}
       <div className="flex min-w-0 items-center gap-2">
         <MarketLogo mainnetCa={pool.mainnetCa} logoUrl={pool.logoUrl} symbol={pool.symbol} pixelOverride={22} decorative />
+        {/* Below md the name and its notes stack, so a note ("Deployed to insurance: $0.00") can't push the name out and
+            run over the TVL cell; from md up they sit on one line as before. */}
+        <div data-testid="pool-name-cell" className="flex min-w-0 flex-1 flex-col md:flex-row md:items-center md:gap-2">
         <Link
           href={`/trade/${pool.slabAddress}`}
           onClick={(e) => e.stopPropagation()}
@@ -1296,13 +1403,14 @@ function PoolRow({
           {pool.symbol}
         </Link>
         {pool.stakeKind === "first-loss" && (
-          <span className="shrink-0 text-[10px] text-[var(--text-dim)]" data-testid="pool-deployed" title={V22_COPY.stake.insuranceStaking}>
+          <span className="min-w-0 break-words text-[10px] leading-tight text-[var(--text-dim)] md:shrink-0" data-testid="pool-deployed" title={V22_COPY.stake.insuranceStaking}>
             {pool.deployedValue === null || pool.deployedValue === undefined ? V22_COPY.stake.deployedUnknown : V22_COPY.stake.deployed(formatUsd(pool.deployedValue))}
           </span>
         )}
         {(pool.unclaimedValue ?? 0) > 0 && (
-          <span className="shrink-0 text-[10px] text-[var(--text-dim)]" data-testid="pool-unclaimed">{V22_COPY.stake.unclaimed(formatUsd(pool.unclaimedValue as number))}</span>
+          <span className="min-w-0 break-words text-[10px] leading-tight text-[var(--text-dim)] md:shrink-0" data-testid="pool-unclaimed">{V22_COPY.stake.unclaimed(formatUsd(pool.unclaimedValue as number))}</span>
         )}
+        </div>
       </div>
 
       {/* Clicks bubble to the row's onClick. */}
@@ -1311,7 +1419,7 @@ function PoolRow({
 
         {/* TVL */}
         <span className="text-right text-[12px] tabular-nums text-[var(--text)]" style={{ fontFamily: "var(--font-mono)" }}>
-          {formatUsd(pool.tvl)}
+          {formatUsdOrDash(pool.tvl)}
         </span>
 
         {/* Cooldown */}
@@ -1513,10 +1621,10 @@ function SidebarStep({ num, title, desc }: { num: number; title: string; desc: s
   );
 }
 
-function CoverageItem({ icon, label, description }: { icon: string; label: string; description: string }) {
+function CoverageItem({ label, description }: { label: string; description: string }) {
   return (
-    <div className="flex items-start gap-2">
-      <span aria-hidden="true" className="mt-0.5 text-xs">{icon}</span>
+    <div className="flex items-start gap-2.5">
+      <span aria-hidden="true" className="mt-[5px] h-1.5 w-1.5 shrink-0 bg-[var(--accent)]" />
       <div>
         <div className="text-[12px] font-medium text-[var(--text)]">{label}</div>
         <div className="text-[11px] text-[var(--text-secondary)]">{description}</div>
@@ -1525,46 +1633,87 @@ function CoverageItem({ icon, label, description }: { icon: string; label: strin
   );
 }
 
-/* Slim secondary strip — explanatory content kept BELOW the functional
-   table+rail, as a row of small cards (mirrors EarnVaultView's info strip). */
+/* Secondary info below the functional table+rail: one row each, closed until asked for, one open at
+   a time (same pattern as the Earn vaults tab). */
+type StakeInfoKey = "how" | "backs" | "risk";
+
 function StakeSidebar() {
+  const [open, setOpen] = useState<StakeInfoKey | null>(null);
+  const toggle = (key: StakeInfoKey) => setOpen((cur) => (cur === key ? null : key));
+  const copy = stakeCopy();
+  const coverage = stakeCoverageCopy();
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-      {/* What staking backs */}
-      <div className="border border-[var(--border)] bg-[var(--panel-bg)] p-4 hud-corners">
-        <div className="mb-3 flex items-center gap-2">
-          <span aria-hidden="true" className="text-xs">🛡️</span>
-          <h3 className="text-[12px] font-medium text-[var(--text)]" style={{ fontFamily: "var(--font-display)" }}>
-            If the pool admin moves stake into insurance
-          </h3>
+    <div data-testid="stake-info" className="divide-y divide-[var(--border)] border border-[var(--border)] bg-[var(--panel-bg)]">
+      <StakeInfoRow id="how" title="How it works" open={open === "how"} onToggle={toggle}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <SidebarStep num={1} title="Deposit" desc="Stake USDC into a market's insurance pool" />
+          <SidebarStep num={2} title="Back the fund" desc={copy.backStep} />
+          <SidebarStep num={3} title="Withdraw" desc={copy.sidebar} />
         </div>
-        <div className="space-y-2">
-          <CoverageItem icon="⚡" label="Liquidation Shortfall" description="Moved stake can cover losses when liquidations don't fully cover a position" />
-          <CoverageItem icon="🔄" label="Socialized Loss Buffer" description="Absorbs bad debt before it reaches the market's liquidity and Earn deposits" />
-          <CoverageItem icon="🏗️" label="Protocol Solvency" description="Pre-funds the market's insurance fund via an admin flush" />
-        </div>
-      </div>
+      </StakeInfoRow>
 
-      {/* How staking works */}
-      <div className="border border-[var(--border)] bg-[var(--panel-bg)] p-4 hud-corners">
-        <h3 className="mb-3 text-[12px] font-medium text-[var(--text)]" style={{ fontFamily: "var(--font-display)" }}>
-          How It Works
-        </h3>
-        <div className="space-y-2">
-          <SidebarStep num={1} title="Deposit" desc="Stake sim-USDC into a market's insurance pool" />
-          <SidebarStep num={2} title="Back the fund" desc={STAKE_COPY.backStep} />
-          <SidebarStep num={3} title="Withdraw" desc={STAKE_COPY.sidebar} />
+      <StakeInfoRow id="backs" title={coverage.title} open={open === "backs"} onToggle={toggle}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {coverage.items.map((it) => (
+            <CoverageItem key={it.label} label={it.label} description={it.description} />
+          ))}
         </div>
-      </div>
+      </StakeInfoRow>
 
-      {/* Risk notice */}
-      <div className="border border-[var(--border)] bg-[var(--panel-bg)] p-4 hud-corners">
-        <div className="mb-2 text-[10px] uppercase tracking-[0.15em] text-[var(--warning)]">⚠ Risk Notice</div>
-        <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-          <Tooltip text={STAKE_COPY.risk.leadTip}><span className="underline decoration-dotted underline-offset-2">{STAKE_COPY.risk.lead}</span></Tooltip>{" "}
-          <Tooltip text={STAKE_COPY.risk.flushTip}><span className="underline decoration-dotted underline-offset-2">{STAKE_COPY.risk.flush}</span></Tooltip>{" "}
-          {STAKE_COPY.risk.tail}
+      <StakeInfoRow id="risk" title="Risk notice" warning open={open === "risk"} onToggle={toggle}>
+        <p className="max-w-[90ch] text-[11px] leading-relaxed text-[var(--text-secondary)]">
+          <Tooltip text={copy.risk.leadTip}><span className="underline decoration-dotted underline-offset-2">{copy.risk.lead}</span></Tooltip>{" "}
+          <Tooltip text={copy.risk.flushTip}><span className="underline decoration-dotted underline-offset-2">{copy.risk.flush}</span></Tooltip>{" "}
+          {copy.risk.tail}
         </p>
+      </StakeInfoRow>
+    </div>
+  );
+}
+
+function StakeInfoRow({
+  id,
+  title,
+  open,
+  onToggle,
+  warning = false,
+  children,
+}: {
+  id: StakeInfoKey;
+  title: string;
+  open: boolean;
+  onToggle: (key: StakeInfoKey) => void;
+  warning?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <h3 className="text-[12px] font-medium" style={{ fontFamily: "var(--font-display)" }}>
+        <button
+          type="button"
+          id={`stake-info-${id}-button`}
+          aria-expanded={open}
+          aria-controls={`stake-info-${id}`}
+          onClick={() => onToggle(id)}
+          className="flex min-h-[44px] w-full items-center gap-3 px-4 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--bg-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+        >
+          <span className={warning ? "text-[var(--warning)]" : "text-[var(--text)]"}>
+            {warning && <span aria-hidden="true">⚠ </span>}
+            {title}
+          </span>
+          <span aria-hidden="true" className={`ml-auto text-[var(--text-secondary)] transition-transform duration-150 ${open ? "rotate-180" : ""}`}>
+            ▾
+          </span>
+        </button>
+      </h3>
+      <div
+        id={`stake-info-${id}`}
+        role="region"
+        aria-labelledby={`stake-info-${id}-button`}
+        hidden={!open}
+        className="px-4 pb-4 pt-1"
+      >
+        {children}
       </div>
     </div>
   );
@@ -1681,16 +1830,39 @@ export default function StakePage() {
     return () => { cancelled = true; };
   }, [connected, publicKey, pools, connection, positionRefreshKey]);
 
+  // A keeper can return insurance to the vault well after a withdrawal's
+  // confirmation and the one 2-second follow-up. Keep the withdrawable amount
+  // current while a first-loss position is open, including when the units read
+  // temporarily failed. Only the on-chain position scan needs refreshing.
+  const hasFirstLossPosition = isDevnetV22Enabled() && pools.some((pool) =>
+    pool.stakeKind === "first-loss" && (positions.some((position) => position.poolId === pool.id) || positionsUnreadable > 0),
+  );
+  useEffect(() => {
+    if (!connected || !hasFirstLossPosition) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") setPositionRefreshKey((key) => key + 1);
+    };
+    const refreshOnReturn = () => refresh();
+    const timer = window.setInterval(refresh, 30_000);
+    document.addEventListener("visibilitychange", refreshOnReturn);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshOnReturn);
+    };
+  }, [connected, hasFirstLossPosition]);
+
   const handleTxSuccess = useCallback(() => {
     // Re-fetch both the user's LP position and pool-level TVL/cap data after
     // deposit/withdraw. Without refreshing pools, successful deposits can leave
     // pool cards showing stale TVL until the user manually reloads.
+    markStakeTx();
     setPositionRefreshKey((k) => k + 1);
     setPoolsRefreshKey((k) => k + 1);
 
     // RPC/indexer reads can lag just after confirmation, so do one follow-up
     // refresh to catch the settled vault balance without requiring a reload.
     window.setTimeout(() => setPoolsRefreshKey((k) => k + 1), 2_000);
+    window.setTimeout(() => setPoolsRefreshKey((k) => k + 1), 10_000);
   }, []);
 
   // Pools still loading, or a scan for this wallet not finished yet. A genuinely empty
@@ -1703,11 +1875,13 @@ export default function StakePage() {
   // S-M1 fix: sum across ALL positions, not just a single (possibly-missing) one.
   // #2706: if any pool could not be read (or the pool list failed), the total
   // is unknown — show it as unknown rather than an under-count or "$—".
+  // #3611: a position whose value is unknown makes the total unknown (a dash), never a partial sum.
+  const depositsUnknown = connected && !positionsPending && positions.some((p) => p.estimatedValue === null);
   const totalUserDeposited =
-    connected && (positionsPending || positionsUnreadable > 0 || (poolsError && pools.length === 0))
+    connected && (positionsPending || positionsUnreadable > 0 || (poolsError && pools.length === 0) || depositsUnknown)
       ? null
       : positions.length > 0
-        ? positions.reduce((sum, p) => sum + p.estimatedValue, 0)
+        ? positions.reduce((sum, p) => sum + (p.estimatedValue ?? 0), 0)
         : connected ? 0 : null;
 
   const retryPools = useCallback(() => {
@@ -1737,7 +1911,7 @@ export default function StakePage() {
       {/* Compact header + stats strip (mirrors EarnHeader) */}
       <ErrorBoundary label="Stake Header">
         {/* A failed pools fetch must not read as "0 pools / $0 staked" (#2706). */}
-        <StakeHeader pools={pools} totalUserDeposited={totalUserDeposited} loading={poolsLoading || (poolsError && pools.length === 0)} />
+        <StakeHeader pools={pools} totalUserDeposited={totalUserDeposited} depositsUnknown={depositsUnknown} loading={poolsLoading || (poolsError && pools.length === 0)} loadError={poolsError && pools.length === 0} onRetry={retryPools} />
       </ErrorBoundary>
 
       {/* Main content */}
@@ -1775,6 +1949,7 @@ export default function StakePage() {
                 setSelectedPool={setSelectedPool}
                 mode={widgetMode}
                 setMode={setWidgetMode}
+                positionRefreshKey={positionRefreshKey}
               />
             </ErrorBoundary>
             <ErrorBoundary label="Your Positions">

@@ -28,7 +28,8 @@ import { isDevnetV21Enabled } from "@/lib/v21/flag";
 import { V21_ERROR_CODE_MAP } from "@/lib/v21/error-copy";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { V22_ERROR_CODE_MAP, V22_STAKE_ERROR_CODE_MAP } from "@/lib/v22/error-copy";
-import { V22_ENGINE_LOCK_CODES } from "@/lib/v22/wrapper-errors";
+import { levGuardRefusedCopy, parseLevGuardRefusal } from "@/lib/v22/lev-guard-copy";
+import { V22_ENGINE_LOCK_CODES, WRAPPER_ERR_V22 } from "@/lib/v22/wrapper-errors";
 import { stakeProgramIdOrNull } from "@/lib/v22/program-ids";
 import { V21_ENGINE_LOCK_CODES } from "@/lib/v21/wrapper-errors";
 import { V22_CUSTOM9_GENERIC, V22_CUSTOM9_OFF_TICKET } from "@/lib/v22/trade-refusal-9-copy";
@@ -538,11 +539,13 @@ export function humanizeError(rawMsg: string, context?: "trade"): string {
     }
     // error-codes-4b1a5d30.md: a Custom(n) is the WRAPPER's code only when the wrapper raised
     // it. An unattributed code (no "Program X failed" line) or another program's is not guessed.
-    // Devnet v2.2 (flag-gated): wrapper 104..119 / 123..127 (+ plain 28 / 29 / 93), stake v5 33..45. Checked before v2.1 / the
-    // legacy table because the stake program reuses low numbers (33..45) that the wrapper table also owns, and so v2.2's plain
+    // Devnet v2.2 (flag-gated): wrapper 104..119 / 123..127 (+ plain 28 / 29 / 93), stake v5 33..48. Checked before v2.1 / the
+    // legacy table because the stake program reuses low numbers (33..48) that the wrapper table also owns, and so v2.2's plain
     // 28 / 29 win over the legacy lines for the same codes.
     if (isDevnetV22Enabled()) {
       if (origin !== null && origin === stakeProgramIdOrNull() && V22_STAKE_ERROR_CODE_MAP[code]) return V22_STAKE_ERROR_CODE_MAP[code];
+      // Leverage guard refusal (133): the log line `lev_guard_refused <why>` names the cause when the message carries logs.
+      if (origin === WRAPPER_PROGRAM_ID && code === WRAPPER_ERR_V22.LevGuardRefused) return levGuardRefusedCopy(parseLevGuardRefusal(rawMsg));
       if (origin === WRAPPER_PROGRAM_ID && V22_ERROR_CODE_MAP[code]) return V22_ERROR_CODE_MAP[code];
       // A bare 9 off the trade ticket (deposit, withdraw, close...): the legacy line talks about matcher config. Same calm line as the ticket's.
       if (origin === WRAPPER_PROGRAM_ID && code === WRAPPER_ERR.InvalidInstruction) return V22_CUSTOM9_OFF_TICKET;
@@ -586,6 +589,10 @@ export function humanizeError(rawMsg: string, context?: "trade"): string {
   if (rawMsg.includes("TokenTransferHookAccountNotFound")) {
     return "Transfer-hook metadata account missing. This NFT was minted before a recent hook-fix upgrade; open a support ticket so we can run RepairExtraAccountMetas on it.";
   }
+  // lib/tx.ts: the wallet sent atomically and gave no signature, so nothing can watch it: never promise an update.
+  if (/did not say whether this transaction was sent/i.test(rawMsg)) {
+    return NO_SIGNATURE_MAYBE_SENT_MESSAGE;
+  }
   if (rawMsg.includes("timeout") || rawMsg.includes("Timeout")) {
     return CONFIRMING_MESSAGE;
   }
@@ -623,6 +630,7 @@ export function userFacingMessage(e: unknown): string | null {
   return name === "WalletRequestClosedError" ? WALLET_REQUEST_CLOSED_COPY : name === "WalletBusyError" ? WALLET_BUSY_COPY : null;
 }
 /** §5.3 "confirmation timeout" (never "check your wallet"). */
+export const NO_SIGNATURE_MAYBE_SENT_MESSAGE = "This may still have gone through. Check your wallet activity or positions before trying again.";
 export const CONFIRMING_MESSAGE = "Still confirming. We'll update this when it lands.";
 
 // Lets a caller-recognized transient code widen withTransientRetry's own

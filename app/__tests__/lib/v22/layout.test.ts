@@ -59,10 +59,12 @@ describe("flag OFF: identical to the v2.1 constants", () => {
 describe("flag ON: VERSION-keyed geometry", () => {
   it("v2.2 lengths and the VERSION memcmp", () => {
     __setDevnetV22ForTest(true);
-    expect(portfolioAccountLen()).toBe(10603);
-    expect(LAYOUT_V22.portfolio.accountLen).toBe(10603);
+    // engine #299 (rc23): 10,603 + 4 B loss_provenance, engine discriminator 20
+    expect(portfolioAccountLen()).toBe(10607);
+    expect(LAYOUT_V22.portfolio.accountLen).toBe(10607);
+    expect(LAYOUT_V22.engineDiscriminator).toBe(20);
     const f = portfolioGpaFilters();
-    expect(f[0]).toEqual({ dataSize: 10603 });
+    expect(f[0]).toEqual({ dataSize: 10607 });
     expect(f[1]).toHaveProperty("memcmp.offset", 8);
   });
   it("a v2.2 market decodes with v2.2 offsets, and the v2.1 stride would read different numbers", () => {
@@ -75,7 +77,7 @@ describe("flag ON: VERSION-keyed geometry", () => {
     const v21Off = V17_MARKET_GROUP_OFF + 301;
     const raw21 = new DataView(m.buffer).getBigUint64(v21Off, true);
     expect(raw21).not.toBe(4242n);
-    expect(marketGeometry(m).slotsBase).toBe(592 + 806);
+    expect(marketGeometry(m).slotsBase).toBe(592 + 790);
   });
   it("a v2.1 market still decodes under the flag (dual wrapper)", () => {
     __setDevnetV22ForTest(true);
@@ -86,7 +88,7 @@ describe("flag ON: VERSION-keyed geometry", () => {
   });
   it("decodes by VERSION, not length: a v2.1 buffer sized like a v2.2 market is read as v2.1", () => {
     __setDevnetV22ForTest(true);
-    // 1 v2.2 slot + group is 592+806+2661 = 4059 bytes; make a v2.1-stamped buffer of exactly that length.
+    // 1 v2.2 slot + group is 592+790+2725 = 4107 bytes; make a v2.1-stamped buffer of exactly that length.
     const len = LAYOUT_V22.marketGroupOff + LAYOUT_V22.marketGroupLen + LAYOUT_V22.assetSlotStride;
     const d = stampHeader(new Uint8Array(len), 1, 18);
     expect(marketGeometry(d).layout.version).toBe(18);

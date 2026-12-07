@@ -121,14 +121,14 @@ export const COPY = {
   /** UX WP-8 (audit §3.9): keeper-first, a time not a slot, "Finish now" as a secondary link. */
   resolvedExit: {
     title: "Market settled",
-    status: "This market has settled. Payouts are being finalised automatically.",
+    status: "This market has settled. Payouts open once its last settlement steps have run. They run on their own when the network's automation is active; you can also run them yourself below.",
     /** P3 ordering: the viewer's resolved close ran before the vault LP settled (receipt partial). */
     partialReceipt: "Part of your payout is on its way — it completes automatically once the market finishes settling.",
     eta: (amount: string | null, at: string, rel: string) =>
-      amount ? `Your ${amount} will be ready to withdraw by about ${at} (${rel}).` : `Earn withdrawals open by about ${at} (${rel}).`,
+      amount ? `Your ${amount} can be withdrawn from about ${at} (${rel}) if the automation runs the steps; sooner if you finish them yourself.` : `Earn withdrawals open from about ${at} (${rel}) if the automation runs the steps; sooner if you finish them yourself.`,
     ready: "Everything on this market is settled. Earn withdrawals pay out now: use Withdraw below.",
     finishNow: (n: number, sol: string) =>
-      `Anyone can speed this up. Finish the remaining ${n} step${n === 1 ? "" : "s"} now (about ${sol} SOL in network fees).`,
+      `You can speed this up. Finish the remaining ${n} step${n === 1 ? "" : "s"} now (about ${sol} SOL in network fees).`,
     finishLink: "Finish now",
     finishAndWithdrawLink: "Finish now and request my withdrawal",
     escrowed: (n: number) =>
@@ -327,7 +327,7 @@ export const TICKET_COPY = {
   /** A side paused because it is FULL (no room left for any add the ticket can place). */
   sidePausedFullSublabel: "Paused (full)",
   result: {
-    full: (size: string, sym: string, side: string, price: string) => `Opened ${size} ${sym} ${side} at ${price}`,
+    full: (size: string, sym: string, side: string, price: string | null) => `Opened ${size} ${sym} ${side}${atPrice(price)}`,
     /** Every line below is worded from the MEASURED position change (lib/order-result.ts), never the request. `price` null = omit it (partial fills). */
     added: (size: string, sym: string, held: string, price: string | null) => `Added ${size} ${sym} to your ${held}${atPrice(price)}`,
     reduced: (size: string, sym: string, held: string, price: string | null) => `Reduced your ${held} by ${size} ${sym}${atPrice(price)}`,

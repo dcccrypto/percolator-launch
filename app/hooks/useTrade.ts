@@ -43,10 +43,13 @@ import { limitsFlags } from "@/lib/limits/flags";
 import { decodeMarketEngineView, signedPositionForAsset } from "@/lib/limits/decode";
 import { measureFill, recordFillResult } from "@/lib/limits/fill-check";
 import { recordFeeRaise, type FeeRaise } from "@/lib/v22/fee-raise-note";
-import { measurePositionChange, readBeforeTrade, recordPositionChange } from "@/lib/position-change";
+import { measurePositionChange, readBeforeTradeFull, recordPositionChange } from "@/lib/position-change";
+import { isTxTooLarge, memoIfFits, noteMemoIx, openFundingMemoIx } from "@/lib/funding-memo";
 import { tradeFeeBpsToSign } from "@/lib/limits/fee-channel";
-import { fetchTradeFeeBps, sendWithUtilFeeRetry } from "@/lib/limits/trade-fee-resolve";
+import { fetchTradeFeeBps, sendWithConfirmedFeeCap } from "@/lib/limits/trade-fee-resolve";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
+import { BusyFeeRoseError, assertBusyFeeNotRisen, readFreshBusyFeeBps, type BusyGuard } from "@/lib/v22/fresh-busy-fee";
+import { levGuardExists } from "@/lib/v22/lev-guard";
 import { marketAssetSlots } from "@/lib/v22/trade-refresh";
 import { planTradeRefresh, sendMultiAssetOrder, sendWithRefreshRetry } from "@/lib/v22/trade-refresh-wire";
 import { MAX_TX_COMPUTE_UNITS } from "@/lib/compute-budget";
@@ -324,6 +327,17 @@ export function useTrade(slabAddress: string) {
        * Omitted => the market's base trade fee (the only value accepted without it).
        */
       feeBps?: bigint;
+      /**
+       * Council r9 Attacker A: the order came through the confirm screen. The cap signed is unchanged (the chain cap), but a 98 is never
+       * answered by silently raising it and re-signing: it is one refusal that asks for a new review. Omitted = the silent retry (closes).
+       */
+      confirmedFeeCap?: boolean;
+      /**
+       * Delta review MED-A: the busy-side rate the confirm screen showed. Immediately before the wallet is asked to sign (after any wait), the
+       * busy-side fee for this order is re-read; higher than this refuses with nothing signed. Unreadable (error, timeout, missing account):
+       * one retry, then it refuses too (fails closed, round 10): nothing is signed. Closes carry no guard (reduce-only: no busy-side fee).
+       */
+      busyGuard?: BusyGuard;
       /** UX WP-2: called while the app waits for the market (no prompt yet): true / false. */
       onWaiting?: (waiting: boolean) => void;
       /** UX WP-3: the ticket's "Stop" ends the wait loop (no prompt was opened). */
@@ -536,9 +550,9 @@ export function useTrade(slabAddress: string) {
 
         // #3314: the taker's effective position before the trade, for the saved entry. Started
         // here so it runs alongside the identity reads; awaited only after confirmation.
-        const beforeEffectiveQ: Promise<bigint | null> = isV17Market
-          ? readBeforeTrade(connection, accountA, slabPk)
-          : Promise.resolve(null);
+        // Council r10 recheck D1: the same read carries the funding counters, which an open from flat writes into its memo.
+        const beforeFull = isV17Market ? readBeforeTradeFull(connection, accountA, slabPk).catch(() => null) : Promise.resolve(null);
+        const beforeEffectiveQ: Promise<bigint | null> = beforeFull.then((r) => (r === null ? null : r.q));
 
         // v18 wire: live-read BOTH portfolios' identity + the asset marketId right
         // before building the trade — these anti-replay/CAS fields are rejected
@@ -556,12 +570,22 @@ export function useTrade(slabAddress: string) {
         // matcher fee + 5, capped at the market maximum), read from the market + the LP's matcher
         // context right now (lib/limits/trade-fee-resolve.ts). Flag off: unchanged.
         const signedFeeBps = isDevnetV22Enabled() && isV17Market
-          ? await fetchTradeFeeBps(connection, slabPk, matcherCtx, { fallback: params.feeBps ?? wrapperConfigV17?.tradeFeeBps })
+          ? await fetchTradeFeeBps(connection, slabPk, matcherCtx, {
+              fallback: params.feeBps ?? wrapperConfigV17?.tradeFeeBps,
+              // Council r9 recheck NEW-1: a confirmed order signs room for the busy-side rate it confirmed (0 = the old cap exactly).
+              ...(params.confirmedFeeCap && params.busyGuard ? { confirmedUtilFeeBps: params.busyGuard.confirmedBusyFeeBps } : {}),
+              // Owner decision 3 (round 10): a confirmed order never signs on fee terms it could not read (refused before the wallet).
+              ...(params.busyGuard ? { strict: true, fallbackIncludesBusy: params.feeBps !== undefined } : {}),
+            })
           : params.feeBps;
 
         // v18: TradeCpi/BatchTradeCpi bind both portfolios' identity + accountB's matcher
         // sequence + the asset marketId (lib/trade-ix.ts; shared with the first-trade flow).
+        // v2.2 leverage guard (tag 124): when the market has its guard account every TradeCpi carries it as the last account
+        // (the program strips it). Opening trades on a guarded market fail Custom(132) without it. One cached getAccountInfo.
+        const levGuard = isDevnetV22Enabled() && isV17Market ? await levGuardExists(connection, programId, slabPk) : false;
         const tradeIxParams = {
+          levGuard,
           programId,
           signer: wallet.publicKey,
           market: slabPk,
@@ -588,6 +612,8 @@ export function useTrade(slabAddress: string) {
         // Cranking an empty portfolio returns EngineNonProgress (0x16), so it is only
         // considered when the taker already has active legs.
         let hasActiveLegs = false;
+        // Council GO1106: the taker's signed asset-0 position before this order, to tell a close (risk-reducing) apart.
+        let takerBeforeQ: bigint | null = null;
         // P1 (flag-gated): a confirmed TradeCpi can be a partial or ZERO fill.
         const limitsMarketId =
           isV17Market && limitsFlags().p1 && raw ? decodeMarketEngineView(raw)?.marketId ?? null : null;
@@ -601,6 +627,8 @@ export function useTrade(slabAddress: string) {
             if (portInfo) {
               const pf = parsePortfolio(new Uint8Array(portInfo.data));
               hasActiveLegs = pf.legs.some((l) => l.active);
+              const takerMid = raw ? decodeMarketEngineView(raw)?.marketId ?? null : null;
+              if (takerMid !== null) takerBeforeQ = signedPositionForAsset(new Uint8Array(portInfo.data), 0, takerMid);
               if (isDevnetV21Enabled() && raw) {
                 const mid = decodeMarketEngineView(raw)?.marketId ?? null;
                 if (mid !== null) v21BeforeQ = signedPositionForAsset(new Uint8Array(portInfo.data), 0, mid);
@@ -638,9 +666,20 @@ export function useTrade(slabAddress: string) {
             legs.length > SINGLE_TX_MAX_LEGS ? tradeIxs.slice(0, SINGLE_TX_MAX_LEGS) : tradeIxs,
             crankIx,
             2, // simulateForGate's heap-frame + CU-limit prefix
+            isReducingOrder(takerBeforeQ, params.size, legs.length),
           );
-          if (plan === "separate-tx") {
+          if (plan === "bundle") {
+            // A close: the crank rides IN the close's transaction (sim-verified clean just now). One approval.
+            console.info("[useTrade] close: maintenance crank bundled into the same tx");
+            instructions.push(crankIx);
+          } else if (plan === "separate-tx") {
             console.info("[useTrade] taker portfolio needs a maintenance crank first; sending it as its own tx");
+            // The busy-side check runs BEFORE the crank is signed, so "Nothing was signed" stays true when it cannot be read.
+            // (The order's own pre-sign check still runs again right before the order is signed.)
+            if (params.busyGuard) {
+              const guard = params.busyGuard;
+              await assertBusyFeeNotRisen(guard, () => readFreshBusyFeeBps(connection, programId, slabPk, guard));
+            }
             await sendTx({ connection, wallet, instructions: [crankIx], computeUnitsFromSim: { cap: 200_000 }, abortSignal: params.abortSignal }).catch((err) => {
               // The trade below was never sent. Don't let the ticket watch the crank's signature
               // and report the trade as landed (timedOutSignature reads the timeout message).
@@ -719,6 +758,7 @@ export function useTrade(slabAddress: string) {
           // (lib/compute-budget.ts). Also used by closes (useClosePosition calls trade()).
           const sendTrade = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") => sendTxWaiting({
             connection, wallet, instructions: ixs,
+            ...(params.busyGuard ? { preSignCheck: () => assertBusyFeeNotRisen(params.busyGuard, () => readFreshBusyFeeBps(connection, programId, slabPk, params.busyGuard as BusyGuard)) } : {}),
             onWaiting: params.onWaiting,
             abortSignal: params.abortSignal,
             keepWaiting: params.keepWaiting,
@@ -752,6 +792,12 @@ export function useTrade(slabAddress: string) {
           const multiAsset = v22Refresh !== null && (marketAssetSlots(raw as Uint8Array) ?? 1) > 1;
           // v2.2 QA U-2: a 98 (the signed cap does not cover the busy-side utilisation fee) is rebuilt ONCE with the cap
           // that covers it and sent again inside this action; before, "Try again" re-signed the same cap forever.
+          // Council r10 recheck D1: an open from flat carries the funding counter in a memo (lib/funding-memo.ts), so every device can rebuild
+          // the funding paid since the open. It goes INTO the order body, so every path that rebuilds the order from the body (the 121 peer
+          // refresh, the multi-asset shapes, the allocate retry, a raised fee cap) keeps it. Only when it fits; dropped on a too-large error.
+          const fundingMemo = isV17Market && isDevnetV22Enabled() ? memoIfFits(instructions, openFundingMemoIx(await beforeFull), wallet.publicKey) : null;
+          // FIRST in the body: the multi-asset refresh reads the trade as the body's last instruction (lib/v22/trade-refresh.ts).
+          if (fundingMemo) instructions.unshift(fundingMemo);
           let instructions0 = instructions;
           const withRaisedFee = async (): Promise<void> => {
             const raised = await fetchTradeFeeBps(connection, slabPk, matcherCtx, { fallback: signedFeeBps, withUtilMax: true });
@@ -793,20 +839,37 @@ export function useTrade(slabAddress: string) {
           };
           const sendOrder = (): Promise<string> =>
             isV17Market && isDevnetV22Enabled()
-              ? sendWithUtilFeeRetry(async (raised) => { if (raised) await withRaisedFee(); return sendOrderOnce(); })
+              ? sendWithConfirmedFeeCap(async (raised) => { if (raised) await withRaisedFee(); return sendOrderOnce(); }, params.confirmedFeeCap === true, params.busyGuard
+                ? async () => {
+                    const fresh = await readFreshBusyFeeBps(connection, programId, slabPk, params.busyGuard as BusyGuard);
+                    return fresh !== null && fresh > (params.busyGuard as BusyGuard).confirmedBusyFeeBps ? new BusyFeeRoseError(fresh) : null;
+                  }
+                : undefined)
               : sendOrderOnce();
           // Devnet v2.1: the order goes ALONE (no push / crank / refresh prefix): TradeCpi accrues
           // the market itself. A Custom(121) EngineLossStale (insurance does not yet cover the
           // stale portfolios' hidden-loss bound; the keeper's sweep shrinks it) is retried a few
           // times ~1-2 s apart, never bundled with refreshes (lib/v21/loss-stale-retry.ts).
-          sig =
+          const sendAll = (): Promise<string> =>
             isV17Market && lossStaleHandlingEnabled()
-              ? await withLossStaleRetry(sendOrder, {
+              ? withLossStaleRetry(sendOrder, {
                   wrapperProgramId: programId.toBase58(),
                   onRefreshing: params.onRefreshingPositions,
                   abortSignal: params.abortSignal,
                 })
-              : await sendOrder();
+              : sendOrder();
+          try {
+            sig = await sendAll();
+          } catch (e) {
+            // The memo never blocks a trade: a transaction too large with it goes once more without it.
+            if (!fundingMemo || !isTxTooLarge(e)) throw e;
+            const drop = (ixs: TransactionInstruction[]) => ixs.filter((ix) => ix !== fundingMemo);
+            instructions.splice(instructions.indexOf(fundingMemo), 1);
+            instructions0 = drop(instructions0);
+            if (v22Refresh) v22Refresh.body = drop(v22Refresh.body);
+            sig = await sendAll();
+          }
+          if (fundingMemo && instructions0.includes(fundingMemo)) noteMemoIx(sig, fundingMemo);
         }
 
         recordFeeRaise(sig, feeRaise);
@@ -890,4 +953,16 @@ export function useTrade(slabAddress: string) {
   );
 
   return { trade, loading, error };
+}
+
+/**
+ * Council GO1106: an order that only shrinks the taker's open asset-0 position (opposite sign, no larger than it).
+ * Single-leg orders only; anything unknown is treated as NOT reducing (the old crank plan).
+ */
+export function isReducingOrder(beforeQ: bigint | null, size: bigint, legCount: number): boolean {
+  if (beforeQ === null || beforeQ === 0n || size === 0n || legCount > 1) return false;
+  if ((beforeQ > 0n) === (size > 0n)) return false;
+  const absSize = size < 0n ? -size : size;
+  const absBefore = beforeQ < 0n ? -beforeQ : beforeQ;
+  return absSize <= absBefore;
 }

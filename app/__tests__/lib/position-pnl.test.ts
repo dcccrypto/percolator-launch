@@ -30,12 +30,14 @@ describe("computePositionPnl", () => {
     const derived = computePositionPnl(base);
     expect(derived.entrySource).toBe("derived");
     expect(derived.isEstimate).toBe(true);
-    expect(derived.unrealizedPnl).toBe(5_000_000n);
+    // a back-solve from the portfolio-wide pnl is never valued as a PnL
+    expect(derived.pnlKnown).toBe(false);
+    expect(derived.unrealizedPnl).toBeNull();
   });
 
-  it("values at the MARK, not at the anchor: the estimate moves with the live mark", () => {
-    const atAnchor = computePositionPnl(base);
-    const moved = computePositionPnl({ ...base, markE6: 101_000_000n, anchorMarkE6: 100_000_000n });
+  it("values at the MARK, not at the anchor: a recorded entry's PnL moves with the live mark", () => {
+    const atAnchor = computePositionPnl({ ...base, cachedEntryE6: 99_875_000n });
+    const moved = computePositionPnl({ ...base, cachedEntryE6: 99_875_000n, markE6: 101_000_000n, anchorMarkE6: 100_000_000n });
     // +$1.00 x 40 effective tokens on top of the anchored +$5
     const delta = moved.unrealizedPnl! - atAnchor.unrealizedPnl!;
     // (integer flooring in the native -> collateral conversion costs a few atoms)
@@ -80,8 +82,8 @@ describe("computePositionPnl", () => {
 describe("lookupKnownEntries", () => {
   beforeEach(() => localStorage.clear());
   it("reads this device's cache; the server slot is the single place indexer#211 plugs in", () => {
-    expect(lookupKnownEntries("S", 0, "W")).toEqual({ serverEntryE6: null, cachedEntryE6: 0n });
-    saveEntryPrice("S", 0, 123n, undefined, "W");
-    expect(lookupKnownEntries("S", 0, "W").cachedEntryE6).toBe(123n);
+    expect(lookupKnownEntries("S", 0, "W")).toEqual({ serverEntryE6: null, cachedEntryE6: 0n, cachedRiskEntryE6: 0n, cachedBusyFeeAtoms: null, cachedEntryCheck: null, cachedFundingBook: null });
+    saveEntryPrice("S", 0, 123n, undefined, "W", 7n);
+    expect(lookupKnownEntries("S", 0, "W")).toMatchObject({ cachedEntryE6: 123n, cachedRiskEntryE6: 123n, cachedEntryCheck: { sizeQ: 7n, pending: false } });
   });
 });

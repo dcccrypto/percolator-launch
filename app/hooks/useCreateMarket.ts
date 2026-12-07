@@ -1,5 +1,6 @@
 "use client";
 
+import { dexPairBaseIs } from "@/lib/dex-pair-side";
 import { errorText } from "@/lib/error-text";
 import { parseLpVaultRegistry } from "@/lib/v22/records";
 import { EmbeddedBatchSignError, isWalletRejection } from "@/lib/privy-batch-sign";
@@ -31,7 +32,6 @@ import {
   encodeSetMatcherConfig,
   encodeInitUser,
   encodeSetNftProgramId,
-  encodeStakeInitPool,
   encodeUpdateFeeSplit,
   encodeStakeBindInsuranceAuthority,
   bindInsuranceAuthorityAccounts,
@@ -74,7 +74,7 @@ import { preflightRegistration, resolveMarketMetadata } from "@/lib/market-metad
 import { buildM1Instructions } from "@/lib/create-market-m1";
 import { WIZARD_STEP_COPY } from "@/lib/wizard-copy";
 import { withRateLimitRetry } from "@/lib/rpc-rate-limit";
-import { KEEPER_REGISTER_COPY, loadProofPayload, loadProofTx, markRegistered, postKeeperRegistration, runKeeperRegistration, saveProofPayload, saveProofTx, saveRegisterRequest, type KeeperRegisterPhase } from "@/lib/keeper-register-client";
+import { KEEPER_NO_PROOF_STATE, KEEPER_REGISTER_COPY, loadProofPayload, loadProofTx, markRegistered, markRegistrationRefused, postKeeperRegistration, runKeeperRegistration, saveProofPayload, saveProofTx, saveRegisterRequest, userFacingRegistrationReason, type KeeperRegisterPhase } from "@/lib/keeper-register-client";
 import { deriveLaunchMarketParams, backingSeedPerDomain } from "@/lib/market-params";
 import { buildMarketRegistrationPayload, flooredInitialMarginBps } from "@/lib/market-registration-payload";
 // GH#2592: the step-4 predicate and /api/devnet-pre-fund's funding target must be
@@ -119,14 +119,20 @@ import {
 import {
   freshLaunchAuthorityEpoch,
   isOracleDelegationApplied,
+  oracleAuthorityMismatch,
   sequentialStepKind,
+  strayOracleAuthorityMessage,
   type CreateStepKind,
 } from "@/lib/create-market-v18";
+import { fetchKeeperCosignPubkey } from "@/lib/keeper-cosign-pubkey";
 import { buildInitMatcherCtxArgs } from "@/lib/matcher-params";
 import { validateGrowthLaunch, type GrowthLaunch } from "@/lib/v21/growth-launch";
-import { staleResolveLaunchIxs, staleWindowRepair, buildConfigurePermissionlessResolveIxV22, buildLaunchBondIx, bondBundleTooLargeMessage, bondNeedsSingleTxMessage, encodeInitMarketDataWithV22, placeBondTranche } from "@/lib/v22/launch-wire";
+import { staleResolveLaunchIxs, staleWindowRepair, buildConfigurePermissionlessResolveIxV22, buildLaunchBondIx, bondBundleTooLargeMessage, bondNeedsSingleTxMessage, bondResumeMessage, encodeInitMarketDataWithV22, placeBondTranche } from "@/lib/v22/launch-wire";
 import type { V22LaunchParams } from "@/lib/v22/launch-plan";
 import { V21_COPY } from "@/lib/v21/copy";
+import { isDevnetV22Enabled } from "@/lib/v22/flag";
+import { buildStakeInitPoolData } from "@/lib/v22/stake-v5";
+import { LEV_GUARD_INIT_FAILED, LEV_GUARD_MISSING_BLOCK, LEV_GUARD_RENT_ACCOUNT_LEN, levGuardApplies, levGuardPlanBlock, levGuardPda, planLevGuardLaunch } from "@/lib/v22/lev-guard";
 import { buildP3BindIxs, canonicalVaultLpMatcher, p3BindProgress, validateP3Wizard } from "@/lib/limits/p3-wizard";
 import { COPY as LIMITS_COPY } from "@/lib/limits/copy";
 import { buildDepositJuniorTrancheIx, deriveVaultLpState } from "@/lib/limits/p3-ix";
@@ -205,14 +211,38 @@ export function orderStakeTailInstructions<T>(
   updateFeeSplitIx: T | null,
   initPoolIx: T,
   bindInsuranceIx: T,
+  burnAssetAdminIx: T | null = null,
 ): T[] {
   return [
     ...preInitPool,
     ...(updateFeeSplitIx ? [updateFeeSplitIx] : []),
     initPoolIx,
     bindInsuranceIx,
+    // Stake tag 21 BurnAssetAdmin (IRREVERSIBLE) is LAST: it ends the creator's asset-admin authority, so nothing
+    // that needs it may follow. Only a FIRST_LOSS pool takes it (see `assetAdminBurnForCreate`); null otherwise.
+    ...(burnAssetAdminIx ? [burnAssetAdminIx] : []),
   ];
 }
+
+/**
+ * Whether the create bundle carries the asset-admin burn (decision 2026-10-22, L5; code only, NOT wired to the wizard UI:
+ * the wizard creates legacy / FEE_ONLY pools today and a FIRST_LOSS wizard flow does not exist yet, STAKE.md row 9).
+ *
+ * The burn is required for a FIRST_LOSS pool to deploy (stake sync refuses 42 AssetAdminNotBurned until it) and is IRREVERSIBLE, so
+ * it is included only when BOTH the pool is first-loss AND the creator has acknowledged `FIRST_LOSS_BURN_CONSENT_COPY` in this
+ * session. Never on a FEE_ONLY / legacy pool (the creator would lose the authority for nothing).
+ */
+export function assetAdminBurnForCreate(riskMode: "first-loss" | "fee-only" | "legacy", consentAcknowledged: boolean): boolean {
+  return riskMode === "first-loss" && consentAcknowledged === true;
+}
+
+/** Must be shown, and acknowledged, before the wallet is asked to sign a bundle that burns the asset admin. */
+export const FIRST_LOSS_BURN_CONSENT_COPY = [
+  "First-loss markets burn the asset admin when they are created. This cannot be undone.",
+  "The creator fee on a first-loss market goes to the protocol, not to you.",
+  "If this market's oracle ever enters Recovery it cannot be restarted: it can only be resolved.",
+  "The asset admin can no longer be rotated.",
+] as const;
 
 // BACKING-BUCKET SEEDING: both domains of asset 0 (long=2*assetIndex,
 // short=2*assetIndex+1) are funded by DepositToLpVault in the Earn-vault step
@@ -248,8 +278,9 @@ async function fetchJupiterPriceE6(ca: string): Promise<bigint | null> {
       { signal: AbortSignal.timeout(5_000) },
     );
     if (resp.ok) {
-      const json = await resp.json() as { pairs?: Array<{ priceUsd?: string }> };
-      const priceStr = json.pairs?.[0]?.priceUsd;
+      const json = await resp.json() as { pairs?: Array<{ priceUsd?: string; baseToken?: { address?: string } }> };
+      // Council GO1106-UX #4: a pair's priceUsd is its BASE token's price; skip pairs where `ca` is the quote.
+      const priceStr = json.pairs?.find((p) => dexPairBaseIs(p, ca))?.priceUsd;
       const price = priceStr ? parseFloat(priceStr) : 0;
       if (price > 0 && isFinite(price)) {
         return toE6(price);
@@ -306,6 +337,8 @@ export interface VammParams {
 }
 
 export interface CreateMarketParams {
+  /** v2.2: a resume may continue on a market that has no leverage guard and cannot get one from the creator (the user acknowledged it). */
+  acceptNoLevGuard?: boolean;
   mint: PublicKey;
   initialPriceE6: bigint;
   lpCollateral: bigint;
@@ -410,6 +443,12 @@ export interface CreateMarketState {
    * construction has to decide.
    */
   batchFallbackReason: string | null;
+  /**
+   * The one-transaction launch was broadcast but never confirmed: it may have landed in full. Set only by the
+   * single-tx "unknown" branch and cleared on every new attempt and on reset. While true the wizard offers no
+   * Continue / fresh relaunch, because a fresh launch makes a new slab keypair and could create a second market.
+   */
+  outcomeUnknown?: boolean;
   step: number;
   stepLabel: string;
   txSigs: string[];
@@ -454,6 +493,8 @@ export interface CreateMarketState {
   keeperProofTx?: string | null;
   /** UX WP-7: the background registration loop's phase. */
   keeperPhase?: KeeperRegisterPhase | null;
+  /** The server refused the live-price registration for good (#3637): retrying cannot help. */
+  keeperFinal?: boolean;
   /**
    * E2E B21: this market's price comes from a keeper-read DEX pool, so it is NOT launched
    * until keeper-register succeeds (`keeperDelegated`). LaunchSuccess shows "launched" only
@@ -950,6 +991,10 @@ export async function attemptFreshBatchedLaunch(ctx: FreshBatchContext): Promise
       getCachedRentExemption(connection, MATCHER_CONTEXT_LEN),
       getCachedRentExemption(connection, MINT_SIZE),
       getCachedRentExemption(connection, ACCOUNT_SIZE),
+      // v2.2 leverage guard (tag 124 op 0): the creator pays its rent (4,472 B costed; 4,456 B today).
+      levGuardApplies({ v22On: isDevnetV22Enabled(), growth: !!params.growth, p3: !!params.p3 })
+        ? getCachedRentExemption(connection, LEV_GUARD_RENT_ACCOUNT_LEN)
+        : Promise.resolve(0),
     ]);
     const balancePromise = connection.getBalance(walletPk);
 
@@ -1027,10 +1072,10 @@ export async function attemptFreshBatchedLaunch(ctx: FreshBatchContext): Promise
       ? await buildKeeperRegisterMemoIx(walletPk, await keeperMemoParams({ ...keeperRequestBase, payload: keeperPayload }))
       : null;
 
-    const [slabRent, portfolioRent, matcherCtxRent, mintRent, tokenAcctRent] = await rentPromise;
+    const [slabRent, portfolioRent, matcherCtxRent, mintRent, tokenAcctRent, levGuardRent] = await rentPromise;
     const solBalance = await balancePromise;
     const effectiveSlabSize = slabSizeFor(params);
-    const totalRent = slabRent + portfolioRent + matcherCtxRent + mintRent + tokenAcctRent;
+    const totalRent = slabRent + portfolioRent + matcherCtxRent + mintRent + tokenAcctRent + levGuardRent;
     const minSolRequired = totalRent + 20_000_000; // rent + ~0.02 SOL for 5-6 tx fees/priority fees
     if (solBalance < minSolRequired) {
       if (isDevnetEnv) {
@@ -1268,7 +1313,7 @@ export async function attemptFreshBatchedLaunch(ctx: FreshBatchContext): Promise
         admin: walletPk, slab: slabPk, pool: stakePoolPda, lpMint: stakeLpMintKp.publicKey,
         vault: stakeVaultKp.publicKey, vaultAuth: stakeVaultAuth, collateralMint: params.mint, percolatorProgram: programId,
       }),
-      data: encodeStakeInitPool(STAKE_POOL_COOLDOWN_SLOTS, 0n), // C-1: relaunch floor, 150 slots
+      data: buildStakeInitPoolData(isDevnetV22Enabled(), STAKE_POOL_COOLDOWN_SLOTS), // C-1: relaunch floor, 150 slots; D5: v2.2 = InitPoolV5 FEE_ONLY
     });
     // UpdateFeeSplit (wrapper tag 86) — creator-chosen split, MARKETAUTH-GATED, so it
     // MUST land BEFORE initPoolIx (StakeInitPool irreversibly rotates cfg.marketauth to
@@ -1358,6 +1403,10 @@ export async function attemptFreshBatchedLaunch(ctx: FreshBatchContext): Promise
               creatorAta: userAta,
               vaultToken: vaultAta,
               ...(params.growth ? { growth: { lLaunchX100: params.growth.lLaunchX100, ...(params.growth.tiers ? { tiers: params.growth.tiers, lTierX100: params.growth.lTierX100 } : {}) } } : {}),
+              // v2.2 leverage guard (tag 124 op 0, t0 = 0), signed by the creator right after the bind while still the market authority.
+              levGuard: isDevnetV22Enabled(),
+              // #640: the 96 carries the lev guard + vault ext (the single-tx launch skips the send choke point).
+              navFlowTail: isDevnetV22Enabled(),
             }),
             computeUnits: P3_BIND_COMPUTE_UNITS,
             signers: [vaultLpPortfolioKp, vaultLpCtxKp!],
@@ -1498,7 +1547,7 @@ export async function attemptFreshBatchedLaunch(ctx: FreshBatchContext): Promise
               ? "You declined the launch transaction. Nothing was created."
               : `The launch was refused before anything was created: ${single.reason}`;
         console.warn(`[useCreateMarket] SINGLE-TX launch ${single.status}: ${single.status === "unknown" ? single.reason : `${single.stage}: ${single.reason}`}`);
-        setState((s) => ({ ...s, loading: false, phase: "idle", error: msg, step: 0, stepLabel: STEP_LABELS[0] ?? s.stepLabel }));
+        setState((s) => ({ ...s, loading: false, phase: "idle", error: msg, step: 0, stepLabel: STEP_LABELS[0] ?? s.stepLabel, outcomeUnknown: single.status === "unknown" }));
         return { status: "aborted" };
       }
       // v2.2: a launch with a bond is never split (Wave C N-2: a minimum-size Earn deposit between the steps
@@ -2160,12 +2209,14 @@ export function useCreateMarket() {
   useEffect(() => () => keeperLoopRef.current?.abort(), []);
   const startKeeperLoop = useCallback((params: CreateMarketParams, slab: string) => {
     if (!params.dexPoolAddress) return;
+    // A previous launch's loop must never write into this launch's state, whatever happens next.
+    keeperLoopRef.current?.abort();
     const proofTx = loadProofTx(slab);
     if (!proofTx) {
-      setState((s) => ({ ...s, keeperPhase: "failed", keeperMessage: KEEPER_REGISTER_COPY.noProof }));
+      // Nothing can ever be sent from this device: a final failure, not "connecting" (#3637).
+      setState((s) => ({ ...s, ...KEEPER_NO_PROOF_STATE }));
       return;
     }
-    keeperLoopRef.current?.abort();
     const ac = new AbortController();
     keeperLoopRef.current = ac;
     const request = {
@@ -2184,9 +2235,10 @@ export function useCreateMarket() {
     void runKeeperRegistration({
       attempt: () => postKeeperRegistration(request),
       signal: ac.signal,
-      onStatus: ({ phase, message }) => {
+      onStatus: ({ phase, message, final }) => {
         if (phase === "ready") markRegistered(slab);
-        setState((s) => ({ ...s, keeperPhase: phase, keeperMessage: message, keeperDelegated: phase === "ready" || s.keeperDelegated }));
+        else if (phase === "failed" && final === true) markRegistrationRefused(slab); // #3637: kept for /my-markets
+        setState((s) => ({ ...s, keeperPhase: phase, keeperMessage: message, keeperFinal: final === true, keeperDelegated: phase === "ready" || s.keeperDelegated }));
       },
     });
   }, []);
@@ -2223,6 +2275,18 @@ export function useCreateMarket() {
         return;
       }
 
+      // I-1 (#3634 review): a resume past step 0 can't take a bond. The step-by-step path never reads it, and the
+      // wrapper couldn't add one there anyway: tag 107 needs the vault LP bound (step 5's tag 94) AND no Earn shares,
+      // and step 4's Earn seed mints shares first. Refuse before any read or send rather than finish without it.
+      // I-2: a resume AT step 0 (RecoverSolBanner, /create?resume=) gets the same refusal. It reuses the saved slab
+      // keypair, so it can't be the one-transaction bond launch either, and the single-approval message offered a
+      // Try again that could only refuse again. (An in-session step-0 bond retry never gets here: the wizard sends it
+      // as a fresh launch, lib/v22/bond-relaunch.)
+      if (params.v22?.bond && retryFromStep !== undefined) {
+        setState((s) => ({ ...s, loading: false, phase: "idle", error: bondResumeMessage, step: retryFromStep, stepLabel: STEP_LABELS[retryFromStep] ?? s.stepLabel, batchFallbackReason: null }));
+        return;
+      }
+
       // Every risk parameter for this market, derived from the creator's
       // leverage and LP seed (see lib/market-params.ts). Shared by the
       // sequential path's InitMarket + InitMatcherCtx sites below, exactly as
@@ -2230,6 +2294,12 @@ export function useCreateMarket() {
       const derived = deriveLaunchMarketParams(params);
       const backingSeed = backingSeedPerDomain(params.lpCollateral);
 
+      // D27: a growth launch on mainnet must plan the leverage-guard step; refuse before anything is signed.
+      const guardPlanBlock = levGuardPlanBlock({ v22On: isDevnetV22Enabled(), growth: !!params.growth, p3: !!params.p3, network: getNetwork() });
+      if (guardPlanBlock) {
+        setState((s) => ({ ...s, error: guardPlanBlock }));
+        return;
+      }
       // P3: refuse a junior requirement the program (or the cushion floor) would refuse BEFORE
       // anything is broadcast — a throw later would leave a half-built market (M4p sits after
       // M4a) and the batched path would fall back to the sequential one first.
@@ -2376,6 +2446,7 @@ export function useCreateMarket() {
         // retry that never attempted the batch at all — and be rendered under
         // it, explaining a decision this attempt never made.
         batchFallbackReason: null,
+        outcomeUnknown: false,
         ...(startStep === 0 ? { txSigs: [], slabAddress: null } : {}),
       }));
 
@@ -2536,6 +2607,16 @@ export function useCreateMarket() {
           error: null,
           batchFallbackReason: outcome.reason,
         }));
+      }
+
+      // #3601: a bond launch exists only as ONE transaction (Wave C N-2: the Earn seed between the
+      // steps disables bonds for good). The step-by-step path below never reads the bond, so a
+      // fresh launch that reaches here would go live without it. Refuse instead; nothing is on chain
+      // yet. (Any resume or retry with a bond, step 0 included, was refused above.)
+      if (params.v22?.bond && startStep <= 0) {
+        // batchFallbackReason cleared: "your wallet signs each step separately" would contradict this refusal.
+        setState((s) => ({ ...s, loading: false, phase: "idle", error: bondNeedsSingleTxMessage, step: 0, stepLabel: STEP_LABELS[0] ?? s.stepLabel, batchFallbackReason: null }));
+        return;
       }
 
       // The sequential step currently running, for the failure message: the
@@ -2929,7 +3010,22 @@ export function useCreateMarket() {
             const profileInfo = await connection.getAccountInfo(slabPk, "confirmed");
             if (profileInfo?.data) {
               const profile = parseAssetOracleProfileV17(new Uint8Array(profileInfo.data), assetProfileOff(0, new Uint8Array(profileInfo.data)));
-              oracleDelegationDone = isOracleDelegationApplied(profile, wallet.publicKey);
+              // Ask the backend which key it co-signs as, so "already delegated"
+              // means delegated TO THE KEEPER. GH#2680's test was "no longer the
+              // deployer", which also reports a market whose authority is some
+              // THIRD key as a finished hand-off — and such a market can never be
+              // priced: the keeper cannot call PushAuthMark on it, and its
+              // registration is refused with `oracle-not-keeper`, a final 403.
+              // Null = backend unreachable/unconfigured; the call below then keeps
+              // the old behaviour rather than failing a launch over a missing GET.
+              const keeperPubkey = await fetchKeeperCosignPubkey();
+              const strayAuthority = oracleAuthorityMismatch(profile, wallet.publicKey, keeperPubkey);
+              if (strayAuthority) {
+                // Stop rather than hand the creator a market that is on-chain, paid
+                // for, and permanently unpriceable (GH#3637).
+                throw new Error(strayOracleAuthorityMessage(strayAuthority, keeperPubkey));
+              }
+              oracleDelegationDone = isOracleDelegationApplied(profile, wallet.publicKey, keeperPubkey);
               if (oracleDelegationDone) {
                 console.log(
                   `[useCreateMarket] Step 1: oracle already delegated to ${profile.oracleAuthority.toBase58()} — skipping the keeper hand-off.`,
@@ -4131,6 +4227,8 @@ export function useCreateMarket() {
                     creatorAta,
                     vaultToken: vaultTokenAta,
                     ...(params.growth ? { growth: { lLaunchX100: params.growth.lLaunchX100, ...(params.growth.tiers ? { tiers: params.growth.tiers, lTierX100: params.growth.lTierX100 } : {}) } } : {}),
+                    levGuard: isDevnetV22Enabled(),
+                    navFlowTail: isDevnetV22Enabled(),
                   })
                 : [buildDepositJuniorTrancheIx(p3Market, wallet.publicKey, creatorAta, vaultTokenAta, params.p3.juniorAtoms)];
               setState((s) => ({ ...s, stepLabel: "Binding the vault-owned LP..." }));
@@ -4144,6 +4242,37 @@ export function useCreateMarket() {
                 computeUnits: P3_BIND_COMPUTE_UNITS,
               });
               setState((s) => ({ ...s, txSigs: [...s.txSigs, p3Sig], stepLabel: STEP_LABELS[5] }));
+            }
+            // v2.2 leverage guard (tag 124 op 0). A fresh bind carried it (buildP3BindIxs); a resume after a bind or junior-only send, or a
+            // launch from before the guard existed, may not have it yet. Created here, still before StakeInitPool rotates marketauth.
+            // A failure stops the launch with a clear line: never carry on without it.
+            const guardPlan = planLevGuardLaunch({
+              v22On: isDevnetV22Enabled(),
+              growth: !!params.growth,
+              vaultLpBound: true,
+              guardExists: !!(await connection.getAccountInfo(levGuardPda(programId, slabPk), "confirmed"))?.data.length,
+              poolExists: !!existingPool,
+              acceptNoGuard: params.acceptNoLevGuard === true,
+              programId,
+              market: slabPk,
+              creator: wallet.publicKey,
+            });
+            if (guardPlan.action === "send") {
+              setState((s) => ({ ...s, stepLabel: "Setting up the market's safety guard..." }));
+              try {
+                const guardSig = await sendTx({ simulateBeforeSign: true, connection, wallet, abortSignal, instructions: [guardPlan.ix], signers: [], computeUnits: 200_000 });
+                setState((s) => ({ ...s, txSigs: [...s.txSigs, guardSig], stepLabel: STEP_LABELS[5] }));
+              } catch (e) {
+                console.warn("[useCreateMarket] leverage guard init failed", e);
+                throw new Error(`${LEV_GUARD_INIT_FAILED} (${e instanceof Error ? e.message : String(e)})`);
+              }
+            } else if (guardPlan.action === "authority-rotated") {
+              // Blocking by default: the market would trade without its guard. The wizard shows this text with an explicit
+              // "continue without the guard" button that retries with acceptNoLevGuard.
+              console.error(`[useCreateMarket] BLOCKED: leverage guard missing on ${slabPk.toBase58()} and marketauth already moved to the stake pool; only the upgrade authority can create it`);
+              throw new Error(LEV_GUARD_MISSING_BLOCK);
+            } else if (guardPlan.action === "authority-rotated-accepted") {
+              console.error(`[useCreateMarket] CONTINUING WITHOUT GUARD (user acknowledged): ${slabPk.toBase58()} has no leverage guard; the upgrade authority must create it`);
             }
           }
           if (!existingPool) {
@@ -4181,7 +4310,7 @@ export function useCreateMarket() {
                 percolatorProgram: programId,
               }),
               // cooldown = the relaunch floor (C-1, 150 slots), depositCap=0 (uncapped)
-              data: encodeStakeInitPool(STAKE_POOL_COOLDOWN_SLOTS, 0n),
+              data: buildStakeInitPoolData(isDevnetV22Enabled(), STAKE_POOL_COOLDOWN_SLOTS),
             });
 
             // UpdateFeeSplit (wrapper tag 86) — MARKETAUTH-GATED, so it MUST land
@@ -4301,6 +4430,8 @@ export function useCreateMarket() {
   );
 
   const reset = useCallback(() => {
+    // The previous launch's registration loop must not write into the next launch's state.
+    keeperLoopRef.current?.abort();
     slabKpRef.current = null;
     chainResumeSlabRef.current = null;
     // PERC-8329: Clear any stale key that may have been stored by old code (defensive cleanup).
@@ -4320,6 +4451,7 @@ export function useCreateMarket() {
       error: null,
       loading: false,
       batchFallbackReason: null,
+      outcomeUnknown: false,
       devnetMint: null,
       insuranceMintFailed: false,
       backingSeedFailed: false,
@@ -4341,8 +4473,8 @@ export function useCreateMarket() {
     async (params: KeeperRegisterRetryParams) => {
       const proofTx = loadProofTx(params.slabAddress);
       if (!proofTx) {
-        const outcome = { registered: false, message: KEEPER_REGISTER_COPY.noProof };
-        setState((s) => ({ ...s, keeperMessage: outcome.message, keeperPhase: "failed" }));
+        const outcome: { registered: boolean; retryable: boolean; message: string; code?: string } = { registered: false, retryable: false, message: KEEPER_REGISTER_COPY.noProof };
+        setState((s) => ({ ...s, ...KEEPER_NO_PROOF_STATE }));
         return outcome;
       }
       setState((s) => ({ ...s, keeperRegistering: true }));
@@ -4356,17 +4488,24 @@ export function useCreateMarket() {
         ...s,
         keeperRegistering: false,
         keeperDelegated: r.registered || s.keeperDelegated,
-        keeperMessage: r.registered ? KEEPER_REGISTER_COPY.ready : s.keeperMessage,
-        keeperPhase: r.registered ? "ready" : s.keeperPhase,
+        // A final refusal replaces the stale "connecting" line with its reason (#3637).
+        keeperMessage: r.registered ? KEEPER_REGISTER_COPY.ready : !r.retryable ? userFacingRegistrationReason(r.message, r.code, false) : s.keeperFinal ? userFacingRegistrationReason(r.message, r.code, true) : s.keeperMessage,
+        // Recomputed on every attempt: only THIS answer being an allowlisted permanent refusal makes it final.
+        // A later non-final answer (a different candidate, a blip) clears a stale final state and its line.
+        keeperPhase: r.registered ? "ready" : !r.retryable ? "failed" : s.keeperFinal ? "failed" : s.keeperPhase,
+        keeperFinal: !r.registered && !r.retryable,
       }));
-      if (r.registered) {
-        markRegistered(params.slabAddress);
+      // A registered market or a final refusal ends the background loop: a later retryable blip
+      // in the loop must not turn the failure back into "still connecting" (#3637).
+      if (r.registered || !r.retryable) {
+        if (r.registered) markRegistered(params.slabAddress);
+        else markRegistrationRefused(params.slabAddress);
         keeperLoopRef.current?.abort();
       }
-      return { registered: r.registered, message: r.message, ...(r.code ? { code: r.code } : {}) };
+      return { registered: r.registered, retryable: r.retryable, message: r.message, ...(r.code ? { code: r.code } : {}) };
     },
     [],
   );
 
-  return { state, create, reset, restoreSlabKeypair, restoreSlabAddress, clearChainResume, retryKeeperRegistration, cancelInFlightLaunch };
+  return { state, create, reset, restoreSlabKeypair, restoreSlabAddress, clearChainResume, retryKeeperRegistration, startKeeperLoop, cancelInFlightLaunch };
 }

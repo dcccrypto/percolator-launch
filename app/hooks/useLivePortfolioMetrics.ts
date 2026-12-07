@@ -5,6 +5,7 @@ import {
   isOpenPosition,
   type PortfolioPosition,
 } from "@/hooks/usePortfolio";
+import { pendingProfit } from "@/lib/convert-released-pnl";
 import {
   subscribeSlab,
   getSnapshot,
@@ -27,6 +28,11 @@ export interface LivePositionMetric {
   pnlKnown: boolean;
   /** PnL rests on a back-solved entry: label it "est.". */
   isEstimate: boolean;
+  /** #3534: the PnL that adds to the position's capital in the account's value (differs from `pnl` only on a fully settled leg). */
+  valuePnl: bigint;
+  /** Entry from the same live resolution as `pnl` (device cache read now), not the poll-time snapshot. */
+  entry: bigint;
+  entrySource: PortfolioPosition["entryPriceSource"];
 }
 
 export interface LivePortfolioMetrics {
@@ -48,7 +54,10 @@ export interface LivePortfolioMetrics {
    */
   livePositions: LivePositionMetric[];
   totalUnrealizedPnl: bigint;
-  /** Same definition usePortfolio uses: deposited capital + current unrealized PnL. */
+  /**
+   * Deposited capital + profit still settling on flat accounts (`pendingProfit`) + current
+   * unrealized PnL: the same terms as /portfolio's Portfolio Value tile.
+   */
   totalValue: bigint;
 }
 
@@ -138,9 +147,12 @@ export function useLivePortfolioMetrics(
         position: pos,
         markE6,
         pnl: live.unrealizedPnl ?? 0n,
+        valuePnl: live.riskUnrealizedPnl ?? 0n,
         pnlPercent: live.roe ?? 0,
         pnlKnown: live.pnlKnown,
         isEstimate: live.isEstimate,
+        entry: live.entry,
+        entrySource: live.entrySource,
       };
     });
 
@@ -148,13 +160,16 @@ export function useLivePortfolioMetrics(
       (sum, metric) => sum + metric.pnl,
       0n,
     );
+    // #3534: value = capital + the PnL still on top of it. A settled loss already left capital, so the since-entry PnL is not added again.
+    const totalValuePnl = livePositions.reduce((sum, metric) => sum + metric.valuePnl, 0n);
+    const totalPendingProfit = positions.reduce((sum, pos) => sum + pendingProfit(pos), 0n);
 
     return {
       unknownPnlCount: livePositions.filter((m) => !m.pnlKnown).length,
       openPositions,
       livePositions,
       totalUnrealizedPnl,
-      totalValue: totalDeposited + totalUnrealizedPnl,
+      totalValue: totalDeposited + totalPendingProfit + totalValuePnl,
     };
-  }, [openPositions, totalDeposited, liveVersion]);
+  }, [positions, openPositions, totalDeposited, liveVersion]);
 }

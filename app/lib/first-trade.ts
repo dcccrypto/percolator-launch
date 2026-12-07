@@ -64,6 +64,13 @@ export function firstTradeDepositAtoms(marginAtoms: bigint, feeAtoms: bigint, de
   return ((buffered + cent - 1n) / cent) * cent;
 }
 
+/** What the wallet can put into the account in one bundled deposit: its balance less the one-cent keep-back `tradableMarginAtoms` also leaves. 0 when unknown. */
+export function maxWalletDepositAtoms(walletAtoms: bigint | null | undefined, decimals = 6): bigint {
+  const cent = decimals >= 2 ? 10n ** BigInt(decimals - 2) : 1n;
+  const w = (walletAtoms ?? 0n) - cent;
+  return w > 0n ? w : 0n;
+}
+
 /**
  * The largest margin a ticket can offer when the wallet can top the account up in the same
  * approval (UX WP-6 fund-and-trade). Live report 2026-10-01 (Squid): with an account on the
@@ -259,7 +266,7 @@ export class FirstTradeDepositError extends Error {
   }
 }
 
-/** SOL the first trade moves into the new portfolio account's rent (~0.049 SOL at 9,563 bytes; ~0.055 at v2.2's 10,603). */
+/** SOL the first trade moves into the new portfolio account's rent (~0.049 SOL at 9,563 bytes; ~0.055 at v2.2's 10,607). */
 export const FIRST_TRADE_RENT_SOL = rentSol(portfolioAccountLen());
 const rentLabel = `~${FIRST_TRADE_RENT_SOL.toFixed(2)} SOL`;
 
@@ -311,6 +318,8 @@ export interface FirstTradeIxParams {
   limitPriceE6: bigint;
   feeBps?: bigint;
   marketTradeFeeBps?: bigint;
+  /** v2.2: the market has its leverage guard account; the TradeCpi then carries it as its last account (lib/v22/lev-guard.ts). */
+  levGuard?: boolean;
 }
 
 /** The first trade's set-up legs: [CreateAccount(portfolio, full length), InitPortfolio]. */
@@ -353,6 +362,7 @@ export function buildFundAndTradeIxs(p: FirstTradeIxParams, id: { portfolioId: b
       limitPriceE6: p.limitPriceE6,
       feeBps: p.feeBps,
       marketTradeFeeBps: p.marketTradeFeeBps,
+      levGuard: p.levGuard,
     }),
   ];
 }
