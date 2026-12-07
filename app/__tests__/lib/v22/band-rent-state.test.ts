@@ -11,7 +11,7 @@ import {
   rentRateE9,
   usersSideOi,
 } from "@/lib/v22/band-rent-state";
-import { LAYOUT_V21, LAYOUT_V22, WRAPPER_ACCOUNT_MAGIC, ACCOUNT_KIND } from "@/lib/v22/sdk";
+import { LAYOUT_V21, LAYOUT_V22, LAYOUT_V22_VARIANT_B, WRAPPER_ACCOUNT_MAGIC, ACCOUNT_KIND } from "@/lib/v22/sdk";
 
 const L = LAYOUT_V22;
 const B = L.bandRent!; // the SDK candidate's band/rent offsets (no app-derived copy any more)
@@ -68,9 +68,10 @@ describe("the SDK layout row carries the band / rent offsets", () => {
     expect(B.configLen).toBe(L.group.assetSlotCapacity - L.group.config);
     expect(LAYOUT_V21.bandRent).toBeNull();
   });
-  it("the asset-state words end at the v2.2 asset-state length and start at the v2.1 one", () => {
+  it("the asset-state words end at the v2.2 asset-state length; variant B still starts at the v2.1 length", () => {
     expect(B.assetState.rentUnroutedAtoms + 16).toBe(L.assetStateLen);
-    expect(B.assetState.bandAnchorPrice).toBe(LAYOUT_V21.assetStateLen);
+    expect(B.assetState.bandAnchorPrice).toBe(547);
+    expect(LAYOUT_V22_VARIANT_B.bandRent!.assetState.bandAnchorPrice).toBe(LAYOUT_V21.assetStateLen);
   });
 });
 

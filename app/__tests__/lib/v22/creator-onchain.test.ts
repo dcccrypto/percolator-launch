@@ -14,6 +14,7 @@ import { __setDevnetV22ForTest } from "@/lib/v22/flag";
 import { LAYOUT_V22 } from "@/lib/v22/sdk/layout";
 import { VAULT_LP_STATE_ACCOUNT_LEN } from "@/lib/limits/constants";
 import {
+  HISTORY_UNKNOWN_TTL_MS,
   MAX_HISTORY_LOOKUPS,
   __clearHistoryCache,
   findCreatorSlabKeys,
@@ -68,8 +69,8 @@ describe("findCreatorSlabKeys", () => {
     const getProgramAccounts = portfolioScan(LP.data);
     const keys = await findCreatorSlabKeys({ getProgramAccounts, getMultipleAccountsInfo: multi } as never, PROGRAM, WALLET);
     expect(keys.map((k) => k.toBase58())).toEqual([SLAB.toBase58()]);
-    expect(getProgramAccounts).toHaveBeenCalledTimes(4);
-    const [pCall, aCall, adminCall, juniorCall] = getProgramAccounts.mock.calls as unknown as Array<[PublicKey, { filters: Array<Record<string, unknown>>; dataSlice: unknown }]>;
+    expect(getProgramAccounts).toHaveBeenCalledTimes(5);
+    const [pCall, aCall, juniorCall, adminCallD, adminCallB] = getProgramAccounts.mock.calls as unknown as Array<[PublicKey, { filters: Array<Record<string, unknown>>; dataSlice: unknown }]>;
     expect(pCall[1].dataSlice).toEqual({ offset: CONTROL_OFF, length: 8 });
     expect(pCall[1].filters).toContainEqual({ memcmp: { offset: 116, bytes: WALLET.toBase58() } });
     expect(pCall[1].filters.some((f) => "dataSize" in f && f.dataSize === LP.data.length)).toBe(true);
@@ -78,16 +79,21 @@ describe("findCreatorSlabKeys", () => {
       { memcmp: { offset: 10, bytes: bs58.encode(Uint8Array.of(1)) } },
       { memcmp: { offset: 16, bytes: WALLET.toBase58() } },
     ]);
-    expect(adminCall[1].dataSlice).toEqual({ offset: 0, length: 0 }); // asset 0 asset_admin, keys only
-    expect(adminCall[1].filters).toEqual([
-      { memcmp: { offset: 10, bytes: bs58.encode(Uint8Array.of(1)) } },
-      { memcmp: { offset: 1766, bytes: WALLET.toBase58() } },
-    ]);
     expect(juniorCall[1].dataSlice).toEqual({ offset: 16, length: 32 }); // VaultLpState.market_group
     expect(juniorCall[1].filters).toEqual([
       { dataSize: 272 }, // 16 + size_of::<VaultLpStateV18>() == 256 (percolator-prog aca02ba6 v16_program.rs:6785)
       { memcmp: { offset: 10, bytes: bs58.encode(Uint8Array.of(9)) } },
       { memcmp: { offset: 112, bytes: WALLET.toBase58() } },
+    ]);
+    expect(adminCallD[1].dataSlice).toEqual({ offset: 0, length: 0 }); // variant D asset_admin (1750)
+    expect(adminCallD[1].filters).toEqual([
+      { memcmp: { offset: 10, bytes: bs58.encode(Uint8Array.of(1)) } },
+      { memcmp: { offset: 1750, bytes: WALLET.toBase58() } },
+    ]);
+    expect(adminCallB[1].dataSlice).toEqual({ offset: 0, length: 0 }); // live variant B asset_admin (1766)
+    expect(adminCallB[1].filters).toEqual([
+      { memcmp: { offset: 10, bytes: bs58.encode(Uint8Array.of(1)) } },
+      { memcmp: { offset: 1766, bytes: WALLET.toBase58() } },
     ]);
     expect(multi).toHaveBeenCalledTimes(1);
     expect((multi.mock.calls[0] as unknown[])[1]).toEqual({ dataSlice: { offset: 16, length: 32 } });
@@ -256,5 +262,47 @@ describe("lookupCreatorMarkets budget", () => {
     const unread = out.filter((o) => o.creationSlot === null).map((o) => Number(o.lastGoodOracleSlot));
     expect(unread.length).toBe(5);
     expect(Math.max(...unread)).toBeLessThan(100 + 5); // the 5 oldest were the ones skipped
+  });
+  it("expired unknown histories respect the per-lookup RPC budget", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    try {
+      const n = MAX_HISTORY_LOOKUPS + 5;
+      const t = setup(n, (i) => BigInt(100 + i), 1_000_000);
+      t.getSignaturesForAddress.mockResolvedValue([]); // inconclusive (empty) history for every market
+      await lookupCreatorMarkets(t.conn, PROGRAM, WALLET); // only MAX_HISTORY_LOOKUPS may read
+      expect(t.getSignaturesForAddress).toHaveBeenCalledTimes(MAX_HISTORY_LOOKUPS);
+      await lookupCreatorMarkets(t.conn, PROGRAM, WALLET); // cached ones are free, the other 5 are read
+      expect(t.getSignaturesForAddress).toHaveBeenCalledTimes(n);
+      await lookupCreatorMarkets(t.conn, PROGRAM, WALLET); // within the TTL: no RPC
+      expect(t.getSignaturesForAddress).toHaveBeenCalledTimes(n);
+      clock.mockReturnValue(1_000 + HISTORY_UNKNOWN_TTL_MS + 1); // every entry expires at once
+      await lookupCreatorMarkets(t.conn, PROGRAM, WALLET); // still at most MAX_HISTORY_LOOKUPS reads
+      expect(t.getSignaturesForAddress).toHaveBeenCalledTimes(n + MAX_HISTORY_LOOKUPS);
+      await lookupCreatorMarkets(t.conn, PROGRAM, WALLET);
+      expect(t.getSignaturesForAddress).toHaveBeenCalledTimes(n * 2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
+
+describe("readSlabHistory: an inconclusive short read is retried after the TTL", () => {
+  it("a transaction that was not readable yet is read again after HISTORY_UNKNOWN_TTL_MS", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    try {
+      const getSignaturesForAddress = vi.fn().mockResolvedValue([sig("launch", 42)]);
+      const getTransaction = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(txWith([0, 62]));
+      const conn = { getSignaturesForAddress, getTransaction } as never;
+      expect(await readSlabHistory(conn, PROGRAM, SLAB, 42n)).toEqual({ creationSlot: 42n, neverPushed: null });
+      clock.mockReturnValue(5_000);
+      expect((await readSlabHistory(conn, PROGRAM, SLAB, 42n)).neverPushed).toBeNull(); // cached within the TTL
+      expect(getTransaction).toHaveBeenCalledTimes(1);
+      clock.mockReturnValue(1_000 + HISTORY_UNKNOWN_TTL_MS + 1);
+      expect(await readSlabHistory(conn, PROGRAM, SLAB, 42n)).toEqual({ creationSlot: 42n, neverPushed: true });
+      expect(getSignaturesForAddress).toHaveBeenCalledTimes(2);
+      expect(getTransaction).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
