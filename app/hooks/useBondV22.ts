@@ -10,6 +10,9 @@ import { isDevnetV22Enabled } from '@/lib/v22/flag';
 import { wrapperRefusal } from '@/lib/v22/refusal';
 import type { EarnV22Context } from '@/lib/v22/earn-context';
 import { readBondAccounts, vaultTokenOf, type BondAccounts } from '@/lib/v22/market-accounts';
+import { buildLpCrankIx } from '@/lib/pre-resolve';
+import { fetchMarketTailsV22 } from '@/lib/v22/market-tails';
+import type { TransactionInstruction } from '@solana/web3.js';
 import { bondCardState, bondDepositQuote, bondWithdrawQuote, type BondReadings } from '@/lib/v22/bond-ui';
 import {
   COMPUTE_PRESETS_V22,
@@ -20,6 +23,18 @@ import {
 } from '@/lib/v22/sdk';
 
 const SLIPPAGE_BPS = 50;
+
+/** 84 VaultLpHarvestPending (wrapper). */
+const ERR_HARVEST_PENDING = 84;
+
+/**
+ * #3736: a PRE-SIGN refusal (sendTx's simulation) with the wrapper's own 84. Duck-typed on the SimulationRefusal shape
+ * (name / code / programId) so nothing that was signed or sent ever qualifies for the resend.
+ */
+export function isBondHarvestPendingRefusal(e: unknown, wrapper: string): boolean {
+  const r = e as { name?: unknown; code?: unknown; programId?: unknown } | null;
+  return !!r && r.name === 'SimulationRefusal' && r.code === ERR_HARVEST_PENDING && (r.programId === null || r.programId === undefined || r.programId === wrapper);
+}
 
 /**
  * Bond card data + actions for one market. `bond === null` means the market has no tranche (or the flag is
@@ -66,14 +81,34 @@ export function useBondV22(ctx: EarnV22Context | null) {
 
   const run = useCallback(
     // #3613: the caller names its surface, so a refused withdraw request / execute reads as a withdrawal, not a deposit.
-    async (surface: 'earn-deposit' | 'earn-withdraw', build: () => { ix: ReturnType<typeof buildBondDepositIxV22>; units: number }) => {
+    // #3736: `harvestOn84` (bond deposit 108 / execute withdraw 110): the wrapper refuses 84 while the bound vault has
+    // harvestable LP fees, and 78 must ride in front IN THE SAME TX. 78 with nothing to harvest refuses 38, so it is
+    // added only after the pre-sign simulation answers 84 (as the Earn payout's sendWithHarvestOn84): one wallet prompt.
+    async (surface: 'earn-deposit' | 'earn-withdraw', build: () => { ix: ReturnType<typeof buildBondDepositIxV22>; units: number }, harvestOn84 = false) => {
       if (!ctx || !wallet.publicKey || inflight.current) return;
       inflight.current = true;
       setBusy(true);
       setMessage(null);
       try {
         const { ix, units } = build();
-        await sendTx({ connection, wallet, instructions: [ix], computeUnits: units, simulateBeforeSign: true });
+        const send = (ixs: TransactionInstruction[], cu: number) => sendTx({ connection, wallet, instructions: ixs, computeUnits: cu, simulateBeforeSign: true });
+        try {
+          await send([ix], units);
+        } catch (e) {
+          if (!harvestOn84 || !ctx.lpPortfolio || !isBondHarvestPendingRefusal(e, ctx.programId.toBase58())) throw e;
+          let harvest: TransactionInstruction | null = null;
+          try {
+            const tails = await fetchMarketTailsV22(connection, ctx.programId, ctx.market);
+            harvest = buildLpCrankIx(ctx.programId, wallet.publicKey, ctx.market, ctx.registryDomain, true, {
+              lpPortfolio: ctx.lpPortfolio,
+              vaultLpExt: tails.vaultLpExt ?? undefined,
+              bond: !!tails.bondTranche,
+            });
+          } catch {
+            throw e; // 78 can't be built: keep the original 84 and its line
+          }
+          await send([harvest, ix], units + COMPUTE_PRESETS_V22.lpVaultCrankFeesBond.units);
+        }
         await refresh();
         ctx.onDone?.();
       } catch (e) {
@@ -98,7 +133,7 @@ export function useBondV22(ctx: EarnV22Context | null) {
         const src = getAssociatedTokenAddressSync(ctx.collateralMint, wallet.publicKey);
         const ix = buildBondDepositIxV22(market(), wallet.publicKey, src, vaultTokenOf(ctx.programId, ctx.market, ctx.collateralMint), amount, q.minShares);
         return { ix, units: COMPUTE_PRESETS_V22.bondDeposit.units };
-      }),
+      }, true),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [run, bond, readings, wallet.publicKey, ctx],
   );
@@ -122,7 +157,7 @@ export function useBondV22(ctx: EarnV22Context | null) {
         const dest = getAssociatedTokenAddressSync(ctx.collateralMint, wallet.publicKey);
         const ix = buildBondExecuteWithdrawIxV22(market(), wallet.publicKey, dest, vaultTokenOf(ctx.programId, ctx.market, ctx.collateralMint), q.minOut, ctx.registryDomain);
         return { ix, units: COMPUTE_PRESETS_V22.bondExecuteWithdraw.units };
-      }),
+      }, true),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [run, bond, readings, wallet.publicKey, ctx],
   );
