@@ -3,7 +3,7 @@
 /**
  * The lifecycle state of every market on the /markets list (lib/v22/market-lifecycle.ts), read from chain.
  *
- * One `getMultipleAccountsInfo` per 100 slabs with a `dataSlice` of the market-group header (a market is far larger), refreshed every
+ * One `getMultipleAccountsInfo` per 100 slabs (full account: a cap-1 4107-byte slice of a multi-slot B market tiles as D), refreshed every
  * 30 s, plus the shared cluster slot. v2.2 builds only: with the flag off nothing is read, `ready` is true and the map is empty.
  *
  * Blocklisted slabs never reach this hook from /markets (the list filters them before), so "retired" here means a CloseSlab tombstone;
@@ -19,7 +19,7 @@ import { useConnectionCompat } from "@/hooks/useWalletCompat";
 import { useClusterSlot } from "@/hooks/useClusterSlot";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { isBlockedSlab } from "@/lib/blocklist";
-import { LIFECYCLE_SLICE_LEN, deriveMarketLifecycle, type MarketLifecycle } from "@/lib/v22/market-lifecycle";
+import { deriveMarketLifecycle, type MarketLifecycle } from "@/lib/v22/market-lifecycle";
 
 const BATCH = 100;
 /** After this long without a first answer the list stops waiting and shows every market as live (nothing claimed). */
@@ -61,7 +61,7 @@ export function useMarketLifecycles(slabs: readonly string[]): MarketLifecycles 
             out.set(s, null);
           }
         }
-        const infos = await connection.getMultipleAccountsInfo(keys, { commitment: "confirmed", dataSlice: { offset: 0, length: LIFECYCLE_SLICE_LEN } });
+        const infos = await connection.getMultipleAccountsInfo(keys, { commitment: "confirmed" }); // full account: 4107-byte prefixes cannot tell 1-slot D from n-slot B
         keys.forEach((k, j) => {
           const info = infos[j];
           out.set(k.toBase58(), info ? new Uint8Array(info.data) : null);

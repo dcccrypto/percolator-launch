@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
- * AUD-T4-2: with the v2.2 flag on, the health slice is sized for the 4,059 B v2.2 market, so a 3,675 B v2.1 market used to
- * fail with a plain Error ("need 4059 bytes, got 3675"). It must be the typed UnknownLayoutError, which every caller already
+ * AUD-T4-2: with the v2.2 flag on, the health slice is sized for the 4,107 B v2.2 market, so a 3,675 B v2.1 market used to
+ * fail with a plain Error ("need 4107 bytes, got 3675"). It must be the typed UnknownLayoutError, which every caller already
  * routes to the calm "unsupported layout" UI (isUnsupportedLayout). Mode-independent: each case sets the flag itself and
  * re-imports, because MARKET_HEALTH_SLICE_LEN is fixed at module load.
  */
@@ -39,7 +39,7 @@ afterEach(async () => {
 describe("decodeMarketHealth on a 3,675 B v2.1 market (AUD-T4-2)", () => {
   it("flag on: the typed UnknownLayoutError (TOO_SHORT), recognised by isUnsupportedLayout", async () => {
     const { decodeMarketHealth, isUnsupportedLayout, MARKET_HEALTH_SLICE_LEN } = await load(true);
-    expect(MARKET_HEALTH_SLICE_LEN).toBe(4_059);
+    expect(MARKET_HEALTH_SLICE_LEN).toBe(4_107);
     let err: unknown = null;
     try {
       decodeMarketHealth(marketHeader(3_675, 18), 0n, null);
@@ -48,7 +48,7 @@ describe("decodeMarketHealth on a 3,675 B v2.1 market (AUD-T4-2)", () => {
     }
     expect(isUnsupportedLayout(err)).toBe(true);
     expect((err as { code?: string }).code).toBe("TOO_SHORT");
-    expect((err as Error).message).toContain("need 4059 bytes, got 3675");
+    expect((err as Error).message).toContain("need 4107 bytes, got 3675");
   });
   it("flag on: an unknown VERSION is named as such, not as a short buffer", async () => {
     const { decodeMarketHealth, isUnsupportedLayout } = await load(true);

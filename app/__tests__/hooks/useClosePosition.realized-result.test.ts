@@ -110,7 +110,7 @@ import { useUserAccount } from "@/hooks/useUserAccount";
 import { useSlabState } from "@/components/providers/SlabProvider";
 import { useClosePosition } from "@/hooks/useClosePosition";
 import { __setUnknownLotExpForTest, observeLotExp } from "@/lib/v22/lot-registry";
-import { LAYOUT_V22 } from "@/lib/v22/sdk";
+import { resolveMarketGeometry } from "@/lib/v22/sdk/layout";
 import { getLastResult, getRealized } from "@/lib/realized-pnl";
 import { loadBook, saveBook } from "@/lib/trade-book";
 
@@ -199,7 +199,8 @@ describe("useClosePosition: effective price and lifetime trade result (M7)", () 
 
   it("r10 #3817 MED-1: a market that charges a holding fee: effective price shows, NO money result and nothing in the ledger", async () => {
     const rentMarket = new Uint8Array(MARKET_BYTES);
-    new DataView(rentMarket.buffer, rentMarket.byteOffset).setBigUint64(LAYOUT_V22.marketGroupOff + LAYOUT_V22.group.config + LAYOUT_V22.bandRent!.config.rentMaxE9PerSlot, 23n, true);
+    const geo = resolveMarketGeometry(rentMarket, { parser: "close-position-rent", strictLength: false });
+    new DataView(rentMarket.buffer, rentMarket.byteOffset).setBigUint64(geo.groupOff + geo.layout.group.config + geo.layout.bandRent!.config.rentMaxE9PerSlot, 23n, true);
     observeLotExp(SOL_MARKET, rentMarket);
     seedOpen();
     const { result } = renderHook(() => useClosePosition(SOL_MARKET));
