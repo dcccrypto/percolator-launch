@@ -5,7 +5,7 @@
  * are the variant lines at that commit; ordinals were counted from the enum and cross-checked against its own
  * `assert!(PercolatorError::X as u32 == N)` lines, 0 mismatches over 137 variants 0..=136).
  * Stake: percolator-stake release/v22-stake @ 9712e3c src/error.rs (3..=45); 46..=48 are not in that error.rs and are pinned only to the app's copied SDK table (lib/v22/sdk/v22-stake.ts), not to the program.
- * Custom 137 is only in prog #695 and is NOT counted here.
+ * Custom 137 CloseSlabAuxRentOpen (prog #816, rc23 v16_program.rs:2084) is mapped since the CloseSlab aux-tail change (#4013).
  */
 import { describe, expect, it } from "vitest";
 import { v22StakeMessage, v22WrapperMessage } from "@/lib/v22/error-message";
@@ -55,6 +55,7 @@ const PROG_WRAPPER: ReadonlyArray<readonly [string, number, number]> = [
   ["LevGuardRefused", 133, 2020],
   ["LevGuardInvalid", 134, 2023],
   ["LpStopNotTriggered", 135, 2026],
+  ["CloseSlabAuxRentOpen", 137, 2084],
 ];
 
 /** Wrapper code -> the message `kind` it must produce (the case in v22WrapperMessage, read per code). */
@@ -91,6 +92,7 @@ const WRAPPER_KIND: Readonly<Record<number, string>> = {
   133: "lev-guard-refused",
   134: "lev-guard-invalid",
   135: "lp-stop-not-triggered",
+  137: "close-aux-rent-open",
 };
 
 /** Stake code -> [percolator-stake error.rs variant, line, message kind]. 3..=45 from release/v22-stake @ 9712e3c. */
@@ -139,8 +141,8 @@ describe("v22WrapperMessage: every case matches the prog enum", () => {
     expect(wrap(9, { surface: "trade" })).toBeNull();
   });
 
-  it("codes outside the table are unmapped, including 120..=122 (v2.1 path), 136 (rc23 CreatorFeePayeeInvalid) and 137 (#695 only)", () => {
-    for (const c of [0, 1, 8, 10, 27, 30, 92, 94, 99, 100, 101, 102, 103, 120, 121, 122, 136, 137, 999]) {
+  it("codes outside the table are unmapped, including 120..=122 (v2.1 path), and 136 (rc23 CreatorFeePayeeInvalid)", () => {
+    for (const c of [0, 1, 8, 10, 27, 30, 92, 94, 99, 100, 101, 102, 103, 120, 121, 122, 136, 999]) {
       expect(wrap(c, { surface: "earn-deposit" }), `Custom(${c})`).toBeNull();
     }
   });
