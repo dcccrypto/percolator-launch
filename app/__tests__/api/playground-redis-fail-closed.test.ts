@@ -5,6 +5,14 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import * as gate from '../fixtures/gate-playground-access.pr2732';
 
+// The team and judge codes are POST-only on the base (a GET carrying ?team= / ?judge= is refused outright).
+const postForm = (fields: Record<string, string>) =>
+  new NextRequest('https://pg.test/enter', {
+    method: 'POST',
+    body: new URLSearchParams(fields),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+
 const state = vi.hoisted(() => ({
   failed: false,
   keys: new Set<string>(),
@@ -90,9 +98,9 @@ describe('AUDIT: Redis fail-closed security policy', () => {
     vi.stubEnv('PLAYGROUND_TEAM_BYPASS_SECRET', teamSecret);
 
     vi.resetModules();
-    const { GET } = await import('@/app/enter/route');
+    const { POST } = await import('@/app/enter/route');
 
-    const res = await GET(new NextRequest('https://pg.test/enter?team=' + teamSecret));
+    const res = await POST(postForm({ team: teamSecret }));
 
     expect(accepted(res)).toBe(true);
   });
@@ -105,16 +113,16 @@ describe('AUDIT: Redis fail-closed security policy', () => {
 
     state.failed = true;
     vi.resetModules();
-    let { GET } = await import('@/app/enter/route');
-    expect(accepted(await GET(new NextRequest('https://pg.test/enter?judge=' + judge)))).toBe(true);
+    let { POST } = await import('@/app/enter/route');
+    expect(accepted(await POST(postForm({ judge })))).toBe(true);
 
     vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
     vi.resetModules();
-    ({ GET } = await import('@/app/enter/route'));
-    expect(accepted(await GET(new NextRequest('https://pg.test/enter?judge=' + judge)))).toBe(true);
+    ({ POST } = await import('@/app/enter/route'));
+    expect(accepted(await POST(postForm({ judge })))).toBe(true);
     // A wrong code is still refused with Redis down.
-    expect(accepted(await GET(new NextRequest('https://pg.test/enter?judge=' + 'n'.repeat(32))))).toBe(false);
+    expect(accepted(await POST(postForm({ judge: 'n'.repeat(32) })))).toBe(false);
   });
 
   it('GATE-ON-TRANSITION-01: healthy to failed rejects replay', async () => {
