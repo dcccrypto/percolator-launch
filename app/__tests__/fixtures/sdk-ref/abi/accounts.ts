@@ -5,7 +5,7 @@ import {
   SYSVAR_RENT_PUBKEY,
   SystemProgram,
 } from "@solana/web3.js";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { TOKEN_PROGRAM_ID } from "../solana/spl-token-lite.js";
 
 /**
  * Account spec for building instruction account metas.
@@ -216,6 +216,21 @@ export const ACCOUNTS_PERMISSIONLESS_CRANK_BASE: readonly AccountSpec[] = [
 export const ACCOUNTS_RESTART_ASSET_ORACLE: readonly AccountSpec[] = [
   { name: "authority", signer: true, writable: false },
   { name: "market", signer: false, writable: true },
+] as const;
+
+/**
+ * CloseRecoveryLegAtMark (tag 130): 3 accounts.
+ *
+ * Wire account layout (percolator-prog #818, v16_program.rs `handle_close_recovery_leg_at_mark`):
+ *   [0] cranker    signer            — `expect_signer(cranker)`; anyone (permissionless), pays nothing
+ *   [1] market     writable          — `expect_writable` + `expect_owner`
+ *   [2] portfolio  writable          — the portfolio whose leg is closed; `expect_writable` + `expect_owner`
+ * market == portfolio is refused (InvalidInstruction).
+ */
+export const ACCOUNTS_CLOSE_RECOVERY_LEG_AT_MARK: readonly AccountSpec[] = [
+  { name: "cranker", signer: true, writable: false },
+  { name: "market", signer: false, writable: true },
+  { name: "portfolio", signer: false, writable: true },
 ] as const;
 
 
@@ -1107,6 +1122,22 @@ export const ACCOUNTS_LP_VAULT_CRANK_FEES: readonly AccountSpec[] = [
   { name: "ledger", signer: false, writable: true },
   { name: "siblingLedger", signer: false, writable: true },
   { name: "systemProgram", signer: false, writable: false },
+] as const;
+
+/**
+ * CloseLpVault (tag 80): 4 accounts (v16_program.rs `handle_close_lp_vault`, prog 6814fad9).
+ *   [0] admin     signer, writable (live marketauth; receives the registry rent)
+ *   [1] market    WRITABLE (prog #816: the program accepts it read-only, but only a writable market lets it clear asset
+ *                 0's aux-rent registry bit; read-only leaves the bit set and CloseSlab then needs the registry address
+ *                 in its aux tail)
+ *   [2] registry  writable (LpVaultRegistry PDA, closed)
+ *   [3] lpMint    read-only (supply must be 0)
+ */
+export const ACCOUNTS_CLOSE_LP_VAULT: readonly AccountSpec[] = [
+  { name: "admin", signer: true, writable: true },
+  { name: "market", signer: false, writable: true },
+  { name: "registry", signer: false, writable: true },
+  { name: "lpMint", signer: false, writable: false },
 ] as const;
 
 /**

@@ -1,6 +1,6 @@
 /**
  * Differential test: the app's vendored SDK maths (`lib/v22/sdk/v22-math.ts`, `v22-band.ts`) against a pinned copy of the
- * upstream source (percolator-sdk b1296be on feat/v22-sdk-growth, `src/abi/`), kept under `__tests__/fixtures/sdk-ref/`.
+ * upstream source (percolator-sdk e1e7fa0 on feat/v22-sdk-growth, `src/abi/`), kept under `__tests__/fixtures/sdk-ref/`.
  * (The installed @percolatorct/sdk 8.0.0 predates these modules, so the pinned copy is the reference.)
  *
  * Every exported function present on both sides is run on N_CASES inputs (edge-pool cartesian + seeded random) and the
