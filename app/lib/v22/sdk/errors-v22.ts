@@ -126,6 +126,11 @@ export const PERCOLATOR_ERRORS_V22: Readonly<Record<number, ErrorInfo>> = Object
     name: "LpStopNotTriggered",
     hint: "The liquidity-provider stop does not hold right now, or there is nothing left to cut.",
   },
+  // prog #816 (6814fad9): verbatim from percolator-sdk fix/v22-d5d3ee7-sdk-closeslab-aux @ e641fc5 src/abi/errors.ts.
+  137: {
+    name: "CloseSlabAuxRentOpen",
+    hint: "This market still has extra accounts holding rent (insurance units, Earn vault registry or creator fee payee). Pass them at the end of the close so their rent comes back to you. Update the app and retry.",
+  },
   // TODO(repin): percolator-sdk feat/v22-sdk-growth (error 128, tag 63 44-byte depth wire). Align name and hint to the SDK table when it lands.
   128: {
     name: "DepthInputInvalid",

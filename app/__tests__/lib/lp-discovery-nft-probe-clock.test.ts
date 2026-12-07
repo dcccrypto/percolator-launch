@@ -12,6 +12,17 @@ vi.mock("@/lib/program-ids", async (orig) => ({
   nftS12Deploy: () => ({ deployed: false, minDeploySlot: 100 }),
 }));
 
+// The base resolves the asset-0 LP through resolveMarketLp (on-chain identity + optional scan); stub it so
+// the test counts cache misses, not the RPC shape of the discovery.
+const lpMock = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("@/lib/market-lp", async (orig) => ({
+  ...((await orig()) as object),
+  resolveMarketLp: async (_c: unknown, _p: unknown, _m: unknown, knownLp: unknown) => {
+    lpMock.calls++;
+    return { pubkey: knownLp, matcherCtx: knownLp };
+  },
+}));
+
 import { resolveLpAccounts } from "@/lib/limits/lp-discovery";
 import { resolveNftLegacyIsStale, resetNftIncarnationCache } from "@/lib/nft-incarnation";
 
@@ -27,16 +38,16 @@ afterEach(() => vi.useRealTimers());
 describe("lp-discovery cache vs backwards clock", () => {
   it("re-resolves after the clock steps back past the TTL window", async () => {
     const lp = Keypair.generate().publicKey;
-    const getAccountInfo = vi.fn(async () => ({ data: Buffer.alloc(8) }));
-    const conn = { getAccountInfo } as never;
+    const conn = { getAccountInfo: vi.fn(async () => null) } as never;
     const programId = Keypair.generate().publicKey;
     const slab = Keypair.generate().publicKey;
+    lpMock.calls = 0;
     await resolveLpAccounts(conn, programId, slab, lp);
     await resolveLpAccounts(conn, programId, slab, lp);
-    expect(getAccountInfo).toHaveBeenCalledTimes(1); // normal hit
+    expect(lpMock.calls).toBe(1); // normal hit
     vi.setSystemTime(T0 - 3_600_000); // clock steps back 1h
     await resolveLpAccounts(conn, programId, slab, lp);
-    expect(getAccountInfo).toHaveBeenCalledTimes(2);
+    expect(lpMock.calls).toBe(2);
   });
 });
 

@@ -10,7 +10,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PublicKey } from "@solana/web3.js";
 import { DEVNET_PROGRAM_IDS } from "@/lib/program-ids";
-import { MARKET_HEALTH_SLICE_LEN } from "@/lib/market-health";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { v22LapsedMarket, v22MarketBytes } from "../helpers/v22-fixtures";
 
@@ -31,8 +30,8 @@ vi.mock("@/lib/get-client-ip", () => ({ getClientIp: () => `10.0.0.${m.ipCounter
 import { GET } from "../../app/api/markets/health/route";
 
 const req = (qs: string) => new NextRequest(`http://localhost/api/markets/health?${qs}`);
-// The route asks for the first MARKET_HEALTH_SLICE_LEN bytes (header + asset slot 0): 3,675 flag off, 4,059 flag on (one v2.2 slot).
-const acct = (data: Buffer, owner = WRAPPER) => ({ data: data.subarray(0, MARKET_HEALTH_SLICE_LEN), owner: new PublicKey(owner), lamports: 1, executable: false });
+// The route fetches the full account: a 4107-byte prefix of a multi-slot B market would tile as D.
+const acct = (data: Buffer, owner = WRAPPER) => ({ data, owner: new PublicKey(owner), lamports: 1, executable: false });
 // Market bytes of the ACTIVE mode: the live v18 captures flag off; flag on, the captured v2.2 market (healthy) and the same market with its backing
 // buckets lapsed (the self-heal "repairable" state Murphy showed on v18).
 const market = (name: "murphy-market-v18-lapsed" | "pengu-market-v18-healthy"): Buffer =>
@@ -59,8 +58,9 @@ describe("/api/markets/health", () => {
     expect(body.markets[MURPHY].badges[0].id).toBe("lp-depleted");
     expect(body.markets[PENGU].lpDepleted).toBe(false);
     expect(body.markets[PENGU].lockReasons).not.toContain("repairable"); // control: only the lapsed market is repairable
-    // dataSlice requested, not the full account
-    expect(m.getMultipleAccountsInfoAndContext.mock.calls[0][1]).toMatchObject({ dataSlice: { offset: 0, length: MARKET_HEALTH_SLICE_LEN } });
+    // Full account (a 4107-byte dataSlice of a multi-slot B market tiles as D).
+    expect(m.getMultipleAccountsInfoAndContext.mock.calls[0][1]).toEqual({ commitment: "confirmed" });
+    expect(m.getMultipleAccountsInfoAndContext.mock.calls[0][1]).not.toHaveProperty("dataSlice");
   });
 
   it("NEGATIVE CONTROL: an account not owned by the wrapper is null, never decoded", async () => {
