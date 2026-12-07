@@ -12,6 +12,7 @@ import type { MessageContext, StatusVariant, UserMessage } from "@/lib/limits/us
 import { STAKE_ERRORS_V5 } from "./sdk";
 import { STAKE_ERR_DEPOSIT_BELOW_MIN_LIQUIDITY, STAKE_ERR_V5, WRAPPER_ERR_V22 } from "./wrapper-errors";
 import { LEV_GUARD_COPY, LEV_GUARD_REFUSED_TITLE, levGuardRefusedCopy, parseLevGuardRefusal } from "./lev-guard-copy";
+import { V22_CLOSE_AUX_RENT_REFUSED_COPY } from "./close-aux-copy";
 import { catchUpAvailableLine } from "@/lib/limits/catchup-estimate";
 import { V22_COPY, V22_DEPTH_INPUT_COPY, V22_DEPTH_SOURCE_COPY, V22_TIER_CONFIG_COPY } from "./copy";
 import { V22_COUNTERPARTY_CAP_COPY, V22_CUSTOM9_OFF_TICKET, V22_SIDE_FULL_COPY, positionCapCopy } from "./trade-refusal-9-copy";
@@ -115,6 +116,8 @@ export function v22WrapperMessage(code: number, ctx: MessageContext & { minPosit
       return m("lev-guard-invalid", "error", "Page out of date", LEV_GUARD_COPY.invalid, { action: { id: "refresh", label: "Refresh" } });
     case V.LpStopNotTriggered:
       return m("lp-stop-not-triggered", "info", "Nothing to do", LEV_GUARD_COPY.lpStopNotTriggered);
+    case V.CloseSlabAuxRentOpen:
+      return m("close-aux-rent-open", "error", "Refresh and try again", V22_CLOSE_AUX_RENT_REFUSED_COPY, { action: { id: "refresh", label: "Refresh" } });
     // Plain lines for three wrapper codes that used to fall to "Something went wrong" (28, 29) or the engine-speak of the
     // pre-v2.2 table (93).
     case WRAPPER_ERR.OracleConfTooWide:

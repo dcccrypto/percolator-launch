@@ -16,12 +16,22 @@ import { PublicKey } from "@solana/web3.js";
 import { decodeResolvedMarket, decodeResolvedPortfolio, type ResolvedMarketView } from "@/lib/limits/decode";
 import { isLpPortfolio } from "@/lib/lpPortfolio";
 import { parsePortfolio } from "./layout";
+import { LAYOUTS_BY_VERSION, SAME_VERSION_MARKET_ROWS } from "./sdk/layout";
 
 export const PORTFOLIO_MARKET_OFF = 16;
 export const PORTFOLIO_OWNER_OFF = 116;
 
-/** Bytes of a market to read for its mode: the end of the group header of the longest known layout (592 + 806). */
-export const MARKET_MODE_SLICE_LEN = 1400;
+const cap1Len = (l: { marketGroupOff: number; marketGroupLen: number; assetSlotStride: number }): number =>
+  l.marketGroupOff + l.marketGroupLen + l.assetSlotStride;
+/**
+ * Bytes to request per market (`dataSlice` 0..N). Must be a full cap-1 length (4,107 B): RPC
+ * returns 4,059 for a live variant-B market and 4,107 for variant D, so mode / resolved_slot
+ * length-tile correctly. A 1,400 B prefix tiles no row (or used to be guessed as D).
+ */
+export const MARKET_MODE_SLICE_LEN: number = Math.max(
+  ...[...LAYOUTS_BY_VERSION.values()].map(cap1Len),
+  ...[...SAME_VERSION_MARKET_ROWS.values()].flat().map(cap1Len),
+);
 
 export interface RetiredHolding {
   /** The market's slab address. */
