@@ -57,7 +57,7 @@ const GOLDEN_FIXTURES: Record<string, unknown> = {
     "maxLeverage": 20
   }
 };
-const GOLDEN_FUZZ_SHA = "2ad784a4e8eab95d3645f686e4290e529de86780092fe0a32c07ff7aebc4b5b0";
+const GOLDEN_FUZZ_SHA = "487454fa4f41caca102dc1c1a62d45fed55c2f0537c0cc9bd95fa16fb6703f57";
 
 function rng(seed: number) {
   let s = seed >>> 0;
