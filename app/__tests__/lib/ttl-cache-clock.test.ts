@@ -20,7 +20,7 @@ vi.mock("@/lib/supabase", () => {
   const q: Record<string, unknown> = {};
   const chain = () => q;
   Object.assign(q, {
-    select: chain, eq: chain, not: chain, order: chain, limit: chain,
+    select: chain, eq: chain, not: chain, order: chain, limit: chain, abortSignal: chain,
     maybeSingle: async () => { h.dbCalls++; return { data: null, error: null }; },
     then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => {
       h.dbCalls++;
