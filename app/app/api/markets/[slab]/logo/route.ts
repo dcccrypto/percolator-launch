@@ -145,7 +145,7 @@ export async function GET(
       return NextResponse.json({ logo_url: null }, { status: 404 });
     }
 
-    return NextResponse.json({ logo_url: data.logo_url });
+    return NextResponse.json({ logo_url: data.logo_url }, { headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=300" } });
   } catch {
     return NextResponse.json({ logo_url: null });
   }
