@@ -555,9 +555,13 @@ const UNKNOWN_SLABS_CAP = 1000;
 let unknownSlabOverflow = 0;
 function noteUnknownSlab(slab: string): void {
   const n = (unknownSlabs.get(slab) ?? 0) + 1;
-  if (unknownSlabs.has(slab) || unknownSlabs.size < UNKNOWN_SLABS_CAP) unknownSlabs.set(slab, n);
-  else unknownSlabOverflow++;
-  if (n === 1 || n % 100 === 0) console.warn(`[local-price-ws] ALERT unknown-slab subscribe for ${slab.slice(0, 8)}… (x${n}): not in the market list`);
+  if (unknownSlabs.has(slab) || unknownSlabs.size < UNKNOWN_SLABS_CAP) {
+    unknownSlabs.set(slab, n);
+    if (n === 1 || n % 100 === 0) console.warn(`[local-price-ws] ALERT unknown-slab subscribe for ${slab.slice(0, 8)}… (x${n}): not in the market list`);
+  } else {
+    unknownSlabOverflow++;
+    if (unknownSlabOverflow === 1 || unknownSlabOverflow % 1000 === 0) console.warn(`[local-price-ws] ALERT unknown-slab map full (${UNKNOWN_SLABS_CAP}); overflow subscribes x${unknownSlabOverflow}`);
+  }
 }
 let streamed = false;
 let pendingChange = false;

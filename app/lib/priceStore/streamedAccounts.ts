@@ -69,7 +69,7 @@ export function createStreamedConnection(
   const maxAgeMs = o.maxAgeMs ?? 30_000;
   const debounce = o.resubscribeDebounceMs ?? 200;
   const cache = new Map<string, Entry>();
-  const wanted = new Set<string>();
+  const wanted = new Map<string, number>(); // key -> when it was first wanted
   let subscribed = new Set<string>();
   let stopStream: (() => void | Promise<void>) | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -107,11 +107,10 @@ export function createStreamedConnection(
       // N2: a base read (confirmed, maybe from a lagging provider) must not overwrite newer stream data.
       if (prev && baseSlot !== null && baseSlot < prev.slot) {
         out.set(k, prev.info);
-        prev.readAt = t;
         return;
       }
       out.set(k, info);
-      if (info) cache.set(k, { info, slot: baseSlot ?? prev?.slot ?? 0, at: t, readAt: t });
+      if (info) cache.set(k, { info, slot: baseSlot ?? prev?.slot ?? 0, at: t, readAt: prev?.readAt ?? t });
       else if (prev) cache.delete(k);
     });
     return out;
@@ -135,11 +134,11 @@ export function createStreamedConnection(
   async function doResubscribe(): Promise<void> {
     // N4: keys not read through the connection for wantedTtlMs (removed markets, one-off reads) leave the watch set.
     const cutoff = now() - wantedTtlMs;
-    for (const k of [...wanted]) {
+    for (const [k, addedAt] of [...wanted]) {
       const e = cache.get(k);
-      if (!e || e.readAt < cutoff) wanted.delete(k);
+      if (Math.max(addedAt, e?.readAt ?? 0) < cutoff) wanted.delete(k);
     }
-    const keys = [...wanted];
+    const keys = [...wanted.keys()];
     if (keys.length === subscribed.size && keys.every((k) => subscribed.has(k))) return;
     const old = stopStream;
     stopStream = null;
@@ -162,7 +161,7 @@ export function createStreamedConnection(
     const miss: string[] = [];
     for (const k of keys) {
       if (!wanted.has(k)) {
-        wanted.add(k);
+        wanted.set(k, t);
         scheduleResubscribe();
       }
       const e = cache.get(k);
