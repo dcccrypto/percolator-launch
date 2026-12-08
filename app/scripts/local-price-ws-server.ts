@@ -183,7 +183,7 @@ async function refreshDbMarkets(): Promise<void> {
     const unknown = rows.map((r) => r.dex_pool_address).filter((p) => p && !dexTypeByPool.has(p));
     for (let i = 0; i < unknown.length; i += 100) {
       const chunk = unknown.slice(i, i + 100);
-      const infos = await mainnetConn.getMultipleAccountsInfo(
+      const infos = await readConn.getMultipleAccountsInfo(
         chunk.map((p) => new PublicKey(p)),
         "confirmed",
       );
@@ -248,6 +248,8 @@ const decimalsCache: DecimalsCache = new Map();
 // Batched reads: static pool facts resolved once per minute, every changing account of every market
 // read per cycle with getMultipleAccountsInfo (<=100 per call). See lib/priceStore/dexPoolBatchReader.ts.
 let batchReader = createBatchPoolReader(mainnetConn, decimalsCache);
+/** Connection for one-off mainnet reads (SOL fallback, vault lookups): the streamed/pooled one once stream mode is up. */
+let readConn: Connection = mainnetConn;
 
 /** Latest SOL/USD (e6) from Jupiter and when it arrived: the WSOL-quoted pools' USD conversion. */
 let jupiterSol: { e6: bigint; at: number } | null = null;
@@ -491,7 +493,7 @@ async function pollOnce(): Promise<void> {
     maxAgeMs: Math.max(30_000, SOL_REFRESH_MS * 6),
     dexRead: async () => {
       try {
-        const solResult = await readPoolPriceE6(mainnetConn, SOL_FALLBACK_ENTRY, decimalsCache);
+        const solResult = await readPoolPriceE6(readConn, SOL_FALLBACK_ENTRY, decimalsCache);
         if (!solResult.skipped) return solResult.priceE6;
         logSkip(SOL_FALLBACK_ENTRY.label, "sol-fallback", solResult.skipReason);
       } catch (err) {
@@ -615,6 +617,7 @@ async function initStream(): Promise<void> {
       onChange: () => { pendingChange = true; wake?.(); },
     });
     batchReader = createBatchPoolReader(sc.connection, decimalsCache);
+    readConn = sc.connection;
     streamStats = sc.stats;
     streamed = true;
     console.log(`[local-price-ws] stream mode: sources ${sources.join(" > ")}; read pool ${made ? "on" : "off (plain connection)"}`);
