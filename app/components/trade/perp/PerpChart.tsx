@@ -201,7 +201,7 @@ function PerpChartInner({ slabAddress }: Props) {
 
   // The Mark line is only drawn when the candles are NOT the mark (on the Mark view it would sit on the last candle).
   useEffect(() => {
-    setLine("mark", series === "mark" ? null : markPrice, { title: livePrice != null ? MARK_LABEL_SMOOTHED : "Mark", color: theme.neutralLine, style: LineStyle.Dashed, width: 1 });
+    setLine("mark", series === "mark" ? null : markPrice, { title: livePrice != null && series !== "oracle" ? MARK_LABEL_SMOOTHED : "Mark", color: theme.neutralLine, style: LineStyle.Dashed, width: 1 });
   }, [series, markPrice, livePrice, theme.neutralLine, setLine, status]);
   useEffect(() => {
     // On the Oracle view the candles already are the raw DEX price: no second Live line on top of them.
