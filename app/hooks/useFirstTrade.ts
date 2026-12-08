@@ -237,7 +237,8 @@ export function useFirstTrade(slabAddress: string) {
               connection, wallet, instructions: ixs,
               ...(o.signers && kind !== "refresh" ? { signers: o.signers } : {}),
               computeUnitsFromSim: { cap: kind === "order" ? o.cap : MAX_TX_COMPUTE_UNITS },
-              onProgress: p.onConfirming,
+              // council r1 LOW: a refresh-only tx is not the order; do not report it as "order sent".
+              ...(kind !== "refresh" ? { onProgress: p.onConfirming } : {}),
               ...(kind === "order" ? { selfHeal } : {}),
               ...(p.busyGuard ? { preSignCheck: () => assertBusyFeeNotRisen(p.busyGuard, () => readFreshBusyFeeBps(connection, programId, market, p.busyGuard as BusyGuard)) } : {}),
             });

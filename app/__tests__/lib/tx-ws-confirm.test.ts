@@ -21,8 +21,8 @@ describe("pollConfirmation: WebSocket push races the status poll", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("resolves on the push, before the next 350 ms poll", async () => {
-    const f = conn();
+  it("a push wakes the loop and success comes from the read RPC's status (council r1 MED)", async () => {
+    const f = conn({ statusAfterPolls: 2 }); // first poll: not yet; the status read right after the push: confirmed
     let done = false;
     const p = pollConfirmation(f.c, "sig").then(() => { done = true; });
     await vi.advanceTimersByTimeAsync(50);
@@ -31,8 +31,34 @@ describe("pollConfirmation: WebSocket push races the status poll", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(done).toBe(true);
     await p;
-    expect(f.raw.getSignatureStatuses).toHaveBeenCalledTimes(1); // only the immediate first poll
-    expect(f.raw.removeSignatureListener).not.toHaveBeenCalled(); // the fired subscription ended itself
+    expect(f.raw.getSignatureStatuses).toHaveBeenCalledTimes(2);
+  });
+
+  it("a pushed success the read RPC does not confirm yet is NOT success: the poll continues", async () => {
+    const f = conn({ statusAfterPolls: 4 });
+    let done = false;
+    const p = pollConfirmation(f.c, "sig").then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(20);
+    f.push(); // WS provider says confirmed; the read RPC still says nothing
+    await vi.advanceTimersByTimeAsync(150);
+    expect(done).toBe(false);
+    const calls = f.raw.getSignatureStatuses.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await p;
+    expect(done).toBe(true);
+    expect(f.raw.getSignatureStatuses.mock.calls.length).toBeGreaterThan(calls);
+  });
+
+  it("a pushed success never spins: status reads stay bounded while the read RPC lags", async () => {
+    const f = conn(); // never confirms
+    const p = pollConfirmation(f.c, "sig").catch(() => {});
+    await vi.advanceTimersByTimeAsync(10);
+    f.push();
+    await vi.advanceTimersByTimeAsync(4_000);
+    // immediate poll + one recheck after the push + ~350 ms cadence: well under 30 in 4 s
+    expect(f.raw.getSignatureStatuses.mock.calls.length).toBeLessThan(30);
+    await vi.advanceTimersByTimeAsync(90_000);
+    await p;
   });
 
   it("a pushed on-chain error fails the same way the poll does", async () => {
@@ -60,5 +86,34 @@ describe("pollConfirmation: WebSocket push races the status poll", () => {
     await p;
     await vi.advanceTimersByTimeAsync(1);
     expect(f.raw.removeSignatureListener).toHaveBeenCalledWith(7);
+  });
+
+  it("a push at the 90 s deadline is not lost: one last status read decides (council r1 LOW)", async () => {
+    vi.setSystemTime(0);
+    const f = conn();
+    let calls = 0;
+    f.raw.getSignatureStatuses.mockImplementation(async () => {
+      calls++;
+      // the last in-loop poll is still pending; by the post-deadline read the read RPC has it confirmed
+      return { value: [Date.now() >= 90_000 && calls >= 2 ? { err: null, confirmationStatus: "confirmed" } : null] };
+    });
+    const p = pollConfirmation(f.c, "sig");
+    let outcome = "pending";
+    p.then(() => { outcome = "ok"; }, (e) => { outcome = "err:" + (e as Error).message; });
+    await vi.advanceTimersByTimeAsync(89_500);
+    f.push();
+    await vi.advanceTimersByTimeAsync(3_000);
+    await p;
+    expect(outcome).toBe("ok");
+  });
+
+  it("a push at the deadline that the read RPC never confirms still times out (fail-safe)", async () => {
+    const f = conn();
+    const p = pollConfirmation(f.c, "sig");
+    const assertion = expect(p).rejects.toThrow(/Confirmation timeout/);
+    await vi.advanceTimersByTimeAsync(89_500);
+    f.push();
+    await vi.advanceTimersByTimeAsync(3_000);
+    await assertion;
   });
 });

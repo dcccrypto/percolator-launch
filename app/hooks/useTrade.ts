@@ -773,7 +773,8 @@ export function useTrade(slabAddress: string) {
             onWaitingLong: params.onWaitingLong,
             shouldWait: params.shouldWait,
             maxWaitMs: params.maxWaitMs,
-            onProgress: params.onConfirming,
+            // council r1 LOW: a refresh-only tx is not the order; do not report it as "order sent".
+            ...(kind !== "refresh" ? { onProgress: params.onConfirming } : {}),
             computeUnitsFromSim: { cap: tradeCuCap(legs.length) },
             // A refresh tx / an order carrying cranks (multi-asset market) can need up to the 1.4M transaction maximum.
             ...(kind !== "order" ? { computeUnitsFromSim: { cap: MAX_TX_COMPUTE_UNITS } } : {}),
