@@ -47,13 +47,16 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import { detectDexType } from "@percolatorct/sdk";
 import { createServer, type IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, watchFile } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { readPoolPriceE6, type DecimalsCache, type PoolReadEntry } from "../lib/priceStore/dexPoolReader";
 import { createBatchPoolReader } from "../lib/priceStore/dexPoolBatchReader";
 import { fetchJupiterSolUsdE6 } from "../lib/jupiter-price";
 import { pickSolUsdE6 } from "../lib/priceStore/solUsd";
 import { parseMarketsFile } from "../lib/priceStore/marketsFile";
+import { createStreamedConnection, poolBaseReader, type AccountStreamLike } from "../lib/priceStore/streamedAccounts";
+import { createSendOnChange } from "../lib/priceStore/sendOnChange";
 import { isBlockedSlab } from "../lib/blocklist";
 import { createTickService, MAX_BODY_BYTES } from "../lib/chart/tick-service";
 import { bearerMatches } from "../lib/chart/tick-ingest";
@@ -121,7 +124,9 @@ interface DexMarketEntry extends PoolReadEntry {
 // registry.v22fresh.json, so a deployment for markets that are NOT in the database (the v2.2 preview) streams
 // exactly the keeper's markets. Only single-pool entries with a known dexType are taken (multi-asset rows have
 // no single pool and are skipped, never guessed). Unset = the empty seed above, behaviour unchanged.
-const SEED_DEX_MARKETS: DexMarketEntry[] = loadMarketsFile(process.env.PRICE_WS_MARKETS_FILE);
+let SEED_DEX_MARKETS: DexMarketEntry[] = loadMarketsFile(process.env.PRICE_WS_MARKETS_FILE);
+/** DB-discovered markets from the last successful refresh (kept so a markets-file reload can rebuild the list). */
+let lastDiscovered: DexMarketEntry[] = [];
 
 function loadMarketsFile(path: string | undefined): DexMarketEntry[] {
   if (!path) return [];
@@ -205,6 +210,7 @@ async function refreshDbMarkets(): Promise<void> {
     // Seeds go through the blocklist too: a pinned entry used to stream
     // FOREVER regardless of retirement — only a redeploy could silence it
     // (2026-07-31 audit).
+    lastDiscovered = discovered;
     const next = [...SEED_DEX_MARKETS, ...discovered].filter((m) => !isBlockedSlab(m.slab));
     if (next.length !== dexMarkets.length) {
       console.log(`[local-price-ws] market list: ${dexMarkets.length} -> ${next.length} (${discovered.length} from db)`);
@@ -237,11 +243,11 @@ const SOL_FALLBACK_ENTRY: PoolReadEntry = {
   label: "SOL/USDC (fallback)",
 };
 
-const mainnetConn = new Connection(MAINNET_RPC_URL ?? "https://api.mainnet-beta.solana.com", "confirmed");
+const mainnetConn = new Connection(MAINNET_RPC_URL ?? "https://api.mainnet-beta.solana.com", { commitment: "confirmed", disableRetryOnRateLimit: true });
 const decimalsCache: DecimalsCache = new Map();
 // Batched reads: static pool facts resolved once per minute, every changing account of every market
 // read per cycle with getMultipleAccountsInfo (<=100 per call). See lib/priceStore/dexPoolBatchReader.ts.
-const batchReader = createBatchPoolReader(mainnetConn, decimalsCache);
+let batchReader = createBatchPoolReader(mainnetConn, decimalsCache);
 
 /** Latest SOL/USD (e6) from Jupiter and when it arrived: the WSOL-quoted pools' USD conversion. */
 let jupiterSol: { e6: bigint; at: number } | null = null;
@@ -329,7 +335,7 @@ const httpServer = createServer(async (req, res) => {
     return;
   }
   if (req.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
-    json(200, { ok: true, uptimeS: Math.round((Date.now() - tickRequestStartedAt) / 1000), clients: clients.size, slabs: tickService.hub.slabCount(), ingestConfigured: !!TICK_INGEST_KEY, persistence: !!tickStore, stats: tickService.stats });
+    json(200, { ok: true, uptimeS: Math.round((Date.now() - tickRequestStartedAt) / 1000), clients: clients.size, slabs: tickService.hub.slabCount(), ingestConfigured: !!TICK_INGEST_KEY, persistence: !!tickStore, stats: tickService.stats, feed: feedStats() });
     return;
   }
   json(404, { error: "not found" });
@@ -408,6 +414,7 @@ wss.on("connection", (ws) => {
       if (msg.type === "subscribe" && msg.slabAddress) {
         const v = checkSubscribe({ slab: msg.slabAddress, current: client.subscriptions, known: knownSlabs(), marketsLoaded, isBlocked: isBlockedSlab });
         if (!v.ok) {
+          if (v.reason === "unknown-slab") noteUnknownSlab(msg.slabAddress);
           if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "error", reason: v.reason }));
           return;
         }
@@ -516,17 +523,112 @@ async function pollOnce(): Promise<void> {
     }
     skipStreak.delete(entry.slab);
     lastPriceE6.set(entry.slab, result.priceE6);
-    broadcast(entry.slab, result.priceE6);
+    if (sendGate.shouldSend(entry.slab, result.priceE6)) broadcast(entry.slab, result.priceE6);
   }
 }
 
 async function pollLoop(): Promise<void> {
   for (;;) {
     const started = Date.now();
+    pendingChange = false;
     await pollOnce();
     // Fixed cadence: the interval is start-to-start (it used to be sleep AFTER the cycle, so the
     // period was POLL_INTERVAL_MS + cycle time). A 25 ms floor stops a slow cycle from spinning.
-    await new Promise((r) => setTimeout(r, Math.max(25, POLL_INTERVAL_MS - (Date.now() - started))));
+    // Streamed mode: price as soon as a watched account changes (coalesced STREAM_COALESCE_MS), with a slow safety
+    // cycle; the reads themselves are served from the stream cache, so a cycle costs no RPC unless an entry aged out.
+    const period = streamed ? STREAM_SAFETY_MS : POLL_INTERVAL_MS;
+    await new Promise<void>((r) => {
+      const t = setTimeout(done, Math.max(25, period - (Date.now() - started)));
+      function done() { clearTimeout(t); wake = null; r(); }
+      wake = () => setTimeout(done, STREAM_COALESCE_MS);
+      if (pendingChange) wake();
+    });
+  }
+}
+
+// ── Feed plumbing (perf plan ops #159 item 1): send-on-change, unknown-slab alerting, markets-file reload, stream ──
+const KEEPALIVE_MS = Number(process.env.PRICE_WS_KEEPALIVE_MS ?? 5000);
+const sendGate = createSendOnChange(KEEPALIVE_MS);
+const unknownSlabs = new Map<string, number>();
+function noteUnknownSlab(slab: string): void {
+  const n = (unknownSlabs.get(slab) ?? 0) + 1;
+  unknownSlabs.set(slab, n);
+  if (n === 1 || n % 100 === 0) console.warn(`[local-price-ws] ALERT unknown-slab subscribe for ${slab.slice(0, 8)}… (x${n}): not in the market list`);
+}
+let streamed = false;
+let pendingChange = false;
+let wake: (() => void) | null = null;
+const STREAM_SAFETY_MS = Number(process.env.PRICE_WS_STREAM_SAFETY_MS ?? 5000);
+const STREAM_COALESCE_MS = Number(process.env.PRICE_WS_STREAM_COALESCE_MS ?? 20);
+let streamStats: (() => unknown) | null = null;
+function feedStats() {
+  return {
+    markets: dexMarkets.length,
+    marketsFile: process.env.PRICE_WS_MARKETS_FILE ? "set" : "unset",
+    unknownSlabSubscribes: [...unknownSlabs.values()].reduce((a, b) => a + b, 0),
+    sendOnChange: sendGate.stats(),
+    mode: streamed ? "stream" : "poll",
+    stream: streamStats ? streamStats() : null,
+  };
+}
+
+// The markets file can be the keeper registry itself (PRICE_WS_MARKETS_FILE=<keeper registry.json>): reload on change
+// so the feed can never drift from the keeper again. A bad file keeps the previous list.
+if (process.env.PRICE_WS_MARKETS_FILE) {
+  const path = process.env.PRICE_WS_MARKETS_FILE;
+  watchFile(path, { interval: Number(process.env.PRICE_WS_MARKETS_RELOAD_MS ?? 5000) }, () => {
+    try {
+      SEED_DEX_MARKETS = loadMarketsFile(path);
+      const next = [...SEED_DEX_MARKETS, ...lastDiscovered].filter((m) => !isBlockedSlab(m.slab));
+      const live = new Set(next.map((m) => m.slab));
+      for (const slab of lastPriceE6.keys()) if (!live.has(slab)) { lastPriceE6.delete(slab); sendGate.forget(slab); }
+      console.log(`[local-price-ws] markets file reloaded: ${dexMarkets.length} -> ${next.length}`);
+      dexMarkets = next;
+      marketsLoaded = marketsLoaded || (next.length > 0 && !SUPABASE_URL);
+    } catch (err) {
+      console.warn("[local-price-ws] markets file reload failed — keeping the previous list:", err instanceof Error ? err.message : err);
+    }
+  });
+}
+
+/**
+ * PRICE_WS_STREAM=1 + PRICE_WS_SHARED_MODULE=<path to percolator-shared dist/rpc-pool/index.js>: pool accounts come
+ * from an account stream (StreamPool: WS providers from RPC_PROVIDERS now, paid gRPC by config) with a multi-RPC read
+ * pool (RPC_POOL_ENABLED) as the base path and last-resort poller. Loaded at runtime so the Next build never depends
+ * on it. Any failure here logs and keeps the plain poll path.
+ */
+async function initStream(): Promise<void> {
+  if (process.env.PRICE_WS_STREAM !== "1" || !process.env.PRICE_WS_SHARED_MODULE) return;
+  try {
+    const shared = (await import(pathToFileURL(process.env.PRICE_WS_SHARED_MODULE).href)) as {
+      createRpcPoolFromEnv(env: NodeJS.ProcessEnv): { pool: { read<T>(m: string, p: unknown[], o?: { maxStaleSlots?: number }): Promise<T> }; skipped: string[] } | null;
+      createAccountStreamFromEnv(env: NodeJS.ProcessEnv, o: Record<string, unknown>): { stream: AccountStreamLike; sources: string[] };
+    };
+    const made = shared.createRpcPoolFromEnv(process.env);
+    const { stream, sources } = shared.createAccountStreamFromEnv(process.env, {
+      pool: made?.pool,
+      factory: (u: string) => new WebSocket(u),
+      commitment: "processed",
+      streamPool: { onSourceError: (id: string, reason: string) => console.warn(`[local-price-ws] stream source ${id}: ${reason.slice(0, 160)}`) },
+    });
+    const sc = createStreamedConnection(mainnetConn, stream, made ? poolBaseReader(made.pool) : mainnetConn, {
+      onChange: () => { pendingChange = true; wake?.(); },
+    });
+    batchReader = createBatchPoolReader(sc.connection, decimalsCache);
+    streamStats = sc.stats;
+    streamed = true;
+    console.log(`[local-price-ws] stream mode: sources ${sources.join(" > ")}; read pool ${made ? "on" : "off (plain connection)"}`);
+    // One short line per source change, so failovers are visible in the log without flooding it.
+    let lastSrc: string | null = null;
+    setInterval(() => {
+      const st = sc.stats();
+      if (st.activeSource !== lastSrc) {
+        console.log(`[local-price-ws] stream source: ${lastSrc ?? "none"} -> ${st.activeSource ?? "none"} (switches ${st.switches})`);
+        lastSrc = st.activeSource;
+      }
+    }, 1000).unref();
+  } catch (err) {
+    console.warn("[local-price-ws] stream init failed — staying on the poll path:", err instanceof Error ? err.message : err);
   }
 }
 
@@ -564,7 +666,7 @@ void (async () => {
 })();
 
 void solLoop();
-void pollLoop();
+void initStream().finally(() => void pollLoop());
 
 process.on("SIGTERM", () => {
   wss.close();
