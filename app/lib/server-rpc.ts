@@ -24,7 +24,7 @@ export function rateLimitedResponse(body: unknown): Response {
  * (market-create step 2).
  *
  * The upstreams are the same ordered list `/api/rpc` uses (lib/rpc-upstreams.ts appUpstreams): on devnet
- * APP_DEVNET_RPC_URLS, else the keyless OnFinality public → api.devnet.solana.com (v22dev 10a); on mainnet
+ * APP_DEVNET_RPC_URLS, else the keyless api.devnet.solana.com → OnFinality public (v22dev 10a); on mainnet
  * APP_MAINNET_RPC_URLS, else APP_MAINNET_RPC_URL / MAINNET_RPC_URL, then `getRpcEndpoint()`.
  * v22dev item 17: no Origin header is sent (the devnet proxy used to impersonate
  * `https://trade.padre.gg` to pass a third party's origin gate).
@@ -59,7 +59,7 @@ export function getServerConnection(
   opts: { disableRetryOnRateLimit?: boolean } = {},
 ): Connection {
   const cluster: RpcNetwork = getNetwork() === "mainnet" ? "mainnet" : "devnet";
-  // Ordered failover (lib/rpc-upstreams.ts appUpstreams): devnet = APP_DEVNET_RPC_URLS, else the keyless list (OnFinality public →
+  // Ordered failover (lib/rpc-upstreams.ts appUpstreams): devnet = APP_DEVNET_RPC_URLS, else the keyless list (api.devnet.solana.com →
   // api.devnet.solana.com), public last; mainnet unchanged unless APP_MAINNET_RPC_URLS is set. When the first upstream is dead (quota,
   // 429, 5xx, network) the next answers. With a single upstream, the plain Connection.
   const upstreams = appUpstreams(cluster, () => appRpcOverride("mainnet") ?? getRpcEndpoint());
@@ -67,7 +67,7 @@ export function getServerConnection(
   const rotating = upstreams.length > 1 ? makeRotatingFetch(upstreams, cluster) : undefined;
   return new Connection(url, {
     commitment,
-    // web3.js derives the subscription socket from the URL; for the built-in keyless OnFinality endpoint that guess is wrong (its WS
+    // web3.js derives the subscription socket from the URL; for a built-in keyless endpoint whose WS path differs (OnFinality) that guess is wrong (its WS
     // path differs), so server-side subscriptions (confirmTransaction) use the keyless public devnet WS instead.
     ...(upstreams[0]!.builtin ? { wsEndpoint: PUBLIC_DEVNET_WS } : {}),
     ...(rotating ? { fetch: rotating } : {}),

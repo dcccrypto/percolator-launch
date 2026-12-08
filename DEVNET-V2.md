@@ -45,14 +45,18 @@ to 5 min, or longer if the provider sends `Retry-After`). Code: `app/lib/rpc-ups
 | `APP_MAINNET_RPC_URLS` | Same, for a mainnet deployment (no public RPC is added) | Unchanged mainnet behaviour |
 
 **Keyless default (no env set):**
-1. `https://solana-devnet.api.onfinality.io/public`: OnFinality public devnet, no key. Their page (checked 8 Dec 2026) says 5 requests/s.
+1. `https://api.devnet.solana.com`: Solana's public devnet RPC, no key. Measured 8 Dec 2026: `getSlot` p50 67 ms from the UK.
+2. `https://solana-devnet.api.onfinality.io/public`: OnFinality public devnet, no key (the hedge). Measured `getSlot` p50 about 290 ms. Their page (checked 8 Dec 2026) says 5 requests/s.
    On 8 Dec 2026 the live response headers said `x-ratelimit-limit-sec: 1` and `x-ratelimit-limit-day: 1000`, per caller IP.
-2. `https://api.devnet.solana.com`: Solana's public devnet RPC, no key. 100 requests / 10 s per IP, 40 per method / 10 s,
+
+The public RPC went first on 8 Dec 2026 because it is about 4x faster; its entry below keeps its own limits:
+
+- Solana public devnet limits: 100 requests / 10 s per IP, 40 per method / 10 s,
    40 connections per IP, 100 MB / 30 s (Solana docs). Response headers on 8 Dec 2026: `x-ratelimit-rps-limit: 250`,
    `x-ratelimit-method-limit: 150`, `x-ratelimit-conn-limit: 40`. Not meant for production.
 
-Both limits are per IP. On Vercel, server functions share outbound IPs, so expect OnFinality's 1,000/day to run out on busy days.
-The app then moves to the public RPC on its own.
+Both limits are per IP. On Vercel, server functions share outbound IPs, so expect either to hit its limit on busy days (OnFinality's 1,000/day first).
+The app then moves to the other one on its own.
 
 **Rules**
 - Never put the keeper's RPC key (or any paid key) in the app. The keeper has its own keys, so app traffic cannot use up the keeper's

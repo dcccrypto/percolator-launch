@@ -125,7 +125,7 @@ function validateNetworkOverride(
  *   APP_MAINNET_RPC_URL → MAINNET_RPC_URL → (explicit ?network=mainnet) HELIUS_MAINNET_API_KEY / HELIUS_API_KEY → public mainnet,
  *   (default path) getRpcEndpoint().
  * DEVNET never comes here: v22dev 10a, lib/rpc-upstreams.ts appDevnetRpcUrls (APP_DEVNET_RPC_URLS, else the keyless list
- * OnFinality public → api.devnet.solana.com). The keeper's Helius key is never an app devnet upstream.
+ * api.devnet.solana.com → OnFinality public). The keeper's Helius key is never an app devnet upstream.
  * No Origin or other impersonating header is sent upstream.
  */
 function mainnetPrimary(explicitOverride: boolean): string {

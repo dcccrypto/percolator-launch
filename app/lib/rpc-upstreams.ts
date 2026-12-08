@@ -51,15 +51,17 @@ export const PUBLIC_DEVNET_WS = "wss://api.devnet.solana.com";
 
 /**
  * v22dev 10a (decision 8 Dec 04:51): the app's devnet RPC list when nothing is configured. KEYLESS only, in order:
- *   1. OnFinality's public devnet endpoint (https://onfinality.io/networks/solana-devnet, checked 8 Dec 2026: page says 5 req/s;
- *      the live response headers said 1 req/s and 1,000 requests/day per caller IP);
- *   2. Solana's public devnet RPC (100 requests / 10 s per IP, 40 per method / 10 s; "not for production").
+ *   1. Solana's public devnet RPC (100 requests / 10 s per IP, 40 per method / 10 s; "not for production"; measured 8 Dec 2026:
+ *      getSlot p50 67 ms from the UK);
+ *   2. OnFinality's public devnet endpoint (https://onfinality.io/networks/solana-devnet, checked 8 Dec 2026: page says 5 req/s;
+ *      the live response headers said 1 req/s and 1,000 requests/day per caller IP; measured getSlot p50 ~290 ms), the hedge.
+ * Order changed 8 Dec 2026 (public first): it is ~4x faster; OnFinality's 1,000/day cap makes it a poor primary on shared Vercel IPs.
  * No provider key, so nothing here can leak or burn credits. The keeper's keys are never used by the app.
  * A paid or domain-restricted key is added later by setting APP_DEVNET_RPC_URLS (config only, no code change).
  */
 export const KEYLESS_DEVNET_RPC_URLS: readonly string[] = Object.freeze([
-  "https://solana-devnet.api.onfinality.io/public",
   PUBLIC_DEVNET_RPC,
+  "https://solana-devnet.api.onfinality.io/public",
 ]);
 
 const MAX_FALLBACKS = 4;

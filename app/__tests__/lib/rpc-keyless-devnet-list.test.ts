@@ -9,8 +9,8 @@ const env = (e: Record<string, string>) => e as unknown as NodeJS.ProcessEnv;
 const list = (e: Record<string, string>) => (up as unknown as { appDevnetRpcUrls: (e: NodeJS.ProcessEnv) => string[] }).appDevnetRpcUrls(env(e));
 
 describe("appDevnetRpcUrls", () => {
-  it("no env: the keyless list, OnFinality public then api.devnet.solana.com", () => {
-    expect(list({})).toEqual([ONF, PUB]);
+  it("no env: the keyless list, api.devnet.solana.com first (lowest latency), then OnFinality public", () => {
+    expect(list({})).toEqual([PUB, ONF]);
   });
 
   it("ignores every keyed / browser-bundled source (keeper Helius key, NEXT_PUBLIC_*)", () => {
@@ -22,7 +22,7 @@ describe("appDevnetRpcUrls", () => {
         NEXT_PUBLIC_SOLANA_RPC_URL: "https://x.rpcpool.com/TOKEN1234567890",
         NEXT_PUBLIC_DEVNET_RPC_FALLBACK_URLS: "https://leak.test/",
       }),
-    ).toEqual([ONF, PUB]);
+    ).toEqual([PUB, ONF]);
   });
 
   it("APP_DEVNET_RPC_URLS: ordered, deduplicated, https only, public appended last", () => {
@@ -43,11 +43,11 @@ describe("appDevnetRpcUrls", () => {
   });
 
   it("older settings keep working: single URL first, then the keyless list (or DEVNET_RPC_FALLBACK_URLS exactly, as before)", () => {
-    expect(list({ APP_DEVNET_RPC_URL: "https://old.test/" })).toEqual(["https://old.test/", ONF, PUB]);
-    expect(list({ DEVNET_RPC_URL: "https://older.test/" })).toEqual(["https://older.test/", ONF, PUB]);
+    expect(list({ APP_DEVNET_RPC_URL: "https://old.test/" })).toEqual(["https://old.test/", PUB, ONF]);
+    expect(list({ DEVNET_RPC_URL: "https://older.test/" })).toEqual(["https://older.test/", PUB, ONF]);
     expect(list({ DEVNET_RPC_URL: "https://older.test/", DEVNET_RPC_FALLBACK_URLS: "https://f.test/" })).toEqual(["https://older.test/", "https://f.test/"]);
     // A local validator / fork (http) as the server-only SOLANA_RPC_URL still works for local dev and E2E.
-    expect(list({ SOLANA_RPC_URL: "http://127.0.0.1:8899" })).toEqual(["http://127.0.0.1:8899", ONF, PUB]);
+    expect(list({ SOLANA_RPC_URL: "http://127.0.0.1:8899" })).toEqual(["http://127.0.0.1:8899", PUB, ONF]);
   });
 
   it("appUpstreams: first is primary; built-in keyless endpoints skip the genesis probe, a configured fallback does not", () => {
@@ -73,7 +73,7 @@ describe("per-endpoint backoff honours Retry-After", () => {
     const fetchImpl = (async (u: string, init: RequestInit) => {
       const b = JSON.parse(String(init.body)) as { method: string; id: number };
       calls.push(`${u} ${b.method}`);
-      if (u === ONF) return new Response("{}", { status: 429, headers: { "retry-after": "120" } });
+      if (u === PUB) return new Response("{}", { status: 429, headers: { "retry-after": "120" } });
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: b.id, result: 1 }), { status: 200 });
     }) as unknown as typeof fetch;
     const pool = new up.UpstreamPool({ fetchImpl, now: () => t });
