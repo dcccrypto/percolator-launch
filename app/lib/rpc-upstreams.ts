@@ -14,7 +14,8 @@
  *  - Switch on a transport error, a timeout, HTTP 401 / 403 / 408 / 429 / 5xx, a non-JSON 2xx body, or a quota JSON-RPC CODE (-32429 /
  *    -32005; never the message text, which a client can influence). Other 4xx answers are the request's own fault: no switch, no cooldown.
  *    A mutating request (sendTransaction) is moved on only after a DEFINITE pre-processing rejection and is never re-sent after an
- *    ambiguous failure. At most 3 upstream attempts and a 20 s budget per request; redirects are refused.
+ *    ambiguous failure. At most 3 upstream attempts (a rate refusal does not count: it is fast and certain) and a 20 s budget per
+ *    request; redirects are refused. A 429's Retry-After lengthens that upstream's cooldown (still capped).
  *    A failed upstream is cooled down (30 s, doubling to 5 min); once its cooldown ends it is tried FIRST again (the primary re-probe), and
  *    one success resets it. When every upstream is cooling they are all tried anyway, soonest-ready first.
  *    A DEFINITE refusal (401/403/429, a quota code, a non-JSON 2xx) cools at once. An AMBIGUOUS one (timeout, network error, 408, 5xx)
@@ -29,6 +30,7 @@
  */
 import { createHash } from "node:crypto";
 import bs58 from "bs58";
+import { appRpcOverride } from "./app-rpc-url";
 
 export type RpcNetwork = "devnet" | "mainnet";
 
@@ -41,7 +43,28 @@ export const CLUSTER_GENESIS: Readonly<Record<RpcNetwork, string>> = Object.free
 /** The devnet default when `DEVNET_RPC_FALLBACK_URLS` is unset. */
 export const DEFAULT_DEVNET_FALLBACK = "https://api.devnet.solana.com";
 
+/** Solana's own public devnet RPC: keyless, always the LAST devnet upstream (public fallback last). */
+export const PUBLIC_DEVNET_RPC = DEFAULT_DEVNET_FALLBACK;
+
+/** The keyless public devnet WebSocket (server-side subscriptions when the first upstream is a built-in keyless endpoint). */
+export const PUBLIC_DEVNET_WS = "wss://api.devnet.solana.com";
+
+/**
+ * v22dev 10a (decision 8 Dec 04:51): the app's devnet RPC list when nothing is configured. KEYLESS only, in order:
+ *   1. OnFinality's public devnet endpoint (https://onfinality.io/networks/solana-devnet, checked 8 Dec 2026: page says 5 req/s;
+ *      the live response headers said 1 req/s and 1,000 requests/day per caller IP);
+ *   2. Solana's public devnet RPC (100 requests / 10 s per IP, 40 per method / 10 s; "not for production").
+ * No provider key, so nothing here can leak or burn credits. The keeper's keys are never used by the app.
+ * A paid or domain-restricted key is added later by setting APP_DEVNET_RPC_URLS (config only, no code change).
+ */
+export const KEYLESS_DEVNET_RPC_URLS: readonly string[] = Object.freeze([
+  "https://solana-devnet.api.onfinality.io/public",
+  PUBLIC_DEVNET_RPC,
+]);
+
 const MAX_FALLBACKS = 4;
+/** Most entries taken from APP_*_RPC_URLS (the public devnet fallback is added after these). */
+const MAX_APP_URLS = 5;
 
 export interface UpstreamSpec {
   /** Opaque id (hash of the URL); safe to keep in memory, never sent anywhere. */
@@ -49,12 +72,14 @@ export interface UpstreamSpec {
   url: string;
   headers: Record<string, string>;
   primary: boolean;
+  /** One of the built-in keyless endpoints above: known devnet, so the genesis probe is skipped (saves keyless quota). */
+  builtin?: boolean;
 }
 
 const idOf = (url: string): string => createHash("sha256").update(url).digest("hex").slice(0, 16);
 
-/** Parse a comma-separated URL list: https only, valid URL, deduplicated, at most {@link MAX_FALLBACKS}. Invalid entries are dropped silently. */
-export function parseFallbackUrls(raw: string | undefined): string[] {
+/** Parse a comma-separated URL list: https only, valid URL, deduplicated, at most `max` (default {@link MAX_FALLBACKS}). Invalid entries are dropped silently. */
+export function parseFallbackUrls(raw: string | undefined, max: number = MAX_FALLBACKS): string[] {
   if (!raw) return [];
   const out: string[] = [];
   for (const part of raw.split(",")) {
@@ -67,7 +92,7 @@ export function parseFallbackUrls(raw: string | undefined): string[] {
     } catch {
       /* not a URL */
     }
-    if (out.length >= MAX_FALLBACKS) break;
+    if (out.length >= max) break;
   }
   return out;
 }
@@ -87,6 +112,62 @@ export function buildUpstreams(network: RpcNetwork, primary: { url: string; head
     list.push({ id: idOf(url), url, headers: { "Content-Type": "application/json" }, primary: false });
   }
   return list;
+}
+
+const JSON_HEADERS = (): Record<string, string> => ({ "Content-Type": "application/json" });
+
+/** A server-only single-URL override (http allowed: a local fork / E2E validator). */
+function singleUrl(raw: string | undefined): string | null {
+  const s = raw?.trim();
+  return s && /^https?:\/\/[^\s,]+$/i.test(s) ? s : null;
+}
+
+/**
+ * v22dev 10a: the ordered DEVNET upstream URLs for the app (the /api/rpc proxy and getServerConnection). Server env only.
+ *
+ *   APP_DEVNET_RPC_URLS set (comma-separated, ordered, https only): exactly that list, then the public devnet RPC last.
+ *   otherwise, older single-URL settings first if present (APP_DEVNET_RPC_URL, DEVNET_RPC_URL, SOLANA_RPC_URL), then
+ *     DEVNET_RPC_FALLBACK_URLS when it is set (honoured exactly, as before), else the keyless list {@link KEYLESS_DEVNET_RPC_URLS}.
+ *
+ * Never used for devnet: HELIUS_*_API_KEY, NEXT_PUBLIC_HELIUS_RPC_URL, NEXT_PUBLIC_SOLANA_RPC_URL (the keeper's / a browser-bundled
+ * key). With NO env set the result is the keyless list.
+ */
+export function appDevnetRpcUrls(env: NodeJS.ProcessEnv = process.env): string[] {
+  const list = parseFallbackUrls(env.APP_DEVNET_RPC_URLS, MAX_APP_URLS);
+  if (list.length > 0) {
+    const out = list.filter((u) => u !== PUBLIC_DEVNET_RPC);
+    out.push(PUBLIC_DEVNET_RPC); // public fallback last
+    return out;
+  }
+  const out: string[] = [];
+  const legacy = appRpcOverride("devnet", env) ?? singleUrl(env.SOLANA_RPC_URL);
+  if (legacy) out.push(legacy);
+  const rest = env.DEVNET_RPC_FALLBACK_URLS !== undefined ? parseFallbackUrls(env.DEVNET_RPC_FALLBACK_URLS) : [...KEYLESS_DEVNET_RPC_URLS];
+  for (const u of rest) if (!out.includes(u)) out.push(u);
+  return out;
+}
+
+/**
+ * The app's ordered upstreams for one network.
+ *  devnet:  {@link appDevnetRpcUrls}. The first entry is the primary; built-in keyless endpoints skip the genesis probe; any other
+ *           non-first entry is genesis-checked before it may serve.
+ *  mainnet: APP_MAINNET_RPC_URLS (ordered, https only) when set; otherwise unchanged: `legacyPrimary()` then MAINNET_RPC_FALLBACK_URLS.
+ */
+export function appUpstreams(network: RpcNetwork, legacyPrimary: () => string, env: NodeJS.ProcessEnv = process.env): UpstreamSpec[] {
+  let urls: string[];
+  if (network === "devnet") {
+    urls = appDevnetRpcUrls(env);
+  } else {
+    urls = parseFallbackUrls(env.APP_MAINNET_RPC_URLS, MAX_APP_URLS);
+    if (urls.length === 0) return buildUpstreams("mainnet", { url: legacyPrimary(), headers: JSON_HEADERS() }, env);
+  }
+  return urls.map((url, i) => ({
+    id: idOf(url),
+    url,
+    headers: JSON_HEADERS(),
+    primary: i === 0,
+    ...(network === "devnet" && KEYLESS_DEVNET_RPC_URLS.includes(url) ? { builtin: true } : {}),
+  }));
 }
 
 /** The only error the pool throws: generic on purpose. */
@@ -111,15 +192,28 @@ class UpstreamFailure extends Error {
   readonly ambiguous: boolean;
   /** Refused for rate: HTTP 429 or a quota JSON-RPC code. */
   readonly rateLimited: boolean;
-  constructor(ambiguous: boolean, rateLimited = false) {
+  /** The upstream's own Retry-After (ms), when it sent one: the cooldown is at least this (capped). */
+  readonly retryAfterMs: number;
+  constructor(ambiguous: boolean, rateLimited = false, retryAfterMs = 0) {
     super("upstream failure");
     this.ambiguous = ambiguous;
     this.rateLimited = rateLimited;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
 /** The request itself was refused (a 4xx that is not about us): not the upstream's fault, so no cooldown and no failover. */
 class RequestRefused extends Error {}
+
+/** A Retry-After header (delta-seconds or HTTP date) as ms from `now`; 0 when absent or unreadable. */
+export function retryAfterMs(res: Pick<Response, "headers"> | undefined, now: number): number {
+  const raw = res?.headers && typeof res.headers.get === "function" ? res.headers.get("retry-after") : null;
+  if (!raw) return 0;
+  const t = raw.trim();
+  if (/^\d+$/.test(t)) return Number(t) * 1000;
+  const at = Date.parse(t);
+  return Number.isFinite(at) ? Math.max(0, at - now) : 0;
+}
 
 /** HTTP statuses that mean "this upstream will not serve you" and that DEFINITELY happened before any processing. */
 const DEFINITE_REJECT_STATUS = (s: number): boolean => s === 401 || s === 403 || s === 429;
@@ -254,7 +348,7 @@ export class UpstreamPool {
    * Count a failure against `u`. A definite refusal cools at once. An ambiguous one is a first strike (no cooldown), and cools only if
    * another ambiguous failure lands within STRIKE_WINDOW_MS; for a heavy read it is ignored entirely.
    */
-  private markFail(u: UpstreamSpec, how: { ambiguous: boolean; heavy?: boolean } = { ambiguous: false }): void {
+  private markFail(u: UpstreamSpec, how: { ambiguous: boolean; heavy?: boolean; retryAfterMs?: number } = { ambiguous: false }): void {
     const h = this.health.get(u.id) ?? { fails: 0, coolUntil: 0, strikeAt: 0 };
     if (how.ambiguous) {
       if (how.heavy) return;
@@ -267,7 +361,8 @@ export class UpstreamPool {
     }
     h.strikeAt = 0;
     h.fails += 1;
-    h.coolUntil = this.now() + Math.min(this.base * 2 ** (h.fails - 1), this.max);
+    // Exponential (base, doubling, capped) or the upstream's own Retry-After when that is longer; never above the cap.
+    h.coolUntil = this.now() + Math.min(Math.max(this.base * 2 ** (h.fails - 1), how.retryAfterMs ?? 0), this.max);
     this.health.set(u.id, h);
   }
 
@@ -300,7 +395,7 @@ export class UpstreamPool {
       throw new UpstreamFailure(true); // timeout, reset, DNS, redirect: the body may or may not have been processed
     }
     const status = typeof res.status === "number" ? res.status : 200;
-    if (COOLING_STATUS(status)) throw new UpstreamFailure(!DEFINITE_REJECT_STATUS(status), status === 429);
+    if (COOLING_STATUS(status)) throw new UpstreamFailure(!DEFINITE_REJECT_STATUS(status), status === 429, status === 429 ? retryAfterMs(res, this.now()) : 0);
     let json: unknown;
     try {
       json = await res.json();
@@ -373,7 +468,7 @@ export class UpstreamPool {
       if (opts.signal?.aborted) break;
       const left = this.deadlineMs - (this.now() - started);
       if (left <= 0 || attempts >= this.maxAttempts) break;
-      if (!u.primary && !(await this.clusterOk(u, network, left))) continue;
+      if (!u.primary && !(u.builtin && network === "devnet") && !(await this.clusterOk(u, network, left))) continue;
       attempts += 1;
       try {
         const r = await this.attempt(u, body, this.deadlineMs - (this.now() - started), opts.signal);
@@ -392,9 +487,15 @@ export class UpstreamPool {
       } catch (e) {
         if (e instanceof RequestRefused) break; // the request's own fault: no cooldown, no other upstream
         const ambiguous = e instanceof UpstreamFailure ? e.ambiguous : true;
-        this.markFail(u, { ambiguous, heavy });
+        this.markFail(u, { ambiguous, heavy, retryAfterMs: e instanceof UpstreamFailure ? e.retryAfterMs : 0 });
         failures += 1;
-        if (e instanceof UpstreamFailure && e.rateLimited) rateLimited += 1;
+        if (e instanceof UpstreamFailure && e.rateLimited) {
+          rateLimited += 1;
+          // A rate refusal is fast and certain (nothing was processed) and the upstream is now cooling, so it does not use up the
+          // attempt budget: the next upstream (in the end the public fallback) is still reached in THIS request. The list length and
+          // the deadline still bound the request.
+          attempts -= 1;
+        }
         if (mutating) {
           if (e instanceof UpstreamFailure && e.ambiguous) break; // may have been processed: never re-send
           resent = true;

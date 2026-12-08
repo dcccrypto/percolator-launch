@@ -33,6 +33,42 @@ Every V2 market is an account **owned by the wrapper program above**. Anyone can
 
 Only complete, listed markets are included (markets with an unfinished setup are left out).
 
+## App RPC (devnet)
+
+The app's server side (`/api/rpc`, which every browser RPC call goes through, and `getServerConnection`) uses an ordered list of
+RPC endpoints and moves to the next one on HTTP 429, 5xx, a timeout or a quota error. A failed endpoint is skipped for 30 s (doubling up
+to 5 min, or longer if the provider sends `Retry-After`). Code: `app/lib/rpc-upstreams.ts` (`appDevnetRpcUrls`).
+
+| Variable (server env only) | Value | Default when unset |
+|---|---|---|
+| `APP_DEVNET_RPC_URLS` | Comma-separated https URLs, tried in order. `https://api.devnet.solana.com` is always added last. | The keyless list below |
+| `APP_MAINNET_RPC_URLS` | Same, for a mainnet deployment (no public RPC is added) | Unchanged mainnet behaviour |
+
+**Keyless default (no env set):**
+1. `https://solana-devnet.api.onfinality.io/public`: OnFinality public devnet, no key. Their page (checked 8 Dec 2026) says 5 requests/s.
+   On 8 Dec 2026 the live response headers said `x-ratelimit-limit-sec: 1` and `x-ratelimit-limit-day: 1000`, per caller IP.
+2. `https://api.devnet.solana.com`: Solana's public devnet RPC, no key. 100 requests / 10 s per IP, 40 per method / 10 s,
+   40 connections per IP, 100 MB / 30 s (Solana docs). Response headers on 8 Dec 2026: `x-ratelimit-rps-limit: 250`,
+   `x-ratelimit-method-limit: 150`, `x-ratelimit-conn-limit: 40`. Not meant for production.
+
+Both limits are per IP. On Vercel, server functions share outbound IPs, so expect OnFinality's 1,000/day to run out on busy days.
+The app then moves to the public RPC on its own.
+
+**Rules**
+- Never put the keeper's RPC key (or any paid key) in the app. The keeper has its own keys, so app traffic cannot use up the keeper's
+  credits.
+- Never put an RPC key in a `NEXT_PUBLIC_*` variable: those are copied into every visitor's browser. Two checks enforce this.
+  `lib/public-env-guard.ts` removes such a variable before `next build`. `scripts/check-bundle-rpc-keys.mjs` runs after `next build`
+  and fails the build if a key-like RPC URL is in `.next/static`.
+- The old single-URL names still work: `APP_DEVNET_RPC_URL`, then `DEVNET_RPC_URL`, then `SOLANA_RPC_URL` come first, followed by
+  `DEVNET_RPC_FALLBACK_URLS` or else the keyless list. `HELIUS_*_API_KEY` and `NEXT_PUBLIC_HELIUS_RPC_URL` are no longer used on devnet.
+
+**Adding a key later (config only, no code change):** create an app-only key that is separate from the keeper's, restricted to the app's
+domains where the provider allows it (paid Triton or Helius later). Put it first in `APP_DEVNET_RPC_URLS`, for example
+`APP_DEVNET_RPC_URLS=https://<app-key-url>,https://solana-devnet.api.onfinality.io/public`. The public RPC is still added last.
+Browser WebSockets use `wss://api.devnet.solana.com` unless `NEXT_PUBLIC_HELIUS_WS_API_KEY` is set. Leave it unset on devnet so no
+key reaches the browser.
+
 ## Reporting issues
 
 - **Security findings and exploit paths:** report them **privately** at https://github.com/dcccrypto/percolator-launch/security/advisories/new (GitHub private vulnerability reporting). Do not open a public issue for them. See [SECURITY.md](./SECURITY.md).

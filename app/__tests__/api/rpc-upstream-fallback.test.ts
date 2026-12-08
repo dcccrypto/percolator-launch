@@ -198,7 +198,8 @@ describe("/api/rpc upstream fallback", () => {
     handler = (u, b) => (u === PRIMARY ? { status: 429, json: async () => ({}) } : b.method === "getGenesisHash" ? ok(CLUSTER_GENESIS.devnet) : ok(5, b.id));
     const POST = await route({ DEVNET_RPC_URL: PRIMARY, DEVNET_RPC_FALLBACK_URLS: undefined, NEXT_PUBLIC_DEVNET_RPC_FALLBACK_URLS: "https://leak.test/" });
     await POST(req({ jsonrpc: "2.0", id: 1, method: "getSlot", params: [] }));
-    expect(urls).toContain("https://api.devnet.solana.com");
+    // v22dev 10a: the devnet default is the keyless list (OnFinality public, then api.devnet.solana.com); its first entry answers here.
+    expect(urls).toContain("https://solana-devnet.api.onfinality.io/public");
     expect(urls.some((u) => u.includes("leak.test"))).toBe(false);
   });
 

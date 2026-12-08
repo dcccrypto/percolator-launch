@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "node scripts/fetch-tv-library.mjs && next build",
+    "build": "node scripts/fetch-tv-library.mjs && next build && node scripts/check-bundle-rpc-keys.mjs",
+    "check:bundle-rpc-keys": "node scripts/check-bundle-rpc-keys.mjs",
     "tv:fetch": "node scripts/fetch-tv-library.mjs",
     "start": "next start",
     "test": "vitest run",
