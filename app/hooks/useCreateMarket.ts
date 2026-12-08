@@ -1,5 +1,6 @@
 "use client";
 
+import { assertOpensAllowed } from "@/lib/maintenance";
 import { dexPairBaseIs } from "@/lib/dex-pair-side";
 import { errorText } from "@/lib/error-text";
 import { parseLpVaultRegistry } from "@/lib/v22/records";
@@ -2247,6 +2248,13 @@ export function useCreateMarket() {
     async (params: CreateMarketParams, retryFromStep?: number) => {
       if (!wallet.publicKey || !wallet.signTransaction) {
         setState((s) => ({ ...s, error: "Wallet not connected" }));
+        return;
+      }
+      // v22dev item 15: maintenance pauses opens/deposits (a new market included), before any step is signed.
+      try {
+        assertOpensAllowed();
+      } catch (e) {
+        setState((s) => ({ ...s, error: (e as Error).message }));
         return;
       }
       // GH#2623: a fresh controller for THIS call. Threaded into every

@@ -25,7 +25,6 @@ import { resolveDevnetProgramIds } from "@/lib/program-ids";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { withMarketTailsV22 } from "@/lib/v22/market-tails";
 import type { SelfHealResult } from "@/lib/self-heal";
-import { getMaintenanceConfig, MaintenanceError } from "@/lib/maintenance";
 import { readU64LE } from "@/lib/u64le";
 import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-raw-signer";
 
@@ -824,10 +823,8 @@ export async function sendTx({
   if (abortSignal?.aborted) {
     throw new TxCancelledError();
   }
-  // Maintenance with writes blocked: refuse before any tx is built or signed.
-  if (getMaintenanceConfig().blockWrites) {
-    throw new MaintenanceError();
-  }
+  // v22dev item 15: no maintenance check here. sendTx cannot tell a close from an open, and the pause must never block
+  // an exit; risk-increasing hooks check the pause themselves (lib/maintenance.ts) before they get here.
 
   // Check clock drift — genuinely non-blocking now (it was awaited serially
   // here despite its own "non-blocking" comment, costing two RPC round-trips

@@ -293,6 +293,10 @@ function resolveUserMessageInner(err: unknown, ctx: MessageContext): UserMessage
   if (/user rejected|transaction cancell?ed|signing cancell?ed by user|rejected the request|user declined|transaction rejected|request rejected|\b4001\b/i.test(p.raw)) {
     return m("cancelled", "info", "Cancelled", "Cancelled.", { quiet: true });
   }
+  // v22dev item 15: the app's maintenance pause refused a risk-increasing action before the wallet opened (lib/maintenance.ts).
+  if ((err as { name?: string } | null)?.name === "MaintenanceError" && err instanceof Error) {
+    return m("maintenance", "paused", "Paused for maintenance", err.message);
+  }
   // Earn deposit refused BEFORE the wallet opened (earn-split-pot planEarnDeposit): a pot is
   // over-impaired or the share price collapsed. Same line the program's Custom 91 gets.
   if ((err as { name?: string } | null)?.name === "EarnDepositsPausedError") {

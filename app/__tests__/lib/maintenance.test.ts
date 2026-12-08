@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { Keypair } from "@solana/web3.js";
-import { getMaintenanceConfig, DEFAULT_MAINTENANCE_MESSAGE, MaintenanceError } from "@/lib/maintenance";
+import { getMaintenanceConfig, DEFAULT_MAINTENANCE_MESSAGE, MaintenanceError, assertOpensAllowed } from "@/lib/maintenance";
 import { humanizeError } from "@/lib/errorMessages";
 
 vi.mock("@/lib/config", () => ({
@@ -27,13 +27,17 @@ describe("maintenance mode", () => {
     vi.stubEnv("NEXT_PUBLIC_MAINTENANCE_BLOCK_WRITES", "1");
     expect(getMaintenanceConfig().blockWrites).toBe(false);
   });
-  it("sendTx refuses before the wallet is asked when writes are blocked", async () => {
+  it("v22dev item 15: sendTx never refuses for maintenance (exits must go through); opens are refused by assertOpensAllowed", async () => {
     vi.stubEnv("NEXT_PUBLIC_MAINTENANCE", "1");
     vi.stubEnv("NEXT_PUBLIC_MAINTENANCE_BLOCK_WRITES", "1");
     const wallet = { publicKey: Keypair.generate().publicKey, signTransaction: vi.fn() };
-    const err = await sendTx({ connection: {} as never, wallet, instructions: [] }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(MaintenanceError);
-    expect(wallet.signTransaction).not.toHaveBeenCalled();
-    expect(humanizeError((err as Error).message)).toMatch(/^The playground is in maintenance/);
+    const connection = { getLatestBlockhash: vi.fn().mockRejectedValue(new Error("rpc down")) } as never;
+    const err = await sendTx({ connection, wallet, instructions: [], maxRetries: 0 }).catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(MaintenanceError);
+    expect(() => assertOpensAllowed()).toThrow(MaintenanceError);
+    let thrown: unknown;
+    try { assertOpensAllowed(); } catch (e) { thrown = e; }
+    expect(humanizeError((thrown as Error).message)).toMatch(/^Opening positions and deposits are paused/);
+    expect(humanizeError((thrown as Error).message)).toMatch(/still close, reduce, withdraw and claim/);
   });
 });

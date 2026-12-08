@@ -2,6 +2,7 @@ import { errorText } from "@/lib/error-text";
 import { resolveDevnetProgramIds } from "@/lib/program-ids";
 import { P2_ERROR_COPY, TRADE_PRICES_MOVED_MESSAGE, NETWORK_BUSY_MESSAGE } from "@/lib/limits/copy";
 import { PORTFOLIO_LOOKUP_COPY } from "@/lib/owner-portfolio";
+import { MAINTENANCE_ERROR_PREFIX } from "@/lib/maintenance";
 /**
  * Percolator on-chain program error code to human-readable message mappings.
  * 
@@ -438,8 +439,8 @@ export function humanizeError(rawMsg: string, context?: "trade"): string {
   // Wallet-side refusals BEFORE any code extraction: a locked Phantom/Solflare
   // must never read as the program's Custom(8) "Not authorized".
   // lib/maintenance.ts MaintenanceError: already user-facing.
-  if (rawMsg.includes("The playground is in maintenance")) {
-    return rawMsg.slice(rawMsg.indexOf("The playground is in maintenance"));
+  if (rawMsg.includes(MAINTENANCE_ERROR_PREFIX)) {
+    return rawMsg.slice(rawMsg.indexOf(MAINTENANCE_ERROR_PREFIX));
   }
   // M-4: lib/owner-portfolio.ts PortfolioLookupError — already calm, user-facing copy.
   if (rawMsg.includes(PORTFOLIO_LOOKUP_COPY)) return PORTFOLIO_LOOKUP_COPY;
@@ -627,6 +628,7 @@ export function userFacingMessage(e: unknown): string | null {
   if (e instanceof UserFacingError) return e.message;
   // v2.2 QA RT5-2 / create step 1: the wallet-request-closed and wallet-busy lines (lib/v22/sign-guard.ts) are written for the user too.
   const name = (e as { name?: unknown } | null)?.name;
+  if (name === "MaintenanceError" && e instanceof Error) return e.message; // v22dev item 15: written for the user
   return name === "WalletRequestClosedError" ? WALLET_REQUEST_CLOSED_COPY : name === "WalletBusyError" ? WALLET_BUSY_COPY : null;
 }
 /** §5.3 "confirmation timeout" (never "check your wallet"). */

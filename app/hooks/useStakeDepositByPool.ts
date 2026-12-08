@@ -1,5 +1,6 @@
 'use client';
 
+import { assertOpensAllowed } from "@/lib/maintenance";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEVNET_PROGRAM_IDS } from "@/lib/program-ids";
 import { PublicKey, TransactionInstruction } from '@solana/web3.js';
@@ -70,6 +71,7 @@ export function useStakeDepositByPool({ slabAddress, collateralMint }: StakeDepo
       setError(null);
 
       try {
+        assertOpensAllowed(); // v22dev item 15: maintenance pauses opens/deposits only
         if (!wallet.publicKey || !wallet.signTransaction) {
           throw new Error('Wallet not connected');
         }

@@ -17,6 +17,7 @@
  *    K/F cohort stale and its follow-up refresh lands ~1-4 s later) is re-checked a few times
  *    before the wallet opens, never signed into a transaction that would fail on chain.
  */
+import { assertOpensAllowed } from "@/lib/maintenance";
 import { useCallback, useState } from "react";
 import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { deriveVaultAuthority, getAta } from "@percolatorct/sdk";
@@ -136,6 +137,7 @@ export function useFirstTrade(slabAddress: string) {
 
   const fundAndTrade = useCallback(
     async (p: FundAndTradeParams): Promise<FundAndTradeResult> => {
+      assertOpensAllowed(); // v22dev item 15: maintenance pauses opens/deposits only
       // Two errors, not one: the message resolver maps "Wallet not connected" to "Wallet locked", so the old
       // combined string told a connected user to unlock their wallet while the market was still loading.
       if (!wallet.publicKey) throw new Error("Wallet not connected");
@@ -363,6 +365,7 @@ export function useFirstTrade(slabAddress: string) {
    */
   const createAndDeposit = useCallback(
     async (depositAtoms: bigint): Promise<{ signature: string; portfolio: PublicKey; created: boolean }> => {
+      assertOpensAllowed(); // v22dev item 15: maintenance pauses opens/deposits only
       // Same split as fundAndTrade above (#3366).
       if (!wallet.publicKey) throw new Error("Wallet not connected");
       if (!mktConfig || !slabProgramId) throw new Error("Market not loaded");

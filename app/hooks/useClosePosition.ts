@@ -669,6 +669,7 @@ export function useClosePosition(slabAddress: string): UseClosePositionReturn {
               lpIdx,
               userIdx,
               size: closeSize,
+              exit: true, // v22dev item 15: a close is never paused by maintenance
               ...(targetPk && { portfolioPk: targetPk }),
               sizes: closeLegs,
               ...(closeLimitPriceE6 !== undefined && { limitPriceE6: closeLimitPriceE6 }),
