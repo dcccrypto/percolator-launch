@@ -670,8 +670,10 @@ async function checkSufficientBalance(
  * (browser: /api/rpc for reads, a separate WS endpoint for subscriptions). A pushed "confirmed" WITHOUT an
  * error therefore never declares success by itself: it wakes the loop, which immediately asks THIS
  * connection's getSignatureStatuses (the read RPC the follow-up fill check uses) and returns only when that
- * reports confirmed / finalized. Otherwise the poll continues as before. A pushed on-chain error still fails
- * at once, the same as a polled error. A push that lands at the 90 s deadline is checked once after the loop.
+ * reports confirmed / finalized. Otherwise the poll continues as before. Council r2 + owner product call
+ * (8 Dec 22:03 London): a pushed on-chain ERROR is treated the same way, a hint only; "Transaction failed" is
+ * thrown only when THIS connection's getSignatureStatuses reports the error. A push that lands at the 90 s
+ * deadline gets one last status read after the loop.
  * 
  * @param onProgress - Optional callback for progress updates (elapsed time in ms)
  * @param abortSignal - Optional AbortSignal to cancel polling. Only confirmSignatureByPolling (the
@@ -689,18 +691,19 @@ export async function pollConfirmation(
 
   // perf-1208 click-to-send: the WebSocket push (signatureSubscribe, "confirmed") races the status poll
   // below, so a landed tx is checked the moment the WS knows, not on the next 350 ms poll. The poll stays
-  // as the fallback (no WS, dropped socket) and is unchanged; success always comes from the status read,
-  // and both report a failed tx the same way.
+  // as the fallback (no WS, dropped socket) and is unchanged; both success and failure always come from the
+  // status read on this connection.
   let pushed: { err: unknown } | null = null;
   let wake: (() => void) | null = null;
   let subId: number | null = null;
-  let pushRechecked = false;
+  let pushSeenAtPoll = 0; // pollCount at which the push arrived (0 = no push yet)
   try {
     subId = connection.onSignature(
       signature,
       (res) => {
         subId = null; // a signature subscription ends itself after its one notification
         pushed = { err: res.err };
+        pushSeenAtPoll = pollCount || 1;
         wake?.();
       },
       "confirmed",
@@ -710,9 +713,10 @@ export async function pollConfirmation(
   }
   try {
   while (Date.now() - start < CONFIRMATION_POLL.maxMs) {
-    const p = pushed as { err: unknown } | null;
-    if (p?.err) throw new Error(`Transaction failed: ${JSON.stringify(p.err)}`);
-    // A pushed success is only a hint: fall through to the status read on this connection below.
+    // Council r2 (LOW) + owner product call (8 Dec 22:03 London): a push of EITHER kind, success or on-chain
+    // error, is only a hint from a possibly different WS provider. It wakes the loop; the outcome (success or
+    // "Transaction failed") is decided only by this connection's getSignatureStatuses, the read RPC the
+    // follow-up fill check uses. If the read RPC never agrees, the poll continues to its normal timeout.
     // Check if aborted
     if (abortSignal?.aborted) {
       throw new Error("Transaction confirmation cancelled by user. Note: transaction may still land on-chain.");
@@ -762,12 +766,11 @@ export async function pollConfirmation(
       elapsedNow < 5_000 ? 350 :
       elapsedNow < 15_000 ? 1_000 :
       POLL_INTERVAL_MS;
-    // A push that landed during this poll: check it now instead of waiting, but never spin. A pushed
-    // success the read RPC has not confirmed yet (e.g. its WS is ahead) is checked again after the
-    // normal interval. A pushed error throws at the top of the loop.
-    if (pushed && !pushRechecked && statusUnknown) {
-      pushRechecked = true;
-      await new Promise<void>((r) => setTimeout(r, Math.min(interval, 100)));
+    // A push that landed during THIS poll's status read (the sleep's wake was not armed yet): read the status
+    // again now instead of waiting out the interval. Bounded: it only fires for a push seen in this same poll,
+    // and the next read moves pollCount on. A push the read RPC does not confirm yet falls back to the normal
+    // cadence (no early 100 ms recheck; council r2 item 5).
+    if (pushed && statusUnknown && pushSeenAtPoll === pollCount) {
       continue;
     }
     await new Promise<void>((r) => {
@@ -776,10 +779,9 @@ export async function pollConfirmation(
     });
   }
 
-  // Deadline passed. A push that landed during the last poll / sleep is not lost (council r1 LOW): a pushed
-  // error fails as usual; a pushed success gets one last status read on this connection before "timeout".
+  // Deadline passed. A push that landed during the last poll / sleep is not lost (council r1 LOW): one last
+  // status read on this connection decides success or failure; a push alone decides nothing.
   const late = pushed as { err: unknown } | null;
-  if (late?.err) throw new Error(`Transaction failed: ${JSON.stringify(late.err)}`);
   if (late) {
     try {
       const status = (await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })).value[0];

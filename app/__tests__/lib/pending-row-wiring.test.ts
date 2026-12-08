@@ -19,10 +19,10 @@ describe("pending-row wiring", () => {
     expect(s).toMatch(/if \(mockMode \|\| !walletConnected \|\| !connectedWallet\) return;/);
   });
 
-  it("two-tx refresh txs do not report onConfirming (useTrade, useFirstTrade)", () => {
+  it("two-tx refresh txs do not report onConfirming: both hooks spread orderSentProgress(kind, ...)", () => {
     for (const f of ["hooks/useTrade.ts", "hooks/useFirstTrade.ts"]) {
       const s = src(f);
-      expect(s, f).toMatch(/kind !== "refresh" \? \{ onProgress: (params|p)\.onConfirming \} : \{\}/);
+      expect(s, f).toMatch(/\.\.\.orderSentProgress\(kind, (params|p)\.onConfirming\)/);
     }
   });
 });

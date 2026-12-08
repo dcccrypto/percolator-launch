@@ -1,5 +1,6 @@
 "use client";
 
+import { orderSentProgress } from "@/lib/pendingFills";
 import { errorText } from "@/lib/error-text";
 import { tradeCuCap } from "@/lib/compute-budget";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -369,6 +370,8 @@ export function useTrade(slabAddress: string) {
        * prompt is open any more). May be called repeatedly while it waits.
        */
       onConfirming?: () => void;
+      /** Council r2 item 4: a new order tx is about to be signed after an earlier broadcast (a re-sign). */
+      onResign?: () => void;
     }) => {
       if (inflightRef.current) throw new Error("Trade already in progress");
       inflightRef.current = true;
@@ -764,7 +767,11 @@ export function useTrade(slabAddress: string) {
           // Explicit limit sized from a simulation of THIS tx (P1: CPI trades cost ~13k more CU;
           // a single-leg batch on asset 1 is 216k > the 200k default), capped at 400k per leg
           // (lib/compute-budget.ts). Also used by closes (useClosePosition calls trade()).
-          const sendTrade = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") => sendTxWaiting({
+          let orderSends = 0;
+          const sendTrade = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") => {
+            // Council r2 item 4: a later order send (re-sign after an on-chain 22 / 98) re-opens the wallet.
+            if (kind !== "refresh" && orderSends++ > 0) params.onResign?.();
+            return sendTxWaiting({
             connection, wallet, instructions: ixs,
             ...(params.busyGuard ? { preSignCheck: () => assertBusyFeeNotRisen(params.busyGuard, () => readFreshBusyFeeBps(connection, programId, slabPk, params.busyGuard as BusyGuard)) } : {}),
             onWaiting: params.onWaiting,
@@ -773,8 +780,7 @@ export function useTrade(slabAddress: string) {
             onWaitingLong: params.onWaitingLong,
             shouldWait: params.shouldWait,
             maxWaitMs: params.maxWaitMs,
-            // council r1 LOW: a refresh-only tx is not the order; do not report it as "order sent".
-            ...(kind !== "refresh" ? { onProgress: params.onConfirming } : {}),
+            ...orderSentProgress(kind, params.onConfirming),
             computeUnitsFromSim: { cap: tradeCuCap(legs.length) },
             // A refresh tx / an order carrying cranks (multi-asset market) can need up to the 1.4M transaction maximum.
             ...(kind !== "order" ? { computeUnitsFromSim: { cap: MAX_TX_COMPUTE_UNITS } } : {}),
@@ -792,7 +798,8 @@ export function useTrade(slabAddress: string) {
                   },
                 }
               : undefined,
-          });
+            });
+          };
           // v2.2 QA Q-7b / U-1 / R-1 (lib/v22/trade-refresh.ts): on a multi-asset market at >= 3 legs the trade carries
           // the SDK's [LP observe, taker, LP] refresh shape; a 121 gets the stale peers' refresh cranks in the SAME tx.
           const v22Refresh = isV17Market && isDevnetV22Enabled() && raw

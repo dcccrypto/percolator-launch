@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PENDING_FILL_MAX_AGE_MS, clearPendingFill, getPendingFill, setPendingFill, subscribePendingFills } from "@/lib/pendingFills";
+import { clearPendingFill, getPendingFill, restartPendingFill, setPendingFill, subscribePendingFills } from "@/lib/pendingFills";
 
 describe("pendingFills", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -40,24 +40,26 @@ describe("pendingFills", () => {
     expect(getPendingFill("S1")).toBeNull();
   });
 
-  it("council r1 LOW: a row older than the max age is hidden", () => {
-    setPendingFill("S1", { direction: "short", sentAt: Date.now() });
-    vi.advanceTimersByTime(PENDING_FILL_MAX_AGE_MS + 1);
-    expect(getPendingFill("S1")).toBeNull();
-    clearPendingFill("S1");
-  });
-});
-
-describe("pendingFills: expired row", () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
-  it("after expiry, the same ticket's next send starts a fresh timer", () => {
+  it("owner call (r2): no time-based expiry; a row stays while its ticket is pending, even past 210 s (90 s poll + 120 s watch)", () => {
     const owner = {};
-    setPendingFill("SX", { direction: "long", sentAt: Date.now(), owner });
-    vi.advanceTimersByTime(PENDING_FILL_MAX_AGE_MS + 1);
+    const t0 = Date.now();
+    setPendingFill("S1", { direction: "long", sentAt: t0, owner });
+    vi.advanceTimersByTime(215_000);
+    expect(getPendingFill("S1")?.sentAt).toBe(t0);
+    setPendingFill("S1", { direction: "long", sentAt: Date.now(), owner }); // a later poll never restamps
+    expect(getPendingFill("S1")?.sentAt).toBe(t0);
+    clearPendingFill("S1", owner); // terminal: the ticket leaves pending
+    expect(getPendingFill("S1")).toBeNull();
+  });
+
+  it("council r2 item 4: a re-sign drops the owner's row so the next broadcast starts a new timer", () => {
+    const owner = {};
+    setPendingFill("S1", { direction: "long", sentAt: Date.now(), owner });
+    vi.advanceTimersByTime(3_000);
+    restartPendingFill("S1", owner);
+    expect(getPendingFill("S1")).toBeNull();
     const t1 = Date.now();
-    setPendingFill("SX", { direction: "long", sentAt: t1, owner });
-    expect(getPendingFill("SX")?.sentAt).toBe(t1);
-    clearPendingFill("SX");
+    setPendingFill("S1", { direction: "long", sentAt: t1, owner });
+    expect(getPendingFill("S1")?.sentAt).toBe(t1);
   });
 });

@@ -61,14 +61,40 @@ describe("pollConfirmation: WebSocket push races the status poll", () => {
     await p;
   });
 
-  it("a pushed on-chain error fails the same way the poll does", async () => {
-    const f = conn();
+  it("a pushed on-chain error is NOT a failure by itself: the read RPC decides (council r2 LOW, owner call)", async () => {
+    const f = conn(); // the read RPC never reports a status
+    let outcome = "pending";
+    const p = pollConfirmation(f.c, "sig");
+    p.then(() => { outcome = "ok"; }, (e) => { outcome = "err:" + (e as Error).message; });
+    await vi.advanceTimersByTimeAsync(10);
+    f.push({ InstructionError: [0, { Custom: 19 }] });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(outcome).toBe("pending");
+    await vi.advanceTimersByTimeAsync(95_000);
+    await p.catch(() => {});
+    expect(outcome).toMatch(/^err:Confirmation timeout/); // fail-safe "may still land", never "Transaction failed" from the push
+  });
+
+  it("a pushed error the read RPC confirms as an error fails with the same message", async () => {
+    const f = conn({ statusAfterPolls: 2, err: { InstructionError: [0, { Custom: 19 }] } });
     const p = pollConfirmation(f.c, "sig");
     const assertion = expect(p).rejects.toThrow(/^Transaction failed: \{"InstructionError"/);
     await vi.advanceTimersByTimeAsync(10);
     f.push({ InstructionError: [0, { Custom: 19 }] });
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(500);
     await assertion;
+  });
+
+  it("a forged pushed error loses to a read RPC that already reports confirmed (attacker r2 PoC)", async () => {
+    const f = conn({ statusAfterPolls: 2 });
+    let outcome = "pending";
+    const p = pollConfirmation(f.c, "sig");
+    p.then(() => { outcome = "ok"; }, (e) => { outcome = "err:" + (e as Error).message; });
+    await vi.advanceTimersByTimeAsync(10);
+    f.push({ InstructionError: [0, { Custom: 19 }] });
+    await vi.advanceTimersByTimeAsync(500);
+    await p;
+    expect(outcome).toBe("ok");
   });
 
   it("no WebSocket (negative control): the poll alone confirms, unchanged", async () => {

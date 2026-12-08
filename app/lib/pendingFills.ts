@@ -5,7 +5,9 @@
  *
  * perf-1208 council r1: `sentAt` is written once per owner (the onConfirming callback fires on every
  * confirmation poll, so a later call for the same owner keeps the first sentAt); entries carry the owning
- * ticket so one ticket never clears another's row; an entry older than PENDING_FILL_MAX_AGE_MS is hidden.
+ * ticket so one ticket never clears another's row. There is NO time-based expiry (owner product call, 8 Dec
+ * 22:03 London): the row lives exactly as long as the owning ticket's pending phase, including the
+ * post-timeout signature watch, and is cleared by that ticket on a terminal state or unmount.
  */
 import { useSyncExternalStore } from "react";
 
@@ -15,20 +17,13 @@ export interface PendingFill {
   owner?: object;
 }
 
-/** Backstop for a row whose ticket went away mid-prompt (the confirmation poll itself gives up at 90 s). */
-export const PENDING_FILL_MAX_AGE_MS = 120_000;
-
 const fills = new Map<string, PendingFill>();
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 
 /** Set the pending row. For the same owner an existing entry keeps its sentAt (the timer never resets). */
 export function setPendingFill(slab: string, fill: PendingFill): void {
-  let cur = fills.get(slab);
-  if (cur && isExpired(cur)) {
-    fills.delete(slab); // an expired row is not a live send: the next send starts a new timer
-    cur = undefined;
-  }
+  const cur = fills.get(slab);
   if (cur && cur.owner === fill.owner) return; // already pending for this ticket: keep the first sentAt
   fills.set(slab, fill);
   emit();
@@ -43,12 +38,27 @@ export function clearPendingFill(slab: string, owner?: object): void {
   emit();
 }
 
-const isExpired = (f: PendingFill) => Date.now() - f.sentAt > PENDING_FILL_MAX_AGE_MS;
-
 export function getPendingFill(slab: string): PendingFill | null {
-  const cur = fills.get(slab);
-  if (!cur || isExpired(cur)) return null; // expired: hidden (display only)
-  return cur;
+  return fills.get(slab) ?? null;
+}
+
+/**
+ * The owning ticket is about to ask for a new signature (a re-sign after an on-chain 22 / 98, council r2 item 4):
+ * drop its row, so the row and its timer start again when the NEW tx is broadcast.
+ */
+export function restartPendingFill(slab: string, owner: object): void {
+  clearPendingFill(slab, owner);
+}
+
+/**
+ * The `onProgress` option for one send (council r1 LOW item 5 / r2 mutant M13): a refresh-only tx is not the
+ * order, so it never reports "order sent". Both trade hooks spread this into sendTx / sendTxWaiting.
+ */
+export function orderSentProgress(
+  kind: "refresh" | "order" | "orderWithRefresh",
+  onConfirming: (() => void) | undefined,
+): { onProgress?: (elapsedMs: number) => void } {
+  return kind === "refresh" ? {} : { onProgress: onConfirming };
 }
 
 export function subscribePendingFills(cb: () => void): () => void {

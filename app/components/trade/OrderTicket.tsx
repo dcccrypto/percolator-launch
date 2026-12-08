@@ -36,7 +36,7 @@
  */
 
 import { ticketFillIn } from "@/lib/funding-memo";
-import { clearPendingFill, setPendingFill } from "@/lib/pendingFills";
+import { clearPendingFill, restartPendingFill, setPendingFill } from "@/lib/pendingFills";
 import { errorText } from "@/lib/error-text";
 import { FC, memo, useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { balanceKey, NO_BALANCE_KNOWN, resolveTokenBalance, type KnownBalance, type TokenRead } from "@/lib/token-balance";
@@ -407,6 +407,12 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
     setTradePhase("pending");
     if (!ticketMountedRef.current) return; // unmounted mid-prompt: never leave a row nobody will clear
     setPendingFill(slabAddress, { direction, sentAt: Date.now(), owner: pendingOwnerRef.current });
+  };
+  // Council r2 item 4: a re-sign (a new order tx after an earlier broadcast, e.g. on-chain 22 / 98) re-opens the
+  // wallet. Drop this ticket's row and go back to "Confirm in wallet…"; the row restarts when the new tx is broadcast.
+  const markResign = () => {
+    restartPendingFill(slabAddress, pendingOwnerRef.current);
+    setTradePhase("submitting");
   };
   useEffect(() => {
     if (tradePhase !== "pending") clearPendingFill(slabAddress, pendingOwnerRef.current);
@@ -1624,6 +1630,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
               // The race re-opens the wallet, so the button goes back to "Confirm in wallet…".
               onRace: () => { setRaceNote(true); setTradePhase("submitting"); },
               onConfirming: () => markOrderSent(direction),
+              onResign: markResign,
               onTwoTx: () => setTwoTxNote(true),
               // v2.2 QA RT5b: the same waiting as the plain trade below (was three re-checks in 4.5 s, then a failure).
               ...(isDevnetV22Enabled()
@@ -1666,6 +1673,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
                 abortSignal: waitAbort.signal,
                 // #49: signed and sent. "pending" is the ticket's "Confirming…" label.
                 onConfirming: () => markOrderSent(direction),
+              onResign: markResign,
                 onTwoTx: () => setTwoTxNote(true),
               },
               snapshotLimitPriceE6,
