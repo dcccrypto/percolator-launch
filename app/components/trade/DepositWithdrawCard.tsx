@@ -1,4 +1,5 @@
 "use client";
+import { BetaGateStatus } from "@/components/beta/BetaGateStatus";
 import { explorerTxUrl } from "@/lib/config";
 import { prewarmTxLanding } from "@/lib/tx";
 
@@ -433,6 +434,8 @@ export const DepositWithdrawCard: FC<DepositWithdrawCardProps> = ({ slabAddress,
         </div>
       </div>
       {mode === "deposit" && moreFundsFaucet}
+      {/* v22dev item 14: beta list + room (NEXT_PUBLIC_BETA_GATE builds only). */}
+      {mode === "deposit" && <BetaGateStatus decimals={decimals} symbol={symbol} />}
       {mode === "deposit" && walletBalance !== null && walletBalance === 0n && mktConfig?.collateralMint && (
         <div className="mb-2 border border-[var(--warning)]/20 bg-[var(--warning)]/[0.04] p-2 space-y-2">
           <p className="text-[10px] text-[var(--warning)]">

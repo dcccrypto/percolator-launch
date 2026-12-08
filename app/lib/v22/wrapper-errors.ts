@@ -37,6 +37,14 @@ export const WRAPPER_ERR_V22 = {
   LpStopNotTriggered: 135,
   // prog #816 (6814fad9): CloseSlab while an aux PDA recorded in asset 0's marker was not passed.
   CloseSlabAuxRentOpen: 137,
+  // v22dev items 3 / 5 (out/dev-gate-abi.md, DRAFT until the gate council): 140 on every build, 141-146 on a beta-gate build.
+  OracleStaleOpen: 140,
+  BetaNotAllowlisted: 141,
+  BetaWalletDepositCap: 142,
+  BetaGlobalDepositCap: 143,
+  BetaReduceOnly: 144,
+  BetaGateInvalid: 145,
+  BetaAdminOnly: 146,
 } as const;
 
 export type WrapperErrorV22Name = keyof typeof WRAPPER_ERR_V22;

@@ -3,7 +3,7 @@
  * v2.2 flag is on. The structured twin (title, variant, retry flags) lives in `./error-message`. Calm, one line.
  */
 import { WRAPPER_ERR_V22 } from "./wrapper-errors";
-import { V22_COPY, V22_DEPTH_INPUT_COPY, V22_DEPTH_SOURCE_COPY, V22_TIER_CONFIG_COPY } from "./copy";
+import { BETA_GATE_COPY, V22_COPY, V22_DEPTH_INPUT_COPY, V22_DEPTH_SOURCE_COPY, V22_TIER_CONFIG_COPY } from "./copy";
 import { V22_COUNTERPARTY_CAP_COPY, V22_POSITION_CAP_REACHED_COPY, V22_SIDE_FULL_COPY } from "./trade-refusal-9-copy";
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { WRAPPER_ERR_V21 } from "@/lib/v21/wrapper-errors";
@@ -12,6 +12,13 @@ import { LEV_GUARD_COPY, levGuardRefusedCopy } from "./lev-guard-copy";
 import { V22_CLOSE_AUX_RENT_REFUSED_COPY } from "./close-aux-copy";
 
 export const V22_ERROR_CODE_MAP: Record<number, string> = {
+  [WRAPPER_ERR_V22.OracleStaleOpen]: BETA_GATE_COPY.staleOpen,
+  [WRAPPER_ERR_V22.BetaNotAllowlisted]: BETA_GATE_COPY.notAllowlisted,
+  [WRAPPER_ERR_V22.BetaWalletDepositCap]: BETA_GATE_COPY.walletCap(),
+  [WRAPPER_ERR_V22.BetaGlobalDepositCap]: BETA_GATE_COPY.globalCap,
+  [WRAPPER_ERR_V22.BetaReduceOnly]: BETA_GATE_COPY.reduceOnly,
+  [WRAPPER_ERR_V22.BetaGateInvalid]: BETA_GATE_COPY.gateInvalid,
+  [WRAPPER_ERR_V22.BetaAdminOnly]: BETA_GATE_COPY.adminOnly,
   [WRAPPER_ERR_V22.PriceBandPinned]: V22_COPY.band.catchingUp,
   [WRAPPER_ERR_V22.PriceBandConfigInvalid]: "These price-protection settings aren't valid for this market. Adjust them and try again.",
   [WRAPPER_ERR_V22.HoldingRentConfigInvalid]: "This holding-fee setting isn't valid. Adjust it and try again.",

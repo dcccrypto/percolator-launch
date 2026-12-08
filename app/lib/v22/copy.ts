@@ -272,3 +272,22 @@ export const V22_COPY = {
     olderResume: "This launch was made with an older version of Percolator, so it can't be continued here. Nothing was changed.",
   },
 } as const;
+
+/**
+ * v22dev item 14: beta gate + open-staleness copy (out/dev-gate-abi.md §1). Every refusal says what still works:
+ * exits are never gated on chain.
+ */
+export const BETA_GATE_COPY = {
+  staleOpen: "Prices are delayed, so new positions are paused. You can still reduce, close and withdraw. Nothing was sent.",
+  notAllowlisted: "This wallet isn't on the beta list yet. Nothing was sent.",
+  walletCap: (cap?: string) => `This wallet has reached its beta deposit limit${cap ? ` (${cap})` : ""}. Nothing was sent.`,
+  globalCap: "The beta is full right now. Try again later. Nothing was sent.",
+  reduceOnly: "Trading is in reduce-only mode. You can still close, reduce and withdraw. Nothing was sent.",
+  gateInvalid: "This transaction was built without the beta-gate accounts. Refresh the page and try again. Nothing was sent.",
+  adminOnly: "New markets can't be created on the beta. Nothing was sent.",
+  reduceOnlyBanner: "Reduce-only mode: new positions are paused. You can still close, reduce and withdraw.",
+  onList: "You're on the beta list.",
+  notOnList: "This wallet isn't on the beta list yet.",
+  room: (wallet: string, global: string) => `You can deposit up to ${wallet} more (beta room left: ${global}).`,
+} as const;
+

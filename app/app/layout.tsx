@@ -15,6 +15,7 @@ import { WalletChrome } from "@/components/layout/WalletChrome";
 import { MusicPlayer } from "@/components/ui/MusicPlayer";
 import { MainnetBetaBanner } from "@/components/layout/MainnetBetaBanner";
 import { MaintenanceBanner } from "@/components/layout/MaintenanceBanner";
+import { BetaGateBanner } from "@/components/beta/BetaGateBanner";
 import { ChromeGate } from "@/components/layout/ChromeGate";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { organizationSchema, websiteSchema } from "@/lib/structured-data";
@@ -133,6 +134,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <AutoSignIn />
           <div className="relative z-[1] flex min-h-screen flex-col">
             <MaintenanceBanner />
+            <BetaGateBanner />
             <ChromeGate>
               <TickerBanner />
               <MainnetBetaBanner />
