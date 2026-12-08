@@ -101,7 +101,7 @@ import { depositAmountMessage } from "@/lib/deposit-guard";
 import { useWalletNetworkGuard } from "@/hooks/useWalletNetworkGuard";
 import { isOracleStaleBlocking, oracleAgeSecs, oracleCloseGate } from "@/lib/oracle-stale-gate";
 import { invalidatePortfolio } from "@/lib/portfolio-invalidation";
-import { checkSignatureLanded, timedOutSignature } from "@/lib/tx";
+import { checkSignatureLanded, prewarmTxLanding, timedOutSignature } from "@/lib/tx";
 import { watchPendingSignature } from "@/lib/pending-signature";
 import { FEE_LEGS, legPercent, splitFeeAtoms } from "@/lib/fee-breakdown";
 import { useMarketLimits } from "@/hooks/useMarketLimits";
@@ -934,6 +934,16 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   }
   const lotQuantised = lotOrderQ(rawPositionSize, typedTokenQ, lotExp);
   const positionSize = lotQuantised.q;
+  // perf-1208 click-to-send: once the trader has a size, prefetch what the send needs (blockhash, priority fee,
+  // clock-drift check) so the click does not wait on them. Read-only RPC calls, at most one per 10 s.
+  const prewarmAtRef = useRef(0);
+  useEffect(() => {
+    if (!(positionSize > 0n)) return;
+    const now = Date.now();
+    if (now - prewarmAtRef.current < 10_000) return;
+    prewarmAtRef.current = now;
+    prewarmTxLanding(connection);
+  }, [positionSize, connection]);
   // A reduce / close of the open position needs no room (opposite side, no larger than the position): never held on the room read.
   const roomUnknown = roomUnknownRaw && !isReducingOrder(existingPositionSize, direction, positionSize);
   const lotRemainderQ = lotQuantised.remainderQ;
