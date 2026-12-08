@@ -7,6 +7,9 @@ import { detectRasterImage } from "@/lib/raster-image-bytes";
 
 export const dynamic = "force-dynamic";
 
+/** GET answers are the same for every visitor: let the CDN serve them (a fresh upload shows within ~30 s + SWR). Errors are never cached. */
+const LOGO_CACHE = { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=300" } as const;
+
 const uploadTimestamps = new Map<string, number>();
 const RATE_LIMIT_MS = 30_000;
 
@@ -42,14 +45,14 @@ export async function GET(
         limit: 1,
       });
       if (files && files.length > 0) {
-        return NextResponse.json({ logo_url: data.publicUrl });
+        return NextResponse.json({ logo_url: data.publicUrl }, { headers: LOGO_CACHE });
       }
     }
   } catch {
     return NextResponse.json({ logo_url: null });
   }
 
-  return NextResponse.json({ logo_url: null });
+  return NextResponse.json({ logo_url: null }, { headers: LOGO_CACHE });
 }
 
 // POST — upload logo for a token mint (no market required)
