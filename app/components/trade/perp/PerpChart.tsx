@@ -27,6 +27,8 @@ import { useChartOverlayPrefs } from "@/hooks/useChartOverlayPrefs";
 import { usePositionLinePrices } from "@/hooks/usePositionLinePrices";
 import { usePerpHeaderStats } from "@/hooks/usePerpHeaderStats";
 import { getChartDataProvider, getLiveClient } from "@/lib/tv/data";
+import { getSnapshot, subscribeSlab } from "@/lib/priceStore/priceStore";
+import { LIVE_LABEL, MARK_LABEL_SMOOTHED } from "@/lib/tv/positionLines";
 import { useDisplayPriceTokenUsd, usePriceFreshness } from "@/hooks/usePriceFreshness";
 import {
   RESOLUTION_SECONDS,
@@ -101,7 +103,7 @@ function PerpChartInner({ slabAddress }: Props) {
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volRef = useRef<ISeriesApi<"Histogram"> | null>(null);
-  const linesRef = useRef<{ mark?: IPriceLine; entry?: IPriceLine; liq?: IPriceLine }>({});
+  const linesRef = useRef<{ mark?: IPriceLine; live?: IPriceLine; entry?: IPriceLine; liq?: IPriceLine }>({});
   const barsRef = useRef<ProviderBar[]>([]);
 
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "error">("loading");
@@ -122,6 +124,16 @@ function PerpChartInner({ slabAddress }: Props) {
   const liqPriceRef = useRef<number | null>(null);
   const [lastPrice, setLastPrice] = useState<number | null>(null); // the shown series' newest value
   const [markPrice, setMarkPrice] = useState<number | null>(null);
+  // Live DEX spot (price-ws), unsmoothed: its own line next to the smoothed Mark (product call, 8 Dec).
+  const [livePrice, setLivePrice] = useState<number | null>(null);
+  useEffect(() => {
+    const read = () => {
+      const p = getSnapshot(slabAddress).priceUsd;
+      setLivePrice(p != null && Number.isFinite(p) && p > 0 ? p : null);
+    };
+    read();
+    return subscribeSlab(slabAddress, read);
+  }, [slabAddress]);
 
   // ── chart instance (once) ────────────────────────────────────────────────
   useEffect(() => {
@@ -161,7 +173,7 @@ function PerpChartInner({ slabAddress }: Props) {
   }, [theme]);
 
   // ── price lines (mark / entry / liq) ──────────────────────────────────────
-  const setLine = useCallback((key: "mark" | "entry" | "liq", price: number | null, opts: { title: string; color: string; style: LineStyle; width: 1 | 2 }) => {
+  const setLine = useCallback((key: "mark" | "live" | "entry" | "liq", price: number | null, opts: { title: string; color: string; style: LineStyle; width: 1 | 2 }) => {
     const s = candleRef.current;
     if (!s) return;
     const cur = linesRef.current[key];
@@ -193,8 +205,11 @@ function PerpChartInner({ slabAddress }: Props) {
 
   // The Mark line is only drawn when the candles are NOT the mark (on the Mark view it would sit on the last candle).
   useEffect(() => {
-    setLine("mark", series === "mark" ? null : markPrice, { title: "Mark", color: theme.neutralLine, style: LineStyle.Dashed, width: 1 });
-  }, [series, markPrice, theme.neutralLine, setLine, status]);
+    setLine("mark", series === "mark" ? null : markPrice, { title: livePrice != null ? MARK_LABEL_SMOOTHED : "Mark", color: theme.neutralLine, style: LineStyle.Dashed, width: 1 });
+  }, [series, markPrice, livePrice, theme.neutralLine, setLine, status]);
+  useEffect(() => {
+    setLine("live", livePrice, { title: LIVE_LABEL, color: theme.liveLine, style: LineStyle.Solid, width: 1 });
+  }, [livePrice, theme.liveLine, setLine, status]);
   useEffect(() => {
     setLine("entry", overlayPrefs.entry ? lines.entry : null, { title: lines.entryIsEstimate ? `Entry ${ESTIMATE_LABEL}` : "Entry", color: theme.entryLine, style: LineStyle.Dashed, width: 1 });
   }, [lines.entry, lines.entryIsEstimate, overlayPrefs.entry, theme.entryLine, setLine, status]);

@@ -13,8 +13,12 @@ import type { OverlayPrefs } from "@/lib/chart-overlays";
 import { ESTIMATE_LABEL } from "@/lib/entry-price-display";
 import type { TvChartApi, TvEntityId } from "./types";
 
-export type LineKind = "mark" | "liq" | "entry";
-export const LINE_KINDS: readonly LineKind[] = ["mark", "liq", "entry"];
+export type LineKind = "mark" | "live" | "liq" | "entry";
+export const LINE_KINDS: readonly LineKind[] = ["mark", "live", "liq", "entry"];
+
+/** Labels for the two price lines. The Mark is what PnL, margin and liquidation use; Live is the raw DEX spot. */
+export const MARK_LABEL_SMOOTHED = "Mark (smoothed)";
+export const LIVE_LABEL = "Live DEX (unsmoothed)";
 
 export interface LineSpec {
   price: number;
@@ -39,6 +43,12 @@ export interface LineInputs {
   entryIsEstimate?: boolean;
   /** Draw the Mark line (default true). It is the chart's current-price line on every series, Mark included: TradingView's own price line is off (lib/tv/theme.ts). */
   showMark?: boolean;
+  /**
+   * The raw DEX spot price (price-ws feed). Drawn as its own line next to the smoothed Mark, only when the
+   * Mark comes from the on-chain smoothed mark. When the Mark line already IS the DEX price (no perp feed),
+   * pass null so the same price is not drawn twice.
+   */
+  livePrice?: number | null;
   prefs: Pick<OverlayPrefs, "liq" | "entry">;
   theme: ChartTheme;
 }
@@ -54,7 +64,10 @@ export function desiredLines(i: LineInputs): DesiredLines {
         : i.markPrice > prev
           ? i.theme.upColor
           : i.theme.downColor;
-    out.mark = { price: i.markPrice, color, style: 2, width: 1, text: "Mark" };
+    out.mark = { price: i.markPrice, color, style: 2, width: 1, text: valid(i.livePrice) ? MARK_LABEL_SMOOTHED : "Mark" };
+  }
+  if (i.showMark !== false && valid(i.livePrice)) {
+    out.live = { price: i.livePrice, color: i.theme.liveLine, style: 0, width: 1, text: LIVE_LABEL };
   }
   if (i.prefs.liq && valid(i.liqPrice)) {
     out.liq = { price: i.liqPrice, color: i.theme.downColor, style: 0, width: 2, text: "Liq" };

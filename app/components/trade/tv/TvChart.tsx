@@ -154,6 +154,8 @@ export function TvChart({
   lineState.current = { liq, entry, entryIsEstimate, series, prefs: overlayPrefs, theme: chartTheme };
   const markRef = useRef<number | null>(null);
   const prevMarkRef = useRef<number | null>(null);
+  // Live DEX spot, drawn next to the smoothed Mark only while the Mark is the pushed on-chain mark.
+  const liveRef = useRef<number | null>(null);
   const appliedThemeRef = useRef<SiteThemeName | null>(null);
 
   // ── Widget lifecycle ──────────────────────────────────────────────────────
@@ -373,6 +375,7 @@ export function TvChart({
       desiredLines({
         markPrice: markRef.current,
         prevMarkPrice: prevMarkRef.current,
+        livePrice: liveRef.current,
         liqPrice: s.liq,
         entryPrice: s.entry,
         entryIsEstimate: s.entryIsEstimate,
@@ -468,9 +471,20 @@ export function TvChart({
           },
         })
       : null;
-    const off = offPush ? () => {} : subscribeSlab(slabAddress, onTick);
-    if (!offPush) onTick();
+    // Perp feed on: the Mark line is the smoothed on-chain mark, so the price store's DEX spot gets its own
+    // "Live" line beside it (same coalescing). Perp feed off: the Mark line is the DEX price, no second line.
+    const onLive = () => {
+      const p = getSnapshot(slabAddress).priceUsd;
+      if (p == null || !Number.isFinite(p) || p <= 0 || p === liveRef.current) return;
+      liveRef.current = p;
+      if (timer) return;
+      timer = setTimeout(flush, Math.max(0, MARK_LINE_MIN_INTERVAL_MS - (Date.now() - lastRun)));
+    };
+    const off = offPush ? subscribeSlab(slabAddress, onLive) : subscribeSlab(slabAddress, onTick);
+    if (offPush) onLive();
+    else onTick();
     return () => {
+      liveRef.current = null;
       off();
       offPush?.();
       if (timer) clearTimeout(timer);
