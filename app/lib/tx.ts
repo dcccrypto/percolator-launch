@@ -678,7 +678,33 @@ export async function pollConfirmation(
   const start = Date.now();
   let pollCount = 0;
 
+  // perf-1208 click-to-send: the WebSocket push (signatureSubscribe, "confirmed") races the status poll
+  // below, so a landed tx is seen the moment the RPC knows, not on the next 350 ms poll. The poll stays
+  // as the fallback (no WS, dropped socket) and is unchanged; whichever sees the outcome first wins, and
+  // both report a failed tx the same way.
+  let pushed: { err: unknown } | null = null;
+  let wake: (() => void) | null = null;
+  let subId: number | null = null;
+  try {
+    subId = connection.onSignature(
+      signature,
+      (res) => {
+        subId = null; // a signature subscription ends itself after its one notification
+        pushed = { err: res.err };
+        wake?.();
+      },
+      "confirmed",
+    );
+  } catch {
+    subId = null; // no WS on this connection: poll only
+  }
+  try {
   while (Date.now() - start < CONFIRMATION_POLL.maxMs) {
+    const p = pushed as { err: unknown } | null;
+    if (p) {
+      if (p.err) throw new Error(`Transaction failed: ${JSON.stringify(p.err)}`);
+      return;
+    }
     // Check if aborted
     if (abortSignal?.aborted) {
       throw new Error("Transaction confirmation cancelled by user. Note: transaction may still land on-chain.");
@@ -726,12 +752,26 @@ export async function pollConfirmation(
       elapsedNow < 5_000 ? 350 :
       elapsedNow < 15_000 ? 1_000 :
       POLL_INTERVAL_MS;
-    await new Promise((r) => setTimeout(r, interval));
+    if (pushed) continue; // the push landed during this poll: report it now
+    await new Promise<void>((r) => {
+      const t = setTimeout(() => { wake = null; r(); }, interval);
+      wake = () => { clearTimeout(t); wake = null; r(); };
+    });
   }
 
   throw new Error(
     `Confirmation timeout (${CONFIRMATION_POLL.maxMs / 1000}s) — tx may still land. Check explorer: ${signature}`
   );
+  } finally {
+    wake = null;
+    if (subId !== null) {
+      const id = subId;
+      subId = null;
+      void Promise.resolve()
+        .then(() => connection.removeSignatureListener(id))
+        .catch(() => {});
+    }
+  }
 }
 
 /**

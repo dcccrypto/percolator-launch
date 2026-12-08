@@ -36,6 +36,7 @@
  */
 
 import { ticketFillIn } from "@/lib/funding-memo";
+import { clearPendingFill, setPendingFill } from "@/lib/pendingFills";
 import { errorText } from "@/lib/error-text";
 import { FC, memo, useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { balanceKey, NO_BALANCE_KNOWN, resolveTokenBalance, type KnownBalance, type TokenRead } from "@/lib/token-balance";
@@ -397,6 +398,11 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   const [leverageFocused, setLeverageFocused] = useState(false);
   const [lastSig, setLastSig] = useState<string | null>(null);
   const [tradePhase, setTradePhase] = useState<"idle" | "submitting" | "waiting" | "confirming" | "pending" | "error">("idle");
+  // perf-1208: the dock's pending row lives exactly as long as the ticket's "pending" (Confirming…) phase.
+  useEffect(() => {
+    if (tradePhase !== "pending") clearPendingFill(slabAddress);
+  }, [tradePhase, slabAddress]);
+  useEffect(() => () => clearPendingFill(slabAddress), [slabAddress]);
   // A trade whose confirmation timed out: its signature and what the watch found.
   const [pendingTx, setPendingTx] = useState<{ sig: string; state: "watching" | "landed" | "dropped" | "undetermined" } | null>(null);
   const pendingWatchRef = useRef<AbortController | null>(null);
@@ -1592,7 +1598,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
               amountLabel: signedFundLabel,
               // The race re-opens the wallet, so the button goes back to "Confirm in wallet…".
               onRace: () => { setRaceNote(true); setTradePhase("submitting"); },
-              onConfirming: () => setTradePhase("pending"),
+              onConfirming: () => { setTradePhase("pending"); setPendingFill(slabAddress, { direction, sentAt: Date.now() }); },
               onTwoTx: () => setTwoTxNote(true),
               // v2.2 QA RT5b: the same waiting as the plain trade below (was three re-checks in 4.5 s, then a failure).
               ...(isDevnetV22Enabled()
@@ -1634,7 +1640,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
                 onRefreshingPositions: setRefreshingPositions,
                 abortSignal: waitAbort.signal,
                 // #49: signed and sent. "pending" is the ticket's "Confirming…" label.
-                onConfirming: () => setTradePhase("pending"),
+                onConfirming: () => { setTradePhase("pending"); setPendingFill(slabAddress, { direction, sentAt: Date.now() }); },
                 onTwoTx: () => setTwoTxNote(true),
               },
               snapshotLimitPriceE6,
