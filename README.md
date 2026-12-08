@@ -481,7 +481,7 @@ All backend services share a single `.env` file (root or per-package). Copy `.en
 | `NEXT_PUBLIC_WS_URL` | No | WebSocket URL for live prices |
 | `NEXT_PUBLIC_RPC_URL` | No | Solana RPC endpoint (never with a key in it) |
 | `NEXT_PUBLIC_NETWORK` | No | `devnet` or `mainnet-beta` |
-| `APP_DEVNET_RPC_URLS` | No | Server-only, ordered, comma-separated devnet RPC URLs for `/api/rpc` and server routes. Unset = keyless (OnFinality public, then `api.devnet.solana.com`). See [DEVNET-V2.md](./DEVNET-V2.md#app-rpc-devnet) |
+| `APP_DEVNET_RPC_URLS` | No | Server-only, ordered, comma-separated devnet RPC URLs for `/api/rpc` and server routes. Unset = keyless (`api.devnet.solana.com`, then OnFinality public). See [DEVNET-V2.md](./DEVNET-V2.md#app-rpc-devnet) |
 | `APP_MAINNET_RPC_URLS` | No | Server-only, ordered mainnet RPC URLs (an app-only key, never the keeper's) |
 
 No RPC key ever goes in a `NEXT_PUBLIC_*` variable. The build removes such variables, and `scripts/check-bundle-rpc-keys.mjs` fails the build if a key ends up in the browser bundle.

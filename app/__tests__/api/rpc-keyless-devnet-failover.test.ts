@@ -93,12 +93,12 @@ afterEach(() => {
 });
 
 describe("/api/rpc devnet: keyless by default", () => {
-  it("NO env set: OnFinality public answers first", async () => {
+  it("NO env set: Solana's public devnet answers first (67 ms vs 290 ms measured 8 Dec), OnFinality is the hedge", async () => {
     const POST = await route();
     const res = await POST(req(SLOT));
     expect(res.status).toBe(200);
-    expect((await res.json()).result).toBe(111);
-    expect(slotCalls()).toEqual([ONF]);
+    expect((await res.json()).result).toBe(222);
+    expect(slotCalls()).toEqual([PUB]);
   });
 
   it("the keeper's Helius key (and a NEXT_PUBLIC_HELIUS_RPC_URL) is never an app devnet upstream", async () => {
@@ -107,37 +107,37 @@ describe("/api/rpc devnet: keyless by default", () => {
       HELIUS_API_KEY: KEEPER_KEY,
       NEXT_PUBLIC_HELIUS_RPC_URL: `https://devnet.helius-rpc.com/?api-key=${KEEPER_KEY}`,
     });
-    handler = (u, b) => (u === ONF ? r429() : healthy(u, b));
+    handler = (u, b) => (u === PUB ? r429() : healthy(u, b));
     const res = await POST(req(SLOT));
-    expect((await res.json()).result).toBe(222);
+    expect((await res.json()).result).toBe(111);
     expect(calls.every((c) => c.url === ONF || c.url === PUB)).toBe(true);
     expect(calls.some((c) => c.url.includes(KEEPER_KEY) || /helius/i.test(c.url))).toBe(false);
   });
 
-  it("OnFinality 429 → api.devnet.solana.com answers in the same request; OnFinality then cools (next call goes straight to public)", async () => {
+  it("public devnet 429 → OnFinality answers in the same request; public then cools (next call goes straight to OnFinality)", async () => {
     const POST = await route();
-    handler = (u, b) => (u === ONF ? r429() : healthy(u, b));
-    expect((await (await POST(req(SLOT))).json()).result).toBe(222);
-    expect(slotCalls()).toEqual([ONF, PUB]);
+    handler = (u, b) => (u === PUB ? r429() : healthy(u, b));
+    expect((await (await POST(req(SLOT))).json()).result).toBe(111);
+    expect(slotCalls()).toEqual([PUB, ONF]);
     calls = [];
     // Different params: the proxy's 2 s response cache must not answer this one.
-    expect((await (await POST(req({ ...SLOT, params: [{ commitment: "finalized" }] }))).json()).result).toBe(222);
-    expect(slotCalls()).toEqual([PUB]);
+    expect((await (await POST(req({ ...SLOT, params: [{ commitment: "finalized" }] }))).json()).result).toBe(111);
+    expect(slotCalls()).toEqual([ONF]);
   });
 
-  it("OnFinality 5xx and timeout fall through to the public RPC", async () => {
+  it("public devnet 5xx and timeout fall through to OnFinality", async () => {
     let POST = await route();
-    handler = (u, b) => (u === ONF ? r503 : healthy(u, b));
-    expect((await (await POST(req(SLOT))).json()).result).toBe(222);
+    handler = (u, b) => (u === PUB ? r503 : healthy(u, b));
+    expect((await (await POST(req(SLOT))).json()).result).toBe(111);
 
     POST = await route();
     calls = [];
     handler = (u, b) => {
-      if (u === ONF) throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      if (u === PUB) throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
       return healthy(u, b);
     };
-    expect((await (await POST(req(SLOT))).json()).result).toBe(222);
-    expect(slotCalls()).toEqual([ONF, PUB]);
+    expect((await (await POST(req(SLOT))).json()).result).toBe(111);
+    expect(slotCalls()).toEqual([PUB, ONF]);
   });
 
   it("every keyless upstream rate-limited: HTTP 429 with a calm JSON-RPC error and no upstream detail", async () => {
@@ -182,7 +182,7 @@ describe("/api/rpc devnet: APP_DEVNET_RPC_URLS (ordered, config-only later keys)
   it("http:// entries are dropped (https only); an all-invalid list falls back to the keyless default", async () => {
     const POST = await route({ APP_DEVNET_RPC_URLS: "http://insecure.test/rpc, not a url" });
     await POST(req(SLOT));
-    expect(slotCalls()).toEqual([ONF]);
+    expect(slotCalls()).toEqual([PUB]);
   });
 });
 
@@ -198,17 +198,17 @@ describe("/api/rpc mainnet", () => {
 });
 
 describe("getServerConnection devnet", () => {
-  it("NO env set: OnFinality first, then the public RPC on 429; never the keeper's Helius key", async () => {
+  it("NO env set: public devnet first, then OnFinality on 429; never the keeper's Helius key", async () => {
     const c = await serverConn({ HELIUS_DEVNET_API_KEY: KEEPER_KEY, HELIUS_API_KEY: KEEPER_KEY });
-    handler = (u, b) => (u === ONF ? r429() : healthy(u, b));
-    expect(await c.getSlot()).toBe(222);
-    expect(slotCalls()).toEqual([ONF, PUB]);
+    handler = (u, b) => (u === PUB ? r429() : healthy(u, b));
+    expect(await c.getSlot()).toBe(111);
+    expect(slotCalls()).toEqual([PUB, ONF]);
     expect(calls.some((c) => c.url.includes(KEEPER_KEY))).toBe(false);
   });
 
-  it("keyless default: subscriptions use the public devnet WS, not a socket guessed from the OnFinality HTTP path", async () => {
+  it("keyless default: the primary is public devnet and subscriptions use the public devnet WS", async () => {
     const c = await serverConn();
-    expect(c.rpcEndpoint).toBe(ONF);
+    expect(c.rpcEndpoint).toBe(PUB);
     expect((c as unknown as { _rpcWsEndpoint: string })._rpcWsEndpoint).toBe("wss://api.devnet.solana.com");
   });
 
