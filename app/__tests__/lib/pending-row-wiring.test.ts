@@ -22,7 +22,8 @@ describe("pending-row wiring", () => {
   it("two-tx refresh txs do not report onConfirming: both hooks spread orderSentProgress(kind, ...)", () => {
     for (const f of ["hooks/useTrade.ts", "hooks/useFirstTrade.ts"]) {
       const s = src(f);
-      expect(s, f).toMatch(/\.\.\.orderSentProgress\(kind, (params|p)\.onConfirming\)/);
+      expect(s, f).toMatch(/\.\.\.orderSentProgress\(kind, resign\.progress\((params|p)\.onConfirming\)\)/);
+      expect(s, f).not.toMatch(/\.\.\.orderSentProgress\(kind, (params|p)\.onConfirming\)/);
     }
   });
 });
