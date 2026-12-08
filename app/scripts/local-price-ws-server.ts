@@ -57,6 +57,7 @@ import { pickSolUsdE6 } from "../lib/priceStore/solUsd";
 import { parseMarketsFile } from "../lib/priceStore/marketsFile";
 import { createStreamedConnection, poolBaseReader, type AccountStreamLike } from "../lib/priceStore/streamedAccounts";
 import { createSendOnChange } from "../lib/priceStore/sendOnChange";
+import { createSleeper } from "../lib/priceStore/streamSleep";
 import { isBlockedSlab } from "../lib/blocklist";
 import { createTickService, MAX_BODY_BYTES } from "../lib/chart/tick-service";
 import { bearerMatches } from "../lib/chart/tick-ingest";
@@ -243,7 +244,8 @@ const SOL_FALLBACK_ENTRY: PoolReadEntry = {
   label: "SOL/USDC (fallback)",
 };
 
-const mainnetConn = new Connection(MAINNET_RPC_URL ?? "https://api.mainnet-beta.solana.com", { commitment: "confirmed", disableRetryOnRateLimit: true });
+// N6: only stream mode (which reads through the multi-RPC pool) turns off web3.js's own 429 backoff; the plain poll path keeps it.
+const mainnetConn = new Connection(MAINNET_RPC_URL ?? "https://api.mainnet-beta.solana.com", { commitment: "confirmed", disableRetryOnRateLimit: process.env.PRICE_WS_STREAM === "1" });
 const decimalsCache: DecimalsCache = new Map();
 // Batched reads: static pool facts resolved once per minute, every changing account of every market
 // read per cycle with getMultipleAccountsInfo (<=100 per call). See lib/priceStore/dexPoolBatchReader.ts.
@@ -538,13 +540,10 @@ async function pollLoop(): Promise<void> {
     // period was POLL_INTERVAL_MS + cycle time). A 25 ms floor stops a slow cycle from spinning.
     // Streamed mode: price as soon as a watched account changes (coalesced STREAM_COALESCE_MS), with a slow safety
     // cycle; the reads themselves are served from the stream cache, so a cycle costs no RPC unless an entry aged out.
-    const period = streamed ? STREAM_SAFETY_MS : POLL_INTERVAL_MS;
-    await new Promise<void>((r) => {
-      const t = setTimeout(done, Math.max(25, period - (Date.now() - started)));
-      function done() { clearTimeout(t); wake = null; r(); }
-      wake = () => setTimeout(done, STREAM_COALESCE_MS);
-      if (pendingChange) wake();
-    });
+    // B2: the slow safety period only while a stream source is actually active; otherwise the old poll cadence.
+    const streamUp = streamed && (streamStats?.().activeSource ?? null) != null;
+    const period = streamUp ? STREAM_SAFETY_MS : POLL_INTERVAL_MS;
+    await sleeper.sleep(Math.max(25, period - (Date.now() - started)), STREAM_COALESCE_MS, () => pendingChange);
   }
 }
 
@@ -552,17 +551,20 @@ async function pollLoop(): Promise<void> {
 const KEEPALIVE_MS = Number(process.env.PRICE_WS_KEEPALIVE_MS ?? 5000);
 const sendGate = createSendOnChange(KEEPALIVE_MS);
 const unknownSlabs = new Map<string, number>();
+const UNKNOWN_SLABS_CAP = 1000;
+let unknownSlabOverflow = 0;
 function noteUnknownSlab(slab: string): void {
   const n = (unknownSlabs.get(slab) ?? 0) + 1;
-  unknownSlabs.set(slab, n);
+  if (unknownSlabs.has(slab) || unknownSlabs.size < UNKNOWN_SLABS_CAP) unknownSlabs.set(slab, n);
+  else unknownSlabOverflow++;
   if (n === 1 || n % 100 === 0) console.warn(`[local-price-ws] ALERT unknown-slab subscribe for ${slab.slice(0, 8)}… (x${n}): not in the market list`);
 }
 let streamed = false;
 let pendingChange = false;
-let wake: (() => void) | null = null;
-const STREAM_SAFETY_MS = Number(process.env.PRICE_WS_STREAM_SAFETY_MS ?? 5000);
+const sleeper = createSleeper();
+const STREAM_SAFETY_MS = Number(process.env.PRICE_WS_STREAM_SAFETY_MS ?? 2000);
 const STREAM_COALESCE_MS = Number(process.env.PRICE_WS_STREAM_COALESCE_MS ?? 20);
-let streamStats: (() => unknown) | null = null;
+let streamStats: (() => { activeSource: string | null }) | null = null;
 function feedStats() {
   return {
     markets: dexMarkets.length,
@@ -614,7 +616,7 @@ async function initStream(): Promise<void> {
       streamPool: { onSourceError: (id: string, reason: string) => console.warn(`[local-price-ws] stream source ${id}: ${reason.slice(0, 160)}`) },
     });
     const sc = createStreamedConnection(mainnetConn, stream, made ? poolBaseReader(made.pool) : mainnetConn, {
-      onChange: () => { pendingChange = true; wake?.(); },
+      onChange: () => { pendingChange = true; sleeper.signal(); },
     });
     batchReader = createBatchPoolReader(sc.connection, decimalsCache);
     readConn = sc.connection;
@@ -630,6 +632,7 @@ async function initStream(): Promise<void> {
         lastSrc = st.activeSource;
       }
     }, 1000).unref();
+    setInterval(() => sc.prune(), 60_000).unref(); // drop watched keys nobody reads any more (review N4)
   } catch (err) {
     console.warn("[local-price-ws] stream init failed — staying on the poll path:", err instanceof Error ? err.message : err);
   }

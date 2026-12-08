@@ -24,12 +24,19 @@ export interface AccountStreamLike {
 /** Base read path: a Connection, or anything with the same getMultipleAccountsInfo (e.g. a multi-RPC pool adapter). */
 export interface BaseReader {
   getMultipleAccountsInfo(pks: PublicKey[], commitment?: Commitment): Promise<(AccountInfo<Buffer> | null)[]>;
+  /** Same read with the response's context slot, so a base read older than the cached stream data is not applied. */
+  getMultipleAccountsInfoAndContext?(
+    pks: PublicKey[],
+    commitment?: Commitment,
+  ): Promise<{ context: { slot: number }; value: (AccountInfo<Buffer> | null)[] }>;
 }
 
 interface Entry {
   info: AccountInfo<Buffer>;
   slot: number;
   at: number;
+  /** Last read through the connection (not a stream update); keys not read for a while are dropped from the watch set. */
+  readAt: number;
 }
 
 export interface StreamedConnectionOptions {
@@ -37,6 +44,8 @@ export interface StreamedConnectionOptions {
   resubscribeDebounceMs?: number;
   now?: () => number;
   onChange?: (key: string) => void;
+  /** Drop a key from the watch set when it has not been read for this long (default 10 min). */
+  wantedTtlMs?: number;
 }
 
 export interface StreamedStats {
@@ -54,8 +63,9 @@ export function createStreamedConnection(
   stream: AccountStreamLike,
   base: BaseReader = conn,
   o: StreamedConnectionOptions = {},
-): { connection: Connection; stats: () => StreamedStats; stop: () => Promise<void> } {
+): { connection: Connection; stats: () => StreamedStats; prune: () => void; stop: () => Promise<void> } {
   const now = o.now ?? Date.now;
+  const wantedTtlMs = o.wantedTtlMs ?? 10 * 60_000;
   const maxAgeMs = o.maxAgeMs ?? 30_000;
   const debounce = o.resubscribeDebounceMs ?? 200;
   const cache = new Map<string, Entry>();
@@ -80,15 +90,29 @@ export function createStreamedConnection(
     const out = new Map<string, AccountInfo<Buffer> | null>();
     if (keys.length === 0) return out;
     s.baseReads++;
-    const infos = await base.getMultipleAccountsInfo(keys.map((k) => new PublicKey(k)), commitment ?? "confirmed");
+    const pks = keys.map((k) => new PublicKey(k));
+    let infos: (AccountInfo<Buffer> | null)[];
+    let baseSlot: number | null = null;
+    if (base.getMultipleAccountsInfoAndContext) {
+      const r = await base.getMultipleAccountsInfoAndContext(pks, commitment ?? "confirmed");
+      infos = r.value;
+      baseSlot = typeof r.context?.slot === "number" ? r.context.slot : null;
+    } else {
+      infos = await base.getMultipleAccountsInfo(pks, commitment ?? "confirmed");
+    }
     const t = now();
     keys.forEach((k, i) => {
       const info = infos[i] ?? null;
-      out.set(k, info);
-      if (info) {
-        const prev = cache.get(k);
-        cache.set(k, { info, slot: prev?.slot ?? 0, at: t });
+      const prev = cache.get(k);
+      // N2: a base read (confirmed, maybe from a lagging provider) must not overwrite newer stream data.
+      if (prev && baseSlot !== null && baseSlot < prev.slot) {
+        out.set(k, prev.info);
+        prev.readAt = t;
+        return;
       }
+      out.set(k, info);
+      if (info) cache.set(k, { info, slot: baseSlot ?? prev?.slot ?? 0, at: t, readAt: t });
+      else if (prev) cache.delete(k);
     });
     return out;
   }
@@ -101,7 +125,20 @@ export function createStreamedConnection(
     }, debounce);
   }
 
-  async function resubscribe(): Promise<void> {
+  let chain: Promise<void> = Promise.resolve();
+  /** Serialised: a second call waits for the first, then re-checks whether the key set still differs (N3). */
+  function resubscribe(): Promise<void> {
+    chain = chain.then(doResubscribe, doResubscribe);
+    return chain;
+  }
+
+  async function doResubscribe(): Promise<void> {
+    // N4: keys not read through the connection for wantedTtlMs (removed markets, one-off reads) leave the watch set.
+    const cutoff = now() - wantedTtlMs;
+    for (const k of [...wanted]) {
+      const e = cache.get(k);
+      if (!e || e.readAt < cutoff) wanted.delete(k);
+    }
     const keys = [...wanted];
     if (keys.length === subscribed.size && keys.every((k) => subscribed.has(k))) return;
     const old = stopStream;
@@ -129,6 +166,7 @@ export function createStreamedConnection(
         scheduleResubscribe();
       }
       const e = cache.get(k);
+      if (e) e.readAt = t;
       if (!(live && subscribed.has(k) && e && t - e.at < maxAgeMs)) miss.push(k);
     }
     const fresh = await readBase(miss, commitment);
@@ -150,6 +188,8 @@ export function createStreamedConnection(
 
   return {
     connection,
+    /** Re-check the watch set (drops keys not read for wantedTtlMs). */
+    prune: () => scheduleResubscribe(),
     stats: () => ({ ...s, activeSource: stream.activeSource()?.id ?? null, switches: stream.switches ?? 0, keys: subscribed.size }),
     stop: async () => {
       stopped = true;
@@ -170,20 +210,25 @@ export function poolBaseReader(
   maxStaleSlots = 10,
 ): BaseReader {
   return {
-    async getMultipleAccountsInfo(pks, commitment) {
+    async getMultipleAccountsInfoAndContext(pks, commitment) {
       const out: (AccountInfo<Buffer> | null)[] = [];
+      let slot = Number.POSITIVE_INFINITY;
       for (let i = 0; i < pks.length; i += 100) {
         const chunk = pks.slice(i, i + 100);
-        const r = await pool.read<{ value: Array<{ data: [string, string]; owner: string; lamports: number; executable: boolean; rentEpoch?: number } | null> }>(
+        const r = await pool.read<{ context?: { slot: number }; value: Array<{ data: [string, string]; owner: string; lamports: number; executable: boolean; rentEpoch?: number } | null> }>(
           "getMultipleAccounts",
           [chunk.map((p) => p.toBase58()), { encoding: "base64", commitment: commitment ?? "confirmed" }],
           { maxStaleSlots },
         );
+        if (typeof r.context?.slot === "number") slot = Math.min(slot, r.context.slot);
         for (const a of r.value) {
           out.push(a ? { data: Buffer.from(a.data[0], "base64"), owner: new PublicKey(a.owner), lamports: a.lamports, executable: a.executable, rentEpoch: a.rentEpoch } : null);
         }
       }
-      return out;
+      return { context: { slot: Number.isFinite(slot) ? slot : 0 }, value: out };
+    },
+    async getMultipleAccountsInfo(pks, commitment) {
+      return (await this.getMultipleAccountsInfoAndContext!(pks, commitment)).value;
     },
   };
 }

@@ -82,3 +82,51 @@ describe("createSendOnChange", () => {
     expect(g.stats()).toEqual({ sent: 3, suppressed: 1 });
   });
 });
+
+describe("createStreamedConnection review fixes (#4029)", () => {
+  it("N2: a base read with an older context slot does not overwrite newer stream data", async () => {
+    const { s, emit } = fakeStream();
+    let baseSlot = 100;
+    let baseByte = 1;
+    const base = {
+      getMultipleAccountsInfo: async (pks: PublicKey[]) => pks.map(() => info(baseByte)),
+      getMultipleAccountsInfoAndContext: async (pks: PublicKey[]) => ({ context: { slot: baseSlot }, value: pks.map(() => info(baseByte)) }),
+    };
+    const sc = createStreamedConnection({} as Connection, s, base, { maxAgeMs: 0, resubscribeDebounceMs: 1 });
+    await sc.connection.getMultipleAccountsInfo([K1]);
+    await tick(); await tick();
+    emit(105, 7); // stream: slot 105
+    baseSlot = 103; baseByte = 2; // base lags: confirmed state from slot 103
+    const r = await sc.connection.getMultipleAccountsInfo([K1]); // maxAgeMs 0 -> base re-read
+    expect(r[0]!.data[0]).toBe(7);
+    await sc.stop();
+  });
+
+  it("N3: resubscribes are serialised; the final subscription has every wanted key", async () => {
+    let push: unknown = null;
+    let inflight = 0;
+    let maxInflight = 0;
+    const starts: string[][] = [];
+    const s: AccountStreamLike = {
+      async start(keys) {
+        inflight++; maxInflight = Math.max(maxInflight, inflight);
+        await new Promise((r) => setTimeout(r, 30));
+        inflight--;
+        starts.push([...keys]);
+        return () => undefined;
+      },
+      activeSource: () => ({ id: "ws", kind: "ws" }),
+    };
+    void push;
+    const base = { getMultipleAccountsInfo: async (pks: PublicKey[]) => pks.map(() => info(1)) };
+    const sc = createStreamedConnection({} as Connection, s, base, { resubscribeDebounceMs: 1 });
+    const K2 = new PublicKey("Ebs3mXAzTWGnqoDMFYXsHfvqxGKJBfGYGGhTfLhFRLLB");
+    await sc.connection.getMultipleAccountsInfo([K1]);
+    await new Promise((r) => setTimeout(r, 10)); // first resubscribe in flight
+    await sc.connection.getMultipleAccountsInfo([K2]);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(maxInflight).toBe(1);
+    expect(starts[starts.length - 1]!.sort()).toEqual([K1.toBase58(), K2.toBase58()].sort());
+    await sc.stop();
+  });
+});
