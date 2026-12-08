@@ -38,6 +38,7 @@
  *     usdc_sig: string, nextClaimAt: string }
  */
 
+import { firstTradeMinSolLamports } from "@/lib/first-trade-sol";
 import { NextRequest, NextResponse } from "next/server";
 import { getClientIp } from "@/lib/get-client-ip";
 import { checkFundRateLimit } from "@/lib/fund-ip-rate-limit";
@@ -97,7 +98,9 @@ const SIM_USDC_MINT =
   "DJ54k4wH92NTtNP8RuHAwG8si1bevXEknzctDdqYN8eC";
 
 const USDC_MINT_AMOUNT = 10_000 * 1_000_000; // 10,000 USDC (6 decimals)
-const SOL_AIRDROP_AMOUNT = 0.05 * LAMPORTS_PER_SOL;
+// v22dev item 18: 0.05 SOL was below the v2.2 first-trade account rent (~0.0545 SOL), so a public airdrop left the
+// wallet unable to open. 0.1 SOL covers the rent plus fees (lib/first-trade-sol.ts).
+const SOL_AIRDROP_AMOUNT = 0.1 * LAMPORTS_PER_SOL;
 const RATE_LIMIT_MS = SIM_USDC_CLAIM_WINDOW_MS; // 1 day, shared with /api/faucet type=usdc
 
 const DEVNET_RPC_POOL = [
@@ -456,7 +459,7 @@ export async function POST(req: NextRequest) {
     const nextClaimAt = recordClaim(walletAddress);
 
     // ── Small SOL airdrop (best-effort, 3 s timeout per attempt) ──────────
-    // Tries public devnet faucet for ~0.05 SOL so the user can pay for their
+    // Tries public devnet faucet for ~0.1 SOL so the user can pay for their
     // own subsequent transactions. Non-blocking — failure is acceptable.
     let solAirdropped = false;
     let solSig: string | undefined;
@@ -488,7 +491,7 @@ export async function POST(req: NextRequest) {
     if (!solAirdropped && !solPending) {
       try {
         const balance = await withTimeout(connection.getBalance(walletPk), 2_000);
-        solHasEnough = typeof balance === "number" && balance >= SOL_AIRDROP_AMOUNT;
+        solHasEnough = typeof balance === "number" && balance >= firstTradeMinSolLamports();
       } catch {
         /* unknown balance: fall through to the airdrop */
       }

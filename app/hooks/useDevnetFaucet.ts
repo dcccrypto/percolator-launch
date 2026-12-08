@@ -19,6 +19,7 @@
 import { errorText } from "@/lib/error-text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Connection, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
+import { firstTradeMinSolLamports } from "@/lib/first-trade-sol";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { useWalletCompat, useConnectionCompat } from "@/hooks/useWalletCompat";
 import { getConfig } from "@/lib/config";
@@ -65,7 +66,6 @@ export interface DevnetFaucetState {
 }
 
 const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
-const SOL_THRESHOLD = 0.05 * LAMPORTS_PER_SOL;
 const USDC_THRESHOLD = 1_000_000_000n; // 1,000 USDC (6 decimals) — PERC-808
 /** How long a pending server SOL send holds back a retry: a blockhash expires in about 60-90 s, so by
  *  then the send has landed or never will. */
@@ -197,11 +197,13 @@ export function useDevnetFaucet(): DevnetFaucetState {
       const bal = await connection.getBalance(publicKey);
       if (stale()) return;
       setSolBalance(bal / LAMPORTS_PER_SOL);
-      if (bal >= SOL_THRESHOLD) {
+      // v22dev item 18: enough SOL means the first trade's account rent plus fees, not a flat 0.05 SOL.
+      const solThreshold = firstTradeMinSolLamports();
+      if (bal >= solThreshold) {
         solAirdropPendingRef.current = false;
         solServerPendingRef.current = null;
       }
-      setSolDone(bal >= SOL_THRESHOLD || solAirdropPendingRef.current);
+      setSolDone(bal >= solThreshold || solAirdropPendingRef.current);
     } catch {
       // non-fatal
     }
@@ -267,7 +269,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
     };
   }, [connected, publicKey, isDevnet, checked, dismissed, refreshBalances]);
 
-  // PERC-808: Show when SOL < 0.05 OR the wallet is (nearly) out of USDC (no longer gated on userAccount).
+  // PERC-808: Show when SOL is below a first trade's need (rent + fees, lib/first-trade-sol.ts) OR the wallet is (nearly) out of USDC (no longer gated on userAccount).
   // Council GO1106-UX nit (Trader): "The Fund Your Account modal pops on every trade page and on /portfolio for a
   // wallet that already holds ~495 USDC and has market accounts." It reopened below 1,000 USDC, so any wallet that had
   // deposited part of its 10,000 faucet grant was nagged. It now opens only when the wallet can't fund a trade.
@@ -278,7 +280,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
     !dismissed &&
     checked &&
     solBalance !== null &&
-    (fundedHere || solBalance < 0.05 || (usdcBalance !== null && usdcBalance < FUND_MODAL_NAG_USDC));
+    (fundedHere || solBalance * LAMPORTS_PER_SOL < firstTradeMinSolLamports() || (usdcBalance !== null && usdcBalance < FUND_MODAL_NAG_USDC));
 
   // R10: the modal must never open over a wallet's open position: it covered the dock Close button and
   // swallowed its clicks (it reopened on every page load while wallet USDC stayed low). The scan is the
@@ -467,7 +469,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
     let anyFailed = false;
 
     let solFailed = false;
-    if (!solDone && (solBalance === null || solBalance < 0.05)) {
+    if (!solDone && (solBalance === null || solBalance * LAMPORTS_PER_SOL < firstTradeMinSolLamports())) {
       await airdropSol();
       if (stale()) return;
       if (lastOpFailedRef.current) anyFailed = solFailed = true;
