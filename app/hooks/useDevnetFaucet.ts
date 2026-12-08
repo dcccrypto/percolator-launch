@@ -74,14 +74,9 @@ const DISMISSED_KEY = "percolator:faucet-dismissed";
 /** The modal opens on its own only below this wallet USDC balance (a funded wallet is not nagged). */
 export const FUND_MODAL_NAG_USDC = 100;
 
-/**
- * PERC-808: Helius devnet faucet for SOL airdrop (more reliable than Solana's).
- * Falls back to Solana devnet faucet if Helius is unavailable.
- */
-const HELIUS_API_KEY = process.env.NEXT_PUBLIC_HELIUS_API_KEY ?? "";
-const HELIUS_DEVNET_RPC = HELIUS_API_KEY
-  ? `https://devnet.helius-rpc.com/?api-key=${HELIUS_API_KEY}`
-  : "";
+// v22dev 10a: the browser-side Helius airdrop (PERC-808) is gone. It built `devnet.helius-rpc.com/?api-key=` from
+// NEXT_PUBLIC_HELIUS_API_KEY, i.e. a provider key in the browser (the build guard strips that variable, so it was dead
+// in builds anyway). SOL comes from /api/faucet (server), then the keyless public devnet faucet below.
 
 export function useDevnetFaucet(): DevnetFaucetState {
   const { publicKey, connected } = useWalletCompat();
@@ -365,33 +360,6 @@ export function useDevnetFaucet(): DevnetFaucetState {
         void refreshBalances();
         return;
       }
-      // PERC-808: Try Helius devnet faucet next (more reliable, higher limits)
-      if (!sig && HELIUS_DEVNET_RPC) {
-        try {
-          const heliusConn = new Connection(HELIUS_DEVNET_RPC, "confirmed");
-          sig = await heliusConn.requestAirdrop(publicKey, 2 * LAMPORTS_PER_SOL);
-          // Confirm via Helius
-          let confirmed = false;
-          const start = Date.now();
-          while (Date.now() - start < 60_000) {
-            const { value } = await heliusConn.getSignatureStatuses([sig]);
-            const s = value?.[0];
-            if (s?.confirmationStatus === "confirmed" || s?.confirmationStatus === "finalized") {
-              if (s.err) throw new Error("SOL airdrop transaction failed");
-              confirmed = true;
-              break;
-            }
-            await new Promise((r) => setTimeout(r, 2000));
-            if (stale()) return; // a switch mid-poll frees the new wallet's buttons now, not in a minute
-          }
-          // Not confirmed in a minute: not done (it used to fall through to setSolDone).
-          if (!confirmed) throw new Error("SOL airdrop not confirmed");
-        } catch {
-          sig = null; // Fall through to Solana faucet
-        }
-        if (stale()) return;
-      }
-
       // Fallback: Solana devnet faucet
       if (!sig) {
         const fallbackConn = getAirdropConnection();

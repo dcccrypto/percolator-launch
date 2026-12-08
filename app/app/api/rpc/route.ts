@@ -8,7 +8,7 @@ import { rpcCallCost } from "@/lib/rpc-call-cost";
 import { RPC_MAX_BATCH_SIZE } from "@/lib/rpc-limits";
 import { checkAdminSecret } from "@/lib/admin-secret";
 import { createAccountInfoCoalescer, parseAccountInfoParams, type Sender, type JsonRpcResponse } from "@/lib/rpc-coalesce";
-import { buildUpstreams, redactJson, safeErrorText, sharedUpstreamPool, UpstreamRateLimitedError, type UpstreamSpec } from "@/lib/rpc-upstreams";
+import { appUpstreams, redactJson, safeErrorText, sharedUpstreamPool, UpstreamRateLimitedError, type UpstreamSpec } from "@/lib/rpc-upstreams";
 import { RATE_LIMITED_RPC_ERROR } from "@/lib/server-rpc";
 import { appRpcOverride } from "@/lib/app-rpc-url";
 
@@ -121,71 +121,33 @@ function validateNetworkOverride(
 }
 
 /**
- * Build the upstream RPC URL for a specific network.
- * PERC-469: Supports optional ?network=mainnet|devnet query param so Privy can
- * configure both chains through the same proxy without exposing any API key.
- *
- * Priority (v22dev item 17, lib/app-rpc-url.ts):
- *   APP_DEVNET_RPC_URL / APP_MAINNET_RPC_URL (app-only key) →
- *   DEVNET_RPC_URL / MAINNET_RPC_URL (older shared full-URL override) →
- *   HELIUS_MAINNET_API_KEY / HELIUS_DEVNET_API_KEY (network-specific) →
- *   HELIUS_API_KEY (generic fallback) → public Solana RPC (rate-limited, no key)
+ * The MAINNET primary when APP_MAINNET_RPC_URLS is not set (unchanged, PERC-469 / v22dev item 17):
+ *   APP_MAINNET_RPC_URL → MAINNET_RPC_URL → (explicit ?network=mainnet) HELIUS_MAINNET_API_KEY / HELIUS_API_KEY → public mainnet,
+ *   (default path) getRpcEndpoint().
+ * DEVNET never comes here: v22dev 10a, lib/rpc-upstreams.ts appDevnetRpcUrls (APP_DEVNET_RPC_URLS, else the keyless list
+ * OnFinality public → api.devnet.solana.com). The keeper's Helius key is never an app devnet upstream.
  * No Origin or other impersonating header is sent upstream.
  */
-function buildHeliusUrl(network: "mainnet" | "devnet"): string {
-  const override = appRpcOverride(network);
+function mainnetPrimary(explicitOverride: boolean): string {
+  const override = appRpcOverride("mainnet");
   if (override) return override;
-  if (network === "mainnet") {
-    const key = (process.env.HELIUS_MAINNET_API_KEY ?? process.env.HELIUS_API_KEY ?? "").trim();
-    return key
-      ? `https://mainnet.helius-rpc.com/?api-key=${key}`
-      : "https://api.mainnet-beta.solana.com";
-  }
-  const key = (process.env.HELIUS_DEVNET_API_KEY ?? process.env.HELIUS_API_KEY ?? "").trim();
-  return key
-    ? `https://devnet.helius-rpc.com/?api-key=${key}`
-    : "https://api.devnet.solana.com";
+  if (!explicitOverride) return getRpcEndpoint();
+  const key = (process.env.HELIUS_MAINNET_API_KEY ?? process.env.HELIUS_API_KEY ?? "").trim();
+  return key ? `https://mainnet.helius-rpc.com/?api-key=${key}` : "https://api.mainnet-beta.solana.com";
 }
 
-/**
- * Lazy per-network upstream cache — avoids rebuilding on every request.
- * One entry per key ("mainnet" | "devnet" | "default"). Each entry carries the
- * upstream URL AND the headers to send with it.
- */
-interface Upstream {
-  url: string;
-  headers: Record<string, string>;
-}
-const _upstreamCache: Partial<Record<string, Upstream>> = {};
+/** Lazy per-network upstream list cache (server env does not change at runtime). Key: "mainnet" | "devnet" | "default". */
+const _upstreamCache: Partial<Record<string, UpstreamSpec[]>> = {};
 
-function resolveUpstream(networkOverride?: "mainnet" | "devnet"): Upstream {
+/** The ordered upstreams for a request's network. Same list, same allowlist, for every call. */
+function upstreamsFor(networkOverride?: "mainnet" | "devnet"): UpstreamSpec[] {
   const cacheKey = networkOverride ?? "default";
   const cached = _upstreamCache[cacheKey];
   if (cached) return cached;
-
   const network = networkOverride ?? getDeploymentNetwork();
-  let url: string;
-  if (networkOverride) {
-    url = buildHeliusUrl(networkOverride);
-  } else {
-    // Default path: honour a full-URL override (APP_*_RPC_URL, then the older *_RPC_URL)
-    // first, else fall back to the existing env-driven resolution.
-    url = appRpcOverride(network) || getRpcEndpoint();
-  }
-
-  // v22dev item 17: JSON only. No Origin header: the provider must accept us on our own key.
-  const upstream: Upstream = {
-    url,
-    headers: { "Content-Type": "application/json" },
-  };
-  _upstreamCache[cacheKey] = upstream;
-  return upstream;
-}
-
-/** The ordered upstreams (primary, then the server-env fallbacks) for a request's network. Same list, same allowlist, for every call. */
-function upstreamsFor(networkOverride?: "mainnet" | "devnet"): UpstreamSpec[] {
-  const primary = resolveUpstream(networkOverride);
-  return buildUpstreams(networkOverride ?? getDeploymentNetwork(), primary);
+  const list = appUpstreams(network, () => mainnetPrimary(!!networkOverride));
+  _upstreamCache[cacheKey] = list;
+  return list;
 }
 
 /**
