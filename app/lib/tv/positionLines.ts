@@ -195,8 +195,9 @@ export class PositionLines {
     try {
       const shape = chart.getShapeById(live.id);
       if (prev.price !== want.price) shape.setPoints([{ time: this.nowSec(), price: want.price }]);
-      if (prev.color !== want.color || prev.style !== want.style || prev.width !== want.width) {
-        shape.setProperties(shapeOverrides(want));
+      if (prev.color !== want.color || prev.style !== want.style || prev.width !== want.width || prev.text !== want.text) {
+        // text included: the Mark label switches between "Mark" and "Mark (smoothed)" as the Live line comes and goes (review #4030 N1).
+        shape.setProperties({ ...shapeOverrides(want), text: want.text });
       }
       live.spec = want;
     } catch {
