@@ -19,6 +19,7 @@
 // the rate-limiting, blocklist, redirect, and CSP-nonce guarantees are intact.
 // NOTE: `proxy.ts` must export a `proxy` (or default) function; a route-segment
 // `export const runtime = ...` is NOT allowed (proxy is always Node.js).
+import { isBetaGateBlockedPath, isBetaGateEnabled } from "@/lib/v22/beta-gate-flag";
 import { priceWsConnectSrc } from "@/lib/price-ws-csp";
 import { resolveServerPriceWsUrl } from "@/lib/price-ws-url";
 import { NextResponse } from "next/server";
@@ -254,6 +255,7 @@ const MAINNET_BETA_BLOCKED_PATHS = [
   "/devnet-mint", "/faucet", "/openclaw", "/pitch",
 ];
 
+
 // ── Hostname routing (waitlist pivot 2026-05-08) ─────────────────────────────
 // The Vercel project hosts three logical surfaces on the same Next.js app:
 //   - mainnet.percolatorlaunch.com  : full trading frontend (existing app)
@@ -397,6 +399,13 @@ export async function middleware(request: NextRequest) {
     const path = request.nextUrl.pathname;
     if (MAINNET_BETA_BLOCKED_PATHS.some((p) => path === p || path.startsWith(p + "/"))) {
       return NextResponse.redirect(new URL("/", request.url));
+    }
+  }
+
+  // ── Beta gate: market creation is admin-only on chain (v22dev item 14) ──────
+  {
+    if (isBetaGateBlockedPath(request.nextUrl.pathname, isBetaGateEnabled())) {
+      return NextResponse.redirect(new URL("/markets", request.url));
     }
   }
 

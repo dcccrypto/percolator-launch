@@ -14,7 +14,7 @@ import { STAKE_ERR_DEPOSIT_BELOW_MIN_LIQUIDITY, STAKE_ERR_V5, WRAPPER_ERR_V22 } 
 import { LEV_GUARD_COPY, LEV_GUARD_REFUSED_TITLE, levGuardRefusedCopy, parseLevGuardRefusal } from "./lev-guard-copy";
 import { V22_CLOSE_AUX_RENT_REFUSED_COPY } from "./close-aux-copy";
 import { catchUpAvailableLine } from "@/lib/limits/catchup-estimate";
-import { V22_COPY, V22_DEPTH_INPUT_COPY, V22_DEPTH_SOURCE_COPY, V22_TIER_CONFIG_COPY } from "./copy";
+import { BETA_GATE_COPY, V22_COPY, V22_DEPTH_INPUT_COPY, V22_DEPTH_SOURCE_COPY, V22_TIER_CONFIG_COPY } from "./copy";
 import { V22_COUNTERPARTY_CAP_COPY, V22_CUSTOM9_OFF_TICKET, V22_SIDE_FULL_COPY, positionCapCopy } from "./trade-refusal-9-copy";
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { WRAPPER_ERR_V21 } from "@/lib/v21/wrapper-errors";
@@ -42,6 +42,21 @@ export function v22WrapperMessage(code: number, ctx: MessageContext & { minPosit
     return m("request-refused", "error", "Not done", V22_CUSTOM9_OFF_TICKET);
   }
   switch (code) {
+    // v22dev item 14 (out/dev-gate-abi.md §1): exits are never gated, so every line says what still works.
+    case V.OracleStaleOpen:
+      return m("stale-open", "paused", "New positions paused", BETA_GATE_COPY.staleOpen);
+    case V.BetaNotAllowlisted:
+      return m("beta-not-listed", "paused", "Not on the beta list", BETA_GATE_COPY.notAllowlisted);
+    case V.BetaWalletDepositCap:
+      return m("beta-wallet-cap", "paused", "Deposit limit reached", BETA_GATE_COPY.walletCap());
+    case V.BetaGlobalDepositCap:
+      return m("beta-global-cap", "paused", "Beta is full", BETA_GATE_COPY.globalCap);
+    case V.BetaReduceOnly:
+      return m("beta-reduce-only", "paused", "Reduce-only mode", BETA_GATE_COPY.reduceOnly);
+    case V.BetaGateInvalid:
+      return m("beta-gate-invalid", "error", "Couldn't send", BETA_GATE_COPY.gateInvalid);
+    case V.BetaAdminOnly:
+      return m("beta-admin-only", "error", "Not available on the beta", BETA_GATE_COPY.adminOnly);
     case V.PriceBandPinned:
       // No autoRetry: nothing consumes it for a close, and a pin can last about an hour (band_max_pin_slots), so the line stays
       // calm and short and the honest part sits in Details.
