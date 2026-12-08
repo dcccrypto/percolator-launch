@@ -143,3 +143,66 @@ describe("pollConfirmation: WebSocket push races the status poll", () => {
     await assertion;
   });
 });
+
+describe("pollConfirmation: read RPC decides, commitment level (fresh council round)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("post-deadline: a push, then the last read-RPC status is an on-chain error -> 'Transaction failed' (fails if the err check is removed)", async () => {
+    vi.setSystemTime(0);
+    const f = conn();
+    f.raw.getSignatureStatuses.mockImplementation(async () => ({
+      value: [Date.now() >= 90_000 ? { err: { InstructionError: [0, { Custom: 19 }] }, confirmationStatus: "confirmed" } : null],
+    }));
+    let outcome = "pending";
+    const p = pollConfirmation(f.c, "sig");
+    p.then(() => { outcome = "ok"; }, (e) => { outcome = "err:" + (e as Error).message; });
+    await vi.advanceTimersByTimeAsync(89_500);
+    f.push(); // a WS "confirmed" at the deadline
+    await vi.advanceTimersByTimeAsync(3_000);
+    await p.catch(() => {});
+    expect(outcome).toMatch(/^err:Transaction failed: \{"InstructionError"/);
+  });
+
+  it("post-deadline: no push at all, the final read-RPC status is an on-chain error -> 'Transaction failed'", async () => {
+    vi.setSystemTime(0);
+    const f = conn();
+    f.raw.getSignatureStatuses.mockImplementation(async () => ({
+      value: [Date.now() >= 90_000 ? { err: { InstructionError: [0, { Custom: 19 }] }, confirmationStatus: "confirmed" } : null],
+    }));
+    let outcome = "pending";
+    const p = pollConfirmation(f.c, "sig");
+    p.then(() => { outcome = "ok"; }, (e) => { outcome = "err:" + (e as Error).message; });
+    await vi.advanceTimersByTimeAsync(95_000);
+    await p.catch(() => {});
+    expect(outcome).toMatch(/^err:Transaction failed: \{"InstructionError"/);
+  });
+
+  it("a WS 'confirmed' while the read RPC only has 'processed' is NOT success; success once the read RPC says confirmed", async () => {
+    const f = conn();
+    let level: "processed" | "confirmed" = "processed";
+    f.raw.getSignatureStatuses.mockImplementation(async () => ({ value: [{ err: null, confirmationStatus: level }] }));
+    let outcome = "pending";
+    const p = pollConfirmation(f.c, "sig");
+    p.then(() => { outcome = "ok"; }, (e) => { outcome = "err:" + (e as Error).message; });
+    await vi.advanceTimersByTimeAsync(10);
+    f.push();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(outcome).toBe("pending");
+    level = "confirmed";
+    await vi.advanceTimersByTimeAsync(1_000);
+    await p;
+    expect(outcome).toBe("ok");
+  });
+
+  it("owner call: a read-RPC error counts as failure even at 'processed' commitment (matches base and Toly)", async () => {
+    const f = conn();
+    f.raw.getSignatureStatuses.mockImplementation(async () => ({
+      value: [{ err: { InstructionError: [0, { Custom: 19 }] }, confirmationStatus: "processed" }],
+    }));
+    const p = pollConfirmation(f.c, "sig");
+    const assertion = expect(p).rejects.toThrow(/^Transaction failed: \{"InstructionError"/);
+    await vi.advanceTimersByTimeAsync(500);
+    await assertion;
+  });
+});

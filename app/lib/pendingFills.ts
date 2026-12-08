@@ -56,7 +56,7 @@ export function restartPendingFill(slab: string, owner: object): void {
  */
 export function orderSentProgress(
   kind: "refresh" | "order" | "orderWithRefresh",
-  onConfirming: (() => void) | undefined,
+  onConfirming: ((elapsedMs: number) => void) | undefined,
 ): { onProgress?: (elapsedMs: number) => void } {
   return kind === "refresh" ? {} : { onProgress: onConfirming };
 }
@@ -68,4 +68,36 @@ export function subscribePendingFills(cb: () => void): () => void {
 
 export function usePendingFill(slab: string): PendingFill | null {
   return useSyncExternalStore(subscribePendingFills, () => getPendingFill(slab), () => null);
+}
+
+/**
+ * Re-sign tracker for one trade (fresh council, 8 Dec 2026). `onResign` (drop the pending row, back to
+ * "Confirm in wallet…") fires only when a NEW send starts after an EARLIER tx of this trade was actually
+ * broadcast. Broadcast is observed through the confirmation progress callback (pollConfirmation calls it only
+ * after the tx is on the wire). Pre-sign re-checks (19 / 21 simulation refusals) never broadcast, so they never
+ * fire it. Every send counts, including a multi-asset refresh tx whose wallet prompt would otherwise show the
+ * old row and timer (council r3).
+ */
+export interface ResignTracker {
+  /** Wrap the send's onProgress: marks the trade as broadcast, then forwards. */
+  progress(onConfirming: ((elapsedMs: number) => void) | undefined): (elapsedMs: number) => void;
+  /** Call at the start of every send of this trade (any kind). */
+  beforeSend(): void;
+}
+
+export function createResignTracker(onResign: (() => void) | undefined): ResignTracker {
+  let broadcastSincePrompt = false;
+  return {
+    progress(onConfirming) {
+      return (elapsedMs: number) => {
+        broadcastSincePrompt = true;
+        onConfirming?.(elapsedMs);
+      };
+    },
+    beforeSend() {
+      if (!broadcastSincePrompt) return;
+      broadcastSincePrompt = false;
+      onResign?.();
+    },
+  };
 }

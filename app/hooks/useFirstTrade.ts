@@ -17,7 +17,7 @@
  *    K/F cohort stale and its follow-up refresh lands ~1-4 s later) is re-checked a few times
  *    before the wallet opens, never signed into a transaction that would fail on chain.
  */
-import { orderSentProgress } from "@/lib/pendingFills";
+import { createResignTracker, orderSentProgress } from "@/lib/pendingFills";
 import { assertOpensAllowed } from "@/lib/maintenance";
 import { useCallback, useState } from "react";
 import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
@@ -231,19 +231,19 @@ export function useFirstTrade(slabAddress: string) {
 
         // v2.2 QA U-1 / R-1 / Q-7b (lib/v22/trade-refresh.ts): the multi-asset refresh shape when the LP or the taker
         // holds >= 3 legs, and the stale peers' refresh cranks in the SAME tx when the order is refused 121.
-        let orderSends = 0;
+        const resign = createResignTracker(p.onResign);
         const sendRefreshedBody = async (body: TransactionInstruction[], takerPortfolio: PublicKey | null, o: { signers?: Keypair[]; cap: number }): Promise<string> => {
           // `kind` (multi-asset markets): a refresh tx or an order carrying cranks may need up to the 1.4M maximum and
           // never gets the self-heal catch-up crank in front; the order alone keeps today's cap and self-heal. Only the
           // order carries the new portfolio's keypair signer (a refresh tx has no account to create).
           const send = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") => {
-            // Council r2 item 4: a later order send (re-sign after an on-chain 22 / 98) re-opens the wallet.
-            if (kind !== "refresh" && orderSends++ > 0) p.onResign?.();
+            // A new send after an earlier tx of this trade was broadcast (re-sign, or a refresh tx after an on-chain 22).
+            resign.beforeSend();
             return sendTx({
               connection, wallet, instructions: ixs,
               ...(o.signers && kind !== "refresh" ? { signers: o.signers } : {}),
               computeUnitsFromSim: { cap: kind === "order" ? o.cap : MAX_TX_COMPUTE_UNITS },
-              ...orderSentProgress(kind, p.onConfirming),
+              ...orderSentProgress(kind, resign.progress(p.onConfirming)),
               ...(kind === "order" ? { selfHeal } : {}),
               ...(p.busyGuard ? { preSignCheck: () => assertBusyFeeNotRisen(p.busyGuard, () => readFreshBusyFeeBps(connection, programId, market, p.busyGuard as BusyGuard)) } : {}),
             });

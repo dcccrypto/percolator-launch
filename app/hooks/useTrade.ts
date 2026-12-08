@@ -1,6 +1,6 @@
 "use client";
 
-import { orderSentProgress } from "@/lib/pendingFills";
+import { createResignTracker, orderSentProgress } from "@/lib/pendingFills";
 import { errorText } from "@/lib/error-text";
 import { tradeCuCap } from "@/lib/compute-budget";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -767,10 +767,10 @@ export function useTrade(slabAddress: string) {
           // Explicit limit sized from a simulation of THIS tx (P1: CPI trades cost ~13k more CU;
           // a single-leg batch on asset 1 is 216k > the 200k default), capped at 400k per leg
           // (lib/compute-budget.ts). Also used by closes (useClosePosition calls trade()).
-          let orderSends = 0;
+          const resign = createResignTracker(params.onResign);
           const sendTrade = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") => {
-            // Council r2 item 4: a later order send (re-sign after an on-chain 22 / 98) re-opens the wallet.
-            if (kind !== "refresh" && orderSends++ > 0) params.onResign?.();
+            // A new send after an earlier tx of this trade was broadcast (re-sign, or a refresh tx after an on-chain 22).
+            resign.beforeSend();
             return sendTxWaiting({
             connection, wallet, instructions: ixs,
             ...(params.busyGuard ? { preSignCheck: () => assertBusyFeeNotRisen(params.busyGuard, () => readFreshBusyFeeBps(connection, programId, slabPk, params.busyGuard as BusyGuard)) } : {}),
@@ -780,7 +780,7 @@ export function useTrade(slabAddress: string) {
             onWaitingLong: params.onWaitingLong,
             shouldWait: params.shouldWait,
             maxWaitMs: params.maxWaitMs,
-            ...orderSentProgress(kind, params.onConfirming),
+            ...orderSentProgress(kind, resign.progress(params.onConfirming)),
             computeUnitsFromSim: { cap: tradeCuCap(legs.length) },
             // A refresh tx / an order carrying cranks (multi-asset market) can need up to the 1.4M transaction maximum.
             ...(kind !== "order" ? { computeUnitsFromSim: { cap: MAX_TX_COMPUTE_UNITS } } : {}),

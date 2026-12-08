@@ -781,8 +781,9 @@ export async function pollConfirmation(
 
   // Deadline passed. A push that landed during the last poll / sleep is not lost (council r1 LOW): one last
   // status read on this connection decides success or failure; a push alone decides nothing.
-  const late = pushed as { err: unknown } | null;
-  if (late) {
+  // Always one last status read on this connection (not only after a push): an outcome that landed during the
+  // last sleep is not turned into "timeout", and the read-RPC error check here is covered by a test.
+  {
     try {
       const status = (await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })).value[0];
       if (status?.err) throw new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
