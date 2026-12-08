@@ -109,7 +109,9 @@ export function pushThenPoll(o: PushThenPollOptions): () => void {
       /* the caller's read owns its error state */
     }
   };
-  // Re-check every fallbackMs; only read when the socket is unhealthy or the safety window passed.
+  // Re-check every min(fallbackMs, safety) (finding 6: checking every fallbackMs made a 30 s safety read run
+  // every 60 s when fallbackMs was 60 s); only read when the socket is unhealthy or the safety window passed.
+  const checkMs = Math.max(250, Math.min(o.fallbackMs, safety));
   const schedule = () => {
     if (stopped) return;
     timer = setTimeout(async () => {
@@ -119,7 +121,7 @@ export function pushThenPoll(o: PushThenPollOptions): () => void {
         if (now() - lastRead >= due) await run();
       }
       schedule();
-    }, o.fallbackMs);
+    }, checkMs);
   };
   const onVis = () => {
     if (!stopped && visible()) void run();

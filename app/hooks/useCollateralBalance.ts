@@ -66,7 +66,13 @@ export function useCollateralBalance(
       connection,
       keys: [ata],
       onPush: (_i, info) => {
-        if (cancelled || info.data.length < 72) return;
+        if (cancelled) return;
+        if (info.lamports === 0 || info.data.length === 0) {
+          setBalance(0n); // closed token account: a real zero, same as the read path (review #4031 finding 4)
+          setReadFailed(false);
+          return;
+        }
+        if (info.data.length < 72) return;
         setBalance(new DataView(info.data.buffer, info.data.byteOffset, info.data.byteLength).getBigUint64(64, true));
         setReadFailed(false);
       },

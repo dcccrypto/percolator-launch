@@ -13,6 +13,8 @@ import { getMockPortfolioPositions } from "@/lib/mock-trade-data";
 const REFRESH_MS = 60_000;
 /** Pushed slab writes are coalesced into one re-read this long after the first. */
 const PUSH_RELOAD_DEBOUNCE_MS = 1_000;
+/** A pushed slab write re-reads at most this often (review #4031 finding 1: a full snapshot per push was ~1/s). */
+export const PUSH_RELOAD_MIN_INTERVAL_MS = 15_000;
 
 /**
  * Open positions of ANY wallet (read-only), for the public /trader/<wallet> profile.
@@ -33,10 +35,17 @@ export function useTraderPositions(wallet: string | null): {
   const [error, setError] = useState<string | null>(null);
   const loadedFor = useRef<string | null>(null);
   // Slabs holding this wallet's open positions, address-sorted (stable key for the push subscription).
-  const slabKey = useMemo(() => [...new Set(positions.map((p) => p.slabAddress))].sort().join(","), [positions]);
+  const [loadedWallet, setLoadedWallet] = useState<string | null>(null);
+  // Only the current wallet's slabs (finding 5: right after a wallet change `positions` is still the old wallet's).
+  const slabKey = useMemo(
+    () => (loadedWallet === wallet ? [...new Set(positions.map((p) => p.slabAddress))].sort().join(",") : ""),
+    [positions, loadedWallet, wallet],
+  );
   const watching = useRef(false);
 
-  const load = useCallback(
+  const inflight = useRef<{ wallet: string | null; p: Promise<void> } | null>(null);
+  const lastLoadStart = useRef(0);
+  const loadOnce = useCallback(
     async (isCancelled: () => boolean) => {
       if (!wallet) return;
       // Design preview only (?mock=1, never in a production build; see isMockMode): the same
@@ -53,6 +62,7 @@ export function useTraderPositions(wallet: string | null): {
         setPositions(snap.positions.filter(isOpenPosition));
         setError(null);
         loadedFor.current = wallet;
+        setLoadedWallet(wallet);
       } catch {
         if (isCancelled()) return;
         if (loadedFor.current !== wallet) setError("Couldn't load open positions. Try again in a moment.");
@@ -61,6 +71,20 @@ export function useTraderPositions(wallet: string | null): {
       }
     },
     [wallet, connection],
+  );
+  /** Single-flight: a call while a scan runs joins it instead of starting a second one (no stale overwrite). */
+  const load = useCallback(
+    (isCancelled: () => boolean): Promise<void> => {
+      if (inflight.current && inflight.current.wallet === wallet) return inflight.current.p;
+      lastLoadStart.current = Date.now();
+      const entry = { wallet, p: Promise.resolve() };
+      entry.p = loadOnce(isCancelled).finally(() => {
+        if (inflight.current === entry) inflight.current = null;
+      });
+      inflight.current = entry;
+      return entry.p;
+    },
+    [loadOnce],
   );
 
   useEffect(() => {
@@ -105,10 +129,14 @@ export function useTraderPositions(wallet: string | null): {
       keys,
       onPush: () => {
         if (pending) return;
+        if (typeof document !== "undefined" && document.hidden) return;
+        const since = Date.now() - lastLoadStart.current;
+        const wait = Math.max(PUSH_RELOAD_DEBOUNCE_MS, PUSH_RELOAD_MIN_INTERVAL_MS - since);
         pending = setTimeout(() => {
           pending = null;
+          if (typeof document !== "undefined" && document.hidden) return;
           void load(isCancelled);
-        }, PUSH_RELOAD_DEBOUNCE_MS);
+        }, wait);
       },
       read: () => load(isCancelled),
       fallbackMs: REFRESH_MS,

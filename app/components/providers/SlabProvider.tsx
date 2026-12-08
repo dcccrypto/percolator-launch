@@ -1,7 +1,11 @@
 "use client";
 
 import { observeLotExp } from "@/lib/v22/lot-registry";
-import { PUSH_SAFETY_POLL_MS, retainWsHeartbeat, wsHealthy } from "@/lib/accountPush";
+import { retainWsHeartbeat, wsHealthy } from "@/lib/accountPush";
+
+/** Trade terminal: while the socket is healthy, still re-read the slab this often (review #4031 finding 2: a lost
+ *  account subscription with a live slot heartbeat must not leave the terminal 30 s stale; was 5 s before). */
+const SLAB_PUSH_SAFETY_POLL_MS = 10_000;
 import { applyOnChainPoll } from "@/lib/priceStore/priceStore";
 import { sanitizePriceE6 } from "@/lib/oraclePrice";
 import {
@@ -586,7 +590,7 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
           schedulePoll();
           return;
         }
-        if (pollFailures === 0 && wsHealthy(connection) && Date.now() - lastPollAt < PUSH_SAFETY_POLL_MS) {
+        if (pollFailures === 0 && wsHealthy(connection) && Date.now() - lastPollAt < SLAB_PUSH_SAFETY_POLL_MS) {
           schedulePoll(); // socket healthy: the push path is current, skip this read
           return;
         }
