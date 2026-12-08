@@ -1,5 +1,6 @@
 'use client';
 
+import { assertOpensAllowed } from "@/lib/maintenance";
 import { errorText } from "@/lib/error-text";
 import { parseLpVaultRegistry, parseLpRedemption } from "@/lib/v22/records";
 import { vaultWithdrawView } from '@/lib/limits/earn-withdrawable';
@@ -798,6 +799,7 @@ export function useInsuranceLP() {
    * receives the backing; we send it to the vault's own pot.
    */
   const deposit = useCallback(async (amount: bigint) => {
+    assertOpensAllowed(); // v22dev item 15: maintenance pauses opens/deposits only
     if (!wallet.publicKey || !wallet.signTransaction) {
       throw new Error('Wallet not connected');
     }

@@ -1,4 +1,5 @@
 "use client";
+import { assertOpensAllowed } from "@/lib/maintenance";
 import { errorText } from "@/lib/error-text";
 import { withWritableStaker } from '@/lib/stake-staker-meta';
 
@@ -75,6 +76,7 @@ export function useStakeDepositJunior({ slabAddress, collateralMint }: StakeDepo
       setError(null);
 
       try {
+        assertOpensAllowed(); // v22dev item 15: maintenance pauses opens/deposits only
         if (!wallet.publicKey || !wallet.signTransaction) {
           throw new Error("Wallet not connected");
         }

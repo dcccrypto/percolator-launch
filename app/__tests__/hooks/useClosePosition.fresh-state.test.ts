@@ -174,6 +174,7 @@ describe("useClosePosition fresh-state verification", () => {
       lpIdx: 3,
       userIdx: 7,
       size: -2n,
+      exit: true,
     });
   });
 
@@ -217,6 +218,7 @@ describe("useClosePosition fresh-state verification", () => {
       lpIdx: 3,
       userIdx: 7,
       size: -2n,
+      exit: true,
       sizes: undefined,
       limitPriceE6: (effectiveE6 * 9_500n) / 10_000n,
     });

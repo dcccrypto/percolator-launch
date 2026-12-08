@@ -34,7 +34,7 @@ import { planTakerCrank } from "@/lib/taker-crank";
 import { isAllocateRefusal, planAllocatePrefix } from "@/lib/v21/allocate-prefix";
 import { isDevnetV21Enabled } from "@/lib/v21/flag";
 import { isLossStaleError, lossStaleHandlingEnabled, withLossStaleRetry } from "@/lib/v21/loss-stale-retry";
-import { getMaintenanceConfig, MaintenanceError } from "@/lib/maintenance";
+import { assertOpensAllowed } from "@/lib/maintenance";
 import { PartialLegSendError, SINGLE_TX_MAX_LEGS, sendLegGroups } from "@/lib/trade-leg-groups";
 import { PLAYGROUND_SLAB_META } from "@/lib/playground-slab-meta";
 import { resolveMarketLp } from "@/lib/market-lp";
@@ -306,6 +306,11 @@ export function useTrade(slabAddress: string) {
       userIdx: number;
       /** Signed TOTAL size — slippage limit, store patch, and the single-leg path all use this. */
       size: bigint;
+      /**
+       * v22dev item 15: the caller is closing (useClosePosition). Never paused by maintenance. An order that only shrinks the
+       * taker's position is treated the same even without the flag (isPositionReducing).
+       */
+      exit?: boolean;
       /**
        * Optional leg split for sizes over the matcher's per-fill cap
        * (lib/closeChunks.ts). Legs must sum to `size`; >1 leg builds one
@@ -644,6 +649,10 @@ export function useTrade(slabAddress: string) {
           }
         }
 
+        // v22dev item 15: maintenance pauses opens only. A close (exit flag) or an order that only shrinks the position is
+        // never paused; this runs before anything (the crank included) is signed.
+        if (!params.exit && !isPositionReducing(takerBeforeQ, params.size)) assertOpensAllowed();
+
         if (hasActiveLegs) {
           const crankKeys = buildAccountMetas(ACCOUNTS_PERMISSIONLESS_CRANK_BASE, [
             wallet.publicKey, slabPk, accountA,
@@ -714,7 +723,6 @@ export function useTrade(slabAddress: string) {
           // with fewer legs per tx on compute exhaustion), sign ALL with one approval, then
           // broadcast in order (lib/trade-leg-groups.ts). `instructions` holds nothing on v17
           // (the taker crank never shares the trade's tx, lib/taker-crank.ts); kept generic.
-          if (getMaintenanceConfig().blockWrites) throw new MaintenanceError();
           const owner = wallet.publicKey;
           const prepend = [...instructions];
           const [{ blockhash }, priorityFee] = await Promise.all([
@@ -953,6 +961,16 @@ export function useTrade(slabAddress: string) {
   );
 
   return { trade, loading, error };
+}
+
+/**
+ * v22dev item 15: the order only shrinks the taker's asset-0 position (opposite sign, no larger than it), whatever the leg
+ * split. Used ONLY to let it through a maintenance pause; unknown (null) or flat is not reducing.
+ */
+export function isPositionReducing(beforeQ: bigint | null, size: bigint): boolean {
+  if (beforeQ === null || beforeQ === 0n || size === 0n) return false;
+  if ((beforeQ > 0n) === (size > 0n)) return false;
+  return (size < 0n ? -size : size) <= (beforeQ < 0n ? -beforeQ : beforeQ);
 }
 
 /**
