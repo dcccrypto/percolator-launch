@@ -12,7 +12,7 @@
  *
  * A BOUND vault names this VaultLpRedeemNeedsRecall and auto-repairs
  * (senior-draw-repair.ts); an UNBOUND vault has no recall path, so the error used to
- * fall through to "Something went wrong and nothing was sent." on a money screen where
+ * fall through to "Something went wrong. It may still have gone through, so check your positions and balances before you try again." on a money screen where
  * nothing was actually sent. This pins the fix: an honest, non-alarming message on the
  * withdraw surface ONLY, with the code scoped so every other surface keeps the generic
  * internal-fault message.

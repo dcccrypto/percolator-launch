@@ -186,7 +186,7 @@ export class SignGuardError extends WrongClusterError {
 export { WALLET_REQUEST_CLOSED_COPY };
 /**
  * A wallet popup that expired or was closed rejects with wallet-specific text (or none), which used to fall through
- * to "Something went wrong and nothing was sent.". Nothing was signed, so nothing was sent.
+ * to the unmapped line (UNMAPPED_MESSAGE). Nothing was signed, so nothing was sent.
  */
 export class WalletRequestClosedError extends Error {
   // Not a subclass of UserFacingError: this module is loaded by lib/tx.ts everywhere, and must not need

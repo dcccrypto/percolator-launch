@@ -226,7 +226,7 @@ describe("resolveUserMessage (§5.3): every code, both wallet shapes, plain word
     expect(r("429 Too Many Requests").kind).toBe("network-busy"); // C4
     const u = r("custom program error: 0x7e7e7e");
     expect(u.kind).toBe("unmapped");
-    expect(u.body).toBe("Something went wrong and nothing was sent.");
+    expect(u.body).toBe("Something went wrong. It may still have gone through, so check your positions and balances before you try again.");
     expect(u.details.raw).toContain("0x7e7e7e");
   });
 });
@@ -248,7 +248,7 @@ describe("AC4: creator stake 75 is mapped (useJuniorTranche routes through the r
     const m = plainMessage(new Error(`Program ${WRAPPER} failed: custom program error: 0x4b`), { surface: "creator-stake" }, keepAppMessage);
     expect(m).toMatch(/^Locked while traders have open positions/);
     expect(plainMessage(new Error("Enter an amount greater than zero."), { surface: "creator-stake" }, keepAppMessage)).toBe("Enter an amount greater than zero.");
-    expect(keepAppMessage("Transaction simulation failed: {\"InstructionError\":[0,{\"Custom\":999}]}")).toBe("Something went wrong and nothing was sent.");
+    expect(keepAppMessage("Transaction simulation failed: {\"InstructionError\":[0,{\"Custom\":999}]}")).toBe("Something went wrong. It may still have gone through, so check your positions and balances before you try again.");
     const src = readFileSync(join(process.cwd(), "hooks/useJuniorTranche.ts"), "utf8");
     expect(src.match(/setError\(plainMessage\(e, \{ surface: 'creator-stake' \}, keepAppMessage\)\)/g)?.length).toBe(2);
     expect(src).not.toMatch(/setError\(msg\)/);

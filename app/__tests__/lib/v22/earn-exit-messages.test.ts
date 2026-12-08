@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * #3605: a quote whose simulation the wrapper refuses keeps the refusal code, so the Earn exit can show the mapped
- * line (cooldown, OI reservation, amount) instead of "Something went wrong and nothing was sent.".
+ * line (cooldown, OI reservation, amount) instead of "Something went wrong. It may still have gone through, so check your positions and balances before you try again.".
  */
 import { describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
