@@ -281,7 +281,7 @@ export async function POST(req: NextRequest) {
     // ROOT CAUSE FIX: this used to hand-build a URL straight from
     // HELIUS_DEVNET_API_KEY, which is the exhausted key (HTTP 429 "max usage
     // reached") — see lib/server-rpc.ts. getServerConnection() prefers the
-    // working DEVNET_RPC_URL override (with the required Origin header) and
+    // app RPC override (lib/app-rpc-url.ts: APP_DEVNET_RPC_URL, then DEVNET_RPC_URL) and
     // falls back to the public devnet RPC instead.
     const connection = getServerConnection("confirmed");
 
