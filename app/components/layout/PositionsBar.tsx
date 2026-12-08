@@ -14,7 +14,7 @@ import { useConnectionCompat, useWalletCompat } from "@/hooks/useWalletCompat";
 import { useMultiTokenMeta } from "@/hooks/useMultiTokenMeta";
 import { formatTokenAmount } from "@/lib/format";
 import { isMockMode } from "@/lib/mock-mode";
-import { pollWhenVisible } from "@/lib/pollWhenVisible";
+import { pushThenPoll } from "@/lib/accountPush";
 import { getMockPortfolioPositions } from "@/lib/mock-trade-data";
 import { isWrapperAccount } from "@/lib/v22/layout";
 
@@ -166,28 +166,28 @@ export function PositionsBar() {
       return; // defensive: a malformed address would throw on every tick
     }
     let cancelled = false;
+    const apply = (i: number, data: Buffer | Uint8Array | undefined) => {
+      if (!data || !isWrapperAccount(data)) return;
+      observeLotExp(slabAddrs[i], new Uint8Array(data)); // N1: the exponent is a property of the market
+      try {
+        const e6 = sanitizePriceE6(parseWrapperConfigV17(data, V17_HEADER_LEN).markEwmaE6);
+        if (e6 > 0n) applyOnChainPoll(slabAddrs[i], e6);
+      } catch {
+        /* unparseable slab — skip, keep the rest of the batch */
+      }
+    };
     const poll = async () => {
       try {
         const infos = await connection.getMultipleAccountsInfo(keys);
         if (cancelled) return;
-        infos.forEach((info, i) => {
-          if (!info?.data || !isWrapperAccount(info.data)) return;
-          observeLotExp(slabAddrs[i], new Uint8Array(info.data)); // N1: the exponent is a property of the market
-          try {
-            const e6 = sanitizePriceE6(parseWrapperConfigV17(info.data, V17_HEADER_LEN).markEwmaE6);
-            if (e6 > 0n) applyOnChainPoll(slabAddrs[i], e6);
-          } catch {
-            /* unparseable slab — skip, keep the rest of the batch */
-          }
-        });
+        infos.forEach((info, i) => apply(i, info?.data));
       } catch {
         /* transient RPC failure — next interval retries */
       }
     };
-    poll();
-    // Visibility-gated: this bar mounts app-wide, so a hidden tab would
-    // otherwise keep batch-reading every position slab forever.
-    const dispose = pollWhenVisible(poll, ONCHAIN_POLL_MS);
+    // Push first (perf-1208): each slab write arrives over the RPC socket; the batched read is only the
+    // fallback (ONCHAIN_POLL_MS while the socket is down) plus a slow safety read. Visibility-gated.
+    const dispose = pushThenPoll({ connection, keys, onPush: (i, info) => apply(i, info.data), read: poll, fallbackMs: ONCHAIN_POLL_MS });
     return () => {
       cancelled = true;
       dispose();

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { PublicKey, type Connection } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { pollWhenVisible } from "@/lib/pollWhenVisible";
+import { pushThenPoll } from "@/lib/accountPush";
 
 export const COLLATERAL_BALANCE_POLL_MS = 10_000;
 
@@ -60,8 +60,19 @@ export function useCollateralBalance(
         if (!cancelled) setReadFailed(true);
       }
     };
-    void read();
-    const stop = pollWhenVisible(() => void read(), COLLATERAL_BALANCE_POLL_MS);
+    // Push first (perf-1208): the token account's own updates carry the amount (u64 LE at offset 64),
+    // so no read round-trip; the poll is only the fallback while the RPC socket is down.
+    const stop = pushThenPoll({
+      connection,
+      keys: [ata],
+      onPush: (_i, info) => {
+        if (cancelled || info.data.length < 72) return;
+        setBalance(new DataView(info.data.buffer, info.data.byteOffset, info.data.byteLength).getBigUint64(64, true));
+        setReadFailed(false);
+      },
+      read,
+      fallbackMs: COLLATERAL_BALANCE_POLL_MS,
+    });
     return () => {
       cancelled = true;
       stop();

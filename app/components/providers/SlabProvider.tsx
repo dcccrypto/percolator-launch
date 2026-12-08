@@ -1,6 +1,7 @@
 "use client";
 
 import { observeLotExp } from "@/lib/v22/lot-registry";
+import { PUSH_SAFETY_POLL_MS, retainWsHeartbeat, wsHealthy } from "@/lib/accountPush";
 import { applyOnChainPoll } from "@/lib/priceStore/priceStore";
 import { sanitizePriceE6 } from "@/lib/oraclePrice";
 import {
@@ -519,8 +520,13 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
 
     let timer: ReturnType<typeof setInterval> | undefined;
     let pollFailures = 0;
+    // Push first (perf-1208): while the RPC socket's slot heartbeat is alive, onAccountChange above
+    // delivers every slab write, so the fixed poll only runs as a PUSH_SAFETY_POLL_MS safety read.
+    const releaseHeartbeat = retainWsHeartbeat(connection);
+    let lastPollAt = 0;
     async function poll() {
       if (cancelled) return;
+      lastPollAt = Date.now();
       try {
         const info = await connection.getAccountInfo(slabPk);
         pollFailures = 0; // the RPC answered (even "no account"): reset the backoff and readFailing count
@@ -580,6 +586,10 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
           schedulePoll();
           return;
         }
+        if (pollFailures === 0 && wsHealthy(connection) && Date.now() - lastPollAt < PUSH_SAFETY_POLL_MS) {
+          schedulePoll(); // socket healthy: the push path is current, skip this read
+          return;
+        }
         poll().then(schedulePoll);
       }, slabPollDelayMs(pollFailures));
     }
@@ -602,6 +612,7 @@ export const SlabProvider: FC<{ children: ReactNode; slabAddress: string }> = ({
       wsActive.current = false;
       if (subId !== undefined) connection.removeAccountChangeListener(subId);
       if (timer) clearTimeout(timer);
+      releaseHeartbeat();
     };
   }, [connection.rpcEndpoint, slabAddress]);
 

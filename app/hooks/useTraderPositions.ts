@@ -1,15 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PublicKey } from "@solana/web3.js";
 import { useConnectionCompat } from "@/hooks/useWalletCompat";
 import { fetchPortfolioSnapshot, isOpenPosition, type PortfolioPosition } from "@/hooks/usePortfolio";
 import { getMarketDiscoveryProgramIds } from "@/lib/config";
 import { isMockMode } from "@/lib/mock-mode";
+import { pushThenPoll } from "@/lib/accountPush";
 import { getMockPortfolioPositions } from "@/lib/mock-trade-data";
 
-/** Open positions are re-read this often while the profile is open. */
+/** Fallback re-read cadence: with no open positions to watch, or while the RPC socket is down. */
 const REFRESH_MS = 60_000;
+/** Pushed slab writes are coalesced into one re-read this long after the first. */
+const PUSH_RELOAD_DEBOUNCE_MS = 1_000;
 
 /**
  * Open positions of ANY wallet (read-only), for the public /trader/<wallet> profile.
@@ -29,6 +32,9 @@ export function useTraderPositions(wallet: string | null): {
   const [loading, setLoading] = useState(!!wallet);
   const [error, setError] = useState<string | null>(null);
   const loadedFor = useRef<string | null>(null);
+  // Slabs holding this wallet's open positions, address-sorted (stable key for the push subscription).
+  const slabKey = useMemo(() => [...new Set(positions.map((p) => p.slabAddress))].sort().join(","), [positions]);
+  const watching = useRef(false);
 
   const load = useCallback(
     async (isCancelled: () => boolean) => {
@@ -68,8 +74,10 @@ export function useTraderPositions(wallet: string | null): {
     void load(isCancelled);
     // Background tabs don't refresh: each read runs market discovery + an owner scan, and this
     // page (unlike /portfolio) has no shared cache to absorb repeat viewers.
+    // While position slabs are pushed (effect below), this interval only covers the "no open positions yet" case.
     const t = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
+      if (watching.current) return;
       void load(isCancelled);
     }, REFRESH_MS);
     return () => {
@@ -77,6 +85,42 @@ export function useTraderPositions(wallet: string | null): {
       clearInterval(t);
     };
   }, [wallet, load]);
+
+  // Push first (perf-1208): re-read when a slab holding one of the positions is written (debounced), instead
+  // of every REFRESH_MS. The re-read is the fallback poll only while the RPC socket is down.
+  useEffect(() => {
+    if (!wallet || !slabKey || isMockMode()) return;
+    let keys: PublicKey[];
+    try {
+      keys = slabKey.split(",").slice(0, 100).map((s) => new PublicKey(s));
+    } catch {
+      return;
+    }
+    let cancelled = false;
+    const isCancelled = () => cancelled;
+    let pending: ReturnType<typeof setTimeout> | null = null;
+    watching.current = true;
+    const stop = pushThenPoll({
+      connection,
+      keys,
+      onPush: () => {
+        if (pending) return;
+        pending = setTimeout(() => {
+          pending = null;
+          void load(isCancelled);
+        }, PUSH_RELOAD_DEBOUNCE_MS);
+      },
+      read: () => load(isCancelled),
+      fallbackMs: REFRESH_MS,
+      initialRead: false,
+    });
+    return () => {
+      cancelled = true;
+      watching.current = false;
+      if (pending) clearTimeout(pending);
+      stop();
+    };
+  }, [wallet, slabKey, connection, load]);
 
   return { positions, loading, error };
 }
