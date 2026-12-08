@@ -1,7 +1,7 @@
 /**
  * With the REAL errorMessages module (useDeposit.test.ts mocks humanizeError as identity, which
  * hid this): a deposit the hook refuses with its own explanation must show that explanation, not
- * "Something went wrong and nothing was sent." (humanizeError maps free text to the unmapped line
+ * "Something went wrong. It may still have gone through, so check your positions and balances before you try again." (humanizeError maps free text to the unmapped line
  * since 18f85ba9; UserFacingError is the opt-in).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";

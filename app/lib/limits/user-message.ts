@@ -629,7 +629,7 @@ function resolveUserMessageInner(err: unknown, ctx: MessageContext): UserMessage
     }
   }
 
-  return m("unmapped", "error", "Something went wrong", "Something went wrong and nothing was sent.");
+  return m("unmapped", "error", "Something went wrong", "Something went wrong. It may still have gone through, so check your positions and balances before you try again.");
 }
 
 /**
@@ -650,6 +650,6 @@ const RAW_CHAIN_TEXT = /custom program error|InstructionError|Program [1-9A-HJ-N
  * greater than zero."): keep those verbatim, but never pass raw chain text to the user.
  */
 export function keepAppMessage(raw: string): string {
-  return raw && !RAW_CHAIN_TEXT.test(raw) ? raw : "Something went wrong and nothing was sent.";
+  return raw && !RAW_CHAIN_TEXT.test(raw) ? raw : "Something went wrong. It may still have gone through, so check your positions and balances before you try again.";
 }
 

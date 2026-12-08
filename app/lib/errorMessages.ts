@@ -606,8 +606,12 @@ export function humanizeError(rawMsg: string, context?: "trade"): string {
 }
 
 
-/** §5.3 "unmapped": the one line for anything the maps do not know. */
-export const UNMAPPED_MESSAGE = "Something went wrong and nothing was sent.";
+/**
+ * §5.3 "unmapped": the one line for anything the maps do not know. v22dev item 16: it must not claim
+ * "nothing was sent". An unknown error can come after broadcast (a dropped confirmation, a wallet
+ * that sent and then threw), and "nothing was sent" then invites a second open or deposit.
+ */
+export const UNMAPPED_MESSAGE = "Something went wrong. It may still have gone through, so check your positions and balances before you try again.";
 
 /**
  * An error whose message was written for the user: plain, actionable, no raw codes. Hooks throw

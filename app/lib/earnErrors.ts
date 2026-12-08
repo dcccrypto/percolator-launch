@@ -77,6 +77,6 @@ const RPC_OR_JSON_TEXT = /https?:\/\/|api[-_]?key|[{}[\]]|\n/i;
  */
 export function firstLossStakeErrorMessage(err: unknown): string {
   if (resolveUserMessage(err, { surface: "stake" }).kind === "still-confirming") return STAKE_STILL_CONFIRMING;
-  // keepAppMessage("") is the resolver's generic "nothing was sent" line.
+  // keepAppMessage("") is the resolver's generic unmapped line (UNMAPPED_MESSAGE).
   return plainMessage(err, { surface: "stake" }, (raw) => keepAppMessage(RPC_OR_JSON_TEXT.test(raw) ? "" : raw));
 }

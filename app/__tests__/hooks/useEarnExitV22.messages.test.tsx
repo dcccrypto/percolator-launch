@@ -1,6 +1,6 @@
 /**
  * #3605: the Earn exit shows the runner's own plain lines (the F9 floor-stuck guidance) instead of
- * "Something went wrong and nothing was sent.", and still never shows raw chain text.
+ * "Something went wrong. It may still have gone through, so check your positions and balances before you try again.", and still never shows raw chain text.
  */
 import { act, renderHook } from "@testing-library/react";
 import { PublicKey } from "@solana/web3.js";
@@ -45,13 +45,13 @@ describe("#3605: Earn exit failure messages", () => {
     quoteExit.mockResolvedValue({ status: "failed", error: new Error("Transaction simulation failed: custom program error: 0x1") });
     const { result } = renderHook(() => useEarnExitV22(base));
     await act(async () => void (await result.current.getQuote()));
-    expect(result.current.state.message).toBe("Something went wrong and nothing was sent.");
+    expect(result.current.state.message).toBe("Something went wrong. It may still have gone through, so check your positions and balances before you try again.");
   });
 
   it("CONTROL: raw RPC text that is not one of the runner's lines is never shown", async () => {
     quoteExit.mockResolvedValue({ status: "failed", error: new Error("failed to simulate transaction: 503 Service Unavailable") });
     const { result } = renderHook(() => useEarnExitV22(base));
     await act(async () => void (await result.current.getQuote()));
-    expect(result.current.state.message).toBe("Something went wrong and nothing was sent.");
+    expect(result.current.state.message).toBe("Something went wrong. It may still have gone through, so check your positions and balances before you try again.");
   });
 });

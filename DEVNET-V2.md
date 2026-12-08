@@ -35,4 +35,5 @@ Only complete, listed markets are included (markets with an unfinished setup are
 
 ## Reporting issues
 
-Found a bug or an exploit path? Open an issue at https://github.com/dcccrypto/percolator-launch/issues (for security-sensitive findings, say so in the title and keep exploit details minimal until we follow up).
+- **Security findings and exploit paths:** report them **privately** at https://github.com/dcccrypto/percolator-launch/security/advisories/new (GitHub private vulnerability reporting). Do not open a public issue for them. See [SECURITY.md](./SECURITY.md).
+- **Other bugs:** open an issue at https://github.com/dcccrypto/percolator-launch/issues.

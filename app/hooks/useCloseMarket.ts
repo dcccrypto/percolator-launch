@@ -419,7 +419,7 @@ export function useCloseMarket() {
           const decoded = parseMarketCreationError(err);
           setError(
             plainMessage(err, { surface: "close-market" }, () =>
-              decoded.startsWith("Transaction failed:") ? "Something went wrong and nothing was sent." : decoded,
+              decoded.startsWith("Transaction failed:") ? "Something went wrong. It may still have gone through, so check your positions and balances before you try again." : decoded,
             )
           );
         }
@@ -523,7 +523,7 @@ export function useCloseMarket() {
         setError(
           /User rejected|WalletSign|reject|declin|cancel/i.test(msg)
             ? "Transaction cancelled."
-            : plainMessage(err, { surface: "close-market" }, () => "Something went wrong and nothing was sent."),
+            : plainMessage(err, { surface: "close-market" }, () => "Something went wrong. It may still have gone through, so check your positions and balances before you try again."),
         );
         return null;
       } finally {

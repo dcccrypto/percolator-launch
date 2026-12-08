@@ -189,7 +189,7 @@ export const CLAIM_COPY = {
   title: "This market is settled",
   intro: "Trading has stopped. Pay-backs go in this order: positions, then Earn, then stake.",
   rows: {
-    positions: { label: "Your positions", action: "Close and withdraw", hint: "Pays your collateral and profit back to your wallet in one approval." },
+    positions: { label: "Your positions", action: "Close and withdraw", hint: "Pays your collateral and profit back to your wallet in one approval. If the market can't cover every winner in full, profit is paid at a reduced rate." },
     earn: { label: "Your Earn deposit", action: "Open Earn", hint: "Earn is paid after every position has been settled." },
     stake: { label: "Your stake", recover: "Recover to stakers", withdraw: "Open Stake", hint: "Recover to stakers first, then withdraw." },
   },
