@@ -10,6 +10,7 @@ import { checkAdminSecret } from "@/lib/admin-secret";
 import { createAccountInfoCoalescer, parseAccountInfoParams, type Sender, type JsonRpcResponse } from "@/lib/rpc-coalesce";
 import { buildUpstreams, redactJson, safeErrorText, sharedUpstreamPool, UpstreamRateLimitedError, type UpstreamSpec } from "@/lib/rpc-upstreams";
 import { RATE_LIMITED_RPC_ERROR } from "@/lib/server-rpc";
+import { appRpcOverride } from "@/lib/app-rpc-url";
 
 /**
  * AUD-RAPP #3563: results that mean "every upstream refused for rate". A single request answers HTTP 429 with one; a batch answers 429
@@ -120,28 +121,26 @@ function validateNetworkOverride(
 }
 
 /**
- * Build the upstream Helius RPC URL for a specific network.
+ * Build the upstream RPC URL for a specific network.
  * PERC-469: Supports optional ?network=mainnet|devnet query param so Privy can
  * configure both chains through the same proxy without exposing any API key.
  *
- * Priority for URL resolution:
- *   DEVNET_RPC_URL / MAINNET_RPC_URL (full-URL override — lets the operator point
- *     the devnet upstream at the padre RPC without a code change; the key never
- *     leaves the server) →
+ * Priority (v22dev item 17, lib/app-rpc-url.ts):
+ *   APP_DEVNET_RPC_URL / APP_MAINNET_RPC_URL (app-only key) →
+ *   DEVNET_RPC_URL / MAINNET_RPC_URL (older shared full-URL override) →
  *   HELIUS_MAINNET_API_KEY / HELIUS_DEVNET_API_KEY (network-specific) →
  *   HELIUS_API_KEY (generic fallback) → public Solana RPC (rate-limited, no key)
+ * No Origin or other impersonating header is sent upstream.
  */
 function buildHeliusUrl(network: "mainnet" | "devnet"): string {
+  const override = appRpcOverride(network);
+  if (override) return override;
   if (network === "mainnet") {
-    const override = (process.env.MAINNET_RPC_URL ?? "").trim();
-    if (override) return override;
     const key = (process.env.HELIUS_MAINNET_API_KEY ?? process.env.HELIUS_API_KEY ?? "").trim();
     return key
       ? `https://mainnet.helius-rpc.com/?api-key=${key}`
       : "https://api.mainnet-beta.solana.com";
   }
-  const override = (process.env.DEVNET_RPC_URL ?? "").trim();
-  if (override) return override;
   const key = (process.env.HELIUS_DEVNET_API_KEY ?? process.env.HELIUS_API_KEY ?? "").trim();
   return key
     ? `https://devnet.helius-rpc.com/?api-key=${key}`
@@ -149,24 +148,9 @@ function buildHeliusUrl(network: "mainnet" | "devnet"): string {
 }
 
 /**
- * Extra headers to send to the UPSTREAM RPC (not to the client).
- *
- * The devnet RPC (padre) gates reads on `Origin: https://trade.padre.gg`, which a
- * browser cannot set on a cross-origin request — but this proxy runs server-side,
- * so it sets the Origin here. Harmless for upstreams that ignore Origin (Helius,
- * public Solana RPC). Override the value via RPC_UPSTREAM_ORIGIN if the devnet RPC
- * provider ever changes. Mainnet upstreams get no injected Origin.
- */
-function upstreamOriginHeaders(network: "mainnet" | "devnet"): Record<string, string> {
-  if (network !== "devnet") return {};
-  const origin = (process.env.RPC_UPSTREAM_ORIGIN ?? "").trim() || "https://trade.padre.gg";
-  return { Origin: origin };
-}
-
-/**
  * Lazy per-network upstream cache — avoids rebuilding on every request.
  * One entry per key ("mainnet" | "devnet" | "default"). Each entry carries the
- * upstream URL AND the headers to send with it (the devnet Origin injection).
+ * upstream URL AND the headers to send with it.
  */
 interface Upstream {
   url: string;
@@ -184,17 +168,15 @@ function resolveUpstream(networkOverride?: "mainnet" | "devnet"): Upstream {
   if (networkOverride) {
     url = buildHeliusUrl(networkOverride);
   } else {
-    // Default path: honour a full-URL override (e.g. the padre DEVNET_RPC_URL)
+    // Default path: honour a full-URL override (APP_*_RPC_URL, then the older *_RPC_URL)
     // first, else fall back to the existing env-driven resolution.
-    const fullOverride = (
-      network === "devnet" ? process.env.DEVNET_RPC_URL : process.env.MAINNET_RPC_URL
-    )?.trim();
-    url = fullOverride || getRpcEndpoint();
+    url = appRpcOverride(network) || getRpcEndpoint();
   }
 
+  // v22dev item 17: JSON only. No Origin header: the provider must accept us on our own key.
   const upstream: Upstream = {
     url,
-    headers: { "Content-Type": "application/json", ...upstreamOriginHeaders(network) },
+    headers: { "Content-Type": "application/json" },
   };
   _upstreamCache[cacheKey] = upstream;
   return upstream;

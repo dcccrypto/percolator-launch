@@ -11,6 +11,7 @@
  * classifies through this one module. Pure owner->type mapping is client-safe; the
  * RPC helper is used by server routes only.
  */
+import { appRpcOverride } from "@/lib/app-rpc-url";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { parseDexPool } from "@percolatorct/sdk";
 import type { KeeperDexType } from "@/lib/dex-type";
@@ -84,7 +85,8 @@ export function dexTypeLabel(t: KeeperDexType): string {
 /** Max pools per classification call (one getMultipleAccountsInfo). */
 export const MAX_CLASSIFY_POOLS = 20;
 
-export const MAINNET_RPC_URL = process.env.MAINNET_RPC_URL?.trim() || "https://api.mainnet-beta.solana.com";
+/** v22dev item 17: the app's own mainnet RPC (APP_MAINNET_RPC_URL, then MAINNET_RPC_URL), else the public one. */
+export const MAINNET_RPC_URL = appRpcOverride("mainnet") ?? "https://api.mainnet-beta.solana.com";
 
 /**
  * Classify pools by their mainnet owner in ONE getMultipleAccountsInfo call.

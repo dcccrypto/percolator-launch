@@ -1,5 +1,6 @@
 import { Connection, Transaction, type Commitment, type Signer } from "@solana/web3.js";
 import { getNetwork, getRpcEndpoint } from "./config";
+import { appRpcOverride } from "./app-rpc-url";
 import { buildUpstreams, redactJson, sharedUpstreamPool, UpstreamRateLimitedError, type RpcNetwork, type UpstreamSpec } from "./rpc-upstreams";
 
 /** The JSON-RPC code and calm text for "every upstream is rate-limiting us" (matched by lib/limits/user-message.ts as network-busy). */
@@ -22,15 +23,12 @@ export function rateLimitedResponse(body: unknown): Response {
  * (faucet) and "Keeper co-sign failed (500): Failed to build co-sign tx"
  * (market-create step 2).
  *
- * The working devnet endpoint is `DEVNET_RPC_URL` — the SAME full-URL override
- * the `/api/rpc` proxy uses (route.ts). It is Origin-restricted: it returns 401
- * "Unauthorized" without the `Origin: <RPC_UPSTREAM_ORIGIN>` header
- * (default `https://trade.padre.gg`). A raw `new Connection(url)` never sends
- * that header. This helper adds it — harmless for public/unrestricted endpoints —
- * and prefers the full-URL override, mirroring `/api/rpc` exactly, then falls
- * back to `getRpcEndpoint()` / public devnet.
+ * The upstream is the app's own full-URL override (lib/app-rpc-url.ts: APP_*_RPC_URL, then the
+ * older *_RPC_URL), mirroring `/api/rpc` exactly, then `getRpcEndpoint()` / public devnet.
+ * v22dev item 17: no Origin header is sent (the devnet proxy used to impersonate
+ * `https://trade.padre.gg` to pass a third party's origin gate).
  *
- * SERVER-ONLY: reads `process.env.DEVNET_RPC_URL` / `RPC_UPSTREAM_ORIGIN`, which
+ * SERVER-ONLY: reads the server-only RPC env (APP_*_RPC_URL / *_RPC_URL), which
  * are undefined in the browser. Client code must keep using the `/api/rpc` proxy.
  */
 /**
@@ -60,17 +58,11 @@ export function getServerConnection(
   opts: { disableRetryOnRateLimit?: boolean } = {},
 ): Connection {
   const net = getNetwork();
-  const override = (
-    net === "mainnet" ? process.env.MAINNET_RPC_URL : process.env.DEVNET_RPC_URL
-  )?.trim();
-  const url = override && /^https?:\/\//.test(override) ? override : getRpcEndpoint();
-  const origin =
-    (process.env.RPC_UPSTREAM_ORIGIN ?? "").trim() ||
-    (net === "devnet" ? "https://trade.padre.gg" : "");
+  const url = appRpcOverride(net === "mainnet" ? "mainnet" : "devnet") ?? getRpcEndpoint();
   // Ordered fallback (lib/rpc-upstreams.ts): when the primary is dead (quota, 429, 5xx, network) the next upstream answers. Only when a
   // fallback is configured (devnet: the public RPC unless DEVNET_RPC_FALLBACK_URLS says otherwise); otherwise the plain Connection.
   const cluster = net === "mainnet" ? "mainnet" : "devnet";
-  const upstreams = buildUpstreams(cluster, { url, headers: { "Content-Type": "application/json", ...(origin ? { Origin: origin } : {}) } });
+  const upstreams = buildUpstreams(cluster, { url, headers: { "Content-Type": "application/json" } });
   const rotating = upstreams.length > 1 ? makeRotatingFetch(upstreams, cluster) : undefined;
   return new Connection(url, {
     commitment,
@@ -78,7 +70,6 @@ export function getServerConnection(
     // Opt-in per call (default unchanged): web3.js otherwise retries HTTP 429 with backoff, which a
     // latency-sensitive probe must not do.
     ...(opts.disableRetryOnRateLimit ? { disableRetryOnRateLimit: true } : {}),
-    ...(origin ? { httpHeaders: { Origin: origin } } : {}),
   });
 }
 
