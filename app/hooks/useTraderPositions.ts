@@ -43,7 +43,7 @@ export function useTraderPositions(wallet: string | null): {
   );
   const watching = useRef(false);
 
-  const inflight = useRef<{ wallet: string | null; p: Promise<void> } | null>(null);
+  const inflight = useRef<{ wallet: string | null; conn: unknown; isCancelled: () => boolean; p: Promise<void> } | null>(null);
   const lastLoadStart = useRef(0);
   const loadOnce = useCallback(
     async (isCancelled: () => boolean) => {
@@ -75,9 +75,11 @@ export function useTraderPositions(wallet: string | null): {
   /** Single-flight: a call while a scan runs joins it instead of starting a second one (no stale overwrite). */
   const load = useCallback(
     (isCancelled: () => boolean): Promise<void> => {
-      if (inflight.current && inflight.current.wallet === wallet) return inflight.current.p;
+      const cur = inflight.current;
+      // Join only a scan that is still wanted (R1: after Strict Mode's mount/cleanup/mount the first scan is cancelled).
+      if (cur && cur.wallet === wallet && cur.conn === connection && !cur.isCancelled()) return cur.p;
       lastLoadStart.current = Date.now();
-      const entry = { wallet, p: Promise.resolve() };
+      const entry = { wallet, conn: connection, isCancelled, p: Promise.resolve() };
       entry.p = loadOnce(isCancelled).finally(() => {
         if (inflight.current === entry) inflight.current = null;
       });
@@ -138,8 +140,10 @@ export function useTraderPositions(wallet: string | null): {
           void load(isCancelled);
         }, wait);
       },
-      read: () => load(isCancelled),
+      // Safety/visibility re-reads share the 15 s push gate (R2/R3); the safety cadence while healthy is the old 60 s.
+      read: () => (Date.now() - lastLoadStart.current < PUSH_RELOAD_MIN_INTERVAL_MS ? undefined : load(isCancelled)),
       fallbackMs: REFRESH_MS,
+      safetyMs: REFRESH_MS,
       initialRead: false,
     });
     return () => {
