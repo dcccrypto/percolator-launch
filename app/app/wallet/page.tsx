@@ -43,7 +43,7 @@ export default function WalletPage() {
         <InfoBanner variant="info">Email and embedded wallets aren&apos;t available on this site.</InfoBanner>
         <GlassCard className="mt-6 text-center">
           <p data-testid="wallet-no-embedded" className="text-[13px] text-[var(--text-secondary)]">
-            Use a browser wallet such as Phantom or Solflare. Connect it with the button below or in the top bar.
+            Use a browser wallet such as Phantom, Solflare or Backpack. Connect it with the button below or in the top bar.
           </p>
           <div className="mt-4 flex justify-center">
             <ConnectButton />
