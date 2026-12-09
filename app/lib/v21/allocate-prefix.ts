@@ -45,6 +45,84 @@ export interface AllocatePrefixDeps {
   simulate: (ixs: TransactionInstruction[]) => Promise<{ err: unknown; rpcFailed: boolean }>;
 }
 
+/**
+ * J10 r2 (one simulation on the hot path): the prefix `planAllocatePrefix` would keep when every one of its simulations passes
+ * (`[poke, 103]` on a guarded v2.2 market, else `[103]`), built from the same reads but WITHOUT simulating. The caller puts it in
+ * front of the order and lets the order's own gate simulation judge the whole list: a green gate means each instruction passed in
+ * the order it is signed, which is what the separate simulations checked. Any refusal of that list falls back to
+ * `planAllocatePrefix` (the serial, simulated plan) before anything is signed (hooks/useTrade.ts). Never throws; [] = no prefix.
+ * The reads are memoised per market for ALLOCATE_CANDIDATE_TTL_MS so the confirm screen can warm them; a stale read can only make
+ * the gate refuse (then the serial plan reads afresh), never sign something the gate did not pass.
+ */
+export const ALLOCATE_CANDIDATE_TTL_MS = 15_000;
+const candidateReads = new Map<string, { at: number; p: Promise<{ ix: TransactionInstruction; lpPortfolio: PublicKey } | null> }>();
+
+function readAllocateIx(
+  deps: Pick<AllocatePrefixDeps, "connection">,
+  p: { programId: PublicKey; market: PublicKey; cranker: PublicKey },
+  now: () => number,
+): Promise<{ ix: TransactionInstruction; lpPortfolio: PublicKey } | null> {
+  const k = `${p.programId.toBase58()}|${p.market.toBase58()}|${p.cranker.toBase58()}`;
+  const hit = candidateReads.get(k);
+  if (hit && now() - hit.at <= ALLOCATE_CANDIDATE_TTL_MS) return hit.p;
+  const run = (async () => {
+    const registry = deriveLpVaultRegistryPda(p.programId, p.market);
+    const vaultLpState = deriveVaultLpState(p.programId, p.market);
+    const [ri, si] = await deps.connection.getMultipleAccountsInfo([registry, vaultLpState], "confirmed");
+    if (!ri || !si || !ri.owner.equals(p.programId) || !si.owner.equals(p.programId)) return null;
+    const rd = new Uint8Array(ri.data);
+    if (decodeLpVaultRegistryBound(rd) !== true) return null;
+    const domain = decodeLpVaultRegistryDomain(rd);
+    if (domain === null) return null;
+    const st = decodeVaultLpState(new Uint8Array(si.data));
+    if (!st) return null;
+    const lpPortfolio = new PublicKey(st.lpPortfolio);
+    const built = buildVaultLpAllocateIx({
+      programId: p.programId, cranker: p.cranker, market: p.market, registry, vaultLpState, lpPortfolio,
+      ledger: deriveLpBackingLedger(p.programId, p.market, domain)[0],
+      siblingLedger: deriveLpBackingLedger(p.programId, p.market, domain ^ 1)[0],
+    });
+    const [ix] = await withMarketTailsV22(deps.connection, p.programId, [built]);
+    return { ix, lpPortfolio };
+  })();
+  run.catch(() => candidateReads.delete(k));
+  candidateReads.set(k, { at: now(), p: run });
+  return run;
+}
+
+/** Warm the candidate's reads (the confirm screen opened). Fire and forget. */
+export function prewarmAllocateCandidate(
+  deps: Pick<AllocatePrefixDeps, "connection">,
+  p: { programId: PublicKey; market: PublicKey; cranker: PublicKey },
+  now: () => number = Date.now,
+): void {
+  if (!isDevnetV21Enabled()) return;
+  readAllocateIx(deps, p, now).catch(() => {});
+}
+
+export async function allocatePrefixCandidate(
+  deps: Pick<AllocatePrefixDeps, "connection">,
+  p: { programId: PublicKey; market: PublicKey; cranker: PublicKey; beforeQ: bigint | null; signedSizeQ: bigint },
+  now: () => number = Date.now,
+): Promise<TransactionInstruction[]> {
+  if (!isDevnetV21Enabled()) return [];
+  if (!isRiskIncreasing(p.beforeQ, p.signedSizeQ)) return [];
+  try {
+    const r = await readAllocateIx(deps, p, now);
+    if (!r) return [];
+    if (!isDevnetV22Enabled()) return [r.ix];
+    if (!(await levGuardExists(deps.connection, p.programId, p.market))) return [r.ix];
+    return [buildLevGuardPokeIx(p.programId, p.market, p.cranker, r.lpPortfolio), r.ix];
+  } catch {
+    return [];
+  }
+}
+
+/** Test hook. */
+export function __resetAllocateCandidateReads(): void {
+  candidateReads.clear();
+}
+
 export async function planAllocatePrefix(
   deps: AllocatePrefixDeps,
   p: {

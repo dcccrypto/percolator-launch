@@ -304,6 +304,12 @@ export interface SelfHealDeps {
   readMarket: () => Promise<{ data: Uint8Array; slot: bigint } | null>;
   /** Simulate a full instruction list (compute-budget prefix included). */
   simulate: (instructions: TransactionInstruction[]) => Promise<SimResult>;
+  /**
+   * J10 r2: the verdict on the ORIGINAL list (`computeBudgetPrefix(MAX_TX_CU)` + the instructions), when the caller already runs
+   * that exact simulation (sendTx's gate simulation: same heap frame, same 1.4M limit, same options). Throws when the simulation
+   * RPC failed (same as `simulate`). Unset = `simulate` is called with that list, as before.
+   */
+  simulateOriginal?: () => Promise<SimResult>;
 }
 
 export interface SelfHealParams {
@@ -445,7 +451,7 @@ export async function planSelfHeal(params: SelfHealParams, deps: SelfHealDeps): 
     // "not-repairable", so the repair / catch-up crank the trade needed was never added (browser E2E 2026-10-16).
     const prefixOrig = computeBudgetPrefix(MAX_TX_CU);
     const origList = [...prefixOrig, ...params.instructions];
-    const orig = await deps.simulate(origList);
+    const orig = deps.simulateOriginal ? await deps.simulateOriginal() : await deps.simulate(origList);
     if (!orig.err) return unchanged("user-tx-ok");
     if (!isRepairableFailure(orig.err, origList, params.programId)) return unchanged("not-repairable");
 

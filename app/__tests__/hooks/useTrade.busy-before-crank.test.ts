@@ -190,6 +190,10 @@ function withBatchedRead<C extends { getAccountInfo: unknown }>(c: C) {
 }
 
 describe("useTrade: the busy-fee check runs before a separate maintenance crank is signed", () => {
+  // J10 r2: these tests pin the SERIAL taker-crank planner (planTakerCrank + a separate crank tx). The one-simulation first build
+  // reaches the same planner only after its list is refused; that path is pinned in useTrade.one-sim.test.ts.
+  beforeEach(() => { process.env.NEXT_PUBLIC_TRADE_ONE_SIM = "0"; });
+  afterEach(() => { delete process.env.NEXT_PUBLIC_TRADE_ONE_SIM; });
   let slabAddress = "";
   beforeEach(() => {
     vi.clearAllMocks();

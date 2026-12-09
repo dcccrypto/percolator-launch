@@ -57,9 +57,15 @@ export interface TradeSnapshot {
   busyLp: Uint8Array | null;
 }
 
+/**
+ * The batched read failed. The cause stays in the message (council job910-4034 F3) so the user line is the base's: a rate limit reads
+ * "Network busy", a missing market "Page out of date", anything else "Couldn't read the market from Solana. Nothing was sent."
+ * (lib/limits/user-message.ts).
+ */
 export class SnapshotReadError extends Error {
   constructor(cause: unknown) {
-    super("market read failed", { cause });
+    const why = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "unknown error";
+    super(`market read failed: ${why}`, { cause });
     this.name = "SnapshotReadError";
   }
 }

@@ -271,6 +271,10 @@ describe("useTrade fast path: prefetch verification and the busy-side guard", ()
   });
 
   describe("2. verification happens before the separate maintenance-crank tx", () => {
+  // J10 r2: these tests pin the SERIAL taker-crank planner (planTakerCrank + a separate crank tx). The one-simulation first build
+  // reaches the same planner only after its list is refused; that path is pinned in useTrade.one-sim.test.ts.
+  beforeEach(() => { process.env.NEXT_PUBLIC_TRADE_ONE_SIM = "0"; });
+  afterEach(() => { delete process.env.NEXT_PUBLIC_TRADE_ONE_SIM; });
     // Mutation killed: removing `await verifyPrefetch()` from the hasActiveLegs branch. Then a crank built on prefetched bytes is signed.
     it("prefetch says active legs, the fresh read says none: no crank is planned or signed (the rebuilt order has no crank)", async () => {
       freshAlways({ ...TERMS_FRESH, hasActiveLegs: false });

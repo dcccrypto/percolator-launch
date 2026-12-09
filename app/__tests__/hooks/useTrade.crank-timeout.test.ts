@@ -139,6 +139,10 @@ describe.each([
   ["flag on (v2.2 trade path)", true],
 ] as const)("useTrade v17 portfolio selection (%s)", (_mode, v22) => {
   beforeEach(() => __setDevnetV22ForTest(v22));
+  // J10 r2: these tests pin the SERIAL taker-crank planner (planTakerCrank + a separate crank tx). The one-simulation first build
+  // reaches the same planner only after its list is refused; that path is pinned in useTrade.one-sim.test.ts.
+  beforeEach(() => { process.env.NEXT_PUBLIC_TRADE_ONE_SIM = "0"; });
+  afterEach(() => { delete process.env.NEXT_PUBLIC_TRADE_ONE_SIM; });
   afterEach(() => __setDevnetV22ForTest(null));
   const slabAddress = "11111111111111111111111111111111";
 

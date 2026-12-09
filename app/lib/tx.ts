@@ -564,9 +564,18 @@ export async function refreshBlockhashBeforeHandoff(connection: Connection, tx: 
   if (!isDevnetV22Enabled()) return false;
   const c = cachedBlockhash;
   if (c && tx.recentBlockhash === c.blockhash && now - c.ts <= HANDOFF_BLOCKHASH_MAX_AGE_MS) return false;
-  tx.recentBlockhash = await getFreshBlockhash(connection, true, "sendTx hand-off refresh");
+  try {
+    tx.recentBlockhash = await getFreshBlockhash(connection, true, "sendTx hand-off refresh");
+  } catch (e) {
+    // Council job910-4034 F5: a failed refresh used to be swallowed and the wallet handed whatever blockhash the tx had. Keep it
+    // only while it is well inside its ~60 s validity; older (or unknown age), refuse before signing (nothing was sent).
+    if (c && tx.recentBlockhash === c.blockhash && now - c.ts <= HANDOFF_BLOCKHASH_FALLBACK_MAX_MS) return false;
+    throw new Error("Blockhash not found: it could not be refreshed before the wallet opened. Nothing was sent.", { cause: e });
+  }
   return true;
 }
+/** A blockhash this young may still be handed to the wallet when its refresh fails (validity is ~150 blocks, about 60 s). */
+export const HANDOFF_BLOCKHASH_FALLBACK_MAX_MS = 20_000;
 
 /**
  * Prewarm every cache the tx-submission path reads, so that by the time the
@@ -950,13 +959,29 @@ export async function sendTx({
   // before the first blockhash fetch so the market read overlaps it.
   const feePayer = wallet.publicKey;
   const selfHealOn = !!selfHeal && isSelfHealEnabled() && !skipPreflight;
+  // J10 r2: the heal's verdict on the ORIGINAL list is the gate simulation of that same list (same heap frame, same 1.4M limit,
+  // same options), so it runs once: planSelfHeal reads it through `simulateOriginal`, and the gate below reuses it when the list
+  // it judges is still the original one. Reset per plan (every attempt re-plans).
+  const origGate: { p: Promise<GateSimulation> | null } = { p: null };
   const healDeps = (): ReturnType<typeof connectionSelfHealDeps> => {
     const deps = connectionSelfHealDeps(connection, selfHeal!.market, feePayer);
     const pre = selfHeal!.marketBytes?.() ?? null;
-    return pre ? { ...deps, readMarket: async () => pre } : deps;
+    const base = pre ? { ...deps, readMarket: async () => pre } : deps;
+    if (!computeUnitsFromSim) return base;
+    return {
+      ...base,
+      simulateOriginal: async () => {
+        const p = simulateForGate(connection, feePayer, instructions);
+        origGate.p = p;
+        const g = await p;
+        if (g.rpcFailed) throw new Error("simulation RPC failed");
+        return { err: g.err };
+      },
+    };
   };
-  const planHeal = (): Promise<SelfHealResult | null> =>
-    selfHeal && selfHealOn
+  const planHeal = (): Promise<SelfHealResult | null> => {
+    origGate.p = null;
+    return selfHeal && selfHealOn
       ? planSelfHeal(
           {
             programId: selfHeal.programId,
@@ -968,6 +993,7 @@ export async function sendTx({
           healDeps(),
         )
       : Promise.resolve(null);
+  };
   let selfHealPromise: Promise<SelfHealResult | null> = planHeal();
   let healedInstructions = instructions;
   let healedComputeUnits = computeUnits;
@@ -1052,7 +1078,8 @@ export async function sendTx({
       // here never opens the wallet, and a green one is not simulated a second time.
       let gateGreen = false;
       if (computeUnitsFromSim) {
-        const g = await simulateForGate(connection, feePayer, healedInstructions);
+        const reused = healedInstructions === instructions && origGate.p ? await origGate.p : null;
+        const g = reused && !reused.rpcFailed ? reused : await simulateForGate(connection, feePayer, healedInstructions);
         if (g.err && !skipPreflight) {
           // A wallet short of the rent for an account this tx creates (a first trade's portfolio)
           // fails here, before the balance check below runs. Name the shortfall ("add at least X
@@ -1215,7 +1242,7 @@ export async function sendTx({
         }
       } else if (wallet.signTransaction) {
         // Fallback: signTransaction + sendRawTransaction (legacy path)
-        await refreshBlockhashBeforeHandoff(connection, tx).catch(() => false);
+        await refreshBlockhashBeforeHandoff(connection, tx);
         tlMark("wallet-open");
         const signed = await wallet.signTransaction(tx);
         tlMark("signed");
