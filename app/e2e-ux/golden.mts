@@ -41,7 +41,9 @@ try {
   });
   await step("trade-page", async () => {
     if (process.env.SLAB) await page.goto(UX_BASE + `/trade/${process.env.SLAB}`, { waitUntil: "domcontentloaded" });
-    else if (/\/markets/.test(page.url())) await page.goto(UX_BASE + (await page.locator("a[href*='/trade/']").first().getAttribute("href"))!, { waitUntil: "domcontentloaded" });
+    // In-app navigation (a click on the first row, as a user does), never a full page load, so before and after are
+    // measured the same way (council ux1209-4038 r1 #4).
+    else if (/\/markets/.test(page.url())) await page.locator("a[href*='/trade/']").first().click();
     await page.waitForURL(/\/trade\/[1-9A-HJ-NP-Za-km-z]{32,44}/, { timeout: 30_000 });
     await page.getByTestId(mobile ? "mobile-trade-bar" : "trade-size-input").waitFor({ timeout: 60_000 });
     const ready = Date.now() - s.t0;
