@@ -14,11 +14,13 @@
 
 "use client";
 
-import { FC, useCallback, useEffect, useRef } from "react";
+import { FC, useCallback, useEffect, useRef, useState } from "react";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useDevnetFaucet } from "@/hooks/useDevnetFaucet";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { SOL_WEB_FAUCET_URL, faucetModalAutoOpenRoute } from "@/lib/devnet-faucet-ux";
 import { SIM_USDC_LIMIT_LABEL } from "@/lib/sim-usdc-claim";
 
 /* ── Step indicator ──────────────────────────────────── */
@@ -85,19 +87,24 @@ export const DevnetFaucetModal: FC = () => {
   const router = useRouter();
   const pathname = usePathname();
   const modalRef = useRef<HTMLDivElement>(null);
+  const { publicKey } = useWalletCompat();
+  const walletAddress = publicKey?.toBase58() ?? null;
+  const [copied, setCopied] = useState(false);
+  // ux-1209 F4: open on its own only where a first trade starts (never over the create wizard, Earn, or /faucet).
+  const show = faucet.shouldShow && faucetModalAutoOpenRoute(pathname);
 
   // It covers the whole page, so keep keyboard focus inside it while it shows.
-  useDialogFocus(modalRef, faucet.shouldShow);
+  useDialogFocus(modalRef, show);
 
   // Close on Escape
   useEffect(() => {
-    if (!faucet.shouldShow) return;
+    if (!show) return;
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") faucet.dismiss();
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [faucet.shouldShow, faucet.dismiss]);
+  }, [show, faucet.dismiss]);
 
   // Close on outside click
   const handleBackdropClick = useCallback(
@@ -109,7 +116,7 @@ export const DevnetFaucetModal: FC = () => {
     [faucet],
   );
 
-  if (!faucet.shouldShow) return null;
+  if (!show) return null;
 
   const solSufficient = faucet.solBalance !== null && faucet.solBalance >= 0.05;
   const usdcSufficient =
@@ -284,26 +291,40 @@ export const DevnetFaucetModal: FC = () => {
             <div className="rounded-none border border-[var(--short)]/20 bg-[var(--short)]/[0.04] px-3 py-2">
               <p className="text-[10px] text-[var(--short)]">{faucet.error}</p>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                {faucet.step === "sol" && (
-                  <a
-                    href="https://faucet.solana.com"
-                    target="_blank"
-                    rel="noopener noreferrer"
+                {faucet.step === "sol" ? (
+                  <>
+                    {/* ux-1209 F1: the web faucet asks for the address; hand it over in one tap. */}
+                    {walletAddress && (
+                      <button
+                        type="button"
+                        data-testid="faucet-copy-address"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(walletAddress).then(() => setCopied(true), () => setCopied(false));
+                        }}
+                        className="inline-block text-[10px] font-semibold text-[var(--accent)] underline hover:text-[var(--text)]"
+                      >
+                        {copied ? "Address copied ✓" : `Copy my address (${walletAddress.slice(0, 4)}…${walletAddress.slice(-4)})`}
+                      </button>
+                    )}
+                    <a
+                      href={SOL_WEB_FAUCET_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="faucet-web-sol"
+                      className="inline-block text-[10px] text-[var(--accent)] underline hover:text-[var(--text)]"
+                    >
+                      Open faucet.solana.com →
+                    </a>
+                  </>
+                ) : (
+                  // The /faucet page claims test USDC only, so it is offered for the USDC step, not for SOL.
+                  <Link
+                    href="/faucet"
                     className="inline-block text-[10px] text-[var(--accent)] underline hover:text-[var(--text)]"
                   >
-                    Try Solana Web Faucet →
-                  </a>
+                    Try our own faucet page →
+                  </Link>
                 )}
-                {/* This app's own /faucet page mints BOTH sim-USDC and SOL
-                    under a separate rate limit (1/wallet/hour) from this
-                    modal's own gate — a real fallback for either step, not
-                    just SOL (faucet.solana.com is SOL-only). */}
-                <Link
-                  href="/faucet"
-                  className="inline-block text-[10px] text-[var(--accent)] underline hover:text-[var(--text)]"
-                >
-                  Try our own faucet page →
-                </Link>
               </div>
             </div>
           )}

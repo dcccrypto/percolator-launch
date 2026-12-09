@@ -24,7 +24,7 @@ import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { useWalletCompat, useConnectionCompat } from "@/hooks/useWalletCompat";
 import { getConfig } from "@/lib/config";
 import { invalidateWalletBalance } from "@/lib/wallet-balance-invalidation";
-import { keepAppMessage, plainMessage } from "@/lib/limits/user-message";
+import { solAirdropFailureCopy } from "@/lib/devnet-faucet-ux";
 import { shortRateLimitMessage } from "@/lib/faucet-429";
 import { usePortfolio, isOpenPosition } from "@/hooks/usePortfolio";
 
@@ -395,7 +395,8 @@ export function useDevnetFaucet(): DevnetFaucetState {
     } catch (e) {
       if (stale()) return;
       lastOpFailedRef.current = true;
-      const msg = plainMessage(e, { surface: "faucet" }, (raw) => keepAppMessage(raw) === raw ? raw : "SOL airdrop failed — devnet may be rate-limiting. Try the Solana Faucet.");
+      // ux-1209 F1: the public faucet answers 410 "closed" to everyone now; never show its raw JSON.
+      const msg = solAirdropFailureCopy(e).message;
       solErrorRef.current = msg;
       setError(msg);
     } finally {
