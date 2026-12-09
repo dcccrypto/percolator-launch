@@ -335,6 +335,10 @@ export const DepositWithdrawCard: FC<DepositWithdrawCardProps> = ({ slabAddress,
   //  2. says WHY when it cannot (checking / could not check / held / nothing to claim) instead of staying silent.
   const pnlNow = userAccount && !isSentinelValue(userAccount.account.pnl) ? userAccount.account.pnl : 0n;
   const claimFlow = mode === "withdraw" && !hasOpenPosition && capital === 0n && pnlNow > 0n;
+  // ux-1209 F7: a flat account with nothing in it (e.g. right after a close moved the funds back to the wallet). Its
+  // Withdraw view showed an empty form plus "Getting Started"; it now says where the money is. Profit still settling
+  // or claimable (pnl > 0) keeps the form: that case has its own lines below.
+  const emptiedFlat = !hasOpenPosition && capital === 0n && withdrawable === 0n && !settlingProfitLine && pnlNow <= 0n;
   const claimReason: string | null = !claimFlow || withdrawable > 0n || settlingProfitLine
     ? null
     : convertQuote === null
@@ -412,7 +416,7 @@ export const DepositWithdrawCard: FC<DepositWithdrawCardProps> = ({ slabAddress,
   return (
     <div className="relative rounded-none border border-[var(--border)]/50 bg-[var(--bg)]/80 p-3">
       {/* Onboarding hint for new users */}
-      {capital === 0n && !mockMode && !(mode === "withdraw" && (userAccount.account.pnl ?? 0n) > 0n && !isSentinelValue(userAccount.account.pnl)) && (
+      {capital === 0n && !mockMode && mode === "deposit" && (
         <div className="mb-3 border-b border-[var(--border)]/30 pb-3">
           <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--accent)] mb-1">Getting Started</p>
           <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
@@ -466,6 +470,13 @@ export const DepositWithdrawCard: FC<DepositWithdrawCardProps> = ({ slabAddress,
         <button data-testid="withdraw-tab" onClick={() => switchMode("withdraw")} className={`flex-1 rounded-none py-1.5 text-[10px] font-medium uppercase tracking-[0.1em] ${mode === "withdraw" ? "bg-[var(--warning)] text-[var(--bg)]" : "border border-[var(--border)]/30 text-[var(--text-muted)] hover:text-[var(--text-secondary)]"}`}>Withdraw</button>
       </div>
 
+      {mode === "withdraw" && emptiedFlat ? (
+        <p data-testid="withdraw-nothing-left" role="status" className="mb-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+          Nothing left to withdraw: this market account is empty and your {symbol} is in your wallet. Enter a size above to trade
+          again, or close the account below to get its SOL rent back.
+        </p>
+      ) : (
+      <>
       <div className="mb-2">
         <div className="relative">
           <input
@@ -540,6 +551,8 @@ export const DepositWithdrawCard: FC<DepositWithdrawCardProps> = ({ slabAddress,
       >
         {loading ? "Sending..." : validationError ? validationError : mode === "deposit" ? `Deposit ${symbol}` : `Withdraw ${symbol}`}
       </button>
+      </>
+      )}
 
       {error && <p data-testid={`${mode}-error`} className="mt-2 text-[10px] text-[var(--short)]">{error}</p>}
       {/* v2.2 QA Q-7c / W-1: the withdrawal went through, part of the profit stayed in the account. */}
