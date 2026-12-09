@@ -84,6 +84,10 @@ vi.mock('@/lib/tx', () => ({
   prewarmTxLanding: vi.fn(),
 }));
 
+const scan = vi.hoisted(() => ({ snapshot: null as null | { pubkey: { equals: (x: unknown) => boolean }; portfolio: unknown } }));
+vi.mock('@/lib/userAccountScan', async (orig) => ({ ...(await orig<typeof import('@/lib/userAccountScan')>()), getPortfolioRawSnapshot: () => scan.snapshot, makePortfolioScanKey: () => 'k' }));
+vi.mock('@/components/trade/CloseTradingAccountRow', () => ({ CloseTradingAccountRow: () => <div data-testid="close-account">Close and get SOL back</div> }));
+
 vi.mock('@/components/trade/DevnetTokenFaucetButton', () => ({
   DevnetTokenFaucetButton: () => <button>faucet</button>,
 }));
@@ -159,6 +163,18 @@ describe("DepositWithdrawCard: emptied flat account, withdraw view (F7)", () => 
     expect(screen.getByTestId('withdraw-nothing-left').textContent).not.toMatch(/wallet/i);
     // council r2 A: never points at a close-account row (it only renders for a closable account)
     expect(screen.getByTestId('withdraw-nothing-left').textContent).not.toMatch(/close the account|SOL rent/);
+  });
+
+  it("council r3 #4 (R2-A): with the close-account row on screen, the empty line still makes no rent/close claim of its own", async () => {
+    mocks.getTokenAccountBalance.mockResolvedValue({ value: { amount: '0', decimals: 6 } });
+    mocks.useUserAccount.mockReturnValue({ ...empty, account: { ...empty.account, pnl: -5_000_000n } });
+    mocks.useSlabState.mockReturnValue({ config: { collateralMint }, params: null, programId: walletB });
+    scan.snapshot = { pubkey: { equals: () => true }, portfolio: {} };
+    try {
+      render(<DepositWithdrawCard slabAddress="test-slab" initialMode="withdraw" />);
+      await waitFor(() => expect(screen.getByTestId('withdraw-nothing-left')).toBeInTheDocument());
+      expect(screen.getByTestId('withdraw-nothing-left').textContent).not.toMatch(/close the account|SOL rent/);
+    } finally { scan.snapshot = null; }
   });
 
   it("CONTROL: a funded flat account keeps the Withdraw form", async () => {
