@@ -21,12 +21,16 @@ const fetcher = (url: string): Promise<TrendingTokensResult> =>
 
 export const TrendingTokenPicks: FC<{ onPick: (mint: string) => void }> = ({ onPick }) => {
   const { data } = useSWR<TrendingTokensResult>("/api/trending-tokens", fetcher, { revalidateOnFocus: false, dedupingInterval: 30_000 });
-  const { statsMap } = useAllMarketStats();
+  const { statsMap, loading: statsLoading, error: statsError } = useAllMarketStats();
+  // Council ux1209-4038 r1 #9: same gate as the landing rail. Nothing is offered as "no market yet" until the market
+  // list is known (if it failed, the wizard's own duplicate check still stands).
+  const marketsKnown = !statsLoading || statsMap.size > 0 || !!statsError;
   const picks = useMemo(() => {
+    if (!marketsKnown) return [];
     const listed = new Set<string>();
     for (const m of statsMap.values()) if (m.mainnet_ca) listed.add(m.mainnet_ca);
     return rankForTimeframe((data?.tokens ?? []).filter((t) => !listed.has(t.mint)), "1h").slice(0, TRENDING_PICKS_MAX);
-  }, [data, statsMap]);
+  }, [data, statsMap, marketsKnown]);
   // Nothing to offer (loading, source down, all listed): the field alone, as before. Never a spinner in the way.
   if (picks.length === 0) return null;
   return (
