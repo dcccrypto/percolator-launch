@@ -124,6 +124,13 @@ export function useQuickLaunch(mint: string | null): QuickLaunchResult {
             setDexPoolAddress(null);
             setAdminPrice((prev) => formatResolvedPrice(data.price) ?? prev);
           }
+        } else if (resp.status === 404) {
+          // Council ux1209-4038 r2 D: 404 is the route's definitive "No price feed found for this token"
+          // (app/api/oracle/resolve/[ca]/route.ts), not a failed check: no pool, and no "retry" loop.
+          setOracleType("admin");
+          setPythFeedId(null);
+          setDexPoolAddress(null);
+          setOracleResolveFailed(false);
         } else {
           // Non-ok response — fall back to admin oracle, but flag the failure
           // so the wizard can warn: a transient 503 would otherwise silently

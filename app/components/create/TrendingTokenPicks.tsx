@@ -22,9 +22,9 @@ const fetcher = (url: string): Promise<TrendingTokensResult> =>
 export const TrendingTokenPicks: FC<{ onPick: (mint: string) => void }> = ({ onPick }) => {
   const { data } = useSWR<TrendingTokensResult>("/api/trending-tokens", fetcher, { revalidateOnFocus: false, dedupingInterval: 30_000 });
   const { statsMap, loading: statsLoading, error: statsError } = useAllMarketStats();
-  // Council ux1209-4038 r1 #9: same gate as the landing rail. Nothing is offered as "no market yet" until the market
-  // list is known (if it failed, the wizard's own duplicate check still stands).
-  const marketsKnown = !statsLoading || statsMap.size > 0 || !!statsError;
+  // Council ux1209-4038 r1 #9: nothing is offered as "no market yet" until the market list is known.
+  // Council r2 W5: if the list FAILED nothing can be called "no market yet", so no picks then (the field still works).
+  const marketsKnown = !statsError && (!statsLoading || statsMap.size > 0);
   const picks = useMemo(() => {
     if (!marketsKnown) return [];
     const listed = new Set<string>();
