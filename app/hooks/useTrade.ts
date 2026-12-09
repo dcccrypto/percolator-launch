@@ -32,8 +32,8 @@ import {
   isTxCancelledError,
   WaitStoppedError,
 } from "@/lib/tx";
-import { planTakerCrank } from "@/lib/taker-crank";
-import { allocatePrefixCandidate, isAllocateRefusal, planAllocatePrefix, prewarmAllocateCandidate } from "@/lib/v21/allocate-prefix";
+import { TAKER_CRANK_CURABLE_CODES, planTakerCrank } from "@/lib/taker-crank";
+import { allocatePrefixForOrder, isAllocateRefusal, planAllocatePrefix, prefetchAllocatePlan } from "@/lib/v21/allocate-prefix";
 import { freshReadConnection } from "@/lib/fresh-read";
 import { isDevnetV21Enabled } from "@/lib/v21/flag";
 import { isLossStaleError, lossStaleHandlingEnabled, withLossStaleRetry } from "@/lib/v21/loss-stale-retry";
@@ -299,8 +299,10 @@ export function prewarmTradeSubmission(
       void (async () => {
         void measureSlotMs(connection).catch(() => {});
         void fetchMarketTailsV22(connection, programId, slabPk).catch(() => {});
-        // J10 r2: the allocate prefix's reads (registry + vault-LP state), so the click needs no read before the one simulation.
-        if (isDevnetV21Enabled()) prewarmAllocateCandidate({ connection }, { programId, market: slabPk, cranker: takerPk });
+        // J10 r2: the allocate prefix's serial, simulated plan runs now, not after the click (lib/v21/allocate-prefix.ts).
+        if (isDevnetV21Enabled() && isOneSimulationEnabled()) {
+          prefetchAllocatePlan({ connection, simulate: (ixs) => simulateForGate(connection, takerPk, ixs) }, { programId, market: slabPk, cranker: takerPk });
+        }
         const r = await resolved;
         const busyLp = order.busyGuard ? await busyFeeLpPortfolio(connection, programId, slabPk, raw).catch(() => null) : null;
         const minSlot = beforeTradeMinSlot(r.accountA);
@@ -911,7 +913,10 @@ export function useTrade(slabAddress: string) {
           // in front so the vault LP's capital follows Earn. See lib/v21/allocate-prefix.ts.
           const allocateIxs =
             isV17Market && isDevnetV21Enabled() && spec
-              ? await allocatePrefixCandidate({ connection }, { programId, market: slabPk, cranker: wallet.publicKey, beforeQ: v21BeforeQ, signedSizeQ: params.size })
+              ? await allocatePrefixForOrder(
+                  { connection, simulate: (ixs) => simulateForGate(connection, wallet.publicKey!, ixs) },
+                  { programId, market: slabPk, cranker: wallet.publicKey, beforeQ: v21BeforeQ, signedSizeQ: params.size },
+                )
               : isV17Market && isDevnetV21Enabled()
               ? await planAllocatePrefix(
                   { connection, simulate: (ixs) => simulateForGate(connection, wallet.publicKey!, ixs) },
@@ -971,15 +976,19 @@ export function useTrade(slabAddress: string) {
               }
             : null;
           const resign = createResignTracker(params.onResign);
+          // Where the serial taker-crank plan can differ from the speculative one (lib/taker-crank.ts): a bundled close crank that is
+          // refused (serial then tries the close alone), or an order with active legs refused 19/20 (serial may send a crank first).
+          // Every other refusal keeps its own handling (121 refresh/retry, 100 allocate drop, 98 fee cap, waiting) on this build.
+          const specFallback = (e: SimulationRefusal): boolean =>
+            spec && !walletReached && (specPrefix || (hasActiveLegs && e.programId === programId.toBase58() && e.code !== null && TAKER_CRANK_CURABLE_CODES.has(e.code)));
           const sendTrade = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") =>
             Promise.resolve().then(() => sendTradeRaw(ixs, kind)).catch(async (e: unknown) => {
               if (!(e instanceof SimulationRefusal) || walletReached) throw e;
               // Council job910-4034 F8: a refusal of an order built from an unverified prefetch is checked against the fresh read
               // first; a stale prefetch is rebuilt (PrefetchStaleError), not shown as a refusal.
               if (prefetchUnverified) await verifyPrefetch();
-              // J10 r2: the speculative list was refused before any wallet opened: build again with the serial planners.
-              // Only when the serial plan could have built a different list (a speculative prefix, or a taker crank decision).
-              if (spec && (specPrefix || allocateIxs.length > 0 || hasActiveLegs)) throw new SpeculativeRefusedError(e);
+              // J10 r2: the speculative crank decision was refused before any wallet opened: build again with planTakerCrank.
+              if (specFallback(e)) throw new SpeculativeRefusedError(e);
               throw e;
             });
           const sendTradeRaw = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") => {
@@ -994,7 +1003,8 @@ export function useTrade(slabAddress: string) {
             abortSignal: params.abortSignal,
             keepWaiting: params.keepWaiting,
             onWaitingLong: params.onWaitingLong,
-            shouldWait: params.shouldWait,
+            // A refusal the serial crank plan would answer differently is surfaced at once (then rebuilt), never waited out.
+            shouldWait: (e: SimulationRefusal) => !specFallback(e) && (params.shouldWait ? params.shouldWait(e) : true),
             maxWaitMs: params.maxWaitMs,
             onProgress: resign.progress(orderSentProgress(kind, params.onConfirming, params.onRefreshConfirming)),
             computeUnitsFromSim: { cap: tradeCuCap(legs.length) },
