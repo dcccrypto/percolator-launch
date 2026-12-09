@@ -328,8 +328,13 @@ export const LaunchProgress: FC<LaunchProgressProps> = ({ state, onReset, onRetr
               that fell back AND then failed is the exact report worth filing,
               and the signing block that used to carry this line has unmounted
               by the time `error` is set. */}
+          {/* ux-1209 F2: kept for bug reports, but folded: raw program logs under the plain error read as a second,
+              scarier error to a first-time creator. */}
           {state.batchFallbackReason && (
-            <BatchFallbackNote reason={state.batchFallbackReason} />
+            <details data-testid="wizard-error-details" className="mt-1">
+              <summary className="cursor-pointer text-[10px] text-[var(--text-muted)] hover:text-[var(--text-secondary)]">Technical details</summary>
+              <BatchFallbackNote reason={state.batchFallbackReason} />
+            </details>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
             {bondChoice ? (

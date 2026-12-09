@@ -307,6 +307,12 @@ function parseMarketCreationErrorBase(error: unknown, context?: MarketCreationEr
     return "Wallet disconnected. Please reconnect your wallet and try again.";
   }
 
+  // ux-1209 F2: a refusal from the pre-send simulation (sendTransaction preflight or the app's own simulate) means this
+  // step was never sent. The generic fallback said "It may still have gone through", which sent creators hunting for a
+  // market that does not exist. Program-specific codes were mapped above; this is what is left (e.g. the devnet
+  // program refusing the instruction layout this app build sends).
+  if (/simulation failed/i.test(msg)) return simulationRefusalCopy(msg);
+
   // Bare RPC/wallet-transport failure ("Internal error" — JSON-RPC -32603, or an
   // equally opaque wallet-side send failure with no program logs attached). This
   // carries no custom-error code and no InstructionError, so none of the checks
@@ -325,4 +331,13 @@ function parseMarketCreationErrorBase(error: unknown, context?: MarketCreationEr
   }
 
   return keepAppMessage(msg) === msg ? msg : resolveUserMessage(error, { surface: "create" }).body;
+}
+
+/** ux-1209 F2: plain copy for a step the pre-send simulation refused (nothing was sent). */
+export function simulationRefusalCopy(raw: string): string {
+  const sent = "The network's pre-check refused this step, so nothing was sent and no SOL was spent on it.";
+  if (/InvalidInstructionData|invalid instruction data|InvalidAccountData|IncorrectProgramId/i.test(raw)) {
+    return `${sent} This app version and the devnet program disagree about this step. That is not something you did; try again later.`;
+  }
+  return `${sent} Click Retry; if it is refused the same way again, try again in a few minutes.`;
 }
