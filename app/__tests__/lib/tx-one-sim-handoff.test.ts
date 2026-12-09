@@ -108,13 +108,13 @@ describe("Part 1: one simulation (heal original sim reused as the gate)", () => 
     expect(cuLimit(w.signed[0])).toBe(180_000);
   });
 
-  it("1c original fails NOT repairably: SimulationRefusal, wallet never asked, one simulation", async () => {
+  it("1c original fails NOT repairably: SimulationRefusal, wallet never asked; a refusal is never reused, the gate simulates again (2)", async () => {
     const conn = makeConn(async (v) => ({ value: { err: { InstructionError: [lastIdx(v), { Custom: 6000 }] }, logs: [] } }));
     const w = makeWallet();
     await expect(sendTx({ connection: conn as never, wallet: w, instructions: [tradeIx()], computeUnitsFromSim: SIZING,
       selfHeal: { programId: PROGRAM, market: MARKET } })).rejects.toBeInstanceOf(SimulationRefusal);
     expect(w.signTransaction).not.toHaveBeenCalled();
-    expect(conn.simulateTransaction).toHaveBeenCalledTimes(1);
+    expect(conn.simulateTransaction).toHaveBeenCalledTimes(2);
   });
 
   it("1d without computeUnitsFromSim the heal simulates the original itself (heal, healed, presimulate)", async () => {

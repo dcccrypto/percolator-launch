@@ -1079,7 +1079,9 @@ export async function sendTx({
       let gateGreen = false;
       if (computeUnitsFromSim) {
         const reused = healedInstructions === instructions && origGate.p ? await origGate.p : null;
-        const g = reused && !reused.rpcFailed ? reused : await simulateForGate(connection, feePayer, healedInstructions);
+        // Only a GREEN verdict is reused: a refusal (or an RPC failure) is simulated again, as before, since the engine may have
+        // caught up while the heal planned (a repair that did not fit falls back to the unchanged list).
+        const g = reused && !reused.rpcFailed && !reused.err ? reused : await simulateForGate(connection, feePayer, healedInstructions);
         if (g.err && !skipPreflight) {
           // A wallet short of the rent for an account this tx creates (a first trade's portfolio)
           // fails here, before the balance check below runs. Name the shortfall ("add at least X
