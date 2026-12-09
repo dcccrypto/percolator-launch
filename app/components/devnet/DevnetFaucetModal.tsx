@@ -20,6 +20,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useDevnetFaucet } from "@/hooks/useDevnetFaucet";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { firstTradeMinSolLamports } from "@/lib/first-trade-sol";
+import { LAMPORTS_PER_SOL } from "@solana/web3.js";
 import { SOL_WEB_FAUCET_URL, faucetModalAutoOpenRoute } from "@/lib/devnet-faucet-ux";
 import { SIM_USDC_LIMIT_LABEL } from "@/lib/sim-usdc-claim";
 
@@ -120,7 +122,9 @@ export const DevnetFaucetModal: FC = () => {
 
   if (!show) return null;
 
-  const solSufficient = faucet.solBalance !== null && faucet.solBalance >= 0.05;
+  // Council r2 NOTE: the same threshold the hook uses (a first trade's rent + fees), not a flat 0.05 SOL that ticked
+  // "Ready" for a wallet the hook still counts as short.
+  const solSufficient = faucet.solBalance !== null && faucet.solBalance * LAMPORTS_PER_SOL >= firstTradeMinSolLamports();
   const usdcSufficient =
     faucet.usdcBalance !== null && faucet.usdcBalance >= 1000;
 

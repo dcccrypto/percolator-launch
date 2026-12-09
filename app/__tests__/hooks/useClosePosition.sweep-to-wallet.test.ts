@@ -139,6 +139,8 @@ describe("useClosePosition — a FULL close moves the freed USDC back to the wal
     await vi.waitFor(() => expect(mocks.withdraw).toHaveBeenCalledTimes(1), { timeout: 3000 });
     expect(mocks.withdraw).toHaveBeenCalledWith({ userIdx: 7, amount: 487_250_000n });
     await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.stringMatching(/back in your wallet/), "success", { replaces: "close-sweep" }));
+    // ux-1209 F8: the prompt carries the key its result replaces (council r2 F: fail if the key is dropped).
+    expect(mocks.toast).toHaveBeenCalledWith(expect.stringMatching(/^Approve once more/), "info", { key: "close-sweep" });
   });
 
   it("Move flow: skipSweep closes without the background withdraw (the Move withdraw step owns it)", async () => {

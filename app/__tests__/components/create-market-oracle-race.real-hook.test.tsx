@@ -236,6 +236,18 @@ describe("oracle resolve lands after the advance: edge cases", () => {
     await flush();
   }
 
+  it("ux-1209 F3 wiring: step 1 shows the live lookup state from the wizard (checking), never a blanket ✓", async () => {
+    g.__gateMeta = deferred();
+    render(<CreateMarketWizard />);
+    fireEvent.change(screen.getByPlaceholderText("Paste mint address..."), { target: { value: MINT } });
+    await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
+    g.__gateMeta.release(); await flush();
+    const st = screen.queryByTestId("token-pool-status");
+    expect(st?.getAttribute("data-state")).toBe("checking");
+    expect(screen.queryByText(/Priced off this token/)).toBeNull();
+    gateDex.release(); await flush();
+  });
+
   it("resolve fails: stays blocked and never launches admin", async () => {
     g.__resolveReply = () => json({ error: "upstream" }, 503);
     await advanceWithResolvePending();
