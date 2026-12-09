@@ -28,6 +28,8 @@ import TradingPageLoading from "./loading";
 import { ADMIN_BURN_COPY, creatorAdminBurned } from "@/lib/admin-burn-copy";
 import { ResolvedClaimPanel } from "@/components/trade/ResolvedClaimPanel";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { useUserAccount } from "@/hooks/useUserAccount";
+import { usePositionChangedWhileOpen } from "@/hooks/usePositionChangedWhileOpen";
 import { isMultiAssetMarket } from "@/lib/v22/market-cap";
 import { fetchMarketsList, listedMarketRows } from "@/lib/markets-list-client";
 
@@ -160,9 +162,15 @@ function OrderTicketRail({ slab, framed = false }: { slab: string; framed?: bool
 const SHEET_FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+
 function MobileOrderSheet({ slab }: { slab: string }) {
   const { MobileTradeBand } = tradeParts();
   const [open, setOpen] = useState(false);
+  // ux-1209 F10: on a phone the sheet stayed open after a fill and covered the new position. When this wallet's position
+  // in this market changes while the sheet is open, the sheet header offers "View position" (closes the sheet and
+  // scrolls to the row). Not an auto-close: the fill line in the ticket is what the trader reads first.
+  const positionSize = useUserAccount()?.account.positionSize ?? null;
+  const filledWhileOpen = usePositionChangedWhileOpen(positionSize, open);
   // UX WP-3 (§4.2): the collapsed bar names a blocked ticket ("Trade · Close-only").
   const ticketRow = useTicketRow(slab);
   const ticketRowLabel = ticketRowShortLabel(ticketRow);
@@ -296,6 +304,20 @@ function MobileOrderSheet({ slab }: { slab: string }) {
             >
               <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[var(--border)]/50 bg-[var(--bg)] px-3 py-2">
                 <span className="text-[10px] uppercase tracking-[0.15em] text-[var(--text-dim)]">Order ticket</span>
+                {filledWhileOpen && (
+                  <button
+                    type="button"
+                    data-testid="sheet-view-position"
+                    onClick={() => {
+                      setOpen(false);
+                      // After the 150 ms slide, so the row is not under the sheet when it scrolls into view.
+                      setTimeout(() => document.querySelector("[data-testid=position-close]")?.scrollIntoView({ block: "center", behavior: "smooth" }), 180);
+                    }}
+                    className="ml-auto mr-2 rounded-sm border border-[var(--accent)]/50 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--accent)]"
+                  >
+                    View position ↓
+                  </button>
+                )}
                 <button onClick={() => setOpen(false)} className="-mr-3 flex h-10 w-10 items-center justify-center text-[var(--text-muted)] transition-colors duration-150 hover:text-[var(--text)]" aria-label="Close">
                   ✕
                 </button>
