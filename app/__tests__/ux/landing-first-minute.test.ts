@@ -21,9 +21,16 @@ describe("landing hero (F11)", () => {
     // a 390 px phone gets a short label (the long one overflowed the viewport in the after-run)
     expect(hero).toContain('<span className="sm:hidden">Start trading free</span>');
   });
-  it("labels devnet honestly next to the action", () => {
+  it("labels devnet honestly next to the action, only on devnet, and names the SOL a trade needs", () => {
     expect(hero).toContain('data-testid="landing-devnet-line"');
+    expect(hero).toMatch(/getNetwork\(\) === "devnet" && \(\s*<p data-testid="landing-devnet-line"/);
     expect(hero).toMatch(/nothing here is real money/i);
+    expect(hero).toMatch(/devnet SOL for network fees/);
+    expect(hero).not.toMatch(/beta/i);
+  });
+  it("/create makes no seconds promise either", () => {
+    const create = readFileSync(resolve(process.cwd(), "app/create/page.tsx"), "utf8");
+    expect(create).not.toMatch(/~60 seconds/);
   });
   it("makes no 60-second launch promise", () => {
     expect(hero).not.toMatch(/60s|60 seconds/i);

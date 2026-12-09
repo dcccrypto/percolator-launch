@@ -9,7 +9,7 @@ try {
   const dlg = page.locator("[role=dialog]").filter({ hasText: /fund your account/i }).first();
   await dlg.waitFor({ timeout: 30_000 });
   const t = Date.now();
-  await dlg.getByRole("button", { name: /airdrop 2 sol/i }).click();
+  await dlg.getByRole("button", { name: /^(get sol|airdrop 2 sol)$/i }).click();
   await dlg.getByTestId("faucet-web-sol").or(dlg.getByText(/SOL is on its way/i)).or(dlg.getByText(/^1$/).locator("xpath=..").getByText(/✓ Ready/)).first().waitFor({ timeout: 90_000 });
   s.note(`outcome after ${Date.now() - t}ms: ${(await dlg.innerText()).replace(/\s+/g, " ").slice(0, 700)}`);
   s.note(`copy-address button: ${await dlg.getByTestId("faucet-copy-address").isVisible().catch(() => false)}; web faucet link: ${await dlg.getByTestId("faucet-web-sol").getAttribute("href").catch(() => null)}`);

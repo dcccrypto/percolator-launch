@@ -74,7 +74,7 @@ function CreatePageInner() {
               <span className="font-normal text-[var(--text)]">Launch a </span>Market
             </h1>
             <p className="mt-2 text-[13px] text-[var(--text-secondary)]">
-              Deploy a perpetual futures market in ~60 seconds.
+              Deploy a perpetual futures market for any Solana token with a live DEX pool.
             </p>
             {/* Same estimate the wizard's "Need ~N SOL" launch gate checks. */}
             <div

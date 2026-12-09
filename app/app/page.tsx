@@ -10,6 +10,7 @@ import { ADMIN_BURN_COPY } from "@/lib/admin-burn-text";
 import { TrendingTokensRail } from "@/components/landing/TrendingTokensRail";
 import { InfoTabs } from "@/components/waitlist/InfoTabs";
 import { GradientText } from "@/components/ui/GradientText";
+import { getNetwork } from "@/lib/config";
 
 const ARROW = (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
@@ -114,9 +115,14 @@ export default function Home() {
               </span>
             </Link>
           </div>
-          <p data-testid="landing-devnet-line" className="mt-5 max-w-[60ch] text-[12px] leading-relaxed text-[var(--text-secondary)]">
-            Devnet beta: connect any Solana wallet, get free test USDC in one click, and trade. Nothing here is real money.
-          </p>
+          {/* Council ux1209-4038 r1 #8: only on devnet; names the SOL a first trade also needs; does not call this run
+              the owner's later whitelisted stage. */}
+          {getNetwork() === "devnet" && (
+            <p data-testid="landing-devnet-line" className="mt-5 max-w-[60ch] text-[12px] leading-relaxed text-[var(--text-secondary)]">
+              Devnet: free test USDC in one click, plus a little devnet SOL for network fees (the app shows you where to
+              get it). Nothing here is real money.
+            </p>
+          )}
         </div>
       </section>
 
