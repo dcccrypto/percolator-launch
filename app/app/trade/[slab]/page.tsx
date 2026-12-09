@@ -171,7 +171,11 @@ function MobileOrderSheet({ slab }: { slab: string }) {
   // scrolls to the row). Not an auto-close: the fill line in the ticket is what the trader reads first.
   const positionSize = useUserAccount()?.account.positionSize ?? null;
   const accountScanPending = useUserAccountScanPending();
-  const filledWhileOpen = usePositionChangedWhileOpen(positionSize, open, !accountScanPending);
+  // Council r3 #6: the scan reports "not pending" while there is nothing to scan yet (no wallet / no slab bytes), so
+  // "ready" also needs both; otherwise a position that loads after the sheet opened would read as a fill.
+  const { publicKey: sheetWallet } = useWalletCompat();
+  const { raw: sheetSlabRaw } = useSlabState();
+  const filledWhileOpen = usePositionChangedWhileOpen(positionSize, open, !accountScanPending && !!sheetWallet && !!sheetSlabRaw && sheetSlabRaw.length > 0);
   // UX WP-3 (§4.2): the collapsed bar names a blocked ticket ("Trade · Close-only").
   const ticketRow = useTicketRow(slab);
   const ticketRowLabel = ticketRowShortLabel(ticketRow);
