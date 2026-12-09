@@ -1,5 +1,6 @@
 "use client";
 
+import { TrendingTokenPicks } from "@/components/create/TrendingTokenPicks";
 import { FC, useState, useEffect, useMemo, useRef } from "react";
 import { ConnectWalletCta } from "@/components/wallet/ConnectWalletCta";
 import Link from "next/link";
@@ -294,6 +295,7 @@ export const StepTokenSelect: FC<StepTokenSelectProps> = ({
               : "border-[var(--border)] bg-[var(--bg)] text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--accent)]/40"
           }`}
         />
+        {inputValue.trim() === "" && <TrendingTokenPicks onPick={(mint) => setInputValue(mint)} />}
         {showInvalid && (
           <p className="mt-1.5 text-[10px] text-[var(--short)]">
             {mintIsUrl
