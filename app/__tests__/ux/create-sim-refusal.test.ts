@@ -27,8 +27,8 @@ describe("parseMarketCreationError: simulation refusals", () => {
   });
   it("a later step does not claim that nothing was sent", () => {
     const m = parseMarketCreationError(new Error(SIM_OTHER), { step: "funding", stepLabel: "Funding liquidity" });
-    expect(m).toMatch(/this step was not sent/);
-    expect(m).toMatch(/already went through stay in place/);
+    expect(m).toMatch(/this transaction, so it was not sent/);
+    expect(m).toMatch(/Anything that went through before it stays in place/);
     expect(m).not.toMatch(/nothing was sent|no SOL was spent/i);
     expect(m).toMatch(/Press Continue/);
   });
@@ -37,8 +37,16 @@ describe("parseMarketCreationError: simulation refusals", () => {
     expect(m).toContain("The market was created");
     expect(m).not.toMatch(/no SOL was spent/);
   });
+  it("council r2 B: with no create-wizard context (close market) it never claims nothing was sent, and offers no Continue", () => {
+    const m = parseMarketCreationError(new Error(SIM_OTHER));
+    expect(m).not.toMatch(/nothing was sent|no SOL was spent|Continue/i);
+  });
+  it("council r2 H: the lev-guard message survives an inner Custom code", () => {
+    const m = parseMarketCreationError(new Error(`${LEV_GUARD_INIT_FAILED} (Transaction simulation failed: {"InstructionError":[1,{"Custom":21}]})`), { step: "stake-pool", stepLabel: "Step 6" });
+    expect(m).toContain("The market was created");
+  });
   it("'already been processed' is not a pre-send refusal", () => {
-    const m = parseMarketCreationError(new Error("Simulation failed. Message: Transaction simulation failed: This transaction has already been processed."));
+    const m = parseMarketCreationError(new Error("Simulation failed. Message: Transaction simulation failed: This transaction has already been processed."), { step: "create-market" });
     expect(m).not.toMatch(/nothing was sent/);
   });
   it("keeps the existing wallet-rejection copy", () => {

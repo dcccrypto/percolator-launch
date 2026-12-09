@@ -198,6 +198,9 @@ export function parseMarketCreationError(error: unknown, context?: MarketCreatio
 
 function parseMarketCreationErrorBase(error: unknown, context?: MarketCreationErrorContext): string {
   const msg = errorText(error);
+  // The app's own lev-guard message already says what happened (the market WAS created); keep it whatever the inner
+  // error (a Custom code below would otherwise replace it). Council ux1209-4038 r2 H.
+  if (msg.startsWith(LEV_GUARD_INIT_FAILED)) return LEV_GUARD_INIT_FAILED;
 
   // Step-aware program errors first: with a step known, a Custom code has a
   // specific meaning that the generic table below gets wrong.
@@ -315,9 +318,10 @@ function parseMarketCreationErrorBase(error: unknown, context?: MarketCreationEr
   // Council ux1209-4038 r1 #2: only a refusal that is really pre-send ("already been processed" means it went through),
   // never over the app's own message for the step, and "nothing was sent" only for the first step (later steps can
   // follow transactions that already landed and paid rent).
-  if (/simulation failed/i.test(msg) && !/already been processed/i.test(msg)) {
-    if (msg.startsWith(LEV_GUARD_INIT_FAILED)) return LEV_GUARD_INIT_FAILED;
-    return simulationRefusalCopy(msg, { firstStep: !context?.step || context.step === "create-market" });
+  // Council r2 B: only for the create wizard (context.step set: it has a Continue button). Other callers (e.g. close
+  // market, whose cleanup txs may already have landed) keep the neutral fallback below.
+  if (context?.step && /simulation failed/i.test(msg) && !/already been processed/i.test(msg)) {
+    return simulationRefusalCopy(msg, { firstStep: context.step === "create-market" });
   }
 
   // Bare RPC/wallet-transport failure ("Internal error" — JSON-RPC -32603, or an
@@ -341,13 +345,14 @@ function parseMarketCreationErrorBase(error: unknown, context?: MarketCreationEr
 }
 
 /**
- * ux-1209 F2: plain copy for a step the pre-send simulation refused. That step was not sent. Only on the first step is
- * nothing at all on chain; a later step can follow transactions that already landed (council ux1209-4038 r1 #2).
+ * ux-1209 F2: plain copy for a create-wizard transaction the pre-send simulation refused. That transaction was not
+ * sent. Only on the first step is nothing at all on chain; a later step (or a later transaction of the same step) can
+ * follow transactions that already landed (council ux1209-4038 r1 #2, r2 H).
  */
 export function simulationRefusalCopy(raw: string, opts: { firstStep: boolean } = { firstStep: false }): string {
   const sent = opts.firstStep
     ? "The network's pre-check refused this step, so nothing was sent and no SOL was spent."
-    : "The network's pre-check refused this step, so this step was not sent. The steps that already went through stay in place.";
+    : "The network's pre-check refused this transaction, so it was not sent. Anything that went through before it stays in place.";
   if (/InvalidInstructionData|invalid instruction data/i.test(raw)) {
     // Deterministic: the same bytes are refused the same way, so no "try again later".
     return `${sent} This app version and the program on this network disagree about this step, so Continue will be refused the same way until the app is updated. That is on our side, not something you did.`;
