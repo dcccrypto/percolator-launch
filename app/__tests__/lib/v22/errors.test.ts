@@ -37,8 +37,8 @@ afterEach(() => {
 
 describe("every new code has a calm one-line message", () => {
   const wrapperCodes = Object.values(WRAPPER_ERR_V22);
-  it("covers wrapper 104..119, 123..135, 137, 140..146", () => {
-    expect([...wrapperCodes].sort((a, b) => a - b)).toEqual([104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 137, 140, 141, 142, 143, 144, 145, 146]);
+  it("covers wrapper 104..119, 123..135, 137, 140..146, 150, 151", () => {
+    expect([...wrapperCodes].sort((a, b) => a - b)).toEqual([104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 137, 140, 141, 142, 143, 144, 145, 146, 150, 151]);
   });
   it.each(wrapperCodes)("wrapper %i: structured message and plain string, one line, no jargon", (code) => {
     const m = resolveUserMessage(fail(code), { surface: "any", minPositionLabel: "100 USDC" });

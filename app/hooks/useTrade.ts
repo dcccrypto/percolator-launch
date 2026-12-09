@@ -50,6 +50,7 @@ import { fetchTradeFeeBps, sendWithConfirmedFeeCap } from "@/lib/limits/trade-fe
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { BusyFeeRoseError, assertBusyFeeNotRisen, readFreshBusyFeeBps, type BusyGuard } from "@/lib/v22/fresh-busy-fee";
 import { levGuardExists } from "@/lib/v22/lev-guard";
+import { fetchSpotProofTail } from "@/lib/v22/spot-gate";
 import { marketAssetSlots } from "@/lib/v22/trade-refresh";
 import { planTradeRefresh, sendMultiAssetOrder, sendWithRefreshRetry } from "@/lib/v22/trade-refresh-wire";
 import { MAX_TX_COMPUTE_UNITS } from "@/lib/compute-budget";
@@ -588,9 +589,14 @@ export function useTrade(slabAddress: string) {
         // sequence + the asset marketId (lib/trade-ix.ts; shared with the first-trade flow).
         // v2.2 leverage guard (tag 124): when the market has its guard account every TradeCpi carries it as the last account
         // (the program strips it). Opening trades on a guarded market fail Custom(132) without it. One cached getAccountInfo.
-        const levGuard = isDevnetV22Enabled() && isV17Market ? await levGuardExists(connection, programId, slabPk) : false;
+        // v2.2 OPEN gate: the spot proof of an ACTIVE depth-source pin, fetched in PARALLEL with the guard check (no extra round trip).
+        const [levGuard, spotProofTail] =
+          isDevnetV22Enabled() && isV17Market
+            ? await Promise.all([levGuardExists(connection, programId, slabPk), fetchSpotProofTail(connection, programId, slabPk)])
+            : [false, null];
         const tradeIxParams = {
           levGuard,
+          spotProofTail,
           programId,
           signer: wallet.publicKey,
           market: slabPk,

@@ -39,6 +39,9 @@ export const WRAPPER_ERR_V22 = {
   CloseSlabAuxRentOpen: 137,
   // v22dev items 3 / 5 (out/dev-gate-abi.md, DRAFT until the gate council): 140 on every build, 141-146 on a beta-gate build.
   OracleStaleOpen: 140,
+  // In-transaction OPEN gate (jobs-1209/jobgate/DESIGN.md): 150 spot proof missing/invalid on a pinned market, 151 pool spot > 50 bps from the mark.
+  SpotProofMissing: 150,
+  SpotProofDeviation: 151,
   BetaNotAllowlisted: 141,
   BetaWalletDepositCap: 142,
   BetaGlobalDepositCap: 143,

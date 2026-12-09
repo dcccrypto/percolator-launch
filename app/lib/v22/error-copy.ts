@@ -8,7 +8,7 @@ import { V22_COUNTERPARTY_CAP_COPY, V22_POSITION_CAP_REACHED_COPY, V22_SIDE_FULL
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { WRAPPER_ERR_V21 } from "@/lib/v21/wrapper-errors";
 import { STAKE_ERRORS_V5 } from "./sdk";
-import { LEV_GUARD_COPY, levGuardRefusedCopy } from "./lev-guard-copy";
+import { LEV_GUARD_COPY, SPOT_GATE_COPY, levGuardRefusedCopy } from "./lev-guard-copy";
 import { V22_CLOSE_AUX_RENT_REFUSED_COPY } from "./close-aux-copy";
 
 export const V22_ERROR_CODE_MAP: Record<number, string> = {
@@ -46,6 +46,8 @@ export const V22_ERROR_CODE_MAP: Record<number, string> = {
   // Leverage guard 131..135. 133 here is the general line; errorMessages.ts picks the reason line from the logs when it has them.
   [WRAPPER_ERR_V22.CreatorStakeBelowMinimum]: LEV_GUARD_COPY.creatorStake,
   [WRAPPER_ERR_V22.LevGuardRequired]: LEV_GUARD_COPY.required,
+  [WRAPPER_ERR_V22.SpotProofMissing]: SPOT_GATE_COPY.proofMissing,
+  [WRAPPER_ERR_V22.SpotProofDeviation]: SPOT_GATE_COPY.deviation,
   [WRAPPER_ERR_V22.LevGuardRefused]: levGuardRefusedCopy(null),
   [WRAPPER_ERR_V22.LevGuardInvalid]: LEV_GUARD_COPY.invalid,
   [WRAPPER_ERR_V22.LpStopNotTriggered]: LEV_GUARD_COPY.lpStopNotTriggered,
