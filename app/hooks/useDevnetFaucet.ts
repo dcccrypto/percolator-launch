@@ -21,6 +21,7 @@ import { errorText } from "@/lib/error-text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Connection, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
 import { firstTradeMinSolLamports } from "@/lib/first-trade-sol";
+import { reportRpcOutcome } from "@/lib/rpc-health";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { useWalletCompat, useConnectionCompat } from "@/hooks/useWalletCompat";
 import { getConfig } from "@/lib/config";
@@ -74,7 +75,7 @@ const SOL_SERVER_PENDING_MS = 120_000;
 const DISMISSED_KEY = "percolator:faucet-dismissed";
 /** Council ux1209-4038 r2 E: the balance read failed (throttled / exhausted RPC). */
 export const BALANCE_READ_FAILED_COPY =
-  "Couldn't reach Solana to read your balance just now (network trouble). This window checks again by itself; you can also press check again.";
+  "Couldn't reach Solana to read your balance just now (network trouble). This window checks again by itself.";
 /** The modal opens on its own only below this wallet USDC balance (a funded wallet is not nagged). */
 export const FUND_MODAL_NAG_USDC = 100;
 
@@ -216,11 +217,15 @@ export function useDevnetFaucet(): DevnetFaucetState {
       setSolDone(bal >= solThreshold || solAirdropPendingRef.current);
       // A read that works again ends the "couldn't read" line below.
       setError((e) => (e === BALANCE_READ_FAILED_COPY ? solErrorRef.current : e));
-    } catch {
-      // Council ux1209-4038 r2 E: still non-fatal (the modal is not forced open on a hiccup), but no longer silent:
-      // "I've added SOL: check again" and the poll leave a plain line instead of doing nothing visible.
+    } catch (e) {
+      // Council ux1209-4038 r2 E / r3 #1: still non-fatal (the modal is not forced open over a possible open position on
+      // a hiccup), but no longer silent. The page-wide "Reconnecting to Solana…" bar (lib/rpc-health.ts) is told, so a
+      // fresh wallet on a throttled RPC sees a network line even with no modal; inside an open modal the plain line
+      // below shows. It never replaces another step's message (e.g. a USDC error).
       if (stale()) return;
-      setError(BALANCE_READ_FAILED_COPY);
+      const raw = errorText(e);
+      reportRpcOutcome(false, /429|rate.?limit|too many|max usage/i.test(raw) ? -32005 : null);
+      setError((cur) => (cur === null || cur === solErrorRef.current || cur === BALANCE_READ_FAILED_COPY ? BALANCE_READ_FAILED_COPY : cur));
     }
 
     if (usdcMintPk) {
