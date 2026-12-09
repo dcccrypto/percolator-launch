@@ -71,6 +71,9 @@ const USDC_THRESHOLD = 1_000_000_000n; // 1,000 USDC (6 decimals) — PERC-808
  *  then the send has landed or never will. */
 const SOL_SERVER_PENDING_MS = 120_000;
 const DISMISSED_KEY = "percolator:faucet-dismissed";
+/** Council ux1209-4038 r2 E: the balance read failed (throttled / exhausted RPC). */
+export const BALANCE_READ_FAILED_COPY =
+  "Couldn't reach Solana to read your balance just now (network trouble). This window checks again by itself; you can also press check again.";
 /** The modal opens on its own only below this wallet USDC balance (a funded wallet is not nagged). */
 export const FUND_MODAL_NAG_USDC = 100;
 
@@ -210,8 +213,13 @@ export function useDevnetFaucet(): DevnetFaucetState {
         }
       }
       setSolDone(bal >= solThreshold || solAirdropPendingRef.current);
+      // A read that works again ends the "couldn't read" line below.
+      setError((e) => (e === BALANCE_READ_FAILED_COPY ? solErrorRef.current : e));
     } catch {
-      // non-fatal
+      // Council ux1209-4038 r2 E: still non-fatal (the modal is not forced open on a hiccup), but no longer silent:
+      // "I've added SOL: check again" and the poll leave a plain line instead of doing nothing visible.
+      if (stale()) return;
+      setError(BALANCE_READ_FAILED_COPY);
     }
 
     if (usdcMintPk) {
