@@ -143,10 +143,22 @@ describe("DepositWithdrawCard: emptied flat account, withdraw view (F7)", () => 
     mocks.useUserAccount.mockReturnValue(empty);
     render(<DepositWithdrawCard slabAddress="test-slab" initialMode="withdraw" />);
     await waitFor(() => expect(screen.getByTestId('withdraw-nothing-left')).toBeInTheDocument());
-    expect(screen.getByTestId('withdraw-nothing-left').textContent).toMatch(/in your wallet/);
+    expect(screen.getByTestId('withdraw-nothing-left').textContent).toMatch(/holds 0 USDC/);
+    // Council ux1209-4038 r1 #1: never says where the money went (it may have been lost, not returned).
+    expect(screen.getByTestId('withdraw-nothing-left').textContent).not.toMatch(/wallet/i);
     expect(screen.queryByText(/Getting Started/i)).toBeNull();
     expect(screen.queryByTestId('withdraw-submit')).toBeNull();
     expect(screen.queryByTestId('withdraw-amount-input')).toBeNull();
+  });
+
+  it("a liquidated / fully lost account (pnl < 0) with an empty wallet is not told its USDC is in the wallet", async () => {
+    mocks.getTokenAccountBalance.mockResolvedValue({ value: { amount: '0', decimals: 6 } });
+    mocks.useUserAccount.mockReturnValue({ ...empty, account: { ...empty.account, pnl: -5_000_000n } });
+    render(<DepositWithdrawCard slabAddress="test-slab" initialMode="withdraw" />);
+    await waitFor(() => expect(screen.getByTestId('withdraw-nothing-left')).toBeInTheDocument());
+    expect(screen.getByTestId('withdraw-nothing-left').textContent).not.toMatch(/wallet/i);
+    // no close-account row in this render, so the line does not point at one
+    expect(screen.getByTestId('withdraw-nothing-left').textContent).not.toMatch(/close the account below/);
   });
 
   it("CONTROL: a funded flat account keeps the Withdraw form", async () => {

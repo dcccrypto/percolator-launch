@@ -335,9 +335,12 @@ export const DepositWithdrawCard: FC<DepositWithdrawCardProps> = ({ slabAddress,
   //  2. says WHY when it cannot (checking / could not check / held / nothing to claim) instead of staying silent.
   const pnlNow = userAccount && !isSentinelValue(userAccount.account.pnl) ? userAccount.account.pnl : 0n;
   const claimFlow = mode === "withdraw" && !hasOpenPosition && capital === 0n && pnlNow > 0n;
-  // ux-1209 F7: a flat account with nothing in it (e.g. right after a close moved the funds back to the wallet). Its
-  // Withdraw view showed an empty form plus "Getting Started"; it now says where the money is. Profit still settling
+  // ux-1209 F7: a flat account with nothing in it (after a close moved the funds back, or after losses). Its Withdraw
+  // view showed an empty form plus "Getting Started"; it now says there is nothing to withdraw. Profit still settling
   // or claimable (pnl > 0) keeps the form: that case has its own lines below.
+  // The close-account row below renders only under these conditions; the empty-account line mentions it only then.
+  const closeRowShown = mode === "withdraw" && !mockMode && !!publicKey && !!slabProgramId && !!userAccount.pubkey &&
+    (() => { const sc = getPortfolioRawSnapshot(makePortfolioScanKey(slabProgramId, slabAddress, publicKey!)); return !!sc && sc.pubkey.equals(userAccount.pubkey!); })();
   const emptiedFlat = !hasOpenPosition && capital === 0n && withdrawable === 0n && !settlingProfitLine && pnlNow <= 0n;
   const claimReason: string | null = !claimFlow || withdrawable > 0n || settlingProfitLine
     ? null
@@ -472,8 +475,11 @@ export const DepositWithdrawCard: FC<DepositWithdrawCardProps> = ({ slabAddress,
 
       {mode === "withdraw" && emptiedFlat ? (
         <p data-testid="withdraw-nothing-left" role="status" className="mb-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-          Nothing left to withdraw: this market account is empty and your {symbol} is in your wallet. Enter a size above to trade
-          again, or close the account below to get its SOL rent back.
+          {/* Council ux1209-4038 r1 #1: facts only. This account may have been emptied by a withdrawal OR by losses /
+              a liquidation, so it never says where the money went (the close flow's own toast says "back in your
+              wallet" when that is what happened). */}
+          Nothing to withdraw: this market account holds 0 {symbol}. Enter a size above to trade again
+          {closeRowShown ? ", or close the account below to get its SOL rent back." : "."}
         </p>
       ) : (
       <>
