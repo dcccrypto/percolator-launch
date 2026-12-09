@@ -59,7 +59,8 @@ describe("bandCatchUpMs uses the band, and the close line says the time", () => 
     const err = new Error(`Transaction simulation failed: Error processing Instruction 2: custom program error: 0x68\nProgram ${ids.wrapper} failed: custom program error: 0x68`);
     const msg = resolveUserMessage(err, { surface: "close", catchUpMs: ms });
     expect(msg.variant).toBe("wait");
-    expect(msg.body).toMatch(/Closing is available in about \d+ minutes?\.$/);
+    expect(msg.body).toMatch(/Closing is available in about \d+ minutes?\./);
+    expect(msg.body).toMatch(/Liquidation protection still applies\.$/);
     expect(msg.body).not.toMatch(/second|few minutes/i);
   });
 });

@@ -96,10 +96,17 @@ export function levGuardTicketClosed(
   return { title: LEV_GUARD_REFUSED_TITLE.age_under_6h, message: LEV_GUARD_TICKET_COPY.newMarket(slotsWait(at > now ? at - now : 1n)) };
 }
 
-/** In-transaction OPEN gate refusals (wrapper 150 / 151). Exits never need the spot proof, so both lines say closing still works. */
+/**
+ * In-transaction spot gate refusals (wrapper 150 / 151). An OPEN that fails the gate says closing still works. A user CLOSE on a
+ * pinned market ALSO needs the proof (LT-1, 150 without it), so the close line never says that; 151 is open-only.
+ */
 export const SPOT_GATE_COPY = {
   /** 150 */
   proofMissing: "Opening is paused on this market: its reference pool could not be checked. Closing still works.",
+  /** 150 on a user close (or a close we would not send without the proof): refresh and retry, never "closing still works". */
+  proofMissingClose: "Couldn't check this close against the market's reference pool. Refreshing and retrying.",
+  /** 104 on a close: appended to the catch-up timing line. */
+  closeCatchingUpPool: "Your close is waiting for the price to catch up to the pool and resumes shortly. Liquidation protection still applies.",
   /** 151 */
   deviation: "Opening is paused for a moment: the pool price moved away from the mark. Try again shortly. Closing still works.",
 } as const;

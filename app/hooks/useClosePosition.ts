@@ -18,7 +18,7 @@ import { effectiveLeg } from "@/lib/limits/effective-quantity";
 import { isPartialLegSendError } from "@/lib/trade-leg-groups";
 import { getLivePriceSnapshot } from "@/lib/priceStore/priceStore";
 import { useSlabState } from "@/components/providers/SlabProvider";
-import { humanizeError, isEngineStaleAtSend, UserFacingError, userFacingMessage, withTransientRetry } from "@/lib/errorMessages";
+import { extractErrorCode, humanizeError, isEngineStaleAtSend, UserFacingError, userFacingMessage, withTransientRetry } from "@/lib/errorMessages";
 import { getLpInventoryState, getMatcherCaps } from "@/lib/matcherCaps";
 import { lpInventoryRoomQ } from "@/lib/limits/lp-inventory-room";
 import { closeCapacityMessage } from "@/lib/marketCapacity";
@@ -37,6 +37,8 @@ import { fmtQ } from "@/lib/limits/format";
 import { decodeMarketEngineView, type MarketEngineView } from "@/lib/limits/decode";
 import { closeRouteFor, isAdlReduceOnly, rebalanceReduceQ } from "@/lib/limits/adl-reduce-only";
 import { closeViaRebalanceReduce } from "@/lib/limits/rebalance-close";
+import { dropSpotProofTail } from "@/lib/v22/spot-gate";
+import { WRAPPER_ERR_V22 } from "@/lib/v22/wrapper-errors";
 import { isReduceOnlyLock21 } from "@/lib/limits/reduce-only-fallback";
 import { pythCrankAccount } from "@/lib/limits/oracle-tail";
 import { findV17Portfolio } from "@/hooks/useTrade";
@@ -694,6 +696,11 @@ export function useClosePosition(slabAddress: string): UseClosePositionReturn {
             } else if (isEngineStaleAtSend(m)) {
               // C1 (feature check): the app's own simulation passed, then the send hit EngineStale (19): the engine clock moved on
               // between the two. Nothing landed, so ONE more send with a freshly built crank prefix and a re-read limit is safe.
+              sig = await sendCloseOnce();
+            } else if (isV17Market && programId && extractErrorCode(m) === WRAPPER_ERR_V22.SpotProofMissing) {
+              // LT-1: 150 = the cached spot proof is stale. Drop it; the rebuilt trade refetches it (and refuses to go tail-less on a
+              // known-pinned market). ONE retry; a second 150 surfaces the close copy.
+              dropSpotProofTail(programId, new PublicKey(slabAddress));
               sig = await sendCloseOnce();
             } else {
               throw tradeErr;

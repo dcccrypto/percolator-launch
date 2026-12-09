@@ -21,6 +21,7 @@ const fail = (code: number) =>
   new Error(`Transaction simulation failed: Error processing Instruction 2: custom program error: 0x${code.toString(16)}\nProgram ${ids.wrapper} failed: custom program error: 0x${code.toString(16)}`);
 
 const MIN = 60_000;
+const CLOSE_POOL = "Your close is waiting for the price to catch up to the pool and resumes shortly. Liquidation protection still applies.";
 const LEAD = "The price is still catching up after a big move.";
 
 describe("the wait, in words", () => {
@@ -83,10 +84,10 @@ describe("estimate from the market: gap over the per-slot cap", () => {
 describe("refusals: 21 (engine) and 104 (band pin)", () => {
   it("104 on a close: with an estimate it says when; without, 'usually a few minutes'", () => {
     const withEst = resolveUserMessage(fail(WRAPPER_ERR_V22.PriceBandPinned), { surface: "close", catchUpMs: 6 * MIN });
-    expect(withEst.body).toBe(`${LEAD} Closing is available in about 6 minutes.`);
+    expect(withEst.body).toBe(`${LEAD} Closing is available in about 6 minutes. ${CLOSE_POOL}`);
     expect(withEst.title).toBe("Close on hold");
     const none = resolveUserMessage(fail(WRAPPER_ERR_V22.PriceBandPinned), { surface: "close" });
-    expect(none.body).toBe(`${LEAD} Closing reopens when it has; this usually takes a few minutes.`);
+    expect(none.body).toBe(`${LEAD} Closing reopens when it has; this usually takes a few minutes. ${CLOSE_POOL}`);
   });
   it("21 on a close", () => {
     expect(resolveUserMessage(fail(21), { surface: "close", catchUpMs: 20_000 }).body).toBe(`${LEAD} Closing is available in under a minute.`);

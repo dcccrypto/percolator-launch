@@ -41,6 +41,8 @@ export type MessageSurface =
 
 export interface MessageContext {
   surface: MessageSurface;
+  /** The failed instruction was a user close/reduce ("close") or an open. Lets a code that reads differently on a close (150) say so from a surface that is not "close". */
+  kind?: "open" | "close";
   /** Selected side, for side-specific lines ("New longs paused"). */
   side?: "long" | "short";
   /** Token symbol of the market ("SOL"), never "SOL-PERP". */

@@ -46,6 +46,8 @@ export function v22WrapperMessage(code: number, ctx: MessageContext & { minPosit
     case V.OracleStaleOpen:
       return m("stale-open", "paused", "New positions paused", BETA_GATE_COPY.staleOpen);
     case V.SpotProofMissing:
+      // LT-1: a user close on a pinned market needs the proof too, so a close never reads "closing still works".
+      if (ctx.surface === "close" || ctx.kind === "close") return m("spot-proof-missing", "wait", "Checking this close", SPOT_GATE_COPY.proofMissingClose);
       return m("spot-proof-missing", "paused", "New positions paused", SPOT_GATE_COPY.proofMissing);
     case V.SpotProofDeviation:
       return m("spot-proof-deviation", "paused", "New positions paused", SPOT_GATE_COPY.deviation);
@@ -65,7 +67,7 @@ export function v22WrapperMessage(code: number, ctx: MessageContext & { minPosit
       // No autoRetry: nothing consumes it for a close, and a pin can last about an hour (band_max_pin_slots), so the line stays
       // calm and short and the honest part sits in Details.
       // QA P-4: 104 refuses only the close the stale pinned price would favour (the other direction is allowed).
-      return m("band-catching-up", "wait", "Close on hold", catchUpAvailableLine(ctx.catchUpMs, "close"), { why: V22_COPY.band.catchingUpWhy });
+      return m("band-catching-up", "wait", "Close on hold", `${catchUpAvailableLine(ctx.catchUpMs, "close")} ${SPOT_GATE_COPY.closeCatchingUpPool}`, { why: V22_COPY.band.catchingUpWhy });
     case V.PriceBandConfigInvalid:
       return m("band-config", "error", "Price protection not valid", "These price-protection settings aren't valid for this market. Adjust them and try again. Nothing was sent.");
     case V.HoldingRentConfigInvalid:

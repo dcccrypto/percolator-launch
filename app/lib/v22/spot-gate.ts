@@ -10,8 +10,11 @@
  * 192..224 quote_mint, flags byte at body 244 (bit 0 = active). Design: jobs-1209/jobgate/DESIGN.md.
  *
  * Latency: callers fetch this IN PARALLEL with `levGuardExists` (Promise.all), so the gate adds no serial RPC round trip.
- * Caching mirrors lev-guard.ts: a hit is kept for the session, a miss (no pin / inactive) for ~20 s, a failed read is never cached.
+ * Caching: a hit is kept 60 s (the pin can be re-pointed), a miss (no pin / inactive) for ~20 s, a failed read is never cached.
+ * A market once seen pinned stays "known pinned" until a read says otherwise: a CLOSE there is never sent without the tail (throws instead).
  */
+import { UserFacingError } from "@/lib/errorMessages";
+import { SPOT_GATE_COPY } from "./lev-guard-copy";
 import { PublicKey, type AccountMeta, type Connection, type TransactionInstruction } from "@solana/web3.js";
 
 export const DEPTH_SOURCE_PIN_LEN = 272;
@@ -61,15 +64,34 @@ export function withSpotProofTail(ix: TransactionInstruction, tail: AccountMeta[
   return ix;
 }
 
-const HIT = new Map<string, AccountMeta[]>();
+const HIT = new Map<string, { tail: AccountMeta[]; at: number }>();
 const MISS = new Map<string, number>();
+/** Markets seen pinned whose pin has not since been read as absent/inactive. Survives HIT expiry and `dropSpotProofTail`. */
+const KNOWN_PINNED = new Set<string>();
 export const SPOT_PIN_MISS_TTL_MS = 20_000;
+export const SPOT_PIN_HIT_TTL_MS = 60_000;
+
+/** A close on a known-pinned market could not get its proof tail. Its message is the user-facing close copy. */
+export class SpotProofUnavailableError extends UserFacingError {
+  constructor() {
+    super(SPOT_GATE_COPY.proofMissingClose);
+    this.name = "SpotProofUnavailableError";
+  }
+}
 const key = (programId: PublicKey, market: PublicKey): string => `${programId.toBase58()}:${market.toBase58()}`;
 
 /** Test hook: forget everything cached. */
 export function resetSpotGateCache(): void {
   HIT.clear();
   MISS.clear();
+  KNOWN_PINNED.clear();
+}
+
+/** Forget one market's cached entry (a 150 says the cached proof is stale). It stays "known pinned" so a close still refuses to go without the tail. */
+export function dropSpotProofTail(programId: PublicKey, market: PublicKey): void {
+  const k = key(programId, market);
+  HIT.delete(k);
+  MISS.delete(k);
 }
 
 /**
@@ -81,27 +103,39 @@ export async function fetchSpotProofTail(
   programId: PublicKey,
   market: PublicKey,
   now: () => number = Date.now,
+  opts: { forClose?: boolean } = {},
 ): Promise<AccountMeta[] | null> {
   const k = key(programId, market);
   const hit = HIT.get(k);
-  if (hit) return hit;
+  if (hit && now() - hit.at < SPOT_PIN_HIT_TTL_MS) return hit.tail;
+  if (hit) HIT.delete(k);
   const missAt = MISS.get(k);
   if (missAt !== undefined && now() - missAt < SPOT_PIN_MISS_TTL_MS) return null;
+  // A close on a market known to be pinned is never sent tail-less: an unreadable pin refuses it (user-facing close copy).
+  const unreadable = (): null => {
+    if (opts.forClose && KNOWN_PINNED.has(k)) throw new SpotProofUnavailableError();
+    return null;
+  };
   let pda: PublicKey;
   try {
     pda = depthSourcePda(programId, market);
   } catch {
-    return null;
+    return unreadable();
   }
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const tail = decodeSpotProofTail(await connection.getAccountInfo(pda, "confirmed"), programId, pda);
-      if (tail) HIT.set(k, tail);
-      else MISS.set(k, now());
+      if (tail) {
+        HIT.set(k, { tail, at: now() });
+        KNOWN_PINNED.add(k);
+      } else {
+        MISS.set(k, now());
+        KNOWN_PINNED.delete(k);
+      }
       return tail;
     } catch {
       // retry once, then fall through to the uncached null
     }
   }
-  return null;
+  return unreadable();
 }

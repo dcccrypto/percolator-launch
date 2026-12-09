@@ -592,7 +592,7 @@ export function useTrade(slabAddress: string) {
         // v2.2 OPEN gate: the spot proof of an ACTIVE depth-source pin, fetched in PARALLEL with the guard check (no extra round trip).
         const [levGuard, spotProofTail] =
           isDevnetV22Enabled() && isV17Market
-            ? await Promise.all([levGuardExists(connection, programId, slabPk), fetchSpotProofTail(connection, programId, slabPk)])
+            ? await Promise.all([levGuardExists(connection, programId, slabPk), fetchSpotProofTail(connection, programId, slabPk, Date.now, { forClose: !!params.exit })])
             : [false, null];
         const tradeIxParams = {
           levGuard,

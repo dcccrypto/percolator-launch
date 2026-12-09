@@ -93,3 +93,43 @@ describe("closeViaRebalanceReduce spot-proof tail", () => {
     });
   });
 });
+
+describe("closeViaRebalanceReduce: 150 drops the cached pin, refetches, retries once with the NEW keys", () => {
+  it("re-pinned pool: the retry carries the new tail; a second 150 is not retried again", async () => {
+    const poolB = k();
+    const infoB = pinInfo();
+    poolB.toBuffer().copy(infoB.data, 16 + 64);
+    sendTxMock.mockRejectedValueOnce(new Error('Transaction simulation failed: {"InstructionError":[1,{"Custom":150}]}'));
+    sendTxMock.mockResolvedValueOnce("sig1");
+    const gai = vi.fn();
+    const p = params(gai);
+    let pinReads = 0;
+    gai.mockImplementation(async (key: PublicKey) => {
+      if (!key.equals(pin)) return null;
+      return pinReads++ === 0 ? pinInfo() : infoB;
+    });
+    await closeViaRebalanceReduce(p).catch(() => undefined);
+    expect(sendTxMock).toHaveBeenCalledTimes(2);
+    const first = (sendTxMock.mock.calls[0]![0] as { instructions: TransactionInstruction[] }).instructions.at(-1)!;
+    const second = (sendTxMock.mock.calls[1]![0] as { instructions: TransactionInstruction[] }).instructions.at(-1)!;
+    expect(first.keys[3]!.pubkey.equals(pool)).toBe(true);
+    expect(second.keys[3]!.pubkey.equals(poolB)).toBe(true);
+  });
+  it("only one retry: a second 150 propagates", async () => {
+    const gai = vi.fn(async (key: PublicKey) => (key.equals(pin) ? pinInfo() : null));
+    sendTxMock.mockRejectedValue(new Error('Transaction simulation failed: {"InstructionError":[1,{"Custom":150}]}'));
+    await expect(closeViaRebalanceReduce(params(gai))).rejects.toThrow(/150/);
+    expect(sendTxMock).toHaveBeenCalledTimes(2);
+  });
+  it("pin known, refetch fails after a 150: the close copy surfaces and no second tx is sent", async () => {
+    let pinReads = 0;
+    const gai = vi.fn(async (key: PublicKey) => {
+      if (!key.equals(pin)) return null;
+      if (pinReads++ === 0) return pinInfo();
+      throw new Error("rpc down");
+    });
+    sendTxMock.mockRejectedValueOnce(new Error('Transaction simulation failed: {"InstructionError":[1,{"Custom":150}]}'));
+    await expect(closeViaRebalanceReduce(params(gai))).rejects.toThrow(/reference pool/);
+    expect(sendTxMock).toHaveBeenCalledTimes(1);
+  });
+});

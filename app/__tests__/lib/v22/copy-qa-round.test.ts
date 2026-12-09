@@ -158,8 +158,8 @@ describe("items 5 + 9: plain messages for 28, 29, 93, stake 29, a bare 9 and 104
   it("104 is ONE string, titled 'Close on hold', in the structured and plain paths", () => {
     const m = resolveUserMessage(fail(104), { surface: "close" });
     expect(m.title).toBe("Close on hold");
-    expect(m.body).toBe(V22_COPY.band.catchingUp);
-    expect(V22_ERROR_CODE_MAP[104]).toBe(V22_COPY.band.catchingUp);
+    expect(m.body).toBe(`${V22_COPY.band.catchingUp} Your close is waiting for the price to catch up to the pool and resumes shortly. Liquidation protection still applies.`);
+    expect(V22_ERROR_CODE_MAP[104]).toBe(m.body);
     expect(humanizeError(raw(104))).toBe(m.body);
     expect(m.body).toMatch(/^The price is still catching up after a big move/);
     expect(PERCOLATOR_ERRORS_V22[104].hint).not.toMatch(/seconds/); // the vendored SDK table (upstream wording, details only) promises no seconds

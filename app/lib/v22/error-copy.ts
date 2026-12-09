@@ -19,7 +19,7 @@ export const V22_ERROR_CODE_MAP: Record<number, string> = {
   [WRAPPER_ERR_V22.BetaReduceOnly]: BETA_GATE_COPY.reduceOnly,
   [WRAPPER_ERR_V22.BetaGateInvalid]: BETA_GATE_COPY.gateInvalid,
   [WRAPPER_ERR_V22.BetaAdminOnly]: BETA_GATE_COPY.adminOnly,
-  [WRAPPER_ERR_V22.PriceBandPinned]: V22_COPY.band.catchingUp,
+  [WRAPPER_ERR_V22.PriceBandPinned]: `${V22_COPY.band.catchingUp} ${SPOT_GATE_COPY.closeCatchingUpPool}`,
   [WRAPPER_ERR_V22.PriceBandConfigInvalid]: "These price-protection settings aren't valid for this market. Adjust them and try again.",
   [WRAPPER_ERR_V22.HoldingRentConfigInvalid]: "This holding-fee setting isn't valid. Adjust it and try again.",
   [WRAPPER_ERR_V22.BondTrancheImpaired]: V22_COPY.bond.impaired,

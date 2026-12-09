@@ -13,12 +13,13 @@ import { computeBudgetPrefix, parseCustomInstructionError } from "@/lib/self-hea
 import { adlExitCandidates, chooseAdlExit, resetPendingSides, type AdlExitDeps, type AdlExitRoute } from "./adl-exit-plan";
 import { COPY } from "./copy";
 import { sendTx } from "@/lib/tx";
-import { fetchSpotProofTail, withSpotProofTail } from "@/lib/v22/spot-gate";
+import { dropSpotProofTail, fetchSpotProofTail, withSpotProofTail } from "@/lib/v22/spot-gate";
 import { fetchPortfolioIdentity } from "@/lib/v18-wire";
 import { buildRebalanceCloseIxs } from "./rebalance-ixs";
 import { measureFill } from "./fill-check";
 import { decodeMarketEngineView, signedPositionForAsset } from "./decode";
 import { extractErrorCode } from "@/lib/errorMessages";
+import { WRAPPER_ERR_V22 } from "@/lib/v22/wrapper-errors";
 import type { FillResult } from "./fill-result";
 
 export { buildRebalanceCloseIxs };
@@ -77,45 +78,60 @@ export async function closeViaRebalanceReduce(
   const [id, info, spotTail] = await Promise.all([
     fetchPortfolioIdentity(p.connection, p.portfolio),
     p.connection.getAccountInfo(p.market, "confirmed").catch(() => null),
-    fetchSpotProofTail(p.connection, p.programId, p.market),
+    fetchSpotProofTail(p.connection, p.programId, p.market, Date.now, { forClose: true }),
   ]);
-  const plain = buildRebalanceCloseIxs({ ...p, portfolioId: id.portfolioId, positionEpoch: id.positionEpoch });
-  const tag44 = plain[plain.length - 1];
-  const crank = plain[0];
-  // LT-1: on a pinned market the close carries the spot proof after its 3 fixed accounts (mutates tag44 in place, so the ADL
-  // candidates built from it carry it too). No pin => untouched.
-  if (tag44) withSpotProofTail(tag44, spotTail);
-  // B10: only when a side is ResetPending can the plain exit be trapped (18/22 at the 44).
-  const view = info ? decodeMarketEngineView(new Uint8Array(info.data), p.assetIndex ?? 0) : null;
-  const sides = view ? resetPendingSides(view.modeLong, view.modeShort) : [];
-  let instructions = plain;
-  let route: AdlExitRoute = "tag44";
-  if (sides.length > 0 && tag44 && crank) {
-    const deps = depsOverride ?? connectionAdlExitDeps(p.connection, p.owner, p.portfolio, p.assetIndex ?? 0, p.marketId);
-    const r = await chooseAdlExit({
-      programId: p.programId,
-      plain,
-      tag44,
-      candidates: adlExitCandidates({ programId: p.programId, market: p.market, assetIndex: p.assetIndex ?? 0, crank, tag44, finalizeSides: sides }),
-      deps,
-    }).catch(() => ({ choice: null, trapped: false }));
-    if (r.choice) {
-      instructions = r.choice.instructions;
-      route = r.choice.route;
-    } else if (r.trapped) {
-      throw new Error(COPY.adlExitTrapped);
+  const prepare = async (spotTail: Awaited<ReturnType<typeof fetchSpotProofTail>>) => {
+    const plain = buildRebalanceCloseIxs({ ...p, portfolioId: id.portfolioId, positionEpoch: id.positionEpoch });
+    const tag44 = plain[plain.length - 1];
+    const crank = plain[0];
+    // LT-1: on a pinned market the close carries the spot proof after its 3 fixed accounts (mutates tag44 in place, so the ADL
+    // candidates built from it carry it too). No pin => untouched.
+    if (tag44) withSpotProofTail(tag44, spotTail);
+    // B10: only when a side is ResetPending can the plain exit be trapped (18/22 at the 44).
+    const view = info ? decodeMarketEngineView(new Uint8Array(info.data), p.assetIndex ?? 0) : null;
+    const sides = view ? resetPendingSides(view.modeLong, view.modeShort) : [];
+    let instructions = plain;
+    let route: AdlExitRoute = "tag44";
+    if (sides.length > 0 && tag44 && crank) {
+      const deps = depsOverride ?? connectionAdlExitDeps(p.connection, p.owner, p.portfolio, p.assetIndex ?? 0, p.marketId);
+      const r = await chooseAdlExit({
+        programId: p.programId,
+        plain,
+        tag44,
+        candidates: adlExitCandidates({ programId: p.programId, market: p.market, assetIndex: p.assetIndex ?? 0, crank, tag44, finalizeSides: sides }),
+        deps,
+      }).catch(() => ({ choice: null, trapped: false }));
+      if (r.choice) {
+        instructions = r.choice.instructions;
+        route = r.choice.route;
+      } else if (r.trapped) {
+        throw new Error(COPY.adlExitTrapped);
+      }
     }
-  }
-  let signature: string;
-  try {
-    signature = await sendTx({
+    return { instructions, route };
+  };
+  let { instructions, route } = await prepare(spotTail);
+  const send = (ixs: typeof instructions) =>
+    sendTx({
       connection: p.connection,
       wallet: p.wallet,
-      instructions,
+      instructions: ixs,
       // [crank, (45...), 44]: sized from simulation, capped at one leg's 400k.
       computeUnitsFromSim: { cap: tradeCuCap(1) },
       selfHeal: { programId: p.programId, market: p.market },
     });
+  let signature: string;
+  try {
+    try {
+      signature = await send(instructions);
+    } catch (e0) {
+      // 150 = the proof was missing or stale (the pin was re-pointed): drop the cached tail, refetch it and retry ONCE with the new keys.
+      if (extractErrorCode(errorText(e0)) !== WRAPPER_ERR_V22.SpotProofMissing) throw e0;
+      dropSpotProofTail(p.programId, p.market);
+      const fresh = await fetchSpotProofTail(p.connection, p.programId, p.market, Date.now, { forClose: true });
+      ({ instructions, route } = await prepare(fresh));
+      signature = await send(instructions);
+    }
   } catch (e) {
     // Race seen in the #519 scenario: another holder's unilateral close ADLs the matching
     // opposite OI and flattens THIS position before our tx lands => Custom(18). If a fresh read
