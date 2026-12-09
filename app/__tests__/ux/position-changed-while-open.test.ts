@@ -26,6 +26,13 @@ describe("usePositionChangedWhileOpen (F10)", () => {
     h2.rerender({ size: 0n, open: true });
     expect(h2.result.current).toBe(false);
   });
+  it("council r2 C: an account that finishes loading after the sheet opened (null -> existing 5n) is not a fill", () => {
+    const { result, rerender } = renderHook(({ size, open, ready }) => usePositionChangedWhileOpen(size, open, ready), { initialProps: { size: null as bigint | null, open: true, ready: false } });
+    rerender({ size: 5n, open: true, ready: true });
+    expect(result.current).toBe(false);
+    rerender({ size: 8n, open: true, ready: true });
+    expect(result.current).toBe(true); // a real change after it loaded
+  });
   it("no account yet (null) then an account with a position counts as a change", () => {
     const { result, rerender } = renderHook(({ size, open }) => usePositionChangedWhileOpen(size, open), { initialProps: { size: null as bigint | null, open: true } });
     rerender({ size: 10n, open: true });

@@ -28,7 +28,7 @@ import TradingPageLoading from "./loading";
 import { ADMIN_BURN_COPY, creatorAdminBurned } from "@/lib/admin-burn-copy";
 import { ResolvedClaimPanel } from "@/components/trade/ResolvedClaimPanel";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
-import { useUserAccount } from "@/hooks/useUserAccount";
+import { useUserAccount, useUserAccountScanPending } from "@/hooks/useUserAccount";
 import { usePositionChangedWhileOpen } from "@/hooks/usePositionChangedWhileOpen";
 import { isMultiAssetMarket } from "@/lib/v22/market-cap";
 import { fetchMarketsList, listedMarketRows } from "@/lib/markets-list-client";
@@ -170,7 +170,8 @@ function MobileOrderSheet({ slab }: { slab: string }) {
   // in this market changes while the sheet is open, the sheet header offers "View position" (closes the sheet and
   // scrolls to the row). Not an auto-close: the fill line in the ticket is what the trader reads first.
   const positionSize = useUserAccount()?.account.positionSize ?? null;
-  const filledWhileOpen = usePositionChangedWhileOpen(positionSize, open);
+  const accountScanPending = useUserAccountScanPending();
+  const filledWhileOpen = usePositionChangedWhileOpen(positionSize, open, !accountScanPending);
   // UX WP-3 (§4.2): the collapsed bar names a blocked ticket ("Trade · Close-only").
   const ticketRow = useTicketRow(slab);
   const ticketRowLabel = ticketRowShortLabel(ticketRow);
