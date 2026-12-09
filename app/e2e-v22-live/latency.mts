@@ -54,12 +54,14 @@ try {
     await page.getByTestId("trade-leverage-preset").filter({ hasText: new RegExp(`^${lev}$`) }).click().catch(() => {});
     await page.waitForTimeout(1200); // quotes for the new size
     const submit = page.getByTestId("trade-submit");
+    for (let w = 0; w < 40 && (await submit.isDisabled()); w++) await page.waitForTimeout(500); // quotes / room / settle, up to 20 s
     if (await submit.isDisabled()) {
       s.note(`#${i} submit disabled: ${(await submit.textContent())?.trim()}`);
       await page.waitForTimeout(5000);
       continue;
     }
     const nSig0 = s.log.length;
+    const nEv0 = s.events.length;
     await submit.click();
     const confirm = page.getByTestId("trade-confirm");
     if (await confirm.isVisible({ timeout: 5000 }).catch(() => false)) await confirm.click();
@@ -86,7 +88,9 @@ try {
     const methods: Record<string, number> = {};
     for (const r of pre) methods[r.method] = (methods[r.method] ?? 0) + 1;
     const ok = landed.length > 0 && landed.every((x) => x.landed && !x.err) && st.confirmed !== undefined;
-    const row = { i, side, ok, stages: st, preWalletRpc: pre.length, preWalletMethods: methods, sigs: landed.map((x) => ({ landed: x.landed, err: x.err ?? null })), err: ok ? undefined : errText };
+    // RPC answers refused for rate (the proxy's -32429 / HTTP 429) during this order: throttling is reported, not hidden.
+    const rateLimited = s.events.slice(nEv0).filter((e) => /-32429|\b429\b|rate.?limit/i.test(e)).length;
+    const row = { i, side, ok, stages: st, preWalletRpc: pre.length, preWalletMethods: methods, rateLimited, sigs: landed.map((x) => ({ landed: x.landed, err: x.err ?? null })), err: ok ? undefined : errText };
     results.push(row);
     fs.appendFileSync(outLines, JSON.stringify(row) + "\n");
     s.note(`#${i} ${side} ok=${ok} confirm->wallet ${(st["wallet-open"] ?? NaN) - (st.confirm ?? NaN)} ms, click->confirmed ${st.confirmed} ms, ->position ${st["position-shown"]} ms, ->ready ${st.ready} ms, preRPC ${pre.length}`);
