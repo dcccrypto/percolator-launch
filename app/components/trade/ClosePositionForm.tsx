@@ -164,6 +164,9 @@ function abs(n: bigint): bigint {
 
 const PRESETS = [25, 50, 75, 100];
 
+/** ux-1209 F13: how long the close preview waits for a spread quote before showing the net "excl. spread". */
+export const SPREAD_WAIT_MS = 4_000;
+
 export const ClosePositionForm: FC<ClosePositionFormProps> = ({
   positionSize,
   entryPrice,
@@ -225,6 +228,18 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
   const currentPrice = useStored ? settleMarkE6 : liveCurrentPrice;
   const priceUsd = useStored ? Number(settleMarkE6) / 1e6 : livePriceUsd;
 
+  // ux-1209 F13: a spread quoter that answers null without flagging itself unavailable left "Est. result if closed now: --"
+  // up for the whole dialog, while the spread row already read "Not available before the trade". After a short wait the
+  // net is shown the way an unavailable quoter's is: from the base-fee close estimate, labelled "excl. spread", never green.
+  const [spreadGaveUp, setSpreadGaveUp] = useState(false);
+  const spreadPending = spreadEstimateFor != null && spreadEstimateFor.unavailable !== true && absPosition > 0n &&
+    spreadEstimateFor(percent >= 100 ? absPosition : (absPosition * BigInt(percent)) / 100n, !isLong, true) === null;
+  useEffect(() => {
+    if (!spreadPending) { setSpreadGaveUp(false); return; }
+    const t = setTimeout(() => setSpreadGaveUp(true), SPREAD_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [spreadPending]);
+
   const preview = useMemo(() => {
     const closeAbs = percent >= 100 ? absPosition : (absPosition * BigInt(percent)) / 100n;
     const remainingAbs = absPosition - closeAbs;
@@ -269,7 +284,7 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
     // A quoter that failed or is unavailable will never answer: show the net from the base-fee close estimate, labelled "excl. spread"
     // (never green: the spread could still turn it into a loss), instead of waiting forever.
     const spreadMissing = spreadEstimateFor != null && spread === null;
-    const spreadUnavailable = spreadMissing && spreadEstimateFor?.unavailable === true;
+    const spreadUnavailable = spreadMissing && (spreadEstimateFor?.unavailable === true || spreadGaveUp);
     const feeLoading = spreadMissing && !spreadUnavailable;
     // r9 live verification: the realised trade result (the post-close "Trade result" and the chain) also carries the BASE fee paid when the
     // closed part was opened (the fill Entry holds the spread, not the base fee). Leaving it out let a trade that loses overall read green
@@ -289,7 +304,7 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
     const netResult = entryPrice > 0n && !feeLoading && !fundingWait ? pnl - closeFee - openFee - busyOpenFee - fundingShare : null;
 
     return { closeAbs, remainingAbs, pnl, pnlUsd, closeFee, openFee, busyOpenFee, fundingShare, netExclFunding, netExclHolding, netExclBusy, netResult, feeLoading, fundingWait, netExclSpread: spreadUnavailable, feeEstimated, balanceAfter, spread };
-  }, [percent, absPosition, isLong, entryPrice, riskEntryPrice, currentPrice, capital, priceUsd, tradingFeeBps, closeFeeBpsFor, spreadEstimateFor, decimals, busyOpenFeeAtoms, busyFeeMayApply, fundingPaidAtoms, fundingLoading, holdingFeeExcluded]);
+  }, [percent, absPosition, isLong, entryPrice, riskEntryPrice, currentPrice, capital, priceUsd, tradingFeeBps, closeFeeBpsFor, spreadEstimateFor, decimals, busyOpenFeeAtoms, busyFeeMayApply, fundingPaidAtoms, fundingLoading, holdingFeeExcluded, spreadGaveUp]);
 
   // #2660: 0n = unknown entry (see the prop doc) — never a confident zero PnL.
   const entryKnown = entryPrice > 0n;
