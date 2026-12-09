@@ -138,7 +138,7 @@ describe("useClosePosition — a FULL close moves the freed USDC back to the wal
     expect(r?.signature).toBe("close-sig");
     await vi.waitFor(() => expect(mocks.withdraw).toHaveBeenCalledTimes(1), { timeout: 3000 });
     expect(mocks.withdraw).toHaveBeenCalledWith({ userIdx: 7, amount: 487_250_000n });
-    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.stringMatching(/back in your wallet/), "success"));
+    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.stringMatching(/back in your wallet/), "success", { replaces: "close-sweep" }));
   });
 
   it("Move flow: skipSweep closes without the background withdraw (the Move withdraw step owns it)", async () => {
@@ -164,7 +164,7 @@ describe("useClosePosition — a FULL close moves the freed USDC back to the wal
     await act(async () => { r = await result.current.closePosition(100); });
     expect(r?.signature).toBe("close-sig");
     expect(result.current.error).toBeNull();
-    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.stringMatching(/stays on this market/), "info"), { timeout: 3000 });
+    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.stringMatching(/stays on this market/), "info", { replaces: "close-sweep" }), { timeout: 3000 });
   });
 
   it("every successful close says so: a full close and a requested partial close each toast once", async () => {

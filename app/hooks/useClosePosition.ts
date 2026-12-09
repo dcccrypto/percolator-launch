@@ -795,13 +795,14 @@ export function useClosePosition(slabAddress: string): UseClosePositionReturn {
             }).catch(() => null);
             if (amount === null) return;
             const label = `${formatTokenAmount(amount, decimals, 2)} USDC`;
-            toast(SWEEP_COPY.prompt(label), "info");
+            // ux-1209 F8: the result below replaces exactly this prompt (no stacked, stale "approve once more").
+            toast(SWEEP_COPY.prompt(label), "info", { key: "close-sweep" });
             try {
               // Sweep the account that was just closed, never "the" wallet portfolio.
               await withdraw({ userIdx, amount, ...(targetPk && { portfolioPk: targetPk, strictPortfolio: true }) });
-              toast(SWEEP_COPY.done(label), "success");
+              toast(SWEEP_COPY.done(label), "success", { replaces: "close-sweep" });
             } catch {
-              toast(SWEEP_COPY.kept(label), "info");
+              toast(SWEEP_COPY.kept(label), "info", { replaces: "close-sweep" });
             }
             invalidatePortfolio();
           })();

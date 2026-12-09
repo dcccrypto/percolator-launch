@@ -1,31 +1,39 @@
 /**
- * ux-1209 F8: after a close, three toasts ("Position closed…", "Approve once more to move … back", "… is back in your
- * wallet") stacked over the order ticket. A success now retires the pending "next step" info notices,
- * and at most 3 toasts show.
+ * ux-1209 F8 + council ux1209-4038 r1 #3: after a close, the sweep's "Approve once more to move … back" prompt is
+ * replaced by its own result; nothing else is retired; at most 3 toasts, but an error is never pushed out.
  */
 import { describe, it, expect } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { ToastProvider, useToast } from "@/hooks/useToast";
+import { ToastProvider, useToast, useToastContext } from "@/hooks/useToast";
 
 const wrapper = ({ children }: { children: ReactNode }) => <ToastProvider>{children}</ToastProvider>;
+const useBoth = () => ({ ...useToast(), ctx: useToastContext() });
 
 describe("toast stacking (F8)", () => {
-  it("a success retires the info notice it answers", () => {
-    const { result } = renderHook(() => useToast(), { wrapper });
-    act(() => result.current.toast("Position closed.", "success"));
-    act(() => result.current.toast("Approve once more to move 99.78 USDC back to your wallet.", "info"));
-    act(() => result.current.toast("99.78 USDC is back in your wallet.", "success"));
-    expect(result.current.toasts.map((t) => t.type)).toEqual(["success", "success"]);
+  it("the sweep result replaces exactly its prompt", () => {
+    const { result } = renderHook(useBoth, { wrapper });
+    act(() => result.current.ctx.toast("Position closed.", "success"));
+    act(() => result.current.ctx.toast("Approve once more to move 99.78 USDC back to your wallet.", "info", { key: "close-sweep" }));
+    act(() => result.current.ctx.toast("99.78 USDC is back in your wallet.", "success", { replaces: "close-sweep" }));
+    expect(result.current.toasts.map((t) => t.message)).toEqual(["Position closed.", "99.78 USDC is back in your wallet."]);
   });
-  it("keeps at most 3", () => {
-    const { result } = renderHook(() => useToast(), { wrapper });
+  it("a success does NOT retire an unrelated info (partial close: the rest is still open)", () => {
+    const { result } = renderHook(useBoth, { wrapper });
+    act(() => result.current.toast("Closed 0.2 of 0.32 SOL; the rest of your position is still open.", "info"));
+    act(() => result.current.toast("Copied", "success"));
+    expect(result.current.toasts.map((t) => t.type)).toEqual(["info", "success"]);
+  });
+  it("keeps at most 3, dropping the oldest non-error", () => {
+    const { result } = renderHook(useBoth, { wrapper });
     for (let i = 0; i < 5; i++) act(() => result.current.toast(`m${i}`, "warning"));
     expect(result.current.toasts.map((t) => t.message)).toEqual(["m2", "m3", "m4"]);
   });
-  it("CONTROL: an info toast alone stays", () => {
-    const { result } = renderHook(() => useToast(), { wrapper });
-    act(() => result.current.toast("Copied", "info"));
-    expect(result.current.toasts).toHaveLength(1);
+  it("an error is never pushed out by newer toasts", () => {
+    const { result } = renderHook(useBoth, { wrapper });
+    act(() => result.current.toast("Couldn't reach Solana. Nothing was sent.", "error"));
+    for (let i = 0; i < 4; i++) act(() => result.current.toast(`m${i}`, "success"));
+    expect(result.current.toasts.some((t) => t.type === "error")).toBe(true);
+    expect(result.current.toasts).toHaveLength(3);
   });
 });
