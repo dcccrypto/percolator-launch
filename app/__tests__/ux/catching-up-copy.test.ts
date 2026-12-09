@@ -7,9 +7,9 @@ import { PRICE_CATCHING_UP } from "@/lib/limits/price-stall";
 import { marketHeaderStatus } from "@/lib/market-header-status";
 
 describe("catching-up copy (F9)", () => {
-  it("says what is happening, roughly how long, and that the ticket unlocks by itself", () => {
+  it("says what is happening and that the ticket unlocks by itself", () => {
     expect(PRICE_CATCHING_UP.body).toMatch(/catching up/i);
-    expect(PRICE_CATCHING_UP.body).toMatch(/a minute or two/);
+    expect(PRICE_CATCHING_UP.body).not.toMatch(/minute|seconds?|usually/i); // no duration promise (market-health-p0-honesty)
     expect(PRICE_CATCHING_UP.body).toMatch(/unlock by themselves/);
     expect(PRICE_CATCHING_UP.body).toMatch(/no need to refresh/i);
   });
