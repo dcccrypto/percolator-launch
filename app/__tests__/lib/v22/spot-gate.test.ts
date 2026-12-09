@@ -194,3 +194,17 @@ describe("errors 150 / 151", () => {
     expect(SPOT_GATE_COPY.deviation).toMatch(/moved away from the mark/);
   });
 });
+
+describe("shouldAppendSpotProof: RebalanceReduce (tag 44) is a user close and carries the proof", () => {
+  const tail = [ro(pool), ro(baseVault), ro(quoteVault), ro(pin)];
+  it("true for tag 44 with a tail, false without (null / undefined / empty)", () => {
+    expect(shouldAppendSpotProof(tail, Uint8Array.of(44))).toBe(true);
+    expect(shouldAppendSpotProof(null, Uint8Array.of(44))).toBe(false);
+    expect(shouldAppendSpotProof(undefined, Uint8Array.of(44))).toBe(false);
+    expect(shouldAppendSpotProof([], Uint8Array.of(44))).toBe(false);
+  });
+  it("other tags stay false (e.g. 45, 0)", () => {
+    expect(shouldAppendSpotProof(tail, Uint8Array.of(45))).toBe(false);
+    expect(shouldAppendSpotProof(tail, Uint8Array.of(0))).toBe(false);
+  });
+});

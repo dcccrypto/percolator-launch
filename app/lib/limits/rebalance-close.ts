@@ -13,6 +13,7 @@ import { computeBudgetPrefix, parseCustomInstructionError } from "@/lib/self-hea
 import { adlExitCandidates, chooseAdlExit, resetPendingSides, type AdlExitDeps, type AdlExitRoute } from "./adl-exit-plan";
 import { COPY } from "./copy";
 import { sendTx } from "@/lib/tx";
+import { fetchSpotProofTail, withSpotProofTail } from "@/lib/v22/spot-gate";
 import { fetchPortfolioIdentity } from "@/lib/v18-wire";
 import { buildRebalanceCloseIxs } from "./rebalance-ixs";
 import { measureFill } from "./fill-check";
@@ -72,12 +73,19 @@ export async function closeViaRebalanceReduce(
   p: RebalanceCloseParams,
   depsOverride?: AdlExitDeps,
 ): Promise<{ signature: string | null; fill: FillResult; route: AdlExitRoute }> {
-  const id = await fetchPortfolioIdentity(p.connection, p.portfolio);
+  // One round trip: identity, the market read (B10) and the spot-proof pin lookup are independent.
+  const [id, info, spotTail] = await Promise.all([
+    fetchPortfolioIdentity(p.connection, p.portfolio),
+    p.connection.getAccountInfo(p.market, "confirmed").catch(() => null),
+    fetchSpotProofTail(p.connection, p.programId, p.market),
+  ]);
   const plain = buildRebalanceCloseIxs({ ...p, portfolioId: id.portfolioId, positionEpoch: id.positionEpoch });
   const tag44 = plain[plain.length - 1];
   const crank = plain[0];
+  // LT-1: on a pinned market the close carries the spot proof after its 3 fixed accounts (mutates tag44 in place, so the ADL
+  // candidates built from it carry it too). No pin => untouched.
+  if (tag44) withSpotProofTail(tag44, spotTail);
   // B10: only when a side is ResetPending can the plain exit be trapped (18/22 at the 44).
-  const info = await p.connection.getAccountInfo(p.market, "confirmed").catch(() => null);
   const view = info ? decodeMarketEngineView(new Uint8Array(info.data), p.assetIndex ?? 0) : null;
   const sides = view ? resetPendingSides(view.modeLong, view.modeShort) : [];
   let instructions = plain;

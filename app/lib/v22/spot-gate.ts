@@ -3,7 +3,8 @@
  * every TradeCpi (tag 10) / EvictAndTradeCpi (tag 119) carries a trailing READ-ONLY spot proof:
  *   [pool, baseVault, quoteVault, Pyth SOL/USD push feed (only when quote_mint is WSOL), depthSourcePda]
  * inserted BEFORE the LevGuard account (`withLevGuardTail` runs after `withSpotProofTail`, so the guard stays LAST).
- * Without it an OPEN fails Custom(150); a pool spot more than 50 bps from the mark fails Custom(151). Exits never need it.
+ * Without it an OPEN fails Custom(150); a pool spot more than 50 bps from the mark fails Custom(151). A user-chosen CLOSE (the owner-signed
+ * RebalanceReduce, tag 44, accounts [owner, market, portfolio, ...tail]) needs the proof too (150 without it).
  *
  * Pin layout (16-byte header + 256-byte body = 272 B, owned by the wrapper): body 64..96 pool, 96..128 base_vault, 128..160 quote_vault,
  * 192..224 quote_mint, flags byte at body 244 (bit 0 = active). Design: jobs-1209/jobgate/DESIGN.md.
@@ -43,11 +44,14 @@ export function decodeSpotProofTail(
   return tail;
 }
 
-/** Append the proof only to a TradeCpi / EvictAndTradeCpi and only when a tail exists. Pure; the single "append or not" rule. */
+/**
+ * Append the proof only to a user-chosen OPEN/CLOSE that the wrapper gates (TradeCpi 10, EvictAndTradeCpi 119, RebalanceReduce 44)
+ * and only when a tail exists. Pure; the single "append or not" rule. RebalanceReduce has no LevGuard, so the tail is last.
+ */
 export function shouldAppendSpotProof(tail: AccountMeta[] | null | undefined, ixData: Uint8Array): boolean {
   if (!tail || tail.length === 0) return false;
   const tag = ixData[0];
-  return tag === 10 || tag === 119;
+  return tag === 10 || tag === 119 || tag === 44;
 }
 
 /** Insert the tail at the END of the keys. Call BEFORE `withLevGuardTail` so the guard stays last. Otherwise returns `ix` untouched. */
