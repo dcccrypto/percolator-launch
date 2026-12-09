@@ -1666,6 +1666,13 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
             }}
             canContinue={step1CanAdvance}
             duplicateMarkets={duplicateCheck.duplicates}
+            poolStatus={
+              quickLaunch.oracleResolving
+                ? { state: "checking" }
+                : registrable
+                  ? { state: "found" }
+                  : { state: "none", reason: notRegistrableReason }
+            }
           />
         )}
 
