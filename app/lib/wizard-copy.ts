@@ -30,7 +30,14 @@ export const WIZARD_STEP_COPY = {
   ready: "Ready to trade",
 } as const;
 
-export const WIZARD_PREFLIGHT = (sol: string) => `≈ ${sol} SOL · 1 approval · about a minute`;
+/**
+ * The create page's one-line cost. ux-1209 F5: it named only SOL while step 2 then asked for a 3,100 USDC seed
+ * (liquidity + insurance + trader payout reserve at the defaults). On devnet the launch mints that test USDC itself.
+ */
+export const WIZARD_PREFLIGHT = (sol: string, opts: { devnet: boolean } = { devnet: true }) =>
+  opts.devnet
+    ? `≈ ${sol} SOL + a test USDC seed (added for you) · 1 approval · about a minute`
+    : `≈ ${sol} SOL + your liquidity + insurance seed · 1 approval · about a minute`;
 export const WIZARD_FALLBACK_LABEL = (n: number) => `Your wallet signs each step separately (${n} approvals).`;
 export const WIZARD_BLOCKHASH_REAPPROVAL = "Your wallet took a while, so one more approval finishes the launch.";
 
