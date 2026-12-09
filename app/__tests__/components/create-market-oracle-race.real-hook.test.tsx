@@ -242,7 +242,8 @@ describe("oracle resolve lands after the advance: edge cases", () => {
     gateResolve.release(); await flush();
     const s = snapshot("failed");
     expect(s.disabled).toBe(true);
-    expect(s.ariaLabel).toMatch(/pool type we can't price yet/);
+    // Council ux1209-4038 r1 #5: a failed lookup is "couldn't check", not "this pool type can't be priced".
+    expect(s.ariaLabel).toMatch(/couldn't check this token's price feed/);
     await pressLaunch();
     expect(create).not.toHaveBeenCalled();
   });

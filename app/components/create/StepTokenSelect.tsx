@@ -1,6 +1,7 @@
 "use client";
 
 import { TrendingTokenPicks } from "@/components/create/TrendingTokenPicks";
+import type { TokenPoolStatus } from "@/lib/create-pool-status";
 import { FC, useState, useEffect, useMemo, useRef } from "react";
 import { ConnectWalletCta } from "@/components/wallet/ConnectWalletCta";
 import Link from "next/link";
@@ -40,7 +41,7 @@ interface StepTokenSelectProps {
    * "✓ Priced off this token's mainnet DEX pool" before (and regardless of) the lookup, and step 2 then said
    * "No supported pool". Absent = not known here (the line is not shown).
    */
-  poolStatus?: { state: "checking" | "found" | "none"; reason?: string | null };
+  poolStatus?: TokenPoolStatus;
 }
 
 /**
@@ -355,6 +356,11 @@ export const StepTokenSelect: FC<StepTokenSelectProps> = ({
               {isDevnet && !collateralPasted && poolStatus?.state === "found" && (
                 <p data-testid="token-pool-status" data-state="found" className="text-[9px] text-[var(--accent)]/60 mt-0.5">
                   ✓ Priced off this token&apos;s mainnet DEX pool — collateral is test USDC
+                </p>
+              )}
+              {isDevnet && !collateralPasted && poolStatus?.state === "error" && (
+                <p data-testid="token-pool-status" data-state="error" role="status" className="text-[10px] text-[var(--warning)] mt-0.5">
+                  {poolStatus.reason}
                 </p>
               )}
               {isDevnet && !collateralPasted && poolStatus?.state === "none" && (

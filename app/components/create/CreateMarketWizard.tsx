@@ -1,6 +1,7 @@
 "use client";
+import { deriveTokenPoolStatus, notRegistrableReasonFor } from "@/lib/create-pool-status";
 import { resolveMarketMetadata } from "@/lib/market-metadata";
-import { LIVE_PRICE_LIMIT_COPY, UNSUPPORTED_POOL_COPY } from "@/lib/wizard-copy";
+import { LIVE_PRICE_LIMIT_COPY } from "@/lib/wizard-copy";
 import { blocksNewLaunch, useLivePriceLimit } from "@/hooks/useLivePriceLimit";
 import { WIZARD_STORAGE_KEY } from "@/lib/wizard-storage";
 
@@ -706,9 +707,8 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
           : "hyperp_ema"
         : "admin";
   const registrable = !isDevnet || resolvedOracleType === "keeper";
-  const notRegistrableReason = registrable
-    ? null
-    : (quickLaunch.error ?? UNSUPPORTED_POOL_COPY);
+  // Council ux1209-4038 r1 #5: a failed lookup is "couldn't check", not "this pool can't be priced".
+  const notRegistrableReason = notRegistrableReasonFor({ registrable, oracleResolveFailed: quickLaunch.oracleResolveFailed, error: quickLaunch.error });
 
   /**
    * The oracle fields the wizard must hold for the detected oracle. Written by
@@ -1666,13 +1666,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
             }}
             canContinue={step1CanAdvance}
             duplicateMarkets={duplicateCheck.duplicates}
-            poolStatus={
-              quickLaunch.oracleResolving
-                ? { state: "checking" }
-                : registrable
-                  ? { state: "found" }
-                  : { state: "none", reason: notRegistrableReason }
-            }
+            poolStatus={deriveTokenPoolStatus({ oracleResolving: quickLaunch.oracleResolving, registrable, oracleResolveFailed: quickLaunch.oracleResolveFailed, error: quickLaunch.error })}
           />
         )}
 

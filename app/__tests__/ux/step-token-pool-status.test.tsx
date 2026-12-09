@@ -47,7 +47,7 @@ vi.mock("@/lib/parseAmount", () => ({
 }));
 
 
-async function renderWith(poolStatus?: { state: "checking" | "found" | "none"; reason?: string | null }) {
+async function renderWith(poolStatus?: { state: "checking" | "found" | "none" | "error"; reason?: string | null }) {
   tokenMetaMock.value = { name: "Stairway to gold", symbol: "GOLD", decimals: 6 };
   render(<StepTokenSelect mintAddress={DEVNET_MINT} onMintChange={vi.fn()} onTokenResolved={vi.fn()} onBalanceChange={vi.fn()} onMintNetworkValidChange={vi.fn()} onContinue={vi.fn()} canContinue={true} poolStatus={poolStatus} />);
   await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
@@ -66,6 +66,13 @@ describe("StepTokenSelect pool status (F3)", () => {
     expect(el.textContent).toMatch(/can't be launched on devnet/);
     expect(el.textContent).toMatch(/Couldn't verify which DEX/);
     expect(screen.queryByText(/Priced off this token/)).toBeNull();
+  });
+  it("a lookup that failed says it couldn't check, not ✓ and not 'can't be launched'", async () => {
+    await renderWith({ state: "error", reason: "We couldn't check this token's price feed just now (the lookup failed), so we can't tell yet whether it can launch. Clear the address and paste it again to retry." });
+    const el = screen.getByTestId("token-pool-status");
+    expect(el.dataset.state).toBe("error");
+    expect(el.textContent).toMatch(/couldn't check/);
+    expect(el.textContent).not.toMatch(/can't be launched/);
   });
   it("a found pool keeps the ✓ line", async () => {
     await renderWith({ state: "found" });
