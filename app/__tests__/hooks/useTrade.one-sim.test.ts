@@ -33,7 +33,7 @@ const mocks = vi.hoisted(() => ({
   take: vi.fn(),
   busyLp: vi.fn(),
   planAllocatePrefix: vi.fn(),
-  allocatePrefixCandidate: vi.fn(),
+  allocatePrefixForOrder: vi.fn(),
   sendLegGroups: vi.fn(),
   minSlot: vi.fn(),
   freshConn: { __freshRead: true } as unknown,
@@ -50,7 +50,15 @@ vi.mock("@/lib/tx", () => ({
   sendTxWaiting: mocks.sendTxWaiting,
   prewarmTxLanding: vi.fn(),
   simulateForGate: mocks.simulateForGate,
-  SimulationRefusal: class SimulationRefusal extends Error {},
+  // Carries what the real class derives (code, programId, err) so specFallback in useTrade can read them.
+  SimulationRefusal: class SimulationRefusal extends Error {
+    err: unknown; logs: string[]; code: number | null; programId: string | null;
+    constructor(err: unknown, _logs?: unknown, _ixs?: unknown, o: { code?: number | null; programId?: string | null } = {}) {
+      super(`Transaction simulation failed: ${JSON.stringify(err)}`);
+      this.name = "SimulationRefusal";
+      this.err = err; this.logs = []; this.code = o.code ?? null; this.programId = o.programId ?? null;
+    }
+  },
   buildBatchTx: vi.fn(),
   signAllCompat: vi.fn(),
   broadcastSignedTx: vi.fn(),
@@ -116,7 +124,7 @@ vi.mock("@/lib/taker-crank", async (orig) => ({ ...((await orig()) as Record<str
 
 vi.mock("@/lib/v21/allocate-prefix", async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
-  allocatePrefixCandidate: mocks.allocatePrefixCandidate,
+  allocatePrefixForOrder: mocks.allocatePrefixForOrder,
   planAllocatePrefix: mocks.planAllocatePrefix,
 }));
 vi.mock("@/lib/trade-leg-groups", async (orig) => ({ ...((await orig()) as Record<string, unknown>), sendLegGroups: mocks.sendLegGroups }));
@@ -149,7 +157,10 @@ const TERMS_FRESH: TradeTerms = {
   takerBeforeQ: 0n, beforePosQ: null, v21BeforeQ: null, beforeFull: null,
 };
 
-type Step = "ok" | "refuse-before" | "refuse-after";
+// "before:N" = refused before the wallet with the wrapper's Custom(N).
+type Step = "ok" | "refuse-before" | "refuse-after" | `before:${number}`;
+const mkRefusal = (code: number | null, pid: string | null = programId.toBase58()) =>
+  new SimulationRefusal(code === null ? null : { InstructionError: [0, { Custom: code }] }, [], [], { code, programId: code === null ? null : pid });
 
 const stamp = (terms: TradeTerms, o: { slot?: bigint; market?: Uint8Array } = {}): Stamped => ({
   keys: {} as never, slot: o.slot ?? 100n, startedAt: Date.now(), at: Date.now(), market: o.market ?? market(0), taker: null, lp: null, matcherCtx: null, guard: null, busyLp: null,
@@ -167,7 +178,7 @@ describe("useTrade one-simulation first build, prefetch safety (council job910-4
   let script: Step[] = [];
   beforeEach(() => {
     vi.clearAllMocks();
-    for (const m of [mocks.sendTx, mocks.sendTxWaiting, mocks.fetchTradeFeeBps, mocks.planTakerCrank, mocks.fresh, mocks.read, mocks.take, mocks.busyLp, mocks.planAllocatePrefix, mocks.allocatePrefixCandidate, mocks.sendLegGroups, mocks.minSlot]) m.mockReset();
+    for (const m of [mocks.sendTx, mocks.sendTxWaiting, mocks.fetchTradeFeeBps, mocks.planTakerCrank, mocks.fresh, mocks.read, mocks.take, mocks.busyLp, mocks.planAllocatePrefix, mocks.allocatePrefixForOrder, mocks.sendLegGroups, mocks.minSlot]) m.mockReset();
     mocks.built.length = 0;
     mocks.walletAsks.length = 0;
     script = [];
@@ -175,6 +186,7 @@ describe("useTrade one-simulation first build, prefetch safety (council job910-4
     mocks.sendTxWaiting.mockImplementation(async (p: { preSignCheck?: () => Promise<void>; instructions: unknown[] }) => {
       const step = script.shift() ?? "ok";
       if (step === "refuse-before") throw new SimulationRefusal(null as never, [] as never, true as never);
+      if (step.startsWith("before:")) throw mkRefusal(Number(step.slice(7)));
       await p.preSignCheck?.();
       if (step === "refuse-after") throw new SimulationRefusal(null as never, [] as never, true as never);
       mocks.walletAsks.push(p.instructions);
@@ -185,7 +197,7 @@ describe("useTrade one-simulation first build, prefetch safety (council job910-4
     mocks.fetchTradeFeeBps.mockResolvedValue(135n);
     mocks.planTakerCrank.mockResolvedValue("bundle");
     mocks.planAllocatePrefix.mockResolvedValue([IX_B]);
-    mocks.allocatePrefixCandidate.mockResolvedValue([IX_A]);
+    mocks.allocatePrefixForOrder.mockResolvedValue([IX_A]);
     mocks.take.mockResolvedValue(null);
     mocks.busyLp.mockResolvedValue(undefined);
     mocks.read.mockImplementation(async () => stamp(TERMS_FRESH));
@@ -257,11 +269,11 @@ describe("useTrade one-simulation first build, prefetch safety (council job910-4
     expect(crank[0].keys.some((k) => k.pubkey.equals(takerPortfolio))).toBe(true);
   });
 
-  it("B. speculative open on v2.1: allocatePrefixCandidate supplies the prefix, planAllocatePrefix is not called", async () => {
+  it("B. speculative open on v2.1: allocatePrefixForOrder supplies the prefix, planAllocatePrefix is not called (useTrade.ts:913-916)", async () => {
     __setDevnetV21ForTest(true);
     const { err } = await runOrder();
     expect(err).toBeNull();
-    expect(mocks.allocatePrefixCandidate).toHaveBeenCalledTimes(1);
+    expect(mocks.allocatePrefixForOrder).toHaveBeenCalledTimes(1);
     expect(mocks.planAllocatePrefix).not.toHaveBeenCalled();
     expect(mocks.sendTxWaiting).toHaveBeenCalledTimes(1);
     const sent = sentIxs(0);
@@ -269,22 +281,32 @@ describe("useTrade one-simulation first build, prefetch safety (council job910-4
     expect(builtAll()[0].ixs.every((ix) => sent.includes(ix))).toBe(true);
   });
 
-  it("C1. refused before any wallet with a speculative prefix: rebuilt ONCE with planAllocatePrefix, second result returned", async () => {
+  it("C1a. spec open (no legs) refused before the wallet with a non-curable code: no rebuild, the refusal propagates (specFallback, useTrade.ts:982)", async () => {
     __setDevnetV21ForTest(true);
-    script = ["refuse-before", "ok"];
+    script = ["before:7"];
+    const { sig, err } = await runOrder();
+    expect(sig).toBeNull();
+    expect(err).toBeInstanceOf(SimulationRefusal);
+    expect((err as { code: number }).code).toBe(7);
+    expect(mocks.sendTxWaiting).toHaveBeenCalledTimes(1);
+    expect(mocks.planAllocatePrefix).not.toHaveBeenCalled();
+    expect(builtAll()).toHaveLength(1);
+  });
+
+  it("C1b. spec open refused Custom 100: the allocate handler resends ONCE without IX_A, no rebuild (useTrade.ts:1079)", async () => {
+    __setDevnetV21ForTest(true);
+    script = ["before:100", "ok"];
     const { sig, err } = await runOrder();
     expect(err).toBeNull();
     expect(sig).toBe("order-sig");
     expect(mocks.sendTxWaiting).toHaveBeenCalledTimes(2);
-    expect(mocks.allocatePrefixCandidate).toHaveBeenCalledTimes(1);
-    expect(mocks.planAllocatePrefix).toHaveBeenCalledTimes(1);
     expect(sentIxs(0)[0]).toBe(IX_A);
-    expect(sentIxs(1)[0]).toBe(IX_B);
     expect(sentIxs(1)).not.toContain(IX_A);
-    expect(mocks.walletAsks).toHaveLength(1);
+    expect(builtAll()).toHaveLength(1);
+    expect(mocks.planAllocatePrefix).not.toHaveBeenCalled();
   });
 
-  it("C2. refused before any wallet with a bundled crank: rebuilt ONCE with planTakerCrank", async () => {
+  it("C2. refused before any wallet with a bundled crank (any code): rebuilt ONCE with planTakerCrank (useTrade.ts:982,991)", async () => {
     mocks.read.mockImplementation(async () => stamp(CLOSING_TERMS));
     script = ["refuse-before", "ok"];
     const { sig, err } = await runOrder(CLOSE);
@@ -293,6 +315,61 @@ describe("useTrade one-simulation first build, prefetch safety (council job910-4
     expect(mocks.sendTxWaiting).toHaveBeenCalledTimes(2);
     expect(mocks.planTakerCrank).toHaveBeenCalledTimes(1);
     expect(mocks.walletAsks).toHaveLength(1);
+  });
+
+  it("C3a. active legs, not reducing (add), refused 19 before the wallet: rebuilt ONCE with planTakerCrank (useTrade.ts:982-983)", async () => {
+    mocks.read.mockImplementation(async () => stamp({ ...TERMS_FRESH, hasActiveLegs: true, takerBeforeQ: 5_000_000n }));
+    script = ["before:19", "ok"];
+    const { sig, err } = await runOrder({ size: 1_000_000n });
+    expect(err).toBeNull();
+    expect(sig).toBe("order-sig");
+    expect(mocks.sendTxWaiting).toHaveBeenCalledTimes(2);
+    expect(mocks.planTakerCrank).toHaveBeenCalledTimes(1);
+    expect(mocks.walletAsks).toHaveLength(1);
+  });
+
+  it("C3b. same but refused 121 (EngineLossStale): not a speculative rebuild, the normal loss-stale path handles it (useTrade.ts:1064)", async () => {
+    mocks.read.mockImplementation(async () => stamp({ ...TERMS_FRESH, hasActiveLegs: true, takerBeforeQ: 5_000_000n }));
+    mocks.planTradeRefresh.mockResolvedValue({ cranks: [], instructions: [] });
+    script = ["before:121", "ok"];
+    const { err } = await runOrder({ size: 1_000_000n });
+    expect(mocks.planTakerCrank).not.toHaveBeenCalled();
+    expect(builtAll()).toHaveLength(1); // no second build
+    expect(err === null || (err as Error).name !== "SpeculativeRefusedError").toBe(true);
+  });
+
+  it("W. shouldWait: never waits out a speculative-fallback refusal, otherwise defers to params.shouldWait (useTrade.ts:1007)", async () => {
+    // shouldWait is evaluated when the send starts, before the wallet is reached (walletReached is false then).
+    const seen: boolean[] = [];
+    const probe = (r: SimulationRefusal) => (mocks.sendTxWaiting.mockImplementation(async (p: { shouldWait: (e: unknown) => boolean; preSignCheck?: () => Promise<void> }) => {
+      seen.push(p.shouldWait(r));
+      await p.preSignCheck?.();
+      return "order-sig";
+    }), undefined);
+    const wait21 = mkRefusal(21);
+
+    // Spec close (bundled crank): a waitable wrapper 21 is not waited out, params.shouldWait is not consulted.
+    mocks.read.mockImplementation(async () => stamp(CLOSING_TERMS));
+    const userWait = vi.fn(() => true);
+    probe(wait21);
+    await runOrder({ ...CLOSE, shouldWait: userWait });
+    expect(seen).toEqual([false]);
+    expect(userWait).not.toHaveBeenCalled();
+
+    // Spec open without legs: defers to params.shouldWait.
+    seen.length = 0;
+    mocks.read.mockImplementation(async () => stamp(TERMS_FRESH));
+    const openWait = vi.fn(() => true);
+    probe(wait21);
+    await runOrder({ shouldWait: openWait });
+    expect(seen).toEqual([true]);
+    expect(openWait).toHaveBeenCalledWith(wait21);
+
+    // Spec open, no params.shouldWait: true.
+    seen.length = 0;
+    probe(wait21);
+    await runOrder();
+    expect(seen).toEqual([true]);
   });
 
   it("D. refused AFTER the wallet was reached: no rebuild, the refusal propagates, serial planners never run", async () => {
@@ -307,13 +384,13 @@ describe("useTrade one-simulation first build, prefetch safety (council job910-4
     expect(builtAll()).toHaveLength(1);
   });
 
-  it("E1. NEXT_PUBLIC_TRADE_ONE_SIM=0: the first build uses planAllocatePrefix, not the candidate", async () => {
+  it("E1. NEXT_PUBLIC_TRADE_ONE_SIM=0: the first build uses planAllocatePrefix, not allocatePrefixForOrder (useTrade.ts:916-919)", async () => {
     process.env.NEXT_PUBLIC_TRADE_ONE_SIM = "0";
     __setDevnetV21ForTest(true);
     const { err } = await runOrder();
     expect(err).toBeNull();
     expect(mocks.planAllocatePrefix).toHaveBeenCalledTimes(1);
-    expect(mocks.allocatePrefixCandidate).not.toHaveBeenCalled();
+    expect(mocks.allocatePrefixForOrder).not.toHaveBeenCalled();
     expect(sentIxs(0)[0]).toBe(IX_B);
   });
 
