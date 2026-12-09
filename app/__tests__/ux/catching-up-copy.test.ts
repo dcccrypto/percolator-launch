@@ -15,6 +15,8 @@ describe("catching-up copy (F9)", () => {
   });
   it("never promises that closing works while the engine is behind (the close form waits too)", () => {
     expect(PRICE_CATCHING_UP.body).not.toMatch(/clos/i);
+    // council r1 #10: names no cause (the loss-stale lock can be on while the price is fresh)
+    expect(PRICE_CATCHING_UP.body).not.toMatch(/pause in updates/);
   });
   it("the header status uses the same words", () => {
     const st = marketHeaderStatus({ badges: [{ id: "loss-stale", label: "" }] } as never, Date.now(), { oracleStale: false, priceAgeSecs: 5 } as never);

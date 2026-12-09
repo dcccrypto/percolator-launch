@@ -64,6 +64,7 @@ export const PRICE_CATCHING_UP = {
   title: "Catching up",
   // ux-1209 F9: what is happening and that nothing is needed from the user. No duration (market-health-p0-honesty: no
   // time promise for locks) and not "closing works": the close form waits for the same catch-up (close-catching-up).
-  body: "Prices are catching up after a pause in updates. New positions unlock by themselves; no need to refresh.",
+  // Council ux1209-4038 r1 #10: no cause named (it also covers the loss-stale lock while the price is fresh).
+  body: "This market is catching up with the latest prices. New positions unlock by themselves; no need to refresh.",
   button: "Waiting for prices\u2026",
 } as const;

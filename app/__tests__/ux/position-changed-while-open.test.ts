@@ -18,6 +18,14 @@ describe("usePositionChangedWhileOpen (F10)", () => {
     rerender({ size: 5n, open: true });
     expect(result.current).toBe(false);
   });
+  it("council r1 #10: a full close (-> 0) or a new empty account (null -> 0) offers nothing to view", () => {
+    const { result, rerender } = renderHook(({ size, open }) => usePositionChangedWhileOpen(size, open), { initialProps: { size: 5n as bigint | null, open: true } });
+    rerender({ size: 0n, open: true });
+    expect(result.current).toBe(false);
+    const h2 = renderHook(({ size, open }) => usePositionChangedWhileOpen(size, open), { initialProps: { size: null as bigint | null, open: true } });
+    h2.rerender({ size: 0n, open: true });
+    expect(h2.result.current).toBe(false);
+  });
   it("no account yet (null) then an account with a position counts as a change", () => {
     const { result, rerender } = renderHook(({ size, open }) => usePositionChangedWhileOpen(size, open), { initialProps: { size: null as bigint | null, open: true } });
     rerender({ size: 10n, open: true });
