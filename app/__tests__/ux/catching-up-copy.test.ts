@@ -1,0 +1,23 @@
+/**
+ * ux-1209 F9: "The market is catching up with the latest prices. New positions wait until it has." gave a first-timer
+ * no idea how long, whether to refresh, or whether anything is wrong (devnet crank lag on a new or quiet market).
+ */
+import { describe, it, expect } from "vitest";
+import { PRICE_CATCHING_UP } from "@/lib/limits/price-stall";
+import { marketHeaderStatus } from "@/lib/market-header-status";
+
+describe("catching-up copy (F9)", () => {
+  it("says what is happening, roughly how long, and that the ticket unlocks by itself", () => {
+    expect(PRICE_CATCHING_UP.body).toMatch(/catching up/i);
+    expect(PRICE_CATCHING_UP.body).toMatch(/a minute or two/);
+    expect(PRICE_CATCHING_UP.body).toMatch(/unlock by themselves/);
+    expect(PRICE_CATCHING_UP.body).toMatch(/no need to refresh/i);
+  });
+  it("never promises that closing works while the engine is behind (the close form waits too)", () => {
+    expect(PRICE_CATCHING_UP.body).not.toMatch(/clos/i);
+  });
+  it("the header status uses the same words", () => {
+    const st = marketHeaderStatus({ badges: [{ id: "loss-stale", label: "" }] } as never, Date.now(), { oracleStale: false, priceAgeSecs: 5 } as never);
+    expect(st?.body).toBe(PRICE_CATCHING_UP.body);
+  });
+});

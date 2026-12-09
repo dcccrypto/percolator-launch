@@ -11,6 +11,7 @@ import { ticketRowShortLabel } from "@/lib/limits/ticket-status-store";
 import { deriveTicketLimits, feeFitSizeQ } from "@/lib/limits/ticket";
 import { UNLIMITED_CAPACITY } from "@/lib/marketCapacity";
 import { marketLimits, OWNER_A } from "./fixtures";
+import { PRICE_CATCHING_UP } from "@/lib/limits/price-stall";
 
 const base = (over: Partial<TicketStateInput> = {}): TicketStateInput => ({
   direction: "long",
@@ -43,8 +44,8 @@ describe("deriveTicketState: the §3.3 priority table", () => {
     const rows: Array<[Partial<TicketStateInput>, string, string, string, string]> = [
       [{ marketResolved: true }, "settled", "Market settled", "info", "This market has settled. Close any position and withdraw; there's nothing else to do."],
       [{ adlReduceOnly: true }, "close-only", "Close-only for now", "paused", "Close-only for now after a liquidation. Closing works normally. New positions reopen once the positions on one side have closed, which depends on those traders and can take a while."],
-      [{ engineStale: true }, "catching-up", "Waiting for prices…", "wait", "The market is catching up with the latest prices. New positions wait until it has."],
-      [{ waitingForPrice: true }, "waiting-price", "Waiting for prices…", "wait", "The market is catching up with the latest prices. New positions wait until it has."],
+      [{ engineStale: true }, "catching-up", "Waiting for prices…", "wait", PRICE_CATCHING_UP.body],
+      [{ waitingForPrice: true }, "waiting-price", "Waiting for prices…", "wait", PRICE_CATCHING_UP.body],
       [{ openingPaused: true }, "both-paused", "Opening paused", "paused", "New positions are paused right now. Closing works normally."],
       [{ sameOwner: true }, "same-owner", "Close-only for this wallet", "paused", "You created this market, so this wallet can only close positions here. Use another wallet to trade it."],
       [{ feeOverMax: true, feeSuggested: "2.5 SOL" }, "fee-over-max", "Reduce size", "error", "This size costs more than the market's maximum fee. Try 2.5 SOL."],
