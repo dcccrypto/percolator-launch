@@ -31,7 +31,7 @@ const PROOF_POINTS = [
   },
   {
     index: "03",
-    title: "Launch in about a minute",
+    title: "Launch a market yourself",
     body: "Open a perpetual market for any Solana token with an active DEX pool. No listing committee, no gatekeeper.",
   },
   {

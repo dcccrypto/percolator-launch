@@ -20,7 +20,7 @@ describe("landing first screen (rendered)", () => {
     expect(primary[0]!.textContent).toMatch(/free test funds/);
     expect(screen.getByTestId("landing-devnet-line").textContent).toMatch(/Nothing here is real money/);
     expect(container.textContent).toMatch(/\/\/ solana devnet/i);
-    expect(container.textContent).not.toMatch(/60s|60 seconds/);
+    expect(container.textContent).not.toMatch(/60s|60 seconds|about a minute/);
   });
   it("mainnet: no devnet line, no 'free test funds', no devnet eyebrow", () => {
     net.v = "mainnet";

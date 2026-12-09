@@ -22,7 +22,7 @@ describe("parseMarketCreationError: simulation refusals", () => {
   it("layout mismatch: ours, deterministic (no 'try again later'), no network name hardcoded", () => {
     const m = parseMarketCreationError(new Error(SIM), { step: "create-market", stepLabel: "Creating the market" });
     expect(m).toMatch(/not something you did/i);
-    expect(m).toMatch(/refused the same way until the app is updated/);
+    expect(m).toMatch(/refused the same way until we bring the app and the program back in line/);
     expect(m).not.toMatch(/try again later|devnet|Click Retry/i);
   });
   it("a later step does not claim that nothing was sent", () => {

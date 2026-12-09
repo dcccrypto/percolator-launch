@@ -355,7 +355,7 @@ export function simulationRefusalCopy(raw: string, opts: { firstStep: boolean } 
     : "The network's pre-check refused this transaction, so it was not sent. Anything that went through before it stays in place.";
   if (/InvalidInstructionData|invalid instruction data/i.test(raw)) {
     // Deterministic: the same bytes are refused the same way, so no "try again later".
-    return `${sent} This app version and the program on this network disagree about this step, so Continue will be refused the same way until the app is updated. That is on our side, not something you did.`;
+    return `${sent} This app version and the program on this network disagree about this step, so Continue will be refused the same way until we bring the app and the program back in line. That is on our side, not something you did.`;
   }
   return `${sent} Press Continue to try this step again.`;
 }
