@@ -4,6 +4,7 @@
  * and Percolator program-specific error codes.
  */
 
+import { LEV_GUARD_INIT_FAILED } from "@/lib/v22/lev-guard";
 import { errorText } from "@/lib/error-text";
 import { EmbeddedBatchSignError } from "@/lib/privy-batch-sign";
 import { WALLET_BUSY_COPY } from "@/lib/wallet-request-copy";
@@ -311,7 +312,13 @@ function parseMarketCreationErrorBase(error: unknown, context?: MarketCreationEr
   // step was never sent. The generic fallback said "It may still have gone through", which sent creators hunting for a
   // market that does not exist. Program-specific codes were mapped above; this is what is left (e.g. the devnet
   // program refusing the instruction layout this app build sends).
-  if (/simulation failed/i.test(msg)) return simulationRefusalCopy(msg);
+  // Council ux1209-4038 r1 #2: only a refusal that is really pre-send ("already been processed" means it went through),
+  // never over the app's own message for the step, and "nothing was sent" only for the first step (later steps can
+  // follow transactions that already landed and paid rent).
+  if (/simulation failed/i.test(msg) && !/already been processed/i.test(msg)) {
+    if (msg.startsWith(LEV_GUARD_INIT_FAILED)) return LEV_GUARD_INIT_FAILED;
+    return simulationRefusalCopy(msg, { firstStep: !context?.step || context.step === "create-market" });
+  }
 
   // Bare RPC/wallet-transport failure ("Internal error" — JSON-RPC -32603, or an
   // equally opaque wallet-side send failure with no program logs attached). This
@@ -333,11 +340,17 @@ function parseMarketCreationErrorBase(error: unknown, context?: MarketCreationEr
   return keepAppMessage(msg) === msg ? msg : resolveUserMessage(error, { surface: "create" }).body;
 }
 
-/** ux-1209 F2: plain copy for a step the pre-send simulation refused (nothing was sent). */
-export function simulationRefusalCopy(raw: string): string {
-  const sent = "The network's pre-check refused this step, so nothing was sent and no SOL was spent on it.";
-  if (/InvalidInstructionData|invalid instruction data|InvalidAccountData|IncorrectProgramId/i.test(raw)) {
-    return `${sent} This app version and the devnet program disagree about this step. That is not something you did; try again later.`;
+/**
+ * ux-1209 F2: plain copy for a step the pre-send simulation refused. That step was not sent. Only on the first step is
+ * nothing at all on chain; a later step can follow transactions that already landed (council ux1209-4038 r1 #2).
+ */
+export function simulationRefusalCopy(raw: string, opts: { firstStep: boolean } = { firstStep: false }): string {
+  const sent = opts.firstStep
+    ? "The network's pre-check refused this step, so nothing was sent and no SOL was spent."
+    : "The network's pre-check refused this step, so this step was not sent. The steps that already went through stay in place.";
+  if (/InvalidInstructionData|invalid instruction data/i.test(raw)) {
+    // Deterministic: the same bytes are refused the same way, so no "try again later".
+    return `${sent} This app version and the program on this network disagree about this step, so Continue will be refused the same way until the app is updated. That is on our side, not something you did.`;
   }
-  return `${sent} Click Retry; if it is refused the same way again, try again in a few minutes.`;
+  return `${sent} Press Continue to try this step again.`;
 }
