@@ -66,7 +66,8 @@ export default function Home() {
       <section className="mx-auto flex min-h-[min(calc(72dvh-3.5rem),32rem)] max-w-[1100px] flex-col justify-center px-6 py-20 sm:px-8">
         <div className="reveal-up">
           <div className="mb-5 text-[11px] font-medium uppercase tracking-[0.25em] text-[var(--accent-text)]">
-            // solana devnet
+            {/* Council r2 I: network-gated. */}
+            {getNetwork() === "devnet" ? "// solana devnet" : "// solana"}
           </div>
         </div>
 
@@ -102,8 +103,14 @@ export default function Home() {
                 decision fewer than the list. */}
             <ButtonLink href="/trade" variant="primary" size="lg" iconRight={ARROW}>
               {/* Short on phones: the long label overflowed a 390 px screen. */}
-              <span className="sm:hidden">Start trading free</span>
-              <span className="hidden sm:inline">Start trading with free test funds</span>
+              {getNetwork() === "devnet" ? (
+                <>
+                  <span className="sm:hidden">Start trading free</span>
+                  <span className="hidden sm:inline">Start trading with free test funds</span>
+                </>
+              ) : (
+                "Start trading"
+              )}
             </ButtonLink>
             <Link
               href="/create"

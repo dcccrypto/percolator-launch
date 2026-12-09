@@ -3,11 +3,12 @@
  * PERC-808: Decoupled from SlabProvider — can run on any page (global placement)
  *
  * Manages a multi-step faucet flow for devnet:
- *   Step 1: Airdrop SOL (via Solana devnet requestAirdrop)
+ *   Step 1: SOL from the server faucet wallet (/api/faucet), else the public devnet requestAirdrop (which now answers
+ *           410 'faucet closed': the modal then points at faucet.solana.com)
  *   Step 2: Airdrop USDC (via /api/faucet mint endpoint)
  *   Step 3: Account setup + user-chosen starter deposit (order ticket "Start Trading")
  *
- * Target: wallet connect → trading in <60 seconds.
+ * Goal: wallet connect -> funded and trading with as few steps as possible.
  * Rate limit: 1 claim per wallet per 24h (enforced server-side).
  *
  * PERC-808: Threshold raised to 1,000 USDC so users with small leftover

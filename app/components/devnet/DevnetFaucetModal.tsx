@@ -2,13 +2,13 @@
  * PERC-376: Drift-style in-UI devnet faucet modal
  *
  * Shows a stepped modal when a new devnet user connects:
- *   1. Airdrop SOL (2 SOL via Solana devnet faucet)
+ *   1. Get SOL (server faucet wallet, else the public devnet airdrop, now closed: then faucet.solana.com)
  *   2. Airdrop USDC (10,000 test USDC via /api/faucet)
  *   3. Account setup — the order ticket's "Start Trading" CTA creates and
  *      funds the account with a user-editable starter deposit (the silent
  *      AutoDepositProvider flow was removed: the user picks the amount)
  *
- * Target: wallet connect → trading in <60 seconds.
+ * Goal: wallet connect -> funded and trading with as few steps as possible.
  * Modeled after Drift Protocol's devnet deposit modal UX.
  */
 

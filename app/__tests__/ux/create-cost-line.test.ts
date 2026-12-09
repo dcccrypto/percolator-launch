@@ -9,6 +9,7 @@ describe("WIZARD_PREFLIGHT (F5)", () => {
     expect(s).toMatch(/test USDC seed/);
     expect(s).toMatch(/added for you/);
     expect(s).toMatch(/1 approval/);
+    expect(s).not.toMatch(/minute|seconds/); // r2 I: no time promise
   });
   it("elsewhere: names the seed as the creator's own", () => {
     expect(WIZARD_PREFLIGHT("0.14", { devnet: false })).toMatch(/your liquidity \+ insurance seed/);

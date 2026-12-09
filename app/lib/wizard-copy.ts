@@ -36,8 +36,8 @@ export const WIZARD_STEP_COPY = {
  */
 export const WIZARD_PREFLIGHT = (sol: string, opts: { devnet: boolean } = { devnet: true }) =>
   opts.devnet
-    ? `≈ ${sol} SOL + a test USDC seed (added for you) · 1 approval · about a minute`
-    : `≈ ${sol} SOL + your liquidity + insurance seed · 1 approval · about a minute`;
+    ? `≈ ${sol} SOL + a test USDC seed (added for you) · 1 approval`
+    : `≈ ${sol} SOL + your liquidity + insurance seed · 1 approval`;
 export const WIZARD_FALLBACK_LABEL = (n: number) => `Your wallet signs each step separately (${n} approvals).`;
 export const WIZARD_BLOCKHASH_REAPPROVAL = "Your wallet took a while, so one more approval finishes the launch.";
 
