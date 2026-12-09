@@ -40,13 +40,16 @@ const peerCrank = new (require("@solana/web3.js").TransactionInstruction)({ prog
 vi.mock("@/lib/v22/flag", async (orig) => ({ ...(await orig<typeof import("@/lib/v22/flag")>()), isDevnetV22Enabled: () => true }));
 vi.mock("@/lib/v22/trade-refresh", async (orig) => ({ ...(await orig<typeof import("@/lib/v22/trade-refresh")>()), marketAssetSlots: () => 1 }));
 vi.mock("@/lib/v22/lev-guard", async (orig) => ({ ...(await orig<typeof import("@/lib/v22/lev-guard")>()), levGuardExists: async () => false }));
-vi.mock("@/lib/limits/trade-fee-resolve", async (orig) => ({ ...(await orig<typeof import("@/lib/limits/trade-fee-resolve")>()), fetchTradeFeeBps: async () => 135n }));
+vi.mock("@/lib/limits/trade-fee-resolve", async (orig) => ({ ...(await orig<typeof import("@/lib/limits/trade-fee-resolve")>()), fetchTradeFeeBps: async () => 135n, resolveTradeFeeBps: () => ({ feeBps: 135n }) as never }));
 
 // #3314: the position measurement for the saved entry (lib/position-change.ts, tested on its own).
-vi.mock("@/lib/position-change", () => ({
+vi.mock("@/lib/position-change", async (orig) => ({
+  ...(await orig<typeof import("@/lib/position-change")>()),
   readBeforeTrade: mocks.readBeforeTrade,
   // the pre-trade read with funding counters (none here: no memo), routed through the same mock
   readBeforeTradeFull: async () => mocks.before.value,
+  // the batched snapshot's pure read of the same pre-trade position (J10): same answer as readBeforeTradeFull
+  effectivePositionFromBytes: () => mocks.before.value,
   measurePositionChange: mocks.measurePositionChange,
   recordPositionChange: mocks.recordPositionChange,
 }));
@@ -89,6 +92,8 @@ vi.mock("@/lib/v18-wire", async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   fetchPortfolioIdentity: vi.fn(async () => ({ portfolioId: 2n, matcherSequence: 0n, positionEpoch: 0n })),
   fetchAssetMarketId: vi.fn(async () => 1n),
+  readPortfolioIdentity: () => ({ portfolioId: 2n, matcherSequence: 0n, positionEpoch: 0n }),
+  readAssetMarketId: () => 1n,
 }));
 
 vi.mock("@/lib/programAllowlist", () => ({
@@ -141,12 +146,16 @@ describe("useTrade: funding memo", () => {
   const walletPk = new PublicKey(new Uint8Array(32).fill(11));
   const programId = new PublicKey(new Uint8Array(32).fill(12));
   const portfolio = new PublicKey(new Uint8Array(32).fill(21));
-  let connection: { getProgramAccounts: ReturnType<typeof vi.fn>; getAccountInfo: ReturnType<typeof vi.fn> };
+  let connection: { getProgramAccounts: ReturnType<typeof vi.fn>; getAccountInfo: ReturnType<typeof vi.fn>; getMultipleAccountsInfoAndContext: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     __setUnknownLotExpForTest(0);
     vi.clearAllMocks();
-    connection = { getProgramAccounts: vi.fn(), getAccountInfo: vi.fn().mockResolvedValue(null) };
+    connection = {
+      getProgramAccounts: vi.fn(), getAccountInfo: vi.fn().mockResolvedValue(null),
+      // J10 batched read: the market and both portfolios exist (identity / fee / position are served by the stubs above); guard + ctx absent, as before (levGuardExists false)
+      getMultipleAccountsInfoAndContext: vi.fn(async (keys: PublicKey[]) => ({ context: { slot: 1 }, value: keys.map((_, i) => (i === 0 || i === 1 || i === 2 ? { data: Buffer.alloc(64), owner: programId } : null)) })),
+    } as never;
     mocks.isV17Account.mockReturnValue(true);
     mocks.parsePortfolioV17.mockReturnValue({ owner: walletPk, legs: [] });
     mocks.deriveMatcherDelegate.mockReturnValue([new PublicKey(new Uint8Array(32).fill(17)), 254]);

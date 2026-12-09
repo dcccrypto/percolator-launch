@@ -26,6 +26,8 @@ const mocks = vi.hoisted(() => ({
   deriveMatcherDelegate: vi.fn(),
   getLivePriceSnapshot: vi.fn(),
   fetchTradeFeeBps: vi.fn(),
+  feeRead: { err: null as unknown },
+  resolveCalls: [] as Array<{ confirmedUtilFeeBps?: bigint }>,
   fresh: vi.fn(),
   signedFees: [] as Array<bigint | undefined>,
 }));
@@ -68,6 +70,8 @@ vi.mock("@/lib/v18-wire", async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   fetchPortfolioIdentity: vi.fn(async () => ({ portfolioId: 2n, matcherSequence: 0n, positionEpoch: 0n })),
   fetchAssetMarketId: vi.fn(async () => 1n),
+  readPortfolioIdentity: () => ({ portfolioId: 2n, matcherSequence: 0n, positionEpoch: 0n }),
+  readAssetMarketId: () => 1n,
 }));
 
 vi.mock("@/lib/programAllowlist", () => ({
@@ -121,6 +125,13 @@ vi.mock("@/lib/v22/trade-refresh", async (orig) => ({
 vi.mock("@/lib/limits/trade-fee-resolve", async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   fetchTradeFeeBps: mocks.fetchTradeFeeBps,
+  // the batched read's pure fee resolve: the same model fetchTradeFeeBps serves here (chain cap + confirmed busy rate, capped), or unreadable when the test makes the fee read fail
+  resolveTradeFeeBps: (i: { confirmedUtilFeeBps?: bigint }) => {
+    mocks.resolveCalls.push(i);
+    if (mocks.feeRead.err) return null;
+    const want = 135n + (i.confirmedUtilFeeBps ?? 0n);
+    return { feeBps: want < 700n ? want : 700n } as never;
+  },
 }));
 vi.mock("@/lib/v22/fresh-busy-fee", async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
@@ -161,6 +172,20 @@ const MARKET_MAX = 700n;
 const CHAIN_CAP = 135n; // what the live chain read returns (base 30 + worst-case matcher + 5)
 const GUARD = { confirmedBusyFeeBps: 99n, direction: "long" as const, takerEffQ: 0n, sizeQ: 1_000_000n };
 
+// J10: the order's chain reads are ONE batched read. It serves the SAME answers this connection's getAccountInfo gives for each account
+// (market, taker, LP portfolios, matcher context, guard); a market / portfolio the test serves as absent gets a placeholder so the read
+// itself succeeds (the identity / fee / position values come from the stubs below, as they did before).
+function withBatchedRead<C extends { getAccountInfo: unknown }>(c: C) {
+  const ai = c.getAccountInfo as (k: PublicKey, cm?: string) => Promise<unknown>;
+  return {
+    ...c,
+    getMultipleAccountsInfoAndContext: vi.fn(async (keys: PublicKey[]) => ({
+      context: { slot: 1 },
+      value: await Promise.all(keys.map(async (k, i) => ((await ai(k, "confirmed")) ?? (i < 3 ? { data: Buffer.alloc(64), owner: PublicKey.default } : null)))),
+    })),
+  };
+}
+
 describe("useTrade: a confirmed order signs the chain cap, never silently raises it, and re-reads the busy-side fee before signing", () => {
   let seq = 90;
   let slabAddress = "";
@@ -169,6 +194,9 @@ describe("useTrade: a confirmed order signs the chain cap, never silently raises
     mocks.sendTxWaiting.mockReset();
     mocks.signedFees.length = 0;
     mocks.fetchTradeFeeBps.mockReset();
+    mocks.feeRead.err = null;
+    mocks.resolveCalls.length = 0;
+    { const f = mocks.fetchTradeFeeBps; const rej = f.mockRejectedValue.bind(f); f.mockRejectedValue = ((e: unknown) => { mocks.feeRead.err = e; return rej(e); }) as typeof f.mockRejectedValue; }
     // models resolveTradeFeeBps: base + worst-case matcher + margin (135), plus the confirmed busy rate when one is passed, capped at the market max
     mocks.fetchTradeFeeBps.mockImplementation(async (_c: unknown, _m: unknown, _x: unknown, o: { confirmedUtilFeeBps?: bigint }) => {
       const want = CHAIN_CAP + (o.confirmedUtilFeeBps ?? 0n);
@@ -183,7 +211,7 @@ describe("useTrade: a confirmed order signs the chain cap, never silently raises
     mocks.deriveMatcherDelegate.mockReturnValue([new PublicKey(new Uint8Array(32).fill(17)), 254]);
     mocks.getLivePriceSnapshot.mockReturnValue({ priceUsd: 1, priceE6: 1_000_000n, price: 1, change24h: null, high24h: null, low24h: null, loading: false });
     mocks.simulateForGate.mockResolvedValue({ err: null, rpcFailed: false, logs: [], unitsConsumed: 300_000 });
-    mocks.useConnectionCompat.mockReturnValue({ connection: { getProgramAccounts: vi.fn().mockResolvedValue([{ pubkey: takerPortfolio, account: { data: Buffer.from([1]) } }]), getAccountInfo: vi.fn().mockResolvedValue({ data: Buffer.alloc(64), owner: programId }) } });
+    mocks.useConnectionCompat.mockReturnValue({ connection: withBatchedRead({ getProgramAccounts: vi.fn().mockResolvedValue([{ pubkey: takerPortfolio, account: { data: Buffer.from([1]) } }]), getAccountInfo: vi.fn().mockResolvedValue({ data: Buffer.alloc(64), owner: programId }) }) });
     mocks.useWalletCompat.mockReturnValue({ publicKey: walletPk, connected: true });
     mocks.useSlabState.mockReturnValue({
       config: { oracleAuthority: PublicKey.default, indexFeedId: PublicKey.default, authorityPriceE6: 1_000_000n },
@@ -226,7 +254,8 @@ describe("useTrade: a confirmed order signs the chain cap, never silently raises
     mocks.sendTxWaiting.mockResolvedValue("sig-ok");
     await runOrder({ busyGuard: GUARD });
     expect(mocks.signedFees).toEqual([135n]);
-    expect(mocks.fetchTradeFeeBps.mock.calls[0][3]).not.toHaveProperty("confirmedUtilFeeBps");
+    // J10: the fee is resolved from the order's batched read (deriveTradeTerms -> resolveTradeFeeBps): no confirmed busy rate forwarded.
+    expect(mocks.resolveCalls[0]?.confirmedUtilFeeBps).toBeUndefined();
     expect(typeof preSign()).toBe("function");
   });
   it("a 500 bps confirmed busy quote with the rate unchanged lands: the signed cap covers it and the pre-sign read lets it through", async () => {
@@ -252,13 +281,18 @@ describe("useTrade: a confirmed order signs the chain cap, never silently raises
     expect(mocks.signedFees[0]! >= 30n + 30n + 46n).toBe(true); // 106
     await expect(preSign()!()).resolves.toBeUndefined();
   });
-  it("a confirmed order hands the send a preSignCheck; an unconfirmed one does not (closes etc. are unchanged)", async () => {
+  it("a confirmed order's preSignCheck reads the busy-side fee; an unconfirmed one's (J10: prefetch check only) reads none and passes (closes etc. are unchanged)", async () => {
     mocks.sendTxWaiting.mockResolvedValue("sig-ok");
     await runOrder({ confirmedFeeCap: true, busyGuard: GUARD });
-    expect(typeof preSign()).toBe("function");
+    mocks.fresh.mockClear();
+    mocks.fresh.mockResolvedValue(99n);
+    await expect(preSign()!()).resolves.toBeUndefined();
+    expect(mocks.fresh).toHaveBeenCalled();
     mocks.sendTxWaiting.mockClear();
     await runOrder({});
-    expect(preSign()).toBeUndefined();
+    mocks.fresh.mockClear();
+    await expect(preSign()!()).resolves.toBeUndefined();
+    expect(mocks.fresh).not.toHaveBeenCalled();
   });
   it("honest f8-like numbers (the matcher fee moved 23 -> 30 bps, the busy-side rate is unchanged): NOT refused", async () => {
     mocks.sendTxWaiting.mockResolvedValue("sig-ok");
@@ -293,12 +327,16 @@ describe("useTrade: a confirmed order signs the chain cap, never silently raises
   });
   it("owner decision 3: a confirmed order resolves its fee strictly (no fallback to the base fee); an unconfirmed one keeps the fallback", async () => {
     mocks.sendTxWaiting.mockResolvedValue("sig-ok");
-    await runOrder({ confirmedFeeCap: true, busyGuard: GUARD });
-    expect(mocks.fetchTradeFeeBps.mock.calls[0][3]).toMatchObject({ strict: true, fallbackIncludesBusy: false });
-    await runOrder({ confirmedFeeCap: true, busyGuard: GUARD, feeBps: 200n });
-    expect(mocks.fetchTradeFeeBps.mock.calls.at(-1)![3]).toMatchObject({ strict: true, fallbackIncludesBusy: true });
-    await runOrder({});
-    expect(mocks.fetchTradeFeeBps.mock.calls.at(-1)![3]).not.toHaveProperty("strict");
+    // J10: observed through behaviour on an unreadable fee (the options no longer reach a mocked reader).
+    mocks.feeRead.err = new Error("market bytes not readable");
+    const a = await runOrder({ confirmedFeeCap: true, busyGuard: GUARD });
+    expect(a.err).toBeInstanceOf(BusyFeeUnreadableError);
+    const b = await runOrder({ confirmedFeeCap: true, busyGuard: GUARD, feeBps: 200n });
+    expect(b.err).toBeInstanceOf(BusyFeeUnreadableError);
+    expect(mocks.signedFees).toEqual([]); // nothing built for either confirmed order
+    const c = await runOrder({ feeBps: 55n });
+    expect(c.err).toBeNull();
+    expect(mocks.signedFees).toEqual([55n]); // the unconfirmed order keeps the fallback
   });
   it("owner decision 3: the fee terms cannot be read (strict resolve throws): the order is refused before anything is built or sent", async () => {
     mocks.fetchTradeFeeBps.mockRejectedValue(new BusyFeeUnreadableError(new Error("rpc")));

@@ -97,6 +97,12 @@ export interface SendTxParams {
     market: PublicKey;
     /** UX WP-2: repair a lagging engine clock with catch-up cranks of this LP (null = bound vault LP). */
     catchUp?: { portfolio: PublicKey | null; oracleTail?: AccountMeta[] };
+    /**
+     * J10: the market bytes (and slot) the caller already read for this order, used INSTEAD of a separate market read when it
+     * returns them. The caller makes it one-shot (later attempts read the market as before). Only the repair PLAN uses them: the
+     * tx is still simulated (and refused before the wallet) on the chain as it is now.
+     */
+    marketBytes?: () => { data: Uint8Array; slot: bigint } | null;
   };
   /** Test/diagnostic hook: receives the self-heal decision once per sendTx. */
   onSelfHeal?: (result: SelfHealResult) => void;
@@ -944,6 +950,11 @@ export async function sendTx({
   // before the first blockhash fetch so the market read overlaps it.
   const feePayer = wallet.publicKey;
   const selfHealOn = !!selfHeal && isSelfHealEnabled() && !skipPreflight;
+  const healDeps = (): ReturnType<typeof connectionSelfHealDeps> => {
+    const deps = connectionSelfHealDeps(connection, selfHeal!.market, feePayer);
+    const pre = selfHeal!.marketBytes?.() ?? null;
+    return pre ? { ...deps, readMarket: async () => pre } : deps;
+  };
   const planHeal = (): Promise<SelfHealResult | null> =>
     selfHeal && selfHealOn
       ? planSelfHeal(
@@ -954,7 +965,7 @@ export async function sendTx({
             computeUnits,
             catchUp: selfHeal.catchUp ? { cranker: feePayer, portfolio: selfHeal.catchUp.portfolio, oracleTail: selfHeal.catchUp.oracleTail } : undefined,
           },
-          connectionSelfHealDeps(connection, selfHeal.market, feePayer),
+          healDeps(),
         )
       : Promise.resolve(null);
   let selfHealPromise: Promise<SelfHealResult | null> = planHeal();

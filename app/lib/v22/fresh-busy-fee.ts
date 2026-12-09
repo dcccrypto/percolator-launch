@@ -47,33 +47,77 @@ export async function readFreshBusyFeeBps(
     const slabInfo = await connection.getAccountInfo(market, "confirmed");
     if (!slabInfo) return null;
     const raw = new Uint8Array(slabInfo.data);
-    // Only a KNOWN absence is "no busy-side fee". A record that is there but cannot be read is unknown state: fail closed (owner decision 3).
+    const lpPk = await busyFeeLpPortfolio(connection, programId, market, raw, assetIndex);
+    if (lpPk === undefined) return 0n;
+    if (lpPk === null) return null;
+    const keys: PublicKey[] = [lpPk];
+    let guardPda: PublicKey | null = null;
+    if (isDevnetV22Enabled()) {
+      try { guardPda = levGuardPda(programId, market); keys.push(guardPda); } catch { guardPda = null; }
+    }
+    const [infos, slot] = await Promise.all([connection.getMultipleAccountsInfo(keys, "confirmed"), connection.getSlot("confirmed")]);
+    return busyFeeBpsFromBytes({ programId, market, raw, lpPk, lpInfo: infos[0], guardInfo: guardPda ? (infos[1] ?? null) : undefined, slot: BigInt(slot), g, assetIndex });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The LP portfolio the busy-side fee is computed from (the asset's vault LP when bound, else the market's LP), from the slab bytes.
+ * undefined = a KNOWN absence of a growth record (no busy-side fee); null = unknown (fail closed).
+ */
+export async function busyFeeLpPortfolio(
+  connection: Pick<Connection, "getAccountInfo" | "getMultipleAccountsInfo">,
+  programId: PublicKey,
+  market: PublicKey,
+  raw: Uint8Array,
+  assetIndex = 0,
+): Promise<PublicKey | null | undefined> {
+  // Only a KNOWN absence is "no busy-side fee". A record that is there but cannot be read is unknown state: fail closed (owner decision 3).
+  const presence = growthRecordPresence(raw, assetIndex);
+  if (presence === "undecodable") return null;
+  if (presence === "absent") return undefined;
+  if (!decodeMarketEngineView(raw, assetIndex)) return null;
+  const vaultLp = decodeAssetVaultLp(raw, assetIndex);
+  const known = vaultLp?.bound ? new Pk(vaultLp.vaultLpPortfolio) : null;
+  const lpAccts = await resolveLpAccounts(connection as Connection, programId, market, known, assetIndex, { fresh: true });
+  return lpAccts ? lpAccts.lpPortfolio : null;
+}
+
+/**
+ * Pure: the busy-side bps from the slab, the LP portfolio, the leverage guard account and the slot, all from reads the caller made.
+ * `guardInfo` undefined = the guard was not read (flag off), null = read and absent. Same answers as before the split.
+ */
+export function busyFeeBpsFromBytes(i: {
+  programId: PublicKey;
+  market: PublicKey;
+  raw: Uint8Array;
+  lpPk: PublicKey;
+  lpInfo: { data: Uint8Array | Buffer } | null | undefined;
+  guardInfo: Parameters<typeof decodeMarketLevGuard>[0] | undefined;
+  slot: bigint;
+  g: Pick<BusyGuard, "direction" | "takerEffQ" | "sizeQ">;
+  assetIndex?: number;
+}): bigint | null {
+  try {
+    const assetIndex = i.assetIndex ?? 0;
+    const raw = i.raw;
     const presence = growthRecordPresence(raw, assetIndex);
     if (presence === "undecodable") return null;
     if (presence === "absent") return 0n;
     const engine = decodeMarketEngineView(raw, assetIndex);
     if (!engine) return null;
     const vaultLp = decodeAssetVaultLp(raw, assetIndex);
-    const known = vaultLp?.bound ? new Pk(vaultLp.vaultLpPortfolio) : null;
-    const lpAccts = await resolveLpAccounts(connection as Connection, programId, market, known, assetIndex, { fresh: true });
-    if (!lpAccts) return null;
-    const keys: PublicKey[] = [lpAccts.lpPortfolio];
-    let guardPda: PublicKey | null = null;
-    if (isDevnetV22Enabled()) {
-      try { guardPda = levGuardPda(programId, market); keys.push(guardPda); } catch { guardPda = null; }
-    }
-    const [infos, slot] = await Promise.all([connection.getMultipleAccountsInfo(keys, "confirmed"), connection.getSlot("confirmed")]);
-    const lpInfo = infos[0];
-    if (!lpInfo) return null;
-    const lpBytes = new Uint8Array(lpInfo.data);
+    if (!i.lpInfo) return null;
+    const lpBytes = new Uint8Array(i.lpInfo.data);
     const r = decodePortfolioRisk(lpBytes);
     if (!r) return null;
-    const lp: LpView = { ...r, address: lpAccts.lpPortfolio, posQ: signedPositionForAsset(lpBytes, assetIndex, engine.marketId), legs: decodePortfolioLegs(lpBytes) };
+    const lp: LpView = { ...r, address: i.lpPk, posQ: signedPositionForAsset(lpBytes, assetIndex, engine.marketId), legs: decodePortfolioLegs(lpBytes) };
     const lpRealQ = lpEffectiveSignedQ(lpBytes, engine, assetIndex, engine.marketId);
-    const guard = guardPda ? { account: decodeMarketLevGuard(infos[1], programId, market, assetIndex) } : null;
-    const view = growthFor({ engine, vaultLp }, { lp, guard }, lpRealQ, raw, assetIndex, BigInt(slot));
+    const guard = i.guardInfo !== undefined ? { account: decodeMarketLevGuard(i.guardInfo, i.programId, i.market, assetIndex) } : null;
+    const view = growthFor({ engine, vaultLp }, { lp, guard }, lpRealQ, raw, assetIndex, i.slot);
     if (!view) return null;
-    const d = growthTicketDecision(view, g.direction, g.takerEffQ, g.sizeQ);
+    const d = growthTicketDecision(view, i.g.direction, i.g.takerEffQ, i.g.sizeQ);
     return d.fee ? BigInt(Math.max(0, Math.round(d.fee.utilFeeBps))) : 0n;
   } catch {
     return null;
