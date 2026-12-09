@@ -28,7 +28,9 @@ export const BASE_URL = process.env.E2E_BASE_URL ?? "https://percolator-v22-prev
 export const OUT_DIR = process.env.E2E_OUT ?? path.join(os.tmpdir(), "v22-browser-e2e");
 export const RPC = process.env.E2E_RPC ?? "https://api.devnet.solana.com";
 
-const ALLOWED_HOSTS = ["percolator-v22-preview.vercel.app", "localhost", "127.0.0.1"];
+// "perf.test" is a local production build (next start) reached through a host map to 127.0.0.1 (E2E_HOST_MAP=1): /api/rpc refuses a
+// localhost Origin in production builds, but accepts a same-origin one.
+const ALLOWED_HOSTS = ["percolator-v22-preview.vercel.app", "localhost", "127.0.0.1", "perf.test"];
 if (!ALLOWED_HOSTS.includes(new URL(BASE_URL).hostname) && !/^percolator-v22-preview-[a-z0-9-]+\.vercel\.app$/.test(new URL(BASE_URL).hostname)) {
   throw new Error(`refusing target ${BASE_URL}: v2.2 preview or localhost only`);
 }
@@ -163,7 +165,7 @@ export interface Session {
 export async function openSession(flow: string, opts: { keypair?: string; autoConnect?: boolean; viewport?: { width: number; height: number } } = {}): Promise<Session> {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const kp = loadKeypair(opts.keypair);
-  const browser = await chromium.launch({ headless: process.env.E2E_HEADED !== "1" });
+  const browser = await chromium.launch({ headless: process.env.E2E_HEADED !== "1", ...(process.env.E2E_HOST_MAP === "1" ? { args: ["--host-resolver-rules=MAP perf.test 127.0.0.1"] } : {}) });
   const ctx = await browser.newContext({ viewport: opts.viewport ?? { width: 1440, height: 1000 } });
   const page = await ctx.newPage();
   const events: string[] = [];
@@ -190,7 +192,8 @@ export async function openSession(flow: string, opts: { keypair?: string; autoCo
   await page.addInitScript("globalThis.__name = globalThis.__name || ((f) => f);");
   const log = await installTestWallet(page, kp, { autoConnect: opts.autoConnect });
   // POST only: the team code never rides in a URL. The context's request client shares the page's cookie jar.
-  await ctx.request.post(`${BASE_URL}/enter`, { form: { team: teamSecret() } });
+  // A host-mapped local build runs with its gate off (PLAYGROUND_GATE_ENABLED unset): no /enter (Node cannot resolve the mapped host).
+  if (process.env.E2E_HOST_MAP !== "1") await ctx.request.post(`${BASE_URL}/enter`, { form: { team: teamSecret() } });
   await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
   await page.waitForLoadState("networkidle", { timeout: 30_000 }).catch(() => {});
   let n = 0;
