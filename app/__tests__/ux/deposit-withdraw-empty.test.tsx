@@ -157,8 +157,8 @@ describe("DepositWithdrawCard: emptied flat account, withdraw view (F7)", () => 
     render(<DepositWithdrawCard slabAddress="test-slab" initialMode="withdraw" />);
     await waitFor(() => expect(screen.getByTestId('withdraw-nothing-left')).toBeInTheDocument());
     expect(screen.getByTestId('withdraw-nothing-left').textContent).not.toMatch(/wallet/i);
-    // no close-account row in this render, so the line does not point at one
-    expect(screen.getByTestId('withdraw-nothing-left').textContent).not.toMatch(/close the account below/);
+    // council r2 A: never points at a close-account row (it only renders for a closable account)
+    expect(screen.getByTestId('withdraw-nothing-left').textContent).not.toMatch(/close the account|SOL rent/);
   });
 
   it("CONTROL: a funded flat account keeps the Withdraw form", async () => {
