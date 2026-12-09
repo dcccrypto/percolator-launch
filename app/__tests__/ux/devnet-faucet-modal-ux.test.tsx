@@ -26,6 +26,15 @@ describe("DevnetFaucetModal (ux-1209)", () => {
     expect(screen.queryByText(/Try our own faucet page/)).toBeNull();
     expect(document.body.textContent).not.toMatch(/jsonrpc/);
   });
+  it("council r1 #7: SOL stuck + USDC in -> the primary re-checks the balance instead of failing again; no duration promise; 'Get SOL'", () => {
+    render(<DevnetFaucetModal />);
+    const primary = screen.getByTestId("faucet-primary");
+    expect(primary.textContent).toMatch(/I've added SOL: check again/);
+    primary.click();
+    expect(state.refreshBalances).toHaveBeenCalled();
+    expect(state.fundAll).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toMatch(/15 seconds|Airdrop 2 SOL/);
+  });
   it("F4: does not open on its own over the create wizard", () => {
     nav.pathname = "/create";
     const { container } = render(<DevnetFaucetModal />);

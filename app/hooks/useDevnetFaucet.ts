@@ -202,6 +202,12 @@ export function useDevnetFaucet(): DevnetFaucetState {
       if (bal >= solThreshold) {
         solAirdropPendingRef.current = false;
         solServerPendingRef.current = null;
+        // Council ux1209-4038 r1 #7: SOL arrived (e.g. from the web faucet): the SOL step's failure line is over.
+        const solMsg = solErrorRef.current;
+        if (solMsg) {
+          solErrorRef.current = null;
+          setError((e) => (e === solMsg ? null : e));
+        }
       }
       setSolDone(bal >= solThreshold || solAirdropPendingRef.current);
     } catch {

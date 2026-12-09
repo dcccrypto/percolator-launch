@@ -90,6 +90,8 @@ export const DevnetFaucetModal: FC = () => {
   const { publicKey } = useWalletCompat();
   const walletAddress = publicKey?.toBase58() ?? null;
   const [copied, setCopied] = useState(false);
+  // "Address copied" belongs to the wallet it copied (council r1 #7).
+  useEffect(() => setCopied(false), [walletAddress]);
   // ux-1209 F4: open on its own only where a first trade starts (never over the create wizard, Earn, or /faucet).
   const show = faucet.shouldShow && faucetModalAutoOpenRoute(pathname);
 
@@ -140,6 +142,8 @@ export const DevnetFaucetModal: FC = () => {
 
   const allDone =
     (faucet.solDone || solSufficient) && (faucet.usdcDone || usdcSufficient);
+  // The SOL step failed and USDC is in: only SOL from elsewhere (the web faucet) unblocks the wallet now.
+  const solStuck = solStepStatus === "error" && (faucet.usdcDone || usdcSufficient) && !faucet.loading;
 
   return (
     <div
@@ -179,8 +183,7 @@ export const DevnetFaucetModal: FC = () => {
         <div className="space-y-4 px-5 py-4">
           {/* Description */}
           <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-            Get free devnet tokens to start trading. This takes about 15
-            seconds.
+            Get free devnet tokens to start trading: a little SOL for network fees and test USDC to trade with.
           </p>
 
           {/* Balances */}
@@ -221,7 +224,7 @@ export const DevnetFaucetModal: FC = () => {
                       <Spinner /> Airdropping…
                     </span>
                   ) : (
-                    "Airdrop 2 SOL"
+                    "Get SOL"
                   )}
                 </button>
               )}
@@ -317,7 +320,8 @@ export const DevnetFaucetModal: FC = () => {
                     </a>
                   </>
                 ) : (
-                  // The /faucet page claims test USDC only, so it is offered for the USDC step, not for SOL.
+                  // The /faucet page tops SOL up through the same server wallet as this modal, so it does not help once that
+                  // has failed here; it is offered for the USDC step.
                   <Link
                     href="/faucet"
                     className="inline-block text-[10px] text-[var(--accent)] underline hover:text-[var(--text)]"
@@ -352,7 +356,10 @@ export const DevnetFaucetModal: FC = () => {
             {/* One-click fund all */}
             {!allDone && (
               <button
-                onClick={faucet.fundAll}
+                // Council ux1209-4038 r1 #7: once the SOL faucet has failed and USDC is in, "Fund my account" would just
+                // fail again; the primary action re-reads the balance after the user got SOL elsewhere.
+                onClick={solStuck ? () => void faucet.refreshBalances() : faucet.fundAll}
+                data-testid="faucet-primary"
                 disabled={faucet.loading}
                 className="flex-1 rounded-none bg-[var(--accent)] py-2.5 text-[11px] font-medium uppercase tracking-[0.1em] text-white transition-all hover:brightness-110 active:scale-[0.99] disabled:opacity-50"
               >
@@ -365,6 +372,8 @@ export const DevnetFaucetModal: FC = () => {
                         ? "Minting USDC…"
                         : "Processing…"}
                   </span>
+                ) : solStuck ? (
+                  "I've added SOL: check again"
                 ) : (
                   "Fund My Account"
                 )}
