@@ -1,3 +1,4 @@
+import { tlMark } from "@/lib/perf/trade-timeline";
 import { errorText } from "@/lib/error-text";
 import { Connection, PublicKey as PublicKeyCtor, Transaction, TransactionInstruction, ComputeBudgetProgram, SendTransactionError, SystemProgram, TransactionExpiredBlockheightExceededError, VersionedTransaction } from "@solana/web3.js";
 import { assertDevnetConnection } from "@/lib/v22/devnet-guard";
@@ -921,6 +922,7 @@ export async function sendTx({
   const instructions = isDevnetV22Enabled()
     ? await withMarketTailsV22(connection, new PublicKeyCtor(resolveDevnetProgramIds().wrapper), instructionsIn)
     : instructionsIn;
+  tlMark("tails");
   void checkClockDrift(connection).catch(() => {});
   const driftWarning = getClockDriftWarning();
   if (driftWarning) {
@@ -1034,6 +1036,7 @@ export async function sendTx({
         }
       }
 
+      tlMark("heal");
       // SH-1: the CU-sizing simulation IS the pre-sign verdict when it runs — a refusal
       // here never opens the wallet, and a green one is not simulated a second time.
       let gateGreen = false;
@@ -1140,6 +1143,7 @@ export async function sendTx({
       if (wantSimulation) {
         await runSimulation();
       }
+      tlMark("sim");
       // GH#2623: re-checked after this attempt's last await (planning, CU gate, simulation): the
       // signal can fire while those ran, and a green simulation must not then open the wallet.
       // Nothing has been signed yet.
@@ -1148,6 +1152,7 @@ export async function sendTx({
       }
       // Last gate before the wallet: a caller's check (the busy-side fee has not risen since the confirm screen). Nothing is signed if it throws.
       if (preSignCheck) await preSignCheck();
+      tlMark("presign");
       // ================================================================
       // PERC-8388: Use signAndSendTransaction when available.
       // This is the definitive fix for Lighthouse/Blowfish injection.
@@ -1160,7 +1165,10 @@ export async function sendTx({
         try {
           broadcast = "attempted"; // the wallet broadcasts on approval: a failure from here on is not proof nothing was sent
           sentBlockhash = tx.recentBlockhash ?? undefined;
+          tlMark("wallet-open");
           const sigBytes = await wallet.signAndSendTransaction(tx);
+          tlMark("signed");
+          tlMark("sent");
           // Privy returns raw signature bytes (64 bytes). Convert to base58.
           lastSignature = bs58.encode(sigBytes);
         } catch (sendErr) {
@@ -1197,7 +1205,9 @@ export async function sendTx({
       } else if (wallet.signTransaction) {
         // Fallback: signTransaction + sendRawTransaction (legacy path)
         await refreshBlockhashBeforeHandoff(connection, tx).catch(() => false);
+        tlMark("wallet-open");
         const signed = await wallet.signTransaction(tx);
+        tlMark("signed");
 
         // Add keypair signatures AFTER wallet signs — Privy embedded wallets
         // may strip unknown signatures during their signing flow.
@@ -1237,6 +1247,7 @@ export async function sendTx({
             skipPreflight: skipPreflight ?? false,
             maxRetries: 5,
           });
+          tlMark("sent");
         } catch (sendErr) {
           // The RPC's preflight refused an expired / unknown blockhash: it never forwards such a tx, so a re-sign is safe.
           if (!skipPreflight && isBlockhashExpiredError(sendErr)) broadcast = "rejected-preflight";
@@ -1273,6 +1284,7 @@ export async function sendTx({
       // No abortSignal here: the tx is already broadcast, so aborting the poll cannot stop it. It
       // only turned a trade that still fills into an error the ticket read as "nothing was sent".
       await pollConfirmation(connection, lastSignature, onProgress);
+      tlMark("confirmed");
 
       return lastSignature;
     } catch (e) {
