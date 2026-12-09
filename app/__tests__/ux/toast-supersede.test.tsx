@@ -24,6 +24,21 @@ describe("toast stacking (F8)", () => {
     act(() => result.current.toast("Copied", "success"));
     expect(result.current.toasts.map((t) => t.type)).toEqual(["info", "success"]);
   });
+  it("council r2 G: the result retires its prompt even when an identical result is already showing", () => {
+    const { result } = renderHook(useBoth, { wrapper });
+    act(() => result.current.ctx.toast("8.34 USDC is back in your wallet.", "success"));
+    act(() => result.current.ctx.toast("Approve once more to move 8.34 USDC back to your wallet.", "info", { key: "close-sweep" }));
+    act(() => result.current.ctx.toast("8.34 USDC is back in your wallet.", "success", { replaces: "close-sweep" }));
+    expect(result.current.toasts.map((t) => t.message)).toEqual(["8.34 USDC is back in your wallet."]);
+  });
+  it("council r2 G: over the cap a success goes before a partial-close info", () => {
+    const { result } = renderHook(useBoth, { wrapper });
+    act(() => result.current.toast("Closed 0.2 of 0.32 SOL. The rest of your position is still open.", "info"));
+    act(() => result.current.toast("s1", "success"));
+    act(() => result.current.toast("s2", "success"));
+    act(() => result.current.toast("s3", "success"));
+    expect(result.current.toasts.map((t) => t.message)).toEqual(["Closed 0.2 of 0.32 SOL. The rest of your position is still open.", "s2", "s3"]);
+  });
   it("keeps at most 3, dropping the oldest non-error", () => {
     const { result } = renderHook(useBoth, { wrapper });
     for (let i = 0; i < 5; i++) act(() => result.current.toast(`m${i}`, "warning"));

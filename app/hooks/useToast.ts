@@ -41,14 +41,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const toast = useCallback((message: string, type: ToastItem["type"] = "info", opts?: ToastOptions) => {
     const id = `toast-${++counter}-${Date.now()}`;
     setToasts((prev) => {
-      // Deduplicate: skip if same message+type already visible
-      if (prev.some((t) => t.message === message && t.type === type)) return prev;
-      // ux-1209 F8: a toast replaces only the one it names (never a blanket "success retires info").
+      // ux-1209 F8: a toast replaces only the one it names (never a blanket "success retires info"). Applied BEFORE the
+      // dedupe, so a result identical to one already showing still retires its prompt (council r2 G).
       const kept = opts?.replaces ? prev.filter((t) => t.key !== opts.replaces) : prev;
+      // Deduplicate: skip if same message+type already visible
+      if (kept.some((t) => t.message === message && t.type === type)) return kept.length === prev.length ? prev : kept;
       const updated: ToastItem[] = [...kept, { id, message, type, ...(opts?.key ? { key: opts.key } : {}) }];
+      // Over the cap: drop the oldest SUCCESS first (a confirmation already read), then the oldest info / warning (a
+      // partial-close "the rest of your position is still open" outlives confirmations; council r2 G). Errors never.
+      const dropOrder: ToastItem["type"][] = ["success", "info", "warning"];
       while (updated.length > MAX_TOASTS) {
-        const i = updated.findIndex((t) => t.type !== "error");
-        if (i < 0 || i === updated.length - 1) break; // only errors (or just the new one) left: keep them all
+        let i = -1;
+        for (const ty of dropOrder) { i = updated.findIndex((t, k) => t.type === ty && k !== updated.length - 1); if (i >= 0) break; }
+        if (i < 0) break; // only errors (and the new toast) left: keep them all
         updated.splice(i, 1);
       }
       return updated;

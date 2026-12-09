@@ -1,5 +1,4 @@
 /** Adopted from council ux1209-4038 r2 creator seat (W1-W5): real useQuickLaunch + picks; all must pass. */
-/** Council r2 creator seat: wizard step-1 status + picks (local only, never committed). */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, renderHook, waitFor } from "@testing-library/react";
 
