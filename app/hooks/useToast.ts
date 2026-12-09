@@ -26,15 +26,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const MAX_TOASTS = 5;
+  // ux-1209 F8: three stacked toasts covered the order ticket right after a close. At most 3 now.
+  const MAX_TOASTS = 3;
 
   const toast = useCallback((message: string, type: ToastItem["type"] = "info") => {
     const id = `toast-${++counter}-${Date.now()}`;
     setToasts((prev) => {
       // Deduplicate: skip if same message+type already visible
       if (prev.some((t) => t.message === message && t.type === type)) return prev;
+      // ux-1209 F8: a success retires the pending "next step" info notices it answers
+      // ("Approve once more to move … back" is done once "… is back in your wallet" arrives).
+      const kept = type === "success" ? prev.filter((t) => t.type !== "info") : prev;
       // Cap at MAX_TOASTS — remove oldest first
-      const updated = [...prev, { id, message, type }];
+      const updated = [...kept, { id, message, type }];
       return updated.length > MAX_TOASTS ? updated.slice(-MAX_TOASTS) : updated;
     });
     // UX WP-10 (UI-1): timing is per type in the toast itself (components/ui/Toast.tsx
