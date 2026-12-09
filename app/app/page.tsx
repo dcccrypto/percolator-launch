@@ -49,7 +49,7 @@ const HOW_IT_WORKS = [
   {
     step: "02",
     title: "Pick a market",
-    body: "Trade any live market, or launch your own for a Solana token with an active DEX pool.",
+    body: "Trade any live market, launch your own for a Solana token with an active DEX pool, or deposit into a market's Earn vault for a share of its trading fees.",
   },
   {
     step: "03",
@@ -89,27 +89,32 @@ export default function Home() {
 
         <div className="reveal-up" style={{ animationDelay: "0.12s" }}>
           <p className="mt-6 max-w-[52ch] text-[15px] sm:max-w-[78ch] leading-relaxed text-[var(--text-secondary)]">
-            Any Solana token with an active DEX pool can have a leveraged market in about a minute. Trade it
-            long or short, or deposit into its Earn vault for a share of its trading fees. This is devnet:
-            everything runs on free test funds.
+            {/* ux-1209 F11: one sentence of value, what you can do here. */}
+            Go long or short on any Solana token that has a live DEX pool, with up to {MAX_LEVERAGE_X}x leverage, or
+            launch its market yourself.
           </p>
         </div>
 
         <div className="reveal-up" style={{ animationDelay: "0.18s" }}>
           <div className="mt-10 flex flex-wrap items-center gap-6">
-            <ButtonLink href="/markets" variant="primary" size="lg" iconRight={ARROW}>
-              Start trading
+            {/* ux-1209 F11: /trade opens the default live market directly (app/trade/page.tsx), one click and one
+                decision fewer than the list. */}
+            <ButtonLink href="/trade" variant="primary" size="lg" iconRight={ARROW}>
+              Start trading with free test funds
             </ButtonLink>
             <Link
               href="/create"
               className="group inline-flex items-center gap-1.5 rounded-sm py-1.5 text-[12px] font-semibold uppercase tracking-[0.1em] text-[var(--text-secondary)] transition-colors duration-150 hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
             >
-              Launch a market in 60s
+              Launch a market
               <span aria-hidden="true" className="transition-transform duration-150 group-hover:translate-x-0.5">
                 {ARROW}
               </span>
             </Link>
           </div>
+          <p data-testid="landing-devnet-line" className="mt-5 max-w-[60ch] text-[12px] leading-relaxed text-[var(--text-secondary)]">
+            Devnet beta: connect any Solana wallet, get free test USDC in one click, and trade. Nothing here is real money.
+          </p>
         </div>
       </section>
 
