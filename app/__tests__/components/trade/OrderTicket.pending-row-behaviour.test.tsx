@@ -74,7 +74,7 @@ const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAs
 const row = () => screen.queryByTestId("pending-fill-row");
 const rowSecs = () => Number(row()!.textContent!.match(/([\d.]+)s$/)![1]);
 
-type Cbs = { onConfirming?: () => void; onResign?: () => void };
+type Cbs = { onConfirming?: () => void; onResign?: () => void; onRefreshConfirming?: () => void };
 async function submitOnce() {
   fireEvent.change(screen.getByTestId("trade-size-input"), { target: { value: "5" } });
   await act(async () => { fireEvent.click(submitBtn()); });
@@ -201,5 +201,22 @@ describe("OrderTicket pending-row wiring (behaviour)", () => {
     act(() => cbs.onConfirming!());
     expect(row()).not.toBeNull();
     expect(rowSecs()).toBeLessThan(1);
+  });
+
+  it("fresh council 1: a refresh tx broadcast (no wallet open) shows 'Confirming…' with NO row; a re-sign goes back to 'Confirm in wallet…'", async () => {
+    let cbs: Cbs = {};
+    mocks.trade.mockImplementation((p: Cbs) => { cbs = p; return new Promise<string>(() => {}); });
+    render(<><OrderTicket slabAddress={SLAB} /><PendingFillRow slabAddress={SLAB} /></>);
+    await submitOnce();
+    expect(submitBtn().textContent).toContain("Confirm in wallet");
+    expect(typeof cbs.onRefreshConfirming).toBe("function");
+    act(() => cbs.onRefreshConfirming!());
+    expect(submitBtn().textContent).toContain("Confirming");
+    expect(row()).toBeNull(); // the refresh is not the order
+    act(() => cbs.onResign!()); // the order is re-signed after the refresh
+    expect(submitBtn().textContent).toContain("Confirm in wallet");
+    act(() => cbs.onConfirming!());
+    expect(submitBtn().textContent).toContain("Confirming");
+    expect(row()).not.toBeNull();
   });
 });

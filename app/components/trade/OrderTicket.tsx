@@ -410,6 +410,9 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   };
   // Council r2 item 4: a re-sign (a new order tx after an earlier broadcast, e.g. on-chain 22 / 98) re-opens the
   // wallet. Drop this ticket's row and go back to "Confirm in wallet…"; the row restarts when the new tx is broadcast.
+  // Fresh council 1: a refresh-only tx (multi-asset) is broadcast. No wallet is open while it confirms, so the button
+  // says "Confirming…"; it is not the order, so no row.
+  const markRefreshing = () => setTradePhase("pending");
   const markResign = () => {
     restartPendingFill(slabAddress, pendingOwnerRef.current);
     setTradePhase("submitting");
@@ -1630,6 +1633,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
               // The race re-opens the wallet, so the button goes back to "Confirm in wallet…".
               onRace: () => { setRaceNote(true); setTradePhase("submitting"); },
               onConfirming: () => markOrderSent(direction),
+              onRefreshConfirming: markRefreshing,
               onResign: markResign,
               onTwoTx: () => setTwoTxNote(true),
               // v2.2 QA RT5b: the same waiting as the plain trade below (was three re-checks in 4.5 s, then a failure).
@@ -1673,6 +1677,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
                 abortSignal: waitAbort.signal,
                 // #49: signed and sent. "pending" is the ticket's "Confirming…" label.
                 onConfirming: () => markOrderSent(direction),
+              onRefreshConfirming: markRefreshing,
               onResign: markResign,
                 onTwoTx: () => setTwoTxNote(true),
               },

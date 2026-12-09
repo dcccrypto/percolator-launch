@@ -16,7 +16,7 @@ describe("PendingFillRow (renders the dock's pending row)", () => {
     const owner = {};
     render(<PendingFillRow slabAddress="SLAB" />);
     act(() => setPendingFill("SLAB", { direction: "long", sentAt: Date.now(), owner }));
-    expect(screen.getByTestId("pending-fill-row").textContent).toContain("order sent · confirming on-chain · 0.0s");
+    expect(screen.getByTestId("pending-fill-row").textContent).toContain("order sent · confirming on-chain· 0.0s");
     for (let i = 0; i < 10; i++) {
       act(() => { vi.advanceTimersByTime(600); });
       act(() => setPendingFill("SLAB", { direction: "long", sentAt: Date.now(), owner })); // poll progress
@@ -24,5 +24,18 @@ describe("PendingFillRow (renders the dock's pending row)", () => {
     expect(screen.getByTestId("pending-fill-row").textContent).toContain("6.0s");
     act(() => clearPendingFill("SLAB", owner));
     expect(screen.queryByTestId("pending-fill-row")).toBeNull();
+  });
+
+  it("fresh council 1: reads 'Long order sent' / 'Short order sent' (a space between the side and the text); the ticking timer is hidden from screen readers and the row is not a live region", () => {
+    const owner = {};
+    render(<PendingFillRow slabAddress="SLAB" />);
+    act(() => setPendingFill("SLAB", { direction: "long", sentAt: Date.now(), owner }));
+    const el = screen.getByTestId("pending-fill-row");
+    expect(el.textContent).toMatch(/^Long order sent/);
+    expect(el.getAttribute("aria-live")).toBeNull();
+    expect(screen.getByTestId("pending-fill-secs").getAttribute("aria-hidden")).toBe("true");
+    act(() => clearPendingFill("SLAB", owner));
+    act(() => setPendingFill("SLAB", { direction: "short", sentAt: Date.now(), owner }));
+    expect(screen.getByTestId("pending-fill-row").textContent).toMatch(/^Short order sent/);
   });
 });

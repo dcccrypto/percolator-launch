@@ -17,13 +17,14 @@ export const PendingFillRow: FC<{ slabAddress: string }> = ({ slabAddress }) => 
   return (
     <div
       role="status"
-      aria-live="polite"
       data-testid="pending-fill-row"
       className="mx-4 mt-2 flex items-center gap-2 rounded border border-dashed border-[var(--border)] px-3 py-1.5 text-[10px] text-[var(--text-secondary)]"
     >
       <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" aria-hidden />
-      <span className={long ? "text-[var(--long)]" : "text-[var(--short)]"}>{long ? "Long" : "Short"}</span>
-      <span>order sent · confirming on-chain · {secs}s</span>
+      <span className={long ? "text-[var(--long)]" : "text-[var(--short)]"}>{long ? "Long" : "Short"}</span>{" "}
+      <span>order sent · confirming on-chain</span>
+      {/* The live timer is decoration for screen readers (it would re-announce every 100 ms). */}
+      <span aria-hidden="true" data-testid="pending-fill-secs">· {secs}s</span>
     </div>
   );
 };

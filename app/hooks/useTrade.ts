@@ -372,6 +372,8 @@ export function useTrade(slabAddress: string) {
       onConfirming?: () => void;
       /** Council r2 item 4: a new order tx is about to be signed after an earlier broadcast (a re-sign). */
       onResign?: () => void;
+      /** A refresh-only tx (multi-asset) was broadcast: no wallet is open, but it is not "order sent" either. */
+      onRefreshConfirming?: () => void;
     }) => {
       if (inflightRef.current) throw new Error("Trade already in progress");
       inflightRef.current = true;
@@ -780,7 +782,7 @@ export function useTrade(slabAddress: string) {
             onWaitingLong: params.onWaitingLong,
             shouldWait: params.shouldWait,
             maxWaitMs: params.maxWaitMs,
-            ...orderSentProgress(kind, resign.progress(params.onConfirming)),
+            onProgress: resign.progress(orderSentProgress(kind, params.onConfirming, params.onRefreshConfirming)),
             computeUnitsFromSim: { cap: tradeCuCap(legs.length) },
             // A refresh tx / an order carrying cranks (multi-asset market) can need up to the 1.4M transaction maximum.
             ...(kind !== "order" ? { computeUnitsFromSim: { cap: MAX_TX_COMPUTE_UNITS } } : {}),

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Connection } from "@solana/web3.js";
-import { pollConfirmation } from "@/lib/tx";
+import { CONFIRMATION_POLL, POST_DEADLINE_READ_MS, pollConfirmation } from "@/lib/tx";
 
 function conn(opts: { ws?: boolean; statusAfterPolls?: number; err?: unknown } = {}) {
   let cb: ((r: { err: unknown }) => void) | null = null;
@@ -204,5 +204,36 @@ describe("pollConfirmation: read RPC decides, commitment level (fresh council ro
     const assertion = expect(p).rejects.toThrow(/^Transaction failed: \{"InstructionError"/);
     await vi.advanceTimersByTimeAsync(500);
     await assertion;
+  });
+
+  it("fresh council 1: a push that lands DURING a status read triggers an immediate re-read (no 350 ms wait)", async () => {
+    const f = conn({ statusAfterPolls: 2 });
+    let release!: () => void;
+    f.raw.getSignatureStatuses
+      .mockImplementationOnce(() => new Promise((r) => { release = () => r({ value: [null] } as never); })) // poll 1 in flight
+      .mockImplementation(async () => ({ value: [{ err: null, confirmationStatus: "confirmed" }] }) as never);
+    let done = false;
+    const p = pollConfirmation(f.c, "sig").then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(5);
+    f.push(); // the WS knows while the read RPC read is still out
+    release(); // that read answers "unknown"
+    await vi.advanceTimersByTimeAsync(5); // far below the 350 ms cadence
+    await p;
+    expect(done).toBe(true);
+    expect(f.raw.getSignatureStatuses).toHaveBeenCalledTimes(2);
+  });
+
+  it("fresh council 1: the last read after the deadline is bounded, so the timeout is never later than POST_DEADLINE_READ_MS", async () => {
+    const f = conn();
+    const t0 = Date.now();
+    f.raw.getSignatureStatuses.mockImplementation((() =>
+      Date.now() - t0 >= CONFIRMATION_POLL.maxMs ? new Promise(() => {}) : Promise.resolve({ value: [null] })) as never);
+    let outcome = "pending";
+    const p = pollConfirmation(f.c, "sig");
+    p.then(() => { outcome = "ok"; }, (e) => { outcome = (e as Error).message; });
+    await vi.advanceTimersByTimeAsync(CONFIRMATION_POLL.maxMs + 2_000); // loop ends within one poll interval
+    await vi.advanceTimersByTimeAsync(POST_DEADLINE_READ_MS + 50);
+    await p.catch(() => {});
+    expect(outcome).toMatch(/^Confirmation timeout/);
   });
 });

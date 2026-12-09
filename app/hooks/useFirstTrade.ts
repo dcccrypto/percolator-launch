@@ -114,6 +114,8 @@ export interface FundAndTradeParams {
   onConfirming?: () => void;
   /** Council r2 item 4: a new order tx is about to be signed after an earlier broadcast (a re-sign). */
   onResign?: () => void;
+  /** A refresh-only tx (multi-asset) was broadcast: no wallet is open, but it is not "order sent" either. */
+  onRefreshConfirming?: () => void;
   /**
    * v2.2 QA RT5b: wait through a pre-sign 19 / 21 like the plain trade path (lib/first-trade-wait.ts). Without
    * `maxWaitMs` nothing changes (three quick re-checks).
@@ -243,7 +245,7 @@ export function useFirstTrade(slabAddress: string) {
               connection, wallet, instructions: ixs,
               ...(o.signers && kind !== "refresh" ? { signers: o.signers } : {}),
               computeUnitsFromSim: { cap: kind === "order" ? o.cap : MAX_TX_COMPUTE_UNITS },
-              ...orderSentProgress(kind, resign.progress(p.onConfirming)),
+              onProgress: resign.progress(orderSentProgress(kind, p.onConfirming, p.onRefreshConfirming)),
               ...(kind === "order" ? { selfHeal } : {}),
               ...(p.busyGuard ? { preSignCheck: () => assertBusyFeeNotRisen(p.busyGuard, () => readFreshBusyFeeBps(connection, programId, market, p.busyGuard as BusyGuard)) } : {}),
             });

@@ -51,14 +51,17 @@ export function restartPendingFill(slab: string, owner: object): void {
 }
 
 /**
- * The `onProgress` option for one send (council r1 LOW item 5 / r2 mutant M13): a refresh-only tx is not the
- * order, so it never reports "order sent". Both trade hooks spread this into sendTx / sendTxWaiting.
+ * The progress callback for one send (council r1 LOW item 5 / r2 mutant M13 / fresh round 1): a refresh-only tx is
+ * not the order, so its broadcast never reports "order sent" (no row), but the button still has to leave
+ * "Confirm in wallet…" while that tx confirms (no wallet is open), so it reports `onRefreshConfirming`.
+ * Both trade hooks wrap the result in the re-sign tracker and pass it as `onProgress`.
  */
 export function orderSentProgress(
   kind: "refresh" | "order" | "orderWithRefresh",
   onConfirming: ((elapsedMs: number) => void) | undefined,
-): { onProgress?: (elapsedMs: number) => void } {
-  return kind === "refresh" ? {} : { onProgress: onConfirming };
+  onRefreshConfirming?: ((elapsedMs: number) => void) | undefined,
+): ((elapsedMs: number) => void) | undefined {
+  return kind === "refresh" ? onRefreshConfirming : onConfirming;
 }
 
 export function subscribePendingFills(cb: () => void): () => void {

@@ -28,10 +28,16 @@ describe("createResignTracker", () => {
     const onConfirming = vi.fn();
     const t = createResignTracker(onResign);
     t.beforeSend(); // order
-    orderSentProgress("order", t.progress(onConfirming)).onProgress?.(0); // order broadcast
+    const onRefresh = vi.fn();
+    t.progress(orderSentProgress("order", onConfirming, onRefresh))(0); // order broadcast
     expect(onConfirming).toHaveBeenCalledTimes(1);
-    t.beforeSend(); // refresh tx (kind "refresh": its own onProgress is dropped, the tracker still sees the earlier broadcast)
+    t.beforeSend(); // refresh tx
     expect(onResign).toHaveBeenCalledTimes(1);
+    t.progress(orderSentProgress("refresh", onConfirming, onRefresh))(0); // the refresh tx is broadcast
+    expect(onRefresh).toHaveBeenCalledTimes(1); // button "Confirming…", not "order sent"
+    expect(onConfirming).toHaveBeenCalledTimes(1);
+    t.beforeSend(); // the order again: a wallet prompt, so the row/phase restart
+    expect(onResign).toHaveBeenCalledTimes(2);
   });
 
   it("forwards progress to the ticket's onConfirming", () => {

@@ -662,6 +662,9 @@ async function checkSufficientBalance(
   }
 }
 
+/** Cap on the one last status read after the poll deadline (fresh council 1). */
+export const POST_DEADLINE_READ_MS = 4_000;
+
 /**
  * Poll getSignatureStatuses until confirmed or timeout.
  * More reliable than confirmTransaction which can falsely report expiry.
@@ -702,6 +705,7 @@ export async function pollConfirmation(
       signature,
       (res) => {
         subId = null; // a signature subscription ends itself after its one notification
+        if (pushed) return; // one notification per subscription; a flood from a hostile socket changes nothing
         pushed = { err: res.err };
         pushSeenAtPoll = pollCount || 1;
         wake?.();
@@ -785,7 +789,15 @@ export async function pollConfirmation(
   // last sleep is not turned into "timeout", and the read-RPC error check here is covered by a test.
   {
     try {
-      const status = (await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })).value[0];
+      // Bounded: this read must not push the timeout past its deadline by more than POST_DEADLINE_READ_MS
+      // (fresh council 1; a 15 s read RPC made the timeout arrive 15 s late).
+      let readTimer: ReturnType<typeof setTimeout> | undefined;
+      const status = (
+        await Promise.race([
+          connection.getSignatureStatuses([signature], { searchTransactionHistory: true }),
+          new Promise<never>((_, rej) => { readTimer = setTimeout(() => rej(new Error("post-deadline status read timed out")), POST_DEADLINE_READ_MS); }),
+        ]).finally(() => clearTimeout(readTimer))
+      ).value[0];
       if (status?.err) throw new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
       if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) return;
     } catch (e) {
