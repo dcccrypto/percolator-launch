@@ -77,8 +77,15 @@ describe("/api/oracle/resolve without Pyth", () => {
     expect(calls.some((u) => u.startsWith(`${JUPITER_PRICE_URL}?ids=`))).toBe(true);
   });
 
-  it("NEGATIVE CONTROL: neither source -> 404, never a Pyth guess", async () => {
+  it("NEGATIVE CONTROL: neither source -> no result, never a Pyth guess", async () => {
     stubFetch({ dexStatus: 500, jupStatus: 500 });
+    const r = await resolve(SOL);
+    // ux-1209 (council r3 #2): a FAILED pool source is 503 "couldn't check", not 404 "no feed"; still no guess.
+    expect(r.status).toBe(503);
+    expect(JSON.stringify(await r.json())).not.toMatch(/pyth/i);
+  });
+  it("NEGATIVE CONTROL: both sources answer with nothing -> 404", async () => {
+    stubFetch({ dex: { pairs: [] } });
     expect((await resolve(SOL)).status).toBe(404);
   });
 });

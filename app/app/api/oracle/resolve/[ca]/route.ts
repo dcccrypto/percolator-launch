@@ -91,13 +91,14 @@ async function fetchJupiterPrice(
 
 async function fetchDexScreenerInfo(
   ca: string,
+  onFail: () => void = () => {},
 ): Promise<{ price: number; symbol: string | null; candidates: string[]; priceByPair: Record<string, number> } | null> {
   try {
     const resp = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${ca}`, {
       signal: AbortSignal.timeout(6000),
       headers: { "User-Agent": "percolator/1.0" },
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) { onFail(); return null; }
     const json = await resp.json();
     const pairs = json.pairs as Array<{
       priceUsd?: string;
@@ -139,15 +140,18 @@ async function fetchDexScreenerInfo(
     }
     return { price, symbol: best.baseToken?.symbol ?? null, candidates, priceByPair };
   } catch {
+    onFail();
     return null;
   }
 }
 
 function fetchOracleSources(ca: string) {
+  // ux-1209 (council r3 #2): the third element says whether the DexScreener request itself failed.
+  let dexFailed = false;
   return Promise.all([
     fetchJupiterPrice(ca),
-    fetchDexScreenerInfo(ca),
-  ] as const);
+    fetchDexScreenerInfo(ca, () => { dexFailed = true; }),
+  ] as const).then(([jup, dex]) => [jup, dex, dexFailed] as const);
 }
 
 // ---------------------------------------------------------------------------
@@ -238,7 +242,7 @@ export async function GET(
     inFlight.set(ca, sourceLookup);
   }
 
-  const [jupResult, dexResult] = await sourceLookup;
+  const [jupResult, dexResult, dexLookupFailed] = await sourceLookup;
   // Best price: prefer DexScreener for memecoins, Jupiter as fallback
   const priceSource = dexResult ?? jupResult;
   const registeredPrice = registered ? dexResult?.priceByPair[registered.pool] : undefined;
@@ -328,6 +332,13 @@ export async function GET(
       ...(poolBlockedReason ? { poolBlockedReason } : {}),
       oracleMode: hasPool ? "hyperp" : "admin",
     };
+  } else if (dexLookupFailed) {
+    // ux-1209 (council r3 #2): the pool source itself failed (HTTP error / timeout), so "no price feed" is not known.
+    // 503 = "couldn't check, retry" in the wizard; a 404 below means DexScreener answered and there is nothing.
+    return NextResponse.json(
+      { error: "Couldn't reach the price sources right now" },
+      { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } },
+    );
   } else {
     // No price found anywhere
     return NextResponse.json(
