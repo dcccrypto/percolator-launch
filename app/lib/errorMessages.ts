@@ -29,7 +29,7 @@ import { isDevnetV21Enabled } from "@/lib/v21/flag";
 import { V21_ERROR_CODE_MAP } from "@/lib/v21/error-copy";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { V22_ERROR_CODE_MAP, V22_STAKE_ERROR_CODE_MAP } from "@/lib/v22/error-copy";
-import { levGuardRefusedCopy, parseLevGuardRefusal } from "@/lib/v22/lev-guard-copy";
+import { SPOT_GATE_COPY, levGuardRefusedCopy, parseLevGuardRefusal } from "@/lib/v22/lev-guard-copy";
 import { V22_ENGINE_LOCK_CODES, WRAPPER_ERR_V22 } from "@/lib/v22/wrapper-errors";
 import { stakeProgramIdOrNull } from "@/lib/v22/program-ids";
 import { V21_ENGINE_LOCK_CODES } from "@/lib/v21/wrapper-errors";
@@ -421,7 +421,9 @@ export const MARKET_LOADING_MESSAGE = "The market is still loading. Try again in
 export const NO_SOL_FOR_FEES_MESSAGE =
   "Your wallet needs a little devnet SOL to pay network fees. Use Get test funds (the faucet) to add some, then try again.";
 
-export function humanizeError(rawMsg: string, context?: "trade"): string {
+export function humanizeError(rawMsg: string, context?: "trade" | "close", opts: { pinned?: boolean } = {}): string {
+  // "close" is a trade()-CPI submit path too: everything keyed on "trade" below applies, plus the close variants of 150 / 104.
+  const tradeCtx = context === "trade" || context === "close";
   if (rawMsg.includes(WALLET_REQUEST_CLOSED_COPY)) return WALLET_REQUEST_CLOSED_COPY; // v2.2 QA RT5-2: already the calm line
   if (rawMsg.includes(WALLET_BUSY_COPY)) return WALLET_BUSY_COPY; // v2.2 create step 1: already the calm line
   if (rawMsg.includes("This action isn't available for this market yet. Nothing was sent.")) return rawMsg; // v2.2 tail mismatch: already the calm line
@@ -467,7 +469,7 @@ export function humanizeError(rawMsg: string, context?: "trade"): string {
     // wrong-account permutation produced a DIFFERENT error (Custom(8),
     // Custom(9), InvalidArgument, IncorrectProgramId). The old text sent people
     // to check their wallet and accounts, which are fine. See lib/matcherCaps.
-    if (context === "trade") {
+    if (tradeCtx) {
       return (
         "This trade is larger than the market can fill in one go. " +
         "Each market caps the size of a single trade to protect its liquidity provider, " +
@@ -529,10 +531,10 @@ export function humanizeError(rawMsg: string, context?: "trade"): string {
     // The old text asserted (a) only, which sent debugging down the slippage
     // path while the real cause was (b). Keep it honest: name the likely cause
     // and the recovery. Only trade-submit call sites pass context: "trade".
-    if (code === WRAPPER_ERR.EngineStale && context === "trade" && !isNftProgramError(rawMsg) && (origin === null || origin === WRAPPER_PROGRAM_ID)) return TRADE_PRICES_MOVED_MESSAGE;
+    if (code === WRAPPER_ERR.EngineStale && tradeCtx && !isNftProgramError(rawMsg) && (origin === null || origin === WRAPPER_PROGRAM_ID)) return TRADE_PRICES_MOVED_MESSAGE;
     // C3: SameOwnerTrade (67) off a trade / close send with no attributing log line still gets its calm line.
-    if (code === WRAPPER_ERR.SameOwnerTrade && context === "trade" && !isNftProgramError(rawMsg) && (origin === null || origin === WRAPPER_PROGRAM_ID)) return P1_ERROR_MESSAGES[WRAPPER_ERR.SameOwnerTrade];
-    if (code === WRAPPER_ERR.InvalidInstruction && context === "trade") {
+    if (code === WRAPPER_ERR.SameOwnerTrade && tradeCtx && !isNftProgramError(rawMsg) && (origin === null || origin === WRAPPER_PROGRAM_ID)) return P1_ERROR_MESSAGES[WRAPPER_ERR.SameOwnerTrade];
+    if (code === WRAPPER_ERR.InvalidInstruction && tradeCtx) {
       // v2.2 (Q-1): never guess "slippage" up front; the ticket refines this from chain state
       // (lib/v22/trade-refusal-9.ts: position cap / price limit / fee change).
       if (isDevnetV22Enabled()) return V22_CUSTOM9_GENERIC;
@@ -547,6 +549,10 @@ export function humanizeError(rawMsg: string, context?: "trade"): string {
       if (origin !== null && origin === stakeProgramIdOrNull() && V22_STAKE_ERROR_CODE_MAP[code]) return V22_STAKE_ERROR_CODE_MAP[code];
       // Leverage guard refusal (133): the log line `lev_guard_refused <why>` names the cause when the message carries logs.
       if (origin === WRAPPER_PROGRAM_ID && code === WRAPPER_ERR_V22.LevGuardRefused) return levGuardRefusedCopy(parseLevGuardRefusal(rawMsg));
+      if (context === "close" && origin === WRAPPER_PROGRAM_ID) {
+        if (code === WRAPPER_ERR_V22.SpotProofMissing) return SPOT_GATE_COPY.proofMissingClose;
+        if (code === WRAPPER_ERR_V22.PriceBandPinned) return opts.pinned ? SPOT_GATE_COPY.closeNotSentPool : SPOT_GATE_COPY.closeNotSent;
+      }
       if (origin === WRAPPER_PROGRAM_ID && V22_ERROR_CODE_MAP[code]) return V22_ERROR_CODE_MAP[code];
       // A bare 9 off the trade ticket (deposit, withdraw, close...): the legacy line talks about matcher config. Same calm line as the ticket's.
       if (origin === WRAPPER_PROGRAM_ID && code === WRAPPER_ERR.InvalidInstruction) return V22_CUSTOM9_OFF_TICKET;

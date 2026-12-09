@@ -80,6 +80,11 @@ export class SpotProofUnavailableError extends UserFacingError {
 }
 const key = (programId: PublicKey, market: PublicKey): string => `${programId.toBase58()}:${market.toBase58()}`;
 
+/** True while the market's pin was last read as active (survives HIT expiry and a drop). */
+export function isSpotPinKnown(programId: PublicKey, market: PublicKey): boolean {
+  return KNOWN_PINNED.has(key(programId, market));
+}
+
 /** Test hook: forget everything cached. */
 export function resetSpotGateCache(): void {
   HIT.clear();

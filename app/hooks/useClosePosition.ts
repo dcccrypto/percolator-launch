@@ -37,7 +37,7 @@ import { fmtQ } from "@/lib/limits/format";
 import { decodeMarketEngineView, type MarketEngineView } from "@/lib/limits/decode";
 import { closeRouteFor, isAdlReduceOnly, rebalanceReduceQ } from "@/lib/limits/adl-reduce-only";
 import { closeViaRebalanceReduce } from "@/lib/limits/rebalance-close";
-import { dropSpotProofTail } from "@/lib/v22/spot-gate";
+import { dropSpotProofTail, isSpotPinKnown } from "@/lib/v22/spot-gate";
 import { WRAPPER_ERR_V22 } from "@/lib/v22/wrapper-errors";
 import { isReduceOnlyLock21 } from "@/lib/limits/reduce-only-fallback";
 import { pythCrankAccount } from "@/lib/limits/oracle-tail";
@@ -836,7 +836,7 @@ export function useClosePosition(slabAddress: string): UseClosePositionReturn {
           throw e;
         }
         console.error("[useClosePosition] error:", msg);
-        setError(userFacingMessage(e) ?? safeExplainMarketTxError(msg, "close", marketHealth) ?? humanizeError(msg, "trade"));
+        setError(userFacingMessage(e) ?? safeExplainMarketTxError(msg, "close", marketHealth) ?? humanizeError(msg, "close", { pinned: !!programId && isSpotPinKnown(programId, new PublicKey(slabAddress)) }));
         // #2643: refine an ambiguous Custom(9) from pre-trade state (no-op for
         // any other error). The generic text above shows immediately.
         if (programId) {

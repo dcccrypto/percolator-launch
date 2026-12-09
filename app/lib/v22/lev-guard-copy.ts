@@ -103,8 +103,14 @@ export function levGuardTicketClosed(
 export const SPOT_GATE_COPY = {
   /** 150 */
   proofMissing: "Opening is paused on this market: its reference pool could not be checked. Closing still works.",
-  /** 150 on a user close (or a close we would not send without the proof): refresh and retry, never "closing still works". */
-  proofMissingClose: "Couldn't check this close against the market's reference pool. Refreshing and retrying.",
+  /** 150 on a user close (or a close we would not send without the proof). Only shown once no further retry will happen; never "closing still works". */
+  proofMissingClose: "Couldn't check this close against the market's reference pool. Please retry in a moment.",
+  /** 104 on a close, band market without a pin. The close was refused, not queued. */
+  closeNotSent:
+    "The price is still catching up, so this close was not sent. Retry in a few seconds; closing at the other side's price is allowed, and liquidation protection still applies.",
+  /** 104 on a close, market with an active spot pin (names the pool). */
+  closeNotSentPool:
+    "The price is still catching up to the market's reference pool, so this close was not sent. Retry in a few seconds; closing at the other side's price is allowed, and liquidation protection still applies.",
   /** 104 on a close: appended to the catch-up timing line. */
   closeCatchingUpPool: "Your close is waiting for the price to catch up to the pool and resumes shortly. Liquidation protection still applies.",
   /** 151 */

@@ -42,11 +42,11 @@ beforeEach(() => {
 afterEach(() => __setDevnetV22ForTest(null));
 
 describe("150 copy depends on open vs close", () => {
-  it("150 on a close (surface or kind) never says 'Closing still works' and gives the refresh-and-retry line", () => {
+  it("150 on a close (surface or kind) never says 'Closing still works' and gives the retry line", () => {
     for (const ctx of [{ surface: "close" as const }, { surface: "trade" as const, kind: "close" as const }]) {
       const m = resolveUserMessage(fail(150), ctx);
       expect(m.body).not.toMatch(/Closing still works/i);
-      expect(m.body).toBe("Couldn't check this close against the market's reference pool. Refreshing and retrying.");
+      expect(m.body).toBe(SPOT_GATE_COPY.proofMissingClose);
       expect(m.title).not.toMatch(/New positions paused/);
     }
   });
@@ -55,12 +55,16 @@ describe("150 copy depends on open vs close", () => {
     expect(resolveUserMessage(fail(150), { surface: "trade", kind: "open" }).body).toMatch(/Closing still works/);
     expect(humanizeError(`custom program error: 0x96\nProgram ${ids.wrapper} failed: custom program error: 0x96`)).toBe(SPOT_GATE_COPY.proofMissing);
   });
-  it("104 on a close: price catching up to the pool, resumes shortly, liquidation protection applies, keeps the timing line", () => {
-    const m = resolveUserMessage(fail(104), { surface: "close", catchUpMs: 6 * 60_000 });
-    expect(m.body).toMatch(/still catching up/);
-    expect(m.body).toMatch(/Closing is available in about 6 minutes\./);
-    expect(m.body).toMatch(/catch up to the pool and resumes shortly/);
-    expect(m.body).toMatch(/Liquidation protection still applies\./);
+  it("104 on a close: not sent, retry shortly, liquidation protection applies; the pool is named only on a pinned market", () => {
+    const band = resolveUserMessage(fail(104), { surface: "close", catchUpMs: 6 * 60_000 });
+    expect(band.body).toBe(SPOT_GATE_COPY.closeNotSent);
+    expect(band.body).not.toMatch(/pool|waiting|resumes shortly/i);
+    const pinned = resolveUserMessage(fail(104), { surface: "close", pinned: true });
+    expect(pinned.body).toBe(SPOT_GATE_COPY.closeNotSentPool);
+    expect(pinned.body).toMatch(/reference pool/);
+    expect(pinned.body).toMatch(/this close was not sent/);
+    expect(pinned.body).toMatch(/liquidation protection still applies/);
+    expect(pinned.body).not.toMatch(/waiting|resumes shortly/i);
   });
 });
 
@@ -106,5 +110,25 @@ describe("pin cache TTL, drop, and the known-pinned close rule", () => {
     const none = { getAccountInfo: vi.fn().mockResolvedValue(null) };
     expect(await fetchSpotProofTail(none, PROG, market, () => 0, { forClose: true })).toBeNull();
     expect(await fetchSpotProofTail(bad, PROG, market, () => 100_000, { forClose: true })).toBeNull();
+  });
+});
+
+describe("humanizeError on the close path (what the close modal shows)", () => {
+  const raw = (c: number) => fail(c).message + `\nProgram ${ids.wrapper} failed: custom program error: 0x${c.toString(16)}`;
+  it("150 with the close context is the close copy; without it the open copy is unchanged", () => {
+    expect(humanizeError(raw(150), "close")).toBe(SPOT_GATE_COPY.proofMissingClose);
+    expect(humanizeError(raw(150), "close")).not.toMatch(/Closing still works|Refreshing and retrying/);
+    expect(humanizeError(raw(150), "trade")).toBe(SPOT_GATE_COPY.proofMissing);
+  });
+  it("104 with the close context: never waiting/resumes shortly; pool wording only when pinned", () => {
+    const band = humanizeError(raw(104), "close");
+    const pinned = humanizeError(raw(104), "close", { pinned: true });
+    expect(band).toBe(SPOT_GATE_COPY.closeNotSent);
+    expect(pinned).toBe(SPOT_GATE_COPY.closeNotSentPool);
+    for (const t of [band, pinned]) expect(t).not.toMatch(/waiting|resumes shortly/i);
+    expect(band).not.toMatch(/pool/i);
+  });
+  it("104 on a non-close surface keeps its previous line", () => {
+    expect(resolveUserMessage(fail(104), { surface: "any" }).body).toContain(SPOT_GATE_COPY.closeCatchingUpPool);
   });
 });

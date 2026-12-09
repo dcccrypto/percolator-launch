@@ -53,15 +53,15 @@ describe("bandCatchUpMs uses the band, and the close line says the time", () => 
     expect(ms).toBe(Math.ceil(1000 / 64) * 26 * 400);
     expect(catchUpAvailableLine(ms, "close")).toBe("The price is still catching up after a big move. Closing is available in about 3 minutes.");
   });
-  it("a refused close (104) carries that time; never seconds, never a bare 'a few minutes' when the gap is known", () => {
+  it("a refused close (104) says it was not sent (the wait estimate lives in the close panel)", () => {
     const ms = bandCatchUpMs(view(4n, 130, E6, (E6 * 109n) / 100n), 400)!;
     const ids = resolveDevnetProgramIds();
     const err = new Error(`Transaction simulation failed: Error processing Instruction 2: custom program error: 0x68\nProgram ${ids.wrapper} failed: custom program error: 0x68`);
     const msg = resolveUserMessage(err, { surface: "close", catchUpMs: ms });
     expect(msg.variant).toBe("wait");
-    expect(msg.body).toMatch(/Closing is available in about \d+ minutes?\./);
-    expect(msg.body).toMatch(/Liquidation protection still applies\.$/);
-    expect(msg.body).not.toMatch(/second|few minutes/i);
+    expect(msg.body).toMatch(/this close was not sent/);
+    expect(msg.body).toMatch(/liquidation protection still applies\.$/);
+    expect(msg.body).not.toMatch(/waiting|resumes shortly/i);
   });
 });
 
