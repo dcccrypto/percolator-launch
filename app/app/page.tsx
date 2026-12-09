@@ -100,7 +100,9 @@ export default function Home() {
             {/* ux-1209 F11: /trade opens the default live market directly (app/trade/page.tsx), one click and one
                 decision fewer than the list. */}
             <ButtonLink href="/trade" variant="primary" size="lg" iconRight={ARROW}>
-              Start trading with free test funds
+              {/* Short on phones: the long label overflowed a 390 px screen. */}
+              <span className="sm:hidden">Start trading free</span>
+              <span className="hidden sm:inline">Start trading with free test funds</span>
             </ButtonLink>
             <Link
               href="/create"

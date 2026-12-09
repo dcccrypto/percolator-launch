@@ -18,6 +18,8 @@ describe("landing hero (F11)", () => {
     expect(hero.match(/variant="primary"/g)?.length).toBe(1);
     expect(hero).toMatch(/<ButtonLink href="\/trade" variant="primary"/);
     expect(hero).toContain("Start trading with free test funds");
+    // a 390 px phone gets a short label (the long one overflowed the viewport in the after-run)
+    expect(hero).toContain('<span className="sm:hidden">Start trading free</span>');
   });
   it("labels devnet honestly next to the action", () => {
     expect(hero).toContain('data-testid="landing-devnet-line"');
