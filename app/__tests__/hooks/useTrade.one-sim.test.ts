@@ -384,6 +384,20 @@ describe("useTrade one-simulation first build, prefetch safety (council job910-4
     expect(builtAll()).toHaveLength(1);
   });
 
+  it("D2. bundled close crank refused AFTER the wallet was reached (also with active legs and a curable 19): never rebuilt, never signed twice", async () => {
+    mocks.read.mockImplementation(async () => stamp(CLOSING_TERMS));
+    script = ["refuse-after", "ok"];
+    const { sig, err } = await runOrder(CLOSE);
+    expect(sig).toBeNull();
+    expect(err).toBeInstanceOf(SimulationRefusal);
+    expect(mocks.sendTxWaiting).toHaveBeenCalledTimes(1);
+    expect(mocks.planTakerCrank).not.toHaveBeenCalled();
+    expect(builtAll()).toHaveLength(1);
+    // A refusal arriving after the wallet must also not be "surfaced at once for a rebuild": shouldWait defers to the caller.
+    const sw = (mocks.sendTxWaiting.mock.calls[0][0] as { shouldWait: (e: unknown) => boolean }).shouldWait;
+    expect(sw(mkRefusal(19))).toBe(true);
+  });
+
   it("E1. NEXT_PUBLIC_TRADE_ONE_SIM=0: the first build uses planAllocatePrefix, not allocatePrefixForOrder (useTrade.ts:916-919)", async () => {
     process.env.NEXT_PUBLIC_TRADE_ONE_SIM = "0";
     __setDevnetV21ForTest(true);
