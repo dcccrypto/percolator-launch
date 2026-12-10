@@ -36,6 +36,8 @@ export interface ResolvedExitSnapshot {
   ctx: ExitIxContext | null;
   portfolios: ExitPortfolio[];
   bound: boolean;
+  /** The registry's backing domain (0 when unreadable); tag 76's exit-cap quote accounts need it (D1). */
+  domain: number;
   nowSlot: bigint;
 }
 
@@ -52,7 +54,7 @@ export async function loadResolvedExitSnapshot(p: {
   if (!mi) return null;
   const md = new Uint8Array(mi.data);
   const m = decodeResolvedMarket(md);
-  if (!m || m.mode !== MARKET_MODE_RESOLVED) return { plan: { phase: "not-resolved" }, ctx: null, portfolios: [], bound: false, nowSlot: 0n };
+  if (!m || m.mode !== MARKET_MODE_RESOLVED) return { plan: { phase: "not-resolved" }, ctx: null, portfolios: [], bound: false, domain: 0, nowSlot: 0n };
 
   const registry = deriveLpVaultRegistryPda(prog, market);
   const vaultLpState = deriveVaultLpState(prog, market);
@@ -132,7 +134,7 @@ export async function loadResolvedExitSnapshot(p: {
           }
         : null,
   };
-  return { plan, ctx, portfolios, bound, nowSlot: BigInt(nowSlot) };
+  return { plan, ctx, portfolios, bound, domain, nowSlot: BigInt(nowSlot) };
 }
 
 /**

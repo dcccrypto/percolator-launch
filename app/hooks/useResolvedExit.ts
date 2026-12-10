@@ -29,7 +29,7 @@ import { loadResolvedExitSnapshot, type ResolvedExitSnapshot } from '@/lib/limit
 import { viewerOwnedKeys, viewerReceiptStatus, type ViewerReceipt } from '@/lib/limits/resolved-topup';
 import { exitStepIxs, type ExitIxContext } from '@/lib/limits/resolved-exit-ixs';
 import { runResolvedExit, type ResolvedExitRun } from '@/lib/limits/resolved-exit-run';
-import { buildRequestRedeemIx, earnRequestFloorAtoms } from '@/lib/limits/earn-ixs';
+import { buildRequestRedeemIx, earnRequestFloorAtoms, requestRedeemQuoteAccounts } from '@/lib/limits/earn-ixs';
 import {
   buildFinishList,
   FINISH_MAX_TXS,
@@ -217,6 +217,8 @@ export function useResolvedExit(slabAddress: string | null) {
           const [registry] = deriveLpVaultRegistry(prog, market);
           const [lpMint] = deriveInsuranceLpMint(prog, market);
           request = buildRequestRedeemIx({
+            // D1: the exit-cap quote accounts [8..10], read-only.
+            quote: requestRedeemQuoteAccounts({ programId: prog, market, domain: s.domain }),
             programId: prog,
             redeemer: payer,
             registry,
