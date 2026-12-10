@@ -1,6 +1,6 @@
 /** Council ux1209-4038 r2 F: the landing first screen, rendered (not grepped): one primary action into a market, devnet line on devnet only. */
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 const net = { v: "devnet" };
 vi.mock("@/lib/config", async (orig) => ({ ...(await orig<typeof import("@/lib/config")>()), getNetwork: () => net.v }));
@@ -21,6 +21,13 @@ describe("landing first screen (rendered)", () => {
     expect(screen.getByTestId("landing-devnet-line").textContent).toMatch(/Nothing here is real money/);
     expect(container.textContent).toMatch(/\/\/ solana devnet/i);
     expect(container.textContent).not.toMatch(/60s|60 seconds|about a minute/);
+  });
+  it("council r3 R2-I: the opened 'Why it's different' cards promise no launch time", () => {
+    net.v = "devnet";
+    const { container } = render(<Home />);
+    fireEvent.click(screen.getByRole("button", { name: /Why it's different/i }));
+    expect(container.textContent).toMatch(/Launch a market yourself/);
+    expect(container.textContent).not.toMatch(/about a minute|60s|60 seconds/);
   });
   it("mainnet: no devnet line, no 'free test funds', no devnet eyebrow", () => {
     net.v = "mainnet";

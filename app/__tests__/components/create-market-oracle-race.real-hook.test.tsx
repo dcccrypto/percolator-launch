@@ -248,6 +248,38 @@ describe("oracle resolve lands after the advance: edge cases", () => {
     gateDex.release(); await flush();
   });
 
+  // Council r3 #4 (F2/F2c) + #2: what step 1 itself renders (DOM), before any auto-advance.
+  async function step1WithResolve(reply: (() => Response) | null) {
+    if (reply) g.__resolveReply = reply;
+    g.__gateMeta = deferred();
+    render(<CreateMarketWizard />);
+    fireEvent.change(screen.getByPlaceholderText("Paste mint address..."), { target: { value: MINT } });
+    await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
+    g.__gateMeta.release(); await flush();
+    gateResolve.release(); await flush(); await flush();
+    // the pool scan is still gated, so the wizard has not advanced: step 1 is on screen
+    expect(onStep2()).toBe(false);
+    return screen.getByTestId("token-pool-status");
+  }
+  it("r3 #2 / F2: a 503 lookup shows 'couldn't check' on step 1 (not a definitive no-feed)", async () => {
+    const st = await step1WithResolve(() => json({ error: "Couldn't reach the price sources right now" }, 503));
+    expect(st.getAttribute("data-state")).toBe("error");
+    expect(st.textContent).toMatch(/couldn't check this token's price feed/);
+    expect(st.textContent).not.toMatch(/pool type we can't price/);
+  });
+  it("r3 #2: a clean 404 'No price feed' reads as no feed on step 1, with no retry-the-lookup line", async () => {
+    const st = await step1WithResolve(() => json({ error: "No price feed found for this token" }, 404));
+    expect(st.getAttribute("data-state")).toBe("none");
+    expect(st.textContent).toMatch(/No price feed for this token yet/);
+    expect(st.textContent).not.toMatch(/couldn't check/);
+  });
+  it("r3 #4 / F2c: a token-meta failure's own reason is shown on step 1", async () => {
+    g.__failMetaCall = 2;
+    const st = await step1WithResolve(null);
+    expect(st.getAttribute("data-state")).toBe("none");
+    expect(st.textContent).toMatch(/rpc 429/);
+  });
+
   it("resolve fails: stays blocked and never launches admin", async () => {
     g.__resolveReply = () => json({ error: "upstream" }, 503);
     await advanceWithResolvePending();

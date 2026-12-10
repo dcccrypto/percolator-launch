@@ -450,6 +450,8 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
             </span>
           ) : (
             <span className={`font-mono font-medium ${netColor}`} data-testid="close-net-result" data-sign={net > 0n ? "positive" : net < 0n ? "negative" : "zero"}>
+              {/* Council r3 R1-10: a gain that leaves out a cost (spread / busy-side / holding fee) is an upper bound; a bare grey "+3.97" read as a promise. */}
+              {net > 0n && (preview.netExclSpread || preview.netExclBusy || preview.netExclHolding) ? "up to " : ""}
               {net > 0n ? "+" : net < 0n ? "-" : ""}
               {netNearZero ? "0.00" : formatTokenAmount(abs(net), decimals)} {colSym}
               {preview.netExclSpread && (

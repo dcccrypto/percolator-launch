@@ -130,7 +130,7 @@ describe("close dialog: net result after closing fees", () => {
     render(<ClosePositionForm {...props} currentPrice={1_100_000n} spreadEstimateFor={unavailable} />);
     expect(screen.queryByTestId("close-net-loading")).toBeNull();
     const net = screen.getByTestId("close-net-result");
-    expect(net.textContent).toMatch(/^\+93\.7 USDC/);
+    expect(net.textContent).toMatch(/^up to \+93\.7 USDC/);
     expect(screen.getByTestId("close-net-excl-spread").textContent).toMatch(/excl\. spread/);
     expect(net.className).not.toContain("--long");
   });
