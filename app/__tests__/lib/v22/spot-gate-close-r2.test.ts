@@ -116,9 +116,9 @@ describe("pin cache TTL, drop, and the known-pinned close rule", () => {
 describe("humanizeError on the close path (what the close modal shows)", () => {
   const raw = (c: number) => fail(c).message + `\nProgram ${ids.wrapper} failed: custom program error: 0x${c.toString(16)}`;
   it("150 with the close context is the close copy; without it the open copy is unchanged", () => {
-    expect(humanizeError(raw(150), "close")).toBe(SPOT_GATE_COPY.proofMissingClose);
-    expect(humanizeError(raw(150), "close")).not.toMatch(/Closing still works|Refreshing and retrying/);
-    expect(humanizeError(raw(150), "trade")).toBe(SPOT_GATE_COPY.proofMissing);
+    expect(humanizeError(raw(162), "close")).toBe(SPOT_GATE_COPY.proofMissingClose);
+    expect(humanizeError(raw(162), "close")).not.toMatch(/Closing still works|Refreshing and retrying/);
+    expect(humanizeError(raw(162), "trade")).toBe(SPOT_GATE_COPY.proofMissing);
   });
   it("104 with the close context: never waiting/resumes shortly; pool wording only when pinned", () => {
     const band = humanizeError(raw(104), "close");

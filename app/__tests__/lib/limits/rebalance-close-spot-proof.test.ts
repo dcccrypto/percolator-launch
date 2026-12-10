@@ -99,7 +99,7 @@ describe("closeViaRebalanceReduce: 150 drops the cached pin, refetches, retries 
     const poolB = k();
     const infoB = pinInfo();
     poolB.toBuffer().copy(infoB.data, 16 + 64);
-    sendTxMock.mockRejectedValueOnce(new Error('Transaction simulation failed: {"InstructionError":[1,{"Custom":150}]}'));
+    sendTxMock.mockRejectedValueOnce(new Error('Transaction simulation failed: {"InstructionError":[1,{"Custom":162}]}'));
     sendTxMock.mockResolvedValueOnce("sig1");
     const gai = vi.fn();
     const p = params(gai);
@@ -117,7 +117,7 @@ describe("closeViaRebalanceReduce: 150 drops the cached pin, refetches, retries 
   });
   it("only one retry: a second 150 propagates", async () => {
     const gai = vi.fn(async (key: PublicKey) => (key.equals(pin) ? pinInfo() : null));
-    sendTxMock.mockRejectedValue(new Error('Transaction simulation failed: {"InstructionError":[1,{"Custom":150}]}'));
+    sendTxMock.mockRejectedValue(new Error('Transaction simulation failed: {"InstructionError":[1,{"Custom":162}]}'));
     await expect(closeViaRebalanceReduce(params(gai))).rejects.toThrow(/150/);
     expect(sendTxMock).toHaveBeenCalledTimes(2);
   });
@@ -128,7 +128,7 @@ describe("closeViaRebalanceReduce: 150 drops the cached pin, refetches, retries 
       if (pinReads++ === 0) return pinInfo();
       throw new Error("rpc down");
     });
-    sendTxMock.mockRejectedValueOnce(new Error('Transaction simulation failed: {"InstructionError":[1,{"Custom":150}]}'));
+    sendTxMock.mockRejectedValueOnce(new Error('Transaction simulation failed: {"InstructionError":[1,{"Custom":162}]}'));
     await expect(closeViaRebalanceReduce(params(gai))).rejects.toThrow(/reference pool/);
     expect(sendTxMock).toHaveBeenCalledTimes(1);
   });
