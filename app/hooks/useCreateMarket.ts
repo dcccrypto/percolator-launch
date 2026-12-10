@@ -3237,52 +3237,6 @@ export function useCreateMarket() {
               );
             }
 
-            const buildInitMatcherCtxInstruction = (
-              lpPortfolioPk: PublicKey,
-              matcherCtxPk: PublicKey,
-              delegatePk: PublicKey,
-            ): TransactionInstruction =>
-              buildIx({
-                programId,
-                keys: buildAccountMetas(ACCOUNTS_INIT_MATCHER_CTX, {
-                  lpOwner: walletPublicKeyStep2,
-                  market: slabPk,
-                  lpPortfolio: lpPortfolioPk,
-                  matcherCtx: matcherCtxPk,
-                  matcherProg: matcherProgramId,
-                  matcherDelegate: delegatePk,
-                }),
-                data: encodeInitMatcherCtx(
-                  buildInitMatcherCtxArgs(Number(params.tradingFeeBps), derived.matcher),
-                ),
-              });
-
-            const sendMatcherContextInitialization = async (
-              lpPortfolioPk: PublicKey,
-              matcherCtxPk: PublicKey,
-              delegatePk: PublicKey,
-            ): Promise<void> => {
-              const initMatcherCtxIx = buildInitMatcherCtxInstruction(
-                lpPortfolioPk,
-                matcherCtxPk,
-                delegatePk,
-              );
-
-              const signature = await sendTx({
-                simulateBeforeSign: true,
-                connection,
-                wallet,
-                abortSignal,
-                instructions: [initMatcherCtxIx],
-                computeUnits: 200_000,
-              });
-
-              setState((state) => ({
-                ...state,
-                txSigs: [...state.txSigs, signature],
-              }));
-            };
-
             const inspectConfiguredMatcherState = async (
               lpPortfolioPk: PublicKey,
               portfolioData: Uint8Array,
@@ -3596,18 +3550,17 @@ export function useCreateMarket() {
                   );
 
                 if (configuredState.contextState === "uninitialized") {
-                  // TX A-C already landed. Resume only TX D using the committed context.
-                  await sendMatcherContextInitialization(
-                    lpPortfolioPk,
-                    configuredState.matcherConfig.matcherContext,
-                    configuredState.expectedDelegatePk,
-                  );
+                  // D2: an older session committed a ctx (TX A-C) but never initialised it. Its keypair
+                  // is gone, so a bare tag 83 cannot be signed by the ctx. Create a FRESH ctx keypair
+                  // and send create + SetMatcherConfig (re-points the portfolio to the new ctx) + 83 in
+                  // one tx, exactly like the new path. The old ctx's rent (devnet) is abandoned.
+                  await createAndInitializeMatcher(lpPortfolioPk);
 
                   await verifyMatcherReadiness(lpPortfolioPk);
 
                   console.log(
-                    "[useCreateMarket] Step 2 recovered the missing matcher " +
-                      "context initialization (TX D only).",
+                    "[useCreateMarket] Step 2 replaced the uninitialised matcher " +
+                      "context with a fresh one (create + config + init in one tx).",
                   );
                 } else {
                   console.log(
