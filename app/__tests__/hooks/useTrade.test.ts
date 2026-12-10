@@ -283,7 +283,13 @@ describe("useTrade", () => {
         await act(async () => {
           await result.current.trade({ lpIdx: 0, userIdx: 1, size: 1000000n, onConfirming });
         });
-        expect(sent()).toHaveBeenCalledWith(expect.objectContaining({ onProgress: onConfirming }));
+        // The send's onProgress goes through the re-sign tracker, which forwards to the caller's onConfirming.
+        const arg = sent().mock.calls[0][0] as { onProgress?: (ms: number) => void };
+        expect(typeof arg.onProgress).toBe("function");
+        expect(onConfirming).not.toHaveBeenCalled();
+        arg.onProgress!(1234);
+        expect(onConfirming).toHaveBeenCalledTimes(1);
+        expect(onConfirming).toHaveBeenCalledWith(1234);
       } finally {
         __setDevnetV22ForTest(null);
       }

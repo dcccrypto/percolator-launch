@@ -17,6 +17,7 @@
  *    K/F cohort stale and its follow-up refresh lands ~1-4 s later) is re-checked a few times
  *    before the wallet opens, never signed into a transaction that would fail on chain.
  */
+import { createResignTracker, orderSentProgress } from "@/lib/pendingFills";
 import { assertOpensAllowed } from "@/lib/maintenance";
 import { useCallback, useState } from "react";
 import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
@@ -111,6 +112,10 @@ export interface FundAndTradeParams {
    * prompt is open any more). May be called repeatedly while it waits.
    */
   onConfirming?: () => void;
+  /** Council r2 item 4: a new order tx is about to be signed after an earlier broadcast (a re-sign). */
+  onResign?: () => void;
+  /** A refresh-only tx (multi-asset) was broadcast: no wallet is open, but it is not "order sent" either. */
+  onRefreshConfirming?: () => void;
   /**
    * v2.2 QA RT5b: wait through a pre-sign 19 / 21 like the plain trade path (lib/first-trade-wait.ts). Without
    * `maxWaitMs` nothing changes (three quick re-checks).
@@ -228,19 +233,23 @@ export function useFirstTrade(slabAddress: string) {
 
         // v2.2 QA U-1 / R-1 / Q-7b (lib/v22/trade-refresh.ts): the multi-asset refresh shape when the LP or the taker
         // holds >= 3 legs, and the stale peers' refresh cranks in the SAME tx when the order is refused 121.
+        const resign = createResignTracker(p.onResign);
         const sendRefreshedBody = async (body: TransactionInstruction[], takerPortfolio: PublicKey | null, o: { signers?: Keypair[]; cap: number }): Promise<string> => {
           // `kind` (multi-asset markets): a refresh tx or an order carrying cranks may need up to the 1.4M maximum and
           // never gets the self-heal catch-up crank in front; the order alone keeps today's cap and self-heal. Only the
           // order carries the new portfolio's keypair signer (a refresh tx has no account to create).
-          const send = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") =>
-            sendTx({
+          const send = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") => {
+            // A new send after an earlier tx of this trade was broadcast (re-sign, or a refresh tx after an on-chain 22).
+            resign.beforeSend();
+            return sendTx({
               connection, wallet, instructions: ixs,
               ...(o.signers && kind !== "refresh" ? { signers: o.signers } : {}),
               computeUnitsFromSim: { cap: kind === "order" ? o.cap : MAX_TX_COMPUTE_UNITS },
-              onProgress: p.onConfirming,
+              onProgress: resign.progress(orderSentProgress(kind, p.onConfirming, p.onRefreshConfirming)),
               ...(kind === "order" ? { selfHeal } : {}),
               ...(p.busyGuard ? { preSignCheck: () => assertBusyFeeNotRisen(p.busyGuard, () => readFreshBusyFeeBps(connection, programId, market, p.busyGuard as BusyGuard)) } : {}),
             });
+          };
           if (!isDevnetV22Enabled() || !slabRaw) return send(body);
           const multiAsset = (marketAssetSlots(slabRaw) ?? 1) > 1;
           const input = { programId, market, marketData: slabRaw, cranker: owner, takerPortfolio, lpPortfolio: lp.accountB, body };

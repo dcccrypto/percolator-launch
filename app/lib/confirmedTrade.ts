@@ -21,6 +21,10 @@ export interface ConfirmedTradeParams {
   onTwoTx?: (txCount: number) => void;
   /** #49: broadcast, waiting for confirmation (useTrade -> sendTx onProgress). */
   onConfirming?: () => void;
+  /** Council r2 item 4: a NEW order tx is about to be signed after an earlier one was broadcast (a re-sign). */
+  onResign?: () => void;
+  /** A refresh-only tx (multi-asset) was broadcast: the button shows "Confirming…" without an order row. */
+  onRefreshConfirming?: () => void;
 }
 
 /**
