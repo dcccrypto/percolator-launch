@@ -97,13 +97,13 @@ export function levGuardTicketClosed(
 }
 
 /**
- * In-transaction spot gate refusals (wrapper 150 / 151). An OPEN that fails the gate says closing still works. A user CLOSE on a
- * pinned market ALSO needs the proof (LT-1, 150 without it), so the close line never says that; 151 is open-only.
+ * In-transaction spot gate refusals (wrapper 162 / 163). An OPEN that fails the gate says closing still works. A user CLOSE on a
+ * pinned market ALSO needs the proof (LT-1, 162 without it), so the close line never says that; 163 is open-only.
  */
 export const SPOT_GATE_COPY = {
-  /** 150 */
+  /** 162 */
   proofMissing: "Opening is paused on this market: its reference pool could not be checked. Closing still works.",
-  /** 150 on a user close (or a close we would not send without the proof). Only shown once no further retry will happen; never "closing still works". */
+  /** 162 on a user close (or a close we would not send without the proof). Only shown once no further retry will happen; never "closing still works". */
   proofMissingClose: "Couldn't check this close against the market's reference pool. Please retry in a moment.",
   /** 104 on a close, band market without a pin. The close was refused, not queued. */
   closeNotSent:
@@ -113,6 +113,6 @@ export const SPOT_GATE_COPY = {
     "The price is still catching up to the market's reference pool, so this close was not sent. Retry in a few seconds; closing at the other side's price is allowed, and liquidation protection still applies.",
   /** 104 on a close: appended to the catch-up timing line. */
   closeCatchingUpPool: "Your close is waiting for the price to catch up to the pool and resumes shortly. Liquidation protection still applies.",
-  /** 151 */
+  /** 163 */
   deviation: "Opening is paused for a moment: the pool price moved away from the mark. Try again shortly. Closing still works.",
 } as const;

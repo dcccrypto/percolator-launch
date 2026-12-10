@@ -3,8 +3,8 @@
  * every TradeCpi (tag 10) / EvictAndTradeCpi (tag 119) carries a trailing READ-ONLY spot proof:
  *   [pool, baseVault, quoteVault, Pyth SOL/USD push feed (only when quote_mint is WSOL), depthSourcePda]
  * inserted BEFORE the LevGuard account (`withLevGuardTail` runs after `withSpotProofTail`, so the guard stays LAST).
- * Without it an OPEN fails Custom(150); a pool spot more than 50 bps from the mark fails Custom(151). A user-chosen CLOSE (the owner-signed
- * RebalanceReduce, tag 44, accounts [owner, market, portfolio, ...tail]) needs the proof too (150 without it).
+ * Without it an OPEN fails Custom(162); a pool spot more than 30 bps from the mark fails Custom(163). A user-chosen CLOSE (the owner-signed
+ * RebalanceReduce, tag 44, accounts [owner, market, portfolio, ...tail]) needs the proof too (162 without it).
  *
  * Pin layout (16-byte header + 256-byte body = 272 B, owned by the wrapper): body 64..96 pool, 96..128 base_vault, 128..160 quote_vault,
  * 192..224 quote_mint, flags byte at body 244 (bit 0 = active). Design: jobs-1209/jobgate/DESIGN.md.
@@ -92,7 +92,7 @@ export function resetSpotGateCache(): void {
   KNOWN_PINNED.clear();
 }
 
-/** Forget one market's cached entry (a 150 says the cached proof is stale). It stays "known pinned" so a close still refuses to go without the tail. */
+/** Forget one market's cached entry (a 162 says the cached proof is stale). It stays "known pinned" so a close still refuses to go without the tail. */
 export function dropSpotProofTail(programId: PublicKey, market: PublicKey): void {
   const k = key(programId, market);
   HIT.delete(k);
