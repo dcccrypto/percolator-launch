@@ -1,6 +1,7 @@
 /*
  * LOCAL ADAPTER PORT, not original code: verbatim from percolator-sdk feat/v22-sdk @ adf8fd0 (draft dcccrypto/percolator-sdk#406, sdk 9.0.0-candidate),
  * src/solana/v22.ts. Only the imports are retargeted (the installed @percolatorct/sdk 8.0.0 root, the v2.1 txv1 port, and the sibling v22 ports).
+ * buildRequestRedeemLpSharesIxV22 (tag 76 exit-cap quote accounts [8..10]) is from percolator-sdk feat/v22-sdk-growth @ 2ee8fa6e (#806).
  * The #640 / #641 NAV flow hunks (97 / 108 / 110 / 111 builders, presets, tails table) are from percolator-sdk feat/v22-sdk-growth @ d13e1a48 (merge of #437; unchanged from f86dcfd).
  * Delete when @percolatorct/sdk >= 9.0.0 ships and point ./index.ts at the package. Do not edit here; fix upstream in percolator-sdk.
  */
@@ -176,18 +177,23 @@ export interface RedemptionAccountsV22 {
  * @param shares          LP shares.
  * @param minPayoutAtoms  Payout floor (non-zero); use {@link defaultMinPayoutV22} on a simulated quote.
  * @param keeperOk        Allow an unsigned (keeper) execution, loss-gated and at the floor.
- * @returns Instruction (8 accounts).
+ * @returns Instruction: 8 base accounts, then the exit-cap quote accounts (read-only, REQUIRED by the exit-cap wrapper,
+ *   ignored by the rc23 wrapper): `[8]` market, `[9]` own backing ledger (`registryDomain`), `[10]` sibling ledger
+ *   (`registryDomain ^ 1`), for every vault (bound too).
+ *   Order and seeds mirror `tests/exit_cap_accts/mod.rs` and `v16_program.rs` `derive_lp_backing_ledger`.
  * @example
  * ```ts
  * const ix = buildRequestRedeemLpSharesIxV22(m, user, userLpAta, shares, defaultMinPayoutV22(quote), false);
  * ```
  */
-export function buildRequestRedeemLpSharesIxV22(m: Pick<MarketV22, "programId" | "market">, redeemer: PublicKey, redeemerLpAta: PublicKey, shares: bigint, minPayoutAtoms: bigint, keeperOk = false): TransactionInstruction {
+export function buildRequestRedeemLpSharesIxV22(m: Pick<MarketV22, "programId" | "market" | "registryDomain">, redeemer: PublicKey, redeemerLpAta: PublicKey, shares: bigint, minPayoutAtoms: bigint, keeperOk = false): TransactionInstruction {
   const [registry] = deriveLpVaultRegistry(m.programId, m.market);
   const metas = buildAccountMetas(ACCOUNTS_REQUEST_REDEEM_LP_SHARES_V22, {
     redeemer, registry, lpMint: deriveInsuranceLpMint(m.programId, m.market)[0], redeemerLpAta, escrow: deriveLpEscrow(m.programId, m.market)[0],
     redemption: deriveLpRedemption(m.programId, registry, redeemer)[0], tokenProgram: TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId,
   });
+  const { ledger, siblingLedger } = ledgers(m);
+  metas.push(r(m.market), r(ledger), r(siblingLedger));
   return ix(m.programId, metas, encodeRequestRedeemLpSharesV22({ shares, minPayoutAtoms, keeperOk }));
 }
 
