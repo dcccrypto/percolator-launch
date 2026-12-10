@@ -3,19 +3,17 @@
  *
  * Server-assisted transaction builder for mobile market creation (GH #80).
  *
- * The slab, LP portfolio, and matcher-context accounts are derived from the
- * deployer via `PublicKey.createWithSeed` (deployer pubkey + a per-request random
- * seed) so their addresses are deterministic without the server ever generating
- * or holding a keypair for them — no keypair is created, and the server never
- * signs anything.
+ * The slab and LP portfolio accounts are derived from the deployer via
+ * `PublicKey.createWithSeed` (deployer pubkey + a per-request random seed). The matcher
+ * context is a client-held keypair (`matcher_ctx` = its pubkey, required) that co-signs TX2.
+ * The server never generates or holds a keypair and never signs anything.
  *
  * Flow:
  *  1. Client posts { deployer, mint, tier, name, oracle_mode, initial_price_e6 }
- *  2. Server derives the slab, LP-portfolio, and matcher-context addresses with
- *     createWithSeed (unsigned, deterministic — no keypairs involved)
+ *  2. Server derives the slab and LP-portfolio addresses with createWithSeed
  *  3. Server builds 5 UNSIGNED transactions (no server signature of any kind —
- *     every account, including the derived ones above, is authorized by the
- *     deployer's own signature via createAccountWithSeed)
+ *     the seeded accounts are authorized by the deployer's signature, the matcher ctx
+ *     by its own client keypair)
  *  4. Returns base64-encoded unsigned txs + slab_address
  *  5. Mobile signs each tx with MWA (adds the deployer signature) and sends in order
  *  6. Mobile calls POST /api/markets to register the new market in the dashboard DB
@@ -119,8 +117,8 @@ interface MobileCreateMarketBody {
   /**
    * Pubkey (base58) of a fresh client-held keypair for the matcher context. The ctx is created with a
    * plain createAccount and the keypair co-signs TX2 (upstream percolator-match 2b47512: the ctx signs its
-   * own init, which closes the init front-run). The server never sees the secret key. Absent = legacy
-   * createAccountWithSeed ctx (deployer-only); drop that fallback when the synced matcher ships.
+   * own init, which closes the init front-run). The server never sees the secret key. REQUIRED: a request
+   * without it is refused 400 ("update the app: matcher ctx keypair required").
    */
   matcher_ctx?: string;
 }
@@ -327,6 +325,13 @@ export async function POST(req: NextRequest) {
     );
 
     // ── RPC & blockhash ───────────────────────────────────────────────────────
+    // The matcher ctx is a client keypair that co-signs TX2 (percolator-match 2b47512). The seeded
+    // deployer-only ctx fallback is gone: an old app that sends no matcher_ctx must update.
+    if (!clientCtxPk) {
+      return NextResponse.json({ error: "update the app: matcher ctx keypair required" }, { status: 400 });
+    }
+    const ctxPk: PublicKey = clientCtxPk;
+
     const connection = getServerConnection("confirmed");
     const { blockhash, lastValidBlockHeight } =
       await connection.getLatestBlockhash("confirmed");
@@ -337,22 +342,16 @@ export async function POST(req: NextRequest) {
   const accountNonce = randomBytes(12).toString("hex");
   const slabSeed = `s-${accountNonce}`;
   const lpPortfolioSeed = `p-${accountNonce}`;
-  const matcherCtxSeed = `m-${accountNonce}`;
 
-  const [slabPk, lpPortfolioPk, seededCtxPk] = await Promise.all([
+  const [slabPk, lpPortfolioPk] = await Promise.all([
     PublicKey.createWithSeed(deployerPk, slabSeed, programId),
     PublicKey.createWithSeed(
       deployerPk,
       lpPortfolioSeed,
       programId,
     ),
-    PublicKey.createWithSeed(
-      deployerPk,
-      matcherCtxSeed,
-      matcherProgramId,
-    ),
   ]);
-  const matcherCtxPk = clientCtxPk ?? seededCtxPk;
+  const matcherCtxPk = ctxPk;
 
     // ── PDAs & associated accounts ────────────────────────────────────────────
     const [vaultPda] = deriveVaultAuthority(programId, slabPk);
@@ -513,23 +512,13 @@ export async function POST(req: NextRequest) {
 
   // Keypair ctx: createAccount makes the new account a required signer, so the client's ctx
   // keypair co-signs this same tx that initialises it (InitMatcherCtx below).
-  const createCtxIx = clientCtxPk
-    ? SystemProgram.createAccount({
-        fromPubkey: deployerPk,
-        newAccountPubkey: clientCtxPk,
-        lamports: matcherCtxRent,
-        space: MATCHER_CTX_SIZE,
-        programId: matcherProgramId,
-      })
-    : SystemProgram.createAccountWithSeed({
-        fromPubkey: deployerPk,
-        basePubkey: deployerPk,
-        seed: matcherCtxSeed,
-        newAccountPubkey: matcherCtxPk,
-        lamports: matcherCtxRent,
-        space: MATCHER_CTX_SIZE,
-        programId: matcherProgramId,
-      });
+  const createCtxIx = SystemProgram.createAccount({
+    fromPubkey: deployerPk,
+    newAccountPubkey: ctxPk,
+    lamports: matcherCtxRent,
+    space: MATCHER_CTX_SIZE,
+    programId: matcherProgramId,
+  });
 
     // SetMatcherConfig (tag 68) on the LP portfolio. MUST run before InitMatcherCtx
     // below — InitMatcherCtx verifies the (matcherProg, matcherCtx, matcherDelegate)
