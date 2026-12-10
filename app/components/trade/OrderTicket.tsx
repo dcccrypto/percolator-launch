@@ -50,7 +50,7 @@ import { FIRST_TRADE_COPY, FirstTradeDepositError, engineGateBps, engineOpenNeed
 import { useMarketFillCap } from "@/hooks/useMarketFillCap";
 import { UNLIMITED_CAPACITY } from "@/lib/marketCapacity";
 import { isBlockedSlab } from "@/lib/blocklist";
-import { humanizeError, isEngineLockError, UserFacingError, withTransientRetry } from "@/lib/errorMessages";
+import { humanizeError, isEngineLockError, UserFacingError, userFacingMessage, withTransientRetry } from "@/lib/errorMessages";
 import { useSingleMarketHealth } from "@/hooks/useMarketHealth";
 import { safeExplainMarketTxError } from "@/lib/market-error";
 import { PublicKey } from "@solana/web3.js";
@@ -158,6 +158,7 @@ import { FirstDepositCard } from "@/components/trade/FirstDepositCard";
 import { diagnoseV22TradeCustom9, positionCapBlocksOpen, positionCapCopy } from "@/lib/v22/trade-refusal-9";
 import { readMaxPortfolioAssets } from "@/lib/v22/market-cap";
 import { growthMaxLeverageForOrder, isReducingOrder } from "@/lib/v21/growth-market";
+import { isSpotPinKnown } from "@/lib/v22/spot-gate";
 import { getPortfolioRawSnapshot, makePortfolioScanKey } from "@/lib/userAccountScan";
 import { sanitizeDecimalInput } from "@/lib/decimal-input";
 import { useDecimalInput, useStrictDecimalInput } from "@/hooks/useDecimalInput";
@@ -1562,6 +1563,8 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
       ? bandWalkEstimate({ effectiveE6: bandView.price.markE6, targetE6: bandView.price.targetE6, capBpsPerSlot: bandView.price.capBpsPerSlot, bandBps: bandView.band.bandBps, slotMs: measuredSlotMs })
       : null;
     const waitBudgetMs = catchUpBudgetMs(submitEstimate ? submitEstimate.ms : null);
+    // Longtail LT-1: an order that only shrinks the open position (never a fund-and-first-trade) is a close for the spot proof and for copy.
+    const reducingOrder = !fundingMode && isReducingOrder(existingPositionSize, direction, effectiveSize);
     const lagRetry = <T,>(run: () => Promise<T>): Promise<T> =>
       isDevnetV22Enabled()
         ? retryOnceAfterShortLag(run, {
@@ -1620,6 +1623,8 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
                 // the protocol enabled the channel for this asset — else the base fee as before.
                 ...(feeCapToSign !== undefined ? { feeBps: feeCapToSign } : {}),
                 ...(confirmed ? { confirmedFeeCap: true, busyGuard } : {}),
+                // Longtail LT-1: an order that only reduces the position is a close. Fetch the close spot-proof tail like the close hooks.
+                ...(reducingOrder ? { exit: true } : {}),
                 // UX WP-2: the app waits for the market (no prompt) instead of failing.
                 // Only "waiting" steps back to "submitting": sendTxWaiting also calls onWaiting(false)
                 // after the send confirmed, which must not undo "Confirming…" (#49).
@@ -1895,6 +1900,8 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
       const sideMaxQ = ticketLimits.sideLimits?.[direction]?.maxQ ?? null;
       const um = resolveUserMessage(e, {
         surface: "trade",
+        // Longtail LT-1: a refused reducing order reads as a close (162 / 104 close copy), not the trade copy.
+        ...(reducingOrder ? { kind: "close" as const, pinned: !!slabProgramId && isSpotPinKnown(slabProgramId, new PublicKey(slabAddress)) } : {}),
         side: direction,
         symbol: marketInfo?.symbol ?? undefined,
         maxNow: sideMaxQ !== null && sideMaxQ > 0n && sideMaxQ < UNLIMITED_CAPACITY ? fmtQ(sideMaxQ) : undefined,
@@ -1966,7 +1973,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         setTimeout(() => setTradePhase("idle"), 1200);
         return;
       }
-      const friendlyMsg = safeExplainMarketTxError(msg, "open", marketHealth) ?? humanizeError(msg, "trade");
+      const friendlyMsg = userFacingMessage(e) ?? safeExplainMarketTxError(msg, "open", marketHealth) ?? humanizeError(msg, "trade");
     if (isEngineLockError(msg)) {
       setEngineLockError(friendlyMsg);
     }
