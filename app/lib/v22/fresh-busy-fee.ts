@@ -165,7 +165,7 @@ export async function assertBusyFeeNotRisen(g: BusyGuard | undefined, read: () =
 
 /** Council job910-4034 r3 F6: the resolved busy-fee LP key per market, so the confirm click needs no chain read to know which account to put in the snapshot. */
 export const BUSY_LP_KEY_TTL_MS = 60_000;
-const busyLpKeyCache = new Map<string, { lp: PublicKey; ts: number }>();
+const busyLpKeyCache = new Map<string, { lp: PublicKey; ts: number; boundAtResolve: boolean }>();
 const busyLpCacheKey = (programId: PublicKey, market: PublicKey, assetIndex: number) => `${programId.toBase58()}|${market.toBase58()}|${assetIndex}`;
 export function __resetBusyLpKeyCacheForTest(): void { busyLpKeyCache.clear(); }
 
@@ -186,18 +186,24 @@ export async function busyFeeLpPortfolio(
   const ck = busyLpCacheKey(programId, market, assetIndex);
   if (!opts.refresh) {
     const hit = busyLpKeyCache.get(ck);
-    if (hit && now - hit.ts <= BUSY_LP_KEY_TTL_MS && busyLpBindingMatches(raw, hit.lp, assetIndex)) return hit.lp;
+    if (hit && now - hit.ts <= BUSY_LP_KEY_TTL_MS && busyLpBindingMatches(raw, hit.lp, hit.boundAtResolve, assetIndex)) return hit.lp;
   }
   const lp = await busyFeeLpPortfolioUncached(connection, programId, market, raw, assetIndex);
-  if (lp instanceof Pk) busyLpKeyCache.set(ck, { lp, ts: now });
+  if (lp instanceof Pk) busyLpKeyCache.set(ck, { lp, ts: now, boundAtResolve: liveVaultLpBound(raw, assetIndex) });
   return lp;
 }
 
-/** A bound vault LP in the live slab must be the cached key (a rebind misses the cache); an unbound market keeps the cached resolved LP. */
-function busyLpBindingMatches(raw: Uint8Array, lp: PublicKey, assetIndex: number): boolean {
+function liveVaultLpBound(raw: Uint8Array, assetIndex: number): boolean {
+  return decodeAssetVaultLp(raw, assetIndex)?.bound === true;
+}
+
+/** Any change in the live slab's bound state (bound->unbound included) misses the cache; while bound, the live vault LP must be the cached key. */
+function busyLpBindingMatches(raw: Uint8Array, lp: PublicKey, boundAtResolve: boolean, assetIndex: number): boolean {
   const presence = growthRecordPresence(raw, assetIndex);
   if (presence !== "present") return false;
   if (!decodeMarketEngineView(raw, assetIndex)) return false;
   const vaultLp = decodeAssetVaultLp(raw, assetIndex);
-  return vaultLp?.bound ? new Pk(vaultLp.vaultLpPortfolio).equals(lp) : true;
+  const boundNow = vaultLp?.bound === true;
+  if (boundNow !== boundAtResolve) return false;
+  return boundNow ? new Pk(vaultLp!.vaultLpPortfolio).equals(lp) : true;
 }

@@ -149,6 +149,29 @@ describe("F6 (council job910-4034 r3): the busy-fee LP key is cached per market,
     expect(resolveLpAccounts).toHaveBeenCalledTimes(1);
   });
 
+  it("bound -> unbound within the TTL is a cache miss (no stale vault-LP key); unbound -> unbound still hits", async () => {
+    __resetBusyLpKeyCacheForTest();
+    resolveLpAccounts.mockReset();
+    resolveLpAccounts.mockResolvedValue({ lpPortfolio: LP_PK });
+    const rawBound = bound(61);
+    const c = chain(rawBound);
+    await busyFeeLpPortfolio(c as never, prog, mkt, rawBound, 0, { refresh: true, now: t0 });
+    resolveLpAccounts.mockClear();
+    const other = new PublicKey(new Uint8Array(32).fill(66));
+    resolveLpAccounts.mockResolvedValue({ lpPortfolio: other });
+    const rawUnbound = bound(61); // vault LP no longer bound: clear the flag
+    rawUnbound[marketOffsets(rawUnbound).wrapperOff(0) + C.ASSET_VAULT_LP_OFF + C.AV_FLAGS] = 0;
+    expect((await busyFeeLpPortfolio(c as never, prog, mkt, rawUnbound, 0, { now: t0 + 1 }))!.equals(other)).toBe(true);
+    expect(resolveLpAccounts).toHaveBeenCalledTimes(1);
+    // the entry re-resolved as unbound: a second unbound click within the TTL hits
+    resolveLpAccounts.mockClear();
+    expect((await busyFeeLpPortfolio(c as never, prog, mkt, rawUnbound, 0, { now: t0 + 2 }))!.equals(other)).toBe(true);
+    expect(resolveLpAccounts).not.toHaveBeenCalled();
+    // and unbound -> bound misses again
+    await busyFeeLpPortfolio(c as never, prog, mkt, rawBound, 0, { now: t0 + 3 });
+    expect(resolveLpAccounts).toHaveBeenCalledTimes(1);
+  });
+
   it("click path with a warm cache: exactly ONE chain read (the snapshot's batched read) before the wallet, and it carries the busy LP key", async () => {
     __resetBusyLpKeyCacheForTest();
     resolveLpAccounts.mockReset();
