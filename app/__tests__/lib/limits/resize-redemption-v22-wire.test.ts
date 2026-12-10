@@ -74,13 +74,13 @@ describe("#3615 resize (81 then 76) against the v2.2 RC wrapper", () => {
     ]);
   });
 
-  it("tag 76 matches the v2.2 SDK builder the quote-first exit uses (bytes, the 8 handler keys, signers; D1 appends [8..10] app-side until the SDK port lands)", () => {
-    const v22 = buildRequestRedeemLpSharesIxV22({ programId, market }, redeemer, lpAta, 9_523_809n, 8_571_428n, false);
+  it("tag 76 matches the v2.2 SDK builder the quote-first exit uses (bytes, keys incl. the D1 quote accounts [8..10], signers)", () => {
+    const v22 = buildRequestRedeemLpSharesIxV22({ programId, market, registryDomain: 0 }, redeemer, lpAta, 9_523_809n, 8_571_428n, false);
     expect(Buffer.from(request.data).equals(Buffer.from(v22.data))).toBe(true);
     // The one difference: the app marks the registry writable, the SDK read-only. The handler only reads it
     // (read_lp_vault_registry) and never checks writability, so both are accepted.
     const noRegistryW = (ix: typeof v22) => flags(ix).map((f, i) => (i === 1 ? [f[0], f[1]] : f));
-    expect(noRegistryW(request).slice(0, 8)).toEqual(noRegistryW(v22));
+    expect(noRegistryW(request)).toEqual(noRegistryW(v22));
   });
 
   it("a zero floor is never built (the RC decoder refuses it, A4)", () => {
