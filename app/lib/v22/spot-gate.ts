@@ -3,7 +3,7 @@
  * every TradeCpi (tag 10) / EvictAndTradeCpi (tag 119) carries a trailing READ-ONLY spot proof:
  *   [pool, baseVault, quoteVault, Pyth SOL/USD push feed (only when quote_mint is WSOL), depthSourcePda]
  * inserted BEFORE the LevGuard account (`withLevGuardTail` runs after `withSpotProofTail`, so the guard stays LAST).
- * Without it an OPEN fails Custom(162); a pool spot more than 50 bps from the mark fails Custom(163). Exits never need it.
+ * Without it an OPEN fails Custom(162); a pool spot more than 30 bps from the mark fails Custom(163). Exits never need it.
  *
  * Pin layout (16-byte header + 256-byte body = 272 B, owned by the wrapper): body 64..96 pool, 96..128 base_vault, 128..160 quote_vault,
  * 192..224 quote_mint, flags byte at body 244 (bit 0 = active). Design: jobs-1209/jobgate/DESIGN.md.
