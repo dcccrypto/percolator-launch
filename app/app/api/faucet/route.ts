@@ -559,6 +559,8 @@ export async function POST(req: NextRequest) {
     let sig: string;
     // N4 layer 2: no durable gate => marker account create first in the tx (see lib/sim-usdc-claim-guard.ts).
     let markerCount = 0;
+    // #3757: set while a sent mint's outcome is not known; the claim must then be kept.
+    let mintOutcomeUnknown = false;
     try {
       const ata = await getAssociatedTokenAddress(usdcMint, walletPk);
       const tx = new Transaction();
@@ -600,36 +602,63 @@ export async function POST(req: NextRequest) {
       sig = await connection.sendRawTransaction(
         (signedTx as Transaction).serialize(),
       );
-      try {
-        const confirmation =
-          await connection.confirmTransaction(
-            { signature: sig, blockhash, lastValidBlockHeight },
-            "confirmed",
-          );
-
-        assertSuccessfulConfirmation(
-          confirmation,
-          "USDC faucet mint",
-        );
-      } catch (confirmErr) {
-        // The devnet RPC can be slow to reflect confirmation, so
-        // confirmTransaction may throw "block height exceeded" even though the
-        // mint actually landed — a false negative that would show the user an
-        // error and burn their 24h rate-limit claim despite receiving tokens.
-        // Re-check the signature status directly before declaring failure.
+      // #3757 (the e665b92b rule auto-fund already follows): once the mint is SENT, a
+      // confirmTransaction throw does not prove it failed. Re-check the status:
+      //   landed -> success;
+      //   landed with an error, or not found once the blockhash expired -> nothing minted (release);
+      //   anything else (only `processed`, not found before expiry, the re-check itself throwing)
+      //   -> outcome unknown: keep the claim so a retry cannot mint a second 1,000 USDC.
+      // Resolves null ONLY when the mint landed but confirmTransaction threw.
+      const confirmation = await connection.confirmTransaction(
+        { signature: sig, blockhash, lastValidBlockHeight },
+        "confirmed",
+      ).catch(async (confirmErr: unknown) => {
+        mintOutcomeUnknown = true;
         const status = await connection.getSignatureStatus(sig, {
           searchTransactionHistory: true,
         });
         const s = status.value;
+        if (s && s.err) {
+          mintOutcomeUnknown = false; // landed and failed: nothing minted
+          throw confirmErr;
+        }
         const landed =
           !!s &&
-          !s.err &&
           (s.confirmationStatus === "confirmed" ||
             s.confirmationStatus === "finalized");
-        if (!landed) throw confirmErr;
-        // else: the mint confirmed on re-check — fall through to success.
+        if (!landed) {
+          const expired =
+            confirmErr instanceof Error &&
+            confirmErr.name === "TransactionExpiredBlockheightExceededError";
+          if (!s && expired) mintOutcomeUnknown = false; // can never land
+          throw confirmErr;
+        }
+        mintOutcomeUnknown = false;
+        return null; // the mint confirmed on re-check — fall through to success
+      });
+      // A definitive confirmation result: an on-chain error means nothing was minted.
+      if (confirmation) {
+        assertSuccessfulConfirmation(
+          confirmation,
+          "USDC faucet mint",
+        );
       }
     } catch (chainErr) {
+      if (mintOutcomeUnknown) {
+        // #3757: sent and may still land. Counts as SPENT (as the SOL path's L-1): keep the claim.
+        releaseGateClaimOnExit = null;
+        _faucetRecord(rateKey);
+        console.warn("[faucet] USDC mint outcome unknown, keeping the claim:", chainErr instanceof Error ? chainErr.message : String(chainErr));
+        return NextResponse.json(
+          {
+            error: "Your test USDC is on its way but not confirmed yet. Check your balance in a minute before trying again.",
+            pending: true,
+            retryable: false,
+            signature: sig!,
+          },
+          { status: 503 },
+        );
+      }
       if (markerCount > 0 && isClaimMarkerCollision(chainErr, markerCount)) {
         // Marker exists: another claim for this wallet and UTC day already landed; this tx minted nothing.
         return NextResponse.json(
