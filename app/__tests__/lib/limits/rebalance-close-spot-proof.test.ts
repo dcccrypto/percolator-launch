@@ -118,7 +118,7 @@ describe("closeViaRebalanceReduce: 150 drops the cached pin, refetches, retries 
   it("only one retry: a second 150 propagates", async () => {
     const gai = vi.fn(async (key: PublicKey) => (key.equals(pin) ? pinInfo() : null));
     sendTxMock.mockRejectedValue(new Error('Transaction simulation failed: {"InstructionError":[1,{"Custom":162}]}'));
-    await expect(closeViaRebalanceReduce(params(gai))).rejects.toThrow(/150/);
+    await expect(closeViaRebalanceReduce(params(gai))).rejects.toThrow(/162/);
     expect(sendTxMock).toHaveBeenCalledTimes(2);
   });
   it("pin known, refetch fails after a 150: the close copy surfaces and no second tx is sent", async () => {

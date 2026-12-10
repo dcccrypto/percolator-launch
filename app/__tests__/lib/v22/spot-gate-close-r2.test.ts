@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
- * LT-1 follow-up (council r2): a user CLOSE on a pinned market needs the spot proof, so a 150 on a close never says "Closing still works";
- * a 150 on an open keeps its copy; 104 on a close says it resumes shortly and liquidation protection applies; a cached pin hit expires
+ * LT-1 follow-up (council r2): a user CLOSE on a pinned market needs the spot proof, so a 162 on a close never says "Closing still works";
+ * a 162 on an open keeps its copy; 104 on a close says it resumes shortly and liquidation protection applies; a cached pin hit expires
  * after 60 s; a close on a known-pinned market is never built without the tail.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,19 +41,19 @@ beforeEach(() => {
 });
 afterEach(() => __setDevnetV22ForTest(null));
 
-describe("150 copy depends on open vs close", () => {
-  it("150 on a close (surface or kind) never says 'Closing still works' and gives the retry line", () => {
+describe("162 copy depends on open vs close", () => {
+  it("162 on a close (surface or kind) never says 'Closing still works' and gives the retry line", () => {
     for (const ctx of [{ surface: "close" as const }, { surface: "trade" as const, kind: "close" as const }]) {
-      const m = resolveUserMessage(fail(150), ctx);
+      const m = resolveUserMessage(fail(162), ctx);
       expect(m.body).not.toMatch(/Closing still works/i);
       expect(m.body).toBe(SPOT_GATE_COPY.proofMissingClose);
       expect(m.title).not.toMatch(/New positions paused/);
     }
   });
-  it("150 on an open keeps the old copy", () => {
-    expect(resolveUserMessage(fail(150), { surface: "trade" }).body).toBe(SPOT_GATE_COPY.proofMissing);
-    expect(resolveUserMessage(fail(150), { surface: "trade", kind: "open" }).body).toMatch(/Closing still works/);
-    expect(humanizeError(`custom program error: 0x96\nProgram ${ids.wrapper} failed: custom program error: 0x96`)).toBe(SPOT_GATE_COPY.proofMissing);
+  it("162 on an open keeps the old copy", () => {
+    expect(resolveUserMessage(fail(162), { surface: "trade" }).body).toBe(SPOT_GATE_COPY.proofMissing);
+    expect(resolveUserMessage(fail(162), { surface: "trade", kind: "open" }).body).toMatch(/Closing still works/);
+    expect(humanizeError(`custom program error: 0xa2\nProgram ${ids.wrapper} failed: custom program error: 0xa2`)).toBe(SPOT_GATE_COPY.proofMissing);
   });
   it("104 on a close: not sent, retry shortly, liquidation protection applies; the pool is named only on a pinned market", () => {
     const band = resolveUserMessage(fail(104), { surface: "close", catchUpMs: 6 * 60_000 });
@@ -115,7 +115,7 @@ describe("pin cache TTL, drop, and the known-pinned close rule", () => {
 
 describe("humanizeError on the close path (what the close modal shows)", () => {
   const raw = (c: number) => fail(c).message + `\nProgram ${ids.wrapper} failed: custom program error: 0x${c.toString(16)}`;
-  it("150 with the close context is the close copy; without it the open copy is unchanged", () => {
+  it("162 with the close context is the close copy; without it the open copy is unchanged", () => {
     expect(humanizeError(raw(162), "close")).toBe(SPOT_GATE_COPY.proofMissingClose);
     expect(humanizeError(raw(162), "close")).not.toMatch(/Closing still works|Refreshing and retrying/);
     expect(humanizeError(raw(162), "trade")).toBe(SPOT_GATE_COPY.proofMissing);
