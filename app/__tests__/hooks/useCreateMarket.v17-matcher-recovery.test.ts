@@ -353,6 +353,9 @@ describe('useCreateMarket v17 matcher recovery', () => {
     expectedDelegate.toBuffer().copy(portfolioData, configOffset + 64);
 
     portfolioData.writeBigUInt64LE(1n, configOffset + 96);
+    // identity trailer of an ALREADY-ENABLED portfolio: portfolio_id 7, matcher_sequence 5 (> 0)
+    portfolioData.writeBigUInt64LE(7n, configOffset + 104);
+    portfolioData.writeBigUInt64LE(5n, configOffset + 112);
 
     mocks.getProgramAccounts.mockResolvedValue([
       {
@@ -422,6 +425,21 @@ describe('useCreateMarket v17 matcher recovery', () => {
     expect(request.instructions[2]?.data[0]).toBe(83);
     expect(request.signers).toHaveLength(1);
     expect(request.signers?.[0]?.publicKey.equals(matcherContextKeypair.publicKey)).toBe(false);
+
+    // The re-point's 68 carries the LIVE identity of the already-enabled portfolio (id 7, sequence 5), not 0.
+    const enc = (id: bigint, seq: bigint) =>
+      Buffer.from(
+        actualSdk.encodeSetMatcherConfig({
+          portfolioId: id, expectedSequence: seq, assetGenerationFrontier: 15n, enabled: 1, tradeFeeCapBps: 10_000,
+          expirySlot: actualSdk.MAX_BACKING_BUCKET_EXPIRY_SLOT,
+        }),
+      );
+    const a = enc(0n, 0n), b = enc(0n, 5n);
+    const seqOff = [...a].findIndex((v, n) => v !== b[n]);
+    const idOff = [...a].findIndex((v, n) => v !== enc(7n, 0n)[n]);
+    const data = Buffer.from(request.instructions[1]!.data);
+    expect(data.readBigUInt64LE(seqOff)).toBe(5n);
+    expect(data.readBigUInt64LE(idOff)).toBe(7n);
 
     expect(contextReads).toBe(2);
 

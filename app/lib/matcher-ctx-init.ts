@@ -1,14 +1,16 @@
 /**
  * D2 (audit2/upstream U2): the matcher context is created and initialised in ONE transaction, with the
- * context keypair co-signing. Upstream percolator-match 2b47512 requires the context to sign its own init
- * (a context created in one tx and initialised in a later one can be initialised first by a front-runner,
- * stranding the creator's rent). Our deployed matcher does not require the signature yet, so the extra
- * signer is harmless today.
+ * context keypair co-signing, so nobody can initialise it between create and init (upstream
+ * percolator-match 2b47512 requires the context to sign its own init).
+ *
+ * Deployed wrapper: passes is_signer=false to the matcher CPI, and matcher 4bf14108 does not check it, so the
+ * extra signer is harmless today. The next wrapper (wt-exitcap v16_program.rs:21670) forwards the signer flag
+ * to the matcher CPI. Ship that wrapper before or with matcher 2b47512, otherwise 83 is refused.
  *
  * [createAccount(ctx), SetMatcherConfig (tag 68), InitMatcherCtx (tag 83)]. SetMatcherConfig only needs the
  * context KEY (not an initialised context) and must land before 83, so all three fit one transaction (the
  * batched launch path already does the same). The context is marked signer on 83 as well; the runtime
- * flag comes from the message, and the wrapper forwards it to the matcher CPI.
+ * flag comes from the message.
  */
 import { SystemProgram, type Keypair, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import {
