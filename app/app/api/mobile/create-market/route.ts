@@ -116,6 +116,13 @@ interface MobileCreateMarketBody {
   mainnet_ca?: string | null;
   /** Initial mark price in e6 format (price × 1_000_000). Default: "1000000" ($1.00). */
   initial_price_e6?: string;
+  /**
+   * Pubkey (base58) of a fresh client-held keypair for the matcher context. The ctx is created with a
+   * plain createAccount and the keypair co-signs TX2 (upstream percolator-match 2b47512: the ctx signs its
+   * own init, which closes the init front-run). The server never sees the secret key. Absent = legacy
+   * createAccountWithSeed ctx (deployer-only); drop that fallback when the synced matcher ships.
+   */
+  matcher_ctx?: string;
 }
 
 export async function POST(req: NextRequest) {
@@ -167,7 +174,20 @@ export async function POST(req: NextRequest) {
       dex_pool_address,
       oracle_mode = "admin",
       initial_price_e6 = "1000000",
+      matcher_ctx,
     } = body;
+
+    let clientCtxPk: PublicKey | null = null; // set when the client supplies a ctx keypair pubkey
+    if (matcher_ctx !== undefined && matcher_ctx !== null) {
+      try {
+        clientCtxPk = new PublicKey(matcher_ctx);
+      } catch {
+        return NextResponse.json({ error: "Invalid matcher_ctx — must be a valid Solana public key" }, { status: 400 });
+      }
+      if (typeof matcher_ctx !== "string" || clientCtxPk.toBase58() !== matcher_ctx || !PublicKey.isOnCurve(clientCtxPk.toBytes())) {
+        return NextResponse.json({ error: "Invalid matcher_ctx — must be a fresh keypair public key" }, { status: 400 });
+      }
+    }
 
     // Validate name length — reject >64 chars with 400 rather than silently truncating (#998)
     const name = typeof rawName === "string" ? rawName : "Mobile Market";
@@ -183,6 +203,9 @@ export async function POST(req: NextRequest) {
     }
 
     // ── Input validation ─────────────────────────────────────────────────────
+    if (clientCtxPk && clientCtxPk.toBase58() === deployer) {
+      return NextResponse.json({ error: "matcher_ctx must differ from deployer" }, { status: 400 });
+    }
     if (!deployer || !mint) {
       return NextResponse.json(
         { error: "Missing required fields: deployer, mint" },
@@ -316,7 +339,7 @@ export async function POST(req: NextRequest) {
   const lpPortfolioSeed = `p-${accountNonce}`;
   const matcherCtxSeed = `m-${accountNonce}`;
 
-  const [slabPk, lpPortfolioPk, matcherCtxPk] = await Promise.all([
+  const [slabPk, lpPortfolioPk, seededCtxPk] = await Promise.all([
     PublicKey.createWithSeed(deployerPk, slabSeed, programId),
     PublicKey.createWithSeed(
       deployerPk,
@@ -329,6 +352,7 @@ export async function POST(req: NextRequest) {
       matcherProgramId,
     ),
   ]);
+  const matcherCtxPk = clientCtxPk ?? seededCtxPk;
 
     // ── PDAs & associated accounts ────────────────────────────────────────────
     const [vaultPda] = deriveVaultAuthority(programId, slabPk);
@@ -487,15 +511,25 @@ export async function POST(req: NextRequest) {
       programId, slabPk, lpPortfolioPk, deployerPk, matcherProgramId, matcherCtxPk,
     );
 
-  const createCtxIx = SystemProgram.createAccountWithSeed({
-    fromPubkey: deployerPk,
-    basePubkey: deployerPk,
-    seed: matcherCtxSeed,
-    newAccountPubkey: matcherCtxPk,
-      lamports: matcherCtxRent,
-      space: MATCHER_CTX_SIZE,
-      programId: matcherProgramId,
-    });
+  // Keypair ctx: createAccount makes the new account a required signer, so the client's ctx
+  // keypair co-signs this same tx that initialises it (InitMatcherCtx below).
+  const createCtxIx = clientCtxPk
+    ? SystemProgram.createAccount({
+        fromPubkey: deployerPk,
+        newAccountPubkey: clientCtxPk,
+        lamports: matcherCtxRent,
+        space: MATCHER_CTX_SIZE,
+        programId: matcherProgramId,
+      })
+    : SystemProgram.createAccountWithSeed({
+        fromPubkey: deployerPk,
+        basePubkey: deployerPk,
+        seed: matcherCtxSeed,
+        newAccountPubkey: matcherCtxPk,
+        lamports: matcherCtxRent,
+        space: MATCHER_CTX_SIZE,
+        programId: matcherProgramId,
+      });
 
     // SetMatcherConfig (tag 68) on the LP portfolio. MUST run before InitMatcherCtx
     // below — InitMatcherCtx verifies the (matcherProg, matcherCtx, matcherDelegate)
