@@ -25,7 +25,7 @@ async function launchTx0(): Promise<{ tx0: Transaction; deployer: string; slab: 
     new NextRequest("http://localhost/api/mobile/create-market", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ deployer, mint: Keypair.generate().publicKey.toBase58(), tier: "small", name: "Stale window", oracle_mode: "admin", initial_price_e6: "1000000" }),
+      body: JSON.stringify({ deployer, matcher_ctx: Keypair.generate().publicKey.toBase58(), mint: Keypair.generate().publicKey.toBase58(), tier: "small", name: "Stale window", oracle_mode: "admin", initial_price_e6: "1000000" }),
     }),
   );
   const text = await res.text();

@@ -94,6 +94,12 @@ describe('mobile create-market: matcher ctx co-signs its init', () => {
     expect(tx2.serialize().length).toBeLessThanOrEqual(1232);
   });
 
+  it('refuses a request with no matcher_ctx (the seeded deployer-only ctx is gone): 400, update the app', async () => {
+    const { res, text } = await call({});
+    expect(res.status).toBe(400);
+    expect(JSON.parse(text)).toEqual({ error: 'update the app: matcher ctx keypair required' });
+  });
+
   it('rejects an invalid matcher_ctx', async () => {
     const { res } = await call({ matcher_ctx: 'not-a-key' });
     expect(res.status).toBe(400);

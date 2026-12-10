@@ -40,7 +40,7 @@ async function post(extra: Record<string, unknown> = {}) {
     new NextRequest("http://localhost/api/mobile/create-market", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ deployer: Keypair.generate().publicKey.toBase58(), mint: MINT.toBase58(), tier: "small", name: "Mobile", oracle_mode: "admin", initial_price_e6: "1000000", ...extra }),
+      body: JSON.stringify({ deployer: Keypair.generate().publicKey.toBase58(), matcher_ctx: Keypair.generate().publicKey.toBase58(), mint: MINT.toBase58(), tier: "small", name: "Mobile", oracle_mode: "admin", initial_price_e6: "1000000", ...extra }),
     }),
   );
   return res;
