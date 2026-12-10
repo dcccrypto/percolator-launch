@@ -201,7 +201,7 @@ describe("wizard wiring — every create path uses the helper, kind 0 is gone", 
       expect(src).not.toMatch(/encodeInitMatcherCtx\(\{[^}]*kind:\s*0/s);
     });
   }
-  it("hook has both create sites (merged + sequential) wired", () => {
+  it("hook has both create sites (merged + sequential create+init) wired", () => {
     const src = readFileSync(path.join(root, "hooks/useCreateMarket.ts"), "utf8");
     expect(src.match(/buildInitMatcherCtxArgs\(/g)?.length).toBe(2);
   });
