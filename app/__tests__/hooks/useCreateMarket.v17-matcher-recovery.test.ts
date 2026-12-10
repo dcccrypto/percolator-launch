@@ -280,7 +280,8 @@ describe('useCreateMarket v17 matcher recovery', () => {
     // stops the flow before any Step 3 deposit transaction is submitted.
     expect(result.current.state.error).toContain('Insufficient token balance for deposit');
 
-    expect(mocks.sendTx).toHaveBeenCalledTimes(3);
+    // D2: create ctx + SetMatcherConfig + InitMatcherCtx are ONE transaction, the ctx keypair co-signing.
+    expect(mocks.sendTx).toHaveBeenCalledTimes(1);
 
     const calls = mocks.sendTx.mock.calls.map(
       ([request]) =>
@@ -293,20 +294,159 @@ describe('useCreateMarket v17 matcher recovery', () => {
         },
     );
 
-    // TX A must not be repeated. The first recovery transaction is TX B.
-    expect(calls[0]?.instructions).toHaveLength(1);
+    // TX A must not be repeated. The recovery transaction is TX B (create + 68 + 83).
+    expect(calls[0]?.instructions).toHaveLength(3);
     expect(calls[0]?.signers).toHaveLength(1);
 
     expect(calls[0]?.signers?.[0]?.publicKey.equals(recoveredContextPk as PublicKey)).toBe(true);
 
-    // TX C and TX D retain their wrapper instruction tags.
-    expect(calls[1]?.instructions[0]?.data[0]).toBe(68);
-    expect(calls[2]?.instructions[0]?.data[0]).toBe(83);
+    // SetMatcherConfig and InitMatcherCtx retain their wrapper instruction tags, in order.
+    expect(calls[0]?.instructions[1]?.data[0]).toBe(68);
+    expect(calls[0]?.instructions[2]?.data[0]).toBe(83);
 
     expect(mocks.updateInFlightStep).toHaveBeenCalledWith(slabKeypair.publicKey.toBase58(), 3);
   });
 
-  it('resumes TX D only when the committed matcher context is uninitialized', async () => {
+  it('replaces an uninitialized committed ctx with a fresh keypair: create + 68 + 83 in one signed tx (D2)', async () => {
+    const actualSdk =
+      await vi.importActual<typeof import('@percolatorct/sdk')>('@percolatorct/sdk');
+
+    const walletPublicKey = (mocks.wallet as { publicKey: PublicKey }).publicKey;
+
+    const programId = new PublicKey((mocks.config as { programId: string }).programId);
+
+    const matcherProgramId = new PublicKey(
+      (mocks.config as { matcherProgramId: string }).matcherProgramId,
+    );
+
+    const slabKeypair = Keypair.fromSeed(new Uint8Array(32).fill(43));
+
+    const lpPortfolioKeypair = Keypair.generate();
+    const matcherContextKeypair = Keypair.generate();
+    const mint = Keypair.generate().publicKey;
+
+    const expectedDelegate = new PublicKey(new Uint8Array(32).fill(44));
+
+    mocks.deriveMatcherDelegate.mockReturnValue([expectedDelegate, 255]);
+
+    const v17Magic = Buffer.from([0x00, 0x36, 0x31, 0x56, 0x43, 0x52, 0x45, 0x50]);
+
+    const slabData = marketImageOfLen(26_364); // wrapper header of the ACTIVE mode (VERSION 18 / 19)
+
+    const slabAccount = makeAccount(slabData, programId);
+
+    const portfolioData = blankPortfolio(); // the ACTIVE layout's portfolio (header, VERSION, provenance on v2.2)
+    portfolioData[10] = 2; // V17_KIND_PORTFOLIO, as on a real InitUser portfolio
+
+    slabKeypair.publicKey.toBuffer().copy(portfolioData, 16);
+
+    walletPublicKey.toBuffer().copy(portfolioData, 80);
+
+    // v18 (24d5d19d): matcher config sits before the identity trailer.
+    const configOffset =
+      portfolioData.length - 104 - actualSdk.V17_PORTFOLIO_IDENTITY_TRAILER_LEN;
+
+    matcherProgramId.toBuffer().copy(portfolioData, configOffset);
+
+    matcherContextKeypair.publicKey.toBuffer().copy(portfolioData, configOffset + 32);
+
+    expectedDelegate.toBuffer().copy(portfolioData, configOffset + 64);
+
+    portfolioData.writeBigUInt64LE(1n, configOffset + 96);
+    // identity trailer of an ALREADY-ENABLED portfolio: portfolio_id 7, matcher_sequence 5 (> 0)
+    portfolioData.writeBigUInt64LE(7n, configOffset + 104);
+    portfolioData.writeBigUInt64LE(5n, configOffset + 112);
+
+    mocks.getProgramAccounts.mockResolvedValue([
+      {
+        pubkey: lpPortfolioKeypair.publicKey,
+        account: makeAccount(portfolioData, programId),
+      },
+    ]);
+
+    let contextReads = 0;
+
+    mocks.getAccountInfo.mockImplementation(async (pubkey: PublicKey) => {
+      if (pubkey.equals(slabKeypair.publicKey)) {
+        return slabAccount;
+      }
+
+      if (pubkey.equals(lpPortfolioKeypair.publicKey)) {
+        return makeAccount(portfolioData, programId);
+      }
+
+      if (pubkey.equals(matcherContextKeypair.publicKey)) {
+        contextReads += 1;
+
+        const matcherContextData = Buffer.alloc(actualSdk.MATCHER_CONTEXT_LEN);
+
+        // First read: TX D has not landed.
+        // Second read: final post-recovery verification.
+        if (contextReads >= 2) {
+          expectedDelegate.toBuffer().copy(matcherContextData, actualSdk.CTX_VAMM_OFFSET + 16);
+        }
+
+        return makeAccount(matcherContextData, matcherProgramId);
+      }
+
+      return null;
+    });
+
+    // jsdom cannot build the real createAccount instruction (as in the test above); only its use matters here.
+    const actualWeb3ForSystemProgram = await vi.importActual<typeof import('@solana/web3.js')>('@solana/web3.js');
+    vi.spyOn(actualWeb3ForSystemProgram.SystemProgram, 'createAccount').mockImplementation(
+      () => ({ keys: [], programId: actualWeb3ForSystemProgram.SystemProgram.programId, data: Buffer.alloc(0) }) as never,
+    );
+
+    mocks.sendTx.mockResolvedValue('matcher-context-initialized');
+
+    const { result } = renderHook(() => useCreateMarket());
+
+    act(() => {
+      result.current.restoreSlabKeypair(slabKeypair, slabKeypair.publicKey.toBase58());
+    });
+
+    await act(async () => {
+      await result.current.create(createParams(mint), 2);
+    });
+
+    expect(mocks.sendTx).toHaveBeenCalledTimes(1);
+
+    const request = mocks.sendTx.mock.calls[0]?.[0] as {
+      instructions: Array<{
+        data: Uint8Array;
+      }>;
+      signers?: Keypair[];
+    };
+
+    // D2: no bare 83. A fresh ctx keypair (not the stale committed one) co-signs create + 68 + 83.
+    expect(request.instructions).toHaveLength(3);
+    expect(request.instructions[1]?.data[0]).toBe(68);
+    expect(request.instructions[2]?.data[0]).toBe(83);
+    expect(request.signers).toHaveLength(1);
+    expect(request.signers?.[0]?.publicKey.equals(matcherContextKeypair.publicKey)).toBe(false);
+
+    // The re-point's 68 carries the LIVE identity of the already-enabled portfolio (id 7, sequence 5), not 0.
+    const enc = (id: bigint, seq: bigint) =>
+      Buffer.from(
+        actualSdk.encodeSetMatcherConfig({
+          portfolioId: id, expectedSequence: seq, assetGenerationFrontier: 15n, enabled: 1, tradeFeeCapBps: 10_000,
+          expirySlot: actualSdk.MAX_BACKING_BUCKET_EXPIRY_SLOT,
+        }),
+      );
+    const a = enc(0n, 0n), b = enc(0n, 5n);
+    const seqOff = [...a].findIndex((v, n) => v !== b[n]);
+    const idOff = [...a].findIndex((v, n) => v !== enc(7n, 0n)[n]);
+    const data = Buffer.from(request.instructions[1]!.data);
+    expect(data.readBigUInt64LE(seqOff)).toBe(5n);
+    expect(data.readBigUInt64LE(idOff)).toBe(7n);
+
+    expect(contextReads).toBe(2);
+
+    expect(mocks.updateInFlightStep).toHaveBeenCalledWith(slabKeypair.publicKey.toBase58(), 3);
+  });
+
+  it('is a no-op when the committed matcher context is already initialized (D2)', async () => {
     const actualSdk =
       await vi.importActual<typeof import('@percolatorct/sdk')>('@percolatorct/sdk');
 
@@ -378,7 +518,7 @@ describe('useCreateMarket v17 matcher recovery', () => {
 
         // First read: TX D has not landed.
         // Second read: final post-recovery verification.
-        if (contextReads >= 2) {
+        if (contextReads >= 1) {
           expectedDelegate.toBuffer().copy(matcherContextData, actualSdk.CTX_VAMM_OFFSET + 16);
         }
 
@@ -400,20 +540,7 @@ describe('useCreateMarket v17 matcher recovery', () => {
       await result.current.create(createParams(mint), 2);
     });
 
-    expect(mocks.sendTx).toHaveBeenCalledTimes(1);
-
-    const request = mocks.sendTx.mock.calls[0]?.[0] as {
-      instructions: Array<{
-        data: Uint8Array;
-      }>;
-      signers?: Keypair[];
-    };
-
-    expect(request.instructions).toHaveLength(1);
-    expect(request.instructions[0]?.data[0]).toBe(83);
-    expect(request.signers).toBeUndefined();
-
-    expect(contextReads).toBe(2);
+    expect(mocks.sendTx).not.toHaveBeenCalled();
 
     expect(mocks.updateInFlightStep).toHaveBeenCalledWith(slabKeypair.publicKey.toBase58(), 3);
   });

@@ -39,7 +39,7 @@ import { crankOracleTail } from "@/lib/limits/vault-lp-repair";
 import { MARKET_MODE_LIVE } from "@/lib/limits/constants";
 import { limitsFlags } from "@/lib/limits/flags";
 import { earnVaultLpRepairOption } from "@/lib/limits/vault-lp-repair";
-import { buildEarnDepositIxs, buildEarnExecuteIxs, buildRequestRedeemIx, earnRequestFloorAtoms, earnRequestQuoteAtoms, earnTxPlan, sendWithHarvestOn84, sendWithUpgradeRetry, withForcedHarvest, type EarnTxPlan } from "@/lib/limits/earn-ixs";
+import { buildEarnDepositIxs, buildEarnExecuteIxs, buildRequestRedeemIx, requestRedeemQuoteAccounts, earnRequestFloorAtoms, earnRequestQuoteAtoms, earnTxPlan, sendWithHarvestOn84, sendWithUpgradeRetry, withForcedHarvest, type EarnTxPlan } from "@/lib/limits/earn-ixs";
 import { SimulationRefusal } from "@/lib/tx";
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { resolveDevnetProgramIds } from "@/lib/program-ids";
@@ -961,15 +961,18 @@ export function useInsuranceLP() {
       // NotEnoughAccountKeys. Real account list per percolator-prog
       // src/v16_program.rs handle_request_redeem_lp_shares (L12016-12028):
       //   [redeemer(signer,w), registry(w), lpMint, redeemerLpAta(w), escrow(w),
-      //    redemption(w), tokenProgram, systemProgram]
-      const buildRequestIx = async () =>
-        buildRequestRedeemIx({
+      //    redemption(w), tokenProgram, systemProgram] + D1 read-only quote accounts [8..10]
+      const buildRequestIx = async () => {
+        // D1: the exit-cap quote accounts [8..10] (read-only).
+        return buildRequestRedeemIx({
+          quote: requestRedeemQuoteAccounts({ programId: progPk, market: marketPk, domain: state.lpVaultDomain }),
           programId: progPk, redeemer: wallet.publicKey!, registry: registryPda, lpMint: lpMintPda,
           redeemerLpAta: await getAssociatedTokenAddress(lpMintPda, wallet.publicKey!), escrow: escrowPda,
           redemption: redemptionPda, shares: lpAmount,
           // AUD-S1-18: the floored 76; the floor sits EARN_REQUEST_FLOOR_BPS under today's quote.
           minPayoutAtoms: earnRequestFloorAtoms(earnRequestQuoteAtoms(lpAmount, state)),
         });
+      };
       // ExecuteRedemption (tag 77) — collect collateral after cooldown.
       // BUG FIX (devnet flow-test 2026-07-01): this account list was missing the LP
       // escrow PDA and the per-domain backing ledger PDA, and had the remaining
@@ -1168,7 +1171,8 @@ export function useInsuranceLP() {
       const [escrowPda] = deriveLpEscrow(progPk, marketPk);
       const lpAta = await getAssociatedTokenAddress(lpMintPda, payer);
       const cancel = buildCancelRedemptionIx({ programId: progPk, redeemer: payer, registry: registryPda, redemption: redemptionPda, lpMint: lpMintPda, redeemerLpAta: lpAta, escrow: escrowPda });
-      const request = buildRequestRedeemIx({ programId: progPk, redeemer: payer, registry: registryPda, lpMint: lpMintPda, redeemerLpAta: lpAta, escrow: escrowPda, redemption: redemptionPda, shares, minPayoutAtoms: earnRequestFloorAtoms(earnRequestQuoteAtoms(shares, state)) });
+      const quote = requestRedeemQuoteAccounts({ programId: progPk, market: marketPk, domain: state.lpVaultDomain });
+      const request = buildRequestRedeemIx({ quote, programId: progPk, redeemer: payer, registry: registryPda, lpMint: lpMintPda, redeemerLpAta: lpAta, escrow: escrowPda, redemption: redemptionPda, shares, minPayoutAtoms: earnRequestFloorAtoms(earnRequestQuoteAtoms(shares, state)) });
       const gate = await simulateForGate(connection, payer, [cancel]);
       if (gate.err) throw gate.err instanceof Error ? gate.err : new Error(typeof gate.err === 'string' ? gate.err : JSON.stringify(gate.err));
       const [blockhash, fee] = await Promise.all([getFreshBlockhash(connection, true), getPriorityFee(connection)]);

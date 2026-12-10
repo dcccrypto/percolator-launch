@@ -3,7 +3,7 @@
  * bodies at feat/p3-vault-owned-lp@424fe7e4:
  *
  *   - a BOUND registry (`_reserved[0] == 1`) makes the vault-LP tail REQUIRED, fail closed:
- *     75 [11] vault_lp_state (w) + [12] lp, 77 [13] + [14]; 76 takes none;
+ *     75 [11] vault_lp_state (w) + [12] lp, 77 [13] + [14]; 76 takes quote accounts [8..10] read-only (D1);
  *   - 77 (bound) refuses VaultLpHarvestPending (84) while LP fees are harvestable (P3-K1): bundle
  *     78 in front, in the same tx. Since 07a1d0eb 78 also runs on a Resolved bound vault once
  *     terminal-flat (the only state a Resolved 77 is allowed in), so the same bundle works there;
@@ -14,9 +14,10 @@
  */
 import { invalidateUpgradeDetection } from "@/lib/program-upgrade-detect";
 import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
-import { ACCOUNTS_LP_VAULT_DEPOSIT, buildAccountMetas, buildIx, encodeDepositToLpVault, encodeExecuteRedemption, WELL_KNOWN } from "@percolatorct/sdk";
+import { ACCOUNTS_LP_VAULT_DEPOSIT, buildAccountMetas, buildIx, deriveLpBackingLedger, encodeDepositToLpVault, encodeExecuteRedemption, WELL_KNOWN } from "@percolatorct/sdk";
 import { encodeRequestRedeemLpSharesV22 } from "@/lib/v22/sdk/v22-wire";
 import { buildLpVaultCrankFeesIx, withBoundVaultLpTail } from "./p3-ix";
+import type { EarnMarketLayout } from "./earn-market-layout";
 import { MARKET_MODE_LIVE, TAG_DEPOSIT_TO_LP_VAULT, TAG_EXECUTE_REDEMPTION, TAG_REQUEST_REDEEM_LP_SHARES } from "./constants";
 
 export type EarnOp = typeof TAG_DEPOSIT_TO_LP_VAULT | typeof TAG_REQUEST_REDEEM_LP_SHARES | typeof TAG_EXECUTE_REDEMPTION;
@@ -40,13 +41,20 @@ export interface EarnP3Context {
    * earn-p3-read.ts). Once it exists a bound 78 needs it at [7] (+ the LP at [8]). Absent => today's lists.
    */
   vaultLpExt?: PublicKey | null;
+  /**
+   * The market account's layout (earn-market-layout.ts). "retired" (variant B / C under a variant-D wrapper) =>
+   * every Earn op is refused before anything is sent. Absent / null => unknown, unchanged behaviour.
+   */
+  marketLayout?: EarnMarketLayout | null;
 }
 
 export type EarnTxPlan =
   | { ok: true; tail: { vaultLpState: PublicKey; lpPortfolio: PublicKey; vaultLpExt?: PublicKey } | null; prependHarvest: boolean }
-  | { ok: false; reason: "registry-invalid" | "vault-lp-unreadable" };
+  | { ok: false; reason: "registry-invalid" | "vault-lp-unreadable" | "market-layout-retired" };
 
 export function earnTxPlan(op: EarnOp, c: EarnP3Context): EarnTxPlan {
+  // The wrapper refuses the market account itself (InvalidAccountData): nothing on it can land.
+  if (c.marketLayout === "retired") return { ok: false, reason: "market-layout-retired" };
   if (op === TAG_REQUEST_REDEEM_LP_SHARES) return { ok: true, tail: null, prependHarvest: false };
   if (c.bound === "invalid") return { ok: false, reason: "registry-invalid" };
   // Unreadable registry: send the legacy shape; a bound vault then fails closed on-chain
@@ -205,8 +213,28 @@ export function earnRequestQuoteAtoms(
 }
 
 /**
+ * The exit-cap quote accounts tag 76 reads (read-only, REQUIRED by the exit-cap wrapper; D1), for every
+ * vault, bound or not: [8] market slab, [9] own backing ledger `["lp_backing_ledger", market, registryDomain
+ * u16 LE]`, [10] sibling ledger (registryDomain ^ 1). Seeds: percolator-prog derive_lp_backing_ledger
+ * (v16_program.rs:8954, LP_BACKING_LEDGER_SEED :1066); same list as percolator-sdk#806.
+ */
+export interface RequestRedeemQuoteAccounts {
+  market: PublicKey;
+  ledger: PublicKey;
+  siblingLedger: PublicKey;
+}
+
+export function requestRedeemQuoteAccounts(p: { programId: PublicKey; market: PublicKey; domain: number }): RequestRedeemQuoteAccounts {
+  return {
+    market: p.market,
+    ledger: deriveLpBackingLedger(p.programId, p.market, p.domain)[0],
+    siblingLedger: deriveLpBackingLedger(p.programId, p.market, p.domain ^ 1)[0],
+  };
+}
+
+/**
  * RequestRedeemLpShares (tag 76): [redeemer(s,w), registry(w), lpMint, redeemerLpAta(w), escrow(w),
- * redemption(w), tokenProgram, systemProgram] (percolator-prog handle_request_redeem_lp_shares).
+ * redemption(w), tokenProgram, systemProgram, market, ownLedger, siblingLedger (last three read-only)] (percolator-prog handle_request_redeem_lp_shares).
  * Shared by useInsuranceLP.withdraw and the resolved "Finish now" batch (UX WP-8).
  * AUD-S1-18: always the v2.2 floored wire `[76, shares u128, min_payout u64, keeper_ok u8]` (26 B,
  * keeper_ok 0), never the floorless 17-byte form. Accepted by the deployed wrapper (aca02ba6
@@ -223,6 +251,8 @@ export function buildRequestRedeemIx(p: {
   shares: bigint;
   /** The payout floor stored on the request (> 0): {@link earnRequestFloorAtoms} of a quote. */
   minPayoutAtoms: bigint;
+  /** D1: the exit-cap quote accounts [8..10]; see {@link requestRedeemQuoteAccounts}. */
+  quote: RequestRedeemQuoteAccounts;
 }): TransactionInstruction {
   if (p.minPayoutAtoms <= 0n) throw new Error("a tag-76 request needs a non-zero payout floor (AUD-S1-18)");
   return buildIx({
@@ -236,6 +266,9 @@ export function buildRequestRedeemIx(p: {
       { pubkey: p.redemption, isSigner: false, isWritable: true },
       { pubkey: WELL_KNOWN.tokenProgram, isSigner: false, isWritable: false },
       { pubkey: WELL_KNOWN.systemProgram, isSigner: false, isWritable: false },
+      { pubkey: p.quote.market, isSigner: false, isWritable: false },
+      { pubkey: p.quote.ledger, isSigner: false, isWritable: false },
+      { pubkey: p.quote.siblingLedger, isSigner: false, isWritable: false },
     ],
     data: encodeRequestRedeemLpSharesV22({ shares: p.shares, minPayoutAtoms: p.minPayoutAtoms, keeperOk: false }),
   });

@@ -36,6 +36,7 @@
  */
 
 import { ticketFillIn } from "@/lib/funding-memo";
+import { clearPendingFill, restartPendingFill, setPendingFill } from "@/lib/pendingFills";
 import { errorText } from "@/lib/error-text";
 import { FC, memo, useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { balanceKey, NO_BALANCE_KNOWN, resolveTokenBalance, type KnownBalance, type TokenRead } from "@/lib/token-balance";
@@ -100,7 +101,7 @@ import { depositAmountMessage } from "@/lib/deposit-guard";
 import { useWalletNetworkGuard } from "@/hooks/useWalletNetworkGuard";
 import { isOracleStaleBlocking, oracleAgeSecs, oracleCloseGate } from "@/lib/oracle-stale-gate";
 import { invalidatePortfolio } from "@/lib/portfolio-invalidation";
-import { checkSignatureLanded, timedOutSignature } from "@/lib/tx";
+import { checkSignatureLanded, prewarmTxLanding, timedOutSignature } from "@/lib/tx";
 import { watchPendingSignature } from "@/lib/pending-signature";
 import { FEE_LEGS, legPercent, splitFeeAtoms } from "@/lib/fee-breakdown";
 import { useMarketLimits } from "@/hooks/useMarketLimits";
@@ -397,6 +398,33 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   const [leverageFocused, setLeverageFocused] = useState(false);
   const [lastSig, setLastSig] = useState<string | null>(null);
   const [tradePhase, setTradePhase] = useState<"idle" | "submitting" | "waiting" | "confirming" | "pending" | "error">("idle");
+  // perf-1208: the dock's pending row lives exactly as long as the ticket's "pending" (Confirming…) phase.
+  // Council r1: the row is owned by this ticket instance (a second ticket on the same slab never clears it),
+  // and sentAt is written once per trade (onConfirming fires on every confirmation poll).
+  const pendingOwnerRef = useRef<object>({});
+  const ticketMountedRef = useRef(true);
+  const markOrderSent = (direction: "long" | "short") => {
+    setTradePhase("pending");
+    if (!ticketMountedRef.current) return; // unmounted mid-prompt: never leave a row nobody will clear
+    setPendingFill(slabAddress, { direction, sentAt: Date.now(), owner: pendingOwnerRef.current });
+  };
+  // Council r2 item 4: a re-sign (a new order tx after an earlier broadcast, e.g. on-chain 22 / 98) re-opens the
+  // wallet. Drop this ticket's row and go back to "Confirm in wallet…"; the row restarts when the new tx is broadcast.
+  // Fresh council 1: a refresh-only tx (multi-asset) is broadcast. No wallet is open while it confirms, so the button
+  // says "Confirming…"; it is not the order, so no row.
+  const markRefreshing = () => setTradePhase("pending");
+  const markResign = () => {
+    restartPendingFill(slabAddress, pendingOwnerRef.current);
+    setTradePhase("submitting");
+  };
+  useEffect(() => {
+    if (tradePhase !== "pending") clearPendingFill(slabAddress, pendingOwnerRef.current);
+  }, [tradePhase, slabAddress]);
+  useEffect(() => {
+    ticketMountedRef.current = true;
+    const owner = pendingOwnerRef.current;
+    return () => { ticketMountedRef.current = false; clearPendingFill(slabAddress, owner); };
+  }, [slabAddress]);
   // A trade whose confirmation timed out: its signature and what the watch found.
   const [pendingTx, setPendingTx] = useState<{ sig: string; state: "watching" | "landed" | "dropped" | "undetermined" } | null>(null);
   const pendingWatchRef = useRef<AbortController | null>(null);
@@ -928,6 +956,18 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   }
   const lotQuantised = lotOrderQ(rawPositionSize, typedTokenQ, lotExp);
   const positionSize = lotQuantised.q;
+  // perf-1208 click-to-send: once a connected (non-mock) trader has a size, prefetch what the send needs
+  // (priority fee, clock-drift check; the blockhash too off v22, where it is cached) so the click does not wait
+  // on them. Read-only RPC calls, at most one per 10 s.
+  const prewarmAtRef = useRef(0);
+  useEffect(() => {
+    if (!(positionSize > 0n)) return;
+    if (mockMode || !walletConnected || !connectedWallet) return; // council r1 LOW: same guard as DepositWithdrawCard (+ a signing wallet)
+    const now = Date.now();
+    if (now - prewarmAtRef.current < 10_000) return;
+    prewarmAtRef.current = now;
+    prewarmTxLanding(connection);
+  }, [positionSize, connection, mockMode, walletConnected, connectedWallet]);
   // A reduce / close of the open position needs no room (opposite side, no larger than the position): never held on the room read.
   const roomUnknown = roomUnknownRaw && !isReducingOrder(existingPositionSize, direction, positionSize);
   const lotRemainderQ = lotQuantised.remainderQ;
@@ -1592,7 +1632,9 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
               amountLabel: signedFundLabel,
               // The race re-opens the wallet, so the button goes back to "Confirm in wallet…".
               onRace: () => { setRaceNote(true); setTradePhase("submitting"); },
-              onConfirming: () => setTradePhase("pending"),
+              onConfirming: () => markOrderSent(direction),
+              onRefreshConfirming: markRefreshing,
+              onResign: markResign,
               onTwoTx: () => setTwoTxNote(true),
               // v2.2 QA RT5b: the same waiting as the plain trade below (was three re-checks in 4.5 s, then a failure).
               ...(isDevnetV22Enabled()
@@ -1634,7 +1676,9 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
                 onRefreshingPositions: setRefreshingPositions,
                 abortSignal: waitAbort.signal,
                 // #49: signed and sent. "pending" is the ticket's "Confirming…" label.
-                onConfirming: () => setTradePhase("pending"),
+                onConfirming: () => markOrderSent(direction),
+              onRefreshConfirming: markRefreshing,
+              onResign: markResign,
                 onTwoTx: () => setTwoTxNote(true),
               },
               snapshotLimitPriceE6,
