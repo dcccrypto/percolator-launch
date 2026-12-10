@@ -178,6 +178,7 @@ export const COPY = {
   earnPlanBlocked: {
     "registry-invalid": "This Earn vault isn't set up correctly, so Earn deposits and withdrawals can't go through. Report this market.",
     "vault-lp-unreadable": "This Earn vault's details couldn't be read. Retry in a moment.",
+    "market-layout-retired": "This Earn vault's market uses an old account layout the current program can't read, so Earn deposits and withdrawals can't go through until the market is migrated. Nothing was sent.",
   } as const,
 } as const;
 

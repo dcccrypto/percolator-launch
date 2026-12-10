@@ -17,6 +17,7 @@ import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { ACCOUNTS_LP_VAULT_DEPOSIT, buildAccountMetas, buildIx, deriveLpBackingLedger, encodeDepositToLpVault, encodeExecuteRedemption, WELL_KNOWN } from "@percolatorct/sdk";
 import { encodeRequestRedeemLpSharesV22 } from "@/lib/v22/sdk/v22-wire";
 import { buildLpVaultCrankFeesIx, withBoundVaultLpTail } from "./p3-ix";
+import type { EarnMarketLayout } from "./earn-market-layout";
 import { MARKET_MODE_LIVE, TAG_DEPOSIT_TO_LP_VAULT, TAG_EXECUTE_REDEMPTION, TAG_REQUEST_REDEEM_LP_SHARES } from "./constants";
 
 export type EarnOp = typeof TAG_DEPOSIT_TO_LP_VAULT | typeof TAG_REQUEST_REDEEM_LP_SHARES | typeof TAG_EXECUTE_REDEMPTION;
@@ -40,13 +41,20 @@ export interface EarnP3Context {
    * earn-p3-read.ts). Once it exists a bound 78 needs it at [7] (+ the LP at [8]). Absent => today's lists.
    */
   vaultLpExt?: PublicKey | null;
+  /**
+   * The market account's layout (earn-market-layout.ts). "retired" (variant B / C under a variant-D wrapper) =>
+   * every Earn op is refused before anything is sent. Absent / null => unknown, unchanged behaviour.
+   */
+  marketLayout?: EarnMarketLayout | null;
 }
 
 export type EarnTxPlan =
   | { ok: true; tail: { vaultLpState: PublicKey; lpPortfolio: PublicKey; vaultLpExt?: PublicKey } | null; prependHarvest: boolean }
-  | { ok: false; reason: "registry-invalid" | "vault-lp-unreadable" };
+  | { ok: false; reason: "registry-invalid" | "vault-lp-unreadable" | "market-layout-retired" };
 
 export function earnTxPlan(op: EarnOp, c: EarnP3Context): EarnTxPlan {
+  // The wrapper refuses the market account itself (InvalidAccountData): nothing on it can land.
+  if (c.marketLayout === "retired") return { ok: false, reason: "market-layout-retired" };
   if (op === TAG_REQUEST_REDEEM_LP_SHARES) return { ok: true, tail: null, prependHarvest: false };
   if (c.bound === "invalid") return { ok: false, reason: "registry-invalid" };
   // Unreadable registry: send the legacy shape; a bound vault then fails closed on-chain
