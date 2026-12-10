@@ -412,7 +412,7 @@ if (cmd === "init-market") {
     const lpMint = deriveInsuranceLpMint(programId, market)[0];
     request = buildRequestRedeemIx({
       // D1: exit-cap quote accounts [8..10] (read-only).
-      quote: { market, ledger, siblingLedger, ...(x.ctx.vault ? { boundTail: { vaultLpState: x.ctx.vault.vaultLpState, lpPortfolio: x.ctx.vault.lpPortfolio } } : {}) },
+      quote: { market, ledger, siblingLedger },
       programId, redeemer, registry, lpMint, redeemerLpAta: pk("redeemerLpAta"),
       escrow: deriveLpEscrow(programId, market)[0], redemption: deriveLpRedemption(programId, registry, redeemer)[0], shares: big("shares"),
       // AUD-S1-18: the app always sends the floored 76; the floor is whatever the caller quotes (default 1 atom).

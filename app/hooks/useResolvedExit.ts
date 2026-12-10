@@ -32,6 +32,7 @@ import { runResolvedExit, type ResolvedExitRun } from '@/lib/limits/resolved-exi
 import { buildRequestRedeemIx, earnRequestFloorAtoms, requestRedeemQuoteAccounts } from '@/lib/limits/earn-ixs';
 import {
   buildFinishList,
+  finishWithEarnRequest,
   FINISH_MAX_TXS,
   finishEstimate,
   finishItemCu,
@@ -189,7 +190,8 @@ export function useResolvedExit(slabAddress: string | null) {
         const s = await snapshot();
         if (!s || !s.ctx || s.plan.phase === 'not-resolved') throw new Error('market not loaded');
         const ctx: ExitIxContext = { ...s.ctx, payer };
-        const withEarnRequest = !!earn && earn.shares > 0n;
+        // D1: the request needs the registry domain for tag 76's quote accounts; unreadable => no request.
+        const withEarnRequest = finishWithEarnRequest(earn?.shares, s.domain);
         let items = buildFinishList({
           portfolios: s.portfolios,
           boundVault: s.bound,
@@ -218,7 +220,7 @@ export function useResolvedExit(slabAddress: string | null) {
           const [lpMint] = deriveInsuranceLpMint(prog, market);
           request = buildRequestRedeemIx({
             // D1: the exit-cap quote accounts [8..10], read-only.
-            quote: requestRedeemQuoteAccounts({ programId: prog, market, domain: s.domain }),
+            quote: requestRedeemQuoteAccounts({ programId: prog, market, domain: s.domain! }),
             programId: prog,
             redeemer: payer,
             registry,
