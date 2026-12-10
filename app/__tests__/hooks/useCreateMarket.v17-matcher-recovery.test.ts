@@ -280,7 +280,8 @@ describe('useCreateMarket v17 matcher recovery', () => {
     // stops the flow before any Step 3 deposit transaction is submitted.
     expect(result.current.state.error).toContain('Insufficient token balance for deposit');
 
-    expect(mocks.sendTx).toHaveBeenCalledTimes(3);
+    // D2: create ctx + SetMatcherConfig + InitMatcherCtx are ONE transaction, the ctx keypair co-signing.
+    expect(mocks.sendTx).toHaveBeenCalledTimes(1);
 
     const calls = mocks.sendTx.mock.calls.map(
       ([request]) =>
@@ -293,15 +294,15 @@ describe('useCreateMarket v17 matcher recovery', () => {
         },
     );
 
-    // TX A must not be repeated. The first recovery transaction is TX B.
-    expect(calls[0]?.instructions).toHaveLength(1);
+    // TX A must not be repeated. The recovery transaction is TX B (create + 68 + 83).
+    expect(calls[0]?.instructions).toHaveLength(3);
     expect(calls[0]?.signers).toHaveLength(1);
 
     expect(calls[0]?.signers?.[0]?.publicKey.equals(recoveredContextPk as PublicKey)).toBe(true);
 
-    // TX C and TX D retain their wrapper instruction tags.
-    expect(calls[1]?.instructions[0]?.data[0]).toBe(68);
-    expect(calls[2]?.instructions[0]?.data[0]).toBe(83);
+    // SetMatcherConfig and InitMatcherCtx retain their wrapper instruction tags, in order.
+    expect(calls[0]?.instructions[1]?.data[0]).toBe(68);
+    expect(calls[0]?.instructions[2]?.data[0]).toBe(83);
 
     expect(mocks.updateInFlightStep).toHaveBeenCalledWith(slabKeypair.publicKey.toBase58(), 3);
   });

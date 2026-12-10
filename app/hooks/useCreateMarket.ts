@@ -127,6 +127,7 @@ import {
 } from "@/lib/create-market-v18";
 import { fetchKeeperCosignPubkey } from "@/lib/keeper-cosign-pubkey";
 import { buildInitMatcherCtxArgs } from "@/lib/matcher-params";
+import { buildMatcherCtxCreateAndInitIxs, MATCHER_CTX_INIT_CU } from "@/lib/matcher-ctx-init";
 import { validateGrowthLaunch, type GrowthLaunch } from "@/lib/v21/growth-launch";
 import { staleResolveLaunchIxs, staleWindowRepair, buildConfigurePermissionlessResolveIxV22, buildLaunchBondIx, bondBundleTooLargeMessage, bondNeedsSingleTxMessage, bondResumeMessage, encodeInitMarketDataWithV22, placeBondTranche } from "@/lib/v22/launch-wire";
 import type { V22LaunchParams } from "@/lib/v22/launch-plan";
@@ -3174,9 +3175,8 @@ export function useCreateMarket() {
 
         // Step 2: v17 LP init sequence:
         //   TX A — create portfolio account + InitPortfolio (tag 1)
-        //   TX B — createAccount(matcherCtx, MATCHER_CONTEXT_LEN, matcherProgramId) (account only)
-        //   TX C — SetMatcherConfig (tag 68) on the LP portfolio
-        //   TX D — InitMatcherCtx (tag 83) on the WRAPPER (CPI-relays into the matcher program)
+        //   TX B — ONE tx, the ctx keypair co-signs (D2): createAccount(matcherCtx) + SetMatcherConfig (tag 68)
+        //          on the LP portfolio + InitMatcherCtx (tag 83) on the WRAPPER (CPI-relays into the matcher program)
         // v12: encodeInitLP (tag 2) was used here but is REMOVED in v17 (throws removedInstruction).
         //
         // BUG FIX (devnet flow-test 2026-07-01, flowtest/debug-matcherinit-split.ts): TX B used
@@ -3413,7 +3413,10 @@ export function useCreateMarket() {
             const createAndInitializeMatcher = async (
               lpPortfolioPk: PublicKey,
             ): Promise<void> => {
-              // TX B: create the matcher-program-owned context account.
+              // TX B (D2): create the matcher-program-owned context, commit it to the LP portfolio
+              // (SetMatcherConfig) and initialise it (InitMatcherCtx, tag 83) in ONE transaction with the
+              // context keypair co-signing, so nobody can initialise the context between create and init
+              // (upstream percolator-match 2b47512; lib/matcher-ctx-init.ts).
               const matcherCtxKp = Keypair.generate();
               const matcherCtxPk = matcherCtxKp.publicKey;
 
@@ -3421,14 +3424,6 @@ export function useCreateMarket() {
                 await connection.getMinimumBalanceForRentExemption(
                   MATCHER_CONTEXT_LEN,
                 );
-
-              const createCtxIx = SystemProgram.createAccount({
-                fromPubkey: walletPublicKeyStep2,
-                newAccountPubkey: matcherCtxPk,
-                lamports: matcherCtxRent,
-                space: MATCHER_CONTEXT_LEN,
-                programId: matcherProgramId,
-              });
 
               const [delegatePk] = deriveMatcherDelegate(
                 programId,
@@ -3439,68 +3434,45 @@ export function useCreateMarket() {
                 matcherCtxPk,
               );
 
-              const contextSignature = await sendTx({
-                simulateBeforeSign: true,
-                connection,
-                wallet,
-                abortSignal,
-                instructions: [createCtxIx],
-                signers: [matcherCtxKp],
-                computeUnits: 150_000,
-              });
-
-              setState((state) => ({
-                ...state,
-                txSigs: [...state.txSigs, contextSignature],
-              }));
-
-              // TX C: commit the context and delegate to the LP portfolio.
               // v18: live-read the LP portfolio identity (recovery path — the
               // matcher-sequence reflects any prior InitUser/Deposit). assetGenFrontier
               // = max_market_slots + 1 (initialAssetGenerationFrontier).
               const smInfo = await connection.getAccountInfo(lpPortfolioPk);
               if (!smInfo?.data) throw new Error("LP portfolio not found for SetMatcherConfig");
               const smId = readPortfolioIdentity(new Uint8Array(smInfo.data));
-              const setMatcherConfigIx = buildIx({
-                programId,
-                keys: buildAccountMetas(ACCOUNTS_SET_MATCHER_CONFIG, {
-                  lpOwner: walletPublicKeyStep2,
-                  market: slabPk,
-                  lpPortfolio: lpPortfolioPk,
-                  matcherProg: matcherProgramId,
-                  matcherCtx: matcherCtxPk,
-                  matcherDelegate: delegatePk,
-                }),
-                data: encodeSetMatcherConfig({
-                  portfolioId: smId.portfolioId,
-                  expectedSequence: smId.matcherSequence,
-                  assetGenerationFrontier: initialAssetGenerationFrontier(marketAssetSlotsFor(params)),
-                  enabled: 1,
-                  tradeFeeCapBps: 10_000,
-                  expirySlot: MAX_BACKING_BUCKET_EXPIRY_SLOT,
-                }),
-              });
 
-              const configSignature = await sendTx({
+              const signature = await sendTx({
                 simulateBeforeSign: true,
                 connection,
                 wallet,
                 abortSignal,
-                instructions: [setMatcherConfigIx],
-                computeUnits: 200_000,
+                instructions: buildMatcherCtxCreateAndInitIxs({
+                  programId,
+                  matcherProgramId,
+                  market: slabPk,
+                  lpOwner: walletPublicKeyStep2,
+                  lpPortfolio: lpPortfolioPk,
+                  ctxKp: matcherCtxKp,
+                  delegate: delegatePk,
+                  ctxRentLamports: matcherCtxRent,
+                  setConfig: {
+                    portfolioId: smId.portfolioId,
+                    expectedSequence: smId.matcherSequence,
+                    assetGenerationFrontier: initialAssetGenerationFrontier(marketAssetSlotsFor(params)),
+                    enabled: 1,
+                    tradeFeeCapBps: 10_000,
+                    expirySlot: MAX_BACKING_BUCKET_EXPIRY_SLOT,
+                  },
+                  initArgs: buildInitMatcherCtxArgs(Number(params.tradingFeeBps), derived.matcher),
+                }),
+                signers: [matcherCtxKp],
+                computeUnits: MATCHER_CTX_INIT_CU,
               });
 
               setState((state) => ({
                 ...state,
-                txSigs: [...state.txSigs, configSignature],
+                txSigs: [...state.txSigs, signature],
               }));
-
-              // TX D: initialize the committed matcher context through the wrapper.
-              await sendMatcherContextInitialization(
-                lpPortfolioPk,
-                matcherCtxPk,
-                delegatePk,
-              );
             };
 
             const existingLpPortfolios =
