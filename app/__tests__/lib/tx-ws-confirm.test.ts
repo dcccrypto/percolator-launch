@@ -236,4 +236,36 @@ describe("pollConfirmation: read RPC decides, commitment level (fresh council ro
     await p.catch(() => {});
     expect(outcome).toMatch(/^Confirmation timeout/);
   });
+
+  it("council r2 R1-3: post-deadline final read at 'processed' commitment with an on-chain err -> 'Transaction failed' (a 'confirmed'-only err check would miss it)", async () => {
+    vi.setSystemTime(0);
+    const f = conn();
+    f.raw.getSignatureStatuses.mockImplementation(async () => ({
+      value: [Date.now() >= 90_000 ? { err: { InstructionError: [0, { Custom: 19 }] }, confirmationStatus: "processed" } : null],
+    }));
+    let outcome = "pending";
+    const p = pollConfirmation(f.c, "sig");
+    p.then(() => { outcome = "ok"; }, (e) => { outcome = "err:" + (e as Error).message; });
+    await vi.advanceTimersByTimeAsync(95_000);
+    await p.catch(() => {});
+    expect(outcome).toMatch(/^err:Transaction failed: \{"InstructionError"/);
+  });
+});
+
+describe("pollConfirmation: onSignature flood guard (council r2 LOW)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("a hostile WS that notifies over and over while the read RPC has no status does not cause a read storm (<= 40 reads in 5 s; ~250 without the guard)", async () => {
+    const f = conn(); // the read RPC never has a status
+    const p = pollConfirmation(f.c, "sig").catch(() => {});
+    await vi.advanceTimersByTimeAsync(5);
+    for (let i = 0; i < 250; i++) {
+      f.push(); // one notification per 20 ms
+      await vi.advanceTimersByTimeAsync(20);
+    }
+    expect(f.raw.getSignatureStatuses.mock.calls.length).toBeLessThanOrEqual(40);
+    await vi.advanceTimersByTimeAsync(95_000);
+    await p;
+  });
 });
