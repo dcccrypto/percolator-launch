@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * v2.2 in-transaction OPEN gate, app side: pin decode, tail order (collateral-quoted vs WSOL-quoted), no tail without an active pin
- * (byte-identical instruction), tail BEFORE the LevGuard, the parallel fetch with the guard check, the cache, and the 150 / 151 copy.
+ * (byte-identical instruction), tail BEFORE the LevGuard, the parallel fetch with the guard check, the cache, and the 162 / 163 copy.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
@@ -174,7 +174,7 @@ describe("withSpotProofTail / buildTradeIxs", () => {
   });
 });
 
-describe("errors 150 / 151", () => {
+describe("errors 162 / 163", () => {
   const fail = (code: number) => {
     const e = new Error(`Transaction simulation failed: {"InstructionError":[2,{"Custom":${code}}]}`) as Error & { programId: string | null };
     e.programId = ids.wrapper;
@@ -183,8 +183,8 @@ describe("errors 150 / 151", () => {
   const raw = (code: number): string =>
     `Transaction simulation failed: custom program error: 0x${code.toString(16)}\nProgram ${ids.wrapper} failed: custom program error: 0x${code.toString(16)}`;
   it.each([
-    [150, "Opening is paused on this market: its reference pool could not be checked. Closing still works."],
-    [151, "Opening is paused for a moment: the pool price moved away from the mark. Try again shortly. Closing still works."],
+    [162, "Opening is paused on this market: its reference pool could not be checked. Closing still works."],
+    [163, "Opening is paused for a moment: the pool price moved away from the mark. Try again shortly. Closing still works."],
   ])("%i reads as the agreed copy, structured and plain", (code, text) => {
     expect(resolveUserMessage(fail(code), { surface: "trade" }).body).toBe(text);
     expect(humanizeError(raw(code))).toBe(text);
