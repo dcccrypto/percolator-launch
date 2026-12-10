@@ -110,6 +110,18 @@ export const DevnetFaucetModal: FC = () => {
     return () => document.removeEventListener("keydown", handler);
   }, [show, faucet.dismiss]);
 
+  // Counted like every other dialog: the mobile order sheet's own Escape handler stands down while this is up.
+  useEffect(() => {
+    if (!show) return;
+    const current = Number(document.body.dataset.percOpenDialogs ?? "0");
+    document.body.dataset.percOpenDialogs = String(current + 1);
+    return () => {
+      const remaining = Number(document.body.dataset.percOpenDialogs ?? "1") - 1;
+      if (remaining <= 0) delete document.body.dataset.percOpenDialogs;
+      else document.body.dataset.percOpenDialogs = String(remaining);
+    };
+  }, [show]);
+
   // Close on outside click
   const handleBackdropClick = useCallback(
     (e: React.MouseEvent) => {
@@ -151,7 +163,8 @@ export const DevnetFaucetModal: FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-center overflow-y-auto overscroll-contain bg-black/80 py-4 backdrop-blur-sm"
+      data-testid="fund-modal-root"
+      className="fixed inset-0 z-[70] flex justify-center overflow-y-auto overscroll-contain bg-black/80 py-4 backdrop-blur-sm"
       onClick={handleBackdropClick}
     >
       <div

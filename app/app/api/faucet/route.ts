@@ -40,6 +40,7 @@ import {
 import { getConfig } from "@/lib/config";
 import { getServerConnection } from "@/lib/server-rpc";
 import { getDevnetMintSigner } from "@/lib/devnet-signer";
+import { isRateLimitError, withRateLimitRetry } from "@/lib/rpc-429-retry";
 import { assertSuccessfulConfirmation } from "@/lib/transaction-confirmation";
 import * as Sentry from "@sentry/nextjs";
 import { findRecentOnchainClaim, onchainClaimCheckFailure } from "@/lib/sim-usdc-onchain-claim";
@@ -103,6 +104,13 @@ const DEVNET_RPC_POOL = [
   "https://api.devnet.solana.com",
   "https://rpc.ankr.com/solana_devnet",
 ];
+
+/**
+ * The devnet test-USDC mint authority never changes, so after one good read it is kept in process memory
+ * (long TTL). A throttled RPC then cannot stop a fresh wallet from being funded.
+ */
+const MINT_AUTHORITY_TTL_MS = 24 * 60 * 60 * 1000;
+const mintAuthorityCache = new Map<string, { authority: string | null; at: number }>();
 
 /** Wrap a promise with a timeout; rejects after `ms` milliseconds. */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -331,7 +339,8 @@ export async function POST(req: NextRequest) {
       for (const rpcUrl of DEVNET_RPC_POOL) {
         const pubConn = new Connection(rpcUrl, "confirmed");
         try {
-          sig = await pubConn.requestAirdrop(walletPk, SOL_AIRDROP_AMOUNT);
+          // A 429 is retried with backoff (the shared IP bucket drains in seconds); only then is it a rate limit.
+          sig = await withRateLimitRetry(() => pubConn.requestAirdrop(walletPk, SOL_AIRDROP_AMOUNT));
           const confirmation =
             await pubConn.confirmTransaction(sig, "confirmed");
 
@@ -475,31 +484,53 @@ export async function POST(req: NextRequest) {
     // before attempting MintTo. Returns 400 (not 500) on mismatch so callers
     // can distinguish a config error from a transient failure.
     try {
-      const mintInfo = await connection.getAccountInfo(usdcMint);
-      if (!mintInfo) {
-        if (supabase && gate.claimId) { try { const { releaseFaucetClaim } = await import("@/lib/faucet-rate-gate"); await releaseFaucetClaim(supabase, gate.claimId); } catch { /* best-effort */ } }
-        return NextResponse.json(
-          { error: `Test USDC mint ${usdcMintAddr} does not exist on devnet` },
-          { status: 500 },
-        );
+      const cached = mintAuthorityCache.get(usdcMintAddr);
+      let onChainAuthorityB58: string | null | undefined; // undefined = not read
+      if (cached && Date.now() - cached.at < MINT_AUTHORITY_TTL_MS) {
+        onChainAuthorityB58 = cached.authority;
+      } else {
+        let mintInfo;
+        try {
+          mintInfo = await withRateLimitRetry(() => connection.getAccountInfo(usdcMint));
+        } catch (readErr) {
+          if (!isRateLimitError(readErr)) throw readErr;
+          // Still throttled after the retries: the signer is the expected authority (an optional
+          // FAUCET_EXPECTED_MINT_AUTHORITY overrides it) and the mint tx itself fails on chain if it is wrong.
+          const expected = process.env.FAUCET_EXPECTED_MINT_AUTHORITY?.trim() || mintAuthPk.toBase58();
+          console.warn("[faucet] mint authority read rate-limited; using the configured expected authority");
+          onChainAuthorityB58 = expected;
+          mintInfo = undefined;
+        }
+        if (mintInfo !== undefined) {
+          if (!mintInfo) {
+            if (supabase && gate.claimId) { try { const { releaseFaucetClaim } = await import("@/lib/faucet-rate-gate"); await releaseFaucetClaim(supabase, gate.claimId); } catch { /* best-effort */ } }
+            return NextResponse.json(
+              { error: `Test USDC mint ${usdcMintAddr} does not exist on devnet` },
+              { status: 500 },
+            );
+          }
+          // SPL Token mint layout: bytes 0-3 coption(u32), bytes 4-35 mint_authority (32 bytes)
+          const mintData = new Uint8Array(mintInfo.data);
+          if (mintData.length >= 36) {
+            const hasAuthority =
+              new DataView(mintData.buffer, mintData.byteOffset).getUint32(0, true) === 1;
+            onChainAuthorityB58 = hasAuthority ? new PublicKey(mintData.slice(4, 36)).toBase58() : null;
+            mintAuthorityCache.set(usdcMintAddr, { authority: onChainAuthorityB58, at: Date.now() });
+          }
+        }
       }
-      // SPL Token mint layout: bytes 0-3 coption(u32), bytes 4-35 mint_authority (32 bytes)
-      const mintData = new Uint8Array(mintInfo.data);
-      if (mintData.length >= 36) {
-        const hasAuthority =
-          new DataView(mintData.buffer, mintData.byteOffset).getUint32(0, true) === 1;
-        if (!hasAuthority) {
+      if (onChainAuthorityB58 !== undefined) {
+        if (onChainAuthorityB58 === null) {
           if (supabase && gate.claimId) { try { const { releaseFaucetClaim } = await import("@/lib/faucet-rate-gate"); await releaseFaucetClaim(supabase, gate.claimId); } catch { /* best-effort */ } }
           return NextResponse.json(
             { error: "Test USDC mint has no mint authority (fixed supply)" },
             { status: 500 },
           );
         }
-        const onChainAuthority = new PublicKey(mintData.slice(4, 36));
-        if (!onChainAuthority.equals(mintAuthPk)) {
+        if (onChainAuthorityB58 !== mintAuthPk.toBase58()) {
           Sentry.captureException(
             new Error(
-              `faucet: mint authority mismatch — on-chain ${onChainAuthority.toBase58()}, signer ${mintAuthPk.toBase58()}`,
+              `faucet: mint authority mismatch — on-chain ${onChainAuthorityB58}, signer ${mintAuthPk.toBase58()}`,
             ),
             { tags: { endpoint: "/api/faucet", step: "authority_check" } },
           );

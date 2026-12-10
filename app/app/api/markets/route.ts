@@ -139,8 +139,28 @@ const DEVNET_ROW_TEMPLATE: Record<string, unknown> = {
   volume_24h_usd: 0,
   vault_balance: 0,
 };
+/**
+ * NEXT_PUBLIC_V22_MARKETS_JSON: a JSON array of the live markets (each at least { slab_address, symbol }; other
+ * row fields optional). Served only when nothing else is cached, so a cold start on a throttled RPC lists the
+ * markets instead of the unavailable answer. Malformed entries are dropped; a malformed value is ignored.
+ */
+function envStaticMarketRows(wrapper: string): Record<string, unknown>[] {
+  const raw = process.env.NEXT_PUBLIC_V22_MARKETS_JSON?.trim();
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((r): r is Record<string, unknown> => !!r && typeof r === "object" && typeof (r as Record<string, unknown>).slab_address === "string" && typeof (r as Record<string, unknown>).symbol === "string")
+      .map((r) => ({ program_id: wrapper, name: r.symbol, ...DEVNET_ROW_TEMPLATE, ...r }));
+  } catch {
+    return [];
+  }
+}
+
 function devnetMarketDirectoryFallback(): Record<string, unknown>[] {
-  return buildMarketDirectoryFallback(PLAYGROUND_SLAB_META, resolveDevnetProgramIds().wrapper, DEVNET_ROW_TEMPLATE);
+  const rows = buildMarketDirectoryFallback(PLAYGROUND_SLAB_META, resolveDevnetProgramIds().wrapper, DEVNET_ROW_TEMPLATE);
+  return rows.length > 0 ? rows : envStaticMarketRows(resolveDevnetProgramIds().wrapper);
 }
 
 // PLAYGROUND_SLAB_META is imported from @/lib/playground-slab-meta (shared with [slab]/route.ts)

@@ -1,0 +1,42 @@
+/**
+ * Retry a single RPC call that was refused for rate (HTTP 429 / "too many requests"), with backoff.
+ * A Retry-After the error carries (retryAfterMs, or headers / response.headers) is a floor for the wait,
+ * capped so a hostile header cannot park a request. Any other error is thrown at once.
+ */
+const RATE_LIMIT_RE = /429|too many requests|rate.?limit|max usage reached/i;
+
+export function isRateLimitError(e: unknown): boolean {
+  const msg = e instanceof Error ? `${e.name} ${e.message}` : String(e);
+  return RATE_LIMIT_RE.test(msg);
+}
+
+function retryAfterHintMs(e: unknown): number {
+  if (!e || typeof e !== "object") return 0;
+  const o = e as { retryAfterMs?: unknown; headers?: unknown; response?: { headers?: unknown } };
+  if (typeof o.retryAfterMs === "number" && o.retryAfterMs > 0) return o.retryAfterMs;
+  const h = (o.headers ?? o.response?.headers) as { get?: (k: string) => string | null } | undefined;
+  const raw = h && typeof h.get === "function" ? h.get("retry-after") : null;
+  if (!raw) return 0;
+  const t = raw.trim();
+  if (/^\d+$/.test(t)) return Number(t) * 1000;
+  const at = Date.parse(t);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : 0;
+}
+
+export async function withRateLimitRetry<T>(
+  fn: () => Promise<T>,
+  opts: { attempts?: number; baseMs?: number; maxWaitMs?: number } = {},
+): Promise<T> {
+  const attempts = opts.attempts ?? 3;
+  const baseMs = opts.baseMs ?? 500;
+  const maxWaitMs = opts.maxWaitMs ?? 8_000;
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (i >= attempts || !isRateLimitError(e)) throw e;
+      const wait = Math.min(Math.max(baseMs * 2 ** (i - 1), retryAfterHintMs(e)), maxWaitMs);
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+}
