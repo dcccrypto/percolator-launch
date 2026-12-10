@@ -18,8 +18,9 @@ vi.mock("@/lib/config", () => ({
   getNetwork: () => "devnet",
 }));
 
-import { sendTx, HANDOFF_BLOCKHASH_FALLBACK_MAX_MS, SimulationRefusal } from "@/lib/tx";
+import { sendTx, SimulationRefusal } from "@/lib/tx";
 import type { SelfHealResult } from "@/lib/self-heal";
+import { resolveUserMessage } from "@/lib/limits/user-message";
 
 const PROGRAM = new PublicKey("GnwdeQrAh4qzChJeVLrM21CXXWC1akjLH3DiijwzEEYZ");
 const MARKET = new PublicKey("BPLPf1XT7HE9qKwAbf4cSqcDrV6VHJDS3FPeQ3GL7JPY");
@@ -205,11 +206,11 @@ describe("Part 2: hand-off blockhash", () => {
     });
   }
 
-  it("2a refresh fails and the blockhash is older than the fallback bound: never signed stale, 'Blockhash not found ... Nothing was sent'", async () => {
+  it("2a refresh fails and the blockhash is old: never signed stale, 'Blockhash not found ... Nothing was sent'", async () => {
     const c = makeConn(okSim); failSecondFetch(c);
     const seen: string[] = [];
     const w = makeWallet(seen);
-    const preSignCheck = vi.fn(async () => { vi.setSystemTime(Date.now() + HANDOFF_BLOCKHASH_FALLBACK_MAX_MS + 5_000); });
+    const preSignCheck = vi.fn(async () => { vi.setSystemTime(Date.now() + 25_000); });
     const p = sendTx({ connection: c as never, wallet: w, instructions: [ix()], preSignCheck, maxRetries: 0 });
     const assertion = expect(p).rejects.toSatisfy((e: Error) => /blockhash not found/i.test(e.message) && /nothing was sent/i.test(e.message));
     await vi.advanceTimersByTimeAsync(3_000);
@@ -223,7 +224,7 @@ describe("Part 2: hand-off blockhash", () => {
     const seen: string[] = [];
     const w = makeWallet(seen);
     let calls = 0;
-    const preSignCheck = vi.fn(async () => { if (calls++ === 0) vi.setSystemTime(Date.now() + HANDOFF_BLOCKHASH_FALLBACK_MAX_MS + 5_000); });
+    const preSignCheck = vi.fn(async () => { if (calls++ === 0) vi.setSystemTime(Date.now() + 25_000); });
     const p = sendTx({ connection: c as never, wallet: w, instructions: [ix()], preSignCheck });
     await vi.advanceTimersByTimeAsync(5_000);
     await p;
@@ -231,15 +232,22 @@ describe("Part 2: hand-off blockhash", () => {
     expect(seen).not.toContain(BH1);
   });
 
-  it("2b refresh fails but the blockhash is only 10 s old: signed with the existing one, no throw", async () => {
+  it("2b refresh fails while the blockhash is only 10 s old: fail closed, the wallet is not handed the cached one, user line is 'network slow, nothing was sent'", async () => {
     const c = makeConn(okSim); failSecondFetch(c);
     const seen: string[] = [];
     const w = makeWallet(seen);
     const preSignCheck = vi.fn(async () => { vi.setSystemTime(Date.now() + 10_000); });
-    const p = sendTx({ connection: c as never, wallet: w, instructions: [ix()], preSignCheck });
+    const p = sendTx({ connection: c as never, wallet: w, instructions: [ix()], preSignCheck, maxRetries: 0 });
+    let caught: unknown = null;
+    const assertion = p.catch((e) => { caught = e; });
     await vi.advanceTimersByTimeAsync(3_000);
-    await expect(p).resolves.toBe(SIG);
-    expect(seen).toEqual([BH1]);
+    await assertion;
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toMatch(/nothing was sent/i);
+    expect(resolveUserMessage(caught, { action: "trade" } as never).body).toMatch(/nothing was sent/i);
+    expect(seen).toEqual([]);
+    expect(w.signTransaction).not.toHaveBeenCalled();
+    expect(c.sendRawTransaction).not.toHaveBeenCalled();
     expect(c.getLatestBlockhash).toHaveBeenCalledTimes(2); // the refresh was attempted and failed
   });
 

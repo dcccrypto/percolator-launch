@@ -567,15 +567,12 @@ export async function refreshBlockhashBeforeHandoff(connection: Connection, tx: 
   try {
     tx.recentBlockhash = await getFreshBlockhash(connection, true, "sendTx hand-off refresh");
   } catch (e) {
-    // Council job910-4034 F5: a failed refresh used to be swallowed and the wallet handed whatever blockhash the tx had. Keep it
-    // only while it is well inside its ~60 s validity; older (or unknown age), refuse before signing (nothing was sent).
-    if (c && tx.recentBlockhash === c.blockhash && now - c.ts <= HANDOFF_BLOCKHASH_FALLBACK_MAX_MS) return false;
+    // Council job910-4034 r3 (fail closed): a failed refresh never hands the wallet a cached blockhash, however young. Nothing is signed yet; the
+    // error maps to the existing "network was slow, nothing was sent, try again" line (lib/limits/user-message.ts).
     throw new Error("Blockhash not found: it could not be refreshed before the wallet opened. Nothing was sent.", { cause: e });
   }
   return true;
 }
-/** A blockhash this young may still be handed to the wallet when its refresh fails (validity is ~150 blocks, about 60 s). */
-export const HANDOFF_BLOCKHASH_FALLBACK_MAX_MS = 20_000;
 
 /**
  * Prewarm every cache the tx-submission path reads, so that by the time the

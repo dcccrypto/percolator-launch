@@ -22,7 +22,8 @@ vi.mock("@/lib/limits/lp-discovery", async (orig) => ({
   resolveLpAccounts: (...a: unknown[]) => resolveLpAccounts(...a),
 }));
 
-import { busyFeeBpsFromBytes, busyFeeLpPortfolio, readFreshBusyFeeBps } from "@/lib/v22/fresh-busy-fee";
+import { BUSY_LP_KEY_TTL_MS, __resetBusyLpKeyCacheForTest, busyFeeBpsFromBytes, busyFeeLpPortfolio, readFreshBusyFeeBps } from "@/lib/v22/fresh-busy-fee";
+import { readTradeSnapshot } from "@/lib/v22/trade-snapshot";
 
 pinV22();
 
@@ -106,5 +107,70 @@ describe("F3: leverage guard vs busy-side bps", () => {
     } finally {
       __setRc23OpenLimitsForTest(null);
     }
+  });
+});
+
+describe("F6 (council job910-4034 r3): the busy-fee LP key is cached per market, so the click path makes ONE chain read", () => {
+  const t0 = 1_000_000;
+  function bound(lp: number): Uint8Array {
+    const M = GROWTH_MARKET.slice();
+    const O = marketOffsets(M);
+    const b = O.wrapperOff(0) + C.ASSET_VAULT_LP_OFF;
+    M[b + C.AV_FLAGS] = C.ASSET_VAULT_LP_FLAG_BOUND;
+    M.fill(lp, b + C.AV_VAULT_LP_PORTFOLIO, b + C.AV_VAULT_LP_PORTFOLIO + 32);
+    return M;
+  }
+  it("prefetch (refresh) resolves + stores; a click within 60 s resolves with NO lookup; after 60 s or a changed binding it looks up again; refresh always looks up", async () => {
+    __resetBusyLpKeyCacheForTest();
+    resolveLpAccounts.mockReset();
+    resolveLpAccounts.mockResolvedValue({ lpPortfolio: LP_PK });
+    const raw = bound(61); // the live slab binds the vault LP the lookup resolves
+    const c = chain(raw);
+    expect((await busyFeeLpPortfolio(c as never, prog, mkt, raw, 0, { refresh: true, now: t0 }))!.equals(LP_PK)).toBe(true);
+    expect(resolveLpAccounts).toHaveBeenCalledTimes(1);
+    // warm: no lookup, no chain read
+    resolveLpAccounts.mockClear();
+    expect((await busyFeeLpPortfolio(c as never, prog, mkt, raw, 0, { now: t0 + BUSY_LP_KEY_TTL_MS }))!.equals(LP_PK)).toBe(true);
+    expect(resolveLpAccounts).not.toHaveBeenCalled();
+    expect(c.getAccountInfo).not.toHaveBeenCalled();
+    expect(c.getMultipleAccountsInfo).not.toHaveBeenCalled();
+    // expired
+    await busyFeeLpPortfolio(c as never, prog, mkt, raw, 0, { now: t0 + BUSY_LP_KEY_TTL_MS + 1 });
+    expect(resolveLpAccounts).toHaveBeenCalledTimes(1);
+    // refresh bypasses a warm entry
+    resolveLpAccounts.mockClear();
+    await busyFeeLpPortfolio(c as never, prog, mkt, raw, 0, { refresh: true, now: t0 + BUSY_LP_KEY_TTL_MS + 2 });
+    expect(resolveLpAccounts).toHaveBeenCalledTimes(1);
+    // the live slab now binds a DIFFERENT vault LP: the cached key is not used
+    resolveLpAccounts.mockClear();
+    const other = new PublicKey(new Uint8Array(32).fill(62));
+    resolveLpAccounts.mockResolvedValue({ lpPortfolio: other });
+    expect((await busyFeeLpPortfolio(c as never, prog, mkt, bound(62), 0, { now: t0 + BUSY_LP_KEY_TTL_MS + 3 }))!.equals(other)).toBe(true);
+    expect(resolveLpAccounts).toHaveBeenCalledTimes(1);
+  });
+
+  it("click path with a warm cache: exactly ONE chain read (the snapshot's batched read) before the wallet, and it carries the busy LP key", async () => {
+    __resetBusyLpKeyCacheForTest();
+    resolveLpAccounts.mockReset();
+    resolveLpAccounts.mockResolvedValue({ lpPortfolio: LP_PK });
+    const raw = bound(61); // the live slab binds the vault LP the lookup resolves
+    const reads = {
+      getAccountInfo: vi.fn(async () => info(raw)),
+      getMultipleAccountsInfo: vi.fn(async () => [] as never[]),
+      getMultipleAccountsInfoAndContext: vi.fn(async (keys: PublicKey[]) => ({ context: { slot: 9 }, value: keys.map(() => info(raw) as never) })),
+    };
+    await busyFeeLpPortfolio(reads as never, prog, mkt, raw, 0, { refresh: true }); // the confirm-screen prefetch
+    for (const f of Object.values(reads)) f.mockClear();
+    // the click
+    const busyLp = await busyFeeLpPortfolio(reads as never, prog, mkt, raw);
+    expect(busyLp).toBeInstanceOf(PublicKey);
+    const lp = new PublicKey(new Uint8Array(32).fill(63));
+    await readTradeSnapshot(reads as never, { programId: prog, market: mkt, taker: new PublicKey(new Uint8Array(32).fill(64)), lp, matcherCtx: new PublicKey(new Uint8Array(32).fill(65)), busyLp: busyLp as PublicKey }, { withGuard: true });
+    expect(reads.getMultipleAccountsInfoAndContext).toHaveBeenCalledTimes(1);
+    expect(reads.getAccountInfo).not.toHaveBeenCalled();
+    expect(reads.getMultipleAccountsInfo).not.toHaveBeenCalled();
+    expect(resolveLpAccounts).toHaveBeenCalledTimes(1); // only the prefetch's lookup
+    const [list] = reads.getMultipleAccountsInfoAndContext.mock.calls[0] as unknown as [PublicKey[]];
+    expect(list.some((k) => k.equals(LP_PK))).toBe(true);
   });
 });

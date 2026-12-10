@@ -47,7 +47,7 @@ export async function readFreshBusyFeeBps(
     const slabInfo = await connection.getAccountInfo(market, "confirmed");
     if (!slabInfo) return null;
     const raw = new Uint8Array(slabInfo.data);
-    const lpPk = await busyFeeLpPortfolio(connection, programId, market, raw, assetIndex);
+    const lpPk = await busyFeeLpPortfolioUncached(connection, programId, market, raw, assetIndex);
     if (lpPk === undefined) return 0n;
     if (lpPk === null) return null;
     const keys: PublicKey[] = [lpPk];
@@ -66,7 +66,7 @@ export async function readFreshBusyFeeBps(
  * The LP portfolio the busy-side fee is computed from (the asset's vault LP when bound, else the market's LP), from the slab bytes.
  * undefined = a KNOWN absence of a growth record (no busy-side fee); null = unknown (fail closed).
  */
-export async function busyFeeLpPortfolio(
+export async function busyFeeLpPortfolioUncached(
   connection: Pick<Connection, "getAccountInfo" | "getMultipleAccountsInfo">,
   programId: PublicKey,
   market: PublicKey,
@@ -161,4 +161,43 @@ export async function assertBusyFeeNotRisen(g: BusyGuard | undefined, read: () =
   }
   if (fresh === null) throw new BusyFeeUnreadableError(cause);
   if (fresh > g.confirmedBusyFeeBps) throw new BusyFeeRoseError(fresh);
+}
+
+/** Council job910-4034 r3 F6: the resolved busy-fee LP key per market, so the confirm click needs no chain read to know which account to put in the snapshot. */
+export const BUSY_LP_KEY_TTL_MS = 60_000;
+const busyLpKeyCache = new Map<string, { lp: PublicKey; ts: number }>();
+const busyLpCacheKey = (programId: PublicKey, market: PublicKey, assetIndex: number) => `${programId.toBase58()}|${market.toBase58()}|${assetIndex}`;
+export function __resetBusyLpKeyCacheForTest(): void { busyLpKeyCache.clear(); }
+
+/**
+ * Same answers as busyFeeLpPortfolioUncached. `refresh: true` (the confirm-screen prefetch) always resolves from the chain and stores the
+ * key; otherwise a key resolved <= 60 s ago is reused with no chain read. The key is only WHICH account the snapshot reads; its bytes are
+ * still read after the click and proven (decodeAssetVaultLp binding comes from the live slab bytes: a changed binding misses the cache).
+ */
+export async function busyFeeLpPortfolio(
+  connection: Pick<Connection, "getAccountInfo" | "getMultipleAccountsInfo">,
+  programId: PublicKey,
+  market: PublicKey,
+  raw: Uint8Array,
+  assetIndex = 0,
+  opts: { refresh?: boolean; now?: number } = {},
+): Promise<PublicKey | null | undefined> {
+  const now = opts.now ?? Date.now();
+  const ck = busyLpCacheKey(programId, market, assetIndex);
+  if (!opts.refresh) {
+    const hit = busyLpKeyCache.get(ck);
+    if (hit && now - hit.ts <= BUSY_LP_KEY_TTL_MS && busyLpBindingMatches(raw, hit.lp, assetIndex)) return hit.lp;
+  }
+  const lp = await busyFeeLpPortfolioUncached(connection, programId, market, raw, assetIndex);
+  if (lp instanceof Pk) busyLpKeyCache.set(ck, { lp, ts: now });
+  return lp;
+}
+
+/** A bound vault LP in the live slab must be the cached key (a rebind misses the cache); an unbound market keeps the cached resolved LP. */
+function busyLpBindingMatches(raw: Uint8Array, lp: PublicKey, assetIndex: number): boolean {
+  const presence = growthRecordPresence(raw, assetIndex);
+  if (presence !== "present") return false;
+  if (!decodeMarketEngineView(raw, assetIndex)) return false;
+  const vaultLp = decodeAssetVaultLp(raw, assetIndex);
+  return vaultLp?.bound ? new Pk(vaultLp.vaultLpPortfolio).equals(lp) : true;
 }

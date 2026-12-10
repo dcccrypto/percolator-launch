@@ -304,7 +304,7 @@ export function prewarmTradeSubmission(
           prefetchAllocatePlan({ connection, simulate: (ixs) => simulateForGate(connection, takerPk, ixs) }, { programId, market: slabPk, cranker: takerPk });
         }
         const r = await resolved;
-        const busyLp = order.busyGuard ? await busyFeeLpPortfolio(connection, programId, slabPk, raw).catch(() => null) : null;
+        const busyLp = order.busyGuard ? await busyFeeLpPortfolio(connection, programId, slabPk, raw, 0, { refresh: true }).catch(() => null) : null;
         const minSlot = beforeTradeMinSlot(r.accountA);
         prefetchTradeSnapshot(
           connection,
