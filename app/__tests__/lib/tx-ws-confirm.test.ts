@@ -200,10 +200,11 @@ describe("pollConfirmation: read RPC decides, commitment level (fresh council ro
     f.raw.getSignatureStatuses.mockImplementation(async () => ({
       value: [{ err: { InstructionError: [0, { Custom: 19 }] }, confirmationStatus: "processed" }],
     }));
+    let outcome = "pending";
     const p = pollConfirmation(f.c, "sig");
-    const assertion = expect(p).rejects.toThrow(/^Transaction failed: \{"InstructionError"/);
-    await vi.advanceTimersByTimeAsync(500);
-    await assertion;
+    p.then(() => { outcome = "ok"; }, (e) => { outcome = "err:" + (e as Error).message; });
+    await vi.advanceTimersByTimeAsync(500); // far before the 90 s deadline
+    expect(outcome).toMatch(/^err:Transaction failed: \{"InstructionError"/);
   });
 
   it("fresh council 1: a push that lands DURING a status read triggers an immediate re-read (no 350 ms wait)", async () => {

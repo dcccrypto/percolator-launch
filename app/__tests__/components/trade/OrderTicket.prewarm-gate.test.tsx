@@ -125,4 +125,13 @@ describe("OrderTicket prefetch gate (behaviour)", () => {
     await advance(50);
     expect(mocks.prewarm).toHaveBeenCalledTimes(1);
   });
+
+  it("disconnected (a signing wallet object still present) with a size typed -> no prefetch", async () => {
+    mocks.useWalletCompat.mockReturnValue({ publicKey: null, connected: false, wallet: { adapter: { name: "Phantom" } } });
+    render(<OrderTicket slabAddress={SLAB} />);
+    await size("5");
+    await advance(50);
+    expect(screen.getByTestId("trade-size-input")).toHaveValue("5");
+    expect(mocks.prewarm).not.toHaveBeenCalled();
+  });
 });
