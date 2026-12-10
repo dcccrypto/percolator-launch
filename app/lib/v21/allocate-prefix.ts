@@ -45,6 +45,60 @@ export interface AllocatePrefixDeps {
   simulate: (ixs: TransactionInstruction[]) => Promise<{ err: unknown; rpcFailed: boolean }>;
 }
 
+/**
+ * J10 r2 (fewer simulations after the click): the SAME serial, simulated plan (`planAllocatePrefix`: registry read, the 103 alone,
+ * the [poke, 103] pair), started when the confirm screen opens instead of after the click. It does not depend on the order's side
+ * or size (the risk-increasing rule is applied at the click), so one plan serves the order. A plan older than
+ * ALLOCATE_PLAN_TTL_MS is not used (the click plans afresh). The prefix is optional for the trade: the order's own gate
+ * simulation judges the whole list after the click, and a 103 that refuses there (Custom 100) is dropped once by the existing
+ * retry (`isAllocateRefusal`), exactly as when the state moves between the plan and the send today.
+ * (An earlier cut put [poke, 103] in front without these simulations; on devnet the 103 usually has no room, so the gate refused
+ * most opens and paid a rebuild. Measured 9 Dec, r2ab/aborted-cut1.)
+ */
+export const ALLOCATE_PLAN_TTL_MS = 15_000;
+const plans = new Map<string, { at: number; p: Promise<TransactionInstruction[]> }>();
+const planKey = (p: { programId: PublicKey; market: PublicKey; cranker: PublicKey }) => `${p.programId.toBase58()}|${p.market.toBase58()}|${p.cranker.toBase58()}`;
+
+/** The confirm screen opened: run the serial plan now. Fire and forget; flag off does nothing. */
+export function prefetchAllocatePlan(
+  deps: AllocatePrefixDeps,
+  p: { programId: PublicKey; market: PublicKey; cranker: PublicKey },
+  now: () => number = Date.now,
+): void {
+  if (!isDevnetV21Enabled()) return;
+  // beforeQ null + size 1 = "risk-increasing", so the plan is computed; the order applies its own rule at the click.
+  const run = planAllocatePrefix(deps, { ...p, beforeQ: null, signedSizeQ: 1n });
+  run.catch(() => {});
+  plans.set(planKey(p), { at: now(), p: run });
+}
+
+/**
+ * The prefix for this order: [] when it is not risk-increasing (never a 103 on a close or reduce); else the prefetched plan when
+ * it is at most ALLOCATE_PLAN_TTL_MS old (awaited if still running), else `planAllocatePrefix` now. Consumed: one order uses a
+ * prefetched plan once. Never throws.
+ */
+export async function allocatePrefixForOrder(
+  deps: AllocatePrefixDeps,
+  p: { programId: PublicKey; market: PublicKey; cranker: PublicKey; beforeQ: bigint | null; signedSizeQ: bigint },
+  now: () => number = Date.now,
+): Promise<TransactionInstruction[]> {
+  if (!isDevnetV21Enabled()) return [];
+  if (!isRiskIncreasing(p.beforeQ, p.signedSizeQ)) return [];
+  const k = planKey(p);
+  const hit = plans.get(k);
+  plans.delete(k);
+  if (hit && now() - hit.at <= ALLOCATE_PLAN_TTL_MS) {
+    const ixs = await hit.p.catch(() => null);
+    if (ixs) return ixs;
+  }
+  return planAllocatePrefix(deps, p);
+}
+
+/** Test hook. */
+export function __resetAllocatePlans(): void {
+  plans.clear();
+}
+
 export async function planAllocatePrefix(
   deps: AllocatePrefixDeps,
   p: {

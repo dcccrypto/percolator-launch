@@ -73,6 +73,8 @@ vi.mock("@/lib/v18-wire", async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   fetchPortfolioIdentity: vi.fn(async () => ({ portfolioId: 2n, matcherSequence: 0n, positionEpoch: 0n })),
   fetchAssetMarketId: vi.fn(async () => 1n),
+  readPortfolioIdentity: () => ({ portfolioId: 2n, matcherSequence: 0n, positionEpoch: 0n }),
+  readAssetMarketId: () => 1n,
 }));
 
 vi.mock("@/lib/programAllowlist", () => ({
@@ -126,6 +128,7 @@ vi.mock("@/lib/v22/trade-refresh", async (orig) => ({
 vi.mock("@/lib/limits/trade-fee-resolve", async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   fetchTradeFeeBps: mocks.fetchTradeFeeBps,
+  resolveTradeFeeBps: () => ({ feeBps: 135n }) as never, // the batched read's pure fee resolve: the same 135 fetchTradeFeeBps serves here
 }));
 vi.mock("@/lib/v22/fresh-busy-fee", async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
@@ -172,7 +175,25 @@ const CHAIN_CAP = 135n; // what the live chain read returns (base 30 + worst-cas
 const GUARD = { confirmedBusyFeeBps: 99n, direction: "long" as const, takerEffQ: 0n, sizeQ: 1_000_000n };
 
 
+// J10: the order's chain reads are ONE batched read. It serves the SAME answers this connection's getAccountInfo gives for each account
+// (market, taker, LP portfolios, matcher context, guard); a market / portfolio the test serves as absent gets a placeholder so the read
+// itself succeeds (the identity / fee / position values come from the stubs below, as they did before).
+function withBatchedRead<C extends { getAccountInfo: unknown }>(c: C) {
+  const ai = c.getAccountInfo as (k: PublicKey, cm?: string) => Promise<unknown>;
+  return {
+    ...c,
+    getMultipleAccountsInfoAndContext: vi.fn(async (keys: PublicKey[]) => ({
+      context: { slot: 1 },
+      value: await Promise.all(keys.map(async (k, i) => ((await ai(k, "confirmed")) ?? (i < 3 ? { data: Buffer.alloc(64), owner: PublicKey.default } : null)))),
+    })),
+  };
+}
+
 describe("useTrade: the busy-fee check runs before a separate maintenance crank is signed", () => {
+  // J10 r2: these tests pin the SERIAL taker-crank planner (planTakerCrank + a separate crank tx). The one-simulation first build
+  // reaches the same planner only after its list is refused; that path is pinned in useTrade.one-sim.test.ts.
+  beforeEach(() => { process.env.NEXT_PUBLIC_TRADE_ONE_SIM = "0"; });
+  afterEach(() => { delete process.env.NEXT_PUBLIC_TRADE_ONE_SIM; });
   let slabAddress = "";
   beforeEach(() => {
     vi.clearAllMocks();
@@ -190,7 +211,7 @@ describe("useTrade: the busy-fee check runs before a separate maintenance crank 
     mocks.deriveMatcherDelegate.mockReturnValue([new PublicKey(new Uint8Array(32).fill(17)), 254]);
     mocks.getLivePriceSnapshot.mockReturnValue({ priceUsd: 1, priceE6: 1_000_000n, price: 1, change24h: null, high24h: null, low24h: null, loading: false });
     mocks.simulateForGate.mockResolvedValue({ err: null, rpcFailed: false, logs: [], unitsConsumed: 300_000 });
-    mocks.useConnectionCompat.mockReturnValue({ connection: { getProgramAccounts: vi.fn().mockResolvedValue([{ pubkey: takerPortfolio, account: { data: Buffer.from([1]) } }]), getAccountInfo: vi.fn().mockResolvedValue({ data: Buffer.alloc(64), owner: programId }) } });
+    mocks.useConnectionCompat.mockReturnValue({ connection: withBatchedRead({ getProgramAccounts: vi.fn().mockResolvedValue([{ pubkey: takerPortfolio, account: { data: Buffer.from([1]) } }]), getAccountInfo: vi.fn().mockResolvedValue({ data: Buffer.alloc(64), owner: programId }) }) });
     mocks.useWalletCompat.mockReturnValue({ publicKey: walletPk, connected: true });
     mocks.useSlabState.mockReturnValue({
       config: { oracleAuthority: PublicKey.default, indexFeedId: PublicKey.default, authorityPriceE6: 1_000_000n },

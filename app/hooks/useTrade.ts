@@ -32,8 +32,9 @@ import {
   isTxCancelledError,
   WaitStoppedError,
 } from "@/lib/tx";
-import { planTakerCrank } from "@/lib/taker-crank";
-import { isAllocateRefusal, planAllocatePrefix } from "@/lib/v21/allocate-prefix";
+import { TAKER_CRANK_CURABLE_CODES, planTakerCrank } from "@/lib/taker-crank";
+import { allocatePrefixForOrder, isAllocateRefusal, planAllocatePrefix, prefetchAllocatePlan } from "@/lib/v21/allocate-prefix";
+import { freshReadConnection } from "@/lib/fresh-read";
 import { isDevnetV21Enabled } from "@/lib/v21/flag";
 import { isLossStaleError, lossStaleHandlingEnabled, withLossStaleRetry } from "@/lib/v21/loss-stale-retry";
 import { assertOpensAllowed } from "@/lib/maintenance";
@@ -52,6 +53,15 @@ import { fetchTradeFeeBps, sendWithConfirmedFeeCap } from "@/lib/limits/trade-fe
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { BusyFeeRoseError, assertBusyFeeNotRisen, readFreshBusyFeeBps, type BusyGuard } from "@/lib/v22/fresh-busy-fee";
 import { levGuardExists } from "@/lib/v22/lev-guard";
+import { busyFeeLpPortfolio } from "@/lib/v22/fresh-busy-fee";
+import { measureSlotMs } from "@/lib/limits/catchup-estimate";
+import { fetchMarketTailsV22 } from "@/lib/v22/market-tails";
+import { beforeTradeMinSlot } from "@/lib/position-change";
+import {
+  FRESH_FOR_SIGN_MS, PrefetchStaleError, busyFeeFromSnapshot, deriveTradeTerms, isPrefetchStaleError, prefetchTradeSnapshot, readTradeSnapshot,
+  signedTermsKey, takePrefetchedSnapshot, type TradeSnapshot, type TradeSnapshotKeys, type TradeTerms,
+} from "@/lib/v22/trade-snapshot";
+import { BusyFeeUnreadableError } from "@/lib/v22/busy-fee-unreadable";
 import { marketAssetSlots } from "@/lib/v22/trade-refresh";
 import { planTradeRefresh, sendMultiAssetOrder, sendWithRefreshRetry } from "@/lib/v22/trade-refresh-wire";
 import { MAX_TX_COMPUTE_UNITS } from "@/lib/compute-budget";
@@ -271,14 +281,57 @@ export function prewarmTradeSubmission(
   programId: PublicKey | null,
   slabAddress: string,
   takerPk: PublicKey | null,
+  /**
+   * J10: the confirm screen of a ticket order (v2.2): also read, in ONE call, every chain value the order will sign
+   * (lib/v22/trade-snapshot.ts) so the confirm click needs no read before the simulation. `raw` is the market's current bytes.
+   * The order still proves these values against a read made after the click before signing.
+   */
+  order?: { raw: Uint8Array | null; busyGuard: boolean },
 ): void {
   prewarmTxLanding(connection);
   if (!programId || !takerPk) return;
   try {
     const slabPk = new PublicKey(slabAddress);
-    void getOrResolveV17TradeAccounts(connection, programId, slabPk, takerPk).catch(() => {});
+    const resolved = getOrResolveV17TradeAccounts(connection, programId, slabPk, takerPk);
+    resolved.catch(() => {});
+    if (order && order.raw && isDevnetV22Enabled() && isTradeFastPathEnabled() && isWrapperAccount(order.raw)) {
+      const raw = order.raw;
+      void (async () => {
+        void measureSlotMs(connection).catch(() => {});
+        void fetchMarketTailsV22(connection, programId, slabPk).catch(() => {});
+        // J10 r2: the allocate prefix's serial, simulated plan runs now, not after the click (lib/v21/allocate-prefix.ts).
+        if (isDevnetV21Enabled() && isOneSimulationEnabled()) {
+          prefetchAllocatePlan({ connection, simulate: (ixs) => simulateForGate(connection, takerPk, ixs) }, { programId, market: slabPk, cranker: takerPk });
+        }
+        const r = await resolved;
+        const busyLp = order.busyGuard ? await busyFeeLpPortfolio(connection, programId, slabPk, raw, 0, { refresh: true }).catch(() => null) : null;
+        const minSlot = beforeTradeMinSlot(r.accountA);
+        prefetchTradeSnapshot(
+          connection,
+          { programId, market: slabPk, taker: r.accountA, lp: r.accountB, matcherCtx: r.matcherCtx, busyLp: busyLp instanceof PublicKey ? busyLp : null },
+          { ...(minSlot !== undefined ? { minContextSlot: minSlot } : {}), withGuard: true },
+        );
+      })().catch(() => {});
+    }
   } catch {
     /* malformed address — nothing to prewarm */
+  }
+}
+
+/** J10-only kill switch: NEXT_PUBLIC_TRADE_FAST_PATH=0 restores the serial reads (no prefetch, no snapshot). Default on. */
+export function isTradeFastPathEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_TRADE_FAST_PATH?.trim() !== "0";
+}
+/** J10 r2 kill switch: NEXT_PUBLIC_TRADE_ONE_SIM=0 restores the serial allocate / taker-crank simulations. Default on. */
+export function isOneSimulationEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_TRADE_ONE_SIM?.trim() !== "0";
+}
+
+/** J10 r2: the one-simulation list was refused before any wallet opened; the order is built again with the serial planners. */
+class SpeculativeRefusedError extends Error {
+  constructor(readonly refusal: unknown) {
+    super("one-simulation order refused; rebuilding");
+    this.name = "SpeculativeRefusedError";
   }
 }
 
@@ -381,6 +434,12 @@ export function useTrade(slabAddress: string) {
       setLoading(true);
       setError(null);
       try {
+        // J10: one order build. Run once with the confirm screen's prefetched snapshot; if the pre-sign check finds the prefetched
+        // values differ from a read made after the click (PrefetchStaleError, nothing signed), it is built again from that read.
+        // J10 r2: `speculative` = the first build signs the list the serial planners would keep when all their simulations pass
+        // (taker crank bundled on a close, [poke, 103] on an open) and lets the ONE gate simulation judge it. If that list is
+        // refused before any wallet opened, the order is built again with the serial, simulated planners (exactly the old path).
+        const runOrder = async (usePrefetch: boolean, speculative: boolean): Promise<string> => {
         // Two errors, not one: the message resolver maps "Wallet not connected" to "Wallet locked", so the old
         // combined string told a connected user to unlock their wallet while the market was still loading.
         if (!wallet.publicKey) throw new Error("Wallet not connected");
@@ -560,10 +619,86 @@ export function useTrade(slabAddress: string) {
           throw new Error("Multi-leg trades are only supported on v17 markets");
         }
 
+        // J10 (v2.2, v17 market): every chain value this order signs comes from ONE batched read (lib/v22/trade-snapshot.ts) instead
+        // of five serial ones. The confirm screen's prefetch may BUILD the order; the pre-sign check below proves its values equal a
+        // read started after the click before anything is signed. Other markets keep the serial reads unchanged.
+        const fast = isV17Market && isDevnetV22Enabled() && isTradeFastPathEnabled();
+        // J10 r2: speculation needs the fast path's pre-sign hook, which records that a wallet was reached (walletReached).
+        const spec = speculative && fast && isOneSimulationEnabled();
+        let specPrefix = false;
+        let walletReached = false;
+        let snapKeys: TradeSnapshotKeys | null = null;
+        let snapOpts: { minContextSlot?: number; withGuard: boolean } | null = null;
+        let freshP: Promise<TradeSnapshot> | null = null;
+        let prefetchedSnap: TradeSnapshot | null = null;
+        let terms: TradeTerms | null = null;
+        let busyLpKnown = false;
+        const feeOpts = isV17Market
+          ? {
+              fallback: params.feeBps ?? wrapperConfigV17?.tradeFeeBps,
+              ...(params.confirmedFeeCap && params.busyGuard ? { confirmedUtilFeeBps: params.busyGuard.confirmedBusyFeeBps } : {}),
+              ...(params.busyGuard ? { strict: true, fallbackIncludesBusy: params.feeBps !== undefined } : {}),
+            }
+          : null;
+        const takerMidFromRaw = isV17Market && raw ? decodeMarketEngineView(raw)?.marketId ?? null : null;
+        const limitsMid = isV17Market && limitsFlags().p1 && raw ? decodeMarketEngineView(raw)?.marketId ?? null : null;
+        const deriveOpts = { fee: feeOpts, limitsMarketId: limitsMid, v21: isDevnetV21Enabled() && !!raw, takerMarketIdFromRaw: takerMidFromRaw };
+        if (fast) {
+          const busyLp = params.busyGuard && raw ? await busyFeeLpPortfolio(connection, programId, slabPk, raw).catch(() => null) : null;
+          busyLpKnown = busyLp instanceof PublicKey;
+          snapKeys = { programId, market: slabPk, taker: accountA, lp: accountB, matcherCtx, busyLp: busyLp instanceof PublicKey ? busyLp : null };
+          const minSlot = beforeTradeMinSlot(accountA);
+          snapOpts = { ...(minSlot !== undefined ? { minContextSlot: minSlot } : {}), withGuard: true };
+          // Council job910-4034 F1: the read that proves the prefetch is its own trip to the chain: never joined onto the prefetch
+          // in the batch transport, never answered from /api/rpc's cache or an in-flight twin (lib/fresh-read.ts).
+          freshP = readTradeSnapshot(freshReadConnection(connection), snapKeys, snapOpts);
+          freshP.catch(() => {});
+          // The multi-transaction leg path has no pre-sign hook: it always builds from the read made after the click.
+          // An in-flight prefetch is used only if it arrives before this order's own read (it never makes the order wait longer).
+          prefetchedSnap = usePrefetch && legs.length <= SINGLE_TX_MAX_LEGS
+            ? await Promise.race([takePrefetchedSnapshot(snapKeys), freshP.then(() => null, () => null)])
+            : null;
+          if (prefetchedSnap && minSlot !== undefined && prefetchedSnap.slot < BigInt(minSlot)) prefetchedSnap = null;
+          let base: TradeSnapshot;
+          try {
+            base = prefetchedSnap ?? (await freshP);
+          } catch (e) {
+            // A confirmed order never signs on fee terms it could not read (owner decision 3): same refusal as the fee read.
+            if (params.busyGuard) throw new BusyFeeUnreadableError(e);
+            throw e;
+          }
+          terms = deriveTradeTerms(base, deriveOpts);
+        }
+        // Proves an order built from the prefetch equals a read started after the click; throws PrefetchStaleError (rebuild) otherwise.
+        let prefetchUnverified = prefetchedSnap !== null;
+        const verifyPrefetch = async (): Promise<TradeSnapshot | null> => {
+          if (!prefetchUnverified) return null;
+          if (!freshP || !terms) throw new Error("order snapshot missing");
+          let fresh: TradeSnapshot;
+          try {
+            fresh = await freshP;
+          } catch (e) {
+            if (params.busyGuard) throw new BusyFeeUnreadableError(e);
+            throw e;
+          }
+          // Any term that differs (or cannot be derived) => rebuild from the fresh read; nothing was signed.
+          let same = false;
+          try {
+            same = signedTermsKey(deriveTradeTerms(fresh, deriveOpts)) === signedTermsKey(terms);
+          } catch {
+            same = false;
+          }
+          // A verify read served at an EARLIER slot than the prefetch (a lagging RPC node) cannot prove it: rebuild from it.
+          if (prefetchedSnap && fresh.slot < prefetchedSnap.slot) same = false;
+          if (!same) throw new PrefetchStaleError();
+          prefetchUnverified = false;
+          return fresh;
+        };
+
         // #3314: the taker's effective position before the trade, for the saved entry. Started
         // here so it runs alongside the identity reads; awaited only after confirmation.
         // Council r10 recheck D1: the same read carries the funding counters, which an open from flat writes into its memo.
-        const beforeFull = isV17Market ? readBeforeTradeFull(connection, accountA, slabPk).catch(() => null) : Promise.resolve(null);
+        const beforeFull = terms ? Promise.resolve(terms.beforeFull) : isV17Market ? readBeforeTradeFull(connection, accountA, slabPk).catch(() => null) : Promise.resolve(null);
         const beforeEffectiveQ: Promise<bigint | null> = beforeFull.then((r) => (r === null ? null : r.q));
 
         // v18 wire: live-read BOTH portfolios' identity + the asset marketId right
@@ -571,17 +706,21 @@ export function useTrade(slabAddress: string) {
         // on-chain if stale. accountA = taker, accountB = LP maker. TradeCpi reads
         // accountB's matcher-sequence but does NOT advance it (gate test/03).
         // Ported from newmarkets.ts buildTradeCpiIx.
-        const [takerId, lpId, tradeMarketId] = await Promise.all([
-          fetchPortfolioIdentity(connection, accountA),
-          fetchPortfolioIdentity(connection, accountB),
-          fetchAssetMarketId(connection, slabPk, 0),
-        ]);
+        const [takerId, lpId, tradeMarketId] = terms
+          ? [terms.takerId, terms.lpId, terms.marketId]
+          : await Promise.all([
+              fetchPortfolioIdentity(connection, accountA),
+              fetchPortfolioIdentity(connection, accountB),
+              fetchAssetMarketId(connection, slabPk, 0),
+            ]);
 
         // Q-1 (v2.2 QA): on a fee-channel market the taker must SIGN at least base + the matcher's
         // requested fee (else Custom 9 on every fill). Flag on: the SDK rule (base + worst-case
         // matcher fee + 5, capped at the market maximum), read from the market + the LP's matcher
         // context right now (lib/limits/trade-fee-resolve.ts). Flag off: unchanged.
-        const signedFeeBps = isDevnetV22Enabled() && isV17Market
+        const signedFeeBps = terms
+          ? terms.feeBps
+          : isDevnetV22Enabled() && isV17Market
           ? await fetchTradeFeeBps(connection, slabPk, matcherCtx, {
               fallback: params.feeBps ?? wrapperConfigV17?.tradeFeeBps,
               // Council r9 recheck NEW-1: a confirmed order signs room for the busy-side rate it confirmed (0 = the old cap exactly).
@@ -595,7 +734,7 @@ export function useTrade(slabAddress: string) {
         // sequence + the asset marketId (lib/trade-ix.ts; shared with the first-trade flow).
         // v2.2 leverage guard (tag 124): when the market has its guard account every TradeCpi carries it as the last account
         // (the program strips it). Opening trades on a guarded market fail Custom(132) without it. One cached getAccountInfo.
-        const levGuard = isDevnetV22Enabled() && isV17Market ? await levGuardExists(connection, programId, slabPk) : false;
+        const levGuard = terms ? terms.levGuard : isDevnetV22Enabled() && isV17Market ? await levGuardExists(connection, programId, slabPk) : false;
         const tradeIxParams = {
           levGuard,
           programId,
@@ -633,7 +772,12 @@ export function useTrade(slabAddress: string) {
         // Devnet v2.1 only: the taker's signed position on asset 0, read from the same portfolio
         // read below, so tag 103 rides only with risk-increasing orders (never a close).
         let v21BeforeQ: bigint | null = null;
-        if (isV17Market) {
+        if (terms) {
+          hasActiveLegs = terms.hasActiveLegs;
+          takerBeforeQ = terms.takerBeforeQ;
+          v21BeforeQ = terms.v21BeforeQ;
+          beforePosQ = terms.beforePosQ;
+        } else if (isV17Market) {
           try {
             const portInfo = await connection.getAccountInfo(accountA, "confirmed");
             if (portInfo) {
@@ -662,6 +806,8 @@ export function useTrade(slabAddress: string) {
         if (!params.exit && !isPositionReducing(takerBeforeQ, params.size)) assertOpensAllowed();
 
         if (hasActiveLegs) {
+          // The crank decision (and a crank tx the wallet may sign) must not rest on prefetched bytes alone.
+          await verifyPrefetch();
           const crankKeys = buildAccountMetas(ACCOUNTS_PERMISSIONLESS_CRANK_BASE, [
             wallet.publicKey, slabPk, accountA,
           ]);
@@ -677,14 +823,19 @@ export function useTrade(slabAddress: string) {
             data: encodePermissionlessCrank({ nowSlot: 0n, observations: defaultCrankObservations(0) }),
           });
           const takerWallet = wallet.publicKey;
-          const plan = await planTakerCrank(
+          const reducing = isReducingOrder(takerBeforeQ, params.size, legs.length);
+          const plan = spec && legs.length <= SINGLE_TX_MAX_LEGS
+            // The serial plan's first choice when its simulation passes: bundled on a close, none otherwise. The gate judges it.
+            ? (reducing ? "bundle" : "none")
+            : await planTakerCrank(
             (ixs) => simulateForGate(connection, takerWallet, ixs),
             // M-2: a split over one tx's budget is judged on what fits ONE tx (the first legs).
             legs.length > SINGLE_TX_MAX_LEGS ? tradeIxs.slice(0, SINGLE_TX_MAX_LEGS) : tradeIxs,
             crankIx,
             2, // simulateForGate's heap-frame + CU-limit prefix
-            isReducingOrder(takerBeforeQ, params.size, legs.length),
+            reducing,
           );
+          if (plan === "bundle" && spec) specPrefix = true;
           if (plan === "bundle") {
             // A close: the crank rides IN the close's transaction (sim-verified clean just now). One approval.
             console.info("[useTrade] close: maintenance crank bundled into the same tx");
@@ -695,7 +846,7 @@ export function useTrade(slabAddress: string) {
             // (The order's own pre-sign check still runs again right before the order is signed.)
             if (params.busyGuard) {
               const guard = params.busyGuard;
-              await assertBusyFeeNotRisen(guard, () => readFreshBusyFeeBps(connection, programId, slabPk, guard));
+              await assertBusyFeeNotRisen(guard, () => readFreshBusyFeeBps(freshReadConnection(connection), programId, slabPk, guard));
             }
             await sendTx({ connection, wallet, instructions: [crankIx], computeUnitsFromSim: { cap: 200_000 }, abortSignal: params.abortSignal }).catch((err) => {
               // The trade below was never sent. Don't let the ticket watch the crank's signature
@@ -761,7 +912,12 @@ export function useTrade(slabAddress: string) {
           // Devnet v2.1 (flag-gated, sim-gated, risk-increasing only): bound markets carry tag 103
           // in front so the vault LP's capital follows Earn. See lib/v21/allocate-prefix.ts.
           const allocateIxs =
-            isV17Market && isDevnetV21Enabled()
+            isV17Market && isDevnetV21Enabled() && spec
+              ? await allocatePrefixForOrder(
+                  { connection, simulate: (ixs) => simulateForGate(connection, wallet.publicKey!, ixs) },
+                  { programId, market: slabPk, cranker: wallet.publicKey, beforeQ: v21BeforeQ, signedSizeQ: params.size },
+                )
+              : isV17Market && isDevnetV21Enabled()
               ? await planAllocatePrefix(
                   { connection, simulate: (ixs) => simulateForGate(connection, wallet.publicKey!, ixs) },
                   { programId, market: slabPk, cranker: wallet.publicKey, beforeQ: v21BeforeQ, signedSizeQ: params.size },
@@ -772,18 +928,83 @@ export function useTrade(slabAddress: string) {
           // Explicit limit sized from a simulation of THIS tx (P1: CPI trades cost ~13k more CU;
           // a single-leg batch on asset 1 is 216k > the 200k default), capped at 400k per leg
           // (lib/compute-budget.ts). Also used by closes (useClosePosition calls trade()).
+          // J10 pre-sign check (fast path), run by sendTx right before the wallet on every attempt; nothing is signed if it throws.
+          // 1. An order built from the confirm screen's prefetch: its values must equal a read started after the click (else rebuilt).
+          // 2. The busy-side guard: the rate from a read finished at most FRESH_FOR_SIGN_MS ago (else read again); fails closed as before.
+          const fastPreSign = async (): Promise<void> => {
+            await fastPreSignChecks();
+            // Passed: the wallet opens next. From here a speculative refusal is never rebuilt silently (something may be signed).
+            walletReached = true;
+          };
+          const fastPreSignChecks = async (): Promise<void> => {
+            if (!snapKeys || !snapOpts || !freshP) throw new Error("order snapshot missing");
+            const fresh: TradeSnapshot | null = await verifyPrefetch();
+            const readNow = async (): Promise<TradeSnapshot> => {
+              const p = readTradeSnapshot(freshReadConnection(connection), snapKeys as TradeSnapshotKeys, snapOpts as { minContextSlot?: number; withGuard: boolean });
+              freshP = p;
+              return p;
+            };
+            const guard = params.busyGuard;
+            if (!guard) return;
+            if (!busyLpKnown) {
+              await assertBusyFeeNotRisen(guard, () => readFreshBusyFeeBps(freshReadConnection(connection), programId, slabPk, guard));
+              return;
+            }
+            let first = true;
+            await assertBusyFeeNotRisen(guard, async () => {
+              let s: TradeSnapshot | null = null;
+              if (first) {
+                first = false;
+                s = fresh ?? (await (freshP as Promise<TradeSnapshot>).catch(() => null));
+                if (s && Date.now() - s.at > FRESH_FOR_SIGN_MS) s = null;
+              }
+              if (!s) s = await readNow();
+              return busyFeeFromSnapshot(s, guard);
+            });
+          };
+          // J10: the first self-heal plan uses this order's read made after the click (never the prefetch: council job910-4034 F2),
+          // so no separate market read; every later plan reads the market. The slot is advanced by the time since the read so a lag
+          // is not under-counted; the simulation still decides.
+          let healSnap: TradeSnapshot | null = fast ? await (freshP as Promise<TradeSnapshot>).catch(() => null) : null;
+          const healMarketOnce = healSnap
+            ? (): { data: Uint8Array; slot: bigint } | null => {
+                const h = healSnap;
+                healSnap = null;
+                if (!h) return null;
+                const elapsedSlots = BigInt(Math.max(0, Math.floor((Date.now() - h.at) / 400)));
+                return { data: h.market, slot: h.slot + elapsedSlots };
+              }
+            : null;
           const resign = createResignTracker(params.onResign);
-          const sendTrade = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") => {
+          // Where the serial taker-crank plan can differ from the speculative one (lib/taker-crank.ts): a bundled close crank that is
+          // refused (serial then tries the close alone), or an order with active legs refused 19/20 (serial may send a crank first).
+          // Every other refusal keeps its own handling (121 refresh/retry, 100 allocate drop, 98 fee cap, waiting) on this build.
+          const specFallback = (e: SimulationRefusal): boolean =>
+            spec && !walletReached && (specPrefix || (hasActiveLegs && e.programId === programId.toBase58() && e.code !== null && TAKER_CRANK_CURABLE_CODES.has(e.code)));
+          const sendTrade = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") =>
+            Promise.resolve().then(() => sendTradeRaw(ixs, kind)).catch(async (e: unknown) => {
+              if (!(e instanceof SimulationRefusal) || walletReached) throw e;
+              // Council job910-4034 F8: a refusal of an order built from an unverified prefetch is checked against the fresh read
+              // first; a stale prefetch is rebuilt (PrefetchStaleError), not shown as a refusal.
+              if (prefetchUnverified) await verifyPrefetch();
+              // J10 r2: the speculative crank decision was refused before any wallet opened: build again with planTakerCrank.
+              if (specFallback(e)) throw new SpeculativeRefusedError(e);
+              throw e;
+            });
+          const sendTradeRaw = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") => {
             // A new send after an earlier tx of this trade was broadcast (re-sign, or a refresh tx after an on-chain 22).
             resign.beforeSend();
             return sendTxWaiting({
             connection, wallet, instructions: ixs,
-            ...(params.busyGuard ? { preSignCheck: () => assertBusyFeeNotRisen(params.busyGuard, () => readFreshBusyFeeBps(connection, programId, slabPk, params.busyGuard as BusyGuard)) } : {}),
+            ...(fast
+              ? { preSignCheck: fastPreSign }
+              : params.busyGuard ? { preSignCheck: () => assertBusyFeeNotRisen(params.busyGuard, () => readFreshBusyFeeBps(freshReadConnection(connection), programId, slabPk, params.busyGuard as BusyGuard)) } : {}),
             onWaiting: params.onWaiting,
             abortSignal: params.abortSignal,
             keepWaiting: params.keepWaiting,
             onWaitingLong: params.onWaitingLong,
-            shouldWait: params.shouldWait,
+            // A refusal the serial crank plan would answer differently is surfaced at once (then rebuilt), never waited out.
+            shouldWait: (e: SimulationRefusal) => !specFallback(e) && (params.shouldWait ? params.shouldWait(e) : true),
             maxWaitMs: params.maxWaitMs,
             onProgress: resign.progress(orderSentProgress(kind, params.onConfirming, params.onRefreshConfirming)),
             computeUnitsFromSim: { cap: tradeCuCap(legs.length) },
@@ -797,6 +1018,7 @@ export function useTrade(slabAddress: string) {
               ? {
                   programId,
                   market: slabPk,
+                  ...(healMarketOnce ? { marketBytes: healMarketOnce } : {}),
                   catchUp: {
                     portfolio: accountB,
                     oracleTail: useAdminOracle ? [] : [{ pubkey: oracleAccount, isSigner: false, isWritable: false }],
@@ -862,7 +1084,7 @@ export function useTrade(slabAddress: string) {
             isV17Market && isDevnetV22Enabled()
               ? sendWithConfirmedFeeCap(async (raised) => { if (raised) await withRaisedFee(); return sendOrderOnce(); }, params.confirmedFeeCap === true, params.busyGuard
                 ? async () => {
-                    const fresh = await readFreshBusyFeeBps(connection, programId, slabPk, params.busyGuard as BusyGuard);
+                    const fresh = await readFreshBusyFeeBps(freshReadConnection(connection), programId, slabPk, params.busyGuard as BusyGuard);
                     return fresh !== null && fresh > (params.busyGuard as BusyGuard).confirmedBusyFeeBps ? new BusyFeeRoseError(fresh) : null;
                   }
                 : undefined)
@@ -944,6 +1166,27 @@ export function useTrade(slabAddress: string) {
         refreshSlab?.();
         [1200, 2200, 3500].forEach((ms) => setTimeout(() => refreshSlab?.(), ms));
         return sig;
+        };
+        // First build: prefetch + speculative single simulation. A stale prefetch rebuilds from the fresh read; a refused
+        // speculative list rebuilds with the serial planners. Both errors are thrown only before any wallet opened.
+        let usePrefetch = true;
+        let speculative = true;
+        for (let build = 0; ; build++) {
+          try {
+            return await runOrder(usePrefetch, speculative);
+          } catch (e) {
+            if (build >= 2) throw e instanceof SpeculativeRefusedError ? e.refusal : e;
+            if (isPrefetchStaleError(e)) {
+              console.info("[useTrade] prefetched market values changed before signing; rebuilding from the fresh read");
+              usePrefetch = false;
+            } else if (e instanceof SpeculativeRefusedError) {
+              console.info("[useTrade] one-simulation order refused; rebuilding with the simulated planners");
+              speculative = false;
+            } else {
+              throw e;
+            }
+          }
+        }
       } catch (e) {
         // Invalidate the cached v17 account resolution — the failure may be a
         // rotated matcher config or a migrated portfolio; the retry (or the

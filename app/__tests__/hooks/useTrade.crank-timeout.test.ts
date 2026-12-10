@@ -62,6 +62,8 @@ vi.mock("@/lib/v18-wire", async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   fetchPortfolioIdentity: vi.fn(async () => ({ portfolioId: 2n, matcherSequence: 0n, positionEpoch: 0n })),
   fetchAssetMarketId: vi.fn(async () => 1n),
+  readPortfolioIdentity: () => ({ portfolioId: 2n, matcherSequence: 0n, positionEpoch: 0n }),
+  readAssetMarketId: () => 1n,
 }));
 
 vi.mock("@/lib/programAllowlist", () => ({
@@ -118,11 +120,29 @@ vi.mock("@/lib/v22/lot-registry", async (orig) => ({
 import { useTrade } from "@/hooks/useTrade";
 import { __setDevnetV22ForTest } from "@/lib/v22/flag";
 
+// J10: the order's chain reads are ONE batched read. It serves the SAME answers this connection's getAccountInfo gives for each account
+// (market, taker, LP portfolios, matcher context, guard); a market / portfolio the test serves as absent gets a placeholder so the read
+// itself succeeds (the identity / fee / position values come from the stubs below, as they did before).
+function withBatchedRead<C extends { getAccountInfo: unknown }>(c: C) {
+  const ai = c.getAccountInfo as (k: PublicKey, cm?: string) => Promise<unknown>;
+  return {
+    ...c,
+    getMultipleAccountsInfoAndContext: vi.fn(async (keys: PublicKey[]) => ({
+      context: { slot: 1 },
+      value: await Promise.all(keys.map(async (k, i) => ((await ai(k, "confirmed")) ?? (i < 3 ? { data: Buffer.alloc(64), owner: PublicKey.default } : null)))),
+    })),
+  };
+}
+
 describe.each([
   ["flag off", false],
   ["flag on (v2.2 trade path)", true],
 ] as const)("useTrade v17 portfolio selection (%s)", (_mode, v22) => {
   beforeEach(() => __setDevnetV22ForTest(v22));
+  // J10 r2: these tests pin the SERIAL taker-crank planner (planTakerCrank + a separate crank tx). The one-simulation first build
+  // reaches the same planner only after its list is refused; that path is pinned in useTrade.one-sim.test.ts.
+  beforeEach(() => { process.env.NEXT_PUBLIC_TRADE_ONE_SIM = "0"; });
+  afterEach(() => { delete process.env.NEXT_PUBLIC_TRADE_ONE_SIM; });
   afterEach(() => __setDevnetV22ForTest(null));
   const slabAddress = "11111111111111111111111111111111";
 
@@ -165,6 +185,7 @@ describe.each([
   let connection: {
     getProgramAccounts: ReturnType<typeof vi.fn>;
     getAccountInfo: ReturnType<typeof vi.fn>;
+    getMultipleAccountsInfoAndContext: ReturnType<typeof vi.fn>;
   };
 
   function createLpPortfolioData(): Buffer {
@@ -202,10 +223,10 @@ describe.each([
   beforeEach(() => {
     vi.clearAllMocks();
 
-    connection = {
+    connection = withBatchedRead({
       getProgramAccounts: vi.fn(),
       getAccountInfo: vi.fn().mockResolvedValue(null),
-    };
+    });
 
     mocks.isV17Account.mockReturnValue(true);
 

@@ -623,8 +623,22 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   // maxLeverage/liq-price everywhere else.
   const existingPositionSize = userAccount?.account.positionSize ?? 0n;
   // J9: the first change of the shown position once the order is on the wire; the ticket back to idle ends the order.
+  // J10: after a landed order the ticket goes back to idle as soon as it shows the new position (the account push or the
+  // confirmed-fill patch), instead of a fixed 1500 ms; 1500 ms stays the upper bound (a zero or unmeasured fill changes nothing).
+  const latestPositionSizeRef = useRef(existingPositionSize);
+  latestPositionSizeRef.current = existingPositionSize;
+  // Council job910-4034 F9: idle only when the shown position is the one this order fills to (from + signed size). Any other change
+  // (another device, an ADL, a partial fill) waits for the 1500 ms cap, as before J10.
+  const settleRef = useRef<{ target: bigint; timer: ReturnType<typeof setTimeout> } | null>(null);
+  useEffect(() => () => { if (settleRef.current) clearTimeout(settleRef.current.timer); }, []);
   useEffect(() => {
     if (tlHas("sent") && !tlHas("position-shown")) tlMark("position-shown");
+    const st = settleRef.current;
+    if (st && existingPositionSize === st.target) {
+      clearTimeout(st.timer);
+      settleRef.current = null;
+      setTradePhase("idle");
+    }
   }, [existingPositionSize]);
   useEffect(() => {
     if (tradePhase === "idle" && tlHas("submit")) { tlMark("ready"); tlEnd(); }
@@ -1907,10 +1921,22 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
       // the notification carries its own reconciliation burst, so there is
       // nothing to wait for. See lib/portfolio-invalidation.ts.
       invalidatePortfolio();
-      setTimeout(() => {
-        refreshSlab();
+      refreshSlab();
+      if (settleRef.current) clearTimeout(settleRef.current.timer);
+      if (latestPositionSizeRef.current === existingPositionSize + size) {
+        // Already showing the filled position (patched before trade() returned).
+        settleRef.current = null;
         setTradePhase("idle");
-      }, 1500);
+      } else {
+        settleRef.current = {
+          target: existingPositionSize + size,
+          timer: setTimeout(() => {
+            settleRef.current = null;
+            refreshSlab();
+            setTradePhase("idle");
+          }, 1500),
+        };
+      }
     } catch (e) {
       setChainSyncHold(slabAddress, 30_000); // the wait ended in an error: a landed-late trade may still write its entry
       setWaitingLong(false);
@@ -3093,7 +3119,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
             // v17 trade-account resolution) while the user reads the confirm
             // modal — their confirm click then reaches the wallet popup with
             // zero blocking RPC round-trips. Fire-and-forget.
-            prewarmTradeSubmission(connection, slabProgramId, slabAddress, publicKey ?? null);
+            prewarmTradeSubmission(connection, slabProgramId, slabAddress, publicKey ?? null, { raw: slabRaw ?? null, busyGuard: true });
           }}
           disabled={submitDisabled}
           className={`w-full rounded-none py-3 text-[12px] font-bold uppercase tracking-[0.12em] transition-[filter] duration-150 hover:brightness-110 disabled:cursor-not-allowed disabled:hover:brightness-100 ${

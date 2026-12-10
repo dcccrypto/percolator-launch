@@ -78,19 +78,22 @@ try {
     const landed = [];
     for (const sig of sigs) landed.push(await sigStatus(sig));
     const errText = (await page.locator("[role=alert]").allTextContents().catch(() => [])).join(" | ").slice(0, 300);
-    if (!tl) { s.note(`#${i} ${side}: no closed timeline in 120 s; ${errText}`); results.push({ i, side, timeout: true, sigs: landed, err: errText }); continue; }
+    if (!tl) { s.note(`#${i} ${side}: no closed timeline in 120 s; ${errText}`); const row = { i, side, timeout: true, build: process.env.E2E_BUILD ?? null, sigs: landed.map((x, k) => ({ sig: sigs[k], landed: x.landed, err: x.err ?? null })), err: errText }; results.push(row); fs.appendFileSync(outLines, JSON.stringify(row) + "\n"); continue; }
     const st = tl.stages;
     const t0 = tl.startEpochMs;
     // RPC calls between the confirm click and the wallet request (or the end, when the wallet never opened).
     const winA = t0 + (st.confirm ?? 0);
     const winB = t0 + (st["wallet-open"] ?? st.ready ?? 0);
     const pre = rpcLog.filter((r) => r.t >= winA && r.t <= winB);
+    // Council job910-4034 note: the confirm screen's prefetch runs before the confirm click; count modal -> wallet too.
+    const preModal = rpcLog.filter((r) => r.t >= t0 + (st.modal ?? st.confirm ?? 0) && r.t <= winB).length;
     const methods: Record<string, number> = {};
     for (const r of pre) methods[r.method] = (methods[r.method] ?? 0) + 1;
     const ok = landed.length > 0 && landed.every((x) => x.landed && !x.err) && st.confirmed !== undefined;
     // RPC answers refused for rate (the proxy's -32429 / HTTP 429) during this order: throttling is reported, not hidden.
     const rateLimited = s.events.slice(nEv0).filter((e) => /-32429|\b429\b|rate.?limit/i.test(e)).length;
-    const row = { i, side, ok, stages: st, preWalletRpc: pre.length, preWalletMethods: methods, rateLimited, sigs: landed.map((x) => ({ landed: x.landed, err: x.err ?? null })), err: ok ? undefined : errText };
+    // Every signature and the served build (E2E_BUILD: git SHA + Next BUILD_ID, written by the A/B runner) on every row.
+    const row = { i, side, ok, build: process.env.E2E_BUILD ?? null, at: new Date(t0).toISOString(), stages: st, preWalletRpc: pre.length, modalToWalletRpc: preModal, preWalletMethods: methods, rateLimited, sigs: landed.map((x, k) => ({ sig: sigs[k], landed: x.landed, err: x.err ?? null })), err: ok ? undefined : errText };
     results.push(row);
     fs.appendFileSync(outLines, JSON.stringify(row) + "\n");
     s.note(`#${i} ${side} ok=${ok} confirm->wallet ${(st["wallet-open"] ?? NaN) - (st.confirm ?? NaN)} ms, click->confirmed ${st.confirmed} ms, ->position ${st["position-shown"]} ms, ->ready ${st.ready} ms, preRPC ${pre.length}`);
@@ -111,7 +114,7 @@ try {
     ["sent->position", "sent", "position-shown"], ["confirmed->ready", "confirmed", "ready"],
     ["click->wallet", "click", "wallet-open"], ["click->sent", "click", "sent"], ["click->confirmed", "click", "confirmed"], ["click->position", "click", "position-shown"], ["click->ready", "click", "ready"],
   ];
-  const summary: Record<string, unknown> = { label, slab, attempted: results.length, ok: ok.length, base: process.env.E2E_BASE_URL, at: new Date().toISOString() };
+  const summary: Record<string, unknown> = { label, slab, build: process.env.E2E_BUILD ?? null, attempted: results.length, ok: ok.length, base: process.env.E2E_BASE_URL, at: new Date().toISOString() };
   for (const [name, a, b] of spans) { const xs = span(a, b); summary[name] = { p50: q(xs, 0.5), p95: q(xs, 0.95), n: xs.filter(Number.isFinite).length }; }
   summary.preWalletRpc = { p50: q(ok.map((r) => r.preWalletRpc), 0.5), p95: q(ok.map((r) => r.preWalletRpc), 0.95) };
   fs.writeFileSync(outSummary, JSON.stringify(summary, null, 2));

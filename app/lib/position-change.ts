@@ -67,11 +67,20 @@ export async function readEffectivePosition(
       commitment: "confirmed",
       ...(minContextSlot !== undefined ? { minContextSlot } : {}),
     });
+    return effectivePositionFromBytes(pf ? new Uint8Array(pf.data) : null, mk ? new Uint8Array(mk.data) : null);
+  } catch {
+    return null;
+  }
+}
+
+/** Pure: `readEffectivePosition` on bytes the caller read (null = the account does not exist). Same answers. */
+export function effectivePositionFromBytes(pf: Uint8Array | null, mk: Uint8Array | null): { q: bigint; funding: FundingSample | null } | null {
+  try {
     if (!mk) return null;
     if (!pf) return { q: 0n, funding: null };
-    const engine = decodeMarketEngineView(new Uint8Array(mk.data));
+    const engine = decodeMarketEngineView(mk);
     if (!engine) return null;
-    const parsed = parsePortfolio(new Uint8Array(pf.data)); // VERSION-aware (v2.2 QA NB-1)
+    const parsed = parsePortfolio(pf); // VERSION-aware (v2.2 QA NB-1)
     // A funding read that fails must never cost the size measurement: it only leaves the trade result unknown.
     let funding: FundingSample | null = null;
     try {
@@ -86,6 +95,11 @@ export async function readEffectivePosition(
   } catch {
     return null;
   }
+}
+
+/** The slot a pre-trade read of this portfolio must be served at or after (its previous measured trade), if known. */
+export function beforeTradeMinSlot(portfolio: PublicKey): number | undefined {
+  return lastSlot.get(portfolio.toBase58());
 }
 
 /** Waits between tries of the post-trade read. Shorter than the funding read: the trade result is waited for. */
