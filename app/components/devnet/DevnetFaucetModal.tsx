@@ -212,6 +212,20 @@ export const DevnetFaucetModal: FC = () => {
             />
           </div>
 
+          {faucet.balancesUnknown && (
+            <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-secondary)]">
+              <span>Can&apos;t read your balances right now.</span>
+              <button
+                type="button"
+                data-testid="faucet-check-again"
+                onClick={() => void faucet.refreshBalances()}
+                className="border border-[var(--border)] px-2 py-0.5 text-[var(--text)] hover:border-[var(--accent)]/40"
+              >
+                Check again
+              </button>
+            </div>
+          )}
+
           {/* Steps */}
           <div className="space-y-3">
             {/* Step 1: SOL */}

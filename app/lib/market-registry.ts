@@ -154,6 +154,18 @@ function memoTtlMs(): number {
   return Number.isFinite(v) && v >= 0 ? v : DEFAULT_MEMO_MS;
 }
 
+/**
+ * RC6 #2: the list must survive a rate-limited chain. The chain read only ENRICHES the registry rows, so it gets
+ * LIVE_READ_BUDGET_MS; past that the registry rows are served as they are (a slab missing from the live map keeps its
+ * stored values). A refresh that is slower than STALE_WAIT_MS, fails, or was cut short answers with the last good copy
+ * instead, which is kept past its TTL (STALE_MAX_MS).
+ */
+const LIVE_READ_BUDGET_MS = 4_000;
+const STALE_WAIT_MS = 3_000;
+const STALE_MAX_MS = 6 * 60 * 60 * 1000;
+/** Row sets built without the live enrichment (the chain read was cut short): never kept over a copy that has it. */
+const unenriched = new WeakSet<object>();
+
 let memo: { at: number; rows: MarketRegistryRow[] } | null = null;
 let inflight: { startedAt: number; promise: Promise<MarketRegistryRow[] | null> } | null = null;
 
@@ -198,11 +210,19 @@ export async function loadMergedMarketRows(opts: { maxAgeMs?: number } = {}): Pr
   const maxAge = Math.min(opts.maxAgeMs ?? ttl, ttl);
   const now = Date.now();
   if (memo && now - memo.at < maxAge) return memo.rows;
-  if (inflight && now - inflight.startedAt < maxAge) return inflight.promise;
+  const stale = memo && now - memo.at < STALE_MAX_MS ? memo.rows : null;
+  const answer = (p: Promise<MarketRegistryRow[] | null>) => {
+    if (!stale) return p;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<MarketRegistryRow[]>((resolve) => { timer = setTimeout(() => resolve(stale), STALE_WAIT_MS); });
+    return Promise.race([p.then((r) => r ?? stale).catch(() => stale), late]).finally(() => clearTimeout(timer));
+  };
+  if (inflight && now - inflight.startedAt < maxAge) return answer(inflight.promise);
   const startedAt = now;
   const promise = loadMergedMarketRowsUncached()
     .then((rows) => {
       // Failures are not cached: the next caller retries.
+      if (rows !== null && unenriched.has(rows) && memo) return memo.rows; // a cut-short read never replaces a copy that has the chain data
       if (rows !== null && (!memo || memo.at <= startedAt)) memo = { at: startedAt, rows };
       return rows;
     })
@@ -210,7 +230,7 @@ export async function loadMergedMarketRows(opts: { maxAgeMs?: number } = {}): Pr
       if (inflight?.promise === promise) inflight = null;
     });
   inflight = { startedAt, promise };
-  return promise;
+  return answer(promise);
 }
 
 async function loadMergedMarketRowsUncached(): Promise<MarketRegistryRow[] | null> {
@@ -226,9 +246,17 @@ async function loadMergedMarketRowsUncached(): Promise<MarketRegistryRow[] | nul
 
   const registryRows = rows.filter((m) => !BLOCKED_SLAB_ADDRESSES.has(m.slab_address as string));
 
-  const liveRead = await readLiveMarketStateResolutions(
-    registryRows.map((m) => String(m.slab_address ?? "")).filter(Boolean),
-  );
+  const slabList = registryRows.map((m) => String(m.slab_address ?? "")).filter(Boolean);
+  let budgetTimer: ReturnType<typeof setTimeout> | undefined;
+  let cutShort = false;
+  const liveRead = await Promise.race([
+    readLiveMarketStateResolutions(slabList).catch(() => null),
+    new Promise<null>((resolve) => { budgetTimer = setTimeout(() => resolve(null), LIVE_READ_BUDGET_MS); }),
+  ]).finally(() => clearTimeout(budgetTimer)).then((r) => {
+    if (r) return r;
+    cutShort = true;
+    return { states: new Map(), missing: new Set<string>(), unresolved: new Set<string>(slabList), tombstoned: new Set<string>() };
+  });
   const liveStates = liveRead.states;
 
   // Relaunch (2026-10-01): a registry row whose slab is owned by another
@@ -256,7 +284,7 @@ async function loadMergedMarketRowsUncached(): Promise<MarketRegistryRow[] | nul
     return true;
   });
 
-  return current.map((m) => {
+  const merged = current.map((m) => {
     const live = liveStates.get(String(m.slab_address ?? ""));
     if (!live) return m;
     return {
@@ -294,4 +322,6 @@ async function loadMergedMarketRowsUncached(): Promise<MarketRegistryRow[] | nul
       is_complete: live.isComplete,
     };
   });
+  if (cutShort) unenriched.add(merged);
+  return merged;
 }

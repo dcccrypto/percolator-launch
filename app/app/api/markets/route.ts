@@ -199,6 +199,17 @@ function listable(m: { mainnet_ca?: unknown; symbol?: unknown; name?: unknown })
   return !isStablecoinPerpBlocked(typeof m.mainnet_ca === "string" ? m.mainnet_ca : null, { symbol: typeof m.symbol === "string" ? m.symbol : null, name: typeof m.name === "string" ? m.name : null });
 }
 
+/**
+ * RC6 #2: the market list must survive a rate-limited chain. The last good discovered list is kept per
+ * (program_id, search) key: a read that is slower than DISCOVERY_BUDGET_MS, or comes back empty (a 429
+ * swallowed by discovery), serves it instead of an error, and the slow read still finishes in the
+ * background and refreshes it. A recent copy (DISCOVERY_MEMO_MS) is served without reading at all.
+ */
+const DISCOVERY_MEMO_MS = 20_000;
+const DISCOVERY_BUDGET_MS = 6_000;
+const DISCOVERY_STALE_MAX_MS = 6 * 60 * 60 * 1000;
+const lastGoodDiscovery = new Map<string, { at: number; rows: Record<string, unknown>[] }>();
+
 async function onChainOrStaticResponse(request: NextRequest, reason: string): Promise<NextResponse> {
   try {
     const programIdParam = request?.nextUrl?.searchParams?.get("program_id") ?? null;
@@ -207,8 +218,16 @@ async function onChainOrStaticResponse(request: NextRequest, reason: string): Pr
       request?.nextUrl?.searchParams?.get("q") ??
       null;
     const searchTrimmed = searchParam?.trim().toLowerCase() ?? null;
+    const key = `${programIdParam ?? ""}|${searchTrimmed ?? ""}`;
+    const now = Date.now();
+    const known = lastGoodDiscovery.get(key);
 
-    const rows = await loadDiscoveredMarketRows({
+    let rows: Record<string, unknown>[] = [];
+    let source = "on-chain-discovery";
+    if (known && now - known.at < DISCOVERY_MEMO_MS) {
+      rows = known.rows;
+    } else {
+      const read = loadDiscoveredMarketRows({
       filter: (m) => {
         if (programIdParam && m.program_id !== programIdParam) return false;
         if (!listable(m)) return false;
@@ -223,7 +242,22 @@ async function onChainOrStaticResponse(request: NextRequest, reason: string): Pr
         const ca = String(m.mainnet_ca ?? "").toLowerCase();
         return symbol.includes(searchTrimmed) || name.includes(searchTrimmed) || slab.includes(searchTrimmed) || mint.includes(searchTrimmed) || ca.includes(searchTrimmed);
       },
-    });
+      }).then((r) => {
+        // Kept even when this request has stopped waiting: the next one is answered from it.
+        if (r.length > 0) lastGoodDiscovery.set(key, { at: Date.now(), rows: r });
+        return r;
+      });
+      read.catch(() => {});
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const budget = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), DISCOVERY_BUDGET_MS); });
+      const got = await Promise.race([read.catch(() => [] as Record<string, unknown>[]), budget]);
+      clearTimeout(timer);
+      if (got !== null && got.length > 0) rows = got;
+      else if (known && now - known.at < DISCOVERY_STALE_MAX_MS) {
+        rows = known.rows;
+        source = "last-good";
+      }
+    }
 
     if (rows.length > 0) {
       // Count markets that have a live on-chain mark price (last_price non-null + sane).
@@ -235,7 +269,7 @@ async function onChainOrStaticResponse(request: NextRequest, reason: string): Pr
 
       return NextResponse.json(
         { total: rows.length, activeTotal: rows.length, marketsWithPrice, zombieCount: 0, markets: rows },
-        { headers: { "Cache-Control": "public, s-maxage=5, stale-while-revalidate=20", "X-Percolator-Data-Source": "on-chain-discovery" } },
+        { headers: { "Cache-Control": "public, s-maxage=5, stale-while-revalidate=20", "X-Percolator-Data-Source": source } },
       );
     }
   } catch {

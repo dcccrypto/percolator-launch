@@ -5,6 +5,7 @@ import { Connection } from "@solana/web3.js";
 import { getConfig, getWsEndpoint } from "@/lib/config";
 import { WalletApiContext } from "@/hooks/walletApiContext";
 import { getBatchRpc } from "@/lib/batchRpc";
+import { guardWsReconnect } from "@/lib/ws-backoff";
 
 /**
  * Compatibility hook that provides the same interface as
@@ -57,6 +58,8 @@ function getSharedConnection(): Connection {
     ...(fetchOption ? { fetch: fetchOption as any } : {}),
   });
   _sharedConnectionKey = key;
+  // RC6: a refused (429) websocket handshake backs off instead of retrying every second.
+  if (isClient) guardWsReconnect(_sharedConnection);
   return _sharedConnection;
 }
 

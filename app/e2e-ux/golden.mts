@@ -51,6 +51,9 @@ try {
   });
   await step("connect", async () => {
     const ms = await connectUx(s); await page.waitForTimeout(2500); await s.shot("connected");
+    // FUND_WAIT_MS: a fresh wallet on a throttled RPC gets the modal only once the balance read lands (it re-reads every 15 s).
+    const tm = Date.now(); const fw = Number(process.env.FUND_WAIT_MS ?? 0);
+    if (fw > 0) { const ok = await waitFor(() => page.locator("[role=dialog]").first().isVisible(), fw, 1000); s.note(`  fund modal ${ok ? "opened" : "NOT opened"} after +${Date.now() - tm + 2500}ms; bar="${(await page.getByTestId("connection-bar").innerText().catch(() => "none")).trim()}"`); await s.shot("connected-after-wait"); }
     const modal = await page.locator("[role=dialog]").first().isVisible().catch(() => false);
     return `connect=${ms}ms fundModal=${modal} dialog="${modal ? (await page.locator("[role=dialog]").first().innerText()).replace(/\s+/g, " ").slice(0, 300) : ""}"`;
   });

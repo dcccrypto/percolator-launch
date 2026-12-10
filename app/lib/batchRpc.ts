@@ -17,7 +17,7 @@
  * - Transparent to callers — each gets their own Response object
  */
 
-import { reportRpcOutcome, rpcErrorCode } from "@/lib/rpc-health";
+import { onRpcRetry, reportRpcOutcome, rpcErrorCode } from "@/lib/rpc-health";
 import { RPC_MAX_BATCH_SIZE } from "@/lib/rpc-limits";
 
 /** Default cap on queued (not yet sent) reads; beyond it the oldest are rejected. */
@@ -74,6 +74,24 @@ const WINDOW_ONLY_DEDUPE_METHODS = new Set([
   "isBlockhashValid",
   "requestAirdrop",
 ]);
+
+/** Longest Retry-After the client will wait out (a hostile or buggy header must not park reads for hours). */
+const MAX_RETRY_AFTER_MS = 60_000;
+
+/** Retry-After as ms: delta-seconds or an HTTP date. null when absent or unreadable (never NaN). */
+export function parseRetryAfterMs(header: string | null | undefined, now: number = Date.now()): number | null {
+  if (!header) return null;
+  const v = header.trim();
+  let ms: number;
+  if (/^\d+(\.\d+)?$/.test(v)) ms = Number(v) * 1000;
+  else {
+    const at = Date.parse(v);
+    if (!Number.isFinite(at)) return null;
+    ms = at - now;
+  }
+  if (!Number.isFinite(ms)) return null;
+  return Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS);
+}
 
 /** Retries for a non-429 transport failure (5xx / network). 429 keeps `maxRetries`. */
 const DEFAULT_MAX_SERVER_ERROR_RETRIES = 2;
@@ -134,6 +152,8 @@ export function createBatchRpc(config: BatchRpcConfig) {
   let backoffUntil = 0;
   /** Consecutive fully-failed batches. Drives the exponential, capped inter-batch cooldown. */
   let consecutiveFailures = 0;
+  /** Longest Retry-After seen on a 429 since the last cooldown was set. */
+  let retryAfterFloorMs = 0;
 
   /**
    * Cooldown after a batch has failed for good. Doubles per consecutive failed batch from
@@ -142,8 +162,11 @@ export function createBatchRpc(config: BatchRpcConfig) {
    */
   function noteBatchFailure() {
     consecutiveFailures++;
-    const cooldown = Math.min(initialBackoffMs * 2 ** (consecutiveFailures - 1), maxBackoffMs);
-    backoffUntil = Date.now() + cooldown;
+    // The server's own Retry-After is a floor: the next batch does not leave before it.
+    const cooldown = Math.max(Math.min(initialBackoffMs * 2 ** (consecutiveFailures - 1), maxBackoffMs), retryAfterFloorMs);
+    retryAfterFloorMs = 0;
+    // Jitter, so tabs / hooks that failed together do not come back together.
+    backoffUntil = Date.now() + cooldown + Math.random() * 0.3 * cooldown;
   }
 
   /** Dedupe cache: a key stays until its request settles (or, for window-only methods, until flush). */
@@ -180,6 +203,8 @@ export function createBatchRpc(config: BatchRpcConfig) {
         });
 
         if (response.status === 429) {
+          const hinted = parseRetryAfterMs(response.headers.get("Retry-After"));
+          if (hinted !== null) retryAfterFloorMs = Math.max(retryAfterFloorMs, hinted);
           attempt++;
           if (attempt > maxRetries) {
             // Give up — return error to all callers
@@ -193,8 +218,7 @@ export function createBatchRpc(config: BatchRpcConfig) {
             }
             return "transport-failure";
           }
-          const retryAfter = response.headers.get("Retry-After");
-          const retryMs = retryAfter ? parseInt(retryAfter, 10) * 1000 : currentBackoff;
+          const retryMs = hinted ?? currentBackoff;
           const jitter = Math.random() * 0.3 * retryMs;
           await new Promise((r) => setTimeout(r, retryMs + jitter));
           currentBackoff = Math.min(currentBackoff * 2, maxBackoffMs);
@@ -499,7 +523,18 @@ export function createBatchRpc(config: BatchRpcConfig) {
     });
   }
 
-  return { batchFetch, enqueue, invalidateInflightDedupe };
+  /** The user pressed Retry: drop the cooldown and send what is queued now. */
+  function retryNow() {
+    backoffUntil = 0;
+    retryAfterFloorMs = 0;
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    if (queue.length > 0) void flush();
+  }
+
+  return { batchFetch, enqueue, invalidateInflightDedupe, retryNow };
 }
 
 /** Singleton batch RPC instance for the client-side */
@@ -522,6 +557,9 @@ export function getBatchRpc(): ReturnType<typeof createBatchRpc> {
       // batchRpc also chunks any larger queue to that cap.
       maxBatchSize: RPC_MAX_BATCH_SIZE,
     });
+    // RC6: the Retry button on the connection bar drops the cooldown and sends what is queued.
+    const b = _batchRpc;
+    onRpcRetry(() => b.retryNow());
   }
   return _batchRpc;
 }

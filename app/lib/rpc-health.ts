@@ -43,6 +43,25 @@ export function rpcErrorCode(bodyJson: string): number | null {
   return null;
 }
 
+const retryListeners = new Set<() => void>();
+
+/** Something that should try again at once when the user presses Retry (the batch transport, a balance read). */
+export function onRpcRetry(fn: () => void): () => void {
+  retryListeners.add(fn);
+  return () => retryListeners.delete(fn);
+}
+
+/** The user pressed Retry (RC6): every registered listener runs; one broken one does not stop the rest. */
+export function requestRpcRetry(): void {
+  for (const fn of [...retryListeners]) {
+    try {
+      fn();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 export const rpcHealth = {
   subscribe(l: () => void): () => void {
     listeners.add(l);

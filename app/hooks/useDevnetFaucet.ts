@@ -65,6 +65,8 @@ export interface DevnetFaucetState {
   fundAll: () => Promise<void>;
   /** Refresh balances */
   refreshBalances: () => Promise<void>;
+  /** The SOL balance is still unread BALANCE_UNKNOWN_OPEN_MS after connect (reads throttled or hung). */
+  balancesUnknown: boolean;
 }
 
 const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
@@ -78,6 +80,8 @@ export const BALANCE_READ_FAILED_COPY =
   "Couldn't reach Solana to read your balance just now (network trouble). This window checks again by itself.";
 /** The modal opens on its own only below this wallet USDC balance (a funded wallet is not nagged). */
 export const FUND_MODAL_NAG_USDC = 100;
+/** RC6 #1: a fresh wallet whose balances are still unknown this long after connect gets the modal anyway ("—" + Check again). */
+export const BALANCE_UNKNOWN_OPEN_MS = 5_000;
 
 // v22dev 10a: the browser-side Helius airdrop (PERC-808) is gone. It built `devnet.helius-rpc.com/?api-key=` from
 // NEXT_PUBLIC_HELIUS_API_KEY, i.e. a provider key in the browser (the build guard strips that variable, so it was dead
@@ -115,6 +119,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
   const [nextClaimAt, setNextClaimAt] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(true); // default true to avoid flash
   const [checked, setChecked] = useState(false);
+  const [balanceWaitedOut, setBalanceWaitedOut] = useState(false);
   // This modal funded the wallet this session. Once the balances pass the thresholds the modal
   // used to vanish on its own: no dismissal was saved (it reopened over the trade page as soon as a
   // deposit took the wallet under 1,000 USDC, offering a claim the 24h gate refuses) and its
@@ -177,6 +182,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
   // gated on `!checked`, so wallet B's balances were never (re-)fetched.
   useEffect(() => {
     setChecked(false);
+    setBalanceWaitedOut(false);
     setFundedHere(false);
     setSolDone(false);
     setUsdcDone(false);
@@ -289,6 +295,18 @@ export function useDevnetFaucet(): DevnetFaucetState {
     };
   }, [connected, publicKey, isDevnet, checked, dismissed, refreshBalances]);
 
+  // RC6 #1: never wait without an action. The first balance read can 429 or hang on a free RPC; once it has been
+  // pending BALANCE_UNKNOWN_OPEN_MS the modal opens with "—" and a Check again button instead of nothing.
+  useEffect(() => {
+    if (!connected || !publicKey || !isDevnet || !checked || dismissed || solBalance !== null) {
+      if (solBalance !== null) setBalanceWaitedOut(false);
+      return;
+    }
+    const t = setTimeout(() => setBalanceWaitedOut(true), BALANCE_UNKNOWN_OPEN_MS);
+    return () => clearTimeout(t);
+  }, [connected, publicKey, isDevnet, checked, dismissed, solBalance]);
+  const balancesUnknown = solBalance === null && balanceWaitedOut;
+
   // PERC-808: Show when SOL is below a first trade's need (rent + fees, lib/first-trade-sol.ts) OR the wallet is (nearly) out of USDC (no longer gated on userAccount).
   // Council GO1106-UX nit (Trader): "The Fund Your Account modal pops on every trade page and on /portfolio for a
   // wallet that already holds ~495 USDC and has market accounts." It reopened below 1,000 USDC, so any wallet that had
@@ -299,8 +317,9 @@ export function useDevnetFaucet(): DevnetFaucetState {
     !!publicKey &&
     !dismissed &&
     checked &&
-    solBalance !== null &&
-    (fundedHere || solBalance * LAMPORTS_PER_SOL < firstTradeMinSolLamports() || (usdcBalance !== null && usdcBalance < FUND_MODAL_NAG_USDC));
+    (balancesUnknown ||
+      (solBalance !== null &&
+        (fundedHere || solBalance * LAMPORTS_PER_SOL < firstTradeMinSolLamports() || (usdcBalance !== null && usdcBalance < FUND_MODAL_NAG_USDC))));
 
   // R10: the modal must never open over a wallet's open position: it covered the dock Close button and
   // swallowed its clicks (it reopened on every page load while wallet USDC stayed low). The scan is the
@@ -313,9 +332,10 @@ export function useDevnetFaucet(): DevnetFaucetState {
     // flips has not started the scan yet and must not read as "no positions".
     setPortfolioArmed(wantsFunding);
   }, [wantsFunding]);
+  // With the balances unknown (RC6) the scan is on the same throttled RPC: do not wait for it, but a position it did find still keeps the modal closed.
   const positionsKnown = wantsFunding && portfolioArmed && !portfolio.loading && portfolio.error === null;
   const hasOpenPosition = portfolio.positions.some(isOpenPosition);
-  const shouldShow = wantsFunding && positionsKnown && !hasOpenPosition;
+  const shouldShow = wantsFunding && (positionsKnown || balancesUnknown) && !hasOpenPosition;
 
   const dismiss = useCallback(() => {
     setDismissed(true);
@@ -530,6 +550,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
     airdropUsdc,
     fundAll,
     refreshBalances,
+    balancesUnknown,
   };
 }
 
