@@ -44,10 +44,18 @@ export const WRAPPER_ERR_V22 = {
   SpotProofDeviation: 163,
   BetaNotAllowlisted: 141,
   BetaWalletDepositCap: 142,
-  BetaGlobalDepositCap: 143,
+  BetaMarketTvlCap: 143, // percolator-prog #832: a per-market vault cap (was a global counter)
   BetaReduceOnly: 144,
   BetaGateInvalid: 145,
-  BetaAdminOnly: 146,
+  BetaAdminOnly: 146, // RETIRED at percolator-prog #832: never emitted
+  // percolator-prog #832 (docs/beta-gate-abi.md §1)
+  BetaLaunchRule: 147,
+  BetaMarketLimit: 148,
+  BetaOiCap: 149,
+  BetaFeeRaise: 150,
+  BetaMarketNotTerminal: 151,
+  BetaBondUnsettled: 152,
+  BetaNotEvictable: 153,
 } as const;
 
 export type WrapperErrorV22Name = keyof typeof WRAPPER_ERR_V22;

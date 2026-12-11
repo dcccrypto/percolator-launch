@@ -75,6 +75,11 @@ export interface MessageContext {
    * "lower the size" is the wrong advice: a smaller order is refused the same way.
    */
   imFloorLabel?: string;
+  /**
+   * Beta gate deposit refusals (141 / 142 / 143 / 145): the account's margin shortfall the app already shows, already
+   * formatted ("$12.50"). Optional; absent, the copy says "send at most what restores your margin" with no number.
+   */
+  marginShortfallLabel?: string;
   /** v2.2 band market: the minimum position size, already formatted ("100 TOKEN"), for the 113 line. */
   minPositionLabel?: string;
   /** v2.2 QA Q-3: seconds since the market's last on-chain price. Past LONG_STALE_SECS a stale refusal is not "a few seconds". */
