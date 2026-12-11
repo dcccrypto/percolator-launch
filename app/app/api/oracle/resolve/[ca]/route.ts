@@ -92,6 +92,8 @@ async function fetchJupiterPrice(
       const r = await fetch(input, init);
       // A 404 is the host saying "nothing for this mint", not a failed source (as an empty DexScreener answer).
       if (!r.ok && r.status !== 404) onFail();
+      // RC9 (council r2 #8): a 200 whose body is not JSON is a failed source too (503), not "no price" (404).
+      else if (r.ok) { try { await r.clone().json(); } catch { onFail(); } }
       return r;
     } catch (e) {
       onFail();

@@ -23,7 +23,7 @@ async function get() {
   const { NextRequest } = await import("next/server");
   const { GET } = await import("@/app/api/markets/route");
   const res = await GET(new NextRequest("http://localhost/api/markets"));
-  return { status: res.status, source: res.headers.get("X-Percolator-Data-Source"), body: (await res.json()) as { markets: { slab_address: string; symbol: string }[]; unavailable?: boolean } };
+  return { status: res.status, source: res.headers.get("X-Percolator-Data-Source"), body: (await res.json()) as { markets: { slab_address: string; symbol: string }[]; unavailable?: boolean; listAsOf?: number } };
 }
 
 describe("GET /api/markets cold start, nothing cached, chain read 429s", () => {
@@ -43,6 +43,18 @@ describe("GET /api/markets cold start, nothing cached, chain read 429s", () => {
     const r = await get();
     expect(r.status).toBe(200);
     expect(r.body.markets.map((m) => m.slab_address)).toEqual([SLAB]);
+  });
+
+  it("RC9: the env list is marked (listAsOf), and a slab a good read proved closed is left out", async () => {
+    process.env.NEXT_PUBLIC_V22_MARKETS_JSON = JSON.stringify([{ slab_address: SLAB, symbol: "PUMP" }]);
+    const r = await get();
+    expect(typeof r.body.listAsOf).toBe("number");
+    const { rememberGoneSlab } = await import("@/lib/market-list-state");
+    rememberGoneSlab(SLAB);
+    const r2 = await get();
+    expect(r2.body.markets.map((m) => m.slab_address)).toEqual([]);
+    const { resetKnownGoneSlabs } = await import("@/lib/market-list-state");
+    resetKnownGoneSlabs();
   });
 
   it("without the env list: still the unavailable answer", async () => {

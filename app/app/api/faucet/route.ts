@@ -119,6 +119,16 @@ const mintAuthorityCache = new Map<string, { authority: string | null; at: numbe
  */
 export const maxDuration = 30;
 export const FAUCET_RPC_DEADLINE_MS = 15_000;
+/**
+ * RC9 (council r2 #3): ONE deadline for the whole route (DB gate, authority read, USDC mint, airdrop) that sits below
+ * maxDuration with 8 s of margin, so the platform never kills a request mid-flight: a killed request could not give its
+ * claim back (24 h lockout with no USDC). The DB gate is capped at FAUCET_GATE_TIMEOUT_MS and the RPC phases' own
+ * 15 s budget starts after it (they still end at the route deadline at the latest).
+ */
+export const FAUCET_ROUTE_DEADLINE_MS = 22_000;
+export const FAUCET_GATE_TIMEOUT_MS = 4_000;
+/** After a send whose confirm ran out of time: one bounded status look (22 s + 3 s < maxDuration 30). */
+const FAUCET_STATUS_LOOK_MS = 3_000;
 
 /** Wrap a promise with a timeout; rejects after `ms` milliseconds. */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -132,7 +142,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 export async function POST(req: NextRequest) {
-  const rpcDeadlineAt = Date.now() + FAUCET_RPC_DEADLINE_MS;
+  const routeDeadlineAt = Date.now() + FAUCET_ROUTE_DEADLINE_MS;
+  // Starts after the DB gate (reassigned below); until then it is capped by the route deadline.
+  let rpcDeadlineAt = Math.min(Date.now() + FAUCET_RPC_DEADLINE_MS, routeDeadlineAt);
+  const routeLeftMs = () => Math.max(1, routeDeadlineAt - Date.now());
   const rpcLeftMs = () => Math.max(1, rpcDeadlineAt - Date.now());
   /**
    * GH#2600: gives back the Supabase faucet claim reserved by tryFaucetGate when
@@ -250,13 +263,16 @@ export async function POST(req: NextRequest) {
       const sbMod = await import("@/lib/supabase");
       const gateMod = await import("@/lib/faucet-rate-gate");
       supabase = sbMod.getServiceClient();
-      gate = await gateMod.tryFaucetGate(supabase, walletAddress, type);
+      gate = await withTimeout(gateMod.tryFaucetGate(supabase, walletAddress, type), FAUCET_GATE_TIMEOUT_MS);
     } catch {
       // Supabase unavailable — use in-memory limiter
       durableGateUnavailable = true;
       const { limited, nextClaimAt } = _faucetIsLimited(rateKey);
       gate = { allowed: !limited, nextClaimAt };
     }
+
+    // RC9: the RPC budget starts here, after the DB gate (a slow gate no longer eats the RPC phases), capped by the route deadline.
+    rpcDeadlineAt = Math.min(Date.now() + FAUCET_RPC_DEADLINE_MS, routeDeadlineAt);
 
     if (!gate.allowed) {
       const alreadyClaimed = type === "usdc" ? SIM_USDC_ALREADY_CLAIMED : "Already claimed in the last 24 hours";
@@ -581,11 +597,11 @@ export async function POST(req: NextRequest) {
     // cannot be read. Nothing is reserved yet, so there is nothing to release.
     if (durableGateUnavailable) {
       try {
-        const claimedUntil = await findRecentOnchainClaim(
+        const claimedUntil = await withTimeout(findRecentOnchainClaim(
           connection,
           await getAssociatedTokenAddress(usdcMint, walletPk),
           mintAuthPk.toBase58(),
-        );
+        ), routeLeftMs());
         if (claimedUntil) {
           return NextResponse.json(
             { error: SIM_USDC_ALREADY_CLAIMED, funded: false, nextClaimAt: claimedUntil },
@@ -602,11 +618,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Build, send, confirm on-chain first. If anything fails before confirmation,
-    // release the faucet gate so the user is not locked out for 24h with no tokens.
-    let sig: string;
+    // Build, send, confirm on-chain first. If anything fails before the send, release the faucet gate so the
+    // user is not locked out for 24h with no tokens. EVERY call here is raced against the route deadline (RC9).
+    let sig = "";
     // N4 layer 2: no durable gate => marker account create first in the tx (see lib/sim-usdc-claim-guard.ts).
     let markerCount = 0;
+    const step = <T,>(p: Promise<T>): Promise<T> => withTimeout(p, routeLeftMs());
+    const isDeadline = (e: unknown) => /timed out after/i.test(String((e as Error)?.message));
     try {
       const ata = await getAssociatedTokenAddress(usdcMint, walletPk);
       const tx = new Transaction();
@@ -618,9 +636,10 @@ export async function POST(req: NextRequest) {
 
       let ataExists = false;
       try {
-        await getAccount(connection, ata);
+        await step(getAccount(connection, ata));
         ataExists = true;
-      } catch {
+      } catch (e) {
+        if (isDeadline(e)) throw e;
         // ATA not found — will be created in tx
       }
 
@@ -640,23 +659,20 @@ export async function POST(req: NextRequest) {
       );
 
       const { blockhash, lastValidBlockHeight } =
-        await connection.getLatestBlockhash("confirmed");
+        await step(withRateLimitRetry(() => connection.getLatestBlockhash("confirmed"), { deadlineAt: routeDeadlineAt }));
       tx.recentBlockhash = blockhash;
       tx.feePayer = mintAuthPk;
 
       const signedTx = mintSigner.signTransaction(tx);
-      sig = await connection.sendRawTransaction(
-        (signedTx as Transaction).serialize(),
-      );
+      const raw = (signedTx as Transaction).serialize();
+      // Re-sending the same signed bytes is idempotent, so a 429 retry cannot double-mint.
+      sig = await step(withRateLimitRetry(() => connection.sendRawTransaction(raw), { deadlineAt: routeDeadlineAt }));
       try {
-        const confirmation =
-          await connection.confirmTransaction(
+        assertSuccessfulConfirmation(
+          await step(connection.confirmTransaction(
             { signature: sig, blockhash, lastValidBlockHeight },
             "confirmed",
-          );
-
-        assertSuccessfulConfirmation(
-          confirmation,
+          )),
           "USDC faucet mint",
         );
       } catch (confirmErr) {
@@ -665,9 +681,10 @@ export async function POST(req: NextRequest) {
         // mint actually landed — a false negative that would show the user an
         // error and burn their 24h rate-limit claim despite receiving tokens.
         // Re-check the signature status directly before declaring failure.
-        const status = await connection.getSignatureStatus(sig, {
-          searchTransactionHistory: true,
-        });
+        const status = await withTimeout(
+          connection.getSignatureStatus(sig, { searchTransactionHistory: true }),
+          FAUCET_STATUS_LOOK_MS,
+        );
         const s = status.value;
         const landed =
           !!s &&
@@ -687,6 +704,29 @@ export async function POST(req: NextRequest) {
             nextClaimAt: new Date((Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000).toISOString(),
           },
           { status: 429 },
+        );
+      }
+      if (isDeadline(chainErr)) {
+        if (sig) {
+          // Broadcast, outcome unknown: count it as SPENT (it very likely lands); never re-send, never give the claim back.
+          releaseGateClaimOnExit = null;
+          _faucetRecord(rateKey);
+          return NextResponse.json(
+            {
+              error: "Your test USDC was sent but is not confirmed yet. Check your balance in a minute before trying again.",
+              funded: false,
+              pending: true,
+              retryable: false,
+              signature: sig,
+            },
+            { status: 202 },
+          );
+        }
+        // Nothing was sent: give the claim back so this does not cost the 24 h lockout.
+        await releaseGateClaimOnExit?.();
+        return NextResponse.json(
+          { error: "Devnet is slow right now and the request did not finish. Your claim was not used up; try again in a moment.", funded: false, retryable: true },
+          { status: 503 },
         );
       }
       if (supabase && gate.claimId) { try { const { releaseFaucetClaim } = await import("@/lib/faucet-rate-gate"); await releaseFaucetClaim(supabase, gate.claimId); } catch { /* best-effort */ } }

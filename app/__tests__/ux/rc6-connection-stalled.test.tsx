@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { __resetRpcHealthForTest, onRpcRetry, reportRpcOutcome } from "@/lib/rpc-health";
+import { __resetRpcHealthForTest, reportRpcOutcome } from "@/lib/rpc-health";
 import { CONNECTION_BAR_TEXT, CONNECTION_STALLED_TEXT, ConnectionBar } from "@/components/layout/ConnectionBar";
 
 beforeEach(() => { vi.useFakeTimers(); __resetRpcHealthForTest(); });
@@ -12,8 +12,8 @@ afterEach(() => vi.useRealTimers());
 
 describe("connection bar, stalled", () => {
   it("shows 'Reconnecting…' first, then the rate-limit line + Retry after 10 s; Retry fires the retry listeners", async () => {
-    const retry = vi.fn();
-    const off = onRpcRetry(retry);
+    const probe = vi.fn(async () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: 1 }), { status: 200 }));
+    vi.stubGlobal("fetch", probe);
     render(<ConnectionBar />);
     act(() => reportRpcOutcome(false, -32005));
     expect(screen.getByTestId("connection-bar").textContent).toBe(CONNECTION_BAR_TEXT);
@@ -27,10 +27,10 @@ describe("connection bar, stalled", () => {
     expect(line).toMatch(/can't reach devnet right now/i);
     expect(line).not.toMatch(/is rate-limiting/i);
     fireEvent.click(screen.getByTestId("connection-retry"));
-    expect(retry).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledTimes(1); // Retry = one probe read
     act(() => reportRpcOutcome(true));
     expect(screen.queryByTestId("connection-bar")).toBeNull();
-    off();
+    vi.unstubAllGlobals();
   });
 
   it("a recovery before 10 s never shows the stalled line, and the next outage starts the clock again", async () => {

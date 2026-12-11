@@ -31,3 +31,35 @@ export function tagStaleRows<T extends object>(rows: T, at: number): T {
 export function marketRowsStaleAt(rows: unknown): number | null {
   return rows && typeof rows === "object" ? staleAtByRows.get(rows) ?? null : null;
 }
+
+/**
+ * RC9 (council r2 #6): a small LRU (Map insertion order = recency). get() refreshes; set() evicts the oldest past `max`.
+ */
+export interface LruMemo<V> { get(k: string): V | undefined; set(k: string, v: V): void; readonly size: number; clear(): void }
+export function createLruMemo<V>(max: number): LruMemo<V> {
+  const m = new Map<string, V>();
+  return {
+    get(k) {
+      const v = m.get(k);
+      if (v !== undefined) { m.delete(k); m.set(k, v); }
+      return v;
+    },
+    set(k, v) {
+      m.delete(k);
+      m.set(k, v);
+      while (m.size > max) m.delete(m.keys().next().value as string);
+    },
+    get size() { return m.size; },
+    clear() { m.clear(); },
+  };
+}
+
+/** The most `q` / program_id combinations the discovery memo keeps. */
+export const DISCOVERY_MEMO_MAX = 16;
+/** Memo key, or null when the request is not worth memoising: a program id that is not base58, or a search text over 64 chars. */
+export function discoveryMemoKey(programId: string | null, search: string | null): string | null {
+  if (programId && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(programId)) return null;
+  const q = (search ?? "").trim().toLowerCase();
+  if (q.length > 64) return null;
+  return `${programId ?? ""}|${q}`;
+}

@@ -65,4 +65,19 @@ describe("/api/oracle/resolve: failed source vs no feed", () => {
     const r = await resolve(MINT);
     expect(r.status).toBe(503);
   });
+  // RC9 (council r2 #8)
+  it("Jupiter 404 (host says nothing for this mint) + DexScreener clean empty -> 404 no feed (C29)", async () => {
+    stubFetch({ dex: { pairs: [] }, jupStatus: 404 });
+    const r = await resolve(MINT);
+    expect(r.status).toBe(404);
+  });
+  it("Jupiter 200 with a non-JSON body + DexScreener clean empty -> 503, not a definitive 404", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.includes("dexscreener")) return new Response(JSON.stringify({ pairs: [] }), { status: 200 });
+      if (url.startsWith(JUPITER_PRICE_URL)) return new Response("<html>maintenance</html>", { status: 200 });
+      return new Response("unexpected", { status: 599 });
+    }));
+    const r = await resolve(MINT);
+    expect(r.status).toBe(503);
+  });
 });

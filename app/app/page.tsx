@@ -32,7 +32,7 @@ const PROOF_POINTS = [
   {
     index: "03",
     title: "Launch a market yourself",
-    body: "Open a perpetual market for any Solana token with an active DEX pool. No listing committee, no gatekeeper.",
+    body: "Open a leveraged market for any Solana token that has an active trading pool. No listing committee, no gatekeeper.",
   },
   {
     index: "04",
@@ -55,7 +55,7 @@ const HOW_IT_WORKS = [
   {
     step: "03",
     title: "Go long or short",
-    body: `Real oracle pricing, transparent liquidation math, up to ${MAX_LEVERAGE_X}x leverage.`,
+    body: `Real market prices, open liquidation rules, up to ${MAX_LEVERAGE_X}x leverage.`,
   },
 ];
 
@@ -240,7 +240,7 @@ export default function Home() {
         <ScrollReveal delay={0.15}>
           <div className="mt-14 flex flex-col items-start gap-4 border-t border-[var(--border)] pt-8 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-[13px] text-[var(--text-secondary)]">
-              Browse every live market, or launch one for a token that doesn&apos;t have a perp yet.
+              Browse every live market, or launch one for a token that doesn&apos;t have one yet.
             </p>
             <div className="flex shrink-0 items-center gap-4">
               <ButtonLink href="/markets" variant="secondary" size="md">

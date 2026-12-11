@@ -6,7 +6,7 @@
  * their last good values meanwhile.
  */
 import { type FC, useEffect, useState, useSyncExternalStore } from "react";
-import { probeRpcNow, requestRpcRetry, rpcHealth } from "@/lib/rpc-health";
+import { probeRpcNow, rpcHealth } from "@/lib/rpc-health";
 
 export const CONNECTION_BAR_TEXT = "Reconnecting to Solana…";
 /** RC6 #1: once the reads have failed this long, say why and offer Retry. */
@@ -55,5 +55,5 @@ export const ConnectionBar: FC = () => {
     const t = setTimeout(() => setStalled(true), CONNECTION_STALLED_AFTER_MS);
     return () => clearTimeout(t);
   }, [degraded]);
-  return <ConnectionBarView degraded={degraded} stalled={stalled} onRetry={() => { requestRpcRetry(); void probeRpcNow(); }} />;
+  return <ConnectionBarView degraded={degraded} stalled={stalled} onRetry={() => { void probeRpcNow(); }} />;
 };

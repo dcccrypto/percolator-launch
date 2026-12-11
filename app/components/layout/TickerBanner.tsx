@@ -29,7 +29,6 @@ const DEVNET_ITEMS = [
   "fully on-chain.",
   "no governance. no gatekeepers.",
   "insurance fund on every market.",
-  "deploy in 60 seconds.",
 ];
 
 const MAINNET_ITEMS = [
@@ -37,7 +36,6 @@ const MAINNET_ITEMS = [
   "fully on-chain.",
   "no governance. no gatekeepers.",
   "insurance fund on every market.",
-  "deploy in 60 seconds.",
   `up to ${MAX_LEVERAGE_X}x leverage.`,
   "any SPL token.",
   "don't trust, verify.",

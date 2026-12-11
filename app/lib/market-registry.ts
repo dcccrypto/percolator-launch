@@ -251,14 +251,28 @@ async function loadMergedMarketRowsUncached(): Promise<MarketRegistryRow[] | nul
   const slabList = registryRows.map((m) => String(m.slab_address ?? "")).filter(Boolean);
   let budgetTimer: ReturnType<typeof setTimeout> | undefined;
   let cutShort = false;
+  const liveReadPromise = readLiveMarketStateResolutions(slabList);
   const liveRead = await Promise.race([
-    readLiveMarketStateResolutions(slabList).catch(() => null),
+    liveReadPromise.catch(() => null),
     new Promise<null>((resolve) => { budgetTimer = setTimeout(() => resolve(null), LIVE_READ_BUDGET_MS); }),
   ]).finally(() => clearTimeout(budgetTimer)).then((r) => {
     if (r) return r;
     cutShort = true;
     return { states: new Map(), missing: new Set<string>(), unresolved: new Set<string>(slabList), tombstoned: new Set<string>() };
   });
+  if (cutShort) {
+    // RC9 (council r2 #6): the read keeps running after this request stopped waiting. When it answers, what it proved
+    // closed is remembered, so the NEXT list already leaves it out (this one cannot know yet; it is marked instead).
+    liveReadPromise
+      .then((late) => {
+        for (const slab of late.tombstoned ?? []) rememberGone(slab);
+        for (const slab of late.states.keys()) {
+          const owner = late.states.get(slab)?.owner;
+          if (owner !== undefined && owner !== getConfig().programId) rememberGone(slab);
+        }
+      })
+      .catch(() => {});
+  }
   const liveStates = liveRead.states;
 
   // Relaunch (2026-10-01): a registry row whose slab is owned by another
@@ -326,6 +340,10 @@ async function loadMergedMarketRowsUncached(): Promise<MarketRegistryRow[] | nul
       is_complete: live.isComplete,
     };
   });
-  if (cutShort) unenriched.add(merged);
+  if (cutShort) {
+    unenriched.add(merged);
+    // No chain data at all: say so (the list may still show a slab that closed). Time = when this list was built.
+    tagStaleRows(merged, Date.now());
+  }
   return merged;
 }

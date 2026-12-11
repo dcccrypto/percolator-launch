@@ -14,6 +14,9 @@ import { errorText } from "@/lib/error-text";
 
 export const SOL_WEB_FAUCET_URL = "https://faucet.solana.com";
 
+/** The client-side wait for the faucet ran out. The request may still land, so this is "pending", never a plain failure. */
+export const FAUCET_TIMEOUT_COPY = "The faucet didn't answer in time. Check your balance in a minute, then try again.";
+
 export type SolAirdropFailureKind = "closed" | "limited" | "pending" | "failed";
 
 export interface SolAirdropFailureCopy {
@@ -29,6 +32,9 @@ export function solAirdropFailureCopy(err: unknown): SolAirdropFailureCopy {
   const raw = errorText(err);
   // The app's own server-side "sent, not confirmed yet" message is already plain: keep it word for word.
   if (/on its way but not confirmed yet/i.test(raw)) return { kind: "pending", message: raw };
+  // Council r2 #7: the client's own timeout / "not confirmed in a minute" keep their specific copy (the airdrop may still land).
+  if (raw.includes(FAUCET_TIMEOUT_COPY)) return { kind: "pending", message: FAUCET_TIMEOUT_COPY };
+  if (/SOL airdrop not confirmed/i.test(raw)) return { kind: "pending", message: FAUCET_TIMEOUT_COPY };
   if (/\b410\b|faucet is closed|faucet has been closed/i.test(raw)) {
     return { kind: "closed", message: `Solana's built-in devnet SOL faucet is closed. ${WEB_FAUCET_STEP}` };
   }

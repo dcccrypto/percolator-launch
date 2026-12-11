@@ -63,7 +63,7 @@ export function derivePriceState(behind: boolean, priceAgeSecs: number | null | 
 /** RC8.3: the price could not be read (no age to show, engine not behind). Says so; never "no need to refresh". */
 export const PRICE_UNKNOWN = {
   title: "Price unavailable",
-  body: "We can't read this market's price right now, so new positions are on hold. Press Retry (top of the page) or check again in a moment. Nothing was sent.",
+  body: "We can't read this market's price right now, so new positions are on hold. This page keeps checking by itself and opens up as soon as a price arrives; if nothing ever updates this market's price, it stays on hold. Nothing was sent.",
   button: "Price unavailable",
 } as const;
 

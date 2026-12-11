@@ -26,7 +26,7 @@ import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { useWalletCompat, useConnectionCompat } from "@/hooks/useWalletCompat";
 import { getConfig } from "@/lib/config";
 import { invalidateWalletBalance } from "@/lib/wallet-balance-invalidation";
-import { solAirdropFailureCopy } from "@/lib/devnet-faucet-ux";
+import { FAUCET_TIMEOUT_COPY, solAirdropFailureCopy } from "@/lib/devnet-faucet-ux";
 import { shortRateLimitMessage } from "@/lib/faucet-429";
 import { usePortfolio, isOpenPosition } from "@/hooks/usePortfolio";
 
@@ -78,9 +78,9 @@ const DISMISSED_KEY = "percolator:faucet-dismissed";
 /** Council ux1209-4038 r2 E: the balance read failed (throttled / exhausted RPC). */
 export const BALANCE_READ_FAILED_COPY =
   "Couldn't reach Solana to read your balance just now (network trouble). This window checks again by itself.";
-/** RC8.5: the server answers inside its own 15 s RPC deadline (route maxDuration 30); the client gives up after this. */
-export const FAUCET_CLIENT_TIMEOUT_MS = 25_000;
-export const FAUCET_TIMEOUT_COPY = "The faucet didn't answer in time. Check your balance in a minute, then try again.";
+/** RC9: the server answers inside its 22 s route deadline (+ a 3 s status look; maxDuration 30); the client gives up after this. */
+export const FAUCET_CLIENT_TIMEOUT_MS = 28_000;
+export { FAUCET_TIMEOUT_COPY };
 
 /** fetch with a deadline: aborts the request and rejects with FAUCET_TIMEOUT_COPY (never an endless spinner). */
 async function faucetFetch(input: string, init: RequestInit): Promise<Response> {
@@ -502,6 +502,13 @@ export function useDevnetFaucet(): DevnetFaucetState {
       }
       if (!resp.ok) {
         throw new Error(data.error ?? "USDC airdrop failed");
+      }
+      // RC9: the server sent the mint but ran out of time confirming it (202 pending): not "done" yet, and no second claim.
+      if (data.pending === true) {
+        lastOpFailedRef.current = true;
+        setError(data.error ?? "Your test USDC was sent but is not confirmed yet. Check your balance in a minute before trying again.");
+        void refreshBalances();
+        return;
       }
       usdcAirdropPendingRef.current = true;
       setUsdcDone(true);

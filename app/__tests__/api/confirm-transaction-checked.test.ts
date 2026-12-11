@@ -81,7 +81,8 @@ function isChecked(code: string, callIdx: number): boolean {
 
   // A: the call is the argument to the assertion. Allow the receiver
   // expression and an `await` between the paren and the call.
-  if (/assertSuccessfulConfirmation\(\s*(?:await\s+)?[\w$.]*$/.test(before)) {
+  // RC9: the faucet races the call against its route deadline: assertSuccessfulConfirmation(await step(conn.confirmTransaction(...)))
+  if (/assertSuccessfulConfirmation\(\s*(?:await\s+)?(?:step\(\s*)?[\w$.]*$/.test(before)) {
     return true;
   }
 

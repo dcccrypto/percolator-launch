@@ -36,3 +36,13 @@ describe("landing hero (F11)", () => {
     expect(hero).not.toMatch(/60s|60 seconds/i);
   });
 });
+
+describe("RC9 (council r2 #8): the landing makes no promise that is false on devnet", () => {
+  it("the ticker no longer says 'deploy in 60 seconds' (every devnet launch is refused), and the first screen has no 'oracle'", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const read = (f: string) => fs.readFileSync(path.join(process.cwd(), f), "utf8");
+    expect(read("components/layout/TickerBanner.tsx")).not.toMatch(/deploy in 60 seconds/i);
+    expect(read("app/page.tsx")).not.toMatch(/Real oracle pricing|perpetual market for any/);
+  });
+});

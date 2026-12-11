@@ -27,13 +27,13 @@ describe("close dialog net when the spread quote never comes (F13)", () => {
     expect(net.className).not.toContain("--long");
   });
 
-  it("council r3 R1-10: a gain that excludes the spread reads 'up to +X' (grey), never a bare '+X'", () => {
+  it("council r3 R1-10: a gain that excludes the spread reads 'about +X' (grey), never a bare '+X'", () => {
     vi.useFakeTimers();
     render(<ClosePositionForm {...props} spreadEstimateFor={() => null} />);
     act(() => { vi.advanceTimersByTime(SPREAD_WAIT_MS + 50); });
     const net = screen.getByTestId("close-net-result");
     expect(net.getAttribute("data-sign")).toBe("positive");
-    expect(net.textContent).toMatch(/^up to \+[\d.,]+ USDC/);
+    expect(net.textContent).toMatch(/^about \+[\d.,]+ USDC/);
     expect(net.className).not.toContain("--long");
   });
 

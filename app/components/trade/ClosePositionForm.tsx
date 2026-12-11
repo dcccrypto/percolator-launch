@@ -167,15 +167,20 @@ const PRESETS = [25, 50, 75, 100];
 /** ux-1209 F13: how long the close preview waits for a spread quote before showing the net "excl. spread". */
 export const SPREAD_WAIT_MS = 4_000;
 
-/** RC8.5: the word in front of the close net when a cost was left out of it. Exported for the test. */
-export function closeNetQualifier(
-  net: bigint,
-  p: { netExclSpread?: boolean; netExclBusy?: boolean; netExclHolding?: boolean; netExclFunding?: boolean },
-): string {
+type NetExcl = { netExclSpread?: boolean; netExclBusy?: boolean; netExclHolding?: boolean; netExclFunding?: boolean };
+
+/** RC9 (council r2 #4): the word in front of the close net when anything was left out of it. Always "about": never "at least" / "up to". */
+export function closeNetQualifier(net: bigint, p: NetExcl): string {
+  if (!(p.netExclSpread || p.netExclBusy || p.netExclHolding || p.netExclFunding)) return "";
+  return net === 0n ? "" : "about ";
+}
+
+/** RC9: the honest direction after the number. A left-out cost makes a gain smaller and a loss bigger; funding alone can go either way. */
+export function closeNetCaveat(net: bigint, p: NetExcl): string {
+  if (net === 0n) return "";
   const costLeftOut = !!(p.netExclSpread || p.netExclBusy || p.netExclHolding);
-  if (!costLeftOut && !p.netExclFunding) return "";
-  if (net > 0n) return "up to ";
-  if (net < 0n) return costLeftOut ? "at least " : "about ";
+  if (costLeftOut) return net > 0n ? "(could be less)" : "(could be more)";
+  if (p.netExclFunding) return "(could change after funding)";
   return "";
 }
 
@@ -467,6 +472,11 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
               {closeNetQualifier(net, preview)}
               {net > 0n ? "+" : net < 0n ? "-" : ""}
               {netNearZero ? "0.00" : formatTokenAmount(abs(net), decimals)} {colSym}
+              {closeNetCaveat(net, preview) && (
+                <span className="ml-1 text-[10px] text-[var(--text-muted)]" data-testid="close-net-caveat">
+                  {closeNetCaveat(net, preview)}
+                </span>
+              )}
               {preview.netExclSpread && (
                 <span className="ml-1 text-[10px] text-[var(--text-muted)]" title="The spread estimate could not be read, so this result excludes it" data-testid="close-net-excl-spread">
                   excl. spread

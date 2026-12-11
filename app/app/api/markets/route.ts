@@ -22,7 +22,7 @@ import { isProvenIncompleteMarket, isZombieRegistryRow } from "@/lib/market-visi
 import { resolveTokenLogo } from "@/lib/token-logo";
 import { loadDiscoveredMarketRows, registerPlaygroundSlab } from "@/lib/discovered-market-rows";
 import { loadMergedMarketRows } from "@/lib/market-registry";
-import { isKnownGoneSlab, marketRowsStaleAt } from "@/lib/market-list-state";
+import { DISCOVERY_MEMO_MAX, createLruMemo, discoveryMemoKey, isKnownGoneSlab, marketRowsStaleAt } from "@/lib/market-list-state";
 import { isPhantomOpenInterest, MIN_VAULT_FOR_OI } from "@/lib/phantom-oi";
 import { computeDisplayOiUsd } from "@/lib/oi-display";
 import { validateSymbol, validateName } from "@/lib/market-metadata-validation";
@@ -232,7 +232,11 @@ function listable(m: { mainnet_ca?: unknown; symbol?: unknown; name?: unknown })
 const DISCOVERY_MEMO_MS = 20_000;
 const DISCOVERY_BUDGET_MS = 6_000;
 const DISCOVERY_STALE_MAX_MS = 6 * 60 * 60 * 1000;
-const lastGoodDiscovery = new Map<string, { at: number; rows: Record<string, unknown>[] }>();
+const lastGoodDiscovery = createLruMemo<{ at: number; rows: Record<string, unknown>[] }>(DISCOVERY_MEMO_MAX);
+const discoveryMemoGet = (key: string | null) => (key === null ? undefined : lastGoodDiscovery.get(key));
+const discoveryMemoSet = (key: string | null, v: { at: number; rows: Record<string, unknown>[] }) => { if (key !== null) lastGoodDiscovery.set(key, v); };
+/** When this process loaded its static (env / directory) list: the honest "as of" for that list. */
+const STATIC_LIST_AT = Date.now();
 
 async function onChainOrStaticResponse(request: NextRequest, reason: string): Promise<NextResponse> {
   try {
@@ -242,9 +246,9 @@ async function onChainOrStaticResponse(request: NextRequest, reason: string): Pr
       request?.nextUrl?.searchParams?.get("q") ??
       null;
     const searchTrimmed = searchParam?.trim().toLowerCase() ?? null;
-    const key = `${programIdParam ?? ""}|${searchTrimmed ?? ""}`;
+    const key = discoveryMemoKey(programIdParam, searchTrimmed);
     const now = Date.now();
-    const known = lastGoodDiscovery.get(key);
+    const known = discoveryMemoGet(key);
 
     let rows: Record<string, unknown>[] = [];
     let source = "on-chain-discovery";
@@ -269,7 +273,7 @@ async function onChainOrStaticResponse(request: NextRequest, reason: string): Pr
       },
       }).then((r) => {
         // Kept even when this request has stopped waiting: the next one is answered from it.
-        if (r.length > 0) lastGoodDiscovery.set(key, { at: Date.now(), rows: r });
+        if (r.length > 0) discoveryMemoSet(key, { at: Date.now(), rows: r });
         return r;
       });
       read.catch(() => {});
@@ -338,6 +342,7 @@ function fallbackMarketsResponse(request: NextRequest, reason: string): NextResp
 
   const filtered = rows
     .filter((m) => !BLOCKED_SLAB_ADDRESSES.has(m.slab_address as string))
+    .filter((m) => !isKnownGoneSlab(String(m.slab_address ?? "")))
     .filter((m) => !programIdParam || m.program_id === programIdParam)
     .filter(listable)
     .filter((m) => {
@@ -390,7 +395,8 @@ function fallbackMarketsResponse(request: NextRequest, reason: string): NextResp
   });
 
   return NextResponse.json(
-    { total: filtered.length, activeTotal, marketsWithPrice, zombieCount: 0, markets: limited },
+    // RC9: a static / env list is never live: it carries the time this process loaded it.
+    { total: filtered.length, activeTotal, marketsWithPrice, zombieCount: 0, markets: limited, listAsOf: STATIC_LIST_AT },
     {
       headers: {
         "Cache-Control": "public, s-maxage=5, stale-while-revalidate=20",
