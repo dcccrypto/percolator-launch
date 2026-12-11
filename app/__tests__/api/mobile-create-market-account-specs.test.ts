@@ -153,6 +153,7 @@ describe('mobile create-market account specs (#2542)', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         deployer,
+        matcher_ctx: Keypair.generate().publicKey.toBase58(),
         mint,
         tier: 'small',
         name: 'Account Spec Regression',
