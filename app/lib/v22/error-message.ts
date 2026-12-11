@@ -37,6 +37,7 @@ type Build = (kind: string, variant: StatusVariant, title: string, body: string,
 
 export function v22WrapperMessage(code: number, ctx: MessageContext & { minPositionLabel?: string; levGuardLogs?: readonly string[] }, m: Build): UserMessage | null {
   const V = WRAPPER_ERR_V22;
+  const topUp = ctx.marginShortfallLabel;
   // A bare 9 off the trade ticket. ON the ticket it stays unmapped on purpose: the ticket then reads chain state to name the cause.
   if (code === WRAPPER_ERR.InvalidInstruction && ctx.surface !== "trade") {
     return m("request-refused", "error", "Not done", V22_CUSTOM9_OFF_TICKET);
@@ -50,15 +51,29 @@ export function v22WrapperMessage(code: number, ctx: MessageContext & { minPosit
     case V.SpotProofDeviation:
       return m("spot-proof-deviation", "paused", "New positions paused", SPOT_GATE_COPY.deviation);
     case V.BetaNotAllowlisted:
-      return m("beta-not-listed", "paused", "Not on the beta list", BETA_GATE_COPY.notAllowlisted);
+      return m("beta-not-listed", "paused", "Not on the beta list", BETA_GATE_COPY.notAllowlisted(topUp));
     case V.BetaWalletDepositCap:
-      return m("beta-wallet-cap", "paused", "Deposit limit reached", BETA_GATE_COPY.walletCap());
-    case V.BetaGlobalDepositCap:
-      return m("beta-global-cap", "paused", "Beta is full", BETA_GATE_COPY.globalCap);
+      return m("beta-wallet-cap", "paused", "Deposit limit reached", BETA_GATE_COPY.walletCap(undefined, topUp));
+    case V.BetaMarketTvlCap:
+      return m("beta-market-tvl-cap", "paused", "Market deposit cap full", BETA_GATE_COPY.marketTvlCap(topUp));
     case V.BetaReduceOnly:
       return m("beta-reduce-only", "paused", "Reduce-only mode", BETA_GATE_COPY.reduceOnly);
     case V.BetaGateInvalid:
-      return m("beta-gate-invalid", "error", "Couldn't send", BETA_GATE_COPY.gateInvalid);
+      return m("beta-gate-invalid", "error", "Couldn't send", BETA_GATE_COPY.gateInvalid(topUp));
+    case V.BetaLaunchRule:
+      return m("beta-launch-rule", "error", "Not allowed on the beta", BETA_GATE_COPY.launchRule);
+    case V.BetaMarketLimit:
+      return m("beta-market-limit", "paused", "No room for another market", BETA_GATE_COPY.marketLimit);
+    case V.BetaOiCap:
+      return m("beta-oi-cap", "paused", "Market limit reached", BETA_GATE_COPY.oiCap);
+    case V.BetaFeeRaise:
+      return m("beta-fee-raise", "error", "Fees can only go down", BETA_GATE_COPY.feeRaise);
+    case V.BetaMarketNotTerminal:
+      return m("beta-market-not-terminal", "error", "Market still live", BETA_GATE_COPY.marketNotTerminal);
+    case V.BetaBondUnsettled:
+      return m("beta-bond-unsettled", "error", "Settle the bond first", BETA_GATE_COPY.bondUnsettled);
+    case V.BetaNotEvictable:
+      return m("beta-not-evictable", "error", "Can't be removed", BETA_GATE_COPY.notEvictable);
     case V.BetaAdminOnly:
       return m("beta-admin-only", "error", "Not available on the beta", BETA_GATE_COPY.adminOnly);
     case V.PriceBandPinned:
