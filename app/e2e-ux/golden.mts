@@ -4,7 +4,8 @@
  * Usage (app/): UX_BASE_URL=http://perf.test:3920 E2E_KEYPAIR=… npx tsx e2e-ux/golden.mts <flow> [steps=all]
  * MOBILE=1 for a 390 px phone viewport. Every wallet prompt is checked on chain (sigStatus).
  */
-import { dump, sigStatus } from "../e2e-v22-live/harness.mts";
+import { dump, sigStatus, tokenBalance, conn } from "../e2e-v22-live/harness.mts";
+import { PublicKey } from "@solana/web3.js";
 import { openUx, connectUx, UX_BASE } from "./session.mts";
 import fs from "node:fs";
 const flow = process.argv[2] ?? "golden"; const only = (process.argv[3] ?? "all").split(",");
@@ -12,6 +13,10 @@ const want = (k: string) => only.includes("all") || only.includes(k);
 const mobile = process.env.MOBILE === "1";
 const s = await openUx(flow, { keypair: process.env.E2E_KEYPAIR, mobile });
 const { page } = s;
+// RC17-4: the withdraw step is judged by the wallet balance on chain, not by the app's copy.
+const COLLATERAL = new PublicKey(process.env.COLLATERAL_MINT ?? "DJ54k4wH92NTtNP8RuHAwG8si1bevXEknzctDdqYN8eC");
+const walletBal = async () => { for (let i = 0; i < 5; i++) { try { return await tokenBalance(s.kp.publicKey, COLLATERAL); } catch { await new Promise((r) => setTimeout(r, 3000)); } } return NaN; };
+let balBeforeClose = NaN;
 const results: Array<{ step: string; ok: boolean; ms: number; prompts: number; note: string }> = [];
 const ticketText = async () => (await page.getByTestId("order-ticket").first().innerText().catch(() => "")).replace(/\s*\n\s*/g, " | ").slice(0, 700);
 const statusText = async () => (await page.locator("[data-testid=status-line], [role=status], [role=alert]").allInnerTexts().catch(() => [])).join(" || ").replace(/\s+/g, " ").slice(0, 600);
@@ -68,7 +73,7 @@ try {
     }
     await page.getByRole("button", { name: /fund my account/i }).click({ timeout: 10_000 });
     const t = Date.now(); let last = "";
-    const done = await waitFor(async () => { const tx = (await dlg.innerText().catch(() => "")).replace(/\s+/g, " "); if (tx !== last) { last = tx; s.note(`  fund +${Date.now() - t}ms: ${tx.slice(0, 260)}`); } return /start trading|you're ready|ready to trade|funded/i.test(tx) || !(await dlg.isVisible()); }, 120_000, 1000);
+    const done = await waitFor(async () => { const tx = (await dlg.innerText().catch(() => "")).replace(/\s+/g, " "); if (tx !== last) { last = tx; s.note(`  fund +${Date.now() - t}ms: ${tx.slice(0, 260)}`); } return (await page.getByTestId("faucet-start-trading").isVisible().catch(() => false)) || /you're ready|ready to trade|all set/i.test(tx) || !(await dlg.isVisible()); }, 120_000, 1000);
     await s.shot("funded");
     const cta = page.getByTestId("faucet-start-trading"); if (await cta.isVisible().catch(() => false)) await cta.click();
     await page.waitForTimeout(2000);
@@ -106,7 +111,7 @@ try {
     await s.shot("opened"); return `label="${label}" positionShown=${ok} click->position ${Date.now() - t}ms status="${await statusText()}"`;
   });
   if (want("close")) await step("close", async () => {
-    const t = Date.now();
+    const t = Date.now(); balBeforeClose = await walletBal(); s.note(`  wallet collateral before close: ${balBeforeClose}`);
     if (mobile) {
       const view = page.getByTestId("sheet-view-position");
       if (await view.isVisible().catch(() => false)) { s.note("  mobile: 'View position' shown in the sheet"); await view.click(); await page.waitForTimeout(900); }
@@ -121,19 +126,33 @@ try {
     const ok = await waitFor(async () => (await page.locator("[data-testid=position-close]").count()) === 0, 90_000, 750);
     await page.waitForTimeout(1500); await s.shot("closed"); return `gone=${ok} ${Date.now() - t}ms ticket="${await ticketText()}" status="${await statusText()}"`;
   });
+  const assertBalanceBack = async (note: string) => {
+    let now = NaN; for (let i = 0; i < 10; i++) { now = await walletBal(); if (now - balBeforeClose > 0) break; await page.waitForTimeout(3000); }
+    const delta = now - balBeforeClose; s.note(`  wallet collateral after: ${now} (delta ${delta})`);
+    if (!(delta > 0)) throw new Error(`wallet balance did not rise: before=${balBeforeClose} after=${now}`);
+    return `${note} balanceDelta=+${delta}`;
+  };
   if (want("withdraw")) await step("withdraw", async () => {
     const t = Date.now();
     await openSheet(); const tog = page.getByTestId("withdraw-toggle").first(); await tog.waitFor({ timeout: 20_000 });
     const tl = (await tog.innerText()).trim(); await tog.click(); await page.waitForTimeout(1000); await s.shot("withdraw-form");
     s.note(`  withdraw toggle="${tl}" form: ${await ticketText()}`);
-    if (/back in your wallet|is back in your wallet/i.test(await page.locator("body").innerText())) { await s.shot("auto-returned"); return `funds already returned by close; toggle="${tl}" ticket="${await ticketText()}"`; }
+    if (/back in your wallet|is back in your wallet/i.test(await page.locator("body").innerText())) { await s.shot("auto-returned"); return await assertBalanceBack(`funds already returned by close; toggle="${tl}" ticket="${await ticketText()}"`); }
     const btn = page.locator("[data-testid=order-ticket] button").filter({ hasText: /withdraw|close account|claim/i }).last();
     s.note(`  withdraw button="${(await btn.innerText().catch(() => "?")).trim()}"`); await btn.click({ timeout: 10_000 });
     await page.waitForTimeout(1500); if (await page.locator("[role=dialog]").first().isVisible().catch(() => false)) { await s.shot("withdraw-dialog"); s.note(`  dialog: ${(await page.locator("[role=dialog]").first().innerText()).replace(/\s+/g, " ").slice(0, 400)}`); await page.locator("[role=dialog] button").filter({ hasText: /withdraw|confirm|close/i }).last().click().catch(() => {}); }
     await page.waitForTimeout(15_000); await s.shot("withdrawn");
-    return `${Date.now() - t}ms ticket="${await ticketText()}" status="${await statusText()}"`;
+    return await assertBalanceBack(`${Date.now() - t}ms ticket="${await ticketText()}" status="${await statusText()}"`);
   });
 } finally {
+  // RC17-4: keep getTransaction JSON for every signed tx while the (local) validator is still up.
+  try {
+    const sigs = s.log.map((e) => e.sig).filter((x): x is string => !!x);
+    fs.mkdirSync(`${process.env.E2E_OUT}/tx`, { recursive: true });
+    fs.writeFileSync(`${process.env.E2E_OUT}/signatures.json`, JSON.stringify(sigs, null, 2));
+    for (const sg of sigs) { const j = await conn.getTransaction(sg, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch((e) => ({ error: String(e) })); fs.writeFileSync(`${process.env.E2E_OUT}/tx/${sg}.json`, JSON.stringify(j, null, 2)); }
+    s.note(`tx dumps: ${sigs.length} signatures -> ${process.env.E2E_OUT}/tx`);
+  } catch (e) { s.note(`tx dump failed: ${String(e).slice(0, 200)}`); }
   fs.writeFileSync(`${process.env.E2E_OUT}/${flow}-results.json`, JSON.stringify(results, null, 2));
   console.log("RESULTS " + JSON.stringify(results.map((r) => [r.step, r.ok, r.ms, r.prompts])));
   s.note(`errors: ${s.events.filter((x) => /pageerror/.test(x)).slice(0, 8).join("\n")}`);
