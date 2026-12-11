@@ -49,7 +49,14 @@ describe("CreatorMarketRow admin-action gates", () => {
 
     it("the toast no longer says the market leaves Your Markets", () => {
       expect(SRC).not.toMatch(/no longer appear in Your Markets/);
-      expect(SRC).toContain("The market stays in Your Markets because your wallet still owns its liquidity position.");
+    });
+
+    // #3751: nor that it stays. A P3 launch has no creator LP (listed by junior_owner), and a
+    // market listed by asset_admin alone leaves on the next scan; the row can't tell which.
+    it("the burn toast says nothing about Your Markets the row can't know", () => {
+      expect(SRC).toContain('toast("Admin key burned.", "success");');
+      expect(SRC).not.toMatch(/toast\([^)]*Your Markets/);
+      expect(SRC).not.toContain("still owns its liquidity position");
     });
 
     it("the burn button says it is burned instead of asking to connect the creator wallet", () => {

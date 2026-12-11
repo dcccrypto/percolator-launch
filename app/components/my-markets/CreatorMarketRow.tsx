@@ -452,9 +452,11 @@ export const CreatorMarketRow: FC<CreatorMarketRowProps> = ({ market, detail, id
     try {
       await actions.renounceAdmin(market);
       setBurnedHere(true);
-      // The market stays in Your Markets: useCreatedMarkets lists every market whose LP
-      // portfolio this wallet owns (owner @116), and burning asset_admin doesn't change that.
-      toast("Admin key burned. The market stays in Your Markets because your wallet still owns its liquidity position.", "success");
+      // #3751: say nothing about Your Markets. useCreatedMarkets lists a market by any of several
+      // markers (LP owner, marketauth, asset_admin, VaultLpState.junior_owner) merged into one set,
+      // so the row can't know which one lists it -- and a market listed by asset_admin alone
+      // leaves the list on the next scan, because the burn zeroes asset_admin.
+      toast("Admin key burned.", "success");
     } catch (err) {
       toast(err instanceof Error ? err.message : "Burn admin key failed", "error");
     }
