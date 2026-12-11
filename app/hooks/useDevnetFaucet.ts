@@ -533,7 +533,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
           // RC19: "claim again" only when the server says the DB claim was actually released.
           setError(claimReleased
             ? "The mint failed on chain; nothing arrived. You can claim again now."
-            : "The mint failed on chain; nothing arrived. Your daily claim is still held; try again tomorrow or use faucet.solana.com");
+            : "The mint failed on chain; nothing arrived. We couldn't confirm your daily claim was freed: try claiming again, and if it's refused, try again tomorrow.");
           void refreshBalances();
           return;
         }

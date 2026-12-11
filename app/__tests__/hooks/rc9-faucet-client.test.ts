@@ -69,7 +69,7 @@ describe("RC17-2: check-again says the mint failed on chain", () => {
     expect(result.current.usdcDone).toBe(false);
   });
 
-  it("released:false -> says the claim is still held, never claim-again-now", async () => {
+  it("released:false -> never claim-again-now, never points USDC at the SOL faucet", async () => {
     vi.stubGlobal("fetch", vi.fn(async (u: string) => u.includes("signature=")
       ? new Response(JSON.stringify({ status: "failed", released: false }), { status: 200 })
       : new Response(JSON.stringify({ funded: false, pending: true, signature: "sig1", error: "Your test USDC was sent but is not confirmed yet. Check your balance in a minute before trying again." }), { status: 202 })));
@@ -77,7 +77,8 @@ describe("RC17-2: check-again says the mint failed on chain", () => {
     let p!: Promise<void>;
     act(() => { p = result.current.airdropUsdc(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(6_000); await p; });
-    expect(result.current.error).toBe("The mint failed on chain; nothing arrived. Your daily claim is still held; try again tomorrow or use faucet.solana.com");
+    expect(result.current.error).toBe("The mint failed on chain; nothing arrived. We couldn't confirm your daily claim was freed: try claiming again, and if it's refused, try again tomorrow.");
+    expect(result.current.error).not.toMatch(/faucet\.solana\.com/);
     expect(result.current.usdcDone).toBe(false);
   });
 });
