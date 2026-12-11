@@ -73,6 +73,8 @@ try {
     return `done=${done} in ${Date.now() - t}ms; ticket="${await ticketText()}"`;
   });
   if (want("deposit")) await step("deposit", async () => {
+    // SKIP_FUND_MODAL=1: a funded wallet whose balance read is throttled still gets the fund modal; a user presses Skip.
+    if (process.env.SKIP_FUND_MODAL === "1") { const skip = page.getByRole("dialog").getByRole("button", { name: /^skip$/i }); if (await skip.isVisible().catch(() => false)) { await s.shot("fund-modal-before-skip"); await skip.click(); s.note("  pressed Skip on the fund modal"); } }
     await page.waitForTimeout(2000); await openSheet();
     await s.shot("pre-deposit"); const before = await ticketText();
     const sub = page.getByTestId("deposit-submit");
