@@ -15,7 +15,7 @@
  * nothing lands) and is rebuilt with the real id: the one 2-prompt case ("someone joined this
  * market at the same moment").
  */
-import { PublicKey as PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import { PublicKey as PublicKey, type AccountMeta, type TransactionInstruction } from "@solana/web3.js";
 import {
   ACCOUNTS_DEPOSIT_COLLATERAL,
   ACCOUNTS_INIT_USER,
@@ -320,6 +320,8 @@ export interface FirstTradeIxParams {
   marketTradeFeeBps?: bigint;
   /** v2.2: the market has its leverage guard account; the TradeCpi then carries it as its last account (lib/v22/lev-guard.ts). */
   levGuard?: boolean;
+  /** v2.2 OPEN gate spot proof (lib/v22/spot-gate.ts); null / absent = no tail. */
+  spotProofTail?: AccountMeta[] | null;
 }
 
 /** The first trade's set-up legs: [CreateAccount(portfolio, full length), InitPortfolio]. */
@@ -363,6 +365,7 @@ export function buildFundAndTradeIxs(p: FirstTradeIxParams, id: { portfolioId: b
       feeBps: p.feeBps,
       marketTradeFeeBps: p.marketTradeFeeBps,
       levGuard: p.levGuard,
+      spotProofTail: p.spotProofTail,
     }),
   ];
 }

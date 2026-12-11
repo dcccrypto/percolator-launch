@@ -11,7 +11,7 @@
 import type { MessageContext, StatusVariant, UserMessage } from "@/lib/limits/user-message";
 import { STAKE_ERRORS_V5 } from "./sdk";
 import { STAKE_ERR_DEPOSIT_BELOW_MIN_LIQUIDITY, STAKE_ERR_V5, WRAPPER_ERR_V22 } from "./wrapper-errors";
-import { LEV_GUARD_COPY, LEV_GUARD_REFUSED_TITLE, levGuardRefusedCopy, parseLevGuardRefusal } from "./lev-guard-copy";
+import { LEV_GUARD_COPY, SPOT_GATE_COPY, LEV_GUARD_REFUSED_TITLE, levGuardRefusedCopy, parseLevGuardRefusal } from "./lev-guard-copy";
 import { V22_CLOSE_AUX_RENT_REFUSED_COPY } from "./close-aux-copy";
 import { catchUpAvailableLine } from "@/lib/limits/catchup-estimate";
 import { BETA_GATE_COPY, V22_COPY, V22_DEPTH_INPUT_COPY, V22_DEPTH_SOURCE_COPY, V22_TIER_CONFIG_COPY } from "./copy";
@@ -45,6 +45,10 @@ export function v22WrapperMessage(code: number, ctx: MessageContext & { minPosit
     // v22dev item 14 (out/dev-gate-abi.md §1): exits are never gated, so every line says what still works.
     case V.OracleStaleOpen:
       return m("stale-open", "paused", "New positions paused", BETA_GATE_COPY.staleOpen);
+    case V.SpotProofMissing:
+      return m("spot-proof-missing", "paused", "New positions paused", SPOT_GATE_COPY.proofMissing);
+    case V.SpotProofDeviation:
+      return m("spot-proof-deviation", "paused", "New positions paused", SPOT_GATE_COPY.deviation);
     case V.BetaNotAllowlisted:
       return m("beta-not-listed", "paused", "Not on the beta list", BETA_GATE_COPY.notAllowlisted);
     case V.BetaWalletDepositCap:
