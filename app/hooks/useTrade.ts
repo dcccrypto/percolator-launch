@@ -4,6 +4,7 @@ import { createResignTracker, orderSentProgress } from "@/lib/pendingFills";
 import { errorText } from "@/lib/error-text";
 import { tradeCuCap } from "@/lib/compute-budget";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { tlMark } from "@/lib/perf/trade-timeline";
 import { Connection, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { useWalletCompat, useConnectionCompat } from "@/hooks/useWalletCompat";
 import {
@@ -541,6 +542,7 @@ export function useTrade(slabAddress: string) {
           matcherCtx = resolved.matcherCtx;
           matcherDelegate = resolved.matcherDelegate;
         }
+        tlMark("accounts");
 
         // Leg split (defaults to the single full-size leg). The sum invariant
         // is enforced here, not trusted: a split that doesn't reproduce
@@ -654,6 +656,7 @@ export function useTrade(slabAddress: string) {
           }
         }
 
+        tlMark("reads");
         // v22dev item 15: maintenance pauses opens only. A close (exit flag) or an order that only shrinks the position is
         // never paused; this runs before anything (the crank included) is signed.
         if (!params.exit && !isPositionReducing(takerBeforeQ, params.size)) assertOpensAllowed();

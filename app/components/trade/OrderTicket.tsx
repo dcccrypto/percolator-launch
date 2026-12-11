@@ -102,6 +102,7 @@ import { useWalletNetworkGuard } from "@/hooks/useWalletNetworkGuard";
 import { isOracleStaleBlocking, oracleAgeSecs, oracleCloseGate } from "@/lib/oracle-stale-gate";
 import { invalidatePortfolio } from "@/lib/portfolio-invalidation";
 import { checkSignatureLanded, prewarmTxLanding, timedOutSignature } from "@/lib/tx";
+import { tlBegin, tlEnd, tlHas, tlMark } from "@/lib/perf/trade-timeline";
 import { watchPendingSignature } from "@/lib/pending-signature";
 import { FEE_LEGS, legPercent, splitFeeAtoms } from "@/lib/fee-breakdown";
 import { useMarketLimits } from "@/hooks/useMarketLimits";
@@ -621,6 +622,13 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   // notional/initialMarginBps basis this ticket already uses for
   // maxLeverage/liq-price everywhere else.
   const existingPositionSize = userAccount?.account.positionSize ?? 0n;
+  // J9: the first change of the shown position once the order is on the wire; the ticket back to idle ends the order.
+  useEffect(() => {
+    if (tlHas("sent") && !tlHas("position-shown")) tlMark("position-shown");
+  }, [existingPositionSize]);
+  useEffect(() => {
+    if (tradePhase === "idle" && tlHas("submit")) { tlMark("ready"); tlEnd(); }
+  }, [tradePhase]);
   const rawExistingEntryPrice = userAccount?.account.entryPrice ?? 0n;
   // r8: the entry cached on this device counts only while the position measured on chain (ADL-effective size) is still the one it was
   // saved for; a trade from another device leaves it stale, and then the entry is unknown here like everywhere else. The effective size
@@ -1612,6 +1620,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
             aborted: () => waitAbort.signal.aborted,
           })
         : run();
+    tlMark("submit");
     try {
       const size = direction === "short" ? -effectiveSize : effectiveSize;
       // Confirmed submissions carry the exact worst-fill bound reviewed
@@ -3026,6 +3035,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
           data-funding={fundingMode ? "true" : undefined}
           onClick={() => {
             if (submitDisabled) return;
+            tlBegin(); // J9: stage timeline (in memory only)
             // UX WP-6: more deposit than the wallet holds => get funds first (nothing to sign yet).
             if (fundOverWallet || (exceedsBalance && !fundingMode)) {
               toggleInlineDeposit("deposit");
@@ -3077,6 +3087,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
               createsAccount: needsAccount && fundingMode,
             });
             setShowConfirmModal(true);
+            tlMark("modal");
             setConfirmOpens((n) => n + 1);
             // Prewarm the entire submission path (blockhash, priority fee,
             // v17 trade-account resolution) while the user reads the confirm
@@ -3236,6 +3247,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
           decimals={decimals}
           lotExp={lotExp}
           onConfirm={() => {
+            tlMark("confirm");
             const snapshot = confirmSnapshot;
             setShowConfirmModal(false);
             setConfirmSnapshot(null);
