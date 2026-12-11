@@ -507,6 +507,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
       if (data.pending === true) {
         // RC12: a way forward: look the transfer up by its signature a few times (read-only GET, bounded, spaced for the free RPC).
         const pendingSig = (data as { signature?: string }).signature;
+        let mintFailed = false;
         if (pendingSig) {
           for (let i = 0; i < 4; i++) {
             await new Promise((r) => setTimeout(r, 5_000));
@@ -522,11 +523,17 @@ export function useDevnetFaucet(): DevnetFaucetState {
                 await refreshBalances();
                 return;
               }
-              if (j.status === "failed") break;
+              if (j.status === "failed") { mintFailed = true; break; }
             } catch { /* keep looking */ }
           }
         }
         lastOpFailedRef.current = true;
+        if (mintFailed) {
+          // RC17-2: the chain says the mint failed: nothing arrived, and the server gave the claim back.
+          setError("The mint failed on chain; nothing arrived. You can claim again now.");
+          void refreshBalances();
+          return;
+        }
         setError(data.error ?? "Your test USDC was sent but is not confirmed yet. Check your balance in a minute before trying again.");
         void refreshBalances();
         return;

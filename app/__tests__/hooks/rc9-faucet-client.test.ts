@@ -55,3 +55,17 @@ describe("faucet client, r2", () => {
     expect(result.current.usdcDone).toBe(false);
   });
 });
+
+describe("RC17-2: check-again says the mint failed on chain", () => {
+  it("says nothing arrived and the user can claim again (not 'check your balance in a minute')", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (u: string) => u.includes("signature=")
+      ? new Response(JSON.stringify({ status: "failed" }), { status: 200 })
+      : new Response(JSON.stringify({ funded: false, pending: true, signature: "sig1", error: "Your test USDC was sent but is not confirmed yet. Check your balance in a minute before trying again." }), { status: 202 })));
+    const { result } = renderHook(() => useDevnetFaucet());
+    let p!: Promise<void>;
+    act(() => { p = result.current.airdropUsdc(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); await p; });
+    expect(result.current.error).toBe("The mint failed on chain; nothing arrived. You can claim again now.");
+    expect(result.current.usdcDone).toBe(false);
+  });
+});

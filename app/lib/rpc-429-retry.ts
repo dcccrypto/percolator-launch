@@ -3,10 +3,12 @@
  * A Retry-After the error carries (retryAfterMs, or headers / response.headers) is a floor for the wait,
  * capped so a hostile header cannot park a request. Any other error is thrown at once.
  */
-const RATE_LIMIT_RE = /429|too many requests|rate.?limit|max usage reached/i;
+const RATE_LIMIT_RE = /(?<!\d)429(?!\d)|too many requests|rate.?limit|max usage reached/i;
 
 export function isRateLimitError(e: unknown): boolean {
   const msg = e instanceof Error ? `${e.name} ${e.message}` : String(e);
+  // The route's own deadline text ("Operation timed out after <ms>ms") is never a refusal, whatever digits <ms> holds.
+  if (/timed out after/i.test(msg)) return false;
   return RATE_LIMIT_RE.test(msg);
 }
 

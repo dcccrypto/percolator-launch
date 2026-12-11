@@ -48,6 +48,7 @@ import { findRecentOnchainClaim, onchainClaimCheckFailure } from "@/lib/sim-usdc
 import {
   SIM_USDC_ALREADY_CLAIMED,
   SIM_USDC_CLAIM_FUND_TYPE,
+  clearSimUsdcClaimInMemory,
   recordSimUsdcClaimInMemory,
   simUsdcClaimInMemory,
 } from "@/lib/sim-usdc-claim";
@@ -86,6 +87,31 @@ function _faucetRecord(key: string): void {
     return;
   }
   _faucetClaims.set(key, Date.now());
+}
+
+/**
+ * RC17-2: mints answered 202 pending, keyed by signature. When check-again finds the mint FAILED on chain, the claim recorded
+ * for it here is released (only signatures this route sent can release anything; a caller cannot name a claim).
+ */
+const _pendingMints = new Map<string, { rateKey: string; claimId?: number; at: number }>();
+function _rememberPendingMint(sig: string, rateKey: string, claimId?: number): void {
+  const now = Date.now();
+  for (const [k, v] of _pendingMints) if (now - v.at > _FAUCET_RATE_MS) _pendingMints.delete(k);
+  if (_pendingMints.size >= 2_000) { const first = _pendingMints.keys().next().value; if (first !== undefined) _pendingMints.delete(first); }
+  _pendingMints.set(sig, { rateKey, claimId, at: now });
+}
+async function _releaseFailedMint(sig: string): Promise<void> {
+  const m = _pendingMints.get(sig);
+  if (!m) return;
+  _pendingMints.delete(sig);
+  const simWallet = _simUsdcWallet(m.rateKey);
+  if (simWallet !== null) clearSimUsdcClaimInMemory(simWallet); else _faucetClaims.delete(m.rateKey);
+  if (m.claimId != null) {
+    try {
+      const sb = (await import("@/lib/supabase")).getServiceClient();
+      await withTimeout((await import("@/lib/faucet-rate-gate")).releaseFaucetClaim(sb, m.claimId), 3_000);
+    } catch { /* best-effort */ }
+  }
 }
 
 export const dynamic = "force-dynamic";
@@ -161,7 +187,10 @@ export async function GET(req: NextRequest) {
     const st = await withTimeout(getServerConnection("confirmed").getSignatureStatus(signature, { searchTransactionHistory: true }), 5_000);
     const v = st.value;
     if (!v) return NextResponse.json({ status: "unknown" }, { headers: { "Cache-Control": "no-store" } });
-    if (v.err) return NextResponse.json({ status: "failed" }, { headers: { "Cache-Control": "no-store" } });
+    if (v.err) {
+      await _releaseFailedMint(signature);
+      return NextResponse.json({ status: "failed" }, { headers: { "Cache-Control": "no-store" } });
+    }
     const landed = v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized";
     return NextResponse.json({ status: landed ? "landed" : "unknown" }, { headers: { "Cache-Control": "no-store" } });
   } catch {
@@ -768,6 +797,7 @@ export async function POST(req: NextRequest) {
         // SPENT (it very likely lands), never re-send, never give the claim back, never say "nothing was sent".
         releaseGateClaimOnExit = null;
         _faucetRecord(rateKey);
+        if (sig) _rememberPendingMint(sig, rateKey, gate.claimId);
         return NextResponse.json(
           {
             error: "Your test USDC was sent but is not confirmed yet. Check your balance in a minute before trying again.",

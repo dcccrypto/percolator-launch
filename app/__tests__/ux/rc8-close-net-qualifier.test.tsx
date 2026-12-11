@@ -24,6 +24,9 @@ describe("closeNetQualifier / closeNetCaveat", () => {
     expect(closeNetCaveat(-5n, { netExclSpread: true })).toBe("(could be more)");
     expect(closeNetCaveat(5n, { netExclSpread: true })).toBe("(could be less)");
     expect(closeNetCaveat(5n, { netExclFunding: true })).toBe("(could change after funding)");
+    // RC17-3: spread and funding both left out: either direction
+    expect(closeNetCaveat(5n, { netExclSpread: true, netExclFunding: true })).toBe("(could be more or less)");
+    expect(closeNetCaveat(-5n, { netExclSpread: true, netExclFunding: true })).toBe("(could be more or less)");
     expect(closeNetCaveat(-5n, { netExclFunding: true })).toBe("(could change after funding)");
     expect(closeNetQualifier(5n, {})).toBe("");
     expect(closeNetCaveat(-5n, {})).toBe("");

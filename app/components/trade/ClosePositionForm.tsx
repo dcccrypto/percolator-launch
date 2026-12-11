@@ -178,6 +178,8 @@ export function closeNetQualifier(net: bigint, p: NetExcl): string {
 /** RC9: the honest direction after the number. A left-out cost makes a gain smaller and a loss bigger; funding alone can go either way. */
 export function closeNetCaveat(net: bigint, p: NetExcl): string {
   const costLeftOut = !!(p.netExclSpread || p.netExclBusy || p.netExclHolding);
+  // RC17-3: spread/holding cost AND funding both left out: funding can move the result either way, so say so.
+  if (costLeftOut && p.netExclFunding) return "(could be more or less)";
   // net 0.00 with a cost left out: the real figure can only be lower.
   if (costLeftOut) return net > 0n ? "(could be less)" : net === 0n ? "(could be less)" : "(could be more)";
   if (p.netExclFunding) return "(could change after funding)";
