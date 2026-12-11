@@ -16,7 +16,7 @@ const { page } = s;
 // RC17-4: the withdraw step is judged by the wallet balance on chain, not by the app's copy.
 const COLLATERAL = new PublicKey(process.env.COLLATERAL_MINT ?? "DJ54k4wH92NTtNP8RuHAwG8si1bevXEknzctDdqYN8eC");
 const walletBal = async () => { for (let i = 0; i < 5; i++) { try { return await tokenBalance(s.kp.publicKey, COLLATERAL); } catch { await new Promise((r) => setTimeout(r, 3000)); } } return NaN; };
-let balBeforeClose = NaN;
+let balBeforeClose = NaN; let closeLogStart = 0;
 const results: Array<{ step: string; ok: boolean; ms: number; prompts: number; note: string }> = [];
 const ticketText = async () => (await page.getByTestId("order-ticket").first().innerText().catch(() => "")).replace(/\s*\n\s*/g, " | ").slice(0, 700);
 const statusText = async () => (await page.locator("[data-testid=status-line], [role=status], [role=alert]").allInnerTexts().catch(() => [])).join(" || ").replace(/\s+/g, " ").slice(0, 600);
@@ -111,7 +111,7 @@ try {
     await s.shot("opened"); return `label="${label}" positionShown=${ok} click->position ${Date.now() - t}ms status="${await statusText()}"`;
   });
   if (want("close")) await step("close", async () => {
-    const t = Date.now(); balBeforeClose = await walletBal(); s.note(`  wallet collateral before close: ${balBeforeClose}`);
+    const t = Date.now(); closeLogStart = s.log.length; balBeforeClose = await walletBal(); s.note(`  wallet collateral before close: ${balBeforeClose}`);
     if (mobile) {
       const view = page.getByTestId("sheet-view-position");
       if (await view.isVisible().catch(() => false)) { s.note("  mobile: 'View position' shown in the sheet"); await view.click(); await page.waitForTimeout(900); }
@@ -126,14 +126,29 @@ try {
     const ok = await waitFor(async () => (await page.locator("[data-testid=position-close]").count()) === 0, 90_000, 750);
     await page.waitForTimeout(1500); await s.shot("closed"); return `gone=${ok} ${Date.now() - t}ms ticket="${await ticketText()}" status="${await statusText()}"`;
   });
+  // RC21-3: judged by the close/withdraw txs' OWN pre/post token balances of the wallet's collateral ATA (from getTransaction), not by the
+  // wallet balance delta, so a faucet mint or any other credit landing meanwhile cannot satisfy it. Floor = collateral - fee budget.
+  const ataDelta = async (sg: string) => {
+    for (let i = 0; i < 8; i++) {
+      const tx = await conn.getTransaction(sg, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null);
+      if (tx?.meta) {
+        if (tx.meta.err) return { sg, delta: 0, failed: true };
+        const pick = (arr: typeof tx.meta.preTokenBalances) => (arr ?? []).filter((b) => b.owner === s.kp.publicKey.toBase58() && b.mint === COLLATERAL.toBase58());
+        const amt = (arr: typeof tx.meta.preTokenBalances) => pick(arr).reduce((n, b) => n + Number(b.uiTokenAmount.uiAmountString ?? b.uiTokenAmount.uiAmount ?? 0), 0);
+        return { sg, delta: amt(tx.meta.postTokenBalances) - amt(tx.meta.preTokenBalances), failed: false };
+      }
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+    return { sg, delta: NaN, failed: false };
+  };
   const assertBalanceBack = async (note: string) => {
-    // RC19-3: the wallet must get the closed position's collateral back less fees, not just any positive amount.
-    // Collateral = the single deposit; FEE_BUDGET (USDC, default 5% of it) caps fees + the price move on the 3x test position.
     const collateral = Number(process.env.DEPOSIT ?? "100"); const feeBudget = Number(process.env.FEE_BUDGET ?? collateral * 0.05); const floor = collateral - feeBudget;
-    let now = NaN; for (let i = 0; i < 10; i++) { now = await walletBal(); if (now - balBeforeClose >= floor) break; await page.waitForTimeout(3000); }
-    const delta = now - balBeforeClose; s.note(`  wallet collateral after: ${now} (delta ${delta}, required >= ${floor} = ${collateral} collateral - ${feeBudget} fee budget)`);
-    if (!(delta >= floor)) throw new Error(`wallet balance rose too little: before=${balBeforeClose} after=${now} delta=${delta} required>=${floor}`);
-    return `${note} balanceDelta=+${delta} (>= ${floor})`;
+    const sigs = s.log.slice(closeLogStart).map((e) => e.sig).filter((x): x is string => !!x);
+    const ds = []; for (const sg of sigs) ds.push(await ataDelta(sg));
+    const total = ds.reduce((n, d) => n + (Number.isFinite(d.delta) ? d.delta : 0), 0);
+    s.note(`  close/withdraw txs' own ATA deltas: ${JSON.stringify(ds)} total=${total} (required >= ${floor} = ${collateral} collateral - ${feeBudget} fee budget); wallet balance now ${await walletBal()} (before ${balBeforeClose}, informational)`);
+    if (!(total >= floor)) throw new Error(`close/withdraw txs returned too little to the wallet's collateral ATA: total=${total} required>=${floor} txs=${JSON.stringify(ds)}`);
+    return `${note} ataDelta=+${total} (>= ${floor}, from ${sigs.length} tx)`;
   };
   if (want("withdraw")) await step("withdraw", async () => {
     const t = Date.now();

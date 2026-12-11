@@ -94,15 +94,17 @@ describe("RC17-1: the route's own timeout text is never a 429 refusal", () => {
     mocks.getSignatureStatus.mockResolvedValue({ value: { err: { InstructionError: [0, "Custom"] }, confirmationStatus: "confirmed" } });
     const g = await GET(new NextRequest(`http://localhost/api/faucet?signature=${sig}`));
     expect((await g.json()).status).toBe("failed");
-    expect(mocks.release).toHaveBeenCalledWith(expect.anything(), { id: 42 });
+    expect(mocks.release).toHaveBeenCalledWith(expect.anything(), { signature: sig }); // RC21: released by the claim's own signature
   });
 
   it("RC17-2: a failed signature this route never sent releases nothing", async () => {
     const { GET } = await import("@/app/api/faucet/route");
     const sig = (await import("bs58")).default.encode(Buffer.alloc(64, 5));
     mocks.getSignatureStatus.mockResolvedValue({ value: { err: { x: 1 }, confirmationStatus: "confirmed" } });
-    const g = await GET(new NextRequest(`http://localhost/api/faucet?signature=${sig}`));
-    expect((await g.json()).status).toBe("failed");
-    expect(mocks.release).not.toHaveBeenCalled();
+    mocks.release.mockResolvedValue(false);
+    const g = await GET(new NextRequest(`http://localhost/api/faucet?signature=${sig}`)); // RC21: the delete is keyed by signature; no row carries this one
+    const j = await g.json();
+    expect(j.status).toBe("failed");
+    expect(j.released).not.toBe(true);
   });
 });

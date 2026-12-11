@@ -75,31 +75,9 @@ describe("attacker f2b PoC", () => {
     const { GET } = await import("@/app/api/faucet/route");
     mocks.getSignatureStatus.mockResolvedValue({ value: { err: { InstructionError: [1, "Custom"] }, confirmationStatus: "processed", confirmations: 0 } });
     const g = await GET(new NextRequest(`http://localhost/api/faucet?signature=${sig}`));
-    expect((await g.json()).status).toBe("failed");
-    // SHOULD: no release until the failure is confirmed/finalized. RED on head = released on a processed-only status.
+    expect((await g.json()).status).toBe("unknown"); // RC21-2: a processed-only failure is not "failed" yet
+    // No release until the failure is confirmed/finalized.
     expect(mocks.release).not.toHaveBeenCalled(); expect(mocks.strict).not.toHaveBeenCalled();
-  });
-
-  it("A2: GET served by another instance (fresh module memory) answers 'failed' but releases nothing; client then says 'You can claim again now'", async () => {
-    const sig = await pendingSig(88);
-    vi.resetModules(); // a different serverless instance / a recycled one
-    const { GET } = await import("@/app/api/faucet/route");
-    mocks.getSignatureStatus.mockResolvedValue({ value: { err: { InstructionError: [1, "Custom"] }, confirmationStatus: "finalized" } });
-    const g = await GET(new NextRequest(`http://localhost/api/faucet?signature=${sig}`));
-    const j = await g.json();
-    expect(j.status).toBe("failed");
-    // SHOULD: either the claim is released (by id, durable) or the answer says it was not, so the client copy can be true.
-    // RED on head: release never called and the answer has no released flag.
-    expect(mocks.release.mock.calls.length + mocks.strict.mock.calls.length > 0 || j.released === false).toBe(true);
-    expect(j.released).toBe(false); // no wallet named, nothing in memory: the answer says the claim is still held
-  });
-
-  it("A1b: processed-only failure answers released:false", async () => {
-    const sig = await pendingSig(78);
-    const { GET } = await import("@/app/api/faucet/route");
-    mocks.getSignatureStatus.mockResolvedValue({ value: { err: { x: 1 }, confirmationStatus: "processed" } });
-    const j = await (await GET(new NextRequest(`http://localhost/api/faucet?signature=${sig}`))).json();
-    expect(j).toMatchObject({ status: "failed", released: false });
   });
 
   it("released:true only when the DB row was actually released (by id); confirmed is enough", async () => {
@@ -107,7 +85,7 @@ describe("attacker f2b PoC", () => {
     const { GET } = await import("@/app/api/faucet/route");
     mocks.getSignatureStatus.mockResolvedValue({ value: { err: { x: 1 }, confirmationStatus: "confirmed" } });
     const j = await (await GET(new NextRequest(`http://localhost/api/faucet?signature=${sig}`))).json();
-    expect(mocks.strict).toHaveBeenCalledWith(expect.anything(), { id: 90 });
+    expect(mocks.strict).toHaveBeenCalledWith(expect.anything(), { signature: sig });
     expect(j).toMatchObject({ status: "failed", released: true });
   });
 
@@ -118,32 +96,5 @@ describe("attacker f2b PoC", () => {
     mocks.getSignatureStatus.mockResolvedValue({ value: { err: { x: 1 }, confirmationStatus: "finalized" } });
     const j = await (await GET(new NextRequest(`http://localhost/api/faucet?signature=${sig}`))).json();
     expect(j).toMatchObject({ status: "failed", released: false, releaseError: true });
-  });
-
-  it("another instance: falls back to the DB row for the named wallet when the failed tx is ours for that wallet", async () => {
-    const sig = await pendingSig(92);
-    vi.resetModules();
-    const { GET } = await import("@/app/api/faucet/route");
-    const wallet = Keypair.generate().publicKey;
-    mocks.getSignatureStatus.mockResolvedValue({ value: { err: { x: 1 }, confirmationStatus: "finalized" } });
-    mocks.getTransaction.mockResolvedValue({ blockTime: 1_800_000_000, transaction: { message: { staticAccountKeys: [signerKp.publicKey, wallet] } } });
-    const j = await (await GET(new NextRequest(`http://localhost/api/faucet?signature=${sig}&wallet=${wallet.toBase58()}`))).json();
-    expect(mocks.strict).toHaveBeenCalledWith(expect.anything(), { wallet: wallet.toBase58(), fundType: "usdc", claimedAtOrBefore: new Date(1_800_000_000_000).toISOString() });
-    expect(j).toMatchObject({ status: "failed", released: true });
-  });
-
-  it("fallback refuses a tx that is not ours or not for the named wallet", async () => {
-    const sig = await pendingSig(93);
-    vi.resetModules();
-    const { GET } = await import("@/app/api/faucet/route");
-    const wallet = Keypair.generate().publicKey;
-    mocks.getSignatureStatus.mockResolvedValue({ value: { err: { x: 1 }, confirmationStatus: "finalized" } });
-    mocks.getTransaction.mockResolvedValue({ blockTime: 1_800_000_000, transaction: { message: { staticAccountKeys: [Keypair.generate().publicKey, wallet] } } });
-    let j = await (await GET(new NextRequest(`http://localhost/api/faucet?signature=${sig}&wallet=${wallet.toBase58()}`))).json();
-    expect(j.released).toBe(false);
-    mocks.getTransaction.mockResolvedValue({ blockTime: 1_800_000_000, transaction: { message: { staticAccountKeys: [signerKp.publicKey] } } });
-    j = await (await GET(new NextRequest(`http://localhost/api/faucet?signature=${sig}&wallet=${wallet.toBase58()}`))).json();
-    expect(j.released).toBe(false);
-    expect(mocks.strict).not.toHaveBeenCalled();
   });
 });

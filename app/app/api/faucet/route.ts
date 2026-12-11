@@ -101,38 +101,21 @@ function _rememberPendingMint(sig: string, rateKey: string, claimId?: number): v
   _pendingMints.set(sig, { rateKey, claimId, at: now });
 }
 /**
- * Gives back the claim of a mint that FAILED on chain. Returns true only when the durable DB gate row was actually released
- * (the in-memory map alone does not count: another instance still reads the DB). A Supabase error propagates.
- * Memory first (id recorded at send time); when this instance never saw the signature (another instance, a recycled one, the cap),
- * fall back to the DB row for the wallet the caller names, but only if the failed tx is one of ours for that wallet and the row was
- * claimed no later than the tx's block time.
+ * Gives back the claim of a mint that FAILED on chain (RC21-1). A claim is released only by its own mint signature: the 202 path stores
+ * the signature on the claim row (durable, any instance), and this deletes only the row whose stored signature equals `sig`. No row with
+ * that signature (never stored, column missing, another wallet's tx) means no release. Returns true only when a DB row was actually
+ * released; a Supabase error propagates. The caller has already seen the failure at confirmed or finalized.
  */
-async function _releaseFailedMint(sig: string, walletParam: string | null): Promise<boolean> {
+async function _releaseFailedMint(sig: string): Promise<boolean> {
   const sb = (await import("@/lib/supabase")).getServiceClient();
   const { releaseFaucetClaimStrict } = await import("@/lib/faucet-rate-gate");
+  const ok = await withTimeout(releaseFaucetClaimStrict(sb, { signature: sig }), 3_000);
   const m = _pendingMints.get(sig);
   if (m) {
-    const simWallet = _simUsdcWallet(m.rateKey);
-    if (simWallet !== null) clearSimUsdcClaimInMemory(simWallet); else _faucetClaims.delete(m.rateKey);
-    if (m.claimId == null) { _pendingMints.delete(sig); return false; }
-    const ok = await withTimeout(releaseFaucetClaimStrict(sb, { id: m.claimId }), 3_000);
+    if (ok) { const simWallet = _simUsdcWallet(m.rateKey); if (simWallet !== null) clearSimUsdcClaimInMemory(simWallet); else _faucetClaims.delete(m.rateKey); }
     _pendingMints.delete(sig);
-    return ok;
   }
-  if (!walletParam) return false;
-  let wallet: PublicKey;
-  try { wallet = new PublicKey(walletParam); } catch { return false; }
-  const tx = await withTimeout(getServerConnection("confirmed").getTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }), 4_000);
-  if (!tx || tx.blockTime == null) return false;
-  const msg = tx.transaction.message;
-  const keys = "staticAccountKeys" in msg ? msg.staticAccountKeys : (msg as unknown as { accountKeys: PublicKey[] }).accountKeys;
-  if (!keys.some((k) => k.equals(wallet))) return false;
-  const signer = getDevnetMintSigner();
-  if (!signer || !keys[0]?.equals(new PublicKey(signer.publicKey()))) return false;
-  const rateKey = `${wallet.toBase58()}:usdc`;
-  const simWallet = _simUsdcWallet(rateKey);
-  if (simWallet !== null) clearSimUsdcClaimInMemory(simWallet); else _faucetClaims.delete(rateKey);
-  return withTimeout(releaseFaucetClaimStrict(sb, { wallet: wallet.toBase58(), fundType: "usdc", claimedAtOrBefore: new Date(tx.blockTime * 1000).toISOString() }), 3_000);
+  return ok;
 }
 
 export const dynamic = "force-dynamic";
@@ -209,12 +192,12 @@ export async function GET(req: NextRequest) {
     const v = st.value;
     if (!v) return NextResponse.json({ status: "unknown" }, { headers: { "Cache-Control": "no-store" } });
     if (v.err) {
+      // RC21-2: a failure seen only at processed can still be dropped and re-land, so it is "unknown" (the client keeps polling).
       const final = v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized";
+      if (!final) return NextResponse.json({ status: "unknown" }, { headers: { "Cache-Control": "no-store" } });
       let released = false;
       let releaseError = false;
-      if (final) {
-        try { released = await _releaseFailedMint(signature, req.nextUrl.searchParams.get("wallet")); } catch { releaseError = true; }
-      }
+      try { released = await _releaseFailedMint(signature); } catch { releaseError = true; }
       return NextResponse.json({ status: "failed", released, ...(releaseError ? { releaseError: true } : {}) }, { headers: { "Cache-Control": "no-store" } });
     }
     const landed = v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized";
@@ -823,7 +806,14 @@ export async function POST(req: NextRequest) {
         // SPENT (it very likely lands), never re-send, never give the claim back, never say "nothing was sent".
         releaseGateClaimOnExit = null;
         _faucetRecord(rateKey);
-        if (sig) _rememberPendingMint(sig, rateKey, gate.claimId);
+        if (sig) {
+          _rememberPendingMint(sig, rateKey, gate.claimId);
+          // RC21-1: store the signature on the claim row (durable), so check-again on any instance can release exactly this claim.
+          // Best-effort and fail closed: if the column is missing or the write fails, the claim stays held.
+          if (supabase && gate.claimId != null) {
+            try { const { recordFaucetClaimSignature } = await import("@/lib/faucet-rate-gate"); await withTimeout(recordFaucetClaimSignature(supabase, gate.claimId, sig), 2_000); } catch { /* claim stays held */ }
+          }
+        }
         return NextResponse.json(
           {
             error: "Your test USDC was sent but is not confirmed yet. Check your balance in a minute before trying again.",

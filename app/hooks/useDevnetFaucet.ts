@@ -514,7 +514,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
             await new Promise((r) => setTimeout(r, 5_000));
             if (walletAddressRef.current !== forWallet) return;
             try {
-              const chk = await fetch(`/api/faucet?signature=${encodeURIComponent(pendingSig)}&wallet=${encodeURIComponent(forWallet)}`, { signal: AbortSignal.timeout(8_000) });
+              const chk = await fetch(`/api/faucet?signature=${encodeURIComponent(pendingSig)}`, { signal: AbortSignal.timeout(8_000) });
               const j = (await chk.json().catch(() => ({}))) as { status?: string; released?: boolean };
               if (j.status === "landed") {
                 usdcAirdropPendingRef.current = true;

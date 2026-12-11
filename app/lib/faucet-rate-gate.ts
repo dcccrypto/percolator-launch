@@ -194,15 +194,30 @@ export async function releaseFaucetClaim(supabase: any, claimId: number): Promis
 }
 
 /**
- * RC19: strict release for the check-again path. Returns true only when a gate row was actually deleted; a Supabase error is thrown,
- * not swallowed, so the caller can say the claim is still held. With `claimedAtOrBefore`, only a row claimed at or before that time
- * goes (a replayed old failed signature can never free a newer claim).
+ * RC21-1: store the mint signature of a pending (202) claim on its row, so the check-again GET can release exactly this claim on any
+ * instance. Needs the nullable `signature` column (migration 20261211000000); returns false when the write fails or the column is
+ * missing, and the claim then simply stays held (no release without a stored signature).
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function releaseFaucetClaimStrict(supabase: any, where: { id: number } | { wallet: string; fundType: string; claimedAtOrBefore: string }): Promise<boolean> {
+export async function recordFaucetClaimSignature(supabase: any, claimId: number, signature: string): Promise<boolean> {
+  const { error } = await supabase.from("faucet_claims").update({ signature }).eq("id", claimId);
+  if (error) {
+    console.warn(`[faucet-gate] could not store signature (id=${claimId}): ${error.message}`);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * RC21-1: strict release for the check-again path, keyed by the mint signature stored on the row (or by id for the in-request paths).
+ * Returns true only when a gate row was actually deleted; a Supabase error (including a missing `signature` column) is thrown, not
+ * swallowed, so the caller can say the claim is still held.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function releaseFaucetClaimStrict(supabase: any, where: { id: number } | { signature: string }): Promise<boolean> {
   let q = supabase.from("faucet_claims").delete();
   if ("id" in where) q = q.eq("id", where.id);
-  else q = q.eq("wallet", where.wallet).eq("fund_type", where.fundType).lte("claimed_at", where.claimedAtOrBefore);
+  else q = q.eq("signature", where.signature);
   const { data, error } = await q.select("id");
   if (error) throw new Error(`faucet_claims release failed: ${error.message}`);
   return Array.isArray(data) && data.length > 0;
