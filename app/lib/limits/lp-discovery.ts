@@ -157,7 +157,9 @@ export async function resolveLpAccounts(
 
   const key = `${programId.toBase58()}|${slab.toBase58()}|${assetIndex}|${knownLp?.toBase58() ?? ""}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.ts < hit.ttl && (hit.v || !opts.fresh)) return hit.v;
+  const age = hit ? Date.now() - hit.ts : -1;
+  // negative age = clock stepped back: miss
+  if (hit && age >= 0 && age < hit.ttl && (hit.v || !opts.fresh)) return hit.v;
 
   const skipScan = knownLp !== null && await asset0VaultBoundTo(connection, programId, slab, knownLp);
 
