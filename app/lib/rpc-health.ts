@@ -43,6 +43,26 @@ export function rpcErrorCode(bodyJson: string): number | null {
   return null;
 }
 
+/**
+ * Retry (RC8.1, outside batchRpc): one real read through our own /api/rpc route. A good answer clears the
+ * degraded bar at once; a bad one leaves it (the next batch outcome decides). Never throws.
+ */
+export async function probeRpcNow(fetchFn: typeof fetch = fetch): Promise<boolean> {
+  try {
+    const res = await fetchFn("/api/rpc", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getSlot" }),
+    });
+    const text = await res.text();
+    const ok = res.ok && rpcErrorCode(text) === null;
+    if (ok) reportRpcOutcome(true);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export const rpcHealth = {
   subscribe(l: () => void): () => void {
     listeners.add(l);

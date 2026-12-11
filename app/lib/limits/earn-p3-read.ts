@@ -7,6 +7,7 @@ import { PublicKey, type Connection } from "@solana/web3.js";
 import { decodeLpVaultRegistryBound, decodeLpVaultRegistryDomain, decodeLpVaultRegistryShares, decodeMarketEngineView, decodeResolvedMarket, decodeTerminalBacking, decodeVaultLpState } from "./decode";
 import { deriveLpVaultRegistryPda, deriveVaultLpState } from "./p3-ix";
 import { harvestableFeeAtoms } from "./vault-tranche";
+import { earnMarketLayout } from "./earn-market-layout";
 import type { EarnP3Context } from "./earn-ixs";
 import { isDevnetV21Enabled } from "@/lib/v21/flag";
 import { deriveVaultLpExt } from "@/lib/v21/sdk";
@@ -28,6 +29,7 @@ export async function readEarnP3Context(connection: Connection, programId: Publi
     const dom = decodeLpVaultRegistryDomain(rd);
     const tb = dom !== null ? decodeTerminalBacking(md, dom) : null;
     return {
+      marketLayout: earnMarketLayout(md),
       terminalFlat: !!rm && rm.mode === 1 && rm.materializedPortfolioCount === 0n && rm.cTot === 0n,
       terminalResidual: tb ? tb.residual : null,
       bound: decodeLpVaultRegistryBound(rd),

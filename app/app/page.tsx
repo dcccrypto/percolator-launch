@@ -10,6 +10,7 @@ import { ADMIN_BURN_COPY } from "@/lib/admin-burn-text";
 import { TrendingTokensRail } from "@/components/landing/TrendingTokensRail";
 import { InfoTabs } from "@/components/waitlist/InfoTabs";
 import { GradientText } from "@/components/ui/GradientText";
+import { getNetwork } from "@/lib/config";
 
 const ARROW = (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
@@ -30,8 +31,8 @@ const PROOF_POINTS = [
   },
   {
     index: "03",
-    title: "Launch in about a minute",
-    body: "Open a perpetual market for any Solana token with an active DEX pool. No listing committee, no gatekeeper.",
+    title: "Launch a market yourself",
+    body: "Open a leveraged market for any Solana token that has an active trading pool. No listing committee, no gatekeeper.",
   },
   {
     index: "04",
@@ -49,12 +50,12 @@ const HOW_IT_WORKS = [
   {
     step: "02",
     title: "Pick a market",
-    body: "Trade any live market, or launch your own for a Solana token with an active DEX pool.",
+    body: "Trade any live market, launch your own for a Solana token that already trades on a Solana exchange, or deposit into a market's Earn vault for a share of its trading fees.",
   },
   {
     step: "03",
     title: "Go long or short",
-    body: `Real oracle pricing, transparent liquidation math, up to ${MAX_LEVERAGE_X}x leverage.`,
+    body: `Real market prices, open liquidation rules, up to ${MAX_LEVERAGE_X}x leverage.`,
   },
 ];
 
@@ -65,7 +66,8 @@ export default function Home() {
       <section className="mx-auto flex min-h-[min(calc(72dvh-3.5rem),32rem)] max-w-[1100px] flex-col justify-center px-6 py-20 sm:px-8">
         <div className="reveal-up">
           <div className="mb-5 text-[11px] font-medium uppercase tracking-[0.25em] text-[var(--accent-text)]">
-            // solana devnet
+            {/* Council r2 I: network-gated. */}
+            {getNetwork() === "devnet" ? "// solana devnet" : "// solana"}
           </div>
         </div>
 
@@ -80,7 +82,7 @@ export default function Home() {
               fontWeight: 600,
             }}
           >
-            Perps on Solana tokens;{" "}
+            Trade Solana tokens with leverage;{" "}
             <br className="hidden sm:inline xl:hidden" />
             <GradientText variant="headline">before anyone else</GradientText>
             .
@@ -89,27 +91,45 @@ export default function Home() {
 
         <div className="reveal-up" style={{ animationDelay: "0.12s" }}>
           <p className="mt-6 max-w-[52ch] text-[15px] sm:max-w-[78ch] leading-relaxed text-[var(--text-secondary)]">
-            Any Solana token with an active DEX pool can have a leveraged market in about a minute. Trade it
-            long or short, or deposit into its Earn vault for a share of its trading fees. This is devnet:
-            everything runs on free test funds.
+            {/* ux-1209 F11: one sentence of value, what you can do here. */}
+            Go long or short on any Solana token that already trades on a Solana exchange, with up to {MAX_LEVERAGE_X}x leverage, or
+            launch its market yourself.
           </p>
         </div>
 
         <div className="reveal-up" style={{ animationDelay: "0.18s" }}>
           <div className="mt-10 flex flex-wrap items-center gap-6">
-            <ButtonLink href="/markets" variant="primary" size="lg" iconRight={ARROW}>
-              Start trading
+            {/* ux-1209 F11: /trade opens the default live market directly (app/trade/page.tsx), one click and one
+                decision fewer than the list. */}
+            <ButtonLink href="/trade" variant="primary" size="lg" iconRight={ARROW}>
+              {/* Short on phones: the long label overflowed a 390 px screen. */}
+              {getNetwork() === "devnet" ? (
+                <>
+                  <span className="sm:hidden">Start trading free</span>
+                  <span className="hidden sm:inline">Start trading with free test funds</span>
+                </>
+              ) : (
+                "Start trading"
+              )}
             </ButtonLink>
             <Link
               href="/create"
               className="group inline-flex items-center gap-1.5 rounded-sm py-1.5 text-[12px] font-semibold uppercase tracking-[0.1em] text-[var(--text-secondary)] transition-colors duration-150 hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
             >
-              Launch a market in 60s
+              Launch a market
               <span aria-hidden="true" className="transition-transform duration-150 group-hover:translate-x-0.5">
                 {ARROW}
               </span>
             </Link>
           </div>
+          {/* Council ux1209-4038 r1 #8: only on devnet; names the SOL a first trade also needs; does not call this run
+              the owner's later whitelisted stage. */}
+          {getNetwork() === "devnet" && (
+            <p data-testid="landing-devnet-line" className="mt-5 max-w-[60ch] text-[12px] leading-relaxed text-[var(--text-secondary)]">
+              Devnet: free test USDC in one click, plus a little devnet SOL for network fees (the app shows you where to
+              get it). Nothing here is real money.
+            </p>
+          )}
         </div>
       </section>
 
@@ -220,7 +240,7 @@ export default function Home() {
         <ScrollReveal delay={0.15}>
           <div className="mt-14 flex flex-col items-start gap-4 border-t border-[var(--border)] pt-8 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-[13px] text-[var(--text-secondary)]">
-              Browse every live market, or launch one for a token that doesn&apos;t have a perp yet.
+              Browse every live market, or launch one for a token that doesn&apos;t have one yet.
             </p>
             <div className="flex shrink-0 items-center gap-4">
               <ButtonLink href="/markets" variant="secondary" size="md">

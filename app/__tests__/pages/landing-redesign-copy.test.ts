@@ -13,7 +13,7 @@ describe("landing redesign copy (v2.2 branch)", () => {
     expect(src).not.toMatch(/devnet v2 · solana/);
   });
   it("leads with listing, not the old no-rug headline", () => {
-    expect(src).toContain("Perps on Solana tokens;");
+    expect(src).toContain("Trade Solana tokens with leverage;");
     expect(src).not.toMatch(/can&apos;t rug you/);
   });
   it("keeps the scoped admin-burn card and makes no Pyth or mainnet claim", () => {

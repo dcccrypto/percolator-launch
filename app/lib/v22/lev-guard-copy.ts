@@ -102,7 +102,7 @@ export function levGuardTicketClosed(
  */
 export const SPOT_GATE_COPY = {
   /** 162 */
-  proofMissing: "Opening is paused on this market: its reference pool could not be checked. Closing still works.",
+  proofMissing: "Opening is paused on this market: its reference pool could not be checked, or its trading fee is below the 0.3% the check needs. Closing still works.",
   /** 162 on a user close (or a close we would not send without the proof). Only shown once no further retry will happen; never "closing still works". */
   proofMissingClose: "Couldn't check this close against the market's reference pool. Please retry in a moment.",
   /** 104 on a close, band market without a pin. The close was refused, not queued. */

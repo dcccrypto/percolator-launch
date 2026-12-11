@@ -5,7 +5,7 @@
  */
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { P2_ERR, P3_ERR } from "./constants";
-import { PRICE_CATCHING_UP } from "./price-stall";
+import { PRICE_CATCHING_UP, PRICE_UNKNOWN } from "./price-stall";
 
 /** C1: EngineStale (19) on a trade or close: the market moved on between the check and the send. Not the withdraw advice. */
 export const TRADE_PRICES_MOVED_MESSAGE = "Prices moved on while sending; nothing was sent. Try again.";
@@ -178,6 +178,7 @@ export const COPY = {
   earnPlanBlocked: {
     "registry-invalid": "This Earn vault isn't set up correctly, so Earn deposits and withdrawals can't go through. Report this market.",
     "vault-lp-unreadable": "This Earn vault's details couldn't be read. Retry in a moment.",
+    "market-layout-retired": "This Earn vault's market uses an old account layout the current program can't read, so Earn deposits and withdrawals can't go through until the market is migrated. Nothing was sent.",
   } as const,
 } as const;
 
@@ -276,6 +277,7 @@ export const TICKET_COPY = {
   // C2 (feature check 2026-10-18): both "behind" rows and the header status line read the ONE catching-up copy (lib/limits/price-stall.ts).
   catchingUp: { ...PRICE_CATCHING_UP },
   waitingPrice: { ...PRICE_CATCHING_UP },
+  priceUnknown: { ...PRICE_UNKNOWN },
   sidePaused: {
     title: (sides: string) => `New ${sides} paused`,
     body: (sides: string, side: string, others: string) =>

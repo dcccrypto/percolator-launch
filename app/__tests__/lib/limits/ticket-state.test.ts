@@ -43,8 +43,10 @@ describe("deriveTicketState: the §3.3 priority table", () => {
     const rows: Array<[Partial<TicketStateInput>, string, string, string, string]> = [
       [{ marketResolved: true }, "settled", "Market settled", "info", "This market has settled. Close any position and withdraw; there's nothing else to do."],
       [{ adlReduceOnly: true }, "close-only", "Close-only for now", "paused", "Close-only for now after a liquidation. Closing works normally. New positions reopen once the positions on one side have closed, which depends on those traders and can take a while."],
-      [{ engineStale: true }, "catching-up", "Waiting for prices…", "wait", "The market is catching up with the latest prices. New positions wait until it has."],
-      [{ waitingForPrice: true }, "waiting-price", "Waiting for prices…", "wait", "The market is catching up with the latest prices. New positions wait until it has."],
+      [{ engineStale: true }, "catching-up", "Waiting for prices…", "wait", "This market is catching up with the latest prices. New positions unlock once it has."],
+      [{ waitingForPrice: true, priceAgeSecs: 20 }, "waiting-price", "Waiting for prices…", "wait", "This market is catching up with the latest prices. New positions unlock once it has."],
+      // RC8.3: price could not be read (no age, engine not behind) -> never "no need to refresh".
+      [{ waitingForPrice: true, priceAgeSecs: null }, "price-unknown", "Price unavailable", "wait", "We can't read this market's price right now, so new positions are on hold. This page keeps checking by itself and opens up as soon as a price arrives; if nothing ever updates this market's price, it stays on hold. Nothing was sent."],
       [{ openingPaused: true }, "both-paused", "Opening paused", "paused", "New positions are paused right now. Closing works normally."],
       [{ sameOwner: true }, "same-owner", "Close-only for this wallet", "paused", "You created this market, so this wallet can only close positions here. Use another wallet to trade it."],
       [{ feeOverMax: true, feeSuggested: "2.5 SOL" }, "fee-over-max", "Reduce size", "error", "This size costs more than the market's maximum fee. Try 2.5 SOL."],
@@ -135,7 +137,8 @@ describe("deriveTicketState: the §3.3 priority table", () => {
       [{ marketResolved: true }, "Market settled"],
       [{ adlReduceOnly: true }, "Close-only for now"],
       [{ engineStale: true }, "Waiting for prices…"],
-      [{ waitingForPrice: true }, "Waiting for prices…"],
+      [{ waitingForPrice: true, priceAgeSecs: 20 }, "Waiting for prices…"],
+      [{ waitingForPrice: true }, "Price unavailable"],
       [{ sidePaused: { long: true, short: false } }, "New longs paused"],
       [{ openingPaused: true }, "Opening paused"],
       [{ sameOwner: true }, "Close-only for this wallet"],
@@ -154,7 +157,7 @@ describe("deriveTicketState: the §3.3 priority table", () => {
 
   it("first match wins: settled > close-only > catching up > price > side paused > same-owner > balance > fee", () => {
     const all = base({
-      marketResolved: true, adlReduceOnly: true, engineStale: true, waitingForPrice: true,
+      marketResolved: true, adlReduceOnly: true, engineStale: true, waitingForPrice: true, priceAgeSecs: 20,
       sidePaused: { long: true, short: false }, sameOwner: true, exceedsBalance: true, feeOverMax: true,
     });
     const order = ["settled", "close-only", "catching-up", "waiting-price", "side-paused", "same-owner", "exceeds-balance", "fee-over-max", "ok"];
