@@ -119,7 +119,7 @@ describe("WalletPage", () => {
     privyAvailable = false;
     render(<WalletPage />, { wrapper: PrivyStateProvider });
     expect(screen.getByText(/Email and embedded wallets aren.t available on this site/i)).toBeTruthy();
-    expect(screen.getByTestId("wallet-no-embedded").textContent).toMatch(/Phantom or Solflare/);
+    expect(screen.getByTestId("wallet-no-embedded").textContent).toMatch(/Phantom, Solflare or Backpack/);
     expect(screen.queryByText(/NEXT_PUBLIC_PRIVY_APP_ID/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Export key/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /Add funds/i })).toBeNull();
