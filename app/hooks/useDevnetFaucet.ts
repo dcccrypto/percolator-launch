@@ -3,11 +3,12 @@
  * PERC-808: Decoupled from SlabProvider — can run on any page (global placement)
  *
  * Manages a multi-step faucet flow for devnet:
- *   Step 1: Airdrop SOL (via Solana devnet requestAirdrop)
+ *   Step 1: SOL from the server faucet wallet (/api/faucet), else the public devnet requestAirdrop (which now answers
+ *           410 'faucet closed': the modal then points at faucet.solana.com)
  *   Step 2: Airdrop USDC (via /api/faucet mint endpoint)
  *   Step 3: Account setup + user-chosen starter deposit (order ticket "Start Trading")
  *
- * Target: wallet connect → trading in <60 seconds.
+ * Goal: wallet connect -> funded and trading with as few steps as possible.
  * Rate limit: 1 claim per wallet per 24h (enforced server-side).
  *
  * PERC-808: Threshold raised to 1,000 USDC so users with small leftover
@@ -20,11 +21,12 @@ import { errorText } from "@/lib/error-text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Connection, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
 import { firstTradeMinSolLamports } from "@/lib/first-trade-sol";
+import { reportRpcOutcome } from "@/lib/rpc-health";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { useWalletCompat, useConnectionCompat } from "@/hooks/useWalletCompat";
 import { getConfig } from "@/lib/config";
 import { invalidateWalletBalance } from "@/lib/wallet-balance-invalidation";
-import { keepAppMessage, plainMessage } from "@/lib/limits/user-message";
+import { FAUCET_TIMEOUT_COPY, solAirdropFailureCopy } from "@/lib/devnet-faucet-ux";
 import { shortRateLimitMessage } from "@/lib/faucet-429";
 import { usePortfolio, isOpenPosition } from "@/hooks/usePortfolio";
 
@@ -63,6 +65,8 @@ export interface DevnetFaucetState {
   fundAll: () => Promise<void>;
   /** Refresh balances */
   refreshBalances: () => Promise<void>;
+  /** The SOL balance is still unread BALANCE_UNKNOWN_OPEN_MS after connect (reads throttled or hung). */
+  balancesUnknown: boolean;
 }
 
 const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
@@ -71,8 +75,31 @@ const USDC_THRESHOLD = 1_000_000_000n; // 1,000 USDC (6 decimals) — PERC-808
  *  then the send has landed or never will. */
 const SOL_SERVER_PENDING_MS = 120_000;
 const DISMISSED_KEY = "percolator:faucet-dismissed";
+/** Council ux1209-4038 r2 E: the balance read failed (throttled / exhausted RPC). */
+export const BALANCE_READ_FAILED_COPY =
+  "Couldn't reach Solana to read your balance just now (network trouble). This window checks again by itself.";
+/** RC9: the server answers inside its 22 s route deadline (+ a 3 s status look; maxDuration 30); the client gives up after this. */
+export const FAUCET_CLIENT_TIMEOUT_MS = 28_000;
+export { FAUCET_TIMEOUT_COPY };
+
+/** fetch with a deadline: aborts the request and rejects with FAUCET_TIMEOUT_COPY (never an endless spinner). */
+async function faucetFetch(input: string, init: RequestInit): Promise<Response> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), FAUCET_CLIENT_TIMEOUT_MS);
+  try {
+    return await fetch(input, { ...init, signal: ctl.signal });
+  } catch (e) {
+    if (ctl.signal.aborted) throw new Error(FAUCET_TIMEOUT_COPY);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The modal opens on its own only below this wallet USDC balance (a funded wallet is not nagged). */
 export const FUND_MODAL_NAG_USDC = 100;
+/** RC6 #1: a fresh wallet whose balances are still unknown this long after connect gets the modal anyway ("—" + Check again). */
+export const BALANCE_UNKNOWN_OPEN_MS = 5_000;
 
 // v22dev 10a: the browser-side Helius airdrop (PERC-808) is gone. It built `devnet.helius-rpc.com/?api-key=` from
 // NEXT_PUBLIC_HELIUS_API_KEY, i.e. a provider key in the browser (the build guard strips that variable, so it was dead
@@ -110,6 +137,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
   const [nextClaimAt, setNextClaimAt] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(true); // default true to avoid flash
   const [checked, setChecked] = useState(false);
+  const [balanceWaitedOut, setBalanceWaitedOut] = useState(false);
   // This modal funded the wallet this session. Once the balances pass the thresholds the modal
   // used to vanish on its own: no dismissal was saved (it reopened over the trade page as soon as a
   // deposit took the wallet under 1,000 USDC, offering a claim the 24h gate refuses) and its
@@ -172,6 +200,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
   // gated on `!checked`, so wallet B's balances were never (re-)fetched.
   useEffect(() => {
     setChecked(false);
+    setBalanceWaitedOut(false);
     setFundedHere(false);
     setSolDone(false);
     setUsdcDone(false);
@@ -202,10 +231,25 @@ export function useDevnetFaucet(): DevnetFaucetState {
       if (bal >= solThreshold) {
         solAirdropPendingRef.current = false;
         solServerPendingRef.current = null;
+        // Council ux1209-4038 r1 #7: SOL arrived (e.g. from the web faucet): the SOL step's failure line is over.
+        const solMsg = solErrorRef.current;
+        if (solMsg) {
+          solErrorRef.current = null;
+          setError((e) => (e === solMsg ? null : e));
+        }
       }
       setSolDone(bal >= solThreshold || solAirdropPendingRef.current);
-    } catch {
-      // non-fatal
+      // A read that works again ends the "couldn't read" line below.
+      setError((e) => (e === BALANCE_READ_FAILED_COPY ? solErrorRef.current : e));
+    } catch (e) {
+      // Council ux1209-4038 r2 E / r3 #1: still non-fatal (the modal is not forced open over a possible open position on
+      // a hiccup), but no longer silent. The page-wide "Reconnecting to Solana…" bar (lib/rpc-health.ts) is told, so a
+      // fresh wallet on a throttled RPC sees a network line even with no modal; inside an open modal the plain line
+      // below shows. It never replaces another step's message (e.g. a USDC error).
+      if (stale()) return;
+      const raw = errorText(e);
+      reportRpcOutcome(false, /429|rate.?limit|too many|max usage/i.test(raw) ? -32005 : null);
+      setError((cur) => (cur === null || cur === solErrorRef.current || cur === BALANCE_READ_FAILED_COPY ? BALANCE_READ_FAILED_COPY : cur));
     }
 
     if (usdcMintPk) {
@@ -269,6 +313,18 @@ export function useDevnetFaucet(): DevnetFaucetState {
     };
   }, [connected, publicKey, isDevnet, checked, dismissed, refreshBalances]);
 
+  // RC6 #1: never wait without an action. The first balance read can 429 or hang on a free RPC; once it has been
+  // pending BALANCE_UNKNOWN_OPEN_MS the modal opens with "—" and a Check again button instead of nothing.
+  useEffect(() => {
+    if (!connected || !publicKey || !isDevnet || !checked || dismissed || solBalance !== null) {
+      if (solBalance !== null) setBalanceWaitedOut(false);
+      return;
+    }
+    const t = setTimeout(() => setBalanceWaitedOut(true), BALANCE_UNKNOWN_OPEN_MS);
+    return () => clearTimeout(t);
+  }, [connected, publicKey, isDevnet, checked, dismissed, solBalance]);
+  const balancesUnknown = solBalance === null && balanceWaitedOut;
+
   // PERC-808: Show when SOL is below a first trade's need (rent + fees, lib/first-trade-sol.ts) OR the wallet is (nearly) out of USDC (no longer gated on userAccount).
   // Council GO1106-UX nit (Trader): "The Fund Your Account modal pops on every trade page and on /portfolio for a
   // wallet that already holds ~495 USDC and has market accounts." It reopened below 1,000 USDC, so any wallet that had
@@ -279,8 +335,9 @@ export function useDevnetFaucet(): DevnetFaucetState {
     !!publicKey &&
     !dismissed &&
     checked &&
-    solBalance !== null &&
-    (fundedHere || solBalance * LAMPORTS_PER_SOL < firstTradeMinSolLamports() || (usdcBalance !== null && usdcBalance < FUND_MODAL_NAG_USDC));
+    (balancesUnknown ||
+      (solBalance !== null &&
+        (fundedHere || solBalance * LAMPORTS_PER_SOL < firstTradeMinSolLamports() || (usdcBalance !== null && usdcBalance < FUND_MODAL_NAG_USDC))));
 
   // R10: the modal must never open over a wallet's open position: it covered the dock Close button and
   // swallowed its clicks (it reopened on every page load while wallet USDC stayed low). The scan is the
@@ -293,9 +350,10 @@ export function useDevnetFaucet(): DevnetFaucetState {
     // flips has not started the scan yet and must not read as "no positions".
     setPortfolioArmed(wantsFunding);
   }, [wantsFunding]);
+  // With the balances unknown (RC6) the scan is on the same throttled RPC: do not wait for it, but a position it did find still keeps the modal closed.
   const positionsKnown = wantsFunding && portfolioArmed && !portfolio.loading && portfolio.error === null;
   const hasOpenPosition = portfolio.positions.some(isOpenPosition);
-  const shouldShow = wantsFunding && positionsKnown && !hasOpenPosition;
+  const shouldShow = wantsFunding && (positionsKnown || balancesUnknown) && !hasOpenPosition;
 
   const dismiss = useCallback(() => {
     setDismissed(true);
@@ -337,7 +395,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
       let sig: string | null = null;
       let pendingMsg: string | null = null;
       try {
-        const resp = await fetch("/api/faucet", {
+        const resp = await faucetFetch("/api/faucet", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ wallet: forWallet, type: "sol" }),
@@ -349,8 +407,10 @@ export function useDevnetFaucet(): DevnetFaucetState {
         // failure read "SOL airdrop failed" while this one was landing (as /faucet's sol_pending).
         else if (resp.status === 503 && data.pending === true)
           pendingMsg = data.error ?? "Your test SOL is on its way but not confirmed yet. Check your balance in a minute before trying again.";
-      } catch {
+      } catch (e) {
         sig = null;
+        // The server may have sent it after the client gave up: no second airdrop, say so and re-read the balance.
+        if (e instanceof Error && e.message === FAUCET_TIMEOUT_COPY) pendingMsg = FAUCET_TIMEOUT_COPY;
       }
       if (stale()) return;
       if (pendingMsg) {
@@ -365,10 +425,11 @@ export function useDevnetFaucet(): DevnetFaucetState {
       // Fallback: Solana devnet faucet
       if (!sig) {
         const fallbackConn = getAirdropConnection();
-        sig = await fallbackConn.requestAirdrop(
-          publicKey,
-          2 * LAMPORTS_PER_SOL,
-        );
+        let airdropTimer: ReturnType<typeof setTimeout> | undefined;
+        sig = await Promise.race([
+          fallbackConn.requestAirdrop(publicKey, 2 * LAMPORTS_PER_SOL),
+          new Promise<never>((_, rej) => { airdropTimer = setTimeout(() => rej(new Error(FAUCET_TIMEOUT_COPY)), FAUCET_CLIENT_TIMEOUT_MS); }),
+        ]).finally(() => clearTimeout(airdropTimer));
         let confirmed = false;
         const start = Date.now();
         while (Date.now() - start < 60_000) {
@@ -395,7 +456,8 @@ export function useDevnetFaucet(): DevnetFaucetState {
     } catch (e) {
       if (stale()) return;
       lastOpFailedRef.current = true;
-      const msg = plainMessage(e, { surface: "faucet" }, (raw) => keepAppMessage(raw) === raw ? raw : "SOL airdrop failed — devnet may be rate-limiting. Try the Solana Faucet.");
+      // ux-1209 F1: the public faucet answers 410 "closed" to everyone now; never show its raw JSON.
+      const msg = solAirdropFailureCopy(e).message;
       solErrorRef.current = msg;
       setError(msg);
     } finally {
@@ -411,7 +473,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
     setError(null);
     lastOpFailedRef.current = false;
     try {
-      const resp = await fetch("/api/faucet", {
+      const resp = await faucetFetch("/api/faucet", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ wallet: forWallet, type: "usdc" }),
@@ -440,6 +502,44 @@ export function useDevnetFaucet(): DevnetFaucetState {
       }
       if (!resp.ok) {
         throw new Error(data.error ?? "USDC airdrop failed");
+      }
+      // RC9: the server sent the mint but ran out of time confirming it (202 pending): not "done" yet, and no second claim.
+      if (data.pending === true) {
+        // RC12: a way forward: look the transfer up by its signature a few times (read-only GET, bounded, spaced for the free RPC).
+        const pendingSig = (data as { signature?: string }).signature;
+        let mintFailed = false;
+        let claimReleased = false;
+        if (pendingSig) {
+          for (let i = 0; i < 4; i++) {
+            await new Promise((r) => setTimeout(r, 5_000));
+            if (walletAddressRef.current !== forWallet) return;
+            try {
+              const chk = await fetch(`/api/faucet?signature=${encodeURIComponent(pendingSig)}`, { signal: AbortSignal.timeout(8_000) });
+              const j = (await chk.json().catch(() => ({}))) as { status?: string; released?: boolean };
+              if (j.status === "landed") {
+                usdcAirdropPendingRef.current = true;
+                setUsdcDone(true);
+                setFundedHere(true);
+                invalidateWalletBalance();
+                await refreshBalances();
+                return;
+              }
+              if (j.status === "failed") { mintFailed = true; claimReleased = j.released === true; break; }
+            } catch { /* keep looking */ }
+          }
+        }
+        lastOpFailedRef.current = true;
+        if (mintFailed) {
+          // RC19: "claim again" only when the server says the DB claim was actually released.
+          setError(claimReleased
+            ? "The mint failed on chain; nothing arrived. You can claim again now."
+            : "The mint failed on chain; nothing arrived. We couldn't confirm your daily claim was freed: try claiming again, and if it's refused, try again tomorrow.");
+          void refreshBalances();
+          return;
+        }
+        setError(data.error ?? "Your test USDC was sent but is not confirmed yet. Check your balance in a minute before trying again.");
+        void refreshBalances();
+        return;
       }
       usdcAirdropPendingRef.current = true;
       setUsdcDone(true);
@@ -509,6 +609,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
     airdropUsdc,
     fundAll,
     refreshBalances,
+    balancesUnknown,
   };
 }
 

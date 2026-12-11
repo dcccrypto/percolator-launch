@@ -83,21 +83,37 @@ function isUrl(s: string): boolean {
 
 async function fetchJupiterPrice(
   ca: string,
+  onFail: () => void = () => {},
 ): Promise<{ price: number; symbol: string | null } | null> {
   // Jupiter Price API v3 (lib/jupiter-price.ts). v3 carries no symbol; DexScreener supplies it.
-  const price = await fetchJupiterUsdPrice(ca);
+  // RC8.5: an HTTP error or a throw is a failed source (503 below); a clean answer without this mint is just "no price".
+  const tracked: typeof fetch = async (input, init) => {
+    try {
+      const r = await fetch(input, init);
+      // A 404 is the host saying "nothing for this mint", not a failed source (as an empty DexScreener answer).
+      if (!r.ok && r.status !== 404) onFail();
+      // RC9 (council r2 #8): a 200 whose body is not JSON is a failed source too (503), not "no price" (404).
+      else if (r.ok) { try { await r.clone().json(); } catch { onFail(); } }
+      return r;
+    } catch (e) {
+      onFail();
+      throw e;
+    }
+  };
+  const price = await fetchJupiterUsdPrice(ca, tracked);
   return price === null ? null : { price, symbol: null };
 }
 
 async function fetchDexScreenerInfo(
   ca: string,
+  onFail: () => void = () => {},
 ): Promise<{ price: number; symbol: string | null; candidates: string[]; priceByPair: Record<string, number> } | null> {
   try {
     const resp = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${ca}`, {
       signal: AbortSignal.timeout(6000),
       headers: { "User-Agent": "percolator/1.0" },
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) { onFail(); return null; }
     const json = await resp.json();
     const pairs = json.pairs as Array<{
       priceUsd?: string;
@@ -139,15 +155,18 @@ async function fetchDexScreenerInfo(
     }
     return { price, symbol: best.baseToken?.symbol ?? null, candidates, priceByPair };
   } catch {
+    onFail();
     return null;
   }
 }
 
 function fetchOracleSources(ca: string) {
+  // ux-1209 (council r3 #2) + RC8.5: the third element says whether ANY price source request itself failed.
+  let sourceFailed = false;
   return Promise.all([
-    fetchJupiterPrice(ca),
-    fetchDexScreenerInfo(ca),
-  ] as const);
+    fetchJupiterPrice(ca, () => { sourceFailed = true; }),
+    fetchDexScreenerInfo(ca, () => { sourceFailed = true; }),
+  ] as const).then(([jup, dex]) => [jup, dex, sourceFailed] as const);
 }
 
 // ---------------------------------------------------------------------------
@@ -238,7 +257,7 @@ export async function GET(
     inFlight.set(ca, sourceLookup);
   }
 
-  const [jupResult, dexResult] = await sourceLookup;
+  const [jupResult, dexResult, dexLookupFailed] = await sourceLookup;
   // Best price: prefer DexScreener for memecoins, Jupiter as fallback
   const priceSource = dexResult ?? jupResult;
   const registeredPrice = registered ? dexResult?.priceByPair[registered.pool] : undefined;
@@ -314,6 +333,15 @@ export async function GET(
     );
   }
 
+  // ux-1209 (council r3 #2): Jupiter priced the token but the pool source errored, so "no pool / admin" is not known.
+  // Never answer (or cache) it: 503, no-store, so the wizard says "couldn't check" and the next call re-asks.
+  if (!registered && !bestPool && dexLookupFailed) {
+    return NextResponse.json(
+      { error: "Couldn't reach the price sources right now" },
+      { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } },
+    );
+  }
+
   if (jupResult || dexResult) {
     // PERC-470: hyperp (keeper-priced on devnet) when the keeper can price a DEX pool
     const hasPool = !!bestPool;
@@ -328,6 +356,13 @@ export async function GET(
       ...(poolBlockedReason ? { poolBlockedReason } : {}),
       oracleMode: hasPool ? "hyperp" : "admin",
     };
+  } else if (dexLookupFailed) {
+    // ux-1209 (council r3 #2): the pool source itself failed (HTTP error / timeout), so "no price feed" is not known.
+    // 503 = "couldn't check, retry" in the wizard; a 404 below means DexScreener answered and there is nothing.
+    return NextResponse.json(
+      { error: "Couldn't reach the price sources right now" },
+      { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } },
+    );
   } else {
     // No price found anywhere
     return NextResponse.json(

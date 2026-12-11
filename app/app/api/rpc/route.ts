@@ -700,7 +700,7 @@ export async function POST(req: NextRequest) {
   if (await isRateLimited(req, rpcCallCost(body))) {
     return NextResponse.json(
       { jsonrpc: "2.0", error: { code: -32005, message: "Rate limit exceeded" }, id: null },
-      { status: 429 }
+      { status: 429, headers: { "Retry-After": "2" } }
     );
   }
 
@@ -762,7 +762,7 @@ export async function POST(req: NextRequest) {
       });
 
       const allRateLimited = results.length > 0 && results.every(isRateLimitedResult);
-      return NextResponse.json(results, { status: allRateLimited ? 429 : 200 });
+      return NextResponse.json(results, { status: allRateLimited ? 429 : 200, ...(allRateLimited ? { headers: { "Retry-After": "5" } } : {}) });
     }
 
     // --- Single request handling ---
@@ -776,7 +776,7 @@ export async function POST(req: NextRequest) {
     // JSON-RPC errors are application-level, not transport-level — always return HTTP 200.
     // Returning 400 for RPC errors breaks @solana/web3.js which treats non-2xx as network failures.
     // The one exception is a real rate limit from every upstream: HTTP 429, which web3.js handles as such (back-off).
-    return NextResponse.json(result, { status: isRateLimitedResult(result) ? 429 : 200 });
+    return NextResponse.json(result, { status: isRateLimitedResult(result) ? 429 : 200, ...(isRateLimitedResult(result) ? { headers: { "Retry-After": "5" } } : {}) });
   } catch (error) {
     console.error("[/api/rpc] Error:", safeErrorText(error));
     return NextResponse.json(

@@ -8,6 +8,8 @@ import { ConnectButton } from "@/components/wallet/ConnectButtonLazy";
 import { CreateMarketWizard } from "@/components/create/CreateMarketWizard";
 import { computeCreateMarketSolCost } from "@/components/create/CostEstimate";
 import { p3WizardEnabled } from "@/lib/limits/flags";
+import { WIZARD_PREFLIGHT } from "@/lib/wizard-copy";
+import { getNetwork } from "@/lib/config";
 import { ScrollReveal } from "@/components/ui/ScrollReveal";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 
@@ -72,14 +74,14 @@ function CreatePageInner() {
               <span className="font-normal text-[var(--text)]">Launch a </span>Market
             </h1>
             <p className="mt-2 text-[13px] text-[var(--text-secondary)]">
-              Deploy a perpetual futures market in ~60 seconds.
+              Deploy a perpetual futures market for any Solana token with a live DEX pool.
             </p>
             {/* Same estimate the wizard's "Need ~N SOL" launch gate checks. */}
             <div
               className="mt-2 text-[11px] text-[var(--text-secondary)]"
               style={{ fontFamily: "var(--font-mono)" }}
             >
-              ≈ {computeCreateMarketSolCost({ p3: p3WizardEnabled() }).totalSolCost.toFixed(2)} SOL &middot; 1 approval &middot; about a minute
+              {WIZARD_PREFLIGHT(computeCreateMarketSolCost({ p3: p3WizardEnabled() }).totalSolCost.toFixed(2), { devnet: getNetwork() === "devnet" })}
             </div>
           </div>
         </ScrollReveal>

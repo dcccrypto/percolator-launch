@@ -61,6 +61,8 @@ export async function readSweepableCapital(p: SweepRead): Promise<bigint | null>
 export const SWEEP_COPY = {
   // useClosePosition already toasted "Position closed." for this close.
   prompt: (amount: string) => `Approve once more to move ${amount} back to your wallet.`,
-  done: (amount: string) => `${amount} is back in your wallet.`,
+  // Council ux1209-4038 r1 #6: price gain can still be settling in the account after the sweep (shown as "Claim ~x" in
+  // the ticket); say where it went so the Claim button next to this toast is not a mystery.
+  done: (amount: string) => `${amount} is back in your wallet. Any profit still settling here shows as Claim in the order ticket.`,
   kept: (amount: string) => `${amount} stays on this market. You can withdraw it any time.`,
 };

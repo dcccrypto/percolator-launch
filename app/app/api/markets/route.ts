@@ -22,6 +22,7 @@ import { isProvenIncompleteMarket, isZombieRegistryRow } from "@/lib/market-visi
 import { resolveTokenLogo } from "@/lib/token-logo";
 import { loadDiscoveredMarketRows, registerPlaygroundSlab } from "@/lib/discovered-market-rows";
 import { loadMergedMarketRows } from "@/lib/market-registry";
+import { DISCOVERY_MEMO_MAX, createLruMemo, discoveryMemoKey, isKnownGoneSlab, marketRowsStaleAt } from "@/lib/market-list-state";
 import { isPhantomOpenInterest, MIN_VAULT_FOR_OI } from "@/lib/phantom-oi";
 import { computeDisplayOiUsd } from "@/lib/oi-display";
 import { validateSymbol, validateName } from "@/lib/market-metadata-validation";
@@ -139,8 +140,31 @@ const DEVNET_ROW_TEMPLATE: Record<string, unknown> = {
   volume_24h_usd: 0,
   vault_balance: 0,
 };
+/**
+ * NEXT_PUBLIC_V22_MARKETS_JSON: a JSON array of the live markets (the lib/v22/market-meta.ts rows, { slab, symbol, ... }; { slab_address, symbol } also works; other
+ * row fields optional). Served only when nothing else is cached, so a cold start on a throttled RPC lists the
+ * markets instead of the unavailable answer. Malformed entries are dropped; a malformed value is ignored.
+ */
+function envStaticMarketRows(wrapper: string): Record<string, unknown>[] {
+  const raw = process.env.NEXT_PUBLIC_V22_MARKETS_JSON?.trim();
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    // RC8.5: the same row schema as lib/v22/market-meta.ts ("slab"); "slab_address" is accepted too.
+    return parsed
+      .filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
+      .map((r): Record<string, unknown> => ({ ...r, slab_address: typeof r.slab_address === "string" ? r.slab_address : r.slab }))
+      .filter((r) => typeof r.slab_address === "string" && typeof r.symbol === "string")
+      .map((r) => ({ program_id: wrapper, name: r.symbol, ...DEVNET_ROW_TEMPLATE, ...r }));
+  } catch {
+    return [];
+  }
+}
+
 function devnetMarketDirectoryFallback(): Record<string, unknown>[] {
-  return buildMarketDirectoryFallback(PLAYGROUND_SLAB_META, resolveDevnetProgramIds().wrapper, DEVNET_ROW_TEMPLATE);
+  const rows = buildMarketDirectoryFallback(PLAYGROUND_SLAB_META, resolveDevnetProgramIds().wrapper, DEVNET_ROW_TEMPLATE);
+  return rows.length > 0 ? rows : envStaticMarketRows(resolveDevnetProgramIds().wrapper);
 }
 
 // PLAYGROUND_SLAB_META is imported from @/lib/playground-slab-meta (shared with [slab]/route.ts)
@@ -199,6 +223,21 @@ function listable(m: { mainnet_ca?: unknown; symbol?: unknown; name?: unknown })
   return !isStablecoinPerpBlocked(typeof m.mainnet_ca === "string" ? m.mainnet_ca : null, { symbol: typeof m.symbol === "string" ? m.symbol : null, name: typeof m.name === "string" ? m.name : null });
 }
 
+/**
+ * RC6 #2: the market list must survive a rate-limited chain. The last good discovered list is kept per
+ * (program_id, search) key: a read that is slower than DISCOVERY_BUDGET_MS, or comes back empty (a 429
+ * swallowed by discovery), serves it instead of an error, and the slow read still finishes in the
+ * background and refreshes it. A recent copy (DISCOVERY_MEMO_MS) is served without reading at all.
+ */
+const DISCOVERY_MEMO_MS = 20_000;
+const DISCOVERY_BUDGET_MS = 6_000;
+const DISCOVERY_STALE_MAX_MS = 6 * 60 * 60 * 1000;
+const lastGoodDiscovery = createLruMemo<{ at: number; rows: Record<string, unknown>[] }>(DISCOVERY_MEMO_MAX);
+const discoveryMemoGet = (key: string | null) => (key === null ? undefined : lastGoodDiscovery.get(key));
+const discoveryMemoSet = (key: string | null, v: { at: number; rows: Record<string, unknown>[] }) => { if (key !== null) lastGoodDiscovery.set(key, v); };
+/** When this process loaded its static (env / directory) list: the honest "as of" for that list. */
+const STATIC_LIST_AT = Date.now();
+
 async function onChainOrStaticResponse(request: NextRequest, reason: string): Promise<NextResponse> {
   try {
     const programIdParam = request?.nextUrl?.searchParams?.get("program_id") ?? null;
@@ -207,8 +246,17 @@ async function onChainOrStaticResponse(request: NextRequest, reason: string): Pr
       request?.nextUrl?.searchParams?.get("q") ??
       null;
     const searchTrimmed = searchParam?.trim().toLowerCase() ?? null;
+    const key = discoveryMemoKey(programIdParam, searchTrimmed);
+    const now = Date.now();
+    const known = discoveryMemoGet(key);
 
-    const rows = await loadDiscoveredMarketRows({
+    let rows: Record<string, unknown>[] = [];
+    let source = "on-chain-discovery";
+    let listAsOf: number | null = null;
+    if (known && now - known.at < DISCOVERY_MEMO_MS) {
+      rows = known.rows;
+    } else {
+      const read = loadDiscoveredMarketRows({
       filter: (m) => {
         if (programIdParam && m.program_id !== programIdParam) return false;
         if (!listable(m)) return false;
@@ -223,7 +271,24 @@ async function onChainOrStaticResponse(request: NextRequest, reason: string): Pr
         const ca = String(m.mainnet_ca ?? "").toLowerCase();
         return symbol.includes(searchTrimmed) || name.includes(searchTrimmed) || slab.includes(searchTrimmed) || mint.includes(searchTrimmed) || ca.includes(searchTrimmed);
       },
-    });
+      }).then((r) => {
+        // Kept even when this request has stopped waiting: the next one is answered from it.
+        if (r.length > 0) discoveryMemoSet(key, { at: Date.now(), rows: r });
+        return r;
+      });
+      read.catch(() => {});
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const budget = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), DISCOVERY_BUDGET_MS); });
+      const got = await Promise.race([read.catch(() => [] as Record<string, unknown>[]), budget]);
+      clearTimeout(timer);
+      if (got !== null && got.length > 0) rows = got;
+      else if (known && now - known.at < DISCOVERY_STALE_MAX_MS) {
+        // RC8.4: a copy made before a close cannot show it; drop what a good read proved closed.
+        rows = known.rows.filter((r) => !isKnownGoneSlab(String(r.slab_address ?? "")));
+        source = "last-good";
+        listAsOf = known.at;
+      }
+    }
 
     if (rows.length > 0) {
       // Count markets that have a live on-chain mark price (last_price non-null + sane).
@@ -234,8 +299,8 @@ async function onChainOrStaticResponse(request: NextRequest, reason: string): Pr
       ).length;
 
       return NextResponse.json(
-        { total: rows.length, activeTotal: rows.length, marketsWithPrice, zombieCount: 0, markets: rows },
-        { headers: { "Cache-Control": "public, s-maxage=5, stale-while-revalidate=20", "X-Percolator-Data-Source": "on-chain-discovery" } },
+        { total: rows.length, activeTotal: rows.length, marketsWithPrice, zombieCount: 0, markets: rows, ...(listAsOf !== null ? { listAsOf } : {}) },
+        { headers: { "Cache-Control": "public, s-maxage=5, stale-while-revalidate=20", "X-Percolator-Data-Source": source } },
       );
     }
   } catch {
@@ -277,6 +342,7 @@ function fallbackMarketsResponse(request: NextRequest, reason: string): NextResp
 
   const filtered = rows
     .filter((m) => !BLOCKED_SLAB_ADDRESSES.has(m.slab_address as string))
+    .filter((m) => !isKnownGoneSlab(String(m.slab_address ?? "")))
     .filter((m) => !programIdParam || m.program_id === programIdParam)
     .filter(listable)
     .filter((m) => {
@@ -329,7 +395,8 @@ function fallbackMarketsResponse(request: NextRequest, reason: string): NextResp
   });
 
   return NextResponse.json(
-    { total: filtered.length, activeTotal, marketsWithPrice, zombieCount: 0, markets: limited },
+    // RC9: a static / env list is never live: it carries the time this process loaded it.
+    { total: filtered.length, activeTotal, marketsWithPrice, zombieCount: 0, markets: limited, listAsOf: STATIC_LIST_AT },
     {
       headers: {
         "Cache-Control": "public, s-maxage=5, stale-while-revalidate=20",
@@ -933,7 +1000,9 @@ export async function GET(request: NextRequest) {
     // as the "vault" column (all collateral the market holds), not as LP depth. The trade-page detail view (/api/markets/[slab]) keeps its own
     // single-market LP-portfolio lookup, which is a different figure.
 
-    return NextResponse.json({ total: sorted.length, activeTotal, marketsWithPrice, zombieCount, markets: limited }, {
+    // RC8.4: set when the rows came from the last good copy (a read that was slow, failed or cut short).
+    const listAsOf = marketRowsStaleAt(mergedRows);
+    return NextResponse.json({ total: sorted.length, activeTotal, marketsWithPrice, zombieCount, markets: limited, ...(listAsOf !== null ? { listAsOf } : {}) }, {
       headers: {
         // A newly registered market reaches other visitors within s-maxage + stale-while-revalidate
         // (+ the server memo). The creator's own browser skips both right after registering
