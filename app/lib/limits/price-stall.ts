@@ -60,6 +60,13 @@ export function derivePriceState(behind: boolean, priceAgeSecs: number | null | 
 }
 
 /** The catching-up line, shared by the header status and the ticket so the two never differ. */
+/** RC8.3: the price could not be read (no age to show, engine not behind). Says so; never "no need to refresh". */
+export const PRICE_UNKNOWN = {
+  title: "Price unavailable",
+  body: "We can't read this market's price right now, so new positions are on hold. Press Retry (top of the page) or check again in a moment. Nothing was sent.",
+  button: "Price unavailable",
+} as const;
+
 export const PRICE_CATCHING_UP = {
   title: "Catching up",
   // ux-1209 F9: what is happening and that nothing is needed from the user. No duration (market-health-p0-honesty: no

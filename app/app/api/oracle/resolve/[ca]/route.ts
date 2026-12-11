@@ -83,9 +83,22 @@ function isUrl(s: string): boolean {
 
 async function fetchJupiterPrice(
   ca: string,
+  onFail: () => void = () => {},
 ): Promise<{ price: number; symbol: string | null } | null> {
   // Jupiter Price API v3 (lib/jupiter-price.ts). v3 carries no symbol; DexScreener supplies it.
-  const price = await fetchJupiterUsdPrice(ca);
+  // RC8.5: an HTTP error or a throw is a failed source (503 below); a clean answer without this mint is just "no price".
+  const tracked: typeof fetch = async (input, init) => {
+    try {
+      const r = await fetch(input, init);
+      // A 404 is the host saying "nothing for this mint", not a failed source (as an empty DexScreener answer).
+      if (!r.ok && r.status !== 404) onFail();
+      return r;
+    } catch (e) {
+      onFail();
+      throw e;
+    }
+  };
+  const price = await fetchJupiterUsdPrice(ca, tracked);
   return price === null ? null : { price, symbol: null };
 }
 
@@ -146,12 +159,12 @@ async function fetchDexScreenerInfo(
 }
 
 function fetchOracleSources(ca: string) {
-  // ux-1209 (council r3 #2): the third element says whether the DexScreener request itself failed.
-  let dexFailed = false;
+  // ux-1209 (council r3 #2) + RC8.5: the third element says whether ANY price source request itself failed.
+  let sourceFailed = false;
   return Promise.all([
-    fetchJupiterPrice(ca),
-    fetchDexScreenerInfo(ca, () => { dexFailed = true; }),
-  ] as const).then(([jup, dex]) => [jup, dex, dexFailed] as const);
+    fetchJupiterPrice(ca, () => { sourceFailed = true; }),
+    fetchDexScreenerInfo(ca, () => { sourceFailed = true; }),
+  ] as const).then(([jup, dex]) => [jup, dex, sourceFailed] as const);
 }
 
 // ---------------------------------------------------------------------------

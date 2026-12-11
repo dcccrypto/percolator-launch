@@ -38,6 +38,13 @@ describe("GET /api/markets cold start, nothing cached, chain read 429s", () => {
     expect(r.body.markets[0].symbol).toBe("PUMP");
   });
 
+  it("RC8.5: the market-meta row schema ('slab') is served too", async () => {
+    process.env.NEXT_PUBLIC_V22_MARKETS_JSON = JSON.stringify([{ slab: SLAB, symbol: "PUMP", name: "Pump" }]);
+    const r = await get();
+    expect(r.status).toBe(200);
+    expect(r.body.markets.map((m) => m.slab_address)).toEqual([SLAB]);
+  });
+
   it("without the env list: still the unavailable answer", async () => {
     const r = await get();
     expect(r.status).toBe(503);

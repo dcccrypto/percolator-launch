@@ -22,6 +22,7 @@ import { isProvenIncompleteMarket, isZombieRegistryRow } from "@/lib/market-visi
 import { resolveTokenLogo } from "@/lib/token-logo";
 import { loadDiscoveredMarketRows, registerPlaygroundSlab } from "@/lib/discovered-market-rows";
 import { loadMergedMarketRows } from "@/lib/market-registry";
+import { isKnownGoneSlab, marketRowsStaleAt } from "@/lib/market-list-state";
 import { isPhantomOpenInterest, MIN_VAULT_FOR_OI } from "@/lib/phantom-oi";
 import { computeDisplayOiUsd } from "@/lib/oi-display";
 import { validateSymbol, validateName } from "@/lib/market-metadata-validation";
@@ -140,7 +141,7 @@ const DEVNET_ROW_TEMPLATE: Record<string, unknown> = {
   vault_balance: 0,
 };
 /**
- * NEXT_PUBLIC_V22_MARKETS_JSON: a JSON array of the live markets (each at least { slab_address, symbol }; other
+ * NEXT_PUBLIC_V22_MARKETS_JSON: a JSON array of the live markets (the lib/v22/market-meta.ts rows, { slab, symbol, ... }; { slab_address, symbol } also works; other
  * row fields optional). Served only when nothing else is cached, so a cold start on a throttled RPC lists the
  * markets instead of the unavailable answer. Malformed entries are dropped; a malformed value is ignored.
  */
@@ -150,8 +151,11 @@ function envStaticMarketRows(wrapper: string): Record<string, unknown>[] {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
+    // RC8.5: the same row schema as lib/v22/market-meta.ts ("slab"); "slab_address" is accepted too.
     return parsed
-      .filter((r): r is Record<string, unknown> => !!r && typeof r === "object" && typeof (r as Record<string, unknown>).slab_address === "string" && typeof (r as Record<string, unknown>).symbol === "string")
+      .filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
+      .map((r): Record<string, unknown> => ({ ...r, slab_address: typeof r.slab_address === "string" ? r.slab_address : r.slab }))
+      .filter((r) => typeof r.slab_address === "string" && typeof r.symbol === "string")
       .map((r) => ({ program_id: wrapper, name: r.symbol, ...DEVNET_ROW_TEMPLATE, ...r }));
   } catch {
     return [];
@@ -244,6 +248,7 @@ async function onChainOrStaticResponse(request: NextRequest, reason: string): Pr
 
     let rows: Record<string, unknown>[] = [];
     let source = "on-chain-discovery";
+    let listAsOf: number | null = null;
     if (known && now - known.at < DISCOVERY_MEMO_MS) {
       rows = known.rows;
     } else {
@@ -274,8 +279,10 @@ async function onChainOrStaticResponse(request: NextRequest, reason: string): Pr
       clearTimeout(timer);
       if (got !== null && got.length > 0) rows = got;
       else if (known && now - known.at < DISCOVERY_STALE_MAX_MS) {
-        rows = known.rows;
+        // RC8.4: a copy made before a close cannot show it; drop what a good read proved closed.
+        rows = known.rows.filter((r) => !isKnownGoneSlab(String(r.slab_address ?? "")));
         source = "last-good";
+        listAsOf = known.at;
       }
     }
 
@@ -288,7 +295,7 @@ async function onChainOrStaticResponse(request: NextRequest, reason: string): Pr
       ).length;
 
       return NextResponse.json(
-        { total: rows.length, activeTotal: rows.length, marketsWithPrice, zombieCount: 0, markets: rows },
+        { total: rows.length, activeTotal: rows.length, marketsWithPrice, zombieCount: 0, markets: rows, ...(listAsOf !== null ? { listAsOf } : {}) },
         { headers: { "Cache-Control": "public, s-maxage=5, stale-while-revalidate=20", "X-Percolator-Data-Source": source } },
       );
     }
@@ -987,7 +994,9 @@ export async function GET(request: NextRequest) {
     // as the "vault" column (all collateral the market holds), not as LP depth. The trade-page detail view (/api/markets/[slab]) keeps its own
     // single-market LP-portfolio lookup, which is a different figure.
 
-    return NextResponse.json({ total: sorted.length, activeTotal, marketsWithPrice, zombieCount, markets: limited }, {
+    // RC8.4: set when the rows came from the last good copy (a read that was slow, failed or cut short).
+    const listAsOf = marketRowsStaleAt(mergedRows);
+    return NextResponse.json({ total: sorted.length, activeTotal, marketsWithPrice, zombieCount, markets: limited, ...(listAsOf !== null ? { listAsOf } : {}) }, {
       headers: {
         // A newly registered market reaches other visitors within s-maxage + stale-while-revalidate
         // (+ the server memo). The creator's own browser skips both right after registering

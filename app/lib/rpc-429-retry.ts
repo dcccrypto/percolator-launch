@@ -25,7 +25,7 @@ function retryAfterHintMs(e: unknown): number {
 
 export async function withRateLimitRetry<T>(
   fn: () => Promise<T>,
-  opts: { attempts?: number; baseMs?: number; maxWaitMs?: number } = {},
+  opts: { attempts?: number; baseMs?: number; maxWaitMs?: number; deadlineAt?: number } = {},
 ): Promise<T> {
   const attempts = opts.attempts ?? 3;
   const baseMs = opts.baseMs ?? 500;
@@ -36,6 +36,8 @@ export async function withRateLimitRetry<T>(
     } catch (e) {
       if (i >= attempts || !isRateLimitError(e)) throw e;
       const wait = Math.min(Math.max(baseMs * 2 ** (i - 1), retryAfterHintMs(e)), maxWaitMs);
+      // RC8.5: a total deadline; a wait that would end past it is not started, the 429 is surfaced now.
+      if (opts.deadlineAt !== undefined && Date.now() + wait > opts.deadlineAt) throw e;
       await new Promise((r) => setTimeout(r, wait));
     }
   }

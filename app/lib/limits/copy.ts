@@ -5,7 +5,7 @@
  */
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { P2_ERR, P3_ERR } from "./constants";
-import { PRICE_CATCHING_UP } from "./price-stall";
+import { PRICE_CATCHING_UP, PRICE_UNKNOWN } from "./price-stall";
 
 /** C1: EngineStale (19) on a trade or close: the market moved on between the check and the send. Not the withdraw advice. */
 export const TRADE_PRICES_MOVED_MESSAGE = "Prices moved on while sending; nothing was sent. Try again.";
@@ -277,6 +277,7 @@ export const TICKET_COPY = {
   // C2 (feature check 2026-10-18): both "behind" rows and the header status line read the ONE catching-up copy (lib/limits/price-stall.ts).
   catchingUp: { ...PRICE_CATCHING_UP },
   waitingPrice: { ...PRICE_CATCHING_UP },
+  priceUnknown: { ...PRICE_UNKNOWN },
   sidePaused: {
     title: (sides: string) => `New ${sides} paused`,
     body: (sides: string, side: string, others: string) =>

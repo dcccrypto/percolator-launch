@@ -54,4 +54,15 @@ describe("/api/oracle/resolve: failed source vs no feed", () => {
     const r = await resolve(MINT);
     expect(r.status).toBe(404);
   });
+  // RC8.5: any source that errored, not only DexScreener.
+  it("DexScreener answers with no pairs but Jupiter errors -> 503, not 404", async () => {
+    stubFetch({ dex: { pairs: [] }, jupStatus: 500 });
+    const r = await resolve(MINT);
+    expect(r.status).toBe(503);
+  });
+  it("DexScreener errors and Jupiter answers without this mint -> 503", async () => {
+    stubFetch({ dexStatus: 500, jup: {} });
+    const r = await resolve(MINT);
+    expect(r.status).toBe(503);
+  });
 });

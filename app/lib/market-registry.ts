@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/nextjs";
+import { isKnownGoneSlab, knownGoneSlabs, marketRowsStaleAt, rememberGoneSlab, resetKnownGoneSlabs, tagStaleRows } from "@/lib/market-list-state";
 import { getServiceClient, getServerNetwork } from "@/lib/supabase";
 import { readLiveMarketStateResolutions } from "@/lib/live-market-state";
 import { BLOCKED_SLAB_ADDRESSES } from "@/lib/blocklist";
@@ -167,6 +168,12 @@ const STALE_MAX_MS = 6 * 60 * 60 * 1000;
 const unenriched = new WeakSet<object>();
 
 let memo: { at: number; rows: MarketRegistryRow[] } | null = null;
+
+function staleCopy(m: { at: number; rows: MarketRegistryRow[] }): MarketRegistryRow[] {
+  // RC8.4: a list answered from the last good copy carries that copy's time (lib/market-list-state.ts) and drops
+  // every slab a good read proved gone since.
+  return tagStaleRows(m.rows.filter((r) => !isKnownGoneSlab(String(r.slab_address ?? ""))), m.at);
+}
 let inflight: { startedAt: number; promise: Promise<MarketRegistryRow[] | null> } | null = null;
 
 /**
@@ -175,16 +182,11 @@ let inflight: { startedAt: number; promise: Promise<MarketRegistryRow[] | null> 
  * so they are excluded from later queries by address. Bounded so the query string stays small;
  * a plain RPC `null` is NOT recorded (a keypair-created account could still appear there).
  */
-const knownGone = new Set<string>();
-const KNOWN_GONE_MAX = 200;
-
-function rememberGone(slab: string): void {
-  if (knownGone.size < KNOWN_GONE_MAX) knownGone.add(slab);
-}
+const rememberGone = rememberGoneSlab;
 
 function knownGoneFilter(): string | null {
   // Base58 only, so no quoting is needed inside PostgREST's in.(...) list.
-  const slabs = [...knownGone].filter((s) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s));
+  const slabs = knownGoneSlabs().filter((s) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s));
   return slabs.length > 0 ? `(${slabs.join(",")})` : null;
 }
 
@@ -192,7 +194,7 @@ function knownGoneFilter(): string | null {
 export function resetMarketRegistryCache(): void {
   memo = null;
   inflight = null;
-  knownGone.clear();
+  resetKnownGoneSlabs();
 }
 
 /**
@@ -210,7 +212,7 @@ export async function loadMergedMarketRows(opts: { maxAgeMs?: number } = {}): Pr
   const maxAge = Math.min(opts.maxAgeMs ?? ttl, ttl);
   const now = Date.now();
   if (memo && now - memo.at < maxAge) return memo.rows;
-  const stale = memo && now - memo.at < STALE_MAX_MS ? memo.rows : null;
+  const stale = memo && now - memo.at < STALE_MAX_MS ? staleCopy(memo) : null;
   const answer = (p: Promise<MarketRegistryRow[] | null>) => {
     if (!stale) return p;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -222,7 +224,7 @@ export async function loadMergedMarketRows(opts: { maxAgeMs?: number } = {}): Pr
   const promise = loadMergedMarketRowsUncached()
     .then((rows) => {
       // Failures are not cached: the next caller retries.
-      if (rows !== null && unenriched.has(rows) && memo) return memo.rows; // a cut-short read never replaces a copy that has the chain data
+      if (rows !== null && unenriched.has(rows) && memo) return staleCopy(memo); // a cut-short read never replaces a copy that has the chain data
       if (rows !== null && (!memo || memo.at <= startedAt)) memo = { at: startedAt, rows };
       return rows;
     })
@@ -281,6 +283,8 @@ async function loadMergedMarketRowsUncached(): Promise<MarketRegistryRow[] | nul
       rememberGone(slab);
       return false;
     }
+    // A cut-short read proved nothing about this slab: still hide what an earlier good read proved closed.
+    if (cutShort && isKnownGoneSlab(slab)) return false;
     return true;
   });
 

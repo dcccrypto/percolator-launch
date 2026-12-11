@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ LIVE: "4zopgi4NbdPbnBisYNMkWbVizGuWKHHuKYLpxXQoT5Hy", WRAPPER: "ETDLAdiAyWnEUngspYczTXUceT6X8f92eZQvr8nmSkWB", live: "ok" as "ok" | "hang" | "throw", dbFail: false, price: 1 }));
+const h = vi.hoisted(() => ({ LIVE: "4zopgi4NbdPbnBisYNMkWbVizGuWKHHuKYLpxXQoT5Hy", WRAPPER: "ETDLAdiAyWnEUngspYczTXUceT6X8f92eZQvr8nmSkWB", live: "ok" as "ok" | "hang" | "throw", dbFail: false, price: 1, two: false, GONE: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" }));
 vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn(), captureException: vi.fn() }));
 vi.mock("@/lib/config", () => ({ getConfig: () => ({ network: "devnet", programId: h.WRAPPER }) }));
 vi.mock("@/lib/supabase", () => ({
@@ -13,7 +13,7 @@ vi.mock("@/lib/supabase", () => ({
   getServiceClient: () => {
     const chain: Record<string, unknown> = {};
     for (const k of ["from", "select", "eq", "not"]) chain[k] = () => chain;
-    chain.or = async () => (h.dbFail ? { data: null, error: { message: "boom" } } : { data: [{ slab_address: h.LIVE, symbol: "X" }], error: null });
+    chain.or = async () => (h.dbFail ? { data: null, error: { message: "boom" } } : { data: h.two ? [{ slab_address: h.LIVE, symbol: "X" }, { slab_address: h.GONE, symbol: "Y" }] : [{ slab_address: h.LIVE, symbol: "X" }], error: null });
     return chain;
   },
 }));
@@ -21,10 +21,12 @@ vi.mock("@/lib/live-market-state", () => ({
   readLiveMarketStateResolutions: async () => {
     if (h.live === "hang") return new Promise(() => {});
     if (h.live === "throw") throw new Error("429");
+    if (h.two) return { states: new Map([[h.LIVE, { owner: h.WRAPPER, markPriceUsd: h.price }]]), missing: new Set<string>([h.GONE]), tombstoned: new Set<string>([h.GONE]), unresolved: new Set<string>() };
     return { states: new Map([[h.LIVE, { owner: h.WRAPPER, markPriceUsd: h.price }]]), missing: new Set<string>(), tombstoned: new Set<string>(), unresolved: new Set<string>() };
   },
 }));
 import { loadMergedMarketRows, resetMarketRegistryCache } from "@/lib/market-registry";
+import { marketRowsStaleAt } from "@/lib/market-list-state";
 
 describe("loadMergedMarketRows under a rate-limited chain", () => {
   let now = 1_800_000_000_000;
@@ -33,7 +35,7 @@ describe("loadMergedMarketRows under a rate-limited chain", () => {
     vi.useFakeTimers();
     vi.spyOn(Date, "now").mockImplementation(() => now);
     resetMarketRegistryCache();
-    h.live = "ok"; h.dbFail = false; h.price = 1;
+    h.live = "ok"; h.dbFail = false; h.price = 1; h.two = false;
   });
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
@@ -72,5 +74,26 @@ describe("loadMergedMarketRows under a rate-limited chain", () => {
     h.live = "throw";
     const rows = await loadMergedMarketRows();
     expect(rows?.length).toBe(1);
+  });
+
+  it("RC8.4: a list answered from the last good copy carries that copy's time; a live list carries none", async () => {
+    const live = await loadMergedMarketRows();
+    expect(marketRowsStaleAt(live)).toBeNull();
+    const t0 = now;
+    now += 60_000;
+    h.live = "hang";
+    const p = loadMergedMarketRows();
+    await vi.advanceTimersByTimeAsync(3_200);
+    expect(marketRowsStaleAt(await p)).toBe(t0);
+  });
+
+  it("RC8.4: a cut-short read never lists a slab an earlier good read proved closed", async () => {
+    h.two = true;
+    expect((await loadMergedMarketRows())?.map((r) => r.slab_address)).toEqual([h.LIVE]); // GONE tombstoned, remembered
+    now += 7 * 60 * 60 * 1000; // past the stale copy's life: only the registry rows are left
+    h.live = "hang";
+    const p = loadMergedMarketRows();
+    await vi.advanceTimersByTimeAsync(4_500);
+    expect((await p)?.map((r) => r.slab_address)).toEqual([h.LIVE]);
   });
 });

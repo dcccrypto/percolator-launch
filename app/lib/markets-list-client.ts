@@ -22,6 +22,29 @@ export interface MarketsListBody {
   total?: number;
   activeTotal?: number;
   error?: string;
+  /** ms epoch of the last good copy when the server answered from it (RC8.4); absent for a live read. */
+  listAsOf?: number;
+}
+
+/** RC8.4: when the list on screen is a last-good copy, its time (ms); null for a live list. */
+let listAsOf: number | null = null;
+const asOfListeners = new Set<() => void>();
+function setListAsOf(next: number | null): void {
+  if (next === listAsOf) return;
+  listAsOf = next;
+  for (const l of asOfListeners) l();
+}
+export const marketListAsOf = {
+  subscribe(l: () => void): () => void {
+    asOfListeners.add(l);
+    return () => asOfListeners.delete(l);
+  },
+  getSnapshot: (): number | null => listAsOf,
+  getServerSnapshot: (): number | null => null,
+};
+/** Test hook. */
+export function resetMarketListAsOf(): void {
+  setListAsOf(null);
 }
 
 export class MarketsListHttpError extends Error {
@@ -76,7 +99,9 @@ async function request(url: string, fresh: boolean): Promise<MarketsListBody> {
     ...(fresh ? { cache: "no-store" as const } : {}),
   });
   if (!res.ok) throw new MarketsListHttpError(res.status);
-  return (await res.json()) as MarketsListBody;
+  const body = (await res.json()) as MarketsListBody;
+  setListAsOf(typeof body.listAsOf === "number" && Number.isFinite(body.listAsOf) ? body.listAsOf : null);
+  return body;
 }
 
 /** Resolve within `ms` or reject (the shared request itself keeps running for other callers). */

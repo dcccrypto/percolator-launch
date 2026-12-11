@@ -22,6 +22,10 @@ describe("connection bar, stalled", () => {
     expect(screen.queryByTestId("connection-retry")).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(200); });
     expect(screen.getByTestId("connection-bar").textContent).toContain(CONNECTION_STALLED_TEXT);
+    // RC8.3: says devnet can't be reached; does not assert the cause as rate limiting.
+    const line = screen.getByTestId("connection-bar").textContent ?? "";
+    expect(line).toMatch(/can't reach devnet right now/i);
+    expect(line).not.toMatch(/is rate-limiting/i);
     fireEvent.click(screen.getByTestId("connection-retry"));
     expect(retry).toHaveBeenCalledTimes(1);
     act(() => reportRpcOutcome(true));
@@ -39,5 +43,19 @@ describe("connection bar, stalled", () => {
     expect(screen.queryByTestId("connection-retry")).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
     expect(screen.getByTestId("connection-retry")).toBeTruthy();
+  });
+});
+
+describe("Retry probe (outside batchRpc)", () => {
+  it("a good /api/rpc answer clears the degraded bar; a failed one leaves it", async () => {
+    const { probeRpcNow, rpcHealth } = await import("@/lib/rpc-health");
+    reportRpcOutcome(false, -32005);
+    expect(rpcHealth.getSnapshot()).toBe(true);
+    const bad = vi.fn(async () => new Response(JSON.stringify({ error: { code: -32005 } }), { status: 429 }));
+    expect(await probeRpcNow(bad as unknown as typeof fetch)).toBe(false);
+    expect(rpcHealth.getSnapshot()).toBe(true);
+    const good = vi.fn(async () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: 5 })));
+    expect(await probeRpcNow(good as unknown as typeof fetch)).toBe(true);
+    expect(rpcHealth.getSnapshot()).toBe(false);
   });
 });

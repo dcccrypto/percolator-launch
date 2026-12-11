@@ -35,6 +35,7 @@ import { ScrollReveal } from "@/components/ui/ScrollReveal";
 import { GlowButton } from "@/components/ui/GlowButton";
 import { useMultiTokenMeta } from "@/hooks/useMultiTokenMeta";
 import { useAllMarketStats } from "@/hooks/useAllMarketStats";
+import { MarketListStaleNote } from "@/components/layout/MarketListStaleNote";
 import { MarketLogo } from "@/components/market/MarketLogo";
 import { WatchButton } from "@/components/market/WatchButton";
 import { MarketHealthBadges } from "@/components/market/MarketHealthBadges";
@@ -696,6 +697,7 @@ function MarketsPageInner() {
                 <span className="font-normal text-[var(--text)]">All </span>Markets
               </h1>
               <p className="mt-2 text-[13px] text-[var(--text-secondary)]">Pick a market to trade long or short, or launch your own.</p>
+              <MarketListStaleNote />
             </div>
             <GlowButton href="/create" aria-label="Launch a new market" size="sm">+ LAUNCH MARKET</GlowButton>
           </div>

@@ -112,17 +112,28 @@ const DEVNET_RPC_POOL = [
 const MINT_AUTHORITY_TTL_MS = 24 * 60 * 60 * 1000;
 const mintAuthorityCache = new Map<string, { authority: string | null; at: number }>();
 
+/**
+ * RC8.5: the RPC phases of one request (authority read, SOL airdrop) share ONE budget: this deadline, and ONE retry
+ * layer (withRateLimitRetry). The connections are built with disableRetryOnRateLimit so web3.js's own 429 retry does not
+ * stack on ours (it allowed ~15 upstream calls and ~48 s per request). maxDuration leaves room for the mint itself.
+ */
+export const maxDuration = 30;
+export const FAUCET_RPC_DEADLINE_MS = 15_000;
+
 /** Wrap a promise with a timeout; rejects after `ms` milliseconds. */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
     promise,
-    new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new Error(`Operation timed out after ${ms}ms`)), ms),
-    ),
-  ]);
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Operation timed out after ${ms}ms`)), Math.max(1, ms));
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 export async function POST(req: NextRequest) {
+  const rpcDeadlineAt = Date.now() + FAUCET_RPC_DEADLINE_MS;
+  const rpcLeftMs = () => Math.max(1, rpcDeadlineAt - Date.now());
   /**
    * GH#2600: gives back the Supabase faucet claim reserved by tryFaucetGate when
    * this request funds nothing.
@@ -337,16 +348,20 @@ export async function POST(req: NextRequest) {
       }
 
       for (const rpcUrl of DEVNET_RPC_POOL) {
-        const pubConn = new Connection(rpcUrl, "confirmed");
+        if (Date.now() >= rpcDeadlineAt) { lastTransientMsg = lastTransientMsg ?? "faucet deadline reached (timeout)"; break; }
+        const pubConn = new Connection(rpcUrl, { commitment: "confirmed", disableRetryOnRateLimit: true });
         try {
           // A 429 is retried with backoff (the shared IP bucket drains in seconds); only then is it a rate limit.
-          sig = await withRateLimitRetry(() => pubConn.requestAirdrop(walletPk, SOL_AIRDROP_AMOUNT));
-          const confirmation =
-            await pubConn.confirmTransaction(sig, "confirmed");
-
-          assertSuccessfulConfirmation(
-            confirmation,
-            "SOL airdrop",
+          // One deadline over request + confirm (the confirm result is still checked inside, GH#2517).
+          sig = await withTimeout(
+            (async () => {
+              const s = await withRateLimitRetry(() => pubConn.requestAirdrop(walletPk, SOL_AIRDROP_AMOUNT), { deadlineAt: rpcDeadlineAt });
+              sig = s;
+              const confirmation = await pubConn.confirmTransaction(s, "confirmed");
+              assertSuccessfulConfirmation(confirmation, "SOL airdrop");
+              return s;
+            })(),
+            rpcLeftMs(),
           );
 
           break; // success — exit loop
@@ -479,6 +494,8 @@ export async function POST(req: NextRequest) {
 
     const mintAuthPk = new PublicKey(mintSigner.publicKey());
     const connection = getServerConnection("confirmed");
+    // The authority read has its own single retry layer + deadline (RC8.5): no web3.js 429 retry under it.
+    const readConnection = getServerConnection("confirmed", { disableRetryOnRateLimit: true });
 
     // On-chain authority check: verify our signer matches the mint's authority
     // before attempting MintTo. Returns 400 (not 500) on mismatch so callers
@@ -491,9 +508,9 @@ export async function POST(req: NextRequest) {
       } else {
         let mintInfo;
         try {
-          mintInfo = await withRateLimitRetry(() => connection.getAccountInfo(usdcMint));
+          mintInfo = await withTimeout(withRateLimitRetry(() => readConnection.getAccountInfo(usdcMint), { deadlineAt: rpcDeadlineAt }), rpcLeftMs());
         } catch (readErr) {
-          if (!isRateLimitError(readErr)) throw readErr;
+          if (!isRateLimitError(readErr) && !/timed out after/i.test(String((readErr as Error)?.message))) throw readErr;
           // Still throttled after the retries: the signer is the expected authority (an optional
           // FAUCET_EXPECTED_MINT_AUTHORITY overrides it) and the mint tx itself fails on chain if it is wrong.
           const expected = process.env.FAUCET_EXPECTED_MINT_AUTHORITY?.trim() || mintAuthPk.toBase58();

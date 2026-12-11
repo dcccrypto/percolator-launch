@@ -78,6 +78,24 @@ const DISMISSED_KEY = "percolator:faucet-dismissed";
 /** Council ux1209-4038 r2 E: the balance read failed (throttled / exhausted RPC). */
 export const BALANCE_READ_FAILED_COPY =
   "Couldn't reach Solana to read your balance just now (network trouble). This window checks again by itself.";
+/** RC8.5: the server answers inside its own 15 s RPC deadline (route maxDuration 30); the client gives up after this. */
+export const FAUCET_CLIENT_TIMEOUT_MS = 25_000;
+export const FAUCET_TIMEOUT_COPY = "The faucet didn't answer in time. Check your balance in a minute, then try again.";
+
+/** fetch with a deadline: aborts the request and rejects with FAUCET_TIMEOUT_COPY (never an endless spinner). */
+async function faucetFetch(input: string, init: RequestInit): Promise<Response> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), FAUCET_CLIENT_TIMEOUT_MS);
+  try {
+    return await fetch(input, { ...init, signal: ctl.signal });
+  } catch (e) {
+    if (ctl.signal.aborted) throw new Error(FAUCET_TIMEOUT_COPY);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The modal opens on its own only below this wallet USDC balance (a funded wallet is not nagged). */
 export const FUND_MODAL_NAG_USDC = 100;
 /** RC6 #1: a fresh wallet whose balances are still unknown this long after connect gets the modal anyway ("—" + Check again). */
@@ -377,7 +395,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
       let sig: string | null = null;
       let pendingMsg: string | null = null;
       try {
-        const resp = await fetch("/api/faucet", {
+        const resp = await faucetFetch("/api/faucet", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ wallet: forWallet, type: "sol" }),
@@ -389,8 +407,10 @@ export function useDevnetFaucet(): DevnetFaucetState {
         // failure read "SOL airdrop failed" while this one was landing (as /faucet's sol_pending).
         else if (resp.status === 503 && data.pending === true)
           pendingMsg = data.error ?? "Your test SOL is on its way but not confirmed yet. Check your balance in a minute before trying again.";
-      } catch {
+      } catch (e) {
         sig = null;
+        // The server may have sent it after the client gave up: no second airdrop, say so and re-read the balance.
+        if (e instanceof Error && e.message === FAUCET_TIMEOUT_COPY) pendingMsg = FAUCET_TIMEOUT_COPY;
       }
       if (stale()) return;
       if (pendingMsg) {
@@ -405,10 +425,11 @@ export function useDevnetFaucet(): DevnetFaucetState {
       // Fallback: Solana devnet faucet
       if (!sig) {
         const fallbackConn = getAirdropConnection();
-        sig = await fallbackConn.requestAirdrop(
-          publicKey,
-          2 * LAMPORTS_PER_SOL,
-        );
+        let airdropTimer: ReturnType<typeof setTimeout> | undefined;
+        sig = await Promise.race([
+          fallbackConn.requestAirdrop(publicKey, 2 * LAMPORTS_PER_SOL),
+          new Promise<never>((_, rej) => { airdropTimer = setTimeout(() => rej(new Error(FAUCET_TIMEOUT_COPY)), FAUCET_CLIENT_TIMEOUT_MS); }),
+        ]).finally(() => clearTimeout(airdropTimer));
         let confirmed = false;
         const start = Date.now();
         while (Date.now() - start < 60_000) {
@@ -452,7 +473,7 @@ export function useDevnetFaucet(): DevnetFaucetState {
     setError(null);
     lastOpFailedRef.current = false;
     try {
-      const resp = await fetch("/api/faucet", {
+      const resp = await faucetFetch("/api/faucet", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ wallet: forWallet, type: "usdc" }),

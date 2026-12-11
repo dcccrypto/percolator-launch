@@ -21,6 +21,8 @@ async function step(name: string, fn: () => Promise<string>) {
   catch (e) { results.push({ step: name, ok: false, ms: Date.now() - t, prompts: s.log.length - p0, note: String(e).slice(0, 400) }); s.note(`STEP ${name} FAIL ${Date.now() - t}ms ${String(e).slice(0, 400)}`); await s.shot(`${name}-fail`); s.note(`ticket: ${await ticketText()}`); s.note(`status: ${await statusText()}`); }
   for (const e of s.log.slice(p0)) if (e.sig) s.note(`  prompt ${name} ixs=${e.ixCount} bytes=${e.bytes} ${JSON.stringify(await sigStatus(e.sig))}`);
 }
+// The Fund modal only. On a phone the order sheet is also a [role=dialog], so a bare `[role=dialog]` read it as the modal (council r5 #7).
+const fundDialog = () => page.locator("[role=dialog]").filter({ hasText: /fund your account/i }).first();
 const openSheet = async () => { if (!mobile) return; const bar = page.getByTestId("mobile-trade-bar"); if (!(await bar.isVisible().catch(() => false))) return; if ((await bar.getAttribute("aria-expanded")) === "true") return; await bar.click(); await page.waitForTimeout(900); };
 const waitFor = async (pred: () => Promise<boolean>, ms: number, every = 500) => { const end = Date.now() + ms; while (Date.now() < end) { if (await pred().catch(() => false)) return true; await page.waitForTimeout(every); } return false; };
 try {
@@ -53,9 +55,9 @@ try {
     const ms = await connectUx(s); await page.waitForTimeout(2500); await s.shot("connected");
     // FUND_WAIT_MS: a fresh wallet on a throttled RPC gets the modal only once the balance read lands (it re-reads every 15 s).
     const tm = Date.now(); const fw = Number(process.env.FUND_WAIT_MS ?? 0);
-    if (fw > 0) { const ok = await waitFor(() => page.locator("[role=dialog]").first().isVisible(), fw, 1000); s.note(`  fund modal ${ok ? "opened" : "NOT opened"} after +${Date.now() - tm + 2500}ms; bar="${(await page.getByTestId("connection-bar").innerText().catch(() => "none")).trim()}"`); await s.shot("connected-after-wait"); }
-    const modal = await page.locator("[role=dialog]").first().isVisible().catch(() => false);
-    return `connect=${ms}ms fundModal=${modal} dialog="${modal ? (await page.locator("[role=dialog]").first().innerText()).replace(/\s+/g, " ").slice(0, 300) : ""}"`;
+    if (fw > 0) { const ok = await waitFor(() => fundDialog().isVisible(), fw, 1000); s.note(`  fund modal ${ok ? "opened" : "NOT opened"} after +${Date.now() - tm + 2500}ms; bar="${(await page.getByTestId("connection-bar").innerText().catch(() => "none")).trim()}"`); await s.shot("connected-after-wait"); }
+    const modal = await fundDialog().isVisible().catch(() => false);
+    return `connect=${ms}ms fundModal=${modal} dialog="${modal ? (await fundDialog().innerText()).replace(/\s+/g, " ").slice(0, 300) : ""}"`;
   });
   if (want("fund")) await step("fund", async () => {
     let dlg = page.locator("[role=dialog]").filter({ hasText: /fund your account/i }).first();

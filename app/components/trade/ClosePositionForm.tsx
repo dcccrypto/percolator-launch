@@ -167,6 +167,18 @@ const PRESETS = [25, 50, 75, 100];
 /** ux-1209 F13: how long the close preview waits for a spread quote before showing the net "excl. spread". */
 export const SPREAD_WAIT_MS = 4_000;
 
+/** RC8.5: the word in front of the close net when a cost was left out of it. Exported for the test. */
+export function closeNetQualifier(
+  net: bigint,
+  p: { netExclSpread?: boolean; netExclBusy?: boolean; netExclHolding?: boolean; netExclFunding?: boolean },
+): string {
+  const costLeftOut = !!(p.netExclSpread || p.netExclBusy || p.netExclHolding);
+  if (!costLeftOut && !p.netExclFunding) return "";
+  if (net > 0n) return "up to ";
+  if (net < 0n) return costLeftOut ? "at least " : "about ";
+  return "";
+}
+
 export const ClosePositionForm: FC<ClosePositionFormProps> = ({
   positionSize,
   entryPrice,
@@ -451,7 +463,8 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
           ) : (
             <span className={`font-mono font-medium ${netColor}`} data-testid="close-net-result" data-sign={net > 0n ? "positive" : net < 0n ? "negative" : "zero"}>
               {/* Council r3 R1-10: a gain that leaves out a cost (spread / busy-side / holding fee) is an upper bound; a bare grey "+3.97" read as a promise. */}
-              {net > 0n && (preview.netExclSpread || preview.netExclBusy || preview.netExclHolding) ? "up to " : ""}
+              {/* RC8.5: funding counts too, and a loss that leaves out a cost is a floor ("at least"); funding alone can go either way ("about"). */}
+              {closeNetQualifier(net, preview)}
               {net > 0n ? "+" : net < 0n ? "-" : ""}
               {netNearZero ? "0.00" : formatTokenAmount(abs(net), decimals)} {colSym}
               {preview.netExclSpread && (

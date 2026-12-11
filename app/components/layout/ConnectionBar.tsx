@@ -6,12 +6,12 @@
  * their last good values meanwhile.
  */
 import { type FC, useEffect, useState, useSyncExternalStore } from "react";
-import { requestRpcRetry, rpcHealth } from "@/lib/rpc-health";
+import { probeRpcNow, requestRpcRetry, rpcHealth } from "@/lib/rpc-health";
 
 export const CONNECTION_BAR_TEXT = "Reconnecting to Solana…";
 /** RC6 #1: once the reads have failed this long, say why and offer Retry. */
 export const CONNECTION_STALLED_AFTER_MS = 10_000;
-export const CONNECTION_STALLED_TEXT = "Devnet is rate-limiting requests. Retrying…";
+export const CONNECTION_STALLED_TEXT = "Can't reach devnet right now (often rate limits). Retrying…";
 
 export const ConnectionBarView: FC<{ degraded: boolean; stalled?: boolean; onRetry?: () => void }> = ({ degraded, stalled = false, onRetry }) =>
   degraded && stalled ? (
@@ -55,5 +55,5 @@ export const ConnectionBar: FC = () => {
     const t = setTimeout(() => setStalled(true), CONNECTION_STALLED_AFTER_MS);
     return () => clearTimeout(t);
   }, [degraded]);
-  return <ConnectionBarView degraded={degraded} stalled={stalled} onRetry={requestRpcRetry} />;
+  return <ConnectionBarView degraded={degraded} stalled={stalled} onRetry={() => { requestRpcRetry(); void probeRpcNow(); }} />;
 };
