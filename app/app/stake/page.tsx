@@ -534,10 +534,13 @@ function StakeHeader({
 function PositionCard({
   position,
   onWithdrawSuccess,
+  onWithdrawFailed,
   onManage,
 }: {
   position: UserPosition;
   onWithdrawSuccess?: () => void;
+  /** #3755: a refused withdraw re-reads the position so the retry is quoted on current data. */
+  onWithdrawFailed?: () => void;
   /** Hands off to DepositWidget's Withdraw tab, pre-selected to this pool —
    *  see the "Manage / Withdraw Partial" button below. */
   onManage?: (poolId: string) => void;
@@ -562,8 +565,11 @@ function PositionCard({
     } catch (e) {
       const msg = stakeErrorMessage(e); // #26: never raw chain text
       setTxStatus({ type: "error", msg });
+      // #3755: the refusal (e.g. 36 LiquidityBufferExhausted) may be because the quote went stale;
+      // re-read so the next click signs a current amount, not the same refused one.
+      onWithdrawFailed?.();
     }
-  }, [withdraw, position, onWithdrawSuccess]);
+  }, [withdraw, position, onWithdrawSuccess, onWithdrawFailed]);
 
   const cooldownPct = position.cooldownTotal > 0
     ? 1 - position.cooldownRemaining / position.cooldownTotal
@@ -667,6 +673,7 @@ function PositionCard({
 function YourPositionPanel({
   positions,
   onWithdrawSuccess,
+  onWithdrawFailed,
   onManage,
   unreadable = 0,
   onRetry,
@@ -682,6 +689,7 @@ function YourPositionPanel({
   unreadable?: number;
   onRetry?: () => void;
   onWithdrawSuccess?: () => void;
+  onWithdrawFailed?: () => void;
   /** Threaded through to each PositionCard's "Manage / Withdraw Partial"
    *  button — see PositionCard for what it does. */
   onManage?: (poolId: string) => void;
@@ -727,7 +735,7 @@ function YourPositionPanel({
       ) : (
         <div className="space-y-3">
           {positions.map((position) => (
-            <PositionCard key={position.poolId} position={position} onWithdrawSuccess={onWithdrawSuccess} onManage={onManage} />
+            <PositionCard key={position.poolId} position={position} onWithdrawSuccess={onWithdrawSuccess} onWithdrawFailed={onWithdrawFailed} onManage={onManage} />
           ))}
         </div>
       )}
@@ -984,6 +992,8 @@ function DepositWidget({
     } catch (e) {
       const msg = stakeErrorMessage(e); // #26: never raw chain text
       setWithdrawTxStatus({ type: "error", msg });
+      // #3755: re-read the selected pool's position so the max / retry use current figures.
+      setWithdrawRefreshKey((k) => k + 1);
     }
   }, [pool, withdrawPosition, withdrawAmount, withdraw, withdrawLoading, onTxSuccess]);
 
@@ -1851,6 +1861,9 @@ export default function StakePage() {
     };
   }, [connected, hasFirstLossPosition]);
 
+  // #3755: a refused withdraw re-reads positions (no tx landed, so no markStakeTx / pool refresh).
+  const refreshPositions = useCallback(() => setPositionRefreshKey((k) => k + 1), []);
+
   const handleTxSuccess = useCallback(() => {
     // Re-fetch both the user's LP position and pool-level TVL/cap data after
     // deposit/withdraw. Without refreshing pools, successful deposits can leave
@@ -1957,6 +1970,7 @@ export default function StakePage() {
                 positions={shownPositions}
                 pending={positionsPending}
                 onWithdrawSuccess={handleTxSuccess}
+                onWithdrawFailed={refreshPositions}
                 onManage={(poolId) => selectPoolAndScroll(poolId, "withdraw")}
                 unreadable={poolsError && pools.length === 0 ? -1 : positionsUnreadable}
                 onRetry={poolsError && pools.length === 0 ? retryPools : retryPositions}
