@@ -721,14 +721,16 @@ export async function POST(req: NextRequest) {
         throw sendErr;
       }
       try {
-        const confirmation = await step(connection.confirmTransaction(
-          { signature: sig, blockhash, lastValidBlockHeight },
-          "confirmed",
-        ));
-        // The chain answered and the tx FAILED: nothing minted, so this is not a pending send.
-        if ((confirmation as { value?: { err?: unknown } } | undefined)?.value?.err) sendStarted = false;
-        assertSuccessfulConfirmation(confirmation, "USDC faucet mint");
+        assertSuccessfulConfirmation(
+          await step(connection.confirmTransaction(
+            { signature: sig, blockhash, lastValidBlockHeight },
+            "confirmed",
+          )),
+          "USDC faucet mint",
+        );
       } catch (confirmErr) {
+        // The chain answered and the tx FAILED (confirmed with an execution error): nothing minted, so not a pending send.
+        if (/confirmed but failed on-chain/.test(String((confirmErr as Error)?.message))) sendStarted = false;
         // The devnet RPC can be slow to reflect confirmation, so
         // confirmTransaction may throw "block height exceeded" even though the
         // mint actually landed — a false negative that would show the user an
