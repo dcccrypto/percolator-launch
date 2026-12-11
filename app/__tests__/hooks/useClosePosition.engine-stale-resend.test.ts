@@ -60,7 +60,13 @@ const getProgramAccounts = vi.fn(async () => {
     .map(([k, v]) => ({ pubkey: new PublicKey(k), account: { data: v.data } }));
 });
 const getSignatureStatuses = vi.fn(async (sigs: string[]) => ({ value: sigs.map((sg) => mocks.statuses.get(sg) ?? null) }));
-const connection = { getAccountInfo, getProgramAccounts, getMultipleAccountsInfo: vi.fn(async () => []), getSignatureStatuses };
+// J10 batched read: the same answers getAccountInfo gives (market, the wallet's portfolios, absent ctx / guard), plus the stubbed LP portfolio (resolveMarketLp's pubkey)
+const LP_PORTFOLIO = new PublicKey(new Uint8Array(32).fill(13));
+const getMultipleAccountsInfoAndContext = vi.fn(async (keys: PublicKey[]) => ({
+  context: { slot: 1 },
+  value: await Promise.all(keys.map((k) => (k.equals(LP_PORTFOLIO) ? { data: Buffer.from(BASE), owner: PROGRAM } : getAccountInfo(k)))),
+}));
+const connection = { getAccountInfo, getMultipleAccountsInfoAndContext, getProgramAccounts, getMultipleAccountsInfo: vi.fn(async () => []), getSignatureStatuses };
 
 vi.mock("@/hooks/useWalletCompat", () => ({
   useConnectionCompat: () => ({ connection }),
@@ -94,7 +100,8 @@ vi.mock("@/lib/priceStore/priceStore", () => ({
 }));
 vi.mock("@/lib/portfolio-invalidation", () => ({ invalidatePortfolio: vi.fn() }));
 vi.mock("@/lib/matcherCaps", () => ({ getMatcherCaps: vi.fn(async () => null), getLpInventoryState: vi.fn(async () => null) }));
-vi.mock("@/lib/position-change", () => ({
+vi.mock("@/lib/position-change", async (orig) => ({
+  ...(await orig<typeof import("@/lib/position-change")>()),
   readBeforeTrade: vi.fn(async () => 0n),
   readBeforeTradeFull: vi.fn(async () => ({ q: 0n, funding: null })),
   measurePositionChange: vi.fn(async () => ({ beforeQ: 0n, afterQ: 0n })),

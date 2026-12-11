@@ -19,6 +19,7 @@
 
 import { reportRpcOutcome, rpcErrorCode } from "@/lib/rpc-health";
 import { RPC_MAX_BATCH_SIZE } from "@/lib/rpc-limits";
+import { FRESH_READ_HEADER } from "@/lib/fresh-read-header";
 
 /** Default cap on queued (not yet sent) reads; beyond it the oldest are rejected. */
 const DEFAULT_MAX_QUEUE_SIZE = 500;
@@ -442,6 +443,10 @@ export function createBatchRpc(config: BatchRpcConfig) {
     const isPost = !init?.method || init.method.toUpperCase() === "POST";
 
     if (!isRpc || !isPost || !init?.body) {
+      return globalThis.fetch(input, init);
+    }
+    // J10 r2: a fresh read (lib/fresh-read.ts) is never batched or joined, even if it reaches this transport.
+    if (new Headers(init.headers as HeadersInit | undefined).get(FRESH_READ_HEADER) === "1") {
       return globalThis.fetch(input, init);
     }
 

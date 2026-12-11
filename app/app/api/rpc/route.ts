@@ -7,6 +7,7 @@ import { createUpstashRateLimiter } from "@/lib/upstash-rate-limit";
 import { rpcCallCost } from "@/lib/rpc-call-cost";
 import { RPC_MAX_BATCH_SIZE } from "@/lib/rpc-limits";
 import { checkAdminSecret } from "@/lib/admin-secret";
+import { isFreshReadRequest } from "@/lib/fresh-read-header";
 import { createAccountInfoCoalescer, parseAccountInfoParams, type Sender, type JsonRpcResponse } from "@/lib/rpc-coalesce";
 import { appUpstreams, redactJson, safeErrorText, sharedUpstreamPool, UpstreamRateLimitedError, type UpstreamSpec } from "@/lib/rpc-upstreams";
 import { RATE_LIMITED_RPC_ERROR } from "@/lib/server-rpc";
@@ -470,9 +471,12 @@ function coalescerFor(networkOverride?: "mainnet" | "devnet") {
 async function processSingleRequest(
   req: JsonRpcRequest,
   networkOverride?: "mainnet" | "devnet",
+  /** J10 r2: the caller asked for its own upstream read (lib/fresh-read.ts): no cache read/write, no in-flight join, no coalescer. */
+  fresh = false,
 ): Promise<unknown> {
   const method = req.method;
-  const isMutating = MUTATING_METHODS.has(method);
+  // A fresh read is treated like a mutating method for caching only: it is still validated, rate limited and routed as before.
+  const isMutating = MUTATING_METHODS.has(method) || fresh;
   const ttl = CACHEABLE_METHODS[method];
   // Include network in cache key so mainnet/devnet responses don't collide
   const cacheKey = !isMutating
@@ -509,7 +513,7 @@ async function processSingleRequest(
   }
 
   const coalescible =
-    method === "getAccountInfo" && process.env.RPC_COALESCE_ACCOUNT_INFO !== "0"
+    !fresh && method === "getAccountInfo" && process.env.RPC_COALESCE_ACCOUNT_INFO !== "0"
       ? parseAccountInfoParams(req.params)
       : null;
   recordRpcRequest(method, "miss");
@@ -552,7 +556,8 @@ async function processSingleRequest(
     console.error(`[/api/rpc] processSingleRequest failed for method ${method}:`, safeErrorText(err, upstreamsFor(networkOverride)));
     return upstreamFailureResult(err, req.id);
   } finally {
-    inflightRequests.delete(cacheKey);
+    // Only the request that registered the entry removes it (a fresh read never registers one).
+    if (!isMutating && inflightRequests.get(cacheKey) === fetchPromise) inflightRequests.delete(cacheKey);
   }
 }
 
@@ -728,6 +733,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const fresh = isFreshReadRequest(req.headers);
     if (Array.isArray(body)) {
       // --- Batch request handling ---
       if (body.length === 0) {
@@ -746,7 +752,7 @@ export async function POST(req: NextRequest) {
         body.map(async (item: Record<string, unknown>) => {
           const error = validateRequest(item);
           if (error) return error;
-          return processSingleRequest(item as unknown as JsonRpcRequest, networkOverride);
+          return processSingleRequest(item as unknown as JsonRpcRequest, networkOverride, fresh);
         })
       );
 
@@ -772,7 +778,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(error, { status });
     }
 
-    const result = await processSingleRequest(body as JsonRpcRequest, networkOverride);
+    const result = await processSingleRequest(body as JsonRpcRequest, networkOverride, fresh);
     // JSON-RPC errors are application-level, not transport-level — always return HTTP 200.
     // Returning 400 for RPC errors breaks @solana/web3.js which treats non-2xx as network failures.
     // The one exception is a real rate limit from every upstream: HTTP 429, which web3.js handles as such (back-off).

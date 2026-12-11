@@ -418,6 +418,18 @@ function resolveUserMessageInner(err: unknown, ctx: MessageContext): UserMessage
     if (/no portfolio account found for your wallet/i.test(p.raw)) {
       return m("no-account", "info", "Add funds first", "Deposit once to open an account, then trade. Nothing was sent.");
     }
+    // J10 batched read (lib/v22/trade-snapshot.ts SnapshotReadError): nothing was signed. Rate limits and network errors in the
+    // cause are matched above; a missing market is out of date; anything else could not be read.
+    if (/market read failed: market account missing/i.test(p.raw)) {
+      return m("out-of-date", "error", "Page out of date", "This page is out of date. Refresh to continue. Nothing was sent.", {
+        action: { id: "refresh", label: "Refresh" },
+      });
+    }
+    if (/market read failed/i.test(p.raw)) {
+      return m("rpc-unreachable", "error", "Couldn't reach Solana", "Couldn't read the market from Solana. Nothing was sent.", {
+        action: { id: "try-again", label: "Try again" },
+      });
+    }
     if (/failed to scan lp portfolio/i.test(p.raw)) {
       return m("rpc-unreachable", "error", "Couldn't reach Solana", "Couldn't read the market from Solana. Nothing was sent.", {
         action: { id: "try-again", label: "Try again" },

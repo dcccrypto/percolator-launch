@@ -1,3 +1,4 @@
+import { tlMark } from "@/lib/perf/trade-timeline";
 import { errorText } from "@/lib/error-text";
 import { Connection, PublicKey as PublicKeyCtor, Transaction, TransactionInstruction, ComputeBudgetProgram, SendTransactionError, SystemProgram, TransactionExpiredBlockheightExceededError, VersionedTransaction } from "@solana/web3.js";
 import { assertDevnetConnection } from "@/lib/v22/devnet-guard";
@@ -96,6 +97,12 @@ export interface SendTxParams {
     market: PublicKey;
     /** UX WP-2: repair a lagging engine clock with catch-up cranks of this LP (null = bound vault LP). */
     catchUp?: { portfolio: PublicKey | null; oracleTail?: AccountMeta[] };
+    /**
+     * J10: the market bytes (and slot) the caller already read for this order, used INSTEAD of a separate market read when it
+     * returns them. The caller makes it one-shot (later attempts read the market as before). Only the repair PLAN uses them: the
+     * tx is still simulated (and refused before the wallet) on the chain as it is now.
+     */
+    marketBytes?: () => { data: Uint8Array; slot: bigint } | null;
   };
   /** Test/diagnostic hook: receives the self-heal decision once per sendTx. */
   onSelfHeal?: (result: SelfHealResult) => void;
@@ -557,7 +564,13 @@ export async function refreshBlockhashBeforeHandoff(connection: Connection, tx: 
   if (!isDevnetV22Enabled()) return false;
   const c = cachedBlockhash;
   if (c && tx.recentBlockhash === c.blockhash && now - c.ts <= HANDOFF_BLOCKHASH_MAX_AGE_MS) return false;
-  tx.recentBlockhash = await getFreshBlockhash(connection, true, "sendTx hand-off refresh");
+  try {
+    tx.recentBlockhash = await getFreshBlockhash(connection, true, "sendTx hand-off refresh");
+  } catch (e) {
+    // Council job910-4034 r3 (fail closed): a failed refresh never hands the wallet a cached blockhash, however young. Nothing is signed yet; the
+    // error maps to the existing "network was slow, nothing was sent, try again" line (lib/limits/user-message.ts).
+    throw new Error("Blockhash not found: it could not be refreshed before the wallet opened. Nothing was sent.", { cause: e });
+  }
   return true;
 }
 
@@ -921,6 +934,7 @@ export async function sendTx({
   const instructions = isDevnetV22Enabled()
     ? await withMarketTailsV22(connection, new PublicKeyCtor(resolveDevnetProgramIds().wrapper), instructionsIn)
     : instructionsIn;
+  tlMark("tails");
   void checkClockDrift(connection).catch(() => {});
   const driftWarning = getClockDriftWarning();
   if (driftWarning) {
@@ -942,8 +956,29 @@ export async function sendTx({
   // before the first blockhash fetch so the market read overlaps it.
   const feePayer = wallet.publicKey;
   const selfHealOn = !!selfHeal && isSelfHealEnabled() && !skipPreflight;
-  const planHeal = (): Promise<SelfHealResult | null> =>
-    selfHeal && selfHealOn
+  // J10 r2: the heal's verdict on the ORIGINAL list is the gate simulation of that same list (same heap frame, same 1.4M limit,
+  // same options), so it runs once: planSelfHeal reads it through `simulateOriginal`, and the gate below reuses it when the list
+  // it judges is still the original one. Reset per plan (every attempt re-plans).
+  const origGate: { p: Promise<GateSimulation> | null } = { p: null };
+  const healDeps = (): ReturnType<typeof connectionSelfHealDeps> => {
+    const deps = connectionSelfHealDeps(connection, selfHeal!.market, feePayer);
+    const pre = selfHeal!.marketBytes?.() ?? null;
+    const base = pre ? { ...deps, readMarket: async () => pre } : deps;
+    if (!computeUnitsFromSim) return base;
+    return {
+      ...base,
+      simulateOriginal: async () => {
+        const p = simulateForGate(connection, feePayer, instructions);
+        origGate.p = p;
+        const g = await p;
+        if (g.rpcFailed) throw new Error("simulation RPC failed");
+        return { err: g.err };
+      },
+    };
+  };
+  const planHeal = (): Promise<SelfHealResult | null> => {
+    origGate.p = null;
+    return selfHeal && selfHealOn
       ? planSelfHeal(
           {
             programId: selfHeal.programId,
@@ -952,9 +987,10 @@ export async function sendTx({
             computeUnits,
             catchUp: selfHeal.catchUp ? { cranker: feePayer, portfolio: selfHeal.catchUp.portfolio, oracleTail: selfHeal.catchUp.oracleTail } : undefined,
           },
-          connectionSelfHealDeps(connection, selfHeal.market, feePayer),
+          healDeps(),
         )
       : Promise.resolve(null);
+  };
   let selfHealPromise: Promise<SelfHealResult | null> = planHeal();
   let healedInstructions = instructions;
   let healedComputeUnits = computeUnits;
@@ -1034,11 +1070,15 @@ export async function sendTx({
         }
       }
 
+      tlMark("heal");
       // SH-1: the CU-sizing simulation IS the pre-sign verdict when it runs — a refusal
       // here never opens the wallet, and a green one is not simulated a second time.
       let gateGreen = false;
       if (computeUnitsFromSim) {
-        const g = await simulateForGate(connection, feePayer, healedInstructions);
+        const reused = healedInstructions === instructions && origGate.p ? await origGate.p : null;
+        // Only a GREEN verdict is reused: a refusal (or an RPC failure) is simulated again, as before, since the engine may have
+        // caught up while the heal planned (a repair that did not fit falls back to the unchanged list).
+        const g = reused && !reused.rpcFailed && !reused.err ? reused : await simulateForGate(connection, feePayer, healedInstructions);
         if (g.err && !skipPreflight) {
           // A wallet short of the rent for an account this tx creates (a first trade's portfolio)
           // fails here, before the balance check below runs. Name the shortfall ("add at least X
@@ -1140,6 +1180,7 @@ export async function sendTx({
       if (wantSimulation) {
         await runSimulation();
       }
+      tlMark("sim");
       // GH#2623: re-checked after this attempt's last await (planning, CU gate, simulation): the
       // signal can fire while those ran, and a green simulation must not then open the wallet.
       // Nothing has been signed yet.
@@ -1148,6 +1189,7 @@ export async function sendTx({
       }
       // Last gate before the wallet: a caller's check (the busy-side fee has not risen since the confirm screen). Nothing is signed if it throws.
       if (preSignCheck) await preSignCheck();
+      tlMark("presign");
       // ================================================================
       // PERC-8388: Use signAndSendTransaction when available.
       // This is the definitive fix for Lighthouse/Blowfish injection.
@@ -1160,7 +1202,10 @@ export async function sendTx({
         try {
           broadcast = "attempted"; // the wallet broadcasts on approval: a failure from here on is not proof nothing was sent
           sentBlockhash = tx.recentBlockhash ?? undefined;
+          tlMark("wallet-open");
           const sigBytes = await wallet.signAndSendTransaction(tx);
+          tlMark("signed");
+          tlMark("sent");
           // Privy returns raw signature bytes (64 bytes). Convert to base58.
           lastSignature = bs58.encode(sigBytes);
         } catch (sendErr) {
@@ -1196,8 +1241,10 @@ export async function sendTx({
         }
       } else if (wallet.signTransaction) {
         // Fallback: signTransaction + sendRawTransaction (legacy path)
-        await refreshBlockhashBeforeHandoff(connection, tx).catch(() => false);
+        await refreshBlockhashBeforeHandoff(connection, tx);
+        tlMark("wallet-open");
         const signed = await wallet.signTransaction(tx);
+        tlMark("signed");
 
         // Add keypair signatures AFTER wallet signs — Privy embedded wallets
         // may strip unknown signatures during their signing flow.
@@ -1237,6 +1284,7 @@ export async function sendTx({
             skipPreflight: skipPreflight ?? false,
             maxRetries: 5,
           });
+          tlMark("sent");
         } catch (sendErr) {
           // The RPC's preflight refused an expired / unknown blockhash: it never forwards such a tx, so a re-sign is safe.
           if (!skipPreflight && isBlockhashExpiredError(sendErr)) broadcast = "rejected-preflight";
@@ -1273,6 +1321,7 @@ export async function sendTx({
       // No abortSignal here: the tx is already broadcast, so aborting the poll cannot stop it. It
       // only turned a trade that still fills into an error the ticket read as "nothing was sent".
       await pollConfirmation(connection, lastSignature, onProgress);
+      tlMark("confirmed");
 
       return lastSignature;
     } catch (e) {

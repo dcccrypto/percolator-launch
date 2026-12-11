@@ -34,6 +34,8 @@ import { parseCustomInstructionError } from "@/lib/self-heal";
 
 /** The refusals a prior taker crank can actually clear (see the module comment). */
 const TAKER_CRANK_CURABLE = new Set<number>([WRAPPER_ERR.EngineStale, WRAPPER_ERR.EngineBStale]);
+/** Read-only view for callers that must know when this plan could differ from "none" (hooks/useTrade.ts one-simulation build). */
+export const TAKER_CRANK_CURABLE_CODES: ReadonlySet<number> = TAKER_CRANK_CURABLE;
 
 export interface TakerCrankSim {
   err: unknown;

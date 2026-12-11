@@ -33,7 +33,7 @@ describe("opening a position tells the portfolio", () => {
     const idx = TICKET.indexOf("invalidatePortfolio()");
     // Line-ending agnostic: this file is CRLF on Windows checkouts, so a
     // literal "\n" needle silently never matches.
-    const timeoutMatch = /setTimeout\(\(\) => \{\s*refreshSlab\(\);/.exec(TICKET);
+    const timeoutMatch = /setTimeout\(\(\) => \{\s*(?:settleRef\.current = null;\s*)?refreshSlab\(\);/.exec(TICKET);
     expect(idx).toBeGreaterThan(-1);
     expect(timeoutMatch, "the deferred refreshSlab() block").not.toBeNull();
     expect(idx).toBeLessThan(timeoutMatch!.index);
