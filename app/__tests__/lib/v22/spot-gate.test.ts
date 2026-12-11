@@ -183,7 +183,7 @@ describe("errors 162 / 163", () => {
   const raw = (code: number): string =>
     `Transaction simulation failed: custom program error: 0x${code.toString(16)}\nProgram ${ids.wrapper} failed: custom program error: 0x${code.toString(16)}`;
   it.each([
-    [162, "Opening is paused on this market: its reference pool could not be checked. Closing still works."],
+    [162, "Opening is paused on this market: its reference pool could not be checked, or its trading fee is below the 0.3% the check needs. Closing still works."],
     [163, "Opening is paused for a moment: the pool price moved away from the mark. Try again shortly. Closing still works."],
   ])("%i reads as the agreed copy, structured and plain", (code, text) => {
     expect(resolveUserMessage(fail(code), { surface: "trade" }).body).toBe(text);
@@ -191,6 +191,8 @@ describe("errors 162 / 163", () => {
   });
   it("constants match", () => {
     expect(SPOT_GATE_COPY.proofMissing).toMatch(/reference pool could not be checked/);
+    // prog #840 round 3: 162 also = open fee below the 30 bps band, or no live pool depth reading
+    expect(SPOT_GATE_COPY.proofMissing).toMatch(/fee is below the 0\.3%/);
     expect(SPOT_GATE_COPY.deviation).toMatch(/moved away from the mark/);
   });
 });
