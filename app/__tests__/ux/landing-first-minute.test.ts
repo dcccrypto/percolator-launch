@@ -12,7 +12,7 @@ const hero = src.slice(src.indexOf("─── Hero ───"), src.indexOf("─
 
 describe("landing hero (F11)", () => {
   it("says what you can do in one sentence", () => {
-    expect(hero).toContain("Go long or short on any Solana token that has a live DEX pool, with up to");
+    expect(hero).toContain("Go long or short on any Solana token that already trades on a Solana exchange, with up to");
   });
   it("has exactly one primary action, and it lands in a live market", () => {
     expect(hero.match(/variant="primary"/g)?.length).toBe(1);

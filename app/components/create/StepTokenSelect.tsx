@@ -42,6 +42,8 @@ interface StepTokenSelectProps {
    * "No supported pool". Absent = not known here (the line is not shown).
    */
   poolStatus?: TokenPoolStatus;
+  /** RC12: Retry for the "couldn't check" state. */
+  onRetryPoolStatus?: () => void;
 }
 
 /**
@@ -58,6 +60,7 @@ export const StepTokenSelect: FC<StepTokenSelectProps> = ({
   canContinue,
   duplicateMarkets = [],
   poolStatus,
+  onRetryPoolStatus,
 }) => {
   const { publicKey } = useWalletCompat();
   const { connection } = useConnectionCompat();
@@ -361,6 +364,11 @@ export const StepTokenSelect: FC<StepTokenSelectProps> = ({
               {isDevnet && !collateralPasted && poolStatus?.state === "error" && (
                 <p data-testid="token-pool-status" data-state="error" role="status" className="text-[10px] text-[var(--warning)] mt-0.5">
                   {poolStatus.reason}
+                  {onRetryPoolStatus && (
+                    <button type="button" data-testid="token-pool-status-retry" onClick={onRetryPoolStatus} className="ml-2 underline text-[var(--text)]">
+                      Retry
+                    </button>
+                  )}
                 </p>
               )}
               {isDevnet && !collateralPasted && poolStatus?.state === "none" && (

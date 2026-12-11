@@ -333,6 +333,15 @@ export async function GET(
     );
   }
 
+  // ux-1209 (council r3 #2): Jupiter priced the token but the pool source errored, so "no pool / admin" is not known.
+  // Never answer (or cache) it: 503, no-store, so the wizard says "couldn't check" and the next call re-asks.
+  if (!registered && !bestPool && dexLookupFailed) {
+    return NextResponse.json(
+      { error: "Couldn't reach the price sources right now" },
+      { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } },
+    );
+  }
+
   if (jupResult || dexResult) {
     // PERC-470: hyperp (keeper-priced on devnet) when the keeper can price a DEX pool
     const hasPool = !!bestPool;

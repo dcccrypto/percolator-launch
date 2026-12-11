@@ -12,7 +12,7 @@ describe("catching-up copy (F9)", () => {
     expect(PRICE_CATCHING_UP.body).not.toMatch(/minute|seconds?|usually/i); // no duration promise (market-health-p0-honesty)
     expect(PRICE_CATCHING_UP.body).toMatch(/unlock once it has/);
     expect(PRICE_CATCHING_UP.body).not.toMatch(/by themselves/); // r2 I: the unlock needs the crank
-    expect(PRICE_CATCHING_UP.body).toMatch(/no need to refresh/i);
+    expect(PRICE_CATCHING_UP.body).not.toMatch(/no need to refresh/i); // RC12: it sits next to a Reconnecting bar
   });
   it("never promises that closing works while the engine is behind (the close form waits too)", () => {
     expect(PRICE_CATCHING_UP.body).not.toMatch(/clos/i);

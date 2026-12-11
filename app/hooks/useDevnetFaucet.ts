@@ -505,6 +505,27 @@ export function useDevnetFaucet(): DevnetFaucetState {
       }
       // RC9: the server sent the mint but ran out of time confirming it (202 pending): not "done" yet, and no second claim.
       if (data.pending === true) {
+        // RC12: a way forward: look the transfer up by its signature a few times (read-only GET, bounded, spaced for the free RPC).
+        const pendingSig = (data as { signature?: string }).signature;
+        if (pendingSig) {
+          for (let i = 0; i < 4; i++) {
+            await new Promise((r) => setTimeout(r, 5_000));
+            if (walletAddressRef.current !== forWallet) return;
+            try {
+              const chk = await fetch(`/api/faucet?signature=${encodeURIComponent(pendingSig)}`, { signal: AbortSignal.timeout(8_000) });
+              const j = (await chk.json().catch(() => ({}))) as { status?: string };
+              if (j.status === "landed") {
+                usdcAirdropPendingRef.current = true;
+                setUsdcDone(true);
+                setFundedHere(true);
+                invalidateWalletBalance();
+                await refreshBalances();
+                return;
+              }
+              if (j.status === "failed") break;
+            } catch { /* keep looking */ }
+          }
+        }
         lastOpFailedRef.current = true;
         setError(data.error ?? "Your test USDC was sent but is not confirmed yet. Check your balance in a minute before trying again.");
         void refreshBalances();

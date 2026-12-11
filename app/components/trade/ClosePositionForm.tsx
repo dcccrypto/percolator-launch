@@ -172,14 +172,14 @@ type NetExcl = { netExclSpread?: boolean; netExclBusy?: boolean; netExclHolding?
 /** RC9 (council r2 #4): the word in front of the close net when anything was left out of it. Always "about": never "at least" / "up to". */
 export function closeNetQualifier(net: bigint, p: NetExcl): string {
   if (!(p.netExclSpread || p.netExclBusy || p.netExclHolding || p.netExclFunding)) return "";
-  return net === 0n ? "" : "about ";
+  return "about ";
 }
 
 /** RC9: the honest direction after the number. A left-out cost makes a gain smaller and a loss bigger; funding alone can go either way. */
 export function closeNetCaveat(net: bigint, p: NetExcl): string {
-  if (net === 0n) return "";
   const costLeftOut = !!(p.netExclSpread || p.netExclBusy || p.netExclHolding);
-  if (costLeftOut) return net > 0n ? "(could be less)" : "(could be more)";
+  // net 0.00 with a cost left out: the real figure can only be lower.
+  if (costLeftOut) return net > 0n ? "(could be less)" : net === 0n ? "(could be less)" : "(could be more)";
   if (p.netExclFunding) return "(could change after funding)";
   return "";
 }
@@ -468,7 +468,7 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
           ) : (
             <span className={`font-mono font-medium ${netColor}`} data-testid="close-net-result" data-sign={net > 0n ? "positive" : net < 0n ? "negative" : "zero"}>
               {/* Council r3 R1-10: a gain that leaves out a cost (spread / busy-side / holding fee) is an upper bound; a bare grey "+3.97" read as a promise. */}
-              {/* RC8.5: funding counts too, and a loss that leaves out a cost is a floor ("at least"); funding alone can go either way ("about"). */}
+              {/* RC8.5: funding counts too, and a loss that leaves out a cost can be bigger ("about ... could be more"); funding alone can go either way ("about"). */}
               {closeNetQualifier(net, preview)}
               {net > 0n ? "+" : net < 0n ? "-" : ""}
               {netNearZero ? "0.00" : formatTokenAmount(abs(net), decimals)} {colSym}

@@ -15,7 +15,7 @@ vi.mock("@/lib/config", () => ({ getConfig: () => ({ rpcUrl: "https://api.devnet
 vi.mock("@/lib/supabase", () => ({ getServiceClient: () => ({}) }));
 vi.mock("@sentry/nextjs", () => ({ captureException: vi.fn() }));
 vi.mock("@/lib/devnet-signer", () => ({
-  getDevnetMintSigner: () => ({ publicKey: () => signerKp.publicKey.toBase58(), signTransaction: (tx: unknown) => tx }),
+  getDevnetMintSigner: () => ({ publicKey: () => signerKp.publicKey.toBase58(), signTransaction: (tx: { addSignature: (k: unknown, s: Buffer) => void }) => { tx.addSignature(signerKp.publicKey, Buffer.alloc(64, 7)); return tx; } }),
 }));
 vi.mock("@/lib/server-sol-faucet", () => ({ getSolFaucetSigner: () => null, grantServerSol: vi.fn() }));
 vi.mock("@/lib/faucet-rate-gate", () => ({ tryFaucetGate: (...a: unknown[]) => mocks.gate(...a), releaseFaucetClaim: (...a: unknown[]) => mocks.release(...a) }));
@@ -97,13 +97,16 @@ describe("/api/faucet whole-route deadline (RC9)", () => {
     expect(m.FAUCET_ROUTE_DEADLINE_MS + 3_000 + 2_000).toBeLessThanOrEqual(m.maxDuration * 1000);
   });
 
-  it("operator PoC: a hung sendRawTransaction ends inside the deadline, 503, claim given back", async () => {
+  it("operator PoC (RC12): a send that hangs past the deadline may still land: 202 pending with the signature, claim KEPT", async () => {
     mocks.sendRawTransaction.mockImplementation(() => new Promise(() => {}));
     const r = await post();
-    expect(r.status).toBe(503);
+    expect(r.status).toBe(202);
     expect(r.ms).toBeLessThanOrEqual(23_000);
-    expect(mocks.release).toHaveBeenCalledTimes(1);
+    expect(mocks.release).not.toHaveBeenCalled();
+    expect(r.body.pending).toBe(true);
     expect(r.body.funded).toBe(false);
+    expect(typeof r.body.signature).toBe("string");
+    expect(String(r.body.error)).not.toMatch(/not used up|nothing was sent/i);
   });
 
   it("a hung getLatestBlockhash ends inside the deadline, 503, claim given back", async () => {
@@ -114,13 +117,13 @@ describe("/api/faucet whole-route deadline (RC9)", () => {
     expect(mocks.release).toHaveBeenCalledTimes(1);
   });
 
-  it("a hung authority read AND a hung send still end inside maxDuration", async () => {
+  it("a hung authority read AND a hung send still end inside maxDuration (the send started: pending, claim kept)", async () => {
     mocks.getAccountInfo.mockImplementation(() => new Promise(() => {}));
     mocks.sendRawTransaction.mockImplementation(() => new Promise(() => {}));
     const r = await post();
-    expect(r.status).toBe(503);
+    expect(r.status).toBe(202);
     expect(r.ms).toBeLessThanOrEqual(23_000);
-    expect(mocks.release).toHaveBeenCalledTimes(1);
+    expect(mocks.release).not.toHaveBeenCalled();
   });
 
   it("sent but the confirm hangs: 202 pending with the signature, claim kept (the mint very likely landed), inside maxDuration", async () => {

@@ -50,7 +50,7 @@ const HOW_IT_WORKS = [
   {
     step: "02",
     title: "Pick a market",
-    body: "Trade any live market, launch your own for a Solana token with an active DEX pool, or deposit into a market's Earn vault for a share of its trading fees.",
+    body: "Trade any live market, launch your own for a Solana token that already trades on a Solana exchange, or deposit into a market's Earn vault for a share of its trading fees.",
   },
   {
     step: "03",
@@ -82,7 +82,7 @@ export default function Home() {
               fontWeight: 600,
             }}
           >
-            Perps on Solana tokens;{" "}
+            Trade Solana tokens with leverage;{" "}
             <br className="hidden sm:inline xl:hidden" />
             <GradientText variant="headline">before anyone else</GradientText>
             .
@@ -92,7 +92,7 @@ export default function Home() {
         <div className="reveal-up" style={{ animationDelay: "0.12s" }}>
           <p className="mt-6 max-w-[52ch] text-[15px] sm:max-w-[78ch] leading-relaxed text-[var(--text-secondary)]">
             {/* ux-1209 F11: one sentence of value, what you can do here. */}
-            Go long or short on any Solana token that has a live DEX pool, with up to {MAX_LEVERAGE_X}x leverage, or
+            Go long or short on any Solana token that already trades on a Solana exchange, with up to {MAX_LEVERAGE_X}x leverage, or
             launch its market yourself.
           </p>
         </div>

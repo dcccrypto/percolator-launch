@@ -5,7 +5,7 @@
 import { UNSUPPORTED_POOL_COPY } from "@/lib/wizard-copy";
 
 export const ORACLE_CHECK_FAILED_COPY =
-  "We couldn't check this token's price feed just now (the lookup failed), so we can't tell yet whether it can launch. Clear the address and paste it again to retry.";
+  "We couldn't check this token's price feed just now (the lookup failed), so we can't tell yet whether it can launch. Press Retry, or clear the address and paste it again.";
 
 export type TokenPoolStatus = { state: "checking" | "found" | "none" | "error"; reason?: string | null };
 

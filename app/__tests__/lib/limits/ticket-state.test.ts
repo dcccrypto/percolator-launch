@@ -43,8 +43,8 @@ describe("deriveTicketState: the §3.3 priority table", () => {
     const rows: Array<[Partial<TicketStateInput>, string, string, string, string]> = [
       [{ marketResolved: true }, "settled", "Market settled", "info", "This market has settled. Close any position and withdraw; there's nothing else to do."],
       [{ adlReduceOnly: true }, "close-only", "Close-only for now", "paused", "Close-only for now after a liquidation. Closing works normally. New positions reopen once the positions on one side have closed, which depends on those traders and can take a while."],
-      [{ engineStale: true }, "catching-up", "Waiting for prices…", "wait", "This market is catching up with the latest prices. New positions unlock once it has; no need to refresh."],
-      [{ waitingForPrice: true, priceAgeSecs: 20 }, "waiting-price", "Waiting for prices…", "wait", "This market is catching up with the latest prices. New positions unlock once it has; no need to refresh."],
+      [{ engineStale: true }, "catching-up", "Waiting for prices…", "wait", "This market is catching up with the latest prices. New positions unlock once it has."],
+      [{ waitingForPrice: true, priceAgeSecs: 20 }, "waiting-price", "Waiting for prices…", "wait", "This market is catching up with the latest prices. New positions unlock once it has."],
       // RC8.3: price could not be read (no age, engine not behind) -> never "no need to refresh".
       [{ waitingForPrice: true, priceAgeSecs: null }, "price-unknown", "Price unavailable", "wait", "We can't read this market's price right now, so new positions are on hold. This page keeps checking by itself and opens up as soon as a price arrives; if nothing ever updates this market's price, it stays on hold. Nothing was sent."],
       [{ openingPaused: true }, "both-paused", "Opening paused", "paused", "New positions are paused right now. Closing works normally."],

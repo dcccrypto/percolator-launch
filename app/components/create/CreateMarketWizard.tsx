@@ -1666,6 +1666,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
             }}
             canContinue={step1CanAdvance}
             duplicateMarkets={duplicateCheck.duplicates}
+            onRetryPoolStatus={quickLaunch.retryOracleResolve}
             poolStatus={deriveTokenPoolStatus({ oracleResolving: quickLaunch.oracleResolving, registrable, oracleResolveFailed: quickLaunch.oracleResolveFailed, error: quickLaunch.error })}
           />
         )}

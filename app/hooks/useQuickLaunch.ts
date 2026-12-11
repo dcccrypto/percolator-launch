@@ -57,6 +57,8 @@ export interface QuickLaunchResult {
    * launched with. Bounded by the resolve fetch's 8s timeout.
    */
   oracleResolving: boolean;
+  /** RC12: re-run the price-feed lookup for the current mint (the "couldn't check" Retry). */
+  retryOracleResolve: () => void;
 }
 
 /**
@@ -82,6 +84,7 @@ export function useQuickLaunch(mint: string | null): QuickLaunchResult {
   // the render between a mint change and the effects that reset state already
   // reads as "resolving" rather than as the previous mint's result.
   const [oracleSettledFor, setOracleSettledFor] = useState<string | null>(null);
+  const [oracleRetryTick, setOracleRetryTick] = useState(0);
 
   // Oracle resolution: call /api/oracle/resolve/[mint] after token meta loads.
   // If Pyth feed found → pyth oracle; else → admin oracle with best available price.
@@ -151,7 +154,7 @@ export function useQuickLaunch(mint: string | null): QuickLaunchResult {
     })();
 
     return () => { cancelled = true; };
-  }, [mint, tokenMeta]);
+  }, [mint, tokenMeta, oracleRetryTick]);
 
   // Fetch on-chain token metadata using shared fetchTokenMeta
   // (checks cache → well-known → Metaplex on-chain → Jupiter, in that order)
@@ -282,5 +285,6 @@ export function useQuickLaunch(mint: string | null): QuickLaunchResult {
     dexPoolAddress,
     oracleResolveFailed,
     oracleResolving: !!mint && mint.length >= 32 && oracleSettledFor !== mint,
+    retryOracleResolve: () => setOracleRetryTick((n) => n + 1),
   };
 }

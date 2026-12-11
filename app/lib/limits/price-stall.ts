@@ -30,8 +30,8 @@ export function staleAgeLabel(secs: number): string {
 
 export const PRICE_STALLED = {
   title: "No recent price",
-  body: (secs: number) => `This market has had no new price for ${staleAgeLabel(secs)}. Trading reopens when its price updates. Nothing was sent.`,
-  ticketBody: (secs: number) => `This market has had no new price for ${staleAgeLabel(secs)}. Trading reopens when its price updates.`,
+  body: (secs: number) => `This market has had no new price for ${staleAgeLabel(secs)}. Trading reopens when its price updates, or the market may be settled instead if it stays stalled, and then it does not reopen. Nothing was sent.`,
+  ticketBody: (secs: number) => `This market has had no new price for ${staleAgeLabel(secs)}. Trading reopens when its price updates, or the market may be settled instead if it stays stalled, and then it does not reopen.`,
   button: "No recent price",
 } as const;
 
@@ -73,6 +73,6 @@ export const PRICE_CATCHING_UP = {
   // time promise for locks) and not "closing works": the close form waits for the same catch-up (close-catching-up).
   // Council ux1209-4038 r1 #10: no cause named (it also covers the loss-stale lock while the price is fresh).
   // r2 I (upstream): the unlock needs the market's crank to run, so no "by themselves"; only that no refresh is needed.
-  body: "This market is catching up with the latest prices. New positions unlock once it has; no need to refresh.",
+  body: "This market is catching up with the latest prices. New positions unlock once it has.",
   button: "Waiting for prices\u2026",
 } as const;

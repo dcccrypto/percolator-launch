@@ -43,6 +43,7 @@ import { getDevnetMintSigner } from "@/lib/devnet-signer";
 import { isRateLimitError, withRateLimitRetry } from "@/lib/rpc-429-retry";
 import { assertSuccessfulConfirmation } from "@/lib/transaction-confirmation";
 import * as Sentry from "@sentry/nextjs";
+import bs58 from "bs58";
 import { findRecentOnchainClaim, onchainClaimCheckFailure } from "@/lib/sim-usdc-onchain-claim";
 import {
   SIM_USDC_ALREADY_CLAIMED,
@@ -130,6 +131,12 @@ export const FAUCET_GATE_TIMEOUT_MS = 4_000;
 /** After a send whose confirm ran out of time: one bounded status look (22 s + 3 s < maxDuration 30). */
 const FAUCET_STATUS_LOOK_MS = 3_000;
 
+/** The RPC answered the send with a refusal (preflight / simulation failure): the tx was not accepted, nothing is in flight. */
+function isDefiniteSendRefusal(e: unknown): boolean {
+  const m = String((e as Error)?.message ?? "");
+  return /simulation failed|failed to send transaction|preflight|blockhash not found|custom program error/i.test(m);
+}
+
 /** Wrap a promise with a timeout; rejects after `ms` milliseconds. */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -139,6 +146,27 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
       timer = setTimeout(() => reject(new Error(`Operation timed out after ${ms}ms`)), Math.max(1, ms));
     }),
   ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * RC12 (council r3 #3): "check again" for a send whose confirmation we did not see. GET /api/faucet?signature=<sig> looks the
+ * signature up once (bounded) and answers landed | failed | unknown. Read-only; it never mints and never touches the claim.
+ */
+export async function GET(req: NextRequest) {
+  const signature = req.nextUrl.searchParams.get("signature") ?? "";
+  let valid = false;
+  try { valid = bs58.decode(signature).length === 64; } catch { valid = false; }
+  if (!valid) return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
+  try {
+    const st = await withTimeout(getServerConnection("confirmed").getSignatureStatus(signature, { searchTransactionHistory: true }), 5_000);
+    const v = st.value;
+    if (!v) return NextResponse.json({ status: "unknown" }, { headers: { "Cache-Control": "no-store" } });
+    if (v.err) return NextResponse.json({ status: "failed" }, { headers: { "Cache-Control": "no-store" } });
+    const landed = v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized";
+    return NextResponse.json({ status: landed ? "landed" : "unknown" }, { headers: { "Cache-Control": "no-store" } });
+  } catch {
+    return NextResponse.json({ status: "unknown" }, { headers: { "Cache-Control": "no-store" } });
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -263,7 +291,18 @@ export async function POST(req: NextRequest) {
       const sbMod = await import("@/lib/supabase");
       const gateMod = await import("@/lib/faucet-rate-gate");
       supabase = sbMod.getServiceClient();
-      gate = await withTimeout(gateMod.tryFaucetGate(supabase, walletAddress, type), FAUCET_GATE_TIMEOUT_MS);
+      const gateCall = gateMod.tryFaucetGate(supabase, walletAddress, type);
+      try {
+        gate = await withTimeout(gateCall, FAUCET_GATE_TIMEOUT_MS);
+      } catch (gateErr) {
+        // RC12 (council r3 #3b): the insert can still commit after the cap. This request goes on without that claim
+        // (in-memory limiter + on-chain marker), so give the late claim back by id instead of locking the wallet for 24 h.
+        const lateSb = supabase;
+        void gateCall.then(async (late) => {
+          if (late?.allowed && late.claimId != null) await gateMod.releaseFaucetClaim(lateSb, late.claimId);
+        }).catch(() => { /* best-effort */ });
+        throw gateErr;
+      }
     } catch {
       // Supabase unavailable — use in-memory limiter
       durableGateUnavailable = true;
@@ -621,6 +660,8 @@ export async function POST(req: NextRequest) {
     // Build, send, confirm on-chain first. If anything fails before the send, release the faucet gate so the
     // user is not locked out for 24h with no tokens. EVERY call here is raced against the route deadline (RC9).
     let sig = "";
+    // RC12: true from the moment the signed tx is handed to the RPC until the RPC answers with a refusal.
+    let sendStarted = false;
     // N4 layer 2: no durable gate => marker account create first in the tx (see lib/sim-usdc-claim-guard.ts).
     let markerCount = 0;
     const step = <T,>(p: Promise<T>): Promise<T> => withTimeout(p, routeLeftMs());
@@ -665,16 +706,28 @@ export async function POST(req: NextRequest) {
 
       const signedTx = mintSigner.signTransaction(tx);
       const raw = (signedTx as Transaction).serialize();
+      // RC12 (council r3 #3a): the signature is known from the signed bytes BEFORE the send, so a deadline that fires while
+      // the send is in flight still has a signature to report and a claim to keep (the tx can land after we stop waiting).
+      const presig = (signedTx as Transaction).signature;
+      if (presig) sig = bs58.encode(presig);
+      sendStarted = true;
       // Re-sending the same signed bytes is idempotent, so a 429 retry cannot double-mint.
-      sig = await step(withRateLimitRetry(() => connection.sendRawTransaction(raw), { deadlineAt: routeDeadlineAt }));
       try {
-        assertSuccessfulConfirmation(
-          await step(connection.confirmTransaction(
-            { signature: sig, blockhash, lastValidBlockHeight },
-            "confirmed",
-          )),
-          "USDC faucet mint",
-        );
+        sig = await step(withRateLimitRetry(() => connection.sendRawTransaction(raw), { deadlineAt: routeDeadlineAt }));
+      } catch (sendErr) {
+        // The RPC ANSWERED with a refusal (rate limit, preflight/simulation failure): the tx was not accepted.
+        // Anything else (timeout, dropped socket) leaves the outcome unknown, and stays "sent".
+        if (isRateLimitError(sendErr) || isDefiniteSendRefusal(sendErr)) { sendStarted = false; sig = ""; }
+        throw sendErr;
+      }
+      try {
+        const confirmation = await step(connection.confirmTransaction(
+          { signature: sig, blockhash, lastValidBlockHeight },
+          "confirmed",
+        ));
+        // The chain answered and the tx FAILED: nothing minted, so this is not a pending send.
+        if ((confirmation as { value?: { err?: unknown } } | undefined)?.value?.err) sendStarted = false;
+        assertSuccessfulConfirmation(confirmation, "USDC faucet mint");
       } catch (confirmErr) {
         // The devnet RPC can be slow to reflect confirmation, so
         // confirmTransaction may throw "block height exceeded" even though the
@@ -691,6 +744,8 @@ export async function POST(req: NextRequest) {
           !s.err &&
           (s.confirmationStatus === "confirmed" ||
             s.confirmationStatus === "finalized");
+        // The chain answered and the tx FAILED: nothing minted, so this is not a pending send.
+        if (s?.err) sendStarted = false;
         if (!landed) throw confirmErr;
         // else: the mint confirmed on re-check — fall through to success.
       }
@@ -706,22 +761,23 @@ export async function POST(req: NextRequest) {
           { status: 429 },
         );
       }
+      if (sendStarted) {
+        // RC12 (council r3 #3a/#3c): broadcast, outcome unknown (deadline, or a failed status look such as a 429): count it as
+        // SPENT (it very likely lands), never re-send, never give the claim back, never say "nothing was sent".
+        releaseGateClaimOnExit = null;
+        _faucetRecord(rateKey);
+        return NextResponse.json(
+          {
+            error: "Your test USDC was sent but is not confirmed yet. Check your balance in a minute before trying again.",
+            funded: false,
+            pending: true,
+            retryable: false,
+            ...(sig ? { signature: sig, checkAgain: `/api/faucet?signature=${sig}` } : {}),
+          },
+          { status: 202 },
+        );
+      }
       if (isDeadline(chainErr)) {
-        if (sig) {
-          // Broadcast, outcome unknown: count it as SPENT (it very likely lands); never re-send, never give the claim back.
-          releaseGateClaimOnExit = null;
-          _faucetRecord(rateKey);
-          return NextResponse.json(
-            {
-              error: "Your test USDC was sent but is not confirmed yet. Check your balance in a minute before trying again.",
-              funded: false,
-              pending: true,
-              retryable: false,
-              signature: sig,
-            },
-            { status: 202 },
-          );
-        }
         // Nothing was sent: give the claim back so this does not cost the 24 h lockout.
         await releaseGateClaimOnExit?.();
         return NextResponse.json(
