@@ -698,8 +698,8 @@ export function useClosePosition(slabAddress: string): UseClosePositionReturn {
               // between the two. Nothing landed, so ONE more send with a freshly built crank prefix and a re-read limit is safe.
               sig = await sendCloseOnce();
             } else if (isV17Market && programId && extractErrorCode(m) === WRAPPER_ERR_V22.SpotProofMissing) {
-              // LT-1: 150 = the cached spot proof is stale. Drop it; the rebuilt trade refetches it (and refuses to go tail-less on a
-              // known-pinned market). ONE retry; a second 150 surfaces the close copy.
+              // LT-1: 162 = the cached spot proof is stale. Drop it; the rebuilt trade refetches it (and refuses to go tail-less on a
+              // known-pinned market). ONE retry; a second 162 surfaces the close copy.
               dropSpotProofTail(programId, new PublicKey(slabAddress));
               sig = await sendCloseOnce();
             } else {

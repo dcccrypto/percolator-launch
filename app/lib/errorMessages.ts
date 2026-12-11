@@ -422,7 +422,7 @@ export const NO_SOL_FOR_FEES_MESSAGE =
   "Your wallet needs a little devnet SOL to pay network fees. Use Get test funds (the faucet) to add some, then try again.";
 
 export function humanizeError(rawMsg: string, context?: "trade" | "close", opts: { pinned?: boolean } = {}): string {
-  // "close" is a trade()-CPI submit path too: everything keyed on "trade" below applies, plus the close variants of 150 / 104.
+  // "close" is a trade()-CPI submit path too: everything keyed on "trade" below applies, plus the close variants of 162 / 104.
   const tradeCtx = context === "trade" || context === "close";
   if (rawMsg.includes(WALLET_REQUEST_CLOSED_COPY)) return WALLET_REQUEST_CLOSED_COPY; // v2.2 QA RT5-2: already the calm line
   if (rawMsg.includes(WALLET_BUSY_COPY)) return WALLET_BUSY_COPY; // v2.2 create step 1: already the calm line

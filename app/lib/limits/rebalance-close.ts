@@ -125,7 +125,7 @@ export async function closeViaRebalanceReduce(
     try {
       signature = await send(instructions);
     } catch (e0) {
-      // 150 = the proof was missing or stale (the pin was re-pointed): drop the cached tail, refetch it and retry ONCE with the new keys.
+      // 162 = the proof was missing or stale (the pin was re-pointed): drop the cached tail, refetch it and retry ONCE with the new keys.
       if (extractErrorCode(errorText(e0)) !== WRAPPER_ERR_V22.SpotProofMissing) throw e0;
       dropSpotProofTail(p.programId, p.market);
       const fresh = await fetchSpotProofTail(p.connection, p.programId, p.market, Date.now, { forClose: true });

@@ -1,6 +1,6 @@
 /**
  * LT-1 r3 (council trader seat): the close modal's error line, end to end through the real useClosePosition + useTrade (harness from
- * useClosePosition.engine-stale-resend.test.ts). A second 150 (after the one silent retry) shows the CLOSE copy, never "Closing still works";
+ * useClosePosition.engine-stale-resend.test.ts). A second 162 (after the one silent retry) shows the CLOSE copy, never "Closing still works";
  * 104 on a close says the close was not sent (no "waiting" / "resumes shortly") and names the pool only on a pinned market.
  */
 import { act, renderHook } from "@testing-library/react";
@@ -238,15 +238,15 @@ beforeEach(() => {
 
 const failCode = (c: number) => `Transaction failed: {"InstructionError":[1,{"Custom":${c}}]}\nProgram ${resolveDevnetProgramIds().wrapper} failed: custom program error: 0x${c.toString(16)}`;
 const throwCode = (c: number) => () => { throw new Error(failCode(c)); };
-const CLOSE_150 = "Couldn't check this close against the market's reference pool. Please retry in a moment.";
+const CLOSE_162 = "Couldn't check this close against the market's reference pool. Please retry in a moment.";
 
-describe("150 on a close", () => {
-  it("one silent retry, then a second 150 renders the close copy (modal error), never 'Closing still works'", async () => {
-    mocks.script.push(throwCode(150), throwCode(150));
+describe("162 on a close", () => {
+  it("one silent retry, then a second 162 renders the close copy (modal error), never 'Closing still works'", async () => {
+    mocks.script.push(throwCode(162), throwCode(162));
     const { thrown, error } = await close(100, { portfolioPk: LONG_PK });
     expect(thrown).not.toBeNull();
     expect(sent).toHaveLength(2);
-    expect(error).toBe(CLOSE_150);
+    expect(error).toBe(CLOSE_162);
     expect(error).not.toMatch(/Closing still works|Opening is paused|Refreshing and retrying/i);
   });
 });

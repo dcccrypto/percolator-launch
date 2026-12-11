@@ -41,7 +41,7 @@ export type MessageSurface =
 
 export interface MessageContext {
   surface: MessageSurface;
-  /** The failed instruction was a user close/reduce ("close") or an open. Lets a code that reads differently on a close (150) say so from a surface that is not "close". */
+  /** The failed instruction was a user close/reduce ("close") or an open. Lets a code that reads differently on a close (162) say so from a surface that is not "close". */
   kind?: "open" | "close";
   /** The market has an active spot-gate pin (reference pool). Only then does the close 104 line name the pool. */
   pinned?: boolean;
