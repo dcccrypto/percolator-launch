@@ -192,3 +192,18 @@ export async function releaseFaucetClaim(supabase: any, claimId: number): Promis
     console.warn(`[faucet-gate] release failed (id=${claimId}): ${error.message}`);
   }
 }
+
+/**
+ * RC19: strict release for the check-again path. Returns true only when a gate row was actually deleted; a Supabase error is thrown,
+ * not swallowed, so the caller can say the claim is still held. With `claimedAtOrBefore`, only a row claimed at or before that time
+ * goes (a replayed old failed signature can never free a newer claim).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function releaseFaucetClaimStrict(supabase: any, where: { id: number } | { wallet: string; fundType: string; claimedAtOrBefore: string }): Promise<boolean> {
+  let q = supabase.from("faucet_claims").delete();
+  if ("id" in where) q = q.eq("id", where.id);
+  else q = q.eq("wallet", where.wallet).eq("fund_type", where.fundType).lte("claimed_at", where.claimedAtOrBefore);
+  const { data, error } = await q.select("id");
+  if (error) throw new Error(`faucet_claims release failed: ${error.message}`);
+  return Array.isArray(data) && data.length > 0;
+}

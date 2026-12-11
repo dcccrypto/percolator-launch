@@ -508,13 +508,14 @@ export function useDevnetFaucet(): DevnetFaucetState {
         // RC12: a way forward: look the transfer up by its signature a few times (read-only GET, bounded, spaced for the free RPC).
         const pendingSig = (data as { signature?: string }).signature;
         let mintFailed = false;
+        let claimReleased = false;
         if (pendingSig) {
           for (let i = 0; i < 4; i++) {
             await new Promise((r) => setTimeout(r, 5_000));
             if (walletAddressRef.current !== forWallet) return;
             try {
-              const chk = await fetch(`/api/faucet?signature=${encodeURIComponent(pendingSig)}`, { signal: AbortSignal.timeout(8_000) });
-              const j = (await chk.json().catch(() => ({}))) as { status?: string };
+              const chk = await fetch(`/api/faucet?signature=${encodeURIComponent(pendingSig)}&wallet=${encodeURIComponent(forWallet)}`, { signal: AbortSignal.timeout(8_000) });
+              const j = (await chk.json().catch(() => ({}))) as { status?: string; released?: boolean };
               if (j.status === "landed") {
                 usdcAirdropPendingRef.current = true;
                 setUsdcDone(true);
@@ -523,14 +524,16 @@ export function useDevnetFaucet(): DevnetFaucetState {
                 await refreshBalances();
                 return;
               }
-              if (j.status === "failed") { mintFailed = true; break; }
+              if (j.status === "failed") { mintFailed = true; claimReleased = j.released === true; break; }
             } catch { /* keep looking */ }
           }
         }
         lastOpFailedRef.current = true;
         if (mintFailed) {
-          // RC17-2: the chain says the mint failed: nothing arrived, and the server gave the claim back.
-          setError("The mint failed on chain; nothing arrived. You can claim again now.");
+          // RC19: "claim again" only when the server says the DB claim was actually released.
+          setError(claimReleased
+            ? "The mint failed on chain; nothing arrived. You can claim again now."
+            : "The mint failed on chain; nothing arrived. Your daily claim is still held; try again tomorrow or use faucet.solana.com");
           void refreshBalances();
           return;
         }

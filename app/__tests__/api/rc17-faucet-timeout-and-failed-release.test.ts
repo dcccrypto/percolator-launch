@@ -18,7 +18,7 @@ vi.mock("@/lib/devnet-signer", () => ({
   getDevnetMintSigner: () => ({ publicKey: () => signerKp.publicKey.toBase58(), signTransaction: (tx: { addSignature: (k: unknown, s: Buffer) => void }) => { tx.addSignature(signerKp.publicKey, Buffer.alloc(64, 7)); return tx; } }),
 }));
 vi.mock("@/lib/server-sol-faucet", () => ({ getSolFaucetSigner: () => null, grantServerSol: vi.fn() }));
-vi.mock("@/lib/faucet-rate-gate", () => ({ tryFaucetGate: (...a: unknown[]) => mocks.gate(...a), releaseFaucetClaim: (...a: unknown[]) => mocks.release(...a) }));
+vi.mock("@/lib/faucet-rate-gate", () => ({ tryFaucetGate: (...a: unknown[]) => mocks.gate(...a), releaseFaucetClaim: (...a: unknown[]) => mocks.release(...a), releaseFaucetClaimStrict: (...a: unknown[]) => mocks.release(...a) }));
 vi.mock("@/lib/sim-usdc-onchain-claim", () => ({ findRecentOnchainClaim: vi.fn(async () => null), onchainClaimCheckFailure: vi.fn() }));
 vi.mock("@/lib/server-rpc", () => ({
   getServerConnection: () => ({
@@ -94,7 +94,7 @@ describe("RC17-1: the route's own timeout text is never a 429 refusal", () => {
     mocks.getSignatureStatus.mockResolvedValue({ value: { err: { InstructionError: [0, "Custom"] }, confirmationStatus: "confirmed" } });
     const g = await GET(new NextRequest(`http://localhost/api/faucet?signature=${sig}`));
     expect((await g.json()).status).toBe("failed");
-    expect(mocks.release).toHaveBeenCalledWith(expect.anything(), 42);
+    expect(mocks.release).toHaveBeenCalledWith(expect.anything(), { id: 42 });
   });
 
   it("RC17-2: a failed signature this route never sent releases nothing", async () => {

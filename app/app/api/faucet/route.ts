@@ -100,18 +100,39 @@ function _rememberPendingMint(sig: string, rateKey: string, claimId?: number): v
   if (_pendingMints.size >= 2_000) { const first = _pendingMints.keys().next().value; if (first !== undefined) _pendingMints.delete(first); }
   _pendingMints.set(sig, { rateKey, claimId, at: now });
 }
-async function _releaseFailedMint(sig: string): Promise<void> {
+/**
+ * Gives back the claim of a mint that FAILED on chain. Returns true only when the durable DB gate row was actually released
+ * (the in-memory map alone does not count: another instance still reads the DB). A Supabase error propagates.
+ * Memory first (id recorded at send time); when this instance never saw the signature (another instance, a recycled one, the cap),
+ * fall back to the DB row for the wallet the caller names, but only if the failed tx is one of ours for that wallet and the row was
+ * claimed no later than the tx's block time.
+ */
+async function _releaseFailedMint(sig: string, walletParam: string | null): Promise<boolean> {
+  const sb = (await import("@/lib/supabase")).getServiceClient();
+  const { releaseFaucetClaimStrict } = await import("@/lib/faucet-rate-gate");
   const m = _pendingMints.get(sig);
-  if (!m) return;
-  _pendingMints.delete(sig);
-  const simWallet = _simUsdcWallet(m.rateKey);
-  if (simWallet !== null) clearSimUsdcClaimInMemory(simWallet); else _faucetClaims.delete(m.rateKey);
-  if (m.claimId != null) {
-    try {
-      const sb = (await import("@/lib/supabase")).getServiceClient();
-      await withTimeout((await import("@/lib/faucet-rate-gate")).releaseFaucetClaim(sb, m.claimId), 3_000);
-    } catch { /* best-effort */ }
+  if (m) {
+    const simWallet = _simUsdcWallet(m.rateKey);
+    if (simWallet !== null) clearSimUsdcClaimInMemory(simWallet); else _faucetClaims.delete(m.rateKey);
+    if (m.claimId == null) { _pendingMints.delete(sig); return false; }
+    const ok = await withTimeout(releaseFaucetClaimStrict(sb, { id: m.claimId }), 3_000);
+    _pendingMints.delete(sig);
+    return ok;
   }
+  if (!walletParam) return false;
+  let wallet: PublicKey;
+  try { wallet = new PublicKey(walletParam); } catch { return false; }
+  const tx = await withTimeout(getServerConnection("confirmed").getTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }), 4_000);
+  if (!tx || tx.blockTime == null) return false;
+  const msg = tx.transaction.message;
+  const keys = "staticAccountKeys" in msg ? msg.staticAccountKeys : (msg as unknown as { accountKeys: PublicKey[] }).accountKeys;
+  if (!keys.some((k) => k.equals(wallet))) return false;
+  const signer = getDevnetMintSigner();
+  if (!signer || !keys[0]?.equals(new PublicKey(signer.publicKey()))) return false;
+  const rateKey = `${wallet.toBase58()}:usdc`;
+  const simWallet = _simUsdcWallet(rateKey);
+  if (simWallet !== null) clearSimUsdcClaimInMemory(simWallet); else _faucetClaims.delete(rateKey);
+  return withTimeout(releaseFaucetClaimStrict(sb, { wallet: wallet.toBase58(), fundType: "usdc", claimedAtOrBefore: new Date(tx.blockTime * 1000).toISOString() }), 3_000);
 }
 
 export const dynamic = "force-dynamic";
@@ -176,7 +197,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 /**
  * RC12 (council r3 #3): "check again" for a send whose confirmation we did not see. GET /api/faucet?signature=<sig> looks the
- * signature up once (bounded) and answers landed | failed | unknown. Read-only; it never mints and never touches the claim.
+ * signature up once (bounded) and answers landed | failed | unknown. Read-only; it never mints. When the chain shows the mint FAILED (confirmed or finalized, never processed) it gives the claim back and says so: `released`.
  */
 export async function GET(req: NextRequest) {
   const signature = req.nextUrl.searchParams.get("signature") ?? "";
@@ -188,8 +209,13 @@ export async function GET(req: NextRequest) {
     const v = st.value;
     if (!v) return NextResponse.json({ status: "unknown" }, { headers: { "Cache-Control": "no-store" } });
     if (v.err) {
-      await _releaseFailedMint(signature);
-      return NextResponse.json({ status: "failed" }, { headers: { "Cache-Control": "no-store" } });
+      const final = v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized";
+      let released = false;
+      let releaseError = false;
+      if (final) {
+        try { released = await _releaseFailedMint(signature, req.nextUrl.searchParams.get("wallet")); } catch { releaseError = true; }
+      }
+      return NextResponse.json({ status: "failed", released, ...(releaseError ? { releaseError: true } : {}) }, { headers: { "Cache-Control": "no-store" } });
     }
     const landed = v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized";
     return NextResponse.json({ status: landed ? "landed" : "unknown" }, { headers: { "Cache-Control": "no-store" } });

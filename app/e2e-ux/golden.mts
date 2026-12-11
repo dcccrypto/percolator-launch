@@ -127,10 +127,13 @@ try {
     await page.waitForTimeout(1500); await s.shot("closed"); return `gone=${ok} ${Date.now() - t}ms ticket="${await ticketText()}" status="${await statusText()}"`;
   });
   const assertBalanceBack = async (note: string) => {
-    let now = NaN; for (let i = 0; i < 10; i++) { now = await walletBal(); if (now - balBeforeClose > 0) break; await page.waitForTimeout(3000); }
-    const delta = now - balBeforeClose; s.note(`  wallet collateral after: ${now} (delta ${delta})`);
-    if (!(delta > 0)) throw new Error(`wallet balance did not rise: before=${balBeforeClose} after=${now}`);
-    return `${note} balanceDelta=+${delta}`;
+    // RC19-3: the wallet must get the closed position's collateral back less fees, not just any positive amount.
+    // Collateral = the single deposit; FEE_BUDGET (USDC, default 5% of it) caps fees + the price move on the 3x test position.
+    const collateral = Number(process.env.DEPOSIT ?? "100"); const feeBudget = Number(process.env.FEE_BUDGET ?? collateral * 0.05); const floor = collateral - feeBudget;
+    let now = NaN; for (let i = 0; i < 10; i++) { now = await walletBal(); if (now - balBeforeClose >= floor) break; await page.waitForTimeout(3000); }
+    const delta = now - balBeforeClose; s.note(`  wallet collateral after: ${now} (delta ${delta}, required >= ${floor} = ${collateral} collateral - ${feeBudget} fee budget)`);
+    if (!(delta >= floor)) throw new Error(`wallet balance rose too little: before=${balBeforeClose} after=${now} delta=${delta} required>=${floor}`);
+    return `${note} balanceDelta=+${delta} (>= ${floor})`;
   };
   if (want("withdraw")) await step("withdraw", async () => {
     const t = Date.now();
