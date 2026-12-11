@@ -129,7 +129,7 @@ describe("copy (ABI §1): every refusal that touches trading says exits still wo
     expect(V22_ERROR_CODE_MAP[code]).toMatch(/withdraw/);
   });
   it("codes match the ABI allocation 140..146", () => {
-    expect([WRAPPER_ERR_V22.OracleStaleOpen, WRAPPER_ERR_V22.BetaNotAllowlisted, WRAPPER_ERR_V22.BetaWalletDepositCap, WRAPPER_ERR_V22.BetaGlobalDepositCap, WRAPPER_ERR_V22.BetaReduceOnly, WRAPPER_ERR_V22.BetaGateInvalid, WRAPPER_ERR_V22.BetaAdminOnly]).toEqual([140, 141, 142, 143, 144, 145, 146]);
+    expect([WRAPPER_ERR_V22.OracleStaleOpen, WRAPPER_ERR_V22.BetaNotAllowlisted, WRAPPER_ERR_V22.BetaWalletDepositCap, WRAPPER_ERR_V22.BetaMarketTvlCap, WRAPPER_ERR_V22.BetaReduceOnly, WRAPPER_ERR_V22.BetaGateInvalid, WRAPPER_ERR_V22.BetaAdminOnly]).toEqual([140, 141, 142, 143, 144, 145, 146]);
   });
 });
 
