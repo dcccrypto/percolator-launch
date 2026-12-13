@@ -7,8 +7,11 @@
  *   - 77 (bound) refuses VaultLpHarvestPending (84) while LP fees are harvestable (P3-K1): bundle
  *     78 in front, in the same tx. Since 07a1d0eb 78 also runs on a Resolved bound vault once
  *     terminal-flat (the only state a Resolved 77 is allowed in), so the same bundle works there;
- *   - 75 (bound) refuses 84 at GENESIS (no shares yet) while fees are harvestable (P3-L1): bundle
- *     78 first (on a bound vault with no seniors it credits the junior);
+ *   - 75 (bound) refuses 84 whenever fees are harvestable (P3-L1, percolator-prog#859 C-7): bundle 78
+ *     first (on a bound vault with no real seniors it credits the junior);
+ *   - #859 round 2: the 78 in front is the BUNDLED form (trailer 1, a no-op success when nothing is
+ *     pending), and a Live bound 75 / 77 always carries it: a crank by anyone else first, or a fee
+ *     accruing between our read and landing, can then never fail the user's tx (38 / 84);
  *   - registry flag other than 0/1 => the program refuses every Earn op (InvalidAccountData).
  * Pure; the hook reads the accounts and executes.
  */
@@ -67,11 +70,10 @@ export function earnTxPlan(op: EarnOp, c: EarnP3Context): EarnTxPlan {
   if (op === TAG_EXECUTE_REDEMPTION) {
     // F-14: at terminal-flat a residual also makes 77 refuse 84 until 78 absorbed it.
     const residual = !live && c.terminalFlat === true && (c.terminalResidual ?? 0n) > 0n;
-    return { ok: true, tail, prependHarvest: pending || residual };
+    return { ok: true, tail, prependHarvest: live || pending || residual };
   }
-  // 75
-  const genesis = c.registryShares === 0n;
-  return { ok: true, tail, prependHarvest: pending && genesis && live };
+  // 75 (bound): Live only; the program refuses a deposit in any other mode
+  return { ok: true, tail, prependHarvest: live };
 }
 
 // ── Assembly (shared by useInsuranceLP and the LiteSVM bridge, so the sim runs THIS code) ──
@@ -81,7 +83,7 @@ type OkPlan = Extract<EarnTxPlan, { ok: true }>;
 function harvestIx(p: { programId: PublicKey; cranker: PublicKey; market: PublicKey; registry: PublicKey; ledger: PublicKey; siblingLedger: PublicKey; domain: number }, plan: OkPlan): TransactionInstruction[] {
   if (!plan.prependHarvest || !plan.tail) return [];
   const { vaultLpState, vaultLpExt, lpPortfolio } = plan.tail;
-  return [buildLpVaultCrankFeesIx({ ...p, bound: { vaultLpState, ...(vaultLpExt ? { ext: vaultLpExt, lpPortfolio } : {}) } })];
+  return [buildLpVaultCrankFeesIx({ ...p, bundled: true, bound: { vaultLpState, ...(vaultLpExt ? { ext: vaultLpExt, lpPortfolio } : {}) } })];
 }
 
 /**

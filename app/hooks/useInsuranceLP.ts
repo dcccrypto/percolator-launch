@@ -860,8 +860,9 @@ export function useInsuranceLP() {
           ));
         }
 
-        // P3 (vault-owned LP): a BOUND vault requires [11] vault_lp_state + [12] vault LP, and a
-        // genesis deposit with harvestable LP fees needs tag 78 first (P3-L1). Assembly is shared
+        // P3 (vault-owned LP): a BOUND vault requires [11] vault_lp_state + [12] vault LP, and a Live
+        // bound deposit always carries the bundled tag 78 first (75 refuses 84 while fees are
+        // harvestable; percolator-prog#859). Assembly is shared
         // with the LiteSVM bridge (lib/limits/earn-ixs.ts), so the sim runs this exact code.
         const p3 = earnTxPlan(TAG_DEPOSIT_TO_LP_VAULT, await readEarnP3Context(connection, progPk, marketPk));
         assertEarnPlan(p3);

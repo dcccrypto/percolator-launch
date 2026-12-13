@@ -139,18 +139,25 @@ describe("earnTxPlan (P3-K1 / P3-L1 / bound flag / resolved harvest lock)", () =
   it("76 never takes a tail", () => {
     expect(earnTxPlan(76, ctx())).toEqual({ ok: true, tail: null, prependHarvest: false });
   });
-  it("77 bound: tail always; 78 prepended iff fees are harvestable (K1)", () => {
-    expect(earnTxPlan(77, ctx())).toMatchObject({ ok: true, prependHarvest: false });
+  it("77 bound Live: tail always; the bundled 78 always in front (K1; percolator-prog#859 round 2: no race)", () => {
+    expect(earnTxPlan(77, ctx())).toMatchObject({ ok: true, prependHarvest: true });
     expect(earnTxPlan(77, ctx({ harvestable: 1n }))).toMatchObject({ ok: true, prependHarvest: true });
   });
   it("77 bound in RESOLVED mode with fees pending => 78 prepended (07a1d0eb: 78 runs once terminal-flat)", () => {
     expect(earnTxPlan(77, ctx({ harvestable: 5n, mode: C.MARKET_MODE_RESOLVED }))).toMatchObject({ ok: true, prependHarvest: true });
     expect(earnTxPlan(77, ctx({ harvestable: 0n, mode: C.MARKET_MODE_RESOLVED }))).toMatchObject({ ok: true, prependHarvest: false });
   });
-  it("75 bound: 78 prepended only at GENESIS with fees pending (L1)", () => {
+  it("75 bound Live: the bundled 78 always in front, genesis or not, fees read or not (#859 C-7 + round 2)", () => {
     expect(earnTxPlan(75, ctx({ harvestable: 9n, registryShares: 0n }))).toMatchObject({ ok: true, prependHarvest: true });
-    expect(earnTxPlan(75, ctx({ harvestable: 9n, registryShares: 5n }))).toMatchObject({ ok: true, prependHarvest: false });
-    expect(earnTxPlan(75, ctx({ harvestable: 0n, registryShares: 0n }))).toMatchObject({ ok: true, prependHarvest: false });
+    // #859 C-7: a non-genesis bound 75 refuses 84 while fees are harvestable (was: no 78 => every such deposit failed)
+    expect(earnTxPlan(75, ctx({ harvestable: 9n, registryShares: 5n }))).toMatchObject({ ok: true, prependHarvest: true });
+    // round 2: H read as 0 may be > 0 when the tx lands; the bundled 78 is a no-op success if it is still 0
+    expect(earnTxPlan(75, ctx({ harvestable: 0n, registryShares: 5n }))).toMatchObject({ ok: true, prependHarvest: true });
+    expect(earnTxPlan(75, ctx({ harvestable: null, registryShares: 5n }))).toMatchObject({ ok: true, prependHarvest: true });
+    expect(earnTxPlan(75, ctx({ harvestable: 0n, registryShares: 0n }))).toMatchObject({ ok: true, prependHarvest: true });
+  });
+  it("75 bound, not Live: nothing prepended (the program refuses the deposit anyway)", () => {
+    expect(earnTxPlan(75, ctx({ harvestable: 9n, registryShares: 5n, mode: C.MARKET_MODE_RESOLVED }))).toMatchObject({ ok: true, prependHarvest: false });
   });
 });
 
@@ -162,6 +169,8 @@ describe("Earn assembly (shared by useInsuranceLP and the sim bridge)", () => {
     if (!plan.ok) throw new Error("plan");
     const ixs = buildEarnDepositIxs({ ...common, depositor: u, depositorLpAta: k(), sourceToken: k(), amount: 10n, plan });
     expect(ixs.map((i) => i.data[0])).toEqual([C.TAG_LP_VAULT_CRANK_FEES, C.TAG_DEPOSIT_TO_LP_VAULT]);
+    // #859 round 2: the prepended 78 is the bundled wire form [78, domain u16, 1]
+    expect([...ixs[0].data]).toEqual([C.TAG_LP_VAULT_CRANK_FEES, 0, 0, 1]);
     expect(ixs[1].keys).toHaveLength(13);
     expect(ixs[1].keys[11].pubkey.equals(m.vaultLpState)).toBe(true);
     expect(ixs[1].keys[12].pubkey.equals(m.lpPortfolio)).toBe(true);
@@ -185,5 +194,17 @@ describe("Earn assembly (shared by useInsuranceLP and the sim bridge)", () => {
     const ixs = buildEarnExecuteIxs({ ...common, redeemer: u, redemption: k(), escrow: k(), vaultAuthority: k(), redeemerDest: k(), plan });
     expect(ixs).toHaveLength(1);
     expect(ixs[0].keys).toHaveLength(13);
+  });
+});
+
+describe("tag 78 wire forms (percolator-prog#859 round 2)", () => {
+  it("plain = [78, domain u16] (keepers: 38 = nothing to crank); bundled = [78, domain u16, 1]", () => {
+    expect([...ix.encodeLpVaultCrankFees(1)]).toEqual([C.TAG_LP_VAULT_CRANK_FEES, 1, 0]);
+    expect([...ix.encodeLpVaultCrankFees(1, true)]).toEqual([C.TAG_LP_VAULT_CRANK_FEES, 1, 0, 1]);
+  });
+  it("buildLpVaultCrankFeesIx: plain by default, bundled on request", () => {
+    const p = { programId: PROG, cranker: k(), market: MARKET, registry: m.registry, ledger: m.ledger, siblingLedger: m.siblingLedger, domain: 0, bound: { vaultLpState: m.vaultLpState } };
+    expect(ix.buildLpVaultCrankFeesIx(p).data).toHaveLength(3);
+    expect([...ix.buildLpVaultCrankFeesIx({ ...p, bundled: true }).data]).toEqual([C.TAG_LP_VAULT_CRANK_FEES, 0, 0, 1]);
   });
 });
