@@ -76,7 +76,6 @@ import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { decodeAssetVaultLp } from "@/lib/limits/decode";
 import { marketOffsets, marketOffsetsOrNull } from "@/lib/v22/market-offsets";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
-import { readV17MaxAbsFunding } from "@/lib/v17-engine-config";
 // ── Wire tags (deployed wrapper decode arms) ─────────────────────────────────
 export const EXPIRE_BACKING_BUCKET_TAG = 89;
 export const FINALIZE_RESET_SIDE_TAG = 45;
@@ -381,7 +380,9 @@ export function readCrankStops(d: Uint8Array, slotLast: bigint): bigint[] {
   if (!M) return [];
   const w = M.wrapperOff(0);
   if (w < 0 || w + PROFILE_FUNDING_MARK_PENDING_SLOT + 8 > d.length) return [];
-  const maxAbs = readV17MaxAbsFunding(d);
+  // max_abs_funding_e9_per_slot: V16ConfigAccount @126 (lib/v17-engine-config.ts V17_MAX_ABS_FUNDING_REL), config at the account's own layout.
+  const maxAbsOff = M.layout.marketGroupOff + M.layout.group.config + 126;
+  const maxAbs = maxAbsOff + 8 <= d.length ? view(d).getBigUint64(maxAbsOff, true) : null;
   const mode = d[w + PROFILE_ORACLE_MODE];
   if (maxAbs === null || maxAbs === 0n || (mode !== 1 && mode !== 2 && mode !== 3)) return [];
   const dv = view(d);
