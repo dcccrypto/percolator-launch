@@ -25,7 +25,7 @@ vi.mock("@/lib/config", () => ({
 import { SimulationRefusal, sendTx } from "@/lib/tx";
 import { buildFirstTradeInitIxs, buildFundAndTradeIxs } from "@/lib/first-trade";
 import { FIRST_TRADE_CU_CAP } from "@/hooks/useFirstTrade";
-import { buildCatchUpCrankIx, planCatchUp, planSelfHeal, connectionSelfHealDeps, EXPIRE_BACKING_BUCKET_TAG, FINALIZE_RESET_SIDE_TAG } from "@/lib/self-heal";
+import { buildCatchUpCrankIx, CATCH_UP_PENDING_MARK_SLACK, planCatchUp, planSelfHeal, connectionSelfHealDeps, EXPIRE_BACKING_BUCKET_TAG, FINALIZE_RESET_SIDE_TAG } from "@/lib/self-heal";
 import type { SelfHealResult } from "@/lib/self-heal";
 import { finalTxWireSize, PACKET_DATA_SIZE } from "@/lib/limits/resolved-topup";
 import { __setDevnetV22ForTest } from "@/lib/v22/flag";
@@ -48,13 +48,17 @@ const FLAVOURS = [
 
 const NOW = 600_000_000n;
 
-/** Push asset 0's engine clock behind `NOW` by exactly `k` accrual windows (planCatchUp then plans k cranks). */
+/** Smallest k planCatchUp can return when lagging: 1 accrual window + the pending-mark slack. */
+const MIN_K = 1 + CATCH_UP_PENDING_MARK_SLACK;
+
+/** Push asset 0's engine clock behind `NOW` by exactly `k - slack` accrual windows (planCatchUp then plans k cranks). */
 function lagged(base: Uint8Array, k: number): Uint8Array {
   const d = new Uint8Array(base);
   const dt = planCatchUp(d, NOW, 0).dtSlots;
   if (dt === null) throw new Error("fixture has no max_accrual_dt_slots");
+  if (k < MIN_K) throw new Error(`fixture lag helper: k=${k} is below the minimum plan ${MIN_K}`);
   const M = marketOffsets(d);
-  new DataView(d.buffer).setBigUint64(M.engineOff(0) + 41, NOW - BigInt(k) * dt, true);
+  new DataView(d.buffer).setBigUint64(M.engineOff(0) + 41, NOW - BigInt(k - CATCH_UP_PENDING_MARK_SLACK) * dt, true);
   const planned = planCatchUp(d, NOW, 0);
   if (planned.k !== k) throw new Error(`fixture lag helper: wanted k=${k}, planCatchUp says ${planned.k}`);
   return d;
@@ -132,7 +136,7 @@ describe.each(FLAVOURS)("first-trade self-heal size guard ($name)", (fl) => {
   /** Largest k whose healed list is still <= 1232 B, and the first k that is not (by the real planner + size function). */
   async function boundary(): Promise<{ maxFit: number; firstOver: number | null }> {
     let maxFit = 0;
-    for (let k = 1; k <= 40; k++) {
+    for (let k = MIN_K; k <= 40; k++) {
       const data = lagged(fl.load(), k);
       const s = setup(data);
       const heal = await planSelfHeal(
@@ -150,8 +154,8 @@ describe.each(FLAVOURS)("first-trade self-heal size guard ($name)", (fl) => {
 
   it("heal applied: the real first-trade list plus k catch-up cranks (every k that fits) is signed at <= 1232 B, cranks + repairs first", async () => {
     const { maxFit } = await boundary();
-    expect(maxFit).toBeGreaterThanOrEqual(1);
-    for (const k of new Set([1, 2, maxFit])) {
+    expect(maxFit).toBeGreaterThanOrEqual(MIN_K);
+    for (const k of new Set([MIN_K, Math.min(MIN_K + 1, maxFit), maxFit])) {
       const s = setup(lagged(fl.load(), k));
       const { heal, tx, wireBytes, userIxs } = await s.send();
       expect(heal?.outcome).toBe("repaired");

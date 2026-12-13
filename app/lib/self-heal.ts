@@ -338,9 +338,20 @@ export interface CatchUpPlan {
 }
 
 /**
+ * Extra cranks on top of ceil(lag / dt). A crank also stops at a pending funding mark inside its
+ * segment (percolator-prog#852, AUTH_MARK markets), which costs up to 2 more calls per crank slot
+ * (prog `crank_single_segment_end_slot_view`). The plan is sent blind inside one transaction, so
+ * it cannot loop until `slot_last == now`; a crank at `slot_last == now` is an Ok no-op
+ * (tests/fundfix_crank_pending_mark.rs fundfix_6), so the surplus costs only CU.
+ */
+export const CATCH_UP_PENDING_MARK_SLACK = 2;
+
+/**
  * SH-2: how many catch-up cranks bring asset 0's engine clock (`slot_last`) to `nowSlot`.
- * Each crank accrues at most `max_accrual_dt_slots`, so k = ceil(lag / dt) (at least 1 when
- * lagging). Capped so `userCu + k * CATCH_UP_CRANK_CU <= CATCH_UP_TOTAL_CU`.
+ * Each crank accrues at most `max_accrual_dt_slots`, so at least ceil(lag / dt) are needed
+ * (at least 1 when lagging); k adds CATCH_UP_PENDING_MARK_SLACK for a pending funding mark.
+ * Capped so `userCu + k * CATCH_UP_CRANK_CU <= CATCH_UP_TOTAL_CU`: beyondCap is judged on the
+ * minimum ceil(lag / dt), and the slack is trimmed to fit the budget rather than refused.
  */
 /** AssetStateV16Account.slot_last within the engine asset slot (lib/v17-engine-clock.ts: 41). */
 const ASSET_SLOT_LAST_REL = 41;
@@ -383,9 +394,10 @@ export function planCatchUp(data: Uint8Array, readSlot: bigint, userCu: number):
   const now = readSlot > headerSlot ? readSlot : headerSlot;
   if (slotLast === null || dt === null || now <= slotLast) return { k: 0, lagSlots: 0n, dtSlots: dt, beyondCap: false };
   const lag = now - slotLast;
-  const k = Number((lag + dt - 1n) / dt);
+  const kMin = Number((lag + dt - 1n) / dt);
   const kMax = Math.max(0, Math.floor((CATCH_UP_TOTAL_CU - userCu) / CATCH_UP_CRANK_CU));
-  return k > kMax ? { k: 0, lagSlots: lag, dtSlots: dt, beyondCap: true } : { k: Math.max(1, k), lagSlots: lag, dtSlots: dt, beyondCap: false };
+  if (kMin > kMax) return { k: 0, lagSlots: lag, dtSlots: dt, beyondCap: true };
+  return { k: Math.min(kMax, Math.max(1, kMin) + CATCH_UP_PENDING_MARK_SLACK), lagSlots: lag, dtSlots: dt, beyondCap: false };
 }
 
 /** The catch-up crank the keeper sends: [cranker, market, portfolio, ...oracle tail], nowSlot 0. */

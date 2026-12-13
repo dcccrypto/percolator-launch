@@ -17,7 +17,7 @@ vi.mock("@/lib/config", () => ({
   getNetwork: () => "devnet",
 }));
 
-import { CATCH_UP_CRANK_CU, CATCH_UP_TOTAL_CU, planCatchUp, planSelfHeal } from "@/lib/self-heal";
+import { CATCH_UP_CRANK_CU, CATCH_UP_PENDING_MARK_SLACK, CATCH_UP_TOTAL_CU, planCatchUp, planSelfHeal } from "@/lib/self-heal";
 import { sendTxWaiting, SimulationRefusal } from "@/lib/tx";
 import { V17_ENGINE_CONFIG_OFF } from "@/lib/v17-engine-config";
 import { resolveDevnetProgramIds } from "@/lib/program-ids";
@@ -36,17 +36,20 @@ function market(slotLast: bigint, dt: bigint, header = 0n): Uint8Array {
   return d;
 }
 
-describe("SH-2 planCatchUp: k = ceil(lag / dt) cranks, capped by the CU budget", () => {
+describe("SH-2 planCatchUp: k = ceil(lag / dt) + pending-mark slack cranks, capped by the CU budget", () => {
   it("lag within the cap", () => {
     expect(planCatchUp(market(1_000n, 500n), 1_000n, 200_000)).toMatchObject({ k: 0, beyondCap: false }); // current
-    expect(planCatchUp(market(1_000n, 500n), 1_300n, 200_000)).toMatchObject({ k: 1, lagSlots: 300n });
-    expect(planCatchUp(market(1_000n, 500n), 3_600n, 200_000)).toMatchObject({ k: 6, lagSlots: 2_600n });
+    expect(planCatchUp(market(1_000n, 500n), 1_300n, 200_000)).toMatchObject({ k: 1 + CATCH_UP_PENDING_MARK_SLACK, lagSlots: 300n });
+    expect(planCatchUp(market(1_000n, 500n), 3_600n, 200_000)).toMatchObject({ k: 6 + CATCH_UP_PENDING_MARK_SLACK, lagSlots: 2_600n });
     // the header slot counts as "now" when newer than the read slot
     expect(planCatchUp(market(1_000n, 500n, 2_000n), 1_500n, 200_000).lagSlots).toBe(1_000n);
   });
   it("beyond the cap: nothing prepended, SH-3 (the keeper catches up)", () => {
     const kMax = Math.floor((CATCH_UP_TOTAL_CU - 200_000) / CATCH_UP_CRANK_CU);
+    // the minimum ceil(lag/dt) = kMax still fits; the slack is trimmed to the budget, not refused
     expect(planCatchUp(market(0n + 1n, 1n), BigInt(kMax) + 1n, 200_000)).toMatchObject({ k: kMax, beyondCap: false });
+    expect(planCatchUp(market(0n + 1n, 1n), BigInt(kMax), 200_000)).toMatchObject({ k: kMax, beyondCap: false });
+    expect(planCatchUp(market(0n + 1n, 1n), BigInt(kMax) - 3n, 200_000)).toMatchObject({ k: kMax - 2, beyondCap: false });
     expect(planCatchUp(market(1n, 1n), BigInt(kMax) + 2n, 200_000)).toMatchObject({ k: 0, beyondCap: true });
   });
 });
@@ -67,14 +70,53 @@ describe("SH-2 planSelfHeal: a simulated 19/21 on a lagging clock gets k cranks 
       { readMarket: async () => ({ data, slot: 2_200n }), simulate },
     );
     expect(r.outcome).toBe("repaired");
-    expect(r.catchUpCranks).toBe(3);
-    expect(r.instructions).toHaveLength(4);
-    for (const ix of r.instructions.slice(0, 3)) {
+    expect(r.catchUpCranks).toBe(3 + CATCH_UP_PENDING_MARK_SLACK);
+    expect(r.instructions).toHaveLength(4 + CATCH_UP_PENDING_MARK_SLACK);
+    for (const ix of r.instructions.slice(0, 3 + CATCH_UP_PENDING_MARK_SLACK)) {
       expect(ix.data[0]).toBe(5); // PermissionlessCrank
       expect(ix.keys.map((k) => k.pubkey.toBase58())).toEqual([cranker, marketPk, lp].map((p) => p.toBase58()));
     }
-    expect(r.instructions[3]).toBe(userIx);
-    expect(r.computeUnits).toBe(200_000 + 3 * CATCH_UP_CRANK_CU);
+    expect(r.instructions[3 + CATCH_UP_PENDING_MARK_SLACK]).toBe(userIx);
+    expect(r.computeUnits).toBe(200_000 + (3 + CATCH_UP_PENDING_MARK_SLACK) * CATCH_UP_CRANK_CU);
+  });
+  /**
+   * AUTH_MARK pending-mark case (percolator-prog#852): a crank stops at a funding mark pending
+   * inside its segment, so ceil(lag/dt) cranks fall short. Model of the program: each crank moves
+   * slot_last to min(slot_last + dt, now), or to the pending slot when it lies strictly inside the
+   * segment (then the mark activates). The user ix is refused with the lock error until slot_last == now.
+   */
+  it("AUTH_MARK pending mark inside the lag: ceil(lag/dt) cranks would not clear it, the planned k does", async () => {
+    const slotLast0 = 1_000n;
+    const dt = 500n;
+    const now = 1_300n; // lag 300 <= dt: ceil = 1
+    const pendingSlot = 1_100n;
+    const data = market(slotLast0, dt);
+    const model = (cranks: number): bigint => {
+      let slot = slotLast0;
+      let pending: bigint | null = pendingSlot;
+      for (let i = 0; i < cranks && slot < now; i++) {
+        const end = slot + dt < now ? slot + dt : now;
+        if (pending !== null && pending > slot && pending < end) {
+          slot = pending;
+          pending = null;
+        } else {
+          slot = end;
+        }
+      }
+      return slot;
+    };
+    // the old plan (exactly ceil(lag/dt) = 1 crank) leaves the clock behind: the failure the council found
+    expect(model(1)).toBeLessThan(now);
+    expect(model(2)).toBe(now);
+    const crankCount = (ixs: TransactionInstruction[]) => ixs.filter((ix) => ix.data[0] === 5).length;
+    const simulate = vi.fn(async (ixs: TransactionInstruction[]) => ({ err: model(crankCount(ixs)) === now ? null : lock }));
+    const r = await planSelfHeal(
+      { programId, market: marketPk, instructions: [userIx], computeUnits: 200_000, catchUp: { cranker, portfolio: lp } },
+      { readMarket: async () => ({ data, slot: now }), simulate },
+    );
+    expect(r.outcome).toBe("repaired");
+    expect(r.catchUpCranks).toBe(1 + CATCH_UP_PENDING_MARK_SLACK);
+    expect(model(r.catchUpCranks ?? 0)).toBe(now);
   });
   it("no catch-up without opt-in; the user's green tx is untouched; a lag the cranks can't fix is reported", async () => {
     const data = market(1_000n, 500n);
