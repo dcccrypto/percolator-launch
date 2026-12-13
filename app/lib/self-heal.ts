@@ -76,6 +76,7 @@ import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { decodeAssetVaultLp } from "@/lib/limits/decode";
 import { marketOffsets, marketOffsetsOrNull } from "@/lib/v22/market-offsets";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
+import { readV17MaxAbsFunding } from "@/lib/v17-engine-config";
 // ── Wire tags (deployed wrapper decode arms) ─────────────────────────────────
 export const EXPIRE_BACKING_BUCKET_TAG = 89;
 export const FINALIZE_RESET_SIDE_TAG = 45;
@@ -338,20 +339,64 @@ export interface CatchUpPlan {
 }
 
 /**
- * Extra cranks on top of ceil(lag / dt). A crank also stops at a pending funding mark inside its
- * segment (percolator-prog#852, AUTH_MARK markets), which costs up to 2 more calls per crank slot
- * (prog `crank_single_segment_end_slot_view`). The plan is sent blind inside one transaction, so
- * it cannot loop until `slot_last == now`; a crank at `slot_last == now` is an Ok no-op
- * (tests/fundfix_crank_pending_mark.rs fundfix_6), so the surplus costs only CU.
+ * Observe-crank calls from `slotLast` to `now`: one per `dt` window, and a call ends early at the
+ * first stop slot strictly inside its segment (percolator-prog#852: a funding mark pending inside
+ * the segment). So the count can exceed ceil(lag / dt) by up to 2. Exact, never padded: a crank at
+ * `slot_last == now` is refused 22 (prog tests/fundfix_crank_pending_mark.rs fundfix_6), which
+ * would revert the whole transaction. Same counts as prog fundfix_1..7 and the SDK
+ * `observeCrankCallsV22`.
  */
-export const CATCH_UP_PENDING_MARK_SLACK = 2;
+export function observeCrankCalls(slotLast: bigint, now: bigint, dt: bigint, stops: readonly bigint[]): number {
+  let slot = slotLast;
+  let calls = 0;
+  let i = 0;
+  while (slot < now && dt > 0n) {
+    while (i < stops.length && stops[i]! <= slot) i++;
+    const cap = slot + dt;
+    const end = cap < now ? cap : now;
+    const stop = stops[i];
+    slot = stop !== undefined && stop > slot && stop < end ? stop : end;
+    calls++;
+  }
+  return calls;
+}
+
+/** AssetOracleProfileV16 offsets (lib/v22/funding.ts): oracle_mode @0, mark_ewma_last_slot @176, funding_mark_pending_e6 @440, _slot @448. */
+const PROFILE_ORACLE_MODE = 0;
+const PROFILE_MARK_EWMA_LAST_SLOT = 176;
+const PROFILE_FUNDING_MARK_PENDING_E6 = 440;
+const PROFILE_FUNDING_MARK_PENDING_SLOT = 448;
+
+/**
+ * Slots where a crank segment of asset 0 ends early at a funding mark: the pending boundary, then
+ * the EWMA slot a later push re-armed (prog `crank_single_segment_end_slot_view` +
+ * `advance_funding_mark_checkpoint_view`). Empty unless the market is a v2.2 layout, the oracle mode
+ * is price-managed (hybrid 1 / EWMA 2 / auth 3), `max_abs_funding_e9_per_slot` is non-zero and a mark
+ * is pending past `slotLast`. Only certain boundaries are returned: one too few costs a retry
+ * (simulation says "repair-did-not-help", the keeper catches up), one too many reverts the tx.
+ */
+export function readCrankStops(d: Uint8Array, slotLast: bigint): bigint[] {
+  if (!isDevnetV22Enabled()) return [];
+  const M = marketOffsetsOrNull(d, "planCatchUp");
+  if (!M) return [];
+  const w = M.wrapperOff(0);
+  if (w < 0 || w + PROFILE_FUNDING_MARK_PENDING_SLOT + 8 > d.length) return [];
+  const maxAbs = readV17MaxAbsFunding(d);
+  const mode = d[w + PROFILE_ORACLE_MODE];
+  if (maxAbs === null || maxAbs === 0n || (mode !== 1 && mode !== 2 && mode !== 3)) return [];
+  const dv = view(d);
+  if (dv.getBigUint64(w + PROFILE_FUNDING_MARK_PENDING_E6, true) === 0n) return [];
+  const pending = dv.getBigUint64(w + PROFILE_FUNDING_MARK_PENDING_SLOT, true);
+  if (pending <= slotLast) return [];
+  const ewmaSlot = dv.getBigUint64(w + PROFILE_MARK_EWMA_LAST_SLOT, true);
+  return ewmaSlot > pending ? [pending, ewmaSlot] : [pending];
+}
 
 /**
  * SH-2: how many catch-up cranks bring asset 0's engine clock (`slot_last`) to `nowSlot`.
- * Each crank accrues at most `max_accrual_dt_slots`, so at least ceil(lag / dt) are needed
- * (at least 1 when lagging); k adds CATCH_UP_PENDING_MARK_SLACK for a pending funding mark.
- * Capped so `userCu + k * CATCH_UP_CRANK_CU <= CATCH_UP_TOTAL_CU`: beyondCap is judged on the
- * minimum ceil(lag / dt), and the slack is trimmed to fit the budget rather than refused.
+ * Each crank accrues at most `max_accrual_dt_slots` and ends early at a pending funding mark, so
+ * k = observeCrankCalls (ceil(lag / dt) plus the marks pending inside the lag; at least 1 when
+ * lagging). Capped so `userCu + k * CATCH_UP_CRANK_CU <= CATCH_UP_TOTAL_CU`.
  */
 /** AssetStateV16Account.slot_last within the engine asset slot (lib/v17-engine-clock.ts: 41). */
 const ASSET_SLOT_LAST_REL = 41;
@@ -394,10 +439,9 @@ export function planCatchUp(data: Uint8Array, readSlot: bigint, userCu: number):
   const now = readSlot > headerSlot ? readSlot : headerSlot;
   if (slotLast === null || dt === null || now <= slotLast) return { k: 0, lagSlots: 0n, dtSlots: dt, beyondCap: false };
   const lag = now - slotLast;
-  const kMin = Number((lag + dt - 1n) / dt);
+  const k = observeCrankCalls(slotLast, now, dt, readCrankStops(data, slotLast));
   const kMax = Math.max(0, Math.floor((CATCH_UP_TOTAL_CU - userCu) / CATCH_UP_CRANK_CU));
-  if (kMin > kMax) return { k: 0, lagSlots: lag, dtSlots: dt, beyondCap: true };
-  return { k: Math.min(kMax, Math.max(1, kMin) + CATCH_UP_PENDING_MARK_SLACK), lagSlots: lag, dtSlots: dt, beyondCap: false };
+  return k > kMax ? { k: 0, lagSlots: lag, dtSlots: dt, beyondCap: true } : { k: Math.max(1, k), lagSlots: lag, dtSlots: dt, beyondCap: false };
 }
 
 /** The catch-up crank the keeper sends: [cranker, market, portfolio, ...oracle tail], nowSlot 0. */
