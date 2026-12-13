@@ -60,6 +60,7 @@ describe("#3602: the resolved sweep's 78 and 101 carry the v2.2 market tails", (
 
   it("CONTROL: no tails on the context (flag off, or a market without those accounts) leaves both lists as built", () => {
     expect(tag(exitStepIxs({ kind: "harvest" }, ctx()), 78).keys).toHaveLength(9);
+    expect(tag(exitStepIxs({ kind: "harvest" }, ctx()), 78).keys[8].isWritable).toBe(true); // ext market, no tails: [8] still writable (5cfddd13)
     expect(tag(exitStepIxs(settle, ctx()), 101).keys).toHaveLength(12);
   });
 });

@@ -48,12 +48,12 @@ describe("tag 78 once the P2b ext exists: [7] ext (w) + [8] the vault LP", () =>
     const i = ix.buildLpVaultCrankFeesIx({ ...base, bound: { vaultLpState: m.vaultLpState } });
     expect(i.keys).toHaveLength(7);
   });
-  it("with the ext: 9 accounts, ext writable at [7], the LP read-only at [8]", () => {
+  it("with the ext: 9 accounts, ext writable at [7], the vault LP WRITABLE at [8] (5cfddd13: re-certified before the G6 cushion waterfall)", () => {
     const i = ix.buildLpVaultCrankFeesIx({ ...base, bound: { vaultLpState: m.vaultLpState, ext: EXT, lpPortfolio: m.lpPortfolio } });
     expect(i.keys).toHaveLength(9);
     expect(i.keys[7]).toEqual({ pubkey: EXT, isSigner: false, isWritable: true });
-    expect(i.keys[8]).toEqual({ pubkey: m.lpPortfolio, isSigner: false, isWritable: false });
-    expect(flags(i)).toBe("sw -w -w -w -w -- -w -w --");
+    expect(i.keys[8]).toEqual({ pubkey: m.lpPortfolio, isSigner: false, isWritable: true });
+    expect(flags(i)).toBe("sw -w -w -w -w -- -w -w -w");
   });
   it("an ext without the LP is refused before signing", () => {
     expect(() => ix.buildLpVaultCrankFeesIx({ ...base, bound: { vaultLpState: m.vaultLpState, ext: EXT } })).toThrow(/vault LP portfolio/);
@@ -67,11 +67,13 @@ describe("tag 78 once the P2b ext exists: [7] ext (w) + [8] the vault LP", () =>
     expect(ixs.map((i) => i.data[0])).toEqual([TAG_LP_VAULT_CRANK_FEES, TAG_EXECUTE_REDEMPTION]);
     expect(ixs[0].keys).toHaveLength(9);
     expect(ixs[0].keys[7].pubkey.equals(EXT)).toBe(true);
+    expect(ixs[0].keys[8].isWritable).toBe(true); // vault LP re-certified by 78 (5cfddd13)
     expect(ixs[1].keys).toHaveLength(15); // 77 itself does NOT take the ext
     const p75 = earnTxPlan(75, ctx({ harvestable: 3n, registryShares: 0n, vaultLpExt: EXT }));
     if (!p75.ok) throw new Error("plan");
     const d = buildEarnDepositIxs({ ...common, depositor: u, depositorLpAta: k(), sourceToken: k(), amount: 5n, plan: p75 });
     expect(d[0].keys).toHaveLength(9);
+    expect(d[0].keys[8].isWritable).toBe(true);
     expect(d[1].keys).toHaveLength(13);
   });
   it("no ext in the context => exactly today's plan", () => {
