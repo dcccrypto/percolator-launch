@@ -87,6 +87,20 @@ describe("P3 builders: account order + signer/writable exactly as the handlers r
     expect(bound.keys[C.BOUND_TAIL_INDEX[78]]).toEqual({ pubkey: m.vaultLpState, isSigner: false, isWritable: true });
     expect(flags(bound)).toBe("sw -w -w -w -w -- -w");
   });
+  it("78 account table at percolator-prog 5cfddd13 (handle_lp_vault_crank_fees + p2b_fee_waterfall): unbound 6, bound 7, bound+ext 9 with [8] WRITABLE", () => {
+    const c = k(), ext = k();
+    const base = { programId: PROG, cranker: c, market: MARKET, registry: m.registry, ledger: m.ledger, siblingLedger: m.siblingLedger, domain: 0 };
+    const unbound = ix.buildLpVaultCrankFeesIx({ ...base, bound: null });
+    expect(keys(unbound)).toEqual([c, MARKET, m.registry, m.ledger, m.siblingLedger, SystemProgram.programId].map((x) => x.toBase58()));
+    expect(flags(unbound)).toBe("sw -w -w -w -w --");
+    const bound = ix.buildLpVaultCrankFeesIx({ ...base, bound: { vaultLpState: m.vaultLpState } });
+    expect(flags(bound)).toBe("sw -w -w -w -w -- -w");
+    // cushion-on market with an open vault LP: tag 78 re-certifies [8] before the waterfall; a read-only [8] answers VaultLpValuationStale on every crank.
+    const withExt = ix.buildLpVaultCrankFeesIx({ ...base, bound: { vaultLpState: m.vaultLpState, ext, lpPortfolio: m.lpPortfolio } });
+    expect(keys(withExt).slice(6)).toEqual([m.vaultLpState, ext, m.lpPortfolio].map((x) => x.toBase58()));
+    expect(flags(withExt)).toBe("sw -w -w -w -w -- -w -w -w");
+    expect(withExt.keys[8]).toEqual({ pubkey: m.lpPortfolio, isSigner: false, isWritable: true });
+  });
   it("withBoundVaultLpTail refuses a base list that would put the tail at the wrong index, and a 75/77 tail without the LP", () => {
     const base = Array.from({ length: 10 }, () => ({ pubkey: k(), isSigner: false, isWritable: false }));
     expect(() => ix.withBoundVaultLpTail(75, base, m.vaultLpState, m.lpPortfolio)).toThrow(/\[11\]/);

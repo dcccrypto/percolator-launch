@@ -185,7 +185,7 @@ export function buildLpVaultCrankFeesIx(p: {
   domain: number;
   /**
    * `ext` + `lpPortfolio` (Devnet v2.1): with the P2b ext present, a bound 78 takes [7] vault_lp_ext (w)
-   * and [8] the vault LP portfolio (the G6 fee waterfall). Absent => today's list.
+   * and [8] the vault LP portfolio, WRITABLE (the G6 fee waterfall re-certifies it). Absent => today's list.
    */
   bound: { vaultLpState: PublicKey; ext?: PublicKey; lpPortfolio?: PublicKey } | null;
 }): TransactionInstruction {
@@ -200,7 +200,9 @@ export function buildLpVaultCrankFeesIx(p: {
   let keys = p.bound ? withBoundVaultLpTail(TAG_LP_VAULT_CRANK_FEES, base, p.bound.vaultLpState) : base;
   if (p.bound?.ext) {
     if (!p.bound.lpPortfolio) throw new Error("tag 78 with a vault_lp_ext needs the vault LP portfolio at [8]");
-    keys = [...keys, meta(p.bound.ext, false, true), meta(p.bound.lpPortfolio, false, false)];
+    // [8] is WRITABLE (5cfddd13, p2b_certify_vault_lp_if_stale): with the cushion on and an open vault LP, 78 re-certifies the LP before the
+    // waterfall; a read-only [8] fails closed (VaultLpValuationStale) on every crank. Same flag as the bond path (withBondTailV22 requires it).
+    keys = [...keys, meta(p.bound.ext, false, true), meta(p.bound.lpPortfolio, false, true)];
   }
   return new TransactionInstruction({ programId: p.programId, keys, data: Buffer.from(encodeLpVaultCrankFees(p.domain)) });
 }
