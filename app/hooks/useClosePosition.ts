@@ -842,7 +842,8 @@ export function useClosePosition(slabAddress: string): UseClosePositionReturn {
         console.error("[useClosePosition] error:", msg);
         // Custom(22) on a PARTIAL close (normal or tag-44 routed path): the engine refuses this size, the full close fills. A 100% close keeps the generic copy.
         const partialRefused22 = closePercent < 100 && extractErrorCode(msg) === WRAPPER_ERR.EngineNonProgress;
-        setError(partialRefused22 ? COPY.closePartialFullOnly : userFacingMessage(e) ?? safeExplainMarketTxError(msg, "close", marketHealth) ?? humanizeError(msg, "close", { pinned: !!programId && isSpotPinKnown(programId, new PublicKey(slabAddress)) }));
+        if (partialRefused22 && !userFacingMessage(e)) setError(COPY.closePartialFullOnly);
+        else setError(userFacingMessage(e) ?? safeExplainMarketTxError(msg, "close", marketHealth) ?? humanizeError(msg, "close", { pinned: !!programId && isSpotPinKnown(programId, new PublicKey(slabAddress)) }));
         // #2643: refine an ambiguous Custom(9) from pre-trade state (no-op for
         // any other error). The generic text above shows immediately.
         if (programId) {
