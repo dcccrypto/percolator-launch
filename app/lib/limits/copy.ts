@@ -112,6 +112,8 @@ export const COPY = {
   closeNotLoaded: "We couldn't load your position on this market yet. Nothing was sent. Try again in a moment.",
   adlExitTrapped:
     "The other side of this market has fully closed, and your position can settle once the market catches up. Nothing was sent. Try again in a moment.",
+  /** useClosePosition: a partial close (under 100%) the engine refused with Custom(22). The full close of the same position fills. */
+  closePartialFullOnly: "This position can only be closed in full right now. Close 100% instead.",
   closePartial: (filled: string, requested: string) => `Partially closed: ${filled} of ${requested}. The rest of your position is still open.`,
   /** useClosePosition success toast: a full close, and a partial close the user asked for (not a clipped fill). */
   closeDone: "Position closed.",

@@ -18,6 +18,7 @@ import { effectiveLeg } from "@/lib/limits/effective-quantity";
 import { isPartialLegSendError } from "@/lib/trade-leg-groups";
 import { getLivePriceSnapshot } from "@/lib/priceStore/priceStore";
 import { useSlabState } from "@/components/providers/SlabProvider";
+import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { extractErrorCode, humanizeError, isEngineStaleAtSend, UserFacingError, userFacingMessage, withTransientRetry } from "@/lib/errorMessages";
 import { getLpInventoryState, getMatcherCaps } from "@/lib/matcherCaps";
 import { lpInventoryRoomQ } from "@/lib/limits/lp-inventory-room";
@@ -839,7 +840,9 @@ export function useClosePosition(slabAddress: string): UseClosePositionReturn {
           throw e;
         }
         console.error("[useClosePosition] error:", msg);
-        setError(userFacingMessage(e) ?? safeExplainMarketTxError(msg, "close", marketHealth) ?? humanizeError(msg, "close", { pinned: !!programId && isSpotPinKnown(programId, new PublicKey(slabAddress)) }));
+        // Custom(22) on a PARTIAL close (normal or tag-44 routed path): the engine refuses this size, the full close fills. A 100% close keeps the generic copy.
+        const partialRefused22 = closePercent < 100 && extractErrorCode(msg) === WRAPPER_ERR.EngineNonProgress;
+        setError(partialRefused22 ? COPY.closePartialFullOnly : userFacingMessage(e) ?? safeExplainMarketTxError(msg, "close", marketHealth) ?? humanizeError(msg, "close", { pinned: !!programId && isSpotPinKnown(programId, new PublicKey(slabAddress)) }));
         // #2643: refine an ambiguous Custom(9) from pre-trade state (no-op for
         // any other error). The generic text above shows immediately.
         if (programId) {
