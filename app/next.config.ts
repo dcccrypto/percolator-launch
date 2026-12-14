@@ -173,6 +173,8 @@ const nextConfig = {
   turbopack: {
     resolveAlias: {
       buffer: "buffer",
+      // @percolator/lean re-exports percolator-cli keeper modules that import `fs`; the browser never calls them (lib/engine/empty-module.ts).
+      fs: { browser: "./lib/engine/empty-module.ts" },
     },
   },
   async redirects() {
