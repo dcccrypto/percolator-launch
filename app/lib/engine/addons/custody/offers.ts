@@ -5,6 +5,7 @@
  *
  * An offer carries its blockhash, so it is only valid for roughly a minute (lastValidBlockHeight is checked and shown).
  */
+import { readU64LE } from "../u64";
 import { Keypair, PublicKey, SystemProgram, Transaction, ComputeBudgetProgram } from "@solana/web3.js";
 import { ACCOUNT_SIZE, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import type { EngineAccount } from "../../types";
@@ -96,7 +97,7 @@ export async function inspectOffer(ctx: AddonsContext, offerText: string, buyer:
     if (id.equals(SYSTEM)) {
       if (d.readUInt32LE(0) === 0 && ix.keys.length === 2 && ix.keys[0].pubkey.equals(seller) && !created) {
         // createAccount: [u32 0][lamports u64][space u64][owner 32]
-        if (d.length === 52 && d.readBigUInt64LE(12) === BigInt(ACCOUNT_SIZE) && new PublicKey(d.subarray(20, 52)).equals(TOKEN_PROGRAM_ID)) { created = ix.keys[1].pubkey; continue; }
+        if (d.length === 52 && readU64LE(d, 12) === BigInt(ACCOUNT_SIZE) && new PublicKey(d.subarray(20, 52)).equals(TOKEN_PROGRAM_ID)) { created = ix.keys[1].pubkey; continue; }
       }
       problems.push("the offer contains a system instruction that is not the NFT account setup"); continue;
     }
@@ -108,7 +109,7 @@ export async function inspectOffer(ctx: AddonsContext, offerText: string, buyer:
           payment++;
           if (!src.equals(buyerQ)) problems.push("the payment would come from an account that is not your USDC account");
           if (!mint.equals(info.quoteMint) || d[9] !== info.quoteDecimals) problems.push("the payment is not in the deployment's USDC");
-          pay = { src, dst, amount: d.readBigUInt64LE(1) }; continue;
+          pay = { src, dst, amount: readU64LE(d, 1) }; continue;
         }
       }
       problems.push("the offer contains a token instruction that is not the NFT account setup or one payment"); continue;

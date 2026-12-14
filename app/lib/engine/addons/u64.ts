@@ -1,7 +1,7 @@
 /**
  * Browser-safe little-endian u64 read / write for the vendored companion clients. The client bundle's Buffer polyfill has no
  * BigInt read/write methods (see lib/u64le.ts and __tests__/lib/browser-buffer-bigint-guard.test.ts), so
- * scripts/sync-addon-clients.mjs rewrites `b.readBigUInt64LE(o)` -> `readU64LE(b, o)` and `d.writeBigUInt64LE(v, o)` -> `writeU64LE(d, v, o)`.
+ * scripts/sync-addon-clients.mjs rewrites the BigInt Buffer calls become `readU64LE(b, o)` / `writeU64LE(d, v, o)`; our own code uses the same helpers.
  * `writeU64LE` keeps Node's range check (DataView would silently wrap a negative or >= 2^64 value into an instruction).
  */
 import { readU64LE } from "@/lib/u64le";
