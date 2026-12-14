@@ -276,7 +276,7 @@ const SPL_TOKEN_INSUFFICIENT_FUNDS_MESSAGE =
 //   Privy    : "User rejected request" / "User exited the modal before submitting the transaction"
 //   adapters : WalletNotConnectedError, WalletSignTransactionError: "Wallet not connected"
 export const WALLET_LOCKED_MESSAGE =
-  "Your wallet is locked or hasn't authorised this site. Unlock Phantom / Solflare, reconnect it from the header, and try again. Nothing was sent.";
+  "Your wallet is locked or hasn't authorised this site. Unlock your wallet (Phantom, Solflare or Backpack), reconnect it from the header, and try again. Nothing was sent.";
 export type WalletErrorKind = "locked" | "rejected";
 
 /**
