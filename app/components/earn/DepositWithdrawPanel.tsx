@@ -9,6 +9,7 @@ import { GlowButton } from '@/components/ui/GlowButton';
 import { StatusLine } from '@/components/ui/StatusLine';
 import { EarnPendingWithdrawal } from '@/components/earn/EarnPendingWithdrawal';
 import { EarnPayoutCapError } from '@/lib/limits/earn-split-pot';
+import { exitFlipMaxShares, exitFlipRefused } from '@/lib/limits/vault-tranche';
 import { isDevnetV21Enabled } from '@/lib/v21/flag';
 import { V21_COPY } from '@/lib/v21/copy';
 import { isDevnetV22Enabled } from '@/lib/v22/flag';
@@ -127,6 +128,8 @@ interface DepositWithdrawPanelProps {
     depositSeniorValue: bigint | null;
     withdrawSeniorValue: bigint | null;
     maxNowAtoms: bigint | null;
+    /** prog#859 r4: registry shares while a bound exit may be refused by `exitFlipRefused`; else null. */
+    exitFlipShares?: bigint | null;
   } | null;
   /** UX WP-4: re-read the ticket when the countdown reaches 0. */
   onRefresh?: () => Promise<void> | void;
@@ -344,6 +347,10 @@ export function DepositWithdrawPanel({
   // 88 before it happens (§3.6 item 6): more than the vault can pay out now.
   const maxNow = pricing?.maxNowAtoms ?? null;
   const overMaxNow = tab === 'withdraw' && maxNow !== null && previewCollateral > maxNow;
+  // prog#859 r4: tag 77 would refuse 84 (an exit that leaves under 1M real shares while fees are unpaid).
+  const flipShares = pricing?.exitFlipShares ?? null;
+  const overFlip = tab === 'withdraw' && flipShares !== null && withdrawShares > 0n && exitFlipRefused(flipShares, withdrawShares);
+  const flipMax = overFlip && flipShares !== null ? exitFlipMaxShares(flipShares, userLpBalance) : null;
   // The typed amount is more than the whole position: the request is for everything, and the user is told.
   // Shares mode never clamps (the button stays disabled), so it gets its own "more than you have" note instead.
   const overClamped =
@@ -527,6 +534,7 @@ export function DepositWithdrawPanel({
       if (withdrawShares <= 0n || withdrawShares > userLpBalance) return false;
       if (withdrawUnit === 'shares' && rawAmount > userLpBalance) return false;
       if (overMaxNow) return false;
+      if (overFlip) return false;
     }
     return true;
   }, [
@@ -542,6 +550,7 @@ export function DepositWithdrawPanel({
     hasPendingRedemption,
     depositRefused,
     overMaxNow,
+    overFlip,
     depositBlockedReason,
   ]);
 
@@ -773,6 +782,23 @@ export function DepositWithdrawPanel({
                 onAction={() => {
                   setWithdrawUnit('usdc');
                   setAmount(formatRaw(maxNow, decimals));
+                }}
+              />
+            )}
+            {overFlip && flipMax !== null && (
+              <StatusLine
+                message={{
+                  kind: 'earn-exit-flip',
+                  variant: 'paused',
+                  title: 'Partly available now',
+                  body: WC.flipWait(`${formatRaw(flipMax, shareDecimals)} shares`),
+                  ...(flipMax > 0n
+                    ? { action: { id: 'use-max', label: WC.flipWaitAction(`${formatRaw(flipMax, shareDecimals)} shares`) } }
+                    : {}),
+                }}
+                onAction={() => {
+                  setWithdrawUnit('shares');
+                  setAmount(formatRaw(flipMax, shareDecimals));
                 }}
               />
             )}

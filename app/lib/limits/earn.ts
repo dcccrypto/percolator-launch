@@ -78,7 +78,14 @@ export function earnPanelPricing(
   limits: MarketLimits,
   backingNavAtoms: bigint,
   simulated?: SimulatedEarnState | VaultLpValue | null,
-): { totalShares: bigint; depositSeniorValue: bigint | null; withdrawSeniorValue: bigint | null; maxNowAtoms: bigint | null } | null {
+): {
+  totalShares: bigint;
+  depositSeniorValue: bigint | null;
+  withdrawSeniorValue: bigint | null;
+  maxNowAtoms: bigint | null;
+  /** prog#859 r4: registry shares while a Live bound exit may hit `exitFlipRefused` (fee claim unpaid); else null. */
+  exitFlipShares?: bigint | null;
+} | null {
   if (!earnP3Enabled(limits.flags) || !limits.vaultLp?.bound || limits.registryShares === null || !limits.engine || !limits.vaultState) return null;
   const sim: SimulatedEarnState | null = simulated ? ("kind" in simulated ? { value: simulated } : simulated) : null;
   const view = earnViewFromLimits(limits, backingNavAtoms, 0n, undefined, sim?.value ?? null);
@@ -103,6 +110,7 @@ export function earnPanelPricing(
     depositSeniorValue: pr.depositClaim,
     withdrawSeniorValue: pr.withdrawSeniorValue,
     maxNowAtoms: maxNowAtoms(view, lpAtoms, drawPending),
+    exitFlipShares: e.mode === 0 && (view.unrealisedFees ?? 0n) > 0n ? limits.registryShares : null,
   };
 }
 
@@ -132,5 +140,6 @@ export function withSplitPotPricing(
     depositSeniorValue: splitPot.navAtoms,
     withdrawSeniorValue: splitPot.navAtoms,
     maxNowAtoms: splitPot.maxNowAtoms,
+    exitFlipShares: null,
   };
 }

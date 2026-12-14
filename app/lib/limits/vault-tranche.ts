@@ -353,6 +353,31 @@ export function earnTrancheView(i: EarnTrancheInput): EarnTrancheView | null {
 
 export type EarnDepositBlock = "harvest-pending" | "fees-unrealised" | "valuation-stale" | "senior-impaired";
 
+/** Wrapper `vault_lp_v18::SENIOR_DEAD_SHARES` (never minted; part of the registry's share count). */
+export const SENIOR_DEAD_SHARES = 1_000n;
+/** Wrapper `vault_lp_v18::MIN_REAL_SENIOR_SHARES`: below this many real shares tag 78 pays the junior. */
+export const MIN_REAL_SENIOR_SHARES = 1_000_000n;
+
+/**
+ * Port of wrapper `vault_lp_v18::exit_flips_to_no_real_seniors` (percolator-prog#859 r4): while a
+ * fee claim stays unpaid after the bundled 78 (`unrealisedFees > 0`), a Live bound 77 refuses 84
+ * when it would take real shares from >= 1M to below 1M with holders left. `registryShares` is
+ * the registry's count (dead floor included), as the program reads it.
+ */
+export function exitFlipRefused(registryShares: bigint, withdrawShares: bigint): boolean {
+  const real = registryShares > SENIOR_DEAD_SHARES ? registryShares - SENIOR_DEAD_SHARES : 0n;
+  const after = real > withdrawShares ? real - withdrawShares : 0n;
+  return real >= MIN_REAL_SENIOR_SHARES && after < MIN_REAL_SENIOR_SHARES && after > 0n;
+}
+
+/** The most of `heldShares` that can exit now under `exitFlipRefused` (all of them for the last holder). */
+export function exitFlipMaxShares(registryShares: bigint, heldShares: bigint): bigint {
+  const real = registryShares > SENIOR_DEAD_SHARES ? registryShares - SENIOR_DEAD_SHARES : 0n;
+  if (!exitFlipRefused(registryShares, heldShares)) return heldShares;
+  const room = real > MIN_REAL_SENIOR_SHARES ? real - MIN_REAL_SENIOR_SHARES : 0n;
+  return room < heldShares ? room : heldShares;
+}
+
 /**
  * Port of the bound-vault gate in wrapper `handle_deposit_to_lp_vault` (tag 75, P3):
  *   1. genesis (no senior shares) while fees are harvestable -> VaultLpHarvestPending;

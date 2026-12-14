@@ -128,6 +128,10 @@ export const EARN_WITHDRAW_COPY = {
   maxNow: (max: string) =>
     `Part of this vault's money is in use by open trades right now. You can withdraw up to ${max} now, or the rest once those trades close.`,
   maxNowAction: (max: string) => `Withdraw ${max}`,
+  /** prog#859 r4 (`exitFlipRefused`): the rest waits until the vault's earned fees are paid in. */
+  flipWait: (max: string) =>
+    `This vault's earned fees can't be paid in from the market's insurance yet. This withdrawal would leave only a tiny amount in the vault, and the holders who stay would lose their share of those fees. You can withdraw up to ${max} now, and the rest once the fees are paid in.`,
+  flipWaitAction: (max: string) => `Withdraw ${max}`,
   depositPreview: (shares: string, pct: string) => `You'll get ≈ ${shares} shares (${pct} of the vault)`,
   /** Tag 75 would refuse this amount; one line per reason (`depositRefusalReason`). */
   depositRefused: {
