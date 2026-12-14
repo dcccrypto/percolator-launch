@@ -1,0 +1,55 @@
+"use client";
+
+/** Market limits (funding + leverage): reads for every market that has a relay or a risk cfg, plus the permissionless keeper-style actions. */
+import { useCallback, useRef, useState } from "react";
+import useSWR from "swr";
+import type { PublicKey } from "@solana/web3.js";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import type { AddonsContext } from "@/lib/engine/addons/context";
+import { readMarketItems, type MarketItem } from "@/lib/engine/addons/views/read";
+import { crankRelayFlow } from "@/lib/engine/addons/views/rc";
+import { runPlan } from "@/lib/engine/addons/context";
+import { planCrankRc } from "@/lib/engine/addons/views/rc";
+import { readLimitsInput } from "@/lib/engine/addons/views/rc";
+
+export interface MarketLimitsData {
+  items: MarketItem[] | undefined;
+  error: string | null;
+  refresh: () => Promise<void>;
+  busy: string | null;
+  status: string | null;
+  actionError: string | null;
+  /** update the price and funding of a relay market (anyone may) */
+  updateFunding: (relayCfg: PublicKey) => Promise<void>;
+  /** refresh the leverage limit of a risk-controlled market (anyone may) */
+  updateLimits: (riskCfg: PublicKey) => Promise<void>;
+}
+
+export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = 5000): MarketLimitsData {
+  const wallet = useWalletCompat();
+  const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readMarketItems(ctx!, owner), { refreshInterval: refreshMs, revalidateOnFocus: false });
+  const [busy, setBusy] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const inflight = useRef(false);
+  const refresh = useCallback(async () => { await swr.mutate(); }, [swr]);
+  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>) => {
+    if (inflight.current) return;
+    if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); return; }
+    inflight.current = true; setBusy(name); setActionError(null);
+    try {
+      await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
+      setStatus(`${name}: done`);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e));
+    } finally { inflight.current = false; setBusy(null); await swr.mutate().catch(() => {}); }
+  }, [ctx, wallet, swr]);
+  return {
+    items: swr.data, error: swr.error ? (swr.error instanceof Error ? swr.error.message : String(swr.error)) : null, refresh, busy, status, actionError,
+    updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
+    updateLimits: (cfgAddress) => run("update limits", async (d) => {
+      const { input } = await readLimitsInput(d.ctx, cfgAddress);
+      return runPlan(d, "Refreshing leverage limits…", async () => planCrankRc(d.ctx, { cfg: input.cfg, cfgAddress }));
+    }),
+  };
+}

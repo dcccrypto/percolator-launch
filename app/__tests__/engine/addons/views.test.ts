@@ -1,0 +1,192 @@
+/**
+ * Pure unit tests (no validator) for the funding and leverage-limit views.
+ * `expectFund` is a verbatim port of the independent reference in companions e2e/feedrelay-e2e.ts (expectFund()), in its own
+ * (unsigned-magnitude) style; the code under test uses signed arithmetic written from the spec, so agreement is not tautological.
+ */
+import { describe, it, expect } from "vitest";
+import { PublicKey } from "@solana/web3.js";
+import {
+  PREM_ZERO, fundingView, fundingLine, fundingForPosition, fundingCfgFields, relayRateE6, relayCrankAmount, pctOfE6, type FundingMarket,
+} from "@/lib/engine/addons/views/funding";
+import { limitsView, previewOrder, maxOrderQty, levInForce, liveTarget, limitsLines, type LimitsInput } from "@/lib/engine/addons/views/limits";
+import type { RiskCfg } from "@/lib/engine/addons/vendor/risk";
+import type { RelayCfg } from "@/lib/engine/addons/views/types";
+
+// ---- verbatim port of feedrelay-e2e.ts expectFund
+function expectFund(a: { oldP: bigint; prem: bigint; fundingCfg: bigint; mult: bigint; dt: bigint; maxMove: bigint; diff: bigint; empty: boolean }): [number, bigint, bigint] {
+  const stored = a.prem === 0n ? PREM_ZERO : a.prem, dead = (a.fundingCfg >> 16n) & 0xffffn, base = a.fundingCfg & 0xffffn, cap = ((a.fundingCfg >> 32n) & 0xffffn) * 100n;
+  const pos = stored >= PREM_ZERO, abs = pos ? stored - PREM_ZERO : PREM_ZERO - stored;
+  const mag = ((abs > dead ? abs - dead : 0n) * a.mult) / 10_000n;
+  let sign = 0, rate: bigint;
+  if (pos) rate = mag + base; else if (base >= mag) rate = base - mag; else { rate = mag - base; sign = 1; }
+  if (rate > cap) rate = cap;
+  const eff = a.dt === 1n && a.maxMove > 1n ? a.maxMove >> 1n : a.maxMove, maxAllowed = (a.oldP * eff) / 10_000n;
+  const rem = maxAllowed > a.diff ? maxAllowed - a.diff : 0n, dtCap = a.dt < 720_000n ? a.dt : 720_000n;
+  const byCfg = dtCap === 0n || rem === 0n ? 0n : (a.oldP * (cap * dtCap)) / (1_000_000n * 72_000n);
+  const fundCap = byCfg < rem ? byCfg : rem;
+  const raw = a.empty || a.fundingCfg === 0n || rate === 0n || dtCap === 0n ? 0n : (a.oldP * (rate * dtCap)) / (1_000_000n * 72_000n);
+  const f = raw < fundCap ? raw : fundCap;
+  return [f === 0n ? 0 : sign, f, rate];
+}
+const packFund = (dead: bigint, base: bigint, cap: bigint, decay = 0n) => base | (dead << 16n) | (cap << 32n) | (decay << 48n);
+
+const mkt = (o: Partial<FundingMarket> = {}): FundingMarket => ({
+  markPrice: 100_000_000n, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: packFund(100n, 0n, 100n), oiLong: 10_000_000n, oiShort: 10_000_000n,
+  rawBasisLong: 10_000_000n, rawBasisShort: 10_000_000n, premiumRaw: 0n, ...o,
+});
+const relay = (o: Partial<RelayCfg> = {}): RelayCfg => ({ mode: 1, halt: 0, multBps: 10_000n, minFundDt: 0n, cumFundE6: 0n, crankCount: 0n, lastPushSlot: 0n, ...o } as unknown as RelayCfg);
+
+/** the e2e scenarios: FR-S1 (mark above index), FR-S2, FR-D1 (deadband), FR-B1 (base), FR-C1 (cap), FR-C2 (starved) */
+const SCENARIOS: { id: string; cfg: bigint; mult: bigint; prem: bigint; dt: bigint; diff?: bigint; wantSign: number }[] = [
+  { id: "FR-S1", cfg: packFund(100n, 0n, 100n), mult: 10_000n, prem: 400n, dt: 40n, wantSign: 0 },
+  { id: "FR-S2", cfg: packFund(100n, 0n, 100n), mult: 10_000n, prem: -400n, dt: 40n, wantSign: 1 },
+  { id: "FR-D1", cfg: packFund(500n, 0n, 100n), mult: 10_000n, prem: 100n, dt: 40n, wantSign: 0 },
+  { id: "FR-B1", cfg: packFund(0n, 50n, 100n), mult: 10_000n, prem: 0n, dt: 41n, wantSign: 0 },
+  { id: "FR-C1", cfg: packFund(0n, 0n, 1n), mult: 1_000_000n, prem: 400n, dt: 40n, wantSign: 0 },
+  { id: "FR-C2", cfg: packFund(0n, 0n, 100n), mult: 10_000n, prem: 400n, dt: 12n, diff: 50_000n, wantSign: 0 },
+  { id: "long-dt", cfg: packFund(0n, 10n, 1000n), mult: 20_000n, prem: -123_456n, dt: 900_000n, wantSign: 1 },
+  { id: "dt1-halved", cfg: packFund(0n, 0n, 100n), mult: 10_000n, prem: 100_000n, dt: 1n, wantSign: 0 },
+];
+
+describe("funding view = the e2e reference formula", () => {
+  for (const s of SCENARIOS) {
+    it(`${s.id}: rate, amount and sign match expectFund`, () => {
+      const m = mkt({ fundingCfg: s.cfg, premiumRaw: s.prem === 0n ? 0n : PREM_ZERO + s.prem });
+      const [wantSign, wantF, wantRate] = expectFund({ oldP: m.markPrice, prem: m.premiumRaw, fundingCfg: s.cfg, mult: s.mult, dt: s.dt, maxMove: m.maxMoveBps, diff: s.diff ?? 0n, empty: false });
+      const f = fundingCfgFields(s.cfg);
+      const rate = relayRateE6({ premium: s.prem, deadbandE6: f.deadbandE6, baseIntE6: f.baseIntE6, multBps: s.mult, maxFund8hBps: f.maxFund8hBps });
+      expect(rate < 0n ? -rate : rate).toBe(wantRate);
+      const amt = relayCrankAmount({ oldP: m.markPrice, rate, fundingCfg: s.cfg, maxFund8hBps: f.maxFund8hBps, maxMoveBps: m.maxMoveBps, dt: s.dt, priceDiff: s.diff, empty: false });
+      expect(amt.fundE6).toBe(wantF);
+      expect(amt.fundSign).toBe(wantSign);
+      if (wantF > 0n) expect(amt.fundSign).toBe(s.wantSign);
+      // through the public view
+      const v = fundingView(relay({ multBps: s.mult }), m, m.lastOracleSlot + s.dt);
+      expect(v.kind).toBe("relay");
+      if (v.kind === "relay" && !s.diff) { expect(v.next.fundE6).toBe(wantF); expect(v.rateE6 < 0n ? -v.rateE6 : v.rateE6).toBe(wantRate); }
+    });
+  }
+  it("sweep: 2000 pseudo-random inputs agree with the reference", () => {
+    let seed = 12345n; const rnd = (n: bigint) => { seed = (seed * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n); return (seed >> 17n) % n; };
+    for (let i = 0; i < 2000; i++) {
+      const cfg = packFund(rnd(600n), rnd(300n), 1n + rnd(1000n)), mult = 1n + rnd(60_000n), prem = rnd(2_000_000n) - 1_000_000n, dt = rnd(800_000n), diff = rnd(60_000n);
+      const oldP = 1n + rnd(1_000_000_000n), maxMove = 1n + rnd(100n), empty = rnd(10n) === 0n;
+      const [ws, wf, wr] = expectFund({ oldP, prem: prem === 0n ? 0n : PREM_ZERO + prem, fundingCfg: cfg, mult, dt, maxMove, diff, empty });
+      const f = fundingCfgFields(cfg);
+      const rate = relayRateE6({ premium: prem, deadbandE6: f.deadbandE6, baseIntE6: f.baseIntE6, multBps: mult, maxFund8hBps: f.maxFund8hBps });
+      const a = relayCrankAmount({ oldP, rate, fundingCfg: cfg, maxFund8hBps: f.maxFund8hBps, maxMoveBps: maxMove, dt, priceDiff: diff, empty });
+      expect([a.fundSign, a.fundE6, rate < 0n ? -rate : rate]).toEqual([ws, wf, wr]);
+    }
+  });
+  it("FAIL-FIRST: a sign-flipped formula is caught by the same fixtures", () => {
+    const wrong = (rate: bigint) => (rate > 0n ? 1 : 0); // wrong convention: positive premium -> shorts pay
+    const s = SCENARIOS[0];
+    const f = fundingCfgFields(s.cfg);
+    const rate = relayRateE6({ premium: s.prem, deadbandE6: f.deadbandE6, baseIntE6: f.baseIntE6, multBps: s.mult, maxFund8hBps: f.maxFund8hBps });
+    const [refSign] = expectFund({ oldP: 100_000_000n, prem: PREM_ZERO + s.prem, fundingCfg: s.cfg, mult: s.mult, dt: s.dt, maxMove: 5n, diff: 0n, empty: false });
+    expect(wrong(rate)).not.toBe(refSign); // the wrong rule disagrees with the reference ...
+    expect(rate > 0n ? 0 : 1).toBe(refSign); // ... the real one agrees
+  });
+  it("mark above index: longs pay shorts, and the line says so with the dollar amount", () => {
+    const m = mkt({ premiumRaw: PREM_ZERO + 400n });
+    const v = fundingView(relay(), m, 1040n);
+    if (v.kind !== "relay") throw new Error("expected relay");
+    expect(v.payer).toBe("longs"); expect(v.rateE6).toBe(300n); // (400-100)*1 = 300 E6 = 0.030%
+    expect(pctOfE6(v.rateE6)).toBe("0.030%");
+    expect(fundingForPosition(v, { side: "long", notional: 1_000_000_000n })).toBe(300_000n);
+    expect(fundingForPosition(v, { side: "short", notional: 1_000_000_000n })).toBe(-300_000n);
+    const line = fundingLine(v, { side: "long", notional: 1_000_000_000n });
+    expect(line).toContain("Longs pay shorts 0.030% per 8h"); expect(line).toContain("you would pay ~$0.30 per 8h");
+  });
+  it("premium neutral and no base: nobody pays; cap clamps; too-soon cranks send nothing", () => {
+    const v0 = fundingView(relay(), mkt(), 1040n);
+    if (v0.kind !== "relay") throw new Error(); expect(v0.rateE6).toBe(0n); expect(v0.payer).toBe("nobody");
+    const vc = fundingView(relay({ multBps: 1_000_000n }), mkt({ premiumRaw: PREM_ZERO + 5000n, fundingCfg: packFund(0n, 0n, 1n) }), 1040n);
+    if (vc.kind !== "relay") throw new Error(); expect(vc.rateE6).toBe(100n); expect(vc.capE6).toBe(100n);
+    const vs = fundingView(relay({ minFundDt: 400n }), mkt({ premiumRaw: PREM_ZERO + 400n }), 1005n);
+    if (vs.kind !== "relay") throw new Error(); expect(vs.next.tooSoon).toBe(true); expect(vs.next.fundE6).toBe(0n);
+  });
+  it("empty market: next crank sends 0 even with a premium", () => {
+    const v = fundingView(relay(), mkt({ oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, premiumRaw: PREM_ZERO + 400n }), 1040n);
+    if (v.kind !== "relay") throw new Error(); expect(v.next.fundE6).toBe(0n);
+  });
+  it("no relay -> flat (with the program's actual rule), fundingCfg 0 -> none; never a made-up rate", () => {
+    const flat = fundingView(null, mkt(), 1040n);
+    expect(flat.kind).toBe("flat"); expect(JSON.stringify(flat, (_k, x) => (typeof x === "bigint" ? x.toString() : x))).not.toContain("rateE6");
+    expect(fundingLine(flat)).toMatch(/fixed small step/);
+    expect(fundingView(relay({ mode: 0 } as never), mkt(), 1040n).kind).toBe("flat"); // mode-0 relay is a price relay only
+    const none = fundingView(null, mkt({ fundingCfg: 0n }), 1040n);
+    expect(none.kind).toBe("none"); expect(fundingLine(none)).toMatch(/no funding/);
+    expect(fundingView(relay(), mkt({ fundingCfg: 0n }), 1040n).kind).toBe("none");
+  });
+});
+
+// ---------------------------------------------------------------- leverage limits (numbers of risk-e2e.ts: 20x core, $100 mark, LP $10k)
+const U = 1_000_000n;
+const cfg = (o: Partial<RiskCfg> = {}): RiskCfg => ({
+  bump: 255, venueMode: 0, attMaxTier: 1, version: 1, percolator: PublicKey.default, dex: PublicKey.default, market: PublicKey.default, lpPortfolio: PublicKey.default,
+  riskAuth: PublicKey.default, lpAuth: PublicKey.default, riskKey: PublicKey.default, marketId: 0n, lambdaBps: 10_000n, kinkBps: 5_000n, utilMaxBps: 200n, spreadBps: 20n,
+  lLaunch: 200n, lTier: 2000n, thr: [5_000_000_000n, 20_000_000_000n, 100_000_000_000n], lev: [500n, 1000n, 2000n], epochSlots: 12n, minAgeSlots: 0n, t0Slot: 100n,
+  ceilX100: 200n, ceilSlot: 100n, badDebtSeen: 0n, badDebtSlot: 0n, repLCap: 0n, repNMult: 0n, repDepth: 0n, repSlot: 0n, reportTtl: 216_000n, nFloorAtoms: 200_000_000n,
+  fills: 0n, lastStress: 0n, lastTarget: 200n, ...o,
+});
+const inp = (o: { cfg?: Partial<RiskCfg>; lpEquity?: bigint; lpSigned?: bigint; now?: bigint; oiLong?: bigint; oiShort?: bigint } = {}): LimitsInput => ({
+  cfg: cfg(o.cfg), lpEquity: o.lpEquity ?? 10_000n * U, lpSigned: o.lpSigned ?? 0n, nowSlot: o.now ?? 1000n,
+  market: { markPrice: 100n * U, imBps: 500n, minMm: 1n * U, status: 0, oiLong: o.oiLong ?? 0n, oiShort: o.oiShort ?? 0n, adlLong: 1_000_000_000n, adlShort: 1_000_000_000n },
+});
+
+describe("leverage limits view = the RC model", () => {
+  it("launch ceiling 2x is in force while the target (5x, book depth $10k >= $5k) is higher; capacity N = lambda*C/P", () => {
+    const v = limitsView(inp());
+    expect(v.tier).toBe(1); expect(v.targetX100).toBe(500n); expect(v.maxLevX100).toBe(200n);
+    expect(v.capacityUnits).toBe(100n * U); expect(v.capacityNotional).toBe(10_000n * U);
+    expect(v.baseImrBps).toBe(5000n); // ceil(1e6/200)
+    expect(v.roomBuy).toBe(100n * U);
+  });
+  it("after the ratchet reaches the target the in-force leverage is 5x; a fall of the target applies at once", () => {
+    expect(limitsView(inp({ cfg: { ceilX100: 500n } })).maxLevX100).toBe(500n);
+    expect(limitsView(inp({ cfg: { ceilX100: 500n }, lpEquity: 1_000n * U })).maxLevX100).toBe(200n); // tier 0 -> target = launch
+  });
+  it("users OI excludes the LP leg; room left shrinks", () => {
+    const v = limitsView(inp({ oiLong: 30n * U, oiShort: 30n * U, lpSigned: -10n * U }));
+    expect(v.usersLong).toBe(30n * U); expect(v.usersShort).toBe(20n * U); expect(v.roomBuy).toBe(70n * U); expect(v.roomSell).toBe(80n * U);
+  });
+  it("age gate: opens refused before t0 + minAge (1026), allowed after", () => {
+    const i = inp({ cfg: { minAgeSlots: 500n, t0Slot: 100n }, now: 300n });
+    expect(limitsView(i).ageGateSlotsLeft).toBe(300n);
+    const r = previewOrder(i, { buys: true, qty: 1n * U, equity: 1000n * U });
+    expect(r.ok).toBe(false); if (!r.ok) expect(r.code).toBe(1026);
+    expect(previewOrder({ ...i, nowSlot: 700n }, { buys: true, qty: 1n * U, equity: 1000n * U }).ok).toBe(true);
+  });
+  it("order just under the displayed maximum passes, just over is refused with 1025 (leverage) or 1024 (capacity)", () => {
+    const i = inp({ cfg: { ceilX100: 500n } }); // 5x -> base IMR 2000 bps
+    const equity = 1000n * U, q = maxOrderQty(i, { buys: true, equity });
+    expect(previewOrder(i, { buys: true, qty: q, equity }).ok).toBe(true);
+    const over = previewOrder(i, { buys: true, qty: q + 1n, equity });
+    expect(over.ok).toBe(false); if (!over.ok) expect(over.code).toBe(1025);
+    expect(q).toBe(50n * U);
+    const lpFull = previewOrder(i, { buys: true, qty: 101n * U, equity: 100_000n * U }); // LP side checked first (1031)
+    expect(lpFull.ok).toBe(false); if (!lpFull.ok) expect(lpFull.code).toBe(1031);
+    const p2p = inp({ cfg: { ceilX100: 500n }, oiLong: 60n * U, oiShort: 60n * U }); // 60 units of P2P long OI: users 60 + 41 > N 100, LP only -41
+    const big = previewOrder(p2p, { buys: true, qty: 41n * U, equity: 100_000n * U });
+    expect(big.ok).toBe(false); if (!big.ok) expect(big.code).toBe(1024);
+  });
+  it("above the kink the dynamic IMR rises and the utilisation fee appears", () => {
+    const i = inp({ cfg: { ceilX100: 500n }, oiLong: 60n * U, oiShort: 60n * U, lpSigned: -60n * U });
+    const v = limitsView(i);
+    expect(v.utilBuyBps).toBeGreaterThan(0n);
+    const r = previewOrder(i, { buys: true, qty: 10n * U, equity: 1_000n * U });
+    expect(r.ok).toBe(true); if (r.ok) expect(r.imrBps).toBeGreaterThan(2000n);
+  });
+  it("report overlay tightens leverage (floor 2x) and stress 3 (halted market) drops to launch", () => {
+    expect(levInForce(cfg({ ceilX100: 500n, repSlot: 900n, repLCap: 250n }), 500n, 1000n)).toBe(250n);
+    expect(levInForce(cfg({ ceilX100: 500n, repSlot: 900n, repLCap: 100n }), 500n, 1000n)).toBe(200n); // floor min(2x, tier)
+    const i = inp({ cfg: { ceilX100: 500n } }); i.market.status = 1;
+    expect(liveTarget(i).stress).toBe(3); expect(limitsView(i).maxLevX100).toBe(200n);
+  });
+  it("wording is plain and has no banned terms", () => {
+    const text = limitsLines(limitsView(inp({ cfg: { minAgeSlots: 500n, t0Slot: 100n }, now: 300n })), 100n * U).join(" ");
+    expect(text).toMatch(/Up to 2x/); expect(text).toMatch(/Room left/); expect(text).toMatch(/open in about/);
+    expect(text).not.toMatch(/NAV|slots|LP vault/);
+  });
+});
