@@ -80,13 +80,13 @@ export const LeanJourney: FC<{ manifest?: unknown }> = ({ manifest }) => {
             <h2 className="mb-2 font-medium">Your account</h2>
             <dl className="grid grid-cols-2 gap-1 text-[13px] md:grid-cols-4">
               <div><dt className="text-[var(--text-muted)]">Wallet balance</dt><dd data-testid="lean-wallet-balance">${usd(data.tokenBalance)}</dd></div>
-              <div><dt className="text-[var(--text-muted)]">Collateral</dt><dd data-testid="lean-capital">{data.account ? `$${usd(data.account.capital, 6)}` : "no account yet"}</dd></div>
+              <div><dt className="text-[var(--text-muted)]">Collateral</dt><dd data-testid="lean-capital">{data.account === undefined ? "…" : data.account ? `$${usd(data.account.capital, 6)}` : "no account yet"}</dd></div>
               <div><dt className="text-[var(--text-muted)]">Equity</dt><dd data-testid="lean-equity">{data.account ? `$${usd(data.account.equity, 6)}` : "-"}</dd></div>
               <div><dt className="text-[var(--text-muted)]">Maintenance margin</dt><dd data-testid="lean-mm">{data.account ? `$${usd(data.account.totalMaintenanceMargin, 6)}` : "-"}</dd></div>
             </dl>
             <div className="mt-3 flex flex-wrap gap-2">
               <input data-testid="lean-deposit-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="USDC" value={depositText} onChange={(e) => setDepositText(e.target.value)} />
-              <button data-testid="lean-deposit-submit" className={btn} disabled={busy || !deposit || deposit <= 0n} onClick={() => deposit && act.deposit(deposit).then(() => setDepositText(""))}>
+              <button data-testid="lean-deposit-submit" className={btn} disabled={busy || data.account === undefined || !deposit || deposit <= 0n} onClick={() => deposit && act.deposit(deposit).then(() => setDepositText(""))}>
                 {data.account ? "Deposit" : "Create account & deposit"}
               </button>
               <input data-testid="lean-withdraw-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="all" value={withdrawText} onChange={(e) => setWithdrawText(e.target.value)} />
@@ -134,9 +134,9 @@ export const LeanJourney: FC<{ manifest?: unknown }> = ({ manifest }) => {
 
           {adapter.capabilities.lpVault && data.vault && (
             <section data-testid="lean-vault" className={box}>
-              <h2 className="mb-2 font-medium">LP vault</h2>
+              <h2 className="mb-2 font-medium">Earn vault</h2>
               <dl className="grid grid-cols-2 gap-1 text-[13px] md:grid-cols-4">
-                <div><dt className="text-[var(--text-muted)]">Vault NAV</dt><dd data-testid="lean-vault-nav">${usd(data.vault.nav)}</dd></div>
+                <div><dt className="text-[var(--text-muted)]">Vault size</dt><dd data-testid="lean-vault-nav">${usd(data.vault.nav)}</dd></div>
                 <div><dt className="text-[var(--text-muted)]">Share price</dt><dd>${formatUnits(data.vault.sharePriceE6, 6, 6)}</dd></div>
                 <div><dt className="text-[var(--text-muted)]">Your value</dt><dd data-testid="lean-vault-value">{data.vault.receipt ? `$${usd(data.vault.receipt.value, 4)}` : "-"}</dd></div>
                 <div><dt className="text-[var(--text-muted)]">Queued withdrawal</dt><dd data-testid="lean-vault-pending">{data.vault.receipt ? data.vault.receipt.pendingWithdrawShares.toString() : "-"}</dd></div>
@@ -147,7 +147,7 @@ export const LeanJourney: FC<{ manifest?: unknown }> = ({ manifest }) => {
                 <button data-testid="lean-lp-request" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.shares === 0n || data.vault.receipt.pendingWithdrawShares > 0n} onClick={() => act.vaultRequestWithdraw()}>Request withdrawal</button>
                 <button data-testid="lean-lp-withdraw" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.pendingWithdrawShares === 0n} onClick={() => act.vaultWithdraw()}>Withdraw</button>
               </div>
-              <p className="mt-2 text-[12px] text-[var(--text-muted)]">Withdrawals are queued, then paid after {data.vault.withdrawDelaySlots.toString()} slots.</p>
+              <p className="mt-2 text-[12px] text-[var(--text-muted)]">Withdrawals are queued first and can be completed after about {Math.max(1, Math.ceil(Number(data.vault.withdrawDelaySlots) * 0.4 / 60))} min.</p>
             </section>
           )}
 

@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 /**
  * The same journey driven THROUGH THE UI (components/lean/LeanJourney) in jsdom: a keypair-backed WalletApi is injected
  * through WalletApiContext (what the Privy / wallet-adapter bridges do in the app), a user clicks, the real hooks plan,
@@ -42,12 +43,17 @@ describe.skipIf(!enabled)("lean UI journey (jsdom + real hooks + local validator
     const mint = (await import("@percolator/lean")).deploymentFromManifest(manifest).quoteMint;
     const ata = await getOrCreateAssociatedTokenAccount(conn, funder, mint, user.publicKey);
     await mintTo(conn, funder, mint, ata.address, funder, 500_000_000n);
-    render(<WalletApiContext.Provider value={walletApi}><LeanJourney manifest={manifest} /></WalletApiContext.Provider>);
   }, T);
   afterAll(() => cleanup());
+  // the global afterEach in __tests__/setup unmounts after every test: each step mounts a fresh page (chain state carries over)
+  const mount = async () => {
+    render(<WalletApiContext.Provider value={walletApi}><LeanJourney manifest={manifest} /></WalletApiContext.Provider>);
+    await waitFor(() => expect(screen.getByTestId("lean-market-ETH")).toBeInTheDocument(), { timeout: 60_000 });
+    await waitFor(() => expect(text("lean-capital")).not.toBe("…"), { timeout: 30_000 });
+  };
 
   it("U1 markets render with live marks; the account panel says there is no account yet", async () => {
-    await waitFor(() => expect(screen.getByTestId("lean-market-ETH")).toBeInTheDocument(), { timeout: 60_000 });
+    await mount();
     expect(screen.getByTestId("lean-market-BTC")).toBeInTheDocument();
     expect(text("lean-market-ETH")).toMatch(/\$\d/);
     await waitFor(() => expect(text("lean-wallet-balance")).toBe("$500"), { timeout: 30_000 });
@@ -57,6 +63,7 @@ describe.skipIf(!enabled)("lean UI journey (jsdom + real hooks + local validator
   }, T);
 
   it("U2 deposit $100: ONE wallet prompt creates the account and funds it; the screen shows $100 collateral and $400 left in the wallet", async () => {
+    await mount();
     const p0 = prompts.length;
     await ui.type(screen.getByTestId("lean-deposit-input"), "100");
     await ui.click(screen.getByTestId("lean-deposit-submit"));
@@ -67,6 +74,7 @@ describe.skipIf(!enabled)("lean UI journey (jsdom + real hooks + local validator
   }, T);
 
   it("U3 open a $20 ETH long: the position row appears with side long and a notional of about $20", async () => {
+    await mount();
     await ui.selectOptions(screen.getByTestId("lean-market-select"), "ETH");
     await ui.click(screen.getByTestId("lean-side-long"));
     await ui.type(screen.getByTestId("lean-size-input"), "20");
@@ -80,6 +88,7 @@ describe.skipIf(!enabled)("lean UI journey (jsdom + real hooks + local validator
   }, T);
 
   it("U4 close it: the position disappears and the collateral is about what it was ($100 less fees/spread)", async () => {
+    await mount();
     await ui.click(screen.getByTestId("lean-close-ETH"));
     await waitFor(() => expect(screen.getByTestId("lean-no-positions")).toBeInTheDocument(), { timeout: 150_000 });
     const cap = Number(text("lean-capital").replace("$", ""));
@@ -88,6 +97,7 @@ describe.skipIf(!enabled)("lean UI journey (jsdom + real hooks + local validator
   }, T);
 
   it("U5 LP vault: deposit $10 -> shows value; request withdrawal -> queued; an early withdraw is refused with a vault-decoded message on screen", async () => {
+    await mount();
     await waitFor(() => expect(screen.getByTestId("lean-vault")).toBeInTheDocument(), { timeout: 30_000 });
     await ui.type(screen.getByTestId("lean-lp-input"), "10");
     await ui.click(screen.getByTestId("lean-lp-deposit"));
@@ -102,6 +112,7 @@ describe.skipIf(!enabled)("lean UI journey (jsdom + real hooks + local validator
   }, T);
 
   it("U6 withdraw all collateral: the wallet balance on screen goes back up by the collateral and the account closes", async () => {
+    await mount();
     const cap = Number(text("lean-capital").replace("$", "")), wal = Number(text("lean-wallet-balance").replace("$", ""));
     await ui.click(screen.getByTestId("lean-withdraw-submit"));
     await waitFor(() => expect(text("lean-capital")).toMatch(/^\$0/), { timeout: 150_000 });

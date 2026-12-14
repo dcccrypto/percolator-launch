@@ -34,7 +34,7 @@ export function errorCodeOf(e: unknown): number | null {
 
 export class EngineRefusal extends Error {
   constructor(readonly code: number | null, readonly name_: string, readonly flow: string, cause?: unknown) {
-    super(code === null ? `${flow} failed` : `${flow} refused: ${name_}`, { cause });
+    super(code === null ? `${flow} failed` : `${flow}: ${name_}`, { cause });
     this.name = "EngineRefusal";
   }
 }

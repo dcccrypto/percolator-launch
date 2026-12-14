@@ -141,7 +141,7 @@ describe("sendWithRetry", () => {
     const e = await sendWithRetry({ adapter: f as unknown as EngineAdapter, connection: {} as never, wallet: { publicKey: OWNER }, sender: sender as never, sleep: async () => {}, plan: async () => ({ label: "withdraw from LP vault", instructions: [], signers: [] }) }).then(() => null, (x) => x);
     expect(e).toBeInstanceOf(EngineRefusal);
     expect(e.code).toBe(501);
-    expect(e.message).toBe("withdraw from LP vault refused: explained 501");
+    expect(e.message).toBe("withdraw from LP vault: explained 501");
     expect(sends).toBe(1);
   });
   it("a refusal that never clears gives up after `attempts`, still as EngineRefusal", async () => {
