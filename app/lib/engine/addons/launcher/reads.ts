@@ -18,6 +18,8 @@ export interface LauncherMarketView {
   status: string; markPrice: bigint; tradeFeeBps: bigint;
   protocolBps: bigint; bufferBps: bigint; lpBps: bigint; creatorBps: bigint;
   oracleClass: number; feedLabel: string; launchSlot: bigint;
+  /** the oracle cfg the record pins: Toly OracleAdapter cfg (class 0) or the FeedRelay cfg (class 1) */
+  oracleCfg: PublicKey;
 }
 
 export async function listLauncherMarkets(ctx: AddonsContext): Promise<LauncherMarketView[]> {
@@ -44,13 +46,13 @@ export async function listLauncherMarkets(ctx: AddonsContext): Promise<LauncherM
     // belt and braces: a launched market's fees go to this record's split PDA (the program pins it at birth)
     if (!m.rewardRecipient.equals(deriveSplitPda(l.program, key)[0])) return;
     let feedLabel = "unknown feed";
-    if (rec.oracleClass === 1) feedLabel = "relayed feed";
+    if (rec.oracleClass === 1) feedLabel = "real funding (FeedRelay)";
     else { const a = adps[i]; try { const f = parseAdapterFeed(a!.data as Buffer); feedLabel = `${known.get(f.feed.toBase58()) ?? f.feed.toBase58().slice(0, 6) + "…"} price feed`; } catch { /* adapter cfg not created yet */ feedLabel = "price feed not set up"; } }
     out.push({
       market: rec.market, record: key, creator: rec.creator, marketId: rec.marketId, verifiedLevel: rec.verified, verified: ours.verified,
       status: m.statusName.toLowerCase(), markPrice: m.markPrice, tradeFeeBps: m.tradeFeeBps,
       protocolBps: rec.protocolBps, bufferBps: rec.bufferBps, lpBps: rec.lpBps, creatorBps: 10_000n - rec.protocolBps - rec.bufferBps - rec.lpBps,
-      oracleClass: rec.oracleClass, feedLabel, launchSlot: rec.launchSlot,
+      oracleClass: rec.oracleClass, feedLabel, launchSlot: rec.launchSlot, oracleCfg: rec.adapterCfg,
     });
   });
   return out.sort((a, b) => (a.marketId < b.marketId ? -1 : a.marketId > b.marketId ? 1 : 0));

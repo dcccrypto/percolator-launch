@@ -4,13 +4,16 @@ import { describe, it, expect } from "vitest";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { MARKET_SIZE } from "@percolator/lean";
 import { buildLaunchPlans, newLaunchSession, validateLaunch, feeSplit, DEFAULT_LAUNCH, type LaunchEnv, type LaunchInputs } from "@/lib/engine/addons/launcher/plans";
+import { memoryLaunchStore, saveLaunch, loadLaunches, clearLaunch, reconcileLaunch } from "@/lib/engine/addons/launcher/store";
+import { RELAY_CFG_SIZE } from "@/lib/engine/addons/vendor/feedrelay";
 import { LAUNCHER_CFG_SIZE, MARKET_RECORD_SIZE } from "@/lib/engine/addons/vendor/launcher";
 
 const k = () => Keypair.generate().publicKey;
 const creator = k();
 const inputs: LaunchInputs = { feed: { label: "BTC price feed", symbol: "BTC", feed: k(), feedType: 1, owner: k(), feedId: Buffer.alloc(32, 7), adapterCfg: k() }, initPrice: 100_000_000n, ...DEFAULT_LAUNCH };
-const cfg = { protocolBps: 2000n, bufferBps: 1200n, lpBps: 3200n, minTradeFeeBps: 5n, bufCooldown: 0n, bufDelay: 300n } as LaunchEnv["cfg"];
-const env: LaunchEnv = { launcher: k(), cfgKey: k(), cfg, percolator: k(), dex: k(), quoteMint: k(), oracleAdapter: k(), insuranceModule: k(), rent: { record: 1, market: 2, adapter: 3 } };
+const relayProg = k();
+const cfg = { protocolBps: 2000n, bufferBps: 1200n, lpBps: 3200n, minTradeFeeBps: 5n, bufCooldown: 0n, bufDelay: 300n, protocolOwner: k() } as LaunchEnv["cfg"];
+const env: LaunchEnv = { launcher: k(), cfgKey: k(), cfg, percolator: k(), dex: k(), quoteMint: k(), oracleAdapter: k(), insuranceModule: k(), feedRelay: relayProg, rent: { record: 1, market: 2, adapter: 3, relay: 4 } };
 
 describe("launcher plans", () => {
   it("builds 3 plans; each fits one transaction (1232 B) with the wallet + fresh-account signers", () => {
@@ -49,5 +52,73 @@ describe("validateLaunch / feeSplit", () => {
   });
   it("fee split: protocol 20% / stakers 12% / Earn vault 32% / creator 36%", () => {
     expect(feeSplit(cfg)).toEqual({ protocolBps: 2000n, bufferBps: 1200n, lpBps: 3200n, creatorBps: 3600n });
+  });
+});
+
+describe("class 1 (FeedRelay) plans", () => {
+  it("fit one transaction each; the relay cfg is created in step 2 (RELAY_CFG_SIZE, relay program) and signs it", () => {
+    const s = newLaunchSession({ ...inputs, oracleClass: 1 }, creator);
+    const plans = buildLaunchPlans(s, env);
+    expect(plans.map((p) => p.signers.length)).toEqual([2, 1, 0]);
+    for (const p of plans) {
+      const tx = new Transaction({ feePayer: creator, recentBlockhash: PublicKey.default.toBase58() }).add(...p.instructions);
+      expect(tx.serialize({ requireAllSignatures: false, verifySignatures: false }).length + 64 * (p.signers.length + 1), p.label).toBeLessThanOrEqual(1232 - 100);
+    }
+    const create = plans[1].instructions[0];
+    expect(Number(create.data.readBigUInt64LE(12))).toBe(RELAY_CFG_SIZE);
+    expect(new PublicKey(create.data.subarray(20, 52)).equals(relayProg)).toBe(true);
+  });
+  it("refuses to build without a FeedRelay program in the deployment", () => {
+    expect(() => buildLaunchPlans(newLaunchSession({ ...inputs, oracleClass: 1 }, creator), { ...env, feedRelay: undefined })).toThrow(/no FeedRelay/);
+  });
+});
+
+describe("launch session persistence", () => {
+  const cfgKey = k();
+  it("round-trips inputs and step flags; keeps only the secrets a pending step still needs; resumes with the same accounts", () => {
+    const store = memoryLaunchStore(), s = newLaunchSession(inputs, creator);
+    saveLaunch(store, cfgKey, s);
+    let [a] = loadLaunches(store, cfgKey, creator);
+    expect(a.done).toEqual([false, false, false]);
+    expect(a.record.publicKey.equals(s.record.publicKey) && a.market.publicKey.equals(s.market.publicKey) && a.adapter.publicKey.equals(s.adapter.publicKey)).toBe(true);
+    expect(Buffer.from(a.adapter.secretKey).equals(Buffer.from(s.adapter.secretKey))).toBe(true);
+    expect(a.inputs).toMatchObject({ initPrice: inputs.initPrice, tradeFeeBps: inputs.tradeFeeBps, maxOi: inputs.maxOi });
+    expect(a.inputs.feed.feedId.equals(inputs.feed.feedId) && a.inputs.feed.feed.equals(inputs.feed.feed)).toBe(true);
+    // step 1 lands: record / market secrets are dropped from the store
+    s.done[0] = true; saveLaunch(store, cfgKey, s);
+    [a] = loadLaunches(store, cfgKey, creator);
+    expect(a.done).toEqual([true, false, false]);
+    expect(() => a.record.secretKey).toThrow(/not stored/);
+    expect(Buffer.from(a.adapter.secretKey).equals(Buffer.from(s.adapter.secretKey))).toBe(true); // still needed for step 2
+    // the rebuilt session plans step 2 with the same accounts and needs only the oracle cfg key
+    const plans = buildLaunchPlans(a, env);
+    expect(plans[1].signers[0].publicKey.equals(s.adapter.publicKey)).toBe(true);
+    // step 2 lands: no secrets at all
+    s.done[1] = true; saveLaunch(store, cfgKey, s);
+    [a] = loadLaunches(store, cfgKey, creator);
+    expect(() => a.adapter.secretKey).toThrow(/not stored/);
+    // other wallets / cfgs see nothing; completion clears
+    expect(loadLaunches(store, cfgKey, k())).toHaveLength(0);
+    expect(loadLaunches(store, k(), creator)).toHaveLength(0);
+    clearLaunch(store, cfgKey, s);
+    expect(loadLaunches(store, cfgKey, creator)).toHaveLength(0);
+  });
+  it("the stored text never contains the secret of a landed step", () => {
+    const mem = new Map<string, string>(), store = { get: (x: string) => mem.get(x) ?? null, set: (x: string, v: string) => void mem.set(x, v), remove: (x: string) => void mem.delete(x) };
+    const s = newLaunchSession(inputs, creator); s.done[0] = true; saveLaunch(store, cfgKey, s);
+    const text = [...mem.values()].join("\n");
+    expect(text).not.toContain(Buffer.from(s.record.secretKey).toString("base64"));
+    expect(text).not.toContain(Buffer.from(s.market.secretKey).toString("base64"));
+    expect(text).toContain(Buffer.from(s.adapter.secretKey).toString("base64"));
+  });
+  it("reconcile: the chain decides which steps landed", async () => {
+    const s = newLaunchSession(inputs, creator);
+    const rec = { data: Buffer.alloc(264) };
+    const conn = (a: unknown, b: unknown) => ({ getMultipleAccountsInfo: async () => [a, b] }) as never;
+    await reconcileLaunch(conn(null, null), s); expect(s.done).toEqual([false, false, false]);
+    await reconcileLaunch(conn(rec, null), s); expect(s.done).toEqual([true, false, false]);
+    await reconcileLaunch(conn(rec, { data: Buffer.alloc(312) }), s); expect(s.done).toEqual([true, true, false]);
+    const v = { data: Buffer.alloc(264) }; v.data[5] = 1;
+    await reconcileLaunch(conn(v, { data: Buffer.alloc(312) }), s); expect(s.done).toEqual([true, true, true]);
   });
 });

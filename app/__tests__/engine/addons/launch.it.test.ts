@@ -14,12 +14,14 @@ import type { LeanAdapter } from "@/lib/engine/lean";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 import { enabled, loadStack, makeUser, adminSender, newProgAcct, expectRefusal, note, type Stack } from "./harness";
 import { setupLauncher } from "./setup/launcher";
-import { launchMarketFlow, listLauncherMarkets, listKnownFeeds, DEFAULT_LAUNCH, type LaunchInputs } from "@/lib/engine/addons/launcher";
+import { launchMarketFlow, listLauncherMarkets, listKnownFeeds, DEFAULT_LAUNCH, memoryLaunchStore, loadLaunches, type LaunchInputs } from "@/lib/engine/addons/launcher";
+import { deriveRelayPda, parseRelayCfg } from "@/lib/engine/addons/vendor/feedrelay";
+import { sendPlan } from "@/lib/engine/send";
 import { LERR, parseLauncherCfg, parseMarketRecord, LAUNCHER_CFG_SIZE } from "@/lib/engine/addons/vendor/launcher";
 
 describe.skipIf(!enabled)("launcher journey (create a market through our launcher)", () => {
   let s: Stack, lean: LeanAdapter, ctx: AddonsContext, cfgKey: PublicKey, inputs: LaunchInputs;
-  const ctxFor = (cfg: string): AddonsContext => ({ ...ctx, dep: { launcher: { program: s.programs.launcher.programId, cfg: new PublicKey(cfg) } } });
+  const ctxFor = (cfg: string): AddonsContext => ({ ...ctx, dep: { launcher: { program: s.programs.launcher.programId, cfg: new PublicKey(cfg) }, feedRelay: s.programs.feed_relay.programId } });
   const deps = (c: AddonsContext, u: Awaited<ReturnType<typeof makeUser>>): AddonFlowDeps => ({ ctx: c, wallet: u.wallet });
   const acct = async (k: PublicKey) => (await s.conn.getAccountInfo(k, "confirmed"))!.data as Buffer;
   const conservation = async () => {
@@ -35,7 +37,7 @@ describe.skipIf(!enabled)("launcher journey (create a market through our launche
     lean = (await createEngineAdapter(s.conn, s.leanManifest)) as LeanAdapter;
     const setup = await setupLauncher(s);
     cfgKey = new PublicKey(setup.launcher.cfg);
-    ctx = { conn: s.conn, lean, dep: { launcher: { program: s.programs.launcher.programId, cfg: cfgKey } } };
+    ctx = { conn: s.conn, lean, dep: { launcher: { program: s.programs.launcher.programId, cfg: cfgKey }, feedRelay: s.programs.feed_relay.programId } };
     const feeds = await listKnownFeeds(ctx);
     expect(feeds.map((f) => f.symbol).sort()).toEqual(["BTC", "ETH"]);
     inputs = { feed: feeds.find((f) => f.symbol === "BTC")!, initPrice: 100_000_000n, ...DEFAULT_LAUNCH };
@@ -109,5 +111,51 @@ describe.skipIf(!enabled)("launcher journey (create a market through our launche
     expect(listed).toHaveLength(1);
     expect(listed[0].verified).toBe(false);
     expect(listed[0].verifiedLevel).toBe(0);
+  });
+
+  it("L4 class 1 (FeedRelay): launch lands verified==2 with oracleAuth = relay PDA of the named cfg; discovery returns the relay cfg", async () => {
+    const creator = await makeUser(s, lean.deployment.quoteMint, { sol: 2, usdc: 0 });
+    const r = await launchMarketFlow(deps(ctx, creator), { ...inputs, oracleClass: 1, maxStaleness: 600n });
+    expect(creator.prompts).toHaveLength(3);
+    const MKT = new PublicKey(r.market), REC = new PublicKey(r.record), RELAY = new PublicKey(r.adapterCfg);
+    const m = parseMarket(await acct(MKT)), rec = parseMarketRecord(await acct(REC)), rc = parseRelayCfg(await acct(RELAY));
+    expect(m.oracleAuth.equals(deriveRelayPda(s.programs.feed_relay.programId, RELAY)[0])).toBe(true);
+    expect(rec.verified).toBe(2);
+    expect(rec.oracleClass).toBe(1);
+    expect(rec.adapterCfg.equals(RELAY)).toBe(true);
+    expect(rc.mode).toBe(1);
+    expect(rc.market.equals(MKT)).toBe(true);
+    expect(rc.guardian.equals(parseLauncherCfg(await acct(cfgKey)).protocolOwner)).toBe(true);
+    expect(rc.sourceAccount.equals(inputs.feed.feed)).toBe(true);
+    expect(m.maxFund8hBps).toBeGreaterThan(0);
+    const v = (await listLauncherMarkets(ctx)).find((x) => x.market.equals(MKT))!;
+    expect(v).toMatchObject({ verified: true, verifiedLevel: 2, oracleClass: 1, feedLabel: "real funding (FeedRelay)" });
+    expect(v.oracleCfg.equals(RELAY)).toBe(true);
+    await conservation();
+  });
+
+  it("L5 class 1 on a launcher WITHOUT a FeedRelay program is refused 913 at launch (nothing listed)", async () => {
+    const noRelay = await setupLauncher(s, { feedRelay: null });
+    const c = await makeUser(s, lean.deployment.quoteMint, { sol: 2, usdc: 0 });
+    const nctx = ctxFor(noRelay.launcher.cfg);
+    await expectRefusal(launchMarketFlow(deps(nctx, c), { ...inputs, oracleClass: 1 }), LERR.badAdapter);
+    expect(await listLauncherMarkets(nctx)).toHaveLength(0);
+  });
+
+  it("L6 reload mid-launch: step 2 fails to send, the stored session resumes from a fresh store/process and ends verified==1 without repeating step 1", async () => {
+    const creator = await makeUser(s, lean.deployment.quoteMint, { sol: 2, usdc: 0 });
+    const store = memoryLaunchStore();
+    let calls = 0;
+    const flaky: typeof sendPlan = async (a) => { if (++calls === 2) throw new Error("tab closed"); return sendPlan(a); };
+    await expect(launchMarketFlow({ ...deps(ctx, creator), sender: flaky }, inputs, undefined, store)).rejects.toThrow(/tab closed/);
+    expect(creator.prompts).toHaveLength(1);
+    // "reload": a new store object with the same persisted bytes; the session is rebuilt from it, nothing from memory
+    const found = loadLaunches(store, cfgKey, creator.kp.publicKey);
+    expect(found).toHaveLength(1);
+    expect(found[0].done).toEqual([true, false, false]);
+    const rr = await launchMarketFlow(deps(ctx, creator), found[0].inputs, found[0], store);
+    expect(creator.prompts).toHaveLength(3); // 1 before the reload + steps 2 and 3 after: step 1 is not sent again
+    expect(parseMarketRecord(await acct(new PublicKey(rr.record))).verified).toBe(1);
+    expect(loadLaunches(store, cfgKey, creator.kp.publicKey)).toHaveLength(0); // entry removed on completion
   });
 });

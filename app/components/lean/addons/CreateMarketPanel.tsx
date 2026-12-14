@@ -23,13 +23,16 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
   const wallet = useWalletCompat();
   const L = useLauncher(ctx, wallet.publicKey);
   const [feedKey, setFeedKey] = useState("");
-  const [price, setPrice] = useState("100");
+  const [price, setPrice] = useState<string | null>(null); // null = follow the picked feed's live market price
+  const [klass, setKlass] = useState<0 | 1>(0);
   const [f, setF] = useState({ im: "10", mm: "5", liq: "0.5", fee: "0.1", move: "0.5", oi: "10000", age: "3600", minMm: "0.001" });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((o) => ({ ...o, [k]: e.target.value }));
   const feed = useMemo(() => L.feeds?.find((x) => x.symbol === (feedKey || L.feeds?.[0]?.symbol)), [L.feeds, feedKey]);
 
+  const mark = feed ? L.marks?.[feed.symbol] : undefined;
+  const priceText = price ?? (mark !== undefined ? formatUnits(mark, 6, 2) : "");
   const inputs: Partial<LaunchInputs> = {
-    feed, initPrice: parseUnits(price, 6) ?? undefined, imBps: parseBps(f.im) ?? undefined, mmBps: parseBps(f.mm) ?? undefined, liqFeeBps: parseBps(f.liq) ?? undefined,
+    feed, oracleClass: klass, initPrice: parseUnits(priceText, 6) ?? undefined, imBps: parseBps(f.im) ?? undefined, mmBps: parseBps(f.mm) ?? undefined, liqFeeBps: parseBps(f.liq) ?? undefined,
     tradeFeeBps: parseBps(f.fee) ?? undefined, maxMoveBps: parseBps(f.move) ?? undefined, maxOi: parseUnits(f.oi, 6) ?? undefined,
     maxStaleness: /^\d+$/.test(f.age) ? (BigInt(f.age) * 5n) / 2n : 0n, minMm: parseUnits(f.minMm, 6) ?? undefined, // max age: about 2.5 slots per second
   };
@@ -48,7 +51,15 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
               {L.feeds?.map((x) => <option key={x.symbol} value={x.symbol}>{x.label}</option>)}
             </select>
           </label>
-          <label>Starting price (USDC)<input data-testid="launcher-price" className={input} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
+          {ctx.dep.feedRelay && (
+            <label>Price and funding
+              <select data-testid="launcher-class" className={input} value={klass} onChange={(e) => setKlass(e.target.value === "1" ? 1 : 0)}>
+                <option value={0}>Price only</option>
+                <option value={1}>Real funding (FeedRelay)</option>
+              </select>
+            </label>
+          )}
+          <label>Starting price (USDC)<input data-testid="launcher-price" className={input} inputMode="decimal" value={priceText} onChange={(e) => setPrice(e.target.value)} /></label>
           <label>Open interest cap (USDC)<input data-testid="launcher-oi" className={input} inputMode="decimal" value={f.oi} onChange={set("oi")} /></label>
           <label>Initial margin (%)<input data-testid="launcher-im" className={input} inputMode="decimal" value={f.im} onChange={set("im")} /></label>
           <label>Maintenance margin (%)<input data-testid="launcher-mm" className={input} inputMode="decimal" value={f.mm} onChange={set("mm")} /></label>
