@@ -13,15 +13,29 @@ import { EarnTranchePanel } from "./EarnTranchePanel";
 import { StakePanel } from "./StakePanel";
 import { PositionNftPanel } from "./PositionNftPanel";
 import { MarketLimitsPanel } from "./MarketLimitsPanel";
+import { ADDON_REVIEWS, clearedForRealFunds, reviewFor } from "@/lib/engine/addons/review-status";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 
+const stateText = { "not-passed": "security review not passed", "passed-with-notes": "reviewed, fixes pending recheck", "no-custom-program": "no program of ours" } as const;
+
+/** one line above each panel: where the add-on's security review stands (the programs run on a test network only) */
+const Review: FC<{ addon: string }> = ({ addon }) => {
+  const r = reviewFor(addon);
+  return r ? <p data-testid={`lean-review-${addon}`} data-state={r.state} className="mt-1 text-[12px] text-[var(--text-muted)]">Test network only · {stateText[r.state]} ({r.note})</p> : null;
+};
+
 export const AddonsSection: FC<{ ctx: AddonsContext; caps: AddonCapabilities }> = ({ ctx, caps }) => (
   <div data-testid="lean-addons" className="flex flex-col gap-4">
-    {caps.leverageLimits || caps.funding ? <section data-testid="lean-addon-limits" className={box}><MarketLimitsPanel ctx={ctx} /></section> : null}
-    {caps.createMarket ? <section data-testid="lean-addon-create-market" className={box}><CreateMarketPanel ctx={ctx} /></section> : null}
-    {caps.earnTranches ? <section data-testid="lean-addon-earn" className={box}><EarnTranchePanel ctx={ctx} /></section> : null}
-    {caps.stake ? <section data-testid="lean-addon-stake" className={box}><StakePanel ctx={ctx} /></section> : null}
-    {caps.custody ? <section data-testid="lean-addon-custody" className={box}><PositionNftPanel ctx={ctx} /></section> : null}
+    {!clearedForRealFunds() ? (
+      <p data-testid="lean-addons-beta" role="note" className={box}>
+        Add-ons are in beta on a test network. {ADDON_REVIEWS.filter((r) => r.state === "not-passed").length} of {ADDON_REVIEWS.length} have not passed their security review yet, so do not use them with real funds.
+      </p>
+    ) : null}
+    {caps.leverageLimits || caps.funding ? <section data-testid="lean-addon-limits" className={box}><Review addon="limits" /><MarketLimitsPanel ctx={ctx} /></section> : null}
+    {caps.createMarket ? <section data-testid="lean-addon-create-market" className={box}><Review addon="launcher" /><CreateMarketPanel ctx={ctx} /></section> : null}
+    {caps.earnTranches ? <section data-testid="lean-addon-earn" className={box}><Review addon="earn" /><EarnTranchePanel ctx={ctx} /></section> : null}
+    {caps.stake ? <section data-testid="lean-addon-stake" className={box}><Review addon="stake" /><StakePanel ctx={ctx} /></section> : null}
+    {caps.custody ? <section data-testid="lean-addon-custody" className={box}><Review addon="custody" /><PositionNftPanel ctx={ctx} /></section> : null}
   </div>
 );
