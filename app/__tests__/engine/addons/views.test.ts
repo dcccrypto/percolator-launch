@@ -185,7 +185,7 @@ describe("leverage limits view = the RC model", () => {
     const big = previewOrder(p2p, { buys: true, qty: 41n * U, equity: 100_000n * U });
     expect(big.ok).toBe(false); if (!big.ok) expect(big.code).toBe(1024);
   });
-  it("v2 exits never refused: a covered reduction passes even when opens are refused (full market, tight leverage, age gate)", () => {
+  it("v2: the RC gate does not refuse a covered reduction; it passes even when opens are refused (full market, tight leverage, age gate)", () => {
     // taker long 40 units opened THROUGH the RC (record 40); LP short 40; the market is otherwise full and the leverage table fell to launch
     const i = inp({ cfg: { ceilX100: 200n, rcLong: 40n * U, minAgeSlots: 10_000n, t0Slot: 100n }, lpSigned: -40n * U, oiLong: 100n * U, oiShort: 100n * U, now: 1000n });
     i.taker = { signed: 40n * U, recSigned: 40n * U };
@@ -196,7 +196,7 @@ describe("leverage limits view = the RC model", () => {
     expect(previewOrder(i, { buys: false, qty: 40n * U, equity: 0n })).toMatchObject({ ok: true, kind: "exit" }); // full close
     const v = limitsView(i);
     expect(v.alwaysExitUnits).toBe(40n * U); expect(v.handoffUnits).toBe(0n);
-    expect(limitsLines(v, 100n * U).join(" ")).toMatch(/You can always reduce or close a position you opened here/);
+    expect(limitsLines(v, 100n * U).join(" ")).toMatch(/reducing is not subject to them.*Rare cases can still refuse a close/);
   });
   it("v2 hand-off: a position opened P2P (no record) closed into the LP may not grow W (1031); a covered close is still fine", () => {
     const i = inp({ cfg: { ceilX100: 500n }, oiLong: 60n * U, oiShort: 60n * U });
@@ -228,5 +228,50 @@ describe("leverage limits view = the RC model", () => {
     const text = limitsLines(limitsView(inp({ cfg: { minAgeSlots: 500n, t0Slot: 100n }, now: 300n })), 100n * U).join(" ");
     expect(text).toMatch(/Up to 2x/); expect(text).toMatch(/Room left/); expect(text).toMatch(/open in about/);
     expect(text).not.toMatch(/NAV|slots|LP vault/);
+  });
+});
+
+// ---------------------------------------------------------------- follow-up: honest refusal copy + the 106 retry policy (fake sender)
+import { retryReduceOnStale, plainRcRefusal } from "@/lib/engine/addons/views/rc";
+import { runPlan, EngineRefusal, type AddonFlowDeps } from "@/lib/engine/addons/context";
+
+describe("refusal decoding and the reduce-retry policy", () => {
+  const fakeDeps = (codes: (number | null)[], sent: string[]): AddonFlowDeps => {
+    let i = 0;
+    return {
+      ctx: { conn: {} as never, dep: {}, lean: { isTransientError: () => false, explainError: () => "core refusal" } as never },
+      wallet: { publicKey: PublicKey.default } as never,
+      sender: (async () => { const c = codes[i++]; if (c !== null && c !== undefined) throw new Error(`custom program error: 0x${c.toString(16)}`); sent.push("ok"); return "sig"; }) as never,
+      sleep: async () => {},
+    };
+  };
+  const send = (d: AddonFlowDeps) => () => runPlan(d, "Selling…", async () => ({ label: "sell", instructions: [], signers: [] }));
+  it("decodes the three codes in plain words and nothing else", () => {
+    expect(plainRcRefusal(1031)).toBe("LP exposure rule (1031)");
+    expect(plainRcRefusal(106)).toBe("oracle price too old, retry after the next price update (106)");
+    expect(plainRcRefusal(107)).toBe("margin: close a little less or add collateral (107)");
+    expect(plainRcRefusal(1025)).toBeNull(); expect(plainRcRefusal(null)).toBeNull();
+  });
+  it("a reducing order refused 106 gets ONE refresh and ONE retry, which can land", async () => {
+    const sent: string[] = []; let refreshed = 0;
+    const d = fakeDeps([106, null], sent);
+    await expect(retryReduceOnStale(true, send(d), async () => { refreshed++; })).resolves.toMatchObject({ signature: "sig" });
+    expect(refreshed).toBe(1); expect(sent).toEqual(["ok"]);
+  });
+  it("if the retry is refused again the FINAL code is reported (no third attempt)", async () => {
+    const sent: string[] = []; let refreshed = 0;
+    const d = fakeDeps([106, 107, null], sent);
+    const e = await retryReduceOnStale(true, send(d), async () => { refreshed++; }).catch((x) => x);
+    expect(e).toBeInstanceOf(EngineRefusal); expect(e.code).toBe(107); expect(refreshed).toBe(1); expect(sent).toEqual([]);
+    const d2 = fakeDeps([106, 106, null], []);
+    const e2 = await retryReduceOnStale(true, send(d2), async () => {}).catch((x) => x);
+    expect(e2.code).toBe(106);
+  });
+  it("opening orders and other codes are never retried", async () => {
+    let refreshed = 0;
+    const open = await retryReduceOnStale(false, send(fakeDeps([106, null], [])), async () => { refreshed++; }).catch((x) => x);
+    expect(open.code).toBe(106); expect(refreshed).toBe(0);
+    const other = await retryReduceOnStale(true, send(fakeDeps([1031, null], [])), async () => { refreshed++; }).catch((x) => x);
+    expect(other.code).toBe(1031); expect(refreshed).toBe(0);
   });
 });

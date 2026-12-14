@@ -214,13 +214,13 @@ describe.skipIf(!enabled)("market limits journey: FeedRelay funding + RiskContro
     const after = limitsView((await readLimitsInput(ctx, full.cfg)).input);
     expect(after.roomBuy >= 1n * U && after.roomBuy < 3n * U).toBe(true); // 1 unit + what the fill's spread / fees added to the LP's capital (N = lambda*C/P grows)
     expect(parsePortfolio(await acct(davePf)).legs.find((l) => l.market.equals(full.market))?.side).toBe(SIDE.LONG);
-    // ---- v2 "exits never refused": while opens are refused (market full) a position-reducing order is accepted
+    // ---- v2: the RC gate does not limit reducing: while opens are refused (market full) a position-reducing order is accepted
     const davePfk = davePf;
     const rec = parseTakerRec(await acct(deriveTakerRec(ctx.dep.risk!.program, full.cfg, davePfk)[0]));
     expect(rec.isLong).toBe(true); expect(rec.mag).toBe(39n * U); // the first RC fill created the coverage record
     let st = (await readLimitsInput(ctx, full.cfg, davePfk)).input, vv = limitsView(st);
     expect(vv.alwaysExitUnits).toBe(39n * U); expect(vv.handoffUnits).toBe(0n);
-    expect(limitsLines(vv, st.market.markPrice).join(" ")).toMatch(/always reduce or close/);
+    expect(limitsLines(vv, st.market.markPrice).join(" ")).toMatch(/reducing is not subject to them/);
     const openMore = previewOrder(st, { buys: true, qty: 5n * U, equity: eq });
     expect(openMore.ok).toBe(false); if (!openMore.ok) expect(openMore.code).toBe(RERR.capacityFull);
     await expectRefusal(rcTradeFlow(deps(dave), { cfgAddress: full.cfg, buys: true, qty: 5n * U }), RERR.capacityFull); // opening: refused
@@ -234,7 +234,7 @@ describe.skipIf(!enabled)("market limits journey: FeedRelay funding + RiskContro
     expect(cf.rcLong).toBe(19n * U); expect(cf.rcShort).toBe(0n); // cfg aggregates == sum of records
     st = (await readLimitsInput(ctx, full.cfg, davePf)).input; vv = limitsView(st);
     expect(vv.alwaysExitUnits).toBe(19n * U);
-    // a full close is never refused either
+    // a full close of a covered position lands too (known limits: limits.ts)
     await rcTradeFlow(deps(dave), { cfgAddress: full.cfg, buys: false, qty: 19n * U });
     expect(await rawBasis(davePf, full.market)).toBe(0n);
     await conservation();

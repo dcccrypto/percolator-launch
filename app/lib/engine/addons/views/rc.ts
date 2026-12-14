@@ -5,7 +5,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { ADL_ONE, parseMarket, parsePortfolio, SIDE } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
-import { runPlan } from "../context";
+import { runPlan, EngineRefusal } from "../context";
 import type { EnginePlan } from "../../types";
 import { crank as relayCrankIx, deriveRelayPda, parseRelayCfg, RELAY_CFG_SIZE } from "../vendor/feedrelay";
 import { RC_CFG_SIZE, crank as rcCrankIx, deriveRcPda, deriveTakerRec, parseTakerRec, parseRiskCfg, trade as rcTradeIx, assertCfgBound, type RiskCfg } from "../vendor/risk";
@@ -89,7 +89,7 @@ export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey,
     const eff = (leg.rawBasis * adl + ADL_ONE - 1n) / ADL_ONE; // Core's effQtyCeil
     lpSigned = leg.side === SIDE.LONG ? eff : -eff;
   }
-  // the wallet's own position on this market and its coverage record (v2: what it opened THROUGH the RC; reducing that is never refused)
+  // the wallet's own position on this market and its coverage record (v2: what it opened THROUGH the RC; reducing that is not subject to the RC gate; see limits.ts KNOWN LIMITS)
   let taker: LimitsInput["taker"];
   if (takerPortfolio) {
     const prog = ctx.dep.risk!.program, [recKey] = deriveTakerRec(prog, cfgAddress, takerPortfolio);
@@ -142,11 +142,48 @@ export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; acc
   };
 }
 
-/** Trade on an RC market with the wallet's existing trading account (create + fund it with the base depositFlow first). One wallet prompt. */
+/** Plain names for the refusals a risk-controlled order can hit besides the RC's own table (decode only). */
+export const RC_REFUSAL_TEXT: Record<number, string> = {
+  1031: "LP exposure rule",
+  106: "oracle price too old, retry after the next price update",
+  107: "margin: close a little less or add collateral",
+};
+export const plainRcRefusal = (code: number | null): string | null => (code !== null && RC_REFUSAL_TEXT[code] ? `${RC_REFUSAL_TEXT[code]} (${code})` : null);
+
+/**
+ * Policy for a REDUCING order: if Core refuses it with 106 (oracle too old) run `refresh` (a price / limits crank) and try ONCE more; any other
+ * refusal, or a non-reducing order, is reported as is. The final refusal keeps its code.
+ */
+export async function retryReduceOnStale<T>(reducing: boolean, attempt: () => Promise<T>, refresh: () => Promise<void>): Promise<T> {
+  try { return await attempt(); } catch (e) {
+    if (!reducing || !(e instanceof EngineRefusal) || e.code !== 106) throw e;
+    await refresh();
+    return attempt();
+  }
+}
+
+/** Trade on an RC market with the wallet's existing trading account (create + fund it with the base depositFlow first). One wallet prompt (a reducing order refused 106 gets one price crank and one retry). */
 export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint }): Promise<{ signature: string }> {
   const owner = d.wallet.publicKey;
   const acct = await d.ctx.lean.findAccount(owner);
   if (!acct) throw new Error("no trading account: deposit first");
-  const { signature } = await runPlan(d, a.buys ? "Buying…" : "Selling…", () => planRcTrade(d.ctx, { owner, account: acct.address, ...a }));
-  return { signature };
+  const { input } = await readLimitsInput(d.ctx, a.cfgAddress, acct.address);
+  const held = input.taker?.signed ?? 0n, reducing = held !== 0n && (a.buys ? held < 0n : held > 0n);
+  const send = () => runPlan(d, a.buys ? "Buying…" : "Selling…", () => planRcTrade(d.ctx, { owner, account: acct.address, ...a }));
+  const refresh = async () => {
+    d.onStatus?.("Updating the price…");
+    const relay = await discoverRelayCfg(d.ctx, input.cfg.market);
+    try {
+      if (relay) await crankRelayFlow(d, relay.address); // a price update (permissionless)
+      else await runPlan(d, "Refreshing leverage limits…", async () => planCrankRc(d.ctx, { cfg: input.cfg, cfgAddress: a.cfgAddress }));
+    } catch { /* e.g. too soon: the retry below reports the real refusal */ }
+  };
+  try {
+    const { signature } = await retryReduceOnStale(reducing, send, refresh);
+    return { signature };
+  } catch (e) {
+    const plain = e instanceof EngineRefusal ? plainRcRefusal(e.code) : null;
+    if (e instanceof EngineRefusal && plain) throw new EngineRefusal(e.code, plain, e.flow, e);
+    throw e;
+  }
 }

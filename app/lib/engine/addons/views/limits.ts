@@ -2,6 +2,15 @@
  * Leverage / capacity view for a market with a RiskController cfg. Mirrors the program's runtime (Companions/RiskController.lean
  * liveTarget / lInForce / nEff / postFillGate) using the vendored model functions; the chain decides, this PREDICTS what an order
  * will be allowed. Scope of `previewOrder`: a taker with no position yet (or adding on the same side), one leg, no other margin in use.
+ *
+ * KNOWN LIMITS (RiskController v2 ELF a70153fc is NOT council-passed; lite council round 3 = FAIL 5.6, ~/audit2/council/lean-risk-r3/RESULT.md).
+ * `previewOrder` returns kind "exit" for a covered reduction because the program's own gate never refuses it, but a close can still be refused:
+ *  1. ADL drift (finding 1, veto): on a side that has had ADL, Core's effective-quantity rounding can lift a holder's live leg above its coverage
+ *     record. A FULL close with an excess of 2 or more atoms is then classed as a hand-off and refused 1031 when it would grow the LP's W.
+ *     The preview does not model this (it sees the record, not Core's rounding).
+ *  2. Refusals inside Core on covered exits (finding 2 and 3): 106 oracle too old (an outsider's W-neutral hand-off leaves the LP flat, so the close
+ *     runs as Core mode 2 and needs a fresh price) and 107 margin (the RC charges spread on exits; a 1-unit buy-back between MM and IM fails Core's check).
+ * So the panel only says that the leverage and capacity limits do not apply to reducing, and lists the rare refusal codes.
  */
 import { ADL_ONE } from "@percolator/lean";
 import { baseImr, dynImr, nCap, tierOf, utilFee, wOf, type RiskCfg } from "../vendor/risk";
@@ -80,7 +89,7 @@ export interface LimitsView {
   spreadBps: bigint;
   /** LP worst-case exposure W after any set of covered exits (v2) */
   wUnits: bigint;
-  /** v2 "exits never refused": units of the wallet's position it can always reduce / close, and units (opened elsewhere) a hand-off to the LP may be refused for */
+  /** v2: units of the wallet's position that are covered by its record (the RC's own gate does not refuse reducing them; see KNOWN LIMITS), and units opened elsewhere whose hand-off to the LP may be refused */
   alwaysExitUnits: bigint; handoffUnits: bigint;
 }
 
@@ -188,13 +197,17 @@ export const slotsToText = (s: bigint): string => {
   return `${(secs / 3600).toFixed(1)} h`;
 };
 
+/** panel copy on reducing: factual, with the rare refusals named (see KNOWN LIMITS) */
+export const REDUCE_COPY =
+  "The leverage and capacity limits apply to opening and increasing; reducing is not subject to them. Rare cases can still refuse a close (LP exposure rule 1031, oracle price too old 106, margin 107): try again after a price update or close in two steps.";
+
 /** plain wording lines for the panel */
 export function limitsLines(v: LimitsView, mark: bigint): string[] {
   const out = [`Up to ${xs(v.maxLevX100)} on this market right now (market maximum ${xs(v.marketMaxX100)}).`];
   if (v.maxLevX100 < v.targetX100) out.push(`The limit rises by 1x each epoch towards ${xs(v.targetX100)} as liquidity grows.`);
   out.push(`Room left: ${usd((v.roomBuy * mark) / 1_000_000n)} to buy, ${usd((v.roomSell * mark) / 1_000_000n)} to sell (market capacity ${usd(v.capacityNotional)}).`);
   if (v.ageGateSlotsLeft > 0n) out.push(`New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`);
-  out.push("You can always reduce or close a position you opened here, even when new positions are refused.");
+  out.push(REDUCE_COPY);
   if (v.alwaysExitUnits > 0n) out.push(`Your position here: you can close up to ${(Number(v.alwaysExitUnits) / 1e6).toFixed(2)} units at any time.`);
   if (v.handoffUnits > 0n) out.push(`${(Number(v.handoffUnits) / 1e6).toFixed(2)} units of your position were opened elsewhere: closing them here may be refused while the market is full.`);
   if (v.utilBuyBps > 0n || v.utilSellBps > 0n) out.push(`Busy-market fee: ${v.utilBuyBps} bps on buys, ${v.utilSellBps} bps on sells.`);
