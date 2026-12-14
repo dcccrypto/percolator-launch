@@ -40,27 +40,52 @@ export const premiumE6 = (raw: bigint): bigint => (raw === 0n ? 0n : raw - PREM_
 const abs = (x: bigint) => (x < 0n ? -x : x);
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
 
+/**
+ * Magnitude of the premium the relay charges over `dt` elapsed slots: Core decays the premium linearly over `decaySlots` (S) at the
+ * END of each update, so the relay charges the time-weighted average over the gap (FeedRelay r1 fix #5):
+ * dt <= S: |p| * (2S - dt) / (2S);  dt > S: |p| * S / (2 dt).  S = 0 (no decay) or dt = 0: |p|.
+ */
+export function avgPremiumMag(mag: bigint, decaySlots: bigint, dt: bigint): bigint {
+  if (decaySlots === 0n || dt === 0n) return mag;
+  return dt <= decaySlots ? (mag * (2n * decaySlots - dt)) / (2n * decaySlots) : (mag * decaySlots) / (2n * dt);
+}
+
 /** signed funding rate, E6 per 8 h (> 0 = longs pay shorts), already clamped to the market's cap */
-export function relayRateE6(a: { premium: bigint; deadbandE6: bigint; baseIntE6: bigint; multBps: bigint; maxFund8hBps: bigint }): bigint {
-  const over = abs(a.premium) > a.deadbandE6 ? abs(a.premium) - a.deadbandE6 : 0n;
+export function relayRateE6(a: { premium: bigint; deadbandE6: bigint; baseIntE6: bigint; multBps: bigint; maxFund8hBps: bigint; decaySlots?: bigint; dt?: bigint }): bigint {
+  const m = avgPremiumMag(abs(a.premium), a.decaySlots ?? 0n, a.dt ?? 0n);
+  const over = m > a.deadbandE6 ? m - a.deadbandE6 : 0n;
   const mag = (over * a.multBps) / 10_000n;
   const raw = (a.premium >= 0n ? mag : -mag) + a.baseIntE6;
   const cap = a.maxFund8hBps * 100n;
   return raw > cap ? cap : raw < -cap ? -cap : raw;
 }
 
-/** what ONE relay crank sends to Core for `dt` elapsed slots with the price moving by `priceDiff` (default: unchanged) */
-export function relayCrankAmount(a: { oldP: bigint; rate: bigint; fundingCfg: bigint; maxFund8hBps: bigint; maxMoveBps: bigint; dt: bigint; priceDiff?: bigint; empty: boolean }) {
+export const FUND_DEN = 1_000_000n * SLOTS_PER_8H;
+
+/**
+ * What ONE relay crank sends to Core for `dt` elapsed slots with the price moving by `priceDiff` (default: unchanged), including the
+ * carried remainder (r1 fix #1): the unpaid fraction of a funding unit stays in the cfg (`carry`, direction `carrySign`) and is folded
+ * into the next crank in the SAME direction; Core's per-update cap cuts the payment and saturates the carry at DEN - 1.
+ */
+export function relayCrankAmount(a: {
+  oldP: bigint; rate: bigint; fundingCfg: bigint; maxFund8hBps: bigint; maxMoveBps: bigint; dt: bigint; priceDiff?: bigint; empty: boolean; carry?: bigint; carrySign?: number;
+}) {
   const diff = a.priceDiff ?? 0n;
   const eff = a.dt === 1n && a.maxMoveBps > 1n ? a.maxMoveBps >> 1n : a.maxMoveBps;
   const maxAllowed = (a.oldP * eff) / 10_000n;
   const rem = maxAllowed > diff ? maxAllowed - diff : 0n;
   const dtCap = min(a.dt < 0n ? 0n : a.dt, FUND_DT_CAP);
-  const byCfg = dtCap === 0n || rem === 0n ? 0n : (a.oldP * (a.maxFund8hBps * 100n * dtCap)) / (1_000_000n * SLOTS_PER_8H);
+  const byCfg = dtCap === 0n || rem === 0n ? 0n : (a.oldP * (a.maxFund8hBps * 100n * dtCap)) / FUND_DEN;
   const fundCap = min(byCfg, rem);
-  const raw = a.empty || a.fundingCfg === 0n || a.rate === 0n || dtCap === 0n ? 0n : (a.oldP * (abs(a.rate) * dtCap)) / (1_000_000n * SLOTS_PER_8H);
-  const fundE6 = min(raw, fundCap);
-  return { fundE6, fundSign: fundE6 === 0n ? 0 : a.rate > 0n ? 0 : 1, fundCap, starved: raw > 0n && fundE6 < raw };
+  const rateSign = a.rate < 0n ? 1 : 0;
+  const due = !(a.empty || a.fundingCfg === 0n || a.rate === 0n || dtCap === 0n);
+  const tot = due ? ((a.carrySign ?? 0) === rateSign ? (a.carry ?? 0n) : 0n) + a.oldP * (abs(a.rate) * dtCap) : 0n;
+  const whole = tot / FUND_DEN, frac = tot % FUND_DEN;
+  const fundE6 = min(whole, fundCap);
+  return {
+    fundE6, fundSign: fundE6 === 0n ? 0 : rateSign, fundCap, starved: whole > 0n && fundE6 < whole,
+    carryOut: due ? (whole <= fundCap ? frac : FUND_DEN - 1n) : 0n, whole, rateSign,
+  };
 }
 
 export type FundingView =
@@ -94,10 +119,10 @@ export function fundingView(relay: RelayCfg | null, m: FundingMarket, nowSlot: b
   if (m.fundingCfg === 0n) return { kind: "none", rule: NONE_RULE };
   if (!relay || relay.mode !== 1) return { kind: "flat", capBps: f.maxFund8hBps, rule: FLAT_RULE };
   const prem = premiumE6(m.premiumRaw);
-  const rate = relayRateE6({ premium: prem, deadbandE6: f.deadbandE6, baseIntE6: f.baseIntE6, multBps: relay.multBps, maxFund8hBps: f.maxFund8hBps });
   const dt = nowSlot > m.lastOracleSlot ? nowSlot - m.lastOracleSlot : 0n;
+  const rate = relayRateE6({ premium: prem, deadbandE6: f.deadbandE6, baseIntE6: f.baseIntE6, multBps: relay.multBps, maxFund8hBps: f.maxFund8hBps, decaySlots: f.decaySlots, dt });
   const empty = m.oiLong === 0n && m.oiShort === 0n && m.rawBasisLong === 0n && m.rawBasisShort === 0n;
-  const amt = relayCrankAmount({ oldP: m.markPrice, rate, fundingCfg: m.fundingCfg, maxFund8hBps: f.maxFund8hBps, maxMoveBps: m.maxMoveBps, dt, empty });
+  const amt = relayCrankAmount({ oldP: m.markPrice, rate, fundingCfg: m.fundingCfg, maxFund8hBps: f.maxFund8hBps, maxMoveBps: m.maxMoveBps, dt, empty, carry: relay.fundCarry, carrySign: relay.carrySign });
   const tooSoon = relay.minFundDt > 0n && dt < relay.minFundDt;
   return {
     kind: "relay", rateE6: rate, payer: payerOf(rate), capE6: f.maxFund8hBps * 100n,

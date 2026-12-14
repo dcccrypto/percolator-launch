@@ -8,7 +8,7 @@ import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan } from "../context";
 import type { EnginePlan } from "../../types";
 import { crank as relayCrankIx, deriveRelayPda, parseRelayCfg, RELAY_CFG_SIZE } from "../vendor/feedrelay";
-import { RC_CFG_SIZE, crank as rcCrankIx, deriveRcPda, parseRiskCfg, trade as rcTradeIx, assertCfgBound, type RiskCfg } from "../vendor/risk";
+import { RC_CFG_SIZE, crank as rcCrankIx, deriveRcPda, deriveTakerRec, parseTakerRec, parseRiskCfg, trade as rcTradeIx, assertCfgBound, type RiskCfg } from "../vendor/risk";
 import { readPremiumRaw, type FundingMarket } from "./funding";
 import type { LimitsInput } from "./limits";
 import type { RelayCfg } from "./types";
@@ -76,7 +76,7 @@ export async function discoverRiskCfg(ctx: AddonsContext, market: PublicKey): Pr
 }
 
 /** everything limitsView / previewOrder need, read from chain */
-export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey): Promise<{ input: LimitsInput; marketAddress: PublicKey }> {
+export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey, takerPortfolio?: PublicKey | null): Promise<{ input: LimitsInput; marketAddress: PublicKey }> {
   const cfg = parseRiskCfg(bytes(await ctx.conn.getAccountInfo(cfgAddress, "confirmed"), "risk cfg"));
   const [mi, pi, slot] = await Promise.all([
     ctx.conn.getAccountInfo(cfg.market, "confirmed"), ctx.conn.getAccountInfo(cfg.lpPortfolio, "confirmed"), ctx.conn.getSlot("confirmed"),
@@ -89,11 +89,24 @@ export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey)
     const eff = (leg.rawBasis * adl + ADL_ONE - 1n) / ADL_ONE; // Core's effQtyCeil
     lpSigned = leg.side === SIDE.LONG ? eff : -eff;
   }
+  // the wallet's own position on this market and its coverage record (v2: what it opened THROUGH the RC; reducing that is never refused)
+  let taker: LimitsInput["taker"];
+  if (takerPortfolio) {
+    const prog = ctx.dep.risk!.program, [recKey] = deriveTakerRec(prog, cfgAddress, takerPortfolio);
+    const [pi2, ri] = await Promise.all([ctx.conn.getAccountInfo(takerPortfolio, "confirmed"), ctx.conn.getAccountInfo(recKey, "confirmed")]);
+    let signed = 0n, recSigned = 0n;
+    if (pi2) {
+      const tl = parsePortfolio(Buffer.from(pi2.data)).legs.find((l) => l.market.equals(cfg.market) && l.side !== SIDE.FLAT && l.rawBasis > 0n);
+      if (tl) { const adl = tl.side === SIDE.LONG ? m.adlLong : m.adlShort, eff = (tl.rawBasis * adl + ADL_ONE - 1n) / ADL_ONE; signed = tl.side === SIDE.LONG ? eff : -eff; }
+    }
+    if (ri && ri.data.length === 80) { try { const r = parseTakerRec(Buffer.from(ri.data)); recSigned = r.isLong ? r.mag : -r.mag; } catch { /* not a record */ } }
+    taker = { signed, recSigned };
+  }
   return {
     marketAddress: cfg.market,
     input: {
-      cfg, nowSlot: BigInt(slot), lpEquity: lp.capital + lp.totalLockedMm, lpSigned,
-      market: { markPrice: m.markPrice, imBps: m.imBps, minMm: m.minMm, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, adlLong: m.adlLong, adlShort: m.adlShort },
+      cfg, nowSlot: BigInt(slot), lpEquity: lp.capital + lp.totalLockedMm, lpSigned, taker,
+      market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, adlLong: m.adlLong, adlShort: m.adlShort },
     },
   };
 }

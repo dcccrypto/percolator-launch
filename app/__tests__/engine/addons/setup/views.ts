@@ -61,7 +61,7 @@ export interface ViewsSetup {
   rc: { market: PublicKey; cfg: PublicKey; lp: PublicKey; riskAuth: Keypair };
   rcYoung: { market: PublicKey; cfg: PublicKey; lp: PublicKey; minAgeSlots: bigint };
   /** RC market with 60 units of P2P open interest already on it */
-  rcFull: { market: PublicKey; cfg: PublicKey; lp: PublicKey };
+  rcFull: { market: PublicKey; cfg: PublicKey; lp: PublicKey; pair: Pair };
 }
 export interface Pair { a: Keypair; b: Keypair; pa: PublicKey; pb: PublicKey }
 
@@ -88,11 +88,13 @@ export async function setupViews(s: Stack, o: { fundingCfg?: bigint; multBps?: b
     rcfg.ix, rmkt.ix,
     createMarket(P, { dex: DEX, market: rmkt.kp.publicKey, mint: MINT, oracleAuth: pda, params: { ...MARKET_PARAMS, fundingCfg, rewardRecipient: rewardKey.publicKey } }),
     initRelay(RP, { cfg: rcfg.kp.publicKey, percolator: P, source: src.publicKey, guardian: guardian.publicKey, feedOrMarket: rmkt.kp.publicKey,
-      params: { sourceType: SOURCE_PYTH_V2, mode: 1, maxSourceAge: 60n, maxConfBps: 50n, feedId: FEED_ID, pdaBump: bump, ewmaAlphaBps: 0n, ewmaMaxDevBps: 500n, multBps, minFundDt: 0n } }),
+      params: { sourceType: SOURCE_PYTH_V2, mode: 1, maxSourceAge: 60n, maxConfBps: 50n, feedId: FEED_ID, pdaBump: bump, ewmaAlphaBps: 0n, ewmaMaxDevBps: 500n, multBps } }),
   ], [rcfg.kp, rmkt.kp]);
   const relayMarket = rmkt.kp.publicKey, relayCfg = rcfg.kp.publicKey;
   const crankIx = () => relayCrank(RP, { cfg: relayCfg, market: relayMarket, source: src.publicKey, relayPda: pda, percolator: P });
   await writeSource(s, src.publicKey, 100_000_000n);
+  // v2 crank gate: a price-unchanged crank before minFundDt (10 slots) is refused (971), so wait it out
+  const s0 = await conn.getSlot("confirmed"); while ((await conn.getSlot("confirmed")) < s0 + 14) await sleep(300);
   await send([crankIx()]); // empty-market crank
   // two funded traders open at exec 4 bps above the mark: Core's premium builds on fee-charging opens
   const mk = async (): Promise<Pair> => {
@@ -100,6 +102,7 @@ export async function setupViews(s: Stack, o: { fundingCfg?: bigint; multBps?: b
     const at = await tokFor(a.publicKey, 1_000_000_000n), bt = await tokFor(b.publicKey, 1_000_000_000n);
     const pa = await newAcct(P, PORTFOLIO_SIZE), pb = await newAcct(P, PORTFOLIO_SIZE);
     await send([pa.ix, initPortfolio(P, { dex: DEX, portfolio: pa.kp.publicKey, owner: a.publicKey }), pb.ix, initPortfolio(P, { dex: DEX, portfolio: pb.kp.publicKey, owner: b.publicKey })], [pa.kp, a, pb.kp, b]);
+    await send([SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: a.publicKey, lamports: 50_000_000 }), SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: b.publicKey, lamports: 50_000_000 })]); // fee + coverage-record rent if they trade through the RC
     await send([depositCollateral(P, V, { portfolio: pa.kp.publicKey, depositor: a.publicKey, sourceToken: at, amount: 500_000_000n }), depositCollateral(P, V, { portfolio: pb.kp.publicKey, depositor: b.publicKey, sourceToken: bt, amount: 500_000_000n })], [a, b]);
     return { a, b, pa: pa.kp.publicKey, pb: pb.kp.publicKey };
   };
@@ -107,7 +110,7 @@ export async function setupViews(s: Stack, o: { fundingCfg?: bigint; multBps?: b
   for (let i = 0; i < 4; i++) {
     for (let k = 0; ; k++) {
       try {
-        await send([crankIx(), coreTrade(P, { dex: DEX, market: relayMarket, longPortfolio: pair.pa, longOwner: pair.a.publicKey, shortPortfolio: pair.pb, shortOwner: pair.b.publicKey, mode: TRADE_MODE.OPEN, qty: Q / 4n, execPrice: execP })], [pair.a, pair.b]);
+        await send([coreTrade(P, { dex: DEX, market: relayMarket, longPortfolio: pair.pa, longOwner: pair.a.publicKey, shortPortfolio: pair.pb, shortOwner: pair.b.publicKey, mode: TRADE_MODE.OPEN, qty: Q / 4n, execPrice: execP })], [pair.a, pair.b]);
         break;
       } catch (e) { if (k >= 3) throw e; await sleep(700); } // same-slot oracle refusal etc.
     }
@@ -146,7 +149,7 @@ export async function setupViews(s: Stack, o: { fundingCfg?: bigint; multBps?: b
   await send([coreTrade(P, { dex: DEX, market: rcFull.market, longPortfolio: fp.pa, longOwner: fp.a.publicKey, shortPortfolio: fp.pb, shortOwner: fp.b.publicKey, mode: TRADE_MODE.OPEN, qty: 60_000_000n })], [fp.a, fp.b]);
   return {
     manifest: { feedRelay: RP.toBase58(), risk: { program: RCP.toBase58(), cfgs: [rc.cfg.toBase58(), rcYoung.cfg.toBase58(), rcFull.cfg.toBase58()] } },
-    rcFull,
+    rcFull: { ...rcFull, pair: fp },
     relay: { market: relayMarket, cfg: relayCfg, pda, source: src.publicKey, guardian, pair, fundingCfg, multBps },
     noRelay: { market: noRelay }, noFunding: { market: noFunding },
     rc: { ...rc, riskAuth }, rcYoung: { ...rcYoung, minAgeSlots: youngAge },

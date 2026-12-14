@@ -60,7 +60,7 @@ export async function readMarketItems(ctx: AddonsContext, owner: PublicKey | nul
     const f = await readFundingInput(ctx, address, relayBy.get(k) ?? null);
     const rcAddr = rcBy.get(k) ?? null;
     let lim: LimitsInput | null = null;
-    if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr)).input; } catch { lim = null; } }
+    if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr, acct?.address ?? null)).input; } catch { lim = null; } }
     const sym = labels.get(k);
     const pos = sym ? acct?.positions.find((p) => p.marketId === sym) : undefined;
     out.push({

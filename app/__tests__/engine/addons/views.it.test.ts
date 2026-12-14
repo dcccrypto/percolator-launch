@@ -14,7 +14,7 @@ import type { AddonFlowDeps, AddonsContext } from "@/lib/engine/addons/context";
 import { runPlan } from "@/lib/engine/addons/context";
 import { depositFlow, type FlowDeps } from "@/lib/engine/flows";
 import { parseRelayCfg } from "@/lib/engine/addons/vendor/feedrelay";
-import { parseRiskCfg } from "@/lib/engine/addons/vendor/risk";
+import { parseRiskCfg, parseTakerRec, deriveTakerRec } from "@/lib/engine/addons/vendor/risk";
 import { fundingView, fundingLine, premiumE6, readPremiumRaw, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { limitsView, previewOrder, maxOrderQty, limitsLines } from "@/lib/engine/addons/views/limits";
 import { crankRelayFlow, discoverRiskCfg, planCrankRc, readFundingInput, readLimitsInput, rcTradeFlow } from "@/lib/engine/addons/views/rc";
@@ -26,20 +26,25 @@ const RERR = { capacityFull: 1024, leverage: 1025, tooYoung: 1026 };
 const TIMEOUT = 600_000, U = 1_000_000n;
 
 // ---- verbatim port of the companions' independent reference (feedrelay-e2e.ts expectFund)
-function expectFund(a: { oldP: bigint; prem: bigint; fundingCfg: bigint; mult: bigint; dt: bigint; maxMove: bigint; diff: bigint; empty: boolean }): [number, bigint, bigint] {
-  const stored = a.prem === 0n ? PREM_ZERO : a.prem, dead = (a.fundingCfg >> 16n) & 0xffffn, base = a.fundingCfg & 0xffffn, cap = ((a.fundingCfg >> 32n) & 0xffffn) * 100n;
-  const pos = stored >= PREM_ZERO, abs = pos ? stored - PREM_ZERO : PREM_ZERO - stored;
+function expectFund(a: { oldP: bigint; prem: bigint; fundingCfg: bigint; mult: bigint; dt: bigint; maxMove: bigint; diff: bigint; empty: boolean; carry?: bigint; carrySign?: number }): [number, bigint, bigint, bigint, bigint, number] {
+  const PREM_ZERO = 1n << 62n, FUND_D = 1_000_000n * 72_000n; // POS_SCALE * SLOTS_PER_8H: the funding carry denominator
+  const stored = a.prem === 0n ? PREM_ZERO : a.prem, dead = (a.fundingCfg >> 16n) & 0xffffn, base = a.fundingCfg & 0xffffn, cap = ((a.fundingCfg >> 32n) & 0xffffn) * 100n, S = (a.fundingCfg >> 48n) & 0xffffn;
+  const pos = stored >= PREM_ZERO; let abs = pos ? stored - PREM_ZERO : PREM_ZERO - stored;
+  // Core decays the premium linearly over S slots at the END of each update; the relay charges the time-weighted average over the elapsed dt
+  if (S !== 0n && a.dt !== 0n) abs = a.dt <= S ? (abs * (2n * S - a.dt)) / (2n * S) : (abs * S) / (2n * a.dt);
   const mag = ((abs > dead ? abs - dead : 0n) * a.mult) / 10_000n;
   let sign = 0, rate: bigint;
   if (pos) rate = mag + base; else if (base >= mag) rate = base - mag; else { rate = mag - base; sign = 1; }
   if (rate > cap) rate = cap;
   const eff = a.dt === 1n && a.maxMove > 1n ? a.maxMove >> 1n : a.maxMove, maxAllowed = (a.oldP * eff) / 10_000n;
   const rem = maxAllowed > a.diff ? maxAllowed - a.diff : 0n, dtCap = a.dt < 720_000n ? a.dt : 720_000n;
-  const byCfg = dtCap === 0n || rem === 0n ? 0n : (a.oldP * (cap * dtCap)) / (1_000_000n * 72_000n);
+  const byCfg = dtCap === 0n || rem === 0n ? 0n : (a.oldP * (cap * dtCap)) / FUND_D;
   const fundCap = byCfg < rem ? byCfg : rem;
-  const raw = a.empty || a.fundingCfg === 0n || rate === 0n || dtCap === 0n ? 0n : (a.oldP * (rate * dtCap)) / (1_000_000n * 72_000n);
-  const f = raw < fundCap ? raw : fundCap;
-  return [f === 0n ? 0 : sign, f, rate];
+  const due = !(a.empty || a.fundingCfg === 0n || rate === 0n || dtCap === 0n);
+  const tot = due ? ((a.carrySign ?? 0) === sign ? (a.carry ?? 0n) : 0n) + a.oldP * (rate * dtCap) : 0n;
+  const whole = tot / FUND_D, frac = tot % FUND_D;
+  const f = whole < fundCap ? whole : fundCap;
+  return [f === 0n ? 0 : sign, f, rate, due ? (whole <= fundCap ? frac : FUND_D - 1n) : 0n, whole, sign];
 }
 
 describe.skipIf(!enabled)("market limits journey: FeedRelay funding + RiskController leverage (local validator)", () => {
@@ -100,19 +105,21 @@ describe.skipIf(!enabled)("market limits journey: FeedRelay funding + RiskContro
     await writeSource(s, source, 100_000_000n);
     const preBuf = await acct(mk), pm = parseMarket(preBuf), cB = parseRelayCfg(await acct(cfg));
     const preInput = (await readFundingInput(ctx, mk)).market;
+    note(`F1 carry in: ${cB.fundCarry} sign ${cB.carrySign} minFundDt ${cB.minFundDt}`);
     const F0 = oracleFundingNetE6(pm, 100_000_000n);
     const p0 = keeper.prompts.length;
     await crankRelayFlow(deps(keeper), cfg);
     expect(keeper.prompts.length - p0).toBe(1);
     const post = parseMarket(await acct(mk)), cA = parseRelayCfg(await acct(cfg)), F1 = oracleFundingNetE6(post, 100_000_000n);
     const dt = post.lastOracleSlot - pm.lastOracleSlot, sent = cA.cumFundE6 - cB.cumFundE6;
-    const [refSign, refF, refRate] = expectFund({ oldP: pm.markPrice, prem: readPremiumRaw(preBuf), fundingCfg: setup.relay.fundingCfg, mult: setup.relay.multBps, dt, maxMove: pm.maxMoveBps, diff: post.markPrice - pm.markPrice, empty: false });
+    const [refSign, refF, refRate, refCarry] = expectFund({ oldP: pm.markPrice, prem: readPremiumRaw(preBuf), fundingCfg: setup.relay.fundingCfg, mult: setup.relay.multBps, dt, maxMove: pm.maxMoveBps, diff: post.markPrice - pm.markPrice, empty: false, carry: cB.fundCarry, carrySign: cB.carrySign });
     // the VIEW, evaluated for the slot the crank landed in, on the pre-crank state
     const v = fundingView(cB, { ...preInput, premiumRaw: readPremiumRaw(preBuf) }, post.lastOracleSlot);
     if (v.kind !== "relay") throw new Error("expected a relay view");
     note(`F1 dt=${dt} sent=${sent} ref=${refF} view.next=${v.next.fundE6} rate=${v.rateE6} refRate=${refRate} net funding ${F0} -> ${F1}`);
     expect(post.markPrice).toBe(pm.markPrice);
     expect(sent >= refF - 1n && sent <= refF + 1n).toBe(true);
+    expect(cA.fundCarry).toBe(refCarry); // the remainder carried in the cfg is the reference's too
     expect(v.next.fundE6 >= sent - 1n && v.next.fundE6 <= sent + 1n).toBe(true);
     expect(v.rateE6 < 0n ? -v.rateE6 : v.rateE6).toBe(refRate);
     if (premiumE6(readPremiumRaw(preBuf)) > 100n) { // mark above index beyond the deadband
@@ -207,7 +214,43 @@ describe.skipIf(!enabled)("market limits journey: FeedRelay funding + RiskContro
     const after = limitsView((await readLimitsInput(ctx, full.cfg)).input);
     expect(after.roomBuy >= 1n * U && after.roomBuy < 3n * U).toBe(true); // 1 unit + what the fill's spread / fees added to the LP's capital (N = lambda*C/P grows)
     expect(parsePortfolio(await acct(davePf)).legs.find((l) => l.market.equals(full.market))?.side).toBe(SIDE.LONG);
+    // ---- v2 "exits never refused": while opens are refused (market full) a position-reducing order is accepted
+    const davePfk = davePf;
+    const rec = parseTakerRec(await acct(deriveTakerRec(ctx.dep.risk!.program, full.cfg, davePfk)[0]));
+    expect(rec.isLong).toBe(true); expect(rec.mag).toBe(39n * U); // the first RC fill created the coverage record
+    let st = (await readLimitsInput(ctx, full.cfg, davePfk)).input, vv = limitsView(st);
+    expect(vv.alwaysExitUnits).toBe(39n * U); expect(vv.handoffUnits).toBe(0n);
+    expect(limitsLines(vv, st.market.markPrice).join(" ")).toMatch(/always reduce or close/);
+    const openMore = previewOrder(st, { buys: true, qty: 5n * U, equity: eq });
+    expect(openMore.ok).toBe(false); if (!openMore.ok) expect(openMore.code).toBe(RERR.capacityFull);
+    await expectRefusal(rcTradeFlow(deps(dave), { cfgAddress: full.cfg, buys: true, qty: 5n * U }), RERR.capacityFull); // opening: refused
+    expect(previewOrder(st, { buys: false, qty: 20n * U, equity: eq })).toMatchObject({ ok: true, kind: "exit" });
+    const pr = dave.prompts.length;
+    await rcTradeFlow(deps(dave), { cfgAddress: full.cfg, buys: false, qty: 20n * U }); // reducing: accepted, same market, same moment
+    expect(dave.prompts.length - pr).toBe(1);
+    expect(await rawBasis(davePf, full.market)).toBe(19n * U);
+    expect(parseTakerRec(await acct(deriveTakerRec(ctx.dep.risk!.program, full.cfg, davePf)[0])).mag).toBe(19n * U);
+    const cf = parseRiskCfg(await acct(full.cfg));
+    expect(cf.rcLong).toBe(19n * U); expect(cf.rcShort).toBe(0n); // cfg aggregates == sum of records
+    st = (await readLimitsInput(ctx, full.cfg, davePf)).input; vv = limitsView(st);
+    expect(vv.alwaysExitUnits).toBe(19n * U);
+    // a full close is never refused either
+    await rcTradeFlow(deps(dave), { cfgAddress: full.cfg, buys: false, qty: 19n * U });
+    expect(await rawBasis(davePf, full.market)).toBe(0n);
     await conservation();
+  }, TIMEOUT);
+
+  it("H1 v2 hand-off: a P2P-opened short (no coverage record) closed into the LP is refused 1031 and the view says why", async () => {
+    const full = setup.rcFull, b = full.pair.b;
+    const wallet = { publicKey: b.publicKey, signTransaction: async (tx: import("@solana/web3.js").Transaction) => { tx.partialSign(b); return tx; } };
+    const bPf = (await ctx.lean.findAccount(b.publicKey))!.address;
+    const st = (await readLimitsInput(ctx, full.cfg, bPf)).input, v = limitsView(st);
+    expect(v.handoffUnits).toBe(60n * U); expect(v.alwaysExitUnits).toBe(0n);
+    expect(limitsLines(v, st.market.markPrice).join(" ")).toMatch(/opened elsewhere/);
+    const pre = previewOrder(st, { buys: true, qty: 10n * U, equity: 1n * U });
+    expect(pre.ok).toBe(false); if (!pre.ok) expect(pre.code).toBe(1031);
+    await expectRefusal(rcTradeFlow(deps({ wallet }), { cfgAddress: full.cfg, buys: true, qty: 10n * U }), 1031);
+    expect(await rawBasis(bPf, full.market)).toBe(60n * U); // untouched
   }, TIMEOUT);
 
   it("D1 deployment manifest part matches the programs", () => {

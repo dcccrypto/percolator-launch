@@ -4,7 +4,7 @@
  * will be allowed. Scope of `previewOrder`: a taker with no position yet (or adding on the same side), one leg, no other margin in use.
  */
 import { ADL_ONE } from "@percolator/lean";
-import { baseImr, dynImr, nCap, tierOf, utilFee, type RiskCfg } from "../vendor/risk";
+import { baseImr, dynImr, nCap, tierOf, utilFee, wOf, type RiskCfg } from "../vendor/risk";
 
 const BPS = 10_000n;
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
@@ -13,7 +13,7 @@ const cdiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
 const babs = (x: bigint) => (x < 0n ? -x : x);
 
 export interface LimitsMarket {
-  markPrice: bigint; imBps: bigint; minMm: bigint; status: number; oiLong: bigint; oiShort: bigint; adlLong: bigint; adlShort: bigint;
+  markPrice: bigint; imBps: bigint; mmBps: bigint; minMm: bigint; status: number; oiLong: bigint; oiShort: bigint; adlLong: bigint; adlShort: bigint;
 }
 export interface LimitsInput {
   cfg: RiskCfg;
@@ -23,6 +23,8 @@ export interface LimitsInput {
   /** LP effective position, POS_SCALE units, signed (+ long) */
   lpSigned: bigint;
   nowSlot: bigint;
+  /** the wallet's position on this market (signed POS_SCALE units) and its coverage record (what it opened THROUGH the RC and still holds, signed) */
+  taker?: { signed: bigint; recSigned: bigint };
 }
 
 export const STATUS_ACTIVE = 0;
@@ -76,6 +78,10 @@ export interface LimitsView {
   opensAtSlot: bigint; ageGateSlotsLeft: bigint;
   reportFresh: boolean; venueMode: number; attestedMaxTier: number;
   spreadBps: bigint;
+  /** LP worst-case exposure W after any set of covered exits (v2) */
+  wUnits: bigint;
+  /** v2 "exits never refused": units of the wallet's position it can always reduce / close, and units (opened elsewhere) a hand-off to the LP may be refused for */
+  alwaysExitUnits: bigint; handoffUnits: bigint;
 }
 
 export const nEffOf = (c: RiskCfg, n: bigint, price: bigint, now: bigint): bigint => {
@@ -97,40 +103,70 @@ export function limitsView(i: LimitsInput): LimitsView {
   const u = usersOi(i);
   const uf = (users: bigint) => utilFee(users, n, c.kinkBps, c.utilMaxBps);
   const opensAt = c.t0Slot + c.minAgeSlots;
+  const s = i.lpSigned, w = wOf(s > 0n, babs(s), c.rcLong, c.rcShort);
+  // an open by a flat taker: a buy of q moves W to max(s + rcL, rcS - s + q), a sell of q to max(s + rcL + q, rcS - s) (first term unchanged: room counts from the other one)
+  const wRoomBuy = n > c.rcShort - s ? n - (c.rcShort - s) : 0n, wRoomSell = n > s + c.rcLong ? n - (s + c.rcLong) : 0n;
+  const tb = i.taker?.signed ?? 0n, rec = i.taker?.recSigned ?? 0n;
+  const cover = tb !== 0n && rec !== 0n && (tb > 0n) === (rec > 0n) ? min(babs(tb), babs(rec)) : 0n;
   return {
     tier: lt.tier, stress: lt.stress, maxLevX100: lev, targetX100: lt.target, storedCeilX100: c.ceilX100, launchX100: c.lLaunch, marketMaxX100: c.lTier,
     baseImrBps: baseImr(m.imBps, lev),
     capacityUnits: n, capacityNotional: (n * m.markPrice) / 1_000_000n,
     usersLong: u.usersLong, usersShort: u.usersShort,
-    roomBuy: n > u.usersLong ? n - u.usersLong : 0n, roomSell: n > u.usersShort ? n - u.usersShort : 0n,
+    roomBuy: min(n > u.usersLong ? n - u.usersLong : 0n, wRoomBuy), roomSell: min(n > u.usersShort ? n - u.usersShort : 0n, wRoomSell),
     utilBuyBps: uf(u.usersLong), utilSellBps: uf(u.usersShort),
     opensAtSlot: opensAt, ageGateSlotsLeft: opensAt > now ? opensAt - now : 0n,
     reportFresh: reportFresh(c, now), venueMode: c.venueMode, attestedMaxTier: c.attMaxTier, spreadBps: c.spreadBps,
+    wUnits: w, alwaysExitUnits: cover, handoffUnits: babs(tb) - cover,
   };
 }
 
 export type OrderVerdict =
-  | { ok: true; levNeededX100: bigint; imrBps: bigint; execPrice: bigint }
+  | { ok: true; kind: "exit" | "open"; levNeededX100: bigint; imrBps: bigint; execPrice: bigint }
   | { ok: false; code: 1024 | 1025 | 1026 | 1031; reason: string };
 
-/** Predict the RC's decision (same checks, same order as postFillGate) for a flat taker with `equity`. */
+/**
+ * Predict the RC's decision, replaying postFillGate (RiskController v2): the fill is split into a covered reduction (<= the wallet's coverage
+ * record: NEVER refused), an uncovered reduction (a hand-off of a position opened elsewhere to the LP: may not grow W) and an opening part
+ * (age gate, capacity, leverage; may grow W up to N). Margin check models a single-leg account with `equity` (no other margin in use).
+ */
 export function previewOrder(i: LimitsInput, o: { buys: boolean; qty: bigint; equity: bigint }): OrderVerdict {
   const c = i.cfg, m = i.market, now = i.nowSlot, v = limitsView(i), mark = m.markPrice;
   const n0 = nCap(i.lpEquity, c.lambdaBps, mark), u = usersOi(i);
-  const lpAfter = i.lpSigned + (o.buys ? -o.qty : o.qty);
-  const lpMagBefore = babs(i.lpSigned), lpMagAfter = babs(lpAfter);
-  if (lpMagAfter > lpMagBefore && (m.status !== STATUS_ACTIVE || lpMagAfter > n0)) return { ok: false, code: 1031, reason: "the liquidity provider has no room for this size" };
-  if (now < c.t0Slot + c.minAgeSlots) return { ok: false, code: 1026, reason: "new positions are not open yet on this market" };
-  const n = v.capacityUnits, usersAfter = (o.buys ? u.usersLong : u.usersShort) + o.qty;
-  if (n === 0n || usersAfter > n) return { ok: false, code: 1024, reason: "market capacity is full" };
-  const lt = liveTarget(i), l = levInForce(c, lt.target, now), base = baseImr(m.imBps, l);
-  const imr = lpMagAfter > lpMagBefore ? dynImr(usersAfter, n, base, c.kinkBps) : base;
-  const uf = utilFee(usersAfter, n, c.kinkBps, c.utilMaxBps);
-  const px = o.buys ? cdiv(mark * (BPS + c.spreadBps + uf), BPS) : (mark * (BPS - c.spreadBps - uf)) / BPS;
-  const notional = cdiv(o.qty * mark, 1_000_000n);
-  const need = max(cdiv(notional * imr, BPS), m.minMm);
-  if (need > o.equity) return { ok: false, code: 1025, reason: "leverage is above what this market allows right now" };
-  return { ok: true, levNeededX100: o.equity > 0n ? (notional * 100n) / o.equity : 0n, imrBps: imr, execPrice: px };
+  const tb = i.taker?.signed ?? 0n, rec = i.taker?.recSigned ?? 0n;
+  const ta = tb + (o.buys ? o.qty : -o.qty), lpAfter = i.lpSigned + (o.buys ? -o.qty : o.qty);
+  const tbM = babs(tb), tbL = tb > 0n, taM = babs(ta), taL = ta > 0n, rM = babs(rec), rL = rec > 0n;
+  const same = taM !== 0n && tbM !== 0n && taL === tbL;
+  const red = tbM === 0n ? 0n : same ? (taM < tbM ? tbM - taM : 0n) : tbM;
+  const opening = taM === 0n ? 0n : same ? (taM > tbM ? taM - tbM : 0n) : taM;
+  const rValid = rM !== 0n && tbM !== 0n && rL === tbL;
+  const cov = rValid ? min(red, rM) : 0n, unc = red - cov;
+  const r1 = rValid ? rM - cov : 0n, r2 = opening > 0n ? (same ? r1 + opening : opening) : r1;
+  const nM = taM === 0n ? 0n : min(r2, taM), nL = taL && nM !== 0n;
+  let rcL = c.rcLong, rcS = c.rcShort;
+  if (rM !== 0n) { if (rL) rcL = rcL >= rM ? rcL - rM : 0n; else rcS = rcS >= rM ? rcS - rM : 0n; } // old record out ...
+  if (nM !== 0n) { if (nL) rcL += nM; else rcS += nM; } // ... new record in
+  if (opening === 0n && (unc === 0n || (taM === 0n && cov > 0n && unc <= 1n))) return { ok: true, kind: "exit", levNeededX100: 0n, imrBps: 0n, execPrice: mark };
+  let imr = 0n, px = mark;
+  if (opening > 0n) {
+    if (now < c.t0Slot + c.minAgeSlots) return { ok: false, code: 1026, reason: "new positions are not open yet on this market" };
+    const n = v.capacityUnits, usersSide = (taL ? u.usersLong : u.usersShort) + opening; // users OI on the taker's side after the fill (LP leg excluded)
+    if (n === 0n || usersSide > n) return { ok: false, code: 1024, reason: "market capacity is full" };
+    const lt = liveTarget(i), l = levInForce(c, lt.target, now), base = baseImr(m.imBps, l);
+    const lb = i.lpSigned, mid = tbM !== 0n && taL === tbL && taM <= tbM ? lb + tb - ta : tbM !== 0n && taL !== tbL ? lb + tb : lb;
+    const crowd = babs(lpAfter) > babs(mid);
+    imr = crowd ? dynImr(usersSide, n, base, c.kinkBps) : base;
+    const uf = utilFee(usersSide, n, c.kinkBps, c.utilMaxBps);
+    const px0 = o.buys ? cdiv(mark * (BPS + c.spreadBps + uf), BPS) : (mark * (BPS - c.spreadBps - uf)) / BPS;
+    const slip = (mark * (m.imBps > m.mmBps ? m.imBps - m.mmBps : 0n)) / BPS; // Core's exec-price band
+    px = o.buys ? min(px0, mark + slip) : px0 + slip < mark ? mark - slip : px0;
+    const notional = cdiv(taM * mark, 1_000_000n), need = max(cdiv(notional * imr, BPS), m.minMm);
+    if (need > o.equity) return { ok: false, code: 1025, reason: "leverage is above what this market allows right now" };
+  }
+  const active = m.status === STATUS_ACTIVE;
+  const wb = wOf(i.lpSigned > 0n, babs(i.lpSigned), c.rcLong, c.rcShort), wa = wOf(lpAfter > 0n, babs(lpAfter), rcL, rcS);
+  if (!(wa <= wb || (unc === 0n && active && wa <= n0))) return { ok: false, code: 1031, reason: unc > 0n ? "this position was opened elsewhere: handing it to the liquidity provider is not allowed right now" : "the liquidity provider has no room for this size" };
+  return { ok: true, kind: opening > 0n ? "open" : "exit", levNeededX100: o.equity > 0n ? (cdiv(taM * mark, 1_000_000n) * 100n) / o.equity : 0n, imrBps: imr, execPrice: px };
 }
 
 /** largest buy/sell (POS_SCALE units) a flat taker with `equity` is predicted to get through (bisection on previewOrder) */
@@ -158,6 +194,9 @@ export function limitsLines(v: LimitsView, mark: bigint): string[] {
   if (v.maxLevX100 < v.targetX100) out.push(`The limit rises by 1x each epoch towards ${xs(v.targetX100)} as liquidity grows.`);
   out.push(`Room left: ${usd((v.roomBuy * mark) / 1_000_000n)} to buy, ${usd((v.roomSell * mark) / 1_000_000n)} to sell (market capacity ${usd(v.capacityNotional)}).`);
   if (v.ageGateSlotsLeft > 0n) out.push(`New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`);
+  out.push("You can always reduce or close a position you opened here, even when new positions are refused.");
+  if (v.alwaysExitUnits > 0n) out.push(`Your position here: you can close up to ${(Number(v.alwaysExitUnits) / 1e6).toFixed(2)} units at any time.`);
+  if (v.handoffUnits > 0n) out.push(`${(Number(v.handoffUnits) / 1e6).toFixed(2)} units of your position were opened elsewhere: closing them here may be refused while the market is full.`);
   if (v.utilBuyBps > 0n || v.utilSellBps > 0n) out.push(`Busy-market fee: ${v.utilBuyBps} bps on buys, ${v.utilSellBps} bps on sells.`);
   return out;
 }
