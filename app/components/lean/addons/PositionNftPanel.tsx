@@ -9,7 +9,7 @@ import { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { usePositionNfts } from "@/hooks/lean/addons/usePositionNfts";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import type { OfferView } from "@/lib/engine/addons/custody/offers";
+import { OPEN_POSITION_SALE_BLOCKED, type OfferView } from "@/lib/engine/addons/custody/offers";
 import type { BuyCheck } from "@/lib/engine/addons/custody/reads";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { Side } from "@/lib/engine/types";
@@ -142,9 +142,10 @@ export const PositionNftPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
                       <div className="mt-2 flex flex-wrap gap-2">
                         <input data-testid={`nft-to-${id}`} className={input} placeholder="Buyer's address" value={toText[id] ?? ""} onChange={(e) => setToText({ ...toText, [id]: e.target.value })} />
                         <input data-testid={`nft-price-${id}`} className={`${input} max-w-40`} inputMode="decimal" placeholder="Price in USDC (0 = gift)" value={priceText[id] ?? ""} onChange={(e) => setPriceText({ ...priceText, [id]: e.target.value })} />
-                        <button data-testid={`nft-offer-${id}`} className={btn} disabled={busy || !to || price === null} onClick={() => actions.createOffer(p, to!, price!)}>Create offer</button>
+                        <button data-testid={`nft-offer-${id}`} className={btn} disabled={busy || !to || price === null || !!p.account?.positions.length} onClick={() => actions.createOffer(p, to!, price!)}>Create offer</button>
                         <button data-testid={`nft-burn-${id}`} className={btn} disabled={busy || !!p.account?.positions.length || (p.account?.capital ?? 0n) > 0n} onClick={() => actions.burn(p)}>Close and burn</button>
                       </div>
+                      {!!p.account?.positions.length && <p data-testid={`nft-offer-blocked-${id}`} className="mt-2 text-[12px] text-[var(--text-muted)]">{OPEN_POSITION_SALE_BLOCKED}. You can still trade, close, withdraw or burn it yourself.</p>}
                       {actions.offer?.forNft === id && (
                         <div data-testid={`nft-offer-box-${id}`} className="mt-2 text-[13px]">
                           <p className="mb-1">Send this offer to the buyer. It works for about a minute; the buyer pays and receives the NFT in one step.</p>

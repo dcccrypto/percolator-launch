@@ -30,6 +30,11 @@ export function decodeOffer(text: string): { tx: Transaction; lastValidBlockHeig
   try { return { tx: Transaction.from(Buffer.from(env.tx, "base64")), lastValidBlockHeight: env.lastValidBlockHeight }; } catch { throw new Error("This is not a position offer."); }
 }
 
+/** Council lean-custody-r3 veto: Op 7's guard pins FREE capital only, so a seller can close a leg and withdraw the freed margin and a guard that was exact when signed still lands.
+ *  Until the companion pins the exact sold state, the app neither creates nor accepts a sale of a portfolio with open legs. */
+export const OPEN_POSITION_SALE_BLOCKED =
+  "Selling an open position is not safe yet: the seller could take the margin back before the sale lands. Ask the seller to close the position first";
+
 export interface Agreed { minCapital: bigint; maxTotalIm: bigint; maxLegs: number }
 export const withImSlack = (s: { capital: bigint; totalIm: bigint; legCount: number }, pct: bigint): Agreed => ({
   minCapital: s.capital, maxTotalIm: s.totalIm + (s.totalIm * pct) / 100n, maxLegs: s.legCount,
@@ -43,7 +48,9 @@ export async function createSaleOfferFlow(d: AddonFlowDeps, pos: PositionRef, a:
   d.onStatus?.("Preparing the offer…");
   const program = custodyProgram(ctx), info = await ctx.lean.info();
   const state = await readPositionState(ctx.conn, program, pos.rec);
-  const guard = a.guard === undefined ? { ...withImSlack(state, SELLER_IM_SLACK_PCT) } : a.guard;
+  if (state.legCount > 0) throw new Error("Selling an open position is not safe yet. Close the position first (this settles it), then make the offer.");
+  // flat portfolio only: the guard pins the exact funds and allows no open trade
+  const guard = a.guard === undefined ? ({ minCapital: state.capital, maxTotalIm: state.totalIm, maxLegs: 0 } satisfies TransferGuard) : a.guard;
   const destTok = Keypair.generate();
   const [rent, bh, buyerQ, sellerQ] = await Promise.all([
     ctx.conn.getMinimumBalanceForRentExemption(ACCOUNT_SIZE), ctx.conn.getLatestBlockhash("confirmed"), ctx.lean.quoteTokenAccount(a.to), ctx.lean.quoteTokenAccount(seller),
@@ -161,6 +168,7 @@ export async function inspectOffer(ctx: AddonsContext, offerText: string, buyer:
   view.state = state; view.account = await ctx.lean.getAccount(rec.portfolio);
   const agreed = o.agreed ?? withImSlack(state, BUYER_IM_SLACK_PCT);
   problems.push(...checkSaleTransfer(transfer.data, agreed));
+  if (state.legCount > 0 || (transfer.guard && transfer.guard.maxLegs > 0)) problems.push(OPEN_POSITION_SALE_BLOCKED);
   if (transfer.guard) {
     if (state.capital < transfer.guard.minCapital) warnings.push("the position no longer has the funds the offer guarantees: the sale will be refused");
     if (state.totalIm > transfer.guard.maxTotalIm) warnings.push("the position now uses more margin than the offer allows: the sale will be refused");
