@@ -33,6 +33,7 @@ export function earnViewFromLimits(
     seniorFeeShareBps: vs.seniorFeeShareBps,
     backingNavAtoms,
     harvestableAtoms: harvestableFeeAtoms(e),
+    feeClaimAtoms: e.lpFeeAccruedAtoms >= e.lpFeeWithdrawnAtoms ? e.lpFeeAccruedAtoms - e.lpFeeWithdrawnAtoms : null,
     lpValue,
     totalShares: shares,
     withdrawShares,
@@ -106,12 +107,13 @@ export function earnPanelPricing(
 }
 
 /**
- * UX WP-5 (audit §3.6): the only real deposit pause is "covering a loss" (74). A pending-fee
- * genesis (84) and a stale valuation (85) are repaired inside the deposit tx (78 / crank bundled),
- * so they never disable the button.
+ * UX WP-5 (audit §3.6): the real deposit pauses are "covering a loss" (74) and, since
+ * percolator-prog#859 r3, fees the insurance surplus cannot pay in yet (84 that no bundled 78 can
+ * clear). A pending-fee genesis (84) and a stale valuation (85) are repaired inside the deposit tx
+ * (78 / crank bundled), so they never disable the button.
  */
-export function earnDepositPause(block: EarnDepositBlock | null): "senior-impaired" | null {
-  return block === "senior-impaired" ? block : null;
+export function earnDepositPause(block: EarnDepositBlock | null): "senior-impaired" | "fees-unrealised" | null {
+  return block === "senior-impaired" || block === "fees-unrealised" ? block : null;
 }
 
 /**

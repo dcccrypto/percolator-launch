@@ -24,7 +24,7 @@ import {
   requestedFeePermitted,
   signedFeeForQuote,
 } from "@/lib/limits/fee-channel";
-import { earnViewFromLimits } from "@/lib/limits/earn";
+import { earnDepositPause, earnViewFromLimits } from "@/lib/limits/earn";
 import { marketLimits, vaultBoundLp, OWNER_A, OWNER_LP } from "./fixtures";
 
 const epochs = { oracleEpoch: 900n, fundingEpoch: 900n, riskEpoch: 7n, assetSetEpoch: 1n };
@@ -106,6 +106,11 @@ describe("earnDepositBlock (tag 75 gate)", () => {
     expect(earnDepositBlock(earnTrancheView({ ...base, backingNavAtoms: 900n, lpValue: { kind: "stale" } }), 1_000n)).toBe("valuation-stale");
     expect(earnDepositBlock(earnTrancheView({ ...base, lpValue: { kind: "stale" } }), 1_000n)).toBeNull();
   });
+  it("prog#859 r3: raw claim above harvestable => fees-unrealised; claim == harvestable => open", () => {
+    expect(earnDepositBlock(earnTrancheView({ ...base, harvestableAtoms: 0n, feeClaimAtoms: 5n }), 1_000n)).toBe("fees-unrealised");
+    expect(earnDepositBlock(earnTrancheView({ ...base, harvestableAtoms: 5n, feeClaimAtoms: 5n }), 1_000n)).toBeNull();
+    expect(earnDepositBlock(earnTrancheView({ ...base, harvestableAtoms: 0n, feeClaimAtoms: null }), 1_000n)).toBeNull();
+  });
   it("genesis with fees pending => harvest-pending (P3-L1)", () => {
     expect(earnDepositBlock(earnTrancheView({ ...base, harvestableAtoms: 5n }), 0n)).toBe("harvest-pending");
     expect(earnDepositBlock(earnTrancheView({ ...base, harvestableAtoms: 0n }), 0n)).toBeNull();
@@ -121,6 +126,20 @@ describe("earnViewFromLimits (fixture market, certified vault LP + real fee leg)
     expect(v.seniorClaimEff).toBe(1_002_000_000n);
     expect(v.vaultValue).toBe(1_122_000_000n);
     expect(v.junior).toBe(120_000_000n);
+  });
+  it("prog#859 r3: a fee claim the insurance surplus cannot pay in yet pauses deposits (fees-unrealised)", () => {
+    const L = marketLimits();
+    // claim 2e6 (3e6 accrued - 1e6 withdrawn), surplus 0.5e6 => H 0.5e6, 1.5e6 unrealised
+    const dry = { ...L, engine: { ...L.engine!, insuranceAtoms: 500_000n } };
+    const v = earnViewFromLimits(dry, 1_000_000_000n, 0n)!;
+    expect(v.harvestable).toBe(500_000n);
+    expect(v.unrealisedFees).toBe(1_500_000n);
+    expect(earnDepositBlock(v, 1_000n)).toBe("fees-unrealised");
+    expect(earnDepositPause(earnDepositBlock(v, 1_000n))).toBe("fees-unrealised");
+    // fully payable claim: no pause (the bundled 78 clears it)
+    const ok = earnViewFromLimits(L, 1_000_000_000n, 0n)!;
+    expect(ok.unrealisedFees).toBe(0n);
+    expect(earnDepositBlock(ok, 1_000n)).toBeNull();
   });
 });
 
