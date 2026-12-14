@@ -1,5 +1,5 @@
 // VENDORED from dcccrypto companions @ 0670a1a1a5e9 (client/launcher.ts). Do not edit: re-run scripts/sync-addon-clients.mjs.
-// Only change vs source: percolator-cli import paths -> "@percolator/lean". See UPSTREAM.json.
+// Only changes vs source: percolator-cli import paths -> "@percolator/lean"; Buffer BigInt read/write -> readU64LE/writeU64LE (browser-safe, ../u64). See UPSTREAM.json.
 /**
  * Client for Companions.Launcher v5 (percolator_launcher.so): instruction builders + account parsers.
  * Account orders and data layouts mirror Companions/Launcher.lean (CfgOff, RecOff, LaunchIx).
@@ -7,6 +7,7 @@
  * BindVault signed by protocolOwner, record 264 B (heldLp), cfg.minLpLockup. Use `isOurMarket` before labelling a market ours.
  */
 import { PublicKey, TransactionInstruction, AccountMeta } from "@solana/web3.js";
+import { readU64LE, writeU64LE } from "../u64";
 
 const w = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable: true });
 const r = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable: false });
@@ -49,10 +50,10 @@ export function initLauncher(lp: PublicKey, a: {
   const d = Buffer.alloc(224); // 144..176: BetaGate pin slot (zero = no gate); 184..216 FeedRelay program; 216 minLpLockup
   if (a.feedRelay) a.feedRelay.toBuffer().copy(d, 184);
   if (a.gateCfg) a.gateCfg.toBuffer().copy(d, 144);
-  d.writeBigUInt64LE(a.minLpLockup ?? LP_LOCKUP_FLOOR, 216);
-  d.writeBigUInt64LE(a.lpBps, 176);
+  writeU64LE(d, a.minLpLockup ?? LP_LOCKUP_FLOOR, 216);
+  writeU64LE(d, a.lpBps, 176);
   d.writeUInt8(0, 0);
-  [a.protocolBps, a.bufferBps, a.minTradeFeeBps, a.bufCooldown, a.bufDelay].forEach((v, i) => d.writeBigUInt64LE(v, 8 + 8 * i));
+  [a.protocolBps, a.bufferBps, a.minTradeFeeBps, a.bufCooldown, a.bufDelay].forEach((v, i) => writeU64LE(d, v, 8 + 8 * i));
   if (a.feedOwners.length > 3) throw new Error("initLauncher: at most 3 feed owners");
   a.feedOwners.forEach((k, i) => k.toBuffer().copy(d, 48 + 32 * i));
   return new TransactionInstruction({ programId: lp,
@@ -81,7 +82,7 @@ export function launchMarket(lp: PublicKey, a: {
   d.writeUInt8(a.oracleBump, 4);
   a.oracleCfg.toBuffer().copy(d, 152);
   [p.initPrice, p.imBps, p.mmBps, p.liqFeeBps, p.tradeFeeBps, p.maxMoveBps, p.maxOi, p.maxStaleness, p.minMm, p.fundingCfg ?? 0n]
-    .forEach((v, i) => d.writeBigUInt64LE(v, 8 + 8 * i));
+    .forEach((v, i) => writeU64LE(d, v, 8 + 8 * i));
   (p.insuranceAuth ?? PublicKey.default).toBuffer().copy(d, 88);
   (p.bufferAuth ?? PublicKey.default).toBuffer().copy(d, 120);
   return new TransactionInstruction({
@@ -116,7 +117,7 @@ export function bindVault(lp: PublicKey, a: { cfg: PublicKey; record: PublicKey;
     keys: [r(a.cfg), w(a.record), r(a.market), r(a.vault), r(a.vaultPortfolio), r(a.protocolOwner, true)], data: Buffer.from([4]) });
 }
 
-const u64 = (b: Buffer, o: number) => b.readBigUInt64LE(o);
+const u64 = (b: Buffer, o: number) => readU64LE(b, o);
 const pk = (b: Buffer, o: number) => new PublicKey(b.subarray(o, o + 32));
 export function parseLauncherCfg(b: Buffer) {
   if (b.length !== LAUNCHER_CFG_SIZE || b.readUInt32LE(0) !== 0x46434c50) throw new Error("not a LauncherCfg");

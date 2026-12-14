@@ -5,32 +5,32 @@
     "launcher.ts": {
       "source": "client/launcher.ts",
       "sourceSha256": "bbb0a790f7131db6adbbe91bcabc0cf9a604a321a1ee5fbe0f9b6e9ee981be14",
-      "outputSha256": "28d97c277b8e5034b45e8e746db848f5684f032bc593e3168b9677222ccda1b9"
+      "outputSha256": "dec49c5e76981d998e0703bb1da43450883164f666047757eb6bf5a906bd79c8"
     },
     "tranche.ts": {
       "source": "earn-tranche/client/tranche.ts",
       "sourceSha256": "9a11ad8b5a8dac45483bd01d3281c41096b0ec1fbead35fe14b2a17cee09b143",
-      "outputSha256": "20c8e68bedaf5035c1446b165acd550cc085e8dfac8c8cdcf362d7a316959b8c"
+      "outputSha256": "f85614f919d27312c228387fe48ceaa5ac067470d1799f1a674453f1b6d6faa3"
     },
     "stake.ts": {
       "source": "stake-buffer/client/stake.ts",
       "sourceSha256": "b5b7c9f45d58007ebc240ee165a0d1c07dbdce5cca1a55d9cc83e118fd01fad0",
-      "outputSha256": "2ec8e7f2988a26e81bfb108241c88b9c9646d82677ffdbad74c5bd906380d245"
+      "outputSha256": "88d5e38d8149ccb74c04bbec94a85d2fec0fc8aec3694fef066f1beb3a07dbc8"
     },
     "custody.ts": {
       "source": "client/custody.ts",
       "sourceSha256": "66e6a059f5537f82e436fa351ebf2d64732c39a76ffde57dc8a016711d746d63",
-      "outputSha256": "3f244b3ff834bf32c4f8af31d309d1af9393d625721847411ab095cb9dc51435"
+      "outputSha256": "4c313c0cf654a2089386f1040db61b83736812dbd3992cc917653d1a61c5ae89"
     },
     "feedrelay.ts": {
       "source": "client/feedrelay.ts",
       "sourceSha256": "e6c66f95b71abe06320b6901a2dd2e7d8b9570b354ef301b281ed2bca6d1b996",
-      "outputSha256": "5e66c82ccdcbd21daa0485c6846addc6989adffdc2906f3293e3f35a0bbdda24"
+      "outputSha256": "0ce4f40a30c729e88ab6a658ed10d78ce9e7f7bf1ca0b96041d18ff069a0671d"
     },
     "risk.ts": {
       "source": "client/risk.ts",
       "sourceSha256": "05b2eeb65d9e6d4563da1fa669ac10f378075e5deae6fc2c9a33f7a751914e39",
-      "outputSha256": "e2d253002b80e06c6004279b1235186c227148856b60059ead2138abf4e69385"
+      "outputSha256": "53126b582bfd9572cdbeaca00e05363772f8a1d2a7b0fbc5d5689a3957f348f5"
     }
   }
 }

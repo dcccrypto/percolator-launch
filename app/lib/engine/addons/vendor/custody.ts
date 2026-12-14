@@ -1,5 +1,5 @@
 // VENDORED from dcccrypto companions @ 0670a1a1a5e9 (client/custody.ts). Do not edit: re-run scripts/sync-addon-clients.mjs.
-// Only change vs source: percolator-cli import paths -> "@percolator/lean". See UPSTREAM.json.
+// Only changes vs source: percolator-cli import paths -> "@percolator/lean"; Buffer BigInt read/write -> readU64LE/writeU64LE (browser-safe, ../u64). See UPSTREAM.json.
 /**
  * Client for Companions.PositionCustody (position_custody.so): instruction builders + record parser.
  * Account orders and data layouts mirror Companions/PositionCustody.lean (RecOff, op table in the file header).
@@ -7,6 +7,7 @@
  * `oracleAmmTradeFresh` builders, so the market list and extra accounts stay his.
  */
 import { Connection, PublicKey, TransactionInstruction, AccountMeta, SystemProgram } from "@solana/web3.js";
+import { readU64LE, writeU64LE } from "../u64";
 
 const w = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable: true });
 const r = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable: false });
@@ -38,14 +39,14 @@ export function deriveProgramData(program: PublicKey): PublicKey {
 export interface CustodyCfg { bump: number; percolator: PublicKey; dex: PublicKey; createdSlot: bigint }
 export function parseCustodyCfg(b: Buffer): CustodyCfg {
   if (b.length !== CUSTODY_CFG_SIZE || b.readUInt32LE(0) !== 0x46434350) throw new Error("not a CustodyCfg");
-  return { bump: b.readUInt8(4), percolator: new PublicKey(b.subarray(8, 40)), dex: new PublicKey(b.subarray(40, 72)), createdSlot: b.readBigUInt64LE(72) };
+  return { bump: b.readUInt8(4), percolator: new PublicKey(b.subarray(8, 40)), dex: new PublicKey(b.subarray(40, 72)), createdSlot: readU64LE(b, 72) };
 }
 
 export interface CustodyRec { percolator: PublicKey; dex: PublicKey; portfolio: PublicKey; nftMint: PublicKey; bump: number; createdSlot: bigint }
 export function parseCustodyRec(b: Buffer): CustodyRec {
   if (b.length !== CUSTODY_REC_SIZE || b.readUInt32LE(0) !== 0x53554350) throw new Error("not a CustodyRec");
   const pk = (o: number) => new PublicKey(b.subarray(o, o + 32));
-  return { bump: b.readUInt8(4), percolator: pk(8), dex: pk(40), portfolio: pk(72), nftMint: pk(104), createdSlot: b.readBigUInt64LE(136) };
+  return { bump: b.readUInt8(4), percolator: pk(8), dex: pk(40), portfolio: pk(72), nftMint: pk(104), createdSlot: readU64LE(b, 136) };
 }
 
 /** Accounts shared by every op except Open: the record, the signing holder and the holder's NFT token account. */
@@ -56,7 +57,7 @@ const prefix = (h: Holder, o: { recWritable?: boolean; holderWritable?: boolean;
   o.tokWritable ? w(h.holderTok) : r(h.holderTok),
   r(h.percolator), r(h.custodyPda),
 ];
-const u64 = (v: bigint) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(v); return b; };
+const u64 = (v: bigint) => { const b = Buffer.alloc(8); writeU64LE(b, v, 0); return b; };
 
 export function open(program: PublicKey, a: {
   rec: PublicKey; opener: PublicKey; percolator: PublicKey; custodyPda: PublicKey; dex: PublicKey; portfolio: PublicKey;
@@ -120,10 +121,10 @@ export async function verifyPosition(conn: Connection, program: PublicKey, rec: 
   if (!mi || !mi.owner.equals(TOKEN_PROGRAM) || mi.data.length !== 82) bad.push("NFT mint is not a classic SPL mint");
   else { const m = mi.data as Buffer;
     if (m.readUInt32LE(0) !== 0) bad.push("NFT mint still has a mint authority");
-    if (m.readBigUInt64LE(36) !== 1n) bad.push(`NFT supply ${m.readBigUInt64LE(36)} != 1`);
+    if (readU64LE(m, 36) !== 1n) bad.push(`NFT supply ${readU64LE(m, 36)} != 1`);
     if (m.readUInt32LE(46) !== 1 || !new PublicKey(m.subarray(50, 82)).equals(pda)) bad.push("NFT freeze authority is not the custody PDA"); }
   if (expect.sellerTok) { const ti = await conn.getAccountInfo(expect.sellerTok, "confirmed"); const t = ti?.data as Buffer | undefined;
-    if (!t || t.length !== 165 || !new PublicKey(t.subarray(0, 32)).equals(cr.nftMint) || t.readBigUInt64LE(64) !== 1n || t[108] !== 2) bad.push("seller's token account does not hold the NFT frozen"); }
+    if (!t || t.length !== 165 || !new PublicKey(t.subarray(0, 32)).equals(cr.nftMint) || readU64LE(t, 64) !== 1n || t[108] !== 2) bad.push("seller's token account does not hold the NFT frozen"); }
   return bad;
 }
 

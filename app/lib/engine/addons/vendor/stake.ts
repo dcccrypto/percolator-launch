@@ -1,5 +1,5 @@
 // VENDORED from dcccrypto companions @ 0670a1a1a5e9 (stake-buffer/client/stake.ts). Do not edit: re-run scripts/sync-addon-clients.mjs.
-// Only change vs source: percolator-cli import paths -> "@percolator/lean". See UPSTREAM.json.
+// Only changes vs source: percolator-cli import paths -> "@percolator/lean"; Buffer BigInt read/write -> readU64LE/writeU64LE (browser-safe, ../u64). See UPSTREAM.json.
 /**
  * Stake (first-loss staking) client = a thin view over Toly's InsuranceModule BUFFER pool (poolKind 1), UNMODIFIED.
  * Spec: ~/orch-lab/kb/lean/specs/stake-buffer-pool.md. There is no stake-buffer on-chain program: staking IS

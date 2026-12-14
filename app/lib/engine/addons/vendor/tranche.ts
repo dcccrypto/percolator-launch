@@ -1,5 +1,5 @@
 // VENDORED from dcccrypto companions @ 0670a1a1a5e9 (earn-tranche/client/tranche.ts). Do not edit: re-run scripts/sync-addon-clients.mjs.
-// Only change vs source: percolator-cli import paths -> "@percolator/lean". See UPSTREAM.json.
+// Only changes vs source: percolator-cli import paths -> "@percolator/lean"; Buffer BigInt read/write -> readU64LE/writeU64LE (browser-safe, ../u64). See UPSTREAM.json.
 /**
  * Client for Companions.EarnTranche (earn_tranche.so): instruction builders + account parsers.
  * Account orders and data layouts mirror Companions/EarnTranche.lean (CfgOff, TktOff, handler docs).
@@ -11,6 +11,7 @@
  */
 import { PublicKey, TransactionInstruction, AccountMeta } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { readU64LE, writeU64LE } from "../u64";
 
 const w = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable: true });
 const r = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable: false });
@@ -42,7 +43,7 @@ export function initTranche(tp: PublicKey, a: {
 }) {
   const d = Buffer.alloc(32);
   d.writeUInt8(0, 0); d.writeUInt8(a.bump, 1);
-  d.writeBigUInt64LE(a.seniorTargetBps, 8); d.writeBigUInt64LE(a.juniorMinBps, 16); d.writeBigUInt64LE(a.withdrawDelay, 24);
+  writeU64LE(d, a.seniorTargetBps, 8); writeU64LE(d, a.juniorMinBps, 16); writeU64LE(d, a.withdrawDelay, 24);
   return new TransactionInstruction({ programId: tp, data: d, keys: [
     w(a.cfg, true), r(a.percolator), r(a.dex), r(a.quoteMint), r(a.pvProgram), r(a.pvVault), r(a.pvReceipt),
     r(a.seniorMint), r(a.juniorMint), r(a.pda), r(a.pvPortfolio)] });
@@ -60,7 +61,7 @@ export function deposit(tp: PublicKey, a: {
   cls: number; amount: bigint; minSharesOut?: bigint;
 }) {
   const d = Buffer.alloc(24);
-  d.writeUInt8(1, 0); d.writeUInt8(a.cls, 1); d.writeBigUInt64LE(a.amount, 8); d.writeBigUInt64LE(a.minSharesOut ?? 0n, 16);
+  d.writeUInt8(1, 0); d.writeUInt8(a.cls, 1); writeU64LE(d, a.amount, 8); writeU64LE(d, a.minSharesOut ?? 0n, 16);
   return new TransactionInstruction({ programId: tp, data: d, keys: [
     w(a.cfg), r(a.user, true), w(a.shareMint), w(a.userShareTok), r(a.pvProgram), ...pvTail(a.pvIx, a.pda)] });
 }
@@ -71,7 +72,7 @@ export function requestExit(tp: PublicKey, a: {
   pvIx: TransactionInstruction; pda: PublicKey; cls: number; shares: bigint; minClaim?: bigint;
 }) {
   const d = Buffer.alloc(24);
-  d.writeUInt8(3, 0); d.writeUInt8(a.cls, 1); d.writeBigUInt64LE(a.shares, 8); d.writeBigUInt64LE(a.minClaim ?? 0n, 16);
+  d.writeUInt8(3, 0); d.writeUInt8(a.cls, 1); writeU64LE(d, a.shares, 8); writeU64LE(d, a.minClaim ?? 0n, 16);
   return new TransactionInstruction({ programId: tp, data: d, keys: [
     w(a.cfg), w(a.ticket, true), r(a.user, true), w(a.userShareTok), w(a.shareMint), r(TOKEN_PROGRAM_ID), r(a.pvProgram), ...pvTail(a.pvIx, a.pda)] });
 }
@@ -100,7 +101,7 @@ export interface TrancheCfg {
 }
 export function parseCfg(b: Buffer): TrancheCfg {
   if (b.length !== TRANCHE_CFG_SIZE || b.readUInt32LE(0) !== 0x4e525445) throw new Error("not a TrancheCfg");
-  const k = (o: number) => new PublicKey(b.subarray(o, o + 32)), u = (o: number) => b.readBigUInt64LE(o);
+  const k = (o: number) => new PublicKey(b.subarray(o, o + 32)), u = (o: number) => readU64LE(b, o);
   return {
     version: b[4], pdaBump: b[5], percolator: k(8), dex: k(40), quoteMint: k(72), pvProgram: k(104), pvVault: k(136), pvReceipt: k(168),
     pvPortfolio: k(200), seniorMint: k(232), juniorMint: k(264), seniorTargetBps: u(296), juniorMinBps: u(304), withdrawDelay: u(312),
@@ -111,7 +112,7 @@ export function parseCfg(b: Buffer): TrancheCfg {
 export interface Ticket { cls: number; cfg: PublicKey; owner: PublicKey; shares: bigint; claim: bigint; pvShares: bigint; requestSlot: bigint; unlockSlot: bigint; ticketNo: bigint }
 export function parseTicket(b: Buffer): Ticket | null {
   if (b.length !== TICKET_SIZE || b.readUInt32LE(0) !== 0x544b5445) return null;
-  const k = (o: number) => new PublicKey(b.subarray(o, o + 32)), u = (o: number) => b.readBigUInt64LE(o);
+  const k = (o: number) => new PublicKey(b.subarray(o, o + 32)), u = (o: number) => readU64LE(b, o);
   return { cls: b[4], cfg: k(8), owner: k(40), shares: u(72), claim: u(80), pvShares: u(88), requestSlot: u(96), unlockSlot: u(104), ticketNo: u(112) };
 }
 

@@ -1,10 +1,11 @@
 // VENDORED from dcccrypto companions @ 0670a1a1a5e9 (client/feedrelay.ts). Do not edit: re-run scripts/sync-addon-clients.mjs.
-// Only change vs source: percolator-cli import paths -> "@percolator/lean". See UPSTREAM.json.
+// Only changes vs source: percolator-cli import paths -> "@percolator/lean"; Buffer BigInt read/write -> readU64LE/writeU64LE (browser-safe, ../u64). See UPSTREAM.json.
 /**
  * Client for Companions.FeedRelay (percolator_feed_relay.so): instruction builders + account parsers.
  * Account orders and data layouts mirror Companions/FeedRelay.lean (CfgOff, InitIx).
  */
 import { PublicKey, TransactionInstruction, AccountMeta } from "@solana/web3.js";
+import { readU64LE, writeU64LE } from "../u64";
 
 const w = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable: true });
 const r = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable: false });
@@ -41,13 +42,13 @@ export function initRelay(rp: PublicKey, a: {
   d.writeUInt8(p.sourceType, 1);
   d.writeUInt8(p.mode, 2);
   d.writeUInt8(p.pdaBump ?? 0, 3);
-  d.writeBigUInt64LE(p.maxSourceAge, 8);
-  d.writeBigUInt64LE(p.maxConfBps, 16);
+  writeU64LE(d, p.maxSourceAge, 8);
+  writeU64LE(d, p.maxConfBps, 16);
   if (p.feedId) { if (p.feedId.length !== 32) throw new Error("feedId must be 32 bytes"); p.feedId.copy(d, 24); }
-  d.writeBigUInt64LE(p.ewmaAlphaBps ?? 0n, 56);
-  d.writeBigUInt64LE(p.ewmaMaxDevBps ?? 0n, 64);
-  d.writeBigUInt64LE(p.multBps ?? 0n, 72);
-  d.writeBigUInt64LE(p.minFundDt ?? 0n, 80);
+  writeU64LE(d, p.ewmaAlphaBps ?? 0n, 56);
+  writeU64LE(d, p.ewmaMaxDevBps ?? 0n, 64);
+  writeU64LE(d, p.multBps ?? 0n, 72);
+  writeU64LE(d, p.minFundDt ?? 0n, 80);
   return new TransactionInstruction({ programId: rp,
     keys: [w(a.cfg, true), r(a.percolator), r(a.source), r(a.guardian), w(a.feedOrMarket, p.mode === 0)], data: d });
 }
@@ -68,7 +69,7 @@ export function crank(rp: PublicKey, a: { cfg: PublicKey; market: PublicKey; sou
     keys: [w(a.cfg), w(a.market), r(a.source), r(a.relayPda), r(a.percolator)], data: Buffer.from([3]) });
 }
 
-const u64 = (b: Buffer, o: number) => b.readBigUInt64LE(o);
+const u64 = (b: Buffer, o: number) => readU64LE(b, o);
 const pk = (b: Buffer, o: number) => new PublicKey(b.subarray(o, o + 32));
 export function parseRelayCfg(b: Buffer) {
   if (b.length !== RELAY_CFG_SIZE || b.readUInt32LE(0) !== 0x594c5246) throw new Error("not a RelayCfg");

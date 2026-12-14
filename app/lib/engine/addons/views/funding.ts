@@ -8,6 +8,7 @@
  * Core's fundCap = min(maxFundDelta, maxAllowed - diff) (SimpleOps SO:217-229). Verified against the companions' own
  * e2e `expectFund()` (see __tests__/engine/addons/views-funding.test.ts) and against the chain (views.it.test.ts).
  */
+import { readU64LE } from "../u64";
 import type { RelayCfg } from "./types";
 
 export const PREM_ZERO = 1n << 62n;
@@ -29,7 +30,7 @@ export interface FundingMarket {
   premiumRaw: bigint;
 }
 
-export const readPremiumRaw = (marketData: Buffer): bigint => marketData.readBigUInt64LE(PREMIUM_OFFSET);
+export const readPremiumRaw = (marketData: Buffer): bigint => readU64LE(marketData, PREMIUM_OFFSET);
 
 export function fundingCfgFields(cfg: bigint) {
   return { baseIntE6: cfg & 0xffffn, deadbandE6: (cfg >> 16n) & 0xffffn, maxFund8hBps: (cfg >> 32n) & 0xffffn, decaySlots: (cfg >> 48n) & 0xffffn };

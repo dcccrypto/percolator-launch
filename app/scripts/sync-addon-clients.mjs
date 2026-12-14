@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Vendors the companion TypeScript clients (~/leanmig/companions, local git) into lib/engine/addons/vendor at a PINNED commit.
 // Source = `git show <sha>:<path>` (committed bytes only, never the working tree). The ONLY edit is the import path of
-// percolator-cli's src/lean modules -> "@percolator/lean" (which re-exports them flat). Records sha256 of source and output.
+// percolator-cli's src/lean modules -> "@percolator/lean" (which re-exports them flat) and Buffer BigInt calls -> browser-safe helpers. Records sha256 of source and output.
 // usage: node scripts/sync-addon-clients.mjs [--check] [--repo ~/leanmig/companions] [--sha <commit>]
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -25,8 +25,33 @@ const FILES = {
   "risk.ts": "client/risk.ts",
 };
 const h = (b) => createHash("sha256").update(b).digest("hex");
-const rewrite = (s) => s.replace(/from "(?:\.\.\/)+work\/percolator-cli-local\/src\/lean\/[a-z-]+\.js"/g, 'from "@percolator/lean"');
-const HEADER = (src) => `// VENDORED from dcccrypto companions @ ${sha.slice(0, 12)} (${src}). Do not edit: re-run scripts/sync-addon-clients.mjs.\n// Only change vs source: percolator-cli import paths -> "@percolator/lean". See UPSTREAM.json.\n`;
+// find the index of the ")" matching the "(" at `open`
+const closeOf = (s, open) => { let d = 0; for (let i = open; i < s.length; i++) { if (s[i] === "(") d++; else if (s[i] === ")" && --d === 0) return i; } throw new Error("unbalanced parens"); };
+// last top-level comma of an argument list
+const lastComma = (a) => { let d = 0, last = -1; for (let i = 0; i < a.length; i++) { const c = a[i]; if ("([{".includes(c)) d++; else if (")]}".includes(c)) d--; else if (c === "," && d === 0) last = i; } return last; };
+/** browser-safe u64: the app's Buffer polyfill has no BigInt methods (guard: __tests__/lib/browser-buffer-bigint-guard.test.ts) */
+function browserSafeU64(src) {
+  let s = src, used = false;
+  for (;;) { // writes: X.writeBigUInt64LE(value, offset) -> writeU64LE(X, value, offset)
+    const m = /([A-Za-z_$][\w$]*)\.writeBigUInt64LE\(/.exec(s); if (!m) break;
+    const open = m.index + m[0].length - 1, close = closeOf(s, open), args = s.slice(open + 1, close), c = lastComma(args);
+    const val = c < 0 ? args.trim() : args.slice(0, c).trim(), off = c < 0 ? "0" : args.slice(c + 1).trim(); // Node's default offset is 0
+    s = s.slice(0, m.index) + `writeU64LE(${m[1]}, ${val}, ${off})` + s.slice(close + 1); used = true;
+  }
+  for (;;) { // reads: X.readBigUInt64LE(offset) -> readU64LE(X, offset)
+    const m = /([A-Za-z_$][\w$]*)\.readBigUInt64LE\(/.exec(s); if (!m) break;
+    const open = m.index + m[0].length - 1, close = closeOf(s, open);
+    s = s.slice(0, m.index) + `readU64LE(${m[1]}, ${s.slice(open + 1, close).trim()})` + s.slice(close + 1); used = true;
+  }
+  if (/[.](read|write)Big(U)?Int64(LE|BE)[(]/.test(s)) throw new Error("a Buffer BigInt call survived the rewrite");
+  if (!used) return s;
+  const imp = 'import { readU64LE, writeU64LE } from "../u64";\n';
+  const i = s.search(/^import /m); // after the last import line at the top
+  const lines = s.split("\n"); let at = 0; lines.forEach((l, k) => { if (/^(import |} from )/.test(l) || /^export \{[^}]*\} from /.test(l)) at = k + 1; });
+  lines.splice(at, 0, imp.trimEnd()); return lines.join("\n");
+}
+const rewrite = (s) => browserSafeU64(s.replace(/from "(?:\.\.\/)+work\/percolator-cli-local\/src\/lean\/[a-z-]+\.js"/g, 'from "@percolator/lean"'));
+const HEADER = (src) => `// VENDORED from dcccrypto companions @ ${sha.slice(0, 12)} (${src}). Do not edit: re-run scripts/sync-addon-clients.mjs.\n// Only changes vs source: percolator-cli import paths -> "@percolator/lean"; Buffer BigInt read/write -> readU64LE/writeU64LE (browser-safe, ../u64). See UPSTREAM.json.\n`;
 const manifest = { companionsSha: sha, repo: "~/leanmig/companions (local git)", files: {} };
 let bad = 0;
 for (const [name, src] of Object.entries(FILES)) {

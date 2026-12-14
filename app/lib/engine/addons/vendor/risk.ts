@@ -1,15 +1,16 @@
 // VENDORED from dcccrypto companions @ 0670a1a1a5e9 (client/risk.ts). Do not edit: re-run scripts/sync-addon-clients.mjs.
-// Only change vs source: percolator-cli import paths -> "@percolator/lean". See UPSTREAM.json.
+// Only changes vs source: percolator-cli import paths -> "@percolator/lean"; Buffer BigInt read/write -> readU64LE/writeU64LE (browser-safe, ../u64). See UPSTREAM.json.
 /**
  * Client for Companions.RiskController (risk_controller.so): instruction builders, cfg parser and the pure model
  * (same formulas as the Lean `*N` model functions in Companions/RiskController.lean) used by the e2e to predict outcomes.
  * Account orders / data layouts mirror the op table in the Lean file header and `CfgOff`.
  */
 import { PublicKey, TransactionInstruction, AccountMeta } from "@solana/web3.js";
+import { readU64LE, writeU64LE } from "../u64";
 
 const w = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable: true });
 const r = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable: false });
-const u64 = (b: Buffer, o: number, v: bigint) => b.writeBigUInt64LE(v, o);
+const u64 = (b: Buffer, o: number, v: bigint) => writeU64LE(b, v, o);
 
 export const RC_CFG_SIZE = 464;
 export const RC_SEED = Buffer.from("plrc");
@@ -89,7 +90,7 @@ export interface RiskCfg {
 }
 export function parseRiskCfg(b: Buffer): RiskCfg {
   if (b.length !== RC_CFG_SIZE || b.readUInt32LE(0) !== 0x43524c50) throw new Error("not a RiskCfg");
-  const pk = (o: number) => new PublicKey(b.subarray(o, o + 32)); const q = (o: number) => b.readBigUInt64LE(o);
+  const pk = (o: number) => new PublicKey(b.subarray(o, o + 32)); const q = (o: number) => readU64LE(b, o);
   return {
     bump: b.readUInt8(4), venueMode: b.readUInt8(5), attMaxTier: b.readUInt8(6), version: b.readUInt8(7),
     percolator: pk(8), dex: pk(40), market: pk(72), lpPortfolio: pk(104), riskAuth: pk(136), lpAuth: pk(168), riskKey: pk(200),
