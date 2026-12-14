@@ -15,6 +15,7 @@ import { sendIxs } from "@percolator/lean";
 import { WalletApiContext, type WalletApi } from "@/hooks/walletApiContext";
 import { LeanJourney } from "@/components/lean/LeanJourney";
 import { __setEngineForTest } from "@/lib/engine/config";
+import { rateLimitRetryFetch } from "@/lib/engine/rpc";
 
 const RPC = process.env.LEAN_IT_RPC, MANIFEST = process.env.LEAN_IT_MANIFEST, FUNDER = process.env.LEAN_IT_FUNDER;
 const enabled = !!(RPC && MANIFEST && FUNDER);
@@ -36,7 +37,7 @@ describe.skipIf(!enabled)("lean UI journey (jsdom + real hooks + local validator
   beforeAll(async () => {
     process.env.NEXT_PUBLIC_LEAN_RPC_URL = RPC!;
     __setEngineForTest("lean");
-    conn = new Connection(RPC!, "confirmed");
+    conn = new Connection(RPC!, { commitment: "confirmed", fetch: rateLimitRetryFetch() });
     manifest = JSON.parse(readFileSync(MANIFEST!, "utf8"));
     const funder = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(FUNDER!, "utf8"))));
     await sendIxs(conn, funder, [SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: user.publicKey, lamports: Math.round(Number(process.env.LEAN_IT_USER_SOL ?? "1") * LAMPORTS_PER_SOL) })]);

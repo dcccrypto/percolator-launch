@@ -16,12 +16,13 @@ import {
 } from "@/lib/engine/flows";
 import type { EngineAccount, EngineAdapter, EngineInfo, EngineMarket, EngineVault, Side } from "@/lib/engine/types";
 import { errorCodeOf } from "@/lib/engine/send";
+import { rateLimitRetryFetch } from "@/lib/engine/rpc";
 
 export function useLeanConnection(): Connection {
   const { connection: shared } = useConnectionCompat();
   return useMemo(() => {
     const u = leanRpcUrl();
-    return u ? new Connection(u, "confirmed") : shared;
+    return u ? new Connection(u, { commitment: "confirmed", fetch: rateLimitRetryFetch() }) : shared;
   }, [shared]);
 }
 

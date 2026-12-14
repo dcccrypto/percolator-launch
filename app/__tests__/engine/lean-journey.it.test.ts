@@ -21,6 +21,7 @@ import {
   type FlowDeps,
 } from "@/lib/engine/flows";
 import { EngineRefusal } from "@/lib/engine/send";
+import { rateLimitRetryFetch } from "@/lib/engine/rpc";
 import type { EngineAdapter } from "@/lib/engine/types";
 
 const RPC = process.env.LEAN_IT_RPC, MANIFEST = process.env.LEAN_IT_MANIFEST, FUNDER = process.env.LEAN_IT_FUNDER;
@@ -43,7 +44,7 @@ describe.skipIf(!enabled)("lean journey through lib/engine (local surfpool + dep
 
   beforeAll(async () => {
     __setEngineForTest("lean");
-    conn = new Connection(RPC!, "confirmed");
+    conn = new Connection(RPC!, { commitment: "confirmed", fetch: rateLimitRetryFetch() });
     funder = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(FUNDER!, "utf8"))));
     adapter = await createEngineAdapter(conn, JSON.parse(readFileSync(MANIFEST!, "utf8")));
     deps = { adapter, connection: conn, wallet };
@@ -105,7 +106,7 @@ describe.skipIf(!enabled)("lean journey through lib/engine (local surfpool + dep
     expect(btc0.side).toBe("short");
     const cmd = process.env.LEAN_IT_BED_CMD;
     if (cmd) {
-      execSync(cmd, { stdio: "inherit", env: process.env, timeout: 300_000 }); // upstream's price driver: BTC -1.00% (adapter cranks under the core's clamp)
+      for (let a = 1; ; a++) { try { execSync(cmd, { stdio: "inherit", env: process.env, timeout: 600_000 }); break; } catch (e) { if (a >= 4) throw e; await sleep(5000); } } // upstream's price driver: BTC -1.00% (adapter cranks under the core's clamp)
       // read after a RefreshLeg-free view: unsettled PnL is computed from the market's cumulative K
       acct = (await adapter.findAccount(user.publicKey))!;
       const btc = acct.positions.find((x) => x.symbol === "BTC")!;
