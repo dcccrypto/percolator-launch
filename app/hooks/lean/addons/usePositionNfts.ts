@@ -11,17 +11,23 @@ import { sizeForNotional } from "@/lib/engine/flows";
 import type { Side } from "@/lib/engine/types";
 import { listHeldPositions, checkBeforeBuy, type BuyCheck, type PositionNft } from "@/lib/engine/addons/custody/reads";
 import {
-  closePositionNftFlow, closeThroughNftFlow, depositToPositionFlow, mintPositionFlow, openThroughNftFlow, transferPositionFlow, withdrawFromPositionFlow,
+  closePositionNftFlow, closeThroughNftFlow, depositToPositionFlow, mintPositionFlow, openThroughNftFlow, withdrawFromPositionFlow,
 } from "@/lib/engine/addons/custody/flows";
+import { acceptOfferFlow, createSaleOfferFlow, inspectOffer, type OfferView } from "@/lib/engine/addons/custody/offers";
 
 export interface PositionNftActions {
-  busy: string | null; status: string | null; error: string | null;
+  busy: string | null; status: string | null; error: string | null; offer: { text: string; forNft: string } | null;
   mint: (depositAtoms?: bigint) => Promise<void>;
   deposit: (p: PositionNft, amount: bigint) => Promise<void>;
   open: (p: PositionNft, a: { marketId: string; side: Side; notional: bigint; markPrice: bigint }) => Promise<void>;
   close: (p: PositionNft, marketId: string) => Promise<void>;
   withdraw: (p: PositionNft, amount?: bigint) => Promise<void>;
-  send: (p: PositionNft, to: PublicKey) => Promise<void>;
+  /** seller: sign an offer for `to` (price in quote atoms, 0 = gift); the base64 offer lands in `offer` */
+  createOffer: (p: PositionNft, to: PublicKey, price: bigint) => Promise<void>;
+  /** buyer: decode + check a pasted offer against the chain; never signs */
+  inspect: (offer: string) => Promise<OfferView>;
+  /** buyer: co-sign and send a pasted offer (refused without signing while inspect has problems) */
+  accept: (offer: string) => Promise<void>;
   burn: (p: PositionNft) => Promise<void>;
   /** buyer-side check of what someone is selling (record or NFT address); never sends anything */
   check: (address: PublicKey) => Promise<BuyCheck>;
@@ -34,6 +40,7 @@ export function usePositionNfts(ctx: AddonsContext | null, owner: PublicKey | nu
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [offer, setOffer] = useState<{ text: string; forNft: string } | null>(null);
   const inflight = useRef(false);
 
   const run = useCallback(async (name: string, fn: (d: AddonFlowDeps) => Promise<unknown>) => {
@@ -50,13 +57,15 @@ export function usePositionNfts(ctx: AddonsContext | null, owner: PublicKey | nu
   }, [ctx, wallet, list]);
 
   const actions: PositionNftActions = {
-    busy, status, error,
+    busy, status, error, offer,
     mint: (d) => run("mint", (x) => mintPositionFlow(x, { deposit: d })),
     deposit: (p, amount) => run("add funds", (x) => depositToPositionFlow(x, p, amount)),
     open: (p, a) => run("open", (x) => openThroughNftFlow(x, p, { marketId: a.marketId, side: a.side, size: sizeForNotional(a.notional, a.markPrice) })),
     close: (p, marketId) => run("close trade", (x) => closeThroughNftFlow(x, p, { marketId })),
     withdraw: (p, amount) => run("withdraw", (x) => withdrawFromPositionFlow(x, p, amount)),
-    send: (p, to) => run("send", (x) => transferPositionFlow(x, p, to)),
+    createOffer: (p, to, price) => run("offer", async (x) => { setOffer(null); const r = await createSaleOfferFlow(x, p, { to, price }); setOffer({ text: r.offer, forNft: p.rec.toBase58() }); }),
+    inspect: (text) => inspectOffer(ctx!, text, wallet.publicKey!),
+    accept: (text) => run("buy", (x) => acceptOfferFlow(x, text)),
     burn: (p) => run("close position", (x) => closePositionNftFlow(x, p)),
     check: (address) => checkBeforeBuy(ctx!, address),
   };

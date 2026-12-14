@@ -17,10 +17,12 @@ import { addonDeploymentFromManifest } from "@/lib/engine/addons/deployment";
 import type { AddonFlowDeps, AddonsContext } from "@/lib/engine/addons/context";
 import { deriveCustodyPda, parseCustodyRec } from "@/lib/engine/addons/vendor/custody";
 import {
-  mintPositionFlow, openThroughNftFlow, closeThroughNftFlow, withdrawFromPositionFlow, transferPositionFlow, closePositionNftFlow, depositToPositionFlow,
+  mintPositionFlow, openThroughNftFlow, closeThroughNftFlow, withdrawFromPositionFlow, closePositionNftFlow, depositToPositionFlow,
 } from "@/lib/engine/addons/custody/flows";
+import { acceptOfferFlow, createSaleOfferFlow, decodeOffer, encodeOffer, inspectOffer } from "@/lib/engine/addons/custody/offers";
+import { EngineRefusal, errorCodeOf } from "@/lib/engine/send";
 import { listHeldPositions, checkBeforeBuy } from "@/lib/engine/addons/custody/reads";
-import type { PositionRef } from "@/lib/engine/addons/custody/plans";
+import { planSaleInstructions, type PositionRef } from "@/lib/engine/addons/custody/plans";
 import { enabled, loadStack, makeUser, usd, note, expectRefusal, retry, type Stack } from "./harness";
 import { setupCustody } from "./setup/custody";
 
@@ -51,7 +53,7 @@ describe.skipIf(!enabled)("position NFT custody journey (local validator)", () =
     program = ctx.dep.custody!.program;
     mint = (await lean.info()).quoteMint;
     alice = await makeUser(s, mint, { sol: 2, usdc: 500 });
-    bob = await makeUser(s, mint, { sol: 1, usdc: 0 });
+    bob = await makeUser(s, mint, { sol: 1, usdc: 60 });
     eve = await makeUser(s, mint, { sol: 1, usdc: 50 });
   });
 
@@ -105,20 +107,15 @@ describe.skipIf(!enabled)("position NFT custody journey (local validator)", () =
     await conservation("after custody trade");
   });
 
-  it("R1 refusals before the sale: a non-holder cannot send the NFT (982), a wrong token account cannot trade (982), a plain token transfer of the frozen NFT is refused by the token program", async () => {
-    // eve signs as holder with alice's token account
-    await expectRefusal(transferPositionFlow(deps(eve), pos, eve.kp.publicKey), 982);
-    // eve's own empty NFT-mint account in the holder slot
+  it("R1 refusals before the sale: a wrong token account cannot trade (982), a plain token transfer or burn of the frozen NFT is refused by the token program", async () => {
     const eveNft = await retry(() => createTokAccount(s.conn, s.funder, nftMint, eve.kp.publicKey, Keypair.generate(), { commitment: "confirmed" }));
     const mk = (await lean.getMarkets()).find((m) => m.symbol === "ETH")!;
     const wrongTok = await expectCode(openThroughNftFlow(deps(eve), { ...pos, holderTok: eveNft }, { marketId: "ETH", side: "short", size: sizeForNotional(usd(5), mk.markPrice) }));
     note(`R1 wrong-holder-account trade refused with ${wrongTok}`);
     expect([982, 986]).toContain(wrongTok);
-    // alice's USDC token account in the holder slot (wrong mint)
     const wrongMint = await expectCode(withdrawFromPositionFlow(deps(alice), { ...pos, holderTok: alice.tok }, usd(1)));
     note(`R1 wrong-mint-account withdraw refused with ${wrongMint}`);
     expect([982, 986]).toContain(wrongMint);
-    // plain SPL transfer of the frozen NFT: the token program refuses (AccountFrozen = 0x11), custody never sees it
     const dest = await retry(() => createTokAccount(s.conn, s.funder, nftMint, bob.kp.publicKey, Keypair.generate(), { commitment: "confirmed" }));
     const err = await sendAndConfirmTransaction(s.conn, new Transaction().add(createTransferInstruction(aliceTok, dest, alice.kp.publicKey, 1n)), [alice.kp]).then(() => null, (e) => e);
     expect(String(err?.message ?? err) + (err?.logs ?? []).join(" ")).toMatch(/custom program error: 0x11|AccountFrozen|frozen/i);
@@ -128,35 +125,111 @@ describe.skipIf(!enabled)("position NFT custody journey (local validator)", () =
     expect((await getAccount(s.conn, aliceTok, "confirmed")).amount).toBe(1n);
   });
 
-  it("T1 transfer: alice sends the NFT to bob in ONE prompt; the account is still custody's, the NFT sits frozen in bob's wallet, nothing is bound to the position, and bob's check passes", async () => {
-    const p0 = alice.prompts.length, bobBefore = await bob.balance();
-    const r = await transferPositionFlow(deps(alice), pos, bob.kp.publicKey);
-    expect(alice.prompts.length - p0).toBe(1);
-    bobTok = r.destToken;
+  it("R3 forged / unsafe offers: a non-holder's offer (982 on chain, flagged before), a Transfer without the new owner's signature, an expired offer, and guards weaker than agreed are all caught", async () => {
+    // eve (not the holder) offers alice's NFT to bob
+    const forged = await createSaleOfferFlow(deps(eve), pos, { to: bob.kp.publicKey, price: usd(5) });
+    const v = await inspectOffer(ctx, forged.offer, bob.kp.publicKey);
+    expect(v.ok).toBe(false); expect(v.problems.join(" ")).toMatch(/does not hold/);
+    const b0 = bob.prompts.length;
+    await expect(acceptOfferFlow(deps(bob), forged.offer)).rejects.toThrow(/Not signing/);
+    expect(bob.prompts.length).toBe(b0); // refused BEFORE any wallet prompt
+    const raw = decodeOffer(forged.offer).tx; raw.partialSign(bob.kp);
+    const e1 = await s.conn.sendRawTransaction(raw.serialize()).then(() => null, (e) => e);
+    note(`R3 non-holder offer forced onto the chain: code ${errorCodeOf(e1)}`);
+    expect(errorCodeOf(e1)).toBe(982);
+    // alice's Transfer built WITHOUT the new owner signing: the transaction cannot be valid
+    const info = await lean.info(), destTok = Keypair.generate(), bh = await s.conn.getLatestBlockhash("confirmed");
+    const t = new Transaction({ feePayer: alice.kp.publicKey, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight });
+    t.add(...planSaleInstructions(ctx, pos, { seller: alice.kp.publicKey, buyer: bob.kp.publicKey, destTok: destTok.publicKey, guard: null, price: 0n, quoteMint: info.quoteMint, quoteDecimals: 6, rentLamports: await s.conn.getMinimumBalanceForRentExemption(165), destOwnerSigns: false }));
+    t.partialSign(alice.kp, destTok);
+    const e2 = await s.conn.sendRawTransaction(t.serialize()).then(() => null, (e) => e);
+    note(`R3 transfer without the new owner's signature: ${String(e2?.message ?? e2).replace(/\s+/g, " ").slice(0, 200)}`);
+    expect(e2).not.toBeNull();
+    expect((await getAccount(s.conn, aliceTok, "confirmed")).amount).toBe(1n);
+    // expired offer
+    const ok = await createSaleOfferFlow(deps(alice), pos, { to: bob.kp.publicKey, price: usd(1) });
+    const expired = encodeOffer(decodeOffer(ok.offer).tx, 1);
+    expect((await inspectOffer(ctx, expired, bob.kp.publicKey)).problems.join(" ")).toMatch(/expired/);
+    // guards weaker than what bob agreed to (today's state): minCapital halved / no guard / maxLegs raised
+    const weak = [
+      { name: "min capital halved", g: { minCapital: usd(50), maxTotalIm: 1_000_000_000n, maxLegs: 1 }, re: /minCapital/ },
+      { name: "no guard", g: null, re: /no guard/ },
+      { name: "margin cap raised", g: { minCapital: usd(100), maxTotalIm: 1_000_000_000_000n, maxLegs: 1 }, re: /maxTotalIm/ },
+      { name: "more legs allowed", g: { minCapital: usd(100), maxTotalIm: 1_000_000_000n, maxLegs: 8 }, re: /maxLegs/ },
+    ];
+    for (const w of weak) {
+      const o = await createSaleOfferFlow(deps(alice), pos, { to: bob.kp.publicKey, price: usd(1), guard: w.g });
+      const r = await inspectOffer(ctx, o.offer, bob.kp.publicKey);
+      note(`R3 weak guard (${w.name}): ok=${r.ok} problems=${r.problems.join(" | ")}`);
+      expect(r.ok, w.name).toBe(false); expect(r.problems.join(" "), w.name).toMatch(w.re);
+    }
+    // and the default offer is acceptable
+    const good = await inspectOffer(ctx, ok.offer, bob.kp.publicKey);
+    expect(good.problems).toEqual([]); expect(good.ok).toBe(true);
+  });
+
+  it("T1 guard: alice offers, then withdraws capital before it lands; the chain refuses the sale with 993 and nothing moves", async () => {
+    const offer = await createSaleOfferFlow(deps(alice), pos, { to: bob.kp.publicKey, price: usd(30) });
+    await withdrawFromPositionFlow(deps(alice), pos, usd(10)); // the seller changes the position after the offer
+    const view = await inspectOffer(ctx, offer.offer, bob.kp.publicKey);
+    note(`T1 after the seller withdrew: warnings=${view.warnings.join(" | ")}`);
+    expect(view.warnings.join(" ")).toMatch(/no longer has the funds/);
+    const bobBal = await bob.balance(), aliceBal = await alice.balance();
+    const err = await acceptOfferFlow(deps(bob), offer.offer).then(() => null, (e) => e);
+    expect(err).toBeInstanceOf(EngineRefusal);
+    expect((err as EngineRefusal).code).toBe(993);
+    expect((err as EngineRefusal).message).toMatch(/guardFailed/);
+    expect(await bob.balance()).toBe(bobBal); expect(await alice.balance()).toBe(aliceBal);
+    expect((await getAccount(s.conn, aliceTok, "confirmed")).amount).toBe(1n);
+    await conservation("after the refused sale");
+  });
+
+  it("T2 sale: alice sells the position to bob for $30 in ONE transaction (seller: 1 prompt, buyer: 1 prompt); seller is paid, buyer holds the NFT, the account is still custody's with no matcher binding", async () => {
+    const a0 = alice.prompts.length, b0 = bob.prompts.length, aBal = await alice.balance(), bBal = await bob.balance();
+    const offer = await createSaleOfferFlow(deps(alice), pos, { to: bob.kp.publicKey, price: usd(30) });
+    expect(alice.prompts.length - a0).toBe(1);
+    // the buyer's side: inspect first (shows price, funds, margin, legs), then co-sign
+    const view = await inspectOffer(ctx, offer.offer, bob.kp.publicKey);
+    expect(view.problems).toEqual([]); expect(view.warnings).toEqual([]);
+    expect(view.price).toBe(usd(30));
+    expect(view.state!.capital).toBe((await lean.getAccount(portfolio))!.capital); expect(view.state!.capital).toBeLessThan(usd(90.1)); expect(view.state!.legCount).toBe(1); expect(view.state!.totalIm).toBeGreaterThan(0n);
+    expect(view.account!.positions[0].symbol).toBe("ETH");
+    expect(view.seller!.equals(alice.kp.publicKey)).toBe(true);
+    const r = await acceptOfferFlow(deps(bob), offer.offer);
+    expect(bob.prompts.length - b0).toBe(1);
+    note(`T2 sale landed ${r.signature}; offer tx ${bob.prompts[bob.prompts.length - 1]}`);
+    expect((await alice.balance()) - aBal).toBe(usd(30));
+    expect(bBal - (await bob.balance())).toBe(usd(30));
+    bobTok = offer.destToken;
     const pf = parsePortfolio(await acct(portfolio));
     expect(pf.owner.equals(pda)).toBe(true);
     expect(pf.matcherCtx.equals(PublicKey.default)).toBe(true);
     const bt = await getAccount(s.conn, bobTok, "confirmed"), at = await getAccount(s.conn, aliceTok, "confirmed");
     expect(bt.amount).toBe(1n); expect(bt.isFrozen).toBe(true); expect(bt.owner.equals(bob.kp.publicKey)).toBe(true);
     expect(at.amount).toBe(0n);
-    expect(await bob.balance()).toBe(bobBefore); // bob paid nothing, needed nothing
     const chk = await checkBeforeBuy(ctx, pos.rec);
     expect(chk.problems).toEqual([]); expect(chk.seller!.equals(bob.kp.publicKey)).toBe(true);
     expect(await listHeldPositions(ctx, alice.kp.publicKey)).toHaveLength(0);
     const held = await listHeldPositions(ctx, bob.kp.publicKey);
     expect(held).toHaveLength(1); expect(held[0].holderTok.equals(bobTok)).toBe(true);
     expect(held[0].account!.positions[0].symbol).toBe("ETH");
-    await conservation("after transfer");
+    // the same offer cannot be replayed
+    const replay = await acceptOfferFlow(deps(bob), offer.offer).then(() => null, (e) => e);
+    expect(replay).not.toBeNull();
+    await conservation("after the sale");
   });
 
-  it("R2 alice (the seller) can no longer trade or withdraw: 982 notHolder, nothing moves", async () => {
+  it("R2 alice (the seller) can no longer trade or withdraw: 982 notHolder, nothing moves; an offer she still signs is refused on chain with 982", async () => {
     const cap0 = (await lean.getAccount(portfolio))!.capital, bal0 = await alice.balance();
     const mk = (await lean.getMarkets()).find((m) => m.symbol === "ETH")!;
     await expectRefusal(openThroughNftFlow(deps(alice), pos, { marketId: "ETH", side: "long", size: sizeForNotional(usd(5), mk.markPrice) }), 982);
     await expectRefusal(closeThroughNftFlow(deps(alice), pos, { marketId: "ETH" }), 982);
     await expectRefusal(withdrawFromPositionFlow(deps(alice), pos, usd(1)), 982);
-    await expectRefusal(transferPositionFlow(deps(alice), pos, alice.kp.publicKey), 982);
     await expectRefusal(closePositionNftFlow(deps(alice), pos), 982);
+    const again = await createSaleOfferFlow(deps(alice), pos, { to: eve.kp.publicKey, price: usd(1) });
+    const raw = decodeOffer(again.offer).tx; raw.partialSign(eve.kp);
+    const e = await s.conn.sendRawTransaction(raw.serialize()).then(() => null, (x) => x);
+    expect(errorCodeOf(e)).toBe(982);
     expect((await lean.getAccount(portfolio))!.capital).toBe(cap0);
     expect(await alice.balance()).toBe(bal0);
   });
@@ -171,9 +244,9 @@ describe.skipIf(!enabled)("position NFT custody journey (local validator)", () =
     const got = (await bob.balance()) - bal0;
     expect(got).toBe(r.account.capital); // exactly the capital after the close/settle
     expect(w.account.capital).toBe(0n);
-    const cost = usd(100) - got;
-    note(`W1 bob got ${got} atoms of the $100 deposit; round trip (fee + spread, price static) cost ${cost} atoms; equity before close ${before.equity}`);
-    expect(got).toBeGreaterThan(usd(97)); expect(got).toBeLessThan(usd(100.01));
+    const cost = before.equity - got;
+    note(`W1 bob got ${got} atoms of the position's equity ${before.equity}; round trip (fee + spread, price static) cost ${cost} atoms; equity before close ${before.equity}`);
+    expect(got).toBeGreaterThan(before.equity - usd(1)); expect(got).toBeLessThan(before.equity + usd(0.01));
     await conservation("after bob's close + withdraw");
   });
 
@@ -192,18 +265,26 @@ describe.skipIf(!enabled)("position NFT custody journey (local validator)", () =
     await conservation("end");
   });
 
-  it("D1 deposit into a position NFT (extra funds by the holder, no custody call) is a plain Core deposit", async () => {
-    const r = await mintPositionFlow(deps(alice));
+  it("D1 gift (price 0, same path): alice mints a second NFT with $10 and gives it to eve (1 prompt each); eve withdraws and burns it", async () => {
+    const r = await mintPositionFlow(deps(alice), { deposit: usd(10) });
     const held = (await listHeldPositions(ctx, alice.kp.publicKey)).find((h) => h.rec.equals(r.rec))!;
-    await depositToPositionFlow(deps(alice), held, usd(10));
-    expect((await lean.getAccount(r.portfolio))!.capital).toBe(usd(10));
-    await closeAndBurn(held);
+    const a0 = alice.prompts.length, e0 = eve.prompts.length, eveBal = await eve.balance();
+    const offer = await createSaleOfferFlow(deps(alice), held, { to: eve.kp.publicKey, price: 0n });
+    const view = await inspectOffer(ctx, offer.offer, eve.kp.publicKey);
+    expect(view.ok).toBe(true); expect(view.price).toBe(0n);
+    await acceptOfferFlow(deps(eve), offer.offer);
+    expect(alice.prompts.length - a0).toBe(1); expect(eve.prompts.length - e0).toBe(1);
+    expect(await eve.balance()).toBe(eveBal);
+    expect(await listHeldPositions(ctx, alice.kp.publicKey)).toHaveLength(0);
+    const eh = (await listHeldPositions(ctx, eve.kp.publicKey))[0];
+    expect(eh.rec.equals(r.rec)).toBe(true);
+    await withdrawFromPositionFlow(deps(eve), eh);
+    expect((await eve.balance()) - eveBal).toBe(usd(10));
+    await closePositionNftFlow(deps(eve), eh);
+    expect(await s.conn.getAccountInfo(r.rec, "confirmed")).toBeNull();
+    await conservation("after the gift round");
   });
 
-  async function closeAndBurn(p: PositionRef) {
-    await withdrawFromPositionFlow(deps(alice), p);
-    await closePositionNftFlow(deps(alice), p);
-  }
 });
 
 async function expectCode(p: Promise<unknown>): Promise<number | null> {

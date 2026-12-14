@@ -9,6 +9,7 @@ import { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { usePositionNfts } from "@/hooks/lean/addons/usePositionNfts";
 import type { AddonsContext } from "@/lib/engine/addons/context";
+import type { OfferView } from "@/lib/engine/addons/custody/offers";
 import type { BuyCheck } from "@/lib/engine/addons/custody/reads";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { Side } from "@/lib/engine/types";
@@ -24,12 +25,16 @@ export const PositionNftPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
   const { positions, loading, error, actions } = usePositionNfts(ctx, wallet.publicKey);
   const [fundText, setFundText] = useState("");
   const [addText, setAddText] = useState<Record<string, string>>({});
+  const [priceText, setPriceText] = useState<Record<string, string>>({});
   const [toText, setToText] = useState<Record<string, string>>({});
   const [tradeText, setTradeText] = useState("");
   const [market, setMarket] = useState("");
   const [side, setSide] = useState<Side>("long");
   const [buyText, setBuyText] = useState("");
   const [buy, setBuy] = useState<BuyCheck | null>(null);
+  const [offerText, setOfferText] = useState("");
+  const [review, setReview] = useState<OfferView | null>(null);
+  const [reviewErr, setReviewErr] = useState<string | null>(null);
   const [buyErr, setBuyErr] = useState<string | null>(null);
   const [markets, setMarkets] = useState<{ id: string; markPrice: bigint }[]>([]);
   const dec = 6, usd = (v: bigint | null | undefined) => (v == null ? "-" : formatUnits(v, dec, 2));
@@ -39,6 +44,7 @@ export const PositionNftPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
   const loadMarkets = async () => { if (!markets.length) setMarkets((await ctx.lean.getMarkets()).map((m) => ({ id: m.id, markPrice: m.markPrice }))); };
   const mk = markets.find((m) => m.id === (market || markets[0]?.id));
 
+  const doReview = async () => { setReview(null); setReviewErr(null); try { setReview(await actions.inspect(offerText)); } catch (e) { setReviewErr(e instanceof Error ? e.message : String(e)); } };
   const doCheck = async () => {
     setBuy(null); setBuyErr(null);
     const k = parseKey(buyText);
@@ -52,6 +58,28 @@ export const PositionNftPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
       {(actions.error || actions.status) && (
         <div data-testid="nft-status" data-kind={actions.error ? "error" : "ok"} className={box} role="status">{actions.error ?? actions.status}</div>
       )}
+
+      <section data-testid="nft-buy" className={box}>
+        <h3 className="mb-2 font-medium">Buy a position NFT</h3>
+        <p className="mb-2 text-[12px] text-[var(--text-muted)]">Paste the offer the seller gave you. It is checked against the chain before you sign; you pay and receive the NFT in one step.</p>
+        <textarea data-testid="nft-offer-input" className={`${input} h-24 font-mono`} value={offerText} onChange={(e) => { setOfferText(e.target.value); setReview(null); }} placeholder="Paste the offer here" />
+        <div className="mt-2 flex gap-2">
+          <button data-testid="nft-offer-review" className={btn} disabled={!offerText.trim() || !connected} onClick={doReview}>Review offer</button>
+          <button data-testid="nft-offer-accept" className={btn} disabled={busy || !review?.ok} onClick={() => actions.accept(offerText)}>Accept and pay</button>
+        </div>
+        {reviewErr && <p data-testid="nft-offer-error" className="mt-2 text-[13px]">{reviewErr}</p>}
+        {review && (
+          <div data-testid="nft-offer-review-result" data-ok={review.ok ? "yes" : "no"} className="mt-2 text-[13px]">
+            <p data-testid="nft-offer-price">Price ${usd(review.price)}{review.price === 0n ? " (a gift)" : ""}</p>
+            {review.state && (
+              <p data-testid="nft-offer-position">Funds ${usd(review.state.capital)} · equity ${usd(review.account?.equity)} · margin in use ${usd(review.state.totalIm)} · open trades {review.state.legCount}</p>
+            )}
+            {review.guard && <p data-testid="nft-offer-guard">The sale is refused automatically if funds drop below ${usd(review.guard.minCapital)}, margin goes above ${usd(review.guard.maxTotalIm)} or there are more than {review.guard.maxLegs} open trades.</p>}
+            {review.warnings.length > 0 && <ul data-testid="nft-offer-warnings" className="list-disc pl-5">{review.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+            {!review.ok && (<><p className="font-medium">Do not sign this offer. Problems found:</p><ul data-testid="nft-offer-problems" className="list-disc pl-5">{review.problems.map((p) => <li key={p}>{p}</li>)}</ul></>)}
+          </div>
+        )}
+      </section>
 
       <section data-testid="nft-check" className={box}>
         <h3 className="mb-2 font-medium">Check before you buy</h3>
@@ -93,7 +121,7 @@ export const PositionNftPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
             {loading ? <p>Loading…</p> : error ? <p data-testid="nft-list-error">{error}</p> : !positions?.length ? <p data-testid="nft-empty">You hold no position NFTs.</p> : (
               <ul className="flex flex-col gap-3">
                 {positions.map((p) => {
-                  const id = p.rec.toBase58(), to = parseKey(toText[id] ?? ""), add = parseUnits(addText[id] ?? "", dec);
+                  const id = p.rec.toBase58(), to = parseKey(toText[id] ?? ""), add = parseUnits(addText[id] ?? "", dec), price = (priceText[id] ?? "").trim() === "" ? 0n : parseUnits(priceText[id], dec);
                   return (
                     <li key={id} data-testid={`nft-${id}`} className="rounded-sm border border-[var(--border)] p-3 text-[13px]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -112,10 +140,18 @@ export const PositionNftPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
                         {p.account?.positions.map((x) => <button key={x.marketId} className={btn} disabled={busy} onClick={() => actions.close(p, x.marketId)}>Close {x.symbol}</button>)}
                       </div>
                       <div className="mt-2 flex flex-wrap gap-2">
-                        <input data-testid={`nft-to-${id}`} className={input} placeholder="Send to address" value={toText[id] ?? ""} onChange={(e) => setToText({ ...toText, [id]: e.target.value })} />
-                        <button data-testid={`nft-send-${id}`} className={btn} disabled={busy || !to} onClick={() => actions.send(p, to!)}>Send NFT</button>
+                        <input data-testid={`nft-to-${id}`} className={input} placeholder="Buyer's address" value={toText[id] ?? ""} onChange={(e) => setToText({ ...toText, [id]: e.target.value })} />
+                        <input data-testid={`nft-price-${id}`} className={`${input} max-w-40`} inputMode="decimal" placeholder="Price in USDC (0 = gift)" value={priceText[id] ?? ""} onChange={(e) => setPriceText({ ...priceText, [id]: e.target.value })} />
+                        <button data-testid={`nft-offer-${id}`} className={btn} disabled={busy || !to || price === null} onClick={() => actions.createOffer(p, to!, price!)}>Create offer</button>
                         <button data-testid={`nft-burn-${id}`} className={btn} disabled={busy || !!p.account?.positions.length || (p.account?.capital ?? 0n) > 0n} onClick={() => actions.burn(p)}>Close and burn</button>
                       </div>
+                      {actions.offer?.forNft === id && (
+                        <div data-testid={`nft-offer-box-${id}`} className="mt-2 text-[13px]">
+                          <p className="mb-1">Send this offer to the buyer. It works for about a minute; the buyer pays and receives the NFT in one step.</p>
+                          <textarea data-testid={`nft-offer-text-${id}`} readOnly className={`${input} h-24 font-mono`} value={actions.offer.text} />
+                          <button className={`${btn} mt-1`} onClick={() => navigator.clipboard?.writeText(actions.offer!.text)}>Copy offer</button>
+                        </div>
+                      )}
                       <div className="mt-2 flex flex-wrap gap-2">
                         <select className={`${input} max-w-32`} value={market || markets[0]?.id || ""} onFocus={loadMarkets} onChange={(e) => setMarket(e.target.value)}>
                           {markets.length ? markets.map((m) => <option key={m.id} value={m.id}>{m.id}</option>) : <option value="">Market</option>}

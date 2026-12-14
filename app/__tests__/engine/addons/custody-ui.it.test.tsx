@@ -5,7 +5,7 @@
  * Run: IT_LABEL=custodyui IT_PORT=19953 ~/leanmig/work/lean-app-it/addons-stack.sh npx vitest run __tests__/engine/addons/custody-ui.it.test.tsx --testTimeout=600000 --hookTimeout=300000
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Keypair, PublicKey, type Transaction } from "@solana/web3.js";
 import { WalletApiContext, type WalletApi } from "@/hooks/walletApiContext";
@@ -40,7 +40,7 @@ describe.skipIf(!enabled)("position NFT panel (happy-dom + local validator)", ()
     ctx = { conn: s.conn, lean, dep: addonDeploymentFromManifest(part) };
     const mint = (await lean.info()).quoteMint;
     alice = await makeUser(s, mint, { sol: 2, usdc: 100 });
-    bob = await makeUser(s, mint, { sol: 1, usdc: 0 });
+    bob = await makeUser(s, mint, { sol: 1, usdc: 30 });
   }, T);
   afterAll(() => cleanup());
 
@@ -71,21 +71,40 @@ describe.skipIf(!enabled)("position NFT panel (happy-dom + local validator)", ()
     expect(text("nft-check-problems")).toMatch(/not a position NFT/);
   }, T);
 
-  it("P3 alice sends the NFT to bob's address (one prompt); her list empties, bob's panel lists it with equity $20 and the check says it checks out", async () => {
+  it("P3 alice creates an offer for bob at $15 (one prompt, NFT stays hers); bob pastes it, the screen shows price, funds and the automatic refusal limits; he accepts (one prompt) and holds it", async () => {
     mount(alice);
     await waitFor(() => expect(screen.getByTestId(`nft-${recId}`)).toBeInTheDocument(), { timeout: 60_000 });
-    const p0 = prompts.length;
+    const a0 = prompts.length;
     await ui.type(screen.getByTestId(`nft-to-${recId}`), bob.kp.publicKey.toBase58());
-    await ui.click(screen.getByTestId(`nft-send-${recId}`));
-    await waitFor(() => expect(screen.getByTestId("nft-empty")).toBeInTheDocument(), { timeout: 150_000 });
-    expect(prompts.length - p0).toBe(1);
+    await ui.type(screen.getByTestId(`nft-price-${recId}`), "15");
+    await ui.click(screen.getByTestId(`nft-offer-${recId}`));
+    await waitFor(() => expect(screen.getByTestId(`nft-offer-text-${recId}`)).toBeInTheDocument(), { timeout: 150_000 });
+    expect(prompts.length - a0).toBe(1);
+    const offer = (screen.getByTestId(`nft-offer-text-${recId}`) as HTMLTextAreaElement).value;
+    expect(offer.length).toBeGreaterThan(100);
     cleanup();
     mount(bob);
-    await waitFor(() => expect(screen.getByTestId(`nft-equity-${recId}`)).toBeInTheDocument(), { timeout: 60_000 });
+    await waitFor(() => expect(screen.getByTestId("nft-offer-input")).toBeInTheDocument(), { timeout: 60_000 });
+    expect(screen.getByTestId("nft-offer-accept")).toBeDisabled(); // nothing reviewed yet
+    fireEvent.change(screen.getByTestId("nft-offer-input"), { target: { value: "garbage" } });
+    await ui.click(screen.getByTestId("nft-offer-review"));
+    await waitFor(() => expect(screen.getByTestId("nft-offer-review-result").getAttribute("data-ok")).toBe("no"), { timeout: 60_000 });
+    expect(text("nft-offer-problems")).toMatch(/not a position offer/);
+    fireEvent.change(screen.getByTestId("nft-offer-input"), { target: { value: offer } });
+    await ui.click(screen.getByTestId("nft-offer-review"));
+    await waitFor(() => expect(screen.getByTestId("nft-offer-review-result").getAttribute("data-ok")).toBe("yes"), { timeout: 60_000 });
+    expect(text("nft-offer-price")).toBe("Price $15");
+    expect(text("nft-offer-position")).toMatch(/Funds \$20 .*open trades 0/);
+    expect(text("nft-offer-guard")).toMatch(/refused automatically/);
+    note(`P3 review: ${text("nft-offer-price")} | ${text("nft-offer-position")} | ${text("nft-offer-guard")}`);
+    const b0 = prompts.length;
+    await ui.click(screen.getByTestId("nft-offer-accept"));
+    await waitFor(() => expect(screen.getByTestId(`nft-equity-${recId}`)).toBeInTheDocument(), { timeout: 150_000 });
+    expect(prompts.length - b0).toBe(1);
     expect(text(`nft-equity-${recId}`)).toMatch(/Equity \$20 /);
-    await ui.type(screen.getByTestId("nft-check-input"), recId);
-    await ui.click(screen.getByTestId("nft-check-go"));
-    await waitFor(() => expect(screen.getByTestId("nft-check-result").getAttribute("data-ok")).toBe("yes"), { timeout: 60_000 });
+    cleanup();
+    mount(alice);
+    await waitFor(() => expect(screen.getByTestId("nft-empty")).toBeInTheDocument(), { timeout: 60_000 });
     expect(new PublicKey(recId).toBase58()).toBe(recId);
   }, T);
 });

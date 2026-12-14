@@ -5,8 +5,9 @@ import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { addonErrorName } from "@/lib/engine/addons/errors";
-import { CUSTODY_REC_SIZE, deriveCustodyPda, type CustodyRec } from "@/lib/engine/addons/vendor/custody";
-import { freshMintAccounts, planClose, planMintAccounts, planOpen, planTransfer, holderOf, type PositionRef } from "@/lib/engine/addons/custody/plans";
+import { CUSTODY_REC_SIZE, deriveCustodyPda, parseTransferGuard, checkSaleTransfer, encodeTransfer, type CustodyRec } from "@/lib/engine/addons/vendor/custody";
+import { freshMintAccounts, planClose, planMintAccounts, planOpen, planSaleInstructions, holderOf, type PositionRef } from "@/lib/engine/addons/custody/plans";
+import { decodeOffer, inspectOffer } from "@/lib/engine/addons/custody/offers";
 import { listHeldPositions } from "@/lib/engine/addons/custody/reads";
 
 const k = () => Keypair.generate().publicKey;
@@ -37,13 +38,28 @@ describe("custody plans", () => {
     expect(ix.keys[1].pubkey.equals(owner) && ix.keys[1].isSigner).toBe(true);
     expect(ix.keys[3].isSigner).toBe(false); // the custody PDA never signs at the top level
   });
-  it("send = fresh buyer token account + init + custody Transfer (op 7), signed by the holder, one transaction", async () => {
-    const holder = k(), to = k(), p = await planTransfer(ctx, pos, { holder, to });
-    expect(p.instructions.map((i) => i.programId.toBase58())).toEqual([SystemProgram.programId, TOKEN_PROGRAM_ID, PROG].map((x) => x.toBase58()));
-    expect(p.instructions[2].data[0]).toBe(7);
-    expect(p.instructions[2].keys[1].pubkey.equals(holder) && p.instructions[2].keys[1].isSigner).toBe(true);
-    expect(p.created!.equals(p.signers[0].publicKey)).toBe(true);
-    expect(new PublicKey(p.instructions[1].data.subarray(1, 33)).equals(to)).toBe(true); // the buyer owns the new account
+  it("sale = fresh buyer token account + init + custody Transfer (op 7) with the guard and the buyer as destination owner who signs + one checked payment", () => {
+    const seller = k(), buyer = k(), dest = k(), mintQ = k(), guard = { minCapital: 100n, maxTotalIm: 20n, maxLegs: 1 };
+    const ixs = planSaleInstructions(ctx, pos, { seller, buyer, destTok: dest, guard, price: 30n, quoteMint: mintQ, quoteDecimals: 6, buyerQuoteTok: k(), sellerQuoteTok: k(), rentLamports: 5 });
+    expect(ixs.map((i) => i.programId.toBase58())).toEqual([SystemProgram.programId, TOKEN_PROGRAM_ID, PROG, TOKEN_PROGRAM_ID].map((x) => x.toBase58()));
+    const t = ixs[2];
+    expect(t.data[0]).toBe(7); expect(t.data.length).toBe(18);
+    expect(parseTransferGuard(t.data)).toEqual(guard);
+    expect(t.keys[1].pubkey.equals(seller) && t.keys[1].isSigner).toBe(true);
+    expect(t.keys[9].pubkey.equals(buyer) && t.keys[9].isSigner).toBe(true);
+    expect(new PublicKey(ixs[1].data.subarray(1, 33)).equals(buyer)).toBe(true);
+    expect(ixs[3].data[0]).toBe(12); expect(ixs[3].data.readBigUInt64LE(1)).toBe(30n);
+    // a gift has no payment instruction
+    expect(planSaleInstructions(ctx, pos, { seller, buyer, destTok: dest, guard, price: 0n, quoteMint: mintQ, quoteDecimals: 6, rentLamports: 5 })).toHaveLength(3);
+    // a priced sale refuses to be built without both quote accounts
+    expect(() => planSaleInstructions(ctx, pos, { seller, buyer, destTok: dest, guard, price: 1n, quoteMint: mintQ, quoteDecimals: 6, rentLamports: 5 })).toThrow();
+  });
+  it("offers: a string that is not an offer is refused with a plain message; guards weaker than agreed are named", async () => {
+    expect(() => decodeOffer("hello")).toThrow(/not a position offer/);
+    const v = await inspectOffer(ctx, "hello", k());
+    expect(v.ok).toBe(false); expect(v.problems[0]).toMatch(/not a position offer/);
+    expect(checkSaleTransfer(Buffer.from([7]), { minCapital: 1n, maxTotalIm: 1n, maxLegs: 0 })[0]).toMatch(/no guard/);
+    expect(checkSaleTransfer(encodeTransfer({ minCapital: 5n, maxTotalIm: 9n, maxLegs: 2 }), { minCapital: 10n, maxTotalIm: 9n, maxLegs: 1 })).toHaveLength(2);
   });
   it("close = custody Close (op 5); the holder slot carries the signer and the record is writable", () => {
     const holder = k(), p = planClose(ctx, pos, { holder }), ix = p.instructions[0];

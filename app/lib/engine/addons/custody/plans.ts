@@ -3,15 +3,15 @@
  * plan comes from LeanClient (`openPosition` / `closePosition` / `withdraw`), re-addressed to the custody PDA, and custody's own
  * `twm` / `withdraw` wrap the result. Nothing here sends anything.
  */
-import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
 import {
-  MINT_SIZE, ACCOUNT_SIZE, TOKEN_PROGRAM_ID, createInitializeMint2Instruction, createInitializeAccount3Instruction,
+  MINT_SIZE, ACCOUNT_SIZE, TOKEN_PROGRAM_ID, createInitializeMint2Instruction, createInitializeAccount3Instruction, createTransferCheckedInstruction,
 } from "@solana/spl-token";
 import { PORTFOLIO_SIZE } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
 import * as custody from "../vendor/custody";
-import { CUSTODY_REC_SIZE, deriveCfgPda, deriveCustodyPda, type Holder, type CustodyRec } from "../vendor/custody";
+import { CUSTODY_REC_SIZE, deriveCfgPda, deriveCustodyPda, type Holder, type CustodyRec, type TransferGuard } from "../vendor/custody";
 import { mergePlans } from "../context";
 
 export interface PositionRef {
@@ -102,18 +102,25 @@ export async function planWithdraw(ctx: AddonsContext, pos: PositionRef, a: { ho
   return { label: "withdraw from position NFT", signers: [], instructions: [...ixs.slice(0, -1), w] };
 }
 
-/** Hand the NFT (and so the position) to `to`: creates the buyer's fresh NFT token account in the same transaction (the seller pays its rent), then custody Transfer. One wallet prompt. */
-export async function planTransfer(ctx: AddonsContext, pos: PositionRef, a: { holder: PublicKey; to: PublicKey; destTok?: Keypair }): Promise<EnginePlan> {
-  const program = custodyProgram(ctx), dest = a.destTok ?? Keypair.generate();
-  const lamports = await ctx.conn.getMinimumBalanceForRentExemption(ACCOUNT_SIZE);
-  return {
-    label: "send position NFT", signers: [dest], created: dest.publicKey,
-    instructions: [
-      SystemProgram.createAccount({ fromPubkey: a.holder, newAccountPubkey: dest.publicKey, lamports, space: ACCOUNT_SIZE, programId: TOKEN_PROGRAM_ID }),
-      createInitializeAccount3Instruction(dest.publicKey, pos.record.nftMint, a.to, TOKEN_PROGRAM_ID),
-      custody.transfer(program, holderOf(ctx, pos, a.holder), { portfolio: pos.record.portfolio, nftMint: pos.record.nftMint, destTok: dest.publicKey, tokenProgram: TOKEN_PROGRAM_ID }),
-    ],
-  };
+/** The instructions of ONE sale transaction (a gift is price 0): [fresh NFT account for the buyer, custody Transfer with the buyer guard, buyer's payment].
+ *  The seller signs Transfer (holder) and the fresh account; the buyer signs as destination owner and as payer. Nothing atomic of ours is on chain: it is two instructions in one tx. */
+export function planSaleInstructions(ctx: AddonsContext, pos: PositionRef, a: {
+  seller: PublicKey; buyer: PublicKey; destTok: PublicKey; guard: TransferGuard | null; price: bigint; quoteMint: PublicKey; quoteDecimals: number;
+  buyerQuoteTok?: PublicKey; sellerQuoteTok?: PublicKey; rentLamports: number; destOwnerSigns?: boolean;
+}): TransactionInstruction[] {
+  const program = custodyProgram(ctx);
+  const ixs: TransactionInstruction[] = [
+    SystemProgram.createAccount({ fromPubkey: a.seller, newAccountPubkey: a.destTok, lamports: a.rentLamports, space: ACCOUNT_SIZE, programId: TOKEN_PROGRAM_ID }),
+    createInitializeAccount3Instruction(a.destTok, pos.record.nftMint, a.buyer, TOKEN_PROGRAM_ID),
+    custody.transfer(program, holderOf(ctx, pos, a.seller), {
+      portfolio: pos.record.portfolio, nftMint: pos.record.nftMint, destTok: a.destTok, destOwner: a.buyer, destOwnerSigns: a.destOwnerSigns, tokenProgram: TOKEN_PROGRAM_ID, guard: a.guard ?? undefined,
+    }),
+  ];
+  if (a.price > 0n) {
+    if (!a.buyerQuoteTok || !a.sellerQuoteTok) throw new Error("a priced sale needs both quote token accounts");
+    ixs.push(createTransferCheckedInstruction(a.buyerQuoteTok, a.quoteMint, a.sellerQuoteTok, a.buyer, a.price, a.quoteDecimals));
+  }
+  return ixs;
 }
 
 /** Close the position for good: the trading account must be empty and flat; burns the NFT and returns the rent to the holder. */

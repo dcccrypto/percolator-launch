@@ -7,7 +7,7 @@ import type { EngineAccount, Side } from "../../types";
 import { POS_SCALE } from "../../flows";
 import { runPlan, mergePlans, type AddonFlowDeps } from "../context";
 import {
-  freshMintAccounts, planClose, planCloseTrade, planDepositInto, planMintAccounts, planOpen, planSettle, planTrade, planTransfer, planWithdraw,
+  freshMintAccounts, planClose, planCloseTrade, planDepositInto, planMintAccounts, planOpen, planSettle, planTrade, planWithdraw,
   custodyPdaOf, type PositionRef,
 } from "./plans";
 import { listHeldPositions, type PositionNft } from "./reads";
@@ -90,13 +90,6 @@ export async function withdrawFromPositionFlow(d: AddonFlowDeps, pos: PositionRe
   return { signature, account: (await d.ctx.lean.getAccount(pos.record.portfolio))! };
 }
 
-/** Send the position NFT to another wallet (the only way it can change hands). One prompt; the buyer needs nothing set up. */
-export async function transferPositionFlow(d: AddonFlowDeps, pos: PositionRef, to: PublicKey): Promise<{ signature: string; destToken: PublicKey }> {
-  const holder = d.wallet.publicKey;
-  const r = await runPlan(d, "Sending the position NFT…", () => planTransfer(d.ctx, pos, { holder, to }));
-  return { signature: r.signature, destToken: r.plan.created! };
-}
-
 /** Close the position for good (must be flat and empty): burns the NFT and returns the rent. */
 export async function closePositionNftFlow(d: AddonFlowDeps, pos: PositionRef) {
   return runPlan(d, "Closing the position and burning the NFT…", async () => planClose(d.ctx, pos, { holder: d.wallet.publicKey }));
@@ -104,3 +97,4 @@ export async function closePositionNftFlow(d: AddonFlowDeps, pos: PositionRef) {
 
 export const refreshHeld = (d: AddonFlowDeps): Promise<PositionNft[]> => listHeldPositions(d.ctx, d.wallet.publicKey);
 export { custodyPdaOf };
+export { createSaleOfferFlow, acceptOfferFlow, inspectOffer } from "./offers";
