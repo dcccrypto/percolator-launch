@@ -208,6 +208,7 @@ describe("the mobile route's three values agree", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           deployer: Keypair.generate().publicKey.toBase58(),
+          matcher_ctx: Keypair.generate().publicKey.toBase58(),
           mint: Keypair.generate().publicKey.toBase58(),
           tier: "small",
           name: "One Slot",

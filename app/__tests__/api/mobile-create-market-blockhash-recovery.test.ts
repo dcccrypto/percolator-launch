@@ -96,6 +96,7 @@ describe('mobile create-market blockhash recovery (#2400)', () => {
   it('allows every transaction to be refreshed and signed by the deployer only', async () => {
     const deployerKeypair = Keypair.generate();
     const deployer = deployerKeypair.publicKey.toBase58();
+    const ctxKeypair = Keypair.generate(); // matcher ctx: a client keypair that co-signs TX2
 
     const mint = Keypair.generate().publicKey.toBase58();
 
@@ -106,6 +107,7 @@ describe('mobile create-market blockhash recovery (#2400)', () => {
       },
       body: JSON.stringify({
         deployer,
+        matcher_ctx: ctxKeypair.publicKey.toBase58(),
         mint,
         tier: 'small',
         name: 'Blockhash Recovery Regression',
@@ -159,7 +161,8 @@ describe('mobile create-market blockhash recovery (#2400)', () => {
        * Every transaction must require exactly one signer:
        * the mobile deployer.
        */
-      expect(transaction.signatures).toHaveLength(1);
+      // (TX2 also needs the matcher ctx keypair: it is created and initialised in that tx.)
+      expect(transaction.signatures).toHaveLength(index === 2 ? 2 : 1);
 
       const [requiredSigner] = transaction.signatures;
 
@@ -180,7 +183,7 @@ describe('mobile create-market blockhash recovery (#2400)', () => {
        */
       const createWithSeedInstruction = findCreateWithSeedInstruction(transaction);
 
-      if (index < 3) {
+      if (index < 2) {
         expect(createWithSeedInstruction).toBeDefined();
 
         if (!createWithSeedInstruction) {
@@ -201,11 +204,11 @@ describe('mobile create-market blockhash recovery (#2400)', () => {
          * randomBytes(12) produces 24 hex characters.
          * The prefix identifies each derived account type.
          */
-        expect(decoded.seed).toMatch(/^[spm]-[0-9a-f]{24}$/);
+        expect(decoded.seed).toMatch(/^[sp]-[0-9a-f]{24}$/);
 
         expect(Buffer.byteLength(decoded.seed, 'utf8')).toBeLessThanOrEqual(32);
 
-        const expectedPrefix = ['s-', 'p-', 'm-'][index];
+        const expectedPrefix = ['s-', 'p-'][index];
 
         expect(decoded.seed.startsWith(expectedPrefix)).toBe(true);
 
@@ -224,6 +227,7 @@ describe('mobile create-market blockhash recovery (#2400)', () => {
         createdAccounts.push(decoded.newAccountPubkey.toBase58());
       } else {
         expect(createWithSeedInstruction).toBeUndefined();
+        if (index === 2) createdAccounts.push(ctxKeypair.publicKey.toBase58());
       }
 
       let refreshedBlockhash = Keypair.generate().publicKey.toBase58();
@@ -238,7 +242,8 @@ describe('mobile create-market blockhash recovery (#2400)', () => {
        */
       transaction.recentBlockhash = refreshedBlockhash;
 
-      transaction.sign(deployerKeypair);
+      if (index === 2) transaction.partialSign(ctxKeypair);
+      transaction.partialSign(deployerKeypair);
 
       /**
        * The rebuilt transaction must be fully valid with the
@@ -246,7 +251,7 @@ describe('mobile create-market blockhash recovery (#2400)', () => {
        */
       expect(transaction.verifySignatures()).toBe(true);
 
-      expect(transaction.signatures[0].signature).not.toBeNull();
+      expect(transaction.signatures.every((sig) => sig.signature !== null)).toBe(true);
 
       /**
        * Refreshing the blockhash must not change any account
