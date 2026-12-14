@@ -18,6 +18,7 @@ import { useEarnExitV22, type EarnExitParams } from '@/hooks/useEarnExitV22';
 import { useLatchedShares } from '@/hooks/useLatchedShares';
 import {
   EARN_WITHDRAW_COPY as WC,
+  capMaxNowToPosition,
   cooldownPhrase,
   previewDepositSharesMinted,
   depositRefusalReason,
@@ -345,7 +346,7 @@ export function DepositWithdrawPanel({
     [pendingRedemptionShares, shareTotal, withdrawValue],
   );
   // 88 before it happens (§3.6 item 6): more than the vault can pay out now.
-  const maxNow = pricing?.maxNowAtoms ?? null;
+  const maxNow = capMaxNowToPosition(pricing?.maxNowAtoms ?? null, userWithdrawableAtoms);
   const overMaxNow = tab === 'withdraw' && maxNow !== null && previewCollateral > maxNow;
   // prog#859 r4: tag 77 would refuse 84 (an exit that leaves under 1M real shares while fees are unpaid).
   const flipShares = pricing?.exitFlipShares ?? null;
