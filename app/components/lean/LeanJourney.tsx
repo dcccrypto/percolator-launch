@@ -11,16 +11,19 @@ import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { useLeanAdapter, useLeanData, useLeanActions } from "@/hooks/lean/useLeanEngine";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { Side } from "@/lib/engine/types";
+import { useAddons } from "@/hooks/lean/addons/useAddons";
+import { AddonsSection } from "@/components/lean/addons/AddonsSection";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
 const input = "min-h-10 w-full rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
 
-export const LeanJourney: FC<{ manifest?: unknown }> = ({ manifest }) => {
+export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> = ({ manifest, addonsManifest }) => {
   const wallet = useWalletCompat();
   const { adapter, info, error: adapterError, connection } = useLeanAdapter(manifest);
   const data = useLeanData(adapter, connection, wallet.publicKey);
   const act = useLeanActions(adapter, connection, data.refresh);
+  const addons = useAddons(adapter, connection, addonsManifest);
   const dec = info?.quoteDecimals ?? 6;
   const usd = (v: bigint | null | undefined, f = 2) => (v == null ? "-" : formatUnits(v, dec, f));
 
@@ -151,11 +154,14 @@ export const LeanJourney: FC<{ manifest?: unknown }> = ({ manifest }) => {
             </section>
           )}
 
-          {!adapter.capabilities.createMarket && (
-            <p data-testid="lean-create-market-note" className="text-[12px] text-[var(--text-muted)]">Creating a market on Lean needs the launcher companion, which is not deployed yet.</p>
-          )}
         </>
       )}
+
+      {addons.ctx && addons.caps ? <AddonsSection ctx={addons.ctx} caps={addons.caps} /> : null}
+      {addons.error ? <div data-testid="lean-addons-error" className={box}>Add-ons unavailable: {addons.error}</div> : null}
+      {!addons.caps?.createMarket && !addons.error ? (
+        <p data-testid="lean-create-market-note" className="text-[12px] text-[var(--text-muted)]">Creating a market needs the launcher add-on, which is not configured on this deployment.</p>
+      ) : null}
     </div>
   );
 };

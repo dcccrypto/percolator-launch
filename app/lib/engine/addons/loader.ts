@@ -4,11 +4,16 @@ import type { EngineAdapter } from "../types";
 import { LeanAdapter } from "../lean";
 import { addonCapabilities, addonDeploymentFromManifest, loadAddonDeployment, type AddonCapabilities } from "./deployment";
 import type { AddonsContext } from "./context";
+import { stakeMarkets } from "./earn/stake";
 
 /** null when the adapter is not Lean or no add-on manifest is configured (the base journey is unaffected) */
 export async function createAddonsContext(connection: Connection, adapter: EngineAdapter | null, manifest?: unknown): Promise<{ ctx: AddonsContext; caps: AddonCapabilities } | null> {
   if (!adapter || !(adapter instanceof LeanAdapter)) return null;
   const dep = manifest !== undefined ? addonDeploymentFromManifest(manifest) : await loadAddonDeployment();
   if (!dep) return null;
-  return { ctx: { conn: connection, lean: adapter, dep }, caps: addonCapabilities(dep) };
+  const ctx: AddonsContext = { conn: connection, lean: adapter, dep };
+  const caps = addonCapabilities(dep);
+  // Toly's own manifest markets already carry buffer pools: staking does not need the launcher
+  if (stakeMarkets(ctx).length > 0) caps.stake = true;
+  return { ctx, caps };
 }

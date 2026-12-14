@@ -44,7 +44,7 @@ const toMktState = (key: PublicKey, m: Market): MktState => ({
 
 export const LEAN_CAPABILITIES: EngineCapabilities = {
   listMarkets: true, account: true, depositWithdraw: true, trade: true, lpVault: true,
-  createMarket: false, // waits on the launcher companion (STRAT-014 follow-up); Core CreateMarket needs the deployer's authority
+  createMarket: false, // per deployment: true only when the add-on manifest lists the launcher (see lib/engine/addons/deployment.ts addonCapabilities)
   legacyHooks: false,
 };
 
