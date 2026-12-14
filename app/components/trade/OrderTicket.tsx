@@ -47,6 +47,7 @@ import { computeNotionalNative } from "@/lib/notional";
 import { availableLeverage as availableLeverageFor, nextLeverageInputState, clampSliderLeverage, leverageToPct, pctToLeverage, LEVERAGE_STEP } from "@/lib/leverage-control";
 import { useTrade, prewarmTradeSubmission, resolveLpTradeAccounts } from "@/hooks/useTrade";
 import { useFirstTrade } from "@/hooks/useFirstTrade";
+import { trackFirstFill } from "@/lib/funnel";
 import { FIRST_TRADE_COPY, FirstTradeDepositError, engineGateBps, engineOpenNeedAtoms, firstTradeCancelledExtras, fundDepositAtoms, maxWalletDepositAtoms, tradableMarginAtoms } from "@/lib/first-trade";
 import { useMarketFillCap } from "@/hooks/useMarketFillCap";
 import { UNLIMITED_CAPACITY } from "@/lib/marketCapacity";
@@ -1710,6 +1711,8 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         refreshSlab();
         return;
       }
+      // O-KPI-VIEWS funnel: a confirmed full or partial fill (the zero fill returned above). Analytics only (lib/funnel.ts).
+      trackFirstFill({ wallet: publicKey?.toBase58() ?? null, market: slabAddress, side: direction, funded: fundingMode });
       // The result line is worded from the MEASURED position change (ADL-effective before/after,
       // lib/position-change.ts), never from the request or the raw pre-trade position
       // (lib/order-result.ts). `orderHeading` (the pre-trade heading) stays request-based on

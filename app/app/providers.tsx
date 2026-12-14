@@ -10,6 +10,7 @@ import { WalletProvider } from "@/components/providers/WalletProvider";
 import { ToastProvider } from "@/hooks/useToast";
 import { ToastContainer } from "@/components/ui/Toast";
 import { LotExpLoaderBridge } from "@/components/v22/LotExpLoaderBridge";
+import { FunnelWalletTracker } from "@/components/analytics/FunnelWalletTracker";
 import dynamic from "next/dynamic";
 
 // Renders nothing; resumes this device's unfinished market registrations once the page has
@@ -28,6 +29,7 @@ export const Providers: FC<{ children: ReactNode }> = ({ children }) => {
         <ToastContainer />
         <ResumeKeeperRegistrations />
         <LotExpLoaderBridge />
+        <FunnelWalletTracker />
       </ToastProvider>
     </WalletProvider>
   );

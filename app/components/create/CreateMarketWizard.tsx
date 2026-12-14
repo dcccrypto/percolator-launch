@@ -41,6 +41,7 @@ import { LaunchProgress } from "./LaunchProgress";
 import { LEV_GUARD_MISSING_BLOCK, levGuardApplies } from "@/lib/v22/lev-guard";
 import { retryBlockedReason } from "@/lib/retry-blocked";
 import { LaunchSuccess } from "./LaunchSuccess";
+import { useMarketCreatedEvent, useWizardStartedEvent } from "@/hooks/useFunnelEvents";
 import { GrowthLaunchControls, type GrowthLaunchState } from "./GrowthLaunchControls";
 import { isDevnetV21Enabled } from "@/lib/v21/flag";
 import { V21_COPY } from "@/lib/v21/copy";
@@ -158,6 +159,9 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
   // up only `stuckSlab` here would silently fail to hand over the right keypair for an
   // older stuck slab's resume click.
   const { stuckSlab, stuckSlabs, refresh: refreshStuckSlabs } = useStuckSlabs();
+
+  // O-KPI-VIEWS funnel: wizard opened, and (below, next to isSuccess) market created. Analytics only; no effect on the launch.
+  useWizardStartedEvent(!!resumeSlabParam);
 
   // PERC-516: Persist wizard state to localStorage so form survives page refresh.
   // This fixes the "Continue button does nothing" bug — without persisted state,
@@ -1360,6 +1364,7 @@ export const CreateMarketWizard: FC<{ initialMint?: string; /** /create?resume=<
   // Earn vault / stake pool steps use the same hard-error/retry path as every
   // other step (see useCreateMarket.ts's field comment for why).
   const isSuccess = (createState.step >= 6 || createState.insuranceMintFailed) && !!createState.slabAddress;
+  useMarketCreatedEvent(createState.slabAddress, isSuccess);
 
   // Success state
   if (isSuccess) {
