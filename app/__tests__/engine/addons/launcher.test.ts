@@ -68,6 +68,11 @@ describe("class 1 (FeedRelay) plans", () => {
     expect(Number(create.data.readBigUInt64LE(12))).toBe(RELAY_CFG_SIZE);
     expect(new PublicKey(create.data.subarray(20, 52)).equals(relayProg)).toBe(true);
   });
+  it("InitRelay minFundDt = 10 (spec default) and never above maxStaleness / 2", () => {
+    const initOf = (maxStaleness: bigint) => buildLaunchPlans(newLaunchSession({ ...inputs, oracleClass: 1, maxStaleness }, creator), env)[1].instructions[1].data.readBigUInt64LE(80);
+    expect(initOf(9000n)).toBe(10n);
+    expect(initOf(6n)).toBe(3n);
+  });
   it("refuses to build without a FeedRelay program in the deployment", () => {
     expect(() => buildLaunchPlans(newLaunchSession({ ...inputs, oracleClass: 1 }, creator), { ...env, feedRelay: undefined })).toThrow(/no FeedRelay/);
   });

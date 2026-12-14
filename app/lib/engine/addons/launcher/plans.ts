@@ -9,7 +9,7 @@ import { Keypair, PublicKey, SystemProgram, TransactionInstruction } from "@sola
 import { MARKET_SIZE, ADAPTER_CFG_SIZE, adapterInit, deriveOracleAuth, deriveInsPool, insInitPool } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import { MARKET_RECORD_SIZE, ORACLE_CLASS, activate, deriveSplitPda, launchMarket, type LaunchParams, parseLauncherCfg } from "../vendor/launcher";
-import { RELAY_CFG_SIZE, SOURCE_PYTH_V2, deriveRelayPda, initRelay } from "../vendor/feedrelay";
+import { DEFAULT_MIN_FUND_DT, RELAY_CFG_SIZE, SOURCE_PYTH_V2, deriveRelayPda, initRelay, maxMinFundDt } from "../vendor/feedrelay";
 import type { AddonsContext } from "../context";
 
 /** A feed a creator can pick: read from the Toly OracleAdapter cfg of an existing market of the deployment (e2e: launcher-e2e.ts TOLY_BTC_ADP). */
@@ -39,7 +39,9 @@ export const ADAPTER_DEFAULTS = { maxFeedAge: 9000n, maxConfBps: 500n, fundingBp
 /** launcher-relay-e2e.ts: deadband 1 bps, base 0, cap 1% per 8 h; packed as base | dead<<16 | cap<<32 */
 export const RELAY_FUNDING_CFG = 0n | (100n << 16n) | (100n << 32n);
 /** InitRelay params of launcher-relay-e2e.ts mkRelayMarket (source age is the feed's own unit: seconds for Pyth) */
-export const RELAY_DEFAULTS = { maxSourceAge: 9000n, maxConfBps: 50n, ewmaAlphaBps: 0n, ewmaMaxDevBps: 500n, multBps: 10_000n, minFundDt: 0n } as const;
+export const RELAY_DEFAULTS = { maxSourceAge: 9000n, maxConfBps: 50n, ewmaAlphaBps: 0n, ewmaMaxDevBps: 500n, multBps: 10_000n } as const;
+/** FeedRelay r1: InitRelay refuses minFundDt > maxStaleness / 2; the spec default is 10 slots */
+export const relayMinFundDt = (maxStaleness: bigint): bigint => { const cap = maxMinFundDt(maxStaleness); return cap < DEFAULT_MIN_FUND_DT ? cap : DEFAULT_MIN_FUND_DT; };
 
 /** The fee split the launcher applies to every trade fee of a launched market (cfg snapshot -> record). Remainder goes to the creator. */
 export function feeSplit(cfg: Pick<LauncherCfg, "protocolBps" | "bufferBps" | "lpBps">) {
@@ -110,7 +112,7 @@ export function buildLaunchPlans(s: LaunchSession, env: LaunchEnv): [EnginePlan,
     create(adp, RELAY_CFG_SIZE, env.rent.relay, env.feedRelay!),
     // guardian = the launcher's protocolOwner (Activate refuses another one); source = the feed account Toly's own market reads
     initRelay(env.feedRelay!, { cfg: adp, percolator: env.percolator, source: i.feed.feed, guardian: env.cfg.protocolOwner, feedOrMarket: mkt,
-      params: { sourceType: SOURCE_PYTH_V2, mode: 1, feedId: i.feed.feedId, pdaBump: oracleBump, ...RELAY_DEFAULTS } }),
+      params: { sourceType: SOURCE_PYTH_V2, mode: 1, feedId: i.feed.feedId, pdaBump: oracleBump, ...RELAY_DEFAULTS, minFundDt: relayMinFundDt(i.maxStaleness) } }),
     pool,
   ] : [
     create(adp, ADAPTER_CFG_SIZE, env.rent.adapter, env.oracleAdapter),
