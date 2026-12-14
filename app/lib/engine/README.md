@@ -48,3 +48,21 @@ Today = Rust wrapper (branch feat/v22-app 48c1974f0; tags from `@percolatorct/sd
 
 See `__tests__/engine/`. Unit (run in CI): `units`, `config`, `flows`, `lean-adapter` (fixture-backed). Journey (needs the stack; skipped otherwise): `lean-journey.it.test.ts` (adapter + flows) and `lean-ui-journey.it.test.tsx` (the real `LeanJourney` component and hooks driven by clicks, wallet injected through `WalletApiContext`).
 Run: `~/leanmig/work/lean-app-it/it-stack.sh serve pnpm vitest run __tests__/engine/lean-journey.it.test.ts __tests__/engine/lean-ui-journey.it.test.tsx --testTimeout=600000 --hookTimeout=300000` (deploys the stack on a private surfpool, starts the upstream price driver, runs, tears down).
+
+## Add-on flows (O-LEAN-MIGRATE, STRAT-014): layered on the Lean adapter
+
+Add-ons are NOT part of the engine-neutral `EngineAdapter` (the Rust adapter has none): they are plain modules over `AddonsContext { conn, lean: LeanAdapter, dep }` (`lib/engine/addons/context.ts`), built by `createAddonsContext` only when the Lean engine is selected AND an add-on manifest is configured (`NEXT_PUBLIC_LEAN_ADDONS` inline JSON or `NEXT_PUBLIC_LEAN_ADDONS_URL`; public keys only; shape in `addons/deployment.ts`). A missing add-on hides its panel; nothing is faked. Unset manifest = the base Lean journey exactly as before.
+
+| add-on flow | module | on-chain program (pinned ELF) | panel |
+|---|---|---|---|
+| create a market (3 prompts: create+launch / feed + buffer pool / activate; class 1 = real funding via FeedRelay; resumable) + list launcher markets (verified, `isOurMarket`) | `addons/launcher/*` | Launcher v5 `39ac0ca2` | `CreateMarketPanel`, `LauncherMarketsTable` |
+| Earn senior / junior tranche deposit, exit request, complete / cancel | `addons/earn/tranche.ts` | EarnTranche `c5aae797` over Toly's PercolatorVault | `EarnTranchePanel` |
+| stake into a market's buffer pool (stake, request, unstake, cancel) | `addons/earn/stake.ts` | none of ours: Toly's InsuranceModule kind 1 | `StakePanel` |
+| position NFT: mint, trade through it, transfer, buyer check, close / burn | `addons/custody/*` | PositionCustody v2 `bacb2828` | `PositionNftPanel` |
+| funding rate shown from the market's real rule (relay: premium formula; else "flat" / "none") + keeper-style crank | `addons/views/funding.ts, rc.ts` | FeedRelay `2ecefa40` | `MarketLimitsPanel` |
+| v2.2 leverage limits (tier, ratchet, capacity, age gate) + trade through the RiskController | `addons/views/limits.ts, rc.ts` | RiskController v1.1 `4ebe6708` | `MarketLimitsPanel` |
+
+Clients: `addons/vendor/*.ts` are byte copies of the companions' committed TS clients at commit `0670a1a1a5e9` (`vendor/UPSTREAM.json`; `node scripts/sync-addon-clients.mjs --check`; `__tests__/engine/addons/vendor.test.ts` fails CI if one is hand-edited). Companion error bands (900-1039) are decoded by `addons/errors.ts`.
+Not integrated (their companions are being fixed by other lanes): BufferTranche (creator first-loss tranche), LongTailVault, BetaGate.
+
+Tests: unit `__tests__/engine/addons/*.test.ts(x)` run in CI. Journeys (`*.it.test.ts(x)`, skipped without a validator): `IT_LABEL=x IT_PORT=<even port> ~/leanmig/work/lean-app-it/addons-stack.sh npx vitest run __tests__/engine/addons/<file>` (private surfpool, Toly's d8dee78 stack, the five pinned companion ELFs from `lean-app-it/addons-elf/SHA256SUMS`, his price driver). Admin steps (InitLauncher, InitTranche, custody InitConfig, relay / RC markets) live in `__tests__/engine/addons/setup/*`; user steps go only through the adapter functions and flows.
