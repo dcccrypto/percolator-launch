@@ -104,7 +104,11 @@ describe.skipIf(!enabled)("lean journey through lib/engine (local surfpool + dep
     let acct = (await adapter.findAccount(user.publicKey))!;
     const btc0 = acct.positions.find((x) => x.symbol === "BTC")!;
     expect(btc0.side).toBe("short");
-    const cmd = process.env.LEAN_IT_BED_CMD;
+    // the bed's `goto` takes percentages from the deployment's INITIAL prices; a persistent (devnet) stack is not at 0%, so move
+    // BTC 1% below wherever it is now: {BTC_PCT} / {ETH_PCT} in LEAN_IT_BED_CMD are filled from the live marks.
+    const mks = await adapter.getMarkets(), initOf: Record<string, number> = { BTC: Number(process.env.LEAN_IT_BTC_INIT ?? 50000), ETH: Number(process.env.LEAN_IT_ETH_INIT ?? 1500) };
+    const pct = (sym: string, factor: number) => ((Number(mks.find((m) => m.symbol === sym)!.markPrice) / 1e6) * factor / initOf[sym] * 100 - 100).toFixed(2);
+    const cmd = process.env.LEAN_IT_BED_CMD?.replace("{BTC_PCT}", pct("BTC", 0.99)).replace("{ETH_PCT}", pct("ETH", 1));
     if (cmd) {
       for (let a = 1; ; a++) { try { execSync(cmd, { stdio: "inherit", env: process.env, timeout: 600_000 }); break; } catch (e) { if (a >= 4) throw e; await sleep(5000); } } // upstream's price driver: BTC -1.00% (adapter cranks under the core's clamp)
       // read after a RefreshLeg-free view: unsettled PnL is computed from the market's cumulative K
