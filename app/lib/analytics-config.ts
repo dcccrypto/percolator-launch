@@ -36,6 +36,10 @@ export const ANALYTICS_EVENTS = {
   WALLET_CONNECTED: "wallet_connected",
   MARKET_CREATED: "market_created",
   TRADE_CTA_CLICKED: "trade_cta_clicked",
+  // O-KPI-VIEWS funnel (lib/funnel.ts). The indexer views are the source of truth for counts; these show where users drop off.
+  WIZARD_STARTED: "wizard_started",
+  FIRST_FILL: "first_fill",
+  CONNECT_TO_FIRST_TRADE: "connect_to_first_trade",
 } as const;
 
 export type AnalyticsEvent =
