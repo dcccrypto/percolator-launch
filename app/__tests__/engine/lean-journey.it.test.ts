@@ -47,7 +47,7 @@ describe.skipIf(!enabled)("lean journey through lib/engine (local surfpool + dep
     funder = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(FUNDER!, "utf8"))));
     adapter = await createEngineAdapter(conn, JSON.parse(readFileSync(MANIFEST!, "utf8")));
     deps = { adapter, connection: conn, wallet };
-    await sendIxs(conn, funder, [SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: user.publicKey, lamports: LAMPORTS_PER_SOL })]);
+    await sendIxs(conn, funder, [SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: user.publicKey, lamports: Math.round(Number(process.env.LEAN_IT_USER_SOL ?? "1") * LAMPORTS_PER_SOL) })]);
     const info = await adapter.info();
     userToken = (await getOrCreateAssociatedTokenAccount(conn, funder, info.quoteMint, user.publicKey)).address;
     await mintTo(conn, funder, info.quoteMint, userToken, funder, 500_000_000n);

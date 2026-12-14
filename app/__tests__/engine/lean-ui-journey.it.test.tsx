@@ -39,7 +39,7 @@ describe.skipIf(!enabled)("lean UI journey (jsdom + real hooks + local validator
     conn = new Connection(RPC!, "confirmed");
     manifest = JSON.parse(readFileSync(MANIFEST!, "utf8"));
     const funder = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(FUNDER!, "utf8"))));
-    await sendIxs(conn, funder, [SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: user.publicKey, lamports: LAMPORTS_PER_SOL })]);
+    await sendIxs(conn, funder, [SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: user.publicKey, lamports: Math.round(Number(process.env.LEAN_IT_USER_SOL ?? "1") * LAMPORTS_PER_SOL) })]);
     const mint = (await import("@percolator/lean")).deploymentFromManifest(manifest).quoteMint;
     const ata = await getOrCreateAssociatedTokenAccount(conn, funder, mint, user.publicKey);
     await mintTo(conn, funder, mint, ata.address, funder, 500_000_000n);
