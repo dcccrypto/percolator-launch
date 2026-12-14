@@ -1,0 +1,215 @@
+/**
+ * LeanAdapter: EngineAdapter over @percolator/lean (Toly's Lean Core + companions).
+ *
+ * No encoder or account parser lives here: every instruction comes from `LeanClient` (which re-exports the pinned
+ * percolator-cli src/lean modules), and PnL/notional math is upstream's `unsettledPnl` / `legEffQty` / `legNotional`.
+ * This file only (a) maps Lean accounts onto the engine-neutral view types and (b) turns a Lean "market" (a symbol in
+ * the Dex) into the adapter's market id.
+ */
+import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
+import { getAssociatedTokenAddress, getMint } from "@solana/spl-token";
+import {
+  LeanClient, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
+  type LeanProgramKind, type LeanDeployment, type Market, type Portfolio, type Leg, type MktState,
+} from "@percolator/lean";
+import {
+  EngineUnsupportedError,
+  type CloseArgs, type EngineAccount, type EngineAdapter, type EngineCapabilities, type EngineInfo, type EngineMarket,
+  type EnginePlan, type EnginePosition, type EngineVault, type OpenArgs,
+} from "./types";
+
+/** transaction logs carried by a thrown error (web3.js SendTransactionError, or an Error whose `cause` chain holds one) */
+export function logsOf(e: unknown): string[] | null {
+  for (let o: unknown = e, i = 0; o && typeof o === "object" && i < 6; i++, o = (o as { cause?: unknown }).cause) {
+    const x = o as { logs?: unknown; transactionLogs?: unknown };
+    for (const v of [x.logs, x.transactionLogs]) if (Array.isArray(v) && v.length) return v.map(String);
+  }
+  return null;
+}
+
+/** Core / OracleAmm / adapter refusals a re-plan + re-send resolves: 126 oracleSameSlot, 106 oracleStale, 122 stalePortfolioLeg. */
+export const LEAN_TRANSIENT_ERRORS: readonly number[] = [126, 106, 122];
+
+const STATUS: EngineMarket["status"][] = ["active", "winddown", "resolved", "tombstoned"];
+
+const toMktState = (key: PublicKey, m: Market): MktState => ({
+  key: key.toBase58(), marketId: m.marketId, status: m.status,
+  markPrice: m.markPrice, lastOracleSlot: m.lastOracleSlot, maxStaleness: m.maxStaleness,
+  imBps: m.imBps, mmBps: m.mmBps, liqFeeBps: m.liqFeeBps, maxMoveBps: m.maxMoveBps, minMm: m.minMm, maxFrontBps: m.maxFrontBps,
+  realizedPool: m.realizedPool, insurance: m.insurance, insFronted: m.insFronted, totalPosPnl: m.totalPosPnl,
+  oiLong: m.oiLong, oiShort: m.oiShort, rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort,
+  adlLong: m.adlLong, adlShort: m.adlShort, kLong: m.kLong, kShort: m.kShort,
+  activeLegs: m.activeLegs, buffer: m.buffer, cumFronted: m.cumFronted, cumRepaid: m.cumRepaid, cumBadDebtPaid: m.cumBadDebtPaid,
+});
+
+export const LEAN_CAPABILITIES: EngineCapabilities = {
+  listMarkets: true, account: true, depositWithdraw: true, trade: true, lpVault: true,
+  createMarket: false, // waits on the launcher companion (STRAT-014 follow-up); Core CreateMarket needs the deployer's authority
+  legacyHooks: false,
+};
+
+export class LeanAdapter implements EngineAdapter {
+  readonly kind = "lean" as const;
+  readonly capabilities = LEAN_CAPABILITIES;
+  readonly client: LeanClient;
+  private infoCache: EngineInfo | null = null;
+
+  constructor(readonly conn: Connection, readonly deployment: LeanDeployment) {
+    this.client = new LeanClient(conn, deployment);
+  }
+
+  async info(): Promise<EngineInfo> {
+    if (this.infoCache) return this.infoCache;
+    const mint = await getMint(this.conn, this.deployment.quoteMint, "confirmed");
+    this.infoCache = {
+      kind: "lean", quoteMint: this.deployment.quoteMint, quoteDecimals: mint.decimals, cluster: this.deployment.cluster,
+      programs: { ...this.deployment.programs },
+    };
+    return this.infoCache;
+  }
+
+  // ------------------------------------------------------------------ reads
+  async getMarkets(): Promise<EngineMarket[]> {
+    const [ms, slot] = await Promise.all([this.client.getMarkets(), this.conn.getSlot("confirmed")]);
+    return Object.values(ms).map(({ symbol, address, market: m }) => ({
+      id: symbol, symbol, address, status: STATUS[m.status] ?? "unknown", markPrice: m.markPrice,
+      oracleAgeSlots: BigInt(slot) >= m.lastOracleSlot ? BigInt(slot) - m.lastOracleSlot : 0n, maxStalenessSlots: m.maxStaleness,
+      imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, oiLong: m.oiLong, oiShort: m.oiShort,
+    }));
+  }
+
+  private async view(address: PublicKey, p: Portfolio): Promise<EngineAccount> {
+    const states = new Map<string, { sym: string; st: MktState }>();
+    if (p.legs.length) {
+      const infos = await this.client.getMarkets();
+      for (const { symbol, address: a, market } of Object.values(infos)) states.set(a.toBase58(), { sym: symbol, st: toMktState(a, market) });
+    }
+    const positions: EnginePosition[] = [];
+    let bookedFlat = 0n;
+    for (const l of p.legs) {
+      const known = states.get(l.market.toBase58());
+      if (l.side === SIDE.FLAT || l.rawBasis === 0n) { bookedFlat += l.posPnl; continue; }
+      if (!known) continue; // a leg on a market outside this deployment: not displayable, still counted by the program
+      const leg = l as Leg;
+      const pnl = unsettledPnl(known.st, leg);
+      positions.push({
+        marketId: known.sym, symbol: known.sym, side: leg.side === SIDE.LONG ? "long" : "short",
+        size: legEffQty(known.st, leg), rawSize: leg.rawBasis, notional: legNotional(known.st, leg),
+        unsettledPnl: pnl, bookedPnl: leg.posPnl, pnl: pnl + leg.posPnl, maintenanceMargin: leg.cachedMm,
+      });
+    }
+    const pnl = positions.reduce((s, x) => s + x.pnl, 0n) + bookedFlat;
+    return {
+      address, owner: p.owner, capital: p.capital, lockedMargin: p.totalLockedMm,
+      equity: p.capital + p.totalLockedMm + pnl, totalMaintenanceMargin: p.totalMm, totalInitialMargin: p.totalIm, positions,
+    };
+  }
+
+  async getAccount(address: PublicKey): Promise<EngineAccount | null> {
+    const p = await this.client.getPortfolio(address);
+    return p ? this.view(address, p) : null;
+  }
+  async findAccount(owner: PublicKey): Promise<EngineAccount | null> {
+    const rows = await this.client.findPortfolios({ owner });
+    if (!rows.length) return null;
+    // deterministic pick: the richest portfolio (the app creates exactly one per wallet; an older empty one must not shadow it)
+    const best = rows.reduce((a, b) => (b.data.capital > a.data.capital || (b.data.capital === a.data.capital && b.data.legs.length > a.data.legs.length) ? b : a));
+    return this.view(best.address, best.data);
+  }
+  quoteTokenAccount(owner: PublicKey): Promise<PublicKey> {
+    return getAssociatedTokenAddress(this.deployment.quoteMint, owner);
+  }
+
+  // ------------------------------------------------------------------ plans
+  async planCreateAccount({ owner }: { owner: PublicKey }): Promise<EnginePlan> {
+    const kp = Keypair.generate();
+    return { label: "create account", instructions: await this.client.createPortfolio({ owner, portfolio: kp.publicKey }), signers: [kp], created: kp.publicKey };
+  }
+  async planDeposit(a: { owner: PublicKey; account: PublicKey; sourceToken: PublicKey; amount: bigint }): Promise<EnginePlan> {
+    return { label: "deposit", instructions: await this.client.deposit({ portfolio: a.account, depositor: a.owner, sourceToken: a.sourceToken, amount: a.amount }), signers: [] };
+  }
+  async planWithdraw(a: { owner: PublicKey; account: PublicKey; destToken: PublicKey; amount?: bigint }): Promise<EnginePlan> {
+    return { label: "withdraw", instructions: await this.client.withdraw({ portfolio: a.account, owner: a.owner, destToken: a.destToken, amount: a.amount }), signers: [] };
+  }
+  async planOpen(a: OpenArgs): Promise<EnginePlan> {
+    return {
+      label: `open ${a.side} ${a.marketId}`, signers: [],
+      instructions: await this.client.openPosition({ portfolio: a.account, taker: a.owner, symbol: a.marketId, side: a.side, qty: a.size, maxSlippageBps: a.maxSlippageBps }),
+    };
+  }
+  async planClose(a: CloseArgs): Promise<EnginePlan> {
+    return {
+      label: `close ${a.marketId}`, signers: [],
+      instructions: await this.client.closePosition({ portfolio: a.account, taker: a.owner, symbol: a.marketId, qty: a.size, maxSlippageBps: a.maxSlippageBps }),
+    };
+  }
+  async planRealizeFlat({ account }: { owner: PublicKey; account: PublicKey }): Promise<EnginePlan | null> {
+    const ixs = await realizeFlatLegs(this.conn, account, { percolator: this.deployment.programs.percolator });
+    return ixs.length ? { label: "settle closed legs", instructions: ixs, signers: [] } : null;
+  }
+  async planCloseAccount(a: { owner: PublicKey; account: PublicKey }): Promise<EnginePlan> {
+    return { label: "close account", instructions: this.client.closePortfolio({ portfolio: a.account, owner: a.owner, rentDestination: a.owner }), signers: [] };
+  }
+
+  // ------------------------------------------------------------------ LP vault
+  async getVault(owner?: PublicKey): Promise<EngineVault | null> {
+    if (!this.deployment.vault) return null;
+    const v = await this.client.getVault();
+    const sharePriceE6 = v.state.totalShares > 0n ? (v.nav * 1_000_000n) / v.state.totalShares : 0n;
+    let receipt: EngineVault["receipt"] = null;
+    if (owner) {
+      const rows = await this.client.getVaultReceipts({ owner });
+      const r = rows.reduce<(typeof rows)[number] | null>((best, x) => (!best || x.data.shares > best.data.shares ? x : best), null);
+      if (r) receipt = {
+        address: r.address, shares: r.data.shares, pendingWithdrawShares: r.data.pendingWithdrawShares,
+        withdrawUnlockSlot: r.data.withdrawUnlockSlot, value: (r.data.shares * sharePriceE6) / 1_000_000n,
+      };
+    }
+    return { address: v.address, nav: v.nav, totalShares: v.state.totalShares, sharePriceE6, withdrawDelaySlots: v.state.withdrawDelaySlots, receipt };
+  }
+  private async receiptOf(owner: PublicKey) {
+    const rows = await this.client.getVaultReceipts({ owner });
+    return rows.reduce<(typeof rows)[number] | null>((best, x) => (!best || x.data.shares > best.data.shares ? x : best), null);
+  }
+  async planVaultDeposit(a: { owner: PublicKey; sourceToken: PublicKey; amount: bigint; minSharesOut?: bigint }): Promise<EnginePlan> {
+    const existing = await this.receiptOf(a.owner);
+    const fresh = existing ? null : Keypair.generate();
+    const receipt = existing ? existing.address : fresh!.publicKey;
+    return {
+      label: "deposit to LP vault", signers: fresh ? [fresh] : [], created: fresh?.publicKey,
+      instructions: await this.client.vaultDeposit({ owner: a.owner, receipt, freshReceipt: !existing, sourceToken: a.sourceToken, amount: a.amount, minSharesOut: a.minSharesOut ?? 1n }),
+    };
+  }
+  async planVaultRequestWithdraw(a: { owner: PublicKey; shares?: bigint }): Promise<EnginePlan> {
+    const r = await this.receiptOf(a.owner);
+    if (!r) throw new Error("no LP vault position for this wallet");
+    return { label: "request LP withdrawal", signers: [], instructions: await this.client.vaultRequestWithdraw({ owner: a.owner, receipt: r.address, shares: a.shares ?? r.data.shares }) };
+  }
+  async planVaultWithdraw(a: { owner: PublicKey; destToken: PublicKey; shares?: bigint }): Promise<EnginePlan> {
+    const r = await this.receiptOf(a.owner);
+    if (!r) throw new Error("no LP vault position for this wallet");
+    const burn = a.shares ?? r.data.pendingWithdrawShares;
+    if (burn <= 0n) throw new Error("no queued LP withdrawal: request one first");
+    return { label: "withdraw from LP vault", signers: [], instructions: await this.client.vaultWithdraw({ owner: a.owner, receipt: r.address, destToken: a.destToken, burnShares: burn }) };
+  }
+  async planVaultCancelWithdraw(a: { owner: PublicKey }): Promise<EnginePlan> {
+    const r = await this.receiptOf(a.owner);
+    if (!r) throw new Error("no LP vault position for this wallet");
+    return { label: "cancel LP withdrawal", signers: [], instructions: this.client.vaultCancelWithdraw({ owner: a.owner, receipt: r.address }) };
+  }
+
+  isTransientError(code: number | null): boolean { return code !== null && LEAN_TRANSIENT_ERRORS.includes(code); }
+  describeError(code: number): string { return leanErrorName(code); }
+  explainError(e: unknown): string {
+    const p = this.deployment.programs;
+    const kinds: Record<string, LeanProgramKind> = {
+      [p.percolator.toBase58()]: "core", [p.oracleAdapter.toBase58()]: "adapter", [p.rewardModule.toBase58()]: "reward",
+      [p.insuranceModule.toBase58()]: "insurance", [p.oracleAmmMatcher.toBase58()]: "matcher", [p.percolatorVault.toBase58()]: "vault",
+    };
+    return explainLeanError(kinds, logsOf(e), e).line;
+  }
+}
+
+/** the signing keys a plan needs beyond the wallet (fresh accounts): sanity check used by the sender */
+export const planSignerKeys = (p: EnginePlan): PublicKey[] => signersOf(p.instructions);
+export { EngineUnsupportedError };

@@ -1,0 +1,70 @@
+// @vitest-environment node
+/** LeanAdapter reads over a real captured chain state (GREEN local e2e snapshot "opened"): maps Lean accounts to the engine-neutral views. */
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { deploymentFromManifest } from "@percolator/lean";
+import { LeanAdapter } from "@/lib/engine/lean";
+import { FixtureConnection, loadFixture } from "./helpers/fixture-connection";
+
+const deployment = deploymentFromManifest(JSON.parse(readFileSync(join(__dirname, "fixtures", "manifest.public.json"), "utf8")));
+const fx = loadFixture("opened");
+const adapter = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment);
+
+describe("LeanAdapter (fixture-backed)", () => {
+  it("declares what Lean supports today and what waits on the launcher companion", () => {
+    expect(adapter.capabilities).toEqual({ listMarkets: true, account: true, depositWithdraw: true, trade: true, lpVault: true, createMarket: false, legacyHooks: false });
+  });
+  it("getMarkets: BTC + ETH, active, positive mark, oracle age relative to the fixture slot", async () => {
+    const ms = await adapter.getMarkets();
+    expect(ms.map((m) => m.symbol).sort()).toEqual(["BTC", "ETH"]);
+    for (const m of ms) { expect(m.status).toBe("active"); expect(m.markPrice).toBeGreaterThan(0n); expect(m.address.toBase58()).toBe(deployment.markets[m.symbol].market.toBase58()); expect(m.oracleAgeSlots).not.toBeNull(); }
+  });
+  it("account views carry side, size, notional and PnL consistent with the leg and the market's K", async () => {
+    const rows = await adapter.client.findPortfolios();
+    const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && adapter.client.symbolOf(l.market) === "ETH"))!;
+    const acct = (await adapter.findAccount(holder.data.owner))!;
+    expect(acct.address.toBase58()).toBe(holder.address.toBase58());
+    expect(acct.capital).toBe(holder.data.capital);
+    const eth = acct.positions.find((p) => p.symbol === "ETH")!;
+    expect(eth.side).toBe("long");
+    expect(eth.rawSize).toBeGreaterThan(0n);
+    expect(eth.size).toBeGreaterThan(0n);
+    const mark = (await adapter.getMarkets()).find((m) => m.symbol === "ETH")!.markPrice;
+    expect(eth.notional).toBeGreaterThan((eth.size * mark) / 1_000_000n - 2n); // ceil of size*mark/POS_SCALE
+    expect(eth.notional).toBeLessThanOrEqual((eth.size * mark) / 1_000_000n + 1n);
+    expect(eth.pnl).toBe(eth.unsettledPnl + eth.bookedPnl);
+    expect(acct.equity).toBe(acct.capital + acct.lockedMargin + acct.positions.reduce((s, p) => s + p.pnl, 0n));
+  });
+  it("a missing account and a stranger's wallet are null; an address that is not a portfolio is refused, not mis-read", async () => {
+    const { Keypair } = await import("@solana/web3.js");
+    expect(await adapter.getAccount(Keypair.generate().publicKey)).toBeNull();
+    expect(await adapter.findAccount(Keypair.generate().publicKey)).toBeNull();
+    await expect(adapter.getAccount(deployment.dex)).rejects.toThrow(/Portfolio: bad size/);
+  });
+  it("getVault: NAV and share price from the vault's own portfolio; a stranger has no receipt", async () => {
+    const { Keypair } = await import("@solana/web3.js");
+    const v = (await adapter.getVault(Keypair.generate().publicKey))!;
+    expect(v.nav).toBeGreaterThan(0n);
+    expect(v.totalShares).toBeGreaterThan(0n);
+    expect(v.sharePriceE6).toBe((v.nav * 1_000_000n) / v.totalShares);
+    expect(v.receipt).toBeNull();
+  });
+  it("plans: a fresh account's key signs (create), deposit needs no extra signer, transient errors are exactly 106/122/126", async () => {
+    const { Keypair } = await import("@solana/web3.js");
+    const owner = Keypair.generate().publicKey;
+    const create = await adapter.planCreateAccount({ owner });
+    expect(create.signers).toHaveLength(1);
+    expect(create.created!.equals(create.signers[0].publicKey)).toBe(true);
+    const dep = await adapter.planDeposit({ owner, account: create.created!, sourceToken: await adapter.quoteTokenAccount(owner), amount: 1_000_000n });
+    expect(dep.signers).toHaveLength(0);
+    expect([106, 122, 126, 107, 501, null].map((c) => adapter.isTransientError(c))).toEqual([true, true, true, false, false, false]);
+  });
+  it("explainError decodes by the program that raised it: vault 501 is the lockup, not the insurance module's code", () => {
+    const vault = deployment.programs.percolatorVault.toBase58();
+    const logs = [`Program ${vault} invoke [1]`, `Program ${vault} failed: custom program error: 0x1f5`];
+    const line = adapter.explainError({ message: "tx failed", logs });
+    expect(line).toMatch(/vault/i);
+    expect(line).not.toMatch(/ins\.dexMismatch/);
+  });
+});

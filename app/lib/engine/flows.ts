@@ -1,0 +1,148 @@
+/**
+ * Engine-agnostic user flows: written against EngineAdapter only (never against Lean or Rust types), so the same
+ * code drives whichever adapter is active. Each flow plans, signs through the app wallet (sendPlan) and re-reads
+ * chain state; none keeps local state of its own.
+ */
+import type { Connection, PublicKey } from "@solana/web3.js";
+import type { WalletLike } from "@/lib/tx";
+import type { EngineAccount, EngineAdapter, EnginePlan, Side } from "./types";
+import { sendWithRetry, sendPlan } from "./send";
+
+export const POS_SCALE = 1_000_000n;
+
+export interface FlowDeps {
+  adapter: EngineAdapter;
+  connection: Connection;
+  /** connected wallet; `publicKey` is required, signing goes through sendTx */
+  wallet: WalletLike & { publicKey: PublicKey };
+  onStatus?: (message: string) => void;
+  sender?: typeof sendPlan;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const say = (d: FlowDeps, m: string) => d.onStatus?.(m);
+const run = (d: FlowDeps, label: string, plan: () => Promise<EnginePlan>) => {
+  say(d, label);
+  return sendWithRetry({ adapter: d.adapter, connection: d.connection, wallet: d.wallet, plan, sender: d.sender, sleep: d.sleep });
+};
+const merge = (label: string, ...ps: EnginePlan[]): EnginePlan => ({
+  label, instructions: ps.flatMap((p) => p.instructions), signers: ps.flatMap((p) => p.signers), created: ps.find((p) => p.created)?.created,
+});
+
+/** base-asset size (POS_SCALE units) worth `quoteAtoms` of notional at `markPrice` (quote atoms per whole base unit) */
+export const sizeForNotional = (quoteAtoms: bigint, markPrice: bigint): bigint => (markPrice > 0n ? (quoteAtoms * POS_SCALE) / markPrice : 0n);
+
+export const signedSize = (acct: EngineAccount | null, marketId: string): bigint => {
+  const p = acct?.positions.find((x) => x.marketId === marketId);
+  return !p ? 0n : p.side === "long" ? p.size : -p.size;
+};
+
+export interface DepositResult { account: PublicKey; signature: string; created: boolean }
+
+/** Deposit into the wallet's trading account; creates the account in the SAME transaction when it has none (one wallet prompt). */
+export async function depositFlow(d: FlowDeps, amount: bigint): Promise<DepositResult> {
+  if (amount <= 0n) throw new Error("deposit amount must be > 0");
+  const owner = d.wallet.publicKey;
+  const existing = await d.adapter.findAccount(owner);
+  const source = await d.adapter.quoteTokenAccount(owner);
+  if (existing) {
+    const { signature } = await run(d, "Depositing…", () => d.adapter.planDeposit({ owner, account: existing.address, sourceToken: source, amount }));
+    return { account: existing.address, signature, created: false };
+  }
+  const { signature, plan } = await run(d, "Creating your account and depositing…", async () => {
+    const create = await d.adapter.planCreateAccount({ owner });
+    const dep = await d.adapter.planDeposit({ owner, account: create.created!, sourceToken: source, amount });
+    return merge("create account + deposit", create, dep);
+  });
+  return { account: plan.created!, signature, created: true };
+}
+
+export interface OpenResult { signatures: string[]; filled: bigint; wanted: bigint; account: EngineAccount }
+
+/**
+ * Open (or add to) a position of `size` POS_SCALE units. The matcher clamps each fill, so this loops: plan one fill ->
+ * send -> read the account -> repeat until >= `tolerancePct`% of the wanted change is filled. Stops with an error if a
+ * fill lands but the position does not move (nothing is retried blindly).
+ */
+export async function openFlow(d: FlowDeps, a: { marketId: string; side: Side; size: bigint; maxSlippageBps?: bigint; tolerancePct?: bigint; maxFills?: number }): Promise<OpenResult> {
+  if (a.size <= 0n) throw new Error("size must be > 0");
+  const owner = d.wallet.publicKey;
+  let acct = await d.adapter.findAccount(owner);
+  if (!acct) throw new Error("no trading account: deposit first");
+  const dir = a.side === "long" ? 1n : -1n, start = signedSize(acct, a.marketId), target = start + dir * a.size;
+  const tol = a.tolerancePct ?? 97n, signatures: string[] = [];
+  let stalls = 0;
+  for (let i = 0; i < (a.maxFills ?? 16); i++) {
+    const have = signedSize(acct, a.marketId), left = (target - have) * dir;
+    if (left <= 0n || ((have - start) * dir * 100n >= a.size * tol)) break;
+    const { signature } = await run(d, `Opening ${a.side} ${a.marketId} (fill ${i + 1})…`, () => d.adapter.planOpen({ owner, account: acct!.address, marketId: a.marketId, side: a.side, size: left, maxSlippageBps: a.maxSlippageBps }));
+    signatures.push(signature);
+    acct = (await d.adapter.getAccount(acct.address))!;
+    stalls = signedSize(acct, a.marketId) === have ? stalls + 1 : 0;
+    if (stalls >= 2) throw new Error(`position on ${a.marketId} did not move after ${stalls} landed fills`);
+  }
+  return { signatures, filled: (signedSize(acct, a.marketId) - start) * dir, wanted: a.size, account: acct };
+}
+
+/** Close the whole position on a market (several fills if the matcher clamps), then settle any flat-leg PnL so the capital is withdrawable. */
+export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageBps?: bigint; maxFills?: number }): Promise<{ signatures: string[]; account: EngineAccount }> {
+  const owner = d.wallet.publicKey;
+  let acct = await d.adapter.findAccount(owner);
+  if (!acct) throw new Error("no trading account");
+  const signatures: string[] = [];
+  for (let i = 0; i < (a.maxFills ?? 16); i++) {
+    const held = acct.positions.find((p) => p.marketId === a.marketId && p.rawSize > 0n);
+    if (!held) break;
+    const { signature } = await run(d, `Closing ${a.marketId} (fill ${i + 1})…`, () => d.adapter.planClose({ owner, account: acct!.address, marketId: a.marketId, maxSlippageBps: a.maxSlippageBps }));
+    signatures.push(signature);
+    acct = (await d.adapter.getAccount(acct.address))!;
+    if (acct.positions.find((p) => p.marketId === a.marketId && p.rawSize >= held.rawSize)) throw new Error(`close on ${a.marketId} did not reduce the position`);
+  }
+  if (acct.positions.some((p) => p.marketId === a.marketId)) throw new Error(`${a.marketId} is still open after ${a.maxFills ?? 16} fills`);
+  const settle = await d.adapter.planRealizeFlat({ owner, account: acct.address });
+  if (settle) {
+    const { signature } = await run(d, "Settling closed position…", async () => (await d.adapter.planRealizeFlat({ owner, account: acct!.address })) ?? settle);
+    signatures.push(signature);
+  }
+  return { signatures, account: (await d.adapter.getAccount(acct.address))! };
+}
+
+/** Withdraw `amount` (default: everything free) to the wallet's quote token account. */
+export async function withdrawFlow(d: FlowDeps, amount?: bigint): Promise<{ signature: string; account: EngineAccount }> {
+  const owner = d.wallet.publicKey;
+  const acct = await d.adapter.findAccount(owner);
+  if (!acct) throw new Error("no trading account");
+  const dest = await d.adapter.quoteTokenAccount(owner);
+  const settle = await d.adapter.planRealizeFlat({ owner, account: acct.address });
+  if (settle) await run(d, "Settling closed position…", async () => (await d.adapter.planRealizeFlat({ owner, account: acct.address })) ?? settle);
+  const { signature } = await run(d, "Withdrawing…", () => d.adapter.planWithdraw({ owner, account: acct.address, destToken: dest, amount }));
+  return { signature, account: (await d.adapter.getAccount(acct.address))! };
+}
+
+export async function closeAccountFlow(d: FlowDeps): Promise<{ signature: string }> {
+  const owner = d.wallet.publicKey;
+  const acct = await d.adapter.findAccount(owner);
+  if (!acct) throw new Error("no trading account");
+  if (acct.capital > 0n || acct.positions.length) throw new Error("withdraw everything and close all positions first");
+  const { signature } = await run(d, "Closing account…", () => d.adapter.planCloseAccount({ owner, account: acct.address }));
+  return { signature };
+}
+
+// ---------------------------------------------------------------- LP vault
+export async function vaultDepositFlow(d: FlowDeps, amount: bigint): Promise<{ signature: string }> {
+  const owner = d.wallet.publicKey;
+  const source = await d.adapter.quoteTokenAccount(owner);
+  const { signature } = await run(d, "Depositing to the LP vault…", () => d.adapter.planVaultDeposit({ owner, sourceToken: source, amount }));
+  return { signature };
+}
+export async function vaultRequestWithdrawFlow(d: FlowDeps, shares?: bigint): Promise<{ signature: string }> {
+  const owner = d.wallet.publicKey;
+  const { signature } = await run(d, "Requesting LP withdrawal…", () => d.adapter.planVaultRequestWithdraw({ owner, shares }));
+  return { signature };
+}
+export async function vaultWithdrawFlow(d: FlowDeps, shares?: bigint): Promise<{ signature: string }> {
+  const owner = d.wallet.publicKey;
+  const dest = await d.adapter.quoteTokenAccount(owner);
+  const { signature } = await run(d, "Withdrawing from the LP vault…", () => d.adapter.planVaultWithdraw({ owner, destToken: dest, shares }));
+  return { signature };
+}
