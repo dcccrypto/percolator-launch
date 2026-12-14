@@ -1,4 +1,4 @@
-// VENDORED from dcccrypto companions @ 0670a1a1a5e9 (client/custody.ts). Do not edit: re-run scripts/sync-addon-clients.mjs.
+// VENDORED from dcccrypto companions @ 11512900dce8 (client/custody.ts). Do not edit: re-run scripts/sync-addon-clients.mjs.
 // Only changes vs source: percolator-cli import paths -> "@percolator/lean"; Buffer BigInt read/write -> readU64LE/writeU64LE (browser-safe, ../u64). See UPSTREAM.json.
 /**
  * Client for Companions.PositionCustody (position_custody.so): instruction builders + record parser.
@@ -23,7 +23,7 @@ const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA
 export const MAX_TRAILING = 8;
 export const CERR = {
   progMismatch: 980, dexMismatch: 981, notHolder: 982, badMint: 983, badPda: 984, pflMismatch: 985, badTokenAcct: 986,
-  badParams: 987, badSide: 988, birthMismatch: 989, mintMismatch: 990, badCfg: 991, notUpgradeAuth: 992,
+  badParams: 987, badSide: 988, birthMismatch: 989, mintMismatch: 990, badCfg: 991, notUpgradeAuth: 992, guardFailed: 993,
 } as const;
 export const SIDE = { CUSTODY_LONG: 0, CUSTODY_SHORT: 1 } as const;
 
@@ -83,14 +83,58 @@ export function initConfig(program: PublicKey, a: { authority: PublicKey; percol
   });
 }
 
-/** v2 Op 7 Transfer: the only way the NFT changes hands (its token account is frozen). Clears the portfolio's Core
+/** v3 Op 7 buyer guard (council lean-custody-r2 finding 1): the holder's Transfer fails on chain unless the portfolio still has
+ *  `capital >= minCapital`, `totalIm <= maxTotalIm` and active leg slots `<= maxLegs` when the instruction runs. The seller signs
+ *  Op 7, so the buyer reads these bytes in the sale transaction (`parseTransferGuard`) before co-signing the payment. */
+export interface TransferGuard { minCapital: bigint; maxTotalIm: bigint; maxLegs: number }
+export const TRANSFER_GUARD_LEN = 18;
+export function encodeTransfer(guard?: TransferGuard): Buffer {
+  if (!guard) return Buffer.from([7]);
+  if (guard.maxLegs < 0 || guard.maxLegs > 8) throw new Error("transfer guard: maxLegs must be 0..8");
+  return Buffer.concat([Buffer.from([7]), u64(guard.minCapital), u64(guard.maxTotalIm), Buffer.from([guard.maxLegs])]);
+}
+/** The guard inside Op 7 instruction data, or null for the unguarded `[7]`. Throws on any other shape (the program refuses it with 987). */
+export function parseTransferGuard(data: Buffer): TransferGuard | null {
+  if (data[0] !== 7) throw new Error("not a custody Transfer instruction");
+  if (data.length === 1) return null;
+  if (data.length !== TRANSFER_GUARD_LEN) throw new Error(`Transfer data must be 1 or ${TRANSFER_GUARD_LEN} bytes, got ${data.length}`);
+  return { minCapital: readU64LE(data, 1), maxTotalIm: readU64LE(data, 9), maxLegs: data[17] };
+}
+/** Buyer: is this Transfer instruction (built by the seller) safe to co-sign for the state I verified and agreed to? Returns the problems. */
+export function checkSaleTransfer(data: Buffer, expect: { minCapital: bigint; maxTotalIm: bigint; maxLegs: number }): string[] {
+  let g: TransferGuard | null; try { g = parseTransferGuard(data); } catch (e: any) { return [String(e.message ?? e)]; }
+  if (!g) return ["Transfer carries no guard: the seller can change the position before it lands"];
+  const bad: string[] = [];
+  if (g.minCapital < expect.minCapital) bad.push(`guard minCapital ${g.minCapital} < agreed ${expect.minCapital}`);
+  if (g.maxTotalIm > expect.maxTotalIm) bad.push(`guard maxTotalIm ${g.maxTotalIm} > agreed ${expect.maxTotalIm}`);
+  if (g.maxLegs > expect.maxLegs) bad.push(`guard maxLegs ${g.maxLegs} > agreed ${expect.maxLegs}`);
+  return bad;
+}
+
+/** v2/v3 Op 7 Transfer: the only way the NFT changes hands (its token account is frozen). Clears the portfolio's Core
  *  matcher binding, moves the NFT to `destTok` (a fresh token account of the NFT mint: amount 0, not frozen, no delegate,
- *  no close authority; any owner) and freezes it there. */
-export function transfer(program: PublicKey, h: Holder, a: { portfolio: PublicKey; nftMint: PublicKey; destTok: PublicKey; tokenProgram?: PublicKey }) {
+ *  no close authority) and freezes it there. v3: `destOwner` is `destTok`'s token owner and MUST SIGN this transaction (so
+ *  the NFT is never sent to a key nobody holds, e.g. the custody PDA); it must be a different account from the holder and
+ *  from every other account of the instruction. `guard` is the optional buyer guard (see `TransferGuard`). */
+export function transfer(program: PublicKey, h: Holder, a: { portfolio: PublicKey; nftMint: PublicKey; destTok: PublicKey; destOwner: PublicKey;
+    destOwnerSigns?: boolean; tokenProgram?: PublicKey; guard?: TransferGuard }) {
   return new TransactionInstruction({
-    programId: program, data: Buffer.from([7]),
-    keys: [...prefix(h, { tokWritable: true }), w(a.portfolio), r(a.nftMint), w(a.destTok), r(a.tokenProgram ?? TOKEN_PROGRAM)],
+    programId: program, data: encodeTransfer(a.guard),
+    keys: [...prefix(h, { tokWritable: true }), w(a.portfolio), r(a.nftMint), w(a.destTok), r(a.tokenProgram ?? TOKEN_PROGRAM), r(a.destOwner, a.destOwnerSigns ?? true)],
   });
+}
+
+/** active leg slots of a Core portfolio account (976 B: 144 B header + 8 x 104 B legs, `active` is the first byte of a leg) */
+export const activeLegs = (d: Buffer): number => { let n = 0; for (let i = 0; i < 8; i++) if (d.length >= 144 + 104 * (i + 1) && d[144 + 104 * i] !== 0) n++; return n; };
+/** The Core-side state a buyer pays for: portfolio capital @88, totalIm @104 and the number of active leg slots (Core never maintains the header legCount byte). */
+export async function readPositionState(conn: Connection, program: PublicKey, rec: PublicKey): Promise<{ capital: bigint; totalIm: bigint; legCount: number }> {
+  const ri = await conn.getAccountInfo(rec, "confirmed");
+  if (!ri || !ri.owner.equals(program)) throw new Error("record is not owned by the custody program");
+  const cr = parseCustodyRec(ri.data as Buffer);
+  const pi = await conn.getAccountInfo(cr.portfolio, "confirmed");
+  if (!pi || pi.data.length < 144) throw new Error("portfolio account missing");
+  const d = pi.data as Buffer;
+  return { capital: readU64LE(d, 88), totalIm: readU64LE(d, 104), legCount: activeLegs(d) };
 }
 
 /** Buyer-side check before paying for a position NFT (council lean-custody-r1 finding 2). Returns the problems found
@@ -99,7 +143,7 @@ export function transfer(program: PublicKey, h: Holder, a: { portfolio: PublicKe
  *  with NO matcher binding; the NFT mint is supply 1, no mint authority, freeze authority = custody PDA; and the
  *  seller's token account (if given) holds it frozen. */
 export async function verifyPosition(conn: Connection, program: PublicKey, rec: PublicKey,
-    expect: { percolator: PublicKey; dex: PublicKey; sellerTok?: PublicKey }): Promise<string[]> {
+    expect: { percolator: PublicKey; dex: PublicKey; sellerTok?: PublicKey; minCapital?: bigint; maxTotalIm?: bigint; maxLegs?: number }): Promise<string[]> {
   const bad: string[] = [];
   const ri = await conn.getAccountInfo(rec, "confirmed");
   if (!ri || !ri.owner.equals(program)) return ["record is not owned by the custody program"];
@@ -116,7 +160,12 @@ export async function verifyPosition(conn: Connection, program: PublicKey, rec: 
   else { const d = pi.data as Buffer;
     if (!new PublicKey(d.subarray(24, 56)).equals(cr.dex)) bad.push("portfolio Dex differs");
     if (!new PublicKey(d.subarray(56, 88)).equals(pda)) bad.push("portfolio owner is not the custody PDA");
-    if (!d.subarray(112, 144).every((x) => x === 0)) bad.push("portfolio has a matcher binding (an LP matcher can trade it)"); }
+    if (!d.subarray(112, 144).every((x) => x === 0)) bad.push("portfolio has a matcher binding (an LP matcher can trade it)");
+    // v3: the state the buyer pays for (capital / margin / legs); pair it with a Transfer guard (`checkSaleTransfer`), because a
+    // seller can still change the position between this check and the sale landing unless Op 7 enforces it on chain.
+    if (expect.minCapital !== undefined && readU64LE(d, 88) < expect.minCapital) bad.push(`portfolio capital ${readU64LE(d, 88)} < expected ${expect.minCapital}`);
+    if (expect.maxTotalIm !== undefined && readU64LE(d, 104) > expect.maxTotalIm) bad.push(`portfolio totalIm ${readU64LE(d, 104)} > expected ${expect.maxTotalIm}`);
+    if (expect.maxLegs !== undefined && activeLegs(d) > expect.maxLegs) bad.push(`portfolio active legs ${activeLegs(d)} > expected ${expect.maxLegs}`); }
   const mi = await conn.getAccountInfo(cr.nftMint, "confirmed");
   if (!mi || !mi.owner.equals(TOKEN_PROGRAM) || mi.data.length !== 82) bad.push("NFT mint is not a classic SPL mint");
   else { const m = mi.data as Buffer;

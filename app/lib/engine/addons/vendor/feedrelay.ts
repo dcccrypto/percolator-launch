@@ -1,4 +1,4 @@
-// VENDORED from dcccrypto companions @ 0670a1a1a5e9 (client/feedrelay.ts). Do not edit: re-run scripts/sync-addon-clients.mjs.
+// VENDORED from dcccrypto companions @ 76d671fd6812 (client/feedrelay.ts). Do not edit: re-run scripts/sync-addon-clients.mjs.
 // Only changes vs source: percolator-cli import paths -> "@percolator/lean"; Buffer BigInt read/write -> readU64LE/writeU64LE (browser-safe, ../u64). See UPSTREAM.json.
 /**
  * Client for Companions.FeedRelay (percolator_feed_relay.so): instruction builders + account parsers.
@@ -11,6 +11,12 @@ const w = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSig
 const r = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable: false });
 
 export const RELAY_CFG_SIZE = 352;
+/** Spec default for `minFundDt` (slots between price-unchanged cranks). InitRelay (mode 1) refuses `minFundDt > maxStaleness / 2` (council lean-feedrelay-r1 #2). */
+export const DEFAULT_MIN_FUND_DT = 10n;
+/** Largest `minFundDt` InitRelay accepts for a Core market with this `maxStaleness` (so a flat source can always be kept fresh). */
+export const maxMinFundDt = (maxStaleness: bigint): bigint => maxStaleness / 2n;
+/** Funding carry denominator: `POS_SCALE * SLOTS_PER_8H` (Core units); `fundCarry` is always < this. */
+export const FUND_CARRY_DEN = 1_000_000n * 72_000n;
 export const FEED_SIZE = 32;
 export const RELAY_SEED = Buffer.from("frly");
 export const SOURCE_PYTH_V2 = 1;
@@ -48,7 +54,7 @@ export function initRelay(rp: PublicKey, a: {
   writeU64LE(d, p.ewmaAlphaBps ?? 0n, 56);
   writeU64LE(d, p.ewmaMaxDevBps ?? 0n, 64);
   writeU64LE(d, p.multBps ?? 0n, 72);
-  writeU64LE(d, p.minFundDt ?? 0n, 80);
+  writeU64LE(d, p.minFundDt ?? DEFAULT_MIN_FUND_DT, 80);
   return new TransactionInstruction({ programId: rp,
     keys: [w(a.cfg, true), r(a.percolator), r(a.source), r(a.guardian), w(a.feedOrMarket, p.mode === 0)], data: d });
 }
@@ -77,7 +83,9 @@ export function parseRelayCfg(b: Buffer) {
     sourceAccount: pk(b, 72), sourceOwner: pk(b, 104), sourceFeedId: b.subarray(136, 168), guardian: pk(b, 168),
     maxSourceAge: u64(b, 200), maxConfBps: u64(b, 208), lastPushSlot: u64(b, 216), pushCount: u64(b, 224),
     market: pk(b, 232), marketId: u64(b, 264), pdaBump: b[272], ewmaAlphaBps: u64(b, 280), ewmaMaxDevBps: u64(b, 288),
-    ewmaPrice: u64(b, 296), multBps: u64(b, 304), minFundDt: u64(b, 312), crankCount: u64(b, 320), cumFundE6: u64(b, 328) };
+    ewmaPrice: u64(b, 296), multBps: u64(b, 304), minFundDt: u64(b, 312), crankCount: u64(b, 320), cumFundE6: u64(b, 328),
+    /** mode 1: unpaid funding numerator in 1/FUND_CARRY_DEN units (always < FUND_CARRY_DEN) and its direction (0 = longs pay). */
+    fundCarry: u64(b, 336), carrySign: b[344] };
 }
 /** Toly's Custom FEED (OracleAdapter.lean FeedOff): magic "FEED"@0, price@8, conf@16, publishSlot@24. */
 export function parseFeed(b: Buffer) {

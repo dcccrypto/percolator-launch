@@ -2,18 +2,27 @@
 // Vendors the companion TypeScript clients (~/leanmig/companions, local git) into lib/engine/addons/vendor at a PINNED commit.
 // Source = `git show <sha>:<path>` (committed bytes only, never the working tree). The ONLY edit is the import path of
 // percolator-cli's src/lean modules -> "@percolator/lean" (which re-exports them flat) and Buffer BigInt calls -> browser-safe helpers. Records sha256 of source and output.
-// usage: node scripts/sync-addon-clients.mjs [--check] [--repo ~/leanmig/companions] [--sha <commit>]
+// usage: node scripts/sync-addon-clients.mjs [--check] [--repo ~/leanmig/companions]
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
-const PINNED = "0670a1a1a5e949c2a36b2ff1f6bb37134df280cb"; // companions HEAD at sync time (14 Dec 2026)
+// Per-client pins (companions commit at which each client file is the LATEST COMMITTED version we integrate against). Re-pin a client
+// only together with the matching ELF in ~/leanmig/work/lean-app-it/addons-elf*/SHA256SUMS and a green journey run.
+const PINS = {
+  "launcher.ts": "0670a1a1a5e949c2a36b2ff1f6bb37134df280cb", // v5 (v6 not committed yet)
+  "tranche.ts": "0670a1a1a5e949c2a36b2ff1f6bb37134df280cb", // @954530b (v2 not committed yet)
+  "stake.ts": "0670a1a1a5e949c2a36b2ff1f6bb37134df280cb",
+  "custody.ts": "1151290", // v3
+  "feedrelay.ts": "76d671f", // r1 fixes
+  "risk.ts": "9284554", // v2
+};
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const repo = opt("--repo", path.join(os.homedir(), "leanmig/companions"));
-const sha = opt("--sha", PINNED);
+const fullSha = (c) => execFileSync("git", ["-C", repo, "rev-parse", c], { encoding: "utf8" }).trim();
 const check = args.includes("--check");
 const outDir = path.join(path.dirname(new URL(import.meta.url).pathname), "../lib/engine/addons/vendor");
 const FILES = {
@@ -51,19 +60,20 @@ function browserSafeU64(src) {
   lines.splice(at, 0, imp.trimEnd()); return lines.join("\n");
 }
 const rewrite = (s) => browserSafeU64(s.replace(/from "(?:\.\.\/)+work\/percolator-cli-local\/src\/lean\/[a-z-]+\.js"/g, 'from "@percolator/lean"'));
-const HEADER = (src) => `// VENDORED from dcccrypto companions @ ${sha.slice(0, 12)} (${src}). Do not edit: re-run scripts/sync-addon-clients.mjs.\n// Only changes vs source: percolator-cli import paths -> "@percolator/lean"; Buffer BigInt read/write -> readU64LE/writeU64LE (browser-safe, ../u64). See UPSTREAM.json.\n`;
-const manifest = { companionsSha: sha, repo: "~/leanmig/companions (local git)", files: {} };
+const HEADER = (src, sha) => `// VENDORED from dcccrypto companions @ ${sha.slice(0, 12)} (${src}). Do not edit: re-run scripts/sync-addon-clients.mjs.\n// Only changes vs source: percolator-cli import paths -> "@percolator/lean"; Buffer BigInt read/write -> readU64LE/writeU64LE (browser-safe, ../u64). See UPSTREAM.json.\n`;
+const manifest = { repo: "~/leanmig/companions (local git)", files: {} };
 let bad = 0;
 for (const [name, src] of Object.entries(FILES)) {
+  const sha = fullSha(PINS[name]);
   const source = execFileSync("git", ["-C", repo, "show", `${sha}:${src}`], { maxBuffer: 1 << 24 });
   let text = rewrite(source.toString("utf8"));
   // merge duplicate "@percolator/lean" import statements is unnecessary; TS accepts several.
-  const out = HEADER(src) + text;
-  manifest.files[name] = { source: src, sourceSha256: h(source), outputSha256: h(out) };
+  const out = HEADER(src, sha) + text;
+  manifest.files[name] = { source: src, commit: sha, sourceSha256: h(source), outputSha256: h(out) };
   const dest = path.join(outDir, name);
   if (check) { const cur = fs.existsSync(dest) ? fs.readFileSync(dest, "utf8") : null; if (cur !== out) { console.error(`DRIFT ${name}`); bad++; } }
   else { fs.mkdirSync(outDir, { recursive: true }); fs.writeFileSync(dest, out); }
 }
 if (check) { const cur = JSON.parse(fs.readFileSync(path.join(outDir, "UPSTREAM.json"), "utf8")); if (JSON.stringify(cur) !== JSON.stringify(manifest)) { console.error("DRIFT UPSTREAM.json"); bad++; } console.log(bad ? `FAIL ${bad}` : "vendored addon clients match the pin"); process.exit(bad ? 1 : 0); }
 fs.writeFileSync(path.join(outDir, "UPSTREAM.json"), JSON.stringify(manifest, null, 2) + "\n");
-console.log(`synced ${Object.keys(FILES).length} clients @ ${sha.slice(0, 12)}`);
+console.log(`synced ${Object.keys(FILES).length} clients: ` + Object.entries(manifest.files).map(([n, f]) => `${n}@${f.commit.slice(0, 8)}`).join(" "));
