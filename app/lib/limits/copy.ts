@@ -73,6 +73,8 @@ export const COPY = {
   withdrawIlliquid: (max: string) =>
     `Part of this vault's money is in use by open trades right now. You can withdraw up to ${max} now, or the rest once those trades close.`,
   depositsPausedImpaired: "Deposits are paused while this vault is covering a loss. Withdrawals still work.",
+  depositsPausedFeesUnrealised:
+    "Deposits are paused until this vault's earned fees can be paid in from the market's insurance. Withdrawals still work, except one that would leave only a tiny amount in the vault: that waits too.",
   /** Never shown (audit §3.7); kept for the deposit-gate fallback only. */
   valuationStale: "Updating the vault's value; we'll retry automatically.",
   excludesUncrankedFees: "excludes uncranked fees",
