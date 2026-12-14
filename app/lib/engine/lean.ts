@@ -48,15 +48,29 @@ export const LEAN_CAPABILITIES: EngineCapabilities = {
   legacyHooks: false,
 };
 
+/** owner -> portfolio address memory (see EngineAdapter.rememberAccount). Browser: localStorage; elsewhere: in memory. */
+export interface AccountHints { get(key: string): string | null; set(key: string, value: string): void }
+export const memoryHints = (): AccountHints => { const m = new Map<string, string>(); return { get: (k) => m.get(k) ?? null, set: (k, v) => void m.set(k, v) }; };
+export const browserHints = (): AccountHints => {
+  const fallback = memoryHints();
+  const ls = (): Storage | null => { try { return typeof window !== "undefined" && typeof window.localStorage?.getItem === "function" ? window.localStorage : null; } catch { return null; } };
+  return {
+    get: (k) => { try { return ls()?.getItem(k) ?? fallback.get(k); } catch { return fallback.get(k); } },
+    set: (k, v) => { fallback.set(k, v); try { ls()?.setItem(k, v); } catch { /* private mode / quota: the in-memory copy still serves this session */ } },
+  };
+};
+
 export class LeanAdapter implements EngineAdapter {
   readonly kind = "lean" as const;
   readonly capabilities = LEAN_CAPABILITIES;
   readonly client: LeanClient;
   private infoCache: EngineInfo | null = null;
 
-  constructor(readonly conn: Connection, readonly deployment: LeanDeployment) {
+  constructor(readonly conn: Connection, readonly deployment: LeanDeployment, private readonly hints: AccountHints = browserHints()) {
     this.client = new LeanClient(conn, deployment);
   }
+  private hintKey(owner: PublicKey) { return `percolator:lean:account:${this.deployment.dex.toBase58()}:${owner.toBase58()}`; }
+  rememberAccount(owner: PublicKey, address: PublicKey): void { this.hints.set(this.hintKey(owner), address.toBase58()); }
 
   async info(): Promise<EngineInfo> {
     if (this.infoCache) return this.infoCache;
@@ -110,10 +124,20 @@ export class LeanAdapter implements EngineAdapter {
     return p ? this.view(address, p) : null;
   }
   async findAccount(owner: PublicKey): Promise<EngineAccount | null> {
+    // 1. the address we created / found last time: a plain account read (consistent, cheap)
+    const hinted = this.hints.get(this.hintKey(owner));
+    if (hinted) {
+      try {
+        const p = await this.client.getPortfolio(new PublicKey(hinted));
+        if (p && p.owner.equals(owner) && p.dex.equals(this.deployment.dex)) return this.view(new PublicKey(hinted), p);
+      } catch { /* closed / replaced / not a portfolio any more: fall through to a scan */ }
+    }
+    // 2. discovery: every portfolio of this Dex owned by `owner` (getProgramAccounts with memcmp filters)
     const rows = await this.client.findPortfolios({ owner });
     if (!rows.length) return null;
     // deterministic pick: the richest portfolio (the app creates exactly one per wallet; an older empty one must not shadow it)
     const best = rows.reduce((a, b) => (b.data.capital > a.data.capital || (b.data.capital === a.data.capital && b.data.legs.length > a.data.legs.length) ? b : a));
+    this.rememberAccount(owner, best.address);
     return this.view(best.address, best.data);
   }
   quoteTokenAccount(owner: PublicKey): Promise<PublicKey> {

@@ -153,6 +153,11 @@ export interface EngineAdapter {
   /** the owner's trading account (Lean: the first Portfolio of the Dex owned by `owner`), or null */
   findAccount(owner: PublicKey): Promise<EngineAccount | null>;
   getAccount(address: PublicKey): Promise<EngineAccount | null>;
+  /**
+   * Tell the adapter which account the owner now has (called after a create lands). Owner scans (getProgramAccounts) are
+   * cached / lagging on public RPC and can miss a brand-new account for minutes; a remembered address is read directly.
+   */
+  rememberAccount?(owner: PublicKey, address: PublicKey): void;
   /** the owner's token account for the quote mint */
   quoteTokenAccount(owner: PublicKey): Promise<PublicKey>;
 

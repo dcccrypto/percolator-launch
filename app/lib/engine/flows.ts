@@ -54,6 +54,7 @@ export async function depositFlow(d: FlowDeps, amount: bigint): Promise<DepositR
     const dep = await d.adapter.planDeposit({ owner, account: create.created!, sourceToken: source, amount });
     return merge("create account + deposit", create, dep);
   });
+  d.adapter.rememberAccount?.(owner, plan.created!);
   return { account: plan.created!, signature, created: true };
 }
 

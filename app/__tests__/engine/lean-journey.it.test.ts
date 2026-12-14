@@ -31,6 +31,10 @@ const note = (s: string) => { if (OBS) appendFileSync(OBS, `${s}\n`); };
 const usd = (n: number) => BigInt(Math.round(n * 1e6));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const retry = async <T,>(fn: () => Promise<T>, n = 6): Promise<T> => { // public devnet: "Blockhash not found" / dropped sockets before anything landed
+  for (let i = 1; ; i++) { try { return await fn(); } catch (e) { if (i >= n || !/blockhash|fetch failed|429|timed? ?out|socket/i.test(String(e))) throw e; await new Promise((r) => setTimeout(r, 2000 * i)); } }
+};
+
 describe.skipIf(!enabled)("lean journey through lib/engine (local surfpool + deployed d8dee78 stack)", () => {
   let conn: Connection, adapter: EngineAdapter, funder: Keypair, deps: FlowDeps, userToken: PublicKey;
   const user = Keypair.generate();
@@ -48,10 +52,10 @@ describe.skipIf(!enabled)("lean journey through lib/engine (local surfpool + dep
     funder = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(FUNDER!, "utf8"))));
     adapter = await createEngineAdapter(conn, JSON.parse(readFileSync(MANIFEST!, "utf8")));
     deps = { adapter, connection: conn, wallet };
-    await sendIxs(conn, funder, [SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: user.publicKey, lamports: Math.round(Number(process.env.LEAN_IT_USER_SOL ?? "1") * LAMPORTS_PER_SOL) })]);
+    await retry(() => sendIxs(conn, funder, [SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: user.publicKey, lamports: Math.round(Number(process.env.LEAN_IT_USER_SOL ?? "1") * LAMPORTS_PER_SOL) })]));
     const info = await adapter.info();
-    userToken = (await getOrCreateAssociatedTokenAccount(conn, funder, info.quoteMint, user.publicKey)).address;
-    await mintTo(conn, funder, info.quoteMint, userToken, funder, 500_000_000n);
+    userToken = (await retry(() => getOrCreateAssociatedTokenAccount(conn, funder, info.quoteMint, user.publicKey))).address;
+    await retry(() => mintTo(conn, funder, info.quoteMint, userToken, funder, 500_000_000n));
   });
 
   it("J1 connect + markets: the adapter is lean, both markets are active with a live mark and a fresh oracle", async () => {

@@ -42,6 +42,27 @@ describe("LeanAdapter (fixture-backed)", () => {
     expect(await adapter.findAccount(Keypair.generate().publicKey)).toBeNull();
     await expect(adapter.getAccount(deployment.dex)).rejects.toThrow(/Portfolio: bad size/);
   });
+  it("findAccount: a remembered address is read directly (no owner scan); a wrong or stale hint falls back to the scan and re-learns", async () => {
+    const { memoryHints, LeanAdapter } = await import("@/lib/engine/lean");
+    const { Keypair } = await import("@solana/web3.js");
+    const rows = await adapter.client.findPortfolios();
+    const holder = rows.find((r) => r.data.legs.length > 0)!;
+    const a = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment, memoryHints());
+    let scans = 0; const real = a.client.findPortfolios.bind(a.client);
+    a.client.findPortfolios = (async (o: Parameters<typeof real>[0]) => { scans++; return real(o); }) as typeof real;
+    a.rememberAccount(holder.data.owner, holder.address);
+    expect((await a.findAccount(holder.data.owner))!.address.toBase58()).toBe(holder.address.toBase58());
+    expect(scans).toBe(0);
+    a.rememberAccount(holder.data.owner, Keypair.generate().publicKey);                  // hint points at nothing
+    expect((await a.findAccount(holder.data.owner))!.address.toBase58()).toBe(holder.address.toBase58());
+    expect(scans).toBe(1);
+    const other = rows.find((r) => !r.data.owner.equals(holder.data.owner))!;
+    a.rememberAccount(holder.data.owner, other.address);                                 // hint points at SOMEONE ELSE's portfolio: refused
+    expect((await a.findAccount(holder.data.owner))!.address.toBase58()).toBe(holder.address.toBase58());
+    expect(scans).toBe(2);
+    expect((await a.findAccount(holder.data.owner))!.address.toBase58()).toBe(holder.address.toBase58());   // re-learned: no third scan
+    expect(scans).toBe(2);
+  });
   it("getVault: NAV and share price from the vault's own portfolio; a stranger has no receipt", async () => {
     const { Keypair } = await import("@solana/web3.js");
     const v = (await adapter.getVault(Keypair.generate().publicKey))!;

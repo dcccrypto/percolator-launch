@@ -20,7 +20,8 @@ class FakeAdapter implements Partial<EngineAdapter> {
   async quoteTokenAccount() { return TOKEN; }
   async planCreateAccount(): Promise<EnginePlan> { const k = Keypair.generate(); return { label: "create", instructions: [ix("create")], signers: [k], created: k.publicKey }; }
   async planDeposit(a: { account: PublicKey; amount: bigint }): Promise<EnginePlan> { this.deposit = a.amount; this.depositTarget = a.account; return { label: "deposit", instructions: [ix("deposit")], signers: [] }; }
-  deposit = 0n; depositTarget: PublicKey | null = null;
+  deposit = 0n; depositTarget: PublicKey | null = null; remembered: [PublicKey, PublicKey][] = [];
+  rememberAccount(o: PublicKey, a: PublicKey) { this.remembered.push([o, a]); }
   async planOpen(a: { side: Side; size: bigint }): Promise<EnginePlan> {
     this.plans.push(`open ${a.side} ${a.size}`);
     const fill = this.stall ? 0n : a.size > this.maxFill ? this.maxFill : a.size;
@@ -71,6 +72,8 @@ describe("depositFlow", () => {
     expect(prompts).toEqual(["create+deposit"]);
     expect(f.depositTarget!.equals(r.account)).toBe(true);
     expect(f.acct!.capital).toBe(100_000_000n);
+    expect(f.remembered).toHaveLength(1);           // the new account is remembered at once (owner scans lag on public RPC)
+    expect(f.remembered[0][1].equals(r.account)).toBe(true);
   });
   it("later deposits reuse the account (no second account) and reject zero", async () => {
     const f = new FakeAdapter(), { d, prompts } = deps(f);

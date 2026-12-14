@@ -23,6 +23,10 @@ const note = (s: string) => { if (process.env.LEAN_IT_OBS) appendFileSync(proces
 const T = 240_000;
 const text = (id: string) => screen.getByTestId(id).textContent ?? "";
 
+const retry = async <T,>(fn: () => Promise<T>, n = 6): Promise<T> => { // public devnet: "Blockhash not found" / dropped sockets before anything landed
+  for (let i = 1; ; i++) { try { return await fn(); } catch (e) { if (i >= n || !/blockhash|fetch failed|429|timed? ?out|socket/i.test(String(e))) throw e; await new Promise((r) => setTimeout(r, 2000 * i)); } }
+};
+
 describe.skipIf(!enabled)("lean UI journey (jsdom + real hooks + local validator)", () => {
   const user = Keypair.generate();
   let manifest: unknown, conn: Connection;
@@ -40,10 +44,10 @@ describe.skipIf(!enabled)("lean UI journey (jsdom + real hooks + local validator
     conn = new Connection(RPC!, { commitment: "confirmed", fetch: rateLimitRetryFetch() });
     manifest = JSON.parse(readFileSync(MANIFEST!, "utf8"));
     const funder = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(FUNDER!, "utf8"))));
-    await sendIxs(conn, funder, [SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: user.publicKey, lamports: Math.round(Number(process.env.LEAN_IT_USER_SOL ?? "1") * LAMPORTS_PER_SOL) })]);
+    await retry(() => sendIxs(conn, funder, [SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: user.publicKey, lamports: Math.round(Number(process.env.LEAN_IT_USER_SOL ?? "1") * LAMPORTS_PER_SOL) })]));
     const mint = (await import("@percolator/lean")).deploymentFromManifest(manifest).quoteMint;
-    const ata = await getOrCreateAssociatedTokenAccount(conn, funder, mint, user.publicKey);
-    await mintTo(conn, funder, mint, ata.address, funder, 500_000_000n);
+    const ata = await retry(() => getOrCreateAssociatedTokenAccount(conn, funder, mint, user.publicKey));
+    await retry(() => mintTo(conn, funder, mint, ata.address, funder, 500_000_000n));
   }, T);
   afterAll(() => cleanup());
   // the global afterEach in __tests__/setup unmounts after every test: each step mounts a fresh page (chain state carries over)
