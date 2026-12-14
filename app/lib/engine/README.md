@@ -1,6 +1,6 @@
 # lib/engine: the engine adapter boundary (Rust rollback / Lean)
 
-Status: DRAFT, O-LEAN-MIGRATE L3-app. Local validator proven; devnet not run (no funded Lean devnet deployment yet).
+Status: DRAFT, O-LEAN-MIGRATE L3-app. Local validator: adapter journey + UI journey green (13 tests). Devnet (lean-devnet's fresh deployment): adapter journey 7/7 once; the UI journey is unstable on the free public RPC (429, lagging owner scans) and was not re-verified after the account-hint fix.
 
 ## What this is
 
