@@ -209,6 +209,10 @@ export const RC_REFUSAL_TEXT: Record<number, string> = {
   106: "oracle price too old, retry after the next price update",
   107: "margin: close a little less or add collateral",
   1023: "this order does not reduce your position",
+  1024: "the market has no room left on this side right now: try a smaller size",
+  1025: "this order would take your position above the market's current leverage limit: make it smaller or add collateral",
+  1026: "this market is too new for new orders: try again in a little while",
+  1027: "the price moved past your limit: try again",
   1038: "the close needs a split first: press Close position again",
 };
 export const plainRcRefusal = (code: number | null): string | null => (code !== null && RC_REFUSAL_TEXT[code] ? `${RC_REFUSAL_TEXT[code]} (${code})` : null);

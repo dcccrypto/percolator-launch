@@ -250,7 +250,13 @@ describe("refusal decoding and the reduce-retry policy", () => {
     expect(plainRcRefusal(1031)).toBe("LP exposure rule (1031)");
     expect(plainRcRefusal(106)).toBe("oracle price too old, retry after the next price update (106)");
     expect(plainRcRefusal(107)).toBe("margin: close a little less or add collateral (107)");
-    expect(plainRcRefusal(1025)).toBeNull(); expect(plainRcRefusal(null)).toBeNull();
+    expect(plainRcRefusal(1020)).toBeNull(); expect(plainRcRefusal(null)).toBeNull(); // a code with no plain wording stays decode-only (1025 / 1024 / 1026 / 1027 got wording below)
+  });
+  it("the refusals a trader hits on an ordinary order have a sentence: leverage, full market, too new, price limit", () => {
+    expect(plainRcRefusal(1025)).toBe("this order would take your position above the market's current leverage limit: make it smaller or add collateral (1025)");
+    expect(plainRcRefusal(1024)).toBe("the market has no room left on this side right now: try a smaller size (1024)");
+    expect(plainRcRefusal(1026)).toBe("this market is too new for new orders: try again in a little while (1026)");
+    expect(plainRcRefusal(1027)).toBe("the price moved past your limit: try again (1027)");
   });
   it("a reducing order refused 106 gets ONE refresh and ONE retry, which can land", async () => {
     const sent: string[] = []; let refreshed = 0;
