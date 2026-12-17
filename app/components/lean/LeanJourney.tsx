@@ -1,0 +1,169 @@
+"use client";
+
+/**
+ * The core user journey on the Lean engine, in one screen: connect -> markets -> deposit -> open / close -> position +
+ * PnL -> withdraw -> LP vault. Everything goes through lib/engine (EngineAdapter + flows); this component knows no
+ * Lean account layout and builds no instruction. `data-testid`s are the contract with the journey tests.
+ */
+import { FC, useMemo, useState } from "react";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { ConnectButton } from "@/components/wallet/ConnectButton";
+import { useLeanAdapter, useLeanData, useLeanActions } from "@/hooks/lean/useLeanEngine";
+import { formatUnits, parseUnits } from "@/lib/engine/units";
+import type { Side } from "@/lib/engine/types";
+import { useAddons } from "@/hooks/lean/addons/useAddons";
+import { AddonsSection } from "@/components/lean/addons/AddonsSection";
+
+const box = "rounded-sm border border-[var(--border)] p-4";
+const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
+const input = "min-h-10 w-full rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
+
+export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> = ({ manifest, addonsManifest }) => {
+  const wallet = useWalletCompat();
+  const { adapter, info, error: adapterError, connection } = useLeanAdapter(manifest);
+  const data = useLeanData(adapter, connection, wallet.publicKey);
+  const act = useLeanActions(adapter, connection, data.refresh);
+  const addons = useAddons(adapter, connection, addonsManifest);
+  const dec = info?.quoteDecimals ?? 6;
+  const usd = (v: bigint | null | undefined, f = 2) => (v == null ? "-" : formatUnits(v, dec, f));
+
+  const [depositText, setDepositText] = useState("");
+  const [withdrawText, setWithdrawText] = useState("");
+  const [marketId, setMarketId] = useState("");
+  const [side, setSide] = useState<Side>("long");
+  const [notionalText, setNotionalText] = useState("");
+  const [lpText, setLpText] = useState("");
+
+  const market = useMemo(() => data.markets?.find((m) => m.id === (marketId || data.markets?.[0]?.id)), [data.markets, marketId]);
+  const notional = parseUnits(notionalText, dec);
+  const deposit = parseUnits(depositText, dec);
+  const lp = parseUnits(lpText, dec);
+  const connected = !!wallet.publicKey;
+  const busy = act.busy !== null;
+
+  if (adapterError) return <div data-testid="lean-unavailable" className={box}>{adapterError}</div>;
+  if (!adapter) return <div data-testid="lean-loading" className={box}>Loading the Lean deployment…</div>;
+
+  return (
+    <div data-testid="lean-journey" className="mx-auto flex max-w-5xl flex-col gap-4 p-4">
+      <header className="flex items-center justify-between">
+        <div>
+          <h1 className="text-lg font-semibold">Percolator on Lean</h1>
+          <p data-testid="lean-cluster" className="text-[12px] text-[var(--text-muted)]">{info?.cluster ?? "unknown cluster"} · quote token {info?.quoteMint.toBase58().slice(0, 6)}…</p>
+        </div>
+        <ConnectButton />
+      </header>
+
+      {(act.error || act.status) && (
+        <div data-testid="lean-status" data-kind={act.error ? "error" : "ok"} className={box} role="status">
+          {act.error ?? act.status}
+        </div>
+      )}
+
+      <section data-testid="lean-markets" className={box}>
+        <h2 className="mb-2 font-medium">Markets</h2>
+        <table className="w-full text-[13px]">
+          <thead><tr className="text-left text-[var(--text-muted)]"><th>Market</th><th>Mark</th><th>Status</th><th>Open interest (L / S)</th></tr></thead>
+          <tbody>
+            {data.markets?.map((m) => (
+              <tr key={m.id} data-testid={`lean-market-${m.symbol}`} className="cursor-pointer" onClick={() => setMarketId(m.id)}>
+                <td>{m.symbol}</td><td>${usd(m.markPrice)}</td><td>{m.status}</td>
+                <td>{formatUnits(m.oiLong, 6, 4)} / {formatUnits(m.oiShort, 6, 4)}</td>
+              </tr>
+            )) ?? <tr><td colSpan={4}>Loading…</td></tr>}
+          </tbody>
+        </table>
+      </section>
+
+      {!connected ? (
+        <div data-testid="lean-connect-prompt" className={box}>Connect a wallet to deposit and trade.</div>
+      ) : (
+        <>
+          <section data-testid="lean-account" className={box}>
+            <h2 className="mb-2 font-medium">Your account</h2>
+            <dl className="grid grid-cols-2 gap-1 text-[13px] md:grid-cols-4">
+              <div><dt className="text-[var(--text-muted)]">Wallet balance</dt><dd data-testid="lean-wallet-balance">${usd(data.tokenBalance)}</dd></div>
+              <div><dt className="text-[var(--text-muted)]">Collateral</dt><dd data-testid="lean-capital">{data.account === undefined ? "…" : data.account ? `$${usd(data.account.capital, 6)}` : "no account yet"}</dd></div>
+              <div><dt className="text-[var(--text-muted)]">Equity</dt><dd data-testid="lean-equity">{data.account ? `$${usd(data.account.equity, 6)}` : "-"}</dd></div>
+              <div><dt className="text-[var(--text-muted)]">Maintenance margin</dt><dd data-testid="lean-mm">{data.account ? `$${usd(data.account.totalMaintenanceMargin, 6)}` : "-"}</dd></div>
+            </dl>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <input data-testid="lean-deposit-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="USDC" value={depositText} onChange={(e) => setDepositText(e.target.value)} />
+              <button data-testid="lean-deposit-submit" className={btn} disabled={busy || data.account === undefined || !deposit || deposit <= 0n} onClick={() => deposit && act.deposit(deposit).then(() => setDepositText(""))}>
+                {data.account ? "Deposit" : "Create account & deposit"}
+              </button>
+              <input data-testid="lean-withdraw-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="all" value={withdrawText} onChange={(e) => setWithdrawText(e.target.value)} />
+              <button data-testid="lean-withdraw-submit" className={btn} disabled={busy || !data.account} onClick={() => act.withdraw(withdrawText.trim() ? parseUnits(withdrawText, dec) ?? undefined : undefined).then(() => setWithdrawText(""))}>
+                Withdraw
+              </button>
+              <button data-testid="lean-close-account" className={btn} disabled={busy || !data.account || data.account.capital > 0n || data.account.positions.length > 0} onClick={() => act.closeAccount()}>Close account</button>
+            </div>
+          </section>
+
+          <section data-testid="lean-ticket" className={box}>
+            <h2 className="mb-2 font-medium">Trade</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <select data-testid="lean-market-select" className={`${input} max-w-32`} value={market?.id ?? ""} onChange={(e) => setMarketId(e.target.value)}>
+                {data.markets?.map((m) => <option key={m.id} value={m.id}>{m.symbol}</option>)}
+              </select>
+              <button data-testid="lean-side-long" aria-pressed={side === "long"} className={btn} onClick={() => setSide("long")}>Long</button>
+              <button data-testid="lean-side-short" aria-pressed={side === "short"} className={btn} onClick={() => setSide("short")}>Short</button>
+              <input data-testid="lean-size-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="Size in USDC" value={notionalText} onChange={(e) => setNotionalText(e.target.value)} />
+              <button data-testid="lean-open-submit" className={btn} disabled={busy || !data.account || !market || !notional || notional <= 0n}
+                onClick={() => market && notional && act.open({ marketId: market.id, side, notional, markPrice: market.markPrice }).then(() => setNotionalText(""))}>
+                Open {side} {market?.symbol}
+              </button>
+            </div>
+          </section>
+
+          <section data-testid="lean-positions" className={box}>
+            <h2 className="mb-2 font-medium">Positions</h2>
+            {!data.account?.positions.length ? <p data-testid="lean-no-positions" className="text-[13px] text-[var(--text-muted)]">No open positions.</p> : (
+              <table className="w-full text-[13px]">
+                <thead><tr className="text-left text-[var(--text-muted)]"><th>Market</th><th>Side</th><th>Size</th><th>Notional</th><th>PnL</th><th /></tr></thead>
+                <tbody>
+                  {data.account.positions.map((p) => (
+                    <tr key={p.marketId} data-testid={`lean-position-${p.symbol}`}>
+                      <td>{p.symbol}</td><td data-testid={`lean-position-side-${p.symbol}`}>{p.side}</td>
+                      <td>{formatUnits(p.size, 6, 6)}</td><td>${usd(p.notional)}</td>
+                      <td data-testid={`lean-position-pnl-${p.symbol}`} data-sign={p.pnl > 0n ? "+" : p.pnl < 0n ? "-" : "0"}>${usd(p.pnl, 4)}</td>
+                      <td>{p.foreign
+                        ? <span data-testid={`lean-close-elsewhere-${p.marketId}`} className="text-[12px] text-[var(--text-muted)]">Close it on its market card</span>
+                        : <button data-testid={`lean-close-${p.symbol}`} className={btn} disabled={busy} onClick={() => act.close(p.marketId)}>Close</button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+
+          {adapter.capabilities.lpVault && data.vault && (
+            <section data-testid="lean-vault" className={box}>
+              <h2 className="mb-2 font-medium">Earn vault</h2>
+              <dl className="grid grid-cols-2 gap-1 text-[13px] md:grid-cols-4">
+                <div><dt className="text-[var(--text-muted)]">Vault size</dt><dd data-testid="lean-vault-nav">${usd(data.vault.nav)}</dd></div>
+                <div><dt className="text-[var(--text-muted)]">Share price</dt><dd>${formatUnits(data.vault.sharePriceE6, 6, 6)}</dd></div>
+                <div><dt className="text-[var(--text-muted)]">Your value</dt><dd data-testid="lean-vault-value">{data.vault.receipt ? `$${usd(data.vault.receipt.value, 4)}` : "-"}</dd></div>
+                <div><dt className="text-[var(--text-muted)]">Queued withdrawal</dt><dd data-testid="lean-vault-pending">{data.vault.receipt ? data.vault.receipt.pendingWithdrawShares.toString() : "-"}</dd></div>
+              </dl>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <input data-testid="lean-lp-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="USDC" value={lpText} onChange={(e) => setLpText(e.target.value)} />
+                <button data-testid="lean-lp-deposit" className={btn} disabled={busy || !lp || lp <= 0n} onClick={() => lp && act.vaultDeposit(lp).then(() => setLpText(""))}>Deposit</button>
+                <button data-testid="lean-lp-request" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.shares === 0n || data.vault.receipt.pendingWithdrawShares > 0n} onClick={() => act.vaultRequestWithdraw()}>Request withdrawal</button>
+                <button data-testid="lean-lp-withdraw" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.pendingWithdrawShares === 0n} onClick={() => act.vaultWithdraw()}>Withdraw</button>
+              </div>
+              <p className="mt-2 text-[12px] text-[var(--text-muted)]">Withdrawals are queued first and can be completed after about {Math.max(1, Math.ceil(Number(data.vault.withdrawDelaySlots) * 0.4 / 60))} min.</p>
+            </section>
+          )}
+
+        </>
+      )}
+
+      {addons.ctx && addons.caps ? <AddonsSection ctx={addons.ctx} caps={addons.caps} /> : null}
+      {addons.error ? <div data-testid="lean-addons-error" className={box}>Add-ons unavailable: {addons.error}</div> : null}
+      {!addons.caps?.createMarket && !addons.error ? (
+        <p data-testid="lean-create-market-note" className="text-[12px] text-[var(--text-muted)]">Creating a market needs the launcher add-on, which is not configured on this deployment.</p>
+      ) : null}
+    </div>
+  );
+};

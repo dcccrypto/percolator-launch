@@ -1,0 +1,146 @@
+/**
+ * Any wallet can create a second RiskController cfg for a market (own lpAuth, own LP book). On a launcher market the creator's cfg (lpAuth == the
+ * MarketRecord creator) is the canonical one: the app lists the others as non-canonical, warns, and never selects one for trading or for the Enable flow.
+ * Fixtures: real RC cfg / MarketRecord bytes; Core accounts are tags resolved by the mocked parseMarket / parsePortfolio (as in market-limits-rpc-load).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import bs58 from "bs58";
+
+const store = vi.hoisted(() => ({ objs: new Map<string, unknown>() }));
+const objOf = (b: Buffer) => store.objs.get(b.subarray(0, 24).toString().replace(/\0+$/, ""));
+vi.mock("@percolator/lean", async (orig) => {
+  const o = await orig<typeof import("@percolator/lean")>();
+  return { ...o, parseMarket: (b: Buffer) => objOf(b), parsePortfolio: (b: Buffer) => objOf(b) };
+});
+import { companions } from "@percolator/lean";
+import { readMarketItems } from "@/lib/engine/addons/views/read";
+import { discoverRiskCfg, surveyMarketRiskCfgs } from "@/lib/engine/addons/views/rc";
+import { PREM_ZERO } from "@/lib/engine/addons/views/funding";
+import type { AddonsContext } from "@/lib/engine/addons/context";
+
+const U = 1_000_000n;
+const k = () => Keypair.generate().publicKey;
+const { riskController: RC, launcher } = companions;
+const P = { percolator: k(), dex: k(), rc: k(), launcher: k(), launcherCfg: k(), creator: k(), mallory: k() };
+
+type Row = { key: PublicKey; owner: PublicKey; data: Buffer };
+let rows: Row[] = [];
+const tagged = (tag: string, size: number, owner: PublicKey, obj: unknown) => {
+  const key = k(), data = Buffer.alloc(size); data.write(tag, 0); if (size >= 464) data.writeBigUInt64LE(PREM_ZERO, 352);
+  rows.push({ key, owner, data }); store.objs.set(tag, obj); return key;
+};
+let n = 0;
+const world = () => {
+  rows = []; store.objs.clear(); n = 0;
+  const market = tagged(`mkt${n++}`, 464, P.percolator, {
+    markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n,
+    imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: U, status: 0, adlLong: 1_000_000_000n, adlShort: 1_000_000_000n });
+  const pf = { capital: 5000n * U, totalLockedMm: 0n, legs: [] };
+  return { market, pf };
+};
+let W = world();
+/** a real RC cfg account bound to W.market */
+const addCfg = (lpAuth: PublicKey, t0Slot: bigint, o: { market?: PublicKey } = {}) => {
+  const lp = tagged(`lp${n++}`, 976, P.percolator, W.pf), rl = tagged(`rl${n++}`, 976, P.percolator, W.pf), rs = tagged(`rs${n++}`, 976, P.percolator, W.pf);
+  const b = Buffer.alloc(RC.RC_CFG_SIZE); b.writeUInt32LE(0x43524c50, 0); b[7] = 6;
+  P.percolator.toBuffer().copy(b, 8); P.dex.toBuffer().copy(b, 40); (o.market ?? W.market).toBuffer().copy(b, 72); lp.toBuffer().copy(b, 104);
+  lpAuth.toBuffer().copy(b, 136); lpAuth.toBuffer().copy(b, 168); lpAuth.toBuffer().copy(b, 200); b.writeBigUInt64LE(t0Slot, 352);
+  // dials as in views-ui.test (a cfg with zero dials divides by zero in the limits view)
+  [[232, 1n], [240, 10_000n], [248, 5_000n], [256, 200n], [264, 20n], [272, 200n], [280, 2000n], [288, 5_000_000_000n], [296, 20_000_000_000n], [304, 100_000_000_000n], [312, 500n], [320, 1000n], [328, 2000n],
+    [336, 12n], [344, 500n], [360, 200n], [368, 100n], [424, 216_000n], [432, 200_000_000n], [456, 500n]].forEach(([o, v]) => b.writeBigUInt64LE(v as bigint, o as number));
+  rl.toBuffer().copy(b, 464); rs.toBuffer().copy(b, 504);
+  const key = k(); rows.push({ key, owner: P.rc, data: b }); return key;
+};
+const addRecord = (creator: PublicKey, o: { cfg?: PublicKey; verified?: number } = {}) => {
+  const b = Buffer.alloc(launcher.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); b[5] = o.verified ?? 1;
+  (o.cfg ?? P.launcherCfg).toBuffer().copy(b, 8); W.market.toBuffer().copy(b, 40); creator.toBuffer().copy(b, 72);
+  rows.push({ key: k(), owner: P.launcher, data: b });
+};
+const byKey = () => new Map(rows.map((r) => [r.key.toBase58(), r]));
+const info = (r?: Row) => (r ? { data: r.data, owner: r.owner, executable: false, lamports: 1, rentEpoch: 0 } : null);
+const matches = (r: Row, filters: { dataSize?: number; memcmp?: { offset: number; bytes: string } }[] = []) => filters.every((f) =>
+  (f.dataSize === undefined || r.data.length === f.dataSize) && (!f.memcmp || r.data.subarray(f.memcmp.offset, f.memcmp.offset + bs58.decode(f.memcmp.bytes).length).equals(Buffer.from(bs58.decode(f.memcmp.bytes)))));
+const ctx = () => {
+  const idx = byKey();
+  const conn = {
+    getAccountInfo: async (a: PublicKey) => info(idx.get(a.toBase58())),
+    getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((x) => info(idx.get(x.toBase58()))),
+    getSlot: async () => 1040,
+    getProgramAccounts: async (p: PublicKey, o: { filters?: never[] }) => rows.filter((r) => r.owner.equals(p) && matches(r, o.filters)).map((r) => ({ pubkey: r.key, account: info(r)! })),
+  };
+  const lean = { deployment: { programs: { percolator: P.percolator }, dex: P.dex }, getMarkets: async () => [], findAccount: async () => null };
+  return { conn, lean, dep: { risk: { program: P.rc }, launcher: { program: P.launcher, cfg: P.launcherCfg } } } as unknown as AddonsContext;
+};
+const itemOf = async () => (await readMarketItems(ctx(), null)).find((i) => i.address.equals(W.market))!;
+beforeEach(() => { W = world(); });
+
+describe("the Market limits read selects the creator's risk cfg", () => {
+  it("0 cfgs: no risk cfg, no warning", async () => {
+    addRecord(P.creator);
+    const it0 = await itemOf();
+    expect(it0.riskCfg).toBeNull();
+    expect(it0.riskCfgWarning).toBeNull();
+  });
+  it("1 cfg by the creator: selected, no warning", async () => {
+    addRecord(P.creator);
+    const good = addCfg(P.creator, 10n);
+    const it0 = await itemOf();
+    expect(it0.riskCfg?.equals(good)).toBe(true);
+    expect(it0.riskCfgWarning).toBeNull();
+    expect(it0.riskCfgOthers ?? []).toEqual([]);
+  });
+  it("hostile cfg created SECOND: still the creator's cfg, a plain warning, the hostile cfg listed with a reason", async () => {
+    addRecord(P.creator);
+    const good = addCfg(P.creator, 10n), bad = addCfg(P.mallory, 20n);
+    const it0 = await itemOf();
+    expect(it0.riskCfg?.equals(good)).toBe(true);
+    expect(it0.riskCfgWarning).toBe("Another party also created a risk controller for this market. Trading on the creator's one.");
+    expect(it0.riskCfgOthers).toHaveLength(1);
+    expect(it0.riskCfgOthers![0].address.equals(bad)).toBe(true);
+    expect(it0.riskCfgOthers![0].reason).toMatch(/not the market creator/);
+  });
+  it("hostile cfg created FIRST (and listed first by the node): the app does not pick it", async () => {
+    addRecord(P.creator);
+    const bad = addCfg(P.mallory, 5n), good = addCfg(P.creator, 50n);
+    const it0 = await itemOf();
+    expect(it0.riskCfg?.equals(good)).toBe(true);
+    expect(it0.riskCfg?.equals(bad)).toBe(false);
+    expect(it0.riskCfgWarning).toMatch(/Another party also created/);
+  });
+  it("only a hostile cfg exists: nothing is selected for trading, the market shows as 'not set up' for its creator, with the warning", async () => {
+    addRecord(P.creator);
+    addCfg(P.mallory, 5n);
+    const it0 = await itemOf();
+    expect(it0.riskCfg).toBeNull();
+    expect(it0.limits).toBeNull();
+    expect(it0.trading?.stage).toBe("no-risk");
+    expect(it0.riskCfgWarning).toMatch(/not the creator's one/);
+  });
+  it("a market that is not a launcher market keeps its one cfg (nothing to check it against), without a warning", async () => {
+    const only = addCfg(P.mallory, 5n);
+    const it0 = await itemOf();
+    expect(it0.riskCfg?.equals(only)).toBe(true);
+    expect(it0.riskCfgWarning).toBeNull();
+  });
+});
+
+describe("discoverRiskCfg (the Enable trading flow's read) never returns a non-canonical cfg of a launcher market", () => {
+  it("hostile first, creator's second: the creator's", async () => {
+    addRecord(P.creator);
+    addCfg(P.mallory, 5n); const good = addCfg(P.creator, 50n);
+    expect((await discoverRiskCfg(ctx(), W.market))?.address.equals(good)).toBe(true);
+  });
+  it("only a hostile cfg: null, so the creator can set up their own (the hostile one cannot block Enable trading)", async () => {
+    addRecord(P.creator);
+    addCfg(P.mallory, 5n);
+    expect(await discoverRiskCfg(ctx(), W.market)).toBeNull();
+  });
+  it("the survey names every cfg", async () => {
+    addRecord(P.creator);
+    const bad = addCfg(P.mallory, 5n), good = addCfg(P.creator, 50n);
+    const s = await surveyMarketRiskCfgs(ctx(), W.market);
+    expect(s.status).toBe("canonical-with-others");
+    expect(s.cfgs.map((c) => c.address.toBase58())).toEqual([good, bad].map((x) => x.toBase58()));
+  });
+});

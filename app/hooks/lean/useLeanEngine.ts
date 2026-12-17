@@ -1,0 +1,114 @@
+"use client";
+
+/**
+ * React bindings for the Lean engine adapter. Only used when `getEngineKind() === "lean"` (app/lean page): the rust
+ * path never mounts these, and `lib/engine/loader` is the only module that pulls @percolator/lean in.
+ */
+import { LEAN_POLL_MS, LEAN_POLL_OPTS, LEAN_SLOW_POLL_OPTS } from "@/lib/engine/poll";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import useSWR from "swr";
+import { Connection, PublicKey } from "@solana/web3.js";
+import { useConnectionCompat, useWalletCompat } from "@/hooks/useWalletCompat";
+import { getEngineKind, leanRpcUrl } from "@/lib/engine/config";
+import { createEngineAdapter } from "@/lib/engine/loader";
+import {
+  closeAccountFlow, closeFlow, depositFlow, openFlow, sizeForNotional, vaultDepositFlow, vaultRequestWithdrawFlow, vaultWithdrawFlow, withdrawFlow,
+  type FlowDeps,
+} from "@/lib/engine/flows";
+import type { EngineAccount, EngineAdapter, EngineInfo, EngineMarket, EngineVault, Side } from "@/lib/engine/types";
+import { errorCodeOf } from "@/lib/engine/send";
+import { rateLimitRetryFetch } from "@/lib/engine/rpc";
+
+export function useLeanConnection(): Connection {
+  const { connection: shared } = useConnectionCompat();
+  return useMemo(() => {
+    const u = leanRpcUrl();
+    return u ? new Connection(u, { commitment: "confirmed", fetch: rateLimitRetryFetch() }) : shared;
+  }, [shared]);
+}
+
+export function useLeanAdapter(manifest?: unknown): { adapter: EngineAdapter | null; info: EngineInfo | null; error: string | null; connection: Connection } {
+  const connection = useLeanConnection();
+  const [state, setState] = useState<{ adapter: EngineAdapter | null; info: EngineInfo | null; error: string | null }>({ adapter: null, info: null, error: null });
+  useEffect(() => {
+    if (getEngineKind() !== "lean") { setState({ adapter: null, info: null, error: "The Lean engine is not enabled on this build." }); return; }
+    let live = true;
+    createEngineAdapter(connection, manifest)
+      .then(async (adapter) => { const info = await adapter.info(); if (live) setState({ adapter, info, error: null }); })
+      .catch((e) => { if (live) setState({ adapter: null, info: null, error: e instanceof Error ? e.message : String(e) }); });
+    return () => { live = false; };
+  }, [connection, manifest]);
+  return { ...state, connection };
+}
+
+export interface LeanData {
+  markets: EngineMarket[] | undefined;
+  account: EngineAccount | null | undefined;
+  vault: EngineVault | null | undefined;
+  tokenBalance: bigint | null | undefined;
+  refresh: () => Promise<void>;
+  error: string | null;
+}
+
+export function useLeanData(adapter: EngineAdapter | null, connection: Connection, owner: PublicKey | null, refreshMs = LEAN_POLL_MS): LeanData {
+  const k = (n: string) => (adapter ? [n, owner?.toBase58() ?? null] : null);
+  const opts = { ...LEAN_POLL_OPTS, refreshInterval: refreshMs };
+  const markets = useSWR(adapter ? ["lean-markets"] : null, () => adapter!.getMarkets(), opts);
+  const account = useSWR(k("lean-account"), () => (owner ? adapter!.findAccount(owner) : null), opts);
+  const vault = useSWR(k("lean-vault"), () => adapter!.getVault(owner ?? undefined), { ...LEAN_SLOW_POLL_OPTS });
+  const bal = useSWR(k("lean-balance"), async () => {
+    if (!owner) return null;
+    const ata = await adapter!.quoteTokenAccount(owner);
+    try { return BigInt((await connection.getTokenAccountBalance(ata, "confirmed")).value.amount); } catch { return 0n; }
+  }, opts);
+  const refresh = useCallback(async () => { await Promise.all([markets.mutate(), account.mutate(), vault.mutate(), bal.mutate()]); }, [markets, account, vault, bal]);
+  const err = markets.error ?? account.error ?? vault.error;
+  return { markets: markets.data, account: account.data, vault: vault.data, tokenBalance: bal.data, refresh, error: err ? (err instanceof Error ? err.message : String(err)) : null };
+}
+
+export interface LeanActions {
+  busy: string | null;
+  status: string | null;
+  error: string | null;
+  deposit: (amount: bigint) => Promise<void>;
+  withdraw: (amount?: bigint) => Promise<void>;
+  open: (a: { marketId: string; side: Side; notional: bigint; markPrice: bigint }) => Promise<void>;
+  close: (marketId: string) => Promise<void>;
+  closeAccount: () => Promise<void>;
+  vaultDeposit: (amount: bigint) => Promise<void>;
+  vaultRequestWithdraw: () => Promise<void>;
+  vaultWithdraw: () => Promise<void>;
+}
+
+export function useLeanActions(adapter: EngineAdapter | null, connection: Connection, refresh: () => Promise<void>): LeanActions {
+  const wallet = useWalletCompat();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const inflight = useRef(false);
+  const run = useCallback(async (name: string, fn: (d: FlowDeps) => Promise<unknown>) => {
+    if (inflight.current) return;
+    if (!adapter || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return; }
+    inflight.current = true; setBusy(name); setError(null);
+    try {
+      await fn({ adapter, connection, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
+      setStatus(`${name}: done`);
+    } catch (e) {
+      const code = errorCodeOf(e);
+      setError(e instanceof Error ? e.message : String(e));
+      if (code !== null) setStatus(`${name}: refused (${adapter.describeError(code)})`);
+    } finally { inflight.current = false; setBusy(null); await refresh().catch(() => {}); }
+  }, [adapter, connection, wallet, refresh]);
+
+  return {
+    busy, status, error,
+    deposit: (amount) => run("deposit", (d) => depositFlow(d, amount)),
+    withdraw: (amount) => run("withdraw", (d) => withdrawFlow(d, amount)),
+    open: (a) => run("open", (d) => openFlow(d, { marketId: a.marketId, side: a.side, size: sizeForNotional(a.notional, a.markPrice) })),
+    close: (marketId) => run("close", (d) => closeFlow(d, { marketId })),
+    closeAccount: () => run("close account", (d) => closeAccountFlow(d)),
+    vaultDeposit: (amount) => run("LP deposit", (d) => vaultDepositFlow(d, amount)),
+    vaultRequestWithdraw: () => run("LP withdraw request", (d) => vaultRequestWithdrawFlow(d)),
+    vaultWithdraw: () => run("LP withdraw", (d) => vaultWithdrawFlow(d)),
+  };
+}

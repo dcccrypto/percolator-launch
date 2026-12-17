@@ -1,0 +1,126 @@
+"use client";
+
+/** Market limits: the real funding rate (what longs and shorts pay) and the leverage and room this market allows right now. Reads only; two keeper-style buttons. */
+import { FC, useState } from "react";
+import type { PublicKey } from "@solana/web3.js";
+import { defaultDials, validateEnable, stageLine, tradeBlockReason, DEFAULT_LP_DEPOSIT, RX_DEPOSIT, lTierOf, type EnableArgs } from "@/lib/engine/addons/views/enable";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { useMarketLimits, type MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
+import type { AddonsContext } from "@/lib/engine/addons/context";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
+import { limitsLines, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
+import { parseUnits, formatUnits } from "@/lib/engine/units";
+
+const box = "rounded-sm border border-[var(--border)] p-4";
+const field = "min-h-10 w-28 rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
+const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
+
+/** The creator's setup of a launcher market: three approvals (risk controller, settlement accounts, liquidity), resumable from where the chain is. */
+const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connected: boolean; wallet: PublicKey | null | undefined; onEnable?: (a: EnableArgs) => void }> = ({ item, id, busy, connected, wallet, onEnable }) => {
+  const t = item.trading!, m = item.margins;
+  const isCreator = !!wallet && !!item.creator && wallet.equals(item.creator);
+  const [lp, setLp] = useState(formatUnits(DEFAULT_LP_DEPOSIT, 6, 6));
+  const [spread, setSpread] = useState(m ? formatUnits(defaultDials(m, item.creator ?? wallet!).spreadBps, 2, 2) : "0.2");
+  const [lev, setLev] = useState(m ? String(Number(lTierOf(m.imBps) < 1000n ? lTierOf(m.imBps) : 1000n) / 100) : "10");
+  if (t.stage === "ready") return <p data-testid={`enable-state-${id}`} className="text-[13px]">{stageLine(t)}</p>;
+  const lpAmount = parseUnits(lp, 6), spreadBps = parseUnits(spread, 2), levX100 = parseUnits(lev, 2);
+  const refusals: { name: string; text: string }[] = [];
+  if (isCreator && m) {
+    if (lpAmount === null) refusals.push({ name: "lpAmountInvalid", text: "Liquidity must be a number of USDC (up to 6 decimals)." });
+    if (spreadBps === null) refusals.push({ name: "spreadInvalid", text: "The spread must be a percentage with at most 2 decimals, for example 0.2." });
+    if (levX100 === null) refusals.push({ name: "leverageInvalid", text: "The top leverage must be a number (up to 2 decimals)." });
+    if (lpAmount !== null && spreadBps !== null && levX100 !== null) {
+      refusals.push(...validateEnable({ market: m, dials: defaultDials(m, item.creator!, { spreadBps, maxLevX100: levX100 }), lpAmount, walletBalance: 2n ** 63n }));
+    }
+  }
+  const canSend = isCreator && connected && !busy && !!onEnable && !!m && refusals.length === 0;
+  const half = t.stage !== "no-risk";
+  return (
+    <div data-testid={`enable-${id}`} data-stage={t.stage} className="mt-3 rounded-sm border border-[var(--border)] p-3">
+      <p data-testid={`enable-state-${id}`} className="text-[13px] font-medium">{stageLine(t)}</p>
+      {!isCreator && <p data-testid={`enable-creator-only-${id}`} className="text-[12px] text-[var(--text-muted)]">Only the creator of this market can enable trading on it. Until then nobody can open a position here.</p>}
+      {isCreator && m && (
+        <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">
+          <p className="text-[12px] text-[var(--text-muted)]">
+            Enabling trading takes 3 wallet approvals: the risk controller, its settlement accounts, then your liquidity. The risk, liquidity-withdrawal and report authorities are all set to your wallet ({wallet!.toBase58().slice(0, 4)}…{wallet!.toBase58().slice(-4)}); the liquidity you add is yours to take back with it.
+            Each settlement account also gets {formatUnits(RX_DEPOSIT, 6, 2)} USDC. If an approval fails, press the button again: it continues where it stopped.
+          </p>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-[12px]">Liquidity (USDC)<input data-testid={`enable-lp-${id}`} className={field} inputMode="decimal" value={lp} onChange={(e) => setLp(e.target.value)} /></label>
+            <label className="text-[12px]">Spread (%)<input data-testid={`enable-spread-${id}`} className={field} inputMode="decimal" value={spread} onChange={(e) => setSpread(e.target.value)} /></label>
+            <label className="text-[12px]">Top leverage (x)<input data-testid={`enable-lev-${id}`} className={field} inputMode="decimal" value={lev} onChange={(e) => setLev(e.target.value)} /></label>
+            <button data-testid={`enable-submit-${id}`} className={btn} disabled={!canSend}
+              onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100! })}>{half ? "Continue enabling trading" : "Enable trading"}</button>
+          </div>
+          {refusals.length > 0 && <ul data-testid={`enable-refusals-${id}`} className="list-disc pl-5 text-[12px] text-[var(--danger,#c0392b)]">{refusals.map((r) => <li key={r.name} data-refusal={r.name}>{r.text}</li>)}</ul>}
+          <p data-testid={`enable-exit-window-${id}`} className="text-[12px] text-[var(--text-muted)]">{EXIT_WINDOW_TEXT}</p>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: boolean; onUpdateFunding?: (k: PublicKey) => void; onUpdateLimits?: (k: PublicKey) => void; onTrade?: (k: PublicKey, buys: boolean, qty: bigint) => void; onClose?: (k: PublicKey) => void; wallet?: PublicKey | null; onEnable?: (a: EnableArgs) => void }> = ({ item, busy, connected, onUpdateFunding, onUpdateLimits, onTrade, onClose, wallet, onEnable }) => {
+  const id = item.address.toBase58().slice(0, 6);
+  const [size, setSize] = useState("1");
+  const qty = parseUnits(size, 6);
+  const blocked = tradeBlockReason(item.trading);
+  return (
+    <section data-testid={`limits-${id}`} className={box}>
+      <h3 className="text-[15px] font-semibold">{item.label}</h3>
+      <p data-testid={`funding-${id}`} data-kind={item.funding.kind} className="text-[13px]">{fundingLine(item.funding, item.position)}</p>
+      {item.funding.kind === "relay" && <p data-testid={`funding-landed-${id}`} data-landed={item.funding.crankCount.toString()} data-sent-e6={item.funding.cumFundE6.toString()} className="text-[12px] text-[var(--text-muted)]">{fundingLandedLine(item.funding)}</p>}
+      {item.funding.kind === "relay" && item.funding.next.hold && <p className="text-[12px] text-[var(--text-muted)]">The next funding update would be held (nothing sent) until it is due.</p>}
+      {item.limits && (
+        <ul data-testid={`leverage-${id}`} className="mt-2 list-disc pl-5 text-[13px]">
+          {limitsLines(item.limits, item.markPrice).map((l) => <li key={l}>{l}</li>)}
+        </ul>
+      )}
+      {item.riskCfgWarning && (
+        <div data-testid={`risk-cfg-warning-${id}`} role="alert" className="mt-2 rounded-sm border border-[var(--border)] p-3 text-[13px]">
+          <p className="font-medium">{item.riskCfgWarning}</p>
+          {!!item.riskCfgOthers?.length && (
+            <ul data-testid={`risk-cfg-others-${id}`} className="mt-1 list-disc pl-5 text-[12px] text-[var(--text-muted)]">
+              {item.riskCfgOthers.map((o) => <li key={o.address.toBase58()}>Not used: {o.address.toBase58().slice(0, 4)}…{o.address.toBase58().slice(-4)} (set up by {o.lpAuth.toBase58().slice(0, 4)}…{o.lpAuth.toBase58().slice(-4)})</li>)}
+            </ul>
+          )}
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap gap-2">
+        {item.relayCfg && onUpdateFunding && <button data-testid={`update-funding-${id}`} className={btn} disabled={!connected || busy} onClick={() => onUpdateFunding(item.relayCfg!)}>Update funding</button>}
+        {item.riskCfg && onUpdateLimits && <button data-testid={`update-limits-${id}`} className={btn} disabled={!connected || busy} onClick={() => onUpdateLimits(item.riskCfg!)}>Refresh limits</button>}
+      </div>
+      {item.trading && <EnableTradingBox item={item} id={id} busy={busy} connected={connected} wallet={wallet} onEnable={onEnable} />}
+      {(item.riskCfg || item.trading) && onTrade && onClose && (
+        <div data-testid={`trade-${id}`} className="mt-3 flex flex-wrap items-end gap-2">
+          <label className="text-[12px]">Size<input data-testid={`trade-size-${id}`} className={field} inputMode="decimal" value={size} onChange={(e) => setSize(e.target.value)} /></label>
+          <button data-testid={`trade-buy-${id}`} className={btn} disabled={!connected || busy || !!blocked || !item.riskCfg || !qty || qty <= 0n} onClick={() => onTrade(item.riskCfg!, true, qty!)}>Buy</button>
+          <button data-testid={`trade-sell-${id}`} className={btn} disabled={!connected || busy || !!blocked || !item.riskCfg || !qty || qty <= 0n} onClick={() => onTrade(item.riskCfg!, false, qty!)}>Sell</button>
+          <button data-testid={`trade-close-${id}`} className={btn} disabled={!connected || busy || !item.riskCfg || !item.position} onClick={() => onClose(item.riskCfg!)}>Close position</button>
+          {blocked && <p data-testid={`trade-blocked-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{blocked}</p>}
+          <p data-testid={`exit-window-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{EXIT_WINDOW_TEXT}</p>
+        </div>
+      )}
+    </section>
+  );
+};
+
+export const MarketLimitsList: FC<{ data: Pick<MarketLimitsData, "items" | "error" | "status" | "actionError" | "busy" | "updateFunding" | "updateLimits" | "trade" | "closePosition"> & { enableTrading?: MarketLimitsData["enableTrading"] }; connected: boolean; wallet?: PublicKey | null }> = ({ data, connected, wallet }) => {
+  if (data.error && !data.items) return <div data-testid="limits-unavailable" className={box}>{data.error}</div>;
+  if (!data.items) return <div data-testid="limits-loading" className={box}>Loading market limits…</div>;
+  return (
+    <div data-testid="limits-panel" className="flex flex-col gap-3">
+      <h2 className="text-[16px] font-semibold">Market limits</h2>
+      {(data.actionError || data.status) && <div data-testid="limits-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}</div>}
+      {data.items.length === 0 && <p className="text-[13px]">No market to show yet.</p>}
+      {data.items.map((it) => <MarketLimitsCard key={it.address.toBase58()} item={it} busy={data.busy !== null} connected={connected} onUpdateFunding={(k) => void data.updateFunding(k)} onUpdateLimits={(k) => void data.updateLimits(k)} onTrade={(k, b, q) => void data.trade(k, b, q)} onClose={(k) => void data.closePosition(k)} wallet={wallet} onEnable={data.enableTrading ? (a) => void data.enableTrading!(a) : undefined} />)}
+    </div>
+  );
+};
+
+export const MarketLimitsPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
+  const wallet = useWalletCompat();
+  const data = useMarketLimits(ctx, wallet.publicKey);
+  return <MarketLimitsList data={data} connected={!!wallet.publicKey} wallet={wallet.publicKey} />;
+};

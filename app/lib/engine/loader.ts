@@ -1,0 +1,28 @@
+/**
+ * Builds the active adapter. Kept apart from index.ts so the rust path never imports @percolator/lean: this module
+ * is only loaded (dynamic import) when the engine is "lean".
+ */
+import type { Connection } from "@solana/web3.js";
+import { getEngineKind, leanDeploymentInline, leanDeploymentUrl } from "./config";
+import type { EngineAdapter } from "./types";
+import { RustLegacyAdapter } from "./rust";
+import { isStackManifest, leanManifestFromStack } from "./addons/deployment";
+
+export async function loadLeanDeploymentJson(): Promise<unknown> {
+  const inline = leanDeploymentInline();
+  if (inline) return JSON.parse(inline);
+  const url = leanDeploymentUrl();
+  if (!url) throw new Error("Lean engine selected but no deployment is configured (NEXT_PUBLIC_LEAN_DEPLOYMENT or NEXT_PUBLIC_LEAN_DEPLOYMENT_URL)");
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error(`Lean deployment manifest ${url}: HTTP ${r.status}`);
+  return r.json();
+}
+
+export async function createEngineAdapter(connection: Connection, manifest?: unknown): Promise<EngineAdapter> {
+  if (getEngineKind() !== "lean") return new RustLegacyAdapter();
+  const [{ LeanAdapter }, { deploymentFromManifest }] = await Promise.all([import("./lean"), import("@percolator/lean")]);
+  return new LeanAdapter(connection, deploymentFromManifest(leanManifestOf(manifest ?? (await loadLeanDeploymentJson()))));
+}
+
+/** a stack manifest (e2e/stack, schema percolator-lean-stack/1) carries the base deployment in its `legacy` block; any other manifest is the Toly v2 shape already */
+export const leanManifestOf = (m: unknown): unknown => (isStackManifest(m) ? leanManifestFromStack(m) : m);
