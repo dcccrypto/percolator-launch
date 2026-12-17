@@ -22,6 +22,8 @@ export interface LauncherMarketView {
   oracleClass: number; feedLabel: string; launchSlot: bigint;
   /** the oracle cfg the record pins: Toly OracleAdapter cfg (class 0) or the FeedRelay cfg (class 1) */
   oracleCfg: PublicKey;
+  /** set while the market is launched and verified but its Pyth feed is older than the 60 s freshness clause (devnet's sponsored feeds go quiet): shown as waiting, never hidden */
+  waiting?: string;
 }
 
 export async function listLauncherMarkets(ctx0: AddonsContext): Promise<LauncherMarketView[]> {
@@ -39,7 +41,9 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
   for (const c of cands) {
     let hit;
     try { hit = (await client.findMarketRecord(c.rec.market)).find((h) => h.address.equals(c.key)); } catch { continue; }
-    if (!hit || !hit.verdict.listable) continue; // strictly by isOurMarket(...).listable
+    // strictly by isOurMarket(...).listable, with one exception: the freshness clause alone (a quiet feed) keeps the market in the list, marked waiting
+    const stale = !!hit && !hit.verdict.listable && hit.verdict.launchedByUs && hit.verdict.verified && /freshness/.test(hit.verdict.why ?? "");
+    if (!hit || (!hit.verdict.listable && !stale)) continue;
     const mi = await ctx.conn.getAccountInfo(c.rec.market, "confirmed");
     let m; try { m = parseMarket(mi!.data as Buffer); } catch { continue; }
     let feedLabel = "real funding (FeedRelay)";
@@ -50,7 +54,7 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
     }
     const r = hit.record;
     out.push({
-      market: r.market, record: c.key, creator: r.creator, marketId: r.marketId, verifiedLevel: r.verified, verified: hit.verdict.verified,
+      market: r.market, record: c.key, creator: r.creator, marketId: r.marketId, verifiedLevel: r.verified, verified: stale ? false : hit.verdict.verified, ...(stale ? { waiting: "price feed older than 60 s" } : {}),
       status: m.statusName.toLowerCase(), markPrice: m.markPrice, tradeFeeBps: m.tradeFeeBps,
       protocolBps: r.protocolBps, bufferBps: r.bufferBps, lpBps: r.lpBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps - r.lpBps,
       oracleClass: r.oracleClass, feedLabel, launchSlot: r.launchSlot, oracleCfg: r.adapterCfg,

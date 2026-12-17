@@ -20,7 +20,7 @@ export const LauncherMarketsTable: FC<{ markets: LauncherMarketView[] | undefine
           <tr key={m.market.toBase58()} data-testid={`launcher-market-${m.market.toBase58()}`}>
             <td>#{m.marketId.toString()} {short(m.market.toBase58())}</td>
             <td>${formatUnits(m.markPrice, 6, 2)}</td><td>{m.feedLabel}</td><td>{pct(m.tradeFeeBps)}</td><td>{pct(m.creatorBps)}</td><td>{m.status}</td>
-            <td data-testid={`launcher-verified-${m.market.toBase58()}`} data-verified={m.verified ? "yes" : "no"}>{m.verified ? "Verified" : "Not verified yet"}</td>
+            <td data-testid={`launcher-verified-${m.market.toBase58()}`} data-verified={m.waiting ? "waiting" : m.verified ? "yes" : "no"}>{m.waiting ? "Oracle stale: waiting for the price feed (it resumes by itself)" : m.verified ? "Verified" : "Not verified yet"}</td>
           </tr>
         ))}
       </tbody>
