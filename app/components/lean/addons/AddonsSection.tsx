@@ -13,11 +13,11 @@ import { EarnTranchePanel } from "./EarnTranchePanel";
 import { StakePanel } from "./StakePanel";
 import { PositionNftPanel } from "./PositionNftPanel";
 import { MarketLimitsPanel } from "./MarketLimitsPanel";
-import { ADDON_REVIEWS, clearedForRealFunds, reviewFor } from "@/lib/engine/addons/review-status";
+import { ADDON_REVIEWS, clearedForRealFunds, notPlainlyPassed, reviewFor } from "@/lib/engine/addons/review-status";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 
-const stateText = { "not-passed": "security review not passed", "passed-with-notes": "reviewed, fixes pending recheck", "no-custom-program": "no program of ours" } as const;
+const stateText = { "not-passed": "security review not passed", "passed-with-notes": "reviewed, fixes pending recheck", "beta-accepted": "reviewed, not a plain pass, accepted for the beta", passed: "security review passed", "no-custom-program": "no program of ours" } as const;
 
 /** one line above each panel: where the add-on's security review stands (the programs run on a test network only) */
 const Review: FC<{ addon: string }> = ({ addon }) => {
@@ -29,7 +29,7 @@ export const AddonsSection: FC<{ ctx: AddonsContext; caps: AddonCapabilities }> 
   <div data-testid="lean-addons" className="flex flex-col gap-4">
     {!clearedForRealFunds() ? (
       <p data-testid="lean-addons-beta" role="note" className={box}>
-        Add-ons are in beta on a test network. {ADDON_REVIEWS.filter((r) => r.state === "not-passed").length} of {ADDON_REVIEWS.length} have not passed their security review yet, so do not use them with real funds.
+        Add-ons are in beta on a test network. {notPlainlyPassed().length} of {ADDON_REVIEWS.length} have not passed their security review yet, so do not use them with real funds.
       </p>
     ) : null}
     {caps.leverageLimits || caps.funding ? <section data-testid="lean-addon-limits" className={box}><Review addon="limits" /><MarketLimitsPanel ctx={ctx} /></section> : null}

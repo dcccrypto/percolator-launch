@@ -1,0 +1,189 @@
+// @vitest-environment happy-dom
+/**
+ * Earn panel + flows on the SDK's EarnTranche layer: discovery and verification against this deployment's pins, class prices, one wallet prompt per
+ * action, refusals in plain words BEFORE anything is sent, program errors named by their own table, and the panel's states.
+ */
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { companions, readTrancheView, readUserEarn, type TrancheView } from "@percolator/lean";
+
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
+
+import type { AddonFlowDeps, AddonsContext } from "@/lib/engine/addons/context";
+import { readTranches, earnPins, EarnClass, type TrancheCard, type TicketRow } from "@/lib/engine/addons/earn/tranche";
+import { earnDepositFlow, earnRequestExitFlow, earnCancelExitFlow, earnLaunchBatchFlow, earnCollectFlow, earnCloseBatchFlow } from "@/lib/engine/addons/earn/tranche-flows";
+import { EarnTrancheList } from "@/components/lean/addons/EarnTranchePanel";
+import { Chain, earnWorld, ata, k, tokenAcct, ticketAcct, type Earn, type EarnOpts } from "./m5c-chain";
+
+const { earnTranche: earn } = companions;
+const mkCtx = (w: Earn) => ({
+  conn: w.chain, dep: { earn: { program: w.program } },
+  lean: { deployment: { programs: { percolator: w.core, percolatorVault: w.pv }, dex: w.dex, quoteMint: w.quote }, isTransientError: () => false, explainError: () => "base-explained", info: async () => ({ quoteDecimals: 6 }), quoteTokenAccount: async (o: PublicKey) => ata(w.quote, o) },
+}) as unknown as AddonsContext;
+const user = Keypair.generate().publicKey;
+const world = (o: EarnOpts = {}, balance = 5_000_000n) => { const w = earnWorld(o); w.chain.put(ata(w.quote, user), TOKEN_PROGRAM_ID, tokenAcct(w.quote, user, balance)); return w; };
+const deps = (ctx: AddonsContext, sent: { label: string; instructions: { programId: PublicKey; data: Buffer; keys: { pubkey: PublicKey; isSigner: boolean }[] }[]; signers: Keypair[] }[], over: Partial<AddonFlowDeps> = {}) =>
+  ({ ctx, wallet: { publicKey: user }, sender: async ({ plan }: { plan: never }) => { sent.push(plan); return "SIG"; }, sleep: async () => {}, ...over }) as unknown as AddonFlowDeps;
+const view = (w: Earn) => readTrancheView(w.chain as never, w.program, w.cfg, earnPins(mkCtx(w)));
+afterEach(() => cleanup());
+
+describe("readTranches", () => {
+  it("lists the vault that matches the pins with prices and the wallet's holdings, and a foreign vault as not verified (no view, no user)", async () => {
+    const w = world(); const foreign = k(), fb = Buffer.from(w.chain.accts.get(w.cfg.toBase58())!.data); k().toBuffer().copy(fb, 104); w.chain.put(foreign, w.program, fb);
+    w.chain.put(ata(w.sMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.sMint, user, 120_000n));
+    const cards = await readTranches(mkCtx(w), user);
+    expect(cards.map((c) => [c.entry.address.equals(w.cfg), !!c.view, !!c.user])).toEqual([[true, true, true], [false, false, false]]);
+    const c = cards[0];
+    expect([c.view!.senior.priceE6, c.view!.junior.priceE6, c.user!.seniorShares, c.user!.seniorValue]).toEqual([1_000_000n, 1_000_000n, 120_000n, 120_000n]);
+    expect(cards[1].entry.problems.join("|")).toMatch(/PV/);
+  });
+  it("without a wallet there is no user part", async () => { expect((await readTranches(mkCtx(world()), null))[0].user).toBeNull(); });
+});
+
+describe("flows: one prompt each, checks first", () => {
+  it("deposit: ONE plan [share account, approve, deposit] with a 1 % floor on the shares; a closed vault, a missing receipt, open trades or too little USDC send nothing", async () => {
+    const w = world(), ctx = mkCtx(w), sent: never[] = [];
+    const r = await earnDepositFlow(deps(ctx, sent), await view(w), { cls: EarnClass.senior, amount: 100_000n });
+    expect(sent).toHaveLength(1);
+    const ix = (sent[0] as { instructions: { programId: PublicKey; data: Buffer }[] }).instructions;
+    expect(ix.map((i) => i.programId.toBase58().slice(0, 4)).length).toBe(3);
+    expect([ix[2].programId.equals(w.program), ix[2].data[0], ix[2].data.readBigUInt64LE(8), ix[2].data.readBigUInt64LE(16)]).toEqual([true, 1, 100_000n, 99_000n]);
+    expect(r.minSharesOut).toBe(99_000n);
+    for (const [o, re] of [[{ receipt: false }, /not been opened/], [{ legs: 1 }, /open trades/]] as const) {
+      const w2 = world(o), s2: never[] = [];
+      await expect(earnDepositFlow(deps(mkCtx(w2), s2), await view(w2), { cls: 0, amount: 1n })).rejects.toThrow(re);
+      expect(s2).toHaveLength(0);
+    }
+    const w3 = world({}, 10n), s3: never[] = [];
+    await expect(earnDepositFlow(deps(mkCtx(w3), s3), await view(w3), { cls: 0, amount: 100_000n })).rejects.toThrow(/not have enough USDC/);
+    await expect(earnDepositFlow(deps(ctx, s3), await view(w), { cls: 0, amount: 0n })).rejects.toThrow(/more than 0/);
+    expect(s3).toHaveLength(0);
+  });
+  it("request exit: ONE plan, the new ticket key signs; refused (nothing sent) for a vault with open trades", async () => {
+    const w = world(), sent: never[] = [];
+    const r = await earnRequestExitFlow(deps(mkCtx(w), sent), await view(w), { cls: EarnClass.junior, shares: 50_000n });
+    const plan = sent[0] as { signers: Keypair[]; instructions: { data: Buffer }[] };
+    expect([sent.length, plan.signers.length, plan.signers[0].publicKey.equals(r.ticket), plan.instructions[1].data[0], plan.instructions[1].data[1]]).toEqual([1, 1, true, 3, 1]);
+    const w2 = world({ legs: 2 }), s2: never[] = [];
+    await expect(earnRequestExitFlow(deps(mkCtx(w2), s2), await view(w2), { cls: 0, shares: 1n })).rejects.toThrow(/open trades/);
+    expect(s2).toHaveLength(0);
+  });
+  it("start batch: only when a withdrawal waits and the launch window is open; says when it opens", async () => {
+    const closed = world({ pendS: 1000n }), s: never[] = [];       // slot 1000 % 16 = 8 >= window 8: closed, opens in 8 slots
+    await expect(earnLaunchBatchFlow(deps(mkCtx(closed), s), await view(closed))).rejects.toThrow(/can start in about 4 s/);
+    const none = world({ slot: 1008n }); await expect(earnLaunchBatchFlow(deps(mkCtx(none), s), await view(none))).rejects.toThrow(/No withdrawal is waiting/);
+    const open = world({ pendS: 1000n, slot: 1008n });
+    await earnLaunchBatchFlow(deps(mkCtx(open), s), await view(open));
+    expect(s).toHaveLength(1);
+    expect((s[0] as { instructions: { data: Buffer }[] }).instructions.map((i) => i.data[0])).toEqual([2, 6]);
+  });
+  it("collect / cancel by ticket state", async () => {
+    const w = world({ batchActive: 1n, batchUnlock: 1010n, grpSeqS: 1n, grpS: { sh: 60_000n, pv: 120n, val: 60_000n } }), ctx = mkCtx(w);
+    const waiting = k(), launched = k();
+    w.chain.put(waiting, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: user, shares: 1_000n, no: 2n })); // ticketNo 2 > grpSeqS 1: not launched
+    w.chain.put(launched, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: user, shares: 60_000n, no: 1n }));
+    const v = await view(w), rows = (await readUserEarn(w.chain as never, w.program, v, user, w.quote)).tickets;
+    const row = (a: PublicKey) => rows.find((r) => r.address.equals(a))!;
+    const sent: never[] = [];
+    await expect(earnCollectFlow(deps(ctx, sent), v, row(waiting))).rejects.toThrow(/has not been started/);
+    await expect(earnCollectFlow(deps(ctx, sent), v, row(launched))).rejects.toThrow(/can be collected in about 4 s/); // 10 slots
+    await expect(earnCancelExitFlow(deps(ctx, sent), v, row(launched))).rejects.toThrow(/already in a batch/);
+    expect(sent).toHaveLength(0);
+    await earnCancelExitFlow(deps(ctx, sent), v, row(waiting));
+    expect((sent[0] as { instructions: { data: Buffer }[] }).instructions[0].data[0]).toBe(5);
+    w.chain.slot = 1010n;                                                                   // unlock reached: ready
+    const v2 = await view(w), r2 = (await readUserEarn(w.chain as never, w.program, v2, user, w.quote)).tickets.find((r) => r.address.equals(launched))!;
+    expect(r2.status.kind).toBe("ready");
+    await earnCollectFlow(deps(ctx, sent), v2, r2);
+    const ce = (sent[1] as { instructions: { data: Buffer; keys: { pubkey: PublicKey; isSigner: boolean }[] }[] }).instructions;
+    expect([ce.at(-1)!.data[0], ce.at(-1)!.keys.find((x) => x.pubkey.equals(user))!.isSigner]).toEqual([4, true]);
+  });
+  it("close batch only when the program would accept it", async () => {
+    const w = world({ batchActive: 1n, batchEligible: 3n, batchUnlock: 1000n }), s: never[] = [];
+    await expect(earnCloseBatchFlow(deps(mkCtx(w), s), await view(w))).rejects.toThrow(/not ready to be closed/);
+    const w2 = world({ batchActive: 1n, batchEligible: 0n, batchUnlock: 1000n });
+    await earnCloseBatchFlow(deps(mkCtx(w2), s), await view(w2));
+    expect((s[0] as { instructions: { data: Buffer }[] }).instructions[0].data[0]).toBe(7);
+  });
+  it("a refusal by the earn program is named from the earn table, by the failing program (1006 = impaired); a code no companion claims (PercolatorVault 501) keeps the base wording", async () => {
+    const w = world(), ctx = mkCtx(w);
+    const fail = (pid: PublicKey, code: number) => ({ ctx, wallet: { publicKey: user }, sleep: async () => {}, sender: async () => { throw Object.assign(new Error("Simulation failed"), { logs: [`Program ${pid.toBase58()} failed: custom program error: 0x${code.toString(16)}`] }); } }) as unknown as AddonFlowDeps;
+    await expect(earnDepositFlow(fail(w.program, 1006), await view(w), { cls: 0, amount: 1n })).rejects.toMatchObject({ code: 1006, message: expect.stringContaining("tranche.impaired (1006)") });
+    await expect(earnDepositFlow(fail(w.pv, 501), await view(w), { cls: 0, amount: 1n })).rejects.toMatchObject({ code: 501, message: expect.stringContaining("base-explained") });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------------------- the panel
+const data = async (w: Earn, over: Record<string, unknown> = {}) => {
+  const cards: TrancheCard[] = await readTranches(mkCtx(w), user);
+  return { cards, error: null, status: null, actionError: null, busy: null, refresh: async () => {}, deposit: vi.fn(async () => {}), requestExit: vi.fn(async () => {}), cancelExit: vi.fn(async () => {}), launchBatch: vi.fn(async () => {}), collect: vi.fn(async () => {}), closeBatch: vi.fn(async () => {}), ...over };
+};
+describe("Earn panel", () => {
+  it("loading, unavailable and empty states", () => {
+    const base = { cards: undefined, error: null, status: null, actionError: null, busy: null, refresh: async () => {} } as never;
+    const a = render(<EarnTrancheList data={base} connected />); expect(screen.getByTestId("earn-loading")).toBeInTheDocument(); a.unmount();
+    const b = render(<EarnTrancheList data={{ ...(base as object), error: "rpc down" } as never} connected />); expect(screen.getByTestId("earn-unavailable")).toHaveTextContent("rpc down"); b.unmount();
+    render(<EarnTrancheList data={{ ...(base as object), cards: [] } as never} connected />); expect(screen.getByTestId("earn-empty")).toBeInTheDocument();
+  });
+  it("a verified vault shows prices, holdings and actions that call the hook with the parsed amounts", async () => {
+    const w = world(); w.chain.put(ata(w.jMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.jMint, user, 700_000n));
+    const d = await data(w), a = w.cfg.toBase58();
+    render(<EarnTrancheList data={d as never} connected />);
+    expect(screen.getByTestId(`earn-${a}`)).toHaveAttribute("data-state", "verified");
+    expect(screen.getByTestId(`earn-price-senior-${a}`)).toHaveTextContent("1 USDC per share");
+    expect(screen.getByTestId(`earn-mine-junior-${a}`)).toHaveTextContent("0.7 ($0.7)");
+    expect(screen.getByTestId(`earn-nav-${a}`)).toHaveTextContent("$2");
+    fireEvent.change(screen.getByTestId(`earn-class-${a}`), { target: { value: String(EarnClass.junior) } });
+    fireEvent.change(screen.getByTestId(`earn-deposit-amount-${a}`), { target: { value: "2.5" } });
+    fireEvent.click(screen.getByTestId(`earn-deposit-${a}`));
+    expect(d.deposit).toHaveBeenCalledWith(expect.objectContaining({ address: w.cfg }), EarnClass.junior, 2_500_000n);
+    fireEvent.change(screen.getByTestId(`earn-exit-shares-${a}`), { target: { value: "0.25" } });
+    fireEvent.click(screen.getByTestId(`earn-exit-${a}`));
+    expect(d.requestExit).toHaveBeenCalledWith(expect.objectContaining({ address: w.cfg }), EarnClass.junior, 250_000n);
+  });
+  it("a closed vault disables Deposit and says why; no wallet disables everything", async () => {
+    const w = world({ receipt: false }), a = w.cfg.toBase58();
+    render(<EarnTrancheList data={(await data(w)) as never} connected />);
+    fireEvent.change(screen.getByTestId(`earn-deposit-amount-${a}`), { target: { value: "1" } });
+    expect(screen.getByTestId(`earn-deposit-${a}`)).toBeDisabled();
+    expect(screen.getByTestId(`earn-deposit-reason-${a}`)).toHaveTextContent(/not been opened/);
+    cleanup();
+    const w2 = world(); render(<EarnTrancheList data={(await data(w2)) as never} connected={false} />);
+    fireEvent.change(screen.getByTestId(`earn-deposit-amount-${w2.cfg.toBase58()}`), { target: { value: "1" } });
+    expect(screen.getByTestId(`earn-deposit-${w2.cfg.toBase58()}`)).toBeDisabled();
+  });
+  it("a vault that does not match the pins is 'Not verified' with no action and no button", async () => {
+    const w = world({ pv: k() }); w.chain.patch(earn.derivePins(w.program)[0], (b) => w.pv.toBuffer().copy(b, 40)); // pins say another PV than the cfg
+    render(<EarnTrancheList data={(await data(w)) as never} connected />);
+    const a = w.cfg.toBase58();
+    expect(screen.getByTestId(`earn-${a}`)).toHaveAttribute("data-state", "unverified");
+    expect(screen.getByTestId(`earn-unverified-${a}`)).toHaveTextContent("Not verified");
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+  it("tickets: waiting can be cancelled, a ready one collected, a queued one neither; batch buttons follow the window", async () => {
+    const w = world({ batchActive: 1n, batchEligible: 1n, batchUnlock: 1010n, grpSeqS: 1n, grpS: { sh: 60_000n, pv: 120n, val: 60_000n }, pendS: 1000n, slot: 1008n });
+    const waiting = k(), queued = k();
+    w.chain.put(waiting, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: user, shares: 1_000n, no: 2n }));
+    w.chain.put(queued, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: user, shares: 60_000n, no: 1n }));
+    const d = await data(w);
+    render(<EarnTrancheList data={d as never} connected />);
+    const t = (x: PublicKey) => x.toBase58();
+    expect(screen.getByTestId(`earn-ticket-${t(waiting)}`)).toHaveAttribute("data-state", "waiting");
+    expect(screen.getByTestId(`earn-cancel-${t(waiting)}`)).toBeEnabled();
+    expect(screen.getByTestId(`earn-collect-${t(waiting)}`)).toBeDisabled();
+    expect(screen.getByTestId(`earn-ticket-${t(queued)}`)).toHaveAttribute("data-state", "queued");
+    expect(screen.getByTestId(`earn-cancel-${t(queued)}`)).toBeDisabled();
+    expect(screen.getByTestId(`earn-collect-${t(queued)}`)).toBeDisabled();
+    expect(screen.getByTestId(`earn-launch-${w.cfg.toBase58()}`)).toBeEnabled();         // slot 1008 % 16 = 0: window open, a withdrawal waits
+    expect(screen.getByTestId(`earn-close-${w.cfg.toBase58()}`)).toBeDisabled();
+    fireEvent.click(screen.getByTestId(`earn-cancel-${t(waiting)}`));
+    expect(d.cancelExit).toHaveBeenCalledTimes(1);
+  });
+  it("an action error and the status line are shown", async () => {
+    const w = world();
+    render(<EarnTrancheList data={(await data(w, { actionError: "deposit: tranche.impaired (1006)" })) as never} connected />);
+    expect(screen.getByTestId("earn-status")).toHaveAttribute("data-kind", "error");
+  });
+});

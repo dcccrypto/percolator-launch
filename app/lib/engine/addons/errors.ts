@@ -52,7 +52,7 @@ export function addonForProgram(dep: AddonDeployment | null | undefined, program
   if (dep.feedRelay?.toBase58() === programId) return "relay";
   if (dep.custody?.program.toBase58() === programId) return "custody";
   if (dep.risk?.program.toBase58() === programId) return "risk";
-  if (dep.tranches?.some((t) => t.program.toBase58() === programId)) return "tranche";
+  if (dep.tranches?.some((t) => t.program.toBase58() === programId) || dep.earn?.program.toBase58() === programId) return "tranche";
   if (dep.betaGate?.program?.toBase58() === programId) return "gate";
   return null;
 }

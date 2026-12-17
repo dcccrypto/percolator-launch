@@ -1,10 +1,122 @@
 "use client";
 
-/** Earn tranches: DEFERRED. The v1 client this panel drove is gone; EarnTranche v6e (768 B cfg, escrowed batched exits, 5 new ops) has no UI here yet. */
-import type { FC } from "react";
+/**
+ * Earn: deposit USDC into an Earn vault and get shares in one of two classes; withdraw in batches. Words on screen follow the app's plain-language rule
+ * (lower-risk / higher-risk shares, "set aside", "batch"). The numbers are the program's own pricing (SDK `earn-flow`), read from one batched request.
+ * A vault that does not match this deployment's pinned programs is listed as "Not verified" and offers no action.
+ */
+import { FC, useState } from "react";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { useEarnTranches, type EarnTrancheData } from "@/hooks/lean/addons/useEarnTranches";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { DeferredPanel } from "./DeferredPanel";
+import { EarnClass, slotsToText, type TicketRow, type TrancheCard } from "@/lib/engine/addons/earn/tranche";
+import { formatUnits, parseUnits } from "@/lib/engine/units";
 
-export const EarnTranchePanel: FC<{ ctx: AddonsContext }> = () => (
-  <DeferredPanel addon="earn" title="Earn vault" why="The deposit and withdrawal flow of the first Earn version cannot run against the current program (batched exits); nothing is sent from here." />
-);
+const box = "rounded-sm border border-[var(--border)] p-4";
+const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
+const input = "min-h-10 w-full rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
+const usd = (v: bigint | null | undefined, f = 2) => (v == null ? "-" : `$${formatUnits(v, 6, f)}`);
+const sh = (v: bigint) => formatUnits(v, 6, 6);
+const price = (e6: bigint) => `${formatUnits(e6, 6, 6)} USDC per share`;
+const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+const className = (cls: number) => (cls === EarnClass.senior ? "lower-risk" : "higher-risk");
+
+const ticketLine = (t: TicketRow) => {
+  const s = t.status;
+  const what = `${sh(t.ticket.shares)} ${className(t.ticket.cls)} shares`;
+  if (s.kind === "waiting") return `${what}: set aside, waiting for the next batch (worth about ${usd(t.estimate)})`;
+  if (s.kind === "queued") return `${what}: in a batch, ready in about ${slotsToText(s.slotsLeft)} (about ${usd(t.estimate)})`;
+  if (s.kind === "ready") return `${what}: ready to collect (about ${usd(t.estimate)})`;
+  return `${what}: the batch was settled, ready to collect (about ${usd(t.estimate)})`;
+};
+
+const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> = ({ card, s, connected }) => {
+  const a = card.entry.address.toBase58(), v = card.view, u = card.user;
+  const [cls, setCls] = useState<number>(EarnClass.senior);
+  const [dep, setDep] = useState(""), [shares, setShares] = useState("");
+  if (!v) {
+    return (
+      <section data-testid={`earn-${a}`} data-state="unverified" className={box}>
+        <h3 className="text-[15px] font-semibold">Earn vault {short(a)}</h3>
+        <p data-testid={`earn-unverified-${a}`} className="text-[13px]">Not verified: this vault does not match this deployment, so nothing can be done with it here.</p>
+        <details className="text-[12px] text-[var(--text-muted)]"><summary>Details</summary><ul>{card.entry.problems.map((p) => <li key={p}>{p}</li>)}</ul></details>
+      </section>
+    );
+  }
+  const amount = parseUnits(dep, 6), want = parseUnits(shares, 6), busy = s.busy !== null;
+  const ready = u?.tickets.filter((t) => t.status.kind === "ready" || t.status.kind === "settled") ?? [];
+  return (
+    <section data-testid={`earn-${a}`} data-state="verified" className={box}>
+      <h3 className="text-[15px] font-semibold">Earn vault {short(a)}</h3>
+      <p className="mb-2 text-[12px] text-[var(--text-muted)]">
+        Lower-risk shares are paid first and earn {Number(v.cfg.seniorTargetBps) / 100}% of the vault&apos;s gains. Higher-risk shares take losses first and keep the rest.
+        Withdrawals are set aside when you ask, paid in batches, and can be collected about {slotsToText(v.cfg.withdrawDelay)} after a batch starts.
+      </p>
+      <dl className="mb-3 grid grid-cols-2 gap-1 text-[13px]">
+        <dt>Vault value</dt><dd data-testid={`earn-nav-${a}`}>{usd(v.nav)}</dd>
+        <dt>Lower-risk share price</dt><dd data-testid={`earn-price-senior-${a}`}>{price(v.senior.priceE6)}</dd>
+        <dt>Higher-risk share price</dt><dd data-testid={`earn-price-junior-${a}`}>{price(v.junior.priceE6)}</dd>
+        <dt>Your lower-risk shares</dt><dd data-testid={`earn-mine-senior-${a}`}>{u ? `${sh(u.seniorShares)} (${usd(u.seniorValue)})` : "-"}</dd>
+        <dt>Your higher-risk shares</dt><dd data-testid={`earn-mine-junior-${a}`}>{u ? `${sh(u.juniorShares)} (${usd(u.juniorValue)})` : "-"}</dd>
+      </dl>
+      <div className="flex flex-col gap-2">
+        <label className="text-[12px]">Shares
+          <select data-testid={`earn-class-${a}`} aria-label="Share class" className={input} value={cls} onChange={(e) => setCls(Number(e.target.value))}>
+            <option value={EarnClass.senior}>Lower-risk shares</option>
+            <option value={EarnClass.junior}>Higher-risk shares</option>
+          </select>
+        </label>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-[12px]">Deposit (USDC)<input data-testid={`earn-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} onChange={(e) => setDep(e.target.value)} /></label>
+          <button data-testid={`earn-deposit-${a}`} className={btn} disabled={!connected || busy || !v.deposit.open || !amount || amount <= 0n} onClick={() => amount && void s.deposit(v, cls, amount)}>Deposit</button>
+        </div>
+        {!v.deposit.open && <p data-testid={`earn-deposit-reason-${a}`} className="text-[12px]">{v.deposit.reason}</p>}
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-[12px]">Withdraw (shares)<input data-testid={`earn-exit-shares-${a}`} className={input} inputMode="decimal" placeholder="Number of shares" value={shares} onChange={(e) => setShares(e.target.value)} /></label>
+          <button data-testid={`earn-exit-${a}`} className={btn} disabled={!connected || busy || !want || want <= 0n} onClick={() => want && void s.requestExit(v, cls, want)}>Request withdrawal</button>
+        </div>
+      </div>
+      {u && u.tickets.length > 0 && (
+        <ul data-testid={`earn-tickets-${a}`} className="mt-3 flex flex-col gap-2 text-[13px]">
+          {u.tickets.map((t) => {
+            const k = t.address.toBase58();
+            return (
+              <li key={k} data-testid={`earn-ticket-${k}`} data-state={t.status.kind} className="flex flex-wrap items-center gap-2">
+                <span>{ticketLine(t)}</span>
+                <button data-testid={`earn-cancel-${k}`} className={btn} disabled={busy || t.launched} onClick={() => void s.cancelExit(v, t)}>Cancel</button>
+                <button data-testid={`earn-collect-${k}`} className={btn} disabled={busy || !(t.status.kind === "ready" || t.status.kind === "settled")} onClick={() => void s.collect(v, t)}>Collect</button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button data-testid={`earn-launch-${a}`} className={btn} disabled={!connected || busy || !v.launch.ticketsWaiting || !v.launch.windowOpen} onClick={() => void s.launchBatch(v)}>
+          Start withdrawal batch{v.launch.ticketsWaiting && !v.launch.windowOpen ? ` (can start in about ${slotsToText(v.launch.opensInSlots)})` : ""}
+        </button>
+        <button data-testid={`earn-close-${a}`} className={btn} disabled={!connected || busy || !v.closable} onClick={() => void s.closeBatch(v)}>Close batch</button>
+      </div>
+      {ready.length > 0 && <p data-testid={`earn-ready-${a}`} className="mt-2 text-[12px]">{ready.length} withdrawal(s) ready to collect.</p>}
+    </section>
+  );
+};
+
+/** the list + status line (separate from the hook so tests can feed it data) */
+export const EarnTrancheList: FC<{ data: EarnTrancheData; connected: boolean }> = ({ data, connected }) => {
+  if (data.error && !data.cards) return <div data-testid="earn-unavailable" className={box}>{data.error}</div>;
+  if (!data.cards) return <div data-testid="earn-loading" className={box}>Loading Earn…</div>;
+  return (
+    <div data-testid="earn-panel" className="flex flex-col gap-3">
+      <h2 className="text-[16px] font-semibold">Earn</h2>
+      {(data.actionError || data.status) && <div data-testid="earn-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}</div>}
+      {data.cards.length === 0 && <p data-testid="earn-empty" className="text-[13px]">No Earn vault has been created on this deployment yet.</p>}
+      {data.cards.map((c) => <Vault key={c.entry.address.toBase58()} card={c} s={data} connected={connected} />)}
+    </div>
+  );
+};
+
+export const EarnTranchePanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
+  const wallet = useWalletCompat();
+  const data = useEarnTranches(ctx, wallet.publicKey);
+  return <EarnTrancheList data={data} connected={!!wallet.publicKey} />;
+};

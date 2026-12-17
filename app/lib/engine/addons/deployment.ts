@@ -28,6 +28,8 @@ export interface AddonDeployment {
   pyth?: { pushProgram: PublicKey; receiver?: PublicKey; feeds: Record<string, PythFeed> };
   /** Earn senior/junior tranches: one TrancheCfg per vault */
   tranches?: { program: PublicKey; cfg: PublicKey; label?: string }[];
+  /** EarnTranche program: its tranches are discovered on chain (gPA over the 768 B cfgs), each checked against the InitPins singleton and this deployment's Core / PV / Dex */
+  earn?: { program: PublicKey };
   /** PositionCustody program (its config PDA is derived: ["pccf"]) */
   custody?: { program: PublicKey };
   /** RiskController program; cfgs are discovered per market (memcmp market) unless listed */
@@ -63,7 +65,7 @@ export function addonDeploymentFromStack(json: unknown): AddonDeployment {
   const j = rec(json, "manifest");
   if (j.schema !== STACK_SCHEMA) throw new Error(`stack manifest: schema "${String(j.schema)}" is not "${STACK_SCHEMA}"`);
   const programs = rec(j.programs, "programs"), singletons = rec(j.singletons ?? {}, "singletons");
-  const launcher = progId(programs, "launcher"), relay = progId(programs, "feed_relay"), risk = progId(programs, "risk_controller"), custody = progId(programs, "position_custody");
+  const launcher = progId(programs, "launcher"), relay = progId(programs, "feed_relay"), risk = progId(programs, "risk_controller"), custody = progId(programs, "position_custody"), earn = progId(programs, "earn_tranche");
   const gateCfg = single(singletons, "betaGateCfg"), gateProg = progId(programs, "betagate");
   let pyth: AddonDeployment["pyth"];
   if (j.pythFeeds && typeof j.pythFeeds === "object") {
@@ -81,6 +83,7 @@ export function addonDeploymentFromStack(json: unknown): AddonDeployment {
     betaGate: gateCfg ? { program: gateProg, cfg: gateCfg } : undefined,
     pyth,
     custody: custody ? { program: custody } : undefined,
+    earn: earn ? { program: earn } : undefined,
     risk: risk ? { program: risk } : undefined,
   };
 }
@@ -107,6 +110,7 @@ export function addonDeploymentFromManifest(json: unknown): AddonDeployment {
       ? j.tranches.map((t: Record<string, unknown>, i) => ({ program: pk(t.program, `tranches[${i}].program`), cfg: pk(t.cfg, `tranches[${i}].cfg`), label: typeof t.label === "string" ? t.label : undefined }))
       : undefined,
     custody: opt(j.custody, (x) => ({ program: pk(x.program, "custody.program") })),
+    earn: opt(j.earn, (x) => ({ program: pk(x.program, "earn.program") })),
     risk: opt(j.risk, (x) => ({ program: pk(x.program, "risk.program"), cfgs: Array.isArray(x.cfgs) ? x.cfgs.map((c, i) => pk(c, `risk.cfgs[${i}]`)) : undefined })),
   };
 }
@@ -114,7 +118,7 @@ export function addonDeploymentFromManifest(json: unknown): AddonDeployment {
 export function addonCapabilities(d: AddonDeployment | null | undefined): AddonCapabilities {
   return {
     createMarket: !!d?.launcher,
-    earnTranches: !!d?.tranches?.length,
+    earnTranches: !!d?.tranches?.length || !!d?.earn,
     stake: !!d?.launcher,
     custody: !!d?.custody,
     funding: !!d?.feedRelay || !!d?.launcher,
