@@ -10,7 +10,7 @@ import { Keypair, PublicKey, SystemProgram, Transaction, ComputeBudgetProgram } 
 import { ACCOUNT_SIZE, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import type { EngineAccount } from "../../types";
 import { EngineRefusal, errorCodeOf } from "../../send";
-import { addonErrorName } from "../errors";
+import { addonErrorName, failingProgramOf } from "../errors";
 import type { AddonFlowDeps, AddonsContext } from "../context";
 import { checkSaleTransfer, parseCustodyRec, parseTransferGuard, readPositionState, verifyPosition, type CustodyRec, type TransferGuard } from "../vendor/custody";
 import { custodyProgram, planSaleInstructions, type PositionRef } from "./plans";
@@ -197,6 +197,6 @@ export async function acceptOfferFlow(d: AddonFlowDeps, offerText: string, o: { 
   } catch (e) {
     const code = errorCodeOf(e);
     if (code === null) throw e;
-    throw new EngineRefusal(code, addonErrorName(code) ?? ctx.lean.explainError(e), "accept offer", e);
+    throw new EngineRefusal(code, addonErrorName(code, failingProgramOf(e) ?? undefined, ctx.dep) ?? ctx.lean.explainError(e), "accept offer", e);
   }
 }
