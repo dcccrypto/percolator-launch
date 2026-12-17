@@ -179,6 +179,14 @@ export function fundingForPosition(v: FundingView, p: { side: "long" | "short"; 
   return (p.side === "long") === longsPay ? pay : -pay;
 }
 
+/** what the relay has already sent: updates landed and funding per 1.0 of position (null for a market without a relay) */
+export function fundingLandedLine(v: FundingView): string | null {
+  if (v.kind !== "relay") return null;
+  if (v.crankCount === 0n) return "No funding update has landed on this market yet.";
+  const a = v.cumFundE6;
+  return `Funding updates landed: ${v.crankCount}. Sent so far: $${a / 1_000_000n}.${(a % 1_000_000n).toString().padStart(6, "0")} per 1.0 of position (last at slot ${v.lastPushSlot}).`;
+}
+
 /** plain one-line wording for the panel */
 export function fundingLine(v: FundingView, pos?: { side: "long" | "short"; notional: bigint } | null): string {
   if (v.kind === "none") return v.rule;
