@@ -172,6 +172,10 @@ const nextConfig = {
   },
   turbopack: {
     resolveAlias: {
+      // The test-only wallet adapter is bundled only when the build sets NEXT_PUBLIC_E2E_TEST_WALLET=1: dead-code elimination of
+      // the guarded require is not enough (the module is still emitted), so the import itself is pointed at a stub otherwise.
+      // Guarded on the built output by scripts/check-bundle-e2e-wallet.mjs.
+      ...(process.env.NEXT_PUBLIC_E2E_TEST_WALLET === "1" ? {} : { "@/lib/e2e/test-wallet": "./lib/e2e/test-wallet-off.ts" }),
       buffer: "buffer",
       // Next's own browser Buffer polyfill (next/dist/compiled/buffer) has no BigInt accessors, and a free `Buffer` in client code is bound
       // to it, not to the `buffer` alias above. The vendored companion clients in @percolator/lean call Buffer.readBigUInt64LE /
@@ -207,6 +211,7 @@ const nextConfig = {
       };
       // Webpack builds (`next build --webpack`): free `Buffer` is the `buffer` package (>= 6, BigInt accessors), see turbopack.resolveAlias.
       config.plugins.push(new webpack.ProvidePlugin({ Buffer: ["buffer", "Buffer"] }));
+      if (process.env.NEXT_PUBLIC_E2E_TEST_WALLET !== "1") config.resolve.alias = { ...config.resolve.alias, "@/lib/e2e/test-wallet$": path.join(process.cwd(), "lib/e2e/test-wallet-off.ts") };
       // Next.js aliases browser `require('buffer')` to its own compiled
       // polyfill at node_modules/next/dist/compiled/buffer/index.js,
       // which is missing Node 12+ BigInt methods (writeBigUInt64LE etc.).

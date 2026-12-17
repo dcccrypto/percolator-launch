@@ -52,6 +52,11 @@ export const WalletAdapterProviderClient: FC<Props> = ({ children }) => {
       // v2.2 QA NB-2: always name the deployment's network; without it the Solflare SDK assumes mainnet-beta and
       // flags every devnet transaction as "for mainnet" (lib/wallet-adapter-network.ts).
       new SolflareWalletAdapter({ network: walletAdapterNetwork(getConfig().network) }),
+      // TEST ONLY: present only in a build with NEXT_PUBLIC_E2E_TEST_WALLET=1 (the literal below is inlined, so the branch
+      // and the require are removed from every other build; scripts/check-bundle-e2e-wallet.mjs proves it).
+      ...(process.env.NEXT_PUBLIC_E2E_TEST_WALLET === "1"
+        ? [(require("@/lib/e2e/test-wallet") as typeof import("@/lib/e2e/test-wallet")).createE2ETestWallet()]
+        : []),
     ],
     [],
   );
