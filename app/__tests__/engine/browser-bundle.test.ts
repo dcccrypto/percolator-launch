@@ -34,6 +34,7 @@ let code = "";
 const builtinHits: string[] = [];
 let ns: any;
 let BufferImpl: BufferConstructor;
+let module_exports: any;
 
 beforeAll(async () => {
   const out = await build({
@@ -43,12 +44,13 @@ beforeAll(async () => {
       resolveId(source: string, importer?: string) {
         const t = aliased(source); // the app's alias table first (it maps `buffer` to the npm package), then the built-in check
         if (t) return { id: t };
-        if (NODE_BUILTINS.has(source)) { builtinHits.push(`${source} <- ${importer ? path.relative(APP, importer) : "?"}`); return { id: `\0empty:${source}`, moduleSideEffects: false }; }
+        // next/dist/** is Next's own server-side tooling, which Next itself does not ship to the browser (a plain bundler cannot know that): not ours to judge
+        if (NODE_BUILTINS.has(source)) { if (!/\/next\/dist\//.test(importer ?? "")) builtinHits.push(`${source} <- ${importer ? path.relative(APP, importer) : "?"}`); return { id: `\0empty:${source}`, moduleSideEffects: false }; }
         return null;
       },
       load(id: string) { return id.startsWith("\0empty:") ? "export default {};" : null; },
     }],
-    resolve: { conditions: ["browser", "import", "module", "default"], mainFields: ["browser", "module", "main"] },
+    resolve: { alias: { "@": APP }, conditions: ["browser", "import", "module", "default"], mainFields: ["browser", "module", "main"] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), global: "globalThis" },
     build: { write: false, minify: false, target: "es2022", lib: { entry: path.join(APP, "__tests__/engine/bundle-entry.ts"), formats: ["cjs"], fileName: "b" }, rolldownOptions: { output: { codeSplitting: false } } },
   });
@@ -58,6 +60,7 @@ beforeAll(async () => {
   BufferImpl = (req(aliased("next/dist/compiled/buffer") ?? "next/dist/compiled/buffer") as { Buffer: BufferConstructor }).Buffer;
   const module_ = { exports: {} as any };
   new Function("module", "exports", "Buffer", "require", code)(module_, module_.exports, BufferImpl, (m: string) => { throw new Error(`bundle requires ${m}`); });
+  module_exports = module_.exports;
   ns = module_.exports.lean;
 }, 120_000);
 
@@ -77,6 +80,13 @@ describe("browser bundle of @percolator/lean", () => {
     expect(typeof b.writeBigUInt64LE).toBe("function");
     b.writeBigUInt64LE(0x0102030405060708n, 8);
     expect(b.readBigUInt64LE(8)).toBe(0x0102030405060708n);
+  });
+  it("the app's own engine / add-on modules are in the bundle (launcher plans, RC + FeedRelay views, errors, deployment, stake, LeanAdapter)", () => {
+    const m = module_exports;
+    for (const k of ["plans", "rc", "funding", "errors", "deployment", "stake"]) expect(typeof m[k], k).toBe("object");
+    expect(typeof m.plans.buildLaunchPlans).toBe("function");
+    expect(typeof m.rc.planRcExit).toBe("function");
+    expect(typeof m.LeanAdapter).toBe("function");
   });
   it("vendored companion builders and readers run in the bundle on that Buffer (writeBigUInt64LE / readBigUInt64LE)", () => {
     const L = ns.companions.launcher, F = ns.companions.feedRelay;

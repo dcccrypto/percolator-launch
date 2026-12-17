@@ -23,11 +23,11 @@ describe("AddonsSection review status", () => {
   it("every add-on the section can show has a review entry, and nothing is cleared for real funds", () => {
     for (const a of ["launcher", "earn", "stake", "custody", "funding", "limits"]) expect(reviewFor(a), a).toBeDefined();
     expect(clearedForRealFunds()).toBe(false);
-    expect(ADDON_REVIEWS.filter((r) => r.state === "not-passed").map((r) => r.addon).sort()).toEqual(["custody", "earn", "launcher", "limits"]);
+    expect(ADDON_REVIEWS.filter((r) => r.state === "not-passed").map((r) => r.addon).sort()).toEqual(["custody", "earn", "funding", "launcher", "limits"]);
   });
   it("shows the beta banner (count from the table) and a review line above every mounted panel", () => {
     render(<AddonsSection ctx={{} as AddonsContext} caps={addonCapabilities(full as never)} />);
-    expect(screen.getByTestId("lean-addons-beta")).toHaveTextContent("4 of 6 have not passed their security review yet");
+    expect(screen.getByTestId("lean-addons-beta")).toHaveTextContent("5 of 6 have not passed their security review yet");
     for (const id of ["limits", "launcher", "earn", "stake", "custody"]) expect(screen.getByTestId(`lean-review-${id}`)).toBeInTheDocument();
     expect(screen.getByTestId("lean-review-launcher")).toHaveAttribute("data-state", "not-passed");
     expect(screen.getByTestId("lean-review-stake")).toHaveAttribute("data-state", "no-custom-program");
