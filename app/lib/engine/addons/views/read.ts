@@ -1,11 +1,12 @@
 /** Everything the Market limits panel shows, read from chain: one item per market that has a funding or leverage story. */
 import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
-import { RELAY_CFG_SIZE, parseRelayCfg } from "../vendor/feedrelay";
-import { RC_CFG_SIZE, parseRiskCfg, assertCfgBound } from "../vendor/risk";
+import { companions } from "@percolator/lean";
 import { fundingView, type FundingView } from "./funding";
 import { limitsView, previewOrder, maxOrderQty, type LimitsInput, type LimitsView } from "./limits";
-import { readFundingInput, readLimitsInput } from "./rc";
+import { readFundingInput, readLimitsInput, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
+
+const { feedRelay: F, riskController: RC } = companions;
 import type { RelayCfg } from "./types";
 
 export interface MarketItem {
@@ -27,7 +28,7 @@ async function relayCfgs(ctx: AddonsContext): Promise<{ address: PublicKey; cfg:
   if (!prog) return [];
   const rows = await ctx.conn.getProgramAccounts(prog, { commitment: "confirmed", filters: [{ dataSize: RELAY_CFG_SIZE }] });
   const out: { address: PublicKey; cfg: RelayCfg }[] = [];
-  for (const r of rows) { try { const cfg = parseRelayCfg(Buffer.from(r.account.data)); if (cfg.mode === 1) out.push({ address: r.pubkey, cfg }); } catch { /* skip */ } }
+  for (const r of rows) { try { const cfg = F.parseRelayCfg(Buffer.from(r.account.data)); if (cfg.mode === 1) out.push({ address: r.pubkey, cfg }); } catch { /* skip */ } }
   return out;
 }
 async function riskCfgAddresses(ctx: AddonsContext): Promise<PublicKey[]> {
@@ -48,8 +49,8 @@ export async function readMarketItems(ctx: AddonsContext, owner: PublicKey | nul
   for (const a of rcs) {
     try {
       const info = await ctx.conn.getAccountInfo(a, "confirmed");
-      const c = parseRiskCfg(Buffer.from(info!.data));
-      assertCfgBound(c, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: c.market }); // untrusted cfg = hidden
+      const c = RC.parseRiskCfg(Buffer.from(info!.data));
+      RC.assertCfgBound(c, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: c.market }); // untrusted cfg = hidden
       rcBy.set(c.market.toBase58(), a);
     } catch { /* not a cfg of this deployment */ }
   }

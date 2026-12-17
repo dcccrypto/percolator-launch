@@ -1,28 +1,32 @@
 /**
- * Chain reads + plans for the market-limits views: FeedRelay funding (read, crank) and RiskController (discover, read, crank, trade).
+ * Chain reads + plans for the market-limits views: FeedRelay v3 funding (read, crank with the relay root, crankLanded read-back) and RiskController v8
+ * (discover cfg 552 B, read, crank, trade with the receivers + flags, close through risk-exit buildExit / buildFullExit).
  * Plans return EnginePlan; flows go through runPlan (one wallet prompt per call).
  */
 import { PublicKey } from "@solana/web3.js";
-import { ADL_ONE, parseMarket, parsePortfolio, SIDE } from "@percolator/lean";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { ADL_ONE, parseMarket, parsePortfolio, SIDE, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
 import type { EnginePlan } from "../../types";
-import { crank as relayCrankIx, deriveRelayPda, parseRelayCfg, RELAY_CFG_SIZE } from "../vendor/feedrelay";
-import { RC_CFG_SIZE, crank as rcCrankIx, deriveRcPda, deriveTakerRec, parseTakerRec, parseRiskCfg, trade as rcTradeIx, assertCfgBound, type RiskCfg } from "../vendor/risk";
 import { readPremiumRaw, type FundingMarket } from "./funding";
 import type { LimitsInput } from "./limits";
 import type { RelayCfg } from "./types";
 
+const { feedRelay: F, riskController: RC, riskExit: RX } = companions;
+type RiskCfg = companions.riskController.RiskCfg;
+export const RELAY_CFG_SIZE = F.RELAY_CFG_SIZE, RC_CFG_SIZE = RC.RC_CFG_SIZE;
+
 const bytes = (i: { data: Uint8Array } | null, what: string): Buffer => { if (!i) throw new Error(`${what}: account not found`); return Buffer.from(i.data); };
 
-// ------------------------------------------------------------------ FeedRelay
+// ------------------------------------------------------------------ FeedRelay v3
 export async function discoverRelayCfg(ctx: AddonsContext, market: PublicKey): Promise<{ address: PublicKey; cfg: RelayCfg } | null> {
   const prog = ctx.dep.feedRelay;
   if (!prog) return null;
   const rows = await ctx.conn.getProgramAccounts(prog, { commitment: "confirmed", filters: [{ dataSize: RELAY_CFG_SIZE }, { memcmp: { offset: 232, bytes: market.toBase58() } }] });
   for (const r of rows) {
     let cfg: RelayCfg;
-    try { cfg = parseRelayCfg(Buffer.from(r.account.data)); } catch { continue; }
+    try { cfg = F.parseRelayCfg(Buffer.from(r.account.data)); } catch { continue; }
     if (cfg.mode === 1 && cfg.market.equals(market)) return { address: r.pubkey, cfg };
   }
   return null;
@@ -35,26 +39,39 @@ export async function readFundingInput(ctx: AddonsContext, market: PublicKey, kn
     relay: found?.cfg ?? null, relayAddress: found?.address ?? null, nowSlot: BigInt(slot),
     market: {
       markPrice: m.markPrice, lastOracleSlot: m.lastOracleSlot, maxMoveBps: m.maxMoveBps, fundingCfg: m.fundingCfg, oiLong: m.oiLong, oiShort: m.oiShort,
-      rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort, premiumRaw: readPremiumRaw(data),
+      rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort, maxStaleness: m.maxStaleness, premiumRaw: readPremiumRaw(data),
     },
   };
 }
 
-/** Relay op 3 (permissionless): price + premium funding CPI into Core UpdateOracle. Keeper-style: anyone may press it. */
+/** Relay op 3 (permissionless): price + premium funding CPI into Core UpdateOracle. Keeper-style: anyone may press it. Takes the relay root (6 accounts). */
 export async function planCrankRelay(ctx: AddonsContext, a: { cfg: PublicKey }): Promise<EnginePlan> {
   const prog = ctx.dep.feedRelay;
   if (!prog) throw new Error("no FeedRelay program in this deployment");
-  const c = parseRelayCfg(bytes(await ctx.conn.getAccountInfo(a.cfg, "confirmed"), "relay cfg"));
+  const c = F.parseRelayCfg(bytes(await ctx.conn.getAccountInfo(a.cfg, "confirmed"), "relay cfg"));
   if (c.mode !== 1) throw new Error("this relay does not drive a market's funding (mode 0)");
-  const [pda] = deriveRelayPda(prog, a.cfg);
+  if (c.version !== F.RELAY_VERSION) throw new Error(`this relay is version ${c.version}; only FeedRelay v${F.RELAY_VERSION} is served`);
+  const [pda] = F.deriveRelayPda(prog, a.cfg);
   return {
     label: "update price and funding", signers: [],
-    instructions: [relayCrankIx(prog, { cfg: a.cfg, market: c.market, source: c.sourceAccount, relayPda: pda, percolator: ctx.lean.deployment.programs.percolator })],
+    instructions: [F.crank(prog, { cfg: a.cfg, market: c.market, source: c.sourceAccount, relayPda: pda, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot })],
   };
 }
-export const crankRelayFlow = (d: AddonFlowDeps, cfg: PublicKey) => runPlan(d, "Updating funding…", () => planCrankRelay(d.ctx, { cfg }));
+/**
+ * Crank and read back whether it LANDED. FeedRelay v3 holds a crank the gate refuses: the transaction succeeds (err null, EVT_HOLD in the log), nothing
+ * is sent to Core and `crankCount` does not move. So a signature alone does not mean the price or funding moved: compare crankCount before / after.
+ */
+export async function crankRelayFlow(d: AddonFlowDeps, cfg: PublicKey): Promise<{ signature: string; landed: boolean }> {
+  const read = async () => F.parseRelayCfg(bytes(await d.ctx.conn.getAccountInfo(cfg, "confirmed"), "relay cfg"));
+  const before = await read();
+  const { signature } = await runPlan(d, "Updating funding…", () => planCrankRelay(d.ctx, { cfg }));
+  const after = await read();
+  const landed = F.crankLanded(before, after);
+  d.onStatus?.(landed ? "Price and funding updated." : "Nothing to send right now: the relay held this update (normal; it lands when the price or the funding is due).");
+  return { signature, landed };
+}
 
-// ------------------------------------------------------------------ RiskController
+// ------------------------------------------------------------------ RiskController v8
 export async function discoverRiskCfg(ctx: AddonsContext, market: PublicKey): Promise<{ address: PublicKey; cfg: RiskCfg } | null> {
   const risk = ctx.dep.risk;
   if (!risk) return null;
@@ -62,50 +79,72 @@ export async function discoverRiskCfg(ctx: AddonsContext, market: PublicKey): Pr
   const found: { address: PublicKey; cfg: RiskCfg }[] = [];
   if (listed.length) {
     const infos = await ctx.conn.getMultipleAccountsInfo(listed, "confirmed");
-    infos.forEach((i, k) => { if (i) { try { found.push({ address: listed[k], cfg: parseRiskCfg(Buffer.from(i.data)) }); } catch { /* not a cfg */ } } });
+    infos.forEach((i, k) => { if (i) { try { found.push({ address: listed[k], cfg: RC.parseRiskCfg(Buffer.from(i.data)) }); } catch { /* not a cfg */ } } });
   } else {
     const rows = await ctx.conn.getProgramAccounts(risk.program, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }, { memcmp: { offset: 72, bytes: market.toBase58() } }] });
-    for (const r of rows) { try { found.push({ address: r.pubkey, cfg: parseRiskCfg(Buffer.from(r.account.data)) }); } catch { /* skip */ } }
+    for (const r of rows) { try { found.push({ address: r.pubkey, cfg: RC.parseRiskCfg(Buffer.from(r.account.data)) }); } catch { /* skip */ } }
   }
   for (const f of found) {
     if (!f.cfg.market.equals(market)) continue;
-    try { assertCfgBound(f.cfg, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market }); } catch { continue; } // a cfg bound elsewhere is not trusted
+    try { RC.assertCfgBound(f.cfg, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market }); } catch { continue; } // a cfg bound elsewhere is not trusted
     return f;
   }
   return null;
 }
 
+const legOf = (p: ReturnType<typeof parsePortfolio>, market: PublicKey) => p.legs.find((l) => l.market.equals(market) && l.side !== SIDE.FLAT && l.rawBasis > 0n);
+
+/**
+ * TakerRec -> signed EFFECTIVE units. A version-2 record (`mag` in Core raw basis) is converted with the client's `effCeil` on its side's live
+ * (oi, raw), exactly as the RC's own `wLive` converts the aggregates; a version-1 record (effective units) is taken as is.
+ */
+export function recSigned(rec: { isLong: boolean; version: number; mag: bigint }, m: { oiLong: bigint; oiShort: bigint; rawBasisLong: bigint; rawBasisShort: bigint }): bigint {
+  const eff = rec.version === 2 ? (rec.isLong ? RC.effCeil(rec.mag, m.oiLong, m.rawBasisLong) : RC.effCeil(rec.mag, m.oiShort, m.rawBasisShort)) : rec.mag;
+  return rec.isLong ? eff : -eff;
+}
+
 /** everything limitsView / previewOrder need, read from chain */
 export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey, takerPortfolio?: PublicKey | null): Promise<{ input: LimitsInput; marketAddress: PublicKey }> {
-  const cfg = parseRiskCfg(bytes(await ctx.conn.getAccountInfo(cfgAddress, "confirmed"), "risk cfg"));
-  const [mi, pi, slot] = await Promise.all([
-    ctx.conn.getAccountInfo(cfg.market, "confirmed"), ctx.conn.getAccountInfo(cfg.lpPortfolio, "confirmed"), ctx.conn.getSlot("confirmed"),
+  const rawCfg = RC.parseRiskCfg(bytes(await ctx.conn.getAccountInfo(cfgAddress, "confirmed"), "risk cfg"));
+  const hasRx = !rawCfg.rxLong.equals(PublicKey.default) && !rawCfg.rxShort.equals(PublicKey.default);
+  const [mi, pi, slot, rxs] = await Promise.all([
+    ctx.conn.getAccountInfo(rawCfg.market, "confirmed"), ctx.conn.getAccountInfo(rawCfg.lpPortfolio, "confirmed"), ctx.conn.getSlot("confirmed"),
+    hasRx ? ctx.conn.getMultipleAccountsInfo([rawCfg.rxLong, rawCfg.rxShort], "confirmed") : Promise.resolve([null, null]),
   ]);
   const m = parseMarket(bytes(mi, "market")), lp = parsePortfolio(bytes(pi, "LP portfolio"));
+  // v8 cfgs keep the record aggregates in RAW basis: convert with each side's live (oi, raw) so the model below works in effective units
+  const cfg: RiskCfg = { ...rawCfg, rcLong: RC.effCeil(rawCfg.rcLong, m.oiLong, m.rawBasisLong), rcShort: RC.effCeil(rawCfg.rcShort, m.oiShort, m.rawBasisShort) };
   let lpSigned = 0n;
-  const leg = lp.legs.find((l) => l.market.equals(cfg.market) && l.side !== SIDE.FLAT && l.rawBasis > 0n);
+  const leg = legOf(lp, cfg.market);
   if (leg) {
     const adl = leg.side === SIDE.LONG ? m.adlLong : m.adlShort;
     const eff = (leg.rawBasis * adl + ADL_ONE - 1n) / ADL_ONE; // Core's effQtyCeil
     lpSigned = leg.side === SIDE.LONG ? eff : -eff;
   }
-  // the wallet's own position on this market and its coverage record (v2: what it opened THROUGH the RC; reducing that is not subject to the RC gate; see limits.ts KNOWN LIMITS)
+  let lpLock: LimitsInput["lpLock"] = null;
+  if (rxs[0] && rxs[1]) {
+    try {
+      const lm = RC.lpModel(m, { rcLong: rawCfg.rcLong, rcShort: rawCfg.rcShort, padBps: rawCfg.padBps, rxHeldL: rawCfg.rxHeldL, rxHeldS: rawCfg.rxHeldS }, lp, parsePortfolio(Buffer.from(rxs[0].data)), parsePortfolio(Buffer.from(rxs[1].data)), cfg.market);
+      lpLock = { ok: lm.lp.ok, wUnits: lm.lp.W, eq: lm.lp.eq, req: lm.lp.reqL };
+    } catch { lpLock = null; }
+  }
+  // the wallet's own position on this market and its coverage record (what it opened THROUGH the RC; reducing that is not subject to the RC gate; see limits.ts KNOWN LIMITS)
   let taker: LimitsInput["taker"];
   if (takerPortfolio) {
-    const prog = ctx.dep.risk!.program, [recKey] = deriveTakerRec(prog, cfgAddress, takerPortfolio);
+    const prog = ctx.dep.risk!.program, [recKey] = RC.deriveTakerRec(prog, cfgAddress, takerPortfolio);
     const [pi2, ri] = await Promise.all([ctx.conn.getAccountInfo(takerPortfolio, "confirmed"), ctx.conn.getAccountInfo(recKey, "confirmed")]);
-    let signed = 0n, recSigned = 0n;
+    let signed = 0n, rs = 0n;
     if (pi2) {
-      const tl = parsePortfolio(Buffer.from(pi2.data)).legs.find((l) => l.market.equals(cfg.market) && l.side !== SIDE.FLAT && l.rawBasis > 0n);
+      const tl = legOf(parsePortfolio(Buffer.from(pi2.data)), cfg.market);
       if (tl) { const adl = tl.side === SIDE.LONG ? m.adlLong : m.adlShort, eff = (tl.rawBasis * adl + ADL_ONE - 1n) / ADL_ONE; signed = tl.side === SIDE.LONG ? eff : -eff; }
     }
-    if (ri && ri.data.length === 80) { try { const r = parseTakerRec(Buffer.from(ri.data)); recSigned = r.isLong ? r.mag : -r.mag; } catch { /* not a record */ } }
-    taker = { signed, recSigned };
+    if (ri && ri.data.length === RC.REC_SIZE) { try { rs = recSigned(RC.parseTakerRec(Buffer.from(ri.data)), m); } catch { /* not a record */ } }
+    taker = { signed, recSigned: rs };
   }
   return {
     marketAddress: cfg.market,
     input: {
-      cfg, nowSlot: BigInt(slot), lpEquity: lp.capital + lp.totalLockedMm, lpSigned, taker,
+      cfg, nowSlot: BigInt(slot), lpEquity: lp.capital + lp.totalLockedMm, lpSigned, taker, lpLock,
       market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, adlLong: m.adlLong, adlShort: m.adlShort },
     },
   };
@@ -115,31 +154,53 @@ export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey,
 export function planCrankRc(ctx: AddonsContext, a: { cfg: RiskCfg; cfgAddress: PublicKey }): EnginePlan {
   const prog = ctx.dep.risk?.program;
   if (!prog) throw new Error("no RiskController program in this deployment");
-  return { label: "refresh leverage limits", signers: [], instructions: [rcCrankIx(prog, { cfg: a.cfgAddress, market: a.cfg.market, lpPortfolio: a.cfg.lpPortfolio })] };
+  return { label: "refresh leverage limits", signers: [], instructions: [RC.crank(prog, { cfg: a.cfgAddress, market: a.cfg.market, lpPortfolio: a.cfg.lpPortfolio })] };
 }
 
 /**
- * ONE RC fill: the taker's portfolio trades against the RC-owned LP. `qty` in POS_SCALE units; `limitPx` 0 = no limit.
- * Trailing accounts = the taker's other open markets (the program re-reads them for the margin check).
+ * ONE RC fill (v8): the taker's portfolio trades against the RC-owned LP; 12 + m accounts (cfg, percolator, dex, market, lp, rxLong, rxShort, rcPda, taker, owner, TakerRec,
+ * system, +m other open markets of the taker). `qty` in POS_SCALE units; `limitPx` 0 = no limit; `reduceOnly` sets flag bit 0 (the program clamps to the
+ * close cap and refuses an order that does not reduce, 1023).
  */
-export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint }): Promise<EnginePlan> {
+export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean }): Promise<EnginePlan> {
   const prog = ctx.dep.risk?.program;
   if (!prog) throw new Error("no RiskController program in this deployment");
   if (a.qty <= 0n) throw new Error("size must be > 0");
-  const cfg = parseRiskCfg(bytes(await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg"));
+  const cfg = RC.parseRiskCfg(bytes(await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg"));
   const p = ctx.lean.deployment.programs.percolator;
-  assertCfgBound(cfg, { percolator: p, dex: ctx.lean.deployment.dex, market: cfg.market });
+  RC.assertCfgBound(cfg, { percolator: p, dex: ctx.lean.deployment.dex, market: cfg.market });
+  if (cfg.rxLong.equals(PublicKey.default) || cfg.rxShort.equals(PublicKey.default)) throw new Error("this market's receivers are not set up yet (RiskController InitReceiver): trading is not open");
   const taker = await ctx.lean.client.getPortfolio(a.account);
   if (!taker) throw new Error("trading account not found");
   const others = [...new Set(taker.legs.filter((l) => l.side !== SIDE.FLAT && l.rawBasis > 0n && !l.market.equals(cfg.market)).map((l) => l.market.toBase58()))].map((s) => new PublicKey(s));
-  const [rcPda] = deriveRcPda(prog, a.cfgAddress);
+  const [rcPda] = RC.deriveRcPda(prog, a.cfgAddress);
   return {
-    label: `${a.buys ? "buy" : "sell"} on a risk-controlled market`, signers: [],
-    instructions: [rcTradeIx(prog, {
-      cfg: a.cfgAddress, percolator: p, dex: ctx.lean.deployment.dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rcPda,
-      takerPortfolio: a.account, takerOwner: a.owner, takerBuys: a.buys, qty: a.qty, limitPx: a.limitPx, markets: others,
+    label: `${a.reduceOnly ? "reduce: " : ""}${a.buys ? "buy" : "sell"} on a risk-controlled market`, signers: [],
+    instructions: [RC.trade(prog, {
+      cfg: a.cfgAddress, percolator: p, dex: ctx.lean.deployment.dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rxLong: cfg.rxLong, rxShort: cfg.rxShort, rcPda,
+      takerPortfolio: a.account, takerOwner: a.owner, takerBuys: a.buys, qty: a.qty, limitPx: a.limitPx, markets: others, reduceOnly: a.reduceOnly,
     })],
   };
+}
+
+/**
+ * Close the wallet's position on an RC market through the client's exit builder (risk-exit `buildExit` / `buildFullExit`, exit cases 0/1/3/4/5): the
+ * reduce-only trade(s), a Core ClearDeadLeg / StartWindDown where the market needs it, and for the 1-atom case the RC Split. `topUp` (default on) passes the
+ * holder's token account and the Core vault so the RC's Split can deposit the receiver's shortfall from the holder's own wallet (sized on-chain). `qty` undefined = the whole position.
+ */
+export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; qty?: bigint; topUp?: boolean }): Promise<EnginePlan & { steps: companions.riskExit.ExitStep[]; exitCase: number }> {
+  const prog = ctx.dep.risk?.program;
+  if (!prog) throw new Error("no RiskController program in this deployment");
+  const cfg = RC.parseRiskCfg(bytes(await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg"));
+  const p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
+  RC.assertCfgBound(cfg, { percolator: p, dex, market: cfg.market });
+  if (cfg.rxLong.equals(PublicKey.default) || cfg.rxShort.equals(PublicKey.default)) throw new Error("this market's receivers are not set up yet: nothing to exit through");
+  const [rcPda] = RC.deriveRcPda(prog, a.cfgAddress);
+  const topUp = a.topUp === false ? undefined : { vault: await ctx.lean.client.vaultAccounts(), sourceToken: getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.owner) };
+  const ctxExit: companions.riskExit.ExitCtx = { program: prog, cfg: a.cfgAddress, percolator: p, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rxLong: cfg.rxLong, rxShort: cfg.rxShort, rcPda, holderPortfolio: a.account, holderOwner: a.owner, topUp };
+  const r = a.qty === undefined ? await RX.buildFullExit(ctx.conn, ctxExit) : await RX.buildExit(ctx.conn, ctxExit, a.qty);
+  if (!r.ixs.length) throw new Error("no position to close on this market");
+  return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions: r.ixs, steps: r.steps, exitCase: r.ec };
 }
 
 /** Plain names for the refusals a risk-controlled order can hit besides the RC's own table (decode only). */
@@ -147,6 +208,8 @@ export const RC_REFUSAL_TEXT: Record<number, string> = {
   1031: "LP exposure rule",
   106: "oracle price too old, retry after the next price update",
   107: "margin: close a little less or add collateral",
+  1023: "this order does not reduce your position",
+  1038: "the close needs a split first: press Close position again",
 };
 export const plainRcRefusal = (code: number | null): string | null => (code !== null && RC_REFUSAL_TEXT[code] ? `${RC_REFUSAL_TEXT[code]} (${code})` : null);
 
@@ -163,7 +226,7 @@ export async function retryReduceOnStale<T>(reducing: boolean, attempt: () => Pr
 }
 
 /** Trade on an RC market with the wallet's existing trading account (create + fund it with the base depositFlow first). One wallet prompt (a reducing order refused 106 gets one price crank and one retry). */
-export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint }): Promise<{ signature: string }> {
+export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean }): Promise<{ signature: string }> {
   const owner = d.wallet.publicKey;
   const acct = await d.ctx.lean.findAccount(owner);
   if (!acct) throw new Error("no trading account: deposit first");
@@ -181,6 +244,29 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   try {
     const { signature } = await retryReduceOnStale(reducing, send, refresh);
     return { signature };
+  } catch (e) {
+    const plain = e instanceof EngineRefusal ? plainRcRefusal(e.code) : null;
+    if (e instanceof EngineRefusal && plain) throw new EngineRefusal(e.code, plain, e.flow, e);
+    throw e;
+  }
+}
+
+/** Close (all or `qty` of) the wallet's position on an RC market: the client's exit route in one wallet prompt; a refusal 106 (oracle too old) gets one price crank and one retry. */
+export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; qty?: bigint; topUp?: boolean }): Promise<{ signature: string; exitCase: number }> {
+  const owner = d.wallet.publicKey;
+  const acct = await d.ctx.lean.findAccount(owner);
+  if (!acct) throw new Error("no trading account: nothing to close");
+  const cfg = RC.parseRiskCfg(bytes(await d.ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg"));
+  let exitCase = 9;
+  const send = () => runPlan(d, "Closing…", async () => { const p = await planRcExit(d.ctx, { owner, account: acct.address, ...a }); exitCase = p.exitCase; return p; });
+  const refresh = async () => {
+    d.onStatus?.("Updating the price…");
+    const relay = await discoverRelayCfg(d.ctx, cfg.market);
+    try { if (relay) await crankRelayFlow(d, relay.address); } catch { /* the retry reports the real refusal */ }
+  };
+  try {
+    const { signature } = await retryReduceOnStale(true, send, refresh);
+    return { signature, exitCase };
   } catch (e) {
     const plain = e instanceof EngineRefusal ? plainRcRefusal(e.code) : null;
     if (e instanceof EngineRefusal && plain) throw new EngineRefusal(e.code, plain, e.flow, e);

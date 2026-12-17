@@ -8,8 +8,12 @@
  * Core's fundCap = min(maxFundDelta, maxAllowed - diff) (SimpleOps SO:217-229). Verified against the companions' own
  * e2e `expectFund()` (see __tests__/engine/addons/views-funding.test.ts) and against the chain (views.it.test.ts).
  */
+import { companions } from "@percolator/lean";
 import { readU64LE } from "../u64";
 import type { RelayCfg } from "./types";
+
+const F = companions.feedRelay;
+export type FundingRegime = ReturnType<typeof F.fundingRegime>;
 
 export const PREM_ZERO = 1n << 62n;
 export const SLOTS_PER_8H = 72_000n;
@@ -26,6 +30,8 @@ export interface FundingMarket {
   oiShort: bigint;
   rawBasisLong: bigint;
   rawBasisShort: bigint;
+  /** Core maxStaleness (slots): the regime of a market's funding depends on it (FeedRelay `fundingRegime`) */
+  maxStaleness: bigint;
   /** raw word at Market@352 (0 = never written = neutral) */
   premiumRaw: bigint;
 }
@@ -100,12 +106,20 @@ export type FundingView =
       halted: boolean;
       /** slots since Core's last oracle update (what the next crank would integrate over) */
       dtSlots: bigint;
-      /** the next crank: funding per 1.0 unit of position it would charge (quote atoms) and which side pays; 0 when too soon / empty / starved */
-      next: { fundE6: bigint; payer: "longs" | "shorts" | "nobody"; tooSoon: boolean };
+      /** the next crank: funding per 1.0 unit of position it would charge (quote atoms) and which side pays; 0 when it would hold / empty / starved.
+       *  `hold`: a crank now is a HOLD (FeedRelay v3: it succeeds, logs EVT_HOLD, sends nothing; `crankCount` does not move), not an error. */
+      next: { fundE6: bigint; payer: "longs" | "shorts" | "nobody"; hold: boolean };
+      /** where the market sits for funding (FeedRelay `fundingRegime`): only "pays" collects every unit Core allows; the others lose funding by design (see regimeNote) */
+      regime: FundingRegime;
+      /** carried funding the relay owes: whole units + the fraction of one unit (v3 carry = whole * DEN + fraction, DEN = POS_SCALE * SLOTS_PER_8H) */
+      carry: { wholeUnits: bigint; fraction: bigint; sign: number };
+      /** gap Core needs to pay one whole unit (slots) and the relay's hold horizon (slots after Core's last update at which it stops holding) */
+      gapSlots: bigint; holdSlots: bigint;
       /** cumulative funding the relay has sent (atoms per unit, magnitudes) and cranks done: diff two reads for "last applied" */
       cumFundE6: bigint; crankCount: bigint; lastPushSlot: bigint;
     }
   | { kind: "flat"; capBps: bigint; rule: string }
+  | { kind: "unsupported"; rule: string }
   | { kind: "none"; rule: string };
 
 const payerOf = (s: bigint): "longs" | "shorts" | "nobody" => (s > 0n ? "longs" : s < 0n ? "shorts" : "nobody");
@@ -114,20 +128,37 @@ export const FLAT_RULE =
   "This market has no premium funding. Its price adapter charges a fixed small step on each price update to the side whose mark is away from the index (Toly's OracleAdapter fundingBpsPerStep), never more than the market's cap.";
 export const NONE_RULE = "This market charges no funding: it was created without a funding cap.";
 
+export const UNSUPPORTED_RULE = "This market's funding feed is an older FeedRelay version (not v3), which this app does not serve: no funding figures are shown for it.";
+
+/** one plain sentence per regime that is not "pays": what is lost and why (FeedRelay fundingRegime) */
+export function regimeNote(r: FundingRegime): string | null {
+  switch (r) {
+    case "pays": return null;
+    case "held": return "Funding is collected only while the price stays close; on a fast-moving price the relay keeps the price accurate first and some funding is not collected.";
+    case "residual": return "Funding on this market is only partly collected: the price updates at the relay's own heartbeat, before the market has accrued a whole funding unit.";
+    case "unfundable": return "This market cannot collect funding: at its price and funding cap no price update pays a whole funding unit in time.";
+  }
+}
+
 export function fundingView(relay: RelayCfg | null, m: FundingMarket, nowSlot: bigint): FundingView {
   const f = fundingCfgFields(m.fundingCfg);
   if (m.fundingCfg === 0n) return { kind: "none", rule: NONE_RULE };
   if (!relay || relay.mode !== 1) return { kind: "flat", capBps: f.maxFund8hBps, rule: FLAT_RULE };
+  if (relay.version !== F.RELAY_VERSION) return { kind: "unsupported", rule: UNSUPPORTED_RULE };
   const prem = premiumE6(m.premiumRaw);
   const dt = nowSlot > m.lastOracleSlot ? nowSlot - m.lastOracleSlot : 0n;
   const rate = relayRateE6({ premium: prem, deadbandE6: f.deadbandE6, baseIntE6: f.baseIntE6, multBps: relay.multBps, maxFund8hBps: f.maxFund8hBps, decaySlots: f.decaySlots, dt });
   const empty = m.oiLong === 0n && m.oiShort === 0n && m.rawBasisLong === 0n && m.rawBasisShort === 0n;
   const amt = relayCrankAmount({ oldP: m.markPrice, rate, fundingCfg: m.fundingCfg, maxFund8hBps: f.maxFund8hBps, maxMoveBps: m.maxMoveBps, dt, empty, carry: relay.fundCarry, carrySign: relay.carrySign });
-  const tooSoon = relay.minFundDt > 0n && dt < relay.minFundDt;
+  const hold = relay.minFundDt > 0n && dt < relay.minFundDt;
+  const capE6 = f.maxFund8hBps * 100n;
   return {
     kind: "relay", rateE6: rate, payer: payerOf(rate), capE6: f.maxFund8hBps * 100n,
     premiumE6: prem, deadbandE6: f.deadbandE6, baseIntE6: f.baseIntE6, multBps: relay.multBps, halted: relay.halt !== 0, dtSlots: dt,
-    next: { fundE6: tooSoon ? 0n : amt.fundE6, payer: tooSoon || amt.fundE6 === 0n ? "nobody" : amt.fundSign === 0 ? "longs" : "shorts", tooSoon },
+    next: { fundE6: hold ? 0n : amt.fundE6, payer: hold || amt.fundE6 === 0n ? "nobody" : amt.fundSign === 0 ? "longs" : "shorts", hold },
+    regime: F.fundingRegime(m.markPrice, capE6, m.maxStaleness),
+    carry: { wholeUnits: relay.fundCarry / F.FUND_CARRY_DEN, fraction: relay.fundCarry % F.FUND_CARRY_DEN, sign: relay.carrySign },
+    gapSlots: F.fundingGapSlots(m.markPrice, capE6), holdSlots: F.holdSlots(m.maxStaleness),
     cumFundE6: relay.cumFundE6, crankCount: relay.crankCount, lastPushSlot: relay.lastPushSlot,
   };
 }
@@ -152,8 +183,10 @@ export function fundingForPosition(v: FundingView, p: { side: "long" | "short"; 
 export function fundingLine(v: FundingView, pos?: { side: "long" | "short"; notional: bigint } | null): string {
   if (v.kind === "none") return v.rule;
   if (v.kind === "flat") return `${v.rule} Cap ${pctOfE6(v.capBps * 100n)} per 8h.`;
+  if (v.kind === "unsupported") return v.rule;
   const who = v.payer === "nobody" ? "No funding right now" : `${v.payer === "longs" ? "Longs pay shorts" : "Shorts pay longs"} ${pctOfE6(v.rateE6)} per 8h`;
   let s = who + (v.halted ? " (price feed halted)" : "");
+  const note = regimeNote(v.regime); if (note) s += `. ${note}`;
   if (pos && pos.notional > 0n) {
     const d = fundingForPosition(v, pos) ?? 0n;
     s += d === 0n ? "; nothing on this position" : d > 0n ? `; you would pay ~${usdStr(d)} per 8h on this position` : `; you would receive ~${usdStr(d)} per 8h on this position`;

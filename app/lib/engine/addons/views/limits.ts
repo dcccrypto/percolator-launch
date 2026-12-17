@@ -3,6 +3,10 @@
  * liveTarget / lInForce / nEff / postFillGate) using the vendored model functions; the chain decides, this PREDICTS what an order
  * will be allowed. Scope of `previewOrder`: a taker with no position yet (or adding on the same side), one leg, no other margin in use.
  *
+ * RC v8 (cfg 552 B): the cfg's rcLong / rcShort and the TakerRec `mag` of a version-2 record are RAW basis; `readLimitsInput` (rc.ts) converts them to effective
+ * units with the client's `effCeil` (as `wLive` does) before they get here, so this model works in effective units throughout. It replays the v2 gate and is
+ * INDICATIVE for v8 (it does not model the receivers or the stress lock beyond `lpLock`): the chain decides.
+ *
  * KNOWN LIMITS (RiskController v2 ELF a70153fc is NOT council-passed; lite council round 3 = FAIL 5.6, ~/audit2/council/lean-risk-r3/RESULT.md).
  * `previewOrder` returns kind "exit" for a covered reduction because the program's own gate never refuses it, but a close can still be refused:
  *  1. ADL drift (finding 1, veto): on a side that has had ADL, Core's effective-quantity rounding can lift a holder's live leg above its coverage
@@ -12,8 +16,11 @@
  *     runs as Core mode 2 and needs a fresh price) and 107 margin (the RC charges spread on exits; a 1-unit buy-back between MM and IM fails Core's check).
  * So the panel only says that the leverage and capacity limits do not apply to reducing, and lists the rare refusal codes.
  */
-import { ADL_ONE } from "@percolator/lean";
-import { baseImr, dynImr, nCap, tierOf, utilFee, wOf, type RiskCfg } from "../vendor/risk";
+import { ADL_ONE, companions } from "@percolator/lean";
+
+const { riskController: RC, riskExit: RX } = companions;
+const { baseImr, dynImr, nCap, tierOf, utilFee, wOf } = RC;
+export type RiskCfg = companions.riskController.RiskCfg;
 
 const BPS = 10_000n;
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
@@ -34,6 +41,8 @@ export interface LimitsInput {
   nowSlot: bigint;
   /** the wallet's position on this market (signed POS_SCALE units) and its coverage record (what it opened THROUGH the RC and still holds, signed) */
   taker?: { signed: bigint; recSigned: bigint };
+  /** v8b LP lock (`lpModel`): whether the LP's settled equity covers its worst case, and the receivers' state; null when the receivers are not set up */
+  lpLock?: { ok: boolean; wUnits: bigint; eq: bigint; req: bigint } | null;
 }
 
 export const STATUS_ACTIVE = 0;
@@ -91,6 +100,8 @@ export interface LimitsView {
   wUnits: bigint;
   /** v2: units of the wallet's position that are covered by its record (the RC's own gate does not refuse reducing them; see KNOWN LIMITS), and units opened elsewhere whose hand-off to the LP may be refused */
   alwaysExitUnits: bigint; handoffUnits: bigint;
+  /** v8b LP lock state (null = not known: receivers not set up / not read) */
+  lpLock: boolean | null;
 }
 
 export const nEffOf = (c: RiskCfg, n: bigint, price: bigint, now: bigint): bigint => {
@@ -126,7 +137,7 @@ export function limitsView(i: LimitsInput): LimitsView {
     utilBuyBps: uf(u.usersLong), utilSellBps: uf(u.usersShort),
     opensAtSlot: opensAt, ageGateSlotsLeft: opensAt > now ? opensAt - now : 0n,
     reportFresh: reportFresh(c, now), venueMode: c.venueMode, attestedMaxTier: c.attMaxTier, spreadBps: c.spreadBps,
-    wUnits: w, alwaysExitUnits: cover, handoffUnits: babs(tb) - cover,
+    wUnits: w, alwaysExitUnits: cover, handoffUnits: babs(tb) - cover, lpLock: i.lpLock ? i.lpLock.ok : null,
   };
 }
 
@@ -197,9 +208,8 @@ export const slotsToText = (s: bigint): string => {
   return `${(secs / 3600).toFixed(1)} h`;
 };
 
-/** panel copy on reducing: factual, with the rare refusals named (see KNOWN LIMITS) */
-export const REDUCE_COPY =
-  "The leverage and capacity limits apply to opening and increasing; reducing is not subject to them. Rare cases can still refuse a close (LP exposure rule 1031, oracle price too old 106, margin 107): try again after a price update or close in two steps.";
+/** panel copy on closing (PROD-022): the exit promise of the RC v8 client, verbatim */
+export const EXIT_WINDOW_TEXT = RX.EXIT_WINDOW_TEXT;
 
 /** plain wording lines for the panel */
 export function limitsLines(v: LimitsView, mark: bigint): string[] {
@@ -207,7 +217,8 @@ export function limitsLines(v: LimitsView, mark: bigint): string[] {
   if (v.maxLevX100 < v.targetX100) out.push(`The limit rises by 1x each epoch towards ${xs(v.targetX100)} as liquidity grows.`);
   out.push(`Room left: ${usd((v.roomBuy * mark) / 1_000_000n)} to buy, ${usd((v.roomSell * mark) / 1_000_000n)} to sell (market capacity ${usd(v.capacityNotional)}).`);
   if (v.ageGateSlotsLeft > 0n) out.push(`New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`);
-  out.push(REDUCE_COPY);
+  out.push(EXIT_WINDOW_TEXT);
+  if (v.lpLock === false) out.push("The liquidity provider's cover is thin right now: new orders may be refused until it recovers.");
   if (v.alwaysExitUnits > 0n) out.push(`Your position here: you can close up to ${(Number(v.alwaysExitUnits) / 1e6).toFixed(2)} units at any time.`);
   if (v.handoffUnits > 0n) out.push(`${(Number(v.handoffUnits) / 1e6).toFixed(2)} units of your position were opened elsewhere: closing them here may be refused while the market is full.`);
   if (v.utilBuyBps > 0n || v.utilSellBps > 0n) out.push(`Busy-market fee: ${v.utilBuyBps} bps on buys, ${v.utilSellBps} bps on sells.`);

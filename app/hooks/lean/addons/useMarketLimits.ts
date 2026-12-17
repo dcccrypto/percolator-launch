@@ -7,7 +7,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { readMarketItems, type MarketItem } from "@/lib/engine/addons/views/read";
-import { crankRelayFlow } from "@/lib/engine/addons/views/rc";
+import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow } from "@/lib/engine/addons/views/rc";
 import { runPlan } from "@/lib/engine/addons/context";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
@@ -23,6 +23,10 @@ export interface MarketLimitsData {
   updateFunding: (relayCfg: PublicKey) => Promise<void>;
   /** refresh the leverage limit of a risk-controlled market (anyone may) */
   updateLimits: (riskCfg: PublicKey) => Promise<void>;
+  /** buy / sell `qty` (POS_SCALE units) on a risk-controlled market with the wallet's trading account (one wallet prompt) */
+  trade: (riskCfg: PublicKey, buys: boolean, qty: bigint) => Promise<void>;
+  /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
+  closePosition: (riskCfg: PublicKey) => Promise<void>;
 }
 
 export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = 5000): MarketLimitsData {
@@ -47,6 +51,8 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   return {
     items: swr.data, error: swr.error ? (swr.error instanceof Error ? swr.error.message : String(swr.error)) : null, refresh, busy, status, actionError,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
+    trade: (cfgAddress, buys, qty) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty })),
+    closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress })),
     updateLimits: (cfgAddress) => run("update limits", async (d) => {
       const { input } = await readLimitsInput(d.ctx, cfgAddress);
       return runPlan(d, "Refreshing leverage limits…", async () => planCrankRc(d.ctx, { cfg: input.cfg, cfgAddress }));

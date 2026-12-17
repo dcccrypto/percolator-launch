@@ -8,8 +8,8 @@ import { PublicKey } from "@solana/web3.js";
 import {
   PREM_ZERO, fundingView, fundingLine, fundingForPosition, fundingCfgFields, relayRateE6, relayCrankAmount, pctOfE6, type FundingMarket,
 } from "@/lib/engine/addons/views/funding";
-import { limitsView, previewOrder, maxOrderQty, levInForce, liveTarget, limitsLines, type LimitsInput } from "@/lib/engine/addons/views/limits";
-import type { RiskCfg } from "@/lib/engine/addons/vendor/risk";
+import { limitsView, previewOrder, maxOrderQty, levInForce, liveTarget, limitsLines, EXIT_WINDOW_TEXT, type LimitsInput } from "@/lib/engine/addons/views/limits";
+import type { RiskCfg } from "@/lib/engine/addons/views/limits";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
 
 // ---- verbatim port of feedrelay-e2e.ts expectFund
@@ -37,9 +37,9 @@ const packFund = (dead: bigint, base: bigint, cap: bigint, decay = 0n) => base |
 
 const mkt = (o: Partial<FundingMarket> = {}): FundingMarket => ({
   markPrice: 100_000_000n, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: packFund(100n, 0n, 100n), oiLong: 10_000_000n, oiShort: 10_000_000n,
-  rawBasisLong: 10_000_000n, rawBasisShort: 10_000_000n, premiumRaw: 0n, ...o,
+  rawBasisLong: 10_000_000n, rawBasisShort: 10_000_000n, maxStaleness: 600n, premiumRaw: 0n, ...o,
 });
-const relay = (o: Partial<RelayCfg> = {}): RelayCfg => ({ mode: 1, halt: 0, multBps: 10_000n, minFundDt: 0n, cumFundE6: 0n, crankCount: 0n, lastPushSlot: 0n, ...o } as unknown as RelayCfg);
+const relay = (o: Partial<RelayCfg> = {}): RelayCfg => ({ mode: 1, version: 3, fundCarry: 0n, carrySign: 0, halt: 0, multBps: 10_000n, minFundDt: 0n, cumFundE6: 0n, crankCount: 0n, lastPushSlot: 0n, ...o } as unknown as RelayCfg);
 
 /** the e2e scenarios: FR-S1 (mark above index), FR-S2, FR-D1 (deadband), FR-B1 (base), FR-C1 (cap), FR-C2 (starved) */
 const SCENARIOS: { id: string; cfg: bigint; mult: bigint; prem: bigint; dt: bigint; diff?: bigint; wantSign: number }[] = [
@@ -118,7 +118,7 @@ describe("funding view = the e2e reference formula", () => {
     const vc = fundingView(relay({ multBps: 1_000_000n }), mkt({ premiumRaw: PREM_ZERO + 5000n, fundingCfg: packFund(0n, 0n, 1n) }), 1040n);
     if (vc.kind !== "relay") throw new Error(); expect(vc.rateE6).toBe(100n); expect(vc.capE6).toBe(100n);
     const vs = fundingView(relay({ minFundDt: 400n }), mkt({ premiumRaw: PREM_ZERO + 400n }), 1005n);
-    if (vs.kind !== "relay") throw new Error(); expect(vs.next.tooSoon).toBe(true); expect(vs.next.fundE6).toBe(0n);
+    if (vs.kind !== "relay") throw new Error(); expect(vs.next.hold).toBe(true); expect(vs.next.fundE6).toBe(0n);
   });
   it("empty market: next crank sends 0 even with a premium", () => {
     const v = fundingView(relay(), mkt({ oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, premiumRaw: PREM_ZERO + 400n }), 1040n);
@@ -142,7 +142,7 @@ const cfg = (o: Partial<RiskCfg> = {}): RiskCfg => ({
   riskAuth: PublicKey.default, lpAuth: PublicKey.default, riskKey: PublicKey.default, marketId: 0n, lambdaBps: 10_000n, kinkBps: 5_000n, utilMaxBps: 200n, spreadBps: 20n,
   lLaunch: 200n, lTier: 2000n, thr: [5_000_000_000n, 20_000_000_000n, 100_000_000_000n], lev: [500n, 1000n, 2000n], epochSlots: 12n, minAgeSlots: 0n, t0Slot: 100n,
   ceilX100: 200n, ceilSlot: 100n, badDebtSeen: 0n, badDebtSlot: 0n, repLCap: 0n, repNMult: 0n, repDepth: 0n, repSlot: 0n, reportTtl: 216_000n, nFloorAtoms: 200_000_000n,
-  rcLong: 0n, rcShort: 0n, lastTarget: 200n, ...o,
+  rcLong: 0n, rcShort: 0n, lastTarget: 200n, rxLong: PublicKey.default, rxShort: PublicKey.default, padBps: 2000n, rxHeldL: 0n, rxHeldS: 0n, ...o,
 });
 const inp = (o: { cfg?: Partial<RiskCfg>; lpEquity?: bigint; lpSigned?: bigint; now?: bigint; oiLong?: bigint; oiShort?: bigint } = {}): LimitsInput => ({
   cfg: cfg(o.cfg), lpEquity: o.lpEquity ?? 10_000n * U, lpSigned: o.lpSigned ?? 0n, nowSlot: o.now ?? 1000n,
@@ -196,7 +196,7 @@ describe("leverage limits view = the RC model", () => {
     expect(previewOrder(i, { buys: false, qty: 40n * U, equity: 0n })).toMatchObject({ ok: true, kind: "exit" }); // full close
     const v = limitsView(i);
     expect(v.alwaysExitUnits).toBe(40n * U); expect(v.handoffUnits).toBe(0n);
-    expect(limitsLines(v, 100n * U).join(" ")).toMatch(/reducing is not subject to them.*Rare cases can still refuse a close/);
+    expect(limitsLines(v, 100n * U).join(" ")).toContain(EXIT_WINDOW_TEXT); // PROD-022 exit promise, verbatim from the RC client (was REDUCE_COPY)
   });
   it("v2 hand-off: a position opened P2P (no record) closed into the LP may not grow W (1031); a covered close is still fine", () => {
     const i = inp({ cfg: { ceilX100: 500n }, oiLong: 60n * U, oiShort: 60n * U });
@@ -273,5 +273,27 @@ describe("refusal decoding and the reduce-retry policy", () => {
     expect(open.code).toBe(106); expect(refreshed).toBe(0);
     const other = await retryReduceOnStale(true, send(fakeDeps([1031, null], [])), async () => { refreshed++; }).catch((x) => x);
     expect(other.code).toBe(1031); expect(refreshed).toBe(0);
+  });
+});
+
+describe("FeedRelay v3 funding view", () => {
+  it("regime: the example market pays; a high price with a small cap is held / residual / unfundable and the line says what is lost", () => {
+    const pays = fundingView(relay(), mkt(), 1040n); if (pays.kind !== "relay") throw new Error();
+    expect(pays.regime).toBe("pays"); expect(pays.gapSlots).toBe(1n);
+    const held = fundingView(relay(), mkt({ markPrice: 1_000_000n, fundingCfg: packFund(0n, 0n, 1n), maxStaleness: 600n, premiumRaw: PREM_ZERO + 400n }), 1040n);
+    if (held.kind !== "relay") throw new Error();
+    expect(held.regime).not.toBe("pays");
+    expect(fundingLine(held)).toMatch(/not collected|only partly|cannot collect/);
+    expect(fundingLine(pays)).not.toMatch(/not collected|only partly|cannot collect/);
+  });
+  it("carry is whole units + fraction (v3: fundCarry = whole * DEN + fraction), sign kept", () => {
+    const DEN = 1_000_000n * 72_000n;
+    const v = fundingView(relay({ fundCarry: 3n * DEN + 123n, carrySign: 1 }), mkt(), 1040n); if (v.kind !== "relay") throw new Error();
+    expect(v.carry).toEqual({ wholeUnits: 3n, fraction: 123n, sign: 1 });
+  });
+  it("a relay of another version is not served: kind unsupported, no figures", () => {
+    const v = fundingView(relay({ version: 2 } as never), mkt(), 1040n);
+    expect(v.kind).toBe("unsupported");
+    expect(fundingLine(v)).toMatch(/older FeedRelay version/);
   });
 });
