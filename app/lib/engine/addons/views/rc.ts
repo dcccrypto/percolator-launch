@@ -5,7 +5,7 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { ADL_ONE, parseMarket, parsePortfolio, SIDE, companions } from "@percolator/lean";
+import { ADL_ONE, parseMarket, parsePortfolio, SIDE, companions, classifyRiskCfgs, readMarketCreator, type RiskCfgSurvey } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
 import type { EnginePlan } from "../../types";
@@ -72,9 +72,13 @@ export async function crankRelayFlow(d: AddonFlowDeps, cfg: PublicKey): Promise<
 }
 
 // ------------------------------------------------------------------ RiskController v8
-export async function discoverRiskCfg(ctx: AddonsContext, market: PublicKey): Promise<{ address: PublicKey; cfg: RiskCfg } | null> {
+/**
+ * Every cfg bound to `market` and to this Core / dex: the deployment's listed cfgs, or a memcmp scan of the RiskController program. NOT filtered by who
+ * created it: any wallet can InitRisk a second cfg for the same market, so which one may be used is decided by `surveyMarketRiskCfgs`.
+ */
+export async function boundRiskCfgs(ctx: AddonsContext, market: PublicKey): Promise<{ address: PublicKey; cfg: RiskCfg }[]> {
   const risk = ctx.dep.risk;
-  if (!risk) return null;
+  if (!risk) return [];
   const listed = risk.cfgs ?? [];
   const found: { address: PublicKey; cfg: RiskCfg }[] = [];
   if (listed.length) {
@@ -84,12 +88,24 @@ export async function discoverRiskCfg(ctx: AddonsContext, market: PublicKey): Pr
     const rows = await ctx.conn.getProgramAccounts(risk.program, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }, { memcmp: { offset: 72, bytes: market.toBase58() } }] });
     for (const r of rows) { try { found.push({ address: r.pubkey, cfg: RC.parseRiskCfg(Buffer.from(r.account.data)) }); } catch { /* skip */ } }
   }
-  for (const f of found) {
-    if (!f.cfg.market.equals(market)) continue;
-    try { RC.assertCfgBound(f.cfg, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market }); } catch { continue; } // a cfg bound elsewhere is not trusted
-    return f;
-  }
-  return null;
+  return found.filter((f) => {
+    if (!f.cfg.market.equals(market)) return false;
+    try { RC.assertCfgBound(f.cfg, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market }); return true; } catch { return false; } // a cfg bound elsewhere is not trusted
+  });
+}
+
+/** all risk cfgs of the market, the creator's (launcher MarketRecord) marked canonical; `selected` is the only one this app trades on */
+export async function surveyMarketRiskCfgs(ctx: AddonsContext, market: PublicKey): Promise<RiskCfgSurvey> {
+  const cfgs = await boundRiskCfgs(ctx, market);
+  const l = ctx.dep.launcher;
+  const record = l ? await readMarketCreator(ctx.conn, l.program, market, [l.cfg]) : null;
+  return classifyRiskCfgs({ market, cfgs, record });
+}
+
+/** The risk cfg this app may trade on for `market`: the creator's on a launcher market (null while only other parties' cfgs exist), the only cfg on any other market. Never a non-canonical one. */
+export async function discoverRiskCfg(ctx: AddonsContext, market: PublicKey): Promise<{ address: PublicKey; cfg: RiskCfg } | null> {
+  const s = await surveyMarketRiskCfgs(ctx, market);
+  return s.selected ? { address: s.selected.address, cfg: s.selected.cfg } : null;
 }
 
 const legOf = (p: ReturnType<typeof parsePortfolio>, market: PublicKey) => p.legs.find((l) => l.market.equals(market) && l.side !== SIDE.FLAT && l.rawBasis > 0n);

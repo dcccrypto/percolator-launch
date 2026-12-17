@@ -77,6 +77,16 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
           {limitsLines(item.limits, item.markPrice).map((l) => <li key={l}>{l}</li>)}
         </ul>
       )}
+      {item.riskCfgWarning && (
+        <div data-testid={`risk-cfg-warning-${id}`} role="alert" className="mt-2 rounded-sm border border-[var(--border)] p-3 text-[13px]">
+          <p className="font-medium">{item.riskCfgWarning}</p>
+          {!!item.riskCfgOthers?.length && (
+            <ul data-testid={`risk-cfg-others-${id}`} className="mt-1 list-disc pl-5 text-[12px] text-[var(--text-muted)]">
+              {item.riskCfgOthers.map((o) => <li key={o.address.toBase58()}>Not used: {o.address.toBase58().slice(0, 4)}…{o.address.toBase58().slice(-4)} (set up by {o.lpAuth.toBase58().slice(0, 4)}…{o.lpAuth.toBase58().slice(-4)})</li>)}
+            </ul>
+          )}
+        </div>
+      )}
       <div className="mt-2 flex flex-wrap gap-2">
         {item.relayCfg && onUpdateFunding && <button data-testid={`update-funding-${id}`} className={btn} disabled={!connected || busy} onClick={() => onUpdateFunding(item.relayCfg!)}>Update funding</button>}
         {item.riskCfg && onUpdateLimits && <button data-testid={`update-limits-${id}`} className={btn} disabled={!connected || busy} onClick={() => onUpdateLimits(item.riskCfg!)}>Refresh limits</button>}

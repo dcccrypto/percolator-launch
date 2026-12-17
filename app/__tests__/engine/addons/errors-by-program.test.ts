@@ -67,3 +67,31 @@ describe("a refusal line names the companion program, not its truncated id", () 
   });
 });
 
+
+describe("the shipped (re-vendored) name tables", () => {
+  it("relay+980 -> notUpgradeAuth, relay+981 -> notPinnable, custody+980 -> progMismatch, custody+981 -> dexMismatch; a bare code stays ambiguous", () => {
+    expect(addonErrorName(980, k(1).toBase58(), dep)).toBe("relay.notUpgradeAuth (980)");
+    expect(addonErrorName(981, k(1).toBase58(), dep)).toBe("relay.notPinnable (981)");
+    expect(addonErrorName(980, k(2).toBase58(), dep)).toBe("custody.progMismatch (980)");
+    expect(addonErrorName(981, k(2).toBase58(), dep)).toBe("custody.dexMismatch (981)");
+    expect(addonErrorName(980)).toBe("ambiguous: relay.notUpgradeAuth | custody.progMismatch (980)");
+    expect(addonErrorName(981)).toBe("ambiguous: relay.notPinnable | custody.dexMismatch (981)");
+  });
+});
+
+describe("which program failed: the origin of the error, not a caller that passed it on", () => {
+  const id = (n: number) => k(n).toBase58();
+  it("a CPI chain logs the inner program's failure first, then every caller with the same code: 980 belongs to the inner program", () => {
+    const logs = [`Program ${id(2)} invoke [1]`, `Program ${id(1)} invoke [2]`, `Program ${id(1)} failed: custom program error: 0x3d4`, `Program ${id(2)} failed: custom program error: 0x3d4`];
+    const e = { message: "Transaction simulation failed: Error processing Instruction 0: custom program error: 0x3d4", logs };
+    expect(failingProgramOf(e)).toBe(id(1));
+    expect(addonErrorNameFor(e, dep)).toBe("relay.notUpgradeAuth (980)");
+  });
+  it("an outer program that returns a code of its own after an inner failure is named for that code", () => {
+    // launcher (k3) called a program that failed 0x6b (107) and returned its own 900 (0x384)
+    const logs = [`Program ${id(3)} invoke [1]`, `Program ${id(9)} invoke [2]`, `Program ${id(9)} failed: custom program error: 0x6b`, `Program ${id(3)} failed: custom program error: 0x384`];
+    const e = { message: "custom program error: 0x384", logs };
+    expect(failingProgramOf(e)).toBe(id(3));
+    expect(addonErrorNameFor(e, dep)).toMatch(/^launcher\./);
+  });
+});

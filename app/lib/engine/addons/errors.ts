@@ -57,8 +57,12 @@ export function addonForProgram(dep: AddonDeployment | null | undefined, program
   return null;
 }
 
-/** program id of the instruction that failed with a custom error ("Program <id> failed: custom program error: 0x.."), from logs / message / cause chain */
-export function failingProgramOf(e: unknown): string | null {
+/**
+ * The program that raised a custom error ("Program <id> failed: custom program error: 0x.."), from logs / message / cause chain. An error inside a CPI is
+ * logged by the inner program first and then by every caller that passes it on with the same code, so the origin is the FIRST failure line that carries
+ * the transaction's code (`code`, default: the code in the error); when no line carries it (a caller returned a code of its own) the last line is used.
+ */
+export function failingProgramOf(e: unknown, code: number | null = codeOf(e)): string | null {
   for (let o: unknown = e, i = 0; o !== undefined && o !== null && i < 6; i++, o = (o as { cause?: unknown })?.cause) {
     const parts: string[] = [];
     if (typeof o === "object") {
@@ -66,9 +70,8 @@ export function failingProgramOf(e: unknown): string | null {
       if (Array.isArray(x.logs)) parts.push(...x.logs.map(String));
       if (typeof x.message === "string") parts.push(x.message);
     } else parts.push(String(o));
-    let found: string | null = null;
-    for (const m of parts.join("\n").matchAll(/Program (\w{32,44}) failed: custom program error: 0x[0-9a-f]+/gi)) found = m[1];
-    if (found) return found;
+    const fails = [...parts.join("\n").matchAll(/Program (\w{32,44}) failed: custom program error: 0x([0-9a-f]+)/gi)].map((m) => ({ id: m[1], code: parseInt(m[2], 16) }));
+    if (fails.length) return (code === null ? undefined : fails.find((f) => f.code === code))?.id ?? fails[fails.length - 1].id;
   }
   return null;
 }
