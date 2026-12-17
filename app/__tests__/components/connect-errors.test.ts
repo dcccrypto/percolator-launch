@@ -11,6 +11,9 @@ describe("CN-1", () => {
     expect(connectErrorLine(new Error("Wallet is locked"), "Phantom")).toBe("Unlock Phantom and try again.");
     expect(connectErrorLine(new Error("boom"), "Phantom")).toBe("Couldn't connect to Phantom. Try again.");
   });
+  it("WalletNotSelectedError is quiet: select() had not settled when connect() ran, and wallet-adapter's own autoConnect then connects (the toast showed on a successful connect)", () => {
+    expect(connectErrorLine(Object.assign(new Error(""), { name: "WalletNotSelectedError" }), "Phantom")).toBeNull();
+  });
   it("the connect path reports the error (no empty catch) and the trade page has no Switch to Mainnet", () => {
     const btn = readFileSync(resolve(process.cwd(), "components/wallet/ConnectButton.tsx"), "utf8");
     expect(btn).toMatch(/catch \(e\) \{[\s\S]*setConnectError\(connectErrorLine\(e, walletName\)\)/);

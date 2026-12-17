@@ -244,6 +244,8 @@ const ConnectButtonAdapterInner: FC = () => {
 export function connectErrorLine(e: unknown, walletName: string): string | null {
   const msg = e instanceof Error ? `${e.name} ${e.message}` : String(e);
   if (/reject|cancel|declin|closed/i.test(msg)) return null;
+  // select() has not settled when connect() runs; the adapter's autoConnect connects the selected wallet right after, so this is not a failure
+  if (/WalletNotSelected/i.test(msg)) return null;
   if (/not ?installed|not found|NotReady/i.test(msg)) return `${walletName} isn't installed in this browser. Install it, then connect again.`;
   if (/locked|unlock/i.test(msg)) return `Unlock ${walletName} and try again.`;
   return `Couldn't connect to ${walletName}. Try again.`;
