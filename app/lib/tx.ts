@@ -546,6 +546,34 @@ export async function getFreshBlockhash(connection: Connection, forceFresh = fal
   return blockhash;
 }
 
+// Replay guard. A blockhash is reused for up to BLOCKHASH_FRESH_MS and a slot lasts ~400 ms, so a second send of the SAME instructions
+// (the default "Buy 1" pressed twice, a retried deposit of the same amount) can be byte-identical to a transaction that already landed.
+// The cluster then answers AlreadyProcessed, the send path read that as "may have broadcast", confirmed the FIRST signature and
+// reported success: the second order silently never happened. A message that already landed therefore takes a different blockhash.
+const LANDED_TTL_MS = 120_000;
+const landedMessages = new Map<string, number>();
+const messageKey = (tx: Transaction): string | null => { try { return Buffer.from(tx.serializeMessage()).toString("base64"); } catch { return null; } };
+export const __resetLandedForTest = (): void => landedMessages.clear();
+/** call once a transaction is confirmed */
+export function rememberLanded(tx: Transaction, now: number = Date.now()): void {
+  const k = messageKey(tx); if (!k) return;
+  for (const [key, t] of landedMessages) if (now - t > LANDED_TTL_MS) landedMessages.delete(key);
+  landedMessages.set(k, now);
+}
+/** call before the wallet is asked to sign: when this exact message already landed, fetch blockhashes until one differs (bounded) */
+export async function freshenIfDuplicateOfLanded(
+  connection: Connection, tx: Transaction, o: { attempts?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<void> {
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let i = 0; i < (o.attempts ?? 12); i++) {
+    const k = messageKey(tx);
+    if (!k || !landedMessages.has(k)) return;
+    const { blockhash } = await connection.getLatestBlockhash("confirmed");
+    if (blockhash !== tx.recentBlockhash) { tx.recentBlockhash = blockhash; noteBlockhash(blockhash, "replay guard", connection, Date.now()); return; }
+    await sleep(250);
+  }
+}
+
 /** NB-2 (round f): a blockhash fetched more than this long before the wallet opens is replaced right before the request. */
 export const HANDOFF_BLOCKHASH_MAX_AGE_MS = 5_000;
 /**
@@ -1094,6 +1122,7 @@ export async function sendTx({
 
       tx.recentBlockhash = await blockhashPromise;
       tx.feePayer = wallet.publicKey;
+      await freshenIfDuplicateOfLanded(connection, tx);
 
       // Balance sufficiency must still resolve BEFORE the user is asked to
       // sign (its "add X SOL" error beats a cryptic on-chain failure) — but
@@ -1273,6 +1302,7 @@ export async function sendTx({
       // No abortSignal here: the tx is already broadcast, so aborting the poll cannot stop it. It
       // only turned a trade that still fills into an error the ticket read as "nothing was sent".
       await pollConfirmation(connection, lastSignature, onProgress);
+      rememberLanded(tx);
 
       return lastSignature;
     } catch (e) {
