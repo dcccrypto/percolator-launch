@@ -43,6 +43,8 @@ export interface LimitsInput {
   taker?: { signed: bigint; recSigned: bigint };
   /** v8b LP lock (`lpModel`): whether the LP's settled equity covers its worst case, and the receivers' state; null when the receivers are not set up */
   lpLock?: { ok: boolean; wUnits: bigint; eq: bigint; req: bigint } | null;
+  /** capital in the two receiver portfolios (quote atoms); absent when the receivers are not set up */
+  rxCapital?: { long: bigint; short: bigint } | null;
 }
 
 export const STATUS_ACTIVE = 0;

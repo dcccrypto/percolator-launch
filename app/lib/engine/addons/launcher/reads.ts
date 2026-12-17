@@ -10,7 +10,7 @@ import type { AddonsContext } from "../context";
 import { companionClient } from "../client";
 
 const { launcher: L } = companions;
-const RECORD_MAGIC = bs58.encode(Buffer.from([0x50, 0x4c, 0x4d, 0x52])); // u32 LE 0x524d4c50 at offset 0
+export const RECORD_MAGIC = bs58.encode(Buffer.from([0x50, 0x4c, 0x4d, 0x52])); // u32 LE 0x524d4c50 at offset 0
 
 export interface LauncherMarketView {
   market: PublicKey; record: PublicKey; creator: PublicKey; marketId: bigint;

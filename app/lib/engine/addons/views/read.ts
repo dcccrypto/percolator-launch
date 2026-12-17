@@ -1,12 +1,14 @@
 /** Everything the Market limits panel shows, read from chain: one item per market that has a funding or leverage story. */
 import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
-import { companions } from "@percolator/lean";
+import { companions, parseMarket } from "@percolator/lean";
+import { RECORD_MAGIC } from "../launcher/reads";
+import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
 import { limitsView, previewOrder, maxOrderQty, type LimitsInput, type LimitsView } from "./limits";
 import { readFundingInput, readLimitsInput, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
 
-const { feedRelay: F, riskController: RC } = companions;
+const { feedRelay: F, riskController: RC, launcher: L } = companions;
 import type { RelayCfg } from "./types";
 
 export interface MarketItem {
@@ -21,6 +23,12 @@ export interface MarketItem {
   /** the wallet's position on this market (base deployment markets by label, any other market from the risk controller's record) */
   position: { side: "long" | "short"; notional: bigint } | null;
   nowSlot: bigint;
+  /** who created the market through OUR launcher (null = not a launcher market) */
+  creator?: PublicKey | null;
+  /** where the creator's trading setup stands (risk controller, receivers, liquidity); absent for markets with no setup of ours to wait for */
+  trading?: TradingState;
+  /** the Core market's margins and fee (the setup's dials scale with them) */
+  margins?: MarketMargins;
 }
 
 /** The wallet's position on one market: by label for the base deployment's markets; for any other market (a launcher market) from the risk controller's taker record. */
@@ -50,9 +58,22 @@ async function riskCfgAddresses(ctx: AddonsContext): Promise<PublicKey[]> {
   return rows.map((r) => r.pubkey);
 }
 
+/** market -> creator for every activated record of OUR launcher cfg (one program-account read) */
+async function launcherCreators(ctx: AddonsContext): Promise<Map<string, PublicKey>> {
+  const l = ctx.dep.launcher;
+  const out = new Map<string, PublicKey>();
+  if (!l) return out;
+  const rows = await ctx.conn.getProgramAccounts(l.program, { commitment: "confirmed", filters: [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }] });
+  for (const r of rows) {
+    try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); if (rec.cfg.equals(l.cfg) && rec.verified > 0) out.set(rec.market.toBase58(), rec.creator); } catch { /* not a record */ }
+  }
+  return out;
+}
+
 export async function readMarketItems(ctx: AddonsContext, owner: PublicKey | null): Promise<MarketItem[]> {
-  const [base, relays, rcs, acct] = await Promise.all([
+  const [base, relays, rcs, acct, creators] = await Promise.all([
     ctx.lean.getMarkets().catch(() => []), relayCfgs(ctx), riskCfgAddresses(ctx), owner ? ctx.lean.findAccount(owner).catch(() => null) : Promise.resolve(null),
+    launcherCreators(ctx).catch(() => new Map<string, PublicKey>()),
   ]);
   const labels = new Map<string, string>(base.map((m) => [m.address.toBase58(), m.symbol]));
   const relayBy = new Map(relays.map((r) => [r.cfg.market.toBase58(), r]));
@@ -65,7 +86,7 @@ export async function readMarketItems(ctx: AddonsContext, owner: PublicKey | nul
       rcBy.set(c.market.toBase58(), a);
     } catch { /* not a cfg of this deployment */ }
   }
-  const keys = [...new Set([...labels.keys(), ...relayBy.keys(), ...rcBy.keys()])];
+  const keys = [...new Set([...labels.keys(), ...relayBy.keys(), ...rcBy.keys(), ...creators.keys()])];
   const out: MarketItem[] = [];
   for (const k of keys) {
     const address = new PublicKey(k);
@@ -75,11 +96,15 @@ export async function readMarketItems(ctx: AddonsContext, owner: PublicKey | nul
     if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr, acct?.address ?? null)).input; } catch { lim = null; } }
     const sym = labels.get(k);
     const pos = positionOf(sym, acct?.positions ?? [], lim?.taker, f.market.markPrice);
+    // the setup state matters for markets with no setup of ours to wait for only when they carry a risk cfg; a failed cfg read leaves it unknown (the chain still decides)
+    const trading = sym && !rcAddr ? undefined : rcAddr && !lim ? undefined : tradingStateOf({ cfg: lim?.cfg ?? null, lpEquity: lim?.lpEquity ?? 0n, rx: lim?.rxCapital ?? null });
+    let margins: MarketMargins | undefined;
+    try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps }; } catch { margins = undefined; }
     out.push({
       address, label: sym ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null,
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr,
-      position: pos, nowSlot: f.nowSlot,
+      position: pos, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, trading, margins,
     });
   }
   return out;

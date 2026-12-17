@@ -121,8 +121,9 @@ export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey,
     const eff = (leg.rawBasis * adl + ADL_ONE - 1n) / ADL_ONE; // Core's effQtyCeil
     lpSigned = leg.side === SIDE.LONG ? eff : -eff;
   }
-  let lpLock: LimitsInput["lpLock"] = null;
+  let lpLock: LimitsInput["lpLock"] = null, rxCapital: LimitsInput["rxCapital"] = null;
   if (rxs[0] && rxs[1]) {
+    try { rxCapital = { long: parsePortfolio(Buffer.from(rxs[0].data)).capital, short: parsePortfolio(Buffer.from(rxs[1].data)).capital }; } catch { rxCapital = null; }
     try {
       const lm = RC.lpModel(m, { rcLong: rawCfg.rcLong, rcShort: rawCfg.rcShort, padBps: rawCfg.padBps, rxHeldL: rawCfg.rxHeldL, rxHeldS: rawCfg.rxHeldS }, lp, parsePortfolio(Buffer.from(rxs[0].data)), parsePortfolio(Buffer.from(rxs[1].data)), cfg.market);
       lpLock = { ok: lm.lp.ok, wUnits: lm.lp.W, eq: lm.lp.eq, req: lm.lp.reqL };
@@ -144,7 +145,7 @@ export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey,
   return {
     marketAddress: cfg.market,
     input: {
-      cfg, nowSlot: BigInt(slot), lpEquity: lp.capital + lp.totalLockedMm, lpSigned, taker, lpLock,
+      cfg, nowSlot: BigInt(slot), lpEquity: lp.capital + lp.totalLockedMm, lpSigned, taker, lpLock, rxCapital,
       market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, adlLong: m.adlLong, adlShort: m.adlShort },
     },
   };
