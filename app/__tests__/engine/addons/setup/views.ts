@@ -11,7 +11,7 @@ import {
 } from "@solana/web3.js";
 import { createAccount as createTokAccount, mintTo } from "@solana/spl-token";
 import {
-  MARKET_SIZE, PORTFOLIO_SIZE, TRADE_MODE, PYTH_FEED_IDS, PRICE_UPDATE_V2_DISC, parsePriceUpdateV2, deploymentFromManifest, deriveDexVault,
+  MARKET_SIZE, PORTFOLIO_SIZE, TRADE_MODE, companions, PRICE_UPDATE_V2_DISC, parsePriceUpdateV2, deploymentFromManifest, deriveDexVault,
   createMarket, initPortfolio, depositCollateral, trade as coreTrade,
 } from "@percolator/lean";
 import { RELAY_CFG_SIZE, SOURCE_PYTH_V2, initRelay, deriveRelayPda, crank as relayCrank } from "@/lib/engine/addons/vendor/feedrelay";
@@ -19,7 +19,7 @@ import { RC_CFG_SIZE, deriveRcPda, initRisk, type Dials } from "@/lib/engine/add
 import { retry, sleep, type Stack } from "../harness";
 
 export const MOCK_PYTH = new PublicKey("DfXeMgWFAVMqXewt1CBSu1wVjXvN79uaj8yvaemQnEcG");
-const FEED_ID = Buffer.from(PYTH_FEED_IDS.BTC, "hex");
+const FEED_ID = Buffer.from(companions.launcher.PYTH_DEVNET_FEEDS.BTC.feedId, "hex");
 export const packFund = (dead: bigint, base: bigint, cap: bigint, decay = 0n) => base | (dead << 16n) | (cap << 32n) | (decay << 48n);
 
 const MARKET_PARAMS = { initPrice: 100_000_000n, imBps: 500n, mmBps: 250n, liqFeeBps: 50n, tradeFeeBps: 2n, maxMoveBps: 5n, maxOi: 10_000_000_000n, maxStaleness: 600n, minMm: 1000n };
