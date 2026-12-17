@@ -65,6 +65,8 @@ export interface EnginePosition {
   pnl: bigint;
   /** maintenance margin cached by the program at the leg's last refresh */
   maintenanceMargin: bigint;
+  /** a market outside the deployment's list (made through the launcher): shown and counted, but closed from its market card, not by symbol */
+  foreign?: boolean;
 }
 
 export interface EngineAccount {

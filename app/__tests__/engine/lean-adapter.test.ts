@@ -36,6 +36,20 @@ describe("LeanAdapter (fixture-backed)", () => {
     expect(eth.pnl).toBe(eth.unsettledPnl + eth.bookedPnl);
     expect(acct.equity).toBe(acct.capital + acct.lockedMargin + acct.positions.reduce((s, p) => s + p.pnl, 0n));
   });
+  it("a leg on a market that is NOT in the deployment (a launcher market) is shown and counted in equity, labelled by its address, and flagged foreign", async () => {
+    const rows = await adapter.client.findPortfolios();
+    const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && adapter.client.symbolOf(l.market) === "ETH"))!;
+    const full = (await adapter.findAccount(holder.data.owner))!;
+    const eth = full.positions.find((p) => p.symbol === "ETH")!;
+    const partial = new LeanAdapter(new FixtureConnection(fx).asConnection(), { ...deployment, markets: { BTC: deployment.markets.BTC } });
+    const acct = (await partial.findAccount(holder.data.owner))!;
+    const ethAddr = deployment.markets.ETH.market.toBase58();
+    const row = acct.positions.find((p) => p.foreign)!;
+    expect(row).toBeDefined();
+    expect(row.symbol).toBe(`Market ${ethAddr.slice(0, 4)}…${ethAddr.slice(-4)}`);
+    expect([row.side, row.size, row.notional, row.pnl]).toEqual([eth.side, eth.size, eth.notional, eth.pnl]);
+    expect(acct.equity).toBe(full.equity);
+  });
   it("a missing account and a stranger's wallet are null; an address that is not a portfolio is refused, not mis-read", async () => {
     const { Keypair } = await import("@solana/web3.js");
     expect(await adapter.getAccount(Keypair.generate().publicKey)).toBeNull();

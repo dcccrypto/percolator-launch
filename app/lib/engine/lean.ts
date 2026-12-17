@@ -9,7 +9,7 @@
 import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
 import { getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import {
-  LeanClient, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
+  LeanClient, parseMarket, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
   type LeanProgramKind, type LeanDeployment, type Market, type Portfolio, type Leg, type MktState,
 } from "@percolator/lean";
 import {
@@ -41,6 +41,9 @@ const toMktState = (key: PublicKey, m: Market): MktState => ({
   adlLong: m.adlLong, adlShort: m.adlShort, kLong: m.kLong, kShort: m.kShort,
   activeLegs: m.activeLegs, buffer: m.buffer, cumFronted: m.cumFronted, cumRepaid: m.cumRepaid, cumBadDebtPaid: m.cumBadDebtPaid,
 });
+
+/** label of a market that is not one of the deployment's symbols (a launcher market): the same short form the market card shows */
+export const foreignMarketLabel = (market: PublicKey): string => { const a = market.toBase58(); return `Market ${a.slice(0, 4)}…${a.slice(-4)}`; };
 
 export const LEAN_CAPABILITIES: EngineCapabilities = {
   listMarkets: true, account: true, depositWithdraw: true, trade: true, lpVault: true,
@@ -93,10 +96,20 @@ export class LeanAdapter implements EngineAdapter {
   }
 
   private async view(address: PublicKey, p: Portfolio): Promise<EngineAccount> {
-    const states = new Map<string, { sym: string; st: MktState }>();
+    const states = new Map<string, { sym: string; st: MktState; foreign?: boolean }>();
     if (p.legs.length) {
       const infos = await this.client.getMarkets();
       for (const { symbol, address: a, market } of Object.values(infos)) states.set(a.toBase58(), { sym: symbol, st: toMktState(a, market) });
+      // legs on markets outside the deployment (markets made through the launcher): read the Core market account itself, so the position,
+      // its PnL and the account equity are not silently left out. Only accounts owned by this deployment's Core count.
+      const foreign = [...new Set(p.legs.filter((l) => l.side !== SIDE.FLAT && l.rawBasis !== 0n && !states.has(l.market.toBase58())).map((l) => l.market.toBase58()))];
+      await Promise.all(foreign.map(async (k) => {
+        try {
+          const info = await this.conn.getAccountInfo(new PublicKey(k), "confirmed");
+          if (!info || !info.owner.equals(this.deployment.programs.percolator)) return;
+          states.set(k, { sym: foreignMarketLabel(new PublicKey(k)), st: toMktState(new PublicKey(k), parseMarket(Buffer.from(info.data))), foreign: true });
+        } catch { /* unreadable: left out as before */ }
+      }));
     }
     const positions: EnginePosition[] = [];
     let bookedFlat = 0n;
@@ -110,6 +123,7 @@ export class LeanAdapter implements EngineAdapter {
         marketId: known.sym, symbol: known.sym, side: leg.side === SIDE.LONG ? "long" : "short",
         size: legEffQty(known.st, leg), rawSize: leg.rawBasis, notional: legNotional(known.st, leg),
         unsettledPnl: pnl, bookedPnl: leg.posPnl, pnl: pnl + leg.posPnl, maintenanceMargin: leg.cachedMm,
+        ...(known.foreign ? { foreign: true } : {}),
       });
     }
     const pnl = positions.reduce((s, x) => s + x.pnl, 0n) + bookedFlat;

@@ -127,7 +127,9 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
                       <td>{p.symbol}</td><td data-testid={`lean-position-side-${p.symbol}`}>{p.side}</td>
                       <td>{formatUnits(p.size, 6, 6)}</td><td>${usd(p.notional)}</td>
                       <td data-testid={`lean-position-pnl-${p.symbol}`} data-sign={p.pnl > 0n ? "+" : p.pnl < 0n ? "-" : "0"}>${usd(p.pnl, 4)}</td>
-                      <td><button data-testid={`lean-close-${p.symbol}`} className={btn} disabled={busy} onClick={() => act.close(p.marketId)}>Close</button></td>
+                      <td>{p.foreign
+                        ? <span data-testid={`lean-close-elsewhere-${p.marketId}`} className="text-[12px] text-[var(--text-muted)]">Close it on its market card</span>
+                        : <button data-testid={`lean-close-${p.symbol}`} className={btn} disabled={busy} onClick={() => act.close(p.marketId)}>Close</button>}</td>
                     </tr>
                   ))}
                 </tbody>
