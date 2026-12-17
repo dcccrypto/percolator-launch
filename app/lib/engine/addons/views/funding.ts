@@ -184,7 +184,7 @@ export function fundingLandedLine(v: FundingView): string | null {
   if (v.kind !== "relay") return null;
   if (v.crankCount === 0n) return "No funding update has landed on this market yet.";
   const a = v.cumFundE6;
-  return `Funding updates landed: ${v.crankCount}. Sent so far: $${a / 1_000_000n}.${(a % 1_000_000n).toString().padStart(6, "0")} per 1.0 of position (last at slot ${v.lastPushSlot}).`;
+  return `Funding updates landed: ${v.crankCount}. Sent so far: $${a / 1_000_000n}.${(a % 1_000_000n).toString().padStart(6, "0")} per 1.0 of position${v.lastPushSlot > 0n ? ` (last at slot ${v.lastPushSlot})` : ""}.`;
 }
 
 /** plain one-line wording for the panel */

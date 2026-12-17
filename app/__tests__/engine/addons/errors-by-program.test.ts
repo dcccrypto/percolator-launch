@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { PublicKey } from "@solana/web3.js";
-import { addonErrorName, addonErrorNameFor, failingProgramOf, addonForProgram, resolveAddonError } from "@/lib/engine/addons/errors";
+import { addonErrorName, addonErrorNameFor, failingProgramOf, addonForProgram, resolveAddonError, nameCompanionInLine } from "@/lib/engine/addons/errors";
 import type { AddonDeployment } from "@/lib/engine/addons/deployment";
 
 const k = (n: number) => new PublicKey(new Uint8Array(32).fill(n));
@@ -54,3 +54,16 @@ describe("addon error decoder keyed by program", () => {
     expect(addonErrorNameFor(new Error("boom"), dep)).toBeNull();
   });
 });
+
+describe("a refusal line names the companion program, not its truncated id", () => {
+  it("replaces the id the base adapter printed with the companion's name (FeedRelay refused a stale price: the line read 'BAxYmTYc… refused: adapter.feedStale (300)')", () => {
+    const id = k(1).toBase58();
+    expect(nameCompanionInLine(`update price and funding: ${id.slice(0, 8)}… refused: adapter.feedStale (300)`, id, dep)).toBe("update price and funding: FeedRelay refused: adapter.feedStale (300)");
+    expect(nameCompanionInLine(`x: ${k(7).toBase58().slice(0, 8)}… refused: y`, k(7).toBase58(), dep)).toBe("x: RiskController refused: y");
+  });
+  it("leaves a line alone when the program is not a companion of this deployment or the id is absent", () => {
+    expect(nameCompanionInLine("x: core refused: insufficientFunds (108)", undefined, dep)).toBe("x: core refused: insufficientFunds (108)");
+    expect(nameCompanionInLine(`x: ${k(9).toBase58().slice(0, 8)}… refused: y`, k(9).toBase58(), dep)).toBe(`x: ${k(9).toBase58().slice(0, 8)}… refused: y`);
+  });
+});
+

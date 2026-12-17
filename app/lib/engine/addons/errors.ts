@@ -73,6 +73,15 @@ export function failingProgramOf(e: unknown): string | null {
   return null;
 }
 
+const COMPANION_LABEL: Record<AddonProgram, string> = {
+  launcher: "Launcher", relay: "FeedRelay", custody: "PositionCustody", tranche: "EarnTranche", risk: "RiskController", gate: "BetaGate", btranche: "BufferTranche", ltv: "LongTailVault",
+};
+/** The base adapter's line prints a program it does not know as its first 8 characters ("BAxYmTYc… refused: ..."): when that program is a companion of this deployment, say its name. */
+export function nameCompanionInLine(line: string, programId: string | undefined, dep: AddonDeployment | null | undefined): string {
+  const prog = programId ? addonForProgram(dep, programId) : null;
+  return prog && programId ? line.replace(`${programId.slice(0, 8)}…`, COMPANION_LABEL[prog]) : line;
+}
+
 /** "tranche.impaired (1006)" for a companion code, null for anything else. `programId` (+ the deployment) picks that program's own table (the SDK's `describeCompanionError(code, companion)`). */
 export function addonErrorName(code: number, programId?: string, dep?: AddonDeployment | null): string | null {
   const program = programId ? addonForProgram(dep, programId) : null;
