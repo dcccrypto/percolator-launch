@@ -2,6 +2,7 @@
 import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
 import { companions, parseMarket } from "@percolator/lean";
+import { cycleConnection } from "./batch";
 import { RECORD_MAGIC } from "../launcher/reads";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
@@ -50,12 +51,13 @@ async function relayCfgs(ctx: AddonsContext): Promise<{ address: PublicKey; cfg:
   for (const r of rows) { try { const cfg = F.parseRelayCfg(Buffer.from(r.account.data)); if (cfg.mode === 1) out.push({ address: r.pubkey, cfg }); } catch { /* skip */ } }
   return out;
 }
-async function riskCfgAddresses(ctx: AddonsContext): Promise<PublicKey[]> {
+/** the deployment's risk cfgs with their data: from the one program-account read, or one batched read of the listed addresses (never one request per cfg) */
+async function riskCfgs(ctx: AddonsContext): Promise<{ address: PublicKey; data: Buffer | null }[]> {
   const risk = ctx.dep.risk;
   if (!risk) return [];
-  if (risk.cfgs?.length) return risk.cfgs;
+  if (risk.cfgs?.length) { const infos = await ctx.conn.getMultipleAccountsInfo(risk.cfgs, "confirmed"); return risk.cfgs.map((address, i) => ({ address, data: infos[i] ? Buffer.from(infos[i]!.data) : null })); }
   const rows = await ctx.conn.getProgramAccounts(risk.program, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }] });
-  return rows.map((r) => r.pubkey);
+  return rows.map((r) => ({ address: r.pubkey, data: Buffer.from(r.account.data) }));
 }
 
 /** market -> creator for every activated record of OUR launcher cfg (one program-account read) */
@@ -70,23 +72,34 @@ async function launcherCreators(ctx: AddonsContext): Promise<Map<string, PublicK
   return out;
 }
 
-export async function readMarketItems(ctx: AddonsContext, owner: PublicKey | null): Promise<MarketItem[]> {
+export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | null): Promise<MarketItem[]> {
+  // ONE batching connection for the whole cycle: programs read once, then every account of every market in one getMultipleAccounts (see batch.ts)
+  const cycle = cycleConnection(ctx0.conn), ctx: AddonsContext = { ...ctx0, conn: cycle };
   const [base, relays, rcs, acct, creators] = await Promise.all([
-    ctx.lean.getMarkets().catch(() => []), relayCfgs(ctx), riskCfgAddresses(ctx), owner ? ctx.lean.findAccount(owner).catch(() => null) : Promise.resolve(null),
+    ctx.lean.getMarkets().catch(() => []), relayCfgs(ctx), riskCfgs(ctx), owner ? ctx.lean.findAccount(owner).catch(() => null) : Promise.resolve(null),
     launcherCreators(ctx).catch(() => new Map<string, PublicKey>()),
   ]);
   const labels = new Map<string, string>(base.map((m) => [m.address.toBase58(), m.symbol]));
   const relayBy = new Map(relays.map((r) => [r.cfg.market.toBase58(), r]));
   const rcBy = new Map<string, PublicKey>();
+  const rcParsed: { address: PublicKey; cfg: ReturnType<typeof RC.parseRiskCfg> }[] = [];
   for (const a of rcs) {
     try {
-      const info = await ctx.conn.getAccountInfo(a, "confirmed");
-      const c = RC.parseRiskCfg(Buffer.from(info!.data));
+      const c = RC.parseRiskCfg(a.data!);
       RC.assertCfgBound(c, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: c.market }); // untrusted cfg = hidden
-      rcBy.set(c.market.toBase58(), a);
+      rcBy.set(c.market.toBase58(), a.address); rcParsed.push({ address: a.address, cfg: c });
+      cycle.seed(a.address, { data: a.data!, executable: false, lamports: 0, owner: ctx.dep.risk!.program });
     } catch { /* not a cfg of this deployment */ }
   }
   const keys = [...new Set([...labels.keys(), ...relayBy.keys(), ...rcBy.keys(), ...creators.keys()])];
+  // everything the per-market reads below will ask for, in one batched read
+  const want: PublicKey[] = keys.map((k) => new PublicKey(k));
+  for (const { address, cfg } of rcParsed) {
+    want.push(cfg.lpPortfolio);
+    if (!cfg.rxLong.equals(PublicKey.default) && !cfg.rxShort.equals(PublicKey.default)) want.push(cfg.rxLong, cfg.rxShort);
+    if (acct?.address && ctx.dep.risk) want.push(acct.address, RC.deriveTakerRec(ctx.dep.risk.program, address, acct.address)[0]);
+  }
+  await cycle.prefetch(want).catch(() => { /* a failed batch only costs the per-account reads below */ });
   const out: MarketItem[] = [];
   for (const k of keys) {
     const address = new PublicKey(k);

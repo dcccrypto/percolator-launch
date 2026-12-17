@@ -1,0 +1,37 @@
+/**
+ * One read cycle of the Market limits poll over a Connection that batches: account reads the cycle already knows are answered from memory,
+ * `prefetch` fills many accounts with ONE getMultipleAccountsInfo (100 keys per call, the RPC limit), and getSlot is read once. Each Connection call is one
+ * HTTP request to the /api/rpc proxy (600 per minute per IP), so a per-market getAccountInfo loop grows with the market count; this does not.
+ * Anything not prefetched still works (a plain read), it just costs a request.
+ */
+import type { AccountInfo, Commitment, Connection, PublicKey } from "@solana/web3.js";
+
+type Info = AccountInfo<Buffer> | null;
+export const MAX_KEYS_PER_CALL = 100;
+
+export interface CycleConnection extends Connection {
+  /** one batched read of every key not known yet (chunks of 100) */
+  prefetch(keys: readonly PublicKey[], commitment?: Commitment): Promise<void>;
+  /** remember an account already returned by another read (e.g. getProgramAccounts) */
+  seed(key: PublicKey, info: Info): void;
+}
+
+export function cycleConnection(conn: Connection): CycleConnection {
+  const known = new Map<string, Info>();
+  let slot: Promise<number> | null = null;
+  const prefetch = async (keys: readonly PublicKey[], commitment: Commitment = "confirmed") => {
+    const missing = [...new Map(keys.filter((k) => !known.has(k.toBase58())).map((k) => [k.toBase58(), k])).values()];
+    for (let i = 0; i < missing.length; i += MAX_KEYS_PER_CALL) {
+      const chunk = missing.slice(i, i + MAX_KEYS_PER_CALL);
+      const infos = await conn.getMultipleAccountsInfo(chunk, commitment);
+      chunk.forEach((k, j) => known.set(k.toBase58(), infos[j] ?? null));
+    }
+  };
+  const over: Record<string, unknown> = {
+    prefetch, seed: (k: PublicKey, i: Info) => { known.set(k.toBase58(), i); },
+    getAccountInfo: async (k: PublicKey, c?: unknown) => (known.has(k.toBase58()) ? known.get(k.toBase58())! : conn.getAccountInfo(k, c as Commitment)),
+    getMultipleAccountsInfo: async (ks: PublicKey[], c?: unknown) => { await prefetch(ks, (c as Commitment) ?? "confirmed"); return ks.map((k) => known.get(k.toBase58()) ?? null); },
+    getSlot: (c?: unknown) => (slot ??= conn.getSlot(c as Commitment)),
+  };
+  return new Proxy(conn, { get: (t, p, r) => (p in over ? over[p as string] : (() => { const v = Reflect.get(t, p, r); return typeof v === "function" ? v.bind(t) : v; })()) }) as CycleConnection;
+}

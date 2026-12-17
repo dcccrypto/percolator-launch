@@ -32,9 +32,12 @@ export interface MarketLimitsData {
   enableTrading: (a: EnableArgs) => Promise<void>;
 }
 
-export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = 5000): MarketLimitsData {
+/** one cycle is a handful of requests (batched, see views/batch.ts); at 15 s an idle page stays far below the proxy's 600 requests/min per IP. Hidden tabs do not poll (SWR default), and showing the tab reads at once. */
+export const MARKET_LIMITS_POLL_MS = 15_000;
+
+export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS): MarketLimitsData {
   const wallet = useWalletCompat();
-  const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readMarketItems(ctx!, owner), { refreshInterval: refreshMs, revalidateOnFocus: false });
+  const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readMarketItems(ctx!, owner), { refreshInterval: refreshMs, revalidateOnFocus: true, focusThrottleInterval: 5_000, refreshWhenHidden: false });
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
