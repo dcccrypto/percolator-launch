@@ -4,6 +4,7 @@
  * React bindings for the Lean engine adapter. Only used when `getEngineKind() === "lean"` (app/lean page): the rust
  * path never mounts these, and `lib/engine/loader` is the only module that pulls @percolator/lean in.
  */
+import { LEAN_POLL_MS, LEAN_POLL_OPTS } from "@/lib/engine/poll";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { Connection, PublicKey } from "@solana/web3.js";
@@ -49,9 +50,9 @@ export interface LeanData {
   error: string | null;
 }
 
-export function useLeanData(adapter: EngineAdapter | null, connection: Connection, owner: PublicKey | null, refreshMs = 4000): LeanData {
+export function useLeanData(adapter: EngineAdapter | null, connection: Connection, owner: PublicKey | null, refreshMs = LEAN_POLL_MS): LeanData {
   const k = (n: string) => (adapter ? [n, owner?.toBase58() ?? null] : null);
-  const opts = { refreshInterval: refreshMs, revalidateOnFocus: false };
+  const opts = { ...LEAN_POLL_OPTS, refreshInterval: refreshMs };
   const markets = useSWR(adapter ? ["lean-markets"] : null, () => adapter!.getMarkets(), opts);
   const account = useSWR(k("lean-account"), () => (owner ? adapter!.findAccount(owner) : null), opts);
   const vault = useSWR(k("lean-vault"), () => adapter!.getVault(owner ?? undefined), opts);

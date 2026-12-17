@@ -1,6 +1,7 @@
 "use client";
 
 /** Launcher bindings: the launcher's markets + the creator's feed choices (SWR) and the launch action (busy / status / error, resumable). */
+import { LEAN_POLL_MS, LEAN_POLL_OPTS } from "@/lib/engine/poll";
 import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -34,8 +35,8 @@ export interface LauncherActions {
   resume: () => Promise<LaunchResult | null>;
 }
 
-export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = 5000, store: LaunchStore = defaultStore()): LauncherData & LauncherActions {
-  const opts = { refreshInterval: refreshMs, revalidateOnFocus: false };
+export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = LEAN_POLL_MS, store: LaunchStore = defaultStore()): LauncherData & LauncherActions {
+  const opts = { ...LEAN_POLL_OPTS, refreshInterval: refreshMs };
   const key = ctx?.dep.launcher ? ctx.dep.launcher.cfg.toBase58() : null;
   const markets = useSWR(key ? ["launcher-markets", key] : null, () => listLauncherMarkets(ctx!), opts);
   const wallet = useWalletCompat();

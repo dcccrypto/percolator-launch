@@ -1,6 +1,7 @@
 "use client";
 
 /** Market limits (funding + leverage): reads for every market that has a relay or a risk cfg, plus the permissionless keeper-style actions. */
+import { LEAN_POLL_MS, LEAN_POLL_OPTS } from "@/lib/engine/poll";
 import { useCallback, useRef, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -33,11 +34,11 @@ export interface MarketLimitsData {
 }
 
 /** one cycle is a handful of requests (batched, see views/batch.ts); at 15 s an idle page stays far below the proxy's 600 requests/min per IP. Hidden tabs do not poll (SWR default), and showing the tab reads at once. */
-export const MARKET_LIMITS_POLL_MS = 15_000;
+export const MARKET_LIMITS_POLL_MS = LEAN_POLL_MS;
 
 export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS): MarketLimitsData {
   const wallet = useWalletCompat();
-  const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readMarketItems(ctx!, owner), { refreshInterval: refreshMs, revalidateOnFocus: true, focusThrottleInterval: 5_000, refreshWhenHidden: false });
+  const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readMarketItems(ctx!, owner), { ...LEAN_POLL_OPTS, refreshInterval: refreshMs });
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
