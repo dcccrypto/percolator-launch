@@ -6,7 +6,7 @@ import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { launchMarketFlow, launchEnv, browserLaunchStore, loadLaunches, type LaunchStore, listKnownFeeds, listLauncherMarkets, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type KnownFeed, type LauncherCfg } from "@/lib/engine/addons/launcher";
+import { launchMarketFlow, launchEnv, browserLaunchStore, loadLaunches, type LaunchStore, listKnownFeeds, listLauncherMarkets, readFeedPriceE6, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv } from "@/lib/engine/addons/launcher";
 import { errorCodeOf, EngineRefusal } from "@/lib/engine/send";
 
 let shared: LaunchStore | null = null;
@@ -14,9 +14,11 @@ const defaultStore = (): LaunchStore => (shared ??= browserLaunchStore());
 
 export interface LauncherData {
   markets: LauncherMarketView[] | undefined;
-  feeds: KnownFeed[] | undefined;
+  feeds: LaunchFeed[] | undefined;
   cfg: LauncherCfg | undefined;
-  /** live mark of each market of the deployment, by symbol (default starting price for a launch on that feed) */
+  /** the BetaGate state for this wallet when the launcher cfg pins a gate (null = no gate) */
+  gate: GateEnv | null | undefined;
+  /** live price of each pickable feed, by symbol (default starting price for a launch on that feed: the mark must start on the feed) */
   marks: Record<string, bigint> | undefined;
   refresh: () => Promise<void>;
   error: string | null;
@@ -36,10 +38,15 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const opts = { refreshInterval: refreshMs, revalidateOnFocus: false };
   const key = ctx?.dep.launcher ? ctx.dep.launcher.cfg.toBase58() : null;
   const markets = useSWR(key ? ["launcher-markets", key] : null, () => listLauncherMarkets(ctx!), opts);
-  const feeds = useSWR(key ? ["launcher-feeds", key] : null, () => listKnownFeeds(ctx!), { revalidateOnFocus: false });
-  const cfg = useSWR(key ? ["launcher-cfg", key] : null, async () => (await launchEnv(ctx!)).cfg, { revalidateOnFocus: false });
-  const marks = useSWR(key ? ["launcher-marks", key] : null, async () => Object.fromEntries((await ctx!.lean.getMarkets()).map((m) => [m.symbol, m.markPrice])), opts);
   const wallet = useWalletCompat();
+  const feeds = useSWR(key ? ["launcher-feeds", key] : null, async () => listKnownFeeds(ctx!), { revalidateOnFocus: false });
+  const env = useSWR(key ? ["launcher-env", key, wallet.publicKey?.toBase58() ?? null] : null, () => launchEnv(ctx!, wallet.publicKey), { revalidateOnFocus: false });
+  const cfg = { data: env.data?.cfg, error: env.error, mutate: env.mutate };
+  const marks = useSWR(key ? ["launcher-marks", key] : null, async () => {
+    const out: Record<string, bigint> = {};
+    for (const f of listKnownFeeds(ctx!)) { const p = await readFeedPriceE6(ctx!, f.feed).catch(() => null); if (p !== null) out[f.symbol] = p; }
+    return out;
+  }, opts);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +86,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   }, [ctx, wallet, refresh, store]);
 
   return {
-    markets: markets.data, feeds: feeds.data, cfg: cfg.data, marks: marks.data, refresh,
+    markets: markets.data, feeds: feeds.data, cfg: cfg.data, gate: env.data ? env.data.gate : undefined, marks: marks.data, refresh,
     error: error ?? ((markets.error ?? feeds.error ?? cfg.error) ? String(markets.error ?? feeds.error ?? cfg.error) : null),
     busy, status, pending, last,
     launch: (inputs) => run(inputs),

@@ -5,11 +5,12 @@
  */
 import { Keypair, SystemProgram, type Connection, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync, getAccount } from "@solana/spl-token";
-import { discoverModuleInsReceipts, parseMarket, parseInsPool, type ModuleInsReceipt } from "@percolator/lean";
+import { discoverModuleInsReceipts, parseMarket, parseInsPool, companions, type ModuleInsReceipt } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
-import * as S from "../vendor/stake";
-import { STAKE_RECEIPT_SIZE, STAKE_DEAD_SHARES, type StakeCfg } from "../vendor/stake";
+const S = companions.stake;
+const { STAKE_RECEIPT_SIZE, STAKE_DEAD_SHARES } = S;
+type StakeCfg = companions.stake.StakeCfg;
 
 export interface StakeMarket { symbol: string; market: PublicKey; pool: PublicKey; cooldownSlots: bigint; delaySlots: bigint }
 /** markets of the deployment that have a buffer pool (Toly's manifest markets, later launcher markets) */

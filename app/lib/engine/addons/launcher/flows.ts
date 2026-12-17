@@ -1,20 +1,19 @@
 /**
- * Launcher flow: ONE `launchMarketFlow` = 3 wallet prompts (create+launch / feed + staker pool / activate).
+ * Launcher flow: ONE `launchMarketFlow` = 2 wallet prompts (create+launch / oracle + staker pool + crank + activate in ONE transaction).
  * The accounts are fixed in a LaunchSession so a failed step can be retried without losing the earlier ones; a refusal surfaces as EngineRefusal
  * (program error code + the decoded name). If a later step is refused the market already exists but stays unverified: the session keeps the keys so it can resume.
  */
 import { runPlan, type AddonFlowDeps } from "../context";
 import { reconcileLaunch, saveLaunch, clearLaunch, type LaunchStore } from "./store";
-import { buildLaunchPlans, launchEnv, newLaunchSession, type LaunchInputs, type LaunchSession } from "./plans";
-
-export const LAUNCH_STEPS = 3;
+import { buildLaunchPlans, launchEnv, newLaunchSession, LAUNCH_STEPS, type LaunchInputs, type LaunchSession } from "./plans";
+export { LAUNCH_STEPS };
 
 export interface LaunchResult { market: string; record: string; adapterCfg: string; signatures: string[]; session: LaunchSession }
 
 export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, resume?: LaunchSession, store?: LaunchStore): Promise<LaunchResult> {
   const s = resume ?? newLaunchSession(inputs, d.wallet.publicKey);
   if (!s.creator.equals(d.wallet.publicKey)) throw new Error("this launch was started by another wallet");
-  const env = await launchEnv(d.ctx), cfgKey = env.cfgKey;
+  const env = await launchEnv(d.ctx, d.wallet.publicKey), cfgKey = env.cfgKey;
   if (resume) await reconcileLaunch(d.ctx.conn, s); // the chain decides what already landed
   if (store) saveLaunch(store, cfgKey, s); // before step 1: the keys it needs survive a reload
   try {

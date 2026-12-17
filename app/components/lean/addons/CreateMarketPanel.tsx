@@ -2,7 +2,7 @@
 
 /**
  * Create a market through the Percolator launcher: pick a price feed, set the rules (defaults filled in), see the fee split the launcher
- * will apply, launch in 3 wallet approvals ("1/3 ..."). Below: the launcher's markets with a Verified badge.
+ * will apply, launch in 2 wallet approvals ("1/2 ..."). Below: the launcher's markets with a Verified badge.
  * Props follow the add-on panel contract: `{ ctx }` only; the wallet comes from useWalletCompat.
  */
 import { FC, useMemo, useState } from "react";
@@ -25,7 +25,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
   const [feedKey, setFeedKey] = useState("");
   const [price, setPrice] = useState<string | null>(null); // null = follow the picked feed's live market price
   const [klass, setKlass] = useState<0 | 1>(0);
-  const [f, setF] = useState({ im: "10", mm: "5", liq: "0.5", fee: "0.1", move: "0.5", oi: "10000", age: "3600", minMm: "0.001" });
+  const [f, setF] = useState({ im: "10", mm: "5", liq: "0.5", fee: "0.1", move: "0.5", oi: "10000", age: "240", minMm: "0.001" });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((o) => ({ ...o, [k]: e.target.value }));
   const feed = useMemo(() => L.feeds?.find((x) => x.symbol === (feedKey || L.feeds?.[0]?.symbol)), [L.feeds, feedKey]);
 
@@ -36,10 +36,10 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
     tradeFeeBps: parseBps(f.fee) ?? undefined, maxMoveBps: parseBps(f.move) ?? undefined, maxOi: parseUnits(f.oi, 6) ?? undefined,
     maxStaleness: /^\d+$/.test(f.age) ? (BigInt(f.age) * 5n) / 2n : 0n, minMm: parseUnits(f.minMm, 6) ?? undefined, // max age: about 2.5 slots per second
   };
-  const problems = L.cfg ? validateLaunch(inputs, L.cfg) : ["Loading the launcher…"];
+  const problems = L.cfg ? validateLaunch(inputs, L.cfg, L.gate ?? null) : ["Loading the launcher…"];
   const split = L.cfg ? feeSplit(L.cfg) : null;
   const ready = problems.length === 0 && !!wallet.publicKey && !L.busy;
-  const step = L.status?.match(/^(\d)\/3/)?.[1];
+  const step = L.status?.match(/^(\d)\/2/)?.[1];
 
   return (
     <div data-testid="launcher-panel" className="flex flex-col gap-4">
@@ -68,6 +68,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
           <label>Max price move per update (%)<input data-testid="launcher-move" className={input} inputMode="decimal" value={f.move} onChange={set("move")} /></label>
           <label>Price max age (seconds)<input data-testid="launcher-age" className={input} inputMode="numeric" value={f.age} onChange={set("age")} /></label>
         </div>
+        {L.gate !== undefined && L.gate !== null && <p data-testid="launcher-gate" className="mt-2 text-[13px]">Creation is gated (BetaGate beta){L.gate.permitData && !L.gate.permitData.revoked ? ": this wallet has a permit." : ": a permit is required."}</p>}
         {split && (
           <p data-testid="launcher-split" className="mt-3 text-[13px]">
             Every trading fee is split automatically: you {pct(split.creatorBps)}, protocol {pct(split.protocolBps)}, stakers {pct(split.bufferBps)}, Earn vault {pct(split.lpBps)}.
@@ -77,7 +78,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button data-testid="launcher-submit" className={btn} disabled={!ready} onClick={() => L.launch(inputs as LaunchInputs)}>Launch market</button>
           {L.pending && <button data-testid="launcher-resume" className={btn} disabled={L.busy} onClick={() => L.resume()}>Finish launch</button>}
-          {L.busy && step && <span data-testid="launcher-progress" className="text-[13px]">Step {step} of 3: {L.status?.replace(/^\d\/3\s*/, "")}. Approve in your wallet.</span>}
+          {L.busy && step && <span data-testid="launcher-progress" className="text-[13px]">Step {step} of 2: {L.status?.replace(/^\d\/2\s*/, "")}. Approve in your wallet.</span>}
         </div>
         {!L.busy && L.error && <p data-testid="launcher-error" role="alert" className="mt-2 text-[13px]">{L.error}{L.pending ? " The market exists but is not verified yet: press Finish launch." : ""}</p>}
         {!L.busy && !L.error && L.last && <p data-testid="launcher-done" className="mt-2 text-[13px]">Market launched and verified: {L.last.market}</p>}
