@@ -7,6 +7,7 @@ import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
+import { staleFeedLaunchLine } from "@/lib/engine/addons/launcher/flows";
 import { launchMarketFlow, launchEnv, browserLaunchStore, loadLaunches, type LaunchStore, listKnownFeeds, listLauncherMarkets, readFeedPriceE6, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv } from "@/lib/engine/addons/launcher";
 import { errorCodeOf, EngineRefusal } from "@/lib/engine/send";
 
@@ -80,7 +81,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
       const s = (e as { session?: LaunchSession }).session ?? session ?? null;
       setPending(s && s.done.some(Boolean) ? s : null);
       const code = errorCodeOf(e);
-      setError(e instanceof EngineRefusal ? e.message : e instanceof Error ? e.message : String(e));
+      setError(staleFeedLaunchLine(e) ?? (e instanceof EngineRefusal ? e.message : e instanceof Error ? e.message : String(e)));
       if (code !== null) setStatus(null);
       return null;
     } finally { inflight.current = false; setBusy(false); await refresh().catch(() => {}); }

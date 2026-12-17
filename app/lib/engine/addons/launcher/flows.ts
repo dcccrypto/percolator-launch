@@ -7,6 +7,13 @@ import { runPlan, type AddonFlowDeps } from "../context";
 import { reconcileLaunch, saveLaunch, clearLaunch, type LaunchStore } from "./store";
 import { buildLaunchPlans, launchEnv, newLaunchSession, LAUNCH_STEPS, type LaunchInputs, type LaunchSession } from "./plans";
 export { LAUNCH_STEPS };
+import { EngineRefusal } from "../../send";
+
+/** Core / OracleAdapter 300 (feedStale): the Pyth feed is older than the 60 s freshness clause. Devnet's sponsored feeds go quiet for minutes; nothing is lost and the step can simply be repeated. */
+export const staleFeedLaunchLine = (e: unknown): string | null =>
+  e instanceof EngineRefusal && e.code === 300
+    ? "The price feed has not updated in the last 60 seconds, so this step was refused and nothing was changed. The feed updates on its own: press Finish launch again in a minute."
+    : null;
 
 export interface LaunchResult { market: string; record: string; adapterCfg: string; signatures: string[]; session: LaunchSession }
 
