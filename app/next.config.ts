@@ -173,8 +173,11 @@ const nextConfig = {
   turbopack: {
     resolveAlias: {
       buffer: "buffer",
-      // @percolator/lean re-exports percolator-cli keeper modules that import `fs`; the browser never calls them (lib/engine/empty-module.ts).
-      fs: { browser: "./lib/engine/empty-module.ts" },
+      // Next's own browser Buffer polyfill (next/dist/compiled/buffer) has no BigInt accessors, and a free `Buffer` in client code is bound
+      // to it, not to the `buffer` alias above. The vendored companion clients in @percolator/lean call Buffer.readBigUInt64LE /
+      // writeBigUInt64LE (217 calls), so the polyfill is routed to the `buffer` package (>= 6, all BigInt methods).
+      // Guarded by __tests__/engine/browser-bundle.test.ts and, on the built output, scripts/check-bundle-buffer.mjs.
+      "next/dist/compiled/buffer": "buffer",
     },
   },
   async redirects() {
@@ -192,7 +195,7 @@ const nextConfig = {
   // No rewrites: every /api/* route is served by this app (2026-10-01). The percolator-api proxy
   // rewrites pointed at a retired service ("Application not found") and, as afterFiles rewrites,
   // also SHADOWED the in-app dynamic routes (/api/funding/[slab]); see app/api/*/route.ts.
-  webpack: (config, { isServer }) => {
+  webpack: (config, { isServer, webpack }) => {
     if (!isServer) {
       config.resolve.fallback = {
         ...config.resolve.fallback,
@@ -202,6 +205,8 @@ const nextConfig = {
         path: false,
         os: false,
       };
+      // Webpack builds (`next build --webpack`): free `Buffer` is the `buffer` package (>= 6, BigInt accessors), see turbopack.resolveAlias.
+      config.plugins.push(new webpack.ProvidePlugin({ Buffer: ["buffer", "Buffer"] }));
       // Next.js aliases browser `require('buffer')` to its own compiled
       // polyfill at node_modules/next/dist/compiled/buffer/index.js,
       // which is missing Node 12+ BigInt methods (writeBigUInt64LE etc.).
