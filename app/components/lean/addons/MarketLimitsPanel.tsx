@@ -21,14 +21,14 @@ const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connec
   const t = item.trading!, m = item.margins;
   const isCreator = !!wallet && !!item.creator && wallet.equals(item.creator);
   const [lp, setLp] = useState(formatUnits(DEFAULT_LP_DEPOSIT, 6, 6));
-  const [spread, setSpread] = useState(m ? String(defaultDials(m, item.creator ?? wallet!).spreadBps) : "20");
+  const [spread, setSpread] = useState(m ? formatUnits(defaultDials(m, item.creator ?? wallet!).spreadBps, 2, 2) : "0.2");
   const [lev, setLev] = useState(m ? String(Number(lTierOf(m.imBps) < 1000n ? lTierOf(m.imBps) : 1000n) / 100) : "10");
   if (t.stage === "ready") return <p data-testid={`enable-state-${id}`} className="text-[13px]">{stageLine(t)}</p>;
-  const lpAmount = parseUnits(lp, 6), spreadBps = /^\d+$/.test(spread.trim()) ? BigInt(spread.trim()) : null, levX100 = parseUnits(lev, 2);
+  const lpAmount = parseUnits(lp, 6), spreadBps = parseUnits(spread, 2), levX100 = parseUnits(lev, 2);
   const refusals: { name: string; text: string }[] = [];
   if (isCreator && m) {
     if (lpAmount === null) refusals.push({ name: "lpAmountInvalid", text: "Liquidity must be a number of USDC (up to 6 decimals)." });
-    if (spreadBps === null) refusals.push({ name: "spreadInvalid", text: "The spread must be a whole number of basis points." });
+    if (spreadBps === null) refusals.push({ name: "spreadInvalid", text: "The spread must be a percentage with at most 2 decimals, for example 0.2." });
     if (levX100 === null) refusals.push({ name: "leverageInvalid", text: "The top leverage must be a number (up to 2 decimals)." });
     if (lpAmount !== null && spreadBps !== null && levX100 !== null) {
       refusals.push(...validateEnable({ market: m, dials: defaultDials(m, item.creator!, { spreadBps, maxLevX100: levX100 }), lpAmount, walletBalance: 2n ** 63n }));
@@ -43,12 +43,12 @@ const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connec
       {isCreator && m && (
         <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">
           <p className="text-[12px] text-[var(--text-muted)]">
-            Enabling trading takes 3 wallet approvals: the risk controller, its settlement accounts, then your liquidity. The risk, LP-withdrawal and report authorities are all set to your wallet ({wallet!.toBase58().slice(0, 4)}…{wallet!.toBase58().slice(-4)}); the liquidity you add is yours to take back with it.
+            Enabling trading takes 3 wallet approvals: the risk controller, its settlement accounts, then your liquidity. The risk, liquidity-withdrawal and report authorities are all set to your wallet ({wallet!.toBase58().slice(0, 4)}…{wallet!.toBase58().slice(-4)}); the liquidity you add is yours to take back with it.
             Each settlement account also gets {formatUnits(RX_DEPOSIT, 6, 2)} USDC. If an approval fails, press the button again: it continues where it stopped.
           </p>
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-[12px]">Liquidity (USDC)<input data-testid={`enable-lp-${id}`} className={field} inputMode="decimal" value={lp} onChange={(e) => setLp(e.target.value)} /></label>
-            <label className="text-[12px]">Spread (bps)<input data-testid={`enable-spread-${id}`} className={field} inputMode="numeric" value={spread} onChange={(e) => setSpread(e.target.value)} /></label>
+            <label className="text-[12px]">Spread (%)<input data-testid={`enable-spread-${id}`} className={field} inputMode="decimal" value={spread} onChange={(e) => setSpread(e.target.value)} /></label>
             <label className="text-[12px]">Top leverage (x)<input data-testid={`enable-lev-${id}`} className={field} inputMode="decimal" value={lev} onChange={(e) => setLev(e.target.value)} /></label>
             <button data-testid={`enable-submit-${id}`} className={btn} disabled={!canSend}
               onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100! })}>{half ? "Continue enabling trading" : "Enable trading"}</button>

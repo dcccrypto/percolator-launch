@@ -73,7 +73,7 @@ describe("Enable trading in the Market limits panel", () => {
     const enableTrading = vi.fn(async () => {});
     render(<MarketLimitsList connected wallet={creator} data={data([item("no-risk")], { enableTrading })} />);
     expect((screen.getByTestId(`enable-lp-${id}`) as HTMLInputElement).value).toBe("1000");
-    expect((screen.getByTestId(`enable-spread-${id}`) as HTMLInputElement).value).toBe("20");
+    expect((screen.getByTestId(`enable-spread-${id}`) as HTMLInputElement).value).toBe("0.2");
     expect((screen.getByTestId(`enable-lev-${id}`) as HTMLInputElement).value).toBe("10");
     const text = screen.getByTestId(`enable-form-${id}`).textContent!;
     expect(text).toContain("your wallet"); // risk, LP withdrawal and report authorities
