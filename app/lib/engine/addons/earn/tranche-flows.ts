@@ -10,10 +10,20 @@ import { minSharesFor } from "@percolator/lean";
 const TICKET_BYTES = 128;
 import type { AddonFlowDeps } from "../context";
 import { runPlan } from "../context";
+import { readTrancheView, readUserEarn } from "@percolator/lean";
 import {
-  EarnClass, earnCtx, asPlan, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planClaimSettled, planCloseBatch, slotsToText,
+  EarnClass, earnCtx, earnPins, earnProgram, asPlan, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planClaimSettled, planCloseBatch, slotsToText,
   type TicketRow, type TrancheView,
 } from "./tranche";
+
+/** The screen's numbers are up to a minute old; what decides a time-dependent press (window, unlock, close) is read again right before it. */
+const fresh = (d: AddonFlowDeps, v: TrancheView) => readTrancheView(d.ctx.conn, earnProgram(d.ctx), v.address, earnPins(d.ctx));
+async function freshRow(d: AddonFlowDeps, v: TrancheView, row: TicketRow): Promise<TicketRow> {
+  const u = await readUserEarn(d.ctx.conn, earnProgram(d.ctx), v, d.wallet.publicKey, d.ctx.lean.deployment.quoteMint);
+  const r = u.tickets.find((t) => t.address.equals(row.address));
+  if (!r) throw new Error("This withdrawal is no longer there: it was already collected or cancelled.");
+  return r;
+}
 
 const clsName = (cls: number) => (cls === EarnClass.senior ? "lower-risk" : "higher-risk");
 const priceOf = (v: TrancheView, cls: number) => (cls === EarnClass.senior ? v.senior : v.junior);
@@ -38,19 +48,22 @@ export async function earnRequestExitFlow(d: AddonFlowDeps, v: TrancheView, a: {
   const { signature } = await runPlan(d, "Requesting your withdrawal…", async () => asPlan("earn request exit", planRequestExit(earnCtx(d.ctx, v), { user, cls: a.cls, shares: a.shares, ticket, ticketRent: rent })));
   return { signature, ticket: ticket.publicKey as PublicKey };
 }
-export async function earnCancelExitFlow(d: AddonFlowDeps, v: TrancheView, row: TicketRow) {
+export async function earnCancelExitFlow(d: AddonFlowDeps, v0: TrancheView, row0: TicketRow) {
+  const v = await fresh(d, v0), row = await freshRow(d, v, row0);
   if (row.launched) throw new Error("This withdrawal is already in a batch and cannot be cancelled.");
   const { signature } = await runPlan(d, "Cancelling your withdrawal…", async () => asPlan("earn cancel exit", planCancelExit(earnCtx(d.ctx, v), { user: d.wallet.publicKey, ticket: row.address, cls: row.ticket.cls })));
   return { signature };
 }
 /** Anyone may start the next withdrawal batch, but only inside its scheduled window. */
-export async function earnLaunchBatchFlow(d: AddonFlowDeps, v: TrancheView) {
+export async function earnLaunchBatchFlow(d: AddonFlowDeps, v0: TrancheView) {
+  const v = await fresh(d, v0);
   if (!v.launch.ticketsWaiting) throw new Error("No withdrawal is waiting for a batch.");
   if (!v.launch.windowOpen) throw new Error(`The next batch can start in about ${slotsToText(v.launch.opensInSlots)}.`);
   const { signature } = await runPlan(d, "Starting the withdrawal batch…", async () => asPlan("earn launch batch", planLaunchBatch(earnCtx(d.ctx, v))));
   return { signature };
 }
-export async function earnCollectFlow(d: AddonFlowDeps, v: TrancheView, row: TicketRow) {
+export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: TicketRow) {
+  const v = await fresh(d, v0), row = await freshRow(d, v, row0);
   const s = row.status;
   if (s.kind === "waiting") throw new Error("This withdrawal has not been started yet.");
   if (s.kind === "queued") throw new Error(`This withdrawal can be collected in about ${slotsToText(s.slotsLeft)}.`);
@@ -58,7 +71,8 @@ export async function earnCollectFlow(d: AddonFlowDeps, v: TrancheView, row: Tic
   const { signature } = await runPlan(d, "Collecting your withdrawal…", async () => asPlan("earn collect", s.kind === "settled" ? planClaimSettled(c, { owner: user, ticket: row.address }) : planCompleteExit(c, { owner: user, ticket: row })));
   return { signature };
 }
-export async function earnCloseBatchFlow(d: AddonFlowDeps, v: TrancheView) {
+export async function earnCloseBatchFlow(d: AddonFlowDeps, v0: TrancheView) {
+  const v = await fresh(d, v0);
   if (!v.closable) throw new Error("The batch is not ready to be closed yet.");
   const { signature } = await runPlan(d, "Closing the withdrawal batch…", async () => asPlan("earn close batch", planCloseBatch(earnCtx(d.ctx, v))));
   return { signature };

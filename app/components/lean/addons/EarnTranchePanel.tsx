@@ -91,8 +91,8 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
         </ul>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
-        <button data-testid={`earn-launch-${a}`} className={btn} disabled={!connected || busy || !v.launch.ticketsWaiting || !v.launch.windowOpen} onClick={() => void s.launchBatch(v)}>
-          Start withdrawal batch{v.launch.ticketsWaiting && !v.launch.windowOpen ? ` (can start in about ${slotsToText(v.launch.opensInSlots)})` : ""}
+        <button data-testid={`earn-launch-${a}`} className={btn} disabled={!connected || busy || !v.launch.ticketsWaiting} onClick={() => void s.launchBatch(v)}>
+          Start withdrawal batch{v.launch.ticketsWaiting && !v.launch.windowOpen ? ` (may have to wait up to ${slotsToText(v.launch.opensInSlots)})` : ""}
         </button>
         <button data-testid={`earn-close-${a}`} className={btn} disabled={!connected || busy || !v.closable} onClick={() => void s.closeBatch(v)}>Close batch</button>
       </div>

@@ -79,6 +79,16 @@ describe("flows: one prompt each, checks first", () => {
     expect(s).toHaveLength(1);
     expect((s[0] as { instructions: { data: Buffer }[] }).instructions.map((i) => i.data[0])).toEqual([2, 6]);
   });
+  it("the press is decided on a fresh read, not on the screen's: a view from before the window opened still starts the batch once the chain is in the window; one from inside the window is refused once it closed", async () => {
+    const w = world({ pendS: 1000n }), ctx = mkCtx(w), stale = await view(w), s: never[] = [];   // read at slot 1000: window closed
+    w.chain.slot = 1008n;                                                                  // now slot % 16 = 0: open
+    await earnLaunchBatchFlow(deps(ctx, s), stale);
+    expect(s).toHaveLength(1);
+    const stale2 = await view(w);
+    w.chain.slot = 1032n;
+    await expect(earnLaunchBatchFlow(deps(ctx, s), stale2)).rejects.toThrow(/can start in about/);
+    expect(s).toHaveLength(1);
+  });
   it("collect / cancel by ticket state", async () => {
     const w = world({ batchActive: 1n, batchUnlock: 1010n, grpSeqS: 1n, grpS: { sh: 60_000n, pv: 120n, val: 60_000n } }), ctx = mkCtx(w);
     const waiting = k(), launched = k();
@@ -180,6 +190,16 @@ describe("Earn panel", () => {
     expect(screen.getByTestId(`earn-close-${w.cfg.toBase58()}`)).toBeDisabled();
     fireEvent.click(screen.getByTestId(`earn-cancel-${t(waiting)}`));
     expect(d.cancelExit).toHaveBeenCalledTimes(1);
+  });
+  it("Start batch is pressable while a withdrawal waits even outside the window (the flow says when it opens); with nothing waiting it is off", async () => {
+    const w = world({ pendS: 1000n }), a = w.cfg.toBase58();                               // slot 1000 % 16 = 8: closed
+    render(<EarnTrancheList data={(await data(w)) as never} connected />);
+    expect(screen.getByTestId(`earn-launch-${a}`)).toBeEnabled();
+    expect(screen.getByTestId(`earn-launch-${a}`)).toHaveTextContent(/may have to wait up to 4 s/);
+    cleanup();
+    const n = world(), b = n.cfg.toBase58();
+    render(<EarnTrancheList data={(await data(n)) as never} connected />);
+    expect(screen.getByTestId(`earn-launch-${b}`)).toBeDisabled();
   });
   it("an action error and the status line are shown", async () => {
     const w = world();

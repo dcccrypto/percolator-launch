@@ -23,11 +23,8 @@ export class Chain {
   async getLatestBlockhash() { return { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: this.height + 150 }; }
   async getMinimumBalanceForRentExemption(n: number) { return 1000 + n; }
   async getTokenAccountBalance(x: PublicKey) { const a = this.accts.get(x.toBase58()); if (!a) throw new Error("no account"); return { value: { amount: a.data.readBigUInt64LE(64).toString() } }; }
-  async getTokenLargestAccounts(mint: PublicKey) {
-    const out: { address: PublicKey; amount: string }[] = [];
-    for (const [a, v] of this.accts) if (v.owner.equals(TOKEN_PROGRAM_ID) && v.data.length === 165 && new PublicKey(v.data.subarray(0, 32)).equals(mint) && v.data.readBigUInt64LE(64) > 0n) out.push({ address: new PublicKey(a), amount: v.data.readBigUInt64LE(64).toString() });
-    return { value: out };
-  }
+  /** the app's /api/rpc proxy does not serve this method (its allowlist, app/api/rpc/route.ts): nothing in the panels may need it */
+  async getTokenLargestAccounts(): Promise<never> { throw new Error("Method not allowed: getTokenLargestAccounts"); }
   async getParsedAccountInfo(x: PublicKey) { const a = this.accts.get(x.toBase58()); return { value: a ? { data: { parsed: { info: { owner: new PublicKey(a.data.subarray(32, 64)).toBase58() } } } } : null }; }
   async getParsedTokenAccountsByOwner(owner: PublicKey) {
     const value: unknown[] = [];

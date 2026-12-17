@@ -82,8 +82,9 @@ export async function createSaleOfferFlow(d: AddonFlowDeps, pos: HeldPosition, a
   }
   const info = await quoteInfo(ctx);
   const b = await buildSaleOffer(ctx.conn, program, { rec: pos.rec, seller, sellerTok: pos.holderTok, buyer: a.to, price: a.price, slippageBps: a.slippageBps, ...info });
+  if (!wallet.signTransaction) throw new Error("This wallet cannot sign an offer without sending it: use another wallet to sell.");
   d.onStatus?.("Sign the offer…");
-  const signed = await wallet.signTransaction!(b.tx);
+  const signed = await wallet.signTransaction(b.tx);
   return { offer: encodeSaleOffer(signed, b.lastValidBlockHeight), price: b.price, gift: b.gift, value: b.value, buyer: a.to, lastValidBlockHeight: b.lastValidBlockHeight };
 }
 
@@ -100,8 +101,9 @@ export async function acceptOfferFlow(d: AddonFlowDeps, text: string, o: { maxPr
   const view = await inspectOffer(ctx, text, buyer, o);
   if (!view.ok) throw new Error(`Not signing this offer: ${view.problems.join("; ")}`);
   const { tx, lastValidBlockHeight } = decodeSaleOffer(text);
+  if (!wallet.signTransaction) throw new Error("This wallet cannot co-sign an offer without sending it: use another wallet to buy.");
   d.onStatus?.("Confirm the purchase…");
-  const signed = await wallet.signTransaction!(tx);
+  const signed = await wallet.signTransaction(tx);
   if (!signed.verifySignatures()) throw new Error("The offer is missing a signature: ask the seller to create it again.");
   d.onStatus?.("Buying the position NFT…");
   try {
