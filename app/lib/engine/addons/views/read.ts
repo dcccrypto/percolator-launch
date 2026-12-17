@@ -18,9 +18,20 @@ export interface MarketItem {
   limits: LimitsView | null;
   limitsInput: LimitsInput | null;
   riskCfg: PublicKey | null;
-  /** the wallet's position on this market (only markets of the base Lean deployment are shown in the account) */
+  /** the wallet's position on this market (base deployment markets by label, any other market from the risk controller's record) */
   position: { side: "long" | "short"; notional: bigint } | null;
   nowSlot: bigint;
+}
+
+/** The wallet's position on one market: by label for the base deployment's markets; for any other market (a launcher market) from the risk controller's taker record. */
+export function positionOf(
+  sym: string | undefined, positions: readonly { marketId: string; side: "long" | "short"; notional: bigint }[], taker: { signed: bigint } | undefined, markPrice: bigint,
+): MarketItem["position"] {
+  if (sym) { const p = positions.find((x) => x.marketId === sym); return p ? { side: p.side, notional: p.notional } : null; }
+  const s = taker?.signed ?? 0n;
+  if (s === 0n) return null;
+  const a = s < 0n ? -s : s;
+  return { side: s > 0n ? "long" : "short", notional: (a * markPrice) / 1_000_000n };
 }
 
 async function relayCfgs(ctx: AddonsContext): Promise<{ address: PublicKey; cfg: RelayCfg }[]> {
@@ -63,12 +74,12 @@ export async function readMarketItems(ctx: AddonsContext, owner: PublicKey | nul
     let lim: LimitsInput | null = null;
     if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr, acct?.address ?? null)).input; } catch { lim = null; } }
     const sym = labels.get(k);
-    const pos = sym ? acct?.positions.find((p) => p.marketId === sym) : undefined;
+    const pos = positionOf(sym, acct?.positions ?? [], lim?.taker, f.market.markPrice);
     out.push({
       address, label: sym ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null,
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr,
-      position: pos ? { side: pos.side, notional: pos.notional } : null, nowSlot: f.nowSlot,
+      position: pos, nowSlot: f.nowSlot,
     });
   }
   return out;
