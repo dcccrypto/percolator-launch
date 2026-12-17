@@ -35,7 +35,7 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
       </div>
       {item.riskCfg && onTrade && onClose && (
         <div data-testid={`trade-${id}`} className="mt-3 flex flex-wrap items-end gap-2">
-          <label className="text-[12px]">Size (units)<input data-testid={`trade-size-${id}`} className={field} inputMode="decimal" value={size} onChange={(e) => setSize(e.target.value)} /></label>
+          <label className="text-[12px]">Size<input data-testid={`trade-size-${id}`} className={field} inputMode="decimal" value={size} onChange={(e) => setSize(e.target.value)} /></label>
           <button data-testid={`trade-buy-${id}`} className={btn} disabled={!connected || busy || !qty || qty <= 0n} onClick={() => onTrade(item.riskCfg!, true, qty!)}>Buy</button>
           <button data-testid={`trade-sell-${id}`} className={btn} disabled={!connected || busy || !qty || qty <= 0n} onClick={() => onTrade(item.riskCfg!, false, qty!)}>Sell</button>
           <button data-testid={`trade-close-${id}`} className={btn} disabled={!connected || busy || !item.position} onClick={() => onClose(item.riskCfg!)}>Close position</button>

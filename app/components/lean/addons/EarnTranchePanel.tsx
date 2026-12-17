@@ -6,5 +6,5 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { DeferredPanel } from "./DeferredPanel";
 
 export const EarnTranchePanel: FC<{ ctx: AddonsContext }> = () => (
-  <DeferredPanel addon="earn" title="Earn tranches" why="The deposit and withdrawal flow of the first Earn version cannot run against the current program (batched exits); nothing is sent from here." />
+  <DeferredPanel addon="earn" title="Earn vault" why="The deposit and withdrawal flow of the first Earn version cannot run against the current program (batched exits); nothing is sent from here." />
 );
