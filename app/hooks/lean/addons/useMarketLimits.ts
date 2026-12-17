@@ -11,6 +11,7 @@ import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow } from "@/lib/engine/a
 import { runPlan } from "@/lib/engine/addons/context";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
+import { enableTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
 
 export interface MarketLimitsData {
   items: MarketItem[] | undefined;
@@ -27,6 +28,8 @@ export interface MarketLimitsData {
   trade: (riskCfg: PublicKey, buys: boolean, qty: bigint) => Promise<void>;
   /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
   closePosition: (riskCfg: PublicKey) => Promise<void>;
+  /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 3 wallet prompts; resumes from the chain's state) */
+  enableTrading: (a: EnableArgs) => Promise<void>;
 }
 
 export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = 5000): MarketLimitsData {
@@ -52,6 +55,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     items: swr.data, error: swr.error ? (swr.error instanceof Error ? swr.error.message : String(swr.error)) : null, refresh, busy, status, actionError,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
     trade: (cfgAddress, buys, qty) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty })),
+    enableTrading: (a) => run("enable trading", (d) => enableTradingFlow(d, a)),
     closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress })),
     updateLimits: (cfgAddress) => run("update limits", async (d) => {
       const { input } = await readLimitsInput(d.ctx, cfgAddress);
