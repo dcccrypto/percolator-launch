@@ -31,6 +31,8 @@ export interface MarketItem {
   nowSlot: bigint;
   /** who created the market through OUR launcher (null = not a launcher market) */
   creator?: PublicKey | null;
+  /** the Launcher MarketRecord of this market (null = not a launcher market): RC v8c InitRisk takes it as its 8th account to prove the creator controls the market's fee recipient */
+  record?: PublicKey | null;
   /** where the creator's trading setup stands (risk controller, receivers, liquidity); absent for markets with no setup of ours to wait for */
   trading?: TradingState;
   /** the Core market's margins and fee (the setup's dials scale with them) */
@@ -66,13 +68,13 @@ async function riskCfgs(ctx: AddonsContext): Promise<{ address: PublicKey; data:
 }
 
 /** market -> creator for every record of OUR launcher cfg (one program-account read); `verified` = activated (those are the listed markets) */
-async function launcherCreators(ctx: AddonsContext): Promise<Map<string, { creator: PublicKey; verified: boolean }>> {
+async function launcherCreators(ctx: AddonsContext): Promise<Map<string, { creator: PublicKey; verified: boolean; record: PublicKey }>> {
   const l = ctx.dep.launcher;
-  const out = new Map<string, { creator: PublicKey; verified: boolean }>();
+  const out = new Map<string, { creator: PublicKey; verified: boolean; record: PublicKey }>();
   if (!l) return out;
   const rows = await ctx.conn.getProgramAccounts(l.program, { commitment: "confirmed", filters: [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }] });
   for (const r of rows) {
-    try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); if (rec.cfg.equals(l.cfg)) out.set(rec.market.toBase58(), { creator: rec.creator, verified: rec.verified > 0 }); } catch { /* not a record */ }
+    try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); if (rec.cfg.equals(l.cfg)) out.set(rec.market.toBase58(), { creator: rec.creator, verified: rec.verified > 0, record: r.pubkey }); } catch { /* not a record */ }
   }
   return out;
 }
@@ -82,7 +84,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   const cycle = cycleConnection(ctx0.conn), ctx: AddonsContext = { ...ctx0, conn: cycle };
   const [base, relays, rcs, acct, records] = await Promise.all([
     ctx.lean.getMarkets().catch(() => []), relayCfgs(ctx), riskCfgs(ctx), owner ? ctx.lean.findAccount(owner).catch(() => null) : Promise.resolve(null),
-    launcherCreators(ctx).catch(() => new Map<string, { creator: PublicKey; verified: boolean }>()),
+    launcherCreators(ctx).catch(() => new Map<string, { creator: PublicKey; verified: boolean; record: PublicKey }>()),
   ]);
   /** the markets the launcher activated: listed, with their creator */
   const creators = new Map([...records].filter(([, r]) => r.verified).map(([m, r]) => [m, r.creator] as const));
@@ -137,7 +139,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr,
       riskCfgWarning: surveys.get(k)?.warning ?? null,
       riskCfgOthers: (surveys.get(k)?.nonCanonical ?? []).map((c) => ({ address: c.address, lpAuth: c.cfg.lpAuth, reason: c.reason })),
-      position: pos, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, trading, margins,
+      position: pos, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, margins,
     });
   }
   return out;
