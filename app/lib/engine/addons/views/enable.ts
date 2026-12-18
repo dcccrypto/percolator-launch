@@ -122,8 +122,8 @@ export const stageLine = (t: TradingState): string => {
 const create = (from: PublicKey, k: PublicKey, space: number, lamports: number, owner: PublicKey) => SystemProgram.createAccount({ fromPubkey: from, newAccountPubkey: k, lamports, space, programId: owner });
 const rcProgram = (ctx: AddonsContext) => { const p = ctx.dep.risk?.program; if (!p) throw new Error("no RiskController program in this deployment"); return p; };
 
-/** step 1: [create cfg, create LP portfolio, InitRisk], signers: the two fresh keys */
-export async function planInitRisk(ctx: AddonsContext, a: { creator: PublicKey; market: PublicKey; dials: Dials }): Promise<EnginePlan> {
+/** step 1: [create cfg, create LP portfolio, InitRisk], signers: the two fresh keys. The creator signs as payer (RC v8c: `payer` must control the market's rewardRecipient: with a launched market, via `record` as the 8th account) */
+export async function planInitRisk(ctx: AddonsContext, a: { creator: PublicKey; market: PublicKey; dials: Dials; record?: PublicKey | null }): Promise<EnginePlan> {
   const prog = rcProgram(ctx), p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
   const [cfg, lp] = [Keypair.generate(), Keypair.generate()];
   const [rcPda, bump] = RC.deriveRcPda(prog, cfg.publicKey);
@@ -132,7 +132,7 @@ export async function planInitRisk(ctx: AddonsContext, a: { creator: PublicKey; 
     label: "set up the risk controller", signers: [cfg, lp], created: cfg.publicKey,
     instructions: [
       create(a.creator, cfg.publicKey, RC_CFG_SIZE, cfgRent, prog), create(a.creator, lp.publicKey, PORTFOLIO_SIZE, lpRent, p),
-      RC.initRisk(prog, { cfg: cfg.publicKey, payer: a.creator, percolator: p, dex, market: a.market, lpPortfolio: lp.publicKey, rcPda, bump, dials: a.dials }),
+      RC.initRisk(prog, { cfg: cfg.publicKey, payer: a.creator, percolator: p, dex, market: a.market, lpPortfolio: lp.publicKey, rcPda, bump, dials: a.dials, ...(a.record ? { launcherRecord: a.record } : {}) }),
     ],
   };
 }
@@ -188,7 +188,8 @@ export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wal
   return { ...st, cfg: c, cfgAddress: found.address, rc: { lpPortfolio: c.lpPortfolio, rxLong: c.rxLong, rxShort: c.rxShort }, market: margins, walletBalance: bal };
 }
 
-export interface EnableArgs extends EnableChoices { market: PublicKey; creator: PublicKey; lpAmount: bigint }
+/** `record`: the market's Launcher MarketRecord (MarketItem.record); RC v8c refuses InitRisk of a launched market without it (notAuthority 1039) */
+export interface EnableArgs extends EnableChoices { market: PublicKey; creator: PublicKey; lpAmount: bigint; record?: PublicKey | null }
 export interface EnableResult { signatures: string[]; state: TradingState }
 const refusalError = (r: EnableRefusal[]) => new Error(r.map((x) => x.text).join(" "));
 
@@ -214,7 +215,7 @@ export async function enableTradingFlow(
     if (st.stage !== "no-receivers" && refusals.length) throw refusalError(refusals);
     const before = st.stage;
     let plan: () => Promise<EnginePlan>;
-    if (st.stage === "no-risk") plan = () => planInitRisk(d.ctx, { creator: a.creator, market: a.market, dials });
+    if (st.stage === "no-risk") plan = () => planInitRisk(d.ctx, { creator: a.creator, market: a.market, dials, record: a.record });
     else if (st.stage === "no-receivers") plan = () => planInitReceivers(d.ctx, { creator: a.creator, cfg: st.cfgAddress! });
     else plan = () => planProvide(d.ctx, { creator: a.creator, rc: st.rc!, lpAmount: a.lpAmount, need: { lp: st.lpEquity === 0n, rxLong: st.rx.long === 0n, rxShort: st.rx.short === 0n } });
     const n = signatures.length + 1;

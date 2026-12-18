@@ -71,7 +71,8 @@ describe("Enable trading in the Market limits panel", () => {
   });
   it("the creator's form: defaults from the market, authorities and exit-window text said, one click sends the choices", () => {
     const enableTrading = vi.fn(async () => {});
-    render(<MarketLimitsList connected wallet={creator} data={data([item("no-risk")], { enableTrading })} />);
+    const record = PublicKey.unique(); // the market's Launcher MarketRecord: RC v8c InitRisk needs it
+    render(<MarketLimitsList connected wallet={creator} data={data([item("no-risk", { record })], { enableTrading })} />);
     expect((screen.getByTestId(`enable-lp-${id}`) as HTMLInputElement).value).toBe("1000");
     expect((screen.getByTestId(`enable-spread-${id}`) as HTMLInputElement).value).toBe("0.2");
     expect((screen.getByTestId(`enable-lev-${id}`) as HTMLInputElement).value).toBe("10");
@@ -81,7 +82,7 @@ describe("Enable trading in the Market limits panel", () => {
     expect(text).toMatch(/3 wallet approvals/);
     fireEvent.change(screen.getByTestId(`enable-lp-${id}`), { target: { value: "2500" } });
     fireEvent.click(screen.getByTestId(`enable-submit-${id}`));
-    expect(enableTrading).toHaveBeenCalledWith({ market: addr, creator, lpAmount: 2500n * U, spreadBps: 20n, maxLevX100: 1000n });
+    expect(enableTrading).toHaveBeenCalledWith({ market: addr, creator, record, lpAmount: 2500n * U, spreadBps: 20n, maxLevX100: 1000n });
     cleanup();
   });
   it("a choice the program would refuse is named and nothing can be sent: leverage above the market's limit, zero liquidity", () => {
