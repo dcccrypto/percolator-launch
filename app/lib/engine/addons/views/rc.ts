@@ -83,7 +83,7 @@ export async function boundRiskCfgs(ctx: AddonsContext, market: PublicKey): Prom
   const found: { address: PublicKey; cfg: RiskCfg }[] = [];
   if (listed.length) {
     const infos = await ctx.conn.getMultipleAccountsInfo(listed, "confirmed");
-    infos.forEach((i, k) => { if (i) { try { found.push({ address: listed[k], cfg: RC.parseRiskCfg(Buffer.from(i.data)) }); } catch { /* not a cfg */ } } });
+    infos.forEach((i, k) => { if (i && i.owner.equals(risk.program)) { try { found.push({ address: listed[k], cfg: RC.parseRiskCfg(Buffer.from(i.data)) }); } catch { /* not a cfg */ } } });
   } else {
     const rows = await ctx.conn.getProgramAccounts(risk.program, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }, { memcmp: { offset: 72, bytes: market.toBase58() } }] });
     for (const r of rows) { try { found.push({ address: r.pubkey, cfg: RC.parseRiskCfg(Buffer.from(r.account.data)) }); } catch { /* skip */ } }
@@ -108,6 +108,8 @@ export async function discoverRiskCfg(ctx: AddonsContext, market: PublicKey): Pr
   return s.selected ? { address: s.selected.address, cfg: s.selected.cfg } : null;
 }
 
+/** RC trade: 12 fixed accounts + up to 8 other markets of the taker (Companions/RiskController.lean, 20-account limit) */
+export const MAX_OTHER_MARKETS = 8;
 const legOf = (p: ReturnType<typeof parsePortfolio>, market: PublicKey) => p.legs.find((l) => l.market.equals(market) && l.side !== SIDE.FLAT && l.rawBasis > 0n);
 
 /**
@@ -190,6 +192,8 @@ export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; acc
   const taker = await ctx.lean.client.getPortfolio(a.account);
   if (!taker) throw new Error("trading account not found");
   const others = [...new Set(taker.legs.filter((l) => l.side !== SIDE.FLAT && l.rawBasis > 0n && !l.market.equals(cfg.market)).map((l) => l.market.toBase58()))].map((s) => new PublicKey(s));
+  // the RC takes at most 8 other open markets besides the 12 fixed accounts (20 in all); more would be refused before anything moves, so say it plainly
+  if (others.length > MAX_OTHER_MARKETS) throw new Error(`You have positions on ${others.length} other markets. Trading here works with at most ${MAX_OTHER_MARKETS} other open markets: close one first.`);
   const [rcPda] = RC.deriveRcPda(prog, a.cfgAddress);
   return {
     label: `${a.reduceOnly ? "reduce: " : ""}${a.buys ? "buy" : "sell"} on a risk-controlled market`, signers: [],
