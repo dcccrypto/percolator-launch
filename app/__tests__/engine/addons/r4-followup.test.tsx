@@ -24,7 +24,12 @@ vi.mock("@/lib/engine/addons/launcher/plans", async (orig) => {
   const m = await orig<typeof import("@/lib/engine/addons/launcher/plans")>();
   return { ...m, launchEnv: async () => ({ launcher: (globalThis as never as { __L: PublicKey }).__L, cfgKey: (globalThis as never as { __C: PublicKey }).__C }), buildLaunchPlans: () => [{ label: "create", instructions: [], signers: [] }, { label: "init", instructions: [], signers: [] }] };
 });
-afterEach(() => cleanup());
+const replanHook: { fn: null | ((orig: (...a: never[]) => Promise<unknown>, ...a: never[]) => Promise<unknown>) } = { fn: null };
+vi.mock("@/lib/engine/addons/custody/plans", async (orig) => {
+  const m = await orig<typeof import("@/lib/engine/addons/custody/plans")>();
+  return { ...m, replanMint: (...a: never[]) => (replanHook.fn ? replanHook.fn(m.replanMint as never, ...a) : (m.replanMint as never as (...x: never[]) => Promise<unknown>)(...a)) };
+});
+afterEach(() => { cleanup(); replanHook.fn = null; });
 const U = 1_000_000n;
 const k = () => Keypair.generate().publicKey;
 
@@ -95,9 +100,10 @@ describe("N3/F6: a failed custody mint transaction 2 is resumed, not re-prepared
   const wallet = (kp: Keypair) => ({ publicKey: kp.publicKey, signTransaction: vi.fn(async (tx: never) => tx) });
   type Plan = { label: string; instructions: TransactionInstruction[]; signers: Keypair[] };
   /** what a landed transaction does on this stand-in chain: tx 1 leaves a zeroed custody-owned record, tx 2 opens it (magic) */
+  const landedMint = Keypair.generate().publicKey;
   const landed = (w: ReturnType<typeof nftWorld>, plan: Plan & { created?: PublicKey }) => {
     if (plan.label === "prepare position NFT") w.chain.put(plan.created!, w.program, Buffer.alloc(144));
-    if (plan.label === "mint position NFT") { const b = Buffer.alloc(144); b.writeUInt32LE(0x53554350, 0); w.chain.put(plan.signers[0].publicKey, w.program, b); }
+    if (plan.label === "mint position NFT") { const b = Buffer.alloc(144); b.writeUInt32LE(0x53554350, 0); plan.signers[1].publicKey.toBuffer().copy(b, 72); landedMint.toBuffer().copy(b, 104); w.chain.put(plan.signers[0].publicKey, w.program, b); }
   };
   const mkCtx = (w: ReturnType<typeof nftWorld>) => ({
     conn: w.chain, dep: { custody: { program: w.program } },
@@ -109,7 +115,7 @@ describe("N3/F6: a failed custody mint transaction 2 is resumed, not re-prepared
     const w = nftWorld(), sent: Plan[] = [];
     let failTx2 = true;
     const d = { ctx: mkCtx(w), wallet: wallet(w.holder), sleep: async () => {}, sender: async ({ plan }: { plan: Plan }) => { if (plan.label === "mint position NFT" && failTx2) throw new Error("blockhash expired"); sent.push(plan); landed(w, plan); return "SIG"; } } as unknown as AddonFlowDeps;
-    await expect(mintPositionFlow(d, { deposit: 5_000_000n })).rejects.toThrow(/position NFT was prepared.*blockhash expired.*Press Mint again before you leave this page to continue/s);
+    await expect(mintPositionFlow(d, { deposit: 5_000_000n })).rejects.toThrow(/position NFT was prepared.*blockhash expired.*Press Mint again before you leave this page.*checks what already landed/s);
     expect(sent.map((p) => p.label)).toEqual(["prepare position NFT"]);
     expect(_pendingMintCount()).toBe(1);
     failTx2 = false;
@@ -152,37 +158,99 @@ describe("N3/F6: a failed custody mint transaction 2 is resumed, not re-prepared
     await mintPositionFlow(mk(w, w.holder, sent));
     expect(sent.map((p) => p.label).slice(before)).toEqual(["prepare position NFT", "mint position NFT"]);
   });
-  it("R4-1: the record is gone / not custody-owned -> entry cleared, a NEW mint starts", async () => {
+  const failFirstTx2 = (w: ReturnType<typeof nftWorld>, sent: Plan[], state: { fail: boolean }) =>
+    ({ ...mk(w, w.holder, sent), sender: async ({ plan }: { plan: Plan }) => { if (plan.label === "mint position NFT" && state.fail) throw new Error("x"); sent.push(plan); landed(w, plan); return "SIG"; } }) as unknown as AddonFlowDeps;
+  const chainOf = (w: ReturnType<typeof nftWorld>) => w.chain as unknown as { accts: Map<string, unknown>; getAccountInfo: (k: PublicKey, c?: string) => Promise<unknown> };
+  it("R4-1: the record is owned by another program -> entry dropped (definitive), a NEW mint starts", async () => {
     _clearPendingMints();
-    const w = nftWorld(), sent: Plan[] = [];
-    let fail = true;
-    const d = { ...mk(w, w.holder, sent), sender: async ({ plan }: { plan: Plan }) => { if (plan.label === "mint position NFT" && fail) throw new Error("x"); sent.push(plan); landed(w, plan); return "SIG"; } } as unknown as AddonFlowDeps;
+    const w = nftWorld(), sent: Plan[] = [], st = { fail: true };
+    const d = failFirstTx2(w, sent, st);
     await expect(mintPositionFlow(d)).rejects.toThrow();
-    const [first] = [...(sent[0].signers.map((s) => s.publicKey))];
-    (w.chain as unknown as { accts: Map<string, unknown> }).accts.delete(sent[0].created!.toBase58());
-    fail = false;
+    w.chain.put(sent[0].created!, Keypair.generate().publicKey, Buffer.alloc(144)); // now held by someone else
+    st.fail = false;
     const r = await mintPositionFlow(d);
     expect(sent.map((p) => p.label)).toEqual(["prepare position NFT", "prepare position NFT", "mint position NFT"]);
-    expect(r.rec.equals(sent[0].created!)).toBe(false); void first;
+    expect(r.rec.equals(sent[0].created!)).toBe(false);
     expect(_pendingMintCount()).toBe(0);
   });
-  it("R4-1: replanOpen throws on resume -> plain error, entry cleared, next press starts fresh", async () => {
+  it("R6-N1: null at processed but present at confirmed -> resumes (sends only tx 2), no new prepare", async () => {
     _clearPendingMints();
-    const w = nftWorld(), sent: Plan[] = [];
-    let fail = true;
-    const d = { ...mk(w, w.holder, sent), sender: async ({ plan }: { plan: Plan }) => { if (plan.label === "mint position NFT" && fail) throw new Error("x"); sent.push(plan); landed(w, plan); return "SIG"; } } as unknown as AddonFlowDeps;
+    const w = nftWorld(), sent: Plan[] = [], st = { fail: true };
+    const d = failFirstTx2(w, sent, st);
     await expect(mintPositionFlow(d)).rejects.toThrow();
-    fail = false;
-    const orig = w.chain.getMinimumBalanceForRentExemption; let n = 0;
-    // make the rebuild throw once: the SDK refuses when the rebuilt plan differs; here the rent lookup fails
-    (w.chain as unknown as { getMinimumBalanceForRentExemption: () => Promise<number> }).getMinimumBalanceForRentExemption = async () => { n++; throw new Error("rpc down"); };
-    await expect(mintPositionFlow(d)).rejects.toThrow(/could not be continued.*rpc down.*start a new one/s);
+    const c = chainOf(w), orig = c.getAccountInfo.bind(c);
+    c.getAccountInfo = async (k, cm) => (cm === "processed" ? null : orig(k, cm));
+    st.fail = false;
+    const r = await mintPositionFlow(d);
+    expect(sent.map((p) => p.label)).toEqual(["prepare position NFT", "mint position NFT"]);
+    expect(r.rec.equals(sent[0].created!)).toBe(true);
     expect(_pendingMintCount()).toBe(0);
+  });
+  it("R6-N1: null on every read -> plain 'press Mint again', entry KEPT, nothing sent (no new prepare); one wait", async () => {
+    _clearPendingMints();
+    const w = nftWorld(), sent: Plan[] = [], st = { fail: true }, waits: number[] = [];
+    const d = { ...failFirstTx2(w, sent, st), sleep: async (ms: number) => { waits.push(ms); } } as AddonFlowDeps;
+    await expect(mintPositionFlow(d)).rejects.toThrow();
+    const c = chainOf(w), orig = c.getAccountInfo.bind(c); const seen: string[] = [];
+    c.getAccountInfo = async (_k, cm) => { seen.push(String(cm)); return null; };
+    st.fail = false;
+    await expect(mintPositionFlow(d)).rejects.toThrow(/Wait a moment and press Mint again/);
+    expect(sent.map((p) => p.label)).toEqual(["prepare position NFT"]);
+    expect(_pendingMintCount()).toBe(1); expect(waits).toEqual([1500]); expect(seen[0]).toBe("processed"); expect(seen).toContain("confirmed");
+    // the chain comes back: the next press continues the same mint
+    c.getAccountInfo = orig;
+    const r = await mintPositionFlow(d);
+    expect(sent.map((p) => p.label)).toEqual(["prepare position NFT", "mint position NFT"]);
+    expect(r.rec.equals(sent[0].created!)).toBe(true);
+  });
+  it("R6-N1: transient replan error (rent lookup) -> entry KEPT, 'try again', next press continues the same mint", async () => {
+    _clearPendingMints();
+    const w = nftWorld(), sent: Plan[] = [], st = { fail: true };
+    const d = failFirstTx2(w, sent, st);
+    await expect(mintPositionFlow(d)).rejects.toThrow();
+    st.fail = false;
+    const orig = w.chain.getMinimumBalanceForRentExemption;
+    (w.chain as unknown as { getMinimumBalanceForRentExemption: () => Promise<number> }).getMinimumBalanceForRentExemption = async () => { throw new Error("rpc down"); };
+    await expect(mintPositionFlow(d)).rejects.toThrow(/rpc down.*kept: try again/s);
+    expect(_pendingMintCount()).toBe(1);
     (w.chain as unknown as { getMinimumBalanceForRentExemption: unknown }).getMinimumBalanceForRentExemption = orig;
     const r = await mintPositionFlow(d);
-    expect(r.signatures).toHaveLength(2); expect(n).toBeGreaterThan(0);
+    expect(sent.map((p) => p.label)).toEqual(["prepare position NFT", "mint position NFT"]);
+    expect(r.rec.equals(sent[0].created!)).toBe(true);
   });
-  it("another wallet's pending mint is never resumed; double press does not send twice", async () => {
+  it("R6-N1: the SDK's plan-mismatch refusal -> entry dropped, the next press starts fresh", async () => {
+    _clearPendingMints();
+    const w = nftWorld(), sent: Plan[] = [], st = { fail: true };
+    const d = failFirstTx2(w, sent, st);
+    await expect(mintPositionFlow(d)).rejects.toThrow();
+    st.fail = false;
+    // a plan that differs from the one transaction 1 was made from: the real replanOpen refuses it
+    replanHook.fn = (orig, ...a) => { const [ctx, plan, args] = a as unknown as [unknown, { nftMint: PublicKey }, unknown]; return orig(ctx as never, { ...plan, nftMint: Keypair.generate().publicKey } as never, args as never); };
+    await expect(mintPositionFlow(d)).rejects.toThrow(/dropped.*start a new one/s);
+    expect(_pendingMintCount()).toBe(0);
+    replanHook.fn = null;
+    const r = await mintPositionFlow(d);
+    expect(sent.map((p) => p.label)).toEqual(["prepare position NFT", "prepare position NFT", "mint position NFT"]);
+    expect(r.rec.equals(sent[0].created!)).toBe(false);
+  });
+  it("R6-N3: alreadyMinted returns the portfolio and NFT mint read from the record (the one that landed)", async () => {
+    _clearPendingMints();
+    const w = nftWorld(), sent: Plan[] = [];
+    const d = { ...mk(w, w.holder, sent), sender: async ({ plan }: { plan: Plan }) => { sent.push(plan); landed(w, plan); if (plan.label === "mint position NFT") throw new Error("Confirmation timeout"); return "SIG"; } } as unknown as AddonFlowDeps;
+    await expect(mintPositionFlow(d)).rejects.toThrow();
+    const landedPortfolio = sent[1].signers[1].publicKey;
+    const r = await mintPositionFlow(d);
+    expect(r.alreadyMinted).toBe(true);
+    expect(r.portfolio.equals(landedPortfolio)).toBe(true);
+    expect(r.nftMint.equals(landedMint)).toBe(true);
+  });
+  it("R6-N2: the tx 2 failure text only promises what holds", async () => {
+    _clearPendingMints();
+    const w = nftWorld(), sent: Plan[] = [];
+    await expect(mintPositionFlow(failFirstTx2(w, sent, { fail: true }))).rejects.not.toThrow(/minted twice|prepared or minted/);
+    _clearPendingMints();
+  });
+  it("another wallet's pending mint is never resumed; A's own retry after the other wallet continues A's mint", async () => {
     _clearPendingMints();
     const w = nftWorld(), sent: Plan[] = [], other = Keypair.generate();
     let fail = true;
@@ -193,7 +261,7 @@ describe("N3/F6: a failed custody mint transaction 2 is resumed, not re-prepared
     expect(sent.map((p) => p.label)).toEqual(["prepare position NFT", "prepare position NFT", "mint position NFT"]);
     expect(r.rec.equals(sent[0].created!)).toBe(false);
     expect(_pendingMintCount()).toBe(1);
-    // double press by A after a landed tx 2: the first resumes (no send if already minted), the second starts fresh once
+    // A's retry sends only tx 2
     const dA = mkd(w.holder);
     await mintPositionFlow(dA);
     expect(sent.map((p) => p.label).slice(3)).toEqual(["mint position NFT"]);

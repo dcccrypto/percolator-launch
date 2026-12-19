@@ -3,6 +3,8 @@ import { useCallback, useRef, useState } from "react";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonFlowDeps, AddonsContext } from "@/lib/engine/addons/context";
 
+export const ALREADY_MINTED_LINE = "Your position NFT was already minted (the deposit is from the earlier attempt).";
+
 /** busy / status / error around one wallet-signed add-on action (same behaviour as useLeanActions) */
 export function useEarnRunner(ctx: AddonsContext | null, refresh: () => Promise<unknown>) {
   const wallet = useWalletCompat();
@@ -15,8 +17,8 @@ export function useEarnRunner(ctx: AddonsContext | null, refresh: () => Promise<
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return; }
     inflight.current = true; setBusy(name); setError(null);
     try {
-      await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
-      setStatus(`${name}: done`);
+      const r = await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
+      setStatus((r as { alreadyMinted?: boolean } | undefined)?.alreadyMinted ? ALREADY_MINTED_LINE : `${name}: done`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally { inflight.current = false; setBusy(null); await refresh().catch(() => {}); }
