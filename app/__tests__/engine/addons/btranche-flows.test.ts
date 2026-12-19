@@ -16,7 +16,7 @@ const prog = K(), launcher = K(), perc = K(), im = K(), dex = K(), mint = K(), d
 const cfg = { dex, mint, pool: K(), market: K(), staging: K(), imReceipt: K(), minDeposit: 10_000n, exitWindow: 1_000n };
 const view = (now = 100n) => ({ cfg: { ...cfg }, decimals: 6, imReceipt: {}, now }) as unknown as BtView;
 const books = (ss = 1_000_000n, sv = 1_000_000n, claim = sv): bt.MintBooks => ({ L: { sv, claim, jv: 100_000n, jclaim: 100_000n }, seniorShares: ss, decimals: 6 });
-const quote = (b: bt.MintBooks, blocked = false): BtQuote => ({ cfgKey: cfgAddr, version: 7, slot: 100n, problems: [], disclosure: ["terms"], jv: 100_000n, jPending: 0n, sv: b.L.sv, minJunior: 100_000n, gate: 0, depositsBlocked: blocked, books: b });
+const quote = (b: bt.MintBooks, blocked = false, minJunior = 100_000n): BtQuote => ({ cfgKey: cfgAddr, version: 7, slot: 100n, problems: [], disclosure: ["terms"], jv: 100_000n, jPending: 0n, sv: b.L.sv, minJunior, gate: 0, depositsBlocked: blocked, books: b });
 const ata = getAssociatedTokenAddressSync(mint, user);
 
 function tokenAcct(amount: bigint) {
@@ -30,14 +30,14 @@ function rcData(o: { shares?: bigint; pending?: bigint; unlock?: bigint }) {
 }
 const rcRow = (o: Parameters<typeof rcData>[0] = {}) => ({ pubkey: K(), account: { data: rcData(o) } });
 
-function setup(o: { balance?: bigint; b?: bt.MintBooks; rows?: ReturnType<typeof rcRow>[]; blocked?: boolean; problems?: string[]; noDest?: boolean; now?: bigint; dexMismatch?: boolean } = {}) {
+function setup(o: { balance?: bigint; b?: bt.MintBooks; rows?: ReturnType<typeof rcRow>[]; blocked?: boolean; problems?: string[]; noDest?: boolean; now?: bigint; dexMismatch?: boolean; freshMinJunior?: bigint } = {}) {
   const sent: { label: string; instructions: TransactionInstruction[]; signers: Keypair[]; created?: PublicKey }[] = [];
   const conn = {
     getAccountInfo: async (a: PublicKey) => (a.equals(mint) ? { owner: TOKEN_PROGRAM_ID, data: Buffer.alloc(82), lamports: 1 } : a.equals(ata) && !o.noDest ? { owner: TOKEN_PROGRAM_ID, data: tokenAcct(o.balance ?? 1_000_000_000n), lamports: 1 } : null),
     getMinimumBalanceForRentExemption: async () => 1_650_000,
     getProgramAccounts: async () => o.rows ?? [],
   };
-  const reads: BtReads = { verify: async () => o.problems ?? [], read: async () => view(o.now), quote: () => quote(o.b ?? books(), o.blocked) };
+  const reads: BtReads = { verify: async () => o.problems ?? [], read: async () => view(o.now), quote: () => quote(o.b ?? books(), o.blocked, o.freshMinJunior) };
   const ctx = {
     conn, dep: { bufferTranche: { program: prog }, launcher: { program: launcher } },
     lean: { deployment: { dex, quoteMint: mint, programs: { percolator: perc, insuranceModule: im } }, client: { vaultAccounts: async () => ({ dex: o.dexMismatch ? K() : dex, mint, vault: dexVault }) }, isTransientError: () => false, explainError: () => "" },
@@ -50,7 +50,7 @@ const meta = (ix: TransactionInstruction, k: PublicKey) => ix.keys.find((m) => m
 describe("btDepositFlow", () => {
   it("one prompt: create the 104 B receipt (program-owned, rent paid by the wallet) then DepositSenior with the owner signing and minShares from the quote", async () => {
     const { d, sent } = setup();
-    const r = await btDepositFlow(d, cfgAddr, { amount: 100_000_000n });
+    const r = await btDepositFlow(d, cfgAddr, { amount: 100_000_000n, shown: quote(books()) });
     expect(sent).toHaveLength(1);
     const [create, dep] = sent[0].instructions;
     expect(create.programId.equals(SystemProgram.programId)).toBe(true);
@@ -69,18 +69,36 @@ describe("btDepositFlow", () => {
     expect(sent[0].signers.map((s) => s.publicKey.toBase58())).toEqual([r.receipt.toBase58()]);
     expect(sent[0].instructions).toHaveLength(2);                          // no other transfer
   });
+  it("is bound to the terms on screen: minJunior is the SHOWN one; if the terms got worse since (junior share smaller) nothing is sent; minShares comes from the shown books", async () => {
+    const worse = setup({ freshMinJunior: 90_000n });
+    await expect(btDepositFlow(worse.d, cfgAddr, { amount: 100_000_000n, shown: quote(books()) })).rejects.toThrow(/terms of this buffer changed/);
+    expect(worse.sent).toHaveLength(0);
+    const better = setup({ freshMinJunior: 150_000n });
+    const r = await btDepositFlow(better.d, cfgAddr, { amount: 100_000_000n, shown: quote(books()) });
+    expect(better.sent[0].instructions[1].data.readBigUInt64LE(17)).toBe(100_000n);   // the shown limit, not the fresher one
+    // the screen's price differs from the fresh one: the limit follows the screen
+    const moved = setup({ b: books(1_000_000n, 2_000_000n) });
+    const shownBooks = books(1_000_000n, 1_000_000n);
+    const r2 = await btDepositFlow(moved.d, cfgAddr, { amount: 100_000_000n, shown: quote(shownBooks) });
+    expect(r2.minShares).toBe(bt.mintQuote(shownBooks, 100_000_000n).minShares);
+    expect(r.minShares).toBeGreaterThan(0n);
+    // a quote that is for another tranche or carries problems is not accepted
+    const other = setup();
+    await expect(btDepositFlow(other.d, cfgAddr, { amount: 100_000_000n, shown: { ...quote(books()), cfgKey: K() } })).rejects.toThrow(/not for this buffer/);
+    expect(other.sent).toHaveLength(0);
+  });
   it("sends nothing when the quote refuses (price guard), the amount is below the minimum, the balance is short, or the tranche is not verified", async () => {
     const gb = books(1_100n, 2_999_999n);
     expect(bt.mintQuote(gb, 10_000n).refusal).toBe("price-guard");             // the client says the program would refuse it
     const guard = setup({ b: gb });
-    await expect(btDepositFlow(guard.d, cfgAddr, { amount: 10_000n })).rejects.toThrow(/noticeably less than what you pay in/);
-    const small = setup(); await expect(btDepositFlow(small.d, cfgAddr, { amount: 9_999n })).rejects.toThrow(/smallest deposit/);
-    const poor = setup({ balance: 5n }); await expect(btDepositFlow(poor.d, cfgAddr, { amount: 100_000_000n })).rejects.toThrow(/enough USDC/);
-    const bad = setup({ problems: ["version 6"] }); await expect(btDepositFlow(bad.d, cfgAddr, { amount: 100_000_000n })).rejects.toThrow(/not verified/);
-    const paused = setup({ blocked: true }); await expect(btDepositFlow(paused.d, cfgAddr, { amount: 100_000_000n })).rejects.toThrow(/paused/);
-    const other = setup({ dexMismatch: true }); await expect(btDepositFlow(other.d, cfgAddr, { amount: 100_000_000n })).rejects.toThrow(/not on this deployment's dex/);
+    await expect(btDepositFlow(guard.d, cfgAddr, { amount: 10_000n, shown: quote(gb) })).rejects.toThrow(/noticeably less than what you pay in/);
+    const small = setup(); await expect(btDepositFlow(small.d, cfgAddr, { amount: 9_999n, shown: quote(books()) })).rejects.toThrow(/smallest deposit/);
+    const poor = setup({ balance: 5n }); await expect(btDepositFlow(poor.d, cfgAddr, { amount: 100_000_000n, shown: quote(books()) })).rejects.toThrow(/enough USDC/);
+    const bad = setup({ problems: ["version 6"] }); await expect(btDepositFlow(bad.d, cfgAddr, { amount: 100_000_000n, shown: quote(books()) })).rejects.toThrow(/not verified/);
+    const paused = setup({ blocked: true }); await expect(btDepositFlow(paused.d, cfgAddr, { amount: 100_000_000n, shown: quote(books()) })).rejects.toThrow(/paused/);
+    const other = setup({ dexMismatch: true }); await expect(btDepositFlow(other.d, cfgAddr, { amount: 100_000_000n, shown: quote(books()) })).rejects.toThrow(/not on this deployment's dex/);
     for (const s of [guard, small, poor, bad, paused, other]) expect(s.sent).toHaveLength(0);
-    await expect(btDepositFlow(setup().d, cfgAddr, { amount: 0n })).rejects.toThrow(/more than 0/);
+    await expect(btDepositFlow(setup().d, cfgAddr, { amount: 0n, shown: quote(books()) })).rejects.toThrow(/more than 0/);
   });
 });
 

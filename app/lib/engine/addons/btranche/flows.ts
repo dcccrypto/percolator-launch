@@ -11,7 +11,7 @@ import type { AddonFlowDeps } from "../context";
 import { runPlan } from "../context";
 import { slotsToText } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
-import { bt, btExpect, btProgram, readCard, refusalText, sdkReads, type BtCard, type BtReads, type ReceiptRow, type BtView } from "./tranche";
+import { bt, btExpect, btProgram, readCard, refusalText, sdkReads, type BtCard, type BtQuote, type BtReads, type ReceiptRow, type BtView } from "./tranche";
 
 export { slotsToText };
 export interface BtDeps extends AddonFlowDeps { reads?: BtReads }
@@ -33,9 +33,17 @@ const sourceAta = (v: BtView, owner: PublicKey) => getAssociatedTokenAddressSync
 
 export interface DepositResult { signature: string; minShares: bigint; receipt: PublicKey }
 
-/** Deposit `amount` atoms. `minShares` is the live quote's (less the SDK's default slippage), never 0. */
-export async function btDepositFlow(d: BtDeps, address: PublicKey, a: { amount: bigint; slippageBps?: bigint }): Promise<DepositResult> {
+/**
+ * Deposit `amount` atoms, bound to the terms the user SAW (`shown` = the quote on screen): `minJunior` is the shown one and `minShares` is computed
+ * from the shown books (less the SDK's default slippage), never 0. A fresh re-read before signing only refuses: if the junior first-loss share now
+ * stated is smaller than the one shown, nothing is sent ("the terms changed"); the program then enforces the shown limits on chain.
+ */
+export async function btDepositFlow(d: BtDeps, address: PublicKey, a: { amount: bigint; shown: BtQuote; slippageBps?: bigint }): Promise<DepositResult> {
   if (a.amount <= 0n) throw new Error("The amount must be more than 0.");
+  if (a.shown.problems.length || !a.shown.cfgKey.equals(address)) throw new Error("The terms on screen are not for this buffer. Reload and try again.");
+  const shownMq = bt.mintQuote(a.shown.books, a.amount, a.slippageBps);
+  const shownWhy = refusalText(shownMq.refusal, a.shown.depositsBlocked);
+  if (shownWhy) throw new Error(shownWhy);
   const card = await fresh(d, address), v = card.view, q = card.quote!, user = d.wallet.publicKey;
   if (a.amount < v.cfg.minDeposit) throw new Error(`The smallest deposit here is ${bt.fmtUnits(v.cfg.minDeposit, v.decimals)}.`);
   const mq = bt.mintQuote(q.books, a.amount, a.slippageBps);
@@ -51,7 +59,9 @@ export async function btDepositFlow(d: BtDeps, address: PublicKey, a: { amount: 
     // a transient retry re-plans: the quote is read again, so a retry never signs against numbers that moved into a refusal
     const c2 = await fresh(d, address), q2 = c2.quote!, w2 = refusalText(bt.mintQuote(q2.books, a.amount, a.slippageBps).refusal, q2.depositsBlocked);
     if (w2) throw new Error(w2);
-    const dep = bt.stakerDeposit(env, q2, { receipt: receipt.publicKey, freshReceipt: true, owner: user, sourceToken: sourceAta(v, user), amount: a.amount, slippageBps: a.slippageBps });
+    if (q2.minJunior < a.shown.minJunior) throw new Error("The terms of this buffer changed while you were reading them (the creator's first-loss share is now smaller). Read them again and try again.");
+    const bound = { ...q2, minJunior: a.shown.minJunior };
+    const dep = bt.stakerDeposit(env, bound, { receipt: receipt.publicKey, freshReceipt: true, owner: user, sourceToken: sourceAta(v, user), amount: a.amount, minShares: shownMq.minShares, slippageBps: a.slippageBps });
     minShares = dep.minShares;
     const create = SystemProgram.createAccount({ fromPubkey: user, newAccountPubkey: receipt.publicKey, lamports: rent, space: bt.BT_REC_SIZE, programId: env.prog });
     return { label: "buffer deposit", instructions: [create, dep.ix], signers: [receipt], created: receipt.publicKey } satisfies EnginePlan;

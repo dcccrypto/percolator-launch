@@ -23,7 +23,7 @@ export function useBufferTranches(ctx: AddonsContext | null, owner: PublicKey | 
   const { busy, status, error, run } = useEarnRunner(ctx, refresh);
   return {
     cards: swr.data, error: swr.error ? (swr.error instanceof Error ? swr.error.message : String(swr.error)) : null, refresh, busy, status, actionError: error,
-    deposit: (c, amount) => run("deposit", (d) => btDepositFlow(d, c.address, { amount })),
+    deposit: (c, amount) => run("deposit", (d) => btDepositFlow(d, c.address, { amount, shown: c.quote! })),
     requestExit: (c, row, shares) => run("withdrawal request", (d) => btRequestExitFlow(d, c.address, row, shares)),
     cancelExit: (c, row) => run("cancel", (d) => btCancelExitFlow(d, c.address, row)),
     completeExit: (c, row) => run("complete withdrawal", (d) => btCompleteExitFlow(d, c.address, row)),
