@@ -51,7 +51,7 @@ const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connec
             <label className="text-[12px]">Spread (%)<input data-testid={`enable-spread-${id}`} className={field} inputMode="decimal" value={spread} onChange={(e) => setSpread(e.target.value)} /></label>
             <label className="text-[12px]">Top leverage (x)<input data-testid={`enable-lev-${id}`} className={field} inputMode="decimal" value={lev} onChange={(e) => setLev(e.target.value)} /></label>
             <button data-testid={`enable-submit-${id}`} className={btn} disabled={!canSend}
-              onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100! })}>{half ? "Continue enabling trading" : "Enable trading"}</button>
+              onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100! })}>{half ? "Continue enabling trading" : "Enable trading"}</button>
           </div>
           {refusals.length > 0 && <ul data-testid={`enable-refusals-${id}`} className="list-disc pl-5 text-[12px] text-[var(--danger,#c0392b)]">{refusals.map((r) => <li key={r.name} data-refusal={r.name}>{r.text}</li>)}</ul>}
           <p data-testid={`enable-exit-window-${id}`} className="text-[12px] text-[var(--text-muted)]">{EXIT_WINDOW_TEXT}</p>

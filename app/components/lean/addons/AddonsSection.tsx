@@ -2,7 +2,7 @@
 
 /**
  * The add-on flows on the Lean page: create a market through our launcher, Earn tranches, buffer-pool stake, position NFTs,
- * funding + leverage limits. Each panel needs only the add-on context; a panel whose add-on is not in this deployment's
+ * buffer deposits, funding + leverage limits. The long-tail vault has no flow in this app (its security review is not accepted): when the manifest lists it, a "not available" note. Each panel needs only the add-on context; a panel whose add-on is not in this deployment's
  * manifest is not rendered (never faked). `data-testid`s: lean-addons, lean-addon-<name>.
  */
 import type { FC } from "react";
@@ -12,6 +12,8 @@ import { CreateMarketPanel } from "./CreateMarketPanel";
 import { EarnTranchePanel } from "./EarnTranchePanel";
 import { StakePanel } from "./StakePanel";
 import { PositionNftPanel } from "./PositionNftPanel";
+import { BufferTranchePanel } from "./BufferTranchePanel";
+import { DeferredPanel } from "./DeferredPanel";
 import { MarketLimitsPanel } from "./MarketLimitsPanel";
 import { ADDON_REVIEWS, clearedForRealFunds, notPlainlyPassed, reviewFor } from "@/lib/engine/addons/review-status";
 
@@ -36,6 +38,13 @@ export const AddonsSection: FC<{ ctx: AddonsContext; caps: AddonCapabilities }> 
     {caps.createMarket ? <section data-testid="lean-addon-create-market" className={box}><Review addon="launcher" /><CreateMarketPanel ctx={ctx} /></section> : null}
     {caps.earnTranches ? <section data-testid="lean-addon-earn" className={box}><Review addon="earn" /><EarnTranchePanel ctx={ctx} /></section> : null}
     {caps.stake ? <section data-testid="lean-addon-stake" className={box}><Review addon="stake" /><StakePanel ctx={ctx} /></section> : null}
+    {caps.bufferTranche ? <section data-testid="lean-addon-buffer" className={box}><Review addon="bufferTranche" /><BufferTranchePanel ctx={ctx} /></section> : null}
     {caps.custody ? <section data-testid="lean-addon-custody" className={box}><Review addon="custody" /><PositionNftPanel ctx={ctx} /></section> : null}
+    {caps.longTailVaultListed ? (
+      <section data-testid="lean-addon-ltv" className={box}>
+        <Review addon="ltv" />
+        <DeferredPanel addon="ltv" title="Long-tail vault" why="Its security review has not been accepted, so this app does not offer it." />
+      </section>
+    ) : null}
   </div>
 );

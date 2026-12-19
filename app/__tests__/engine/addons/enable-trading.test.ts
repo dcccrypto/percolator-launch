@@ -143,6 +143,17 @@ describe("the three plans (SDK builders, journey S3 account lists) fit one trans
     expect(Buffer.from(create2.data).readBigUInt64LE(12)).toBe(BigInt(PORTFOLIO_SIZE));
     expect(wireSize(p.instructions, creator)).toBeLessThanOrEqual(MAX_TX_BYTES);
   });
+  it("InitRisk of a launched market (RC v8c): the Launcher MarketRecord is the READ-ONLY 8th account, the creator signs as payer, one transaction still", async () => {
+    const record = k();
+    const p = await planInitRisk(mkCtx(), { creator, market: P.market, dials, record });
+    const init = p.instructions[2];
+    expect(init.keys).toHaveLength(8);
+    expect(init.keys[1].pubkey.equals(creator) && init.keys[1].isSigner).toBe(true);
+    expect(init.keys[7].pubkey.equals(record) && !init.keys[7].isSigner && !init.keys[7].isWritable).toBe(true);
+    expect(init.data.length).toBe(232);
+    expect(wireSize(p.instructions, creator)).toBeLessThanOrEqual(MAX_TX_BYTES);
+    expect((await planInitRisk(mkCtx(), { creator, market: P.market, dials, record: null })).instructions[2].keys).toHaveLength(7);
+  });
   it("InitReceiver x2: 2 creates + 2 ops [12, 1] [12, 2]", async () => {
     const cfg = k();
     const p = await planInitReceivers(mkCtx(), { creator, cfg });
@@ -196,5 +207,16 @@ describe("enableTradingFlow is chain-driven", () => {
     const r = await enableTradingFlow(d, { market: P.market, creator, lpAmount: 1000n * U }, { read: read as never });
     expect(sent).toEqual(["set up receivers", "add liquidity"]);
     expect(r.signatures).toEqual(["sig1", "sig2"]);
+  });
+  it("step 1 passes the market's Launcher record to InitRisk (RC v8c: the creator proves the fee recipient through it)", async () => {
+    const record = k(); const stages: string[] = ["no-risk", "ready"]; let i = 0;
+    const read = async () => ({ stage: stages[Math.min(i, stages.length - 1)], cfg: null, cfgAddress: null, rc: null, market: M, lpEquity: 0n, rx: { long: 0n, short: 0n }, walletBalance: 5000n * U });
+    const plans: { label: string; instructions: TransactionInstruction[] }[] = [];
+    const sender = vi.fn(async ({ plan }: { plan: { label: string; instructions: TransactionInstruction[] } }) => { plans.push(plan); i++; return "sig1"; });
+    const d = { ctx: { ...mkCtx(), lean: { ...mkCtx().lean, isTransientError: () => false, explainError: () => "" } }, wallet: { publicKey: creator }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
+    await enableTradingFlow(d, { market: P.market, creator, lpAmount: 1000n * U, record }, { read: read as never });
+    const init = plans[0].instructions[2];
+    expect(init.keys).toHaveLength(8);
+    expect(init.keys[7].pubkey.equals(record)).toBe(true);
   });
 });

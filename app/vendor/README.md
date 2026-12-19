@@ -1,7 +1,7 @@
 # app/vendor
 
-`percolator-lean-0.1.0-alpha.0-12f1211.tgz` = `@percolator/lean` packed from the `lean/` directory of dcccrypto/percolator-sdk branch `feat/lean-sdk` @ `12f1211` (368c202 + program-keyed companion errors, `risk-canonical`, and the app-level `custody-nft` / `earn-flow` modules for the Position NFT and Earn panels; the buyer's holder check needs no getTokenLargestAccounts) (tsc build of a `git archive` of that tree, then `pnpm pack`, run in a temp copy so the SDK worktree stays untouched).
-sha256 `5da670238c220bac91b81a041c9bc419c597d10e0941fdad475daf92d9e95be4`. It carries Toly's percolator-cli `src/lean` (see `vendor/percolator-cli/UPSTREAM.json` inside the package) and the 13 companion clients (`vendor/companions/UPSTREAM.json`: companions-int `15a9790c`): Launcher v10, FeedRelay v3, RiskController v8, PositionCustody, EarnTranche, BufferTranche, LongTailVault, BetaGate, stake.
+`percolator-lean-0.1.0-alpha.0-c950676.tgz` = `@percolator/lean` packed from the `lean/` directory of dcccrypto/percolator-sdk `main` @ `c950676` (squash of PR #930, tree identical to the reviewed `feat/lean-sdk` fdb97d5 = #939 merged: companion clients at percolator-lean int/lean-1217 `6d01bec8`, RiskController v8c `initRisk` takes the Launcher MarketRecord, BufferTranche v7 error band 1060-1090). Built with `tsc -p tsconfig.build.json` of a `git archive` of that tree, then `pnpm pack` (a temp copy; script: leanmig/lanes/lean-ship/bin/pack-sdk.sh).
+sha256 `713b0c895068aa6b59bc3c2eb70c3002117fe0856c8e32c58cd3ed5653cb30b9`.
 
 The entry `@percolator/lean` is browser-safe. The vendored companion clients still call `Buffer.readBig*`/`writeBig*`, so the app bundle must provide the `buffer` package (>= 6) as `Buffer`; see `next.config.ts` and `__tests__/engine/browser-bundle.test.ts`.
 

@@ -34,6 +34,10 @@ export interface AddonDeployment {
   custody?: { program: PublicKey };
   /** RiskController program; cfgs are discovered per market (memcmp market) unless listed */
   risk?: { program: PublicKey; cfgs?: PublicKey[] };
+  /** BufferTranche program (stakers deposit into a market's buffer through it); its tranches are discovered on chain (gPA over the 480 B cfgs) and each is verified against this deployment. `pins` = the cluster pins singleton, when the manifest lists it (informational: the client derives it itself) */
+  bufferTranche?: { program: PublicKey; pins?: PublicKey };
+  /** LongTailVault program, when the stack deploys it. The Lean app has NO flow for it (its security review is not accepted): the manifest entry only makes the app say so. */
+  longTailVault?: { program: PublicKey };
 }
 
 export interface AddonCapabilities {
@@ -43,6 +47,8 @@ export interface AddonCapabilities {
   custody: boolean; // position NFTs
   funding: boolean; // FeedRelay funding display
   leverageLimits: boolean; // RiskController display
+  bufferTranche: boolean; // BufferTranche staker panel
+  longTailVaultListed: boolean; // the manifest lists LongTailVault: the app shows "not available" (never a flow)
 }
 
 const pk = (v: unknown, what: string): PublicKey => {
@@ -66,6 +72,7 @@ export function addonDeploymentFromStack(json: unknown): AddonDeployment {
   if (j.schema !== STACK_SCHEMA) throw new Error(`stack manifest: schema "${String(j.schema)}" is not "${STACK_SCHEMA}"`);
   const programs = rec(j.programs, "programs"), singletons = rec(j.singletons ?? {}, "singletons");
   const launcher = progId(programs, "launcher"), relay = progId(programs, "feed_relay"), risk = progId(programs, "risk_controller"), custody = progId(programs, "position_custody"), earn = progId(programs, "earn_tranche");
+  const btranche = progId(programs, "buffer_tranche"), ltv = progId(programs, "long_tail_vault");
   const gateCfg = single(singletons, "betaGateCfg"), gateProg = progId(programs, "betagate");
   let pyth: AddonDeployment["pyth"];
   if (j.pythFeeds && typeof j.pythFeeds === "object") {
@@ -85,6 +92,8 @@ export function addonDeploymentFromStack(json: unknown): AddonDeployment {
     custody: custody ? { program: custody } : undefined,
     earn: earn ? { program: earn } : undefined,
     risk: risk ? { program: risk } : undefined,
+    bufferTranche: btranche ? { program: btranche, pins: single(singletons, "btranchePins") } : undefined,
+    longTailVault: ltv ? { program: ltv } : undefined,
   };
 }
 
@@ -112,6 +121,8 @@ export function addonDeploymentFromManifest(json: unknown): AddonDeployment {
     custody: opt(j.custody, (x) => ({ program: pk(x.program, "custody.program") })),
     earn: opt(j.earn, (x) => ({ program: pk(x.program, "earn.program") })),
     risk: opt(j.risk, (x) => ({ program: pk(x.program, "risk.program"), cfgs: Array.isArray(x.cfgs) ? x.cfgs.map((c, i) => pk(c, `risk.cfgs[${i}]`)) : undefined })),
+    bufferTranche: opt(j.bufferTranche, (x) => ({ program: pk(x.program, "bufferTranche.program"), pins: x.pins == null ? undefined : pk(x.pins, "bufferTranche.pins") })),
+    longTailVault: opt(j.longTailVault, (x) => ({ program: pk(x.program, "longTailVault.program") })),
   };
 }
 
@@ -123,6 +134,8 @@ export function addonCapabilities(d: AddonDeployment | null | undefined): AddonC
     custody: !!d?.custody,
     funding: !!d?.feedRelay || !!d?.launcher,
     leverageLimits: !!d?.risk,
+    bufferTranche: !!d?.bufferTranche,
+    longTailVaultListed: !!d?.longTailVault,
   };
 }
 
