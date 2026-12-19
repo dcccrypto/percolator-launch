@@ -2,9 +2,9 @@
  * Position NFT: unsigned plans (PositionCustody v7.x) on the SDK's `custody-nft`. Core instructions stay Toly's: the Core withdraw comes from
  * LeanClient re-addressed to the custody PDA and wrapped by custody's own Op 1. Nothing here sends anything.
  */
-import { PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { ACCOUNT_SIZE, MINT_SIZE, TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { companions, freshMintNftAccounts, planMintNft, wrapCoreWithdraw, type HeldPosition, type MintNftAccounts, type MintNftPlan } from "@percolator/lean";
+import { companions, freshMintNftAccounts, planMintNft, replanOpen, wrapCoreWithdraw, type HeldPosition, type MintNftAccounts, type MintNftPlan } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
 
@@ -20,11 +20,19 @@ export const custodyProgram = (ctx: AddonsContext): PublicKey => {
 export const holderOf = (ctx: AddonsContext, pos: HeldPosition, holder: PublicKey): companions.positionCustody.Holder =>
   ({ rec: pos.rec, holder, holderTok: pos.holderTok, percolator: ctx.lean.deployment.programs.percolator, custodyPda: custody.deriveCustodyPda(custodyProgram(ctx), pos.rec)[0] });
 
-/** Mint: transaction 1 prepares the accounts, transaction 2 is Open (+ the first deposit, in the same transaction). */
-export async function planMint(ctx: AddonsContext, a: { owner: PublicKey; accounts: MintNftAccounts }): Promise<MintNftPlan> {
+const mintArgs = async (ctx: AddonsContext, a: { owner: PublicKey; accounts: MintNftAccounts }): Promise<Parameters<typeof planMintNft>[0]> => {
   const [rec, portfolio, mint, token] = await Promise.all([custody.CUSTODY_REC_SIZE, custody.PORTFOLIO_BYTES, MINT_SIZE, ACCOUNT_SIZE].map((n) => ctx.conn.getMinimumBalanceForRentExemption(n)));
   const d = ctx.lean.deployment;
-  return planMintNft({ program: custodyProgram(ctx), core: d.programs.percolator, dex: d.dex, owner: a.owner, accounts: a.accounts, rent: { rec, portfolio, mint, token } });
+  return { program: custodyProgram(ctx), core: d.programs.percolator, dex: d.dex, owner: a.owner, accounts: a.accounts, rent: { rec, portfolio, mint, token } };
+};
+/** Mint: transaction 1 prepares the accounts, transaction 2 is Open (+ the first deposit, in the same transaction). */
+export async function planMint(ctx: AddonsContext, a: { owner: PublicKey; accounts: MintNftAccounts }): Promise<MintNftPlan> {
+  return planMintNft(await mintArgs(ctx, a));
+}
+/** Transaction 2 again with a NEW portfolio keypair after it failed; transaction 1 (already landed) is reused as it is. */
+export async function replanMint(ctx: AddonsContext, plan: MintNftPlan, a: { owner: PublicKey; accounts: MintNftAccounts; portfolio: Keypair }): Promise<MintNftPlan> {
+  const args = await mintArgs(ctx, a);
+  return replanOpen(plan, { ...args, accounts: { ...a.accounts, portfolio: a.portfolio } }, a.portfolio);
 }
 export const asEnginePlan = (label: string, p: { instructions: EnginePlan["instructions"]; signers: EnginePlan["signers"] }, created?: PublicKey): EnginePlan => ({ label, instructions: p.instructions, signers: p.signers, created });
 

@@ -90,8 +90,8 @@ function addressOnly(addr: string): Keypair {
 }
 
 /** align the session with the chain: step 1 landed iff the record exists, step 2 iff record.verified != 0 (the oracle cfg is created, initialised and activated in one transaction) */
-export async function reconcileLaunch(conn: Connection, s: LaunchSession, launcher: PublicKey): Promise<void> {
-  const [info] = await conn.getMultipleAccountsInfo([s.record.publicKey], "confirmed");
+export async function reconcileLaunch(conn: Connection, s: LaunchSession, launcher: PublicKey, commitment: "processed" | "confirmed" = "confirmed"): Promise<void> {
+  const [info] = await conn.getMultipleAccountsInfo([s.record.publicKey], commitment);
   // only a real MarketRecord (owned by the launcher, for this market and creator) counts: anyone can send lamports to the address, and that must not read as "step 1 landed"
   let rec: ReturnType<typeof companions.launcher.parseMarketRecord> | null = null;
   if (info && info.owner.equals(launcher)) { try { rec = companions.launcher.parseMarketRecord(Buffer.from(info.data)); } catch { rec = null; } }

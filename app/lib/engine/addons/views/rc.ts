@@ -270,7 +270,7 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   // the fresh read here decides what the order is: an order that opens ANY part (flat, same side, or a flip) always carries a price limit (the one shown, or one derived
   // from this read); an order that only reduces or closes carries none. No limit to be had for an opening order: nothing is sent.
   const opens = opensPosition(held, a.buys, a.qty);
-  const limitPx = opens ? (a.limitPx ?? quoteFor(input, a.buys, a.qty)?.limitPx) : undefined;
+  const limitPx = opens ? (a.limitPx !== undefined && a.limitPx > 0n ? a.limitPx : quoteFor(input, a.buys, a.qty)?.limitPx) : undefined;
   if (opens && limitPx === undefined) throw new Error("This order could not be priced just now, so it was not sent. Try again after the next price update, or try a smaller size.");
   const send = () => runPlan(d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(d.ctx, { owner, account: acct.address, ...a, limitPx }));
   const refresh = async () => {

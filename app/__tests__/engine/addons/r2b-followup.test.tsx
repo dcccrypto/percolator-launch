@@ -14,7 +14,7 @@ vi.mock("@/lib/engine/addons/launcher/plans", async (orig) => {
 import { MarketLimitsList } from "@/components/lean/addons/MarketLimitsPanel";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { limitsView, type LimitsInput } from "@/lib/engine/addons/views/limits";
-import { quoteFor, tradeGate, opensPosition, STRESS_EQUITY_PCT, LIMIT_TOLERANCE_BPS, NO_PRICES_LINE, NO_POSITION_READ_LINE } from "@/lib/engine/addons/views/quote";
+import { quoteFor, tradeGate, opensPosition, STRESS_EQUITY_PCT, LIMIT_TOLERANCE_BPS, NO_PRICES_LINE, NO_PRICES_LINE_CLOSE_ON, NO_POSITION_READ_LINE } from "@/lib/engine/addons/views/quote";
 import { planRcTrade, planRcExit, RC_CFG_SIZE } from "@/lib/engine/addons/views/rc";
 import { riskCfgs } from "@/lib/engine/addons/views/read";
 import { fixtureLimits, fixtureCfg } from "./limits-fixture";
@@ -88,7 +88,7 @@ describe("N2 / N3 / N7: Buy / Sell and the limit", () => {
   it("the panel: limits read failed / wallet position unknown = Buy and Sell off with the line; Close stays available", () => {
     render(<MarketLimitsList connected data={data([item({ limitsInput: null, limits: null, position: { side: "long", notional: 1n } })])} />);
     expect(screen.getByTestId("trade-buy-111111")).toBeDisabled(); expect(screen.getByTestId("trade-sell-111111")).toBeDisabled();
-    expect(screen.getByTestId("trade-no-quote-111111").textContent).toBe(NO_PRICES_LINE);
+    expect(screen.getByTestId("trade-no-quote-111111").textContent).toBe(NO_PRICES_LINE_CLOSE_ON); // position known: Close is on and the line says so
     expect(screen.getByTestId("trade-close-111111")).toBeEnabled();
     cleanup();
     render(<MarketLimitsList connected data={data([item({ walletUnknown: true })])} />);

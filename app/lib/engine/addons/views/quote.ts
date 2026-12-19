@@ -47,20 +47,23 @@ export function quoteFor(input: LimitsInput | null | undefined, buys: boolean, q
 }
 
 export const NO_PRICES_LINE = "The prices on this market could not be read just now, so Buy, Sell and Close are off until they load. This page refreshes on its own: wait a few seconds.";
+/** the same line for a market where the wallet's position is known (Close position stays on) */
+export const NO_PRICES_LINE_CLOSE_ON = "The prices on this market could not be read just now, so Buy and Sell are off until they load. Close position still works. This page refreshes on its own: wait a few seconds.";
+export const noPricesLine = (closeOn: boolean) => (closeOn ? NO_PRICES_LINE_CLOSE_ON : NO_PRICES_LINE);
 export const NO_POSITION_READ_LINE = "Your position on this market could not be read just now, so Buy, Sell and Close are off until it loads. This page refreshes on its own: wait a few seconds.";
 
 /**
  * What Buy / Sell may do for this order. `walletUnknown` = the wallet has a trading account but its position could not be read (a reduction must not be
  * classed as an open on a guess). An opening order needs a quote: without one it is blocked with a plain line, never sent unprotected.
  */
-export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, qty: bigint | null | undefined, walletUnknown = false): TradeGate {
+export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, qty: bigint | null | undefined, walletUnknown = false, closeOn = false): TradeGate {
   if (!qty || qty <= 0n) return { quote: null, block: null }; // the size box says what is wrong; the buttons are off anyway
   if (walletUnknown) return { quote: null, block: NO_POSITION_READ_LINE };
-  if (!input) return { quote: null, block: NO_PRICES_LINE };
+  if (!input) return { quote: null, block: noPricesLine(closeOn) };
   const held = input.taker?.signed ?? 0n;
   const q = quoteFor(input, buys, qty);
   if (q) return { quote: q, block: null };
   if (!opensPosition(held, buys, qty)) return { quote: null, block: null }; // a reduction: never blocked by price
   const v = previewOrder(input, { buys, qty, equity: 10n ** 30n });
-  return { quote: null, block: v.ok ? NO_PRICES_LINE : `This order would be refused right now: ${v.reason}. Try a smaller size or wait for the next update.` };
+  return { quote: null, block: v.ok ? noPricesLine(closeOn) : `This order would be refused right now: ${v.reason}. Try a smaller size or wait for the next update.` };
 }
