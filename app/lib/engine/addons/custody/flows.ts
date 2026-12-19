@@ -12,6 +12,8 @@ import { runPlan, type AddonFlowDeps, type AddonsContext } from "../context";
 import { asEnginePlan, custodyProgram, freshMintNftAccounts, planCustodyClose, planCustodyWithdraw, planMint, replanMint } from "./plans";
 
 const { positionCustody: custody } = companions;
+/** First u32 of an opened custody record ("PCUS"); zero while it is only prepared. */
+const REC_MAGIC = 0x53554350;
 export type { SaleOfferView };
 
 const quoteInfo = async (ctx: AddonsContext) => ({ quoteMint: ctx.lean.deployment.quoteMint, quoteDecimals: (await ctx.lean.info()).quoteDecimals });
@@ -28,15 +30,31 @@ export const _pendingMintCount = () => pendingMints.size;
 export const _clearPendingMints = () => pendingMints.clear();
 
 /** Mint a position NFT: a NEW trading account owned by the custody program + the NFT in your wallet; `deposit` (quote atoms) is funded in the same transaction as the mint. */
-export async function mintPositionFlow(d: AddonFlowDeps, a: { deposit?: bigint } = {}): Promise<{ rec: PublicKey; portfolio: PublicKey; nftMint: PublicKey; signatures: string[] }> {
+export async function mintPositionFlow(d: AddonFlowDeps, a: { deposit?: bigint } = {}): Promise<{ rec: PublicKey; portfolio: PublicKey; nftMint: PublicKey; signatures: string[]; alreadyMinted?: boolean }> {
   const owner = d.wallet.publicKey, signatures: string[] = [];
   let pending = pendingFor(owner);
   if (pending) {
-    // transaction 1 already landed: reuse it, and rebuild transaction 2 with a fresh portfolio keypair (the failed one may be pre-funded or half-used)
-    const portfolio = Keypair.generate();
-    const plan = await replanMint(d.ctx, pending.plan, { owner, accounts: pending.accounts, portfolio });
-    pendingMints.set(pendingKey(owner, plan.rec), (pending = { owner: owner.toBase58(), accounts: { ...pending.accounts, portfolio }, plan }));
-  } else {
+    // The earlier transaction 2 may have landed without being seen (timeout / cancelled wait): look at the record first.
+    const prev = pending, prevKey = pendingKey(owner, prev.plan.rec);
+    const info = await d.ctx.conn.getAccountInfo(prev.plan.rec, "processed");
+    if (info && info.owner.equals(custodyProgram(d.ctx)) && info.data.length >= 4 && info.data.readUInt32LE(0) === REC_MAGIC) {
+      pendingMints.delete(prevKey);
+      return { rec: prev.plan.rec, portfolio: prev.accounts.portfolio.publicKey, nftMint: prev.plan.nftMint, signatures, alreadyMinted: true };
+    }
+    if (!info || !info.owner.equals(custodyProgram(d.ctx))) { pendingMints.delete(prevKey); pending = undefined; }
+    else {
+      // transaction 1 already landed: reuse it, and rebuild transaction 2 with a fresh portfolio keypair (the failed one may be pre-funded or half-used)
+      const portfolio = Keypair.generate();
+      let plan: MintNftPlan;
+      try { plan = await replanMint(d.ctx, prev.plan, { owner, accounts: prev.accounts, portfolio }); }
+      catch (e) {
+        pendingMints.delete(prevKey);
+        throw new Error(`The earlier, unfinished mint could not be continued (${e instanceof Error ? e.message : String(e)}). It was dropped: press Mint again to start a new one.`, { cause: e });
+      }
+      pendingMints.set(pendingKey(owner, plan.rec), (pending = { owner: owner.toBase58(), accounts: { ...prev.accounts, portfolio }, plan }));
+    }
+  }
+  if (!pending) {
     const accounts = freshMintNftAccounts();
     const plan = await planMint(d.ctx, { owner, accounts });
     signatures.push((await runPlan(d, "Preparing your position NFT…", async () => asEnginePlan("prepare position NFT", plan.prepare, plan.rec))).signature);
@@ -53,7 +71,7 @@ export async function mintPositionFlow(d: AddonFlowDeps, a: { deposit?: bigint }
     })).signature);
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
-    throw new Error(`Your position NFT was prepared (step 1 of 2 is done), but the minting step did not go through: ${why} Press Mint again to continue where it stopped; nothing is prepared or minted twice.`.replace(/ {2,}/g, " "), { cause: e });
+    throw new Error(`Your position NFT was prepared (step 1 of 2 is done), but the minting step did not go through: ${why} Press Mint again before you leave this page to continue; nothing is prepared or minted twice.`.replace(/ {2,}/g, " "), { cause: e });
   }
   pendingMints.delete(pendingKey(owner, plan.rec));
   return { rec: plan.rec, portfolio: plan.portfolio, nftMint: plan.nftMint, signatures };

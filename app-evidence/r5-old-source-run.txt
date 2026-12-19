@@ -1,0 +1,71 @@
+
+ RUN  v4.1.10 /Users/khubair/leanmig/lanes/lean-ship-r2/app/app
+
+ ❯ __tests__/engine/addons/r4-followup.test.tsx (11 tests | 3 failed) 50ms
+     × R4-1: tx 2 landed but was not seen (sender throws after landing) -> retry clears the entry and sends NO new tx 2 5ms
+     × R4-1: the record is gone / not custody-owned -> entry cleared, a NEW mint starts 6ms
+     × R4-1: replanOpen throws on resume -> plain error, entry cleared, next press starts fresh 4ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/engine/addons/r4-followup.test.tsx > N3/F6: a failed custody mint transaction 2 is resumed, not re-prepared > R4-1: tx 2 landed but was not seen (sender throws after landing) -> retry clears the entry and sends NO new tx 2
+Error: Your position NFT was prepared (step 1 of 2 is done), but the minting step did not go through: Confirmation timeout, tx may still land Press Mint again to continue where it stopped; nothing is prepared or minted twice.
+ ❯ Module.mintPositionFlow lib/engine/addons/custody/flows.ts:56:11
+
+ ❯ __tests__/engine/addons/r4-followup.test.tsx:147:15
+
+Caused by: Error: Confirmation timeout, tx may still land
+ ❯ sender __tests__/engine/addons/r4-followup.test.tsx:143:169
+ ❯ sendWithRetry lib/engine/send.ts:56:33
+ ❯ Module.mintPositionFlow lib/engine/addons/custody/flows.ts:48:22
+ ❯ __tests__/engine/addons/r4-followup.test.tsx:147:15
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  __tests__/engine/addons/r4-followup.test.tsx > N3/F6: a failed custody mint transaction 2 is resumed, not re-prepared > R4-1: the record is gone / not custody-owned -> entry cleared, a NEW mint starts
+AssertionError: expected [ 'prepare position NFT', …(1) ] to deeply equal [ 'prepare position NFT', …(2) ]
+
+- Expected
++ Received
+
+  [
+    "prepare position NFT",
+-   "prepare position NFT",
+    "mint position NFT",
+  ]
+
+ ❯ __tests__/engine/addons/r4-followup.test.tsx:165:38
+    163|     fail = false;
+    164|     const r = await mintPositionFlow(d);
+    165|     expect(sent.map((p) => p.label)).toEqual(["prepare position NFT", …
+       |                                      ^
+    166|     expect(r.rec.equals(sent[0].created!)).toBe(false); void first;
+    167|     expect(_pendingMintCount()).toBe(0);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  __tests__/engine/addons/r4-followup.test.tsx > N3/F6: a failed custody mint transaction 2 is resumed, not re-prepared > R4-1: replanOpen throws on resume -> plain error, entry cleared, next press starts fresh
+AssertionError: expected [Function] to throw error matching /could not be continued.*rpc down.*st…/s but got 'rpc down'
+
+- Expected:
+/could not be continued.*rpc down.*start a new one/s
+
++ Received:
+"rpc down"
+
+ ❯ __tests__/engine/addons/r4-followup.test.tsx:179:38
+    177|     // make the rebuild throw once: the SDK refuses when the rebuilt p…
+    178|     (w.chain as unknown as { getMinimumBalanceForRentExemption: () => …
+    179|     await expect(mintPositionFlow(d)).rejects.toThrow(/could not be co…
+       |                                      ^
+    180|     expect(_pendingMintCount()).toBe(0);
+    181|     (w.chain as unknown as { getMinimumBalanceForRentExemption: unknow…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  3 failed | 8 passed (11)
+   Start at  22:29:53
+   Duration  1.01s (transform 364ms, setup 72ms, import 670ms, tests 50ms, environment 113ms)
+
