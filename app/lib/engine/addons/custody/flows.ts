@@ -4,76 +4,23 @@
  * Selling and buying a position never touches an order book: the seller hands the buyer a signed offer (text), the buyer's app checks it
  * against the chain (`inspectSaleOffer`) and only then co-signs and sends.
  */
-import { Keypair, PublicKey } from "@solana/web3.js";
-import { buildSaleOffer, encodeSaleOffer, decodeSaleOffer, inspectSaleOffer, refreshLeg, companions, parsePortfolio, type SaleOfferView, type MintNftAccounts, type MintNftPlan, type HeldPosition } from "@percolator/lean";
+import { PublicKey } from "@solana/web3.js";
+import { buildSaleOffer, encodeSaleOffer, decodeSaleOffer, inspectSaleOffer, refreshLeg, companions, parsePortfolio, type SaleOfferView, type MintNftAccounts, type HeldPosition } from "@percolator/lean";
 import { EngineRefusal, errorCodeOf } from "../../send";
 import { addonErrorName, failingProgramOf } from "../errors";
 import { runPlan, type AddonFlowDeps, type AddonsContext } from "../context";
-import { asEnginePlan, custodyProgram, freshMintNftAccounts, planCustodyClose, planCustodyWithdraw, planMint, replanMint } from "./plans";
+import { asEnginePlan, custodyProgram, freshMintNftAccounts, planCustodyClose, planCustodyWithdraw, planMint } from "./plans";
 
 const { positionCustody: custody } = companions;
-/** First u32 of an opened custody record ("PCUS"); zero while it is only prepared. */
-const REC_MAGIC = 0x53554350;
-/** CustodyRec layout (RecOff): portfolio at 72, nftMint at 104. */
-const REC_PORTFOLIO_OFF = 72, REC_NFT_MINT_OFF = 104, REC_RECHECK_WAIT_MS = 1500;
-/** The SDK's refusal when the rebuilt plan is not the one transaction 1 was made from (replanOpen). */
-const PLAN_MISMATCH = /^replanOpen: the accounts, owner or program/;
 export type { SaleOfferView };
 
 const quoteInfo = async (ctx: AddonsContext) => ({ quoteMint: ctx.lean.deployment.quoteMint, quoteDecimals: (await ctx.lean.info()).quoteDecimals });
 
-/**
- * A mint whose transaction 1 landed but whose transaction 2 did not: kept (per wallet + record) so the next press continues it instead of preparing (and paying rent for) a second set of accounts.
- * Cleared when transaction 2 lands.
- */
-const pendingMints = new Map<string, { owner: string; accounts: MintNftAccounts; plan: MintNftPlan }>();
-const pendingFor = (owner: PublicKey) => { for (const v of pendingMints.values()) if (v.owner === owner.toBase58()) return v; return undefined; };
-const pendingKey = (owner: PublicKey, rec: PublicKey) => `${owner.toBase58()}:${rec.toBase58()}`;
-/** test hook */
-export const _pendingMintCount = () => pendingMints.size;
-export const _clearPendingMints = () => pendingMints.clear();
-
 /** Mint a position NFT: a NEW trading account owned by the custody program + the NFT in your wallet; `deposit` (quote atoms) is funded in the same transaction as the mint. */
-export async function mintPositionFlow(d: AddonFlowDeps, a: { deposit?: bigint } = {}): Promise<{ rec: PublicKey; portfolio: PublicKey; nftMint: PublicKey; signatures: string[]; alreadyMinted?: boolean }> {
-  const owner = d.wallet.publicKey, signatures: string[] = [];
-  let pending = pendingFor(owner);
-  if (pending) {
-    // The earlier transaction 2 may have landed without being seen (timeout / cancelled wait): look at the record first.
-    // Ambiguity KEEPS the entry; it is dropped only on a definitive fact (opened, foreign-owned, or the SDK's plan-mismatch refusal).
-    const prev = pending, prevKey = pendingKey(owner, prev.plan.rec), program = custodyProgram(d.ctx);
-    const read = (c: "processed" | "confirmed") => d.ctx.conn.getAccountInfo(prev.plan.rec, c);
-    let info = await read("processed");
-    if (!info) info = await read("confirmed");
-    if (!info) { await (d.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))(REC_RECHECK_WAIT_MS); info = (await read("confirmed")) ?? (await read("processed")); }
-    if (!info) throw new Error("Could not read your earlier mint from the network just now (it may still be going through). Wait a moment and press Mint again. Nothing new was started.");
-    if (!info.owner.equals(program)) { pendingMints.delete(prevKey); pending = undefined; }
-    else if (info.data.length >= REC_NFT_MINT_OFF + 32 && info.data.readUInt32LE(0) === REC_MAGIC) {
-      pendingMints.delete(prevKey);
-      const data = Buffer.from(info.data);
-      return { rec: prev.plan.rec, portfolio: new PublicKey(data.subarray(REC_PORTFOLIO_OFF, REC_PORTFOLIO_OFF + 32)), nftMint: new PublicKey(data.subarray(REC_NFT_MINT_OFF, REC_NFT_MINT_OFF + 32)), signatures, alreadyMinted: true };
-    } else {
-      // transaction 1 already landed: reuse it, and rebuild transaction 2 with a fresh portfolio keypair (the failed one may be pre-funded or half-used)
-      const portfolio = Keypair.generate();
-      let plan: MintNftPlan;
-      try { plan = await replanMint(d.ctx, prev.plan, { owner, accounts: prev.accounts, portfolio }); }
-      catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        if (PLAN_MISMATCH.test(msg)) {
-          pendingMints.delete(prevKey);
-          throw new Error(`The earlier, unfinished mint does not match this wallet or app any more, so it was dropped (${msg}). Press Mint again to start a new one.`, { cause: e });
-        }
-        throw new Error(`Could not continue your earlier mint just now (${msg}). It is kept: try again in a moment.`, { cause: e });
-      }
-      pendingMints.set(pendingKey(owner, plan.rec), (pending = { owner: owner.toBase58(), accounts: { ...prev.accounts, portfolio }, plan }));
-    }
-  }
-  if (!pending) {
-    const accounts = freshMintNftAccounts();
-    const plan = await planMint(d.ctx, { owner, accounts });
-    signatures.push((await runPlan(d, "Preparing your position NFT…", async () => asEnginePlan("prepare position NFT", plan.prepare, plan.rec))).signature);
-    pendingMints.set(pendingKey(owner, plan.rec), (pending = { owner: owner.toBase58(), accounts, plan }));
-  }
-  const plan = pending.plan;
+export async function mintPositionFlow(d: AddonFlowDeps, a: { deposit?: bigint } = {}): Promise<{ rec: PublicKey; portfolio: PublicKey; nftMint: PublicKey; signatures: string[] }> {
+  const owner = d.wallet.publicKey, accounts: MintNftAccounts = freshMintNftAccounts(), signatures: string[] = [];
+  const plan = await planMint(d.ctx, { owner, accounts });
+  signatures.push((await runPlan(d, "Preparing your position NFT…", async () => asEnginePlan("prepare position NFT", plan.prepare, plan.rec))).signature);
   const src = await d.ctx.lean.quoteTokenAccount(owner);
   try {
     signatures.push((await runPlan(d, "Minting your position NFT…", async () => {
@@ -84,9 +31,8 @@ export async function mintPositionFlow(d: AddonFlowDeps, a: { deposit?: bigint }
     })).signature);
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
-    throw new Error(`Your position NFT was prepared (step 1 of 2 is done), but the minting step did not go through: ${why} Press Mint again before you leave this page: the app first checks what already landed and continues from there.`.replace(/ {2,}/g, " "), { cause: e });
+    throw new Error(`Step 2 of 2 failed: your position NFT was prepared (step 1 of 2) but not minted: ${why}`, { cause: e });
   }
-  pendingMints.delete(pendingKey(owner, plan.rec));
   return { rec: plan.rec, portfolio: plan.portfolio, nftMint: plan.nftMint, signatures };
 }
 
