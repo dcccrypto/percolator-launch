@@ -26,9 +26,10 @@ const stage = (s: "no-risk" | "no-receivers" | "no-liquidity" | "ready"): Tradin
       : s === "no-liquidity" ? tradingStateOf({ cfg: cfgOf(true), lpEquity: 0n, rx: { long: 0n, short: 0n } })
         : tradingStateOf({ cfg: cfgOf(true), lpEquity: 1000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } });
 const item = (s: Parameters<typeof stage>[0], o: Partial<MarketItem> = {}): MarketItem => ({
-  address: addr, label: "Market 1111…1112", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: k, limits: null, limitsInput: null,
+  address: addr, label: "Market 1111…1112", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: k, limits: null, limitsInput: fixtureLimits,
   riskCfg: s === "no-risk" ? null : k, position: null, nowSlot: 300n, creator, trading: stage(s), margins, ...o,
 });
+import { fixtureLimits } from "./limits-fixture";
 const noop = async () => {};
 const data = (items: MarketItem[], extra: Record<string, unknown> = {}) => ({ items, error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade: noop, closePosition: noop, ...extra });
 

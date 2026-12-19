@@ -15,6 +15,17 @@ export const staleFeedLaunchLine = (e: unknown): string | null =>
     ? "The price feed has not updated in the last 60 seconds, so this step was refused and nothing was changed. The feed updates on its own: press Finish launch again in a minute."
     : null;
 
+/** the system program refusing to create an account whose address already holds lamports (someone sent funds to it): "Allocate: account Address { .. } already in use" / custom error 0 */
+export function isAddressInUse(e: unknown): boolean {
+  for (let o: unknown = e, i = 0; o && i < 6; i++, o = (o as { cause?: unknown }).cause) {
+    const x = o as { message?: unknown; logs?: unknown };
+    const text = [typeof x.message === "string" ? x.message : "", ...(Array.isArray(x.logs) ? x.logs.map(String) : [])].join("\n");
+    if (/already in use/i.test(text)) return true;
+  }
+  return false;
+}
+export const ADDRESS_IN_USE_LINE = "One of the new market's addresses already holds funds (someone sent it lamports), so it cannot be created. Nothing was lost and nothing was changed: press Launch market again and the launch starts over with fresh addresses.";
+
 export interface LaunchResult { market: string; record: string; adapterCfg: string; signatures: string[]; session: LaunchSession }
 
 export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, resume?: LaunchSession, store?: LaunchStore): Promise<LaunchResult> {
@@ -33,6 +44,11 @@ export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, r
     }
     if (store) clearLaunch(store, cfgKey, s);
   } catch (e) {
+    // step 1 cannot land with these keys (the record / market address is dusted): drop the stored session so the next launch starts over with new keys, and say so in plain words
+    if (!s.done[0] && isAddressInUse(e)) {
+      if (store) clearLaunch(store, cfgKey, s);
+      throw Object.assign(new Error(ADDRESS_IN_USE_LINE, { cause: e }), { session: undefined });
+    }
     if (e && typeof e === "object") (e as { session?: LaunchSession }).session = s; // the caller can resume from the step that failed
     throw e;
   }

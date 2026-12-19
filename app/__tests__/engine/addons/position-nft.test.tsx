@@ -7,7 +7,8 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { decodeSaleOffer } from "@percolator/lean";
+import { decodeSaleOffer, LeanClient } from "@percolator/lean";
+import { ComputeBudgetProgram } from "@solana/web3.js";
 
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
 
@@ -54,11 +55,38 @@ describe("flows", () => {
     const w = nftWorld(), sent: Plan[] = [], d = deps(mkCtx(w), w.holder, sent);
     const r = await mintPositionFlow(d, { deposit: 7_000_000n });
     expect(sent.map((p) => p.label)).toEqual(["prepare position NFT", "mint position NFT"]);
-    expect(sent[0].signers).toHaveLength(4);
-    expect(sent[1].instructions.map((i) => [i.programId.equals(w.program), i.data[0]])).toEqual([[true, 0], [false, 6]]);
+    expect(sent[0].signers).toHaveLength(3); // prepare: rec, nftMint, token (SDK 7c540a5: the portfolio key signs transaction 2)
+    expect(sent[1].signers).toHaveLength(2); // open: rec + portfolio
+    expect(sent[1].instructions.map((i) => [i.programId.equals(w.program), i.data[0]])).toEqual([[false, 0], [true, 0], [false, 6]]); // create portfolio (system), custody Open, Core deposit
     expect(r.signatures).toEqual(["SIG", "SIG"]);
     const s2: Plan[] = []; await mintPositionFlow(deps(mkCtx(w), w.holder, s2), {});
-    expect(s2[1].instructions).toHaveLength(1);
+    expect(s2[1].instructions).toHaveLength(2);
+  });
+  it("SDK 7c540a5 two-transaction mint: tx 1 is signed by rec/mint/token only, tx 2 (Open + the REAL Core deposit) by rec AND portfolio, and fits 1232 bytes", async () => {
+    const w = nftWorld(), sent: Plan[] = [], ctx = mkCtx(w);
+    const real = new LeanClient({} as never, { programs: { percolator: w.core }, dex: w.dex } as never);
+    (real as unknown as { vaultAccounts: () => Promise<unknown> }).vaultAccounts = async () => ({ dex: w.dex, mint: w.quote, vault: k(), tokenProgram: TOKEN_PROGRAM_ID });
+    (ctx.lean as unknown as { planDeposit: unknown }).planDeposit = async (a: { account: PublicKey; sourceToken: PublicKey; amount: bigint }) =>
+      ({ label: "deposit", signers: [], instructions: await real.deposit({ portfolio: a.account, depositor: w.holder.publicKey, sourceToken: a.sourceToken, amount: a.amount }) });
+    const r = await mintPositionFlow(deps(ctx, w.holder, sent), { deposit: 7_000_000n });
+    const [tx1, tx2] = sent;
+    const keyOf = (kp: Keypair) => kp.publicKey.toBase58();
+    expect(tx1.signers.map(keyOf)).not.toContain(r.portfolio.toBase58());
+    expect(tx1.signers.map(keyOf)).toContain(r.rec.toBase58());
+    expect(tx2.signers.map(keyOf).sort()).toEqual([r.rec.toBase58(), r.portfolio.toBase58()].sort());
+    // the transaction the sender builds: priority/compute budget instructions + the plan, signed by the wallet and the plan's signers
+    const build = (p: Plan) => {
+      const tx = new Transaction({ feePayer: w.holder.publicKey, recentBlockhash: "11111111111111111111111111111111" });
+      tx.add(ComputeBudgetProgram.requestHeapFrame({ bytes: 131072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: 1_000_000 }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1000 }), ...p.instructions);
+      tx.partialSign(w.holder, ...p.signers);
+      return tx;
+    };
+    const t2 = build(tx2), t1 = build(tx1);
+    expect(t2.serialize().length).toBeLessThanOrEqual(1232);
+    expect(t1.serialize().length).toBeLessThanOrEqual(1232);
+    expect(t2.signatures.map((x) => x.publicKey.toBase58()).sort()).toEqual([w.holder.publicKey.toBase58(), r.rec.toBase58(), r.portfolio.toBase58()].sort());
+    expect(t2.verifySignatures()).toBe(true);
+    expect(tx2.instructions.map((i) => i.programId.equals(w.core))).toContain(true); // the Core deposit is in transaction 2
   });
   it("add funds = 1 plan; withdraw all = custody Op 1 for the holder with the Core withdraw's accounts; nothing to withdraw sends nothing", async () => {
     const w = nftWorld(), sent: Plan[] = [], d = deps(mkCtx(w), w.holder, sent), pos = (await held(w)).pos;

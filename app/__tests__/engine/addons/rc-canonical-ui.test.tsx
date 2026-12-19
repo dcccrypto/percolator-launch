@@ -14,11 +14,13 @@ import type { RelayCfg } from "@/lib/engine/addons/views/types";
 const U = 1_000_000n;
 const k = () => Keypair.generate().publicKey;
 const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: PREM_ZERO };
+import { fixtureLimits } from "./limits-fixture";
+import { quoteFor } from "@/lib/engine/addons/views/quote";
 const noop = async () => {};
 const canonical = k(), hostile = k();
 const item = (o: Partial<MarketItem>): MarketItem => ({
   address: new PublicKey("11111111111111111111111111111112"), label: "Launched market", markPrice: 100n * U, funding: fundingView(null as unknown as RelayCfg, fm, 1040n), relayCfg: null,
-  limits: null, limitsInput: null, riskCfg: canonical, position: { side: "long", notional: 1_000n * U }, nowSlot: 300n, trading: { stage: "ready", lpEquity: 5_000n * U, rx: { long: U, short: U }, lpAuth: k() }, ...o,
+  limits: null, limitsInput: fixtureLimits, riskCfg: canonical, position: { side: "long", notional: 1_000n * U }, nowSlot: 300n, trading: { stage: "ready", lpEquity: 5_000n * U, rx: { long: U, short: U }, lpAuth: k() }, ...o,
 });
 const data = (items: MarketItem[], trade = vi.fn(async () => {}), closePosition = vi.fn(async () => {})) =>
   ({ items, error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade, closePosition });
@@ -34,9 +36,9 @@ describe("MarketLimitsPanel: more than one risk controller on a market", () => {
     expect(screen.getByTestId(`risk-cfg-warning-${id}`).getAttribute("role")).toBe("alert");
     expect(screen.getByTestId(`risk-cfg-others-${id}`).textContent).toContain(hostile.toBase58().slice(0, 4));
     fireEvent.click(screen.getByTestId(`trade-buy-${id}`));
-    expect(trade).toHaveBeenCalledWith(canonical, true, 1_000_000n);
+    expect(trade).toHaveBeenCalledWith(canonical, true, 1_000_000n, quoteFor(fixtureLimits, true, 1_000_000n)!.limitPx);
     fireEvent.click(screen.getByTestId(`trade-sell-${id}`));
-    expect(trade).toHaveBeenLastCalledWith(canonical, false, 1_000_000n);
+    expect(trade).toHaveBeenLastCalledWith(canonical, false, 1_000_000n, quoteFor(fixtureLimits, false, 1_000_000n)!.limitPx);
     fireEvent.click(screen.getByTestId(`trade-close-${id}`));
     expect(closePosition).toHaveBeenCalledWith(canonical);
     for (const c of [...trade.mock.calls.map((x) => x[0]), ...closePosition.mock.calls.map((x) => x[0])]) expect((c as PublicKey).equals(hostile)).toBe(false);

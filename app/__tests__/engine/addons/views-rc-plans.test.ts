@@ -28,7 +28,7 @@ const relayBuf = (o: { version?: number; count?: bigint } = {}) => {
   b.writeBigUInt64LE(o.count ?? 0n, 320); return b;
 };
 const mkCtx = (accounts: Map<string, Buffer>, taker: unknown = { legs: [] }): AddonsContext => ({
-  conn: { getAccountInfo: async (a: PublicKey) => { const d = accounts.get(a.toBase58()); return d ? { data: d } : null; } },
+  conn: { getAccountInfo: async (a: PublicKey) => { const d = accounts.get(a.toBase58()); return d ? { data: d, owner: P.rcProg } : null; } },
   lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex, quoteMint: P.mint }, client: { getPortfolio: async () => taker, vaultAccounts: async () => ({ mint: P.mint, vault: k(), tokenProgram: k() }) } },
   dep: { feedRelay: P.relayProg, relayRoot: P.root, risk: { program: P.rcProg } },
 }) as never;

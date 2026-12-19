@@ -64,7 +64,7 @@ describe("V1: Buy / Sell carry the shown quote as a price limit", () => {
     const cfgAddr = k(), P = { percolator: k(), dex: k(), market: k(), lp: k(), rxL: k(), rxS: k(), rc: k() };
     const b = Buffer.alloc(RC_CFG_SIZE); b.writeUInt32LE(0x43524c50, 0); b[7] = 6;
     P.percolator.toBuffer().copy(b, 8); P.dex.toBuffer().copy(b, 40); P.market.toBuffer().copy(b, 72); P.lp.toBuffer().copy(b, 104); P.rxL.toBuffer().copy(b, 464); P.rxS.toBuffer().copy(b, 504);
-    const ctx = { conn: { getAccountInfo: async () => ({ data: b }) }, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex }, client: { getPortfolio: async () => ({ legs: [] }) } }, dep: { risk: { program: P.rc } } } as never;
+    const ctx = { conn: { getAccountInfo: async () => ({ data: b, owner: P.rc }) }, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex }, client: { getPortfolio: async () => ({ legs: [] }) } }, dep: { risk: { program: P.rc } } } as never;
     const ix = (await planRcTrade(ctx, { owner: k(), account: k(), cfgAddress: cfgAddr, buys: true, qty: 5n, limitPx: 123_456_789n })).instructions[0];
     expect(ix.data.readBigUInt64LE(16)).toBe(123_456_789n);
   });
@@ -76,7 +76,7 @@ describe("V7: more than 8 other open markets is refused in plain words before an
     const b = Buffer.alloc(RC_CFG_SIZE); b.writeUInt32LE(0x43524c50, 0); b[7] = 6;
     P.percolator.toBuffer().copy(b, 8); P.dex.toBuffer().copy(b, 40); P.market.toBuffer().copy(b, 72); P.lp.toBuffer().copy(b, 104); P.rxL.toBuffer().copy(b, 464); P.rxS.toBuffer().copy(b, 504);
     const legs = (n: number) => ({ legs: Array.from({ length: n }, () => ({ market: k(), side: 1, rawBasis: 5n })) });
-    const mk = (n: number) => ({ conn: { getAccountInfo: async () => ({ data: b }) }, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex }, client: { getPortfolio: async () => legs(n) } }, dep: { risk: { program: P.rc } } }) as never;
+    const mk = (n: number) => ({ conn: { getAccountInfo: async () => ({ data: b, owner: P.rc }) }, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex }, client: { getPortfolio: async () => legs(n) } }, dep: { risk: { program: P.rc } } }) as never;
     const ok = await planRcTrade(mk(MAX_OTHER_MARKETS), { owner: k(), account: k(), cfgAddress: cfgAddr, buys: true, qty: 1n });
     expect(ok.instructions[0].keys).toHaveLength(20);
     await expect(planRcTrade(mk(MAX_OTHER_MARKETS + 1), { owner: k(), account: k(), cfgAddress: cfgAddr, buys: true, qty: 1n })).rejects.toThrow(/at most 8 other open markets: close one first/);

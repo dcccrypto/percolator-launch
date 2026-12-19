@@ -28,6 +28,8 @@ export interface MarketItem {
   riskCfgOthers?: { address: PublicKey; lpAuth: PublicKey; reason: string }[];
   /** the wallet's position on this market (base deployment markets by label, any other market from the risk controller's record) */
   position: { side: "long" | "short"; notional: bigint } | null;
+  /** the wallet has a trading account but reading it failed: its position is unknown, so Buy / Sell must not guess whether an order reduces or opens */
+  walletUnknown?: boolean;
   nowSlot: bigint;
   /** who created the market through OUR launcher (null = not a launcher market) */
   creator?: PublicKey | null;
@@ -59,12 +61,16 @@ async function relayCfgs(ctx: AddonsContext): Promise<{ address: PublicKey; cfg:
   return out;
 }
 /** the deployment's risk cfgs with their data: from the one program-account read, or one batched read of the listed addresses (never one request per cfg) */
-async function riskCfgs(ctx: AddonsContext): Promise<{ address: PublicKey; data: Buffer | null }[]> {
+export async function riskCfgs(ctx: AddonsContext): Promise<{ address: PublicKey; data: Buffer | null; owner: PublicKey }[]> {
   const risk = ctx.dep.risk;
   if (!risk) return [];
-  if (risk.cfgs?.length) { const infos = await ctx.conn.getMultipleAccountsInfo(risk.cfgs, "confirmed"); return risk.cfgs.map((address, i) => ({ address, data: infos[i] ? Buffer.from(infos[i]!.data) : null })); }
+  if (risk.cfgs?.length) {
+    const infos = await ctx.conn.getMultipleAccountsInfo(risk.cfgs, "confirmed");
+    // a listed account that the RiskController program does not own is not a cfg of this deployment: dropped here, before it can be selected to trade on
+    return risk.cfgs.flatMap((address, i) => { const x = infos[i]; return x && x.owner?.equals(risk.program) ? [{ address, data: Buffer.from(x.data), owner: x.owner }] : []; });
+  }
   const rows = await ctx.conn.getProgramAccounts(risk.program, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }] });
-  return rows.map((r) => ({ address: r.pubkey, data: Buffer.from(r.account.data) }));
+  return rows.map((r) => ({ address: r.pubkey, data: Buffer.from(r.account.data), owner: risk.program }));
 }
 
 /** market -> creator for every record of OUR launcher cfg (one program-account read); `verified` = activated (those are the listed markets) */
@@ -82,8 +88,9 @@ async function launcherCreators(ctx: AddonsContext): Promise<Map<string, { creat
 export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | null): Promise<MarketItem[]> {
   // ONE batching connection for the whole cycle: programs read once, then every account of every market in one getMultipleAccounts (see batch.ts)
   const cycle = cycleConnection(ctx0.conn), ctx: AddonsContext = { ...ctx0, conn: cycle };
+  let walletUnknown = false;
   const [base, relays, rcs, acct, records] = await Promise.all([
-    ctx.lean.getMarkets().catch(() => []), relayCfgs(ctx), riskCfgs(ctx), owner ? ctx.lean.findAccount(owner).catch(() => null) : Promise.resolve(null),
+    ctx.lean.getMarkets().catch(() => []), relayCfgs(ctx), riskCfgs(ctx), owner ? ctx.lean.findAccount(owner).catch(() => { walletUnknown = true; return null; }) : Promise.resolve(null),
     launcherCreators(ctx).catch(() => new Map<string, { creator: PublicKey; verified: boolean; record: PublicKey }>()),
   ]);
   /** the markets the launcher activated: listed, with their creator */
@@ -98,7 +105,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       const c = RC.parseRiskCfg(a.data!);
       RC.assertCfgBound(c, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: c.market }); // untrusted cfg = hidden
       bound.push({ address: a.address, cfg: c });
-      cycle.seed(a.address, { data: a.data!, executable: false, lamports: 0, owner: ctx.dep.risk!.program });
+      cycle.seed(a.address, { data: a.data!, executable: false, lamports: 0, owner: a.owner });
     } catch { /* not a cfg of this deployment */ }
   }
   // Any wallet can create a second cfg for a market: the creator's (launcher record) is the one to trade on, the others are listed and warned about, never selected
@@ -139,7 +146,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr,
       riskCfgWarning: surveys.get(k)?.warning ?? null,
       riskCfgOthers: (surveys.get(k)?.nonCanonical ?? []).map((c) => ({ address: c.address, lpAuth: c.cfg.lpAuth, reason: c.reason })),
-      position: pos, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, margins,
+      position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, margins,
     });
   }
   return out;

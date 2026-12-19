@@ -150,6 +150,17 @@ describe("openFlow / closeFlow", () => {
     expect(prompts).toHaveLength(2);
     expect(r.filled).toBe(1_000_000n);
   });
+  it("N4: closing the position clears the stalled-open guard, so a later open back at the same size is not refused", async () => {
+    const { f, d, prompts } = await funded();
+    f.stall = true;
+    await expect(openFlow(d, { marketId: "M", side: "long", size: 1_000_000n })).rejects.toThrow(/did not move/);
+    f.stall = false;
+    f.land("open:1000000:long"); // the RPC catches up ...
+    await closeFlow(d, { marketId: "M" }); // ... and the user closes: the position is back at the size the stalled open started from (flat)
+    const r = await openFlow(d, { marketId: "M", side: "long", size: 1_000_000n });
+    expect(r.filled).toBe(1_000_000n);
+    expect(prompts.length).toBeGreaterThanOrEqual(3);
+  });
   it("withdraw settles first when needed, then withdraws; closing the account needs it empty", async () => {
     const { f, d, prompts } = await funded();
     f.flatPnl = true;

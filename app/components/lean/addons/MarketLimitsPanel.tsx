@@ -10,7 +10,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { limitsLines, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
-import { quoteFor, type RcQuote } from "@/lib/engine/addons/views/quote";
+import { tradeGate, type RcQuote } from "@/lib/engine/addons/views/quote";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
@@ -67,9 +67,12 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
   const [size, setSize] = useState("1");
   const qty = parseUnits(size, 6);
   const blocked = tradeBlockReason(item.trading);
-  const buyQuote = quoteFor(item.limitsInput, true, qty), sellQuote = quoteFor(item.limitsInput, false, qty);
+  const buyGate = tradeGate(item.limitsInput, true, qty, item.walletUnknown), sellGate = tradeGate(item.limitsInput, false, qty, item.walletUnknown);
+  const buyQuote = buyGate.quote, sellQuote = sellGate.quote;
+  // an order that opens needs a quote (a limit); one that is sure to reduce goes without. Nothing else is sent.
+  const noBuy = !!buyGate.block, noSell = !!sellGate.block;
   const priceText = (atoms: bigint) => formatUnits(atoms, 6, 4);
-  // the limit sent is the one shown; with no quote (a reduction, or no preview) the order goes without a limit, as before
+  // the limit sent is the one shown; only a reduction goes without a limit, any other order with no quote is blocked (tradeGate)
   const trade = (buys: boolean, q: RcQuote | null) => (q ? onTrade!(item.riskCfg!, buys, qty!, q.limitPx) : onTrade!(item.riskCfg!, buys, qty!));
   return (
     <section data-testid={`limits-${id}`} className={box}>
@@ -100,11 +103,12 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
       {(item.riskCfg || item.trading) && onTrade && onClose && (
         <div data-testid={`trade-${id}`} className="mt-3 flex flex-wrap items-end gap-2">
           <label className="text-[12px]">Size<input data-testid={`trade-size-${id}`} className={field} inputMode="decimal" value={size} onChange={(e) => setSize(e.target.value)} /></label>
-          <button data-testid={`trade-buy-${id}`} className={btn} disabled={!connected || busy || !!blocked || !item.riskCfg || !qty || qty <= 0n} onClick={() => trade(true, buyQuote)}>Buy</button>
-          <button data-testid={`trade-sell-${id}`} className={btn} disabled={!connected || busy || !!blocked || !item.riskCfg || !qty || qty <= 0n} onClick={() => trade(false, sellQuote)}>Sell</button>
+          <button data-testid={`trade-buy-${id}`} className={btn} disabled={!connected || busy || !!blocked || noBuy || !item.riskCfg || !qty || qty <= 0n} onClick={() => trade(true, buyQuote)}>Buy</button>
+          <button data-testid={`trade-sell-${id}`} className={btn} disabled={!connected || busy || !!blocked || noSell || !item.riskCfg || !qty || qty <= 0n} onClick={() => trade(false, sellQuote)}>Sell</button>
           <button data-testid={`trade-close-${id}`} className={btn} disabled={!connected || busy || !item.riskCfg || !item.position} onClick={() => onClose(item.riskCfg!)}>Close position</button>
           {buyQuote && <p data-testid={`trade-quote-buy-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">Buy: expected price about {priceText(buyQuote.px)}; refused if it fills above {priceText(buyQuote.limitPx)}.</p>}
           {sellQuote && <p data-testid={`trade-quote-sell-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">Sell: expected price about {priceText(sellQuote.px)}; refused if it fills below {priceText(sellQuote.limitPx)}.</p>}
+          {!blocked && (buyGate.block || sellGate.block) && <p data-testid={`trade-no-quote-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{buyGate.block === sellGate.block ? buyGate.block : [buyGate.block && `Buy: ${buyGate.block}`, sellGate.block && `Sell: ${sellGate.block}`].filter(Boolean).join(" ")}</p>}
           {blocked && <p data-testid={`trade-blocked-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{blocked}</p>}
           <p data-testid={`exit-window-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{EXIT_WINDOW_TEXT}</p>
         </div>

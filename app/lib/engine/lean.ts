@@ -209,13 +209,27 @@ export class LeanAdapter implements EngineAdapter {
     const rows = await this.client.getVaultReceipts({ owner });
     return rows.reduce<(typeof rows)[number] | null>((best, x) => (!best || x.data.shares > best.data.shares ? x : best), null);
   }
+  /**
+   * The smallest number of vault shares a deposit of `amount` may mint: what the vault's CURRENT state mints (amount * totalShares / NAV, the price shown as
+   * "Share price") less `slippageBps` (default 1%). An empty vault mints about `amount`: floor 1 share. A vault that has shares but no value cannot price
+   * a deposit: refused here, nothing is sent unbounded.
+   */
+  async vaultMinSharesOut(amount: bigint, slippageBps = 100n): Promise<bigint> {
+    const v = await this.client.getVault();
+    const T = v.state.totalShares;
+    if (T === 0n) return 1n;
+    if (v.nav <= 0n) throw new Error("The vault has no value left, so it cannot price a deposit: the deposit was not sent.");
+    const exp = (amount * T) / v.nav, min = exp - (exp * slippageBps) / 10_000n;
+    return min > 0n ? min : 1n;
+  }
   async planVaultDeposit(a: { owner: PublicKey; sourceToken: PublicKey; amount: bigint; minSharesOut?: bigint }): Promise<EnginePlan> {
+    const minSharesOut = a.minSharesOut ?? await this.vaultMinSharesOut(a.amount); // the share-price floor; never an open-ended deposit
     const existing = await this.receiptOf(a.owner);
     const fresh = existing ? null : Keypair.generate();
     const receipt = existing ? existing.address : fresh!.publicKey;
     return {
       label: "deposit to LP vault", signers: fresh ? [fresh] : [], created: fresh?.publicKey,
-      instructions: await this.client.vaultDeposit({ owner: a.owner, receipt, freshReceipt: !existing, sourceToken: a.sourceToken, amount: a.amount, minSharesOut: a.minSharesOut ?? 1n }),
+      instructions: await this.client.vaultDeposit({ owner: a.owner, receipt, freshReceipt: !existing, sourceToken: a.sourceToken, amount: a.amount, minSharesOut }),
     };
   }
   async planVaultRequestWithdraw(a: { owner: PublicKey; shares?: bigint }): Promise<EnginePlan> {

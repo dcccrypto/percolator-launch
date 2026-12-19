@@ -115,6 +115,8 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
   let acct = await d.adapter.findAccount(owner);
   if (!acct) throw new Error("no trading account");
   const signatures: string[] = [];
+  // the user is closing: whatever an earlier stalled open left behind no longer describes this position (a later open must not be refused on it)
+  stalled.get(d.adapter)?.delete(`${acct.address.toBase58()}:${a.marketId}`);
   for (let i = 0; i < (a.maxFills ?? 16); i++) {
     const held = acct.positions.find((p) => p.marketId === a.marketId && p.rawSize > 0n);
     if (!held) break;
