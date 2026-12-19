@@ -11,6 +11,9 @@ export async function createAddonsContext(connection: Connection, adapter: Engin
   if (!adapter || !(adapter instanceof LeanAdapter)) return null;
   const dep = manifest !== undefined ? addonDeploymentFromManifest(manifest) : await loadAddonDeployment();
   if (!dep) return null;
+  // every add-on panel parses and shows amounts with 6 decimals: refuse a quote mint that has another number rather than sign amounts off by 10^(d-6)
+  const { quoteDecimals } = await adapter.info();
+  if (quoteDecimals !== 6) throw new Error(`The add-ons only support a quote token with 6 decimals; this deployment's has ${quoteDecimals}, so they are switched off.`);
   const ctx: AddonsContext = { conn: connection, lean: adapter, dep };
   const caps = addonCapabilities(dep);
   // Toly's own manifest markets already carry buffer pools: staking does not need the launcher

@@ -21,7 +21,7 @@ export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, r
   const s = resume ?? newLaunchSession(inputs, d.wallet.publicKey);
   if (!s.creator.equals(d.wallet.publicKey)) throw new Error("this launch was started by another wallet");
   const env = await launchEnv(d.ctx, d.wallet.publicKey), cfgKey = env.cfgKey;
-  if (resume) await reconcileLaunch(d.ctx.conn, s); // the chain decides what already landed
+  if (resume) await reconcileLaunch(d.ctx.conn, s, env.launcher); // the chain decides what already landed
   if (store) saveLaunch(store, cfgKey, s); // before step 1: the keys it needs survive a reload
   try {
     for (let k = 0; k < LAUNCH_STEPS; k++) {
