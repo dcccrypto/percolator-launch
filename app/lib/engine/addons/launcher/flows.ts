@@ -34,7 +34,7 @@ export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, r
   const env = await launchEnv(d.ctx, d.wallet.publicKey), cfgKey = env.cfgKey;
   if (resume) await reconcileLaunch(d.ctx.conn, s, env.launcher); // the chain decides what already landed
   if (store) saveLaunch(store, cfgKey, s); // before step 1: the keys it needs survive a reload
-  try {
+  const runSteps = async () => {
     for (let k = 0; k < LAUNCH_STEPS; k++) {
       if (s.done[k]) continue;
       const plans = buildLaunchPlans(s, env);
@@ -42,9 +42,19 @@ export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, r
       s.done[k] = true; s.signatures.push(signature);
       if (store) saveLaunch(store, cfgKey, s);
     }
+  };
+  try {
+    try { await runSteps(); } catch (e) {
+      // "already in use" on step 1 can be our OWN record (step 1 landed but the earlier read lagged): look again, and carry on with step 2 if it is ours
+      if (!(!s.done[0] && isAddressInUse(e))) throw e;
+      await reconcileLaunch(d.ctx.conn, s, env.launcher);
+      if (!s.done[0]) throw e;
+      if (store) saveLaunch(store, cfgKey, s);
+      await runSteps();
+    }
     if (store) clearLaunch(store, cfgKey, s);
   } catch (e) {
-    // step 1 cannot land with these keys (the record / market address is dusted): drop the stored session so the next launch starts over with new keys, and say so in plain words
+    // step 1 cannot land with these keys (the record / market address holds something else, e.g. dusted): drop the stored session so the next launch starts over with new keys, and say so in plain words
     if (!s.done[0] && isAddressInUse(e)) {
       if (store) clearLaunch(store, cfgKey, s);
       throw Object.assign(new Error(ADDRESS_IN_USE_LINE, { cause: e }), { session: undefined });

@@ -11,7 +11,7 @@ import { runPlan, EngineRefusal } from "../context";
 import type { EnginePlan } from "../../types";
 import { readPremiumRaw, type FundingMarket } from "./funding";
 import type { LimitsInput } from "./limits";
-import { quoteFor } from "./quote";
+import { quoteFor, opensPosition } from "./quote";
 import type { RelayCfg } from "./types";
 
 const { feedRelay: F, riskController: RC, riskExit: RX } = companions;
@@ -261,15 +261,18 @@ export async function retryReduceOnStale<T>(reducing: boolean, attempt: () => Pr
 }
 
 /** Trade on an RC market with the wallet's existing trading account (create + fund it with the base depositFlow first). One wallet prompt (a reducing order refused 106 gets one price crank and one retry). */
-export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean }): Promise<{ signature: string }> {
+export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string }> {
   const owner = d.wallet.publicKey;
   const acct = await d.ctx.lean.findAccount(owner);
   if (!acct) throw new Error("no trading account: deposit first");
-  const { input } = await readLimitsInput(d.ctx, a.cfgAddress, acct.address);
+  const { input } = await (io.read ?? readLimitsInput)(d.ctx, a.cfgAddress, acct.address);
   const held = input.taker?.signed ?? 0n, reducing = held !== 0n && (a.buys ? held < 0n : held > 0n);
-  // the fresh read here decides what the order is: a reduction never carries a price limit, an order that opens always does (the one shown, or one derived from this read)
-  const limitPx = reducing ? undefined : (a.limitPx ?? quoteFor(input, a.buys, a.qty)?.limitPx);
-  const send = () => runPlan(d, a.buys ? "Buying…" : "Selling…", () => planRcTrade(d.ctx, { owner, account: acct.address, ...a, limitPx }));
+  // the fresh read here decides what the order is: an order that opens ANY part (flat, same side, or a flip) always carries a price limit (the one shown, or one derived
+  // from this read); an order that only reduces or closes carries none. No limit to be had for an opening order: nothing is sent.
+  const opens = opensPosition(held, a.buys, a.qty);
+  const limitPx = opens ? (a.limitPx ?? quoteFor(input, a.buys, a.qty)?.limitPx) : undefined;
+  if (opens && limitPx === undefined) throw new Error("This order could not be priced just now, so it was not sent. Try again after the next price update, or try a smaller size.");
+  const send = () => runPlan(d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(d.ctx, { owner, account: acct.address, ...a, limitPx }));
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     const relay = await discoverRelayCfg(d.ctx, input.cfg.market);

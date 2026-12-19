@@ -46,8 +46,8 @@ export function quoteFor(input: LimitsInput | null | undefined, buys: boolean, q
   return limitPx > 0n ? { px, limitPx } : null;
 }
 
-export const NO_PRICES_LINE = "The prices on this market could not be read just now, so Buy and Sell are off until they load. Close position still works.";
-export const NO_POSITION_READ_LINE = "Your position on this market could not be read just now, so Buy and Sell are off until it loads. Close position still works.";
+export const NO_PRICES_LINE = "The prices on this market could not be read just now, so Buy, Sell and Close are off until they load. This page refreshes on its own: wait a few seconds.";
+export const NO_POSITION_READ_LINE = "Your position on this market could not be read just now, so Buy, Sell and Close are off until it loads. This page refreshes on its own: wait a few seconds.";
 
 /**
  * What Buy / Sell may do for this order. `walletUnknown` = the wallet has a trading account but its position could not be read (a reduction must not be

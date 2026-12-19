@@ -9,7 +9,7 @@
 import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
 import { getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import {
-  LeanClient, parseMarket, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
+  LeanClient, parseMarket, pvDepositMint, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
   type LeanProgramKind, type LeanDeployment, type Market, type Portfolio, type Leg, type MktState,
 } from "@percolator/lean";
 import {
@@ -211,13 +211,19 @@ export class LeanAdapter implements EngineAdapter {
   }
   /**
    * The smallest number of vault shares a deposit of `amount` may mint: what the vault's CURRENT state mints (amount * totalShares / NAV, the price shown as
-   * "Share price") less `slippageBps` (default 1%). An empty vault mints about `amount`: floor 1 share. A vault that has shares but no value cannot price
+   * "Share price") less `slippageBps` (default 1%). An empty vault mints `amount` less the dead shares (the program's first-deposit formula, `pvDepositMint`), less the same tolerance. A vault that has shares but no value cannot price
    * a deposit: refused here, nothing is sent unbounded.
    */
   async vaultMinSharesOut(amount: bigint, slippageBps = 100n): Promise<bigint> {
     const v = await this.client.getVault();
     const T = v.state.totalShares;
-    if (T === 0n) return 1n;
+    if (T === 0n) {
+      // first deposit: the program's own formula (it mints amount less the dead shares); the cap / posPnl checks are the chain's
+      const q = pvDepositMint({ totalShares: 0n, depositCap: 0n, minDeposit: (v.state as { minDeposit?: bigint }).minDeposit ?? 0n }, { capital: v.nav, totalLockedMm: 0n, totalIm: 0n, posPnlSum: 0n }, amount);
+      if (!q.ok) throw new Error(`This amount cannot be deposited into an empty vault (${q.why}): the deposit was not sent.`);
+      const f = q.minted - (q.minted * slippageBps) / 10_000n;
+      return f > 0n ? f : 1n;
+    }
     if (v.nav <= 0n) throw new Error("The vault has no value left, so it cannot price a deposit: the deposit was not sent.");
     const exp = (amount * T) / v.nav, min = exp - (exp * slippageBps) / 10_000n;
     return min > 0n ? min : 1n;
