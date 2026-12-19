@@ -58,6 +58,13 @@ export async function depositFlow(d: FlowDeps, amount: bigint): Promise<DepositR
   return { account: plan.created!, signature, created: true };
 }
 
+/**
+ * After an open whose landed fill never showed in the position (an RPC that lags), a retry would start from the same stale read and could open the
+ * full size again. So for UNSTALE_MS the same market refuses a new open while the read still shows the position the stalled open started from.
+ */
+const UNSTALE_MS = 120_000;
+const stalled = new WeakMap<object, Map<string, { before: bigint; at: number; signature: string }>>();
+
 export interface OpenResult { signatures: string[]; filled: bigint; wanted: bigint; account: EngineAccount }
 
 /**
@@ -71,6 +78,13 @@ export async function openFlow(d: FlowDeps, a: { marketId: string; side: Side; s
   let acct = await d.adapter.findAccount(owner);
   if (!acct) throw new Error("no trading account: deposit first");
   const dir = a.side === "long" ? 1n : -1n, start = signedSize(acct, a.marketId), target = start + dir * a.size;
+  const key = `${acct.address.toBase58()}:${a.marketId}`, prior = stalled.get(d.adapter)?.get(key);
+  if (prior) {
+    if (Date.now() - prior.at < UNSTALE_MS && start === prior.before) {
+      throw new Error(`your last open on ${a.marketId} landed (${prior.signature}) but the position does not show it yet; wait a moment and refresh before opening again`);
+    }
+    stalled.get(d.adapter)!.delete(key);
+  }
   const tol = a.tolerancePct ?? 97n, signatures: string[] = [];
   for (let i = 0; i < (a.maxFills ?? 16); i++) {
     const have = signedSize(acct, a.marketId), left = (target - have) * dir;
@@ -86,7 +100,11 @@ export async function openFlow(d: FlowDeps, a: { marketId: string; side: Side; s
       acct = (await d.adapter.getAccount(acct.address))!;
       moved = signedSize(acct, a.marketId) !== have;
     }
-    if (!moved) throw new Error(`position on ${a.marketId} did not move after a landed fill (${signature}); not sending another until it shows. Check your position, then retry`);
+    if (!moved) {
+      if (!stalled.has(d.adapter)) stalled.set(d.adapter, new Map());
+      stalled.get(d.adapter)!.set(key, { before: have, at: Date.now(), signature });
+      throw new Error(`position on ${a.marketId} did not move after a landed fill (${signature}); not sending another until it shows. Check your position, then retry`);
+    }
   }
   return { signatures, filled: (signedSize(acct, a.marketId) - start) * dir, wanted: a.size, account: acct };
 }
@@ -100,7 +118,7 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
   for (let i = 0; i < (a.maxFills ?? 16); i++) {
     const held = acct.positions.find((p) => p.marketId === a.marketId && p.rawSize > 0n);
     if (!held) break;
-    const { signature } = await run(d, `Closing ${a.marketId} (fill ${i + 1})…`, () => d.adapter.planClose({ owner, account: acct!.address, marketId: a.marketId, maxSlippageBps: a.maxSlippageBps }));
+    const { signature } = await run(d, `Closing ${a.marketId} (fill ${i + 1})…`, () => d.adapter.planClose({ owner, account: acct!.address, marketId: a.marketId, size: held.rawSize, maxSlippageBps: a.maxSlippageBps }));
     signatures.push(signature);
     acct = (await d.adapter.getAccount(acct.address))!;
     if (acct.positions.find((p) => p.marketId === a.marketId && p.rawSize >= held.rawSize)) throw new Error(`close on ${a.marketId} did not reduce the position`);

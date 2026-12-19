@@ -27,7 +27,8 @@ class FakeAdapter implements Partial<EngineAdapter> {
     const fill = this.stall ? 0n : a.size > this.maxFill ? this.maxFill : a.size;
     return { label: "open", instructions: [ix(`open:${fill}:${a.side}`)], signers: [] };
   }
-  async planClose(): Promise<EnginePlan> { this.plans.push("close"); return { label: "close", instructions: [ix("close")], signers: [] }; }
+  closeSizes: (bigint | undefined)[] = [];
+  async planClose(a?: { size?: bigint }): Promise<EnginePlan> { this.closeSizes.push(a?.size); this.plans.push("close"); return { label: "close", instructions: [ix("close")], signers: [] }; }
   async planRealizeFlat(): Promise<EnginePlan | null> { return this.flatPnl ? { label: "settle", instructions: [ix("settle")], signers: [] } : null; }
   async planWithdraw(a: { amount?: bigint }): Promise<EnginePlan> { return { label: "withdraw", instructions: [ix(`withdraw:${a.amount ?? "all"}`)], signers: [] }; }
   async planCloseAccount(): Promise<EnginePlan> { return { label: "close account", instructions: [ix("closeacct")], signers: [] }; }
@@ -130,6 +131,24 @@ describe("openFlow / closeFlow", () => {
     const r = await closeFlow(d, { marketId: "M" });
     expect(prompts).toEqual(["close", "settle"]);
     expect(r.account.positions).toHaveLength(0);
+  });
+  it("closeFlow pins the close to the size it read (raw basis), so a second, staler SDK read cannot size it", async () => {
+    const { f, d } = await funded();
+    await openFlow(d, { marketId: "M", side: "long", size: 3_000_000n });
+    await closeFlow(d, { marketId: "M" });
+    expect(f.closeSizes).toEqual([3_000_000n]);
+  });
+  it("after a landed fill that never showed, a retry is refused while the read still shows the old position, and goes through once it moved", async () => {
+    const { f, d, prompts } = await funded();
+    f.stall = true;
+    await expect(openFlow(d, { marketId: "M", side: "long", size: 1_000_000n })).rejects.toThrow(/did not move/);
+    f.stall = false;
+    await expect(openFlow(d, { marketId: "M", side: "long", size: 1_000_000n })).rejects.toThrow(/does not show it yet/);
+    expect(prompts).toHaveLength(1);
+    f.land("open:1000000:long"); // the lagging RPC catches up: the earlier fill is visible
+    const r = await openFlow(d, { marketId: "M", side: "long", size: 1_000_000n });
+    expect(prompts).toHaveLength(2);
+    expect(r.filled).toBe(1_000_000n);
   });
   it("withdraw settles first when needed, then withdraws; closing the account needs it empty", async () => {
     const { f, d, prompts } = await funded();
