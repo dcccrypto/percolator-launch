@@ -1,0 +1,38 @@
+// @vitest-environment happy-dom
+/** The /lean page's pollers share one slow interval: each reads at most ~5 times in 60 s (before: every 4-5 s = 13-15 times), and none polls while the tab is hidden. */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { renderHook, cleanup } from "@testing-library/react";
+import { SWRConfig } from "swr";
+import React from "react";
+
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
+vi.mock("@/lib/engine/addons/launcher", async (orig) => ({ ...(await orig<object>()), listLauncherMarkets: async () => { calls.launcher++; return []; }, listKnownFeeds: () => [], launchEnv: async () => ({ cfg: null, gate: null }), readFeedPriceE6: async () => null }));
+import { useLeanData } from "@/hooks/lean/useLeanEngine";
+import { LEAN_POLL_MS } from "@/lib/engine/poll";
+import { Keypair } from "@solana/web3.js";
+
+const OWNER = Keypair.generate().publicKey;
+const calls = { markets: 0, account: 0, vault: 0, bal: 0, launcher: 0 };
+const adapter = { getMarkets: async () => { calls.markets++; return []; }, findAccount: async () => { calls.account++; return null; }, getVault: async () => { calls.vault++; return null; }, quoteTokenAccount: async () => OWNER } as never;
+const connection = { getTokenAccountBalance: async () => { calls.bal++; return { value: { amount: "0" } }; } } as never;
+const swr = ({ children }: { children: React.ReactNode }) => React.createElement(SWRConfig, { value: { provider: () => new Map(), dedupingInterval: 0 } }, children);
+const total = () => calls.markets + calls.account + calls.vault + calls.bal;
+const setHidden = (h: boolean) => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (h ? "hidden" : "visible") }); document.dispatchEvent(new Event("visibilitychange")); };
+beforeEach(() => { vi.useFakeTimers(); Object.keys(calls).forEach((k) => ((calls as Record<string, number>)[k] = 0)); setHidden(false); });
+afterEach(() => { cleanup(); vi.useRealTimers(); setHidden(false); });
+
+describe("poll intervals", () => {
+  it("the shared interval is at least 15 s", () => expect(LEAN_POLL_MS).toBeGreaterThanOrEqual(15_000));
+  it("useLeanData (markets, account, vault, balance): <= 5 reads each in a 60 s window", async () => {
+    renderHook(() => useLeanData(adapter, connection, OWNER), { wrapper: swr });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(Math.max(calls.markets, calls.account, calls.vault, calls.bal)).toBeLessThanOrEqual(5);
+  });
+  it("useLeanData does not poll while the tab is hidden", async () => {
+    renderHook(() => useLeanData(adapter, connection, OWNER), { wrapper: swr });
+    await vi.advanceTimersByTimeAsync(1_000);
+    setHidden(true); const t = total();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(total() - t).toBe(0);
+  });
+});

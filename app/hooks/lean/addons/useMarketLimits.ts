@@ -1,0 +1,69 @@
+"use client";
+
+/** Market limits (funding + leverage): reads for every market that has a relay or a risk cfg, plus the permissionless keeper-style actions. */
+import { LEAN_POLL_MS, LEAN_POLL_OPTS } from "@/lib/engine/poll";
+import { useCallback, useRef, useState } from "react";
+import useSWR from "swr";
+import type { PublicKey } from "@solana/web3.js";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import type { AddonsContext } from "@/lib/engine/addons/context";
+import { readMarketItems, type MarketItem } from "@/lib/engine/addons/views/read";
+import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow } from "@/lib/engine/addons/views/rc";
+import { runPlan } from "@/lib/engine/addons/context";
+import { planCrankRc } from "@/lib/engine/addons/views/rc";
+import { readLimitsInput } from "@/lib/engine/addons/views/rc";
+import { enableTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
+
+export interface MarketLimitsData {
+  items: MarketItem[] | undefined;
+  error: string | null;
+  refresh: () => Promise<void>;
+  busy: string | null;
+  status: string | null;
+  actionError: string | null;
+  /** update the price and funding of a relay market (anyone may) */
+  updateFunding: (relayCfg: PublicKey) => Promise<void>;
+  /** refresh the leverage limit of a risk-controlled market (anyone may) */
+  updateLimits: (riskCfg: PublicKey) => Promise<void>;
+  /** buy / sell `qty` (POS_SCALE units) on a risk-controlled market with the wallet's trading account (one wallet prompt) */
+  trade: (riskCfg: PublicKey, buys: boolean, qty: bigint) => Promise<void>;
+  /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
+  closePosition: (riskCfg: PublicKey) => Promise<void>;
+  /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 3 wallet prompts; resumes from the chain's state) */
+  enableTrading: (a: EnableArgs) => Promise<void>;
+}
+
+/** one cycle is a handful of requests (batched, see views/batch.ts); at 15 s an idle page stays far below the proxy's 600 requests/min per IP. Hidden tabs do not poll (SWR default), and showing the tab reads at once. */
+export const MARKET_LIMITS_POLL_MS = LEAN_POLL_MS;
+
+export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS): MarketLimitsData {
+  const wallet = useWalletCompat();
+  const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readMarketItems(ctx!, owner), { ...LEAN_POLL_OPTS, refreshInterval: refreshMs });
+  const [busy, setBusy] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const inflight = useRef(false);
+  const refresh = useCallback(async () => { await swr.mutate(); }, [swr]);
+  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>) => {
+    if (inflight.current) return;
+    if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); return; }
+    inflight.current = true; setBusy(name); setActionError(null);
+    try {
+      await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
+      setStatus(`${name}: done`);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e));
+    } finally { inflight.current = false; setBusy(null); await swr.mutate().catch(() => {}); }
+  }, [ctx, wallet, swr]);
+  return {
+    items: swr.data, error: swr.error ? (swr.error instanceof Error ? swr.error.message : String(swr.error)) : null, refresh, busy, status, actionError,
+    updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
+    trade: (cfgAddress, buys, qty) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty })),
+    enableTrading: (a) => run("enable trading", (d) => enableTradingFlow(d, a)),
+    closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress })),
+    updateLimits: (cfgAddress) => run("update limits", async (d) => {
+      const { input } = await readLimitsInput(d.ctx, cfgAddress);
+      return runPlan(d, "Refreshing leverage limits…", async () => planCrankRc(d.ctx, { cfg: input.cfg, cfgAddress }));
+    }),
+  };
+}

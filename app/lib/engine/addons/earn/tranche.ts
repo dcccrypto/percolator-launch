@@ -1,0 +1,47 @@
+/**
+ * Earn vault reads and plans on the SDK's `earn-flow` (EarnTranche v6). One poll = 2 requests for the list (program accounts + pins)
+ * plus, per verified vault, 1 read for the cfg and 1 batched read for everything it is priced from, and 2 reads for the wallet.
+ *
+ * Words on screen: the two share classes are "lower-risk shares" (paid first, a fixed share of the gains) and "higher-risk shares"
+ * (take losses first, keep the rest): the app's plain-language rule keeps the programs' own terms out of the page (see __tests__/lib/banned-terms-jsx-guard).
+ */
+import type { PublicKey } from "@solana/web3.js";
+import {
+  listTranches, readTrancheView, readUserEarn, earnCtxOf, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planClaimSettled, planCloseBatch,
+  EarnClass, slotsToText, type EarnPlan, type EarnCtx, type TicketRow, type TrancheEntry, type TrancheView, type UserEarn,
+} from "@percolator/lean";
+import type { EnginePlan } from "../../types";
+import type { AddonsContext } from "../context";
+
+export { EarnClass, slotsToText };
+export type { TicketRow, TrancheView, UserEarn, TrancheEntry };
+
+export const earnProgram = (ctx: AddonsContext): PublicKey => {
+  const p = ctx.dep.earn?.program ?? ctx.dep.tranches?.[0]?.program;
+  if (!p) throw new Error("Earn vaults are not available on this deployment");
+  return p;
+};
+export const earnPins = (ctx: AddonsContext) => ({ percolator: ctx.lean.deployment.programs.percolator, pvProgram: ctx.lean.deployment.programs.percolatorVault, dex: ctx.lean.deployment.dex });
+
+export interface TrancheCard {
+  entry: TrancheEntry;
+  /** null when the cfg does not match this deployment (it is listed as "not verified", no action is offered) */
+  view: TrancheView | null;
+  user: UserEarn | null;
+}
+
+/** Every vault of the earn program with its price and, for a connected wallet, what it holds there. */
+export async function readTranches(ctx: AddonsContext, owner: PublicKey | null): Promise<TrancheCard[]> {
+  const program = earnProgram(ctx), pins = earnPins(ctx);
+  const entries = await listTranches(ctx.conn, program, pins);
+  return Promise.all(entries.map(async (entry): Promise<TrancheCard> => {
+    if (entry.problems.length) return { entry, view: null, user: null };
+    const view = await readTrancheView(ctx.conn, program, entry.address, pins);
+    const user = owner ? await readUserEarn(ctx.conn, program, view, owner, ctx.lean.deployment.quoteMint) : null;
+    return { entry, view, user };
+  }));
+}
+
+export const earnCtx = (ctx: AddonsContext, v: TrancheView): EarnCtx => earnCtxOf(earnProgram(ctx), v, ctx.lean.deployment.quoteMint);
+const asPlan = (label: string, p: EarnPlan): EnginePlan => ({ label, instructions: p.instructions, signers: p.signers });
+export { planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planClaimSettled, planCloseBatch, asPlan };

@@ -1,0 +1,230 @@
+/**
+ * "Enable trading" for a launcher-created market (the creator's setup of the RiskController, ~/leanmig/e2e/journey/journey.ts S3 step by step):
+ *   1/3 InitRisk: create the RC cfg (552 B) + the LP portfolio (Core, owner = the RC PDA) + InitRisk with the dials
+ *   2/3 InitReceiver x2: create two receiver portfolios + op 12 for each side (rxLong, rxShort)
+ *   3/3 LP provision: Core deposits into the LP (the creator's amount) and into each receiver (RX_DEPOSIT: the receivers' gate needs IM(leg + 4 atoms) + fee)
+ * Each step is its own transaction (one wallet prompt) and the flow is DRIVEN BY CHAIN STATE, not by a session: pressing the button again after a refusal,
+ * a closed tab or a lost confirmation reads what already landed and continues from the first step still missing.
+ * Dials: the journey's, scaled to the market (InitRisk's `dialsOk`, Companions/RiskController.lean ~1186: leverage tiers <= lTier = 1e6 / imBps, spread + util
+ * below im - mm, the lambda tie, launch leverage >= 1x). The creator chooses the LP amount, the spread and the top leverage; the three authorities (risk, LP
+ * withdrawal, report key) default to the creator's wallet. The program stays the authority; `validateEnable` mirrors it only to name a refusal before a prompt.
+ */
+import { Keypair, PublicKey, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { PORTFOLIO_SIZE, parseMarket, parsePortfolio, companions } from "@percolator/lean";
+import type { AddonsContext, AddonFlowDeps } from "../context";
+import { runPlan } from "../context";
+import type { EnginePlan } from "../../types";
+import { discoverRiskCfg, RC_CFG_SIZE } from "./rc";
+import { formatUnits } from "../../units";
+
+const { riskController: RC } = companions;
+type RiskCfg = companions.riskController.RiskCfg;
+export type Dials = companions.riskController.Dials;
+
+/** 5 USDC in each receiver (journey S3: RX_DEP) */
+export const RX_DEPOSIT = 5_000_000n;
+/** the packet limit a wallet-signed transaction must fit (sendTx adds heap frame + CU limit + CU price in front) */
+export const MAX_TX_BYTES = 1232;
+/** the creator's LP deposit offered by default, in quote atoms (1,000 USDC) */
+export const DEFAULT_LP_DEPOSIT = 1_000_000_000n;
+
+export interface MarketMargins { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint }
+export interface EnableChoices { spreadBps?: bigint; maxLevX100?: bigint }
+const min = (a: bigint, b: bigint) => (a < b ? a : b);
+
+/** lTier as InitRisk computes it (x100: 1000 = 10x) */
+export const lTierOf = (imBps: bigint): bigint => (imBps > 0n ? 1_000_000n / imBps : 0n);
+
+/** the journey's dials scaled to the market; every authority = `who` (the creator). A top leverage the creator chose is kept as is, so `validateEnable` can name it when the market's margin does not allow it. */
+export function defaultDials(m: MarketMargins, who: PublicKey, c: EnableChoices = {}): Dials {
+  const lTier = lTierOf(m.imBps);
+  const l3 = c.maxLevX100 ?? min(1000n, lTier), l2 = min(600n, l3), l1 = min(300n, l2), launch = min(200n, l1);
+  const budget = m.imBps > m.mmBps ? m.imBps - m.mmBps - 1n : 0n; // spread + util must stay strictly below im - mm
+  const spread = c.spreadBps ?? min(20n, budget / 11n);
+  const util = spread < budget ? min(200n, budget - spread) : 0n;
+  const lam = m.imBps + m.tradeFeeBps > 0n ? min(10_000n, 100_000_000n / (m.imBps + m.tradeFeeBps)) : 10_000n;
+  return {
+    lambdaBps: lam > 0n ? lam : 1n, kinkBps: 5_000n, utilMaxBps: util, spreadBps: spread, lLaunch: launch,
+    thr: [5_000_000_000n, 20_000_000_000n, 100_000_000_000n], lev: [l1, l2, l3],
+    epochSlots: 12n, minAgeSlots: 0n, reportTtl: 216_000n, nFloorAtoms: 200_000_000n, venueMode: 0, attMaxTier: 1,
+    riskAuth: who, lpAuth: who, riskKey: who,
+  };
+}
+
+export interface EnableRefusal { name: string; text: string }
+const usdc = (a: bigint) => `${formatUnits(a, 6, 2)} USDC`;
+
+/** InitRisk's own checks (dialsOk + epoch + pad + LP authority), named; plus the amounts the wallet must hold. Empty = nothing the program would refuse on these inputs. */
+export function validateEnable(a: { market: MarketMargins; dials: Dials; lpAmount: bigint; walletBalance: bigint; rxCount?: number }): EnableRefusal[] {
+  const out: EnableRefusal[] = [], d = a.dials, m = a.market, r = (name: string, text: string) => out.push({ name, text });
+  if (!(m.imBps > 0n && m.imBps <= 10_000n)) { r("marketMarginRange", "This market's initial margin is outside 0-100%, so a risk controller cannot be set up for it."); return out; }
+  const lTier = lTierOf(m.imBps);
+  if (!RC.tieOk(d.lambdaBps, m.imBps, m.tradeFeeBps)) r("lambdaTie", "The liquidity scale is too large for this market's margin and fee (it must stay within the market's margin plus fee).");
+  if (d.lambdaBps < 1n) r("lambdaRange", "The liquidity scale must be at least 1.");
+  if (d.kinkBps >= 10_000n) r("kinkRange", "The utilisation kink must be below 100%.");
+  if (d.utilMaxBps > 2000n) r("utilRange", "The most the utilisation fee can add is 20%.");
+  if (m.imBps <= m.mmBps) r("marginOrder", "This market's initial margin must be above its maintenance margin.");
+  else if (d.spreadBps + d.utilMaxBps >= m.imBps - m.mmBps) r("spreadTooWide", `The spread plus the utilisation fee (${Number(d.spreadBps + d.utilMaxBps) / 100}%) must stay below the gap between this market's initial and maintenance margin (${Number(m.imBps - m.mmBps) / 100}%).`);
+  if (d.lLaunch < 100n || d.lLaunch > lTier || d.lLaunch > d.lev[0]) r("launchLeverageRange", `The starting leverage must be at least 1x and no more than the first leverage tier and the market's own limit (${Number(lTier) / 100}x).`);
+  if (!(d.thr[0] >= 1n && d.thr[0] < d.thr[1] && d.thr[1] < d.thr[2])) r("thresholdsOrder", "The size thresholds must rise: small below medium below large.");
+  if (!(d.lev[0] <= d.lev[1] && d.lev[1] <= d.lev[2])) r("leverageTiersOrder", "The leverage tiers must not fall as the market grows.");
+  if (d.lev[2] > lTier) r("leverageAboveMarketLimit", `The top leverage (${Number(d.lev[2]) / 100}x) is above what this market's margin allows (${Number(lTier) / 100}x).`);
+  if (!(d.epochSlots >= 1n && d.epochSlots <= 216_000n) || d.venueMode > 1 || d.attMaxTier > 3) r("epochRange", "The leverage epoch must be between 1 and 216,000 slots.");
+  if (d.padBps !== undefined && d.padBps !== 0n && (d.padBps < RC.PAD_MIN || d.padBps > RC.PAD_MAX)) r("padRange", `The stress pad must be between ${RC.PAD_MIN} and ${RC.PAD_MAX} bps.`);
+  if (d.lpAuth.equals(PublicKey.default)) r("lpAuthZero", "The LP authority must be a real wallet: with none, the liquidity could never be withdrawn.");
+  if (a.lpAmount <= 0n) r("lpAmountZero", "Choose how much liquidity to provide: it must be above zero.");
+  else {
+    const need = a.lpAmount + RX_DEPOSIT * BigInt(a.rxCount ?? 2);
+    if (a.walletBalance < need) r("walletBalanceLow", `Providing ${usdc(a.lpAmount)} plus ${usdc(RX_DEPOSIT)} for each of the two settlement accounts takes ${usdc(need)}; this wallet holds ${usdc(a.walletBalance)}.`);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ state
+export type TradingStage = "no-risk" | "no-receivers" | "no-liquidity" | "ready";
+export interface TradingState {
+  stage: TradingStage;
+  /** LP portfolio equity (capital + locked margin), quote atoms */
+  lpEquity: bigint;
+  /** capital in each receiver, quote atoms */
+  rx: { long: bigint; short: bigint };
+  /** who may withdraw the LP's money (the cfg's lpAuth); null before InitRisk */
+  lpAuth: PublicKey | null;
+}
+export function tradingStateOf(a: { cfg: Pick<RiskCfg, "rxLong" | "rxShort" | "lpAuth"> | null; lpEquity: bigint; rx: { long: bigint; short: bigint } | null }): TradingState {
+  const rx = a.rx ?? { long: 0n, short: 0n };
+  if (!a.cfg) return { stage: "no-risk", lpEquity: 0n, rx, lpAuth: null };
+  const set = !a.cfg.rxLong.equals(PublicKey.default) && !a.cfg.rxShort.equals(PublicKey.default);
+  const stage: TradingStage = !set ? "no-receivers" : a.lpEquity > 0n && rx.long > 0n && rx.short > 0n ? "ready" : "no-liquidity";
+  return { stage, lpEquity: a.lpEquity, rx, lpAuth: a.cfg.lpAuth };
+}
+/** why Buy / Sell are off (null = on). `undefined` = a market that has no setup of ours to wait for (base deployment markets). */
+export function tradeBlockReason(t: TradingState | null | undefined): string | null {
+  if (!t) return null;
+  switch (t.stage) {
+    case "no-risk": return "Trading is not enabled on this market yet: its creator still has to set up the risk controller and add liquidity.";
+    case "no-receivers": return "Trading is not enabled on this market yet: the risk controller exists but its settlement accounts are not set up (step 2 of 3).";
+    case "no-liquidity": return "Trading is not enabled on this market yet: it has no liquidity, so there is nobody to trade against (step 3 of 3).";
+    case "ready": return null;
+  }
+}
+export const stageLine = (t: TradingState): string => {
+  switch (t.stage) {
+    case "no-risk": return "Trading: not set up";
+    case "no-receivers": return "Trading: risk controller set up, settlement accounts pending";
+    case "no-liquidity": return "Trading: set up, no liquidity yet";
+    case "ready": return `Trading: on. Liquidity provided: ${usdc(t.lpEquity)}`;
+  }
+};
+
+// ------------------------------------------------------------------ plans (fresh accounts are created by the plan; the creator pays)
+const create = (from: PublicKey, k: PublicKey, space: number, lamports: number, owner: PublicKey) => SystemProgram.createAccount({ fromPubkey: from, newAccountPubkey: k, lamports, space, programId: owner });
+const rcProgram = (ctx: AddonsContext) => { const p = ctx.dep.risk?.program; if (!p) throw new Error("no RiskController program in this deployment"); return p; };
+
+/** step 1: [create cfg, create LP portfolio, InitRisk], signers: the two fresh keys. The creator signs as payer (RC v8c: `payer` must control the market's rewardRecipient: with a launched market, via `record` as the 8th account) */
+export async function planInitRisk(ctx: AddonsContext, a: { creator: PublicKey; market: PublicKey; dials: Dials; record?: PublicKey | null }): Promise<EnginePlan> {
+  const prog = rcProgram(ctx), p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
+  const [cfg, lp] = [Keypair.generate(), Keypair.generate()];
+  const [rcPda, bump] = RC.deriveRcPda(prog, cfg.publicKey);
+  const [cfgRent, lpRent] = await Promise.all([ctx.conn.getMinimumBalanceForRentExemption(RC_CFG_SIZE), ctx.conn.getMinimumBalanceForRentExemption(PORTFOLIO_SIZE)]);
+  return {
+    label: "set up the risk controller", signers: [cfg, lp], created: cfg.publicKey,
+    instructions: [
+      create(a.creator, cfg.publicKey, RC_CFG_SIZE, cfgRent, prog), create(a.creator, lp.publicKey, PORTFOLIO_SIZE, lpRent, p),
+      RC.initRisk(prog, { cfg: cfg.publicKey, payer: a.creator, percolator: p, dex, market: a.market, lpPortfolio: lp.publicKey, rcPda, bump, dials: a.dials, ...(a.record ? { launcherRecord: a.record } : {}) }),
+    ],
+  };
+}
+
+/** step 2: [create rxLong, create rxShort, InitReceiver long, InitReceiver short], signers: the two fresh keys (anyone may send; the creator pays) */
+export async function planInitReceivers(ctx: AddonsContext, a: { creator: PublicKey; cfg: PublicKey }): Promise<EnginePlan> {
+  const prog = rcProgram(ctx), p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
+  const [xl, xs] = [Keypair.generate(), Keypair.generate()];
+  const [rcPda] = RC.deriveRcPda(prog, a.cfg);
+  const rent = await ctx.conn.getMinimumBalanceForRentExemption(PORTFOLIO_SIZE);
+  return {
+    label: "set up receivers", signers: [xl, xs],
+    instructions: [
+      create(a.creator, xl.publicKey, PORTFOLIO_SIZE, rent, p), create(a.creator, xs.publicKey, PORTFOLIO_SIZE, rent, p),
+      RC.initRx(prog, { cfg: a.cfg, percolator: p, dex, rx: xl.publicKey, rcPda, long: true }), RC.initRx(prog, { cfg: a.cfg, percolator: p, dex, rx: xs.publicKey, rcPda, long: false }),
+    ],
+  };
+}
+
+/** step 3: Core deposits from the creator's token account into the LP and (when still empty) into each receiver. Only what is missing. */
+export async function planProvide(ctx: AddonsContext, a: { creator: PublicKey; rc: { lpPortfolio: PublicKey; rxLong: PublicKey; rxShort: PublicKey }; lpAmount: bigint; need: { lp: boolean; rxLong: boolean; rxShort: boolean } }): Promise<EnginePlan> {
+  const src = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.creator);
+  const dep = (portfolio: PublicKey, amount: bigint) => ctx.lean.client.deposit({ portfolio, depositor: a.creator, sourceToken: src, amount });
+  const ixs: TransactionInstruction[] = [];
+  if (a.need.lp) ixs.push(...(await dep(a.rc.lpPortfolio, a.lpAmount)));
+  if (a.need.rxLong) ixs.push(...(await dep(a.rc.rxLong, RX_DEPOSIT)));
+  if (a.need.rxShort) ixs.push(...(await dep(a.rc.rxShort, RX_DEPOSIT)));
+  return { label: "add liquidity", signers: [], instructions: ixs };
+}
+
+// ------------------------------------------------------------------ chain read + flow
+export interface EnableChain extends TradingState {
+  cfg: RiskCfg | null; cfgAddress: PublicKey | null;
+  rc: { lpPortfolio: PublicKey; rxLong: PublicKey; rxShort: PublicKey } | null;
+  market: MarketMargins;
+  /** the wallet's quote tokens (its associated token account), atoms */
+  walletBalance: bigint;
+}
+export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<EnableChain> {
+  const ata = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, wallet);
+  const [mi, found, bal] = await Promise.all([
+    ctx.conn.getAccountInfo(market, "confirmed"), discoverRiskCfg(ctx, market),
+    ctx.conn.getTokenAccountBalance(ata, "confirmed").then((b) => BigInt(b.value.amount)).catch(() => 0n),
+  ]);
+  if (!mi) throw new Error("market account not found");
+  const m = parseMarket(Buffer.from(mi.data)), margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps };
+  if (!found) return { ...tradingStateOf({ cfg: null, lpEquity: 0n, rx: null }), cfg: null, cfgAddress: null, rc: null, market: margins, walletBalance: bal };
+  const c = found.cfg, set = !c.rxLong.equals(PublicKey.default) && !c.rxShort.equals(PublicKey.default);
+  const infos = await ctx.conn.getMultipleAccountsInfo(set ? [c.lpPortfolio, c.rxLong, c.rxShort] : [c.lpPortfolio], "confirmed");
+  const cap = (i: { data: Uint8Array } | null | undefined) => (i ? parsePortfolio(Buffer.from(i.data)) : null);
+  const lp = cap(infos[0]), rl = cap(infos[1]), rs = cap(infos[2]);
+  const st = tradingStateOf({ cfg: c, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n, rx: { long: rl?.capital ?? 0n, short: rs?.capital ?? 0n } });
+  return { ...st, cfg: c, cfgAddress: found.address, rc: { lpPortfolio: c.lpPortfolio, rxLong: c.rxLong, rxShort: c.rxShort }, market: margins, walletBalance: bal };
+}
+
+/** `record`: the market's Launcher MarketRecord (MarketItem.record); RC v8c refuses InitRisk of a launched market without it (notAuthority 1039) */
+export interface EnableArgs extends EnableChoices { market: PublicKey; creator: PublicKey; lpAmount: bigint; record?: PublicKey | null }
+export interface EnableResult { signatures: string[]; state: TradingState }
+const refusalError = (r: EnableRefusal[]) => new Error(r.map((x) => x.text).join(" "));
+
+/**
+ * Run the missing steps (up to 3 wallet prompts, one each). Chain-driven: re-reading after each step, so the flow resumes wherever it stopped.
+ * `deps.read` is injectable for tests.
+ */
+export async function enableTradingFlow(
+  d: AddonFlowDeps, a: EnableArgs, deps: { read?: (ctx: AddonsContext, market: PublicKey, wallet: PublicKey) => Promise<EnableChain> } = {},
+): Promise<EnableResult> {
+  if (!d.wallet.publicKey.equals(a.creator)) throw new Error("Only the market's creator can enable trading on it: this wallet did not create the market.");
+  const read = deps.read ?? readEnableChain, sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const signatures: string[] = [];
+  let st = await read(d.ctx, a.market, a.creator);
+  for (let step = 0; step < 4 && st.stage !== "ready"; step++) {
+    if (st.cfg && !st.cfg.lpAuth.equals(a.creator)) {
+      throw new Error(`A risk controller already exists on this market with a different LP authority (${st.cfg.lpAuth.toBase58().slice(0, 6)}…). Liquidity put in would be controlled by that key, so this app will not add any.`);
+    }
+    const choices = { spreadBps: a.spreadBps, maxLevX100: a.maxLevX100 };
+    const dials = defaultDials(st.market, a.creator, choices);
+    const needRx = (st.rx.long === 0n ? 1 : 0) + (st.rx.short === 0n ? 1 : 0);
+    const refusals = validateEnable({ market: st.market, dials: st.stage === "no-risk" ? dials : { ...dials, lpAuth: st.cfg?.lpAuth ?? a.creator }, lpAmount: st.lpEquity > 0n ? 1n : a.lpAmount, walletBalance: st.walletBalance, rxCount: st.stage === "no-liquidity" ? needRx : 2 });
+    if (st.stage !== "no-receivers" && refusals.length) throw refusalError(refusals);
+    const before = st.stage;
+    let plan: () => Promise<EnginePlan>;
+    if (st.stage === "no-risk") plan = () => planInitRisk(d.ctx, { creator: a.creator, market: a.market, dials, record: a.record });
+    else if (st.stage === "no-receivers") plan = () => planInitReceivers(d.ctx, { creator: a.creator, cfg: st.cfgAddress! });
+    else plan = () => planProvide(d.ctx, { creator: a.creator, rc: st.rc!, lpAmount: a.lpAmount, need: { lp: st.lpEquity === 0n, rxLong: st.rx.long === 0n, rxShort: st.rx.short === 0n } });
+    const n = signatures.length + 1;
+    const { signature } = await runPlan(d, `${n}: ${before === "no-risk" ? "setting up the risk controller" : before === "no-receivers" ? "setting up the settlement accounts" : "adding liquidity"}…`, plan);
+    signatures.push(signature);
+    // the next step reads what this one wrote: wait (bounded) until the node serves it
+    let tries = 0;
+    do { st = await read(d.ctx, a.market, a.creator); if (st.stage !== before) break; await sleep(500); } while (++tries < 20);
+    if (st.stage === before) throw new Error("The step was sent but the network has not shown it yet. Press Enable trading again in a moment: it continues where it stopped.");
+  }
+  return { signatures, state: st };
+}

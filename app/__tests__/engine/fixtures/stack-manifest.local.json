@@ -1,0 +1,176 @@
+{
+ "schema": "percolator-lean-stack/1",
+ "network": "local",
+ "coreRev": "a653dcf",
+ "leanSvmRev": "24dcb46",
+ "generatedAt": "2026-12-17T02:08:31.059Z",
+ "rpc": "http://127.0.0.1:19300",
+ "genesisHash": "HfEczkDYTViiNQFhhT4HWhsaRELZg8ysBY43fj6CXUGQ",
+ "programs": {
+  "percolator": {
+   "id": "Da976xKF5h9YaiheVE3JbbiQTwzkMpFCEqn6qs6Aav2Z",
+   "sha256": "a79323f143268571169ff496118d9e8149e0eb942297a40779e5280d0d947e26",
+   "len": 113664,
+   "elf": "/Users/khubair/leanmig/src/percolator-lean-a653dcf/build/percolator.so",
+   "role": "core",
+   "programData": "Eie9tmbFkPgBCKJFnunChiBZ5VMHHRgVVcAj9Myw8Qmz",
+   "upgradeAuthority": "5ecS39BCYYjXSGBFuUcCWoVRfoSDZ3M11MEBP4Q6zkk7",
+   "certifiedBy": "Percolator/Verify/TypedCertifiedCore.lean"
+  },
+  "oracle_adapter": {
+   "id": "BzfGtsewx23S7GHJi5Dhh5B61JhB8K7cdXEFiBFj43fa",
+   "sha256": "2b4c1e5a6cffe48634e00213b1ff4a4a5c15350a540b7c4b0dc0b957beba4182",
+   "len": 25152,
+   "elf": "/Users/khubair/leanmig/src/percolator-lean-a653dcf/build/oracle_adapter.so",
+   "role": "core",
+   "programData": "Dp9Yw7k31F4gpoKWxi119KwufgXphyrsJMwFMJBLP8x8",
+   "upgradeAuthority": "5ecS39BCYYjXSGBFuUcCWoVRfoSDZ3M11MEBP4Q6zkk7",
+   "certifiedBy": "Percolator/Verify/TypedCertifiedOracleAdapter.lean"
+  },
+  "reward_module": {
+   "id": "EF85TGYdZCfCBLXhP8mYxme9AD3Jw9vp95ks24v1NVkw",
+   "sha256": "90d26feb8c8fe1aa06a8996db790700d1595ae8a6e2c246ae9ca5804d4bfc097",
+   "len": 38280,
+   "elf": "/Users/khubair/leanmig/src/percolator-lean-a653dcf/build/reward_module.so",
+   "role": "core",
+   "programData": "8jsxA4Qra3NQtKpJrKgqLZUbR19FxBo35ty2fyzgNeHi",
+   "upgradeAuthority": "5ecS39BCYYjXSGBFuUcCWoVRfoSDZ3M11MEBP4Q6zkk7",
+   "certifiedBy": "Percolator/Verify/TypedCertifiedRewardModule.lean"
+  },
+  "insurance_module": {
+   "id": "8LdVWbGAoUyMbRfwTuP68FouxtVNai4Nf7DV9u3Puwve",
+   "sha256": "6602dad35552568a7d97a3d61a654cad4724868d32cfb650bab12ac0fd111164",
+   "len": 28056,
+   "elf": "/Users/khubair/leanmig/src/percolator-lean-a653dcf/build/insurance_module.so",
+   "role": "core",
+   "programData": "52GCgZW9qUxy9vsuzcF4YUyWKuMeqNQKR1uHYpNJ3s3K",
+   "upgradeAuthority": "5ecS39BCYYjXSGBFuUcCWoVRfoSDZ3M11MEBP4Q6zkk7",
+   "certifiedBy": "Percolator/Verify/TypedCertifiedInsuranceModule.lean"
+  },
+  "oracle_amm_matcher": {
+   "id": "Fsov8XeaxB1nrmns3cAx5rAMxsZWcb3aiLsej1gYKPzS",
+   "sha256": "763e3465f58fa70bfe94f40ab688420fdfd240a9e89bbb52ea3fa634757990bc",
+   "len": 35472,
+   "elf": "/Users/khubair/leanmig/src/percolator-lean-a653dcf/build/oracle_amm_matcher.so",
+   "role": "core",
+   "programData": "6pkwM2rWKyEmC3mqE8QXP8RwQ8wgj9vz1gBcNbtQs3sx",
+   "upgradeAuthority": "5ecS39BCYYjXSGBFuUcCWoVRfoSDZ3M11MEBP4Q6zkk7",
+   "certifiedBy": "Percolator/Verify/TypedCertifiedOracleAmmMatcher.lean"
+  },
+  "percolator_vault": {
+   "id": "9Ke5t5HGTu7AnTh5uLh3LB1rrJvAAzGo6imrfcHG665G",
+   "sha256": "593c60c71659f3d562efa83f6765a81bb02de784a616705c823cc99bdb4d1066",
+   "len": 63288,
+   "elf": "/Users/khubair/leanmig/src/percolator-lean-a653dcf/build/percolator_vault.so",
+   "role": "core",
+   "programData": "8NNneJy2NeVcRMJ4pNx4cxd3k32fETvCtBMpuU3TAtqG",
+   "upgradeAuthority": "5ecS39BCYYjXSGBFuUcCWoVRfoSDZ3M11MEBP4Q6zkk7",
+   "certifiedBy": "Percolator/Verify/TypedCertifiedPercolatorVault.lean"
+  },
+  "launcher": {
+   "id": "8N3Vj9pDYbvn98kFst7beRJV73zWxXQzyUhjgZMX8fNz",
+   "sha256": "1bbfcddc589917cc7a810b659e1a4b8313e60feb27583456cb8236dcc4df38e5",
+   "len": 99552,
+   "elf": "/Users/khubair/leanmig/companions-pin0/build/percolator_launcher.so",
+   "role": "companion",
+   "programData": "71S6QdapKqLJSs1dScpKDeKK85s1Kc7ybPuTG3LtyZ6",
+   "upgradeAuthority": "5ecS39BCYYjXSGBFuUcCWoVRfoSDZ3M11MEBP4Q6zkk7",
+   "certifiedBy": "~/leanmig/companions-int/ci/elf-hashes.txt"
+  },
+  "feed_relay": {
+   "id": "Z475ptcb5dfg95AkNVpk6FzaMBrA69AmDyo2eeBo9Yn",
+   "sha256": "9411878ff1805b7c4b8c7c61a1ba644b0fd95f8842742853576d5c7c70d6e19b",
+   "len": 54160,
+   "elf": "/Users/khubair/leanmig/companions-pin0/build/percolator_feed_relay.so",
+   "role": "companion",
+   "programData": "J3FXVDn2KzFdpkT1Hgb6YSWAa3eNXbU82LYCHLioDLYp",
+   "upgradeAuthority": "5ecS39BCYYjXSGBFuUcCWoVRfoSDZ3M11MEBP4Q6zkk7",
+   "certifiedBy": "~/leanmig/companions-int/ci/feedrelay-elf-hashes.txt"
+  },
+  "risk_controller": {
+   "id": "J9jscg1G743twcNQUCrXvX9nBS4QSGtYBTy6SyoQ65EF",
+   "sha256": "dddc00ba478079628575ec5b4c6fb66a1b2bae2663b06630589a7dc4b7cfdee4",
+   "len": 97024,
+   "elf": "/Users/khubair/leanmig/companions-int/build/risk_controller.so",
+   "role": "companion",
+   "programData": "FpoNNezaw7Twaz1WuzqSkAiTDraULo86nij1ewVxQn6o",
+   "upgradeAuthority": "5ecS39BCYYjXSGBFuUcCWoVRfoSDZ3M11MEBP4Q6zkk7",
+   "certifiedBy": "~/leanmig/companions-int/ci/risk-elf-hashes.txt"
+  }
+ },
+ "singletons": {
+  "dex": "BRvhY88cAwpaeBAErEmmc3R2gchbg78uEnHLBGnTRQ75",
+  "dexVault": "HQhmyBxtJYLKyyXb1i6wGD8avu4fNqPvhLi5CrkJxmub",
+  "quoteMint": "X21VU5j4k5HA91KyFUi2TSHubC1bDw1rasnGyh6UDvD",
+  "launcherCfg": "5ZfqGAcymco4gd29CoV4zNgQ6vTaFyn96E1owgTW88J4",
+  "launcherFeedRegistry": "Fy3oFjWAbxZsYk3F3WipJ5b8Uo8NfnMp3wbG2geg7DgC",
+  "launcherVersion": 10,
+  "launcherProtocolBps": 2000,
+  "launcherBufferBps": 1200,
+  "launcherLpBps": 3200,
+  "relayRoot": "Dta43HfZvPZydr21Z62iKu7ezmEPcZXru3mvLujvcYtf",
+  "betaGateCfg": null
+ },
+ "pythFeeds": {
+  "SOL": {
+   "feedId": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+   "pda": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+   "bump": 252,
+   "shard": 0,
+   "pushProgram": "pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT",
+   "owner": "rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ",
+   "mode": "local-mock-fresh (refresh-pyth.ts keeps it fresh)",
+   "localPriceE6": "150000000"
+  },
+  "BTC": {
+   "feedId": "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
+   "pda": "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
+   "bump": 254,
+   "shard": 0,
+   "pushProgram": "pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT",
+   "owner": "rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ",
+   "mode": "local-mock-fresh (refresh-pyth.ts keeps it fresh)",
+   "localPriceE6": "100000000000"
+  },
+  "ETH": {
+   "feedId": "ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
+   "pda": "42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC",
+   "bump": 255,
+   "shard": 0,
+   "pushProgram": "pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT",
+   "owner": "rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ",
+   "mode": "local-mock-fresh (refresh-pyth.ts keeps it fresh)",
+   "localPriceE6": "3500000000"
+  }
+ },
+ "pythPushProgram": "pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT",
+ "pythReceiver": "rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ",
+ "mint": "X21VU5j4k5HA91KyFUi2TSHubC1bDw1rasnGyh6UDvD",
+ "dex": "BRvhY88cAwpaeBAErEmmc3R2gchbg78uEnHLBGnTRQ75",
+ "funder": "5ecS39BCYYjXSGBFuUcCWoVRfoSDZ3M11MEBP4Q6zkk7",
+ "protocolOwner": "9RSxWMaSHgMxW5UG2CJr4qQ38yYnh9ifcPdA13oxX5Wd",
+ "relayRegistrar": "9RSxWMaSHgMxW5UG2CJr4qQ38yYnh9ifcPdA13oxX5Wd",
+ "keyFiles": {
+  "dir": "/Users/khubair/leanmig/keys/stack-local",
+  "funder": "/Users/khubair/leanmig/keys/stack-local/funder.json",
+  "protocolOwner": "/Users/khubair/leanmig/keys/stack-local/protocol-owner.json",
+  "note": "paths only; contents are never written to the manifest"
+ },
+ "options": {
+  "extras": false,
+  "betagate": false,
+  "skipped": []
+ },
+ "legacy": {
+  "commit": "a653dcf",
+  "percolator": "Da976xKF5h9YaiheVE3JbbiQTwzkMpFCEqn6qs6Aav2Z",
+  "oracleAdapter": "BzfGtsewx23S7GHJi5Dhh5B61JhB8K7cdXEFiBFj43fa",
+  "rewardModule": "EF85TGYdZCfCBLXhP8mYxme9AD3Jw9vp95ks24v1NVkw",
+  "insuranceModule": "8LdVWbGAoUyMbRfwTuP68FouxtVNai4Nf7DV9u3Puwve",
+  "oracleAmmMatcher": "Fsov8XeaxB1nrmns3cAx5rAMxsZWcb3aiLsej1gYKPzS",
+  "percolatorVault": "9Ke5t5HGTu7AnTh5uLh3LB1rrJvAAzGo6imrfcHG665G",
+  "dex": "BRvhY88cAwpaeBAErEmmc3R2gchbg78uEnHLBGnTRQ75",
+  "usdc": "X21VU5j4k5HA91KyFUi2TSHubC1bDw1rasnGyh6UDvD"
+ },
+ "funderSpendSol": 3.0244
+}

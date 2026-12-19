@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import bs58 from "bs58";
 import { getRpcEndpoint, getAllProgramIds, getConfig } from "@/lib/config";
+import { leanGpaPrograms } from "@/lib/engine/lean-gpa-programs";
 import { createHash, timingSafeEqual } from "crypto";
 import { getClientIp } from "@/lib/get-client-ip";
 import { createUpstashRateLimiter } from "@/lib/upstash-rate-limit";
@@ -365,7 +366,7 @@ function validateRequest(req: Record<string, unknown>): { jsonrpc: string; error
     const extraIds = ["nftProgramId", "vaultProgramId", "matcherProgramId"]
       .map((k) => appConfig[k])
       .filter((v): v is string => typeof v === "string" && v.length > 0);
-    const gpaAllowed = new Set<string>([...getAllProgramIds(), ...extraIds]);
+    const gpaAllowed = new Set<string>([...getAllProgramIds(), ...extraIds, ...leanGpaPrograms()]);
     if (typeof target !== "string" || !gpaAllowed.has(target)) {
       console.warn("[/api/rpc] Blocked getProgramAccounts for a non-Percolator program");
       return {
