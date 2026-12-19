@@ -1,0 +1,121 @@
+// @vitest-environment node
+/**
+ * Buffer deposit flows (no validator): what the wallet is asked to sign. One prompt per action; the deposit plan is exactly
+ * [create the 104 B receipt account, the SDK's DepositSenior]; account metas, signer / writable flags and amounts are the SDK builder's;
+ * a quote that refuses, a small balance or a missing destination sends nothing.
+ */
+import { describe, it, expect } from "vitest";
+import { Keypair, PublicKey, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID, AccountLayout, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { bt, type BtReads, type BtView, type BtQuote } from "@/lib/engine/addons/btranche/tranche";
+import { btDepositFlow, btRequestExitFlow, btCancelExitFlow, btCompleteExitFlow } from "@/lib/engine/addons/btranche/flows";
+import type { AddonFlowDeps } from "@/lib/engine/addons/context";
+
+const K = () => Keypair.generate().publicKey;
+const prog = K(), launcher = K(), perc = K(), im = K(), dex = K(), mint = K(), dexVault = K(), cfgAddr = K(), user = K();
+const cfg = { dex, mint, pool: K(), market: K(), staging: K(), imReceipt: K(), minDeposit: 10_000n, exitWindow: 1_000n };
+const view = (now = 100n) => ({ cfg: { ...cfg }, decimals: 6, imReceipt: {}, now }) as unknown as BtView;
+const books = (ss = 1_000_000n, sv = 1_000_000n, claim = sv): bt.MintBooks => ({ L: { sv, claim, jv: 100_000n, jclaim: 100_000n }, seniorShares: ss, decimals: 6 });
+const quote = (b: bt.MintBooks, blocked = false): BtQuote => ({ cfgKey: cfgAddr, version: 7, slot: 100n, problems: [], disclosure: ["terms"], jv: 100_000n, jPending: 0n, sv: b.L.sv, minJunior: 100_000n, gate: 0, depositsBlocked: blocked, books: b });
+const ata = getAssociatedTokenAddressSync(mint, user);
+
+function tokenAcct(amount: bigint) {
+  const b = Buffer.alloc(AccountLayout.span);
+  AccountLayout.encode({ mint, owner: user, amount, delegateOption: 0, delegate: PublicKey.default, state: 1, isNativeOption: 0, isNative: 0n, delegatedAmount: 0n, closeAuthorityOption: 0, closeAuthority: PublicKey.default } as never, b);
+  return b;
+}
+function rcData(o: { shares?: bigint; pending?: bigint; unlock?: bigint }) {
+  const b = Buffer.alloc(bt.BT_REC_SIZE); b.writeUInt32LE(0x52525442, 0); cfgAddr.toBuffer().copy(b, 8); user.toBuffer().copy(b, 40);
+  b.writeBigUInt64LE(o.shares ?? 500_000n, 72); b.writeBigUInt64LE(o.pending ?? 0n, 80); b.writeBigUInt64LE(o.unlock ?? 0n, 88); return b;
+}
+const rcRow = (o: Parameters<typeof rcData>[0] = {}) => ({ pubkey: K(), account: { data: rcData(o) } });
+
+function setup(o: { balance?: bigint; b?: bt.MintBooks; rows?: ReturnType<typeof rcRow>[]; blocked?: boolean; problems?: string[]; noDest?: boolean; now?: bigint; dexMismatch?: boolean } = {}) {
+  const sent: { label: string; instructions: TransactionInstruction[]; signers: Keypair[]; created?: PublicKey }[] = [];
+  const conn = {
+    getAccountInfo: async (a: PublicKey) => (a.equals(mint) ? { owner: TOKEN_PROGRAM_ID, data: Buffer.alloc(82), lamports: 1 } : a.equals(ata) && !o.noDest ? { owner: TOKEN_PROGRAM_ID, data: tokenAcct(o.balance ?? 1_000_000_000n), lamports: 1 } : null),
+    getMinimumBalanceForRentExemption: async () => 1_650_000,
+    getProgramAccounts: async () => o.rows ?? [],
+  };
+  const reads: BtReads = { verify: async () => o.problems ?? [], read: async () => view(o.now), quote: () => quote(o.b ?? books(), o.blocked) };
+  const ctx = {
+    conn, dep: { bufferTranche: { program: prog }, launcher: { program: launcher } },
+    lean: { deployment: { dex, quoteMint: mint, programs: { percolator: perc, insuranceModule: im } }, client: { vaultAccounts: async () => ({ dex: o.dexMismatch ? K() : dex, mint, vault: dexVault }) }, isTransientError: () => false, explainError: () => "" },
+  };
+  const d = { ctx, wallet: { publicKey: user }, reads, sleep: async () => {}, sender: async ({ plan }: { plan: never }) => { sent.push(plan); return "SIG"; } } as unknown as AddonFlowDeps;
+  return { d: d as never, sent };
+}
+const meta = (ix: TransactionInstruction, k: PublicKey) => ix.keys.find((m) => m.pubkey.equals(k))!;
+
+describe("btDepositFlow", () => {
+  it("one prompt: create the 104 B receipt (program-owned, rent paid by the wallet) then DepositSenior with the owner signing and minShares from the quote", async () => {
+    const { d, sent } = setup();
+    const r = await btDepositFlow(d, cfgAddr, { amount: 100_000_000n });
+    expect(sent).toHaveLength(1);
+    const [create, dep] = sent[0].instructions;
+    expect(create.programId.equals(SystemProgram.programId)).toBe(true);
+    const cd = create.data; // SystemProgram.createAccount: u32 index 0, u64 lamports, u64 space, 32 B owner
+    expect(cd.readUInt32LE(0)).toBe(0); expect(cd.readBigUInt64LE(4)).toBe(1_650_000n); expect(cd.readBigUInt64LE(12)).toBe(104n); expect(new PublicKey(cd.subarray(20, 52)).equals(prog)).toBe(true);
+    expect(create.keys[0].pubkey.equals(user)).toBe(true); expect(create.keys[1].pubkey.equals(r.receipt)).toBe(true);
+    expect(dep.programId.equals(prog)).toBe(true);
+    expect(dep.data[0]).toBe(bt.BIX.DepositSenior);
+    expect(dep.data.readBigUInt64LE(1)).toBe(100_000_000n);                 // amount in atoms
+    expect(dep.data.readBigUInt64LE(9)).toBe(r.minShares); expect(r.minShares).toBeGreaterThan(0n); // never 0
+    expect(r.minShares).toBe(bt.mintQuote(books(), 100_000_000n).minShares);
+    expect(dep.data.readBigUInt64LE(17)).toBe(100_000n);                    // minJunior = the junior the disclosure stated
+    const rec = meta(dep, r.receipt), own = meta(dep, user);
+    expect(rec.isSigner && rec.isWritable).toBe(true); expect(own.isSigner).toBe(true);
+    expect(meta(dep, ata).isWritable).toBe(true); expect(meta(dep, ata).isSigner).toBe(false);
+    expect(sent[0].signers.map((s) => s.publicKey.toBase58())).toEqual([r.receipt.toBase58()]);
+    expect(sent[0].instructions).toHaveLength(2);                          // no other transfer
+  });
+  it("sends nothing when the quote refuses (price guard), the amount is below the minimum, the balance is short, or the tranche is not verified", async () => {
+    const gb = books(1_100n, 2_999_999n);
+    expect(bt.mintQuote(gb, 10_000n).refusal).toBe("price-guard");             // the client says the program would refuse it
+    const guard = setup({ b: gb });
+    await expect(btDepositFlow(guard.d, cfgAddr, { amount: 10_000n })).rejects.toThrow(/noticeably less than what you pay in/);
+    const small = setup(); await expect(btDepositFlow(small.d, cfgAddr, { amount: 9_999n })).rejects.toThrow(/smallest deposit/);
+    const poor = setup({ balance: 5n }); await expect(btDepositFlow(poor.d, cfgAddr, { amount: 100_000_000n })).rejects.toThrow(/enough USDC/);
+    const bad = setup({ problems: ["version 6"] }); await expect(btDepositFlow(bad.d, cfgAddr, { amount: 100_000_000n })).rejects.toThrow(/not verified/);
+    const paused = setup({ blocked: true }); await expect(btDepositFlow(paused.d, cfgAddr, { amount: 100_000_000n })).rejects.toThrow(/paused/);
+    const other = setup({ dexMismatch: true }); await expect(btDepositFlow(other.d, cfgAddr, { amount: 100_000_000n })).rejects.toThrow(/not on this deployment's dex/);
+    for (const s of [guard, small, poor, bad, paused, other]) expect(s.sent).toHaveLength(0);
+    await expect(btDepositFlow(setup().d, cfgAddr, { amount: 0n })).rejects.toThrow(/more than 0/);
+  });
+});
+
+describe("exit flows", () => {
+  it("request: only for shares held and with nothing already waiting; one RequestExit instruction signed by the owner", async () => {
+    const row = rcRow(); const { d, sent } = setup({ rows: [row] });
+    const r0 = { address: row.pubkey, receipt: bt.parseTrReceipt(row.account.data) };
+    await btRequestExitFlow(d, cfgAddr, r0, 200_000n);
+    expect(sent).toHaveLength(1); const ix = sent[0].instructions[0];
+    expect(sent[0].instructions).toHaveLength(1); expect(ix.data[0]).toBe(bt.BIX.RequestExit); expect(ix.data.readBigUInt64LE(1)).toBe(200_000n);
+    expect(meta(ix, user).isSigner).toBe(true); expect(meta(ix, row.pubkey).isWritable).toBe(true);
+    await expect(btRequestExitFlow(d, cfgAddr, r0, 500_001n)).rejects.toThrow(/more shares/);
+    await expect(btRequestExitFlow(d, cfgAddr, r0, 0n)).rejects.toThrow(/more than 0/);
+    const waiting = rcRow({ pending: 10n, unlock: 500n }), w = setup({ rows: [waiting] });
+    await expect(btRequestExitFlow(w.d, cfgAddr, { address: waiting.pubkey, receipt: bt.parseTrReceipt(waiting.account.data) }, 1n)).rejects.toThrow(/already waiting/);
+    expect(w.sent).toHaveLength(0);
+  });
+  it("complete: refused before the unlock slot and after the window, sent inside it, paying the owner's own token account", async () => {
+    const mk = (now: bigint) => { const row = rcRow({ pending: 100n, unlock: 150n }); return { ...setup({ rows: [row], now }), row, r: { address: row.pubkey, receipt: bt.parseTrReceipt(row.account.data) } }; };
+    const early = mk(100n); await expect(btCompleteExitFlow(early.d, cfgAddr, early.r)).rejects.toThrow(/can be completed in about/);
+    const late = mk(150n + 1_001n); await expect(btCompleteExitFlow(late.d, cfgAddr, late.r)).rejects.toThrow(/has passed/);
+    const ok = mk(200n); await btCompleteExitFlow(ok.d, cfgAddr, ok.r);
+    expect(ok.sent).toHaveLength(1); const ix = ok.sent[0].instructions[0];
+    expect(ix.data[0]).toBe(bt.BIX.CompleteExit); expect(meta(ix, ata).isWritable).toBe(true); expect(meta(ix, user).isSigner).toBe(true);
+    expect([early.sent.length, late.sent.length]).toEqual([0, 0]);
+    const row = rcRow({ pending: 100n, unlock: 1n }), noDest = setup({ rows: [row], noDest: true });
+    await expect(btCompleteExitFlow(noDest.d, cfgAddr, { address: row.pubkey, receipt: bt.parseTrReceipt(row.account.data) })).rejects.toThrow(/USDC account/);
+    expect(noDest.sent).toHaveLength(0);
+  });
+  it("cancel: only with a withdrawal waiting", async () => {
+    const waiting = rcRow({ pending: 10n, unlock: 500n }), a = setup({ rows: [waiting] });
+    await btCancelExitFlow(a.d, cfgAddr, { address: waiting.pubkey, receipt: bt.parseTrReceipt(waiting.account.data) });
+    expect(a.sent[0].instructions[0].data[0]).toBe(bt.BIX.CancelExit);
+    const idle = rcRow(), b = setup({ rows: [idle] });
+    await expect(btCancelExitFlow(b.d, cfgAddr, { address: idle.pubkey, receipt: bt.parseTrReceipt(idle.account.data) })).rejects.toThrow(/no withdrawal waiting/);
+    expect(b.sent).toHaveLength(0);
+  });
+});
