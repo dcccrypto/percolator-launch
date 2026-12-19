@@ -17,3 +17,22 @@ describe("next.config Buffer polyfill routing", () => {
     expect((await load("lean")).turbopack?.resolveAlias).toHaveProperty("next/dist/compiled/buffer", "buffer");
   });
 });
+
+describe("next.config webpack hook (next build --webpack)", () => {
+  class ProvidePlugin { constructor(readonly defs: unknown) {} }
+  const run = async (engine: string | undefined, isServer = false) => {
+    const c = { plugins: [] as unknown[], resolve: { alias: {} as Record<string, unknown>, fallback: {} as Record<string, unknown> } };
+    (await load(engine)).webpack!(c, { isServer, webpack: { ProvidePlugin } } as never);
+    return c;
+  };
+  it("unset / rust / empty: no ProvidePlugin for Buffer on the client", async () => {
+    for (const e of [undefined, "rust", ""]) expect((await run(e)).plugins, String(e)).toHaveLength(0);
+  });
+  it("lean: the client gets ProvidePlugin({Buffer: ['buffer','Buffer']}); the server build never does", async () => {
+    const c = await run("lean");
+    expect(c.plugins).toHaveLength(1);
+    expect(c.plugins[0]).toBeInstanceOf(ProvidePlugin);
+    expect((c.plugins[0] as ProvidePlugin).defs).toEqual({ Buffer: ["buffer", "Buffer"] });
+    expect((await run("lean", true)).plugins).toHaveLength(0);
+  });
+});
