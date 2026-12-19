@@ -30,6 +30,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
   const args = process.argv.slice(2);
   const expectPresent = args.includes("--expect-present");
   const dir = path.resolve(args.find((a) => !a.startsWith("--")) ?? path.join(here, "..", ".next", "static"));
+  if (process.env.NEXT_PUBLIC_E2E_TEST_WALLET === "1" && process.env.VERCEL_ENV === "production") {
+    console.error("check-bundle-e2e-wallet: NEXT_PUBLIC_E2E_TEST_WALLET=1 is set on a production build; the test wallet must never ship");
+    process.exit(1);
+  }
   if (!expectPresent && process.env.NEXT_PUBLIC_E2E_TEST_WALLET === "1") {
     console.log("check-bundle-e2e-wallet: skipped (this is the test build, NEXT_PUBLIC_E2E_TEST_WALLET=1)");
     process.exit(0);

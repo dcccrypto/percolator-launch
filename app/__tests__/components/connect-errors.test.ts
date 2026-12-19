@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { connectErrorLine } from "@/components/wallet/ConnectButton";
+import { __setEngineForTest } from "@/lib/engine/config";
 
 describe("CN-1", () => {
   it("one plain line per failure; a cancel is quiet", () => {
@@ -12,7 +13,11 @@ describe("CN-1", () => {
     expect(connectErrorLine(new Error("boom"), "Phantom")).toBe("Couldn't connect to Phantom. Try again.");
   });
   it("WalletNotSelectedError is quiet: select() had not settled when connect() ran, and wallet-adapter's own autoConnect then connects (the toast showed on a successful connect)", () => {
-    expect(connectErrorLine(Object.assign(new Error(""), { name: "WalletNotSelectedError" }), "Phantom")).toBeNull();
+    const e = Object.assign(new Error(""), { name: "WalletNotSelectedError" });
+    __setEngineForTest("lean");
+    try { expect(connectErrorLine(e, "Phantom")).toBeNull(); } finally { __setEngineForTest(null); }
+    // default (rust) engine: unchanged behaviour, the error is shown as before
+    expect(connectErrorLine(e, "Phantom")).not.toBeNull();
   });
   it("the connect path reports the error (no empty catch) and the trade page has no Switch to Mainnet", () => {
     const btn = readFileSync(resolve(process.cwd(), "components/wallet/ConnectButton.tsx"), "utf8");

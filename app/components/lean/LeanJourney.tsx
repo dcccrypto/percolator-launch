@@ -37,6 +37,8 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
   const market = useMemo(() => data.markets?.find((m) => m.id === (marketId || data.markets?.[0]?.id)), [data.markets, marketId]);
   const notional = parseUnits(notionalText, dec);
   const deposit = parseUnits(depositText, dec);
+  /** empty text = withdraw everything; text that does not parse (or is <= 0) must NOT fall through to "everything" */
+  const withdrawAmount = parseUnits(withdrawText, dec);
   const lp = parseUnits(lpText, dec);
   const connected = !!wallet.publicKey;
   const busy = act.busy !== null;
@@ -93,7 +95,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
                 {data.account ? "Deposit" : "Create account & deposit"}
               </button>
               <input data-testid="lean-withdraw-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="all" value={withdrawText} onChange={(e) => setWithdrawText(e.target.value)} />
-              <button data-testid="lean-withdraw-submit" className={btn} disabled={busy || !data.account} onClick={() => act.withdraw(withdrawText.trim() ? parseUnits(withdrawText, dec) ?? undefined : undefined).then(() => setWithdrawText(""))}>
+              <button data-testid="lean-withdraw-submit" className={btn} disabled={busy || !data.account || (withdrawText.trim() !== "" && !withdrawAmount)} onClick={() => act.withdraw(withdrawText.trim() ? (withdrawAmount ?? undefined) : undefined).then(() => setWithdrawText(""))}>
                 Withdraw
               </button>
               <button data-testid="lean-close-account" className={btn} disabled={busy || !data.account || data.account.capital > 0n || data.account.positions.length > 0} onClick={() => act.closeAccount()}>Close account</button>

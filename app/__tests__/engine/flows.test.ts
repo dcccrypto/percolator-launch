@@ -99,10 +99,24 @@ describe("openFlow / closeFlow", () => {
     expect(prompts).toHaveLength(1);
     expect(r.filled).toBe(9_800_000n);
   });
-  it("a landed fill that does not move the position stops after 2 stalls instead of looping", async () => {
+  it("a landed fill that does not move the position stops after ONE send instead of re-planning on a stale read", async () => {
     const { f, d, prompts } = await funded(); f.stall = true;
     await expect(openFlow(d, { marketId: "M", side: "long", size: 1_000_000n })).rejects.toThrow(/did not move/);
-    expect(prompts).toHaveLength(2);
+    expect(prompts).toHaveLength(1);
+  });
+  it("a lagging read (account shown from before the fill for 3 reads) does not cause a second, overfilling fill", async () => {
+    const { f, d, prompts } = await funded();
+    const real = f.getAccount.bind(f); let lag = 0, snap: EngineAccount | null = null;
+    f.getAccount = async () => { if (lag > 0) { lag--; return snap; } return real(); };
+    const send = (d as { sender: (x: { plan: EnginePlan }) => Promise<string> }).sender;
+    (d as { sender: unknown }).sender = async (x: { plan: EnginePlan }) => {
+      if (x.plan.label === "open") { snap = JSON.parse(JSON.stringify(f.acct, (_k, v) => (typeof v === "bigint" ? `${v}n` : v)), (_k, v) => (typeof v === "string" && /^-?\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v)); snap!.address = f.acct!.address; snap!.owner = OWNER; lag = 3; }
+      return send(x);
+    };
+    f.maxFill = 10_000_000n;
+    const r = await openFlow(d, { marketId: "M", side: "long", size: 10_000_000n });
+    expect(prompts).toHaveLength(1);
+    expect(r.filled).toBe(10_000_000n);
   });
   it("refuses with no account / zero size", async () => {
     const f = new FakeAdapter(), { d } = deps(f);

@@ -63,6 +63,9 @@ const TV_FRAME_CSP = [
 
 // `eslint`/`typescript` are valid next.config runtime keys, but this @types/next
 // version omits them from the NextConfig type — hence the `as NextConfig` cast below.
+/** Lean engine build (NEXT_PUBLIC_PERCOLATOR_ENGINE=lean): only then is the browser Buffer polyfill routed to the `buffer` package (BigInt accessors). A default (rust) build keeps Next's own polyfill, exactly as before. */
+const LEAN_BUILD = process.env.NEXT_PUBLIC_PERCOLATOR_ENGINE?.trim().toLowerCase() === "lean";
+
 const nextConfig = {
   env: {
     NEXT_PUBLIC_TV_LIBRARY_VERSION: tvLibraryVersion(),
@@ -181,7 +184,7 @@ const nextConfig = {
       // to it, not to the `buffer` alias above. The vendored companion clients in @percolator/lean call Buffer.readBigUInt64LE /
       // writeBigUInt64LE (217 calls), so the polyfill is routed to the `buffer` package (>= 6, all BigInt methods).
       // Guarded by __tests__/engine/browser-bundle.test.ts and, on the built output, scripts/check-bundle-buffer.mjs.
-      "next/dist/compiled/buffer": "buffer",
+      ...(LEAN_BUILD ? { "next/dist/compiled/buffer": "buffer" } : {}),
     },
   },
   async redirects() {
@@ -210,7 +213,7 @@ const nextConfig = {
         os: false,
       };
       // Webpack builds (`next build --webpack`): free `Buffer` is the `buffer` package (>= 6, BigInt accessors), see turbopack.resolveAlias.
-      config.plugins.push(new webpack.ProvidePlugin({ Buffer: ["buffer", "Buffer"] }));
+      if (LEAN_BUILD) config.plugins.push(new webpack.ProvidePlugin({ Buffer: ["buffer", "Buffer"] }));
       if (process.env.NEXT_PUBLIC_E2E_TEST_WALLET !== "1") config.resolve.alias = { ...config.resolve.alias, "@/lib/e2e/test-wallet$": path.join(process.cwd(), "lib/e2e/test-wallet-off.ts") };
       // Next.js aliases browser `require('buffer')` to its own compiled
       // polyfill at node_modules/next/dist/compiled/buffer/index.js,

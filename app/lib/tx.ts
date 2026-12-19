@@ -1,3 +1,4 @@
+import { isLeanEngine } from "./engine/config";
 import { errorText } from "@/lib/error-text";
 import { Connection, PublicKey as PublicKeyCtor, Transaction, TransactionInstruction, ComputeBudgetProgram, SendTransactionError, SystemProgram, TransactionExpiredBlockheightExceededError, VersionedTransaction } from "@solana/web3.js";
 import { assertDevnetConnection } from "@/lib/v22/devnet-guard";
@@ -550,12 +551,14 @@ export async function getFreshBlockhash(connection: Connection, forceFresh = fal
 // (the default "Buy 1" pressed twice, a retried deposit of the same amount) can be byte-identical to a transaction that already landed.
 // The cluster then answers AlreadyProcessed, the send path read that as "may have broadcast", confirmed the FIRST signature and
 // reported success: the second order silently never happened. A message that already landed therefore takes a different blockhash.
+// Lean engine only (NEXT_PUBLIC_PERCOLATOR_ENGINE=lean): with the env unset the existing app's send path is byte-for-byte what it was.
 const LANDED_TTL_MS = 120_000;
 const landedMessages = new Map<string, number>();
 const messageKey = (tx: Transaction): string | null => { try { return Buffer.from(tx.serializeMessage()).toString("base64"); } catch { return null; } };
 export const __resetLandedForTest = (): void => landedMessages.clear();
 /** call once a transaction is confirmed */
 export function rememberLanded(tx: Transaction, now: number = Date.now()): void {
+  if (!isLeanEngine()) return;
   const k = messageKey(tx); if (!k) return;
   for (const [key, t] of landedMessages) if (now - t > LANDED_TTL_MS) landedMessages.delete(key);
   landedMessages.set(k, now);
@@ -564,6 +567,7 @@ export function rememberLanded(tx: Transaction, now: number = Date.now()): void 
 export async function freshenIfDuplicateOfLanded(
   connection: Connection, tx: Transaction, o: { attempts?: number; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<void> {
+  if (!isLeanEngine()) return;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   for (let i = 0; i < (o.attempts ?? 12); i++) {
     const k = messageKey(tx);

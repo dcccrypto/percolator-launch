@@ -30,6 +30,7 @@ function walk(dir, out = []) {
 }
 const here = path.dirname(fileURLToPath(import.meta.url));
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+  if (process.env.NEXT_PUBLIC_PERCOLATOR_ENGINE?.trim().toLowerCase() !== "lean" && !process.argv[2]) { console.log("check-bundle-buffer: skipped (not a Lean-engine build; the default build keeps Next's own polyfill)"); process.exit(0); }
   const dir = path.resolve(process.argv[2] ?? path.join(here, "..", ".next", "static"));
   const files = walk(dir).map((f) => [path.relative(dir, f), readFileSync(f, "utf8")]);
   const defining = files.filter(([, t]) => DEFINES_POLYFILL.test(t)).length;

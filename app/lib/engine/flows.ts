@@ -72,15 +72,21 @@ export async function openFlow(d: FlowDeps, a: { marketId: string; side: Side; s
   if (!acct) throw new Error("no trading account: deposit first");
   const dir = a.side === "long" ? 1n : -1n, start = signedSize(acct, a.marketId), target = start + dir * a.size;
   const tol = a.tolerancePct ?? 97n, signatures: string[] = [];
-  let stalls = 0;
   for (let i = 0; i < (a.maxFills ?? 16); i++) {
     const have = signedSize(acct, a.marketId), left = (target - have) * dir;
     if (left <= 0n || ((have - start) * dir * 100n >= a.size * tol)) break;
     const { signature } = await run(d, `Opening ${a.side} ${a.marketId} (fill ${i + 1})…`, () => d.adapter.planOpen({ owner, account: acct!.address, marketId: a.marketId, side: a.side, size: left, maxSlippageBps: a.maxSlippageBps }));
     signatures.push(signature);
-    acct = (await d.adapter.getAccount(acct.address))!;
-    stalls = signedSize(acct, a.marketId) === have ? stalls + 1 : 0;
-    if (stalls >= 2) throw new Error(`position on ${a.marketId} did not move after ${stalls} landed fills`);
+    // A public RPC can serve the account from before the landed fill. Planning the next fill from that stale read would
+    // ask for the already-filled size again (up to ~2x the wanted position), so the next fill is only planned once the read
+    // shows the position has moved. If it never does, stop: nothing is re-sent on a stale read.
+    let moved = false;
+    for (let r = 0; r < 12 && !moved; r++) {
+      if (r > 0) await (d.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms))))(500);
+      acct = (await d.adapter.getAccount(acct.address))!;
+      moved = signedSize(acct, a.marketId) !== have;
+    }
+    if (!moved) throw new Error(`position on ${a.marketId} did not move after a landed fill (${signature}); not sending another until it shows. Check your position, then retry`);
   }
   return { signatures, filled: (signedSize(acct, a.marketId) - start) * dir, wanted: a.size, account: acct };
 }

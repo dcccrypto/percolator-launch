@@ -9,10 +9,12 @@
  *     `Buffer` in client code is bound to it, so the app must route that polyfill to the `buffer` package (>= 6) in next.config.ts.
  *     The bundle is built with the app's own alias table (turbopack.resolveAlias) and executed with the Buffer that table selects.
  */
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
 import { build } from "vite";
 import { builtinModules, createRequire } from "node:module";
 import path from "node:path";
+// next.config reads the engine at load: this suite is the Lean-engine build
+vi.hoisted(() => { process.env.NEXT_PUBLIC_PERCOLATOR_ENGINE = "lean"; });
 import nextConfig from "../../next.config";
 
 const APP = path.resolve(__dirname, "../..");
