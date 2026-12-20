@@ -2,8 +2,8 @@
  * Earn vault reads and plans on the SDK's `earn-flow` (EarnTranche v6). One poll = 2 requests for the list (program accounts + pins)
  * plus, per verified vault, 1 read for the cfg and 1 batched read for everything it is priced from, and 2 reads for the wallet.
  *
- * Words on screen: the two share classes are "lower-risk shares" (paid first, a fixed share of the gains) and "higher-risk shares"
- * (take losses first, keep the rest): the app's plain-language rule keeps the programs' own terms out of the page (see __tests__/lib/banned-terms-jsx-guard).
+ * Words on screen: the two share classes are "lower-risk shares" (lose value only after the higher-risk shares are used up; gain the configured percentage of their proportional share of the gains above the previous best value) and "higher-risk shares"
+ * (take losses first, keep the rest of the gains): the app's plain-language rule keeps the programs' own terms out of the page (see __tests__/lib/banned-terms-jsx-guard).
  */
 import type { PublicKey } from "@solana/web3.js";
 import {
