@@ -92,16 +92,41 @@ describe("hardening: a passed limitPx of 0n is never sent as 'no limit' on an op
 });
 
 describe("custody mint: a failed transaction 2 says which step failed (no resume)", () => {
-  it("tx 1 lands, tx 2 fails: the error names step 2, says the NFT was prepared but not minted, promises no resume; nothing is kept", async () => {
+  const setup = (step2Error: string, quoteFails = false) => {
     const w = nftWorld(), sent: string[] = [];
     const ctx = {
       conn: w.chain, dep: { custody: { program: w.program } },
-      lean: { deployment: { programs: { percolator: w.core }, dex: w.dex, quoteMint: w.quote }, isTransientError: () => false, explainError: () => "x", info: async () => ({ quoteDecimals: 6 }), quoteTokenAccount: async (o: PublicKey) => ata(w.quote, o), planDeposit: async () => ({ label: "deposit", signers: [], instructions: [] }) },
+      lean: { deployment: { programs: { percolator: w.core }, dex: w.dex, quoteMint: w.quote }, isTransientError: () => false, explainError: () => "x", info: async () => ({ quoteDecimals: 6 }), quoteTokenAccount: async (o: PublicKey) => { if (quoteFails) throw new Error("rpc down"); return ata(w.quote, o); }, planDeposit: async () => ({ label: "deposit", signers: [], instructions: [] }) },
     } as unknown as AddonsContext;
-    const d = { ctx, wallet: { publicKey: w.holder.publicKey, signTransaction: vi.fn(async (tx: never) => tx) }, sleep: async () => {}, sender: async ({ plan }: { plan: { label: string } }) => { if (plan.label === "mint position NFT") throw new Error("blockhash expired"); sent.push(plan.label); return "SIG"; } } as unknown as AddonFlowDeps;
+    const d = { ctx, wallet: { publicKey: w.holder.publicKey, signTransaction: vi.fn(async (tx: never) => tx) }, sleep: async () => {}, sender: async ({ plan }: { plan: { label: string } }) => { if (plan.label === "mint position NFT") throw new Error(step2Error); sent.push(plan.label); return "SIG"; } } as unknown as AddonFlowDeps;
+    return { d, sent };
+  };
+  it("tx 1 lands, tx 2 fails: the error names step 2, says the NFT was prepared but not minted, promises no resume; nothing is kept", async () => {
+    const { d, sent } = setup("blockhash expired");
     const err = await mintPositionFlow(d, { deposit: 5_000_000n }).catch((e) => e as Error);
     expect(err.message).toMatch(/Step 2 of 2 failed.*prepared.*step 1 of 2.*not minted.*blockhash expired/s);
     expect(err.message).not.toMatch(/Press Mint again|continue|resume|already landed/i);
+    expect(sent).toEqual(["prepare position NFT"]);
+  });
+
+  it("a confirmation timeout in step 2 is worded as 'may not have gone through', never 'not minted' (R7-1)", async () => {
+    const { d } = setup("Confirmation timeout (60s) \u2014 tx may still land. Check explorer: SIG");
+    const err = await mintPositionFlow(d, { deposit: 5_000_000n }).catch((e) => e as Error);
+    expect(err.message).toMatch(/may not have gone through.*prepared.*step 1 of 2.*Check your wallet.*before pressing Mint again/s);
+    expect(err.message).not.toMatch(/but not minted/);
+  });
+
+  it("the wallet-never-said timeout is worded the same way (R7-1)", async () => {
+    const { d } = setup("Confirmation timeout: your wallet did not say whether this transaction was sent, so it may still land. Check your wallet activity or balance before trying again.");
+    const err = await mintPositionFlow(d, {}).catch((e) => e as Error);
+    expect(err.message).toMatch(/may not have gone through/);
+    expect(err.message).not.toMatch(/but not minted/);
+  });
+
+  it("a failure reading the quote token account after step 1 says step 1 already landed (R7-2)", async () => {
+    const { d, sent } = setup("unused", true);
+    const err = await mintPositionFlow(d, { deposit: 5_000_000n }).catch((e) => e as Error);
+    expect(err.message).toMatch(/Step 2 of 2 failed.*prepared.*step 1 of 2.*rpc down/s);
     expect(sent).toEqual(["prepare position NFT"]);
   });
 });
