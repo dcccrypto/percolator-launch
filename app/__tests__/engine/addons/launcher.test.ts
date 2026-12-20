@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** Launcher add-on unit tests (no validator): plan shape, transaction size, client-side validation, fee split. */
 import { describe, it, expect } from "vitest";
-import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { MARKET_SIZE, companions } from "@percolator/lean";
 import { buildLaunchPlans, newLaunchSession, validateLaunch, feeSplit, gateRefusal, feedIndexes, DEFAULT_LAUNCH, LAUNCH_STEPS, type LaunchEnv, type LaunchInputs, type GateEnv } from "@/lib/engine/addons/launcher/plans";
 import { memoryLaunchStore, saveLaunch, loadLaunches, clearLaunch, reconcileLaunch } from "@/lib/engine/addons/launcher/store";
@@ -169,12 +169,21 @@ describe("launch session persistence", () => {
   });
   it("reconcile: the chain decides which steps landed (step 2 = the record is verified)", async () => {
     const s = newLaunchSession(inputs, creator);
-    const rec = { data: Buffer.alloc(272) };
+    const launcher = Keypair.generate().publicKey;
+    const record = (verified: number) => { const d = Buffer.alloc(L.MARKET_RECORD_SIZE); d.writeUInt32LE(0x524d4c50, 0); d[5] = verified; s.market.publicKey.toBuffer().copy(d, 40); creator.toBuffer().copy(d, 72); return { owner: launcher, data: d }; };
     const conn = (a: unknown) => ({ getMultipleAccountsInfo: async () => [a] }) as never;
-    await reconcileLaunch(conn(null), s); expect(s.done).toEqual([false, false]);
-    await reconcileLaunch(conn(rec), s); expect(s.done).toEqual([true, false]);
-    const v = { data: Buffer.alloc(272) }; v.data[5] = 2;
-    await reconcileLaunch(conn(v), s); expect(s.done).toEqual([true, true]);
+    await reconcileLaunch(conn(null), s, launcher); expect(s.done).toEqual([false, false]);
+    await reconcileLaunch(conn(record(0)), s, launcher); expect(s.done).toEqual([true, false]);
+    await reconcileLaunch(conn(record(2)), s, launcher); expect(s.done).toEqual([true, true]);
+  });
+  it("reconcile ignores an account at the record address that is not a launcher record for this market and creator (a dust transfer must not read as step 1)", async () => {
+    const launcher = Keypair.generate().publicKey, conn = (a: unknown) => ({ getMultipleAccountsInfo: async () => [a] }) as never;
+    const fresh = () => newLaunchSession(inputs, creator);
+    let s = fresh(); await reconcileLaunch(conn({ owner: SystemProgram.programId, data: Buffer.alloc(0) }), s, launcher); expect(s.done).toEqual([false, false]);
+    s = fresh(); await reconcileLaunch(conn({ owner: Keypair.generate().publicKey, data: Buffer.alloc(L.MARKET_RECORD_SIZE) }), s, launcher); expect(s.done).toEqual([false, false]);
+    const other = Buffer.alloc(L.MARKET_RECORD_SIZE); other.writeUInt32LE(0x524d4c50, 0); // a real record, but of another market
+    s = fresh(); await reconcileLaunch(conn({ owner: launcher, data: other }), s, launcher); expect(s.done).toEqual([false, false]);
+    s = fresh(); await reconcileLaunch(conn({ owner: launcher, data: Buffer.alloc(10) }), s, launcher); expect(s.done).toEqual([false, false]);
   });
   it("a stored v1 entry (Launcher v5, 3 steps) is dropped, not resumed against the v10 program", () => {
     const store = memoryLaunchStore(), s = newLaunchSession(inputs, creator);

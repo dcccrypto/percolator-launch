@@ -15,15 +15,27 @@ export const staleFeedLaunchLine = (e: unknown): string | null =>
     ? "The price feed has not updated in the last 60 seconds, so this step was refused and nothing was changed. The feed updates on its own: press Finish launch again in a minute."
     : null;
 
+/** the system program refusing to create an account whose address already holds lamports (someone sent funds to it): "Allocate: account Address { .. } already in use" / custom error 0 */
+export function isAddressInUse(e: unknown): boolean {
+  for (let o: unknown = e, i = 0; o && i < 6; i++, o = (o as { cause?: unknown }).cause) {
+    const x = o as { message?: unknown; logs?: unknown };
+    const text = [typeof x.message === "string" ? x.message : "", ...(Array.isArray(x.logs) ? x.logs.map(String) : [])].join("\n");
+    if (/already in use/i.test(text)) return true;
+  }
+  return false;
+}
+export const ADDRESS_IN_USE_LINE = "One of the new market's addresses already holds funds (someone sent it lamports), so it cannot be created. Nothing was lost and nothing was changed: press Launch market again and the launch starts over with fresh addresses.";
+
+const RECHECK_WAIT_MS = 1500;
 export interface LaunchResult { market: string; record: string; adapterCfg: string; signatures: string[]; session: LaunchSession }
 
 export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, resume?: LaunchSession, store?: LaunchStore): Promise<LaunchResult> {
   const s = resume ?? newLaunchSession(inputs, d.wallet.publicKey);
   if (!s.creator.equals(d.wallet.publicKey)) throw new Error("this launch was started by another wallet");
   const env = await launchEnv(d.ctx, d.wallet.publicKey), cfgKey = env.cfgKey;
-  if (resume) await reconcileLaunch(d.ctx.conn, s); // the chain decides what already landed
+  if (resume) await reconcileLaunch(d.ctx.conn, s, env.launcher); // the chain decides what already landed
   if (store) saveLaunch(store, cfgKey, s); // before step 1: the keys it needs survive a reload
-  try {
+  const runSteps = async () => {
     for (let k = 0; k < LAUNCH_STEPS; k++) {
       if (s.done[k]) continue;
       const plans = buildLaunchPlans(s, env);
@@ -31,8 +43,26 @@ export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, r
       s.done[k] = true; s.signatures.push(signature);
       if (store) saveLaunch(store, cfgKey, s);
     }
+  };
+  try {
+    try { await runSteps(); } catch (e) {
+      // "already in use" on step 1 can be our OWN record (step 1 landed but the earlier read lagged): look again, and carry on with step 2 if it is ours
+      if (!(!s.done[0] && isAddressInUse(e))) throw e;
+      // the read that said "in use" may have seen the record at a different commitment than ours: look at processed and confirmed, and once more after a short wait
+      const look = async () => { await reconcileLaunch(d.ctx.conn, s, env.launcher, "processed"); if (!s.done[0]) await reconcileLaunch(d.ctx.conn, s, env.launcher, "confirmed"); };
+      await look();
+      if (!s.done[0]) { await (d.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))(RECHECK_WAIT_MS); await look(); }
+      if (!s.done[0]) throw e;
+      if (store) saveLaunch(store, cfgKey, s);
+      await runSteps();
+    }
     if (store) clearLaunch(store, cfgKey, s);
   } catch (e) {
+    // step 1 cannot land with these keys (the record / market address holds something else, e.g. dusted): drop the stored session so the next launch starts over with new keys, and say so in plain words
+    if (!s.done[0] && isAddressInUse(e)) {
+      if (store) clearLaunch(store, cfgKey, s);
+      throw Object.assign(new Error(ADDRESS_IN_USE_LINE, { cause: e }), { session: undefined });
+    }
     if (e && typeof e === "object") (e as { session?: LaunchSession }).session = s; // the caller can resume from the step that failed
     throw e;
   }

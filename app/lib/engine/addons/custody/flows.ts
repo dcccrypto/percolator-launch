@@ -5,6 +5,7 @@
  * against the chain (`inspectSaleOffer`) and only then co-signs and sends.
  */
 import { PublicKey } from "@solana/web3.js";
+import { isConfirmationTimeoutError } from "@/lib/tx";
 import { buildSaleOffer, encodeSaleOffer, decodeSaleOffer, inspectSaleOffer, refreshLeg, companions, parsePortfolio, type SaleOfferView, type MintNftAccounts, type HeldPosition } from "@percolator/lean";
 import { EngineRefusal, errorCodeOf } from "../../send";
 import { addonErrorName, failingProgramOf } from "../errors";
@@ -21,13 +22,20 @@ export async function mintPositionFlow(d: AddonFlowDeps, a: { deposit?: bigint }
   const owner = d.wallet.publicKey, accounts: MintNftAccounts = freshMintNftAccounts(), signatures: string[] = [];
   const plan = await planMint(d.ctx, { owner, accounts });
   signatures.push((await runPlan(d, "Preparing your position NFT…", async () => asEnginePlan("prepare position NFT", plan.prepare, plan.rec))).signature);
-  const src = await d.ctx.lean.quoteTokenAccount(owner);
-  signatures.push((await runPlan(d, "Minting your position NFT…", async () => {
-    const open = asEnginePlan("mint position NFT", plan.open);
-    if (!a.deposit || a.deposit <= 0n) return open;
-    const dep = await d.ctx.lean.planDeposit({ owner, account: plan.portfolio, sourceToken: src, amount: a.deposit });
-    return { ...open, instructions: [...open.instructions, ...dep.instructions] };
-  })).signature);
+  try {
+    const src = await d.ctx.lean.quoteTokenAccount(owner);
+    signatures.push((await runPlan(d, "Minting your position NFT…", async () => {
+      const open = asEnginePlan("mint position NFT", plan.open);
+      if (!a.deposit || a.deposit <= 0n) return open;
+      const dep = await d.ctx.lean.planDeposit({ owner, account: plan.portfolio, sourceToken: src, amount: a.deposit });
+      return { ...open, instructions: [...open.instructions, ...dep.instructions] };
+    })).signature);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    // A confirmation timeout (or a wallet that never said whether it sent) means step 2 MAY have landed: do not say "not minted".
+    if (isConfirmationTimeoutError(e)) throw new Error(`Step 2 of 2 may not have gone through: your position NFT was prepared (step 1 of 2), and the minting step did not confirm (${why}). Check your wallet and the position list before pressing Mint again: it may already be minted, and a second press would pay again.`, { cause: e });
+    throw new Error(`Step 2 of 2 failed: your position NFT was prepared (step 1 of 2) but not minted: ${why}`, { cause: e });
+  }
   return { rec: plan.rec, portfolio: plan.portfolio, nftMint: plan.nftMint, signatures };
 }
 

@@ -85,6 +85,20 @@ describe("LeanAdapter (fixture-backed)", () => {
     expect(v.sharePriceE6).toBe((v.nav * 1_000_000n) / v.totalShares);
     expect(v.receipt).toBeNull();
   });
+  it("B5: a vault deposit carries a share-price floor from the vault's current state (expected shares - 1%), never 1; a vault with shares but no value is refused", async () => {
+    const { Keypair } = await import("@solana/web3.js");
+    const owner = Keypair.generate().publicKey, amount = 5_000_000n, v = (await adapter.getVault())!;
+    const exp = (amount * v.totalShares) / v.nav, want = exp - (exp * 100n) / 10_000n;
+    expect(want).toBeGreaterThan(1n);
+    expect(await adapter.vaultMinSharesOut(amount)).toBe(want);
+    const plan = await adapter.planVaultDeposit({ owner, sourceToken: await adapter.quoteTokenAccount(owner), amount });
+    const dix = plan.instructions.find((i) => i.programId.equals(deployment.programs.percolatorVault) && i.data[0] === 2)!;
+    expect(dix.data.readBigUInt64LE(1)).toBe(amount);
+    expect(dix.data.readBigUInt64LE(9)).toBe(want);
+    const broke = Object.create(adapter) as LeanAdapter;
+    (broke as unknown as { client: unknown }).client = { getVault: async () => ({ state: { totalShares: 10n }, nav: 0n }) };
+    await expect(broke.vaultMinSharesOut(amount)).rejects.toThrow(/no value left/);
+  });
   it("plans: a fresh account's key signs (create), deposit needs no extra signer, transient errors are exactly 106/122/126", async () => {
     const { Keypair } = await import("@solana/web3.js");
     const owner = Keypair.generate().publicKey;

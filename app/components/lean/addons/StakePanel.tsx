@@ -26,12 +26,24 @@ const Row: FC<{ v: StakeView; busy: boolean; connected: boolean; s: ReturnType<t
         <dt>Your stake</dt><dd data-testid={`stake-mine-${sym}`}>{usd(u?.cash)}</dd>
         <dt>Waiting to unstake</dt><dd data-testid={`stake-pending-${sym}`}>{u && u.pendingShares > 0n ? `${usd(u.queuedPayout)}, ${u.ready ? "ready" : `in ${wait(u.slotsLeft)}`}` : "none"}</dd>
       </dl>
+      {u && u.receipts.length > 1 && (
+        <ul data-testid={`stake-receipts-${sym}`} className="mb-3 flex flex-col gap-2 text-[13px]">
+          {u.receipts.map((r, i) => (
+            <li key={r.receipt.toBase58()} data-testid={`stake-receipt-${sym}-${i}`} className="flex flex-wrap items-center gap-2">
+              <span>Stake {i + 1}: {usd(r.cash)}{r.pendingShares > 0n ? `, waiting to unstake ${usd(r.queuedPayout)} (${r.ready ? "ready" : `in ${wait(r.slotsLeft)}`})` : ""}</span>
+              <button data-testid={`stake-receipt-request-${sym}-${i}`} className={btn} disabled={!connected || busy || r.shares <= 0n || r.pendingShares > 0n} onClick={() => void s.requestUnstake(sym, r.receipt)}>Request unstake</button>
+              <button data-testid={`stake-receipt-unstake-${sym}-${i}`} className={btn} disabled={!connected || busy || r.pendingShares <= 0n} onClick={() => void s.unstake(sym, r.receipt)}>Unstake</button>
+              <button data-testid={`stake-receipt-cancel-${sym}-${i}`} className={btn} disabled={!connected || busy || r.pendingShares <= 0n} onClick={() => void s.cancelUnstake(sym, r.receipt)}>Cancel request</button>
+            </li>
+          ))}
+        </ul>
+      )}
       <input data-testid={`stake-input-${sym}`} aria-label={`Amount to stake (${sym})`} className={input} inputMode="decimal" placeholder="Amount in USD" value={text} onChange={(e) => setText(e.target.value)} />
       <div className="mt-2 flex flex-wrap gap-2">
         <button data-testid={`stake-submit-${sym}`} className={btn} disabled={!connected || busy || !amount || amount <= 0n} onClick={() => amount && void s.stake(sym, amount)}>Stake</button>
-        <button data-testid={`stake-request-${sym}`} className={btn} disabled={!connected || busy || !u || u.shares <= 0n || u.pendingShares > 0n} onClick={() => void s.requestUnstake(sym)}>Request unstake</button>
+        {(!u || u.receipts.length <= 1) && <><button data-testid={`stake-request-${sym}`} className={btn} disabled={!connected || busy || !u || u.shares <= 0n || u.pendingShares > 0n} onClick={() => void s.requestUnstake(sym)}>Request unstake</button>
         <button data-testid={`stake-unstake-${sym}`} className={btn} disabled={!connected || busy || !u || u.pendingShares <= 0n} onClick={() => void s.unstake(sym)}>Unstake</button>
-        <button data-testid={`stake-cancel-${sym}`} className={btn} disabled={!connected || busy || !u || u.pendingShares <= 0n} onClick={() => void s.cancelUnstake(sym)}>Cancel request</button>
+        <button data-testid={`stake-cancel-${sym}`} className={btn} disabled={!connected || busy || !u || u.pendingShares <= 0n} onClick={() => void s.cancelUnstake(sym)}>Cancel request</button></>}
       </div>
     </section>
   );

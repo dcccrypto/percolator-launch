@@ -27,6 +27,7 @@ const item = (o: Partial<MarketItem>): MarketItem => ({
   address: new PublicKey("11111111111111111111111111111112"), label: "Test market", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: k,
   limits: limitsView(input), limitsInput: input, riskCfg: k, position: { side: "long", notional: 1_000n * U }, nowSlot: 300n, ...o,
 });
+import { quoteFor } from "@/lib/engine/addons/views/quote";
 const noop = async () => {};
 
 describe("MarketLimitsPanel (fixture data)", () => {
@@ -58,15 +59,16 @@ describe("MarketLimitsPanel (fixture data)", () => {
   });
   it("wires an actual RC trade and a close-position action to buttons; the exit-window text is shown; Close is disabled without a position", () => {
     const trade = vi.fn(async () => {}), closePosition = vi.fn(async () => {});
-    const data = { items: [item({})], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade, closePosition };
+    const open = { ...input, cfg: { ...cfg, minAgeSlots: 0n } }; // the shared fixture is inside the age gate (opens refused): Buy / Sell are then blocked, see r2-followup
+    const data = { items: [item({ limitsInput: open })], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade, closePosition };
     render(<MarketLimitsList connected data={data} />);
     const id = "111111";
     expect(screen.getByTestId(`exit-window-${id}`).textContent).toContain("close your whole position");
     fireEvent.change(screen.getByTestId(`trade-size-${id}`), { target: { value: "2.5" } });
     fireEvent.click(screen.getByTestId(`trade-buy-${id}`));
-    expect(trade).toHaveBeenCalledWith(k, true, 2_500_000n);
+    expect(trade).toHaveBeenCalledWith(k, true, 2_500_000n, quoteFor(open, true, 2_500_000n)!.limitPx);
     fireEvent.click(screen.getByTestId(`trade-sell-${id}`));
-    expect(trade).toHaveBeenLastCalledWith(k, false, 2_500_000n);
+    expect(trade).toHaveBeenLastCalledWith(k, false, 2_500_000n, quoteFor(open, false, 2_500_000n)!.limitPx);
     fireEvent.click(screen.getByTestId(`trade-close-${id}`));
     expect(closePosition).toHaveBeenCalledWith(k);
     cleanup();

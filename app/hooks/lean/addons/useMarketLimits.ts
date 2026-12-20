@@ -26,7 +26,7 @@ export interface MarketLimitsData {
   /** refresh the leverage limit of a risk-controlled market (anyone may) */
   updateLimits: (riskCfg: PublicKey) => Promise<void>;
   /** buy / sell `qty` (POS_SCALE units) on a risk-controlled market with the wallet's trading account (one wallet prompt) */
-  trade: (riskCfg: PublicKey, buys: boolean, qty: bigint) => Promise<void>;
+  trade: (riskCfg: PublicKey, buys: boolean, qty: bigint, limitPx?: bigint) => Promise<void>;
   /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
   closePosition: (riskCfg: PublicKey) => Promise<void>;
   /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 3 wallet prompts; resumes from the chain's state) */
@@ -58,7 +58,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   return {
     items: swr.data, error: swr.error ? (swr.error instanceof Error ? swr.error.message : String(swr.error)) : null, refresh, busy, status, actionError,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
-    trade: (cfgAddress, buys, qty) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty })),
+    trade: (cfgAddress, buys, qty, limitPx) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx })),
     enableTrading: (a) => run("enable trading", (d) => enableTradingFlow(d, a)),
     closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress })),
     updateLimits: (cfgAddress) => run("update limits", async (d) => {

@@ -12,9 +12,10 @@ export interface StakeData {
   views: StakeView[] | undefined; error: string | null; refresh: () => Promise<void>;
   busy: string | null; status: string | null; actionError: string | null;
   stake: (symbol: string, amount: bigint) => Promise<void>;
-  requestUnstake: (symbol: string) => Promise<void>;
-  unstake: (symbol: string) => Promise<void>;
-  cancelUnstake: (symbol: string) => Promise<void>;
+  /** `receipt` = one of the wallet's own stake receipts (none = the richest) */
+  requestUnstake: (symbol: string, receipt?: PublicKey) => Promise<void>;
+  unstake: (symbol: string, receipt?: PublicKey) => Promise<void>;
+  cancelUnstake: (symbol: string, receipt?: PublicKey) => Promise<void>;
 }
 
 export function useStake(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = LEAN_SLOW_POLL_MS): StakeData {
@@ -24,8 +25,8 @@ export function useStake(ctx: AddonsContext | null, owner: PublicKey | null, ref
   return {
     views: swr.data, error: swr.error ? (swr.error instanceof Error ? swr.error.message : String(swr.error)) : null, refresh, busy, status, actionError: error,
     stake: (s, amount) => run("stake", (d) => stakeFlow(d, s, amount)),
-    requestUnstake: (s) => run("unstake request", (d) => requestUnstakeFlow(d, s)),
-    unstake: (s) => run("unstake", (d) => unstakeFlow(d, s)),
-    cancelUnstake: (s) => run("cancel unstake", (d) => cancelUnstakeFlow(d, s)),
+    requestUnstake: (s, r) => run("unstake request", (d) => requestUnstakeFlow(d, s, undefined, r)),
+    unstake: (s, r) => run("unstake", (d) => unstakeFlow(d, s, undefined, r)),
+    cancelUnstake: (s, r) => run("cancel unstake", (d) => cancelUnstakeFlow(d, s, r)),
   };
 }

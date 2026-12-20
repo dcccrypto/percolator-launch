@@ -10,6 +10,7 @@
  * Default store: localStorage in the browser, in memory elsewhere (private mode / quota fall back to memory).
  */
 import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
+import { companions } from "@percolator/lean";
 import { newLaunchSession, type LaunchFeed, type LaunchInputs, type LaunchSession } from "./plans";
 
 export interface LaunchStore { get(key: string): string | null; set(key: string, value: string): void; remove(key: string): void }
@@ -89,8 +90,12 @@ function addressOnly(addr: string): Keypair {
 }
 
 /** align the session with the chain: step 1 landed iff the record exists, step 2 iff record.verified != 0 (the oracle cfg is created, initialised and activated in one transaction) */
-export async function reconcileLaunch(conn: Connection, s: LaunchSession): Promise<void> {
-  const [rec] = await conn.getMultipleAccountsInfo([s.record.publicKey], "confirmed");
-  s.done[0] = s.done[0] || !!rec;
-  s.done[1] = s.done[1] || (!!rec && rec.data.length >= 6 && rec.data[5] !== 0);
+export async function reconcileLaunch(conn: Connection, s: LaunchSession, launcher: PublicKey, commitment: "processed" | "confirmed" = "confirmed"): Promise<void> {
+  const [info] = await conn.getMultipleAccountsInfo([s.record.publicKey], commitment);
+  // only a real MarketRecord (owned by the launcher, for this market and creator) counts: anyone can send lamports to the address, and that must not read as "step 1 landed"
+  let rec: ReturnType<typeof companions.launcher.parseMarketRecord> | null = null;
+  if (info && info.owner.equals(launcher)) { try { rec = companions.launcher.parseMarketRecord(Buffer.from(info.data)); } catch { rec = null; } }
+  const ok = !!rec && rec.market.equals(s.market.publicKey) && rec.creator.equals(s.creator);
+  s.done[0] = s.done[0] || ok;
+  s.done[1] = s.done[1] || (ok && rec!.verified !== 0);
 }
