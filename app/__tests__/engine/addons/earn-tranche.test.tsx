@@ -153,6 +153,17 @@ describe("Earn panel", () => {
     fireEvent.click(screen.getByTestId(`earn-exit-${a}`));
     expect(d.requestExit).toHaveBeenCalledWith(expect.objectContaining({ address: w.cfg }), EarnClass.junior, 250_000n);
   });
+  it("the intro states the senior split exactly as the program has it: the configured percentage of the senior's PROPORTIONAL share of gains above the previous best, not of the vault's gains", async () => {
+    const w = world(), d = await data(w), a = w.cfg.toBase58();
+    render(<EarnTrancheList data={d as never} connected />);
+    const text = screen.getByTestId(`earn-${a}`).textContent ?? "";
+    expect(text).not.toMatch(/earn \d+(\.\d+)?% of the vault.s gains/);
+    expect(text).not.toMatch(/paid first/);
+    expect(text).toMatch(/Higher-risk shares take losses first\. Lower-risk shares lose value only after the higher-risk shares are used up, and any recovery restores them first/);
+    expect(text).toMatch(/When an update records the vault.s value above its previous recorded best \(deposits and withdrawals do not count\), lower-risk shares gain \d+(\.\d+)?% of their proportional share of the amount above it and higher-risk shares keep the rest\./);
+    expect(text).not.toMatch(/other gains go to higher-risk/);
+    expect(text).not.toMatch(/previous best value/);
+  });
   it("a closed vault disables Deposit and says why; no wallet disables everything", async () => {
     const w = world({ receipt: false }), a = w.cfg.toBase58();
     render(<EarnTrancheList data={(await data(w)) as never} connected />);
