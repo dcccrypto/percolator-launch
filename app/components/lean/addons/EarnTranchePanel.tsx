@@ -49,7 +49,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
     <section data-testid={`earn-${a}`} data-state="verified" className={box}>
       <h3 className="text-[15px] font-semibold">Earn vault {short(a)}</h3>
       <p className="mb-2 text-[12px] text-[var(--text-muted)]">
-        Higher-risk shares take losses first. Lower-risk shares lose value only after the higher-risk shares are used up, and any recovery restores them first. When the vault&apos;s value rises above its previous recorded best (deposits and withdrawals do not count), lower-risk shares gain {Number(v.cfg.seniorTargetBps) / 100}% of their proportional share of the rise and higher-risk shares keep the rest; other gains go to higher-risk shares.
+        Higher-risk shares take losses first. Lower-risk shares lose value only after the higher-risk shares are used up, and any recovery restores them first. When an update records the vault&apos;s value above its previous recorded best (deposits and withdrawals do not count), lower-risk shares gain {Number(v.cfg.seniorTargetBps) / 100}% of their proportional share of the amount above it and higher-risk shares keep the rest.
         Withdrawals are set aside when you ask, paid in batches, and can be collected about {slotsToText(v.cfg.withdrawDelay)} after a batch starts.
       </p>
       <dl className="mb-3 grid grid-cols-2 gap-1 text-[13px]">

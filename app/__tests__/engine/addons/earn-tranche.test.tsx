@@ -160,7 +160,8 @@ describe("Earn panel", () => {
     expect(text).not.toMatch(/earn \d+(\.\d+)?% of the vault.s gains/);
     expect(text).not.toMatch(/paid first/);
     expect(text).toMatch(/Higher-risk shares take losses first\. Lower-risk shares lose value only after the higher-risk shares are used up, and any recovery restores them first/);
-    expect(text).toMatch(/rises above its previous recorded best \(deposits and withdrawals do not count\), lower-risk shares gain \d+(\.\d+)?% of their proportional share of the rise and higher-risk shares keep the rest; other gains go to higher-risk shares/);
+    expect(text).toMatch(/When an update records the vault.s value above its previous recorded best \(deposits and withdrawals do not count\), lower-risk shares gain \d+(\.\d+)?% of their proportional share of the amount above it and higher-risk shares keep the rest\./);
+    expect(text).not.toMatch(/other gains go to higher-risk/);
     expect(text).not.toMatch(/previous best value/);
   });
   it("a closed vault disables Deposit and says why; no wallet disables everything", async () => {
