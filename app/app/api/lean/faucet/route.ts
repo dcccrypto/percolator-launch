@@ -1,0 +1,25 @@
+/**
+ * GET  /api/lean/faucet -> { enabled, amount? }   (enabled only with LEAN_FAUCET_KEYPAIR_FILE on devnet)
+ * POST /api/lean/faucet { wallet, mint } -> { signature, amount }   (1,000 test USDC per wallet per 24 h; the mint must be one the faucet key controls)
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { getServerConnection, sendAndConfirmServerTx } from "@/lib/server-rpc";
+import { claim, faucetEnabled, readFaucetKey, FAUCET_WHOLE_UNITS } from "./core";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(): Promise<NextResponse> {
+  const key = readFaucetKey();
+  const enabled = await faucetEnabled(getServerConnection(), key);
+  return NextResponse.json(enabled ? { enabled, units: FAUCET_WHOLE_UNITS.toString() } : { enabled }, { headers: { "Cache-Control": "no-store" } });
+}
+
+export async function POST(req: NextRequest): Promise<NextResponse> {
+  const key = readFaucetKey();
+  if (!key) return NextResponse.json({ error: "faucet is off" }, { status: 503 });
+  let body: { wallet?: unknown; mint?: unknown };
+  try { body = await req.json(); } catch { return NextResponse.json({ error: "bad request" }, { status: 400 }); }
+  if (typeof body.wallet !== "string" || typeof body.mint !== "string") return NextResponse.json({ error: "wallet and mint are required" }, { status: 400 });
+  const r = await claim(getServerConnection(), key, body.wallet, body.mint, (c, tx, k) => sendAndConfirmServerTx(c, tx, [k]));
+  return r.ok ? NextResponse.json({ signature: r.signature, amount: r.amount }) : NextResponse.json({ error: r.error }, { status: r.status });
+}
