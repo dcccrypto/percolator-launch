@@ -52,16 +52,23 @@ export const NO_PRICES_LINE = "The prices on this market could not be read just 
 export const NO_PRICES_LINE_CLOSE_ON = "The prices on this market could not be read just now, so Buy and Sell are off until they load. Close position still works. This page refreshes on its own: wait a few seconds.";
 export const noPricesLine = (closeOn: boolean) => (closeOn ? NO_PRICES_LINE_CLOSE_ON : NO_PRICES_LINE);
 export const NO_POSITION_READ_LINE = "Your position on this market could not be read just now, so Buy, Sell and Close are off until it loads. This page refreshes on its own: wait a few seconds.";
+/**
+ * The market's FeedRelay is halted (cfg byte 7, set by the guardian): no price update lands, so Core keeps the last mark and would still accept opens at it until
+ * the oracle ages past maxStaleness. The app refuses opens and size increases at once; reducing and closing are never blocked.
+ */
+export const HALTED_LINE = "This market's price feed is halted, so new positions and size increases are off. Reducing or closing your position still works.";
 
 /**
  * What Buy / Sell may do for this order. `walletUnknown` = the wallet has a trading account but its position could not be read (a reduction must not be
- * classed as an open on a guess). An opening order needs a quote: without one it is blocked with a plain line, never sent unprotected.
+ * classed as an open on a guess). An opening order needs a quote: without one it is blocked with a plain line, never sent unprotected. `halted` (the market's
+ * FeedRelay halt bit) blocks every order that opens or grows a position; a reduction is never blocked by it.
  */
-export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, qty: bigint | null | undefined, walletUnknown = false, closeOn = false): TradeGate {
+export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, qty: bigint | null | undefined, walletUnknown = false, closeOn = false, halted = false): TradeGate {
   if (!qty || qty <= 0n) return { quote: null, block: null }; // the size box says what is wrong; the buttons are off anyway
   if (walletUnknown) return { quote: null, block: NO_POSITION_READ_LINE };
   if (!input) return { quote: null, block: noPricesLine(closeOn) };
   const held = input.taker?.signed ?? 0n;
+  if (halted && opensPosition(held, buys, qty)) return { quote: null, block: HALTED_LINE };
   const q = quoteFor(input, buys, qty);
   if (q) return { quote: q, block: null };
   if (!opensPosition(held, buys, qty)) return { quote: null, block: null }; // a reduction: never blocked by price

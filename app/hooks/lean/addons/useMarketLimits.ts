@@ -40,6 +40,12 @@ export interface MarketLimitsData {
  */
 export const MARKET_LIMITS_POLL_MS = 30_000;
 
+/** the relay cfg of the market `riskCfg` trades on, as the last read found it (null = no relay); undefined = not in the list (rcTradeFlow scans) */
+export const relayCfgOf = (items: readonly MarketItem[] | undefined, riskCfg: PublicKey): PublicKey | null | undefined => {
+  const it = items?.find((x) => x.riskCfg?.equals(riskCfg));
+  return it ? it.relayCfg : undefined;
+};
+
 export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS): MarketLimitsData {
   const wallet = useWalletCompat();
   const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readMarketItems(ctx!, owner), { ...LEAN_POLL_OPTS, refreshInterval: refreshMs });
@@ -62,7 +68,8 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   return {
     items: swr.data, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
-    trade: (cfgAddress, buys, qty, limitPx) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx })),
+    // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
+    trade: (cfgAddress, buys, qty, limitPx) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, relayCfg: relayCfgOf(swr.data, cfgAddress) })),
     enableTrading: (a) => run("enable trading", (d) => enableTradingFlow(d, a)),
     closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress })),
     updateLimits: (cfgAddress) => run("update limits", async (d) => {
