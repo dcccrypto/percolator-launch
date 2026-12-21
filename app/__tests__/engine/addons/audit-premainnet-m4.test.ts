@@ -38,3 +38,29 @@ describe("rcTradeFlow: a reducing order must be reduce-only", () => {
     expect(sent[0].reduceOnly).toBe(true);
   });
 });
+
+describe("rcTradeFlow: an order that opens any part is not reduce-only", () => {
+  const cfgAddress = k(), owner = k(), account = k();
+  const at = (signed: bigint): LimitsInput => ({ ...fixtureLimits, taker: { signed, recSigned: signed } });
+  async function run(input: LimitsInput, a: { buys: boolean; qty: bigint; reduceOnly?: boolean }) {
+    const sent: Array<{ reduceOnly?: boolean; limitPx?: bigint }> = [];
+    const d = {
+      ctx: { lean: { findAccount: async () => ({ address: account }), isTransientError: () => false, explainError: () => "x" }, dep: {} } as never,
+      wallet: { publicKey: owner } as never, sender: (async () => ({ signature: "sig" })) as never, sleep: async () => {},
+    };
+    const io = { read: (async () => ({ input, marketAddress: k() })) as never,
+      plan: (async (_c: unknown, p: { reduceOnly?: boolean; limitPx?: bigint }) => { sent.push({ reduceOnly: p.reduceOnly, limitPx: p.limitPx }); return { label: "x", signers: [], instructions: [] }; }) as never };
+    await rcTradeFlow(d as never, { cfgAddress, ...a }, io);
+    return sent;
+  }
+  it("a flat account's order, an add to the same side, and a flip past the held size stay as the caller set them (not forced reduce-only)", async () => {
+    for (const [held, buys, qty] of [[0n, true, 2n * U], [5n * U, true, 1n * U], [5n * U, false, 8n * U]] as const) {
+      const sent = await run(at(held), { buys, qty });
+      expect(sent[0].reduceOnly).toBeFalsy();
+    }
+  });
+  it("a caller's own reduceOnly is kept on an opening order", async () => {
+    const sent = await run(at(0n), { buys: true, qty: 2n * U, reduceOnly: true });
+    expect(sent[0].reduceOnly).toBe(true);
+  });
+});

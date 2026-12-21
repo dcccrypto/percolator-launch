@@ -272,7 +272,10 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   const opens = opensPosition(held, a.buys, a.qty);
   const limitPx = opens ? (a.limitPx !== undefined && a.limitPx > 0n ? a.limitPx : quoteFor(input, a.buys, a.qty)?.limitPx) : undefined;
   if (opens && limitPx === undefined) throw new Error("This order could not be priced just now, so it was not sent. Try again after the next price update, or try a smaller size.");
-  const send = () => runPlan(d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(d.ctx, { owner, account: acct.address, ...a, limitPx }));
+  // An order that only reduces carries no price limit (by design) but IS reduce-only: if the position vanishes before the transaction lands (liquidation, ADL, another
+  // tab), the program refuses it (1023) instead of opening a fresh position of the same size at no limit (audit M-4).
+  const reduceOnly = a.reduceOnly || !opens;
+  const send = () => runPlan(d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(d.ctx, { owner, account: acct.address, ...a, limitPx, reduceOnly }));
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     const relay = await discoverRelayCfg(d.ctx, input.cfg.market);
