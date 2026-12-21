@@ -63,7 +63,7 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
   const k = (n: string) => (adapter ? [n, owner?.toBase58() ?? null] : null);
   const opts = { ...LEAN_POLL_OPTS, refreshInterval: refreshMs };
   // A visitor without a wallet only looks at the list: 30 s. With a wallet connected the marks matter for a trade, so the caller's refreshMs (10 s) applies.
-  const markets = useSWR(adapter ? ["lean-markets"] : null, () => adapter!.getMarkets(), { ...opts, refreshInterval: owner ? opts.refreshInterval : Math.max(opts.refreshInterval, 30_000) });
+  const markets = useSWR(adapter ? ["lean-markets", owner ? "wallet" : "visitor"] : null, () => adapter!.getMarkets(), { ...opts, refreshInterval: owner ? opts.refreshInterval : Math.max(opts.refreshInterval, 30_000) });
   const account = useSWR(k("lean-account"), () => (owner ? adapter!.findAccount(owner) : null), opts);
   const vault = useSWR(k("lean-vault"), () => adapter!.getVault(owner ?? undefined), { ...LEAN_SLOW_POLL_OPTS });
   const bal = useSWR(k("lean-balance"), async () => {
