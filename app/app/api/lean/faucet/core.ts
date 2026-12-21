@@ -1,10 +1,13 @@
 /**
- * Devnet "Get test USDC" faucet logic (route.ts is the thin HTTP wrapper). OFF unless LEAN_FAUCET_KEYPAIR_FILE points at a key file
- * (the quote mint's authority) AND the connection's genesis hash is devnet's. Mints a fixed amount per wallet per 24 h
- * (in-memory limiter: per server instance). The key is never logged or returned; a bad file logs a fixed string.
+ * Devnet "Get test USDC" faucet logic (route.ts is the thin HTTP wrapper). OFF unless a faucet key is configured
+ * (LEAN_FAUCET_KEYPAIR_FILE = path to a key file, else LEAN_FAUCET_KEYPAIR = the JSON byte array itself, for a hosted env var)
+ * AND the connection's genesis hash is devnet's. Grants a fixed amount per wallet per 24 h (in-memory limiter: per server instance).
+ * If the key is the quote mint's authority it MINTS; otherwise it TRANSFERS from its own token account (a dedicated faucet wallet
+ * that is not the mint authority). The same transaction tops the recipient's SOL up to a target so a brand-new wallet can pay fees and rent.
+ * The key is never logged or returned; a bad key logs a fixed string.
  */
-import { Keypair, PublicKey, Transaction, type Connection } from "@solana/web3.js";
-import { createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction, getAssociatedTokenAddress, getMint } from "@solana/spl-token";
+import { Keypair, PublicKey, SystemProgram, Transaction, type Connection } from "@solana/web3.js";
+import { createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction, createTransferCheckedInstruction, getAccount, getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import { readFileSync } from "node:fs";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
 import { LEAN_GENESIS, isDevnetCluster, leanCluster, normalizeLeanCluster } from "@/lib/engine/cluster";
@@ -13,17 +16,53 @@ export const FAUCET_ENV = "LEAN_FAUCET_KEYPAIR_FILE";
 export const FAUCET_WHOLE_UNITS = 1_000n;
 export const FAUCET_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+export const FAUCET_KEY_ENV = "LEAN_FAUCET_KEYPAIR";
+export const SOL_TARGET_ENV = "LEAN_FAUCET_SOL_TARGET_LAMPORTS";
+export const DEFAULT_SOL_TARGET_LAMPORTS = 250_000_000n;
+export const MAX_SOL_TARGET_LAMPORTS = 1_000_000_000n;
+/** the faucet key keeps at least this much SOL after a grant; below it the SOL part is skipped (USDC is still granted) */
+export const FAUCET_SOL_FLOOR_LAMPORTS = 50_000_000n;
+/** margin for the signature fee and a new recipient token account (rent-exempt 165 bytes), both paid by the faucet key */
+const TX_COST_MARGIN_LAMPORTS = 5_000n + 2_039_280n;
+
+function parseKey(raw: string): Keypair {
+  const bytes = Uint8Array.from(JSON.parse(raw) as number[]);
+  if (bytes.length !== 64) throw new Error("length");
+  return Keypair.fromSecretKey(bytes);
+}
+
 export function readFaucetKey(env: NodeJS.ProcessEnv = process.env, read: (p: string) => string = (p) => readFileSync(p, "utf8")): Keypair | null {
   const file = env[FAUCET_ENV]?.trim();
-  if (!file) return null;
-  try {
-    const bytes = Uint8Array.from(JSON.parse(read(file)) as number[]);
-    if (bytes.length !== 64) throw new Error("length");
-    return Keypair.fromSecretKey(bytes);
-  } catch {
-    console.error("[lean-faucet] the faucet key file could not be read; the faucet is off");
+  if (file) {
+    try { return parseKey(read(file)); } catch {
+      console.error("[lean-faucet] the faucet key file could not be read; the faucet is off");
+      return null;
+    }
+  }
+  const inline = env[FAUCET_KEY_ENV]?.trim();
+  if (!inline) return null;
+  try { return parseKey(inline); } catch {
+    console.error("[lean-faucet] the faucet key env var could not be parsed; the faucet is off");
     return null;
   }
+}
+
+/** recipient SOL target in lamports: default 0.25 SOL, capped at 1 SOL, 0 (or a negative / unparsable-to-0 value) disables; garbage falls back to the default */
+export function solTargetLamports(env: NodeJS.ProcessEnv = process.env): bigint {
+  const raw = env[SOL_TARGET_ENV]?.trim();
+  if (!raw) return DEFAULT_SOL_TARGET_LAMPORTS;
+  if (!/^-?\d+$/.test(raw)) return DEFAULT_SOL_TARGET_LAMPORTS;
+  const v = BigInt(raw);
+  if (v <= 0n) return 0n;
+  return v > MAX_SOL_TARGET_LAMPORTS ? MAX_SOL_TARGET_LAMPORTS : v;
+}
+
+/** lamports to send: the shortfall to `target`, or 0 when the recipient is at/above it or the faucet key would fall under the floor (after fee and a possible new token account) */
+export function solTopUp(recipientLamports: bigint, faucetLamports: bigint, target: bigint): { lamports: bigint; skipped: boolean } {
+  if (target <= 0n || recipientLamports >= target) return { lamports: 0n, skipped: false };
+  const need = target - recipientLamports;
+  if (faucetLamports - need - TX_COST_MARGIN_LAMPORTS < FAUCET_SOL_FLOOR_LAMPORTS) return { lamports: 0n, skipped: true };
+  return { lamports: need, skipped: false };
 }
 
 /**
@@ -82,7 +121,7 @@ export function sameOrigin(origin: string | null, referer: string | null, host: 
 }
 
 export type FaucetResult =
-  | { ok: true; signature: string; amount: string }
+  | { ok: true; signature: string; amount: string; usdc: string; solLamports: string; solNote?: string }
   | { ok: false; status: number; error: string };
 
 export async function claim(
@@ -93,23 +132,44 @@ export async function claim(
   try { wallet = new PublicKey(walletStr); mint = new PublicKey(mintStr); } catch { return { ok: false, status: 400, error: "bad wallet or mint address" }; }
   if (!clusterAllowsFaucet() || !(await isDevnet(conn))) return { ok: false, status: 503, error: "faucet is off" };
   const m = await getMint(conn, mint, "confirmed").catch(() => null);
-  if (!m || !m.mintAuthority || !m.mintAuthority.equals(key.publicKey)) return { ok: false, status: 400, error: "this faucet does not mint that token" };
-  if (!reserve(wallet.toBase58(), now)) return { ok: false, status: 429, error: "already claimed in the last 24 hours" };
-  if (!globalCapOk(now)) { release(wallet.toBase58()); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
+  if (!m) return { ok: false, status: 400, error: "this faucet does not serve that token" };
+  const minting = !!m.mintAuthority && m.mintAuthority.equals(key.publicKey);
+  const w = wallet.toBase58();
+  if (!minting) { // transfer mode: only the configured mint (if LEAN_FAUCET_MINT is set) so the faucet wallet's other tokens cannot be drained
+    const only = process.env.LEAN_FAUCET_MINT?.trim();
+    if (only && only !== mint.toBase58()) return { ok: false, status: 400, error: "this faucet does not serve that token" };
+  }
+  if (!reserve(w, now)) return { ok: false, status: 429, error: "already claimed in the last 24 hours" };
+  const amount = FAUCET_WHOLE_UNITS * 10n ** BigInt(m.decimals);
   let built = false;
   try {
-    const amount = FAUCET_WHOLE_UNITS * 10n ** BigInt(m.decimals);
+    const faucetAta = await getAssociatedTokenAddress(mint, key.publicKey);
+    if (!minting) {
+      const have = await getAccount(conn, faucetAta, "confirmed").then((a) => a.amount).catch(() => 0n);
+      if (have < amount) { release(w); return { ok: false, status: 503, error: "The faucet is empty right now; try later" }; }
+    }
+    if (!globalCapOk(now)) { release(w); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
     const ata = await getAssociatedTokenAddress(mint, wallet);
-    const tx = new Transaction().add(
-      createAssociatedTokenAccountIdempotentInstruction(key.publicKey, ata, wallet, mint),
-      createMintToInstruction(mint, ata, key.publicKey, amount),
-    );
+    const tx = new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(key.publicKey, ata, wallet, mint));
+    tx.add(minting
+      ? createMintToInstruction(mint, ata, key.publicKey, amount)
+      : createTransferCheckedInstruction(faucetAta, mint, ata, key.publicKey, amount, m.decimals));
+    let solLamports = 0n; let solNote: string | undefined;
+    const target = solTargetLamports();
+    if (target > 0n) {
+      try {
+        const [theirs, ours] = await Promise.all([conn.getBalance(wallet, "confirmed"), conn.getBalance(key.publicKey, "confirmed")]);
+        const t = solTopUp(BigInt(theirs), BigInt(ours), target);
+        if (t.lamports > 0n) { tx.add(SystemProgram.transfer({ fromPubkey: key.publicKey, toPubkey: wallet, lamports: t.lamports })); solLamports = t.lamports; }
+        else if (t.skipped) solNote = "The faucet is low on SOL, so no SOL was sent this time.";
+      } catch { solNote = "SOL balances could not be read, so no SOL was sent this time."; }
+    }
     tx.feePayer = key.publicKey;
     built = true;
     const signature = await send(conn, tx, key);
-    return { ok: true, signature, amount: amount.toString() };
+    return { ok: true, signature, amount: amount.toString(), usdc: amount.toString(), solLamports: solLamports.toString(), ...(solNote ? { solNote } : {}) };
   } catch {
-    if (built) hold(wallet.toBase58(), 120_000, now); else release(wallet.toBase58()); // sent but not confirmed: it may have landed, so only a short wait before a retry
-    return { ok: false, status: 502, error: "the mint transaction failed; try again" };
+    if (built) hold(w, 120_000, now); else release(w); // sent but not confirmed: it may have landed, so only a short wait before a retry
+    return { ok: false, status: 502, error: "the faucet transaction failed; try again" };
   }
 }

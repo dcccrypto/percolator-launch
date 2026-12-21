@@ -7,6 +7,11 @@ import { isDevnetCluster, leanCluster } from "@/lib/engine/cluster";
 /** the faucet is a devnet feature: a build for any other cluster never asks the server, whatever the server says */
 const devnetBuild = (): boolean => { try { return isDevnetCluster(leanCluster()); } catch { return false; } };
 
+export function faucetOkMessage(j: { solLamports?: string; solNote?: string }): string {
+  let sol = 0n; try { sol = BigInt(j.solLamports ?? "0"); } catch { /* ignore */ }
+  if (sol > 0n) return `Test USDC sent, plus ${(Number(sol) / 1e9).toFixed(2)} SOL for fees.`;
+  return j.solNote ? `Test USDC sent. ${j.solNote}` : "Test USDC sent.";
+}
 const defaultFetch: typeof fetch = (...a) => fetch(...a);
 export function useLeanFaucet(wallet: string | null, mint: string | null, fetcher: typeof fetch = defaultFetch) {
   const [enabled, setEnabled] = useState(false);
@@ -23,8 +28,8 @@ export function useLeanFaucet(wallet: string | null, mint: string | null, fetche
     setBusy(true); setMsg(null);
     try {
       const r = await fetcher("/api/lean/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wallet, mint }) });
-      const j = (await r.json()) as { error?: string };
-      setMsg(r.ok ? "Test USDC sent." : j.error ?? "The faucet refused.");
+      const j = (await r.json()) as { error?: string; solLamports?: string; solNote?: string };
+      setMsg(r.ok ? faucetOkMessage(j) : j.error ?? "The faucet refused.");
     } catch { setMsg("The faucet could not be reached."); } finally { setBusy(false); }
   }, [wallet, mint, busy, fetcher]);
   return { enabled, busy, msg, claim };
