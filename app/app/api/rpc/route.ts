@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import bs58 from "bs58";
 import { getRpcEndpoint, getAllProgramIds, getConfig } from "@/lib/config";
-import { leanGpaPrograms } from "@/lib/engine/lean-gpa-programs";
+import { leanGpaPrograms, leanReadPolicy, isEmptyGpa } from "@/lib/engine/lean-gpa-programs";
 import { createHash, timingSafeEqual } from "crypto";
 import { getClientIp } from "@/lib/get-client-ip";
 import { createUpstashRateLimiter } from "@/lib/upstash-rate-limit";
@@ -234,6 +234,16 @@ const CACHEABLE_METHODS: Record<string, number> = {
   getSupply: 10_000,
   getRecentPrioritizationFees: 5_000,
 };
+
+/** Lean only (see leanReadPolicy): the last good answer of an eligible read, served when the upstream fails */
+const staleStore = new Map<string, { data: unknown; at: number }>();
+function staleAnswer(req: JsonRpcRequest, key: string): unknown | null {
+  const pol = leanReadPolicy(req); if (!pol) return null;
+  const e = staleStore.get(key);
+  if (!e || Date.now() - e.at > pol.staleMs) return null;
+  console.warn(`[/api/rpc] upstream failed for ${req.method}: serving the last good answer (${Math.round((Date.now() - e.at) / 1000)} s old)`);
+  return { ...(e.data as Record<string, unknown>), id: req.id };
+}
 
 /** Simple in-memory cache with TTL */
 const cache = new Map<string, { data: unknown; expiresAt: number }>();
@@ -538,7 +548,13 @@ async function processSingleRequest(
 
     // Cache successful responses
     if (ttl && !isMutating && !data.error) {
-      setCache(cacheKey, data, ttl);
+      const pol = leanReadPolicy(req);
+      const long = !!pol && !isEmptyGpa(data);
+      setCache(cacheKey, data, long ? pol!.ttlMs : ttl);
+      if (long) { if (staleStore.size >= 60) staleStore.delete(staleStore.keys().next().value as string); staleStore.set(cacheKey, { data, at: Date.now() }); }
+    } else if (data.error && !isMutating) {
+      const stale = staleAnswer(req, cacheKey);
+      if (stale) return stale;
     }
 
     return data;
@@ -551,6 +567,8 @@ async function processSingleRequest(
     // JSON-RPC error object carrying this item's id instead, so the rest of the
     // batch — and single-request callers — still get a well-formed response.
     console.error(`[/api/rpc] processSingleRequest failed for method ${method}:`, safeErrorText(err, upstreamsFor(networkOverride)));
+    const stale = !isMutating ? staleAnswer(req, cacheKey) : null;
+    if (stale) return stale;
     return upstreamFailureResult(err, req.id);
   } finally {
     inflightRequests.delete(cacheKey);

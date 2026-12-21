@@ -13,6 +13,7 @@ import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { Side } from "@/lib/engine/types";
 import { useAddons } from "@/hooks/lean/addons/useAddons";
 import { AddonsSection } from "@/components/lean/addons/AddonsSection";
+import { LeanHistory } from "@/components/lean/HistoryPanel";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -138,6 +139,8 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
               </table>
             )}
           </section>
+
+          <LeanHistory trader={wallet.publicKey?.toBase58() ?? null} />
 
           {adapter.capabilities.lpVault && data.vault && (
             <section data-testid="lean-vault" className={box}>
