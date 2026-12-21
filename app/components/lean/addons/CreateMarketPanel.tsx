@@ -9,7 +9,7 @@ import { FC, useEffect, useMemo, useState } from "react";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useLauncher } from "@/hooks/lean/addons/useLauncher";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { DEFAULT_LAUNCH, feeSplit, validateLaunch, feedHealth, formatAge, freshestFeedSymbol, RELAY_MAX_FEED_AGE_SECS, type LaunchInputs } from "@/lib/engine/addons/launcher";
+import { DEFAULT_LAUNCH, maxOiFromNotional, feeSplit, validateLaunch, feedHealth, formatAge, freshestFeedSymbol, RELAY_MAX_FEED_AGE_SECS, type LaunchInputs } from "@/lib/engine/addons/launcher";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { LauncherMarketsTable } from "./LauncherMarketsTable";
 
@@ -37,7 +37,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
   const priceText = price ?? (mark !== undefined ? formatUnits(mark, 6, 2) : "");
   const inputs: Partial<LaunchInputs> = {
     feed, oracleClass: klass, initPrice: parseUnits(priceText, 6) ?? undefined, imBps: parseBps(f.im) ?? undefined, mmBps: parseBps(f.mm) ?? undefined, liqFeeBps: parseBps(f.liq) ?? undefined,
-    tradeFeeBps: parseBps(f.fee) ?? undefined, maxMoveBps: parseBps(f.move) ?? undefined, maxOi: parseUnits(f.oi, 6) ?? undefined,
+    tradeFeeBps: parseBps(f.fee) ?? undefined, maxMoveBps: parseBps(f.move) ?? undefined, maxOi: maxOiFromNotional(parseUnits(f.oi, 6), parseUnits(priceText, 6)), // the field is USDC notional; Core wants base units at the starting price
     maxStaleness: /^\d+$/.test(f.age) ? (BigInt(f.age) * 5n) / 2n : 0n, minMm: parseUnits(f.minMm, 6) ?? undefined, // max age: about 2.5 slots per second
   };
   const problems = L.cfg ? validateLaunch(inputs, L.cfg, L.gate ?? null) : ["Loading the launcher…"];
@@ -74,7 +74,9 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
             </label>
           )}
           <label>Starting price (USDC)<input data-testid="launcher-price" className={input} inputMode="decimal" value={priceText} onChange={(e) => setPrice(e.target.value)} /></label>
-          <label>Open interest cap (USDC)<input data-testid="launcher-oi" className={input} inputMode="decimal" value={f.oi} onChange={set("oi")} /></label>
+          <label>Open interest cap (USDC)<input data-testid="launcher-oi" className={input} inputMode="decimal" value={f.oi} onChange={set("oi")} />
+            {inputs.maxOi !== undefined && feed && <span data-testid="launcher-oi-base" className="mt-1 block text-[12px] text-[var(--text-muted)]">= {formatUnits(inputs.maxOi, 6, 6)} {feed.symbol} at the starting price</span>}
+          </label>
           <label>Initial margin (%)<input data-testid="launcher-im" className={input} inputMode="decimal" value={f.im} onChange={set("im")} /></label>
           <label>Maintenance margin (%)<input data-testid="launcher-mm" className={input} inputMode="decimal" value={f.mm} onChange={set("mm")} /></label>
           <label>Liquidation fee (%)<input data-testid="launcher-liq" className={input} inputMode="decimal" value={f.liq} onChange={set("liq")} /></label>

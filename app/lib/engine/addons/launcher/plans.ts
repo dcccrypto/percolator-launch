@@ -30,8 +30,20 @@ export interface LaunchInputs {
   oracleClass?: 0 | 1;
 }
 /** launcher-e2e.ts `params` with a staleness inside CANON_MARK (300..1500 slots) */
+/** Core Layout MAX_OI (POS_SCALE units). */
+export const CORE_MAX_OI = 10_000_000_000_000n;
 export const DEFAULT_LAUNCH = { imBps: 1000n, mmBps: 500n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 50n, maxOi: 10_000_000_000n, maxStaleness: 600n, minMm: 1000n } as const;
 /** canonical adapter terms (CANON): source age <= 60 s, confidence in [50, 200] bps */
+/**
+ * The launcher's `maxOi` is a BASE-asset quantity in POS_SCALE (1e6) units: Core checks `oi <= maxOi` and derives the market's notional
+ * as maxOi * price / POS_SCALE. A cap typed as USDC must be converted at the starting price, rounded DOWN so the notional never
+ * exceeds what the creator typed. undefined when either input is missing or the price is 0.
+ */
+export function maxOiFromNotional(notionalAtoms: bigint | null | undefined, initPrice: bigint | null | undefined): bigint | undefined {
+  if (notionalAtoms == null || initPrice == null || initPrice <= 0n || notionalAtoms < 0n) return undefined;
+  return (notionalAtoms * 1_000_000n) / initPrice;
+}
+
 export const ADAPTER_DEFAULTS = { maxFeedAge: L.CANON.maxAgeSecs, maxConfBps: L.CANON.minConfBps, fundingBpsPerStep: 0n } as const;
 /** launcher-relay-e2e.ts: deadband 1 bps, base 0, cap 1% per 8 h; packed as base | dead<<16 | cap<<32 */
 export const RELAY_FUNDING_CFG = 0n | (100n << 16n) | (100n << 32n);
@@ -61,7 +73,7 @@ export function gateRefusal(g: GateEnv | null, i?: Partial<LaunchInputs>): strin
   const c = g.gateCfg.caps, p = g.permitData;
   if (c.maxMarketsPerCreator > 0n && p.marketsLaunched >= c.maxMarketsPerCreator) return `BetaGate allows ${c.maxMarketsPerCreator} market(s) per creator and this wallet has launched ${p.marketsLaunched}.`;
   if (i) {
-    if (i.maxOi !== undefined && c.maxOiCap > 0n && i.maxOi > c.maxOiCap) return "The open interest cap is above what BetaGate allows in this beta.";
+    if (i.maxOi !== undefined && c.maxOiCap > 0n && i.maxOi > c.maxOiCap) return `The open interest cap is above what BetaGate allows in this beta (${Number(c.maxOiCap) / 1e6} units of the asset at most; yours is ${Number(i.maxOi) / 1e6}).`;
     if (i.imBps !== undefined && i.imBps < c.minImBps) return "The initial margin is below what BetaGate requires in this beta.";
     if (i.maxMoveBps !== undefined && c.maxMoveBpsCap > 0n && i.maxMoveBps > c.maxMoveBpsCap) return "The max price move is above what BetaGate allows in this beta.";
     if (i.maxStaleness !== undefined && c.maxStalenessCap > 0n && i.maxStaleness > c.maxStalenessCap) return "The price max age is above what BetaGate allows in this beta.";
@@ -75,7 +87,9 @@ export function validateLaunch(i: Partial<LaunchInputs>, cfg: Pick<LauncherCfg, 
   const e: string[] = [];
   const pos = (v: bigint | undefined, n: string) => { if (v === undefined || v <= 0n) e.push(`${n} must be above zero`); };
   if (!i.feed) e.push("Pick a price feed");
-  pos(i.initPrice, "Starting price"); pos(i.maxOi, "Open interest cap"); pos(i.maxStaleness, "Price max age");
+  pos(i.initPrice, "Starting price"); pos(i.maxOi, "Open interest cap");
+  // Core refuses a cap above MAX_OI (1e13 = 10M units) after the wallet prompt; with the cap now derived from the price a very cheap feed can reach it
+  if (i.maxOi !== undefined && i.maxOi > CORE_MAX_OI) e.push("Open interest cap is above what the market can hold (10,000,000 units of the asset); lower the cap or raise the starting price"); pos(i.maxStaleness, "Price max age");
   for (const [k, n] of [["imBps", "Initial margin"], ["mmBps", "Maintenance margin"], ["maxMoveBps", "Max price move"]] as const) pos(i[k], n);
   for (const [k, n] of [["imBps", "Initial margin"], ["mmBps", "Maintenance margin"], ["liqFeeBps", "Liquidation fee"], ["tradeFeeBps", "Trading fee"], ["maxMoveBps", "Max price move"]] as const) {
     const v = i[k]; if (v !== undefined && v > 10_000n) e.push(`${n} cannot exceed 100%`);
