@@ -12,6 +12,7 @@ import {
   LeanClient, parseMarket, pvDepositMint, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
   type LeanProgramKind, type LeanDeployment, type Market, type Portfolio, type Leg, type MktState,
 } from "@percolator/lean";
+import { sharedRead } from "./poll";
 import {
   EngineUnsupportedError,
   type CloseArgs, type EngineAccount, type EngineAdapter, type EngineCapabilities, type EngineInfo, type EngineMarket,
@@ -147,7 +148,9 @@ export class LeanAdapter implements EngineAdapter {
       } catch { /* closed / replaced / not a portfolio any more: fall through to a scan */ }
     }
     // 2. discovery: every portfolio of this Dex owned by `owner` (getProgramAccounts with memcmp filters)
-    const rows = await this.client.findPortfolios({ owner });
+    // A wallet with no account yet is scanned for on every poll (marks every 10 s, limits every 30 s): an EMPTY answer is shared for 30 s (a create or any send clears it via
+    // invalidateReads, and the created address is remembered as a hint). A non-empty answer is not cached: it sets the hint, so later reads are plain account reads.
+    const rows = await sharedRead(`owner-scan:${this.deployment.dex.toBase58()}:${owner.toBase58()}`, 30_000, () => this.client.findPortfolios({ owner }), (r) => r.length === 0);
     if (!rows.length) return null;
     // deterministic pick: the richest portfolio (the app creates exactly one per wallet; an older empty one must not shadow it)
     const best = rows.reduce((a, b) => (b.data.capital > a.data.capital || (b.data.capital === a.data.capital && b.data.legs.length > a.data.legs.length) ? b : a));

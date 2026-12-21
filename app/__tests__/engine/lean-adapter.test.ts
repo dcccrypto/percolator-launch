@@ -56,6 +56,20 @@ describe("LeanAdapter (fixture-backed)", () => {
     expect(await adapter.findAccount(Keypair.generate().publicKey)).toBeNull();
     await expect(adapter.getAccount(deployment.dex)).rejects.toThrow(/Portfolio: bad size/);
   });
+  it("findAccount: a wallet with no account is scanned for once in 30 s, and again after invalidateReads (a send)", async () => {
+    const { LeanAdapter, memoryHints } = await import("@/lib/engine/lean");
+    const { invalidateReads } = await import("@/lib/engine/poll");
+    const { Keypair } = await import("@solana/web3.js");
+    const a = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment, memoryHints());
+    let scans = 0; const real = a.client.findPortfolios.bind(a.client);
+    a.client.findPortfolios = (async (o: Parameters<typeof real>[0]) => { scans++; return real(o); }) as typeof real;
+    const stranger = Keypair.generate().publicKey;
+    for (let i = 0; i < 5; i++) expect(await a.findAccount(stranger)).toBeNull();
+    expect(scans).toBe(1);
+    invalidateReads();
+    expect(await a.findAccount(stranger)).toBeNull();
+    expect(scans).toBe(2);
+  });
   it("findAccount: a remembered address is read directly (no owner scan); a wrong or stale hint falls back to the scan and re-learns", async () => {
     const { memoryHints, LeanAdapter } = await import("@/lib/engine/lean");
     const { Keypair } = await import("@solana/web3.js");

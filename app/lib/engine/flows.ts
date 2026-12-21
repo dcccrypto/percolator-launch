@@ -7,6 +7,7 @@ import type { Connection, PublicKey } from "@solana/web3.js";
 import type { WalletLike } from "@/lib/tx";
 import type { EngineAccount, EngineAdapter, EnginePlan, Side } from "./types";
 import { sendWithRetry, sendPlan } from "./send";
+import { invalidateReads } from "./poll";
 
 export const POS_SCALE = 1_000_000n;
 
@@ -43,6 +44,7 @@ export interface DepositResult { account: PublicKey; signature: string; created:
 export async function depositFlow(d: FlowDeps, amount: bigint): Promise<DepositResult> {
   if (amount <= 0n) throw new Error("deposit amount must be > 0");
   const owner = d.wallet.publicKey;
+  invalidateReads(); // an action: look for the account afresh, a shared "no account" answer (30 s) must not make this create a second one
   const existing = await d.adapter.findAccount(owner);
   const source = await d.adapter.quoteTokenAccount(owner);
   if (existing) {
