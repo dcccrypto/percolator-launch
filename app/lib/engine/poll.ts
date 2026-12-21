@@ -63,6 +63,7 @@ export function dedupeConnection<T extends object>(conn: T, windowMs = 2_000): T
       if (typeof v !== "function") return v;
       if (typeof prop !== "string" || !DEDUPED.has(prop)) return v.bind(t);
       return (...args: unknown[]) => {
+        if (prop === "getMultipleAccountsInfo" && Array.isArray(args[0]) && args[0].length === 0) return Promise.resolve([]); // nothing to read: not a request (measured ~10 a minute on an idle page)
         const key = `${prop}:${argKey(args)}`, now = Date.now(), hit = memo.get(key);
         if (hit && hit.epoch === epoch && now - hit.at < windowMs) return hit.p;
         const e: Entry<unknown> = { at: now, epoch, p: undefined as unknown as Promise<unknown> };

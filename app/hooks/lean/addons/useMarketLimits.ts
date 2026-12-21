@@ -1,7 +1,7 @@
 "use client";
 
 /** Market limits (funding + leverage): reads for every market that has a relay or a risk cfg, plus the permissionless keeper-style actions. */
-import { LEAN_MARK_POLL_MS, LEAN_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
+import { LEAN_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
 import { useCallback, useRef, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -33,8 +33,11 @@ export interface MarketLimitsData {
   enableTrading: (a: EnableArgs) => Promise<void>;
 }
 
-/** one cycle is a handful of requests (batched, see views/batch.ts); at 15 s an idle page stays far below the proxy's 600 requests/min per IP. Hidden tabs do not poll (SWR default), and showing the tab reads at once. */
-export const MARKET_LIMITS_POLL_MS = LEAN_MARK_POLL_MS;
+/**
+ * One cycle reads every listed market (batched, see views/batch.ts: a getSlot and up to 100 accounts per request). The wallet's own marks and position are polled separately every
+ * 10 s (useLeanData), so this panel, which shows every market's funding input and limits, can be slower: 30 s. Hidden tabs do not poll (SWR default), and showing the tab reads at once.
+ */
+export const MARKET_LIMITS_POLL_MS = 30_000;
 
 export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS): MarketLimitsData {
   const wallet = useWalletCompat();
