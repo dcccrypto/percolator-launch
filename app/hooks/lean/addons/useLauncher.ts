@@ -2,13 +2,13 @@
 
 /** Launcher bindings: the launcher's markets + the creator's feed choices (SWR) and the launch action (busy / status / error, resumable). */
 import { LEAN_ONCE_OPTS, LEAN_SLOW_POLL_MS, LEAN_SLOW_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { staleFeedLaunchLine } from "@/lib/engine/addons/launcher/flows";
-import { launchMarketFlow, launchEnv, browserLaunchStore, loadLaunches, type LaunchStore, listKnownFeeds, listLauncherMarkets, readFeedPriceE6, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv } from "@/lib/engine/addons/launcher";
+import { launchMarketFlow, launchEnv, browserLaunchStore, loadLaunches, type LaunchStore, listKnownFeeds, listLauncherMarkets, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv } from "@/lib/engine/addons/launcher";
 import { errorCodeOf, EngineRefusal } from "@/lib/engine/send";
 
 let shared: LaunchStore | null = null;
@@ -22,6 +22,8 @@ export interface LauncherData {
   gate: GateEnv | null | undefined;
   /** live price of each pickable feed, by symbol (default starting price for a launch on that feed: the mark must start on the feed) */
   marks: Record<string, bigint> | undefined;
+  /** publish time (unix seconds) of each pickable feed, by symbol; null = not readable */
+  publishTimes: Record<string, number | null> | undefined;
   refresh: () => Promise<void>;
   error: string | null;
 }
@@ -32,6 +34,9 @@ export interface LauncherActions {
   /** a launch that landed its first step but not all of them: `resume()` finishes it with the same accounts */
   pending: LaunchSession | null;
   last: LaunchResult | null;
+  /** set while a launch step refused for a stale price feed is being retried by itself */
+  waiting: StaleWait | null;
+  cancelWait: () => void;
   launch: (inputs: LaunchInputs) => Promise<LaunchResult | null>;
   resume: () => Promise<LaunchResult | null>;
 }
@@ -44,18 +49,31 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const feeds = useSWR(key ? ["launcher-feeds", key] : null, async () => listKnownFeeds(ctx!), LEAN_ONCE_OPTS);
   const env = useSWR(key ? ["launcher-env", key, wallet.publicKey?.toBase58() ?? null] : null, () => launchEnv(ctx!, wallet.publicKey), LEAN_ONCE_OPTS);
   const cfg = { data: env.data?.cfg, error: env.error, mutate: env.mutate };
-  const marks = useSWR(key ? ["launcher-marks", key] : null, async () => {
-    const out: Record<string, bigint> = {};
-    for (const f of listKnownFeeds(ctx!)) { const p = await readFeedPriceE6(ctx!, f.feed).catch(() => null); if (p !== null) out[f.symbol] = p; }
+  const states = useSWR(key ? ["launcher-marks", key] : null, async () => {
+    const out: Record<string, { price: bigint | null; publishTime: number | null }> = {};
+    for (const f of listKnownFeeds(ctx!)) out[f.symbol] = await readFeedState(ctx!, f.feed).catch(() => ({ price: null, publishTime: null }));
     return out;
   }, opts);
+  const marks = useMemo(() => {
+    if (!states.data) return undefined;
+    const out: Record<string, bigint> = {};
+    for (const [sym, v] of Object.entries(states.data)) if (v.price !== null) out[sym] = v.price;
+    return out;
+  }, [states.data]);
+  const publishTimes = useMemo(() => states.data && Object.fromEntries(Object.entries(states.data).map(([k, v]) => [k, v.publishTime])), [states.data]);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<LaunchSession | null>(null);
   const [last, setLast] = useState<LaunchResult | null>(null);
+  const [waiting, setWaiting] = useState<StaleWait | null>(null);
   const inflight = useRef(false);
+  const cancelled = useRef(false);
+  const wake = useRef<(() => void) | null>(null);
+  const cancelWait = useCallback(() => { cancelled.current = true; wake.current?.(); }, []);
   void owner;
+  // leaving the page stops a pending retry: it must not open a wallet prompt on a page the user has left
+  useEffect(() => () => { cancelled.current = true; wake.current?.(); }, []);
   // an unfinished launch from before a reload (stored by launchMarketFlow): offer to finish it
   const cfgKey = ctx?.dep.launcher?.cfg;
   useEffect(() => {
@@ -64,17 +82,22 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     if (found.length) setPending((p) => p ?? found[0]);
   }, [cfgKey, wallet.publicKey, store]);
 
-  const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), feeds.mutate(), cfg.mutate(), marks.mutate()]); }, [markets, feeds, cfg, marks]);
+  const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), feeds.mutate(), cfg.mutate(), states.mutate()]); }, [markets, feeds, cfg, states]);
 
   const run = useCallback(async (inputs: LaunchInputs, resume?: LaunchSession): Promise<LaunchResult | null> => {
     if (inflight.current) return null;
     if (!ctx?.dep.launcher || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return null; }
-    inflight.current = true; setBusy(true); setError(null);
+    inflight.current = true; cancelled.current = false; setBusy(true); setError(null);
     const session = resume;
     try {
       const deps = { ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus };
       // keep the session across failures: the first step that lands makes it resumable
-      const r = await launchMarketFlow(deps, inputs, session ?? undefined, store);
+      // a step refused for a stale feed (before any wallet prompt) is retried by itself every few seconds, up to 3 min, until cancelled
+      const r = await retryOnStaleFeed((s) => launchMarketFlow(deps, inputs, s, store), session ?? undefined, {
+        cancelled: () => cancelled.current,
+        sleep: (ms) => new Promise<void>((res) => { const t = setTimeout(res, ms); wake.current = () => { clearTimeout(t); res(); }; }),
+        onWait: (w) => { setWaiting(w); if (w) setStatus(null); },
+      });
       setPending(null); setLast(r); setStatus("Market launched and verified.");
       return r;
     } catch (e) {
@@ -88,9 +111,9 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   }, [ctx, wallet, refresh, store]);
 
   return {
-    markets: markets.data, feeds: feeds.data, cfg: cfg.data, gate: env.data ? env.data.gate : undefined, marks: marks.data, refresh,
+    markets: markets.data, feeds: feeds.data, cfg: cfg.data, gate: env.data ? env.data.gate : undefined, marks, publishTimes, refresh,
     error: error ?? ((markets.error ?? feeds.error ?? cfg.error) ? String(markets.error ?? feeds.error ?? cfg.error) : null),
-    busy, status, pending, last,
+    busy, status, pending, last, waiting, cancelWait,
     launch: (inputs) => run(inputs),
     resume: () => (pending ? run(pending.inputs, pending) : Promise.resolve(null)),
   };

@@ -87,7 +87,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
           <section data-testid="lean-account" className={box}>
             <h2 className="mb-2 font-medium">Your account</h2>
             <dl className="grid grid-cols-2 gap-1 text-[13px] md:grid-cols-4">
-              <div><dt className="text-[var(--text-muted)]">Wallet balance</dt><dd data-testid="lean-wallet-balance">${usd(data.tokenBalance)}</dd></div>
+              <div><dt className="text-[var(--text-muted)]">Wallet balance</dt><dd data-testid="lean-wallet-balance">{data.tokenBalance == null ? (wallet.publicKey ? "…" : "$-") : `$${usd(data.tokenBalance)}`}</dd></div>
               <div><dt className="text-[var(--text-muted)]">Collateral</dt><dd data-testid="lean-capital">{data.account === undefined ? "…" : data.account ? `$${usd(data.account.capital, 6)}` : "no account yet"}</dd></div>
               <div><dt className="text-[var(--text-muted)]">Equity</dt><dd data-testid="lean-equity">{data.account ? `$${usd(data.account.equity, 6)}` : "-"}</dd></div>
               <div><dt className="text-[var(--text-muted)]">Maintenance margin</dt><dd data-testid="lean-mm">{data.account ? `$${usd(data.account.totalMaintenanceMargin, 6)}` : "-"}</dd></div>

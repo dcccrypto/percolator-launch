@@ -15,6 +15,30 @@ export const staleFeedLaunchLine = (e: unknown): string | null =>
     ? "The price feed has not updated in the last 60 seconds, so this step was refused and nothing was changed. The feed updates on its own: press Finish launch again in a minute."
     : null;
 
+export const STALE_RETRY_MS = 5_000;
+export const STALE_RETRY_MAX_MS = 180_000;
+export interface StaleWait { attempt: number; nextAt: number; giveUpAt: number }
+/**
+ * Run a launch step; when it is refused for a stale feed (300; the refusal comes from the simulation, before any wallet prompt) wait `intervalMs`
+ * and run it again with the session the failed run returned, until `maxMs` is used up or `cancelled()`. Any other error, and the last stale one, is thrown.
+ */
+export async function retryOnStaleFeed<T>(run: (s: LaunchSession | undefined) => Promise<T>, first: LaunchSession | undefined, o: {
+  sleep: (ms: number) => Promise<void>; cancelled: () => boolean; onWait?: (w: StaleWait | null) => void; intervalMs?: number; maxMs?: number; now?: () => number;
+}): Promise<T> {
+  const interval = o.intervalMs ?? STALE_RETRY_MS, max = o.maxMs ?? STALE_RETRY_MAX_MS, now = o.now ?? Date.now, start = now();
+  let s = first, n = 0;
+  for (;;) {
+    try { const r = await run(s); o.onWait?.(null); return r; } catch (e) {
+      if (staleFeedLaunchLine(e) === null || o.cancelled() || now() - start + interval > max) { o.onWait?.(null); throw e; }
+      s = (e as { session?: LaunchSession }).session ?? s; n++;
+      const t = now(); o.onWait?.({ attempt: n, nextAt: t + interval, giveUpAt: start + max });
+      await o.sleep(interval);
+      o.onWait?.(null); // the retry itself is running now (simulation, then the wallet prompt): not "waiting" any more
+      if (o.cancelled()) throw e;
+    }
+  }
+}
+
 /** the system program refusing to create an account whose address already holds lamports (someone sent funds to it): "Allocate: account Address { .. } already in use" / custom error 0 */
 export function isAddressInUse(e: unknown): boolean {
   for (let o: unknown = e, i = 0; o && i < 6; i++, o = (o as { cause?: unknown }).cause) {
