@@ -13,5 +13,7 @@ describe("friendlyRpcError", () => {
   it("leaves every other message alone", () => {
     expect(friendlyRpcError(new Error("Only the market's creator can enable trading"))).toBe("Only the market's creator can enable trading");
     expect(friendlyRpcError("custom program error: 0x12")).toBe("custom program error: 0x12");
+    // a bare 429 (an amount, a decimal, a code) or the words "rate limit" about a market parameter are not a network error
+    for (const m of ["Insufficient funds: need 1.429 USDC", "Deposit of 429 USDC exceeds the cap", "custom program error: 429", "The funding rate limit for this market is 0.5%", "Order 4290 too large"]) expect(friendlyRpcError(new Error(m))).toBe(m);
   });
 });
