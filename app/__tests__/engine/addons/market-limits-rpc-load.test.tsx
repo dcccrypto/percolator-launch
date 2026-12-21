@@ -42,7 +42,8 @@ const acct = (tag: string, size = 464) => { const b = Buffer.alloc(size); b.writ
 type Row = { key: PublicKey; info: ReturnType<typeof acct>; program?: PublicKey; size?: number };
 const rows: Row[] = [];
 const byKey = new Map<string, Row>();
-const add = (tag: string, size = 464, program?: PublicKey, obj?: unknown) => { const key = k(); const r = { key, info: acct(tag, size), program, size }; rows.push(r); byKey.set(key.toBase58(), r); store.objs.set(tag, obj); return key; };
+// owner = the program that owns the account (a risk cfg the deployment lists must be owned by the RiskController)
+const add = (tag: string, size = 464, program?: PublicKey, obj?: unknown) => { const key = k(); const r = { key, info: { ...acct(tag, size), owner: program ?? progs.percolator }, program, size }; rows.push(r); byKey.set(key.toBase58(), r); store.objs.set(tag, obj); return key; };
 const cfgBase = { bump: 255, venueMode: 0, attMaxTier: 1, version: 6, percolator: progs.percolator, dex: progs.dex, riskAuth: wallet, lpAuth: wallet, riskKey: wallet, marketId: 1n, lambdaBps: 10_000n, kinkBps: 5_000n, utilMaxBps: 200n, spreadBps: 20n, lLaunch: 200n, lTier: 1000n, thr: [5_000_000_000n, 20_000_000_000n, 100_000_000_000n], lev: [300n, 600n, 1000n], epochSlots: 12n, minAgeSlots: 0n, t0Slot: 100n, ceilX100: 200n, ceilSlot: 100n, badDebtSeen: 0n, badDebtSlot: 0n, repLCap: 0n, repNMult: 0n, repDepth: 0n, repSlot: 0n, reportTtl: 216_000n, nFloorAtoms: 200_000_000n, rcLong: 0n, rcShort: 0n, lastTarget: 200n, padBps: 2000n, rxHeldL: 0n, rxHeldS: 0n };
 const relayBase = { mode: 1, version: 3, fundCarry: 0n, carrySign: 0, halt: 0, multBps: 10_000n, minFundDt: 0n, cumFundE6: 0n, crankCount: 5n, lastPushSlot: 0n };
 const build = (n: number) => {
@@ -82,11 +83,13 @@ const lean = {
   getMarkets: async () => { for (let i = 0; i < ADAPTER_REQS.getMarkets; i++) hit("adapter.getMarkets"); return []; },
   findAccount: async () => { for (let i = 0; i < ADAPTER_REQS.findAccount; i++) hit("adapter.findAccount"); return { address: takerPfl, positions: [] }; },
 };
-const ctx = { conn, lean, dep: { feedRelay: progs.relay, risk: { program: progs.rc }, launcher: { program: progs.launcher, cfg: progs.launcherCfg } } } as unknown as AddonsContext;
+const ctx = { conn, lean, dep: { feedRelay: progs.relay, risk: { program: progs.rc, cfgs: [] as PublicKey[] }, launcher: { program: progs.launcher, cfg: progs.launcherCfg } } } as unknown as AddonsContext;
 const swr = ({ children }: { children: React.ReactNode }) => React.createElement(SWRConfig, { value: { provider: () => new Map(), dedupingInterval: 0 } }, children);
 const setHidden = (h: boolean) => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (h ? "hidden" : "visible") }); Object.defineProperty(document, "hidden", { configurable: true, get: () => h }); document.dispatchEvent(new Event("visibilitychange")); };
 
-beforeEach(() => { invalidateReads(); build(5); vi.useFakeTimers(); for (const m of Object.keys(hits)) delete hits[m]; setHidden(false); });
+// audit B-1: these markets have no launcher record, so the deployment must list their cfgs for them to be used
+const listCfgs = () => { (ctx.dep as unknown as { risk: { cfgs: PublicKey[] } }).risk.cfgs = rows.filter((r) => r.program?.equals(progs.rc)).map((r) => r.key); };
+beforeEach(() => { invalidateReads(); build(5); listCfgs(); vi.useFakeTimers(); for (const m of Object.keys(hits)) delete hits[m]; setHidden(false); });
 afterEach(() => { cleanup(); vi.useRealTimers(); setHidden(false); });
 
 describe("idle /lean page: RPC requests per minute of the Market limits poll (5 markets, wallet connected)", () => {
@@ -136,7 +139,7 @@ describe("idle /lean page: RPC requests per minute of the Market limits poll (5 
     console.info(`RPC LOAD one cycle, ${N} markets: ${one}`, JSON.stringify(hits));
     expect(one).toBeLessThanOrEqual(ADAPTER_REQS.getMarkets + ADAPTER_REQS.findAccount + 6);
     // 20 markets cost the same requests (the 100-key batch holds them): the market count does not scale the load
-    cleanup(); for (const m of Object.keys(hits)) delete hits[m]; invalidateReads(); build(20);
+    cleanup(); for (const m of Object.keys(hits)) delete hits[m]; invalidateReads(); build(20); listCfgs();
     renderHook(() => useMarketLimits(ctx, wallet, 1_000_000), { wrapper: swr });
     await vi.advanceTimersByTimeAsync(1_000);
     console.info(`RPC LOAD one cycle, 20 markets: ${total()}`, JSON.stringify(hits));

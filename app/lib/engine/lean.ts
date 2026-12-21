@@ -9,7 +9,7 @@
 import { Keypair, PublicKey, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import {
-  LeanClient, IX, parseMarket, pvDepositMint, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
+  LeanClient, IX, legCloseCapU64, parseMarket, pvDepositMint, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
   type LeanProgramKind, type LeanDeployment, type Market, type Portfolio, type Leg, type MktState,
 } from "@percolator/lean";
 import { sharedRead } from "./poll";
@@ -28,16 +28,8 @@ export function logsOf(e: unknown): string[] | null {
   return null;
 }
 
-/**
- * Core `legCloseCapU64` (Kernels.lean a653dcf): the EFFECTIVE quantity a NETTED trade can close of one leg. A NETTED trade closes
- * min(qty, this) and opens the surplus as a FRESH opposite position, so a close must never send more (audit A-1).
- */
-export function legCloseCapU64(rawBasis: bigint, oiSide: bigint, rawSide: bigint): bigint {
-  if (rawBasis === 0n || oiSide === 0n || rawSide === 0n) return 0n;
-  if (oiSide === rawSide) return rawBasis < oiSide ? rawBasis : oiSide;
-  const q = (rawBasis * oiSide) / rawSide;
-  return q < oiSide ? q : oiSide;
-}
+// the effective close cap of one leg (Core `legCloseCapU64`, audit A-1): the SDK's own function, so the app and the SDK cannot drift apart
+export { legCloseCapU64 };
 
 /** the limit price a built TradeWithMatcher (Core op 23) carries: data = [op, legs, mode, takerIsLong, qty u64 @4, limitPrice u64 @12]; undefined when the last instruction is not one */
 export function tradeLimitOf(ixs: TransactionInstruction[]): bigint | undefined {

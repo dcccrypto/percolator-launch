@@ -118,11 +118,15 @@ describe("the Market limits read selects the creator's risk cfg", () => {
     expect(it0.trading?.stage).toBe("no-risk");
     expect(it0.riskCfgWarning).toMatch(/not the creator's one/);
   });
-  it("a market that is not a launcher market keeps its one cfg (nothing to check it against), without a warning", async () => {
+  it("a market with no launcher record: its one cfg is NOT used unless the deployment lists it (audit B-1), and then without a warning", async () => {
     const only = addCfg(P.mallory, 5n);
-    const it0 = await itemOf();
-    expect(it0.riskCfg?.equals(only)).toBe(true);
-    expect(it0.riskCfgWarning).toBeNull();
+    const un = await surveyMarketRiskCfgs(ctx(), W.market);
+    expect(un.selected).toBeNull();
+    expect(un.status).toBe("untrusted");
+    const c = ctx();
+    (c.dep as { risk: { cfgs?: PublicKey[] } }).risk.cfgs = [only];
+    const listed = await surveyMarketRiskCfgs(c, W.market);
+    expect(listed.selected?.address.equals(only)).toBe(true);
   });
 });
 
