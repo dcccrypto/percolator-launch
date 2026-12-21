@@ -11,6 +11,7 @@ import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { useLeanAdapter, useLeanData, useLeanActions } from "@/hooks/lean/useLeanEngine";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { Side } from "@/lib/engine/types";
+import { useLeanFaucet } from "@/hooks/lean/useLeanFaucet";
 import { useAddons } from "@/hooks/lean/addons/useAddons";
 import { AddonsSection } from "@/components/lean/addons/AddonsSection";
 import { LeanHistory } from "@/components/lean/HistoryPanel";
@@ -25,6 +26,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
   const data = useLeanData(adapter, connection, wallet.publicKey);
   const act = useLeanActions(adapter, connection, data.refresh);
   const addons = useAddons(adapter, connection, addonsManifest);
+  const faucet = useLeanFaucet(wallet.publicKey?.toBase58() ?? null, info?.quoteMint.toBase58() ?? null);
   const dec = info?.quoteDecimals ?? 6;
   const usd = (v: bigint | null | undefined, f = 2) => (v == null ? "-" : formatUnits(v, dec, f));
 
@@ -90,6 +92,12 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
               <div><dt className="text-[var(--text-muted)]">Equity</dt><dd data-testid="lean-equity">{data.account ? `$${usd(data.account.equity, 6)}` : "-"}</dd></div>
               <div><dt className="text-[var(--text-muted)]">Maintenance margin</dt><dd data-testid="lean-mm">{data.account ? `$${usd(data.account.totalMaintenanceMargin, 6)}` : "-"}</dd></div>
             </dl>
+            {faucet.enabled && connected && (
+              <div className="mt-2 flex items-center gap-2">
+                <button data-testid="lean-faucet" className={btn} disabled={faucet.busy} onClick={() => faucet.claim().then(() => data.refresh())}>Get test USDC</button>
+                {faucet.msg && <span data-testid="lean-faucet-msg" className="text-[13px]">{faucet.msg}</span>}
+              </div>
+            )}
             <div className="mt-3 flex flex-wrap gap-2">
               <input data-testid="lean-deposit-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="USDC" value={depositText} onChange={(e) => setDepositText(e.target.value)} />
               <button data-testid="lean-deposit-submit" className={btn} disabled={busy || data.account === undefined || !deposit || deposit <= 0n} onClick={() => deposit && act.deposit(deposit).then(() => setDepositText(""))}>
