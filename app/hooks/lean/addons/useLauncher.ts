@@ -1,7 +1,7 @@
 "use client";
 
 /** Launcher bindings: the launcher's markets + the creator's feed choices (SWR) and the launch action (busy / status / error, resumable). */
-import { LEAN_SLOW_POLL_MS, LEAN_SLOW_POLL_OPTS } from "@/lib/engine/poll";
+import { LEAN_ONCE_OPTS, LEAN_SLOW_POLL_MS, LEAN_SLOW_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
 import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -41,8 +41,8 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const key = ctx?.dep.launcher ? ctx.dep.launcher.cfg.toBase58() : null;
   const markets = useSWR(key ? ["launcher-markets", key] : null, () => listLauncherMarkets(ctx!), opts);
   const wallet = useWalletCompat();
-  const feeds = useSWR(key ? ["launcher-feeds", key] : null, async () => listKnownFeeds(ctx!), { revalidateOnFocus: false });
-  const env = useSWR(key ? ["launcher-env", key, wallet.publicKey?.toBase58() ?? null] : null, () => launchEnv(ctx!, wallet.publicKey), { revalidateOnFocus: false });
+  const feeds = useSWR(key ? ["launcher-feeds", key] : null, async () => listKnownFeeds(ctx!), LEAN_ONCE_OPTS);
+  const env = useSWR(key ? ["launcher-env", key, wallet.publicKey?.toBase58() ?? null] : null, () => launchEnv(ctx!, wallet.publicKey), LEAN_ONCE_OPTS);
   const cfg = { data: env.data?.cfg, error: env.error, mutate: env.mutate };
   const marks = useSWR(key ? ["launcher-marks", key] : null, async () => {
     const out: Record<string, bigint> = {};
@@ -64,7 +64,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     if (found.length) setPending((p) => p ?? found[0]);
   }, [cfgKey, wallet.publicKey, store]);
 
-  const refresh = useCallback(async () => { await Promise.all([markets.mutate(), feeds.mutate(), cfg.mutate(), marks.mutate()]); }, [markets, feeds, cfg, marks]);
+  const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), feeds.mutate(), cfg.mutate(), marks.mutate()]); }, [markets, feeds, cfg, marks]);
 
   const run = useCallback(async (inputs: LaunchInputs, resume?: LaunchSession): Promise<LaunchResult | null> => {
     if (inflight.current) return null;

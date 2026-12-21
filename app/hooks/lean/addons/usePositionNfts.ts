@@ -1,5 +1,5 @@
 "use client";
-import { LEAN_SLOW_POLL_MS, LEAN_SLOW_POLL_OPTS } from "@/lib/engine/poll";
+import { LEAN_SLOW_POLL_MS, LEAN_SLOW_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
 import { useCallback, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -27,7 +27,7 @@ export interface PositionNftData {
 
 export function usePositionNfts(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = LEAN_SLOW_POLL_MS): PositionNftData {
   const swr = useSWR(ctx && owner ? ["position-nfts", owner.toBase58()] : null, () => readHeldPositions(ctx!, owner!), { ...LEAN_SLOW_POLL_OPTS, refreshInterval: refreshMs });
-  const refresh = useCallback(async () => { await swr.mutate(); }, [swr]);
+  const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
   const { busy, status, error, run } = useEarnRunner(ctx, refresh);
   const [offer, setOffer] = useState<CreatedOffer | null>(null);
   const [inspected, setInspected] = useState<SaleOfferView | null>(null);

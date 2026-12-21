@@ -1,7 +1,7 @@
 "use client";
 
 /** Market limits (funding + leverage): reads for every market that has a relay or a risk cfg, plus the permissionless keeper-style actions. */
-import { LEAN_POLL_MS, LEAN_POLL_OPTS } from "@/lib/engine/poll";
+import { LEAN_MARK_POLL_MS, LEAN_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
 import { useCallback, useRef, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -34,7 +34,7 @@ export interface MarketLimitsData {
 }
 
 /** one cycle is a handful of requests (batched, see views/batch.ts); at 15 s an idle page stays far below the proxy's 600 requests/min per IP. Hidden tabs do not poll (SWR default), and showing the tab reads at once. */
-export const MARKET_LIMITS_POLL_MS = LEAN_POLL_MS;
+export const MARKET_LIMITS_POLL_MS = LEAN_MARK_POLL_MS;
 
 export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS): MarketLimitsData {
   const wallet = useWalletCompat();
@@ -43,7 +43,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const [status, setStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const inflight = useRef(false);
-  const refresh = useCallback(async () => { await swr.mutate(); }, [swr]);
+  const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
   const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>) => {
     if (inflight.current) return;
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); return; }

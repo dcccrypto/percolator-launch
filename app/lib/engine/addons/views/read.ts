@@ -3,7 +3,8 @@ import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
 import { companions, parseMarket, classifyRiskCfgs, type RiskCfgSurvey } from "@percolator/lean";
 import { cycleConnection } from "./batch";
-import { RECORD_MAGIC } from "../launcher/reads";
+import { launcherRecordRows } from "../launcher/reads";
+import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
 import { limitsView, previewOrder, maxOrderQty, type LimitsInput, type LimitsView } from "./limits";
@@ -52,10 +53,12 @@ export function positionOf(
   return { side: s > 0n ? "long" : "short", notional: (a * markPrice) / 1_000_000n };
 }
 
+/** the rows below change when a market is launched or activated, not every few seconds: one scan a minute is shared by every reader (and refreshed after any send) */
+const SCAN_TTL_MS = LEAN_SLOW_POLL_MS;
 async function relayCfgs(ctx: AddonsContext): Promise<{ address: PublicKey; cfg: RelayCfg }[]> {
   const prog = ctx.dep.feedRelay;
   if (!prog) return [];
-  const rows = await ctx.conn.getProgramAccounts(prog, { commitment: "confirmed", filters: [{ dataSize: RELAY_CFG_SIZE }] });
+  const rows = await sharedRead(`gpa:relay:${prog.toBase58()}`, SCAN_TTL_MS, () => ctx.conn.getProgramAccounts(prog, { commitment: "confirmed", filters: [{ dataSize: RELAY_CFG_SIZE }] }));
   const out: { address: PublicKey; cfg: RelayCfg }[] = [];
   for (const r of rows) { try { const cfg = F.parseRelayCfg(Buffer.from(r.account.data)); if (cfg.mode === 1) out.push({ address: r.pubkey, cfg }); } catch { /* skip */ } }
   return out;
@@ -69,7 +72,7 @@ export async function riskCfgs(ctx: AddonsContext): Promise<{ address: PublicKey
     // a listed account that the RiskController program does not own is not a cfg of this deployment: dropped here, before it can be selected to trade on
     return risk.cfgs.flatMap((address, i) => { const x = infos[i]; return x && x.owner?.equals(risk.program) ? [{ address, data: Buffer.from(x.data), owner: x.owner }] : []; });
   }
-  const rows = await ctx.conn.getProgramAccounts(risk.program, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }] });
+  const rows = await sharedRead(`gpa:rc:${risk.program.toBase58()}`, SCAN_TTL_MS, () => ctx.conn.getProgramAccounts(risk.program, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }] }));
   return rows.map((r) => ({ address: r.pubkey, data: Buffer.from(r.account.data), owner: risk.program }));
 }
 
@@ -78,7 +81,7 @@ async function launcherCreators(ctx: AddonsContext): Promise<Map<string, { creat
   const l = ctx.dep.launcher;
   const out = new Map<string, { creator: PublicKey; verified: boolean; record: PublicKey }>();
   if (!l) return out;
-  const rows = await ctx.conn.getProgramAccounts(l.program, { commitment: "confirmed", filters: [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }] });
+  const rows = await launcherRecordRows(ctx.conn, l.program);
   for (const r of rows) {
     try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); if (rec.cfg.equals(l.cfg)) out.set(rec.market.toBase58(), { creator: rec.creator, verified: rec.verified > 0, record: r.pubkey }); } catch { /* not a record */ }
   }

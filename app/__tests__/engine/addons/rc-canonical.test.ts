@@ -4,6 +4,7 @@
  * Fixtures: real RC cfg / MarketRecord bytes; Core accounts are tags resolved by the mocked parseMarket / parsePortfolio (as in market-limits-rpc-load).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { invalidateReads } from "@/lib/engine/poll";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 
@@ -73,7 +74,7 @@ const ctx = () => {
   return { conn, lean, dep: { risk: { program: P.rc }, launcher: { program: P.launcher, cfg: P.launcherCfg } } } as unknown as AddonsContext;
 };
 const itemOf = async () => (await readMarketItems(ctx(), null)).find((i) => i.address.equals(W.market))!;
-beforeEach(() => { W = world(); });
+beforeEach(() => { W = world(); invalidateReads(); }); // a new world: the shared scans of the previous one are stale
 
 describe("the Market limits read selects the creator's risk cfg", () => {
   it("0 cfgs: no risk cfg, no warning", async () => {
