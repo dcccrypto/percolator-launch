@@ -6,6 +6,7 @@
  *                                (devnet | mainnet), else devnet. If both are set they must agree (a conflict throws).
  *   NEXT_PUBLIC_LEAN_DEPLOYMENT_URL / NEXT_PUBLIC_LEAN_DEPLOYMENT   the manifest (existing): a stack manifest (percolator-lean-stack/1) or Toly's v2 shape
  *   APP_MAINNET_RPC_URLS / APP_DEVNET_RPC_URLS                      server-only RPC upstreams behind /api/rpc (lib/rpc-upstreams.ts)
+ *   NEXT_PUBLIC_LEAN_PIN                                            the program ids, Dex, quote mint (and add-on ids) this build trusts, compiled in (lib/engine/pin.ts). Mandatory on mainnet-beta.
  *   NEXT_PUBLIC_LEAN_INDEXER_URL                                    history indexer (components/lean/HistoryPanel.tsx)
  *
  * Rules: a mainnet build refuses a manifest whose network is not mainnet-beta, whose genesisHash is not mainnet's, that carries any UNSET /

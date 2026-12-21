@@ -2,7 +2,7 @@
 import type { Connection } from "@solana/web3.js";
 import type { EngineAdapter } from "../types";
 import { LeanAdapter } from "../lean";
-import { addonCapabilities, addonDeploymentFromManifest, loadAddonDeployment, type AddonCapabilities } from "./deployment";
+import { addonCapabilities, checkedAddonDeployment, loadAddonDeployment, type AddonCapabilities } from "./deployment";
 import type { AddonsContext } from "./context";
 import { stakeMarkets } from "./earn/stake";
 
@@ -14,7 +14,7 @@ export class AddonsNotLoadedError extends Error {
 /** null when the adapter is not Lean or no add-on manifest is configured (the base journey is unaffected) */
 export async function createAddonsContext(connection: Connection, adapter: EngineAdapter | null, manifest?: unknown): Promise<{ ctx: AddonsContext; caps: AddonCapabilities } | null> {
   if (!adapter || !(adapter instanceof LeanAdapter)) return null;
-  const dep = manifest !== undefined ? addonDeploymentFromManifest(manifest) : await loadAddonDeployment();
+  const dep = manifest !== undefined ? checkedAddonDeployment(manifest) : await loadAddonDeployment();
   if (!dep) return null;
   // every add-on panel parses and shows amounts with 6 decimals: refuse a quote mint that has another number rather than sign amounts off by 10^(d-6)
   let quoteDecimals: number;
