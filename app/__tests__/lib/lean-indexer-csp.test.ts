@@ -8,6 +8,6 @@ describe("leanIndexerConnectSrc", () => {
     expect(leanIndexerConnectSrc("http://localhost:8791/")).toBe("http://localhost:8791 ");
   });
   it("adds nothing for unset, malformed, plain-http remote, credentials or other schemes", () => {
-    for (const v of [undefined, "", "not a url", "http://idx.example.com", "ftp://x.y", "https://u:p@idx.example.com", "javascript:alert(1)", "https://a.com; script-src *"]) expect(leanIndexerConnectSrc(v)).toBe("");
+    for (const v of [undefined, "", "not a url", "http://idx.example.com", "ftp://x.y", "https://u:p@idx.example.com", "javascript:alert(1)", "https://a.com; script-src *", "https://*", "https://*.example.com", "https://a.com;script-src", "https://a.com,https://evil.com", "https://a.com script-src", "https://a_b.com"]) expect(leanIndexerConnectSrc(v)).toBe("");
   });
 });

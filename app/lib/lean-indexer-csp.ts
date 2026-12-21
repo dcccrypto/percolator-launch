@@ -9,6 +9,9 @@ export function leanIndexerConnectSrc(raw: string | undefined): string {
   let u: URL;
   try { u = new URL(t); } catch { return ""; }
   if (u.username || u.password) return "";
+  // URL() accepts "*", ";" and "," in an https host: only letters, digits, dots and hyphens (or the IPv6 loopback) may reach the header
+  if (!/^([a-z0-9]([a-z0-9.-]*[a-z0-9])?|\[::1\])$/i.test(u.hostname)) return "";
+  if (/[\s;,]/.test(t)) return "";
   const loopback = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
   if (u.protocol === "https:" || (u.protocol === "http:" && loopback)) return `${u.origin} `;
   return "";
