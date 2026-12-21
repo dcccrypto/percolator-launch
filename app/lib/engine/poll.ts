@@ -21,7 +21,11 @@ export const leanErrorRetry = (_err: unknown, _key: string, _cfg: unknown, reval
 };
 const base = { revalidateOnFocus: true, focusThrottleInterval: 5_000, refreshWhenHidden: false, onErrorRetry: leanErrorRetry } as const;
 /** a read made once per mount (feeds, launch environment): no timer, same retry rule */
-export const LEAN_ONCE_OPTS = { revalidateOnFocus: false, onErrorRetry: leanErrorRetry } as const;
+export const LEAN_ONCE_OPTS = {
+  revalidateOnFocus: false, onErrorRetry: leanErrorRetry, refreshWhenHidden: false,
+  // after the retries above are used up (a rate-limited RPC) the read is tried again every 30 s while it has no data, so the launch form is never stuck until a reload; with data: no timer
+  refreshInterval: (latest: unknown): number => (latest === undefined ? 30_000 : 0),
+} as const;
 export const LEAN_POLL_OPTS = { ...base, refreshInterval: LEAN_POLL_MS } as const;
 export const LEAN_SLOW_POLL_OPTS = { ...base, refreshInterval: LEAN_SLOW_POLL_MS } as const;
 export const LEAN_MARK_POLL_OPTS = { ...base, refreshInterval: LEAN_MARK_POLL_MS } as const;

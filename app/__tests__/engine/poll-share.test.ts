@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Keypair } from "@solana/web3.js";
 vi.mock("@/lib/tx", () => ({ sendTx: async () => "sig" }));
 import { sendPlan } from "@/lib/engine/send";
-import { dedupeConnection, sharedRead, invalidateReads } from "@/lib/engine/poll";
+import { dedupeConnection, sharedRead, invalidateReads, LEAN_ONCE_OPTS } from "@/lib/engine/poll";
 
 const A = Keypair.generate().publicKey, B = Keypair.generate().publicKey;
 beforeEach(() => { vi.useFakeTimers(); invalidateReads(); });
@@ -52,5 +52,13 @@ describe("refresh right after a send", () => {
     await sendPlan({ connection: d as never, wallet: {} as never, plan: { label: "x", instructions: [], signers: [] } as never });
     await d.getSlot(); await sharedRead("scan", 60_000, async () => ++scans);
     expect([n.getSlot, scans]).toEqual([2, 2]);
+  });
+});
+
+describe("one-shot reads (feeds, launch environment)", () => {
+  it("are tried again every 30 s while they have no data, never once they have some (a rate-limited RPC must not leave the launch form stuck until a reload)", () => {
+    expect(LEAN_ONCE_OPTS.refreshInterval(undefined)).toBe(30_000);
+    expect(LEAN_ONCE_OPTS.refreshInterval([])).toBe(0);
+    expect(LEAN_ONCE_OPTS.refreshWhenHidden).toBe(false);
   });
 });
