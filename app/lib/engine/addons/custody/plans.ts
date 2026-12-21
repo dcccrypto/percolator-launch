@@ -7,6 +7,7 @@ import { ACCOUNT_SIZE, MINT_SIZE, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { companions, freshMintNftAccounts, planMintNft, wrapCoreWithdraw, type HeldPosition, type MintNftAccounts, type MintNftPlan } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
+import { rentFor } from "../../rent";
 
 const { positionCustody: custody } = companions;
 export type { HeldPosition, MintNftAccounts, MintNftPlan };
@@ -22,7 +23,7 @@ export const holderOf = (ctx: AddonsContext, pos: HeldPosition, holder: PublicKe
 
 /** Mint: transaction 1 prepares the accounts, transaction 2 is Open (+ the first deposit, in the same transaction). */
 export async function planMint(ctx: AddonsContext, a: { owner: PublicKey; accounts: MintNftAccounts }): Promise<MintNftPlan> {
-  const [rec, portfolio, mint, token] = await Promise.all([custody.CUSTODY_REC_SIZE, custody.PORTFOLIO_BYTES, MINT_SIZE, ACCOUNT_SIZE].map((n) => ctx.conn.getMinimumBalanceForRentExemption(n)));
+  const [rec, portfolio, mint, token] = await Promise.all([custody.CUSTODY_REC_SIZE, custody.PORTFOLIO_BYTES, MINT_SIZE, ACCOUNT_SIZE].map((n) => rentFor(ctx.conn, n)));
   const d = ctx.lean.deployment;
   return planMintNft({ program: custodyProgram(ctx), core: d.programs.percolator, dex: d.dex, owner: a.owner, accounts: a.accounts, rent: { rec, portfolio, mint, token } });
 }

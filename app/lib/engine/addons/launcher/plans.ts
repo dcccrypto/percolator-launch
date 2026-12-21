@@ -13,6 +13,7 @@ import { MARKET_SIZE, ADAPTER_CFG_SIZE, FEED_TYPE, adapterInit, adapterCrank, de
 import type { EnginePlan } from "../../types";
 import type { PythFeed } from "../deployment";
 import type { AddonsContext } from "../context";
+import { rentFor } from "../../rent";
 
 const { launcher: L, feedRelay: F, betaGate: G } = companions;
 export type LauncherCfg = ReturnType<typeof L.parseLauncherCfg>;
@@ -189,7 +190,7 @@ export async function launchEnv(ctx: AddonsContext, creator?: PublicKey | null):
   if (cfg.feedRegistry.equals(PublicKey.default)) throw new Error("this launcher config has no feed registry (it predates Launcher v7)");
   const p = ctx.lean.deployment.programs;
   const rootKey = ctx.dep.relayRoot ?? (ctx.dep.feedRelay ? F.deriveRelayRoot(ctx.dep.feedRelay)[0] : undefined);
-  const [record, market, adapter, relay] = await Promise.all([L.MARKET_RECORD_SIZE, MARKET_SIZE, ADAPTER_CFG_SIZE, F.RELAY_CFG_SIZE].map((n) => ctx.conn.getMinimumBalanceForRentExemption(n)));
+  const [record, market, adapter, relay] = await Promise.all([L.MARKET_RECORD_SIZE, MARKET_SIZE, ADAPTER_CFG_SIZE, F.RELAY_CFG_SIZE].map((n) => rentFor(ctx.conn, n)));
   const [reg, root] = await ctx.conn.getMultipleAccountsInfo([cfg.feedRegistry, ...(rootKey ? [rootKey] : [])], "confirmed");
   let gate: GateEnv | null = null;
   if (!cfg.betaGate.equals(PublicKey.default)) {
