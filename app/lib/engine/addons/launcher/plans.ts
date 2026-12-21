@@ -32,6 +32,16 @@ export interface LaunchInputs {
 /** launcher-e2e.ts `params` with a staleness inside CANON_MARK (300..1500 slots) */
 export const DEFAULT_LAUNCH = { imBps: 1000n, mmBps: 500n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 50n, maxOi: 10_000_000_000n, maxStaleness: 600n, minMm: 1000n } as const;
 /** canonical adapter terms (CANON): source age <= 60 s, confidence in [50, 200] bps */
+/**
+ * The launcher's `maxOi` is a BASE-asset quantity in POS_SCALE (1e6) units: Core checks `oi <= maxOi` and derives the market's notional
+ * as maxOi * price / POS_SCALE. A cap typed as USDC must be converted at the starting price, rounded DOWN so the notional never
+ * exceeds what the creator typed. undefined when either input is missing or the price is 0.
+ */
+export function maxOiFromNotional(notionalAtoms: bigint | null | undefined, initPrice: bigint | null | undefined): bigint | undefined {
+  if (notionalAtoms == null || initPrice == null || initPrice <= 0n || notionalAtoms < 0n) return undefined;
+  return (notionalAtoms * 1_000_000n) / initPrice;
+}
+
 export const ADAPTER_DEFAULTS = { maxFeedAge: L.CANON.maxAgeSecs, maxConfBps: L.CANON.minConfBps, fundingBpsPerStep: 0n } as const;
 /** launcher-relay-e2e.ts: deadband 1 bps, base 0, cap 1% per 8 h; packed as base | dead<<16 | cap<<32 */
 export const RELAY_FUNDING_CFG = 0n | (100n << 16n) | (100n << 32n);
