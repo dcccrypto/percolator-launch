@@ -129,7 +129,7 @@ export async function surveyMarketRiskCfgs(ctx: AddonsContext, market: PublicKey
   const cfgs = await boundRiskCfgs(ctx, market);
   const l = ctx.dep.launcher;
   const record = l ? await readMarketCreator(ctx.conn, l.program, market, [l.cfg]) : null;
-  return classifyRiskCfgs({ market, cfgs, record });
+  return classifyRiskCfgs({ market, cfgs, record, trusted: ctx.dep.risk?.cfgs }); // no launcher record: only a cfg the deployment lists is selectable (audit B-1)
 }
 
 /** The risk cfg this app may trade on for `market`: the creator's on a launcher market (null while only other parties' cfgs exist), the only cfg on any other market. Never a non-canonical one. */

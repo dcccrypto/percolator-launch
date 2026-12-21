@@ -119,7 +119,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   for (const b of bound) { const m = b.cfg.market.toBase58(); boundBy.set(m, [...(boundBy.get(m) ?? []), b]); }
   for (const [m, cfgs] of boundBy) {
     const market = new PublicKey(m), creator = records.get(m)?.creator; // the record names the creator whether or not it is activated yet
-    const s = classifyRiskCfgs({ market, cfgs, record: creator ? { creator, market } : null });
+    const s = classifyRiskCfgs({ market, cfgs, record: creator ? { creator, market } : null, trusted: ctx.dep.risk?.cfgs }); // no launcher record: only a cfg the deployment lists is selectable (audit B-1)
     surveys.set(m, s);
     if (s.selected) { rcBy.set(m, s.selected.address); rcParsed.push({ address: s.selected.address, cfg: s.selected.cfg }); }
   }
