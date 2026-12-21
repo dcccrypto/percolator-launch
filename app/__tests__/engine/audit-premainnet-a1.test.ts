@@ -39,4 +39,12 @@ describe("closeFlow on an ADL-reduced position", () => {
     await expect(closeFlow({ adapter: f as unknown as EngineAdapter, connection: {} as never, wallet: { publicKey: OWNER }, sender: (async () => "sig") as never, sleep: async () => {} }, { marketId: "M" })).rejects.toThrow(/close cap/);
     expect(planned).toBe(0);
   });
+  it("R2-2: no close cap is no close, even when size === rawSize (the ceil can be 1 above the floor cap: adl 0.9999 on raw 5000)", async () => {
+    const acct: EngineAccount = { address: Keypair.generate().publicKey, owner: OWNER, capital: 1_000n, lockedMargin: 0n, equity: 1_000n, totalMaintenanceMargin: 0n, totalInitialMargin: 0n,
+      positions: [{ marketId: "M", symbol: "M", side: "long", size: 5000n, rawSize: 5000n, notional: 500_000n, unsettledPnl: 0n, bookedPnl: 0n, pnl: 0n, maintenanceMargin: 0n }] };
+    let planned = 0;
+    const f = { kind: "lean", capabilities: {}, findAccount: async () => acct, getAccount: async () => acct, planClose: async () => { planned++; return { label: "c", instructions: [ix("c")], signers: [] }; }, planRealizeFlat: async () => null, isTransientError: () => false };
+    await expect(closeFlow({ adapter: f as unknown as EngineAdapter, connection: {} as never, wallet: { publicKey: OWNER }, sender: (async () => "sig") as never, sleep: async () => {} }, { marketId: "M" })).rejects.toThrow(/close cap/);
+    expect(planned).toBe(0);
+  });
 });
