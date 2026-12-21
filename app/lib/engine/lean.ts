@@ -6,10 +6,10 @@
  * This file only (a) maps Lean accounts onto the engine-neutral view types and (b) turns a Lean "market" (a symbol in
  * the Dex) into the adapter's market id.
  */
-import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
+import { Keypair, PublicKey, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import {
-  LeanClient, parseMarket, pvDepositMint, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
+  LeanClient, IX, parseMarket, pvDepositMint, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
   type LeanProgramKind, type LeanDeployment, type Market, type Portfolio, type Leg, type MktState,
 } from "@percolator/lean";
 import { sharedRead } from "./poll";
@@ -37,6 +37,12 @@ export function legCloseCapU64(rawBasis: bigint, oiSide: bigint, rawSide: bigint
   if (oiSide === rawSide) return rawBasis < oiSide ? rawBasis : oiSide;
   const q = (rawBasis * oiSide) / rawSide;
   return q < oiSide ? q : oiSide;
+}
+
+/** the limit price a built TradeWithMatcher (Core op 23) carries: data = [op, legs, mode, takerIsLong, qty u64 @4, limitPrice u64 @12]; undefined when the last instruction is not one */
+export function tradeLimitOf(ixs: TransactionInstruction[]): bigint | undefined {
+  const d = ixs.at(-1)?.data;
+  return d && d.length >= 20 && d[0] === IX.TradeWithMatcher ? d.readBigUInt64LE(12) : undefined;
 }
 
 /** Core / OracleAmm / adapter refusals a re-plan + re-send resolves: 126 oracleSameSlot, 106 oracleStale, 122 stalePortfolioLeg. */
@@ -186,10 +192,8 @@ export class LeanAdapter implements EngineAdapter {
     return { label: "withdraw", instructions: await this.client.withdraw({ portfolio: a.account, owner: a.owner, destToken: a.destToken, amount: a.amount }), signers: [] };
   }
   async planOpen(a: OpenArgs): Promise<EnginePlan> {
-    return {
-      label: `open ${a.side} ${a.marketId}`, signers: [],
-      instructions: await this.client.openPosition({ portfolio: a.account, taker: a.owner, symbol: a.marketId, side: a.side, qty: a.size, maxSlippageBps: a.maxSlippageBps }),
-    };
+    const instructions = await this.client.openPosition({ portfolio: a.account, taker: a.owner, symbol: a.marketId, side: a.side, qty: a.size, limitPrice: a.limitPrice, maxSlippageBps: a.maxSlippageBps });
+    return { label: `open ${a.side} ${a.marketId}`, signers: [], instructions, limitPrice: tradeLimitOf(instructions) };
   }
   async planClose(a: CloseArgs): Promise<EnginePlan> {
     return {

@@ -33,6 +33,14 @@ const merge = (label: string, ...ps: EnginePlan[]): EnginePlan => ({
 /** base-asset size (POS_SCALE units) worth `quoteAtoms` of notional at `markPrice` (quote atoms per whole base unit) */
 export const sizeForNotional = (quoteAtoms: bigint, markPrice: bigint): bigint => (markPrice > 0n ? (quoteAtoms * POS_SCALE) / markPrice : 0n);
 
+/** the slippage allowance of an open when the caller gives none (the Lean client's own default: 50 bps) */
+export const DEFAULT_OPEN_SLIPPAGE_BPS = 50n;
+/** the worst price an open accepts at `mark`: mark +/- bps, the same rule the client applies (a long pays up to it, a short sells down to it) */
+export const openLimitPrice = (mark: bigint, side: Side, bps: bigint = DEFAULT_OPEN_SLIPPAGE_BPS): bigint => {
+  const slip = (mark * bps) / 10_000n;
+  return side === "long" ? mark + slip : mark - slip;
+};
+
 export const signedSize = (acct: EngineAccount | null, marketId: string): bigint => {
   const p = acct?.positions.find((x) => x.marketId === marketId);
   return !p ? 0n : p.side === "long" ? p.size : -p.size;
@@ -88,10 +96,17 @@ export async function openFlow(d: FlowDeps, a: { marketId: string; side: Side; s
     stalled.get(d.adapter)!.delete(key);
   }
   const tol = a.tolerancePct ?? 97n, signatures: string[] = [];
+  let anchor: bigint | undefined;
   for (let i = 0; i < (a.maxFills ?? 16); i++) {
     const have = signedSize(acct, a.marketId), left = (target - have) * dir;
     if (left <= 0n || ((have - start) * dir * 100n >= a.size * tol)) break;
-    const { signature } = await run(d, `Opening ${a.side} ${a.marketId} (fill ${i + 1})…`, () => d.adapter.planOpen({ owner, account: acct!.address, marketId: a.marketId, side: a.side, size: left, maxSlippageBps: a.maxSlippageBps }));
+    // The limit is a bound on the WHOLE order: the first fill's limit (mark +/- slippage at that moment) is carried to every later fill. Re-deriving it from the live
+    // mark on each of up to 16 fills would let a drifting market walk the limit with it (audit M-3).
+    const { signature } = await run(d, `Opening ${a.side} ${a.marketId} (fill ${i + 1})…`, async () => {
+      const plan = await d.adapter.planOpen({ owner, account: acct!.address, marketId: a.marketId, side: a.side, size: left, maxSlippageBps: a.maxSlippageBps, limitPrice: anchor });
+      if (anchor === undefined && plan.limitPrice !== undefined) anchor = plan.limitPrice;
+      return plan;
+    });
     signatures.push(signature);
     // A public RPC can serve the account from before the landed fill. Planning the next fill from that stale read would
     // ask for the already-filled size again (up to ~2x the wanted position), so the next fill is only planned once the read
