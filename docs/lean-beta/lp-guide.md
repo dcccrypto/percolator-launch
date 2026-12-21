@@ -38,7 +38,7 @@ Terms:
 
 **The rule.** While *any* position held through this market is open, *none* of the LP's principal can be withdrawn. Not a fraction, all of it. Your withdrawal is refused with code 1036 ("records open"). The stress dial cannot be lowered either, because that would shrink the safety band holders were promised.
 
-**Why.** Before this rule, an LP could withdraw step by step as the price fell, then a trader who wanted to close at a higher price found the LP too thin to take the other side, and the close was refused (107). In one test, withdrawals at six lower marks took 1,369.33 of 2,006 USDC out, and a holder's close at 119 was then refused. Option B removes the cause: no LP money leaves while a holder is inside. Option B removes the cause shown here: no LP money leaves while a holder is inside. Whether a close lands still depends on the risk window (below); LPs pay with liquidity for that.
+**Why.** Before this rule, an LP could withdraw step by step as the price fell, then a trader who wanted to close at a higher price found the LP too thin to take the other side, and the close was refused (107). In one test, withdrawals at six lower marks took 1,369.33 of 2,006 USDC out, and a holder's close at 119 was then refused. Option B removes the cause shown here: no LP withdrawal is possible while a holder is inside (market losses and the trade fee still reduce the LP). Whether a close lands still depends on the risk window (below); LPs pay with liquidity for that.
 
 **What it costs you (measured on a test market).**
 - *Any* open position locks 100%. One atom (the smallest unit) is enough.
@@ -53,7 +53,7 @@ Terms:
 3. The market is already closed.
 Receiver withdrawals (the two small settlement accounts) are not covered by the lock and keep their own rules.
 
-**Trader exits are not promised without limits.** (The spec also notes that if a holder's position and the pool's differ by one atom, the close may first need a small top-up from the holder's wallet.) The spec promises "While the pool is inside its risk window and your own position is solvent, you can close your whole position with no deposit from anyone". Outside that window a close can be refused (107), and the trader may have to wait, trade peer to peer, or use wind-down. For you that means a lock-in can coincide with a trader stuck. The window depends on other holders' hand-offs and pending LP gains and is not a state of the pool.
+**Trader exits are not promised without limits.** (The spec also notes that if a holder's position and the pool's differ by one atom, the close may first need a top-up from the holder's wallet (its size is set on chain and no bound is proved).) The spec promises "While the pool is inside its risk window and your own position is solvent, you can close your whole position with no deposit from anyone". Outside that window a close can be refused (107), and the trader may have to wait, trade peer to peer, or use wind-down. For you that means a lock-in can coincide with a trader stuck. The window depends on other holders' hand-offs and pending LP gains and is not a state of the pool.
 
 Sources: [risk spec §2.11 (option B)](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L117-L166), [rc-option-b RESULT](https://github.com/dcccrypto/percolator-lean/pull/31).
 

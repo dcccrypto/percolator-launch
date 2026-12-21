@@ -44,7 +44,7 @@ By default the risk, liquidity-withdrawal and report authorities are all your wa
 
 ## 3. Your liquidity, and the option-B lock
 
-Your deposit is the market's LP money. It backs every trade and it can lose. Under option B it **cannot be withdrawn while any position is open** (even one atom), and a stress size cannot be lowered either. It lifts when all positions close, on wind-down or resolution, or when the market closes. Full explanation with measured numbers: [LP guide](lp-guide.md#the-option-b-lock-explained-simply). Plan for it: if your market is popular, your deposit stays in until traders close.
+Your deposit is the market's LP money. It backs every trade and it can lose. Under option B it **cannot be withdrawn while any position is open** (even one atom), and a stress size cannot be lowered either. It lifts when all positions close, on wind-down or resolution, or when the market closes; in wind-down the stress limit and Core's margin still apply, so you may not get everything out. Full explanation with measured numbers: [LP guide](lp-guide.md#the-option-b-lock-explained-simply). Plan for it: if your market is popular, your deposit stays in until traders close.
 
 ## 4. Fees: what you earn and who gets the rest
 

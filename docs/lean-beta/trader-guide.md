@@ -22,16 +22,16 @@ Once you hold positions, your balance moves with price, funding, fees, liquidati
 ## 2. Open and close
 
 - Pick a market, choose **Buy** (long: you gain when the price rises) or **Sell** (short: you gain when it falls), and type a size. Markets with trading switched on show an expected fill price before you send.
-- The app sets the order's price limit for you: the expected price shown plus 1% against you. If the fill would be worse than the limit, the program refuses the order and nothing changes (error 1027). A market with a wide spread is therefore still tradable: the limit follows the quoted price, not the mark.
+- An order that opens gets a price limit set by the app: the expected price shown (or a slightly worse one when the market is near its busy point) plus 1% against you. A close that only reduces your position is sent without a limit. If a fill would be worse than the limit, the program refuses the order and nothing changes (error 1027). The program also refuses fills too far from the mark (130).
 - To close, send the opposite order for your position size on the same market. A position on another market shows "Close it on its market card"; close it there.
 - You can **withdraw** collateral at any time as long as, after the withdrawal, your account still meets initial margin and none of your positions is bankrupt. One transaction signed by you is enough, and a stalled price feed on one market does not block it. This assumes your transaction gets into a block ([engine README, promise 11](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#11-withdrawing)).
 
 ### Closing on a market with a risk controller: what is and is not promised
 
 The spec's promise is: "While the pool is inside its risk window and your own position is solvent, you can close your whole position with no deposit from anyone." Three limits come with it.
-- **The risk window is not a state you can see.** It is a precise set of conditions on the price path, funding and *other holders' exits*. At one moment a small holder can be inside it and a large one outside. The spec gives no numbers.
+- **The risk window is not a state you can see.** It is a precise set of conditions on the price path, funding and *other holders' exits*. At one moment a small holder can be inside it and a large one outside. The promise itself gives no numbers; measured edges are in [risk-disclosures item 43](risk-disclosures.md). It also needs the pool's own capital to be untouched: on the build devnet runs today, an LP can withdraw while you hold a position, which takes the pool outside its window. Option B (not deployed yet) stops that.
 - **Outside the window a close can be refused (107)** because the pool lacks the capital to take your position, even though your own margin is fine. Adding collateral does not fix that. You may have to wait, trade peer to peer, or use wind-down.
-- **A one-atom difference.** If your position and the pool's opposite position differ by exactly one atom, the close may first need a small top-up from your own wallet. Its size is set on chain and no bound on it is proved.
+- **A one-atom difference.** If your position and the pool's opposite position differ by exactly one atom, the close may first need a top-up from your own wallet. Its size is set on chain and no bound on it is proved.
 
 ### What the app can refuse, and what it means
 
@@ -44,6 +44,7 @@ The spec's promise is: "While the pool is inside its risk window and your own po
 | "oracle price too old" (106) | The price feed is older than the market's allowed age. Opens and hand-offs wait. A reduction that nets against an opposite-side position still works; a close that needs the liquidity provider to take over your position is refused while the price is stale. | Retry after the next price update, or use wind-down if it stays stale. |
 | 108 | The trade fee or spread cannot be paid from your capital, or (on a close handed to the pool) the pool's free capital cannot cover its fee. | Deposit more; if it is a close, see the note above. |
 | 114 | The fill would push open interest above the market's cap. | Smaller size. |
+| 115 | Opens are blocked while the market is in deficit after an unpaid bankruptcy (anyone can start a wind-down). | Wait, or close. |
 | 101 | Opens need an ACTIVE market. A market in wind-down accepts only reductions. | Close instead. |
 | 130 / 1027 | The fill was too far from the mark or past your limit. | Retry. |
 
@@ -71,7 +72,7 @@ Three costs apply when you trade.
 - The trade fee at 10 bps is $0.92.
 - The long filled at $46,941.62, which is $870.74 above the mark. On 0.02 BTC that costs 0.02 × 870.74 = $17.41 of spread.
 - You close with the price unchanged, then withdraw everything: 2,000 − 18.34 (0.92 fee + 17.41 spread; 18.336 before rounding) = about **1,981.66 USDC**.
-- That is about 2.0% of notional (the entry premium alone was 1.89%), far more than the 0.1% fee shown. The extra is the spread on a fresh market with a small liquidity pool. Which part of the spread (fixed, utilisation or matcher) produced it was not recorded. Treat the figure as an illustration of what a thin market can cost, not as a typical fee.
+- That is about 2.0% of notional (the entry premium alone was 1.89%), far more than the 0.1% fee shown. The extra is the spread on a fresh market with a small liquidity pool. Which part of the spread (fixed, utilisation or matcher) produced it, and the market's max-move setting in that run, were not recorded. Treat the figure as an illustration of what a thin market can cost, not as a typical fee.
 - Source: devnet walk of 21 Dec 2026 (hosted-devnet UX findings F9); the fee and spread split reconstructed against the spread code at [Program.lean](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/Percolator/Program.lean#L1282-L1305).
 
 **The risk controller's fee rule (option B).** A market's spread must be at least twice its trade fee (`2 × fee ≤ spread`). It is checked when trading is enabled and when the dials change, and the shipped setting (fee 10 bps, spread 20 bps) meets it exactly. This protects liquidity providers from a creator who could otherwise route fees to themselves ([risk spec](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L140-L147)).

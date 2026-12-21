@@ -28,12 +28,12 @@ Wording rules: plain words, no unexplained terms, no number the docs do not back
 | T9 | Liquidation fee tooltip | At most {liqFee}% of the position. Paid from your free collateral first, then that position's locked margin. | trader §5 |
 | T10 | Stale-price banner (opens) | The price is older than this market allows. Opening is paused. Some closes still work; if yours is refused, wind-down is the way out. | trader §7 |
 | T11 | Wind-down banner | This market is winding down. You cannot open. Anyone can close positions one by one after the exit window. | trader §7 |
-| T12 | Withdraw tooltip | You can take out any amount that leaves your account above initial margin. | trader §2 |
+| T12 | Withdraw tooltip | You can take out any amount that leaves your account above initial margin, if none of your positions is bankrupt. | trader §2 |
 | T13 | Refusal 107 (existing; add a second line when the order is a close) | margin: close a little less or add collateral. (Close: the pool may lack capital to take your position; wait, trade peer to peer, or use wind-down.) | trader §2 |
 | T14 | Refusal 1024 (existing, keep) | the market has no room left on this side right now: try a smaller size | trader §2 |
 | T15 | Refusal 114 (NEW) | This would take the market past its open-interest limit. Try a smaller size. | trader §2 |
 | T16 | Refusal 130 (NEW) | The fill price was too far from the mark. Try again. | trader §2 |
-| T17 | Refusal 108 (NEW) | Your balance cannot cover the fee and spread. Deposit more. | trader §2 |
+| T17 | Refusal 108 (NEW) | Your balance cannot cover the fee and spread. Deposit more. (If you were closing, the pool may lack free capital for its fee: wait, trade peer to peer, or use wind-down.) | trader §2 |
 | T18 | Ticket default-size hint (REPLACE "wait for the next update") | Too large for this market right now (max about {max}). Waiting will not change this: try a smaller size. | trader §2 |
 | T19 | Wind-down close in history (existing, keep) | The market was wound down, so your position was closed by the wind-down. (Row label: closed by wind-down.) | trader §7 |
 
