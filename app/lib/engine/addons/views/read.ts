@@ -129,7 +129,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     if (!cfg.rxLong.equals(PublicKey.default) && !cfg.rxShort.equals(PublicKey.default)) want.push(cfg.rxLong, cfg.rxShort);
     if (acct?.address && ctx.dep.risk) want.push(acct.address, RC.deriveTakerRec(ctx.dep.risk.program, address, acct.address)[0]);
   }
-  await cycle.prefetch(want).catch(() => { /* a failed batch only costs the per-account reads below */ });
+  await cycle.prefetch(want); // a failed batch fails the read (retried with backoff), never one request per account
   const out: MarketItem[] = [];
   for (const k of keys) {
     const address = new PublicKey(k);

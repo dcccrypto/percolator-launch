@@ -31,6 +31,7 @@ describe("listLauncherMarkets", () => {
         return [{ pubkey: recA, account: { owner: prog, data: recBuf(A, cfgKey) } }, { pubkey: recB, account: { owner: prog, data: recBuf(B, cfgKey) } }, { pubkey: recC, account: { owner: prog, data: recBuf(C, k()) } }];
       },
       getAccountInfo: async () => ({ data: mkt, owner: prog }),
+      getMultipleAccountsInfo: async (ks: unknown[]) => ks.map(() => ({ data: mkt, owner: prog })),
     };
     const ctx = { conn, dep: { launcher: { program: prog, cfg: cfgKey } } } as never;
     const out = await listLauncherMarkets(ctx).catch((e) => e);

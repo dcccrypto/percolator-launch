@@ -31,6 +31,20 @@ describe("poll intervals", () => {
     expect(calls.bal).toBeLessThanOrEqual(3);
     expect(calls.vault).toBeLessThanOrEqual(2);
   });
+  it("useLeanData for a visitor without a wallet reads the market list about every 30 s (<= 3 reads a minute)", async () => {
+    renderHook(() => useLeanData(adapter, connection, null), { wrapper: swr });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls.markets).toBeLessThanOrEqual(3); expect(calls.markets).toBeGreaterThanOrEqual(1);
+    expect(calls.account).toBe(0);
+  });
+  it("connecting a wallet reads the market list at once (not after the visitor's 30 s interval)", async () => {
+    const { rerender } = renderHook(({ o }: { o: typeof OWNER | null }) => useLeanData(adapter, connection, o), { wrapper: swr, initialProps: { o: null as typeof OWNER | null } });
+    await vi.advanceTimersByTimeAsync(5_000);
+    const before = calls.markets;
+    rerender({ o: OWNER });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(calls.markets).toBeGreaterThan(before);
+  });
   it("useLeanData does not poll while the tab is hidden", async () => {
     renderHook(() => useLeanData(adapter, connection, OWNER), { wrapper: swr });
     await vi.advanceTimersByTimeAsync(1_000);

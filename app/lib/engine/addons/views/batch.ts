@@ -8,6 +8,7 @@ import type { AccountInfo, Commitment, Connection, PublicKey } from "@solana/web
 
 type Info = AccountInfo<Buffer> | null;
 export const MAX_KEYS_PER_CALL = 100;
+export const RETRY_MS = 500;
 
 export interface CycleConnection extends Connection {
   /** one batched read of every key not known yet (chunks of 100) */
@@ -23,13 +24,23 @@ export function cycleConnection(conn: Connection): CycleConnection {
     const missing = [...new Map(keys.filter((k) => !known.has(k.toBase58())).map((k) => [k.toBase58(), k])).values()];
     for (let i = 0; i < missing.length; i += MAX_KEYS_PER_CALL) {
       const chunk = missing.slice(i, i + MAX_KEYS_PER_CALL);
-      const infos = await conn.getMultipleAccountsInfo(chunk, commitment);
+      // One retry of a failed chunk, then the error goes to the caller (SWR retries with backoff). It must NOT fall through to one request per account: on a
+      // rate-limited RPC that turned one failed batch into ~40 single reads (measured on the hosted preview), which made the rate limit worse.
+      let infos: Info[];
+      try { infos = await conn.getMultipleAccountsInfo(chunk, commitment); } catch { await new Promise((r) => setTimeout(r, RETRY_MS)); infos = await conn.getMultipleAccountsInfo(chunk, commitment); }
       chunk.forEach((k, j) => known.set(k.toBase58(), infos[j] ?? null));
     }
   };
   const over: Record<string, unknown> = {
     prefetch, seed: (k: PublicKey, i: Info) => { known.set(k.toBase58(), i); },
-    getAccountInfo: async (k: PublicKey, c?: unknown) => (known.has(k.toBase58()) ? known.get(k.toBase58())! : conn.getAccountInfo(k, c as Commitment)),
+    // an account read once in this cycle (e.g. the launcher's FeedRegistry, asked for by every candidate market) is not read again in it
+    getAccountInfo: async (k: PublicKey, c?: unknown) => {
+      const id = k.toBase58();
+      if (known.has(id)) return known.get(id)!;
+      const info = await conn.getAccountInfo(k, c as Commitment);
+      known.set(id, info);
+      return info;
+    },
     getMultipleAccountsInfo: async (ks: PublicKey[], c?: unknown) => { await prefetch(ks, (c as Commitment) ?? "confirmed"); return ks.map((k) => known.get(k.toBase58()) ?? null); },
     getSlot: (c?: unknown) => (slot ??= conn.getSlot(c as Commitment)),
   };
