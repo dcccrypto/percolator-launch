@@ -4,7 +4,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { getServerConnection, sendAndConfirmServerTx } from "@/lib/server-rpc";
-import { claim, faucetEnabled, readFaucetKey, FAUCET_WHOLE_UNITS } from "./core";
+import { claim, faucetEnabled, readFaucetKey, sameOrigin, FAUCET_WHOLE_UNITS } from "./core";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +17,7 @@ export async function GET(): Promise<NextResponse> {
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const key = readFaucetKey();
   if (!key) return NextResponse.json({ error: "faucet is off" }, { status: 503 });
+  if (!sameOrigin(req.headers.get("origin"), req.headers.get("referer"), req.headers.get("host"))) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   let body: { wallet?: unknown; mint?: unknown };
   try { body = await req.json(); } catch { return NextResponse.json({ error: "bad request" }, { status: 400 }); }
   if (typeof body.wallet !== "string" || typeof body.mint !== "string") return NextResponse.json({ error: "wallet and mint are required" }, { status: 400 });

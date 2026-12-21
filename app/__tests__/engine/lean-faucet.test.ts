@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Keypair, type Connection } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
-import { claim, faucetEnabled, readFaucetKey, resetFaucetLimiter, FAUCET_ENV } from "@/app/api/lean/faucet/core";
+import { claim, faucetEnabled, readFaucetKey, resetFaucetLimiter, resetGlobalCap, sameOrigin, FAUCET_ENV } from "@/app/api/lean/faucet/core";
 
 const key = Keypair.generate();
 const wallet = Keypair.generate().publicKey.toBase58();
@@ -54,9 +54,44 @@ describe("lean faucet", () => {
     expect(await claim(conn("other"), key, wallet, mint.toBase58(), send)).toMatchObject({ ok: false, status: 503 });
     expect(send).not.toHaveBeenCalled();
   });
-  it("releases the slot when the send fails", async () => {
+  it("frees the slot after a short hold when the send fails (see the hardening tests below for the hold itself)", async () => {
     const bad = vi.fn(async () => { throw new Error("rpc"); });
-    expect(await claim(conn(), key, wallet, mint.toBase58(), bad)).toMatchObject({ ok: false, status: 502 });
-    expect((await claim(conn(), key, wallet, mint.toBase58(), async () => "s")).ok).toBe(true);
+    expect(await claim(conn(), key, wallet, mint.toBase58(), bad, 5_000_000)).toMatchObject({ ok: false, status: 502 });
+    expect((await claim(conn(), key, wallet, mint.toBase58(), async () => "s", 5_000_000 + 130_000)).ok).toBe(true);
+  });
+});
+
+
+describe("faucet hardening (review of #4057)", () => {
+  beforeEach(() => { resetFaucetLimiter(); resetGlobalCap(); });
+  it("same-origin only: a foreign or missing Origin/Referer is refused", () => {
+    expect(sameOrigin("https://app.example", null, "app.example")).toBe(true);
+    expect(sameOrigin(null, "https://app.example/lean", "app.example")).toBe(true);
+    expect(sameOrigin("https://evil.example", null, "app.example")).toBe(false);
+    expect(sameOrigin(null, null, "app.example")).toBe(false);
+    expect(sameOrigin("not a url", null, "app.example")).toBe(false);
+  });
+  it("a global per-hour cap stops a loop over fresh wallets", async () => {
+    process.env.LEAN_FAUCET_MAX_PER_HOUR = "2";
+    try {
+      const c = conn();
+      const send = vi.fn(async () => "sig");
+      const mk = () => Keypair.generate().publicKey.toBase58();
+      expect((await claim(c, key, mk(), mint.toBase58(), send)).ok).toBe(true);
+      expect((await claim(c, key, mk(), mint.toBase58(), send)).ok).toBe(true);
+      const r = await claim(c, key, mk(), mint.toBase58(), send);
+      expect(r.ok).toBe(false); if (!r.ok) expect(r.status).toBe(429);
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally { delete process.env.LEAN_FAUCET_MAX_PER_HOUR; }
+  });
+  it("a send that failed after the transaction was built holds the wallet for a while (a confirm timeout may have landed): no instant double mint", async () => {
+    const c = conn();
+    const w = Keypair.generate().publicKey.toBase58();
+    const r1 = await claim(c, key, w, mint.toBase58(), async () => { throw new Error("confirm timeout"); }, 1_000_000);
+    expect(r1.ok).toBe(false);
+    const r2 = await claim(c, key, w, mint.toBase58(), async () => "sig", 1_000_000 + 10_000);
+    expect(r2.ok).toBe(false); if (!r2.ok) expect(r2.status).toBe(429);
+    const r3 = await claim(c, key, w, mint.toBase58(), async () => "sig", 1_000_000 + 130_000);
+    expect(r3.ok).toBe(true);
   });
 });

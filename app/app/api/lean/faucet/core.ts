@@ -43,6 +43,23 @@ export function reserve(wallet: string, now = Date.now()): boolean {
   return true;
 }
 export function release(wallet: string): void { last.delete(wallet); }
+/** a failed or unconfirmed send may still have landed: keep the wallet from claiming again for `ms` instead of freeing the slot (no double mint on a confirm timeout) */
+export function hold(wallet: string, ms: number, now = Date.now()): void { last.set(wallet, now - FAUCET_WINDOW_MS + ms); }
+
+/** all wallets together: at most `max` mints per hour (a loop over fresh wallets must not drain the authority's SOL; default 60, env LEAN_FAUCET_MAX_PER_HOUR) */
+const recent: number[] = [];
+export function resetGlobalCap(): void { recent.length = 0; }
+export function globalCapOk(now = Date.now(), max = Number(process.env.LEAN_FAUCET_MAX_PER_HOUR ?? 60)): boolean {
+  while (recent.length && now - recent[0]! >= 3_600_000) recent.shift();
+  if (recent.length >= (Number.isFinite(max) && max > 0 ? max : 60)) return false;
+  recent.push(now); return true;
+}
+
+/** same-origin only: a browser page of another site cannot make a visitor's browser call the faucet (Origin / Referer host must be this host) */
+export function sameOrigin(origin: string | null, referer: string | null, host: string | null): boolean {
+  const src = origin ?? referer; if (!src || !host) return false;
+  try { return new URL(src).host.toLowerCase() === host.toLowerCase(); } catch { return false; }
+}
 
 export type FaucetResult =
   | { ok: true; signature: string; amount: string }
@@ -58,6 +75,8 @@ export async function claim(
   const m = await getMint(conn, mint, "confirmed").catch(() => null);
   if (!m || !m.mintAuthority || !m.mintAuthority.equals(key.publicKey)) return { ok: false, status: 400, error: "this faucet does not mint that token" };
   if (!reserve(wallet.toBase58(), now)) return { ok: false, status: 429, error: "already claimed in the last 24 hours" };
+  if (!globalCapOk(now)) { release(wallet.toBase58()); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
+  let built = false;
   try {
     const amount = FAUCET_WHOLE_UNITS * 10n ** BigInt(m.decimals);
     const ata = await getAssociatedTokenAddress(mint, wallet);
@@ -66,10 +85,11 @@ export async function claim(
       createMintToInstruction(mint, ata, key.publicKey, amount),
     );
     tx.feePayer = key.publicKey;
+    built = true;
     const signature = await send(conn, tx, key);
     return { ok: true, signature, amount: amount.toString() };
   } catch {
-    release(wallet.toBase58()); // not sent: let the user retry
+    if (built) hold(wallet.toBase58(), 120_000, now); else release(wallet.toBase58()); // sent but not confirmed: it may have landed, so only a short wait before a retry
     return { ok: false, status: 502, error: "the mint transaction failed; try again" };
   }
 }
