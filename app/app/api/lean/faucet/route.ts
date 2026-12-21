@@ -1,6 +1,6 @@
 /**
- * GET  /api/lean/faucet -> { enabled, amount? }   (enabled only with LEAN_FAUCET_KEYPAIR_FILE on devnet)
- * POST /api/lean/faucet { wallet, mint } -> { signature, amount }   (1,000 test USDC per wallet per 24 h; the mint must be one the faucet key controls)
+ * GET  /api/lean/faucet -> { enabled, amount? }   (enabled only with LEAN_FAUCET_KEYPAIR_FILE or LEAN_FAUCET_KEYPAIR on devnet)
+ * POST /api/lean/faucet { wallet, mint } -> { signature, amount, usdc, solLamports, solNote? }   (1,000 test USDC per wallet per 24 h, plus a SOL top-up; minted if the key is the mint authority, else transferred)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { getServerConnection, sendAndConfirmServerTx } from "@/lib/server-rpc";
@@ -22,5 +22,5 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   try { body = await req.json(); } catch { return NextResponse.json({ error: "bad request" }, { status: 400 }); }
   if (typeof body.wallet !== "string" || typeof body.mint !== "string") return NextResponse.json({ error: "wallet and mint are required" }, { status: 400 });
   const r = await claim(getServerConnection(), key, body.wallet, body.mint, (c, tx, k) => sendAndConfirmServerTx(c, tx, [k]));
-  return r.ok ? NextResponse.json({ signature: r.signature, amount: r.amount }) : NextResponse.json({ error: r.error }, { status: r.status });
+  return r.ok ? NextResponse.json({ signature: r.signature, amount: r.amount, usdc: r.usdc, solLamports: r.solLamports, ...(r.solNote ? { solNote: r.solNote } : {}) }) : NextResponse.json({ error: r.error }, { status: r.status });
 }
