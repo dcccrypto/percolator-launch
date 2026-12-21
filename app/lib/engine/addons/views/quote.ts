@@ -6,7 +6,8 @@
  * An order that OPENS never goes out without a limit: `tradeGate` turns every case that has no quote (no preview input, a preview that refuses, a wallet
  * position that could not be read) into a plain reason that disables Buy / Sell. Only a order that is sure to reduce goes without a limit.
  */
-import { previewOrder, type LimitsInput } from "./limits";
+import { previewOrder, maxOrderQty, type LimitsInput } from "./limits";
+import { formatUnits } from "../../units";
 
 export const LIMIT_TOLERANCE_BPS = 100n;
 /**
@@ -65,5 +66,30 @@ export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, 
   if (q) return { quote: q, block: null };
   if (!opensPosition(held, buys, qty)) return { quote: null, block: null }; // a reduction: never blocked by price
   const v = previewOrder(input, { buys, qty, equity: 10n ** 30n });
-  return { quote: null, block: v.ok ? noPricesLine(closeOn) : `This order would be refused right now: ${v.reason}. Try a smaller size or wait for the next update.` };
+  if (v.ok) return { quote: null, block: noPricesLine(closeOn) };
+  // a size that is above what this side can take: waiting does not fix it, a smaller size does (say how small)
+  const max = maxOrderQty(input, { buys, equity: BIG_EQUITY });
+  if (max > 0n && qty > max) return { quote: null, block: `This order is too large: max about ${formatUnits(max, 6, 6)} right now. Try a smaller size.` };
+  // no room at all on this side: a smaller size cannot help, waiting (open interest can drop) can
+  if (max === 0n && v.code === 1024) return { quote: null, block: `No room on this side right now: ${v.reason}. A smaller size will not help; try again after the next update.` };
+  return { quote: null, block: `This order would be refused right now: ${v.reason}. Try a smaller size or wait for the next update.` };
+}
+
+const BIG_EQUITY = 10n ** 30n;
+/** the size box's fallback when the market's room is not known (POS_SCALE text) */
+export const FALLBACK_ORDER_SIZE = "0.01";
+/**
+ * The size the order box starts with: about 10 % of the most a flat wallet could open on the tighter side right now, rounded down to 2 significant
+ * digits (so it does not jitter with every poll). Unknown or full room: a small fixed size.
+ */
+export function defaultOrderSize(input: LimitsInput | null | undefined): string {
+  if (!input) return FALLBACK_ORDER_SIZE;
+  let max: bigint;
+  try { max = maxOrderQty(input, { buys: true, equity: BIG_EQUITY }); const s = maxOrderQty(input, { buys: false, equity: BIG_EQUITY }); if (s < max) max = s; } catch { return FALLBACK_ORDER_SIZE; }
+  if (max <= 0n) return FALLBACK_ORDER_SIZE;
+  let t = max / 10n;
+  if (t === 0n) t = max;
+  const digits = t.toString().length;
+  if (digits > 2) { const unit = 10n ** BigInt(digits - 2); t = (t / unit) * unit; }
+  return formatUnits(t, 6, 6);
 }

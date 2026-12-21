@@ -10,7 +10,8 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { limitsLines, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
-import { tradeGate, type RcQuote } from "@/lib/engine/addons/views/quote";
+import { tradeGate, defaultOrderSize, type RcQuote } from "@/lib/engine/addons/views/quote";
+import { orderMarkets, startsOpen, marketSummary } from "@/lib/engine/addons/views/market-order";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
@@ -62,9 +63,12 @@ const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connec
   );
 };
 
-export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: boolean; onUpdateFunding?: (k: PublicKey) => void; onUpdateLimits?: (k: PublicKey) => void; onTrade?: (k: PublicKey, buys: boolean, qty: bigint, limitPx?: bigint) => void; onClose?: (k: PublicKey) => void; wallet?: PublicKey | null; onEnable?: (a: EnableArgs) => void }> = ({ item, busy, connected, onUpdateFunding, onUpdateLimits, onTrade, onClose, wallet, onEnable }) => {
+export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: boolean; onUpdateFunding?: (k: PublicKey) => void; onUpdateLimits?: (k: PublicKey) => void; onTrade?: (k: PublicKey, buys: boolean, qty: bigint, limitPx?: bigint) => void; onClose?: (k: PublicKey) => void; wallet?: PublicKey | null; onEnable?: (a: EnableArgs) => void; defaultOpen?: boolean }> = ({ item, busy, connected, onUpdateFunding, onUpdateLimits, onTrade, onClose, wallet, onEnable, defaultOpen = true }) => {
   const id = item.address.toBase58().slice(0, 6);
-  const [size, setSize] = useState("1");
+  // until the user types, the size follows the market's room (about 10 % of the most it takes); the old fixed "1" was a refused order on a small market
+  const [typed, setTyped] = useState<string | null>(null);
+  const [open, setOpen] = useState(defaultOpen);
+  const size = typed ?? defaultOrderSize(item.limitsInput), setSize = setTyped;
   const qty = parseUnits(size, 6);
   const blocked = tradeBlockReason(item.trading);
   const buyGate = tradeGate(item.limitsInput, true, qty, item.walletUnknown, !!item.riskCfg && !!item.position), sellGate = tradeGate(item.limitsInput, false, qty, item.walletUnknown, !!item.riskCfg && !!item.position);
@@ -74,9 +78,22 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
   const priceText = (atoms: bigint) => formatUnits(atoms, 6, 4);
   // the limit sent is the one shown; only a reduction goes without a limit, any other order with no quote is blocked (tradeGate)
   const trade = (buys: boolean, q: RcQuote | null) => (q ? onTrade!(item.riskCfg!, buys, qty!, q.limitPx) : onTrade!(item.riskCfg!, buys, qty!));
+  if (!open) {
+    return (
+      <section data-testid={`limits-${id}`} data-open="false" className={box}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p data-testid={`limits-summary-${id}`} className="text-[13px]">{marketSummary(item)}</p>
+          <button data-testid={`limits-toggle-${id}`} aria-expanded="false" className={btn} onClick={() => setOpen(true)}>Show details</button>
+        </div>
+      </section>
+    );
+  }
   return (
-    <section data-testid={`limits-${id}`} className={box}>
-      <h3 className="text-[15px] font-semibold">{item.label}</h3>
+    <section data-testid={`limits-${id}`} data-open="true" className={box}>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-[15px] font-semibold">{item.label}</h3>
+        {!defaultOpen && <button data-testid={`limits-toggle-${id}`} aria-expanded="true" className={btn} onClick={() => setOpen(false)}>Hide details</button>}
+      </div>
       <p data-testid={`funding-${id}`} data-kind={item.funding.kind} className="text-[13px]">{fundingLine(item.funding, item.position)}</p>
       {item.funding.kind === "relay" && <p data-testid={`funding-landed-${id}`} data-landed={item.funding.crankCount.toString()} data-sent-e6={item.funding.cumFundE6.toString()} className="text-[12px] text-[var(--text-muted)]">{fundingLandedLine(item.funding)}</p>}
       {item.funding.kind === "relay" && item.funding.next.hold && <p className="text-[12px] text-[var(--text-muted)]">The next funding update would be held (nothing sent) until it is due.</p>}
@@ -120,12 +137,13 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
 export const MarketLimitsList: FC<{ data: Pick<MarketLimitsData, "items" | "error" | "status" | "actionError" | "busy" | "updateFunding" | "updateLimits" | "trade" | "closePosition"> & { enableTrading?: MarketLimitsData["enableTrading"] }; connected: boolean; wallet?: PublicKey | null }> = ({ data, connected, wallet }) => {
   if (data.error && !data.items) return <div data-testid="limits-unavailable" className={box}>{data.error}</div>;
   if (!data.items) return <div data-testid="limits-loading" className={box}>Loading market limits…</div>;
+  const items = orderMarkets(data.items, wallet);
   return (
     <div data-testid="limits-panel" className="flex flex-col gap-3">
       <h2 className="text-[16px] font-semibold">Market limits</h2>
       {(data.actionError || data.status) && <div data-testid="limits-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}</div>}
       {data.items.length === 0 && <p className="text-[13px]">No market to show yet.</p>}
-      {data.items.map((it) => <MarketLimitsCard key={it.address.toBase58()} item={it} busy={data.busy !== null} connected={connected} onUpdateFunding={(k) => void data.updateFunding(k)} onUpdateLimits={(k) => void data.updateLimits(k)} onTrade={(k, b, q, l) => void (l === undefined ? data.trade(k, b, q) : data.trade(k, b, q, l))} onClose={(k) => void data.closePosition(k)} wallet={wallet} onEnable={data.enableTrading ? (a) => void data.enableTrading!(a) : undefined} />)}
+      {items.map((it, i) => <MarketLimitsCard key={it.address.toBase58()} item={it} defaultOpen={startsOpen(it, i, wallet)} busy={data.busy !== null} connected={connected} onUpdateFunding={(k) => void data.updateFunding(k)} onUpdateLimits={(k) => void data.updateLimits(k)} onTrade={(k, b, q, l) => void (l === undefined ? data.trade(k, b, q) : data.trade(k, b, q, l))} onClose={(k) => void data.closePosition(k)} wallet={wallet} onEnable={data.enableTrading ? (a) => void data.enableTrading!(a) : undefined} />)}
     </div>
   );
 };

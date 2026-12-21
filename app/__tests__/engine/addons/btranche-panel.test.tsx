@@ -61,6 +61,7 @@ describe("BufferTrancheList", () => {
   it("a tranche that fails verification is 'Not verified': no deposit, no terms to agree to", () => {
     const c: BtCard = { address: K(), problems: ["its cfg version is 6, this app only supports 7"], view: null, quote: null, receipts: [] }, a = c.address.toBase58();
     render(<BufferTrancheList data={data([c])} connected />);
+    fireEvent.click(screen.getByTestId("bt-others-toggle")); // other deployments sit behind one toggle
     expect(screen.getByTestId(`bt-unverified-${a}`)).toHaveTextContent("Not verified");
     expect(screen.queryByTestId(`bt-deposit-${a}`)).toBeNull();
   });

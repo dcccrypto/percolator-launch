@@ -51,6 +51,7 @@ describe("V1: Buy / Sell carry the shown quote as a price limit", () => {
     const trade = vi.fn(async () => {});
     render(<MarketLimitsList connected data={{ items: [item({})], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade, closePosition: noop }} />);
     const id = "111111", b = quoteFor(input, true, U)!, s = quoteFor(input, false, U)!;
+    fireEvent.change(screen.getByTestId(`trade-size-${id}`), { target: { value: "1" } }); // the box now starts at a size that fits the market
     const fmt = (v: bigint) => (Number(v) / 1e6).toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
     expect(screen.getByTestId(`trade-quote-buy-${id}`).textContent).toContain(fmt(b.limitPx));
     expect(screen.getByTestId(`trade-quote-sell-${id}`).textContent).toContain(fmt(s.limitPx));
