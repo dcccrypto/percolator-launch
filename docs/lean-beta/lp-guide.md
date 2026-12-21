@@ -36,7 +36,7 @@ Terms:
 
 ### The option-B lock, explained simply
 
-**The rule.** While *any* position held through this market is open, *none* of the LP's principal can be withdrawn. Not a fraction, all of it. Your withdrawal is refused with code 1036 ("records open"). The stress dial cannot be lowered either, because that would shrink the safety band holders were promised.
+**The rule (option B; not on devnet today).** While *any* position held through this market is open, *none* of the LP's principal can be withdrawn. Not a fraction, all of it. Your withdrawal is refused with code 1036 ("records open"). The stress dial cannot be lowered either, because that would shrink the safety band holders were promised.
 
 **Why.** Before this rule, an LP could withdraw step by step as the price fell, then a trader who wanted to close at a higher price found the LP too thin to take the other side, and the close was refused (107). In one test, withdrawals at six lower marks took 1,369.33 of 2,006 USDC out, and a holder's close at 119 was then refused. Option B removes the cause shown here: no LP withdrawal is possible while a holder is inside (market losses and the trade fee still reduce the LP). Whether a close lands still depends on the risk window (below); LPs pay with liquidity for that.
 
