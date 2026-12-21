@@ -208,6 +208,18 @@ describe("enableTradingFlow is chain-driven", () => {
     expect(sent).toEqual(["set up receivers", "add liquidity"]);
     expect(r.signatures).toEqual(["sig1", "sig2"]);
   });
+  it("waits about 30 s for the chain to show a step (a cached program scan lags 15 s), then gives up with the retry message", async () => {
+    const cfgAddress = k(), rc = { lpPortfolio: k(), rxLong: k(), rxShort: k() };
+    let sentN = 0, reads = 0; const lagReads = 40; // the new stage shows only on the 41st read after the send (20 s at 500 ms)
+    const read = async () => { reads++; const shown = sentN > 0 && reads > lagReads + 1; return { stage: sentN === 0 || !shown ? "no-receivers" : "ready", cfg: { lpAuth: creator }, cfgAddress, rc, market: M, lpEquity: 0n, rx: { long: 0n, short: 0n }, walletBalance: 5000n * U }; };
+    const sender = vi.fn(async () => { sentN++; return "sig1"; });
+    const d = { ctx: { ...mkCtx(), lean: { ...mkCtx().lean, isTransientError: () => false, explainError: () => "" } }, wallet: { publicKey: creator }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
+    const r = await enableTradingFlow(d, { market: P.market, creator, lpAmount: 1000n * U }, { read: read as never });
+    expect(r.state.stage).toBe("ready");
+    // and a step that never shows gives up after ENABLE_WAIT_TRIES reads
+    sentN = 0; reads = -1000;
+    await expect(enableTradingFlow(d, { market: P.market, creator, lpAmount: 1000n * U }, { read: read as never })).rejects.toThrow(/not shown it yet/);
+  });
   it("step 1 passes the market's Launcher record to InitRisk (RC v8c: the creator proves the fee recipient through it)", async () => {
     const record = k(); const stages: string[] = ["no-risk", "ready"]; let i = 0;
     const read = async () => ({ stage: stages[Math.min(i, stages.length - 1)], cfg: null, cfgAddress: null, rc: null, market: M, lpEquity: 0n, rx: { long: 0n, short: 0n }, walletBalance: 5000n * U });

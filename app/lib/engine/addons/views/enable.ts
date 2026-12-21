@@ -197,6 +197,8 @@ const refusalError = (r: EnableRefusal[]) => new Error(r.map((x) => x.text).join
  * Run the missing steps (up to 3 wallet prompts, one each). Chain-driven: re-reading after each step, so the flow resumes wherever it stopped.
  * `deps.read` is injectable for tests.
  */
+/** reads of the chain after a step: 500 ms apart, about 30 s in all */
+export const ENABLE_WAIT_TRIES = 60;
 export async function enableTradingFlow(
   d: AddonFlowDeps, a: EnableArgs, deps: { read?: (ctx: AddonsContext, market: PublicKey, wallet: PublicKey) => Promise<EnableChain> } = {},
 ): Promise<EnableResult> {
@@ -221,9 +223,10 @@ export async function enableTradingFlow(
     const n = signatures.length + 1;
     const { signature } = await runPlan(d, `${n}: ${before === "no-risk" ? "setting up the risk controller" : before === "no-receivers" ? "setting up the settlement accounts" : "adding liquidity"}…`, plan);
     signatures.push(signature);
-    // the next step reads what this one wrote: wait (bounded) until the node serves it
+    // the next step reads what this one wrote: wait (bounded) until the node serves it. 30 s: the app's /api/rpc proxy may serve a program scan (the risk cfg) from a 15 s cache
+    // and a rate-limited RPC answers late; 10 s was not enough (seen on devnet: the step landed, the flow gave up, the page showed the new stage a few seconds later).
     let tries = 0;
-    do { st = await read(d.ctx, a.market, a.creator); if (st.stage !== before) break; await sleep(500); } while (++tries < 20);
+    do { st = await read(d.ctx, a.market, a.creator); if (st.stage !== before) break; await sleep(500); } while (++tries < ENABLE_WAIT_TRIES);
     if (st.stage === before) throw new Error("The step was sent but the network has not shown it yet. Press Enable trading again in a moment: it continues where it stopped.");
   }
   return { signatures, state: st };
