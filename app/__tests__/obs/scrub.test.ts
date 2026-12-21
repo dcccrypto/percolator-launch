@@ -82,3 +82,14 @@ describe("public-env-guard and the Sentry DSN", () => {
     expect(findPublicRpcKeyLeaks({ NEXT_PUBLIC_OTHER: dsn })).toHaveLength(1);
   });
 });
+
+import { sentryConnectSrc } from "@/lib/obs/sentry-csp";
+
+describe("sentryConnectSrc", () => {
+  it("allows exactly the DSN ingest host, nothing else", () => {
+    expect(sentryConnectSrc("https://k@o1.ingest.de.sentry.io/2")).toBe("https://o1.ingest.de.sentry.io ");
+    expect(sentryConnectSrc(undefined)).toBe("");
+    expect(sentryConnectSrc("https://k@evil.example/2")).toBe("");
+    expect(sentryConnectSrc("http://k@o1.ingest.sentry.io/2")).toBe("");
+  });
+});
