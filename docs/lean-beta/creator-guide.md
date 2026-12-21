@@ -35,11 +35,11 @@ A launched market cannot be traded until you enable trading. Until then, nobody 
 
 By default the risk, liquidity-withdrawal and report authorities are all your wallet. The app refuses a set-up where the liquidity authority is not a real wallet, because the liquidity could never come out.
 
-**Default dials** (editable in the form): spread = the smaller of 0.2% and what the market's margin leaves room for; top leverage = the smaller of 10× and the market's own limit; start leverage 2×; tiers at 5,000 / 20,000 / 100,000 USDC of backing; spread must be less than the room between initial and maintenance margin.
+**Default dials** (editable in the form): spread = the smaller of 0.2% and what the market's margin leaves room for; top leverage = the smaller of 10× and the market's own limit; start leverage 2×; tiers at 5,000 / 20,000 / 100,000 USDC of backing; spread plus utilisation fee must be below initial margin minus maintenance margin.
 
 - **Liquidity decides capacity.** A side can hold open interest of about *LP equity × liquidity multiple ÷ price*. With 1,000 USDC and the default multiple, BTC at $46,070.88 has room for about 0.0217 BTC per side. Orders above it are refused ("no room on this side"). Add liquidity for more capacity.
-- **The fee rule (option B).** Spread must be at least twice the trade fee. The shipped setting (fee 10 bps, spread 20 bps) meets it exactly. The create form does *not* check it before you sign; the program refuses a breach with 1023 at enable-trading and on later dial changes.
-- **Dial changes.** The risk authority can change dials later with SetDials. Raising the stress size is itself a lock check; lowering it is refused while any holder is open (option B).
+- **The fee rule (option B).** Spread must be at least twice the trade fee. The shipped setting (fee 10 bps, spread 20 bps) meets it exactly; the default spread (0.2%) satisfies the rule only for fees up to 0.1%, so if you raise the trade fee, raise the spread too. The create form does *not* check it before you sign; the program refuses a breach with 1023 at enable-trading and on later dial changes.
+- **Dial changes.** The risk authority can change dials later with SetDials. Stress size is set between 20% and 50%. Raising it is itself a lock check; lowering it is refused while any holder is open (option B).
 - **One setup per market.** The chain does not stop you from setting up a second risk controller on the same market. The client treats more than one as "ambiguous: do not trade". Do not do it.
 
 ## 3. Your liquidity, and the option-B lock
@@ -53,6 +53,7 @@ Your deposit is the market's LP money. It backs every trade and it can lose. Und
   - **buffer** share, to the market's buffer pool (what stakers use);
   - **Earn vault** share, to the Earn vault;
   - **you**: the remainder, to your token account.
+- The Earn share may be held back and paid out over time, and a share can fall back to the protocol if the buffer or vault cannot take it.
 - The split is copied from the launcher config at launch and does not follow later config changes. The create form shows it before you sign ("Every trading fee is split automatically: you X, protocol Y, stakers Z, Earn vault W"). The percentages for the deployed devnet config are not published in the sources behind this guide; read them on the form.
 - A trade fee below the config's floor is refused at launch. The floor is between 0.01% and 10%; the form shows the current one.
 - Trade fee and fee split cannot be changed after birth. The fee recipient cannot be changed.
@@ -62,8 +63,8 @@ Your deposit is the market's LP money. It backs every trade and it can lose. Und
 
 - The relay accepts a price only if the feed was updated less than **60 seconds** ago. On devnet the sponsored BTC feed posts every minute or two and each post is already 55 to 83 seconds old when it lands, so a relay update fits in a window of a few seconds. Updates outside it are refused as stale (300).
 - **Keep the market cranked.** If the market's price is older than its staleness limit, **anyone** can start a wind-down; after the exit window anyone can close all positions and resolve the market. On devnet markets have been wound down this way. Opens and liquidations stop while the price is stale.
-- **The halt switch is not yours.** A *guardian* can halt the relay: it stops publishing, the price ages, and after the staleness limit anyone can wind the market down. For launcher markets the guardian must be the launcher's **protocol owner** (in production, per the code comment, a multisig vault), not the creator. Creators cannot halt, pause or unwind their market. A creator cannot change the oracle authority either: it is the relay (or adapter) account.
-- The relay's funding is capped at most 1% per 8 hours on launcher markets. Funding is sent only when the premium is non-zero and only when the market is not empty.
+- **The halt switch is not yours.** A *guardian* can halt the relay: it stops publishing, the price ages, and after the staleness limit anyone can wind the market down. For launcher markets the guardian must be the launcher's **protocol owner** (in production, per a comment in FeedRelay.lean, a multisig vault), not the creator. Creators cannot halt, pause or unwind their market. A creator cannot change the oracle authority either: it is the relay (or adapter) account.
+- The relay's funding is capped at most 1% per 8 hours on launcher markets. Funding is sent only when the averaged premium is above the deadband or a carried amount is owed, and only when the market is not empty.
 - A relay market gets **no** Toly vault or AMM liquidity (those programs refuse relay feeds).
 - An upgrade of the relay program could change what it writes, so its upgrade authority must be frozen or timelocked. That freeze is not done yet (see risk list).
 

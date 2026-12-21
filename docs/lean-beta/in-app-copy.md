@@ -26,37 +26,38 @@ Wording rules: plain words, no unexplained terms, no number the docs do not back
 | T7 | Funding frozen (NEW, when the price is stale) | The price has not updated for {age}. Funding and the mark are not moving. Do not rely on this rate. | trader §6, §7 |
 | T8 | Liquidation tooltip | If your equity on a position falls below its maintenance margin ({mm}), it can be liquidated. Your other markets' locked margin is not touched. | trader §5 |
 | T9 | Liquidation fee tooltip | At most {liqFee}% of the position. Paid from your free collateral first, then that position's locked margin. | trader §5 |
-| T10 | Stale-price banner (opens) | The price is older than this market allows. Opening is paused. You can still reduce or close. | trader §7 |
+| T10 | Stale-price banner (opens) | The price is older than this market allows. Opening is paused. Some closes still work; if yours is refused, wind-down is the way out. | trader §7 |
 | T11 | Wind-down banner | This market is winding down. You cannot open. Anyone can close positions one by one after the exit window. | trader §7 |
 | T12 | Withdraw tooltip | You can take out any amount that leaves your account above initial margin. | trader §2 |
-| T13 | Refusal 107 (existing, keep) | margin: close a little less or add collateral | trader §2 |
+| T13 | Refusal 107 (existing; add a second line when the order is a close) | margin: close a little less or add collateral. (Close: the pool may lack capital to take your position; wait, trade peer to peer, or use wind-down.) | trader §2 |
 | T14 | Refusal 1024 (existing, keep) | the market has no room left on this side right now: try a smaller size | trader §2 |
 | T15 | Refusal 114 (NEW) | This would take the market past its open-interest limit. Try a smaller size. | trader §2 |
 | T16 | Refusal 130 (NEW) | The fill price was too far from the mark. Try again. | trader §2 |
 | T17 | Refusal 108 (NEW) | Your balance cannot cover the fee and spread. Deposit more. | trader §2 |
 | T18 | Ticket default-size hint (REPLACE "wait for the next update") | Too large for this market right now (max about {max}). Waiting will not change this: try a smaller size. | trader §2 |
-| T19 | Wind-down close in history (existing, keep) | The market was wound down, so your position was closed by the wind-down. | trader §7 |
+| T19 | Wind-down close in history (existing, keep) | The market was wound down, so your position was closed by the wind-down. (Row label: closed by wind-down.) | trader §7 |
 
 ## Liquidity providers
 
 | ID | Where | String | Matches |
 |---|---|---|---|
-| L1 | Liquidity card, locked **(option B)** | Locked: someone holds an open position in this market. You can take your money out once all positions close or the market winds down. | lp-guide §2 |
+| L1 | Liquidity card, locked **(option B)** | Locked while anyone holds an open position here. When all positions close, or the market winds down, this lock lifts; a stress limit still applies, so you may not get everything out. | lp-guide §2 |
 | L2 | Refusal 1036 (NEW) **(option B)** | Your liquidity is locked while any position is open, even a tiny one. It unlocks when they all close. | lp-guide §2 |
 | L3 | Refusal 1029 (NEW) | This would leave too little to cover a price move. Withdraw less. | lp-guide §2 |
-| L4 | Refusal 1035 (NEW) | The liquidity here cannot cover this order's worst case. Add liquidity or use a smaller size. | trader §2, lp-guide §2 |
-| L5 | Refusal 1037 (NEW) | That money is held for traders' top-ups and cannot be withdrawn. | lp-guide §2 |
+| L4 | Refusal 1035 (NEW) | This order is more than the liquidity here can cover. Try a smaller size. (Creator view: add liquidity.) | trader §2, lp-guide §2 |
+| L5 | Refusal 1037 (NEW), withdrawal | That money is held for traders' top-ups and cannot be withdrawn. | lp-guide §2 |
+| L5b | Refusal 1037 (NEW), order | The market's settlement account cannot cover this order. Try later or smaller. | trader §2 |
 | L6 | Add-liquidity warning | Liquidity can lose money when traders win. You earn the spread; the trade fee goes to the market's fee account. | lp-guide §2 |
 | L7 | Dial change refused **(option B)** (NEW) | You cannot lower the stress size while positions are open. | lp-guide §2 |
 | L8 | Spread input hint **(option B)** | Spread must be at least twice the trade fee. | creator §2 |
-| L9 | Refusal 1023 at enable-trading **(option B)** (NEW) | The spread is too small for the trade fee. Make the spread at least twice the fee. | creator §2 |
+| L9 | Refusal 1023 at enable-trading **(option B)** (NEW) | Shown only when the form found spread below twice the fee; otherwise show the program's own error: The spread is too small for the trade fee. Make the spread at least twice the fee. | creator §2 |
 
 ## BufferTranche and stake
 
 | ID | Where | String | Matches |
 |---|---|---|---|
 | B1 | Buffer deposit text (REPLACE "pays for losses that nobody else covers") | Your deposit joins this market's loss buffer. When Core charges a loss to the buffer, the creator's share is used first, then yours. That is the order only: you can still lose money, including to token-issuer actions. | lp-guide §3 |
-| B2 | Exit help | Request an exit, wait {delay}, then complete it within {window} or start again. You stay exposed to charged losses while you wait. You get the lower of your current value and your value at the request. | lp-guide §3 |
+| B2 | Exit help | Request an exit, wait {delay}, then complete it within {window} or start again. You stay exposed to charged losses while you wait. You get the lower of your current value and the value your shares had when the batch was set up. | lp-guide §3 |
 | B3 | Other stakers note | Others may stake in the same pool and leave at any time. Their stake is not counted as protection for you. | lp-guide §3 |
 | B4 | Creator junior lock | The creator's share stays in while stakers are in and a position is open. | lp-guide §3 |
 | B5 | Stake text (existing v2.2 text, keep; hide the older copy) | Staked funds can be lost if a market's losses use up the creator's stake, bonds and Earn deposits. | lp-guide §5 |
@@ -68,7 +69,7 @@ Wording rules: plain words, no unexplained terms, no number the docs do not back
 | E1 | Lower-risk label | Lower-risk shares lose value only after the higher-risk shares are used up. They can still lose. | lp-guide §4 |
 | E2 | Higher-risk label | Higher-risk shares take losses first and get what is left. | lp-guide §4 |
 | E3 | Withdrawal help (existing, keep) | Withdrawals are set aside when you ask, paid in batches, and can be collected about {delay} after a batch starts. | lp-guide §4 |
-| E4 | Withdrawal amount | You get the lower of the live value and the value when you asked. | lp-guide §4 |
+| E4 | Withdrawal amount | You get the lower of the live value and the value when the batch was set up. | lp-guide §4 |
 
 ## Market creator
 
@@ -94,7 +95,7 @@ Wording rules: plain words, no unexplained terms, no number the docs do not back
 ## Notes for the app owner
 
 - Existing strings that conflict with the docs: the BufferTranche deposit sentence (B1), the older stake copy that says stake "covers the market's losses first" (B5), and the ticket advice "wait for the next update" when a size is too large (T18).
-- No plain text exists today for refusals 1029, 1035, 1036, 1037, 114, 108 and 130 (T15 to T17, L2 to L5).
+- No plain text was found in the app source for refusals 1029, 1035, 1036, 1037, 114 and 130 (T15, T16, L2 to L5). 108 may have text in the SDK tables; check before using T17.
 - The create form does not check spread ≥ 2 × fee before signing (L8, L9) and accepts a 300-slot staleness that the program refuses for adapter markets (C4).
 - The "Open interest cap (USDC)" label may not be the unit the program stores (base units of the asset). The sources read here do not settle it.
 - Order-ticket spread is not itemised today (T3).

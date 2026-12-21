@@ -10,7 +10,7 @@ User-facing guides for the Percolator Lean beta (devnet). Written 21 Dec 2026 ag
 | [risk-disclosures.md](risk-disclosures.md) | Everyone | Every known limit, one line each, with a link to the spec |
 | [in-app-copy.md](in-app-copy.md) | App owner | Short strings for panels, tooltips and refusals that match these pages |
 
-Every statement about money, protection or payouts here was checked against a spec or source file. Where a source could not settle a point, the page says so or the point is left out.
+Statements about money, protection or payouts were checked against a spec or source file by an independent review (see the PR). Where a source could not settle a point, the page says so or the point is left out; the risk page labels what is PROVEN, TESTED or ASSUMED.
 
 ## Status of option B
 

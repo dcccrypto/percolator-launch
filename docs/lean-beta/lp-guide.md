@@ -30,14 +30,15 @@ Terms:
 - Gain: the *spread* on every trade (you sell a little above and buy a little below the mark).
 - Lose: traders' profits. When the mark or funding moves against the side you hold, your equity falls.
 - Lose: the *trade fee*. Every open charges the LP the fee, and 100% of it goes to the market's reward account, not to you. The spread is what pays you back.
-- **The fee rule (option B).** The spread must be at least twice the trade fee (`2 × fee ≤ spread`). This is checked when trading is enabled and when dials change. At that ratio every open-and-close cycle nets the LP zero or more. The shipped setting is fee 10 bps, spread 20 bps, which meets it exactly. Without the rule a creator could move LP money to the fee recipient through open-and-close loops; on a test market, an LP lost 22.50 of 2,000 USDC in 3 loops that way.
+- **The fee rule (option B).** The spread must be at least twice the trade fee (`2 × fee ≤ spread`). This is checked when trading is enabled and when dials change. At that ratio every open-and-close cycle nets the LP zero or more. The shipped setting is fee 10 bps, spread 20 bps, which meets it exactly. Without the rule a creator could move LP money to the fee recipient through open-and-close loops; on a test market with a deliberately bad setting (fee 0.5%, spread 0), an LP lost 22.50 of 2,000 USDC in 3 loops that way.
+- Stress size: set between 20% and 50% (default 20%); it cannot be set lower than 20%.
 - Leverage cap: the stress lock limits the LP's own leverage to about 3.83× at the default 20% stress, 5% initial margin and 0.1% fee. A bigger liquidity multiple ("lambda") setting adds no capacity beyond that.
 
 ### The option-B lock, explained simply
 
 **The rule.** While *any* position held through this market is open, *none* of the LP's principal can be withdrawn. Not a fraction, all of it. Your withdrawal is refused with code 1036 ("records open"). The stress dial cannot be lowered either, because that would shrink the safety band holders were promised.
 
-**Why.** Before this rule, an LP could withdraw step by step as the price fell, then a trader who wanted to close at a higher price found the LP too thin to take the other side, and the close was refused (107). In one test, withdrawals at six lower marks took 1,369.33 of 2,006 USDC out, and a holder's close at 119 was then refused. Option B removes the cause: no LP money leaves while a holder is inside. Holders can always close inside the risk window; LPs pay with liquidity.
+**Why.** Before this rule, an LP could withdraw step by step as the price fell, then a trader who wanted to close at a higher price found the LP too thin to take the other side, and the close was refused (107). In one test, withdrawals at six lower marks took 1,369.33 of 2,006 USDC out, and a holder's close at 119 was then refused. Option B removes the cause: no LP money leaves while a holder is inside. Option B removes the cause shown here: no LP money leaves while a holder is inside. Whether a close lands still depends on the risk window (below); LPs pay with liquidity for that.
 
 **What it costs you (measured on a test market).**
 - *Any* open position locks 100%. One atom (the smallest unit) is enough.
@@ -52,7 +53,7 @@ Terms:
 3. The market is already closed.
 Receiver withdrawals (the two small settlement accounts) are not covered by the lock and keep their own rules.
 
-**Trader exits are not promised without limits.** The spec promises "While the pool is inside its risk window and your own position is solvent, you can close your whole position with no deposit from anyone". Outside that window a close can be refused (107), and the trader may have to wait, trade peer to peer, or use wind-down. For you that means a lock-in can coincide with a trader stuck. The window depends on other holders' hand-offs and pending LP gains and is not a state of the pool.
+**Trader exits are not promised without limits.** (The spec also notes that if a holder's position and the pool's differ by one atom, the close may first need a small top-up from the holder's wallet.) The spec promises "While the pool is inside its risk window and your own position is solvent, you can close your whole position with no deposit from anyone". Outside that window a close can be refused (107), and the trader may have to wait, trade peer to peer, or use wind-down. For you that means a lock-in can coincide with a trader stuck. The window depends on other holders' hand-offs and pending LP gains and is not a state of the pool.
 
 Sources: [risk spec §2.11 (option B)](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L117-L166), [rc-option-b RESULT](https://github.com/dcccrypto/percolator-lean/pull/31).
 
@@ -76,7 +77,7 @@ A market has a *buffer*: money that absorbs losses Core charges to the market wh
 - Whoever holds the BufferTranche program's upgrade authority can sign for the tranche and withdraw its receipt's shares; the junior-first rule does not apply to that.
 - Exits can be refused for reasons such as a dust payout (1077) or a frozen account.
 
-The app lists a buffer only if it matches this deployment ("Verified"). Buffers of other deployments are hidden behind a toggle and nothing can be done with them. Status: **beta accepted** (not a formal plain pass; a third review round is open).
+The app lists a buffer only if it matches this deployment ("Verified"). Buffers of other deployments are hidden behind a toggle and nothing can be done with them. Status: **beta accepted** (not a formal plain pass; a third review round is blocked).
 
 Sources: [design record](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md), [BufferTranche.lean](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/Companions/BufferTranche.lean).
 
@@ -88,7 +89,7 @@ A pooled vault over Toly's PercolatorVault with two share classes that you can h
 - **Higher-risk shares (junior):** the rest of the vault's value. They take losses first and receive the remainder.
 - **Gains.** When the vault's value passes its previous recorded best, lower-risk shares get a set share of the gain above it. Deposits and withdrawals do not count as gains.
 - **Cover check.** The higher-risk class must keep a minimum value relative to the lower-risk claim; a step that would break it is refused (1007), and a withdrawal batch may launch only in part to keep it.
-- **Getting out.** Withdrawals are set aside when you ask, paid in batches that start only in fixed windows of slots, and collectable about the vault's *withdraw delay* after a batch starts. You are paid the lower of the live value and the value at your request. A stranger can complete your ticket in full only when the vault pays its snapshot cap; otherwise you sign.
+- **Getting out.** Withdrawals are set aside when you ask, paid in batches that start only in fixed windows of slots, and collectable about the vault's *withdraw delay* after a batch starts. You are paid the lower of the live value and the value of your shares when the batch was set up (a snapshot). A stranger can complete your ticket in full only when the vault pays its snapshot cap; otherwise you sign.
 - **Deposits** are refused while a batch is open and its unlock is within the vault's lockup of now (1100).
 - **Limits.** Settlement by others of a matured batch is ASSUMED from the upstream source (the test setup reproduces it; there was no real upstream run). The vault's own exit gate can still refuse a payment and is not covered by the proofs. One follow-up is open: the client's minimum-shares default should come from a live quote (a griefing issue only).
 - Status: **formal PASS** (8.0, 3 of 3 reviewers would ship, low notes only).

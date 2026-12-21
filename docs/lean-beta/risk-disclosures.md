@@ -19,7 +19,7 @@ Link bases: [R] = [engine README](https://github.com/dcccrypto/percolator-lean/b
 
 ## Engine and proofs
 
-9. The engine does not promise that the oracle is honest; only its speed is limited. [R](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#L11-L17)
+9. The engine does not promise that the oracle is honest; only its speed is limited. [R](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#L17)
 10. Nothing above maintenance margin is ring-fenced: a loss on one market can use collateral that backs another. Use a separate account for a market you do not trust. [R](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#L18)
 11. Nobody has to take the other side of your close on a live market. [R](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#L19)
 12. Block producers can reorder transactions; exits from a dead market assume your transaction gets into a block. [I](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/INVARIANTS.md#L25)
@@ -40,9 +40,9 @@ Link bases: [R] = [engine README](https://github.com/dcccrypto/percolator-lean/b
 24. TESTED on devnet: the sponsored BTC feed posts every one to two minutes and arrives 55 to 83 seconds old, against a 60-second relay limit, so updates fit a window of a few seconds, the mark moves in steps, and a market can be wound down if it is not cranked in time. (hosted-devnet findings F4, F14)
 25. TESTED on devnet: if the keeper stops, mark and funding freeze while the page may still show the last funding rate. (F5)
 26. TESTED on devnet: only the BTC feed was fresh; markets on SOL or ETH feeds could not trade. (F3)
-27. TESTED on devnet: a round trip on a fresh, thin market cost about 1.9% of notional against a 0.1% displayed fee because of an unitemised spread. (F9; worked example in the [trader guide](trader-guide.md#4-fees-and-the-price-you-get))
+27. TESTED on devnet: a round trip on a fresh, thin market cost about 2.0% of notional (entry premium 1.89%) against a 0.1% displayed fee because of an unitemised spread. (F9; worked example in the [trader guide](trader-guide.md#4-fees-and-the-price-you-get))
 28. TESTED: a market's capacity can be a small fraction of what the form suggests (LP 1,000 USDC gives about 0.0217 BTC per side); the default order size was once refused for capacity. (F2)
-29. TESTED: a close made by a wind-down used to be missing from trade history; it is now shown as a "wind-down close". (F15)
+29. TESTED: a close made by a wind-down used to be missing from trade history; it is now shown as "closed by wind-down". (F15)
 30. The free public devnet RPC rate-limits the app (429 on about 1 in 6 answers when connected); launch and enable-trading can stall on it. A keyed RPC is needed for a hosted app. (F1)
 31. The price relay accepts only Pyth push feeds; it gives no Toly vault or AMM liquidity. [FR](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/feed-relay-spec.md#L81)
 32. A raw DEX pool price is less manipulation-resistant than Pyth; whether the smoothing is enough for long-tail markets is UNRESOLVED. [FR](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/feed-relay-spec.md#L90-L91)
@@ -64,7 +64,7 @@ Link bases: [R] = [engine README](https://github.com/dcccrypto/percolator-lean/b
 45. The guard being on every withdrawal path, and the step from the model's ledger to the chain's rounding, are TESTED, not proved. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L151-L154)
 46. ASSUMED: the long and short record totals equal the sum of the open records; the market status byte cannot be forged; wind-down as an escape adds nothing the earlier build did not allow. (rc-option-b RESULT, ASSUMED list)
 47. UNRESOLVED: one test-mutant (loss term on the wrong quantity) no longer has a test that catches it under option B; its property is proved in the kernel but checked on chain only on the earlier build. (rc-option-b RESULT)
-48. The earlier build (v8c) and LongTailVault v7 (#13) have a hole: if spread is below twice the trade fee, a creator could move LP money to itself with open-and-close loops. Option B closes it for new markets (`2 × fee ≤ spread`, refusal 1023). TESTED: LP lost 22.50 of 2,000 in 3 loops. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L140-L147)
+48. The earlier build (v8c) and LongTailVault v7 (#13) have a hole: if spread is below twice the trade fee, a creator could move LP money to itself with open-and-close loops. Option B closes it for new markets (`2 × fee ≤ spread`, refusal 1023). TESTED at a deliberately bad setting (fee 0.5%, spread 0): LP lost 22.50 of 2,000 in 3 loops. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L140-L147)
 49. A same-side holder's exit may need LP capital the LP does not have; the window cannot be widened without more LP capital. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L219-L221)
 50. A holder's top-up size for the one-atom dust case is set on chain; no bound is proved. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L301-L316)
 51. The chain does not enforce one risk controller per market; a creator can set up a second, and clients must treat that as "do not trade". Creator honesty is not claimed. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L423-L443)
