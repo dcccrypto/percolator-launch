@@ -230,11 +230,11 @@ describe("faucet UI message", () => {
 });
 
 describe("faucet amount (LEAN_FAUCET_USDC_UNITS)", () => {
-  afterAll(() => { delete process.env.LEAN_FAUCET_USDC_UNITS; delete process.env.LEAN_FAUCET_MINT; });
-  it("default 1000, env override, clamp 100000, garbage and 0 fall back", () => {
+  afterAll(() => { delete process.env.LEAN_FAUCET_USDC_UNITS; });
+  it("default 1000, env override, clamp 10000, garbage and 0 fall back", () => {
     expect(faucetUnits({} as NodeJS.ProcessEnv)).toBe(1000n);
     expect(faucetUnits({ LEAN_FAUCET_USDC_UNITS: "2500" } as unknown as NodeJS.ProcessEnv)).toBe(2500n);
-    expect(faucetUnits({ LEAN_FAUCET_USDC_UNITS: "9999999" } as unknown as NodeJS.ProcessEnv)).toBe(100000n);
+    expect(faucetUnits({ LEAN_FAUCET_USDC_UNITS: "9999999" } as unknown as NodeJS.ProcessEnv)).toBe(10000n);
     for (const v of ["0", "-5", "12abc", "1e9", " "]) expect(faucetUnits({ LEAN_FAUCET_USDC_UNITS: v } as unknown as NodeJS.ProcessEnv)).toBe(1000n);
   });
   it("a grant sends the configured amount (2500 covers a creator's 1010 to enable trading)", async () => {

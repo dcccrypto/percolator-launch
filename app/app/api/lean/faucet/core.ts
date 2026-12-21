@@ -14,16 +14,15 @@ import { LEAN_GENESIS, isDevnetCluster, leanCluster, normalizeLeanCluster } from
 
 export const FAUCET_ENV = "LEAN_FAUCET_KEYPAIR_FILE";
 export const FAUCET_DEFAULT_UNITS = 1_000n;
-/** whole test-USDC units per grant: env LEAN_FAUCET_USDC_UNITS (1..100000, default 1000). A creator needs 1010 to enable trading with the
+/** whole test-USDC units per grant: env LEAN_FAUCET_USDC_UNITS (1..10000, default 1000). A creator needs 1010 to enable trading with the
  *  form's default liquidity (1000 + 5 per settlement account), so a devnet deployment that wants creators to launch on faucet funds sets ~2500. */
 export function faucetUnits(env: NodeJS.ProcessEnv = process.env): bigint {
   const raw = env.LEAN_FAUCET_USDC_UNITS?.trim();
   if (!raw || !/^\d+$/.test(raw)) return FAUCET_DEFAULT_UNITS;
   const n = BigInt(raw);
-  return n < 1n ? FAUCET_DEFAULT_UNITS : n > 100_000n ? 100_000n : n;
+  return n < 1n ? FAUCET_DEFAULT_UNITS : n > 10_000n ? 10_000n : n;
 }
-/** @deprecated read faucetUnits(); kept for importers of the old constant */
-export const FAUCET_WHOLE_UNITS = FAUCET_DEFAULT_UNITS;
+
 export const FAUCET_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export const FAUCET_KEY_ENV = "LEAN_FAUCET_KEYPAIR";
