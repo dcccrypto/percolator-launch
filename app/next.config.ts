@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { execSync } from "node:child_process";
 import { stripPublicRpcKeys } from "./lib/public-env-guard";
 
 // S3-C10: never inline an RPC API key into the browser bundle (see lib/public-env-guard.ts).
@@ -11,6 +12,17 @@ stripPublicRpcKeys();
 // Edge middleware bundle, which Vercel rejects at deploy ("referencing unsupported
 // modules"). See the export at the bottom of this file.
 // import { withSentryConfig } from "@sentry/nextjs";
+
+/** Commit SHA used as the Sentry release (scripts/sentry-sourcemaps.mjs uses the same rule). */
+function sentryRelease(): string {
+  const v = process.env.VERCEL_GIT_COMMIT_SHA?.trim() || process.env.SENTRY_RELEASE?.trim();
+  if (v) return v;
+  try {
+    return execSync("git rev-parse HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  } catch {
+    return "";
+  }
+}
 
 /**
  * TradingView Advanced Charts availability, decided at BUILD time.
@@ -71,8 +83,13 @@ const nextConfig = {
     NEXT_PUBLIC_TV_LIBRARY_VERSION: tvLibraryVersion(),
     // v2.2 preview build tag (components/v22/BuildTag.tsx): public commit + deployment ids only, no secrets.
     NEXT_PUBLIC_BUILD_SHA: (process.env.VERCEL_GIT_COMMIT_SHA ?? "").slice(0, 9),
+    // Sentry release = full commit SHA (Vercel, else local git). Public, no secret.
+    NEXT_PUBLIC_SENTRY_RELEASE: sentryRelease(),
     NEXT_PUBLIC_BUILD_DEPLOYMENT: process.env.VERCEL_DEPLOYMENT_ID ?? "",
   },
+  // Browser source maps only when this build will upload them to Sentry (scripts/sentry-sourcemaps.mjs
+  // uploads then deletes them from .next/static, so they are never served).
+  productionBrowserSourceMaps: !!process.env.SENTRY_AUTH_TOKEN,
   // Playground is a fast-moving devnet contributor app: don't let a lint warning block
   // `next build` (Vercel already builds this way).
   eslint: { ignoreDuringBuilds: true },
