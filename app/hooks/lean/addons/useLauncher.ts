@@ -72,6 +72,8 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const wake = useRef<(() => void) | null>(null);
   const cancelWait = useCallback(() => { cancelled.current = true; wake.current?.(); }, []);
   void owner;
+  // leaving the page stops a pending retry: it must not open a wallet prompt on a page the user has left
+  useEffect(() => () => { cancelled.current = true; wake.current?.(); }, []);
   // an unfinished launch from before a reload (stored by launchMarketFlow): offer to finish it
   const cfgKey = ctx?.dep.launcher?.cfg;
   useEffect(() => {

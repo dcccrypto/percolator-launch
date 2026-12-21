@@ -14,9 +14,8 @@ describe("F4 retry on a stale feed", () => {
     let n = 0;
     const r = await retryOnStaleFeed(async () => { if (++n < 3) throw stale(); return "ok"; }, undefined, { ...base(), onWait: (w) => waits.push(w) });
     expect(r).toBe("ok"); expect(n).toBe(3);
-    expect((waits[0] as { attempt: number }).attempt).toBe(1);
-    expect((waits[1] as { attempt: number }).attempt).toBe(2);
-    expect(waits[waits.length - 1]).toBeNull();
+    // "waiting" shows for each refused attempt and is cleared while the retry itself runs (simulation / wallet prompt)
+    expect(waits.map((w) => (w ? (w as { attempt: number }).attempt : null))).toEqual([1, null, 2, null, null]);
   });
   it("passes the session of the failed run to the retry", async () => {
     const session = { done: [true] } as never;

@@ -33,7 +33,8 @@ export async function retryOnStaleFeed<T>(run: (s: LaunchSession | undefined) =>
       s = (e as { session?: LaunchSession }).session ?? s; n++;
       const t = now(); o.onWait?.({ attempt: n, nextAt: t + interval, giveUpAt: start + max });
       await o.sleep(interval);
-      if (o.cancelled()) { o.onWait?.(null); throw e; }
+      o.onWait?.(null); // the retry itself is running now (simulation, then the wallet prompt): not "waiting" any more
+      if (o.cancelled()) throw e;
     }
   }
 }
