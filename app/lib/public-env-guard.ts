@@ -35,6 +35,10 @@ const TOKEN_SEGMENT = /^(?=.*\d)(?=.*[a-z])[a-z0-9_-]{16,}$/i;
 /** Exempt: the WS-only key is public by design. */
 const PUBLIC_BY_DESIGN = "NEXT_PUBLIC_HELIUS_WS_API_KEY";
 
+/** Sentry browser DSN: write-only ingest key, public by design (see findPublicRpcKeyLeaks). */
+const SENTRY_DSN_NAME = "NEXT_PUBLIC_SENTRY_DSN";
+const SENTRY_DSN_RE = /^https:\/\/[0-9a-f]+@o\d+\.ingest(\.[a-z0-9-]+)?\.sentry\.io\/\d+$/i;
+
 const KEY_PARAM = /^(api[-_]?key|apikey)$/i;
 /** On a known RPC provider host (PATH_KEY_HOSTS) these query names are a key too (dRPC `dkey`, token-style providers). */
 const PROVIDER_KEY_PARAM = /^(dkey|access[-_]?token|auth[-_]?token|token|x-token)$/i;
@@ -88,6 +92,9 @@ export function findPublicRpcKeyLeaks(env: Record<string, string | undefined>): 
       leaks.push({ name, reason: "raw-key" });
       continue;
     }
+    // A Sentry DSN is `https://<public key>@oNNN.ingest.<region>.sentry.io/<id>`: the public key is
+    // write-only ingest and public by design (it ships in every browser SDK). Exempt that exact shape only.
+    if (name === SENTRY_DSN_NAME && SENTRY_DSN_RE.test(value)) continue;
     const key = anyEmbeddedKey(value);
     if (key && key !== wsKey) leaks.push({ name, reason: "url-key" });
   }
