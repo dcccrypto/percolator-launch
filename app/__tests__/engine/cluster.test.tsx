@@ -43,6 +43,11 @@ describe("which cluster this build is for", () => {
 });
 
 describe("manifest vs cluster", () => {
+  it("a manifest naming BOTH network and cluster is checked on both keys (review note)", () => {
+    const m = { ...DEV(), network: "devnet", cluster: "mainnet-beta" } as Record<string, unknown>;
+    expect(() => assertManifestCluster(m, "devnet")).toThrow(ClusterMismatchError);
+    expect(() => assertManifestCluster({ ...DEV(), network: "devnet", cluster: "devnet" }, "devnet")).not.toThrow();
+  });
   it("a devnet build takes a devnet manifest (and one that names no network) and refuses a mainnet one", () => {
     expect(() => assertManifestCluster(DEV(), "devnet")).not.toThrow();
     const unnamed = DEV(); delete unnamed.network; delete unnamed.genesisHash;

@@ -59,13 +59,15 @@ function mockPaths(o: unknown, path = ""): string[] {
 export function assertManifestCluster(manifest: unknown, cluster: LeanCluster = leanCluster()): void {
   if (!manifest || typeof manifest !== "object") throw new ClusterMismatchError("the Lean manifest is not an object");
   const m = manifest as Record<string, unknown>;
-  const named = m.network ?? m.cluster;
-  if (named === undefined || named === null) {
+  const names = [m.network, m.cluster].filter((x) => x !== undefined && x !== null); // both keys, when both are present, must agree with the build
+  if (!names.length) {
     if (cluster === "mainnet-beta") throw new ClusterMismatchError("the manifest names no network; a mainnet-beta build needs one");
   } else {
-    const n = normalizeLeanCluster(named);
-    if (!n) throw new ClusterMismatchError(`the manifest names an unknown network (${JSON.stringify(named)})`);
-    if (n !== cluster) throw new ClusterMismatchError(`this build is for ${cluster} but the manifest is for ${n}: refusing`);
+    for (const named of names) {
+      const n = normalizeLeanCluster(named);
+      if (!n) throw new ClusterMismatchError(`the manifest names an unknown network (${JSON.stringify(named)})`);
+      if (n !== cluster) throw new ClusterMismatchError(`this build is for ${cluster} but the manifest is for ${n}: refusing`);
+    }
   }
   if (m.genesisHash !== undefined && m.genesisHash !== null) {
     if (cluster === "local" ? isPublicGenesis(m.genesisHash) : m.genesisHash !== LEAN_GENESIS[cluster]) throw new ClusterMismatchError(`the manifest's genesisHash is not ${cluster}'s: refusing`);

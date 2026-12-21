@@ -20,3 +20,6 @@ One build per cluster, the same code. Nothing here has been deployed to mainnet.
 
 ## Not covered
 Wallet adapter network and the legacy (rust engine) pages still follow `getNetwork()`; Vercel project settings and domains; a cluster field in the indexer's `/health` (the app cannot yet check that the indexer is the same cluster).
+
+## Note: the RPC proxy has its own default
+`/api/rpc` defaults to mainnet and does not read `NEXT_PUBLIC_LEAN_CLUSTER`. A devnet deployment must also set `NEXT_PUBLIC_DEFAULT_NETWORK=devnet` (and a mainnet one `mainnet`), otherwise the proxy and the Lean engine disagree; the genesis check then refuses to start the engine, but nothing else should rely on that. Set both together.
