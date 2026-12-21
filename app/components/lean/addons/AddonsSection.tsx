@@ -27,14 +27,18 @@ const Review: FC<{ addon: string }> = ({ addon }) => {
   return r ? <p data-testid={`lean-review-${addon}`} data-state={r.state} className="mt-1 text-[12px] text-[var(--text-muted)]">Test network only · {stateText[r.state]} ({r.note})</p> : null;
 };
 
-export const AddonsSection: FC<{ ctx: AddonsContext; caps: AddonCapabilities }> = ({ ctx, caps }) => (
+/** the tradable-markets list (Market limits cards); the page puts it first on a launcher deployment whose core table is empty */
+export const LimitsSection: FC<{ ctx: AddonsContext }> = ({ ctx }) => <section data-testid="lean-addon-limits" className={box}><Review addon="limits" /><MarketLimitsPanel ctx={ctx} /></section>;
+export const hasLimits = (caps: AddonCapabilities): boolean => !!(caps.leverageLimits || caps.funding);
+
+export const AddonsSection: FC<{ ctx: AddonsContext; caps: AddonCapabilities; skipLimits?: boolean }> = ({ ctx, caps, skipLimits }) => (
   <div data-testid="lean-addons" className="flex flex-col gap-4">
     {!clearedForRealFunds() ? (
       <p data-testid="lean-addons-beta" role="note" className={box}>
         Add-ons are in beta on a test network. {notPlainlyPassed().length} of {ADDON_REVIEWS.length} have not passed their security review yet, so do not use them with real funds.
       </p>
     ) : null}
-    {caps.leverageLimits || caps.funding ? <section data-testid="lean-addon-limits" className={box}><Review addon="limits" /><MarketLimitsPanel ctx={ctx} /></section> : null}
+    {!skipLimits && hasLimits(caps) ? <LimitsSection ctx={ctx} /> : null}
     {caps.createMarket ? <section data-testid="lean-addon-create-market" className={box}><Review addon="launcher" /><CreateMarketPanel ctx={ctx} /></section> : null}
     {caps.earnTranches ? <section data-testid="lean-addon-earn" className={box}><Review addon="earn" /><EarnTranchePanel ctx={ctx} /></section> : null}
     {caps.stake ? <section data-testid="lean-addon-stake" className={box}><Review addon="stake" /><StakePanel ctx={ctx} /></section> : null}

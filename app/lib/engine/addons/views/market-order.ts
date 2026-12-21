@@ -20,6 +20,34 @@ export const startsOpen = (it: MarketItem, index: number, wallet: PublicKey | nu
 
 /** the one-line summary of a collapsed card: label, mark, status */
 export function marketSummary(it: MarketItem): string {
-  const status = it.trading ? stageLine(it.trading) : it.riskCfg ? "Trading: on" : "Trading: not set up";
+  const status = it.status !== undefined && it.status !== 0 ? "Ended (wind-down, resolved or closed)" : it.trading ? stageLine(it.trading) : it.riskCfg ? "Trading: on" : "Trading: not set up";
   return `${it.label}: mark ${formatUnits(it.markPrice, 6, 2)}; ${status}`;
+}
+
+/** live = ACTIVE and trading on; pending = ACTIVE but trading not on yet; ended = wind-down / resolved / closed (any status word but 0) */
+export type MarketGroup = "live" | "pending" | "ended";
+
+export function marketGroup(it: MarketItem): MarketGroup {
+  if (it.status !== undefined && it.status !== 0) return "ended";
+  const on = it.trading ? it.trading.stage === "ready" : !!it.riskCfg;
+  return on ? "live" : "pending";
+}
+
+const openInterest = (it: MarketItem): bigint => (it.limitsInput ? it.limitsInput.market.oiLong + it.limitsInput.market.oiShort : 0n);
+
+/**
+ * What a visitor sees on /lean: markets they can trade now first, then active ones not trading yet, then ended ones (collapsed in the page).
+ * Inside "live": the wallet's own markets and positions first (marketRank), then open interest high to low, chain order for ties.
+ * "pending" and "ended" keep marketRank, then chain order.
+ */
+export function groupMarkets(items: readonly MarketItem[], wallet: PublicKey | null | undefined): Record<MarketGroup, MarketItem[]> {
+  const out: Record<MarketGroup, MarketItem[]> = { live: [], pending: [], ended: [] };
+  items.forEach((it) => out[marketGroup(it)].push(it));
+  const idx = new Map(items.map((it, i) => [it, i] as const));
+  const cmp = (live: boolean) => (a: MarketItem, b: MarketItem) => {
+    const oa = live ? openInterest(a) : 0n, ob = live ? openInterest(b) : 0n;
+    return marketRank(a, wallet) - marketRank(b, wallet) || (oa === ob ? 0 : oa > ob ? -1 : 1) || idx.get(a)! - idx.get(b)!;
+  };
+  out.live.sort(cmp(true)); out.pending.sort(cmp(false)); out.ended.sort(cmp(false));
+  return out;
 }

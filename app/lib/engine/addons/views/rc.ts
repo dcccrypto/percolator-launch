@@ -60,7 +60,7 @@ export async function readFundingInput(ctx: AddonsContext, market: PublicKey, kn
     relay: found?.cfg ?? null, relayAddress: found?.address ?? null, nowSlot: BigInt(slot),
     market: {
       markPrice: m.markPrice, lastOracleSlot: m.lastOracleSlot, maxMoveBps: m.maxMoveBps, fundingCfg: m.fundingCfg, oiLong: m.oiLong, oiShort: m.oiShort,
-      rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort, maxStaleness: m.maxStaleness, premiumRaw: readPremiumRaw(data),
+      rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort, maxStaleness: m.maxStaleness, premiumRaw: readPremiumRaw(data), status: m.status,
     },
   };
 }
