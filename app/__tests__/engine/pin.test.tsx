@@ -111,6 +111,77 @@ describe("M-2: every add-on manifest shape gets the cluster check and the pin", 
   });
 });
 
+describe("round 2: account-level ids (F1), pyth feeds (F2), pin.programs keys (F3)", () => {
+  const v2 = () => ({ ...leanManifestOf(MAIN()) as Record<string, any>, network: "mainnet-beta", genesisHash: LEAN_GENESIS["mainnet-beta"], markets: { SOL: { marketId: 1, insCooldownSlots: 1, insWithdrawDelaySlots: 1, bufCooldownSlots: 1, bufWithdrawDelaySlots: 1, market: rnd(), adapterCfg: rnd(), rewardCfg: rnd(), insPool: rnd(), bufPool: rnd() } },
+    ammVault: { ctx: rnd(), vault: { state: rnd(), portfolio: rnd(), authority: rnd() } } });
+  const accountsOf = (m: any) => ({ ...Object.fromEntries(Object.entries(m.markets.SOL).filter(([k]) => /^(market|adapterCfg|rewardCfg|insPool|bufPool)$/.test(k)).map(([k, v]) => [`markets.SOL.${k}`, v])), "ammVault.ctx": m.ammVault.ctx,
+    "ammVault.vault.state": m.ammVault.vault.state, "ammVault.vault.portfolio": m.ammVault.vault.portfolio, "ammVault.vault.authority": m.ammVault.vault.authority });
+  it("F1: mainnet refuses a v2 manifest's account ids unless pin.accounts names them equal", async () => {
+    __setEngineForTest("lean"); setCluster("mainnet-beta");
+    const ok = conn(LEAN_GENESIS["mainnet-beta"]), m = v2();
+    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", await pinOf(MAIN()));
+    await expect(createEngineAdapter(ok, m)).rejects.toThrow(/does not pin it under "accounts"/);
+    const accounts = accountsOf(m);
+    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", await pinOf(MAIN(), { accounts }));
+    expect((await createEngineAdapter(ok, m)).kind).toBe("lean");
+    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", await pinOf(MAIN(), { accounts: { ...accounts, "ammVault.vault.state": rnd() } }));
+    await expect(createEngineAdapter(ok, m)).rejects.toThrow(/ammVault\.vault\.state .* is not the pinned one/);
+    const { accounts: _a, ...rest } = JSON.parse(await pinOf(MAIN(), { accounts }));
+    const partial = { ...accounts } as Record<string, string>; delete partial["markets.SOL.market"];
+    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ ...rest, accounts: partial }));
+    await expect(createEngineAdapter(ok, m)).rejects.toThrow(/markets\.SOL\.market/);
+  });
+  it("F1: stack manifests (no markets, no vault) still build on mainnet; devnet v2 is unchanged without a pin and enforced with one", async () => {
+    __setEngineForTest("lean"); setCluster("devnet");
+    const ok = conn(LEAN_GENESIS.devnet), m = { ...v2(), cluster: "devnet", network: "devnet", genesisHash: LEAN_GENESIS.devnet } as any;
+    expect((await createEngineAdapter(ok, m)).kind).toBe("lean");
+    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ accounts: { "ammVault.ctx": rnd() } }));
+    await expect(createEngineAdapter(ok, m)).rejects.toThrow(/ammVault\.ctx .* is not the pinned one/);
+  });
+  const feedMain = () => { const m = MAIN(); const f = m.pythFeeds.SOL; return { m, pda: f.pda as string, feedId: f.feedId as string }; };
+  const fullAddons = async (m: any) => {
+    const { addonDeploymentFromManifest, } = await import("@/lib/engine/addons/deployment");
+    const { addonRoles } = await import("@/lib/engine/pin");
+    return addonRoles(addonDeploymentFromManifest(m));
+  };
+  it("F2: mainnet pins stack pyth feeds by symbol (pda and feedId), strict compare", async () => {
+    setCluster("mainnet-beta");
+    const { m, pda, feedId } = feedMain();
+    const addons = await fullAddons(m);
+    expect(addons["pyth.feeds.SOL.pda"]).toBe(pda);
+    expect(addons["pyth.feeds.SOL.feedId"]).toBe(feedId);
+    vi.stubEnv("NEXT_PUBLIC_LEAN_ADDONS", JSON.stringify(m));
+    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ addons }));
+    expect((await loadAddonDeployment())?.pyth?.feeds.SOL.pda.toBase58()).toBe(pda);
+    const noFeed = { ...addons }; delete noFeed["pyth.feeds.SOL.feedId"];
+    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ addons: noFeed }));
+    await expect(loadAddonDeployment()).rejects.toThrow(/does not pin the add-on "pyth\.feeds\.SOL\.feedId"/);
+    const swapped = structuredClone(m); swapped.pythFeeds.SOL.feedId = "ab".repeat(32);
+    vi.stubEnv("NEXT_PUBLIC_LEAN_ADDONS", JSON.stringify(swapped));
+    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ addons }));
+    await expect(loadAddonDeployment()).rejects.toThrow(/pyth\.feeds\.SOL\.feedId .* is not the pinned one/);
+    const swappedPda = structuredClone(m); swappedPda.pythFeeds.SOL.pda = rnd();
+    vi.stubEnv("NEXT_PUBLIC_LEAN_ADDONS", JSON.stringify(swappedPda));
+    await expect(loadAddonDeployment()).rejects.toThrow(/pyth\.feeds\.SOL\.pda .* is not the pinned one/);
+  });
+  it("F2: a feedId pin must be 64 hex chars; devnet enforces a feed pin when set", async () => {
+    setCluster("devnet");
+    vi.stubEnv("NEXT_PUBLIC_LEAN_ADDONS", JSON.stringify(DEV()));
+    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ addons: { "pyth.feeds.SOL.feedId": rnd() } }));
+    await expect(loadAddonDeployment()).rejects.toThrow(/not a 64-char hex feed id/);
+    vi.stubEnv("NEXT_PUBLIC_LEAN_ADDONS", JSON.stringify(DEV()));
+    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ addons: { "pyth.feeds.SOL.feedId": "cd".repeat(32) } }));
+    await expect(loadAddonDeployment()).rejects.toThrow(/pyth\.feeds\.SOL\.feedId .* is not the pinned one/);
+  });
+  it("F3: pin.programs accepts only the six program names, with a plain message", async () => {
+    __setEngineForTest("lean"); setCluster("devnet");
+    for (const k of ["__proto__", "percolatr"]) {
+      vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", `{"programs":{"${k}":"${rnd()}"}}`);
+      await expect(createEngineAdapter(conn(LEAN_GENESIS.devnet), DEV())).rejects.toThrow(/is not a known program name/);
+    }
+  });
+});
+
 describe("the page shows the ids it signs against", () => {
   it("DeploymentIds lists the quote mint and every Core-side program id in full", async () => {
     const { render, screen, cleanup } = await import("@testing-library/react");

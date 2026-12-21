@@ -8,7 +8,7 @@ import type { EngineAdapter } from "./types";
 import { RustLegacyAdapter } from "./rust";
 import { isStackManifest, leanManifestFromStack } from "./addons/deployment";
 import { assertConnectionCluster, assertManifestCluster, leanCluster } from "./cluster";
-import { assertDeploymentPin } from "./pin";
+import { assertAccountPin, assertDeploymentPin } from "./pin";
 
 export async function loadLeanDeploymentJson(): Promise<unknown> {
   const inline = leanDeploymentInline();
@@ -28,9 +28,12 @@ export async function createEngineAdapter(connection: Connection, manifest?: unk
   const cluster = leanCluster();
   assertManifestCluster(raw, cluster);
   await assertConnectionCluster(connection, cluster);
-  const deployment = deploymentFromManifest(leanManifestOf(raw));
+  const lean = leanManifestOf(raw);
+  const deployment = deploymentFromManifest(lean);
   // the ids the manifest names must be the ones this build pins (mandatory on mainnet-beta): a served manifest cannot swap the programs (audit M-1)
   assertDeploymentPin(deployment, cluster);
+  // and so must its account-level ids (markets, price feed accounts, AMM vault): pin.accounts, mandatory on mainnet-beta when listed
+  assertAccountPin(lean, cluster);
   return new LeanAdapter(connection, deployment);
 }
 
