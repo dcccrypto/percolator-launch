@@ -8,6 +8,7 @@ import type { EngineAdapter } from "./types";
 import { RustLegacyAdapter } from "./rust";
 import { isStackManifest, leanManifestFromStack } from "./addons/deployment";
 import { assertConnectionCluster, assertManifestCluster, leanCluster } from "./cluster";
+import { assertDeploymentPin } from "./pin";
 
 export async function loadLeanDeploymentJson(): Promise<unknown> {
   const inline = leanDeploymentInline();
@@ -27,7 +28,10 @@ export async function createEngineAdapter(connection: Connection, manifest?: unk
   const cluster = leanCluster();
   assertManifestCluster(raw, cluster);
   await assertConnectionCluster(connection, cluster);
-  return new LeanAdapter(connection, deploymentFromManifest(leanManifestOf(raw)));
+  const deployment = deploymentFromManifest(leanManifestOf(raw));
+  // the ids the manifest names must be the ones this build pins (mandatory on mainnet-beta): a served manifest cannot swap the programs (audit M-1)
+  assertDeploymentPin(deployment, cluster);
+  return new LeanAdapter(connection, deployment);
 }
 
 /** a stack manifest (e2e/stack, schema percolator-lean-stack/1) carries the base deployment in its `legacy` block; any other manifest is the Toly v2 shape already */

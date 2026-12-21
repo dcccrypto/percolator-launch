@@ -8,7 +8,8 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { leanDeploymentInline, leanDeploymentUrl } from "../config";
-import { assertManifestCluster } from "../cluster";
+import { assertManifestCluster, leanCluster, type LeanCluster } from "../cluster";
+import { assertAddonPin } from "../pin";
 
 /** the manifest ~/leanmig/e2e/stack writes (stack-up.sh): one json for SDK, keeper, indexer and app */
 export const STACK_SCHEMA = "percolator-lean-stack/1";
@@ -107,6 +108,17 @@ export function leanManifestFromStack(json: unknown): Rec {
     insuranceModule: l.insuranceModule, oracleAmmMatcher: l.oracleAmmMatcher, percolatorVault: l.percolatorVault, dex: l.dex, usdc: l.usdc, markets: {} };
 }
 
+/**
+ * The add-on deployment a build may LOAD: any manifest shape (stack or plain add-ons JSON) must be this build's cluster (audit M-2: a plain JSON used to
+ * skip the check) and every program id must equal the build's pin (audit M-1, lib/engine/pin.ts; mandatory on mainnet-beta).
+ */
+export function checkedAddonDeployment(json: unknown, cluster: LeanCluster = leanCluster()): AddonDeployment {
+  assertManifestCluster(json, cluster);
+  const d = addonDeploymentFromManifest(json);
+  assertAddonPin(d, cluster);
+  return d;
+}
+
 export function addonDeploymentFromManifest(json: unknown): AddonDeployment {
   if (!json || typeof json !== "object") throw new Error("add-on manifest must be an object");
   if (isStackManifest(json)) return addonDeploymentFromStack(json);
@@ -154,15 +166,14 @@ export async function loadAddonDeployment(fetcher: typeof fetch = fetch): Promis
     if (!r.ok) throw new Error(`add-on manifest ${url}: HTTP ${r.status}`);
     return r.json();
   };
-  // a stack manifest names its cluster: another cluster's deployment is never loaded (lib/engine/cluster.ts)
-  const checked = (m: unknown) => { if (isStackManifest(m)) assertManifestCluster(m); return m; };
+  // every shape is checked against this build's cluster and pin (lib/engine/cluster.ts, lib/engine/pin.ts)
   const inline = addonsInline();
-  if (inline) return addonDeploymentFromManifest(checked(JSON.parse(inline)));
+  if (inline) return checkedAddonDeployment(JSON.parse(inline));
   const url = addonsUrl();
-  if (url) return addonDeploymentFromManifest(checked(await get(url)));
+  if (url) return checkedAddonDeployment(await get(url));
   const leanInline = leanDeploymentInline();
-  if (leanInline) { const m = JSON.parse(leanInline); return isStackManifest(m) ? addonDeploymentFromManifest(checked(m)) : null; }
+  if (leanInline) { const m = JSON.parse(leanInline); return isStackManifest(m) ? checkedAddonDeployment(m) : null; }
   const leanUrl = leanDeploymentUrl();
-  if (leanUrl) { const m = await get(leanUrl); return isStackManifest(m) ? addonDeploymentFromManifest(checked(m)) : null; }
+  if (leanUrl) { const m = await get(leanUrl); return isStackManifest(m) ? checkedAddonDeployment(m) : null; }
   return null;
 }
