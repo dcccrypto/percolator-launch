@@ -5,11 +5,11 @@
  * will apply, launch in 2 wallet approvals ("1/2 ..."). Below: the launcher's markets with a Verified badge.
  * Props follow the add-on panel contract: `{ ctx }` only; the wallet comes from useWalletCompat.
  */
-import { FC, useMemo, useState } from "react";
+import { FC, useEffect, useMemo, useState } from "react";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useLauncher } from "@/hooks/lean/addons/useLauncher";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { DEFAULT_LAUNCH, feeSplit, validateLaunch, type LaunchInputs } from "@/lib/engine/addons/launcher";
+import { DEFAULT_LAUNCH, feeSplit, validateLaunch, feedHealth, formatAge, freshestFeedSymbol, RELAY_MAX_FEED_AGE_SECS, type LaunchInputs } from "@/lib/engine/addons/launcher";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { LauncherMarketsTable } from "./LauncherMarketsTable";
 
@@ -24,10 +24,14 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
   const L = useLauncher(ctx, wallet.publicKey);
   const [feedKey, setFeedKey] = useState("");
   const [price, setPrice] = useState<string | null>(null); // null = follow the picked feed's live market price
-  const [klass, setKlass] = useState<0 | 1>(0);
+  const [klass, setKlass] = useState<0 | 1>(ctx.dep.feedRelay ? 1 : 0); // real funding by default when the deployment has the relay
+  const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => { const t = setInterval(() => setNowSecs(Math.floor(Date.now() / 1000)), 1000); return () => clearInterval(t); }, []);
   const [f, setF] = useState({ im: "10", mm: "5", liq: "0.5", fee: "0.1", move: "0.5", oi: "10000", age: "240", minMm: "0.001" });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((o) => ({ ...o, [k]: e.target.value }));
-  const feed = useMemo(() => L.feeds?.find((x) => x.symbol === (feedKey || L.feeds?.[0]?.symbol)), [L.feeds, feedKey]);
+  const defaultSym = useMemo(() => (L.feeds ? freshestFeedSymbol(L.feeds, L.publishTimes, nowSecs) : undefined), [L.feeds, L.publishTimes, nowSecs]);
+  const feed = useMemo(() => L.feeds?.find((x) => x.symbol === (feedKey || defaultSym)), [L.feeds, feedKey, defaultSym]);
+  const health = (sym: string) => feedHealth(L.publishTimes?.[sym], nowSecs);
 
   const mark = feed ? L.marks?.[feed.symbol] : undefined;
   const priceText = price ?? (mark !== undefined ? formatUnits(mark, 6, 2) : "");
@@ -48,8 +52,18 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
         <div className="grid gap-2 md:grid-cols-3 text-[13px]">
           <label>Price feed
             <select data-testid="launcher-feed" className={input} value={feed?.symbol ?? ""} onChange={(e) => setFeedKey(e.target.value)}>
-              {L.feeds?.map((x) => <option key={x.symbol} value={x.symbol}>{x.label}</option>)}
+              {L.feeds?.map((x) => <option key={x.symbol} value={x.symbol} disabled={health(x.symbol).health === "stale" && x.symbol !== feed?.symbol}>{x.label}</option>)}
             </select>
+            {L.feeds && (
+              <ul data-testid="launcher-feed-ages" className="mt-1 text-[12px] text-[var(--text-muted)]">
+                {L.feeds.map((x) => {
+                  const h = health(x.symbol);
+                  return <li key={x.symbol} data-testid={`launcher-feed-age-${x.symbol}`} data-health={h.health}>
+                    {x.symbol}: {h.ageSecs === null ? "age unknown" : `updated ${formatAge(h.ageSecs)} ago`}{h.health === "stale" ? " (stale on this network)" : ""}
+                  </li>;
+                })}
+              </ul>
+            )}
           </label>
           {ctx.dep.feedRelay && (
             <label>Price and funding
@@ -68,6 +82,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
           <label>Max price move per update (%)<input data-testid="launcher-move" className={input} inputMode="decimal" value={f.move} onChange={set("move")} /></label>
           <label>Price max age (seconds)<input data-testid="launcher-age" className={input} inputMode="numeric" value={f.age} onChange={set("age")} /></label>
         </div>
+        <p data-testid="launcher-age-note" className="mt-1 text-[12px] text-[var(--text-muted)]">The price relay accepts a price only if the feed was updated less than {RELAY_MAX_FEED_AGE_SECS} seconds ago.{feed && health(feed.symbol).health === "stale" ? " This feed is stale on this network: pick a fresher one." : ""}</p>
         {L.gate !== undefined && L.gate !== null && <p data-testid="launcher-gate" className="mt-2 text-[13px]">Creation is gated (BetaGate beta){L.gate.permitData && !L.gate.permitData.revoked ? ": this wallet has a permit." : ": a permit is required."}</p>}
         {split && (
           <p data-testid="launcher-split" className="mt-3 text-[13px]">
@@ -78,7 +93,13 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button data-testid="launcher-submit" className={btn} disabled={!ready} onClick={() => L.launch(inputs as LaunchInputs)}>Launch market</button>
           {L.pending && <button data-testid="launcher-resume" className={btn} disabled={L.busy} onClick={() => L.resume()}>Finish launch</button>}
-          {L.busy && step && <span data-testid="launcher-progress" className="text-[13px]">Step {step} of 2: {L.status?.replace(/^\d\/2\s*/, "")}. Approve in your wallet.</span>}
+          {L.waiting && (
+            <>
+              <span data-testid="launcher-waiting" className="text-[13px]">Waiting for a fresh price… attempt {L.waiting.attempt}, retrying in {Math.max(0, Math.ceil(L.waiting.nextAt / 1000) - nowSecs)} s (gives up in {Math.max(0, Math.ceil(L.waiting.giveUpAt / 1000) - nowSecs)} s).</span>
+              <button data-testid="launcher-cancel-wait" className={btn} onClick={() => L.cancelWait()}>Cancel</button>
+            </>
+          )}
+          {L.busy && step && !L.waiting &&<span data-testid="launcher-progress" className="text-[13px]">Step {step} of 2: {L.status?.replace(/^\d\/2\s*/, "")}. Approve in your wallet.</span>}
         </div>
         {!L.busy && L.error && <p data-testid="launcher-error" role="alert" className="mt-2 text-[13px]">{L.error}{L.pending ? " The market exists but is not verified yet: press Finish launch." : ""}</p>}
         {!L.busy && !L.error && L.last && <p data-testid="launcher-done" className="mt-2 text-[13px]">Market launched and verified: {L.last.market}</p>}

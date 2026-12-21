@@ -218,3 +218,46 @@ export async function readFeedPriceE6(ctx: AddonsContext, feed: PublicKey): Prom
   const i = await ctx.conn.getAccountInfo(feed, "confirmed");
   return i ? L.pythPriceE6(Buffer.from(i.data)) : null;
 }
+
+/** the relay accepts a price only while the feed's publish time is younger than this (the 60 s freshness clause) */
+export const RELAY_MAX_FEED_AGE_SECS = 60;
+/** a feed that has been older than the relay limit for at least this long is "stale on this network": it cannot back a market that trades */
+export const STALE_ON_NETWORK_SECS = 600;
+
+/** publish_time (unix seconds) of a Full Pyth PriceUpdateV2 account (i64 @93), null if it is not a Full update */
+export function pythPublishTimeSecs(b: Buffer): number | null {
+  if (b.length < 133 || b[40] !== 1) return null;
+  const t = Number(b.readBigInt64LE(93));
+  return t > 0 ? t : null;
+}
+
+/** price (E6) and publish time (unix seconds) of a push feed in ONE read; null fields when the account is missing or not a Full update */
+export async function readFeedState(ctx: AddonsContext, feed: PublicKey): Promise<{ price: bigint | null; publishTime: number | null }> {
+  const i = await ctx.conn.getAccountInfo(feed, "confirmed");
+  if (!i) return { price: null, publishTime: null };
+  const b = Buffer.from(i.data);
+  return { price: L.pythPriceE6(b), publishTime: pythPublishTimeSecs(b) };
+}
+
+export type FeedHealth = "fresh" | "behind" | "stale" | "unknown";
+/** fresh: under the relay limit; behind: over it for less than 10 min (a quiet moment); stale: over 10 min (stale on this network); unknown: not read yet */
+export function feedHealth(publishTime: number | null | undefined, nowSecs: number): { health: FeedHealth; ageSecs: number | null } {
+  if (publishTime == null) return { health: "unknown", ageSecs: null };
+  const ageSecs = Math.max(0, Math.floor(nowSecs - publishTime));
+  return { ageSecs, health: ageSecs < RELAY_MAX_FEED_AGE_SECS ? "fresh" : ageSecs < STALE_ON_NETWORK_SECS ? "behind" : "stale" };
+}
+/** "42 s", "7 min", "3 h", "2 d" */
+export function formatAge(secs: number): string {
+  return secs < 120 ? `${secs} s` : secs < 7200 ? `${Math.floor(secs / 60)} min` : secs < 172800 ? `${Math.floor(secs / 3600)} h` : `${Math.floor(secs / 86400)} d`;
+}
+/** the symbol to default to: the freshest feed that is not stale on this network (first listed when no age is known) */
+export function freshestFeedSymbol(feeds: { symbol: string }[], publishTimes: Record<string, number | null> | undefined, nowSecs: number): string | undefined {
+  let best: { symbol: string; age: number } | undefined;
+  for (const f of feeds) {
+    const h = feedHealth(publishTimes?.[f.symbol], nowSecs);
+    if (h.health === "stale") continue;
+    const age = h.ageSecs ?? Number.MAX_SAFE_INTEGER;
+    if (!best || age < best.age) best = { symbol: f.symbol, age };
+  }
+  return best?.symbol ?? feeds[0]?.symbol;
+}

@@ -51,6 +51,14 @@ export interface LeanData {
   error: string | null;
 }
 
+/** token balance in atoms; only "the token account does not exist yet" is a real 0, any other failure is thrown (the UI keeps showing "…" instead of $0) */
+export async function readTokenBalance(connection: Connection, ata: PublicKey): Promise<bigint> {
+  try { return BigInt((await connection.getTokenAccountBalance(ata, "confirmed")).value.amount); } catch (e) {
+    if (/could not find account|account not found/i.test(e instanceof Error ? e.message : String(e))) return 0n;
+    throw e;
+  }
+}
+
 export function useLeanData(adapter: EngineAdapter | null, connection: Connection, owner: PublicKey | null, refreshMs = LEAN_MARK_POLL_MS): LeanData {
   const k = (n: string) => (adapter ? [n, owner?.toBase58() ?? null] : null);
   const opts = { ...LEAN_POLL_OPTS, refreshInterval: refreshMs };
@@ -60,7 +68,7 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
   const bal = useSWR(k("lean-balance"), async () => {
     if (!owner) return null;
     const ata = await adapter!.quoteTokenAccount(owner);
-    try { return BigInt((await connection.getTokenAccountBalance(ata, "confirmed")).value.amount); } catch { return 0n; }
+    return readTokenBalance(connection, ata);
   }, { ...opts, refreshInterval: refreshMs === LEAN_MARK_POLL_MS ? 30_000 : refreshMs }); // the wallet's token balance only moves with its own actions (which refresh at once)
   const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), account.mutate(), vault.mutate(), bal.mutate()]); }, [markets, account, vault, bal]);
   const err = markets.error ?? account.error ?? vault.error;
