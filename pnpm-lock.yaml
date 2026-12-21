@@ -1584,7 +1584,7 @@ packages:
 
   '@percolator/lean@file:app/vendor/percolator-lean-0.1.0-alpha.0-2800690.tgz':
     resolution: {integrity: sha512-auNwLL4Skd1FunJcCAeZFTHZtaSsqaI4V5xwxQ5Jnz+dFeh7iPPSCRaazSv4kf0+Ub0M/XQPjoGO1dVJZjtOEA==, tarball: file:app/vendor/percolator-lean-0.1.0-alpha.0-2800690.tgz}
-    version: 0.1.0-alpha.0
+    version: 0.1.0-beta.0
     engines: {node: '>=20.0.0'}
 
   '@percolatorct/sdk@8.0.0':
