@@ -70,6 +70,8 @@ export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, 
   // a size that is above what this side can take: waiting does not fix it, a smaller size does (say how small)
   const max = maxOrderQty(input, { buys, equity: BIG_EQUITY });
   if (max > 0n && qty > max) return { quote: null, block: `This order is too large: max about ${formatUnits(max, 6, 6)} right now. Try a smaller size.` };
+  // no room at all on this side: a smaller size cannot help, waiting (open interest can drop) can
+  if (max === 0n && v.code === 1024) return { quote: null, block: `No room on this side right now: ${v.reason}. A smaller size will not help; try again after the next update.` };
   return { quote: null, block: `This order would be refused right now: ${v.reason}. Try a smaller size or wait for the next update.` };
 }
 
