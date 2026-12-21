@@ -8,7 +8,7 @@ import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
 import { limitsView, previewOrder, maxOrderQty, type LimitsInput, type LimitsView } from "./limits";
-import { readFundingInput, readLimitsInput, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
+import { readFundingInput, readLimitsInput, relayCfgHalted, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
 
 const { feedRelay: F, riskController: RC, launcher: L } = companions;
 import type { RelayCfg } from "./types";
@@ -19,6 +19,8 @@ export interface MarketItem {
   markPrice: bigint;
   funding: FundingView;
   relayCfg: PublicKey | null;
+  /** the relay's halt bit is set (FeedRelay cfg byte 7, from the shared relay scan): opens and size increases are off, reductions and closes are not */
+  halted?: boolean;
   limits: LimitsView | null;
   limitsInput: LimitsInput | null;
   /** the risk cfg this market trades on: the creator's on a launcher market, never another party's (see riskCfgWarning); null = none usable */
@@ -145,7 +147,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps }; } catch { margins = undefined; }
     out.push({
       address, label: sym ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
-      funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null,
+      funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted: relayCfgHalted(relayBy.get(k)?.cfg ?? null, address),
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr,
       riskCfgWarning: surveys.get(k)?.warning ?? null,
       riskCfgOthers: (surveys.get(k)?.nonCanonical ?? []).map((c) => ({ address: c.address, lpAuth: c.cfg.lpAuth, reason: c.reason })),

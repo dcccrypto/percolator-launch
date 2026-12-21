@@ -11,7 +11,7 @@ import { runPlan, EngineRefusal } from "../context";
 import type { EnginePlan } from "../../types";
 import { readPremiumRaw, type FundingMarket } from "./funding";
 import type { LimitsInput } from "./limits";
-import { quoteFor, opensPosition } from "./quote";
+import { quoteFor, opensPosition, HALTED_LINE } from "./quote";
 import type { RelayCfg } from "./types";
 
 const { feedRelay: F, riskController: RC, riskExit: RX } = companions;
@@ -32,6 +32,26 @@ export async function discoverRelayCfg(ctx: AddonsContext, market: PublicKey): P
   }
   return null;
 }
+
+/**
+ * Is `market`'s FeedRelay halted (cfg byte 7, written only by the guardian's SetHalt)? `relayCfg`: the cfg the market list found (null = the market has
+ * no relay; undefined = not known, scan for it). Only a mode-1 cfg owned by the deployment's FeedRelay program and naming this market counts: InitRelay
+ * binds such a cfg to the market (its PDA is the market's birth-frozen oracleAuth, FeedRelay.lean:2679), so a lookalike decides nothing.
+ */
+export async function relayHalted(ctx: AddonsContext, market: PublicKey, relayCfg?: PublicKey | null): Promise<boolean> {
+  if (!ctx.dep.feedRelay || relayCfg === null) return false;
+  if (relayCfg === undefined) return relayCfgHalted((await discoverRelayCfg(ctx, market))?.cfg ?? null, market);
+  return relayCfgHalted(await readOwnedRelayCfg(ctx, relayCfg), market);
+}
+/** the relay cfg at `address`, parsed only if the deployment's FeedRelay program owns it (null otherwise); an RPC failure rejects */
+export async function readOwnedRelayCfg(ctx: AddonsContext, address: PublicKey): Promise<RelayCfg | null> {
+  const prog = ctx.dep.feedRelay;
+  if (!prog) return null;
+  const info = await ctx.conn.getAccountInfo(address, "confirmed");
+  if (!info || !info.owner.equals(prog)) return null;
+  try { return F.parseRelayCfg(Buffer.from(info.data)); } catch { return null; }
+}
+export const relayCfgHalted = (cfg: RelayCfg | null, market: PublicKey): boolean => !!cfg && cfg.mode === 1 && cfg.market.equals(market) && cfg.halt !== 0;
 
 export async function readFundingInput(ctx: AddonsContext, market: PublicKey, known?: { address: PublicKey; cfg: RelayCfg } | null): Promise<{ relay: RelayCfg | null; relayAddress: PublicKey | null; market: FundingMarket; nowSlot: bigint }> {
   const [info, found, slot] = await Promise.all([ctx.conn.getAccountInfo(market, "confirmed"), known === undefined ? discoverRelayCfg(ctx, market) : Promise.resolve(known), ctx.conn.getSlot("confirmed")]);
@@ -260,22 +280,36 @@ export async function retryReduceOnStale<T>(reducing: boolean, attempt: () => Pr
   }
 }
 
-/** Trade on an RC market with the wallet's existing trading account (create + fund it with the base depositFlow first). One wallet prompt (a reducing order refused 106 gets one price crank and one retry). */
-export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string }> {
+/**
+ * Trade on an RC market with the wallet's existing trading account (create + fund it with the base depositFlow first). One wallet prompt (a reducing order refused 106 gets one price crank and one retry).
+ * `relayCfg`: the market's FeedRelay cfg as the market list found it (null = none; omitted = scan). An order that opens or grows a position on a halted relay is
+ * refused before anything is signed; the halt read runs alongside the limits read (no extra round trip) and a reduction never waits on it.
+ */
+export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean; relayCfg?: PublicKey | null }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string }> {
   const owner = d.wallet.publicKey;
   const acct = await d.ctx.lean.findAccount(owner);
   if (!acct) throw new Error("no trading account: deposit first");
+  const { relayCfg, ...order } = a;
+  // a known relay cfg is read alongside the limits read (no extra round trip); only an opening order waits on it
+  const relayP = relayCfg && d.ctx.dep.feedRelay ? readOwnedRelayCfg(d.ctx, relayCfg) : null;
+  relayP?.catch(() => {}); // a reduction never awaits it: no unhandled rejection
   const { input } = await (io.read ?? readLimitsInput)(d.ctx, a.cfgAddress, acct.address);
   const held = input.taker?.signed ?? 0n, reducing = held !== 0n && (a.buys ? held < 0n : held > 0n);
   // the fresh read here decides what the order is: an order that opens ANY part (flat, same side, or a flip) always carries a price limit (the one shown, or one derived
   // from this read); an order that only reduces or closes carries none. No limit to be had for an opening order: nothing is sent.
   const opens = opensPosition(held, a.buys, a.qty);
+  // FeedRelay halt: Core would still take this open at the frozen mark until maxStaleness (Kernels.lean:956), so it is refused here. A failed relay read
+  // refuses the open too (fails closed); a reduction, a close or a reduce-only order (the program clamps it to the close cap) never reaches this check.
+  if (opens && !a.reduceOnly) {
+    const halted = relayCfg === undefined ? await relayHalted(d.ctx, input.cfg.market) : relayP ? relayCfgHalted(await relayP, input.cfg.market) : false;
+    if (halted) throw new Error(HALTED_LINE);
+  }
   const limitPx = opens ? (a.limitPx !== undefined && a.limitPx > 0n ? a.limitPx : quoteFor(input, a.buys, a.qty)?.limitPx) : undefined;
   if (opens && limitPx === undefined) throw new Error("This order could not be priced just now, so it was not sent. Try again after the next price update, or try a smaller size.");
   // An order that only reduces carries no price limit (by design) but IS reduce-only: if the position vanishes before the transaction lands (liquidation, ADL, another
   // tab), the program refuses it (1023) instead of opening a fresh position of the same size at no limit (audit M-4).
   const reduceOnly = a.reduceOnly || !opens;
-  const send = () => runPlan(d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(d.ctx, { owner, account: acct.address, ...a, limitPx, reduceOnly }));
+  const send = () => runPlan(d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(d.ctx, { owner, account: acct.address, ...order, limitPx, reduceOnly }));
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     const relay = await discoverRelayCfg(d.ctx, input.cfg.market);

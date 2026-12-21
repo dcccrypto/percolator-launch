@@ -71,7 +71,7 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
   const size = typed ?? defaultOrderSize(item.limitsInput), setSize = setTyped;
   const qty = parseUnits(size, 6);
   const blocked = tradeBlockReason(item.trading);
-  const buyGate = tradeGate(item.limitsInput, true, qty, item.walletUnknown, !!item.riskCfg && !!item.position), sellGate = tradeGate(item.limitsInput, false, qty, item.walletUnknown, !!item.riskCfg && !!item.position);
+  const buyGate = tradeGate(item.limitsInput, true, qty, item.walletUnknown, !!item.riskCfg && !!item.position, !!item.halted), sellGate = tradeGate(item.limitsInput, false, qty, item.walletUnknown, !!item.riskCfg && !!item.position, !!item.halted);
   const buyQuote = buyGate.quote, sellQuote = sellGate.quote;
   // an order that opens needs a quote (a limit); one that is sure to reduce goes without. Nothing else is sent.
   const noBuy = !!buyGate.block, noSell = !!sellGate.block;
