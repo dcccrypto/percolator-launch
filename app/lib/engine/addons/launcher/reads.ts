@@ -32,11 +32,37 @@ export function launcherRecordRows(conn: AddonsContext["conn"], program: PublicK
   return sharedRead(`gpa:launcher:${program.toBase58()}`, LEAN_SLOW_POLL_MS, () => conn.getProgramAccounts(program, { commitment: "confirmed", filters: [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }] }));
 }
 
+type Rows = Awaited<ReturnType<typeof launcherRecordRows>>;
+/**
+ * The SDK's `findMarketRecord(market)` runs one getProgramAccounts per record layout (3) for EVERY candidate market (dataSize + magic + the market key at offset 40).
+ * The list already holds every current-layout record, so that exact scan is answered from `rows` (older layouts have no row here, and the verdict only keeps the
+ * record this list found). Any other getProgramAccounts call goes to the network unchanged. Measured on the hosted preview: this was ~40 of the idle page's ~45 getProgramAccounts a minute.
+ */
+export function answerRecordScansFrom<T extends object>(conn: T, program: PublicKey, rows: Rows): T {
+  const own = (filters: unknown): { size: number; market: string } | null => {
+    const f = filters as Array<{ dataSize?: number; memcmp?: { offset: number; bytes: string } }> | undefined;
+    if (!f || f.length !== 3 || typeof f[0].dataSize !== "number" || f[1].memcmp?.offset !== 0 || f[1].memcmp.bytes !== RECORD_MAGIC || f[2].memcmp?.offset !== 40) return null;
+    return { size: f[0].dataSize, market: f[2].memcmp.bytes };
+  };
+  return new Proxy(conn, {
+    get(t, p, r) {
+      const v = Reflect.get(t, p, r);
+      if (p !== "getProgramAccounts" || typeof v !== "function") return typeof v === "function" ? v.bind(t) : v;
+      return (prog: PublicKey, cfg?: { filters?: unknown }, ...rest: unknown[]) => {
+        const q = prog instanceof PublicKey && prog.equals(program) ? own(cfg?.filters) : null;
+        if (!q) return (v as (...a: unknown[]) => unknown).call(t, prog, cfg, ...rest);
+        return Promise.resolve(q.size === L.MARKET_RECORD_SIZE ? rows.filter((r) => r.account.data.length === q.size && new PublicKey((r.account.data as Buffer).subarray(40, 72)).toBase58() === q.market) : []);
+      };
+    },
+  });
+}
+
 export async function listLauncherMarkets(ctx0: AddonsContext): Promise<LauncherMarketView[]> {
   const l = ctx0.dep.launcher;
   if (!l) return [];
-  const cyc = cycleConnection(ctx0.conn), ctx: AddonsContext = { ...ctx0, conn: cyc }; // one batching connection for this read: shared cfg / registry / market reads are made once
-  const rows = await launcherRecordRows(ctx.conn, l.program);
+  const cyc = cycleConnection(ctx0.conn);
+  const rows = await launcherRecordRows(cyc, l.program);
+  const ctx: AddonsContext = { ...ctx0, conn: answerRecordScansFrom(cyc, l.program, rows) }; // one batching connection for this read: shared cfg / registry / market reads are made once
   const cands = rows.flatMap((r) => { try { return [{ key: r.pubkey, rec: L.parseMarketRecord(r.account.data as Buffer) }]; } catch { return []; } })
     .filter((c) => c.rec.cfg.equals(l.cfg)); // other cfgs are never ours: skip the 12-arg read for them
   if (!cands.length) return [];
