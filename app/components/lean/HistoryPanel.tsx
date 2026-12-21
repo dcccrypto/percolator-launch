@@ -9,7 +9,7 @@
 import { FC, useEffect, useState } from "react";
 import { formatUnits } from "@/lib/engine/units";
 
-export interface HistoryTrade { tx_signature: string | null; slab_address: string; side: "long" | "short" | null; size: string | number | null; price: number | null; is_liquidation?: boolean; created_at?: string; leg_index: number }
+export interface HistoryTrade { tx_signature: string | null; slab_address: string; side: "long" | "short" | null; size: string | number | null; price: number | null; is_liquidation?: boolean; created_at?: string; leg_index: number; kind?: "trade" | "wind_down_close" }
 const box = "rounded-sm border border-[var(--border)] p-4";
 
 /** the indexer is a separate service: keep only rows whose fields have the shape the table renders (a bad row must never blank the page) */
@@ -22,7 +22,7 @@ export function cleanRows(j: unknown): HistoryTrade[] {
     const size = typeof t.size === "string" && /^-?\d+$/.test(t.size) ? t.size : typeof t.size === "number" && Number.isSafeInteger(t.size) ? t.size : null;
     const created = typeof t.created_at === "string" && !Number.isNaN(Date.parse(t.created_at)) ? t.created_at : undefined;
     out.push({ tx_signature: typeof t.tx_signature === "string" ? t.tx_signature : null, slab_address: t.slab_address, side: t.side === "long" || t.side === "short" ? t.side : null, size,
-      price: typeof t.price === "number" && Number.isFinite(t.price) ? t.price : null, is_liquidation: t.is_liquidation === true, created_at: created, leg_index: t.leg_index as number });
+      price: typeof t.price === "number" && Number.isFinite(t.price) ? t.price : null, is_liquidation: t.is_liquidation === true, kind: t.kind === "wind_down_close" ? "wind_down_close" : "trade", created_at: created, leg_index: t.leg_index as number });
   }
   return out;
 }
@@ -66,7 +66,7 @@ export const LeanHistory: FC<{ trader: string | null; url?: string | null; pollM
                     <tr key={`${t.tx_signature}-${t.leg_index}-${t.slab_address}`} data-testid="lean-history-row">
                       <td>{t.created_at ? new Date(t.created_at).toISOString().replace("T", " ").slice(0, 19) : "-"}</td>
                       <td>{t.slab_address.slice(0, 6)}…</td>
-                      <td>{t.is_liquidation ? "liquidated" : t.side ?? "-"}</td>
+                      <td>{t.is_liquidation ? "liquidated" : t.kind === "wind_down_close" ? <span data-testid="lean-history-winddown" title="The market was wound down, so your position was closed by the wind-down, not by a trade. No price was set by a trade.">closed by wind-down</span> : t.side ?? "-"}</td>
                       <td>{t.size == null ? "-" : formatUnits(BigInt(t.size), 6, 6)}</td>
                       <td>{t.price == null ? "-" : `$${t.price.toLocaleString("en-US", { maximumFractionDigits: 2 })}`}</td>
                       <td>{t.tx_signature ? <a className="underline" target="_blank" rel="noreferrer" href={`https://explorer.solana.com/tx/${encodeURIComponent(t.tx_signature)}?cluster=devnet`}>{t.tx_signature.slice(0, 8)}…</a> : "-"}</td>
