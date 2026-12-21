@@ -14,6 +14,7 @@ import type { Side } from "@/lib/engine/types";
 import { useLeanFaucet } from "@/hooks/lean/useLeanFaucet";
 import { DeploymentIds } from "./DeploymentIds";
 import { ClusterBadge } from "./ClusterBadge";
+import { OpenPreview } from "./OpenPreview";
 import { useAddons } from "@/hooks/lean/addons/useAddons";
 import { AddonsSection } from "@/components/lean/addons/AddonsSection";
 import { LeanHistory } from "@/components/lean/HistoryPanel";
@@ -128,6 +129,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
                 Open {side} {market?.symbol}
               </button>
             </div>
+            {market && notional !== null && notional > 0n && <OpenPreview symbol={market.symbol} side={side} notional={notional} mark={market.markPrice} quoteDecimals={dec} />}
           </section>
 
           <section data-testid="lean-positions" className={box}>

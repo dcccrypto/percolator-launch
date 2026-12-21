@@ -115,6 +115,8 @@ export interface EnginePlan {
   signers: Keypair[];
   /** address of the account the plan creates, if any */
   created?: PublicKey;
+  /** the worst price (quote atoms per whole base unit) a trade plan accepts; absent for plans that are not a priced trade */
+  limitPrice?: bigint;
 }
 
 export interface EngineInfo {
@@ -140,6 +142,8 @@ export interface OpenArgs {
   /** POS_SCALE units to add in THIS fill (the flow loops until the wanted size is reached) */
   size: bigint;
   maxSlippageBps?: bigint;
+  /** worst price this fill accepts; absent = the adapter's mark +/- maxSlippageBps. openFlow pins it to the FIRST fill's limit (audit M-3) */
+  limitPrice?: bigint;
 }
 export interface CloseArgs {
   owner: PublicKey;
