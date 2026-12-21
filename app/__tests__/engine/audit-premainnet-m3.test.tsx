@@ -44,6 +44,28 @@ describe("openFlow: one limit for the whole order", () => {
   });
 });
 
+describe("openFlow: a refusal after some fills says how much is open", () => {
+  it("fill 2 refused past the pinned limit (execPriceClamp 130): the error names the part that is open and keeps the cause", async () => {
+    let size = 0n, n = 0;
+    const acct = (): EngineAccount => ({ address: ADDR, owner: OWNER, capital: 1n, lockedMargin: 0n, equity: 1n, totalMaintenanceMargin: 0n, totalInitialMargin: 0n,
+      positions: size === 0n ? [] : [{ marketId: "M", symbol: "M", side: "long", size, rawSize: size, notional: 0n, unsettledPnl: 0n, bookedPnl: 0n, pnl: 0n, maintenanceMargin: 0n }] });
+    const f = { kind: "lean", capabilities: {}, explainError: () => "price outside the limit", findAccount: async () => acct(), getAccount: async () => acct(), isTransientError: () => false,
+      planOpen: async (): Promise<EnginePlan> => ({ label: "open", instructions: [ix()], signers: [], limitPrice: 1n }) };
+    const refusal = Object.assign(new Error("custom program error: 0x82"), {});
+    const sender = async () => { if (++n === 2) throw refusal; size += 400_000n; return "sig"; };
+    const err = await openFlow({ adapter: f as unknown as EngineAdapter, connection: {} as never, wallet: { publicKey: OWNER }, sender: sender as never, sleep: async () => {} }, { marketId: "M", side: "long", size: 1_000_000n }).catch((e) => e);
+    expect(String(err.message)).toMatch(/stopped after 1 fill\(s\): 0\.4 of 1 is open, the rest was not opened/);
+    expect(err.name).toBe("EngineRefusal");
+    expect(err.code).toBe(130);
+    expect(err.cause.cause).toBe(refusal);
+    // a refusal on the FIRST fill is reported as it is (nothing opened)
+    n = 0; size = 0n;
+    const first = await openFlow({ adapter: f as unknown as EngineAdapter, connection: {} as never, wallet: { publicKey: OWNER }, sender: (async () => { throw refusal; }) as never, sleep: async () => {} }, { marketId: "M", side: "long", size: 1_000_000n }).catch((e) => e);
+    expect(first.name).toBe("EngineRefusal");
+    expect(first.message).not.toMatch(/stopped after/);
+  });
+});
+
 describe("LeanAdapter.planOpen reports and honours the limit", () => {
   const deployment = deploymentFromManifest(JSON.parse(readFileSync(join(__dirname, "fixtures", "manifest.public.json"), "utf8")));
   const fx = loadFixture("opened");
@@ -70,6 +92,11 @@ describe("OpenPreview", () => {
     render(<OpenPreview symbol="BTC" side="short" notional={1_000_000_000n} mark={100_000_000_000n} />);
     expect(screen.getByTestId("lean-preview-limit").textContent).toBe("$99500");
     expect(screen.getByTestId("lean-open-preview").textContent).toMatch(/sell about/);
+  });
+  it("a cheap asset shows enough digits for the limit to differ from the price", () => {
+    render(<OpenPreview symbol="MEME" side="long" notional={1_000_000n} mark={12_300n} />); // $0.0123
+    expect(screen.getByTestId("lean-preview-limit").textContent).not.toBe("$0.01");
+    expect(screen.getByTestId("lean-preview-limit").textContent).toMatch(/\$0\.0123\d*/);
   });
   it("an amount too small for one unit of size says so instead of promising a position", () => {
     render(<OpenPreview symbol="BTC" side="long" notional={1n} mark={100_000_000_000n} />);

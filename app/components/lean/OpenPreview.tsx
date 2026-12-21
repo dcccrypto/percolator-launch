@@ -11,7 +11,9 @@ export function OpenPreview({ symbol, side, notional, mark, quoteDecimals = 6 }:
   const size = sizeForNotional(notional, mark);
   if (size <= 0n) return <p data-testid="lean-open-preview" className="mt-2 text-[12px] text-[var(--text-muted)]">This amount is too small to open a position at the current price.</p>;
   const limit = openLimitPrice(mark, side);
-  const usd = (v: bigint) => formatUnits(v, quoteDecimals, 2);
+  // two decimals hide the limit of a cheap asset (price and limit both "$0.01"): show more digits below one quote unit
+  const digits = mark < 10n ** BigInt(quoteDecimals) ? Math.min(quoteDecimals, 6) : 2;
+  const usd = (v: bigint) => formatUnits(v, quoteDecimals, digits);
   return (
     <p data-testid="lean-open-preview" className="mt-2 text-[12px] text-[var(--text-muted)]">
       You will {side === "long" ? "buy" : "sell"} about <span data-testid="lean-preview-size">{formatUnits(size, 6, 6)} {symbol}</span> (${usd(notional)}) at the current price ${usd(mark)}.

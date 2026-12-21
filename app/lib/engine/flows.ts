@@ -6,8 +6,10 @@
 import type { Connection, PublicKey } from "@solana/web3.js";
 import type { WalletLike } from "@/lib/tx";
 import type { EngineAccount, EngineAdapter, EnginePlan, Side } from "./types";
-import { sendWithRetry, sendPlan } from "./send";
+import { sendWithRetry, sendPlan, EngineRefusal } from "./send";
 import { invalidateReads } from "./poll";
+import { friendlyRpcError } from "./friendly-error";
+import { formatUnits } from "./units";
 
 export const POS_SCALE = 1_000_000n;
 
@@ -102,11 +104,21 @@ export async function openFlow(d: FlowDeps, a: { marketId: string; side: Side; s
     if (left <= 0n || ((have - start) * dir * 100n >= a.size * tol)) break;
     // The limit is a bound on the WHOLE order: the first fill's limit (mark +/- slippage at that moment) is carried to every later fill. Re-deriving it from the live
     // mark on each of up to 16 fills would let a drifting market walk the limit with it (audit M-3).
-    const { signature } = await run(d, `Opening ${a.side} ${a.marketId} (fill ${i + 1})…`, async () => {
-      const plan = await d.adapter.planOpen({ owner, account: acct!.address, marketId: a.marketId, side: a.side, size: left, maxSlippageBps: a.maxSlippageBps, limitPrice: anchor });
-      if (anchor === undefined && plan.limitPrice !== undefined) anchor = plan.limitPrice;
-      return plan;
-    });
+    let signature: string;
+    try {
+      ({ signature } = await run(d, `Opening ${a.side} ${a.marketId} (fill ${i + 1})…`, async () => {
+        const plan = await d.adapter.planOpen({ owner, account: acct!.address, marketId: a.marketId, side: a.side, size: left, maxSlippageBps: a.maxSlippageBps, limitPrice: anchor });
+        if (anchor === undefined && plan.limitPrice !== undefined) anchor = plan.limitPrice;
+        return plan;
+      }));
+    } catch (e) {
+      // an earlier fill already landed: say how much of the order is open, so a refusal past the pinned limit does not read as "nothing happened"
+      const done = (signedSize(acct, a.marketId) - start) * dir;
+      if (signatures.length === 0 || done <= 0n) throw e;
+      const note = `The order stopped after ${signatures.length} fill(s): ${formatUnits(done, 6, 6)} of ${formatUnits(a.size, 6, 6)} is open, the rest was not opened.`;
+      if (e instanceof EngineRefusal) throw new EngineRefusal(e.code, `${e.name_}. ${note}`, e.flow, e); // keeps the program code for callers that read it
+      throw new Error(`${friendlyRpcError(e)} ${note}`, { cause: e });
+    }
     signatures.push(signature);
     // A public RPC can serve the account from before the landed fill. Planning the next fill from that stale read would
     // ask for the already-filled size again (up to ~2x the wanted position), so the next fill is only planned once the read
