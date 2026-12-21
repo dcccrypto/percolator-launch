@@ -40,6 +40,14 @@ describe("LeanHistory", () => {
     render(<LeanHistory trader="W" url="http://idx.test" pollMs={1_000_000} />);
     await waitFor(() => expect(screen.getByTestId("lean-history-row").textContent).toContain("liquidated"));
   });
+  it("a wind-down close is labelled 'closed by wind-down' with no price", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ trades: [{ ...row, kind: "wind_down_close", side: "short", closed_side: "long", price: null, leg_index: 100003 }, row] }) })));
+    render(<LeanHistory trader="W" url="http://idx.test" pollMs={1_000_000} />);
+    await waitFor(() => expect(screen.getAllByTestId("lean-history-row")).toHaveLength(2));
+    const [close, open] = screen.getAllByTestId("lean-history-row");
+    expect(close.textContent).toContain("closed by wind-down"); expect(close.textContent).not.toContain("short");
+    expect(open.textContent).toContain("long"); expect(open.textContent).not.toContain("wind-down");
+  });
 });
 
 describe("cleanRows: a malformed indexer answer never reaches the table", () => {
