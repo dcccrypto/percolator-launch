@@ -8,7 +8,7 @@
  * LEAN_IT_FUNDER are set. Run it with ~/leanmig/work/lean-app-it/it-stack.sh serve pnpm vitest run __tests__/engine/lean-journey.it.test.ts
  * (deploys Toly's d8dee78 stack on a private surfpool, starts his price driver, runs this, tears down).
  */
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
 import { readFileSync, appendFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
@@ -36,6 +36,7 @@ const retry = async <T,>(fn: () => Promise<T>, n = 6): Promise<T> => { // public
 };
 
 describe.skipIf(!enabled)("lean journey through lib/engine (local surfpool + deployed d8dee78 stack)", () => {
+  beforeAll(() => { vi.stubEnv("NEXT_PUBLIC_LEAN_CLUSTER", "local"); }); // a loopback validator: the cluster guard (lib/engine/cluster.ts) must be told
   let conn: Connection, adapter: EngineAdapter, funder: Keypair, deps: FlowDeps, userToken: PublicKey;
   const user = Keypair.generate();
   const balance = async () => BigInt((await conn.getTokenAccountBalance(userToken, "confirmed")).value.amount);

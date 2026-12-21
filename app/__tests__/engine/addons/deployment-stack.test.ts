@@ -62,9 +62,10 @@ describe("stack manifest (percolator-lean-stack/1)", () => {
 });
 
 import { loadAddonDeployment } from "@/lib/engine/addons/deployment";
-import { afterEach, vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 describe("loadAddonDeployment from the stack manifest", () => {
   afterEach(() => { vi.unstubAllEnvs(); });
+  beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_LEAN_CLUSTER", "local"); }); // the fixtures are local-network manifests: the cluster guard (lib/engine/cluster.ts) must be told
   const fetcher = (body: unknown) => (async () => ({ ok: true, status: 200, json: async () => body })) as unknown as typeof fetch;
   it("uses the Lean deployment manifest when it is a stack manifest and no add-on manifest is set", async () => {
     vi.stubEnv("NEXT_PUBLIC_LEAN_DEPLOYMENT_URL", "/stack.json");

@@ -5,7 +5,7 @@
  * sign (lib/tx sendTx) and send to a live local validator, and every assertion reads the screen or the chain.
  * Skipped unless LEAN_IT_RPC / LEAN_IT_MANIFEST / LEAN_IT_FUNDER are set (see lean-journey.it.test.ts).
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { readFileSync, appendFileSync } from "node:fs";
 import { render, screen, waitFor, cleanup, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,6 +28,7 @@ const retry = async <T,>(fn: () => Promise<T>, n = 6): Promise<T> => { // public
 };
 
 describe.skipIf(!enabled)("lean UI journey (jsdom + real hooks + local validator)", () => {
+  beforeAll(() => { vi.stubEnv("NEXT_PUBLIC_LEAN_CLUSTER", "local"); }); // a loopback validator: the cluster guard (lib/engine/cluster.ts) must be told
   const user = Keypair.generate();
   let manifest: unknown, conn: Connection;
   const prompts: string[] = [];

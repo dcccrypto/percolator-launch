@@ -24,6 +24,8 @@ export class FixtureConnection {
   async getAccountInfo(k: PublicKey) { return this.info(this.byAddr.get(k.toBase58())); }
   async getMultipleAccountsInfo(ks: PublicKey[]) { return ks.map((k) => this.info(this.byAddr.get(k.toBase58()))); }
   async getSlot() { return this.fx.slot; }
+  /** the cluster check of createEngineAdapter (lib/engine/cluster.ts): the fixtures are served as devnet, the default cluster of the test environment */
+  async getGenesisHash() { return "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"; }
   async getMinimumBalanceForRentExemption(space: number) { return (128 + space) * 6960; }
   async getTokenAccountBalance(k: PublicKey) {
     if (k.toBase58() !== this.fx.dexVaultToken.address) throw new Error(`fixture has no token balance for ${k.toBase58()}`);
