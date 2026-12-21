@@ -49,3 +49,13 @@ describe("maxOiFromNotional", () => {
     expect(maxOiFromNotional(null, 1n)).toBeUndefined(); expect(maxOiFromNotional(1n, 0n)).toBeUndefined(); expect(maxOiFromNotional(1n, undefined)).toBeUndefined();
   });
 });
+
+describe("review notes: Core MAX_OI and the BetaGate figure", () => {
+  it("a cap derived from a very low price that exceeds Core MAX_OI is refused before the wallet prompt", async () => {
+    const { validateLaunch, maxOiFromNotional } = await import("@/lib/engine/addons/launcher/plans");
+    const maxOi = maxOiFromNotional(10_000_000_000n, 100n); // $10,000 at $0.0001
+    expect(maxOi! > 10_000_000_000_000n).toBe(true);
+    const errs = validateLaunch({ feed: {} as never, initPrice: 100n, maxOi, maxStaleness: 600n, imBps: 1000n, mmBps: 500n, maxMoveBps: 50n, tradeFeeBps: 10n, liqFeeBps: 50n }, { minTradeFeeBps: 0n });
+    expect(errs.join(" ")).toMatch(/above what the market can hold/);
+  });
+});
