@@ -93,14 +93,24 @@ const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connect
 
 /** the list + status line (separate from the hook so tests can feed it data) */
 export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean }> = ({ data, connected }) => {
+  const [showOthers, setShowOthers] = useState(false);
   if (data.error && !data.cards) return <div data-testid="bt-unavailable" className={box}>{data.error}</div>;
   if (!data.cards) return <div data-testid="bt-loading" className={box}>Loading buffers…</div>;
+  const verified = data.cards.filter((c) => c.view && c.quote), other = data.cards.filter((c) => !(c.view && c.quote)); // "Not verified": other deployments, hidden behind one toggle
   return (
     <div data-testid="bt-panel" className="flex flex-col gap-3">
       <h2 className="text-[16px] font-semibold">Buffer deposits</h2>
       {(data.actionError || data.status) && <div data-testid="bt-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}</div>}
       {data.cards.length === 0 && <p data-testid="bt-empty" className="text-[13px]">No buffer has been created on this deployment yet.</p>}
-      {data.cards.map((c) => <Tranche key={c.address.toBase58()} card={c} s={data} connected={connected} />)}
+      {verified.map((c) => <Tranche key={c.address.toBase58()} card={c} s={data} connected={connected} />)}
+      {other.length > 0 && (
+        <div data-testid="bt-others">
+          <button data-testid="bt-others-toggle" aria-expanded={showOthers} className={btn} onClick={() => setShowOthers((v) => !v)}>
+            {showOthers ? "Hide" : "Show"} {other.length} {other.length === 1 ? "buffer" : "buffers"} of other deployments
+          </button>
+          {showOthers && <div className="mt-3 flex flex-col gap-3">{other.map((c) => <Tranche key={c.address.toBase58()} card={c} s={data} connected={connected} />)}</div>}
+        </div>
+      )}
     </div>
   );
 };

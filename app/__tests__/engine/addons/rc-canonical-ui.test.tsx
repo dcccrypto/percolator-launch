@@ -35,6 +35,7 @@ describe("MarketLimitsPanel: more than one risk controller on a market", () => {
     expect(screen.getByTestId(`risk-cfg-warning-${id}`).textContent).toContain(WARN);
     expect(screen.getByTestId(`risk-cfg-warning-${id}`).getAttribute("role")).toBe("alert");
     expect(screen.getByTestId(`risk-cfg-others-${id}`).textContent).toContain(hostile.toBase58().slice(0, 4));
+    fireEvent.change(screen.getByTestId(`trade-size-${id}`), { target: { value: "1" } }); // the box now starts at a size that fits the market
     fireEvent.click(screen.getByTestId(`trade-buy-${id}`));
     expect(trade).toHaveBeenCalledWith(canonical, true, 1_000_000n, quoteFor(fixtureLimits, true, 1_000_000n)!.limitPx);
     fireEvent.click(screen.getByTestId(`trade-sell-${id}`));

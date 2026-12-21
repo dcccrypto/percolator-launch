@@ -48,6 +48,7 @@ describe("MarketLimitsPanel (fixture data)", () => {
     const flat = item({ funding: fundingView(null, fm, 1040n), relayCfg: null, limits: null, riskCfg: null, position: null, label: "BTC" });
     const none = item({ funding: fundingView(null, { ...fm, fundingCfg: 0n }, 1040n), relayCfg: null, limits: null, riskCfg: null, position: null, label: "ETH", address: new PublicKey("So11111111111111111111111111111111111111112") });
     render(<MarketLimitsList connected={false} data={{ items: [flat, none], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade: noop, closePosition: noop }} />);
+    fireEvent.click(screen.getByTestId("limits-toggle-So1111")); // the second card starts collapsed
     expect(screen.getByTestId("funding-111111").getAttribute("data-kind")).toBe("flat");
     expect(screen.getByTestId("funding-111111").textContent).toMatch(/fixed small step/);
     expect(screen.getByTestId("funding-111111").textContent).not.toMatch(/Longs pay/);
