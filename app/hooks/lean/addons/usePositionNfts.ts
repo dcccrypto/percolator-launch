@@ -1,5 +1,6 @@
 "use client";
 import { LEAN_SLOW_POLL_MS, LEAN_SLOW_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -32,7 +33,7 @@ export function usePositionNfts(ctx: AddonsContext | null, owner: PublicKey | nu
   const [offer, setOffer] = useState<CreatedOffer | null>(null);
   const [inspected, setInspected] = useState<SaleOfferView | null>(null);
   return {
-    held: swr.data, error: swr.error ? (swr.error instanceof Error ? swr.error.message : String(swr.error)) : null, refresh, busy, status, actionError: error, offer, inspected,
+    held: swr.data, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError: error, offer, inspected,
     mint: (deposit) => run("mint", (d) => mintPositionFlow(d, { deposit })),
     deposit: (p, amount) => run("add funds", (d) => depositToPositionFlow(d, p, amount)),
     withdraw: (p, amount) => run("withdraw", (d) => withdrawFromPositionFlow(d, p, amount)),

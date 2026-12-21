@@ -1,5 +1,6 @@
 "use client";
 import { LEAN_SLOW_POLL_MS, LEAN_SLOW_POLL_OPTS, LEAN_VISITOR_POLL_MS, invalidateReads } from "@/lib/engine/poll";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -24,7 +25,7 @@ export function useEarnTranches(ctx: AddonsContext | null, owner: PublicKey | nu
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
   const { busy, status, error, run } = useEarnRunner(ctx, refresh);
   return {
-    cards: swr.data, error: swr.error ? (swr.error instanceof Error ? swr.error.message : String(swr.error)) : null, refresh, busy, status, actionError: error,
+    cards: swr.data, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError: error,
     deposit: (v, cls, amount) => run("deposit", (d) => earnDepositFlow(d, v, { cls, amount })),
     requestExit: (v, cls, shares) => run("withdrawal request", (d) => earnRequestExitFlow(d, v, { cls, shares })),
     cancelExit: (v, row) => run("cancel", (d) => earnCancelExitFlow(d, v, row)),

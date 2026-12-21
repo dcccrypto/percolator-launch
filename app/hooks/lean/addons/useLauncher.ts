@@ -2,6 +2,7 @@
 
 /** Launcher bindings: the launcher's markets + the creator's feed choices (SWR) and the launch action (busy / status / error, resumable). */
 import { LEAN_ONCE_OPTS, LEAN_SLOW_POLL_MS, LEAN_SLOW_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -104,7 +105,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
       const s = (e as { session?: LaunchSession }).session ?? session ?? null;
       setPending(s && s.done.some(Boolean) ? s : null);
       const code = errorCodeOf(e);
-      setError(staleFeedLaunchLine(e) ?? (e instanceof EngineRefusal ? e.message : e instanceof Error ? e.message : String(e)));
+      setError(staleFeedLaunchLine(e) ?? (e instanceof EngineRefusal ? e.message : friendlyRpcError(e)));
       if (code !== null) setStatus(null);
       return null;
     } finally { inflight.current = false; setBusy(false); await refresh().catch(() => {}); }

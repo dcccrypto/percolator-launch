@@ -7,6 +7,7 @@
  * indexer's documented fee gap, so the column is not shown. The size is in base-asset units (6 decimals), the price in quote per 1 base unit.
  */
 import { FC, useEffect, useState } from "react";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { formatUnits } from "@/lib/engine/units";
 import { leanCluster, type LeanCluster } from "@/lib/engine/cluster";
 
@@ -52,7 +53,7 @@ export const LeanHistory: FC<{ trader: string | null; url?: string | null; pollM
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const j = await r.json();
         if (!dead) { setRows(cleanRows(j)); setErr(null); }
-      } catch (e) { if (!dead) setErr(e instanceof Error ? e.message : String(e)); }
+      } catch (e) { if (!dead) setErr(friendlyRpcError(e)); }
     };
     void load();
     const t = setInterval(load, pollMs);
