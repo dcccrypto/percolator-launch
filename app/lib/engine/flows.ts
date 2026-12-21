@@ -122,7 +122,11 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
   for (let i = 0; i < (a.maxFills ?? 16); i++) {
     const held = acct.positions.find((p) => p.marketId === a.marketId && p.rawSize > 0n);
     if (!held) break;
-    const { signature } = await run(d, `Closing ${a.marketId} (fill ${i + 1})…`, () => d.adapter.planClose({ owner, account: acct!.address, marketId: a.marketId, size: held.rawSize, maxSlippageBps: a.maxSlippageBps }));
+    // Core's NETTED trade works in EFFECTIVE (ADL-scaled) units and opens any surplus over the leg's close cap as a fresh opposite position:
+    // send the close cap (closeSize), never the raw basis. A leg with cap 0 (ADL dust) cannot be reduced by a trade.
+    const closeSize = held.closeSize ?? held.size;
+    if (closeSize <= 0n) throw new Error(`the ${a.marketId} position cannot be closed with a trade: after auto-deleveraging its effective size rounds to 0`);
+    const { signature } = await run(d, `Closing ${a.marketId} (fill ${i + 1})…`, () => d.adapter.planClose({ owner, account: acct!.address, marketId: a.marketId, size: closeSize, maxSlippageBps: a.maxSlippageBps }));
     signatures.push(signature);
     acct = (await d.adapter.getAccount(acct.address))!;
     if (acct.positions.find((p) => p.marketId === a.marketId && p.rawSize >= held.rawSize)) throw new Error(`close on ${a.marketId} did not reduce the position`);
