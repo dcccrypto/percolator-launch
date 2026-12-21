@@ -28,6 +28,17 @@ export function logsOf(e: unknown): string[] | null {
   return null;
 }
 
+/**
+ * Core `legCloseCapU64` (Kernels.lean a653dcf): the EFFECTIVE quantity a NETTED trade can close of one leg. A NETTED trade closes
+ * min(qty, this) and opens the surplus as a FRESH opposite position, so a close must never send more (audit A-1).
+ */
+export function legCloseCapU64(rawBasis: bigint, oiSide: bigint, rawSide: bigint): bigint {
+  if (rawBasis === 0n || oiSide === 0n || rawSide === 0n) return 0n;
+  if (oiSide === rawSide) return rawBasis < oiSide ? rawBasis : oiSide;
+  const q = (rawBasis * oiSide) / rawSide;
+  return q < oiSide ? q : oiSide;
+}
+
 /** Core / OracleAmm / adapter refusals a re-plan + re-send resolves: 126 oracleSameSlot, 106 oracleStale, 122 stalePortfolioLeg. */
 export const LEAN_TRANSIENT_ERRORS: readonly number[] = [126, 106, 122];
 
@@ -122,7 +133,9 @@ export class LeanAdapter implements EngineAdapter {
       const pnl = unsettledPnl(known.st, leg);
       positions.push({
         marketId: known.sym, symbol: known.sym, side: leg.side === SIDE.LONG ? "long" : "short",
-        size: legEffQty(known.st, leg), rawSize: leg.rawBasis, notional: legNotional(known.st, leg),
+        size: legEffQty(known.st, leg), rawSize: leg.rawBasis,
+        closeSize: leg.side === SIDE.LONG ? legCloseCapU64(leg.rawBasis, known.st.oiLong, known.st.rawBasisLong) : legCloseCapU64(leg.rawBasis, known.st.oiShort, known.st.rawBasisShort),
+        notional: legNotional(known.st, leg),
         unsettledPnl: pnl, bookedPnl: leg.posPnl, pnl: pnl + leg.posPnl, maintenanceMargin: leg.cachedMm,
         ...(known.foreign ? { foreign: true } : {}),
       });

@@ -4,7 +4,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { deploymentFromManifest } from "@percolator/lean";
-import { LeanAdapter } from "@/lib/engine/lean";
+import { LeanAdapter, legCloseCapU64 } from "@/lib/engine/lean";
 import { FixtureConnection, loadFixture } from "./helpers/fixture-connection";
 
 const deployment = deploymentFromManifest(JSON.parse(readFileSync(join(__dirname, "fixtures", "manifest.public.json"), "utf8")));
@@ -35,6 +35,32 @@ describe("LeanAdapter (fixture-backed)", () => {
     expect(eth.notional).toBeLessThanOrEqual((eth.size * mark) / 1_000_000n + 1n);
     expect(eth.pnl).toBe(eth.unsettledPnl + eth.bookedPnl);
     expect(acct.equity).toBe(acct.capital + acct.lockedMargin + acct.positions.reduce((s, p) => s + p.pnl, 0n));
+  });
+  it("A-1: closeSize is Core's legCloseCapU64 (effective close cap): = rawSize on an unreduced side, floor(raw * oi / rawSide) once the side is ADL-reduced", async () => {
+    const rows = await adapter.client.findPortfolios();
+    const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && adapter.client.symbolOf(l.market) === "ETH"))!;
+    const plain = (await adapter.findAccount(holder.data.owner))!.positions.find((p) => p.symbol === "ETH")!;
+    expect(plain.closeSize).toBe(plain.rawSize);
+    // same chain state with the ETH long side ADL-reduced to 3/5 of its raw basis (MarketOff.oiLong 208, rawBasisLong 224)
+    const fx2 = loadFixture("opened");
+    const acct = fx2.accounts.find((x) => x.address === deployment.markets.ETH.market.toBase58())!;
+    const buf = Buffer.from(acct.b64, "base64");
+    const rawSide = buf.readBigUInt64LE(224), oi = (rawSide * 3n) / 5n;
+    buf.writeBigUInt64LE(oi, 208);
+    acct.b64 = buf.toString("base64");
+    const reduced = new LeanAdapter(new FixtureConnection(fx2).asConnection(), deployment);
+    const eth = (await reduced.findAccount(holder.data.owner))!.positions.find((p) => p.symbol === "ETH")!;
+    expect(eth.rawSize).toBe(plain.rawSize);
+    expect(eth.closeSize).toBe((plain.rawSize * oi) / rawSide);
+    expect(eth.closeSize!).toBeLessThan(eth.rawSize);
+    expect(eth.closeSize!).toBeLessThanOrEqual(eth.size); // size is the ceil of the same quantity
+  });
+  it("legCloseCapU64 mirrors Kernels.lean (0 on an empty side, min(raw, oi) at oi == raw, floor otherwise, never above oi)", () => {
+    expect(legCloseCapU64(0n, 5n, 5n)).toBe(0n); expect(legCloseCapU64(5n, 0n, 5n)).toBe(0n); expect(legCloseCapU64(5n, 5n, 0n)).toBe(0n);
+    expect(legCloseCapU64(40n, 100n, 100n)).toBe(40n);
+    expect(legCloseCapU64(100_000_000n, 60_000_000n, 100_000_000n)).toBe(60_000_000n);
+    expect(legCloseCapU64(2n, 3n, 5n)).toBe(1n); expect(legCloseCapU64(1n, 3n, 5n)).toBe(0n);
+    expect(legCloseCapU64(100n, 10n, 5n)).toBe(10n);
   });
   it("a leg on a market that is NOT in the deployment (a launcher market) is shown and counted in equity, labelled by its address, and flagged foreign", async () => {
     const rows = await adapter.client.findPortfolios();

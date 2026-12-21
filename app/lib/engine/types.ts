@@ -53,8 +53,13 @@ export interface EnginePosition {
   side: Side;
   /** effective size in POS_SCALE units (after ADL scaling) */
   size: bigint;
-  /** raw basis: the size to pass when closing the whole leg */
+  /** raw basis of the leg (before ADL scaling). NOT the quantity to send when closing: see closeSize */
   rawSize: bigint;
+  /**
+   * The largest quantity one close trade can take off this leg (Core legCloseCapU64: floor(raw * oi / rawSide), = rawSize on an unreduced
+   * side). Sending more opens the surplus as a fresh opposite position. Absent on engines that do not scale by ADL (then `size`).
+   */
+  closeSize?: bigint;
   /** size * mark, quote atoms */
   notional: bigint;
   /** unsettled PnL at the market's current cumulative K (signed, quote atoms) */
@@ -140,7 +145,7 @@ export interface CloseArgs {
   owner: PublicKey;
   account: PublicKey;
   marketId: string;
-  /** POS_SCALE units to close in this fill; default = the whole leg */
+  /** POS_SCALE units to close in this fill, in EFFECTIVE units (<= the position's closeSize); default = the whole leg */
   size?: bigint;
   maxSlippageBps?: bigint;
 }

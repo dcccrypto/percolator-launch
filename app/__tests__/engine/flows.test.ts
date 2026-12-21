@@ -15,7 +15,7 @@ class FakeAdapter implements Partial<EngineAdapter> {
   kind = "lean" as const; capabilities = {} as never;
   acct: EngineAccount | null = null; maxFill = 4_000_000n; stall = false; flatPnl = false;
   plans: string[] = [];
-  private pos(side: Side, size: bigint): EnginePosition { return { marketId: "M", symbol: "M", side, size, rawSize: size, notional: size * 100n, unsettledPnl: 0n, bookedPnl: 0n, pnl: 0n, maintenanceMargin: 0n }; }
+  private pos(side: Side, size: bigint): EnginePosition { return { marketId: "M", symbol: "M", side, size, rawSize: size, closeSize: size, notional: size * 100n, unsettledPnl: 0n, bookedPnl: 0n, pnl: 0n, maintenanceMargin: 0n }; }
   async findAccount() { return this.acct; }
   async getAccount() { return this.acct; }
   async quoteTokenAccount() { return TOKEN; }
