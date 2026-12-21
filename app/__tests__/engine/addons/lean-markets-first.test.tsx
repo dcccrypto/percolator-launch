@@ -62,3 +62,60 @@ describe("MarketLimitsList grouping", () => {
     expect(screen.getByTestId("limits-none-live")).toBeTruthy();
   });
 });
+
+describe("MarketLimitsList with a wallet", () => {
+  const me = key();
+  const listW = (items: MarketItem[], w: PublicKey = me) => render(<MarketLimitsList connected wallet={w} data={{ items, error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade: noop, closePosition: noop }} />);
+  const pos = { side: "long" as const, notional: 1n };
+  it("inside live, the wallet's market sorts above a bigger one", () => {
+    const big = M("big", { limitsInput: withOi(500n) }), mine = M("mine", { limitsInput: withOi(1n), position: pos });
+    expect(groupMarkets([big, mine], me).live.map((x) => x.label)).toEqual(["mine", "big"]);
+    // the card needs a full limits input to render; the page order follows groupMarkets, so render the same order with plain cards
+    const g = groupMarkets([big, mine], me).live.map((x) => M(x.label, { position: x.position }));
+    listW(g);
+    const cards = Array.from(document.querySelectorAll("[data-testid='limits-group-live'] > section")).map((s) => s.textContent ?? "");
+    expect(cards[0]).toContain("mine");
+    expect(cards[1]).toContain("big");
+  });
+  it.each([["a position", { position: pos }], ["creator", { creator: me }]] as const)("an ended market the wallet holds (%s) opens the Ended section and its card", (_n, o) => {
+    listW([M("l1"), M("gone", { status: 1, ...o })]);
+    const d = screen.getByTestId("limits-group-ended") as HTMLDetailsElement;
+    expect(d.open).toBe(true);
+    expect(d.textContent).toContain("gone");
+    expect(d.querySelector("[data-open='true']")).toBeTruthy();
+  });
+  it("an ended market of someone else stays collapsed for a wallet", () => {
+    listW([M("l1"), M("gone", { status: 1, creator: key() })]);
+    expect((screen.getByTestId("limits-group-ended") as HTMLDetailsElement).open).toBe(false);
+  });
+  it("the disclosure opens and closes on click", () => {
+    list([M("e1", { status: 1 })]);
+    const d = screen.getByTestId("limits-group-ended") as HTMLDetailsElement;
+    fireEvent.click(screen.getByTestId("limits-ended-toggle"));
+    expect(d.open).toBe(true);
+    fireEvent.click(screen.getByTestId("limits-ended-toggle"));
+    expect(d.open).toBe(false);
+  });
+  it("once the user collapses Ended, a data refresh that makes the wallet hold an ended market does not re-open it", () => {
+    const base = [M("l1")];
+    const mk = (held: boolean) => <MarketLimitsList connected wallet={me} data={{ items: [...base, M("gone", { status: 1, ...(held ? { position: pos } : {}) })], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade: noop, closePosition: noop }} />;
+    const r = render(mk(true));
+    const d = () => screen.getByTestId("limits-group-ended") as HTMLDetailsElement;
+    expect(d().open).toBe(true);
+    fireEvent.click(screen.getByTestId("limits-ended-toggle"));
+    expect(d().open).toBe(false);
+    r.rerender(mk(false)); r.rerender(mk(true));
+    expect(d().open).toBe(false);
+  });
+});
+
+describe("base-manifest market with a symbol and no risk config", () => {
+  const base = M("ETH", { riskCfg: null, trading: undefined, baseListed: true });
+  it("is tradable, not 'Not trading yet'", () => {
+    expect(marketGroup(base)).toBe("live");
+    list([base]);
+    expect(screen.queryByTestId("limits-group-pending")).toBeNull();
+    expect(screen.getByTestId("limits-group-live").textContent).toContain("ETH");
+  });
+  it("a launcher market with no risk config and no setup state is still pending", () => expect(marketGroup(M("x", { riskCfg: null, trading: undefined }))).toBe("pending"));
+});

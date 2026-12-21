@@ -135,6 +135,8 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
 };
 
 export const MarketLimitsList: FC<{ data: Pick<MarketLimitsData, "items" | "error" | "status" | "actionError" | "busy" | "updateFunding" | "updateLimits" | "trade" | "closePosition"> & { enableTrading?: MarketLimitsData["enableTrading"] }; connected: boolean; wallet?: PublicKey | null }> = ({ data, connected, wallet }) => {
+  // null = the user has not touched the Ended disclosure; once they do, their choice stands across data refreshes
+  const [endedChoice, setEndedChoice] = useState<boolean | null>(null);
   if (data.error && !data.items) return <div data-testid="limits-unavailable" className={box}>{data.error}</div>;
   if (!data.items) return <div data-testid="limits-loading" className={box}>Loading market limits…</div>;
   const groups = groupMarkets(data.items, wallet);
@@ -155,8 +157,8 @@ export const MarketLimitsList: FC<{ data: Pick<MarketLimitsData, "items" | "erro
         </div>
       )}
       {groups.ended.length > 0 && (
-        <details data-testid="limits-group-ended" open={endedHeld || undefined}>
-          <summary data-testid="limits-ended-toggle" className="cursor-pointer text-[14px] font-semibold">Ended markets ({groups.ended.length})</summary>
+        <details data-testid="limits-group-ended" open={endedChoice ?? endedHeld}>
+          <summary data-testid="limits-ended-toggle" className="cursor-pointer text-[14px] font-semibold" onClick={(e) => { e.preventDefault(); setEndedChoice(!(endedChoice ?? endedHeld)); }}>Ended markets ({groups.ended.length})</summary>
           <div className="mt-3 flex flex-col gap-3">{groups.ended.map((it) => card(it, 1))}</div>
         </details>
       )}

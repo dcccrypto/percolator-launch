@@ -29,7 +29,8 @@ export type MarketGroup = "live" | "pending" | "ended";
 
 export function marketGroup(it: MarketItem): MarketGroup {
   if (it.status !== undefined && it.status !== 0) return "ended";
-  const on = it.trading ? it.trading.stage === "ready" : !!it.riskCfg;
+  // a base-manifest market (symbol, no risk controller of ours) has no setup to wait for: the core ticket trades it
+  const on = it.trading ? it.trading.stage === "ready" : !!it.riskCfg || !!it.baseListed;
   return on ? "live" : "pending";
 }
 
@@ -51,3 +52,18 @@ export function groupMarkets(items: readonly MarketItem[], wallet: PublicKey | n
   out.live.sort(cmp(true)); out.pending.sort(cmp(false)); out.ended.sort(cmp(false));
   return out;
 }
+
+/** what the empty-core pointer on /lean says: still loading the add-ons, they failed, launcher markets listed below, or truly nothing */
+export type PointerState = "loading" | "failed" | "launcher" | "empty";
+export function pointerState(a: { loaded?: boolean; error?: string | null; launcherFirst: boolean }): PointerState {
+  if (a.launcherFirst) return "launcher";
+  if (a.error) return "failed";
+  if (!a.loaded) return "loading";
+  return "empty";
+}
+export const POINTER_TEXT: Record<PointerState, string> = {
+  loading: "Loading markets…",
+  failed: "The markets created through the launcher could not be loaded. Try again in a moment.",
+  launcher: "Markets on this deployment are created through the launcher. The ones you can trade now are listed first, just below.",
+  empty: "No markets are listed yet.",
+};

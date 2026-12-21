@@ -17,6 +17,7 @@ import { ClusterBadge } from "./ClusterBadge";
 import { OpenPreview } from "./OpenPreview";
 import { useAddons } from "@/hooks/lean/addons/useAddons";
 import { AddonsSection, LimitsSection, hasLimits } from "@/components/lean/addons/AddonsSection";
+import { pointerState, POINTER_TEXT } from "@/lib/engine/addons/views/market-order";
 import { LeanHistory } from "@/components/lean/HistoryPanel";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
@@ -75,7 +76,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
       {coreEmpty ? (
         <section data-testid="lean-markets" data-empty="true" className={box}>
           <p data-testid="lean-markets-pointer" className="text-[13px]">
-            {launcherFirst ? "Markets on this deployment are created through the launcher. The ones you can trade now are listed first, just below." : "No markets are listed on this deployment yet."}
+            {POINTER_TEXT[pointerState({ loaded: addons.loaded, error: addons.error, launcherFirst })]}
           </p>
         </section>
       ) : (
