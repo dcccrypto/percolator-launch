@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { Keypair, type Connection } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import type { Transaction } from "@solana/web3.js";
@@ -70,14 +70,14 @@ describe("lean faucet", () => {
   });
   it("refuses a mint the key neither controls nor holds (empty faucet) and non-devnet", async () => {
     const send = vi.fn(async () => "sig");
-    expect(await claim(conn(DEVNET_GENESIS_HASH, Keypair.generate().publicKey), key, wallet, mint.toBase58(), send)).toMatchObject({ ok: false, status: 503 });
+    expect(await claim(conn(DEVNET_GENESIS_HASH, Keypair.generate().publicKey), key, wallet, mint.toBase58(), send)).toMatchObject({ ok: false, status: 400 });
     expect(await claim(conn("other"), key, wallet, mint.toBase58(), send)).toMatchObject({ ok: false, status: 503 });
     expect(send).not.toHaveBeenCalled();
   });
   it("frees the slot after a short hold when the send fails (see the hardening tests below for the hold itself)", async () => {
     const bad = vi.fn(async () => { throw new Error("rpc"); });
     expect(await claim(conn(), key, wallet, mint.toBase58(), bad, 5_000_000)).toMatchObject({ ok: false, status: 502 });
-    expect((await claim(conn(), key, wallet, mint.toBase58(), async () => "s", 5_000_000 + 130_000)).ok).toBe(true);
+    expect((await claim(conn(), key, wallet, mint.toBase58(), async () => "s", 5_000_000 + 610_000)).ok).toBe(true);
   });
 });
 
@@ -111,14 +111,24 @@ describe("faucet hardening (review of #4057)", () => {
     expect(r1.ok).toBe(false);
     const r2 = await claim(c, key, w, mint.toBase58(), async () => "sig", 1_000_000 + 10_000);
     expect(r2.ok).toBe(false); if (!r2.ok) expect(r2.status).toBe(429);
-    const r3 = await claim(c, key, w, mint.toBase58(), async () => "sig", 1_000_000 + 130_000);
+    const r2b = await claim(c, key, w, mint.toBase58(), async () => "sig", 1_000_000 + 130_000);
+    expect(r2b.ok).toBe(false); // still inside the blockhash-expiry hold (was 120 s; a late landing then allowed a second grant)
+    const r3 = await claim(c, key, w, mint.toBase58(), async () => "sig", 1_000_000 + 610_000);
     expect(r3.ok).toBe(true);
   });
 });
 
 
 describe("dedicated faucet wallet (env key, transfer mode, SOL top-up)", () => {
-  beforeEach(() => { resetFaucetLimiter(); resetGlobalCap(); delete process.env.LEAN_FAUCET_SOL_TARGET_LAMPORTS; delete process.env.LEAN_FAUCET_MINT; });
+  beforeEach(() => { resetFaucetLimiter(); resetGlobalCap(); delete process.env.LEAN_FAUCET_SOL_TARGET_LAMPORTS; process.env.LEAN_FAUCET_MINT = mint.toBase58(); });
+  afterAll(() => { delete process.env.LEAN_FAUCET_MINT; });
+
+  it("transfer mode without LEAN_FAUCET_MINT serves nothing (the client names the mint): 400, nothing sent", async () => {
+    delete process.env.LEAN_FAUCET_MINT;
+    const m = capture();
+    expect(await claim(conn({ authority: other.publicKey, faucetTokens: 5_000_000_000n }), key, w(), mint.toBase58(), m.send)).toMatchObject({ ok: false, status: 400 });
+    expect(m.send).not.toHaveBeenCalled();
+  });
   const w = () => Keypair.generate().publicKey.toBase58();
   const capture = () => { const txs: Transaction[] = []; return { txs, send: vi.fn(async (_c: Connection, tx: Transaction) => { txs.push(tx); return "sig"; }) }; };
 

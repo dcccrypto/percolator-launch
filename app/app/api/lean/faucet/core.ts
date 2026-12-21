@@ -103,14 +103,16 @@ export function reserve(wallet: string, now = Date.now()): boolean {
 }
 export function release(wallet: string): void { last.delete(wallet); }
 /** a failed or unconfirmed send may still have landed: keep the wallet from claiming again for `ms` instead of freeing the slot (no double mint on a confirm timeout) */
+/** a blockhash is valid for ~150 slots (about 60-90 s); after this a built transaction can no longer land, so a retry cannot double-grant */
+export const UNCONFIRMED_HOLD_MS = 600_000;
 export function hold(wallet: string, ms: number, now = Date.now()): void { last.set(wallet, now - FAUCET_WINDOW_MS + ms); }
 
-/** all wallets together: at most `max` mints per hour (a loop over fresh wallets must not drain the authority's SOL; default 60, env LEAN_FAUCET_MAX_PER_HOUR) */
+/** all wallets together: at most `max` mints per hour (a loop over fresh wallets must not drain the authority's SOL; default 20, env LEAN_FAUCET_MAX_PER_HOUR) */
 const recent: number[] = [];
 export function resetGlobalCap(): void { recent.length = 0; }
-export function globalCapOk(now = Date.now(), max = Number(process.env.LEAN_FAUCET_MAX_PER_HOUR ?? 60)): boolean {
+export function globalCapOk(now = Date.now(), max = Number(process.env.LEAN_FAUCET_MAX_PER_HOUR ?? 20)): boolean {
   while (recent.length && now - recent[0]! >= 3_600_000) recent.shift();
-  if (recent.length >= (Number.isFinite(max) && max > 0 ? max : 60)) return false;
+  if (recent.length >= (Number.isFinite(max) && max > 0 ? max : 20)) return false;
   recent.push(now); return true;
 }
 
@@ -135,9 +137,9 @@ export async function claim(
   if (!m) return { ok: false, status: 400, error: "this faucet does not serve that token" };
   const minting = !!m.mintAuthority && m.mintAuthority.equals(key.publicKey);
   const w = wallet.toBase58();
-  if (!minting) { // transfer mode: only the configured mint (if LEAN_FAUCET_MINT is set) so the faucet wallet's other tokens cannot be drained
+  if (!minting) { // transfer mode serves ONE configured mint (LEAN_FAUCET_MINT, required): the client names the mint, so without the pin any token the faucet wallet holds could be drained
     const only = process.env.LEAN_FAUCET_MINT?.trim();
-    if (only && only !== mint.toBase58()) return { ok: false, status: 400, error: "this faucet does not serve that token" };
+    if (!only || only !== mint.toBase58()) return { ok: false, status: 400, error: "this faucet does not serve that token" };
   }
   if (!reserve(w, now)) return { ok: false, status: 429, error: "already claimed in the last 24 hours" };
   const amount = FAUCET_WHOLE_UNITS * 10n ** BigInt(m.decimals);
@@ -169,7 +171,7 @@ export async function claim(
     const signature = await send(conn, tx, key);
     return { ok: true, signature, amount: amount.toString(), usdc: amount.toString(), solLamports: solLamports.toString(), ...(solNote ? { solNote } : {}) };
   } catch {
-    if (built) hold(w, 120_000, now); else release(w); // sent but not confirmed: it may have landed, so only a short wait before a retry
+    if (built) hold(w, UNCONFIRMED_HOLD_MS, now); else release(w); // built (maybe sent) but not confirmed: it may still land until its blockhash expires, so hold well past that
     return { ok: false, status: 502, error: "the faucet transaction failed; try again" };
   }
 }
