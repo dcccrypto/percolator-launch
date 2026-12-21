@@ -7,6 +7,7 @@ import { getEngineKind, leanDeploymentInline, leanDeploymentUrl } from "./config
 import type { EngineAdapter } from "./types";
 import { RustLegacyAdapter } from "./rust";
 import { isStackManifest, leanManifestFromStack } from "./addons/deployment";
+import { assertConnectionCluster, assertManifestCluster, leanCluster } from "./cluster";
 
 export async function loadLeanDeploymentJson(): Promise<unknown> {
   const inline = leanDeploymentInline();
@@ -21,7 +22,12 @@ export async function loadLeanDeploymentJson(): Promise<unknown> {
 export async function createEngineAdapter(connection: Connection, manifest?: unknown): Promise<EngineAdapter> {
   if (getEngineKind() !== "lean") return new RustLegacyAdapter();
   const [{ LeanAdapter }, { deploymentFromManifest }] = await Promise.all([import("./lean"), import("@percolator/lean")]);
-  return new LeanAdapter(connection, deploymentFromManifest(leanManifestOf(manifest ?? (await loadLeanDeploymentJson()))));
+  const raw = manifest ?? (await loadLeanDeploymentJson());
+  // fail closed before anything is built: the manifest and the RPC must both be this build's cluster (lib/engine/cluster.ts)
+  const cluster = leanCluster();
+  assertManifestCluster(raw, cluster);
+  await assertConnectionCluster(connection, cluster);
+  return new LeanAdapter(connection, deploymentFromManifest(leanManifestOf(raw)));
 }
 
 /** a stack manifest (e2e/stack, schema percolator-lean-stack/1) carries the base deployment in its `legacy` block; any other manifest is the Toly v2 shape already */

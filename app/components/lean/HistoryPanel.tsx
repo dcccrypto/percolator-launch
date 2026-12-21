@@ -8,6 +8,7 @@
  */
 import { FC, useEffect, useState } from "react";
 import { formatUnits } from "@/lib/engine/units";
+import { leanCluster, type LeanCluster } from "@/lib/engine/cluster";
 
 export interface HistoryTrade { tx_signature: string | null; slab_address: string; side: "long" | "short" | null; size: string | number | null; price: number | null; is_liquidation?: boolean; created_at?: string; leg_index: number; kind?: "trade" | "wind_down_close" }
 const box = "rounded-sm border border-[var(--border)] p-4";
@@ -27,9 +28,14 @@ export function cleanRows(j: unknown): HistoryTrade[] {
   return out;
 }
 
-export function indexerUrl(): string | null {
-  const u = (process.env.NEXT_PUBLIC_LEAN_INDEXER_URL ?? "").trim().replace(/\/+$/, "");
-  return /^https?:\/\//.test(u) ? u : null;
+/** the indexer url of this build; a mainnet-beta build takes https only (a loopback http url excepted), so history is never read in clear */
+export function indexerUrl(raw: string | undefined = process.env.NEXT_PUBLIC_LEAN_INDEXER_URL, cluster?: LeanCluster): string | null {
+  const u = (raw ?? "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//.test(u)) return null;
+  let c: LeanCluster;
+  try { c = cluster ?? leanCluster(); } catch { return null; }
+  if (c === "mainnet-beta" && !/^https:\/\//.test(u) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(u)) return null;
+  return u;
 }
 
 export const LeanHistory: FC<{ trader: string | null; url?: string | null; pollMs?: number }> = ({ trader, url = indexerUrl(), pollMs = 15_000 }) => {

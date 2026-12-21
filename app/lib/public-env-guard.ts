@@ -19,9 +19,9 @@ const FORBIDDEN_PUBLIC_KEYS: readonly string[] = ["NEXT_PUBLIC_HELIUS_API_KEY"];
 
 /**
  * v22dev 10a: any other NEXT_PUBLIC_* whose NAME says it is an RPC provider's key/token (Helius, Triton/rpcpool, QuickNode, Alchemy,
- * Chainstack, OnFinality, Ankr, dRPC, GetBlock, or a generic *RPC*_KEY/_TOKEN). Supabase / analytics keys do not match.
+ * Chainstack, OnFinality, Ankr, dRPC, GetBlock, Pyth Hermes (the mainnet price-feed key), or a generic *RPC*_KEY/_TOKEN). Supabase / analytics keys do not match.
  */
-const RPC_KEY_NAME = /^NEXT_PUBLIC_(?=.*(HELIUS|TRITON|RPCPOOL|QUICKNODE|QUIKNODE|ALCHEMY|CHAINSTACK|ONFINALITY|ANKR|DRPC|GETBLOCK|RPC))(?=.*(KEY|TOKEN|SECRET)).*$/;
+const RPC_KEY_NAME = /^NEXT_PUBLIC_(?=.*(HELIUS|TRITON|RPCPOOL|QUICKNODE|QUIKNODE|ALCHEMY|CHAINSTACK|ONFINALITY|ANKR|DRPC|GETBLOCK|RPC|HERMES|PYTH))(?=.*(KEY|TOKEN|SECRET)).*$/;
 
 /**
  * v22dev 10a: RPC providers that carry the key in the URL PATH, not a query param (so `?api-key=` checks miss them):

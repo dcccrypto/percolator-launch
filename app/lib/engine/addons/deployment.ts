@@ -8,6 +8,7 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { leanDeploymentInline, leanDeploymentUrl } from "../config";
+import { assertManifestCluster } from "../cluster";
 
 /** the manifest ~/leanmig/e2e/stack writes (stack-up.sh): one json for SDK, keeper, indexer and app */
 export const STACK_SCHEMA = "percolator-lean-stack/1";
@@ -153,13 +154,15 @@ export async function loadAddonDeployment(fetcher: typeof fetch = fetch): Promis
     if (!r.ok) throw new Error(`add-on manifest ${url}: HTTP ${r.status}`);
     return r.json();
   };
+  // a stack manifest names its cluster: another cluster's deployment is never loaded (lib/engine/cluster.ts)
+  const checked = (m: unknown) => { if (isStackManifest(m)) assertManifestCluster(m); return m; };
   const inline = addonsInline();
-  if (inline) return addonDeploymentFromManifest(JSON.parse(inline));
+  if (inline) return addonDeploymentFromManifest(checked(JSON.parse(inline)));
   const url = addonsUrl();
-  if (url) return addonDeploymentFromManifest(await get(url));
+  if (url) return addonDeploymentFromManifest(checked(await get(url)));
   const leanInline = leanDeploymentInline();
-  if (leanInline) { const m = JSON.parse(leanInline); return isStackManifest(m) ? addonDeploymentFromManifest(m) : null; }
+  if (leanInline) { const m = JSON.parse(leanInline); return isStackManifest(m) ? addonDeploymentFromManifest(checked(m)) : null; }
   const leanUrl = leanDeploymentUrl();
-  if (leanUrl) { const m = await get(leanUrl); return isStackManifest(m) ? addonDeploymentFromManifest(m) : null; }
+  if (leanUrl) { const m = await get(leanUrl); return isStackManifest(m) ? addonDeploymentFromManifest(checked(m)) : null; }
   return null;
 }

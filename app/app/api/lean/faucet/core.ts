@@ -7,6 +7,7 @@ import { Keypair, PublicKey, Transaction, type Connection } from "@solana/web3.j
 import { createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction, getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import { readFileSync } from "node:fs";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
+import { LEAN_GENESIS, isDevnetCluster, leanCluster, normalizeLeanCluster } from "@/lib/engine/cluster";
 
 export const FAUCET_ENV = "LEAN_FAUCET_KEYPAIR_FILE";
 export const FAUCET_WHOLE_UNITS = 1_000n;
@@ -25,12 +26,31 @@ export function readFaucetKey(env: NodeJS.ProcessEnv = process.env, read: (p: st
   }
 }
 
+/**
+ * The faucet belongs to a DEVNET deployment only, whatever else is configured: the build's cluster (NEXT_PUBLIC_LEAN_CLUSTER / _DEFAULT_NETWORK) must be devnet,
+ * and an inlined manifest (NEXT_PUBLIC_LEAN_DEPLOYMENT) must not name another cluster or genesis hash. A mainnet manifest therefore never enables it, even with a key file and a devnet RPC.
+ * (A manifest served from NEXT_PUBLIC_LEAN_DEPLOYMENT_URL is not fetched here; the app refuses it on a devnet build in lib/engine/cluster.ts, and the RPC genesis check below stays.)
+ */
+export function clusterAllowsFaucet(env: NodeJS.ProcessEnv = process.env): boolean {
+  try {
+    if (!isDevnetCluster(leanCluster({ lean: env.NEXT_PUBLIC_LEAN_CLUSTER, net: env.NEXT_PUBLIC_DEFAULT_NETWORK }))) return false;
+    const inline = env.NEXT_PUBLIC_LEAN_DEPLOYMENT?.trim();
+    if (inline) {
+      const m = JSON.parse(inline) as Record<string, unknown>;
+      const named = m.network ?? m.cluster;
+      if (named !== undefined && named !== null && normalizeLeanCluster(named) !== "devnet") return false;
+      if (m.genesisHash !== undefined && m.genesisHash !== null && m.genesisHash !== LEAN_GENESIS.devnet) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+
 export async function isDevnet(conn: Connection): Promise<boolean> {
   try { return (await conn.getGenesisHash()) === DEVNET_GENESIS_HASH; } catch { return false; }
 }
 
 export async function faucetEnabled(conn: Connection, key: Keypair | null): Promise<boolean> {
-  return key !== null && (await isDevnet(conn));
+  return key !== null && clusterAllowsFaucet() && (await isDevnet(conn));
 }
 
 const last = new Map<string, number>();
@@ -71,7 +91,7 @@ export async function claim(
 ): Promise<FaucetResult> {
   let wallet: PublicKey, mint: PublicKey;
   try { wallet = new PublicKey(walletStr); mint = new PublicKey(mintStr); } catch { return { ok: false, status: 400, error: "bad wallet or mint address" }; }
-  if (!(await isDevnet(conn))) return { ok: false, status: 503, error: "faucet is off" };
+  if (!clusterAllowsFaucet() || !(await isDevnet(conn))) return { ok: false, status: 503, error: "faucet is off" };
   const m = await getMint(conn, mint, "confirmed").catch(() => null);
   if (!m || !m.mintAuthority || !m.mintAuthority.equals(key.publicKey)) return { ok: false, status: 400, error: "this faucet does not mint that token" };
   if (!reserve(wallet.toBase58(), now)) return { ok: false, status: 429, error: "already claimed in the last 24 hours" };

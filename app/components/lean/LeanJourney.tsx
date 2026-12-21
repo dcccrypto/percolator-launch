@@ -12,6 +12,7 @@ import { useLeanAdapter, useLeanData, useLeanActions } from "@/hooks/lean/useLea
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { Side } from "@/lib/engine/types";
 import { useLeanFaucet } from "@/hooks/lean/useLeanFaucet";
+import { ClusterBadge } from "./ClusterBadge";
 import { useAddons } from "@/hooks/lean/addons/useAddons";
 import { AddonsSection } from "@/components/lean/addons/AddonsSection";
 import { LeanHistory } from "@/components/lean/HistoryPanel";
@@ -53,7 +54,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
     <div data-testid="lean-journey" className="mx-auto flex max-w-5xl flex-col gap-4 p-4">
       <header className="flex items-center justify-between">
         <div>
-          <h1 className="text-lg font-semibold">Percolator on Lean</h1>
+          <h1 className="flex items-center gap-2 text-lg font-semibold">Percolator on Lean <ClusterBadge /></h1>
           <p data-testid="lean-cluster" className="text-[12px] text-[var(--text-muted)]">{info?.cluster ?? "unknown cluster"} · quote token {info?.quoteMint.toBase58().slice(0, 6)}…</p>
         </div>
         <ConnectButton />
