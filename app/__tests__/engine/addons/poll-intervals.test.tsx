@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-/** The /lean page's pollers share one slow interval: each reads at most ~5 times in 60 s (before: every 4-5 s = 13-15 times), and none polls while the tab is hidden. */
+/** The /lean page's pollers share one slow interval: the marks read about every 10 s, the rest at most ~3 times in 60 s (before: every 4-5 s = 13-15 times), and none polls while the tab is hidden. */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, cleanup } from "@testing-library/react";
 import { SWRConfig } from "swr";
@@ -23,10 +23,13 @@ afterEach(() => { cleanup(); vi.useRealTimers(); setHidden(false); });
 
 describe("poll intervals", () => {
   it("the shared interval is at least 15 s", () => expect(LEAN_POLL_MS).toBeGreaterThanOrEqual(15_000));
-  it("useLeanData (markets, account, vault, balance): <= 5 reads each in a 60 s window", async () => {
+  it("useLeanData in a 60 s window: marks and position about every 10 s (<= 7 reads), balance <= 3, vault <= 2", async () => {
     renderHook(() => useLeanData(adapter, connection, OWNER), { wrapper: swr });
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(Math.max(calls.markets, calls.account, calls.vault, calls.bal)).toBeLessThanOrEqual(5);
+    expect(calls.markets).toBeGreaterThanOrEqual(5); expect(calls.account).toBeGreaterThanOrEqual(5); // the user's own market stays fresh (<= 10 s)
+    expect(Math.max(calls.markets, calls.account)).toBeLessThanOrEqual(7);
+    expect(calls.bal).toBeLessThanOrEqual(3);
+    expect(calls.vault).toBeLessThanOrEqual(2);
   });
   it("useLeanData does not poll while the tab is hidden", async () => {
     renderHook(() => useLeanData(adapter, connection, OWNER), { wrapper: swr });

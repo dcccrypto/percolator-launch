@@ -40,6 +40,7 @@ export const LeanHistory: FC<{ trader: string | null; url?: string | null; pollM
     if (!url || !trader) return;
     let dead = false;
     const load = async () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return; // a hidden tab does not poll
       try {
         const r = await fetch(`${url}/lean/trades?trader=${encodeURIComponent(trader)}&limit=50`, { cache: "no-store" });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);

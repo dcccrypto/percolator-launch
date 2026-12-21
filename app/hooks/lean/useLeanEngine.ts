@@ -4,7 +4,7 @@
  * React bindings for the Lean engine adapter. Only used when `getEngineKind() === "lean"` (app/lean page): the rust
  * path never mounts these, and `lib/engine/loader` is the only module that pulls @percolator/lean in.
  */
-import { LEAN_POLL_MS, LEAN_POLL_OPTS, LEAN_SLOW_POLL_OPTS } from "@/lib/engine/poll";
+import { LEAN_MARK_POLL_MS, LEAN_POLL_OPTS, LEAN_SLOW_POLL_OPTS, dedupeConnection, invalidateReads } from "@/lib/engine/poll";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { Connection, PublicKey } from "@solana/web3.js";
@@ -23,7 +23,8 @@ export function useLeanConnection(): Connection {
   const { connection: shared } = useConnectionCompat();
   return useMemo(() => {
     const u = leanRpcUrl();
-    return u ? new Connection(u, { commitment: "confirmed", fetch: rateLimitRetryFetch() }) : shared;
+    // identical reads of the page's hooks (same markets, same slot, same scan) are one request (poll.ts)
+    return dedupeConnection(u ? new Connection(u, { commitment: "confirmed", fetch: rateLimitRetryFetch() }) : shared);
   }, [shared]);
 }
 
@@ -50,7 +51,7 @@ export interface LeanData {
   error: string | null;
 }
 
-export function useLeanData(adapter: EngineAdapter | null, connection: Connection, owner: PublicKey | null, refreshMs = LEAN_POLL_MS): LeanData {
+export function useLeanData(adapter: EngineAdapter | null, connection: Connection, owner: PublicKey | null, refreshMs = LEAN_MARK_POLL_MS): LeanData {
   const k = (n: string) => (adapter ? [n, owner?.toBase58() ?? null] : null);
   const opts = { ...LEAN_POLL_OPTS, refreshInterval: refreshMs };
   const markets = useSWR(adapter ? ["lean-markets"] : null, () => adapter!.getMarkets(), opts);
@@ -60,8 +61,8 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
     if (!owner) return null;
     const ata = await adapter!.quoteTokenAccount(owner);
     try { return BigInt((await connection.getTokenAccountBalance(ata, "confirmed")).value.amount); } catch { return 0n; }
-  }, opts);
-  const refresh = useCallback(async () => { await Promise.all([markets.mutate(), account.mutate(), vault.mutate(), bal.mutate()]); }, [markets, account, vault, bal]);
+  }, { ...opts, refreshInterval: refreshMs === LEAN_MARK_POLL_MS ? 30_000 : refreshMs }); // the wallet's token balance only moves with its own actions (which refresh at once)
+  const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), account.mutate(), vault.mutate(), bal.mutate()]); }, [markets, account, vault, bal]);
   const err = markets.error ?? account.error ?? vault.error;
   return { markets: markets.data, account: account.data, vault: vault.data, tokenBalance: bal.data, refresh, error: err ? (err instanceof Error ? err.message : String(err)) : null };
 }

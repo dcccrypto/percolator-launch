@@ -6,12 +6,16 @@
 import type { Connection } from "@solana/web3.js";
 import { sendTx, type WalletLike } from "@/lib/tx";
 import type { EngineAdapter, EnginePlan } from "./types";
+import { invalidateReads } from "./poll";
 
 /** Lean transactions are heavier than the wrapper's (per-leg RefreshLeg + CPI to the matcher): same ceiling the SDK uses. */
 export const ENGINE_TX_COMPUTE_UNITS = 1_000_000;
 
 export async function sendPlan(a: { connection: Connection; wallet: WalletLike; plan: EnginePlan; computeUnits?: number }): Promise<string> {
-  return sendTx({ connection: a.connection, wallet: a.wallet, instructions: a.plan.instructions, signers: a.plan.signers, computeUnits: a.computeUnits ?? ENGINE_TX_COMPUTE_UNITS });
+  invalidateReads(); // a read shared with the polls must never be older than the user's own send
+  try {
+    return await sendTx({ connection: a.connection, wallet: a.wallet, instructions: a.plan.instructions, signers: a.plan.signers, computeUnits: a.computeUnits ?? ENGINE_TX_COMPUTE_UNITS });
+  } finally { invalidateReads(); }
 }
 
 /** The program's custom error number in a thrown error (message or logs), or null. */

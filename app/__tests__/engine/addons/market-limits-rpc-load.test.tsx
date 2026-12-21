@@ -27,6 +27,7 @@ vi.mock("@percolator/lean", async (orig) => {
     },
   };
 });
+import { invalidateReads } from "@/lib/engine/poll";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
 import { PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { RC_CFG_SIZE, RELAY_CFG_SIZE } from "@/lib/engine/addons/views/rc";
@@ -85,7 +86,7 @@ const ctx = { conn, lean, dep: { feedRelay: progs.relay, risk: { program: progs.
 const swr = ({ children }: { children: React.ReactNode }) => React.createElement(SWRConfig, { value: { provider: () => new Map(), dedupingInterval: 0 } }, children);
 const setHidden = (h: boolean) => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (h ? "hidden" : "visible") }); Object.defineProperty(document, "hidden", { configurable: true, get: () => h }); document.dispatchEvent(new Event("visibilitychange")); };
 
-beforeEach(() => { build(5); vi.useFakeTimers(); for (const m of Object.keys(hits)) delete hits[m]; setHidden(false); });
+beforeEach(() => { invalidateReads(); build(5); vi.useFakeTimers(); for (const m of Object.keys(hits)) delete hits[m]; setHidden(false); });
 afterEach(() => { cleanup(); vi.useRealTimers(); setHidden(false); });
 
 describe("idle /lean page: RPC requests per minute of the Market limits poll (5 markets, wallet connected)", () => {
@@ -100,6 +101,7 @@ describe("idle /lean page: RPC requests per minute of the Market limits poll (5 
     add("record0", companions.launcher.MARKET_RECORD_SIZE, progs.launcher, { cfg: progs.launcherCfg, market: mk, creator, verified: 1 });
     add("recordOtherCfg", companions.launcher.MARKET_RECORD_SIZE, progs.launcher, { cfg: k(), market: k(), creator: k(), verified: 1 });
     add("recordNotActivated", companions.launcher.MARKET_RECORD_SIZE, progs.launcher, { cfg: progs.launcherCfg, market: k(), creator: k(), verified: 0 });
+    invalidateReads(); // rows were added after the beforeEach read
     const h = renderHook(() => useMarketLimits(ctx, wallet), { wrapper: swr });
     await vi.advanceTimersByTimeAsync(1_000);
     const it0 = h.result.current.items!.find((i) => i.address.equals(mk))!;
@@ -134,7 +136,7 @@ describe("idle /lean page: RPC requests per minute of the Market limits poll (5 
     console.info(`RPC LOAD one cycle, ${N} markets: ${one}`, JSON.stringify(hits));
     expect(one).toBeLessThanOrEqual(ADAPTER_REQS.getMarkets + ADAPTER_REQS.findAccount + 6);
     // 20 markets cost the same requests (the 100-key batch holds them): the market count does not scale the load
-    cleanup(); for (const m of Object.keys(hits)) delete hits[m]; build(20);
+    cleanup(); for (const m of Object.keys(hits)) delete hits[m]; invalidateReads(); build(20);
     renderHook(() => useMarketLimits(ctx, wallet, 1_000_000), { wrapper: swr });
     await vi.advanceTimersByTimeAsync(1_000);
     console.info(`RPC LOAD one cycle, 20 markets: ${total()}`, JSON.stringify(hits));

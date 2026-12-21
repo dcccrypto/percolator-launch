@@ -9,6 +9,7 @@ import { parseMarket, companions } from "@percolator/lean";
 import type { AddonsContext } from "../context";
 import { companionClient } from "../client";
 import { cycleConnection } from "../views/batch";
+import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 
 const { launcher: L } = companions;
 export const RECORD_MAGIC = bs58.encode(Buffer.from([0x50, 0x4c, 0x4d, 0x52])); // u32 LE 0x524d4c50 at offset 0
@@ -26,11 +27,16 @@ export interface LauncherMarketView {
   waiting?: string;
 }
 
+/** every MarketRecord of the launcher program: ONE scan a minute for the launcher list and the Market limits poll together (a send or a manual refresh forces a fresh one) */
+export function launcherRecordRows(conn: AddonsContext["conn"], program: PublicKey) {
+  return sharedRead(`gpa:launcher:${program.toBase58()}`, LEAN_SLOW_POLL_MS, () => conn.getProgramAccounts(program, { commitment: "confirmed", filters: [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }] }));
+}
+
 export async function listLauncherMarkets(ctx0: AddonsContext): Promise<LauncherMarketView[]> {
   const l = ctx0.dep.launcher;
   if (!l) return [];
   const cyc = cycleConnection(ctx0.conn), ctx: AddonsContext = { ...ctx0, conn: cyc }; // one batching connection for this read: shared cfg / registry / market reads are made once
-  const rows = await ctx.conn.getProgramAccounts(l.program, { commitment: "confirmed", filters: [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }] });
+  const rows = await launcherRecordRows(ctx.conn, l.program);
   const cands = rows.flatMap((r) => { try { return [{ key: r.pubkey, rec: L.parseMarketRecord(r.account.data as Buffer) }]; } catch { return []; } })
     .filter((c) => c.rec.cfg.equals(l.cfg)); // other cfgs are never ours: skip the 12-arg read for them
   if (!cands.length) return [];
