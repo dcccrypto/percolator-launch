@@ -2,6 +2,7 @@
 
 /** Market limits (funding + leverage): reads for every market that has a relay or a risk cfg, plus the permissionless keeper-style actions. */
 import { LEAN_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback, useRef, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -55,11 +56,11 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
       setStatus(`${name}: done`);
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : String(e));
+      setActionError(friendlyRpcError(e));
     } finally { inflight.current = false; setBusy(null); await swr.mutate().catch(() => {}); }
   }, [ctx, wallet, swr]);
   return {
-    items: swr.data, error: swr.error ? (swr.error instanceof Error ? swr.error.message : String(swr.error)) : null, refresh, busy, status, actionError,
+    items: swr.data, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
     trade: (cfgAddress, buys, qty, limitPx) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx })),
     enableTrading: (a) => run("enable trading", (d) => enableTradingFlow(d, a)),

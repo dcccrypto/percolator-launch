@@ -5,6 +5,7 @@
  * path never mounts these, and `lib/engine/loader` is the only module that pulls @percolator/lean in.
  */
 import { LEAN_MARK_POLL_MS, LEAN_POLL_OPTS, LEAN_SLOW_POLL_OPTS, dedupeConnection, invalidateReads } from "@/lib/engine/poll";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { Connection, PublicKey } from "@solana/web3.js";
@@ -105,7 +106,7 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
       setStatus(`${name}: done`);
     } catch (e) {
       const code = errorCodeOf(e);
-      setError(e instanceof Error ? e.message : String(e));
+      setError(friendlyRpcError(e));
       if (code !== null) setStatus(`${name}: refused (${adapter.describeError(code)})`);
     } finally { inflight.current = false; setBusy(null); await refresh().catch(() => {}); }
   }, [adapter, connection, wallet, refresh]);

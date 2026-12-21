@@ -1,5 +1,6 @@
 "use client";
 import { LEAN_SLOW_POLL_MS, LEAN_SLOW_POLL_OPTS, LEAN_VISITOR_POLL_MS, invalidateReads } from "@/lib/engine/poll";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -23,7 +24,7 @@ export function useStake(ctx: AddonsContext | null, owner: PublicKey | null, ref
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
   const { busy, status, error, run } = useEarnRunner(ctx, refresh);
   return {
-    views: swr.data, error: swr.error ? (swr.error instanceof Error ? swr.error.message : String(swr.error)) : null, refresh, busy, status, actionError: error,
+    views: swr.data, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError: error,
     stake: (s, amount) => run("stake", (d) => stakeFlow(d, s, amount)),
     requestUnstake: (s, r) => run("unstake request", (d) => requestUnstakeFlow(d, s, undefined, r)),
     unstake: (s, r) => run("unstake", (d) => unstakeFlow(d, s, undefined, r)),

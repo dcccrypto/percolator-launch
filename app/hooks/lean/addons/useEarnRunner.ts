@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useRef, useState } from "react";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonFlowDeps, AddonsContext } from "@/lib/engine/addons/context";
 
@@ -18,7 +19,7 @@ export function useEarnRunner(ctx: AddonsContext | null, refresh: () => Promise<
       await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
       setStatus(`${name}: done`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(friendlyRpcError(e));
     } finally { inflight.current = false; setBusy(null); await refresh().catch(() => {}); }
   }, [ctx, wallet, refresh]);
   return { busy, status, error, run };
