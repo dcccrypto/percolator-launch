@@ -42,7 +42,8 @@ export function legCloseCapU64(rawBasis: bigint, oiSide: bigint, rawSide: bigint
 /** the limit price a built TradeWithMatcher (Core op 23) carries: data = [op, legs, mode, takerIsLong, qty u64 @4, limitPrice u64 @12]; undefined when the last instruction is not one */
 export function tradeLimitOf(ixs: TransactionInstruction[]): bigint | undefined {
   const d = ixs.at(-1)?.data;
-  return d && d.length >= 20 && d[0] === IX.TradeWithMatcher ? d.readBigUInt64LE(12) : undefined;
+  // DataView, not Buffer.readBigUInt64LE: the browser Buffer polyfill has no BigInt reads (see browser-buffer-bigint-guard)
+  return d && d.length >= 20 && d[0] === IX.TradeWithMatcher ? new DataView(d.buffer, d.byteOffset, d.byteLength).getBigUint64(12, true) : undefined;
 }
 
 /** Core / OracleAmm / adapter refusals a re-plan + re-send resolves: 126 oracleSameSlot, 106 oracleStale, 122 stalePortfolioLeg. */
