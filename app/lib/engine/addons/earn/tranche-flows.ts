@@ -15,6 +15,7 @@ import {
   EarnClass, earnCtx, earnPins, earnProgram, asPlan, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planClaimSettled, planCloseBatch, slotsToText,
   type TicketRow, type TrancheView,
 } from "./tranche";
+import { rentFor } from "../../rent";
 
 /** The screen's numbers are up to a minute old; what decides a time-dependent press (window, unlock, close) is read again right before it. */
 const fresh = (d: AddonFlowDeps, v: TrancheView) => readTrancheView(d.ctx.conn, earnProgram(d.ctx), v.address, earnPins(d.ctx));
@@ -44,7 +45,7 @@ export async function earnRequestExitFlow(d: AddonFlowDeps, v: TrancheView, a: {
   if (a.shares <= 0n) throw new Error("The number of shares must be more than 0.");
   if (v.vaultLegs > 0) throw new Error("The vault behind this Earn vault holds open trades: withdrawals are not supported here yet.");
   const user = d.wallet.publicKey, ticket = Keypair.generate();
-  const rent = await d.ctx.conn.getMinimumBalanceForRentExemption(TICKET_BYTES);
+  const rent = await rentFor(d.ctx.conn, TICKET_BYTES);
   const { signature } = await runPlan(d, "Requesting your withdrawal…", async () => asPlan("earn request exit", planRequestExit(earnCtx(d.ctx, v), { user, cls: a.cls, shares: a.shares, ticket, ticketRent: rent })));
   return { signature, ticket: ticket.publicKey as PublicKey };
 }

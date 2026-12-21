@@ -16,6 +16,7 @@ import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan } from "../context";
 import type { EnginePlan } from "../../types";
 import { discoverRiskCfg, RC_CFG_SIZE } from "./rc";
+import { rentFor } from "../../rent";
 import { formatUnits } from "../../units";
 
 const { riskController: RC } = companions;
@@ -127,7 +128,7 @@ export async function planInitRisk(ctx: AddonsContext, a: { creator: PublicKey; 
   const prog = rcProgram(ctx), p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
   const [cfg, lp] = [Keypair.generate(), Keypair.generate()];
   const [rcPda, bump] = RC.deriveRcPda(prog, cfg.publicKey);
-  const [cfgRent, lpRent] = await Promise.all([ctx.conn.getMinimumBalanceForRentExemption(RC_CFG_SIZE), ctx.conn.getMinimumBalanceForRentExemption(PORTFOLIO_SIZE)]);
+  const [cfgRent, lpRent] = await Promise.all([rentFor(ctx.conn, RC_CFG_SIZE), rentFor(ctx.conn, PORTFOLIO_SIZE)]);
   return {
     label: "set up the risk controller", signers: [cfg, lp], created: cfg.publicKey,
     instructions: [
@@ -142,7 +143,7 @@ export async function planInitReceivers(ctx: AddonsContext, a: { creator: Public
   const prog = rcProgram(ctx), p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
   const [xl, xs] = [Keypair.generate(), Keypair.generate()];
   const [rcPda] = RC.deriveRcPda(prog, a.cfg);
-  const rent = await ctx.conn.getMinimumBalanceForRentExemption(PORTFOLIO_SIZE);
+  const rent = await rentFor(ctx.conn, PORTFOLIO_SIZE);
   return {
     label: "set up receivers", signers: [xl, xs],
     instructions: [

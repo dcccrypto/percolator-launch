@@ -8,6 +8,7 @@ import { getAssociatedTokenAddressSync, getAccount } from "@solana/spl-token";
 import { discoverModuleInsReceipts, parseMarket, parseInsPool, companions, type ModuleInsReceipt } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
+import { rentFor } from "../../rent";
 const S = companions.stake;
 const { STAKE_RECEIPT_SIZE, STAKE_DEAD_SHARES } = S;
 type StakeCfg = companions.stake.StakeCfg;
@@ -62,7 +63,7 @@ export async function planStake(ctx: AddonsContext, a: { symbol: string; owner: 
   const minShares = a.minShares ?? await minSharesForStake(ctx, m, a.amount); // never sent without a share-price floor
   const fresh = existing ? null : Keypair.generate(), receipt = existing ? existing.address : fresh!.publicKey;
   const ixs: TransactionInstruction[] = [];
-  if (fresh) ixs.push(SystemProgram.createAccount({ fromPubkey: a.owner, newAccountPubkey: receipt, lamports: await ctx.conn.getMinimumBalanceForRentExemption(STAKE_RECEIPT_SIZE), space: STAKE_RECEIPT_SIZE, programId: cfg.im }));
+  if (fresh) ixs.push(SystemProgram.createAccount({ fromPubkey: a.owner, newAccountPubkey: receipt, lamports: await rentFor(ctx.conn, STAKE_RECEIPT_SIZE), space: STAKE_RECEIPT_SIZE, programId: cfg.im }));
   ixs.push(S.stake(cfg, { market: m.market, receipt, owner: a.owner, sourceToken: getAssociatedTokenAddressSync(cfg.v.mint, a.owner), amount: a.amount, minShares, freshReceipt: !!fresh }));
   return { label: `stake into ${a.symbol}`, instructions: ixs, signers: fresh ? [fresh] : [], created: fresh?.publicKey };
 }

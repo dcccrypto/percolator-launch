@@ -12,6 +12,7 @@ import { runPlan } from "../context";
 import { slotsToText } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import { bt, btExpect, btProgram, readCard, refusalText, sdkReads, type BtCard, type BtQuote, type BtReads, type ReceiptRow, type BtView } from "./tranche";
+import { rentFor } from "../../rent";
 
 export { slotsToText };
 export interface BtDeps extends AddonFlowDeps { reads?: BtReads }
@@ -53,7 +54,7 @@ export async function btDepositFlow(d: BtDeps, address: PublicKey, a: { amount: 
   const bal = await getAccount(d.ctx.conn, sourceAta(v, user), "confirmed").then((x) => x.amount, () => 0n);
   if (bal < a.amount) throw new Error("You do not have enough USDC for this deposit.");
   const env = await envOf(d, address, v), receipt = Keypair.generate();
-  const rent = await d.ctx.conn.getMinimumBalanceForRentExemption(bt.BT_REC_SIZE);
+  const rent = await rentFor(d.ctx.conn, bt.BT_REC_SIZE);
   let minShares = 0n;
   const { signature } = await runPlan(d, "Depositing into the buffer…", async () => {
     // a transient retry re-plans: the quote is read again, so a retry never signs against numbers that moved into a refusal
