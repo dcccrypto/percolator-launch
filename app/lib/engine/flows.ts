@@ -124,7 +124,9 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
     if (!held) break;
     // Core's NETTED trade works in EFFECTIVE (ADL-scaled) units and opens any surplus over the leg's close cap as a fresh opposite position:
     // send the close cap (closeSize), never the raw basis. A leg with cap 0 (ADL dust) cannot be reduced by a trade.
-    const closeSize = held.closeSize ?? held.size;
+    // `size` is the CEIL of the effective quantity, so it can be 1 above the cap: it is only a safe stand-in when the leg is not scaled (size === rawSize); otherwise fail closed.
+    const closeSize = held.closeSize ?? (held.size === held.rawSize ? held.size : undefined);
+    if (closeSize === undefined) throw new Error(`cannot work out a safe size to close ${a.marketId}: this engine did not report the position's close cap`);
     if (closeSize <= 0n) throw new Error(`the ${a.marketId} position cannot be closed with a trade: after auto-deleveraging its effective size rounds to 0`);
     const { signature } = await run(d, `Closing ${a.marketId} (fill ${i + 1})…`, () => d.adapter.planClose({ owner, account: acct!.address, marketId: a.marketId, size: closeSize, maxSlippageBps: a.maxSlippageBps }));
     signatures.push(signature);
