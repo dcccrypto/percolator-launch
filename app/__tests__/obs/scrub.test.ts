@@ -71,3 +71,14 @@ describe("buildSentryOptions", () => {
     expect(hit("TypeError: x is undefined")).toBe(false);
   });
 });
+
+import { findPublicRpcKeyLeaks } from "@/lib/public-env-guard";
+
+describe("public-env-guard and the Sentry DSN", () => {
+  it("lets a NEXT_PUBLIC_SENTRY_DSN ingest URL through (public by design) but not look-alikes", () => {
+    const dsn = "https://0123abcd@o123.ingest.de.sentry.io/456";
+    expect(findPublicRpcKeyLeaks({ NEXT_PUBLIC_SENTRY_DSN: dsn })).toEqual([]);
+    expect(findPublicRpcKeyLeaks({ NEXT_PUBLIC_SENTRY_DSN: "https://0123abcd@evil.example/456" })).toHaveLength(1);
+    expect(findPublicRpcKeyLeaks({ NEXT_PUBLIC_OTHER: dsn })).toHaveLength(1);
+  });
+});
