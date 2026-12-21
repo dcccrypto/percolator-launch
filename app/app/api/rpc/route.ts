@@ -551,7 +551,7 @@ async function processSingleRequest(
       const pol = leanReadPolicy(req);
       const long = !!pol && !isEmptyGpa(data);
       setCache(cacheKey, data, long ? pol!.ttlMs : ttl);
-      if (long) { if (staleStore.size >= 200) staleStore.delete(staleStore.keys().next().value as string); staleStore.set(cacheKey, { data, at: Date.now() }); }
+      if (long) { if (staleStore.size >= 60) staleStore.delete(staleStore.keys().next().value as string); staleStore.set(cacheKey, { data, at: Date.now() }); }
     } else if (data.error && !isMutating) {
       const stale = staleAnswer(req, cacheKey);
       if (stale) return stale;

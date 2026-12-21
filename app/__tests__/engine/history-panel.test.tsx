@@ -2,7 +2,7 @@
 /** Trade history panel: absent without an indexer URL; asks the indexer for the connected wallet only; rows show side / size / price; an unreachable indexer is said in words and never blocks the page. */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
-import { LeanHistory } from "@/components/lean/HistoryPanel";
+import { LeanHistory, cleanRows } from "@/components/lean/HistoryPanel";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const row = { tx_signature: "5".repeat(30), slab_address: "MarketAddr111111", side: "long", size: "2500000", price: 45123.5, leg_index: 0, created_at: "2026-12-21T01:02:03.000Z" };
@@ -39,5 +39,16 @@ describe("LeanHistory", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ trades: [{ ...row, is_liquidation: true, side: null, size: null, price: null }] }) })));
     render(<LeanHistory trader="W" url="http://idx.test" pollMs={1_000_000} />);
     await waitFor(() => expect(screen.getByTestId("lean-history-row").textContent).toContain("liquidated"));
+  });
+});
+
+describe("cleanRows: a malformed indexer answer never reaches the table", () => {
+  it("drops bad rows, keeps good ones, tolerates a non-array", () => {
+    const good = { tx_signature: "s", slab_address: "M", side: "short", size: "10", price: 5, leg_index: 0, created_at: "2026-12-21T00:00:00Z" };
+    const out = cleanRows({ trades: [good, null, { slab_address: 5 }, { ...good, size: "1.5", created_at: "not a date", price: "x", side: "weird", leg_index: 1 }] });
+    expect(out).toHaveLength(2);
+    expect(out[1]).toMatchObject({ size: null, price: null, side: null, created_at: undefined });
+    expect(cleanRows({ trades: "no" })).toEqual([]);
+    expect(cleanRows(null)).toEqual([]);
   });
 });

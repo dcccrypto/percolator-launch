@@ -12,6 +12,21 @@ import { formatUnits } from "@/lib/engine/units";
 export interface HistoryTrade { tx_signature: string | null; slab_address: string; side: "long" | "short" | null; size: string | number | null; price: number | null; is_liquidation?: boolean; created_at?: string; leg_index: number }
 const box = "rounded-sm border border-[var(--border)] p-4";
 
+/** the indexer is a separate service: keep only rows whose fields have the shape the table renders (a bad row must never blank the page) */
+export function cleanRows(j: unknown): HistoryTrade[] {
+  const list = (j as { trades?: unknown })?.trades;
+  if (!Array.isArray(list)) return [];
+  const out: HistoryTrade[] = [];
+  for (const t of list as Record<string, unknown>[]) {
+    if (!t || typeof t !== "object" || typeof t.slab_address !== "string" || !Number.isInteger(t.leg_index)) continue;
+    const size = typeof t.size === "string" && /^-?\d+$/.test(t.size) ? t.size : typeof t.size === "number" && Number.isSafeInteger(t.size) ? t.size : null;
+    const created = typeof t.created_at === "string" && !Number.isNaN(Date.parse(t.created_at)) ? t.created_at : undefined;
+    out.push({ tx_signature: typeof t.tx_signature === "string" ? t.tx_signature : null, slab_address: t.slab_address, side: t.side === "long" || t.side === "short" ? t.side : null, size,
+      price: typeof t.price === "number" && Number.isFinite(t.price) ? t.price : null, is_liquidation: t.is_liquidation === true, created_at: created, leg_index: t.leg_index as number });
+  }
+  return out;
+}
+
 export function indexerUrl(): string | null {
   const u = (process.env.NEXT_PUBLIC_LEAN_INDEXER_URL ?? "").trim().replace(/\/+$/, "");
   return /^https?:\/\//.test(u) ? u : null;
@@ -21,14 +36,15 @@ export const LeanHistory: FC<{ trader: string | null; url?: string | null; pollM
   const [rows, setRows] = useState<HistoryTrade[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
-    if (!url || !trader) { setRows(null); return; }
+    setRows(null); setErr(null); // another wallet: never show the previous wallet's rows
+    if (!url || !trader) return;
     let dead = false;
     const load = async () => {
       try {
         const r = await fetch(`${url}/lean/trades?trader=${encodeURIComponent(trader)}&limit=50`, { cache: "no-store" });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const j = (await r.json()) as { trades?: HistoryTrade[] };
-        if (!dead) { setRows(j.trades ?? []); setErr(null); }
+        const j = await r.json();
+        if (!dead) { setRows(cleanRows(j)); setErr(null); }
       } catch (e) { if (!dead) setErr(e instanceof Error ? e.message : String(e)); }
     };
     void load();
@@ -53,7 +69,7 @@ export const LeanHistory: FC<{ trader: string | null; url?: string | null; pollM
                       <td>{t.is_liquidation ? "liquidated" : t.side ?? "-"}</td>
                       <td>{t.size == null ? "-" : formatUnits(BigInt(t.size), 6, 6)}</td>
                       <td>{t.price == null ? "-" : `$${t.price.toLocaleString("en-US", { maximumFractionDigits: 2 })}`}</td>
-                      <td>{t.tx_signature ? <a className="underline" target="_blank" rel="noreferrer" href={`https://explorer.solana.com/tx/${t.tx_signature}?cluster=devnet`}>{t.tx_signature.slice(0, 8)}…</a> : "-"}</td>
+                      <td>{t.tx_signature ? <a className="underline" target="_blank" rel="noreferrer" href={`https://explorer.solana.com/tx/${encodeURIComponent(t.tx_signature)}?cluster=devnet`}>{t.tx_signature.slice(0, 8)}…</a> : "-"}</td>
                     </tr>
                   ))}
                 </tbody>
