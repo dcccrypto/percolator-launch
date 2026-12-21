@@ -29,7 +29,7 @@ Once you hold positions, your balance moves with price, funding, fees, liquidati
 ### Closing on a market with a risk controller: what is and is not promised
 
 The spec's promise is: "While the pool is inside its risk window and your own position is solvent, you can close your whole position with no deposit from anyone." Three limits come with it.
-- **The risk window is not a state you can see.** It is a precise set of conditions on the price path, funding and *other holders' exits*. At one moment a small holder can be inside it and a large one outside. The promise itself gives no numbers; measured edges are in [risk-disclosures item 43](risk-disclosures.md). It also needs the pool's own capital to be untouched: on the build devnet runs today, an LP can withdraw while you hold a position, which takes the pool outside its window. Option B (not deployed yet) stops that.
+- **The risk window is not a state you can see.** It is a precise set of conditions on the price path, funding and *other holders' exits*. At one moment a small holder can be inside it and a large one outside. The promise itself gives no numbers; measured edges are in [risk-disclosures item 43](risk-disclosures.md). It also needs the LP not to have withdrawn capital since the pool's last lock check: on the build devnet runs today an LP can withdraw while you hold a position, which can take the pool outside its window. Option B (not deployed yet) blocks that.
 - **Outside the window a close can be refused (107)** because the pool lacks the capital to take your position, even though your own margin is fine. Adding collateral does not fix that. You may have to wait, trade peer to peer, or use wind-down.
 - **A one-atom difference.** If your position and the pool's opposite position differ by exactly one atom, the close may first need a top-up from your own wallet. Its size is set on chain and no bound on it is proved.
 
@@ -44,7 +44,7 @@ The spec's promise is: "While the pool is inside its risk window and your own po
 | "oracle price too old" (106) | The price feed is older than the market's allowed age. Opens and hand-offs wait. A reduction that nets against an opposite-side position still works; a close that needs the liquidity provider to take over your position is refused while the price is stale. | Retry after the next price update, or use wind-down if it stays stale. |
 | 108 | The trade fee or spread cannot be paid from your capital, or (on a close handed to the pool) the pool's free capital cannot cover its fee. | Deposit more; if it is a close, see the note above. |
 | 114 | The fill would push open interest above the market's cap. | Smaller size. |
-| 115 | Opens are blocked while the market is in deficit after an unpaid bankruptcy (anyone can start a wind-down). | Wait, or close. |
+| 115 | Opens are refused while the market is in deficit after an unpaid bankruptcy (anyone can start a wind-down), or on a side that ADL has fully wiped. | Wait, or close. |
 | 101 | Opens need an ACTIVE market. A market in wind-down accepts only reductions. | Close instead. |
 | 130 / 1027 | The fill was too far from the mark or past your limit. | Retry. |
 

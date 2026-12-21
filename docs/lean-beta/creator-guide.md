@@ -70,12 +70,12 @@ Your deposit is the market's LP money. It backs every trade and it can lose. Und
 
 ## 6. What you can and cannot do
 
-**You can:** create the market; set your risk and liquidity authorities; deposit and (when no position is open) withdraw liquidity; change dials inside the rules; run or crank the relay; collect your share of fees through Distribute.
+**You can:** create the market; set your risk and liquidity authorities; deposit and withdraw liquidity (under option B only when no position is open); change dials inside the rules; run or crank the relay; collect your share of fees through Distribute.
 
 **You cannot:** change margins, fees, the speed limit, the oracle authority or the fee recipient after birth; halt or unwind the market; touch traders' collateral (their accounts belong to them); withdraw settlement-account top-ups held for holders; change a BetaGate's caps; lower the stress size while positions are open.
 
 **Risks you take:**
-- Your liquidity can lose to traders and is locked while positions are open.
+- Your liquidity can lose to traders and, under option B, is locked while positions are open (on today's devnet build only the stress lock applies).
 - A stale price winds your market down, and traders' positions are closed.
 - A market on a thin feed or a small liquidity pool gives traders poor fills and costs them more than the fee; that reflects on you.
 - If your own oracle or wallet is compromised, the speed limit is all that bounds a price move.

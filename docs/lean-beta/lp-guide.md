@@ -106,5 +106,5 @@ LongTailVault lets a creator's junior and outside seniors share an LP account. I
 
 1. Check the cluster badge: test funds or real funds.
 2. Check the market's review line in the app ("reviewed, not a plain pass, accepted for the beta" means a text-only acceptance, not an external audit).
-3. Know your exit: market LP = locked while any position is open; BufferTranche = delay plus window; Earn = batches with a delay.
+3. Know your exit: market LP = locked while any position is open (option B; on today's devnet build only the stress lock applies); BufferTranche = delay plus window; Earn = batches with a delay.
 4. Never put in money you cannot lose. The code is not audited for production use.
