@@ -227,7 +227,7 @@ export const STALE_ON_NETWORK_SECS = 600;
 /** publish_time (unix seconds) of a Full Pyth PriceUpdateV2 account (i64 @93), null if it is not a Full update */
 export function pythPublishTimeSecs(b: Buffer): number | null {
   if (b.length < 133 || b[40] !== 1) return null;
-  const t = Number(b.readBigInt64LE(93));
+  const t = Number(new DataView(b.buffer, b.byteOffset, b.byteLength).getBigInt64(93, true));
   return t > 0 ? t : null;
 }
 
