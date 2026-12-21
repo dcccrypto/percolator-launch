@@ -18,7 +18,7 @@ import { listLauncherMarkets } from "@/lib/engine/addons/launcher/reads";
 describe("launcher list while the feed is stale", () => {
   it("keeps the market whose only blocker is a stale feed, marked waiting; still drops one whose mark is off the source", async () => {
     const mkt = Buffer.alloc(464); mkt.writeUInt32LE(0x504b544d, 0);
-    const conn = { getProgramAccounts: async () => [{ pubkey: recS, account: { owner: prog, data: recBuf(S) } }, { pubkey: recM, account: { owner: prog, data: recBuf(M) } }], getAccountInfo: async () => ({ data: mkt, owner: prog }) };
+    const conn = { getProgramAccounts: async () => [{ pubkey: recS, account: { owner: prog, data: recBuf(S) } }, { pubkey: recM, account: { owner: prog, data: recBuf(M) } }], getAccountInfo: async () => ({ data: mkt, owner: prog }), getMultipleAccountsInfo: async (ks: unknown[]) => ks.map(() => ({ data: mkt, owner: prog })) };
     const out = await listLauncherMarkets({ conn, dep: { launcher: { program: prog, cfg: cfgKey } } } as never);
     expect(out.map((m) => m.market.toBase58())).toEqual([S.toBase58()]);
     expect(out[0]).toMatchObject({ verified: false, waiting: "price feed older than 60 s" });

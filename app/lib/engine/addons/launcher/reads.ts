@@ -66,7 +66,7 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
   const cands = rows.flatMap((r) => { try { return [{ key: r.pubkey, rec: L.parseMarketRecord(r.account.data as Buffer) }]; } catch { return []; } })
     .filter((c) => c.rec.cfg.equals(l.cfg)); // other cfgs are never ours: skip the 12-arg read for them
   if (!cands.length) return [];
-  await cyc.prefetch(cands.flatMap((c) => [c.rec.market, c.rec.adapterCfg])).catch(() => {});
+  await cyc.prefetch(cands.flatMap((c) => [c.rec.market, c.rec.adapterCfg])); // a failed batch fails the read (retried with backoff), never one request per market
   const client = companionClient(ctx);
   const known = new Map<string, string>(Object.entries(ctx.dep.pyth?.feeds ?? {}).map(([sym, f]) => [f.pda.toBase58(), sym]));
   const out: LauncherMarketView[] = [];

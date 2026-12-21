@@ -8,6 +8,7 @@ import type { AccountInfo, Commitment, Connection, PublicKey } from "@solana/web
 
 type Info = AccountInfo<Buffer> | null;
 export const MAX_KEYS_PER_CALL = 100;
+export const RETRY_MS = 500;
 
 export interface CycleConnection extends Connection {
   /** one batched read of every key not known yet (chunks of 100) */
@@ -23,7 +24,10 @@ export function cycleConnection(conn: Connection): CycleConnection {
     const missing = [...new Map(keys.filter((k) => !known.has(k.toBase58())).map((k) => [k.toBase58(), k])).values()];
     for (let i = 0; i < missing.length; i += MAX_KEYS_PER_CALL) {
       const chunk = missing.slice(i, i + MAX_KEYS_PER_CALL);
-      const infos = await conn.getMultipleAccountsInfo(chunk, commitment);
+      // One retry of a failed chunk, then the error goes to the caller (SWR retries with backoff). It must NOT fall through to one request per account: on a
+      // rate-limited RPC that turned one failed batch into ~40 single reads (measured on the hosted preview), which made the rate limit worse.
+      let infos: Info[];
+      try { infos = await conn.getMultipleAccountsInfo(chunk, commitment); } catch { await new Promise((r) => setTimeout(r, RETRY_MS)); infos = await conn.getMultipleAccountsInfo(chunk, commitment); }
       chunk.forEach((k, j) => known.set(k.toBase58(), infos[j] ?? null));
     }
   };

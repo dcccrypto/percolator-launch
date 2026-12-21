@@ -1,5 +1,5 @@
 "use client";
-import { LEAN_SLOW_POLL_MS, LEAN_SLOW_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
+import { LEAN_SLOW_POLL_MS, LEAN_SLOW_POLL_OPTS, LEAN_VISITOR_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { useCallback } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -20,7 +20,7 @@ export interface EarnTrancheData {
 }
 
 export function useEarnTranches(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = LEAN_SLOW_POLL_MS): EarnTrancheData {
-  const swr = useSWR(ctx ? ["earn-tranches", owner?.toBase58() ?? null] : null, () => readTranches(ctx!, owner), { ...LEAN_SLOW_POLL_OPTS, refreshInterval: refreshMs });
+  const swr = useSWR(ctx ? ["earn-tranches", owner?.toBase58() ?? null] : null, () => readTranches(ctx!, owner), { ...LEAN_SLOW_POLL_OPTS, refreshInterval: owner ? refreshMs : Math.max(refreshMs, LEAN_VISITOR_POLL_MS) });
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
   const { busy, status, error, run } = useEarnRunner(ctx, refresh);
   return {

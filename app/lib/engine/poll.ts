@@ -10,6 +10,8 @@
 export const LEAN_MARK_POLL_MS = 10_000;
 export const LEAN_POLL_MS = 20_000;
 export const LEAN_SLOW_POLL_MS = 60_000;
+/** vault / tranche lists for a visitor without a wallet: nothing of theirs is on them, the numbers move slowly, and they cost 2+ reads per vault each time */
+export const LEAN_VISITOR_POLL_MS = 120_000;
 /**
  * SWR retries a failed read after 5 s, doubling without a cap or a count limit, whether or not the tab is visible: on a rate-limited RPC that is a storm of reads nobody sees.
  * Here: 5 s, 10 s, 20 s ... (cap 60 s, 5 tries), never while the tab is hidden (showing it revalidates at once).

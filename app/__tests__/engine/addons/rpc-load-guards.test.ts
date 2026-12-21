@@ -26,3 +26,19 @@ describe("rpc load guards", () => {
   });
   it("the limits panel for all markets polls every 30 s", () => { expect(MARKET_LIMITS_POLL_MS).toBe(30_000); });
 });
+
+describe("a failed prefetch batch", () => {
+  it("is retried once, and a second failure is thrown instead of falling back to one read per account", async () => {
+    const keys = [k(), k(), k()];
+    let n = 0;
+    const net = vi.fn(async (ks: unknown[]) => { n++; if (n === 1) throw new Error("failed to get info for accounts"); return ks.map(() => null); });
+    const single = vi.fn(async () => null);
+    const cyc = cycleConnection({ getMultipleAccountsInfo: net, getAccountInfo: single } as never);
+    await cyc.prefetch(keys);
+    expect(net).toHaveBeenCalledTimes(2);
+    await cyc.getAccountInfo(keys[0]); expect(single).not.toHaveBeenCalled(); // known from the retried batch
+    const bad = cycleConnection({ getMultipleAccountsInfo: vi.fn(async () => { throw new Error("429"); }), getAccountInfo: single } as never);
+    await expect(bad.prefetch([k()])).rejects.toThrow("429");
+    expect(single).not.toHaveBeenCalled();
+  });
+});
