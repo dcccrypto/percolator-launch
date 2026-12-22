@@ -20,6 +20,7 @@ import { useAddons } from "@/hooks/lean/addons/useAddons";
 import { AddonsSection, LimitsSection, hasLimits } from "@/components/lean/addons/AddonsSection";
 import { pointerState, POINTER_TEXT } from "@/lib/engine/addons/views/market-order";
 import { LeanHistory } from "@/components/lean/HistoryPanel";
+import { isMarketPaused, PAUSED_HINT, PAUSED_LABEL } from "@/lib/engine/market-paused";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -88,7 +89,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
             <tbody>
               {data.markets?.map((m) => (
                 <tr key={m.id} data-testid={`lean-market-${m.symbol}`} className="cursor-pointer" onClick={() => setMarketId(m.id)}>
-                  <td>{m.symbol}</td><td>${usd(m.markPrice)}</td><td>{m.status}</td>
+                  <td>{m.symbol}</td><td>${usd(m.markPrice)}</td><td data-testid={`lean-market-status-${m.symbol}`} title={isMarketPaused(m) ? PAUSED_HINT : undefined}>{isMarketPaused(m) ? PAUSED_LABEL : m.status}</td>
                   <td>{formatUnits(m.oiLong, 6, 4)} / {formatUnits(m.oiShort, 6, 4)}</td>
                 </tr>
               )) ?? <tr><td colSpan={4}>Loading…</td></tr>}
@@ -133,16 +134,17 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
             <h2 className="mb-2 font-medium">Trade</h2>
             <div className="flex flex-wrap items-center gap-2">
               <select data-testid="lean-market-select" className={`${input} max-w-32`} value={market?.id ?? ""} onChange={(e) => setMarketId(e.target.value)}>
-                {data.markets?.map((m) => <option key={m.id} value={m.id}>{m.symbol}</option>)}
+                {data.markets?.map((m) => <option key={m.id} value={m.id}>{isMarketPaused(m) ? `${m.symbol} (paused)` : m.symbol}</option>)}
               </select>
               <button data-testid="lean-side-long" aria-pressed={side === "long"} className={btn} onClick={() => setSide("long")}>Long</button>
               <button data-testid="lean-side-short" aria-pressed={side === "short"} className={btn} onClick={() => setSide("short")}>Short</button>
               <input data-testid="lean-size-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="Size in USDC" value={notionalText} onChange={(e) => setNotionalText(e.target.value)} />
-              <button data-testid="lean-open-submit" className={btn} disabled={busy || !data.account || !market || !notional || notional <= 0n}
+              <button data-testid="lean-open-submit" className={btn} disabled={busy || !data.account || !market || isMarketPaused(market) || !notional || notional <= 0n}
                 onClick={() => market && notional && act.open({ marketId: market.id, side, notional, markPrice: market.markPrice }).then(() => setNotionalText(""))}>
                 Open {side} {market?.symbol}
               </button>
             </div>
+            {market && isMarketPaused(market) && <p data-testid="lean-market-paused" role="status" className="mt-2 text-[13px] text-[var(--text-muted)]">{PAUSED_LABEL}. {PAUSED_HINT}</p>}
             {market && notional !== null && notional > 0n && <OpenPreview symbol={market.symbol} side={side} notional={notional} mark={market.markPrice} quoteDecimals={dec} />}
           </section>}
 
