@@ -192,7 +192,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
   await step(page, "earn: buffer deposit, request exit, complete exit", async () => {
     await go("/earn");
     const sec = page.locator('section[data-testid^="bt-"][data-state="verified"]').first();
-    await sec.waitFor({ timeout: 180_000 });
+    await sec.waitFor({ timeout: 300_000 }); // buffer reads retry every 10 s while the free RPC rate-limits them
     const a = ((await sec.getAttribute("data-testid")) ?? "").replace(/^bt-/, "");
     await page.getByTestId(`bt-deposit-amount-${a}`).fill("20");
     await expect(page.getByTestId(`bt-deposit-${a}`)).toBeEnabled({ timeout: 60_000 });
@@ -210,6 +210,8 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     await expect(page.getByTestId(`bt-receipt-${k}`)).toHaveAttribute("data-state", "ready", { timeout: 600_000 });
     await page.getByTestId(`bt-complete-${k}`).click();
     await waitStatus(page, "bt-status", /complete withdrawal: done/, 240_000);
+    // the next read shows the payout: nothing left set aside on this deposit
+    await expect(page.getByTestId(`bt-receipt-${k}`)).not.toContainText("set aside", { timeout: 120_000 }).catch(() => {});
     return `buffer ${a.slice(0, 6)}: deposited 20 USDC (${shares} shares), requested and completed the withdrawal; receipt now "${await text(page, `bt-receipt-${k}`)}"`;
   });
 

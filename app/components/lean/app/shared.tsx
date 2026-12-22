@@ -215,13 +215,20 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
 export interface LiquidationRow { signature: string; market: string | null; at?: string; portfolios: string[] }
 
 /** liquidations from the indexer's events (the indexer stores a Core Liquidate it cannot fully resolve as `unresolved_fill` with the victim portfolios) */
+/** indexer event kinds a liquidation shows up as: a Core fill the indexer could not pair (detail.op "Liquidate"), and a future dedicated kind */
+export const LIQUIDATION_EVENT_KINDS = ["unresolved_fill", "liquidation"] as const;
+
 export function useLiquidations(f: { market?: string | null; portfolio?: string | null; limit?: number }): { rows: LiquidationRow[] | undefined; error: string | null } {
-  const ev = useIndexerEvents({ market: f.market ?? undefined, limit: f.limit ?? 500 });
+  // ask only for the kinds that carry liquidations: the latest N events of every kind push an older liquidation out of the window
+  const fills = useIndexerEvents({ market: f.market ?? undefined, kind: LIQUIDATION_EVENT_KINDS[0], limit: f.limit ?? 500 });
+  const liqs = useIndexerEvents({ market: f.market ?? undefined, kind: LIQUIDATION_EVENT_KINDS[1], limit: f.limit ?? 500 });
+  const ev = { rows: fills.rows && [...fills.rows, ...(liqs.rows ?? [])], error: fills.error };
   const trades = useIndexerTrades({ market: f.market ?? undefined, limit: f.limit ?? 200 });
   const rows = useMemo(() => {
     if (!ev.rows) return undefined;
     const out: LiquidationRow[] = [];
     for (const e of ev.rows) {
+      if (out.some((o) => o.signature === e.signature)) continue;
       const op = (e.detail as { op?: unknown } | undefined)?.op;
       if (op !== "Liquidate" && e.kind !== "liquidation") continue;
       const ps = Array.isArray((e.detail as { portfolios?: unknown }).portfolios) ? ((e.detail as { portfolios: unknown[] }).portfolios.filter((x) => typeof x === "string") as string[]) : [];
@@ -230,7 +237,7 @@ export function useLiquidations(f: { market?: string | null; portfolio?: string 
     }
     for (const t of trades.rows ?? []) if (t.is_liquidation && t.tx_signature && !out.some((o) => o.signature === t.tx_signature)) out.push({ signature: t.tx_signature, market: t.slab_address, at: t.created_at, portfolios: [] });
     return out;
-  }, [ev.rows, trades.rows, f.portfolio]);
+  }, [fills.rows, liqs.rows, trades.rows, f.portfolio]); // eslint-disable-line react-hooks/exhaustive-deps
   return { rows, error: ev.error };
 }
 
