@@ -17,19 +17,19 @@ vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()), 
 vi.mock("@percolator/lean", async (o) => ({ ...(await o<object>()),
   parseMarket: (b: Buffer) => { if (b[0] !== 1) throw new Error("bad magic"); return { status: 0, statusName: "Active", markPrice: 150_000_000n, imBps: 1000n, tradeFeeBps: 10n, minMm: 1000n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n }; },
   parsePortfolio: (b: Buffer) => ({ capital: b.readBigUInt64LE(8), totalLockedMm: 0n, legs: [] }) }));
-import { withdrawPress, settlementLine, NO_SOL, NETWORK_DOWN, REFUSALS, refusalText, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
+import { withdrawPress, settlementLine, NO_SOL, REFUSALS, refusalText, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { dedupeConnection } from "@/lib/engine/poll";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 const ATA = getAssociatedTokenAddressSync(MINT, owner);
 const pf = (c: bigint) => { const b = Buffer.alloc(32); b[0] = 2; b.writeBigUInt64LE(c, 8); return b; };
 const tok = (a: bigint) => { const b = Buffer.alloc(165); b.writeBigUInt64LE(a, 64); return b; };
-const S = { sims: 0, prompts: 0, sends: 0, sendHttp429: false, blockhashHttp429: false, lamports: 1e9, prio: [] as number[], simErr: [] as unknown[], marketGone: false, calls: [] as string[], statusErr: [] as unknown[] };
+const S = { sims: 0, prompts: 0, sends: 0, sendHttp429: false, blockhashHttp429: false, noAta: false, sendBhnf: false, lamports: 1e9, prio: [] as number[], simErr: [] as unknown[], marketGone: false, calls: [] as string[], statusErr: [] as unknown[] };
 const acct = (key: string) => {
   const e = (d: Buffer, o: PublicKey) => ({ data: [d.toString("base64"), "base64"], owner: o.toBase58(), lamports: 1, executable: false, rentEpoch: 0, space: d.length });
   if (key === MKT.toBase58()) return S.marketGone ? null : e(Buffer.concat([Buffer.from([1]), Buffer.alloc(63)]), P);
   if (key === LPP.toBase58()) return e(pf(1_000_000_000n), P);
   if (key === RXL.toBase58() || key === RXS.toBase58()) return e(pf(7_000_000n), P);
-  if (key === ATA.toBase58()) return e(tok(100n), TOKEN_PROGRAM_ID);
+  if (key === ATA.toBase58()) return S.noAta ? null : e(tok(100n), TOKEN_PROGRAM_ID);
   if (key === CFG.toBase58()) return e(Buffer.alloc(8), RC_PROG);
   return null;
 };
@@ -45,8 +45,8 @@ const http = async (_u: unknown, init: { body: string }) => {
   if (m === "getLatestBlockhash") return S.blockhashHttp429 ? new Response(RL, { status: 429 }) : ok({ context: ctx, value: { blockhash: bs58.encode(Buffer.alloc(32, 9)), lastValidBlockHeight: 1000 } });
   if (m === "getBalance") return ok({ context: ctx, value: S.lamports });
   if (m === "getRecentPrioritizationFees") return ok(S.prio.map((x) => ({ slot: 1, prioritizationFee: x })));
-  if (m === "sendTransaction") { S.sends++; return S.sendHttp429 ? new Response(RL, { status: 429 }) : ok(bs58.encode(Buffer.alloc(64, 3))); }
-  if (m === "getSignatureStatuses") return ok({ context: ctx, value: q.params[0].map(() => ({ slot: 1, confirmations: 1, err: S.statusErr.shift() ?? null, confirmationStatus: "confirmed" })) });
+  if (m === "sendTransaction") { S.sends++; if (S.sendBhnf) return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, error: { code: -32002, message: "Transaction simulation failed: Blockhash not found", data: { err: "BlockhashNotFound", logs: [] } } }), { status: 200 }); return S.sendHttp429 ? new Response(RL, { status: 429 }) : ok(bs58.encode(Buffer.alloc(64, 3))); }
+  if (m === "getSignatureStatuses") return ok({ context: ctx, value: q.params[0].map(() => (S.sendBhnf ? null : { slot: 1, confirmations: 1, err: S.statusErr.shift() ?? null, confirmationStatus: "confirmed" })) });
   return ok(null);
 };
 const press = async (src: 0 | 1 | 2 = 0) => {
@@ -56,15 +56,16 @@ const press = async (src: 0 | 1 | 2 = 0) => {
 };
 
 const text = (r: PressOutcome) => (r.kind === "sent" ? "" : r.text);
-const BUSY = /^The network is busy right now/;
-beforeEach(() => { Object.assign(S, { sims: 0, prompts: 0, sends: 0, sendHttp429: false, blockhashHttp429: false, lamports: 1e9, prio: [], simErr: [], marketGone: false, calls: [], statusErr: [] }); Object.assign(cfg, { rxHeldL: 0n }); });
+/** the one neutral sentence: what is certain, then a short ref for support (no cause is named) */
+const NEUTRAL = (step: string) => new RegExp(`\\(ref ${step}(-\\d+)?\\)$`);
+beforeEach(() => { Object.assign(S, { sims: 0, prompts: 0, sends: 0, sendHttp429: false, blockhashHttp429: false, noAta: false, sendBhnf: false, lamports: 1e9, prio: [], simErr: [], marketGone: false, calls: [], statusErr: [] }); Object.assign(cfg, { rxHeldL: 0n }); });
 const oneOutcomeOnePrompt = () => { expect(S.prompts).toBeLessThanOrEqual(1); expect(S.sends).toBeLessThanOrEqual(1); };
 
 describe("withdrawPress through the real sendTx and Connection: one press, one prompt, one outcome", () => {
   it("control: sent with one prompt and one broadcast", async () => { const r = await press(); expect(r.kind).toBe("sent"); expect(S.prompts).toBe(1); expect(S.sends).toBe(1); });
-  it("P1: the wallet approved, then the RPC proxy answers the send with 429: the busy sentence, not 'did not approve'", async () => {
+  it("P1: the wallet approved, then the RPC proxy answers the send with 429: the neutral sentence (nothing withdrawn, a ref), no cause named, not 'did not approve'", async () => {
     S.sendHttp429 = true; const r = await press();
-    expect(text(r)).not.toMatch(/did not approve/); expect(text(r)).toMatch(BUSY); expect(text(r)).toMatch(/Nothing was withdrawn/);
+    expect(text(r)).not.toMatch(/did not approve|busy|rate limit/i); expect(text(r)).toMatch(NEUTRAL("SEND-NODE")); expect(text(r)).toMatch(/Nothing was withdrawn/);
     expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(S.prompts).toBe(1); expect(S.sends).toBe(1);
   });
   it("P1b: the same through the app's own batch transport (lib/batchRpc.ts)", async () => {
@@ -75,38 +76,50 @@ describe("withdrawPress through the real sendTx and Connection: one press, one p
     const ctx = { conn, lean: { isTransientError: (c: number) => [126, 106, 122].includes(c), explainError: () => "named", deployment: { programs: { percolator: P }, dex: DEX, quoteMint: MINT }, client: { vaultAccounts: async () => ({ vault: VAULT }) } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
     const r = await withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async (t: Transaction) => { S.prompts++; t.partialSign(me); return t; } } as never }, { cfgAddress: CFG, src: 0, amount: AMT });
     vi.unstubAllGlobals();
-    expect(text(r)).not.toMatch(/did not approve/); expect(text(r)).toMatch(BUSY); oneOutcomeOnePrompt();
+    expect(text(r)).not.toMatch(/did not approve|busy|rate limit/i); expect(text(r)).toMatch(NEUTRAL("SEND-NODE")); oneOutcomeOnePrompt();
   }, 60000);
-  it("P2: 429 on the blockhash read, before any wallet prompt: busy, nothing sent, zero prompts, not 'may still have gone through'", async () => {
+  it("P2: 429 on the blockhash read, before any wallet prompt: neutral, nothing sent, zero prompts, not 'may still have gone through'", async () => {
     S.blockhashHttp429 = true; const r = await press();
-    expect(text(r)).toMatch(BUSY); expect(text(r)).toMatch(/Nothing was sent/); expect(text(r)).not.toMatch(/may still have gone through/);
+    expect(text(r)).not.toMatch(/busy|rate limit/i); expect(text(r)).toMatch(NEUTRAL("SEND-PRE")); expect(text(r)).toMatch(/Nothing was sent/); expect(text(r)).not.toMatch(/may still have gone through/);
     expect(r).toMatchObject({ maybeSent: false }); expect(S.prompts).toBe(0); expect(S.sends).toBe(0);
   });
+  it("P13 (F6 pinned through the real sendTx): the node answers the send with 'Blockhash not found' every time: ONE prompt, ONE broadcast, one neutral outcome, no '(SendTransactionError)'", async () => {
+    S.sendBhnf = true; const r = await press();
+    expect(r.kind).toBe("failed"); expect(S.prompts).toBe(1); expect(S.sends).toBe(1); expect(text(r)).not.toMatch(/SendTransactionError|expired|busy/i); expect(text(r)).toMatch(NEUTRAL("SEND-(NODE|MAYBE)"));
+  }, 60000);
   it("P4: the send's own check refuses with no program code (the test run was green): nothing sent, no 'did not approve', no prompt", async () => {
     S.simErr = [null, { InstructionError: [4, "ProgramFailedToComplete"] }]; const r = await press();
     expect(r.kind).not.toBe("sent"); expect(text(r)).not.toMatch(/did not approve/); expect(text(r)).toMatch(/Nothing was (sent|withdrawn)/); expect(r).toMatchObject({ maybeSent: false });
     expect(S.prompts).toBe(0); expect(S.sends).toBe(0);
   });
-  it("P5: the test run answers an error with no program code: says the test run failed, not 'did not answer'", async () => {
+  it("P5: the test run answers an error with no program code: says the test run did not pass with a ref, not 'did not answer'", async () => {
     S.simErr = [{ InstructionError: [3, "ProgramFailedToComplete"] }]; const r = await press();
-    expect(r).toMatchObject({ kind: "refused", code: null }); expect(text(r)).not.toBe(NETWORK_DOWN); expect(text(r)).not.toMatch(/did not answer/); expect(text(r)).toMatch(/test run/); expect(text(r)).toMatch(/Nothing was sent/); expect(S.prompts).toBe(0);
+    expect(r).toMatchObject({ kind: "refused", code: null }); expect(text(r)).not.toMatch(/did not answer/); expect(text(r)).toMatch(NEUTRAL("TEST")); expect(text(r)).toMatch(/test run/); expect(text(r)).toMatch(/Nothing was sent/); expect(S.prompts).toBe(0);
   });
-  it("P5b: the RPC does not answer the test run at all: the 'did not answer' sentence", async () => {
+  it("P5b: the RPC does not answer the test run at all: nothing sent, its own ref", async () => {
     const real = http; const conn0 = Connection.prototype.simulateTransaction;
     Connection.prototype.simulateTransaction = (async () => { throw new Error("fetch failed"); }) as never;
-    try { expect(await press()).toEqual({ kind: "refused", code: null, text: NETWORK_DOWN }); } finally { Connection.prototype.simulateTransaction = conn0; void real; }
+    try { expect(await press()).toEqual({ kind: "refused", code: null, text: "Nothing was sent. Try again in a moment. (ref TEST-NOANSWER)" }); } finally { Connection.prototype.simulateTransaction = conn0; void real; }
   });
   it("P3: SOL below the priced fee: the no-SOL sentence at both steps, before any prompt (not 'may still have gone through')", async () => {
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + 60_000); S.prio = [1_000_000, 1_000_000]; S.lamports = 1_000_000;
     try { const r = await press(); expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); expect(S.prompts).toBe(0); expect(S.sends).toBe(0); } finally { vi.useRealTimers(); }
   });
-  it("P8: rent shortfall at the priced send: the no-SOL sentence", async () => {
+  it("P8: the node says 'rent' at the send's check while the wallet holds 1 SOL: its words name nothing, only the measured balance does", async () => {
     S.simErr = [null, { InsufficientFundsForRent: { account_index: 0 } }]; const r = await press();
-    expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); expect(S.prompts).toBe(0);
+    expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(text(r)).not.toContain(NO_SOL.slice(0, 40)); expect(text(r)).toMatch(NEUTRAL("SEND-PRE")); expect(S.prompts).toBe(0);
   });
-  it("P8b: the wallet's token account cannot be created at the SEND (index 3 there, after the three compute lines): the no-SOL sentence, never '(code 1)'", async () => {
+  it("P8b: the wallet's token account step fails at the SEND (index 3 there) while the account exists and the wallet holds 1 SOL: neutral with its ref, not no-SOL, not '(code 1)'", async () => {
     S.simErr = [null, { InstructionError: [3, { Custom: 1 }] }]; const r = await press();
-    expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); expect(text(r)).not.toMatch(/code 1\b/);
+    expect(text(r)).toMatch(NEUTRAL("SEND-PRE")); expect(text(r)).not.toContain(NO_SOL.slice(0, 40)); expect(text(r)).not.toMatch(/\(code 1\)/); expect(S.prompts).toBe(0);
+  });
+  it("P8c: the same step fails at the test run when the account does not exist and a fresh balance read is below its rent: the no-SOL sentence (measured)", async () => {
+    S.noAta = true; S.lamports = 1_500_000; S.simErr = [{ InstructionError: [2, { Custom: 1 }] }]; const r = await press();
+    expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); expect(S.sends).toBe(0);
+  });
+  it("P8d: that step fails at the test run, the account does not exist, the wallet holds 1 SOL: neutral, nothing named", async () => {
+    S.noAta = true; S.simErr = [{ InstructionError: [2, { Custom: 1 }] }]; const r = await press();
+    expect(text(r)).toMatch(NEUTRAL("TEST")); expect(text(r)).not.toContain(NO_SOL.slice(0, 40));
   });
   it("P6: 106 at the send's check: one outcome, no prompt, no second broadcast", async () => {
     S.simErr = [null, { InstructionError: [4, { Custom: 106 }] }, null]; const r = await press();
@@ -132,8 +145,14 @@ describe("withdrawPress through the real sendTx and Connection: one press, one p
   it("the wallet declines to sign: 'did not approve', nothing withdrawn, nothing broadcast", async () => {
     const conn = dedupeConnection(new Connection("http://x/api/rpc", { fetch: http as never, disableRetryOnRateLimit: true, commitment: "confirmed" }));
     const ctx = { conn, lean: { isTransientError: () => true, explainError: () => "named", deployment: { programs: { percolator: P }, dex: DEX, quoteMint: MINT }, client: { vaultAccounts: async () => ({ vault: VAULT }) } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
-    const r = await withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async () => { S.prompts++; throw new Error("User rejected the request."); } } as never }, { cfgAddress: CFG, src: 0, amount: AMT });
+    const r = await withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async () => { S.prompts++; throw Object.assign(new Error("User rejected the request."), { code: 4001 }); } } as never }, { cfgAddress: CFG, src: 0, amount: AMT });
     expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(text(r)).toMatch(/did not approve/); expect(S.prompts).toBe(1); expect(S.sends).toBe(0);
+  });
+  it("a wallet that throws the same words WITHOUT its decline code is not blamed: nothing sent, neutral with its ref", async () => {
+    const conn = dedupeConnection(new Connection("http://x/api/rpc", { fetch: http as never, disableRetryOnRateLimit: true, commitment: "confirmed" }));
+    const ctx = { conn, lean: { isTransientError: () => true, explainError: () => "named", deployment: { programs: { percolator: P }, dex: DEX, quoteMint: MINT }, client: { vaultAccounts: async () => ({ vault: VAULT }) } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
+    const r = await withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async () => { S.prompts++; throw new Error("User rejected the request."); } } as never }, { cfgAddress: CFG, src: 0, amount: AMT });
+    expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(text(r)).not.toMatch(/did not approve/); expect(text(r)).toMatch(NEUTRAL("SEND-WALLET")); expect(S.prompts).toBe(1); expect(S.sends).toBe(0);
   });
   it("P7: closed market with holder top-ups held: the 1037 text names the held amount, and the row does not say 'nothing here depends on it'", async () => {
     S.marketGone = true; cfg.rxHeldL = 2_000_000n; S.simErr = [{ InstructionError: [3, { Custom: 1037 }] }]; const r = await press(1);

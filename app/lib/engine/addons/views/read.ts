@@ -114,10 +114,10 @@ async function launcherCreators(ctx: AddonsContext): Promise<Map<string, { creat
 export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | null): Promise<MarketItem[]> {
   // ONE batching connection for the whole cycle: programs read once, then every account of every market in one getMultipleAccounts (see batch.ts)
   const cycle = cycleConnection(ctx0.conn), ctx: AddonsContext = { ...ctx0, conn: cycle };
-  let walletUnknown = false;
+  let walletUnknown = false, incomplete = false;
   const [base, relays, rcs, acct, records] = await Promise.all([
-    ctx.lean.getMarkets().catch(() => []), relayCfgs(ctx), riskCfgs(ctx), owner ? ctx.lean.findAccount(owner).catch(() => { walletUnknown = true; return null; }) : Promise.resolve(null),
-    launcherCreators(ctx).catch(() => new Map<string, { creator: PublicKey; verified: boolean; record: PublicKey }>()),
+    ctx.lean.getMarkets().catch(() => { incomplete = true; return []; }), relayCfgs(ctx), riskCfgs(ctx), owner ? ctx.lean.findAccount(owner).catch(() => { walletUnknown = true; return null; }) : Promise.resolve(null),
+    launcherCreators(ctx).catch(() => { incomplete = true; return new Map<string, { creator: PublicKey; verified: boolean; record: PublicKey }>(); }),
   ]);
   /** the markets the launcher activated: listed, with their creator */
   const creators = new Map([...records].filter(([, r]) => r.verified).map(([m, r]) => [m, r.creator] as const));
@@ -200,11 +200,15 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     });
   }
   closedBy.set(out, closed);
+  if (incomplete) incompleteBy.add(out);
   return out;
 }
 /** a market that was listed (launcher record / cfg) whose account is gone or no longer a market, with the cfg that may still hold the wallet's liquidity */
 export interface ClosedMarket { market: PublicKey; creator: PublicKey | null; riskCfg: PublicKey | null; lpAuth: PublicKey | null; /** one of the three accounts still holds money (true when that could not be read) */ holds: boolean }
 const closedBy = new WeakMap<MarketItem[], ClosedMarket[]>();
+/** lists whose read of the market list or the launcher records FAILED (swallowed so the page still shows what it could read): an empty or short list of such a read proves nothing */
+const incompleteBy = new WeakSet<MarketItem[]>();
+export const listIncomplete = (items: readonly MarketItem[] | undefined): boolean => !!items && incompleteBy.has(items as MarketItem[]);
 export const closedMarketsOf = (items: readonly MarketItem[] | undefined): ClosedMarket[] => (items ? closedBy.get(items as MarketItem[]) ?? [] : []);
 
 /** the three accounts hold money: the market must stay listed (and open) whatever its state. Unknown (the read of the accounts failed) counts as holding. */

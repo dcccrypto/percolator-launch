@@ -654,6 +654,8 @@ export function estimateFees(
  * that account's CreateAccount instruction will move out of the payer.
  * Throws an informative error if the balance is insufficient.
  */
+/** marker on the error sendTx throws when it MEASURED the payer's balance below the need (a text that merely says so does not carry it) */
+export const INSUFFICIENT_SOL = "INSUFFICIENT_SOL";
 async function checkSufficientBalance(
   connection: Connection,
   payer: PublicKey,
@@ -679,12 +681,12 @@ async function checkSufficientBalance(
         accountCreationLamports > 0
           ? ` + ~${(accountCreationLamports / 1e9).toFixed(6)} SOL account rent`
           : "";
-      throw new Error(
+      throw Object.assign(new Error(
         `Insufficient SOL for transaction fees${accountCreationLamports > 0 ? " and account rent" : ""}. ` +
         `Balance: ${balanceSol} SOL, Required: ~${requiredSol} SOL ` +
         `(base fee: ${feeEstimate.baseFee} lamports + priority fee: ${feeEstimate.priorityFee} lamports${rentNote}). ` +
         `Please add at least ${((requiredWithBuffer - balance) / 1e9).toFixed(6)} SOL to your wallet.`
-      );
+      ), { code: INSUFFICIENT_SOL });
     }
   } catch (e) {
     // Rethrow our own insufficient balance error

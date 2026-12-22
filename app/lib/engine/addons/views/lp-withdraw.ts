@@ -17,12 +17,11 @@ import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAd
 import { STATUS, parseMarket, parsePortfolio, refreshLeg, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { errorCodeOf, sendPlan, ENGINE_TX_COMPUTE_UNITS } from "../../send";
-import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, type WalletLike } from "@/lib/tx";
-import { isUserRejection } from "@/lib/tx-v1/wallet-raw-signer";
+import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, INSUFFICIENT_SOL, type WalletLike } from "@/lib/tx";
+import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-raw-signer";
 import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
 import { formatUnits } from "../../units";
-import { friendlyRpcError, RATE_LIMITED_TEXT } from "../../friendly-error";
 import { parseOwnedRiskCfg } from "./rc";
 
 const { riskController: RC } = companions;
@@ -106,13 +105,15 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
  * The ONE instruction list of a withdrawal: the wallet's USDC account created if missing (idempotent), every open leg of the source account refreshed (Core op 7 needs them
  * fresh in the same slot), then RC LpWithdraw. `lpAuth` signs; nobody else is needed. Built from a state read by `readLiquidity`; the same list is simulated and sent.
  */
+/** a reason the plan cannot be built that the app itself established (not a network failure): its words are shown as they are */
+export class PlanRefusal extends Error {}
 export async function planLpWithdraw(ctx: AddonsContext, a: { owner: PublicKey; st: LiquidityState; src: LpSource; amount: bigint }): Promise<EnginePlan> {
   const prog = ctx.dep.risk?.program;
-  if (!prog) throw new Error("no RiskController program in this deployment");
+  if (!prog) throw new PlanRefusal("This deployment has no risk controller program.");
   const { st, src } = a, cfg = st.cfg;
   const p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex, mint = ctx.lean.deployment.quoteMint;
   const book = st.books.find((b) => b.src === src);
-  if (!book) throw new Error("This account was not found on the network, so there is nothing there to withdraw.");
+  if (!book) throw new PlanRefusal("This account was not found on the network, so there is nothing there to withdraw.");
   const [rcPda] = RC.deriveRcPda(prog, st.cfgAddress);
   const v = await ctx.lean.client.vaultAccounts();
   const dest = getAssociatedTokenAddressSync(mint, a.owner);
@@ -153,17 +154,16 @@ export const REFUSALS: Record<number, (f: RefusalFacts) => string> = {
   1021: () => "These accounts do not belong to this market's risk controller. Reload the page and try again.",
   1033: () => "The settlement accounts did not match this market. Reload the page and try again.",
 };
-export const NO_SOL = "Your wallet's USDC account could not be opened or used for this withdrawal. Usually the wallet needs a little more SOL for the network fee and the account's deposit; if it has SOL, check that the USDC account is still yours. Nothing was withdrawn.";
-export const NETWORK_DOWN = "The network did not answer the test run just now, so nothing was sent. Try again in a moment.";
-const BUSY = "The network is busy right now (the public RPC is rate limited). This is not caused by anything you did. Wait a moment and press Withdraw again.";
-export const refusalText = (code: number | null, f: RefusalFacts, fallback?: string): string =>
-  code !== null && REFUSALS[code] ? `${REFUSALS[code](f)} (${code})` : code !== null ? `The network refused the withdrawal${fallback ? `: ${fallback}` : ""} (code ${code}). Nothing was withdrawn.` : NETWORK_DOWN;
+/** Named only when the wallet's balance was MEASURED below the need (sendTx's own balance check, or a fresh read after the USDC-account step failed). */
+export const NO_SOL = "Your wallet does not have enough SOL to pay the network fee and open your USDC account. Add a little SOL and try again. Nothing was withdrawn.";
+export const refusalText = (code: number, f: RefusalFacts): string => `${REFUSALS[code](f)} (${code})`;
 
 // ------------------------------------------------------------------ ONE mapper: what stopped the press, in words, for the read, the test run and the send
 /** the compute-budget lines in front of the plan: the test run puts 2 (heap frame, limit); sendTx puts 3 (heap frame, limit, price) */
 const PREFIX_AT_TEST = 2, PREFIX_AT_SEND = 3;
-const NO_SOL_TEXT = /InsufficientFunds|AccountNotFound|InsufficientFundsForRent|insufficient (funds|lamports)|no record of a prior credit|Insufficient SOL/i;
-/** every message in an error and its causes, as one string */
+/** the rent a new 165-byte token account must be funded with (a larger Token-2022 account needs more, never less) */
+const ATA_RENT_LAMPORTS = 2_039_280;
+/** every message and log line in an error and its causes, as one string */
 function allText(e: unknown): string {
   const out: string[] = [];
   for (let o: unknown = e, i = 0; o !== undefined && o !== null && i < 6; i++, o = (o as { cause?: unknown })?.cause) {
@@ -171,17 +171,35 @@ function allText(e: unknown): string {
   }
   return out.join("\n");
 }
-/** the instruction index of an InstructionError in an error text, or null */
+/** the instruction index the node names for a failure ("Error processing Instruction N" or `InstructionError: [N, ...]`), or null. Used ONLY to find which plan instruction failed. */
 export function failedIxIndex(text: string | undefined): number | null {
-  const m = /InstructionError\D{0,12}(\d+)/.exec(text ?? "");
-  return m ? Number(m[1]) : null;
+  const m = /InstructionError\D{0,12}(\d+)|Error processing Instruction (\d+)/.exec(text ?? "");
+  return m ? Number(m[1] ?? m[2]) : null;
 }
-/** the program of the instruction that failed (the plan's list, behind `prefix` compute-budget lines), or null when it cannot be told */
-function failedProgram(text: string, plan: EnginePlan | null, prefix: number): PublicKey | null {
+/** the plan instruction that failed (the plan's list, behind `prefix` compute-budget lines), or null when the index does not name one */
+const failedInstruction = (text: string, plan: EnginePlan | null, prefix: number): TransactionInstruction | null => {
   const i = failedIxIndex(text);
-  return i !== null && plan && plan.instructions[i - prefix] ? plan.instructions[i - prefix].programId : null;
+  return i !== null && plan ? plan.instructions[i - prefix] ?? null : null;
+};
+/** a program id that a "Program X failed" log line names, for the cross-check */
+const failedProgramsInLogs = (text: string): string[] => [...text.matchAll(/Program (\w{32,44}) failed/g)].map((m) => m[1]);
+
+/**
+ * A program refusal is NAMED only on an exact match: the failing instruction (by index, behind the compute-budget lines) belongs to the program that owns the code, and the
+ * logs, when there are any, agree. The RiskController owns every code in REFUSALS (it also raises Core's 106/107/108 through its own instruction); the Core instruction that
+ * refreshes a leg owns 106 only. Anything else (another program, an index that names no plan instruction, logs naming another program) is NOT named.
+ */
+function provenRefusal(text: string, code: number | null, plan: EnginePlan | null, prefix: number, ctx: Pick<AddonsContext, "lean" | "dep">): number | null {
+  if (code === null || !REFUSALS[code]) return null;
+  const ix = failedInstruction(text, plan, prefix);
+  if (!ix) return null;
+  const failed = failedProgramsInLogs(text);
+  if (failed.length > 0 && !failed.includes(ix.programId.toBase58())) return null;
+  const rc = ctx.dep.risk?.program, core = ctx.lean.deployment.programs.percolator;
+  if (rc && ix.programId.equals(rc)) return code;
+  if (core && ix.programId.equals(core) && code === 106) return code;
+  return null;
 }
-const isWalletAccountProgram = (p: PublicKey | null) => !!p && (p.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || p.equals(TOKEN_PROGRAM_ID) || p.equals(SystemProgram.programId));
 
 /** what the wallet was asked, recorded by `guardWallet` */
 export interface WalletRecord { asked: number; signThrew: boolean; /** which wallet call was made */ via: "sign" | "signAndSend" | null }
@@ -199,8 +217,9 @@ export function guardWallet(w: WalletLike): { wallet: WalletLike; rec: WalletRec
 
 type Failure =
   | { at: "read"; err: unknown }
-  | { at: "test"; rpcFailed: boolean; code: number | null; logs: string[]; errText?: string; plan: EnginePlan | null }
-  | { at: "send"; err: unknown; plan: EnginePlan; rec: WalletRecord };
+  | { at: "plan"; err: unknown }
+  | { at: "test"; rpcFailed: boolean; code: number | null; logs: string[]; errText?: string; plan: EnginePlan | null; owner: PublicKey; destExists: boolean }
+  | { at: "send"; err: unknown; plan: EnginePlan; rec: WalletRecord; owner: PublicKey; destExists: boolean };
 
 /** the top-level error says it may have landed (sendTx's own words: confirmation cancelled/timeout, the wallet did not say whether it sent) */
 const topSaysMayLand = (e: unknown): boolean => /may still land|did not say whether|confirmation timeout/i.test(e instanceof Error ? e.message : String(e));
@@ -213,45 +232,46 @@ function provablyNotSent(e: unknown, rec: WalletRecord): boolean {
   }
   return false;
 }
+/** sendTx's own balance check threw this (it carries the marker; a text that merely says so does not) */
+const measuredLow = (e: unknown): boolean => { for (let o: unknown = e, i = 0; o instanceof Error && i < 3; i++, o = (o as { cause?: unknown }).cause) if ((o as { code?: unknown }).code === INSUFFICIENT_SOL) return true; return false; };
+
+/** the one neutral sentence: what is known for certain, then a short code for support */
+const NOT_SENT = "Nothing was sent. Try again in a moment.", NOT_WITHDRAWN = "Nothing was withdrawn. Try again in a moment.";
+const MAY_LAND = "The withdrawal may still have gone through: check the balances above before pressing again.";
+const ref = (step: string, code?: number | null) => `(ref ${step}${code != null ? `-${code}` : ""})`;
 
 /**
- * ONE mapper for every way a press can stop. Returns the outcome shown. Order: a program code (the table, by the program that raised it), the wallet's own USDC account or fee
- * (no SOL), then the step: read / test run / send. `maybeSent` is true only when the send may have been broadcast; every other text says nothing was withdrawn (or sent).
+ * ONE mapper for every way a press can stop (the read, the plan, the test run, the send). It NAMES a cause on three exact proofs only, and says the same neutral sentence for
+ * everything else:
+ *   - a program refusal: the failing instruction belongs to the program that owns the code (`provenRefusal`);
+ *   - the wallet's own decline: the sign call threw and the error carries the wallet's decline code (no word matching);
+ *   - no SOL: sendTx's balance check threw its marked error, or the USDC-account step failed, the account does not exist yet and a fresh balance read is below its rent.
+ * The neutral sentence says what is certain ("Nothing was sent" / "may still have gone through") and a short ref. `maybeSent` is true only when the send may have been broadcast.
  */
-export function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<AddonsContext, "lean">): PressOutcome {
-  if (f.at === "read") return { kind: "refused", code: null, text: `${friendlyRpcError(f.err)} Nothing was sent.` };
-  // sendTx's own verdict that the transaction may have landed wins over anything found in a cause (a code or a no-SOL text inside it)
-  if (f.at === "send" && f.rec.asked > 0 && topSaysMayLand(f.err)) return { kind: "failed", text: "The withdrawal may still have gone through: check the balances above before pressing again.", maybeSent: true };
+export async function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<AddonsContext, "lean" | "dep" | "conn">): Promise<PressOutcome> {
+  if (f.at === "read" || f.at === "plan") return { kind: "refused", code: null, text: `${NOT_SENT} ${ref(f.at === "read" ? "READ" : "PLAN")}` };
+  if (f.at === "test" && f.rpcFailed) return { kind: "refused", code: null, text: `${NOT_SENT} ${ref("TEST-NOANSWER")}` };
+  // sendTx's own verdict that the transaction may have landed wins over anything found in a cause
+  if (f.at === "send" && f.rec.asked > 0 && topSaysMayLand(f.err)) return { kind: "failed", text: `${MAY_LAND} ${ref("SEND-MAYBE")}`, maybeSent: true };
   const text = f.at === "test" ? `${f.errText ?? ""}\n${f.logs.join("\n")}` : allText(f.err);
-  const plan = f.plan, prefix = f.at === "test" ? PREFIX_AT_TEST : PREFIX_AT_SEND;
   const code = f.at === "test" ? f.code : errorCodeOf(f.err);
-  const program = failedProgram(text, plan, prefix);
-  if (f.at === "test" && f.rpcFailed) return { kind: "refused", code: null, text: NETWORK_DOWN };
-  // the wallet's own USDC account or the fee: by the failing instruction's program (not by a bare number: Custom 1 of the token programs is not an RC code), or by the node's words
-  if (isWalletAccountProgram(program) || (code === null && NO_SOL_TEXT.test(text))) return { kind: "refused", code: null, text: NO_SOL };
-  if (code !== null) {
-    const named = ctx.lean.explainError({ message: `custom program error: 0x${code.toString(16)}`, logs: f.at === "test" ? f.logs : [] });
-    return { kind: "refused", code, text: refusalText(code, facts, named) };
+  const prefix = f.at === "test" ? PREFIX_AT_TEST : PREFIX_AT_SEND;
+  const named = provenRefusal(text, code, f.plan, prefix, ctx);
+  if (named !== null) return { kind: "refused", code: named, text: refusalText(named, facts) };
+  // the wallet's own decline code, on a sign call that threw
+  if (f.at === "send" && f.rec.asked > 0 && f.rec.signThrew && isUserDeclineByCode(f.err)) return { kind: "failed", text: "Your wallet did not approve it. Nothing was withdrawn.", maybeSent: false };
+  // no SOL, measured
+  if (f.at === "send" && measuredLow(f.err)) return { kind: "refused", code: null, text: NO_SOL };
+  const ix = failedInstruction(text, f.plan, prefix);
+  if (ix && !f.destExists && ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)) {
+    invalidateReads();
+    try { if ((await ctx.conn.getBalance(f.owner, "confirmed")) < ATA_RENT_LAMPORTS) return { kind: "refused", code: null, text: NO_SOL }; } catch { /* not measured: no cause is named */ }
   }
-  if (f.at === "test") return { kind: "refused", code: null, text: `The test run of the withdrawal failed${f.errText ? ` (${shortReason(f.errText)})` : ""}. Nothing was sent. Try again in a moment.` };
-  // the send, no program code
-  const rate = friendlyRpcError(f.err) === RATE_LIMITED_TEXT || friendlyRpcError(new Error(text)) === RATE_LIMITED_TEXT;
-  const safe = provablyNotSent(f.err, f.rec);
-  if (!safe) return { kind: "failed", text: `${rate ? "" : `${friendlyRpcError(f.err)} `}The withdrawal may still have gone through: check the balances above before pressing again.`, maybeSent: true };
-  if (f.rec.asked > 0 && (isUserRejection(f.err) || f.rec.signThrew && DECLINE.test(text))) return { kind: "failed", text: "Your wallet did not approve it. Nothing was withdrawn.", maybeSent: false };
-  if (f.rec.signThrew) return { kind: "failed", text: "Your wallet did not sign it. Nothing was withdrawn.", maybeSent: false };
-  const gone = f.rec.asked === 0 ? "Nothing was sent." : "Nothing was withdrawn.";
-  if (rate) return { kind: "failed", text: `${BUSY} ${gone}`, maybeSent: false };
-  return { kind: "failed", text: `The network refused the transaction (${shortReason(text)}). ${gone} Try again in a moment.`, maybeSent: false };
+  if (f.at === "test") return { kind: "refused", code: null, text: `The test run of the withdrawal did not pass. Nothing was sent. ${ref("TEST", code)}` };
+  if (!provablyNotSent(f.err, f.rec)) return { kind: "failed", text: `${MAY_LAND} ${ref("SEND-MAYBE", code)}`, maybeSent: true };
+  const step = f.rec.asked === 0 ? "SEND-PRE" : f.rec.signThrew ? "SEND-WALLET" : "SEND-NODE";
+  return { kind: "failed", text: `${f.rec.asked === 0 ? NOT_SENT : NOT_WITHDRAWN} ${ref(step, code)}`, maybeSent: false };
 }
-const DECLINE = /reject|declin|denied|cancel|closed|exited|not approved/i;
-/** a short name for an error text: the node's own refusal name, else the first line cut to 80 characters */
-const shortReason = (t: string): string => {
-  const ix = /InstructionError\D{0,12}\d+\D{1,6}([A-Z][A-Za-z]+)/.exec(t);
-  if (ix) return ix[1];
-  const m = /"?(ProgramFailedToComplete|[A-Z][A-Za-z]+(?:Error|Failed|Funds|Rent)[A-Za-z]*)"?/.exec(t);
-  return (m ? m[1] : t.trim().split("\n")[0] ?? "no reason given").slice(0, 80);
-};
 
 // ------------------------------------------------------------------ simulation of the real transaction
 export type Simulated =
@@ -306,10 +326,10 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
   if (a.amount >= 2n ** 64n) return { kind: "refused", code: null, text: "That amount is too large." };
   if (!st.lpAuth.equals(owner)) return { kind: "refused", code: 1028, text: refusalText(1028, facts) };
   let plan: EnginePlan;
-  try { plan = await planLpWithdraw(ctx, { owner, st, src: a.src, amount: a.amount }); } catch (e) { return { kind: "refused", code: null, text: `${(e as Error).message} Nothing was sent.` }; }
+  try { plan = await planLpWithdraw(ctx, { owner, st, src: a.src, amount: a.amount }); } catch (e) { return e instanceof PlanRefusal ? { kind: "refused", code: null, text: `${e.message} Nothing was sent.` } : explainFailure({ at: "plan", err: e }, facts, ctx); }
   d.onStatus?.("Checking the withdrawal with the network…");
   const r = await simulatePlan(ctx, { owner, instructions: plan.instructions, dest: st.destToken });
-  if (!r.ok) return explainFailure({ at: "test", rpcFailed: r.rpcFailed, code: r.code, logs: r.logs, errText: r.errText, plan }, facts, ctx);
+  if (!r.ok) return explainFailure({ at: "test", rpcFailed: r.rpcFailed, code: r.code, logs: r.logs, errText: r.errText, plan, owner, destExists: st.destExists }, facts, ctx);
   if (r.after < st.destBalance + a.amount) return { kind: "refused", code: null, text: `The test run did not show ${usdc(a.amount)} arriving in your USDC account (it showed ${r.after >= st.destBalance ? `${usdc(r.after - st.destBalance)}` : "a lower balance than before"}), possibly because your wallet balance changed while the network checked. Nothing was sent. Press Withdraw again.` };
   d.onStatus?.(`The test run shows ${usdc(a.amount)} arriving in your wallet. Approve it in your wallet to send.`);
   const { wallet, rec } = guardWallet(d.wallet);
@@ -318,7 +338,7 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
     const signature = await (d.sender ?? sendPlan)({ connection: ctx.conn, wallet, plan, maxRetries: 0 });
     return { kind: "sent", signature, amount: a.amount, src: a.src, cfgAddress: a.cfgAddress, market: st.market, at: Date.now() };
   } catch (e) {
-    return explainFailure({ at: "send", err: e, plan, rec }, facts, ctx);
+    return explainFailure({ at: "send", err: e, plan, rec, owner, destExists: st.destExists }, facts, ctx);
   }
 }
 

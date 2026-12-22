@@ -1,0 +1,199 @@
+// @vitest-environment node
+/**
+ * Causes: the press names a cause ONLY on an exact proof (council lpe1222-r2 N1-N3, N6; orchestrator rule "class, not one by one").
+ * A fake world that knows the ground truth (was a transaction accepted by the node? did it land?) answers the REAL LeanClient, Connection, dedupeConnection and sendTx.
+ * A table of faults is thrown at EVERY call of a press recorded from a control run (and at the wallet's sign call); the oracle is the fake world, never the mapper:
+ *   - a program-refusal sentence only when the fault was a structured custom error on the instruction of the program that owns the code;
+ *   - the no-SOL sentence only when the wallet's balance really is below the need (the world's balance, not a word in an error);
+ *   - "did not approve" only when the wallet's sign call threw the wallet's own decline code;
+ *   - "Nothing was sent" only when the node accepted no transaction; at most one prompt and one broadcast.
+ * Ported from the council's probes: attacker-r2-probe.test.ts (R1-R11), risk-a-probe.test.tsx (N4 is in lean-my-markets-scan-failed.test.tsx).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import bs58 from "bs58";
+process.env.NEXT_PUBLIC_PERCOLATOR_ENGINE = "lean";
+const NET = vi.hoisted(() => ({ n: "devnet" }));
+vi.mock("@/lib/config", async (o) => ({ ...(await o<object>()), getConfig: () => ({ network: NET.n, rpcUrl: "http://x/api/rpc" }), getNetwork: () => NET.n }));
+const k = () => Keypair.generate().publicKey;
+const me = Keypair.generate(), owner = me.publicKey;
+const P = k(), DEX = k(), MKT = k(), RC_PROG = k(), CFG = k(), MINT = k(), VAULT = k(), LPP = k(), RXL = k(), RXS = k();
+const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rxLong: RXL, rxShort: RXS, rcLong: 0n, rcShort: 0n, padBps: 0n, rxHeldL: 0n, rxHeldS: 0n };
+vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()), parseOwnedRiskCfg: () => cfg }));
+vi.mock("@percolator/lean", async (o) => ({ ...(await o<object>()),
+  parseMarket: () => ({ status: 0, statusName: "Active", markPrice: 150_000_000n, imBps: 1000n, tradeFeeBps: 10n, minMm: 1000n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n }),
+  parsePortfolio: (b: Buffer) => ({ capital: b.readBigUInt64LE(8), totalLockedMm: 0n, legs: [] }) }));
+import { withdrawPress, NO_SOL, REFUSALS, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
+import { dedupeConnection } from "@/lib/engine/poll";
+import { LeanClient } from "@percolator/lean";
+import { CONFIRMATION_POLL, AMBIGUOUS_OUTCOME_WAIT, markNotBroadcast, sendMayHaveBroadcast, __resetLandedForTest } from "@/lib/tx";
+import type { AddonsContext } from "@/lib/engine/addons/context";
+CONFIRMATION_POLL.maxMs = 500; AMBIGUOUS_OUTCOME_WAIT.maxMs = 300; AMBIGUOUS_OUTCOME_WAIT.intervalMs = 50;
+const ATA = getAssociatedTokenAddressSync(MINT, owner), AMT = 5_000_000n;
+const tok = (a: bigint) => { const b = Buffer.alloc(165); b.writeBigUInt64LE(a, 64); return b; };
+const pf = (c: bigint) => { const b = Buffer.alloc(32); b.writeBigUInt64LE(c, 8); return b; };
+
+// ------------------------------------------------------------------ the fake world: it knows what really happened
+type Fault = { name: string; res?: (id: unknown) => Response; drop?: true; /** the node accepted (forwarded) the transaction although it answered like this */ fwd?: boolean; /** a structured custom error on this instruction index of the SEND (RC withdraw = 4, ATA = 3) / of the TEST RUN (withdraw = 3, ATA = 2) */ structured?: { code: number; at: number } };
+const W = { n: 0, seq: [] as string[], fault: null as null | { method: string; nth: number; f: Fault; phase: "test" | "send" | "other" }, injected: false, forwarded: false, sends: 0, prompts: 0, lamports: 1e9, simN: 0, noAta: false, seen: new Map<string, number>() };
+const RLS = JSON.stringify({ jsonrpc: "2.0", error: { code: -32429, message: "Too many requests: the RPC is rate limited" }, id: null });
+const rpcErr = (message: string, code = -32002, data?: unknown) => (id: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message, data } }), { status: 200 });
+const TEXTS = ["insufficient funds for fee", "Attempt to debit an account but found no record of a prior credit.", "Transaction simulation failed: custom program error: 0x40c", "Transaction simulation failed: Blockhash not found", "User rejected the request.", "429 Too Many Requests", "Access denied", "zzz random text", "Transaction simulation failed: Error processing Instruction 3: custom program error: 0x1", "Insufficient SOL for transaction fees. Balance: 0 SOL", "may still land", "Program 11111111111111111111111111111111 failed: custom program error: 0x1"];
+const FAULTS: Fault[] = [
+  { name: "http429", res: () => new Response(RLS, { status: 429 }) },
+  { name: "http403", res: () => new Response("Access denied", { status: 403, statusText: "Forbidden" }) },
+  { name: "http500", res: () => new Response("oops", { status: 500, statusText: "Internal Server Error" }), fwd: true },
+  { name: "http502", res: () => new Response("bad gateway", { status: 502, statusText: "Bad Gateway" }), fwd: true },
+  { name: "drop", drop: true, fwd: true },
+  { name: "garbage-200", res: () => new Response("<html>nope</html>", { status: 200 }) },
+  { name: "rpc-32603-upstream", res: rpcErr("Upstream RPC request failed", -32603), fwd: true },
+  ...TEXTS.map((t, i) => ({ name: `rpc-text-${i}`, res: rpcErr(t) })),
+  // structured: the exact shapes the node and the simulation give for a program refusal
+  { name: "struct-1036@withdraw-send", res: rpcErr("Transaction simulation failed: Error processing Instruction 4: custom program error: 0x40c", -32002, { err: { InstructionError: [4, { Custom: 1036 }] }, logs: [] }), structured: { code: 1036, at: 4 } },
+  { name: "struct-1036@ata-send", res: rpcErr("Transaction simulation failed: Error processing Instruction 3: custom program error: 0x40c", -32002, { err: { InstructionError: [3, { Custom: 1036 }] }, logs: [] }) },
+  { name: "struct-1036@withdraw-test", structured: { code: 1036, at: 3 } },
+  { name: "struct-1036@ata-test", structured: { code: 1036, at: 2 } },
+];
+const DECLINES = { plain: () => new Error("User rejected the request."), window: () => new Error("The wallet already has a request window open. Finish or close it first."), type: () => new TypeError("x is not a function"), code4001: () => Object.assign(new Error("User rejected the request."), { code: 4001 }), wrapped4001: () => Object.assign(new Error("Wallet sign failed"), { error: Object.assign(new Error("rejected"), { code: 4001 }) }) } as const;
+const e = (d: Buffer, o: PublicKey) => ({ data: [d.toString("base64"), "base64"], owner: o.toBase58(), lamports: 1, executable: false, rentEpoch: 0, space: d.length });
+const acct = (key: string) => key === MKT.toBase58() ? e(Buffer.alloc(64), P) : key === LPP.toBase58() ? e(pf(1_000_000_000n), P) : key === RXL.toBase58() || key === RXS.toBase58() ? e(pf(7_000_000n), P) : key === ATA.toBase58() ? (W.noAta ? null : e(tok(100n), TOKEN_PROGRAM_ID)) : key === CFG.toBase58() ? e(Buffer.alloc(8), RC_PROG) : key === DEX.toBase58() ? e(Buffer.alloc(64), P) : null;
+const http = async (_u: unknown, init: { body: string }) => {
+  const q = JSON.parse(init.body), m = q.method as string, ctx = { slot: 1 };
+  const ok = (result: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result }), { status: 200 });
+  const nth = W.seen.get(m) ?? 0; W.seen.set(m, nth + 1); W.seq.push(`${m}#${nth}`);
+  const f = W.fault && W.fault.method === m && W.fault.nth === nth ? W.fault : null;
+  if (m === "sendTransaction") W.sends++;
+  if (m === "simulateTransaction") W.simN++;
+  if (f && (!f.f.structured || m === "sendTransaction")) {
+    W.injected = true;
+    if (m === "sendTransaction" && f.f.fwd) W.forwarded = true;
+    if (f.f.drop) throw new TypeError("fetch failed");
+    return f.f.res!(q.id);
+  }
+  if (m === "getAccountInfo") return ok({ context: ctx, value: acct(q.params[0]) });
+  if (m === "getMultipleAccounts") return ok({ context: ctx, value: q.params[0].map(acct) });
+  if (m === "getGenesisHash") return ok("EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG");
+  if (m === "isBlockhashValid") return ok({ context: ctx, value: true });
+  if (m === "simulateTransaction") {
+    if (f && f.f.structured) { W.injected = true; return ok({ context: ctx, value: { err: { InstructionError: [f.f.structured.at, { Custom: f.f.structured.code }] }, logs: [], unitsConsumed: 1, accounts: null } }); }
+    return ok({ context: ctx, value: { err: null, logs: [], unitsConsumed: 1000, accounts: q.params[1].accounts ? [{ data: [tok(100n + AMT).toString("base64"), "base64"], owner: TOKEN_PROGRAM_ID.toBase58(), lamports: 1, executable: false, rentEpoch: 0 }] : null } });
+  }
+  if (m === "getLatestBlockhash") return ok({ context: ctx, value: { blockhash: bs58.encode(Buffer.alloc(32, 9)), lastValidBlockHeight: 1000 } });
+  if (m === "getBalance") return ok({ context: ctx, value: W.lamports });
+  if (m === "getMinimumBalanceForRentExemption") return ok(2_039_280);
+  if (m === "getRecentPrioritizationFees") return ok([]);
+  if (m === "sendTransaction") { W.forwarded = true; return ok(bs58.encode(Buffer.alloc(64, 3))); }
+  if (m === "getSignatureStatuses") return ok({ context: ctx, value: q.params[0].map(() => (W.forwarded ? { slot: 1, confirmations: 1, err: null, confirmationStatus: "confirmed" } : null)) });
+  return ok(null);
+};
+const mkConn = () => new Connection("http://x/api/rpc", { fetch: http as never, disableRetryOnRateLimit: true, commitment: "confirmed" });
+const sign = async (t: Transaction) => { W.prompts++; t.partialSign(me); return t; };
+const press = async (wallet: object = { signTransaction: sign }, conn0 = mkConn()) => {
+  const conn = dedupeConnection(conn0), deployment = { programs: { percolator: P }, dex: DEX, quoteMint: MINT, markets: {} };
+  const ctx = { conn, lean: { isTransientError: () => true, explainError: () => "named", deployment, client: { vaultAccounts: async () => { const i = await conn.getAccountInfo(DEX, "confirmed"); if (!i) throw new Error("dex: account not found"); return { dex: DEX, mint: MINT, vault: VAULT }; } } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
+  return withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, ...wallet } as never }, { cfgAddress: CFG, src: 0, amount: AMT });
+};
+const reset = (lamports = 1e9) => { __resetLandedForTest(); W.n = 0; W.seq = []; W.fault = null; W.injected = false; W.forwarded = false; W.sends = 0; W.prompts = 0; W.lamports = lamports; W.simN = 0; W.noAta = false; W.seen = new Map(); };
+const f0 = { closed: false, stays: null, held: 0n };
+const text = (r: PressOutcome) => (r.kind === "sent" ? "" : r.text);
+const causes = (t: string) => ({
+  refusal: Object.keys(REFUSALS).some((c) => t.includes(REFUSALS[+c](f0).slice(0, 45))) || /The network refused the withdrawal/.test(t),
+  noSol: t.includes(NO_SOL.slice(0, 40)), decline: /did not approve it/.test(t), notSent: /Nothing was sent/.test(t),
+});
+type Exp = { rc?: boolean; low?: boolean; decline?: boolean };
+/** the oracle: only the fake world's facts, never the mapper's own helpers */
+const judge = (id: string, r: PressOutcome, x: Exp = {}) => {
+  const t = text(r), c = causes(t), why: string[] = [];
+  if (c.refusal && !x.rc) why.push("names a program refusal without a structured custom error on the owning instruction");
+  if (c.noSol && !x.low) why.push("names no-SOL although the wallet's balance is fine");
+  if (c.decline && !x.decline) why.push("blames the wallet without its own decline code");
+  if (c.notSent && W.forwarded) why.push("says nothing was sent although the node accepted the transaction");
+  if (r.kind === "sent" && !W.forwarded) why.push("says sent but the node accepted nothing");
+  if (r.kind !== "sent" && W.forwarded && ((r.kind === "refused") || (r.kind === "failed" && !r.maybeSent))) why.push("says nothing moved although the node accepted the transaction");
+  if (W.prompts > 1) why.push(`wallet asked ${W.prompts} times`);
+  if (W.sends > 1) why.push(`${W.sends} sendTransaction calls`);
+  if (r.kind !== "sent" && !c.refusal && !c.noSol && !c.decline && !/\(ref [A-Z0-9-]+\)/.test(t) && !/Choose an amount|too large|Only the wallet/.test(t)) why.push("no cause proven but also no neutral sentence with a ref");
+  return why.length ? `${id}: ${why.join("; ")} :: ${JSON.stringify(t.slice(0, 160))} (prompts ${W.prompts}, sends ${W.sends}, accepted ${W.forwarded})` : null;
+};
+const bridgeSas = (signer: (t: Transaction) => Promise<Transaction>) => async (tx: Transaction) => {
+  const conn = mkConn(); let signed: Transaction, wire: Uint8Array;
+  try { signed = await signer(tx); wire = signed.serialize(); } catch (err) { throw markNotBroadcast(err); }
+  try { return bs58.decode(await conn.sendRawTransaction(wire)); } catch (err) {
+    if (signed.signature && sendMayHaveBroadcast(err)) return new Uint8Array(signed.signature);
+    if (signed.signature && !sendMayHaveBroadcast(err)) throw markNotBroadcast(err);
+    throw err;
+  }
+};
+beforeEach(() => reset());
+
+describe("control", () => {
+  it("a clean press through the real LeanClient, Connection and sendTx: sent, one prompt, one broadcast; the call sequence is recorded", async () => {
+    const r = await press(); expect(r.kind).toBe("sent"); expect(W.prompts).toBe(1); expect(W.sends).toBe(1); expect(W.seq.length).toBeGreaterThan(8);
+    expect(W.seq.some((s) => s.startsWith("getAccountInfo"))).toBe(true); // the dex read of the plan build goes over the wire
+  });
+});
+
+describe("the table: faults thrown at every call of the press and at the wallet; no unproven cause is ever named", () => {
+  const control = async () => { reset(); const r = await press(); expect(r.kind).toBe("sent"); return [...W.seq]; };
+  for (const lamports of [1e9, 1_500_000]) {
+    it(`balance ${lamports === 1e9 ? "plenty (1 SOL)" : "too low for the USDC account (0.0015 SOL)"}: every fault x every call`, async () => {
+      reset(lamports); const r0 = await press(); const seq = [...W.seq]; const control0 = r0.kind;
+      const bad: string[] = []; let injected = 0, cases = 0;
+      for (const call of [...new Set(seq)]) {
+        const [method, nth] = [call.split("#")[0], Number(call.split("#")[1])];
+        for (const f of FAULTS) {
+          if (f.structured && !((method === "simulateTransaction" && nth === 0 && f.structured.at <= 3) || false)) { if (!(method === "sendTransaction" && f.name.endsWith("-send"))) continue; }
+          if (!f.structured && f.name.startsWith("struct")) { if (method !== "sendTransaction") continue; }
+          reset(lamports); W.fault = { method, nth, f, phase: "other" };
+          const r = await press(); cases++; if (W.injected) injected++;
+          const exp: Exp = { low: lamports < 5_000_000, rc: !!f.structured && f.structured.at === (method === "sendTransaction" ? 4 : 3) || (f.name === "struct-1036@withdraw-send" && method === "sendTransaction") };
+          const v = judge(`${method}#${nth} <- ${f.name}`, r, exp); if (v) bad.push(v);
+        }
+      }
+      expect(control0 === "sent" || lamports < 5_000_000).toBe(true);
+      expect(cases).toBeGreaterThan(100); expect(injected / cases).toBeGreaterThan(0.8);
+      expect(bad, `\n${bad.slice(0, 12).join("\n")}\n(${bad.length} of ${cases})`).toEqual([]);
+    }, 900_000);
+  }
+  it("a program refusal IS named when proven: the node's structured custom error on the RC's instruction, at the test run and at the send; on the USDC-account step it is not", async () => {
+    const f1036 = (name: string) => FAULTS.find((x) => x.name === name)!;
+    for (const [name, method] of [["struct-1036@withdraw-test", "simulateTransaction"], ["struct-1036@withdraw-send", "sendTransaction"]] as const) {
+      reset(); W.fault = { method, nth: 0, f: f1036(name), phase: "other" }; const r = await press();
+      expect(r.kind, name).toBe("refused"); expect(text(r), name).toContain(REFUSALS[1036](f0).slice(0, 45)); expect(W.prompts).toBe(method === "simulateTransaction" ? 0 : 1); expect(W.forwarded).toBe(false);
+    }
+    for (const [name, method] of [["struct-1036@ata-test", "simulateTransaction"], ["struct-1036@ata-send", "sendTransaction"]] as const) {
+      reset(); W.fault = { method, nth: 0, f: f1036(name), phase: "other" }; const r = await press();
+      expect(text(r), name).not.toContain(REFUSALS[1036](f0).slice(0, 45)); expect(text(r), name).toMatch(/\(ref [A-Z]+(-[A-Z]+)?-1036\)/);
+    }
+  });
+  it("the wallet's sign call throws: only its own decline code is named as a decline; every other error is neutral", async () => {
+    for (const [name, mk] of Object.entries(DECLINES)) {
+      reset(); const r = await press({ signTransaction: async () => { W.prompts++; throw mk(); } });
+      const v = judge(`wallet ${name}`, r, { decline: name === "code4001" || name === "wrapped4001" }); expect(v, v ?? "").toBeNull();
+      expect(W.sends).toBe(0); if (name === "code4001" || name === "wrapped4001") expect(text(r)).toMatch(/did not approve it/); else expect(text(r)).not.toMatch(/did not approve/);
+    }
+  });
+  it("a sign-and-send wallet (the mainnet bridge) signs, the node answers 429: neutral, never 'did not sign', never a cause", async () => {
+    reset(); W.fault = { method: "sendTransaction", nth: 0, f: FAULTS[0], phase: "send" }; (W as { seen: Map<string, number> }).seen = new Map();
+    const r = await press({ signTransaction: sign, signAndSendTransaction: bridgeSas(sign) });
+    const v = judge("sas 429", r); expect(v, v ?? "").toBeNull(); expect(text(r)).not.toMatch(/did not sign|did not approve/);
+  });
+  it("sendTx's own balance check (it measured): the no-SOL sentence, before any prompt", async () => {
+    reset(1_000); const r = await press(); expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); expect(W.prompts).toBe(0);
+  });
+  it("N3: the USDC account step fails at the send with 1 SOL in the wallet: neutral, with its ref (not 'code 1', not no-SOL); with too little SOL (measured): the no-SOL sentence", async () => {
+    for (const [lam, expectNoSol] of [[1e9, false], [1_500_000, true]] as const) {
+      reset(lam); W.noAta = expectNoSol; W.fault = { method: "sendTransaction", nth: 0, f: { name: "ata1", res: rpcErr("Transaction simulation failed: Error processing Instruction 3: custom program error: 0x1", -32002, { err: { InstructionError: [3, { Custom: 1 }] }, logs: [] }) }, phase: "send" };
+      const r = await press(); if (expectNoSol) { /* sendTx's own check may stop it first: the sentence is the same */ expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); } else { expect(text(r)).not.toMatch(/code 1\b/); expect(text(r)).not.toContain(NO_SOL.slice(0, 40)); expect(text(r)).toMatch(/\(ref [A-Z0-9-]+\)/); }
+    }
+  });
+  it("N1/R2: the plan-build read (the dex account) hits a 429: neutral, nothing sent, zero prompts", async () => {
+    reset(); await press(); const seq = [...W.seq]; const i = seq.findIndex((s) => s.startsWith("getAccountInfo")); expect(i).toBeGreaterThanOrEqual(0);
+    for (const call of seq.filter((s) => s.startsWith("getAccountInfo"))) { reset(); W.fault = { method: "getAccountInfo", nth: Number(call.split("#")[1]), f: FAULTS[0], phase: "other" }; const r = await press(); expect(judge(`dex ${call}`, r)).toBeNull(); if (r.kind !== "sent") { expect(text(r)).toMatch(/Nothing was sent/); expect(W.prompts).toBe(0); } }
+  });
+  it("N5: with the retry limit and the second-ask guard in place, an expired blockhash at the send that never landed is shown once: one prompt, one broadcast", async () => {
+    reset(); W.fault = { method: "sendTransaction", nth: 0, f: { name: "bhnf", res: rpcErr("Transaction simulation failed: Blockhash not found", -32002, { err: "BlockhashNotFound" }) }, phase: "send" };
+    const r = await press(); expect(r.kind).not.toBe("sent"); expect(W.prompts).toBe(1); expect(W.sends).toBe(1); expect(judge("bhnf", r)).toBeNull();
+  }, 60_000);
+});
