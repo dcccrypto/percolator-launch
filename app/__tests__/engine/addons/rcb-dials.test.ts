@@ -83,7 +83,7 @@ describe("the create form refuses what RC B or Core would refuse, up front", () 
 describe("plain messages for RC refusals 1036 and 1023", () => {
   it("1036: LP withdrawal while holder records are open on an active market", () => {
     const t = plainRcRefusal(1036)!;
-    expect(t).toMatch(/liquidity cannot be withdrawn while traders still have open positions/i); expect(t).toMatch(/\(1036\)$/);
+    expect(t).toMatch(/liquidity cannot be withdrawn, and the risk settings cannot be lowered, while traders still have open positions/i); expect(t).toMatch(/\(1036\)$/);
   });
   it("1023 in a trade stays 'does not reduce'; in set-up / settings it is the settings refusal", () => {
     expect(plainRcRefusal(1023)).toMatch(/does not reduce your position/);
