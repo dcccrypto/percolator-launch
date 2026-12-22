@@ -79,6 +79,9 @@ describe("F-E: all stake receipts", () => {
     hooks.stake = s; (globalThis as never as { __W: PublicKey }).__W = w.owner;
     render(<StakePanel ctx={w.ctx} />);
     expect(screen.getByTestId("stake-receipts-M").querySelectorAll("li")).toHaveLength(2);
+    // copy: a direct stake with a withdrawal wait is not presented as first-loss protected (the others take a loss that happens after a matured request is completed)
+    const note = screen.getByTestId("stake-note-M").textContent!;
+    expect(note).toMatch(/not protected/); expect(note).toMatch(/including before a loss/); expect(note).not.toMatch(/before anyone else/);
     fireEvent.click(screen.getByTestId("stake-receipt-request-M-1"));
     expect(s.requestUnstake).toHaveBeenCalledWith("M", view.user!.receipts[1].receipt);
     expect(screen.getByTestId("stake-receipt-request-M-0")).toBeDisabled(); // the richest receipt (index 0) has the queued request in this fixture

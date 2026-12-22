@@ -103,7 +103,7 @@ Funding is a periodic payment between longs and shorts that pulls the perp price
 - A market has a staleness limit. If the feed is older than that:
   - opens, liquidations and hand-offs are refused. A reduction that nets against an opposite-side position still works; a close that needs the liquidity provider to take over your position does not, and wind-down is then the way out;
   - **anyone** can start a wind-down. Anyone can also start one when the market is in deficit after an unpaid bankruptcy. On launcher markets the protocol owner can halt the price relay, which ages the price and leads to the same wind-down; creators cannot.
-- **Wind-down.** After an exit window (10 to 216,000 slots, set at creation), anyone can close open positions one at a time at the last mark, then resolve the market; winners are paid pro-rata from the market's pot. Your close in a wind-down appears in your history as "closed by wind-down". You then withdraw as normal.
+- **Wind-down.** There is no waiting period: Core (a653dcf) does not use the exit-window field, so as soon as the market is wound down anyone can close open positions one at a time at the last mark, then resolve the market once nothing is open; winners are paid pro-rata from the market's pot. Your close in a wind-down appears in your history as "closed by wind-down". You then withdraw as normal.
 - **If a market is not cranked** within its staleness limit on devnet, a stranger can wind it down and your position is closed against it.
 - On devnet the sponsored BTC feed posts roughly every one to two minutes and each post is already 55 to 83 seconds old when it lands, so the mark moves in steps. Only BTC was fresh in testing; markets on feeds that are hours or days stale cannot trade.
 
