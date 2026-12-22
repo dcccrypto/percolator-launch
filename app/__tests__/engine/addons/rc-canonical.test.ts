@@ -175,6 +175,15 @@ describe("a closed market does not take the whole list down, and its liquidity i
     expect(c.find((x) => x.market.equals(empty))!.holds).toBe(false);
     expect(c.find((x) => x.market.equals(one))!.holds).toBe(true);
   });
+  it("a closed market whose portfolio accounts are not on the network at all holds nothing", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const none = k(); addCfg(P.creator, 2n, { market: none }); addRecord(P.creator, { market: none });
+    const cfgRow = rows.filter((r) => r.owner.equals(P.rc)).at(-1)!;
+    const keys = [104, 464, 504].map((o) => new PublicKey(cfgRow.data.subarray(o, o + 32)).toBase58());
+    rows = rows.filter((r) => !keys.includes(r.key.toBase58()));
+    const items = await readMarketItems(ctx(), null);
+    expect(closedMarketsOf(items).find((x) => x.market.equals(none))!.holds).toBe(false);
+  });
   it("only lamports sent to the closed market's address (system-owned): still closed, the others still listed", async () => {
     addCfg(P.creator, 1n); addRecord(P.creator);
     const gone = k(); addCfg(P.creator, 2n, { market: gone }); addRecord(P.creator, { market: gone });
