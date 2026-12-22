@@ -28,8 +28,8 @@ const data = (extra: Record<string, unknown> = {}) => ({ items: [item()], error:
 describe("adding liquidity is paused until the app can withdraw it", () => {
   it("is on, and the line says what is true for people who already deposited", () => {
     expect(LP_DEPOSIT_PAUSED).toBe(true);
-    expect(LP_DEPOSIT_PAUSED_LINE).toMatch(/already added is still yours/);
-    expect(LP_DEPOSIT_PAUSED_LINE).toMatch(/cannot do that for you yet/);
+    expect(LP_DEPOSIT_PAUSED_LINE).toMatch(/already added stays on chain under the market's LP authority/);
+    expect(LP_DEPOSIT_PAUSED_LINE).toMatch(/this app cannot do for it yet/);
   });
   it("the creator sees the line and no liquidity field, no submit button", () => {
     const enableTrading = vi.fn(async () => {});
