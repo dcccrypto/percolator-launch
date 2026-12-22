@@ -47,7 +47,7 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean }> = 
         Your deposit joins this market&apos;s loss buffer. When Core charges a loss to the buffer, the creator&apos;s share is used first, then yours. That is the order only: you can still lose money. Read the terms below before you deposit.
       </p>
       <h4 className="text-[13px] font-semibold">Terms of this buffer</h4>
-      <ul data-testid={`bt-disclosure-${a}`} className="mb-3 list-disc pl-5 text-[12px]">
+      <ul data-testid={`bt-disclosure-${a}`} className="mb-3 max-h-56 list-disc overflow-y-auto rounded-sm border border-[var(--border)] py-2 pl-7 pr-3 text-[12px]">
         {q.disclosure.map((line, i) => <li key={i} data-testid={`bt-disclosure-line-${a}-${i}`}>{line}</li>)}
       </ul>
       <div className="flex flex-col gap-2">

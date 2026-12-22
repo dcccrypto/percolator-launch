@@ -90,7 +90,7 @@ export default function LeanEarn() {
   const any = !!caps && (caps.earnTranches || caps.bufferTranche || caps.longTailVaultListed) || !!acct.vault;
 
   return (
-    <PageShell testid="lean-earn-page" eyebrow="EARN" title={<><span className="font-normal">Liquidity </span>Provider</>}
+    <PageShell testid="lean-earn-page" eyebrow="EARN" title="Earn"
       subtitle="Put test USDC where it backs trades, and earn fees and spread for the risk. Your money can go down.">
       <Notice testid="lean-earn-notice">
         Reviewed by us, not by an outside auditor. Accepted for the beta, not a formal pass. Nothing here is on mainnet.{" "}
