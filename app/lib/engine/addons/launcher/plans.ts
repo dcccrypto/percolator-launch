@@ -33,7 +33,7 @@ export interface LaunchInputs {
 /** launcher-e2e.ts `params` with a staleness inside CANON_MARK (300..1500 slots) */
 /** Core Layout MAX_OI (POS_SCALE units). */
 export const CORE_MAX_OI = 10_000_000_000_000n;
-export const DEFAULT_LAUNCH = { imBps: 1000n, mmBps: 500n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 50n, maxOi: 10_000_000_000n, maxStaleness: 600n, minMm: 1000n } as const;
+export const DEFAULT_LAUNCH = { imBps: 1000n, mmBps: 500n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 50n, maxOi: 10_000_000_000n, maxStaleness: 1500n, minMm: 1000n } as const; // 1500 slots (about 10 min, the top of the canon range 300-1500): the keeper gets time before anyone can start a wind-down
 /** canonical adapter terms (CANON): source age <= 60 s, confidence in [50, 200] bps */
 /**
  * The launcher's `maxOi` is a BASE-asset quantity in POS_SCALE (1e6) units: Core checks `oi <= maxOi` and derives the market's notional

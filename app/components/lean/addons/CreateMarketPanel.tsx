@@ -27,7 +27,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
   const [klass, setKlass] = useState<0 | 1>(ctx.dep.feedRelay ? 1 : 0); // real funding by default when the deployment has the relay
   const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => { const t = setInterval(() => setNowSecs(Math.floor(Date.now() / 1000)), 1000); return () => clearInterval(t); }, []);
-  const [f, setF] = useState({ im: "10", mm: "5", liq: "0.5", fee: "0.1", move: "0.5", oi: "10000", age: "240", minMm: "0.001" });
+  const [f, setF] = useState({ im: "10", mm: "5", liq: "0.5", fee: "0.1", move: "0.5", oi: "10000", age: "600", minMm: "0.001" });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((o) => ({ ...o, [k]: e.target.value }));
   const defaultSym = useMemo(() => (L.feeds ? freshestFeedSymbol(L.feeds, L.publishTimes, nowSecs) : undefined), [L.feeds, L.publishTimes, nowSecs]);
   const feed = useMemo(() => L.feeds?.find((x) => x.symbol === (feedKey || defaultSym)), [L.feeds, feedKey, defaultSym]);
@@ -84,7 +84,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
           <label>Max price move per update (%)<input data-testid="launcher-move" className={input} inputMode="decimal" value={f.move} onChange={set("move")} /></label>
           <label>Price max age (seconds)<input data-testid="launcher-age" className={input} inputMode="numeric" value={f.age} onChange={set("age")} /></label>
         </div>
-        <p data-testid="launcher-age-note" className="mt-1 text-[12px] text-[var(--text-muted)]">The price relay accepts a price only if the feed was updated less than {RELAY_MAX_FEED_AGE_SECS} seconds ago.{feed && health(feed.symbol).health === "stale" ? " This feed is stale on this network: pick a fresher one." : ""}</p>
+        <p data-testid="launcher-age-note" className="mt-1 text-[12px] text-[var(--text-muted)]">The price relay accepts a price only if the feed was updated less than {RELAY_MAX_FEED_AGE_SECS} seconds ago. If the market's price is older than the max age above (600 seconds, about 10 minutes, unless you change it), anyone can start a wind-down; a longer age gives the price keeper more time.{feed && health(feed.symbol).health === "stale" ? " This feed is stale on this network: pick a fresher one." : ""}</p>
         {L.gate !== undefined && L.gate !== null && <p data-testid="launcher-gate" className="mt-2 text-[13px]">Creation is gated (BetaGate beta){L.gate.permitData && !L.gate.permitData.revoked ? ": this wallet has a permit." : ": a permit is required."}</p>}
         {split && (
           <p data-testid="launcher-split" className="mt-3 text-[13px]">
