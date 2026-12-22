@@ -65,9 +65,11 @@ async function waitStatus(page: Page, id: string, okRe: RegExp, ms = 180_000): P
   throw new Error(`${id}: no result in ${ms / 1000} s (last: "${last}")`);
 }
 /**
- * Press an action button and wait for its status. If the page answers "the network is busy" and NO wallet prompt happened since the
- * press (so nothing was signed or sent), press again, as the message tells a user to. With a prompt in between it only waits: never a double send.
+ * Press an action button and wait for its status. If the page answers "the network is busy" or "price too old, retry after the next price
+ * update" and NO wallet prompt happened since the press (so nothing was signed or sent), press again after a pause, as the message tells a user
+ * to. With a prompt in between it only waits: never a double send.
  */
+const RETRYABLE = /network is busy|price too old|retry after the next price update/i;
 async function pressUntil(page: Page, button: string, status: string, okRe: RegExp, ms = 240_000, tries = 5): Promise<string> {
   for (let i = 1; ; i++) {
     const p0 = signer.txPrompts;
@@ -79,13 +81,13 @@ async function pressUntil(page: Page, button: string, status: string, okRe: RegE
       last = await text(page, status);
       const kind = await page.getByTestId(status).first().getAttribute("data-kind").catch(() => null);
       if (okRe.test(last) && kind !== "error") return last;
-      if (kind === "error" && !/network is busy/i.test(last)) throw new Error(`${status}: ${last}`);
-      if (kind === "error" && signer.txPrompts === p0 && i < tries) break; // busy before any prompt: press again
+      if (kind === "error" && !RETRYABLE.test(last)) throw new Error(`${status}: ${last}`);
+      if (kind === "error" && signer.txPrompts === p0 && i < tries) break; // refused before any prompt: press again
       await sleep(2000);
     }
     if (Date.now() >= end || i >= tries) throw new Error(`${status}: no result after ${i} press(es) (last: "${last}")`);
-    console.log(`${button}: network busy before any wallet prompt, pressing again (${i})`);
-    await sleep(3000);
+    console.log(`${button}: "${last.slice(0, 60)}" before any wallet prompt, pressing again (${i})`);
+    await sleep(RETRYABLE.test(last) && /price/i.test(last) ? 15_000 : 3000);
   }
 }
 async function retry<T>(f: () => Promise<T>, n = 6): Promise<T> { let e: unknown; for (let i = 0; i < n; i++) { try { return await f(); } catch (x) { e = x; await sleep(2000 * (i + 1)); } } throw e; }
@@ -200,15 +202,13 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     await page.getByTestId("lean-size-pct-10").click({ timeout: 60_000 }).catch(async () => { await page.getByTestId("lean-size-input").fill("0.002"); });
     await expect(page.getByTestId("lean-open-submit")).toBeEnabled({ timeout: 60_000 });
     const size = await page.getByTestId("lean-size-input").inputValue();
-    await page.getByTestId("lean-open-submit").click();
-    await waitStatus(page, "lean-trade-status", /buy: done/);
+    await pressUntil(page, "lean-open-submit", "lean-trade-status", /buy: done/, 180_000, 8);
     await expect(page.getByTestId("lean-my-position")).toHaveText(/long/, { timeout: 120_000 });
     return `long ${size}; position ${await text(page, "lean-my-position")}; equity ${await text(page, "lean-equity")}`;
   });
 
   await step(page, "close the position", async () => {
-    await page.getByTestId("lean-close-position").click();
-    await waitStatus(page, "lean-trade-status", /close position: done/);
+    await pressUntil(page, "lean-close-position", "lean-trade-status", /close position: done/, 180_000, 8);
     await expect(page.getByTestId("lean-my-position")).toHaveText("–", { timeout: 120_000 });
     return `closed; equity ${await text(page, "lean-equity")}`;
   });
