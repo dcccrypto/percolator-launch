@@ -146,7 +146,8 @@ describe("one press: fresh read, the SAME transaction simulated and sent", () =>
   });
   it("zero and too-large amounts are refused before any read of the network is used for a test run", async () => {
     expect(await press(0, 0n)).toMatchObject({ kind: "refused" });
-    expect(await press(0, 2n ** 64n)).toMatchObject({ kind: "refused" });
+    expect(await press(0, 2n ** 64n)).toEqual({ kind: "refused", code: null, text: "That amount is too large." });
+    expect(await press(0, 0n)).toEqual({ kind: "refused", code: null, text: "Choose an amount above zero." });
     expect(sim).not.toHaveBeenCalled();
   });
   it("a wallet with no USDC account yet: the plan creates it, the test run judges from 0", async () => {
