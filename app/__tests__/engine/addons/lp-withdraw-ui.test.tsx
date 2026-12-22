@@ -254,4 +254,12 @@ describe("Your liquidity panel", () => {
     expect(screen.getByTestId(`lpw-done-${id}`).textContent).toMatch(/not the same change/);
     expect(screen.getByTestId(`lpw-done-${id}`).textContent).not.toMatch(/your wallet received/);
   });
+  it("pre-council P6: source and amount are locked while a withdrawal is being sent (busy), so a result line cannot land under another source", async () => {
+    m.read.mockResolvedValue(state());
+    render(<SWRConfig value={{ provider: () => new Map() }}><LiquidityWithdrawPanel ctx={ctx} item={item} wallet={wallet} busy={true} onWithdraw={vi.fn() as never} /></SWRConfig>);
+    fireEvent.click(screen.getByTestId(`lpw-toggle-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-amount-${id}`));
+    expect(screen.getByTestId(`lpw-src-${id}`)).toBeDisabled();
+    expect(screen.getByTestId(`lpw-amount-${id}`)).toBeDisabled();
+  });
 });

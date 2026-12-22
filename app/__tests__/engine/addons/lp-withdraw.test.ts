@@ -171,7 +171,7 @@ describe("flow", () => {
 
 describe("plain words", () => {
   it("names the lock, the stress limit, the receiver gate and the authority; unknown codes keep their number", () => {
-    expect(plainWithdrawRefusal(1036)).toMatch(/Traders still hold open positions/);
+    expect(plainWithdrawRefusal(1036)).toMatch(/still hold this liquidity on this active market/);
     expect(plainWithdrawRefusal(1029)).toMatch(/cover for its open positions/);
     expect(plainWithdrawRefusal(1037)).toMatch(/settlement account/);
     expect(plainWithdrawRefusal(1028)).toMatch(/LP authority/);
@@ -318,5 +318,40 @@ describe("council r2 fixes (ui-lp-withdraw-1222)", () => {
   it("r2-F6: the lock line does not say it frees when traders close without saying leftover records hold it", () => {
     const t = lockLine({ locked: true, staleRecords: false, recordsOpen: 5n, status: STATUS.ACTIVE, statusName: "Active" });
     expect(t).toMatch(/close and their records are cleared/); expect(t).toMatch(/record left behind by a finished position keeps it held until someone clears it/); expect(t).toMatch(/cannot clear records yet/);
+  });
+});
+
+describe("pre-council review fixes (ui-lp-withdraw-1222, independent Opus review at ba6b1ce8)", () => {
+  const base = { owner, cfgAddress: CFG, src: 0 as const, destBefore: 0n };
+  const accept = (a: bigint) => ({ ok: true as const, amount: a, receives: a, unitsConsumed: 1 });
+  const refuse = (a: bigint, code: number) => ({ ok: false as const, amount: a, code, text: `no ${code}`, rpcFailed: false });
+  it("P2: a proposal below the balance that is accepted at once is NOT exact (nothing above it was simulated); the whole balance accepted is", async () => {
+    const c = vi.fn(async (_c: unknown, a: { amount: bigint }) => accept(a.amount));
+    const below = await findMaxWithdraw(ctx, { ...base, proposed: 600n, ceiling: 1000n }, { check: c as never });
+    expect(below.sims).toBe(1); expect(below.exact).toBe(false); expect(below.best && below.best.ok && below.best.amount).toBe(600n);
+    const whole = await findMaxWithdraw(ctx, { ...base, proposed: 1000n, ceiling: 1000n }, { check: c as never });
+    expect(whole.exact).toBe(true);
+    // converged below the balance: the next atom up was refused
+    const lim = vi.fn(async (_c: unknown, a: { amount: bigint }) => (a.amount <= 3n ? accept(a.amount) : refuse(a.amount, 1029)));
+    const conv = await findMaxWithdraw(ctx, { ...base, proposed: 5n, ceiling: 5n }, { check: lim as never });
+    expect(conv.exact).toBe(true); expect(conv.best && conv.best.ok && conv.best.amount).toBe(3n);
+  });
+  it("P3: a refusal that is not about the amount (a lock that appeared mid-search) wins over an earlier accept: nothing is offered", async () => {
+    const seq = [refuse(1000n, 1029), accept(500n), refuse(750n, 1036)]; let i = 0;
+    const c = vi.fn(async () => seq[i++] as never);
+    const r = await findMaxWithdraw(ctx, { ...base, proposed: 1000n }, { check: c as never });
+    expect(r.best).toBeNull(); expect(r.last && !r.last.ok && r.last.code).toBe(1036); expect(r.exact).toBe(false); expect(r.sims).toBe(3);
+  });
+  it("P4: the 1036 sentence is true with and without traders (it names records left behind)", () => {
+    expect(plainWithdrawRefusal(1036)).toMatch(/records left behind by finished ones/);
+  });
+  it("P6: a no-SOL error at the send (not an EngineRefusal) is the SOL sentence; a wallet rejection is untouched", async () => {
+    book = { legs: [] };
+    const check = vi.fn(async () => ({ ok: true as const, amount: 100n, receives: 100n, unitsConsumed: 1 }));
+    const run = (err: unknown) => lpWithdrawFlow({ ctx, wallet: { publicKey: owner }, sender: vi.fn(async () => { throw err; }), sleep: async () => {} } as unknown as AddonFlowDeps, { cfgAddress: CFG, src: 0, amount: 100n }, { check: check as never, balance: async () => 50n }).catch((x) => x);
+    const a = await run(new Error("Attempt to debit an account but found no record of a prior credit."));
+    expect(a).toBeInstanceOf(WithdrawRefusal); expect(a.message).toBe(NEEDS_SOL);
+    const b = await run(new Error("User rejected the request"));
+    expect(b).not.toBeInstanceOf(WithdrawRefusal);
   });
 });

@@ -159,4 +159,12 @@ describe("a closed market does not take the whole list down (ui-lp-withdraw-1222
     expect(items.some((i) => i.address.equals(gone))).toBe(false);
     expect(items.find((i) => i.address.equals(W.market))!.riskCfg).not.toBeNull();
   });
+  it("pre-council P1: anyone can send lamports to a closed market's address; it then exists (system-owned, empty): still left out, the others still listed", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const gone = k(); addCfg(P.creator, 2n, { market: gone }); addRecord(P.creator, { market: gone });
+    rows.push({ key: gone, owner: PublicKey.default, data: Buffer.alloc(0) });
+    const items = await readMarketItems(ctx(), null);
+    expect(items.some((i) => i.address.equals(W.market))).toBe(true);
+    expect(items.some((i) => i.address.equals(gone))).toBe(false);
+  });
 });

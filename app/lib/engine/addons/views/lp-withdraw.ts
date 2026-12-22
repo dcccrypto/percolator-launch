@@ -126,7 +126,7 @@ export async function planLpWithdraw(ctx: AddonsContext, a: { owner: PublicKey; 
 
 // ------------------------------------------------------------------ refusals in plain words
 export const LP_WITHDRAW_REFUSAL: Record<number, string> = {
-  1036: "Traders still hold open positions on this active market, so this liquidity cannot be withdrawn yet. There is no time limit: it frees when they close, when their finished positions are cleared, or when the market winds down.",
+  1036: "Open positions, or records left behind by finished ones, still hold this liquidity on this active market, so it cannot be withdrawn yet. There is no time limit: it frees when they close and their records are cleared, or when the market winds down (an old price lets anyone start that). The two settlement accounts are not held back this way.",
   1029: "The market has to keep part of this liquidity as cover for its open positions, so that much cannot leave. Take less, or wait until positions close.",
   1037: "A settlement account has to keep enough to settle the positions that depend on it, so that much cannot leave. Take less.",
   1028: "Only the market's LP authority wallet can withdraw this liquidity.",
@@ -217,25 +217,27 @@ export const MAX_SIMS = 8;
  * (with what it pays out), or the last refusal. `proposed` = 0 or less -> nothing to try.
  */
 export async function findMaxWithdraw(
-  ctx: AddonsContext, a: { owner: PublicKey; cfgAddress: PublicKey; src: LpSource; proposed: bigint; destBefore: bigint },
+  ctx: AddonsContext, a: { owner: PublicKey; cfgAddress: PublicKey; src: LpSource; proposed: bigint; destBefore: bigint; /** the whole balance: what "exact" is measured against (default: the proposal) */ ceiling?: bigint },
   io: { check?: typeof checkWithdraw } = {},
 ): Promise<{ best: WithdrawCheck | null; last: WithdrawCheck | null; sims: number; exact: boolean }> {
   const check = io.check ?? checkWithdraw;
   if (a.proposed <= 0n) return { best: null, last: null, sims: 0, exact: false };
   let sims = 0, best: WithdrawCheck | null = null, last: WithdrawCheck | null = null;
-  let lo = 0n, hi = a.proposed, probe = a.proposed;
+  let lo = 0n, hi = a.proposed, probe = a.proposed, refusedMin: bigint | null = null;
+  const ceiling = a.ceiling ?? a.proposed;
   while (sims < MAX_SIMS && probe > lo) {
     const r = await check(ctx, { ...a, amount: probe });
     sims++; last = r;
     if (r.ok) { best = r; lo = probe; if (probe === hi) break; } else {
-      if (r.rpcFailed || r.code === null || !AMOUNT_DEPENDENT.has(r.code)) break; // only a limit that depends on the amount is worth stepping down for; a lock, a wrong wallet, an old price, no SOL are not
+      if (r.rpcFailed || r.code === null || !AMOUNT_DEPENDENT.has(r.code)) { best = null; break; } // not a limit a smaller amount fixes (a lock, a wrong wallet, an old price, no SOL, a failed request): the state is not what an earlier accept saw, so nothing earlier is offered
+      refusedMin = refusedMin === null || probe < refusedMin ? probe : refusedMin;
       hi = probe - 1n;
     }
     if (lo >= hi) break;
     probe = (lo + hi + 1n) / 2n;
   }
-  // exact: the search closed in on one amount (the next atom up was refused, or the proposal itself was accepted); otherwise it ran out of simulations with a gap left
-  return { best, last, sims, exact: best !== null && lo >= hi };
+  // exact: nothing more can be taken: the whole balance was accepted, or the next atom above the best was refused. A proposal below the balance that is accepted on the first try is NOT exact (nothing above it was ever simulated).
+  return { best, last, sims, exact: best !== null && best.ok && (best.amount === ceiling || (refusedMin !== null && refusedMin === best.amount + 1n)) };
 }
 
 /** the amount to try first for `src`: the whole balance when nothing can hold it back, otherwise the client model's headroom (never more than the balance) */
@@ -289,10 +291,14 @@ export async function lpWithdrawFlow(
   if (!c.ok) throw new WithdrawRefusal(c.code, c.text);
   let signature: string;
   try {
-    ({ signature } = await runPlan(d, `Withdrawing ${formatUnits(a.amount, 6, 2)} USDC…`, () => planLpWithdraw(ctx, { owner, cfgAddress: a.cfgAddress, src: a.src, amount: a.amount })));
+    ({ signature } = await runPlan(d, `Withdrawing ${formatUnits(a.amount, 6, 6)} USDC…`, () => planLpWithdraw(ctx, { owner, cfgAddress: a.cfgAddress, src: a.src, amount: a.amount })));
   } catch (e) {
     // a refusal that first shows up at the send (a trader opened after the check, the re-simulation, no SOL) is said in the same plain words as the check
-    if (e instanceof WithdrawRefusal || !(e instanceof EngineRefusal)) throw e;
+    if (e instanceof WithdrawRefusal) throw e;
+    if (!(e instanceof EngineRefusal)) {
+      if (/insufficient (funds|lamports)|no record of a prior credit|InsufficientFunds/i.test(e instanceof Error ? e.message : String(e))) throw new WithdrawRefusal(null, NEEDS_SOL, e);
+      throw e; // a wallet rejection or a failed request is not ours to reword (the send may even have landed)
+    }
     const code = e.code ?? errorCodeOf(e);
     if (code !== null && LP_WITHDRAW_REFUSAL[code]) throw new WithdrawRefusal(code, plainWithdrawRefusal(code), e);
     throw new WithdrawRefusal(code, code === null ? `${NEEDS_SOL_OR_REFUSED} Nothing was withdrawn.` : `The network refused the withdrawal (${code}). Nothing was withdrawn.`, e);

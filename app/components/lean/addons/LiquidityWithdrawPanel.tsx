@@ -70,7 +70,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, item, wal
       await swr.mutate(fresh, { revalidate: false });
       const fbook = fresh.books.find((b) => b.src === src);
       const parsed = await readParsedBooks(ctx, fresh);
-      const f = await findMaxWithdraw(ctx, { owner: wallet, cfgAddress, src, proposed: proposeMax(ctx, fresh, src, parsed), destBefore: await readDestBalance(ctx, wallet) });
+      const f = await findMaxWithdraw(ctx, { owner: wallet, cfgAddress, src, proposed: proposeMax(ctx, fresh, src, parsed), ceiling: fbook?.capital, destBefore: await readDestBalance(ctx, wallet) });
       if (my !== seq.current) return;
       const whole = !!f.best && f.best.ok && f.best.amount === (fbook?.capital ?? -1n);
       if (f.best && f.best.ok) {
@@ -116,12 +116,12 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, item, wal
           <p data-testid={`lpw-lock-${id}`} data-locked={st.locked ? "1" : "0"} className="text-[12px] text-[var(--text-secondary)]">{lockLine(st)}</p>
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-[12px]">From
-              <select data-testid={`lpw-src-${id}`} className={`${field} w-56`} disabled={working} value={src} onChange={(e) => { setSrc(Number(e.target.value) as LpSource); reset(); }}>
+              <select data-testid={`lpw-src-${id}`} className={`${field} w-56`} disabled={working || busy} value={src} onChange={(e) => { setSrc(Number(e.target.value) as LpSource); reset(); }}>
                 {st.books.map((b) => <option key={b.src} value={b.src}>{bookLabel(b.src)}</option>)}
               </select>
             </label>
             <label className="text-[12px]">Amount (USDC)
-              <input data-testid={`lpw-amount-${id}`} className={field} inputMode="decimal" disabled={working} value={text} onChange={(e) => { setText(e.target.value); reset(); }} placeholder="0.00" />
+              <input data-testid={`lpw-amount-${id}`} className={field} inputMode="decimal" disabled={working || busy} value={text} onChange={(e) => { setText(e.target.value); reset(); }} placeholder="0.00" />
             </label>
             <button data-testid={`lpw-max-${id}`} className={btn} disabled={busy || working || !book || book.capital === 0n} onClick={() => void doMax()}>Most I can take out</button>
             <button data-testid={`lpw-check-${id}`} className={btn} disabled={busy || working || !amount || amount <= 0n} onClick={() => void doCheck()}>Check</button>

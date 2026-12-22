@@ -58,7 +58,7 @@ export class MarketGone extends Error { constructor(readonly market: PublicKey) 
 
 export async function readFundingInput(ctx: AddonsContext, market: PublicKey, known?: { address: PublicKey; cfg: RelayCfg } | null): Promise<{ relay: RelayCfg | null; relayAddress: PublicKey | null; market: FundingMarket; nowSlot: bigint }> {
   const [info, found, slot] = await Promise.all([ctx.conn.getAccountInfo(market, "confirmed"), known === undefined ? discoverRelayCfg(ctx, market) : Promise.resolve(known), ctx.conn.getSlot("confirmed")]);
-  if (!info) throw new MarketGone(market);
+  if (!info || !info.owner.equals(ctx.lean.deployment.programs.percolator)) throw new MarketGone(market); // gone, or only lamports sent to its address
   const data = bytes(info, "market"), m = parseMarket(data);
   return {
     relay: found?.cfg ?? null, relayAddress: found?.address ?? null, nowSlot: BigInt(slot),
