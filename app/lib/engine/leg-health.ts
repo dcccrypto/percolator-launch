@@ -21,6 +21,12 @@
  * (the exact-integer boundary of that rule, found by search on the SDK's own predicate), (c) the account figure, (d) the "one leg at risk while the account
  * looks fine" test, (e) an order projection for the preview. `__tests__/engine/leg-health.test.ts` checks it against bytes dumped from the real program.
  *
+ * POOLS ARE TAKEN AS THEY ARE. A winner's gain is paid into free capital only if the market's realizedPool covers all unpaid winners (realizedPool >= totalPosPnl,
+ * Kernels.lean realizeWinnerPnl). The pool is filled when the OTHER side's losses are settled, and the program does not make anyone settle them before it accepts
+ * a Liquidate. So a price scenario is evaluated with the pools as they are now: "if nobody settles the counterparties first". That is the worst case and what
+ * Toly #265 exploits; a keeper that settles the losing legs first would pay the winners (the best case, not guaranteed). The golden joint boundaries were
+ * produced the same way (golden_leg_health.rs.txt: no counterparty refresh in a joint probe).
+ *
  * WHAT IS ASSUMED (said in the UI): funding does not accrue; for the "alone" price every other market stays where it is; the price moves in one step
  * (the program clamps each oracle step, but the K it adds sums to the same value unless a side was ADL-reduced, where it can differ by rounding).
  */

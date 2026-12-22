@@ -1,0 +1,576 @@
+//! Golden cases for per-leg liquidation health, produced by running the REAL release
+//! percolator.so (certified a653dcf) in LiteSVM. Writes `<repo_root>/out/golden.json`.
+//! Child of `boring_tests` so it can use `BoringEnv`, `Trader`, ...
+
+use super::*;
+use sha2::{Digest, Sha256};
+use solana_instruction_error::InstructionError;
+use solana_transaction_error::TransactionError;
+use std::fmt::Write as _;
+
+const MAX_PRICE: u64 = 1_000_000_000_000;
+
+#[derive(Clone, Copy)]
+enum Kind {
+    /// victim long 2 MB + short 2 ME; prices 100 -> px; attacker self-trades / LP refresh switches.
+    Hedged { px: u64, attacker: bool, protect: bool, front: bool },
+    Single { long: bool, px: u64 },
+    Preview,
+    /// short leg on a side reduced by ADL (oi < rawBasis) after a buffer-covered bankrupt long liquidation
+    Adl,
+}
+
+#[derive(Clone, Copy)]
+struct Spec {
+    name: &'static str,
+    story: &'static str,
+    kind: Kind,
+    /// index into `markets` (victim's leg markets) of the target leg
+    ti: usize,
+    expect_ok: bool,
+}
+
+struct Scn {
+    e: BoringEnv,
+    liq: Trader,
+    victim: Trader,
+    others: Vec<Trader>,
+    /// (market, index into others) refreshed before the victim's refresh on that market
+    extras: Vec<(Address, usize)>,
+    /// markets the victim has (or will have) legs on, in dump order
+    markets: Vec<Address>,
+    prepped_for: Address,
+}
+
+#[derive(Clone, Debug)]
+struct Res {
+    ok: bool,
+    err: Option<u32>,
+    raw: String,
+}
+
+fn elf() -> Vec<u8> {
+    std::fs::read(crate::repo_root().join("build").join("percolator.so")).expect("build/percolator.so")
+}
+
+fn mk(e: &mut BoringEnv, front: Option<u16>) -> Address {
+    e.create_market_with_ins_auth(100 * POS_SCALE, 50, 500, 250, 50, 0, 100, front, None)
+}
+
+fn build(spec: &Spec) -> Scn {
+    crate::det_reset();
+    let mut e = BoringEnv::new(&elf());
+    match spec.kind {
+        Kind::Hedged { px, attacker, protect, front } => {
+            let f = if front { Some(5000) } else { None };
+            let mb = mk(&mut e, f);
+            let me = mk(&mut e, f);
+            let mj = mk(&mut e, f);
+            let lp = e.create_trader(20_000 * POS_SCALE, 20_000 * POS_SCALE);
+            let victim = e.create_trader(25 * POS_SCALE, 25 * POS_SCALE);
+            let victim2 = e.create_trader(25 * POS_SCALE, 25 * POS_SCALE);
+            let atk_win = e.create_trader(10_000 * POS_SCALE, 10_000 * POS_SCALE);
+            let atk_lose = e.create_trader(10_000 * POS_SCALE, 10_000 * POS_SCALE);
+            let liq = e.create_trader(5_000 * POS_SCALE, 5_000 * POS_SCALE);
+            e.trade(mb, &victim, &lp, 0, 2 * POS_SCALE);
+            e.trade(me, &lp, &victim, 0, 2 * POS_SCALE);
+            e.trade(mb, &victim2, &lp, 0, 2 * POS_SCALE);
+            e.trade(mj, &lp, &victim2, 0, 2 * POS_SCALE);
+            if attacker {
+                e.trade(me, &atk_lose, &atk_win, 0, 100 * POS_SCALE);
+                e.trade(mj, &atk_lose, &atk_win, 0, 100 * POS_SCALE);
+            }
+            e.update_oracle(mb, px * POS_SCALE, 0, 0);
+            e.update_oracle(me, px * POS_SCALE, 0, 0);
+            e.update_oracle(mj, px * POS_SCALE, 0, 0);
+            e.touch_oracle(mb);
+            e.touch_oracle(me);
+            let mut others = Vec::new();
+            let mut extras = Vec::new();
+            if attacker {
+                e.refresh(me, &atk_win);
+                others.push(atk_win);
+                extras.push((me, others.len() - 1));
+            }
+            if protect {
+                e.refresh(me, &lp);
+                others.push(lp);
+                extras.push((me, others.len() - 1));
+            }
+            e.refresh(me, &victim);
+            Scn { e, liq, victim, others, extras, markets: vec![mb, me], prepped_for: mb }
+        }
+        Kind::Single { long, px } => {
+            let mb = mk(&mut e, Some(5000));
+            let lp = e.create_trader(20_000 * POS_SCALE, 20_000 * POS_SCALE);
+            let victim = e.create_trader(25 * POS_SCALE, 25 * POS_SCALE);
+            let liq = e.create_trader(5_000 * POS_SCALE, 5_000 * POS_SCALE);
+            if long {
+                e.trade(mb, &victim, &lp, 0, 2 * POS_SCALE);
+            } else {
+                e.trade(mb, &lp, &victim, 0, 2 * POS_SCALE);
+            }
+            e.update_oracle(mb, px * POS_SCALE, 0, 0);
+            Scn { e, liq, victim, others: vec![lp], extras: vec![], markets: vec![mb], prepped_for: mb }
+        }
+        Kind::Adl => {
+            let mb = mk(&mut e, Some(5000));
+            e.deposit_buffer(mb, 500 * POS_SCALE);
+            let keep_tok = create_tok_acc(&mut e.svm, &e.mint, &e.payer.pubkey(), 0);
+            let lp = e.create_trader(20_000 * POS_SCALE, 20_000 * POS_SCALE);
+            let lp2 = e.create_trader(20_000 * POS_SCALE, 20_000 * POS_SCALE);
+            let small_long = e.create_trader(12 * POS_SCALE, 12 * POS_SCALE);
+            let victim = e.create_trader(25 * POS_SCALE, 25 * POS_SCALE);
+            let liq = e.create_trader(5_000 * POS_SCALE, 5_000 * POS_SCALE);
+            e.trade(mb, &small_long, &lp, 0, 2 * POS_SCALE);
+            e.trade(mb, &lp2, &victim, 0, 4 * POS_SCALE);
+            e.update_oracle(mb, 80 * POS_SCALE, 0, 0);
+            let ix = ix_liquidate(e.prog_id, e.dex, mb, small_long.pfl, keep_tok, e.mint, e.dex_vault, TOKEN_PROGRAM_ID);
+            let payer = e.payer.insecure_clone();
+            try_send(&mut e, ix, &[&payer]).expect("mode-0 bankrupt liquidation of small_long");
+            assert!(read_u64(&e.svm, &mb, MKT_OI_SHORT) < read_u64(&e.svm, &mb, MKT_RAW_BASIS_SHORT), "ADL must reduce the short side");
+            e.update_oracle(mb, 103 * POS_SCALE, 0, 0);
+            Scn { e, liq, victim, others: vec![lp, lp2, small_long], extras: vec![], markets: vec![mb], prepped_for: mb }
+        }
+        Kind::Preview => {
+            let mb = mk(&mut e, Some(5000));
+            let me = mk(&mut e, Some(5000));
+            let lp = e.create_trader(20_000 * POS_SCALE, 20_000 * POS_SCALE);
+            let victim = e.create_trader(25 * POS_SCALE, 25 * POS_SCALE);
+            let liq = e.create_trader(5_000 * POS_SCALE, 5_000 * POS_SCALE);
+            e.trade(mb, &victim, &lp, 0, 2 * POS_SCALE);
+            e.update_oracle(mb, 98 * POS_SCALE, 0, 0);
+            e.touch_oracle(me);
+            Scn { e, liq, victim, others: vec![lp], extras: vec![], markets: vec![mb, me], prepped_for: mb }
+        }
+    }
+}
+
+fn try_send(e: &mut BoringEnv, ix: Instruction, signers: &[&Keypair]) -> Result<(), Res> {
+    e.svm.expire_blockhash();
+    let tx = Transaction::new_signed_with_payer(&[ix], Some(&e.payer.pubkey()), signers, e.svm.latest_blockhash());
+    match e.svm.send_transaction(tx) {
+        Ok(_) => Ok(()),
+        Err(f) => {
+            let code = match &f.err {
+                TransactionError::InstructionError(_, InstructionError::Custom(c)) => Some(*c),
+                _ => None,
+            };
+            Err(Res { ok: false, err: code, raw: format!("{:?}", f.err) })
+        }
+    }
+}
+
+fn mark(s: &Scn, m: Address) -> u64 {
+    read_u64(&s.e.svm, &m, MKT_MARK_PRICE)
+}
+
+/// Refresh the victim's legs on every market except `target` (extras first), as the liquidation tx needs.
+fn prep(s: &mut Scn, target: Address) -> Result<(), Res> {
+    prep_x(s, target, false)
+}
+
+/// `skip_extras`: do NOT refresh the other traders (the LP / attackers) before the victim: nobody settles the counterparties first.
+fn prep_x(s: &mut Scn, target: Address, skip_extras: bool) -> Result<(), Res> {
+    let sibs: Vec<Address> = s.markets.iter().copied().filter(|m| *m != target).collect();
+    for m in sibs {
+        // only markets where the victim actually has an open leg
+        if !open_leg_markets_for_pfl(&s.e.svm, &s.victim.pfl, &[]).contains(&m) {
+            continue;
+        }
+        let ex: Vec<usize> = if skip_extras { vec![] } else { s.extras.iter().filter(|(mm, _)| *mm == m).map(|(_, i)| *i).collect() };
+        for i in ex {
+            let ix = ix_refresh_leg(s.e.prog_id, s.e.dex, m, s.others[i].pfl, false);
+            let payer = s.e.payer.insecure_clone();
+            try_send(&mut s.e, ix, &[&payer])?;
+        }
+        let ix = ix_refresh_leg(s.e.prog_id, s.e.dex, m, s.victim.pfl, false);
+        let payer = s.e.payer.insecure_clone();
+        try_send(&mut s.e, ix, &[&payer])?;
+    }
+    s.prepped_for = target;
+    Ok(())
+}
+
+fn liquidate(s: &mut Scn, target: Address) -> Res {
+    let sibs = open_leg_markets_for_pfl(&s.e.svm, &s.victim.pfl, &[target]);
+    let ix = with_trailing_markets(
+        ix_liquidate_ext(
+            s.e.prog_id, s.e.dex, target, s.victim.pfl, s.liq.tok, s.e.mint, s.e.dex_vault, TOKEN_PROGRAM_ID,
+            1, 0, Some((s.liq.pfl, s.liq.kp.pubkey())),
+        ),
+        &sibs,
+    );
+    let payer = s.e.payer.insecure_clone();
+    let lk = s.liq.kp.insecure_clone();
+    match try_send(&mut s.e, ix, &[&payer, &lk]) {
+        Ok(()) => Res { ok: true, err: None, raw: "ok".into() },
+        Err(r) => r,
+    }
+}
+
+/// Same stepping as `BoringEnv::update_oracle` (clamped per update) but returns the failure instead of panicking.
+fn move_oracle(e: &mut BoringEnv, mkt: Address, target_price: u64) -> Result<(), Res> {
+    let max_move_bps = read_u64(&e.svm, &mkt, MKT_MAX_MOVE_BPS);
+    let mut cur_price = read_u64(&e.svm, &mkt, MKT_MARK_PRICE);
+    loop {
+        let last_sl = read_u64(&e.svm, &mkt, MKT_LAST_ORACLE_SLOT);
+        let next_sl = e.slot + 1;
+        let eff_bps = if next_sl == last_sl + 1 && max_move_bps > 1 { max_move_bps / 2 } else { max_move_bps };
+        let max_allowed = ((cur_price as u128 * eff_bps as u128) / 10_000u128) as u64;
+        let diff = cur_price.abs_diff(target_price);
+        let last = diff <= max_allowed;
+        let next_p = if last {
+            target_price
+        } else {
+            let step = max_allowed.max(1);
+            if target_price >= cur_price { cur_price + step } else { cur_price - step }
+        };
+        e.advance_slot(1);
+        let ix = ix_update_oracle(e.prog_id, mkt, e.oracle.pubkey(), next_p, 0, 0);
+        let payer = e.payer.insecure_clone();
+        let orc = e.oracle.insecure_clone();
+        try_send(e, ix, &[&payer, &orc])?;
+        if last {
+            return Ok(());
+        }
+        cur_price = next_p;
+    }
+}
+
+/// Probe: from the dump state, move only the target market's oracle to `p`, refresh siblings, liquidate.
+fn probe(spec: &Spec, p: u64) -> Res {
+    probe_j(spec, p, false)
+}
+
+/// `joint`: every OTHER market the victim has a leg on moves by the same ratio p / (target's dumped mark) (floor), after the target.
+fn probe_j(spec: &Spec, p: u64, joint: bool) -> Res {
+    let mut s = build(spec);
+    let target = s.markets[spec.ti];
+    let orig_t = mark(&s, target);
+    let others: Vec<(Address, u64)> = s.markets.iter().copied().filter(|m| *m != target).map(|m| (m, mark(&s, m))).collect();
+    if let Err(r) = move_oracle(&mut s.e, target, p) {
+        if std::env::var("GOLDEN_TRACE").is_ok() { eprintln!("  probe {} p={p}: oracle unreachable {:?}", spec.name, r); }
+        return r;
+    }
+    if joint {
+        for (m, om) in &others {
+            let q = ((*om as u128 * p as u128) / orig_t as u128) as u64;
+            if let Err(r) = move_oracle(&mut s.e, *m, q.max(1).min(MAX_PRICE)) {
+                return r;
+            }
+        }
+    }
+    s.e.touch_oracle(target);
+    let sibs: Vec<Address> = s.markets.iter().copied().filter(|m| *m != target).collect();
+    for m in sibs {
+        s.e.touch_oracle(m);
+    }
+    if let Err(r) = prep_x(&mut s, target, joint) {
+        return r;
+    }
+    let r = liquidate(&mut s, target);
+    if std::env::var("GOLDEN_TRACE").is_ok() { eprintln!("  probe {} p={p} joint={joint}: {:?}", spec.name, r); }
+    r
+}
+
+/// Next price from `p`: 0.5% per step for the first 120 steps, then accelerating 15% per step.
+fn step_price(p: u64, k: u32, down: bool) -> u64 {
+    let permille: u128 = if k < 120 { 5 } else { (5.0f64 * 1.15f64.powi((k - 120).min(60) as i32)) as u128 };
+    if down {
+        let q = (p as u128 * 1000 / (1000 + permille)) as u64;
+        q.min(p.saturating_sub(1)).max(1)
+    } else {
+        let q = (p as u128 * (1000 + permille) / 1000) as u64;
+        q.max(p + 1).min(MAX_PRICE)
+    }
+}
+
+/// Bisect between `inn` (predicate true) and `out` (false) to the adjacent pair; returns the `inn` side.
+fn bisect(inside: &dyn Fn(u64) -> bool, mut inn: u64, mut out: u64) -> u64 {
+    while inn.abs_diff(out) > 1 {
+        let mid = inn / 2 + out / 2 + (inn % 2 + out % 2) / 2;
+        if inside(mid) {
+            inn = mid;
+        } else {
+            out = mid;
+        }
+    }
+    inn
+}
+
+/// Returns (boundary, far edge of the landing window). `long`: landing prices are <= boundary
+/// (lower prices also land until the leg becomes bankrupt and mode 1 stops landing: the far edge).
+fn boundary(spec: &Spec, long: bool) -> (Option<u64>, Option<u64>) {
+    boundary_j(spec, long, false)
+}
+
+fn boundary_j(spec: &Spec, long: bool, joint: bool) -> (Option<u64>, Option<u64>) {
+    let orig = {
+        let s = build(spec);
+        mark(&s, s.markets[spec.ti])
+    };
+    let inside = |p: u64| probe_j(spec, p, joint).ok;
+    let (up, dn) = (!long, long); // direction (down?) towards the landing side
+    let (mut inn, mut out);
+    if inside(orig) {
+        inn = orig;
+        let mut k = 0;
+        loop {
+            out = step_price(inn, k, !dn);
+            if out == inn {
+                return (Some(inn), None);
+            }
+            if !inside(out) {
+                break;
+            }
+            inn = out;
+            k += 1;
+        }
+    } else {
+        out = orig;
+        let mut k = 0;
+        loop {
+            inn = step_price(out, k, dn);
+            if inn == out {
+                return (None, None);
+            }
+            if inside(inn) {
+                break;
+            }
+            out = inn;
+            k += 1;
+        }
+    }
+    let _ = up;
+    let b = bisect(&inside, inn, out);
+    // far edge: keep walking into the landing side until it stops landing
+    let mut a = b;
+    let mut k = 0;
+    let far;
+    loop {
+        let n = step_price(a, k, dn);
+        if n == a {
+            far = Some(a);
+            break;
+        }
+        if !inside(n) {
+            far = Some(bisect(&inside, a, n));
+            break;
+        }
+        a = n;
+        k += 1;
+    }
+    (Some(b), far)
+}
+
+fn hex(b: &[u8]) -> String {
+    let mut s = String::with_capacity(b.len() * 2);
+    for x in b {
+        write!(s, "{:02x}", x).unwrap();
+    }
+    s
+}
+
+fn u64_at(d: &[u8], o: usize) -> u64 {
+    u64::from_le_bytes(d[o..o + 8].try_into().unwrap())
+}
+
+fn acct(s: &Scn, a: &Address) -> Vec<u8> {
+    s.e.svm.get_account(a).unwrap().data
+}
+
+fn parsed(s: &Scn) -> String {
+    let d = acct(s, &s.victim.pfl);
+    let mut o = format!(
+        "{{\"capital\":\"{}\",\"totalLockedMm\":\"{}\",\"totalMm\":\"{}\",\"totalIm\":\"{}\",\"legs\":[",
+        u64_at(&d, 88), u64_at(&d, 16), u64_at(&d, 96), u64_at(&d, 104)
+    );
+    let mut first = true;
+    for i in 0..8usize {
+        let b = 144 + i * 104;
+        if d[b] == 0 {
+            continue;
+        }
+        if !first {
+            o.push(',');
+        }
+        first = false;
+        let mkt = Address::from(<[u8; 32]>::try_from(&d[b + 16..b + 48]).unwrap());
+        write!(
+            o,
+            "{{\"index\":{},\"market\":\"{}\",\"side\":{},\"rawBasis\":\"{}\",\"entryK\":\"{}\",\"posPnl\":\"{}\",\"cachedMm\":\"{}\",\"cachedIm\":\"{}\",\"lastRefreshSlot\":\"{}\",\"lockedMm\":\"{}\"}}",
+            i, mkt, d[b + 1], u64_at(&d, b + 48), u64_at(&d, b + 56), u64_at(&d, b + 64), u64_at(&d, b + 72),
+            u64_at(&d, b + 80), u64_at(&d, b + 88), u64_at(&d, b + 96)
+        )
+        .unwrap();
+    }
+    o.push_str("]}");
+    o
+}
+
+fn leg_index(s: &Scn, m: Address) -> usize {
+    let d = acct(s, &s.victim.pfl);
+    for i in 0..8usize {
+        let b = 144 + i * 104;
+        if d[b] != 0 && d[b + 16..b + 48] == *m.as_ref() {
+            return i;
+        }
+    }
+    panic!("victim has no leg on {m}");
+}
+
+fn markets_json(s: &Scn, list: &[Address]) -> String {
+    let mut o = String::from("{");
+    for (i, m) in list.iter().enumerate() {
+        if i > 0 {
+            o.push(',');
+        }
+        write!(o, "\"{}\":\"{}\"", m, hex(&acct(s, m))).unwrap();
+    }
+    o.push('}');
+    o
+}
+
+fn opt(v: Option<u64>) -> String {
+    v.map(|x| format!("\"{x}\"")).unwrap_or_else(|| "null".into())
+}
+
+struct Out {
+    json: String,
+    ok: bool,
+    err: Option<u32>,
+    boundary: Option<u64>,
+    boundary_joint: Option<u64>,
+    long: bool,
+}
+
+fn run_case(spec: &Spec) -> Out {
+    let mut s = build(spec);
+    let target = s.markets[spec.ti];
+    let slot = get_slot(&s.e.svm);
+    let leg_i = leg_index(&s, target);
+    let leg_side = acct(&s, &s.victim.pfl)[144 + leg_i * 104 + 1];
+    let long = leg_side == 1;
+    let dump_mkts: Vec<Address> = s.markets.clone();
+    let mkts = markets_json(&s, &dump_mkts);
+    let pfl_hex = hex(&acct(&s, &s.victim.pfl));
+    let pars = parsed(&s);
+    let marks: Vec<String> = dump_mkts.iter().map(|m| format!("\"{}\":\"{}\"", m, mark(&s, *m))).collect();
+    let front = read_u16(&s.e.svm, &target, 6);
+    let victim_pfl = s.victim.pfl;
+
+    // preview: also apply the opening trade and dump the after-state
+    let mut preview = String::new();
+    if let Kind::Preview = spec.kind {
+        let (mb, me) = (s.markets[0], s.markets[1]);
+        let lp_idx = 0;
+        let before = acct(&s, &victim_pfl);
+        let exec_px = mark(&s, me);
+        let lp = s.others.remove(lp_idx);
+        // the open needs fresh legs: refresh the stale MB leg first (same slot), then trade
+        let mid = {
+            let ix = ix_refresh_leg(s.e.prog_id, s.e.dex, mb, victim_pfl, false);
+            let payer = s.e.payer.insecure_clone();
+            try_send(&mut s.e, ix, &[&payer]).expect("refresh MB before trade");
+            let ix = ix_refresh_leg(s.e.prog_id, s.e.dex, mb, lp.pfl, false);
+            try_send(&mut s.e, ix, &[&payer]).expect("refresh LP MB before trade");
+            acct(&s, &victim_pfl)
+        };
+        s.e.trade(me, &lp, &s.victim, 0, 2 * POS_SCALE);
+        let after = acct(&s, &victim_pfl);
+        write!(
+            preview,
+            ",\"afterRefreshPortfolioHex\":\"{}\",\"afterPortfolioHex\":\"{}\",\"afterMarkets\":{},\"afterParsed\":{},\"trade\":{{\"market\":\"{}\",\"side\":\"short\",\"qty\":\"{}\",\"execPrice\":\"{}\",\"feePaid\":\"0\",\"capitalBefore\":\"{}\",\"capitalAfter\":\"{}\",\"totalLockedMmBefore\":\"{}\",\"totalLockedMmAfter\":\"{}\"}}",
+            hex(&mid), hex(&after), markets_json(&s, &dump_mkts), parsed(&s), me, 2 * POS_SCALE, exec_px,
+            u64_at(&before, 88), u64_at(&after, 88), u64_at(&before, 16), u64_at(&after, 16)
+        )
+        .unwrap();
+        // fresh state for the attempt (liquidation is attempted on the BEFORE state)
+        s = build(spec);
+    }
+
+    // attempt on the dumped state (prep only if the target differs from what the builder prepped for)
+    let res = if s.prepped_for != target {
+        match prep(&mut s, target) {
+            Ok(()) => liquidate(&mut s, target),
+            Err(r) => r,
+        }
+    } else {
+        liquidate(&mut s, target)
+    };
+    let (b, far) = boundary(spec, long);
+    let (bj, _) = boundary_j(spec, long, true);
+    eprintln!("case {}: slot {slot} long={long} liquidate={:?} boundary={:?} farEdge={:?}", spec.name, res, b, far);
+    let kind = if long {
+        "long: highest price at which Liquidate lands"
+    } else {
+        "short: lowest price at which it lands"
+    };
+    let json = format!(
+        "{{\"name\":\"{}\",\"story\":\"{}\",\"slot\":\"{}\",\"markPrices\":{{{}}},\"maxFrontBps\":{},\"markets\":{},\"portfolio\":{{\"key\":\"{}\",\"hex\":\"{}\"}},\"parsed\":{},\"target\":{{\"market\":\"{}\",\"legIndex\":{}}},\"program\":{{\"liquidate\":{{\"ok\":{},\"err\":{},\"mode\":1,\"raw\":\"{}\"}},\"liqPriceBoundary\":{},\"liqPriceBoundaryTogether\":{},\"boundaryKind\":\"{}\",\"landingWindowFarEdge\":{}}}{}}}",
+        spec.name, spec.story, slot, marks.join(","), front, mkts, victim_pfl, pfl_hex, pars, target, leg_i,
+        res.ok,
+        res.err.map(|c| c.to_string()).unwrap_or_else(|| "null".into()),
+        res.raw.replace('"', "'"),
+        opt(b), opt(bj), kind, opt(far), preview
+    );
+    Out { json, ok: res.ok, err: res.err, boundary: b, boundary_joint: bj, long }
+}
+
+#[test]
+fn golden_leg_health() {
+    let elf_bytes = elf();
+    let sha = hex(&Sha256::digest(&elf_bytes));
+    let hedged = |px, attacker, protect, front| Kind::Hedged { px, attacker, protect, front };
+    let specs = [
+        Spec { name: "hedged-leg-at-risk", story: "Victim (25 capital) holds long 2 MB and short 2 ME opened at 100; all prices moved to 91, attacker self-trades keep ME gain unrealized (R_me=0); target is the MB leg.", kind: hedged(91, true, false, true), ti: 0, expect_ok: true },
+        Spec { name: "hedged-winner-leg", story: "Same state as hedged-leg-at-risk; target is the victim's winning short ME leg.", kind: hedged(91, true, false, true), ti: 1, expect_ok: false },
+        Spec { name: "hedged-leg-at-risk-nofront", story: "As hedged-leg-at-risk but markets created without maxFrontBps (insurance fronting off); target MB leg.", kind: hedged(91, true, false, false), ti: 0, expect_ok: true },
+        Spec { name: "hedged-leg-fine", story: "Same hedged victim but prices only moved 100 to 97, so the MB leg is still healthy.", kind: hedged(97, true, false, true), ti: 0, expect_ok: false },
+        Spec { name: "hedge-protects", story: "Same victim and prices as hedged-leg-at-risk without attacker trades; the loser LP refreshed ME so R_me is funded and the victim's ME gain is realized into free capital.", kind: hedged(91, false, true, true), ti: 0, expect_ok: false },
+        Spec { name: "single-long", story: "One trader holds a single long 2 MB leg (25 capital, opened at 100, price now 96) against the LP.", kind: Kind::Single { long: true, px: 96 }, ti: 0, expect_ok: false },
+        Spec { name: "single-short", story: "One trader holds a single short 2 MB leg (25 capital, opened at 100, price now 104) against the LP.", kind: Kind::Single { long: false, px: 104 }, ti: 0, expect_ok: false },
+        Spec { name: "adl-reduced-leg", story: "Victim (25 capital) holds short 4 MB opened at 100; a bankrupt long was liquidated with buffer cover (mode 0) so the short side is ADL-reduced (oi < rawBasis); price now 103.", kind: Kind::Adl, ti: 0, expect_ok: false },
+        Spec { name: "open-hedge-preview", story: "Victim holds long 2 MB only (price 98); the case also records the state after the victim opens short 2 ME at the mark (100).", kind: Kind::Preview, ti: 0, expect_ok: false },
+    ];
+    let mut outs = Vec::new();
+    for sp in &specs {
+        let o = run_case(sp);
+        assert_eq!(o.ok, sp.expect_ok, "case {} landing result", sp.name);
+        if !sp.expect_ok {
+            assert_eq!(o.err, Some(116), "case {} must refuse with positionHealthy", sp.name);
+        }
+        outs.push(o);
+    }
+    let bnd = |n: &str| {
+        let i = specs.iter().position(|s| s.name == n).unwrap();
+        outs[i].boundary
+    };
+    // hedge-protects: boundary strictly lower than the at-risk case (long: highest landing price)
+    assert!(bnd("hedge-protects") < bnd("hedged-leg-at-risk"), "hedge boundary must be lower");
+    // boundary semantics: lands at boundary, refuses one atom beyond (long -> +1, short -> -1)
+    for (sp, o) in specs.iter().zip(outs.iter()) {
+        if let Some(b) = o.boundary {
+            assert!(probe(sp, b).ok, "{}: must land at boundary {b}", sp.name);
+            let beyond = if o.long { b + 1 } else { b - 1 };
+            let r = probe(sp, beyond);
+            assert!(!r.ok, "{}: must refuse at {beyond}", sp.name);
+        }
+        if let Some(b) = o.boundary_joint {
+            assert!(probe_j(sp, b, true).ok, "{}: joint: must land at boundary {b}", sp.name);
+            let beyond = if o.long { b + 1 } else { b - 1 };
+            assert!(!probe_j(sp, beyond, true).ok, "{}: joint: must refuse at {beyond}", sp.name);
+        }
+    }
+
+    let mut j = format!(
+        "{{\"program\":{{\"coreElfSha256\":\"{}\",\"note\":\"release ELFs in elf-release, a653dcf\"}},\"cases\":[",
+        sha
+    );
+    j.push_str(&outs.iter().map(|o| o.json.clone()).collect::<Vec<_>>().join(","));
+    j.push_str("]}\n");
+    let dir = crate::repo_root().join("out");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("golden.json"), j).unwrap();
+}
