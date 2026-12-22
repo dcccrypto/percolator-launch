@@ -1,0 +1,307 @@
+/**
+ * Per-position health and liquidation price, by the SAME rule and rounding as the program (display only: nothing here builds a transaction).
+ *
+ * WHY: Core and our keeper liquidate ONE POSITION (leg) at a time, each on its own margin. The account figure the app used to show
+ * (capital + locked margin + all PnL) is the sum over every leg, so a hedged account can look healthy and still lose one leg (Toly #265).
+ *
+ * THE RULE (Core a653dcf = our release; source ~/leanmig/src/percolator-lean-a653dcf):
+ *   Percolator/Core/TradeAndLiqOps.lean:233-254  handleLiquidate: every OTHER open leg is refreshed first (checkAllLegsFreshLoop, :178),
+ *       then   eq = freeCap + legLock + posPnl   with   freeCap = pfl.capital (shared), legLock = this leg's own lockedMm, posPnl = this leg's own booked PnL
+ *       and the leg is liquidatable  iff  shortfall > 0 || eq < legMm   (:251-254; legMm = leg.cachedMm after the refresh).
+ *       Other legs' lockedMm and their unrealised posPnl are NOT in eq (per-leg firewall, Kernels.lean:735-760 settleFirewallLoss).
+ *   Percolator/Core/Kernels.lean:794-824  settleAndRefreshLeg: gain = floor(rawB*(kSide-entryK)/(POS_SCALE*K_SCALE)), loss = ceil(...),
+ *       a loss burns posPnl, then freeCap, then the leg's own lockedMm (the rest is shortfall); a gain is paid into freeCap only as far as
+ *       the market's realizedPool (or bounded insurance front) allows (realizeWinnerPnl, :655-696), otherwise it stays in the leg's posPnl.
+ *   Kernels.lean:560-608  syncLegMargins: cachedMm = max(minMm, ceil(ceil(effQty*mark/POS_SCALE)*mmBps/BPS_DEN) + adlDustMargin) (:276-292),
+ *       lockedMm is rebalanced against the shared freeCap (moves, never creates, money).
+ *   Kernels.lean:238-246  effQtyCeil = ceil(rawB*oi/raw) on an ADL-reduced side.
+ *
+ * The arithmetic itself is the SDK's exact port (`@percolator/lean` liquidator.ts: simSettleLeg / simSyncLegMargins / evaluateLeg, which settles the
+ * siblings in the order the keeper's transaction runs them and then the target). This file adds (a) the app-facing result, (b) the liquidation PRICE
+ * (the exact-integer boundary of that rule, found by search on the SDK's own predicate), (c) the account figure, (d) the "one leg at risk while the account
+ * looks fine" test, (e) an order projection for the preview. `__tests__/engine/leg-health.test.ts` checks it against bytes dumped from the real program.
+ *
+ * WHAT IS ASSUMED (said in the UI): funding does not accrue; for the "alone" price every other market stays where it is; the price moves in one step
+ * (the program clamps each oracle step, but the K it adds sums to the same value unless a side was ADL-reduced, where it can differ by rounding).
+ */
+import {
+  BPS_DEN, K_SCALE, MAX_PRICE, POS_SCALE, SIDE, STATUS,
+  clonePfl, cloneMkt, evaluateLeg, simSettleLeg, simSyncLegMargins, unsettledPnl,
+  type LegEval, type LegState, type MktState, type PflState,
+} from "@percolator/lean";
+import type { AccountFigure, LegHealth, LegStatus, PortfolioHealth } from "./leg-health-types";
+
+/** A leg counts as "near" liquidation when its liquidation price is within this many bps of the mark (10%). */
+export const NEAR_LIQUIDATION_BPS = 1000n;
+
+export interface HealthInput {
+  portfolio: PflState;
+  /** every market the portfolio has an open leg on, keyed by the market account address */
+  markets: ReadonlyMap<string, MktState>;
+  /** any slot at or after every market's lastOracleSlot; only used to stamp refreshes (staleness is neutralised, see `fresh`) */
+  curSlot: bigint;
+}
+
+export type { LegStatus, LegHealth, AccountFigure, PortfolioHealth } from "./leg-health-types";
+
+const min = (a: bigint, b: bigint) => (a < b ? a : b);
+const abs = (a: bigint) => (a < 0n ? -a : a);
+const mulDiv = (a: bigint, b: bigint, d: bigint) => (a * b) / d;
+const mulDivCeil = (a: bigint, b: bigint, d: bigint) => (a * b + d - 1n) / d;
+const keyOfLeg = (l: LegState) => l.market;
+const isOpen = (l: LegState) => l.side !== SIDE.FLAT && l.rawBasis > 0n;
+
+/** Kernels `applySidePay` (SimpleOps.lean:150-166): the K a price move adds. `winnerGainK` floors on the winner's ADL ratio, the loser's debit ceils. */
+export function moveMarketTo(m: MktState, price: bigint, curSlot: bigint): MktState {
+  const out = cloneMkt(m);
+  out.lastOracleSlot = curSlot;
+  if (price === m.markPrice) return out;
+  const up = price > m.markPrice;
+  const dK = abs(price - m.markPrice) * K_SCALE;
+  const oiW = up ? m.oiLong : m.oiShort, rW = up ? m.rawBasisLong : m.rawBasisShort;
+  const oiL = up ? m.oiShort : m.oiLong, rL = up ? m.rawBasisShort : m.rawBasisLong;
+  const gain = rW === 0n || oiW >= rW ? dK : mulDiv(oiW, dK, rW);
+  const loss = rL === 0n ? dK : mulDivCeil(oiL, dK, rL);
+  if (up) { out.kLong += gain; out.kShort -= loss; } else { out.kShort += gain; out.kLong -= loss; }
+  out.markPrice = price;
+  return out;
+}
+
+/** markets made fresh (the oracle-age refusal is a different problem from margin health and has its own banner) */
+function fresh(markets: ReadonlyMap<string, MktState>, curSlot: bigint, move?: (key: string, m: MktState) => bigint | null): Map<string, MktState> {
+  const out = new Map<string, MktState>();
+  for (const [k, m] of markets) {
+    const to = move?.(k, m);
+    out.set(k, to == null ? { ...m, lastOracleSlot: curSlot } : moveMarketTo(m, to, curSlot));
+  }
+  return out;
+}
+
+function evaluate(input: HealthInput, legIndex: number, move?: (key: string, m: MktState) => bigint | null): LegEval {
+  return evaluateLeg(input.portfolio, legIndex, fresh(input.markets, input.curSlot, move), input.curSlot);
+}
+
+/** "the program would accept Liquidate": eq < mm || shortfall > 0 after the siblings were refreshed; bankrupt legs count */
+function liquidatableIn(e: LegEval): boolean {
+  return e.liq.liquidatable || e.liq.settle.shortfall > 0n || (!e.refreshOk && !e.liq.ok && e.liq.err === "insufficientMargin");
+}
+
+/**
+ * The boundary price of the rule for one leg: the highest price at which a long is liquidatable / the lowest at which a short is.
+ * Integer-exact on the SDK's predicate (monotone in the price for one leg), found by bisection over [1, MAX_PRICE].
+ * `together`: every market moves by the same ratio as the target (price / mark), rounded down, instead of staying put.
+ */
+export function liquidationPrice(input: HealthInput, legIndex: number, opts: { together?: boolean } = {}): bigint | null {
+  const leg = input.portfolio.legs.find((l) => l.index === legIndex);
+  if (!leg || !isOpen(leg)) return null;
+  const target = input.markets.get(keyOfLeg(leg));
+  if (!target || target.markPrice <= 0n) return null;
+  const long = leg.side === SIDE.LONG;
+  const at = (p: bigint): boolean => {
+    const move = (key: string, m: MktState): bigint | null => {
+      if (key === leg.market) return p;
+      if (!opts.together) return null;
+      const q = mulDiv(m.markPrice, p, target.markPrice);
+      return q < 1n ? 1n : q > MAX_PRICE ? MAX_PRICE : q;
+    };
+    return liquidatableIn(evaluate(input, legIndex, move));
+  };
+  // long: liquidatable for p <= p*; short: for p >= p*. Reject "never" first.
+  if (long ? !at(1n) : !at(MAX_PRICE)) return null;
+  let lo = 1n, hi = MAX_PRICE; // long: invariant at(lo) true, find the largest true; short: invariant at(hi) true, find the smallest true
+  if (long) {
+    if (at(hi)) return hi;
+    while (hi - lo > 1n) { const mid = (lo + hi) / 2n; if (at(mid)) lo = mid; else hi = mid; }
+    return lo;
+  }
+  if (at(lo)) return lo;
+  while (hi - lo > 1n) { const mid = (lo + hi) / 2n; if (at(mid)) hi = mid; else lo = mid; }
+  return hi;
+}
+
+/** distance the mark has to travel against the position, bps of the mark; 0 when the price is already past the boundary */
+function distanceBps(mark: bigint, liq: bigint | null, long: boolean): bigint | null {
+  if (liq === null || mark <= 0n) return null;
+  const d = long ? mark - liq : liq - mark;
+  return d <= 0n ? 0n : (d * BPS_DEN) / mark;
+}
+
+/** the account figure, as the adapter has always computed it: capital + locked + booked and unsettled PnL of every leg (flat legs' booked PnL too) */
+export function accountFigure(input: HealthInput): AccountFigure {
+  const p = input.portfolio;
+  let pnl = 0n;
+  for (const l of p.legs) {
+    pnl += l.posPnl;
+    const m = input.markets.get(l.market);
+    if (isOpen(l) && m) pnl += unsettledPnl(m, l);
+  }
+  const equity = p.capital + p.totalLockedMm + pnl;
+  return { equity, maintenance: p.totalMm, looksFine: equity >= p.totalMm };
+}
+
+export function legHealth(input: HealthInput, legIndex: number, opts: { prices?: boolean } = {}): LegHealth {
+  const leg = input.portfolio.legs.find((l) => l.index === legIndex);
+  if (!leg) throw new Error(`legHealth: no leg slot ${legIndex}`);
+  const side = leg.side === SIDE.LONG ? "long" : "short";
+  const base = { legIndex, market: leg.market, side } as const;
+  const unknown = (why: string): LegHealth => ({ ...base, equity: 0n, maintenance: leg.cachedMm, surplus: 0n, liquidatable: false, bankrupt: false, liqPrice: null, liqPriceTogether: null, liqDistanceBps: null, liqDistanceTogetherBps: null, status: "unknown", unknownReason: why });
+  const m = input.markets.get(leg.market);
+  if (!isOpen(leg)) return unknown("this slot holds no open position");
+  if (!m) return unknown("its market could not be read");
+  if (m.status !== STATUS.ACTIVE) return unknown("its market is winding down or closed, so it is settled by the market ending, not by liquidation");
+  const e = evaluate(input, legIndex);
+  if (e.blocked) return unknown(e.blocked);
+  if (e.liq.err === "adlHaircutActive") return unknown("the other side of this market has no open interest left, so this position is cleared by the market, not liquidated");
+  const liquidatable = liquidatableIn(e);
+  const bankrupt = e.liq.settle.shortfall > 0n || (!e.refreshOk && liquidatable);
+  const equity = bankrupt ? 0n : e.liq.eq, maintenance = e.liq.mm || leg.cachedMm;
+  const long = leg.side === SIDE.LONG;
+  const prices = opts.prices !== false;
+  const liqPrice = prices ? liquidationPrice(input, legIndex) : null;
+  const liqPriceTogether = prices ? liquidationPrice(input, legIndex, { together: true }) : null;
+  const liqDistanceBps = liquidatable ? 0n : distanceBps(m.markPrice, liqPrice, long);
+  const liqDistanceTogetherBps = liquidatable ? 0n : distanceBps(m.markPrice, liqPriceTogether, long);
+  const closest = [liqDistanceBps, liqDistanceTogetherBps].filter((x): x is bigint => x !== null).reduce<bigint | null>((a, b) => (a === null || b < a ? b : a), null);
+  const status: LegStatus = liquidatable ? "liquidatable" : closest !== null && closest <= NEAR_LIQUIDATION_BPS ? "near" : "ok";
+  return { ...base, equity, maintenance, surplus: equity - maintenance, liquidatable, bankrupt, liqPrice, liqPriceTogether, liqDistanceBps, liqDistanceTogetherBps, status };
+}
+
+/** The account figure after the markets moved by `move` (same K rule as the program; maintenance recomputed at the new marks). */
+export function accountFigureAt(input: HealthInput, move: (key: string, m: MktState) => bigint | null): AccountFigure {
+  const markets = fresh(input.markets, input.curSlot, move);
+  const p = clonePfl(input.portfolio);
+  for (const l of p.legs) { const m = markets.get(l.market); if (m && isOpen(l)) simSyncLegMargins(m, p, l, input.curSlot); }
+  return accountFigure({ ...input, portfolio: p, markets });
+}
+
+/** the price a scenario puts every market at: the target at `price`; the others unchanged (alone) or by the same ratio (together) */
+function scenarioMove(markets: ReadonlyMap<string, MktState>, target: string, price: bigint, together: boolean) {
+  const t = markets.get(target)!;
+  return (key: string, m: MktState): bigint | null => {
+    if (key === target) return price;
+    if (!together) return null;
+    const q = mulDiv(m.markPrice, price, t.markPrice);
+    return q < 1n ? 1n : q > MAX_PRICE ? MAX_PRICE : q;
+  };
+}
+
+export function portfolioHealth(input: HealthInput, opts: { prices?: boolean } = {}): PortfolioHealth {
+  const legs = input.portfolio.legs.filter(isOpen).map((l) => legHealth(input, l.index, opts));
+  const account = accountFigure(input);
+  const rank = (s: LegStatus) => (s === "liquidatable" ? 0 : s === "near" ? 1 : 2);
+  // A leg is "hidden at risk" when the program would liquidate it (now, or after a price move within NEAR_LIQUIDATION_BPS) in a situation where the
+  // account figure still reads fine. That is the hedged-user trap; an ordinary leveraged position that is close to liquidation drags the account down
+  // with it, so it is shown as "near" in its row but is not a surprise and is not listed here.
+  const hidden = legs.filter((l) => {
+    if (l.liquidatable) return account.looksFine;
+    if (l.status !== "near") return false;
+    const cases: [bigint | null, bigint | null, boolean][] = [[l.liqPrice, l.liqDistanceBps, false], [l.liqPriceTogether, l.liqDistanceTogetherBps, true]];
+    return cases.some(([price, dist, together]) => price !== null && dist !== null && dist <= NEAR_LIQUIDATION_BPS && accountFigureAt(input, scenarioMove(input.markets, l.market, price, together)).looksFine);
+  }).sort((a, b) => rank(a.status) - rank(b.status));
+  return { account, legs, hidden };
+}
+
+/* ------------------------------------------------------------------------------------------------ order projection */
+
+export interface OrderProjection {
+  market: string;
+  /** the side the wallet takes: "long" buys */
+  side: "long" | "short";
+  /** POS_SCALE units */
+  qty: bigint;
+  /** price the order is expected to fill at (quote atoms per unit); default the mark */
+  execPrice?: bigint;
+  tradeFeeBps: bigint;
+}
+
+/**
+ * The portfolio right after a successful OPEN or INCREASE of `order` (Core `tradeCore` mode 0, Kernels.lean:952-1010): the taker's legs are refreshed
+ * (the app's bundle refreshes every open leg first), the taker pays the spread to the fill price and the fee ceil(ceil(qty*mark/POS)*feeBps/BPS), the leg
+ * gets rawAdd = qty (or floor(qty*raw/oi) on an ADL-reduced side), and its margin is locked out of the shared capital (syncLegMargins).
+ * Returns null for an order that reduces or flips an existing position (not a new exposure: nothing to project), or when a market is missing.
+ * `market` is the state of the traded market when the portfolio has no leg on it yet.
+ */
+export function projectOpen(input: HealthInput, order: OrderProjection, market?: MktState): HealthInput | null {
+  const state = input.markets.get(order.market) ?? market;
+  if (!state || order.qty <= 0n || state.status !== STATUS.ACTIVE) return null;
+  const p = clonePfl(input.portfolio);
+  const mk = new Map<string, MktState>();
+  for (const [k, m] of input.markets) mk.set(k, { ...m, lastOracleSlot: input.curSlot });
+  const target = mk.get(order.market) ?? { ...state, lastOracleSlot: input.curSlot };
+  mk.set(order.market, target);
+  const wantSide = order.side === "long" ? SIDE.LONG : SIDE.SHORT;
+  const existing = p.legs.find((l) => l.market === order.market && isOpen(l));
+  if (existing && existing.side !== wantSide) return null;
+  // refresh every open leg first, in the bundle order the SDK uses: winners, neutral, losers
+  const open = p.legs.filter(isOpen);
+  const rank = (l: LegState) => { const m = mk.get(l.market); if (!m) return 1; const u = unsettledPnl(m, l); return u > 0n ? 0 : u < 0n ? 2 : 1; };
+  for (const l of open.map((l, i) => ({ l, i, r: rank(l) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.l)) {
+    const m = mk.get(l.market);
+    if (!m) return null;
+    if (!simSettleLeg(m, p, l, input.curSlot, false).ok) return null;
+  }
+  const mark = target.markPrice;
+  const long = order.side === "long";
+  const exec = order.execPrice && order.execPrice > 0n ? order.execPrice : mark;
+  const diff = abs(exec - mark);
+  const spread = diff === 0n ? 0n : mulDivCeil(order.qty, diff, POS_SCALE);
+  const takerPays = long ? exec > mark : exec < mark;
+  const fee = order.tradeFeeBps > 0n ? mulDivCeil(mulDivCeil(order.qty, mark, POS_SCALE), order.tradeFeeBps, BPS_DEN) : 0n;
+  const cost = (takerPays ? spread : 0n) + fee;
+  if (p.capital < cost) return null; // the program refuses with insufficientFunds
+  p.capital -= cost;
+  if (!takerPays) p.capital += spread;
+  // OI and raw basis of both sides (the matcher takes the other side), then the taker's leg
+  const [oiT, rT, oiC, rC] = long ? [target.oiLong, target.rawBasisLong, target.oiShort, target.rawBasisShort] : [target.oiShort, target.rawBasisShort, target.oiLong, target.rawBasisLong];
+  const rawAdd = (q: bigint, oi: bigint, r: bigint) => (r === 0n || oi === r ? q : oi > 0n && oi < r ? (mulDiv(q, r, oi) < q ? q : mulDiv(q, r, oi)) : q);
+  const addT = rawAdd(order.qty, oiT, rT), addC = rawAdd(order.qty, oiC, rC);
+  let leg = existing;
+  if (!leg) {
+    let idx = 0;
+    while (p.legs.some((l) => l.index === idx)) idx++;
+    if (idx >= 8) return null;
+    leg = { index: idx, side: wantSide, market: order.market, marketId: target.marketId, rawBasis: 0n, entryK: long ? target.kLong : target.kShort, posPnl: 0n, cachedMm: 0n, cachedIm: 0n, lastRefreshSlot: input.curSlot, lockedMm: 0n, bankruptMark: 0 };
+    p.legs.push(leg);
+    target.activeLegs += 1n;
+  }
+  if (long) { target.oiLong += order.qty; target.rawBasisLong += addT; target.oiShort += order.qty; target.rawBasisShort += addC; }
+  else { target.oiShort += order.qty; target.rawBasisShort += addT; target.oiLong += order.qty; target.rawBasisLong += addC; }
+  leg.rawBasis += addT;
+  simSyncLegMargins(target, p, leg, input.curSlot);
+  // the legs of the other side of the pool are not ours: the matcher's portfolio is not modelled
+  const markets = new Map<string, MktState>(mk);
+  return { portfolio: p, markets, curSlot: input.curSlot };
+}
+
+export interface HedgeCheck {
+  /** the order's market and side, and the leg(s) in other markets it is opposite to */
+  hedges: { leg: LegHealth; after: LegHealth; protects: boolean }[];
+  /** legs (including the new one) that would be liquidatable right after the order */
+  liquidatableAfter: LegHealth[];
+  /** the whole thing needs the projection to have worked */
+  after: PortfolioHealth;
+}
+
+/**
+ * Does the order protect the leg(s) it is meant to hedge? A position in another market on the opposite side is the one a user opens this order to hedge.
+ * It is protected only if, when every market moves together against it, it becomes liquidatable at a strictly FURTHER price than before the order:
+ * the new leg's gain counts for the old leg only once it is paid out of the market's pool, while its margin is taken out of the shared capital at once.
+ */
+export function checkHedge(input: HealthInput, order: OrderProjection, market?: MktState): HedgeCheck | null {
+  const projected = projectOpen(input, order, market);
+  if (!projected) return null;
+  const before = portfolioHealth(input);
+  const after = portfolioHealth(projected);
+  const wantSide = order.side;
+  const hedges: HedgeCheck["hedges"] = [];
+  for (const b of before.legs) {
+    if (b.market === order.market || b.side === wantSide || b.status === "unknown") continue;
+    const a = after.legs.find((x) => x.legIndex === b.legIndex);
+    if (!a) continue;
+    // "further" = the price of the hedged leg's own market at which both markets, moving together, liquidate it
+    const long = b.side === "long";
+    const further = b.liqPriceTogether === null ? a.liqPriceTogether === null || false : a.liqPriceTogether === null || (long ? a.liqPriceTogether < b.liqPriceTogether : a.liqPriceTogether > b.liqPriceTogether);
+    hedges.push({ leg: b, after: a, protects: !a.liquidatable && further });
+  }
+  return { hedges, liquidatableAfter: after.legs.filter((l) => l.liquidatable), after };
+}

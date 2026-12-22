@@ -3,6 +3,7 @@
 /** small pieces shared by LeanPortfolio and LeanDashboard: hash tabs and the account summary stats */
 import { useCallback, useEffect, useState, type FC } from "react";
 import { Panel, Stat, StatGrid, usd } from "../ui";
+import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL } from "@/lib/engine/leg-health-copy";
 import { usePositions } from "../shared";
 
 export function useHashTab<T extends string>(keys: readonly T[], fallback: T): [T, (k: T) => void] {
@@ -25,7 +26,7 @@ export const AccountStats: FC<{ testid?: string }> = ({ testid = "lean-summary" 
   return (
     <Panel title="Account summary" testid={testid}>
       <StatGrid>
-        <Stat label="Equity" testid="lean-summary-equity" value={acct === undefined ? "…" : acct ? usd(acct.equity) : "–"} hint="Collateral + margin locked in positions + profit and loss" />
+        <Stat label={ACCOUNT_EQUITY_LABEL} testid="lean-summary-equity" value={acct === undefined ? "…" : acct ? usd(acct.equity) : "–"} hint={ACCOUNT_EQUITY_HINT} />
         <Stat label="Collateral" testid="lean-summary-collateral" value={acct === undefined ? "…" : acct ? usd(acct.capital) : "no account yet"} hint="Free collateral in your trading account" />
         <Stat label="Unrealised PnL" testid="lean-summary-pnl" tone={pnl === null || pnl === 0n ? null : pnl > 0n ? "long" : "short"} value={pnl === null ? "–" : usd(pnl, 2)} hint="Sum over open positions; – when a position's PnL is not readable" />
         <Stat label="Open positions" testid="lean-summary-positions" value={rows ? String(rows.length) : "…"} />

@@ -17,6 +17,8 @@ import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { limitsLines, maxOrderQty, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { checkHedge } from "@/lib/engine/leg-health";
+import { hedgeWarningText } from "@/lib/engine/leg-health-copy";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBadge, fundingText, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
@@ -42,6 +44,13 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const asset = it.asset ?? "units";
   const feeBps = it.margins?.tradeFeeBps, spreadBps = it.limits?.spreadBps;
   const canSend = connected && hasAccount && !busy && !blocked && !gate.block && !!it.riskCfg && !!q && q > 0n;
+  // does this order protect the position(s) it looks like a hedge for? Projected on the account's own state with the program's rule (lib/engine/leg-health.ts)
+  const hedge = useMemo(() => {
+    const st = a.account?.healthState;
+    if (!st || !it.coreState || !q || q <= 0n || feeBps === undefined) return null;
+    try { return checkHedge(st, { market: it.address.toBase58(), side: buys ? "long" : "short", qty: q, execPrice: gate.quote?.px, tradeFeeBps: feeBps }, it.coreState); } catch { return null; }
+  }, [a.account?.healthState, it.coreState, it.address, q, buys, feeBps, gate.quote?.px]);
+  const hedgeText = hedge ? hedgeWarningText(hedge, (k) => m.items?.find((x) => x.address.toBase58() === k) ? m.nameOf(m.items.find((x) => x.address.toBase58() === k)!) : `${k.slice(0, 4)}…${k.slice(-4)}`, m.nameOf(it)) : null;
   const send = () => { if (!canSend) return; void (gate.quote ? m.trade(it.riskCfg!, buys, q!, gate.quote.limitPx) : m.trade(it.riskCfg!, buys, q!)).then(() => setTyped(null)); };
   return (
     <Panel title="Order" testid="lean-ticket">
@@ -67,6 +76,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
       )}
       {gate.quote && <p data-testid="lean-quote" className="mt-3 text-[12px] text-[var(--text-secondary)]">Expected fill about <span style={mono}>{price(gate.quote.px, 4)}</span>; refused if it fills {buys ? "above" : "below"} <span style={mono}>{price(gate.quote.limitPx, 4)}</span>.</p>}
       {feeBps !== undefined && spreadBps !== undefined && <p data-testid="lean-cost-line" className="mt-1 text-[11px] text-[var(--text-dim)]" title="The spread pays whoever backs the market; the fee goes to the market's fee account.">Fee {(Number(feeBps) / 100).toFixed(2)}% + spread about {(Number(spreadBps) / 100).toFixed(2)}%. Check the price before you send.</p>}
+      {hedgeText && <p data-testid="lean-hedge-warning" className="mt-3 rounded-sm border border-[var(--warning)]/40 px-3 py-2 text-[12px] text-[var(--warning)]">{hedgeText}</p>}
       {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : null}
       {!connected ? <p className="mt-3 text-[12px] text-[var(--text-secondary)]">Connect a wallet to trade.</p> : !hasAccount && a.account !== undefined ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit collateral first (Trading account panel).</p> : null}
       <Button className="mt-3" fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="lean-open-submit" disabled={!canSend} loading={m.busy === "buy" || m.busy === "sell"} onClick={send}>

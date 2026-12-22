@@ -13,6 +13,7 @@ import {
   type LeanProgramKind, type LeanDeployment, type Market, type Portfolio, type Leg, type MktState,
 } from "@percolator/lean";
 import { sharedRead } from "./poll";
+import { portfolioHealth, type HealthInput } from "./leg-health";
 import {
   EngineUnsupportedError,
   type CloseArgs, type EngineAccount, type EngineAdapter, type EngineCapabilities, type EngineInfo, type EngineMarket,
@@ -43,7 +44,7 @@ export const LEAN_TRANSIENT_ERRORS: readonly number[] = [126, 106, 122];
 
 const STATUS: EngineMarket["status"][] = ["active", "winddown", "resolved", "tombstoned"];
 
-const toMktState = (key: PublicKey, m: Market): MktState => ({
+export const toMktState = (key: PublicKey, m: Market): MktState => ({
   key: key.toBase58(), marketId: m.marketId, status: m.status,
   markPrice: m.markPrice, lastOracleSlot: m.lastOracleSlot, maxStaleness: m.maxStaleness,
   imBps: m.imBps, mmBps: m.mmBps, liqFeeBps: m.liqFeeBps, maxMoveBps: m.maxMoveBps, minMm: m.minMm, maxFrontBps: m.maxFrontBps,
@@ -140,10 +141,40 @@ export class LeanAdapter implements EngineAdapter {
       });
     }
     const pnl = positions.reduce((s, x) => s + x.pnl, 0n) + bookedFlat;
+    const health = this.healthOf(p, address, states, positions);
     return {
       address, owner: p.owner, capital: p.capital, lockedMargin: p.totalLockedMm,
       equity: p.capital + p.totalLockedMm + pnl, totalMaintenanceMargin: p.totalMm, totalInitialMargin: p.totalIm, positions,
+      ...(health ? { health: { account: health.out.account, hidden: health.out.hidden }, healthState: health.state } : {}),
     };
+  }
+
+  /**
+   * Each open leg's own health (lib/engine/leg-health.ts, the program's per-leg rule) and the account figure. Never throws: a failure leaves the
+   * positions without `health` (the table then shows no liquidation price rather than a wrong one).
+   */
+  private healthOf(p: Portfolio, address: PublicKey, states: Map<string, { sym: string; st: MktState; foreign?: boolean }>, positions: EnginePosition[]): { state: HealthInput; out: ReturnType<typeof portfolioHealth> } | null {
+    try {
+      const open = p.legs.filter((l) => l.side !== SIDE.FLAT && l.rawBasis !== 0n);
+      if (!open.length) return null;
+      const markets = new Map<string, MktState>();
+      let slot = 0n;
+      for (const { st } of states.values()) { markets.set(st.key, st); if (st.lastOracleSlot > slot) slot = st.lastOracleSlot; }
+      const state: HealthInput = {
+        curSlot: slot + 1n, markets,
+        portfolio: {
+          key: address.toBase58(), owner: p.owner.toBase58(), dex: p.dex.toBase58(), capital: p.capital, totalLockedMm: p.totalLockedMm, totalMm: p.totalMm, totalIm: p.totalIm,
+          legs: p.legs.map((l) => ({ index: l.index, side: l.side, market: l.market.toBase58(), marketId: l.marketId, rawBasis: l.rawBasis, entryK: l.entryK, posPnl: l.posPnl, cachedMm: l.cachedMm, cachedIm: l.cachedIm, lastRefreshSlot: l.lastRefreshSlot, lockedMm: l.lockedMm, bankruptMark: 0 })),
+        },
+      };
+      const out = portfolioHealth(state);
+      for (const h of out.legs) {
+        const sym = states.get(h.market)?.sym;
+        const pos = positions.find((x) => x.marketId === sym);
+        if (pos) { pos.health = h; pos.marketAddress = h.market; }
+      }
+      return { state, out };
+    } catch { return null; }
   }
 
   async getAccount(address: PublicKey): Promise<EngineAccount | null> {
