@@ -24,7 +24,7 @@ const me = kp.publicKey.toBase58();
 const conn = new Connection(RPC, "confirmed");
 
 interface StepRec { step: string; ok: boolean; secs: number; note: string; prompts: number }
-const rec = { wallet: me, startedAt: new Date().toISOString(), steps: [] as StepRec[], consoleErrors: [] as { url: string; text: string }[], http5xx: [] as string[], rpc429: 0, rpcCalls: 0, pageErrors: [] as string[], solSpent: 0 };
+const rec = { wallet: me, startedAt: new Date().toISOString(), steps: [] as StepRec[], consoleErrors: [] as { url: string; text: string }[], http5xx: [] as string[], http404: [] as string[], rpc429: 0, rpcCalls: 0, pageErrors: [] as string[], solSpent: 0 };
 const t0 = Date.now();
 const save = () => fs.writeFileSync(path.join(OUT, "journey.json"), JSON.stringify({ ...rec, prompts: signer.txPrompts, signLog: signer.log }, null, 1));
 let shotN = 0;
@@ -76,7 +76,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
   page.setDefaultTimeout(45_000);
   page.on("console", (m) => { if (m.type() === "error") { const t = m.text().slice(0, 300); if (is429Noise(t)) rec.rpc429++; else rec.consoleErrors.push({ url: page.url(), text: t }); } });
   page.on("pageerror", (e) => rec.pageErrors.push(`${page.url()} ${String(e).slice(0, 300)}`));
-  page.on("response", (r) => { const u = r.url(); if (u.includes("/api/rpc")) rec.rpcCalls++; if (r.status() >= 500 && !u.includes("vercel.live")) rec.http5xx.push(`${r.status()} ${u.slice(0, 160)}`); });
+  page.on("response", (r) => { const u = r.url(); if (u.includes("/api/rpc")) rec.rpcCalls++; if (r.status() >= 500 && !u.includes("vercel.live")) rec.http5xx.push(`${r.status()} ${u.slice(0, 160)}`); if (r.status() === 404) rec.http404.push(u.slice(0, 160)); });
   const go = async (p: string) => { await page.goto(baseURL + p, { waitUntil: "domcontentloaded" }); };
 
   let tradeMarket = BTC_MARKET;
