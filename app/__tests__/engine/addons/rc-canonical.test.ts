@@ -42,8 +42,9 @@ const world = () => {
 };
 let W = world();
 /** a real RC cfg account bound to W.market */
-const addCfg = (lpAuth: PublicKey, t0Slot: bigint, o: { market?: PublicKey } = {}) => {
-  const lp = tagged(`lp${n++}`, 976, P.percolator, W.pf), rl = tagged(`rl${n++}`, 976, P.percolator, W.pf), rs = tagged(`rs${n++}`, 976, P.percolator, W.pf);
+const addCfg = (lpAuth: PublicKey, t0Slot: bigint, o: { market?: PublicKey; pf?: typeof W.pf } = {}) => {
+  const pf = o.pf ?? W.pf;
+  const lp = tagged(`lp${n++}`, 976, P.percolator, pf), rl = tagged(`rl${n++}`, 976, P.percolator, pf), rs = tagged(`rs${n++}`, 976, P.percolator, pf);
   const b = Buffer.alloc(RC.RC_CFG_SIZE); b.writeUInt32LE(0x43524c50, 0); b[7] = 6;
   P.percolator.toBuffer().copy(b, 8); P.dex.toBuffer().copy(b, 40); (o.market ?? W.market).toBuffer().copy(b, 72); lp.toBuffer().copy(b, 104);
   lpAuth.toBuffer().copy(b, 136); lpAuth.toBuffer().copy(b, 168); lpAuth.toBuffer().copy(b, 200); b.writeBigUInt64LE(t0Slot, 352);
@@ -160,6 +161,19 @@ describe("a closed market does not take the whole list down, and its liquidity i
     expect(items.find((i) => i.address.equals(W.market))!.riskCfg).not.toBeNull();
     const c = closedMarketsOf(items).find((x) => x.market.equals(gone))!;
     expect(c.riskCfg!.equals(goneCfg)).toBe(true); expect(c.lpAuth!.equals(P.creator)).toBe(true); expect(c.creator!.equals(P.creator)).toBe(true);
+    expect(c.holds).toBe(true); // 5000 USDC in each of the three accounts
+  });
+  it("a closed market whose three accounts are all empty is marked as holding nothing (folded on the page); one with a single non-empty account holds", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const empty = k(); addCfg(P.creator, 2n, { market: empty, pf: { ...W.pf, capital: 0n } }); addRecord(P.creator, { market: empty });
+    const one = k(); addCfg(P.creator, 3n, { market: one, pf: { ...W.pf, capital: 0n } }); addRecord(P.creator, { market: one });
+    // give the third account of `one` capital: its settlement short account is the only one with money
+    const rows2 = rows.filter((r) => r.owner.equals(P.rc)); const cfgRow = rows2[rows2.length - 1]; const rsKey = new PublicKey(cfgRow.data.subarray(504, 536)); const rsRow = rows.find((r) => r.key.equals(rsKey))!;
+    const tag = rsRow.data.subarray(0, 24).toString().replace(/\0+$/, ""); store.objs.set(tag, { ...W.pf, capital: 7n });
+    const items = await readMarketItems(ctx(), null);
+    const c = closedMarketsOf(items);
+    expect(c.find((x) => x.market.equals(empty))!.holds).toBe(false);
+    expect(c.find((x) => x.market.equals(one))!.holds).toBe(true);
   });
   it("only lamports sent to the closed market's address (system-owned): still closed, the others still listed", async () => {
     addCfg(P.creator, 1n); addRecord(P.creator);
@@ -183,7 +197,7 @@ describe("a closed market does not take the whole list down, and its liquidity i
     const gone = k(); addRecord(P.mallory, { market: gone });
     const items = await readMarketItems(ctx(), null);
     const c = closedMarketsOf(items).find((x) => x.market.equals(gone))!;
-    expect(c.riskCfg).toBeNull(); expect(c.creator!.equals(P.mallory)).toBe(true);
+    expect(c.riskCfg).toBeNull(); expect(c.creator!.equals(P.mallory)).toBe(true); expect(c.holds).toBe(false);
     expect(closedMarketsOf(undefined)).toEqual([]);
   });
 });

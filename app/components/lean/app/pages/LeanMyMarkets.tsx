@@ -81,9 +81,10 @@ export default function LeanMyMarkets() {
   const endedAll = mine.filter((it) => marketGroup(it) === "ended");
   const holding = endedAll.filter(holdsLiquidity);
   const ended = endedAll.filter((it) => !holdsLiquidity(it));
+  const closedHolding = closedMine.filter((c) => c.holds), closedEmpty = closedMine.filter((c) => !c.holds);
   const wd: Withdraw = { ctx: app.addons.ctx, lm, busy };
   // the answer of a press stays until dismissed, also when the market it was about is no longer listed (its last atoms are out)
-  const panelCfgs = new Set<string>([...active, ...holding].filter((it) => holdsLiquidity(it) && it.trading?.lpAuth?.equals(wallet!)).map((it) => it.riskCfg!.toBase58()).concat(closedMine.filter((c) => c.riskCfg && c.lpAuth && c.lpAuth.equals(wallet!)).map((c) => c.riskCfg!.toBase58())));
+  const panelCfgs = new Set<string>(!wallet ? [] : [...active, ...holding].filter((it) => holdsLiquidity(it) && it.trading?.lpAuth?.equals(wallet!)).map((it) => it.riskCfg!.toBase58()).concat(closedHolding.filter((c) => c.riskCfg && c.lpAuth && c.lpAuth.equals(wallet!)).map((c) => c.riskCfg!.toBase58())));
   const orphans = lm.lpResults.filter((r) => !panelCfgs.has(r.cfg));
   const loading = !m.items && !m.error && !m.addonsError;
   const onEnable = lm.enableTrading ? (a: Parameters<NonNullable<typeof lm.enableTrading>>[0]) => void lm.enableTrading!(a) : undefined;
@@ -109,16 +110,16 @@ export default function LeanMyMarkets() {
                 {active.length === 0 ? <Notice testid="lean-my-markets-none-active">None of your markets is active.</Notice> : null}
                 {active.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} onEnable={onEnable} w={wd} />)}
                 {holding.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} w={wd} />)}
-                {closedMine.map((c) => <ClosedMarketCard key={c.market.toBase58()} c={c} wallet={wallet} w={wd} />)}
+                {closedHolding.map((c) => <ClosedMarketCard key={c.market.toBase58()} c={c} wallet={wallet} w={wd} />)}
               </div>
             ) : null}
-            {ended.length > 0 ? (
+            {ended.length + closedEmpty.length > 0 ? (
               <div data-testid="lean-my-markets-ended">
                 <button data-testid="lean-my-markets-ended-toggle" aria-expanded={showEnded} onClick={() => setShowEnded((v) => !v)}
                   className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)] hover:text-[var(--text)]">
-                  {showEnded ? "Hide" : "Show"} ended markets ({ended.length})
+                  {showEnded ? "Hide" : "Show"} ended markets ({ended.length + closedEmpty.length})
                 </button>
-                {showEnded ? <div className="mt-3 flex flex-col gap-3">{ended.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} />)}</div> : null}
+                {showEnded ? <div className="mt-3 flex flex-col gap-3">{ended.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} />)}{closedEmpty.map((c) => <p key={c.market.toBase58()} data-testid={`lean-my-closed-empty-${c.market.toBase58()}`} className="text-[12px] text-[var(--text-secondary)]">Market {shortKey(c.market.toBase58())}: not found on the network (probably closed); nothing is left in its accounts.</p>)}</div> : null}
               </div>
             ) : null}
           </>

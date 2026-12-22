@@ -1,7 +1,7 @@
 /** Everything the Market limits panel shows, read from chain: one item per market that has a funding or leverage story. */
 import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
-import { companions, parseMarket, classifyRiskCfgs, type MktState, type RiskCfgSurvey } from "@percolator/lean";
+import { companions, parseMarket, parsePortfolio, classifyRiskCfgs, type MktState, type RiskCfgSurvey } from "@percolator/lean";
 import { toMktState } from "../../lean";
 import { cycleConnection } from "./batch";
 import { launcherRecordRows } from "../launcher/reads";
@@ -160,7 +160,21 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     let f: Awaited<ReturnType<typeof readFundingInput>>;
     try { f = await readFundingInput(ctx, address, relayBy.get(k) ?? null); } catch (e) {
       // a closed market is left out of the list and handed on (closedMarketsOf) with the cfg that may still hold liquidity; the other markets are still listed. A failed RPC read still fails the read.
-      if (e instanceof MarketGone) { const sel = surveys.get(k)?.selected; closed.push({ market: address, creator: creators.get(k) ?? records.get(k)?.creator ?? null, riskCfg: sel?.address ?? null, lpAuth: sel?.cfg.lpAuth ?? null }); continue; }
+      if (e instanceof MarketGone) {
+        const sel = surveys.get(k)?.selected;
+        // does a closed market still hold money in any of the three accounts? (read in the same batch as the rest; unknown counts as holding, no cfg as empty)
+        let holds = false;
+        if (sel) {
+          holds = true;
+          try {
+            const keys = [sel.cfg.lpPortfolio, sel.cfg.rxLong, sel.cfg.rxShort].filter((x) => !x.equals(PublicKey.default));
+            const infos = await ctx.conn.getMultipleAccountsInfo(keys, "confirmed");
+            holds = infos.some((i) => { if (!i) return false; try { return parsePortfolio(Buffer.from(i.data)).capital > 0n; } catch { return true; } });
+          } catch { holds = true; }
+        }
+        closed.push({ market: address, creator: creators.get(k) ?? records.get(k)?.creator ?? null, riskCfg: sel?.address ?? null, lpAuth: sel?.cfg.lpAuth ?? null, holds });
+        continue;
+      }
       throw e;
     }
     const rcAddr = rcBy.get(k) ?? null;
@@ -187,7 +201,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   return out;
 }
 /** a market that was listed (launcher record / cfg) whose account is gone or no longer a market, with the cfg that may still hold the wallet's liquidity */
-export interface ClosedMarket { market: PublicKey; creator: PublicKey | null; riskCfg: PublicKey | null; lpAuth: PublicKey | null }
+export interface ClosedMarket { market: PublicKey; creator: PublicKey | null; riskCfg: PublicKey | null; lpAuth: PublicKey | null; /** one of the three accounts still holds money (true when that could not be read) */ holds: boolean }
 const closedBy = new WeakMap<MarketItem[], ClosedMarket[]>();
 export const closedMarketsOf = (items: readonly MarketItem[] | undefined): ClosedMarket[] => (items ? closedBy.get(items as MarketItem[]) ?? [] : []);
 

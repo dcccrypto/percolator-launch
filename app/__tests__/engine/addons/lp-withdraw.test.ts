@@ -292,14 +292,14 @@ describe("what cannot be taken out is computed from the market's minMm and shown
   it("default minMm 0.001 USDC: 0.001001 per settlement account (the figure measured on localnet), about 0.002 in all", () => {
     expect(settlementStays(m(1000n), true)).toBe(1001n); expect(settlementStays(m(1000n), false)).toBe(1001n);
     const t = beforeDepositLines(m(1000n)).join(" ");
-    expect(t).toMatch(/at least 0\.001001 USDC/); expect(t).toMatch(/about 0\.002002 USDC in all/);
+    expect(t).toMatch(/at least 0\.001001 USDC at today's price/); expect(t).toMatch(/minimum margin of 0\.001 USDC/); expect(t).toMatch(/about 0\.002002 USDC in all/);
   });
   it("it follows minMm: 1 USDC floor", () => expect(settlementStays(m(1_000_000n), true)).toBe(1_000_001n));
   it("the pre-deposit text gives the lock rule too (any position, however small, no time limit, records)", () => {
     const t = beforeDepositLines(m(1000n))[0];
     expect(t).toMatch(/anyone holds an open position on the market, however small, all of it is held back, with no time limit/); expect(t).toMatch(/Records left behind by finished positions/);
   });
-  it("without the market's figures the line still says what kind of amount stays", () => expect(beforeDepositLines(null)[1]).toMatch(/minimum margin plus a fee atom/));
+  it("without the market's figures the line still says what kind of amount stays", () => expect(beforeDepositLines(null)[1]).toMatch(/never less than its minimum margin, plus a fee/));
 });
 
 describe("amounts: the Full balance text is exact", () => {

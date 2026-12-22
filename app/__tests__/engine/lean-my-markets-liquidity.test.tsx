@@ -131,7 +131,7 @@ describe("the list: ended markets with money in any account are always listed; n
 });
 
 describe("a closed market is reachable and named", () => {
-  const closed = (o: Partial<ClosedMarket> = {}): ClosedMarket => ({ market: Keypair.generate().publicKey, creator: me, riskCfg: cfgKey(), lpAuth: me, ...o });
+  const closed = (o: Partial<ClosedMarket> = {}): ClosedMarket => ({ market: Keypair.generate().publicKey, creator: me, riskCfg: cfgKey(), lpAuth: me, holds: true, ...o });
   it("its cfg still holds the wallet's money: the card says 'not found on the network' (not 'removed') and shows the three rows", async () => {
     stState.status = null as never; stState.statusName = "not found"; stState.stays = null;
     const c = closed(); state.closed = [c];
@@ -141,11 +141,18 @@ describe("a closed market is reachable and named", () => {
     expect(screen.queryByTestId("lean-my-markets-empty")).toBeNull(); // "You have not launched a market yet" would be false
     await waitFor(() => expect(screen.getAllByTestId(/^lpw-row-/).length).toBe(3));
   });
-  it("another wallet's closed market is not shown; a closed market with no cfg is named without a panel", () => {
-    state.closed = [closed({ creator: Keypair.generate().publicKey, lpAuth: Keypair.generate().publicKey }), closed({ riskCfg: null, lpAuth: null })];
+  it("another wallet's closed market is not shown; a closed market with nothing left (no cfg, or empty accounts) is folded with the other empty ended markets, named, no panel", () => {
+    const other = closed({ creator: Keypair.generate().publicKey, lpAuth: Keypair.generate().publicKey }), e1 = closed({ riskCfg: null, lpAuth: null, holds: false }), e2 = closed({ holds: false });
+    state.closed = [other, e1, e2];
     render(<LeanMyMarkets />);
-    expect(screen.getAllByTestId(/^lean-my-closed-/).length).toBe(1);
+    expect(screen.queryByTestId(`lean-my-closed-${other.market.toBase58()}`)).toBeNull(); // not this wallet's
+    expect(screen.queryByTestId(`lean-my-closed-${e2.market.toBase58()}`)).toBeNull(); // nothing left: not a card
     expect(screen.queryAllByTestId(/^lpw-row-/).length).toBe(0);
+    const toggle = screen.getByTestId("lean-my-markets-ended-toggle");
+    expect(toggle.textContent).toMatch(/ended markets \(2\)/); expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(screen.getByTestId(`lean-my-closed-empty-${e1.market.toBase58()}`).textContent).toMatch(/nothing is left in its accounts/);
+    expect(screen.queryByTestId("lean-my-markets-empty")).toBeNull();
   });
 });
 

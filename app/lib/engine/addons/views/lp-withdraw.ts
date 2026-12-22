@@ -245,13 +245,12 @@ export function lockLine(st: Pick<LiquidityState, "locked" | "recordsOpen" | "st
   return "Not held back right now. As soon as anyone opens a position on this market, however small, all of the market liquidity is held back until they close (no time limit). The market's own limit on cover for the liquidity's own position, if it has one, can also keep part in.";
 }
 /** the note beside a settlement account's button */
-export const settlementLine = (stays: bigint | null): string => (stays !== null ? `This account always keeps at least ${usdc(stays)} for this market (its minimum margin plus a fee atom), so the full balance is refused; take a little less.` : "This account keeps a small amount back for the positions that depend on it, so the full balance is refused; take a little less.");
+export const settlementLine = (stays: bigint | null): string => (stays !== null ? `This account always keeps at least ${usdc(stays)} for this market (what its margin rules need for the positions that depend on it, never less than the market's minimum margin, plus a fee), so the full balance is refused; take a little less.` : "This account keeps a small amount back for the positions that depend on it, so the full balance is refused; take a little less.");
 
-/** what the Enable trading form tells the creator BEFORE any deposit, computed from the market's own minimum margin (`minMm`) */
+/** what the Enable trading form tells the creator BEFORE any deposit, computed from the market's own minimum margin (`minMm`), mark and fee */
 export function beforeDepositLines(m: MarginMarket | null): string[] {
-  const stay = m ? usdc(settlementStays(m, true)) : null;
   return [
     "You can take this liquidity back from My markets with the wallet that adds it. While anyone holds an open position on the market, however small, all of it is held back, with no time limit; it frees when they close or when the market winds down. Records left behind by finished positions hold it too until someone clears them.",
-    stay ? `What cannot be taken out: each of the two settlement accounts keeps at least ${stay} (the market's minimum margin plus a fee atom), so about ${usdc(2n * settlementStays(m!, true))} in all stays with the market.` : "What cannot be taken out: each of the two settlement accounts keeps back its market's minimum margin plus a fee atom.",
+    m ? `What cannot be taken out: each of the two settlement accounts keeps at least ${usdc(settlementStays(m, true))} at today's price (what the market's margin rules need for a tiny position: never less than its minimum margin of ${usdc(m.minMm)}, plus a fee), so about ${usdc(2n * settlementStays(m, true))} in all stays with the market.` : "What cannot be taken out: each of the two settlement accounts keeps back what the market's margin rules need for a tiny position (never less than its minimum margin, plus a fee).",
   ];
 }
