@@ -88,6 +88,7 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
 
 function Overview() {
   const m = useOrderedMarkets();
+  const names = useMarketNames();
   const t = useIndexerTrades({ limit: 1000 }, 30_000);
   const liq = useLiquidations({});
   const live = m.ordered.filter((x) => marketGroup(x) === "live");
@@ -149,6 +150,8 @@ function Overview() {
             {hidden > 0 && <p data-testid="lean-analytics-hidden" className="border-t border-[var(--border)] px-4 py-3 text-[12px] text-[var(--text-dim)]">{hidden} more markets are still setting up or have ended, with no trades in the last 24 h. <Link className="underline" href="/markets">See all markets</Link></p>}
           </Panel>
         )}
+      {/* every liquidation the indexer has, all markets, newest first */}
+      <LiquidationsTable names={names} />
     </>
   );
 }
