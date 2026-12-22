@@ -195,6 +195,10 @@ describe("lock wording", () => {
     expect(lockLine({ ...base, locked: true, recordsOpen: 3n })).toMatch(/no time limit.*close.*wind/i);
     expect(lockLine({ ...base, locked: true, staleRecords: true, recordsOpen: 3n })).toMatch(/No trader has a position now/);
     expect(lockLine({ ...base, status: 1, statusName: "WindDown" })).toMatch(/winddown/);
+    // localnet lpwc-3: anyone can close a resolved market with nothing else in it, and op 5 then refuses (1020): the line says so while there is still time
+    expect(lockLine({ ...base, status: 1, statusName: "WindDown" })).toMatch(/Withdraw soon: anyone can close a resolved market/);
+    expect(lockLine({ ...base, status: 2, statusName: "Resolved" })).toMatch(/cannot be taken out/);
+    expect(lockLine(base)).not.toMatch(/Withdraw soon/);
     expect(lockLine(base)).toMatch(/Not held back by open positions/);
   });
 });
@@ -296,7 +300,7 @@ describe("council r2 fixes (ui-lp-withdraw-1222)", () => {
       expect(c.ok).toBe(true); expect(sim).toHaveBeenCalledTimes(2);
     } finally { conn.getAccountInfo = orig; sim.mockReset(); }
   });
-  it("r3-F2: the rules line shown on the Enable form names the closed-market exception", () => { expect(WITHDRAW_RULES_LINE).toMatch(/closed and removed from the network cannot be withdrawn from/); });
+  it("r3-F2: the rules line shown on the Enable form names the closed-market exception", () => { expect(WITHDRAW_RULES_LINE).toMatch(/closed and removed from the network refuses every withdrawal/); });
   it("r3-F5: an amount of 2^64 atoms or more is refused in plain words before anything is built", async () => {
     await expect(planLpWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 2n ** 64n })).rejects.toThrow(/too large/);
   });

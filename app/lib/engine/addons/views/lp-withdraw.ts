@@ -61,7 +61,7 @@ export interface LiquidityState {
 
 /** a state this app does not offer a withdrawal in (the panel shows the message as it is) */
 export class LiquidityUnavailable extends Error { constructor(m: string) { super(m); this.name = "LiquidityUnavailable"; } }
-export const MARKET_CLOSED = "This market has been closed and removed from the network. This app cannot withdraw liquidity from a closed market.";
+export const MARKET_CLOSED = "This market has been closed and removed from the network. The network refuses a withdrawal from a closed market, so liquidity left in it cannot be taken out.";
 
 /** read what the wallet could take out of one market's liquidity: the cfg, the three portfolios, the market and the destination token account */
 export async function readLiquidity(ctx: AddonsContext, a: { market: PublicKey; cfgAddress: PublicKey; wallet: PublicKey }): Promise<LiquidityState> {
@@ -331,9 +331,9 @@ export async function lpWithdrawFlow(
 export function lockLine(st: Pick<LiquidityState, "locked" | "staleRecords" | "recordsOpen" | "status" | "statusName">): string {
   if (st.locked && st.staleRecords) return "Held back: traders' finished positions on this active market still have open records, and one is enough to hold all of the liquidity. No trader has a position now. The records are cleared when someone syncs them (not available in this app yet) or when the market winds down; there is no time limit of its own.";
   if (st.locked) return "Held back: traders hold open positions on this active market, and any open position holds all of the liquidity, however small. There is no time limit: it frees when they close and their records are cleared, or when the market winds down (an old price lets anyone start that). A record left behind by a finished position keeps it held until someone clears it, and this app cannot clear records yet. The two settlement accounts are not held back this way.";
-  if (st.status !== STATUS.ACTIVE) return `Open positions do not freeze this liquidity: the market is ${st.statusName.toLowerCase()}. The market's own limit on cover for those positions can still keep part of it in, and the amount below is what the network pays out now.`;
+  if (st.status !== STATUS.ACTIVE) return `Open positions do not freeze this liquidity: the market is ${st.statusName.toLowerCase()}. The market's own limit on cover for those positions can still keep part of it in, and the amount below is what the network pays out now. Withdraw soon: anyone can close a resolved market that has nothing else left in it, and liquidity left in a closed market cannot be taken out.`;
   return "Not held back by open positions. The market's own limit on what must stay behind (cover for the liquidity's own position, if it has one) still applies, and the amount below is what the network pays out now.";
 }
 /** what the Enable trading form says about taking the liquidity back: the same rules `lockLine` states, in one place so the two cannot drift apart */
-export const WITHDRAW_RULES_LINE = "The wallet that adds it can take it back from My markets, but not while anyone holds an open position on the market: any open position, however small, holds all of it, with no time limit, and records of finished positions can hold it too until someone clears them. The market's own limit on cover can also keep part of it in, and a small amount stays in each settlement account. A market that has been closed and removed from the network cannot be withdrawn from in this app.";
+export const WITHDRAW_RULES_LINE = "The wallet that adds it can take it back from My markets, but not while anyone holds an open position on the market: any open position, however small, holds all of it, with no time limit, and records of finished positions can hold it too until someone clears them. The market's own limit on cover can also keep part of it in, and a small amount stays in each settlement account. A market that has been closed and removed from the network refuses every withdrawal.";
 export const bookLabel = (src: LpSource) => (src === 0 ? "Market liquidity" : src === 1 ? "Settlement account, long side" : "Settlement account, short side");

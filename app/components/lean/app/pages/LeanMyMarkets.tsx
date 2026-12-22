@@ -71,7 +71,7 @@ export default function LeanMyMarkets() {
           <>
             <ActionStatus status={lm.status} error={lm.actionError} testid="lean-my-markets-status" />
             {LP_DEPOSIT_PAUSED && mine.some((x) => !!x.trading && x.trading.lpEquity > 0n) ? <Notice testid="lean-my-markets-liquidity-paused">{LP_DEPOSIT_PAUSED_LINE}</Notice> : null}
-            {closedMine.length > 0 ? <Notice testid="lean-my-markets-closed">{closedMine.length === 1 ? "A market you launched has been closed and removed from the network" : `${closedMine.length} markets you launched have been closed and removed from the network`} ({closedMine.map((c) => shortKey(c.market)).join(", ")}). This app cannot withdraw liquidity that was left in a closed market.</Notice> : null}
+            {closedMine.length > 0 ? <Notice testid="lean-my-markets-closed">{closedMine.length === 1 ? "A market you launched has been closed and removed from the network" : `${closedMine.length} markets you launched have been closed and removed from the network`} ({closedMine.map((c) => shortKey(c.market)).join(", ")}). The network refuses a withdrawal from a closed market, so liquidity left in it cannot be taken out.</Notice> : null}
             {(m.error || m.addonsError) && !m.items ? <Notice tone="error" testid="lean-my-markets-error">{m.error ?? m.addonsError} It retries on its own.</Notice> : null}
             {loading ? (
               <div data-testid="lean-my-markets-loading" className="space-y-2">{[0, 1].map((i) => <div key={i} className="h-[120px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
