@@ -5,6 +5,7 @@ import { Connection } from "@solana/web3.js";
 import { getConfig, getWsEndpoint } from "@/lib/config";
 import { WalletApiContext } from "@/hooks/walletApiContext";
 import { getBatchRpc } from "@/lib/batchRpc";
+import { isLeanEngine } from "@/lib/engine/config";
 import { guardWsReconnect } from "@/lib/ws-backoff";
 
 /**
@@ -37,6 +38,22 @@ export function useWalletCompat() {
 let _sharedConnection: Connection | null = null;
 let _sharedConnectionKey = "";
 
+/** True when the deployment configures its own WS endpoint (a WS key or an explicit ws URL), i.e. not the shared public one. */
+function hasDedicatedWs(): boolean {
+  return !!(process.env.NEXT_PUBLIC_SOLANA_WS_URL?.trim() || process.env.NEXT_PUBLIC_HELIUS_WS_API_KEY?.trim());
+}
+
+/**
+ * Lean engine on the shared public RPC: its WebSocket handshake is refused (429) on every page load, and nothing
+ * needs it. web3.js opens the socket lazily on the first subscription, so make the subscribe calls throw; the callers
+ * (lib/accountPush.ts pushThenPoll / retainWsHeartbeat, lib/tx.ts pollConfirmation) already catch that and poll.
+ */
+function disableWsSubscriptions(conn: Connection): void {
+  const refuse = () => { throw new Error("WebSocket subscriptions are disabled on the Lean engine (polling only)"); };
+  const c = conn as unknown as Record<string, unknown>;
+  for (const m of ["onAccountChange", "onSlotChange", "onSignature", "onLogs", "onProgramAccountChange", "onRootChange", "onSignatureWithOptions", "onSlotUpdate"]) c[m] = refuse;
+}
+
 function getSharedConnection(): Connection {
   const url = getConfig().rpcUrl;
   const wsEndpoint = getWsEndpoint();
@@ -58,6 +75,7 @@ function getSharedConnection(): Connection {
     ...(fetchOption ? { fetch: fetchOption as any } : {}),
   });
   _sharedConnectionKey = key;
+  if (isClient && isLeanEngine() && !hasDedicatedWs()) disableWsSubscriptions(_sharedConnection);
   // RC6: a refused (429) websocket handshake backs off instead of retrying every second.
   if (isClient) guardWsReconnect(_sharedConnection);
   return _sharedConnection;
