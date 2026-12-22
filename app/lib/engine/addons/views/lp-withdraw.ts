@@ -163,6 +163,18 @@ export const refusalText = (code: number, f: RefusalFacts): string => `${REFUSAL
 const PREFIX_AT_TEST = 2, PREFIX_AT_SEND = 3;
 /** the rent a new 165-byte token account must be funded with (a larger Token-2022 account needs more, never less) */
 const ATA_RENT_LAMPORTS = 2_039_280;
+/** How long the answer may wait on the mapper's own balance read. The outcome is already known when it starts; a rate-limited or silent RPC must not hold the press (council r3 F1). */
+export const BALANCE_READ_TIMEOUT_MS = 1_500;
+/** the fee payer's lamports, or null when the read failed or did not answer within BALANCE_READ_TIMEOUT_MS (null = not measured) */
+async function measureBalance(conn: AddonsContext["conn"], owner: PublicKey): Promise<number | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      conn.getBalance(owner, "confirmed"),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), BALANCE_READ_TIMEOUT_MS); }),
+    ]);
+  } catch { return null; } finally { if (timer !== undefined) clearTimeout(timer); }
+}
 /** the base fee of one signature: a payer below this cannot pay for any transaction */
 const FEE_FLOOR_LAMPORTS = 5_000;
 /** every message and log line in an error and its causes, as one string */
@@ -271,7 +283,8 @@ export async function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<
   // (After a send that may have landed the balance proves nothing, so that case is not measured.)
   if ((f.at === "test" || provablyNotSent(f.err, f.rec)) && (!ix || (!f.destExists && ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)))) {
     invalidateReads();
-    try { if ((await ctx.conn.getBalance(f.owner, "confirmed")) < (ix ? ATA_RENT_LAMPORTS : FEE_FLOOR_LAMPORTS)) return { kind: "refused", code: null, text: NO_SOL }; } catch { /* not measured: no cause is named */ }
+    const have = await measureBalance(ctx.conn, f.owner);
+    if (have !== null && have < (ix ? ATA_RENT_LAMPORTS : FEE_FLOOR_LAMPORTS)) return { kind: "refused", code: null, text: NO_SOL }; // not measured (null): no cause is named
   }
   if (f.at === "test") return { kind: "refused", code: null, text: `The test run of the withdrawal did not pass. Nothing was sent. ${ref("TEST", code)}` };
   if (!provablyNotSent(f.err, f.rec)) return { kind: "failed", text: `${MAY_LAND} ${ref("SEND-MAYBE", code)}`, maybeSent: true };

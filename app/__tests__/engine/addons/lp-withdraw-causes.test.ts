@@ -33,6 +33,11 @@ import { createBatchRpc } from "@/lib/batchRpc";
 import { CONFIRMATION_POLL, AMBIGUOUS_OUTCOME_WAIT, markNotBroadcast, sendMayHaveBroadcast, __resetLandedForTest } from "@/lib/tx";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 CONFIRMATION_POLL.maxMs = 500; AMBIGUOUS_OUTCOME_WAIT.maxMs = 300; AMBIGUOUS_OUTCOME_WAIT.intervalMs = 50;
+/**
+ * Every press is COLD (council r3 F5): sendTx keeps a priority-fee cache (45 s), a blockhash cache (20 s) and a clock-drift check (5 min), all keyed on Date.now(). The clock is moved on
+ * an hour before each press, so a press records and meets the same 11 calls whether this file runs alone or after other files (the 0.73 of the r3 run alone was a warm table against a cold control).
+ */
+const realNow = Date.now.bind(Date); let skewMs = 0; Date.now = () => realNow() + skewMs;
 const ATA = getAssociatedTokenAddressSync(MINT, owner), AMT = 5_000_000n;
 const tok = (a: bigint) => { const b = Buffer.alloc(165); b.writeBigUInt64LE(a, 64); return b; };
 const pf = (c: bigint) => { const b = Buffer.alloc(32); b.writeBigUInt64LE(c, 8); return b; };
@@ -61,10 +66,12 @@ const FAULTS: Fault[] = [
 const DECLINES = { plain: () => new Error("User rejected the request."), window: () => new Error("The wallet already has a request window open. Finish or close it first."), type: () => new TypeError("x is not a function"), code4001: () => Object.assign(new Error("User rejected the request."), { code: 4001 }), wrapped4001: () => Object.assign(new Error("Wallet sign failed"), { error: Object.assign(new Error("rejected"), { code: 4001 }) }) } as const;
 const e = (d: Buffer, o: PublicKey) => ({ data: [d.toString("base64"), "base64"], owner: o.toBase58(), lamports: 1, executable: false, rentEpoch: 0, space: d.length });
 const acct = (key: string) => key === MKT.toBase58() ? e(Buffer.alloc(64), P) : key === LPP.toBase58() ? e(pf(1_000_000_000n), P) : key === RXL.toBase58() || key === RXS.toBase58() ? e(pf(7_000_000n), P) : key === ATA.toBase58() ? (W.noAta ? null : e(tok(100n), TOKEN_PROGRAM_ID)) : key === CFG.toBase58() ? e(Buffer.alloc(8), RC_PROG) : key === DEX.toBase58() ? e(Buffer.alloc(64), P) : null;
+const X = { hangBalFrom: null as number | null, edge429: false };
 const http = async (_u: unknown, init: { body: string }) => {
   const q = JSON.parse(init.body), m = q.method as string, ctx = { slot: 1 };
   const ok = (result: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result }), { status: 200 });
   const nth = W.seen.get(m) ?? 0; W.seen.set(m, nth + 1); W.seq.push(`${m}#${nth}`);
+  if (m === "getBalance" && X.hangBalFrom !== null && nth >= X.hangBalFrom) { return await new Promise<Response>(() => {}); } // a read that never answers
   const f = [W.fault, W.fault2].find((x) => x && x.method === m && x.nth === nth) ?? null;
   if (m === "sendTransaction") W.sends++;
   if (m === "simulateTransaction") W.simN++;
@@ -99,7 +106,7 @@ const press = async (wallet: object = { signTransaction: sign }, conn0 = mkConn(
   const ctx = { conn, lean: { isTransientError: () => true, explainError: () => "named", deployment, client: realClient ? new LeanClient(conn as never, deployment as never) : { vaultAccounts: async () => { const i = await conn.getAccountInfo(DEX, "confirmed"); if (!i) throw new Error("dex: account not found"); return { dex: DEX, mint: MINT, vault: VAULT }; } } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
   return withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, ...wallet } as never }, { cfgAddress: CFG, src: 0, amount: AMT });
 };
-const reset = (lamports = 1e9) => { __resetLandedForTest(); W.n = 0; W.seq = []; W.fault = null; W.injected = false; W.forwarded = false; W.sends = 0; W.prompts = 0; W.lamports = lamports; W.simN = 0; W.noAta = false; W.genesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"; W.dex429 = false; W.fault2 = null; W.simErr = null; W.seen = new Map(); };
+const reset = (lamports = 1e9) => { skewMs += 3_600_000; __resetLandedForTest(); W.n = 0; W.seq = []; W.fault = null; W.injected = false; W.forwarded = false; W.sends = 0; W.prompts = 0; W.lamports = lamports; W.simN = 0; W.noAta = false; W.genesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"; W.dex429 = false; W.fault2 = null; W.simErr = null; W.seen = new Map(); };
 const f0 = { closed: false, stays: null, held: 0n };
 const text = (r: PressOutcome) => (r.kind === "sent" ? "" : r.text);
 const causes = (t: string) => ({
@@ -130,7 +137,7 @@ const bridgeSas = (signer: (t: Transaction) => Promise<Transaction>) => async (t
     throw err;
   }
 };
-beforeEach(() => { reset(); NET.n = "devnet"; __setDevnetV22ForTest(null); });
+beforeEach(() => { reset(); X.hangBalFrom = null; X.edge429 = false; NET.n = "devnet"; __setDevnetV22ForTest(null); });
 
 describe("control", () => {
   it("a clean press through the real LeanClient, Connection and sendTx: sent, one prompt, one broadcast; the call sequence is recorded", async () => {
@@ -157,7 +164,7 @@ describe("the table: faults thrown at every call of the press and at the wallet;
         }
       }
       expect(control0 === "sent" || lamports < 5_000_000).toBe(true);
-      expect(cases).toBeGreaterThan(100); expect(injected / cases).toBeGreaterThan(0.8);
+      expect(seq.length, "a cold press makes all 11 calls").toBe(11); expect(cases).toBeGreaterThan(100); expect(injected / cases, `injected ${injected} of ${cases}`).toBeGreaterThan(0.95);
       expect(bad, `\n${bad.slice(0, 12).join("\n")}\n(${bad.length} of ${cases})`).toEqual([]);
     }, 900_000);
   }
@@ -215,6 +222,45 @@ describe("the table: faults thrown at every call of the press and at the wallet;
   it("R10 the account was switched in the wallet mid-press: the wallet hands back the transaction without our signature: nothing sent", async () => {
     reset(); const r = verdict("R10", await press({ signTransaction: async (t: Transaction) => { W.prompts++; return t; } })); expect(W.sends).toBe(0); expect(r.kind).not.toBe("sent");
   });
+  // ---- council r3 F1: the answer never waits on another network answer once the outcome is known
+  const ANSWER_BOUND_MS = 5_000; // the mapper's balance read is bounded well under this
+  const answered = async (p: Promise<PressOutcome>): Promise<{ r: PressOutcome | null; ms: number }> => { const t0 = realNow(); const r = await Promise.race([p, new Promise<null>((res) => setTimeout(() => res(null), 12_000))]); return { r, ms: realNow() - t0 }; };
+  const viaBatch = () => { // the REAL browser transport with its DEFAULT timings; fetch = the fake world; the edge refuses every balance read once the wallet was asked
+    vi.stubGlobal("fetch", async (_u: unknown, i: { body: string }) => { const q = JSON.parse(i.body); const list = Array.isArray(q) ? q : [q];
+      if (X.edge429 && list.some((x: { method: string }) => x.method === "getBalance") && W.prompts > 0) return new Response(RLS, { status: 429 });
+      if (!Array.isArray(q)) return http(null, i); return new Response(JSON.stringify(await Promise.all(q.map(async (x: unknown) => (await http(null, { body: JSON.stringify(x) })).json()))), { status: 200 }); });
+    return new Connection("http://x/api/rpc", { fetch: createBatchRpc({ endpoint: "http://x/api/rpc" }).batchFetch as never, disableRetryOnRateLimit: true, commitment: "confirmed" });
+  };
+  it("B1 (council r3, real batch transport, default timings): the wallet signs, the edge answers 429 to the send and to every later balance read: the answer comes within the bound, neutral with its ref, one prompt, one broadcast", async () => {
+    try {
+      reset(); X.edge429 = true; W.fault = { method: "sendTransaction", nth: 0, f: FAULTS[0], phase: "send" };
+      let t0 = 0; const { r, ms } = await answered(press({ signTransaction: async (t: Transaction) => { const s = await sign(t); t0 = realNow(); return s; } }, viaBatch()));
+      expect(r, "no answer within 12 s").not.toBeNull(); expect(realNow() - t0, "time from the wallet's signature to the answer").toBeLessThan(ANSWER_BOUND_MS); void ms;
+      expect(text(r!)).toMatch(/\(ref SEND-NODE\)$/); expect(W.prompts).toBe(1); expect(W.sends).toBe(1); expect(judge("B1", r!)).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  }, 60_000);
+  it("B2 (council r3, same transport): the wallet's own non-decline error: the answer comes within the bound, neutral, nothing named", async () => {
+    try {
+      reset(); X.edge429 = true; let t0 = 0;
+      const { r } = await answered(press({ signTransaction: async () => { W.prompts++; t0 = realNow(); throw new TypeError("boom"); } }, viaBatch()));
+      expect(r, "no answer within 12 s").not.toBeNull(); expect(realNow() - t0).toBeLessThan(ANSWER_BOUND_MS);
+      expect(text(r!)).toMatch(/\(ref SEND-WALLET\)$/); expect(text(r!)).not.toMatch(/did not approve/); expect(W.sends).toBe(0); expect(judge("B2", r!)).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  }, 60_000);
+  it("a balance read that NEVER answers, after the send failed (step: send): the press still answers within the bound, neutral, one prompt, one broadcast", async () => {
+    reset(); X.hangBalFrom = 1; W.fault = { method: "sendTransaction", nth: 0, f: FAULTS[0], phase: "send" }; // getBalance#0 is sendTx's own check, #1 the mapper's
+    const { r, ms } = await answered(press()); expect(r, "no answer within 12 s").not.toBeNull(); expect(ms).toBeLessThan(ANSWER_BOUND_MS);
+    expect(text(r!)).toMatch(/\(ref SEND-NODE\)$/); expect(W.prompts).toBe(1); expect(W.sends).toBe(1); expect(judge("hang@send", r!)).toBeNull();
+  }, 30_000);
+  it("a balance read that NEVER answers at the test run (the USDC-account step failed, no account yet): the press still answers within the bound, neutral, nothing sent, no prompt", async () => {
+    reset(1_500_000); W.noAta = true; W.simErr = { code: 1, at: 2 }; X.hangBalFrom = 0;
+    const { r, ms } = await answered(press()); expect(r, "no answer within 12 s").not.toBeNull(); expect(ms).toBeLessThan(ANSWER_BOUND_MS);
+    expect(text(r!)).toMatch(/\(ref TEST-1\)$/); expect(text(r!)).not.toContain(NO_SOL.slice(0, 40)); expect(W.prompts).toBe(0); expect(W.sends).toBe(0);
+  }, 30_000);
+  it("the same, a failure that names no instruction at the test run (the fee payer's balance is the only proof): the press answers within the bound, neutral", async () => {
+    reset(0); W.simErr = { code: 1, at: 9 }; X.hangBalFrom = 0;
+    const { r, ms } = await answered(press()); expect(r, "no answer within 12 s").not.toBeNull(); expect(ms).toBeLessThan(ANSWER_BOUND_MS); expect(text(r!)).toMatch(/\(ref TEST-1\)$/); expect(W.prompts).toBe(0);
+  }, 30_000);
   it("the wallet's sign call throws: only its own decline code is named as a decline; every other error is neutral", async () => {
     for (const [name, mk] of Object.entries(DECLINES)) {
       reset(); const r = await press({ signTransaction: async () => { W.prompts++; throw mk(); } });
