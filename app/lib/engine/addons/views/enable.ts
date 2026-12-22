@@ -202,8 +202,8 @@ export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wal
 export interface EnableArgs extends EnableChoices { market: PublicKey; creator: PublicKey; lpAmount: bigint; record?: PublicKey | null }
 export interface EnableResult { signatures: string[]; state: TradingState }
 /** a refusal of a set-up step keeps its code and gets the plain wording (1023 here is InitRisk's badParams, not the trade's "does not reduce") */
-const plainSetupRefusal = (e: unknown): never => {
-  const plain = e instanceof EngineRefusal ? plainRcSetupRefusal(e.code) : null;
+const plainSetupRefusal = (step: "init-risk" | "other") => (e: unknown): never => {
+  const plain = e instanceof EngineRefusal ? plainRcSetupRefusal(e.code, step) : null;
   throw e instanceof EngineRefusal && plain ? new EngineRefusal(e.code, plain, e.flow, e) : e;
 };
 const refusalError = (r: EnableRefusal[]) => new Error(r.map((x) => x.text).join(" "));
@@ -236,7 +236,7 @@ export async function enableTradingFlow(
     else if (st.stage === "no-receivers") plan = () => planInitReceivers(d.ctx, { creator: a.creator, cfg: st.cfgAddress! });
     else plan = () => planProvide(d.ctx, { creator: a.creator, rc: st.rc!, lpAmount: a.lpAmount, need: { lp: st.lpEquity === 0n, rxLong: st.rx.long === 0n, rxShort: st.rx.short === 0n } });
     const n = signatures.length + 1;
-    const { signature } = await runPlan(d, `${n}: ${before === "no-risk" ? "setting up the risk controller" : before === "no-receivers" ? "setting up the settlement accounts" : "adding liquidity"}…`, plan).catch(plainSetupRefusal);
+    const { signature } = await runPlan(d, `${n}: ${before === "no-risk" ? "setting up the risk controller" : before === "no-receivers" ? "setting up the settlement accounts" : "adding liquidity"}…`, plan).catch(plainSetupRefusal(before === "no-risk" ? "init-risk" : "other"));
     signatures.push(signature);
     // the next step reads what this one wrote: wait (bounded) until the node serves it. 30 s: the app's /api/rpc proxy may serve a program scan (the risk cfg) from a 15 s cache
     // and a rate-limited RPC answers late; 10 s was not enough (seen on devnet: the step landed, the flow gave up, the page showed the new stage a few seconds later).
