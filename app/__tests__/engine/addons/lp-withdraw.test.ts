@@ -225,6 +225,10 @@ describe("refusals in plain words: one table, whichever step refuses; nothing is
     expect(((await press(0, 5n)) as { text: string }).text).toMatch(/\(ref TEST-1\)$/);
     sim.mockResolvedValue({ value: { err: "AccountNotFound", logs: [], accounts: null } }); // the node's words alone name nothing
     expect(await press(0, 5n)).toEqual({ kind: "refused", code: null, text: "The test run of the withdrawal did not pass. Nothing was sent. (ref TEST)" });
+    chain.lamports = 0; // the failure names no instruction and the fee payer holds less than one signature's fee: measured, so named
+    expect(await press(0, 5n)).toEqual({ kind: "refused", code: null, text: NO_SOL });
+    chain.lamports = 4_999; expect(await press(0, 5n)).toEqual({ kind: "refused", code: null, text: NO_SOL });
+    chain.lamports = 5_000; expect(((await press(0, 5n)) as { text: string }).text).toMatch(/\(ref TEST\)$/);
     expect(sender).not.toHaveBeenCalled();
   });
   it("a refusal code is named only when the failing instruction belongs to the program that owns it: Custom 1036 on the USDC-account step, or on an index that names no plan instruction, is neutral", async () => {

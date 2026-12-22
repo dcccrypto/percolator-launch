@@ -163,6 +163,8 @@ export const refusalText = (code: number, f: RefusalFacts): string => `${REFUSAL
 const PREFIX_AT_TEST = 2, PREFIX_AT_SEND = 3;
 /** the rent a new 165-byte token account must be funded with (a larger Token-2022 account needs more, never less) */
 const ATA_RENT_LAMPORTS = 2_039_280;
+/** the base fee of one signature: a payer below this cannot pay for any transaction */
+const FEE_FLOOR_LAMPORTS = 5_000;
 /** every message and log line in an error and its causes, as one string */
 function allText(e: unknown): string {
   const out: string[] = [];
@@ -263,9 +265,11 @@ export async function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<
   // no SOL, measured
   if (f.at === "send" && measuredLow(f.err)) return { kind: "refused", code: null, text: NO_SOL };
   const ix = failedInstruction(text, f.plan, prefix);
-  if (ix && !f.destExists && ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)) {
+  // the failure names no instruction (the fee could not be charged) or the USDC-account step that must be funded: read the balance now. Only a balance below what that step needs names no-SOL.
+  // (After a send that may have landed the balance proves nothing, so that case is not measured.)
+  if ((f.at === "test" || provablyNotSent(f.err, f.rec)) && (!ix || (!f.destExists && ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)))) {
     invalidateReads();
-    try { if ((await ctx.conn.getBalance(f.owner, "confirmed")) < ATA_RENT_LAMPORTS) return { kind: "refused", code: null, text: NO_SOL }; } catch { /* not measured: no cause is named */ }
+    try { if ((await ctx.conn.getBalance(f.owner, "confirmed")) < (ix ? ATA_RENT_LAMPORTS : FEE_FLOOR_LAMPORTS)) return { kind: "refused", code: null, text: NO_SOL }; } catch { /* not measured: no cause is named */ }
   }
   if (f.at === "test") return { kind: "refused", code: null, text: `The test run of the withdrawal did not pass. Nothing was sent. ${ref("TEST", code)}` };
   if (!provablyNotSent(f.err, f.rec)) return { kind: "failed", text: `${MAY_LAND} ${ref("SEND-MAYBE", code)}`, maybeSent: true };
