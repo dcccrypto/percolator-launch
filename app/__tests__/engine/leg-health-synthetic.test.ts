@@ -105,6 +105,31 @@ describe("order projection", () => {
     const h = hedged();
     expect(projectOpen(h, { market: "MB", side: "short", qty: E6, tradeFeeBps: 0n })).toBeNull();
   });
+  describe("projectOpen refusals follow the program (Kernels applyExecSpread :831-853, tradeCore fee :994-1000, postAdlRawAddU64 :528-535)", () => {
+    const base = (capital: bigint, me: Partial<MktState> = {}): HealthInput => {
+      const h = hedged();
+      const pf: PflState = { ...h.portfolio, capital, legs: [h.portfolio.legs[0]], totalLockedMm: 5n * E6, totalMm: 5n * E6, totalIm: 10n * E6 };
+      return { ...h, portfolio: pf, markets: new Map([["MB", h.markets.get("MB")!], ["ME", mkt("ME", 2n, me)]]) };
+    };
+    it("a taker who RECEIVES the spread can pay a fee larger than his capital (spread first, then the fee check)", () => {
+      // long, exec 2 below the mark: receives ceil(1 * 2) = 2; fee = 7: capital 6 < 7 but 6 + 2 >= 7
+      expect(projectOpen(base(6n * E6), { market: "ME", side: "long", qty: E6, execPrice: 98n * E6, tradeFeeBps: 700n })).not.toBeNull();
+      expect(projectOpen(base(4n * E6), { market: "ME", side: "long", qty: E6, execPrice: 98n * E6, tradeFeeBps: 700n })).toBeNull();
+    });
+    it("a taker who PAYS the spread needs it in capital", () => {
+      expect(projectOpen(base(E6), { market: "ME", side: "short", qty: E6, execPrice: 98n * E6, tradeFeeBps: 0n })).toBeNull();
+      expect(projectOpen(base(20n * E6), { market: "ME", side: "short", qty: E6, execPrice: 98n * E6, tradeFeeBps: 0n })).not.toBeNull();
+    });
+    it("an exec price further than mark * (imBps - mmBps) from the mark is refused (execPriceClamp): 2.5 is the limit at mark 100", () => {
+      expect(projectOpen(base(20n * E6), { market: "ME", side: "long", qty: E6, execPrice: 102_500_000n, tradeFeeBps: 0n })).not.toBeNull();
+      expect(projectOpen(base(20n * E6), { market: "ME", side: "long", qty: E6, execPrice: 102_500_001n, tradeFeeBps: 0n })).toBeNull();
+    });
+    it("a side wiped out by ADL (oi 0, rawBasis > 0) refuses new opens on either side of the pool (adlHaircutActive)", () => {
+      expect(projectOpen(base(20n * E6, { oiShort: 0n, rawBasisShort: 5n * E6 }), { market: "ME", side: "long", qty: E6, tradeFeeBps: 0n })).toBeNull();
+      expect(projectOpen(base(20n * E6, { oiLong: 0n, rawBasisLong: 5n * E6 }), { market: "ME", side: "long", qty: E6, tradeFeeBps: 0n })).toBeNull();
+      expect(projectOpen(base(20n * E6), { market: "ME", side: "long", qty: E6, tradeFeeBps: 0n })).not.toBeNull();
+    });
+  });
   it("a hedge that cannot be paid out does not protect the long (same-size short in another market)", () => {
     const h = hedged();
     const pf: PflState = { ...h.portfolio, capital: 15n * E6, legs: [h.portfolio.legs[0]], totalLockedMm: 5n * E6, totalMm: 5n * E6, totalIm: 10n * E6 };

@@ -62,6 +62,6 @@ export function hedgeWarningText(c: HedgeCheck, nameOf: (market: string) => stri
   if (bad.length === 0) return null;
   const x = bad[0];
   const d = x.after.liqDistanceTogetherBps;
-  const where = x.after.liqPriceTogether !== null && d !== null ? ` It can still be liquidated if the markets fall together to ${price(x.after.liqPriceTogether)} (${pctOfBps(d)} away).` : "";
+  const where = x.after.liqPriceTogether !== null && d !== null ? ` It can still be liquidated if the markets ${x.leg.side === "long" ? "fall" : "rise"} together to ${price(x.after.liqPriceTogether)} (${pctOfBps(d)} away).` : "";
   return `This ${orderName} order may not protect your ${nameOf(x.leg.market)} ${x.leg.side}.${where} A gain here only counts for that position once it is paid out, and the margin for this order comes out of the same free collateral.`;
 }

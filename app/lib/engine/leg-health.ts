@@ -250,12 +250,16 @@ export function projectOpen(input: HealthInput, order: OrderProjection, market?:
   const spread = diff === 0n ? 0n : mulDivCeil(order.qty, diff, POS_SCALE);
   const takerPays = long ? exec > mark : exec < mark;
   const fee = order.tradeFeeBps > 0n ? mulDivCeil(mulDivCeil(order.qty, mark, POS_SCALE), order.tradeFeeBps, BPS_DEN) : 0n;
-  const cost = (takerPays ? spread : 0n) + fee;
-  if (p.capital < cost) return null; // the program refuses with insufficientFunds
-  p.capital -= cost;
-  if (!takerPays) p.capital += spread;
+  // Kernels applyExecSpread (:831-853) then the fee check (tradeCore :994-1000): the spread moves first, then the fee needs capital >= fee. The program refuses
+  // an exec price further than markPrice * (imBps - mmBps) / BPS from the mark (execPriceClamp), and any shortfall (insufficientFunds): nothing to project.
+  if (diff > mulDiv(mark, target.imBps - target.mmBps, BPS_DEN)) return null;
+  if (takerPays) { if (p.capital < spread) return null; p.capital -= spread; } else p.capital += spread;
+  if (p.capital < fee) return null;
+  p.capital -= fee;
   // OI and raw basis of both sides (the matcher takes the other side), then the taker's leg
   const [oiT, rT, oiC, rC] = long ? [target.oiLong, target.rawBasisLong, target.oiShort, target.rawBasisShort] : [target.oiShort, target.rawBasisShort, target.oiLong, target.rawBasisLong];
+  // Kernels postAdlRawAddU64 (:528-535): a side wiped out by ADL (oi == 0 with rawBasis > 0) refuses new opens (adlHaircutActive)
+  if ((oiT === 0n && rT > 0n) || (oiC === 0n && rC > 0n)) return null;
   const rawAdd = (q: bigint, oi: bigint, r: bigint) => (r === 0n || oi === r ? q : oi > 0n && oi < r ? (mulDiv(q, r, oi) < q ? q : mulDiv(q, r, oi)) : q);
   const addT = rawAdd(order.qty, oiT, rT), addC = rawAdd(order.qty, oiC, rC);
   let leg = existing;

@@ -14,7 +14,7 @@ toly-sync-1222, put the release ELFs in `build/`, add the module via `#[path]`, 
 
 ## golden_rounding.json (sub-atom rounding)
 
-Same ELF, same harness file, test `golden_leg_health_rounding` (`cargo test --release golden_leg_health_rounding`; two runs give the same bytes).
+Same ELF, same harness file, test `golden_leg_health_rounding` (`cargo test --release golden_leg_health_rounding`). Two runs on 22 Dec 2026 gave identical bytes, sha256 `20d0112bf1a59f08c53f1f224c5b942538f353d092d8a441b2e8483856801773`.
 The liquidation boundaries above are whole atoms and cannot show rounding, so this file pins it directly:
 
 - `kSteps`: market bytes before/after each single oracle update (one program update per step, asserted) on markets whose long or short side was
