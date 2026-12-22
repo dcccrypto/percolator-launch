@@ -733,6 +733,9 @@ export async function pollConfirmation(
   let subId: number | null = null;
   let pushSeenAtPoll = 0; // pollCount at which the push arrived (0 = no push yet)
   try {
+    // Lean build without a dedicated WS key: the only socket is the public devnet one, which refuses with 429 and logs a console error per
+    // try. The status poll below is the source of truth anyway (the push is a hint only), so do not open it.
+    if (isLeanEngine() && !(process.env.NEXT_PUBLIC_HELIUS_WS_API_KEY ?? "").trim()) throw new Error("no ws");
     subId = connection.onSignature(
       signature,
       (res) => {

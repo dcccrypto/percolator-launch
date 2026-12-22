@@ -11,19 +11,21 @@ const pct = (bps: bigint) => `${Number(bps) / 100}%`;
 export const LauncherMarketsTable: FC<{ markets: LauncherMarketView[] | undefined }> = ({ markets }) => (
   <section data-testid="launcher-markets" className="rounded-sm border border-[var(--border)] p-4">
     <h2 className="mb-2 font-medium">Launcher markets</h2>
-    <table className="w-full text-[13px]">
+    <div className="overflow-x-auto">
+    <table className="w-full text-[13px] [&_td]:px-2 [&_td]:py-1 [&_th]:px-2 [&_th]:py-1 [&_th]:font-normal">
       <thead><tr className="text-left text-[var(--text-muted)]"><th>Market</th><th>Price</th><th>Feed</th><th>Trading fee</th><th>Creator share</th><th>Status</th><th>Verified</th></tr></thead>
       <tbody>
         {markets === undefined && <tr><td colSpan={7}>Loading…</td></tr>}
         {markets?.length === 0 && <tr><td colSpan={7} data-testid="launcher-markets-empty">No launcher markets yet.</td></tr>}
         {markets?.map((m) => (
           <tr key={m.market.toBase58()} data-testid={`launcher-market-${m.market.toBase58()}`}>
-            <td>#{m.marketId.toString()} {short(m.market.toBase58())}</td>
+            <td className="whitespace-nowrap">#{m.marketId.toString()} {short(m.market.toBase58())}</td>
             <td>${formatUnits(m.markPrice, 6, 2)}</td><td>{m.feedLabel}</td><td>{pct(m.tradeFeeBps)}</td><td>{pct(m.creatorBps)}</td><td>{m.status}</td>
             <td data-testid={`launcher-verified-${m.market.toBase58()}`} data-verified={m.waiting ? "waiting" : m.verified ? "yes" : "no"}>{m.waiting ? "Oracle stale: waiting for the price feed (it resumes by itself)" : m.verified ? "Verified" : "Not verified yet"}</td>
           </tr>
         ))}
       </tbody>
     </table>
+    </div>
   </section>
 );

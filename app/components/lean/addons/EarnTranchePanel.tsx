@@ -6,6 +6,7 @@
  * A vault that does not match this deployment's pinned programs is listed as "Not verified" and offers no action.
  */
 import { FC, useState } from "react";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useEarnTranches, type EarnTrancheData } from "@/hooks/lean/addons/useEarnTranches";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -103,7 +104,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
 
 /** the list + status line (separate from the hook so tests can feed it data) */
 export const EarnTrancheList: FC<{ data: EarnTrancheData; connected: boolean }> = ({ data, connected }) => {
-  if (data.error && !data.cards) return <div data-testid="earn-unavailable" className={box}>{data.error}</div>;
+  if (data.error && !data.cards) return <div data-testid="earn-unavailable" className={`${box} text-[13px]`}>{friendlyRpcError(data.error)} It retries on its own.</div>;
   if (!data.cards) return <div data-testid="earn-loading" className={box}>Loading Earn…</div>;
   return (
     <div data-testid="earn-panel" className="flex flex-col gap-3">

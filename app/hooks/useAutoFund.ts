@@ -12,6 +12,7 @@
 
 import { useEffect, useCallback, useState } from "react";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { isLeanEngine } from "@/lib/engine/config";
 
 const SS_KEY = "auto-fund-attempted";
 
@@ -84,6 +85,8 @@ export function useAutoFund() {
     const isDevnet =
       (process.env.NEXT_PUBLIC_DEFAULT_NETWORK ?? process.env.NEXT_PUBLIC_SOLANA_NETWORK) === "devnet";
     if (!isDevnet) return;
+    // Lean engine: /api/auto-fund mints the legacy collateral; Lean pages use /api/lean/faucet instead.
+    if (isLeanEngine()) return;
 
     const walletAddr = publicKey.toBase58();
     if (getAutoFundAttempted().has(walletAddr)) return;

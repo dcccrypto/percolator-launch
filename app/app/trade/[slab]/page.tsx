@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanTrade as __Lean } from "@/components/lean/app/pages";
 
 import { UnsupportedLayoutNotice } from "@/components/v22/UnsupportedLayoutNotice";
 import { use, useState, useEffect, useRef, type CSSProperties } from "react";
@@ -820,7 +822,7 @@ function SlugResolvePage({ slug }: { slug: string }) {
   return <TradingPageLoading />;
 }
 
-export default function TradePage({ params }: { params: Promise<{ slab: string }> }) {
+function TradePage({ params }: { params: Promise<{ slab: string }> }) {
   const { slab } = use(params);
 
   if (!isValidPublicKey(slab)) {
@@ -845,4 +847,10 @@ export default function TradePage({ params }: { params: Promise<{ slab: string }
       </UsdToggleProvider>
     </SlabProvider>
   );
+}
+
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <TradePage {...props} />;
 }

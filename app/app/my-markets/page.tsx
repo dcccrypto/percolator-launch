@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanMyMarkets as __Lean } from "@/components/lean/app/pages";
 
 import { FC, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import Link from "next/link";
@@ -413,4 +415,8 @@ const MyMarketsPage: FC = () => {
   );
 };
 
-export default MyMarketsPage;
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <MyMarketsPage {...props} />;
+}

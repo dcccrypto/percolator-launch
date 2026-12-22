@@ -1,0 +1,64 @@
+"use client";
+
+/** /markets on the Lean engine: every market of this deployment (launcher markets), tradable ones first; search; one row = one link to /trade/<market>. */
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { Button, ButtonLink } from "@/components/ui/Button";
+import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
+import { useLeanApp } from "../LeanAppProvider";
+import { MarketHeaderRow, MarketRow, useOrderedMarkets } from "../shared";
+import { DeploymentGate, Empty, Notice, PageShell, inputCls } from "../ui";
+
+const FILTERS: { key: MarketGroup | "all"; label: string }[] = [
+  { key: "live", label: "Trading" }, { key: "pending", label: "Setting up" }, { key: "ended", label: "Ended" }, { key: "all", label: "All" },
+];
+
+export default function LeanMarkets() {
+  const app = useLeanApp();
+  const m = useOrderedMarkets();
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState<MarketGroup | "all">("live");
+  const counts = useMemo(() => {
+    const c: Record<MarketGroup, number> = { live: 0, pending: 0, ended: 0 };
+    for (const it of m.ordered) c[marketGroup(it)]++;
+    return c;
+  }, [m.ordered]);
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return m.ordered.filter((it) => (filter === "all" || marketGroup(it) === filter) && (!s || m.nameOf(it).toLowerCase().includes(s) || it.address.toBase58().toLowerCase().includes(s)));
+  }, [m, q, filter]);
+  const loading = !m.items && !m.error && !m.addonsError;
+
+  return (
+    <PageShell testid="lean-markets-page" eyebrow="BROWSE" title={<><span className="font-normal">All </span>Markets</>} subtitle="Pick a market to trade long or short, or launch your own. Prices come from Pyth feeds relayed on chain."
+      actions={<ButtonLink href="/create" variant="glow" size="sm">+ Launch market</ButtonLink>}>
+      <DeploymentGate error={app.error} ready={!!app.adapter}>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <input data-testid="lean-markets-search" className={`${inputCls} sm:flex-1`} placeholder="Search a market or address…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="flex gap-1 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] p-1" role="group" aria-label="Market state">
+            {FILTERS.map((f) => (
+              <button key={f.key} data-testid={`lean-markets-filter-${f.key}`} aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}
+                className={`rounded-sm px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] ${filter === f.key ? "bg-[var(--accent)]/15 text-[var(--accent)]" : "text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>
+                {f.label}{f.key !== "all" ? ` ${counts[f.key]}` : ""}
+              </button>
+            ))}
+          </div>
+        </div>
+        {(m.error || m.addonsError) && !m.items ? <Notice tone="error" testid="lean-markets-error">{m.error ?? m.addonsError} It retries on its own.</Notice> : null}
+        {loading ? (
+          <div data-testid="lean-markets-loading" className="space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="h-[52px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
+        ) : m.items && shown.length === 0 ? (
+          <Empty testid="lean-markets-empty" title={m.items.length === 0 ? "No markets yet — launch the first one" : "Nothing here."}>
+            {m.items.length === 0 ? <Link className="underline" href="/create">Launch a market</Link> : "Try a different search or filter."}
+          </Empty>
+        ) : m.items ? (
+          <div data-testid="lean-markets-table" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]">
+            <MarketHeaderRow />
+            {shown.map((it) => <MarketRow key={it.address.toBase58()} it={it} name={m.nameOf(it)} />)}
+          </div>
+        ) : null}
+        <p className="text-[11px] text-[var(--text-dim)]">Majors only for now (BTC, SOL, ETH on Pyth). Markets on other assets need the push-price feed, which is not live yet.</p>
+      </DeploymentGate>
+    </PageShell>
+  );
+}

@@ -1,0 +1,86 @@
+"use client";
+
+/**
+ * One Lean engine adapter and one add-on context for the whole app (mounted once in app/providers.tsx on a Lean build), so every page shares
+ * them across client navigation, plus one shared account and one shared markets instance (useLeanAccount / useLeanMarkets) so the action guards
+ * span every panel.
+ */
+import { createContext, useContext, useMemo, type FC, type ReactNode } from "react";
+import type { Connection, PublicKey } from "@solana/web3.js";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { useLeanAdapter, useLeanData, useLeanActions, type LeanData, type LeanActions } from "@/hooks/lean/useLeanEngine";
+import { useAddons } from "@/hooks/lean/addons/useAddons";
+import { useMarketLimits, type MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
+import { useLeanFaucet } from "@/hooks/lean/useLeanFaucet";
+import type { EngineAdapter, EngineInfo } from "@/lib/engine/types";
+import type { AddonsContext } from "@/lib/engine/addons/context";
+import type { AddonCapabilities } from "@/lib/engine/addons/deployment";
+
+export interface LeanApp {
+  adapter: EngineAdapter | null;
+  info: EngineInfo | null;
+  /** the deployment could not be loaded (plain sentence) */
+  error: string | null;
+  connection: Connection;
+  addons: { ctx: AddonsContext | null; caps: AddonCapabilities | null; error: string | null; loaded: boolean };
+}
+
+type LeanAccount = LeanData & { actions: LeanActions; wallet: PublicKey | null; quoteDecimals: number };
+type LeanMarkets = MarketLimitsData & { loaded: boolean; addonsError: string | null };
+
+const Ctx = createContext<LeanApp | null>(null);
+const AccountCtx = createContext<LeanAccount | null>(null);
+const MarketsCtx = createContext<LeanMarkets | null>(null);
+
+/**
+ * The account and markets hooks run ONCE here, not per panel: their in-flight guard and busy flag must span every panel on a page (a trade
+ * pending in the ticket disables Close in Positions and Withdraw in the account panel), and one wallet prompt at a time.
+ */
+export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
+  const { adapter, info, error, connection } = useLeanAdapter();
+  const addons = useAddons(adapter, connection);
+  const value = useMemo(() => ({ adapter, info, error, connection, addons }), [adapter, info, error, connection, addons]);
+  const w = useWalletCompat();
+  const wallet = w.publicKey ?? null;
+  const data = useLeanData(adapter, connection, wallet);
+  const actions = useLeanActions(adapter, connection, data.refresh);
+  const account: LeanAccount = { ...data, actions, wallet, quoteDecimals: info?.quoteDecimals ?? 6 };
+  const m = useMarketLimits(addons.ctx, wallet);
+  const markets: LeanMarkets = { ...m, loaded: addons.loaded, addonsError: addons.error };
+  return (
+    <Ctx.Provider value={value}>
+      <AccountCtx.Provider value={account}>
+        <MarketsCtx.Provider value={markets}>{children}</MarketsCtx.Provider>
+      </AccountCtx.Provider>
+    </Ctx.Provider>
+  );
+};
+
+const OUTSIDE = "outside LeanAppProvider (the page is rendered on a non-Lean build)";
+
+export function useLeanApp(): LeanApp {
+  const v = useContext(Ctx);
+  if (!v) throw new Error(`useLeanApp ${OUTSIDE}`);
+  return v;
+}
+
+/** the connected wallet's trading account (collateral, equity, positions), its quote-token balance and the account actions (one shared instance) */
+export function useLeanAccount(): LeanAccount {
+  const v = useContext(AccountCtx);
+  if (!v) throw new Error(`useLeanAccount ${OUTSIDE}`);
+  return v;
+}
+
+/** every launcher / risk-controlled market with mark, funding, limits, trading state and the wallet's position, plus the trade / enable actions (one shared instance) */
+export function useLeanMarkets(): LeanMarkets {
+  const v = useContext(MarketsCtx);
+  if (!v) throw new Error(`useLeanMarkets ${OUTSIDE}`);
+  return v;
+}
+
+/** devnet faucet (test USDC + a little SOL), when the server has it on */
+export function useLeanAppFaucet() {
+  const app = useLeanApp();
+  const w = useWalletCompat();
+  return useLeanFaucet(w.publicKey?.toBase58() ?? null, app.info?.quoteMint.toBase58() ?? null);
+}

@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isLeanEngine } from "@/lib/engine/config";
+import { leanMarketsResponse } from "@/lib/engine/lean-markets-api";
 import { classifyPoolsByOwner } from "@/lib/dex-pool-owner";
 import { NON_USD_QUOTE_REASON } from "@/lib/dex-constants";
 import { buildMarketDirectoryFallback } from "@/lib/markets-fallback";
@@ -471,6 +473,8 @@ const FRESH_MAX_AGE_MS = 3_000;
 
 // GET /api/markets — list all active markets with stats
 export async function GET(request: NextRequest) {
+  // Lean build: the slab directory below is the rust deployment's; answer from the Lean indexer instead (lib/engine/lean-markets-api.ts)
+  if (isLeanEngine()) { const r = await leanMarketsResponse(); return NextResponse.json(r.body, { status: r.status, headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60" } }); }
   try {
     // Degrade gracefully when Supabase is not configured (e.g. devnet playground without DB).
     let supabase: ReturnType<typeof getServiceClient>;
