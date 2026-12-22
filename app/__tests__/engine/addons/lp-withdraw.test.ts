@@ -115,6 +115,10 @@ describe("the amount shown is the simulation's, read from the post-state token a
     expect(c.ok === false && c.text).toMatch(/needs a little SOL/);
   });
   it("tokenAmountOf reads the SPL amount at byte 64", () => expect(tokenAmountOf(tokenData(77n))).toBe(77n));
+  it("tokenAmountOf works on a plain Uint8Array view with a byte offset (no Buffer BigInt reader in the browser)", () => {
+    const raw = new Uint8Array(tokenData(123456789012n)), shifted = new Uint8Array(raw.length + 5); shifted.set(raw, 5);
+    expect(tokenAmountOf(shifted.subarray(5))).toBe(123456789012n);
+  });
 });
 
 describe("most I can take out: a bounded step-down on simulations", () => {

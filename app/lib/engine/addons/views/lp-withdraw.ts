@@ -32,7 +32,8 @@ export type LpSource = 0 | 1 | 2;
 export const SOURCE_NAME: Record<LpSource, string> = { 0: "market liquidity", 1: "long settlement account", 2: "short settlement account" };
 
 /** the SPL token account `amount` field (u64 LE at byte 64) */
-export const tokenAmountOf = (data: Uint8Array): bigint => Buffer.from(data).readBigUInt64LE(64);
+/** DataView, not Buffer.readBigUInt64LE: the browser Buffer shim has no BigInt reader (browser-buffer-bigint-guard) */
+export const tokenAmountOf = (data: Uint8Array): bigint => new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(64, true);
 
 /**
  * Is the LP's whole principal held back by open holder records? Mirrors `lpWithdrawLocked` (percolator-lean companions/client/risk.ts:253): rcLong + rcShort > 0
