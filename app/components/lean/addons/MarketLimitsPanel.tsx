@@ -46,7 +46,7 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
       {isCreator && m && !LP_DEPOSIT_PAUSED && (
         <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">
           <p className="text-[12px] text-[var(--text-muted)]">
-            Enabling trading takes 3 wallet approvals: the risk controller, its settlement accounts, then your liquidity. The risk, liquidity-withdrawal and report authorities are all set to your wallet ({wallet!.toBase58().slice(0, 4)}…{wallet!.toBase58().slice(-4)}); the liquidity you add is yours to take back with it.
+            Enabling trading takes 3 wallet approvals: the risk controller, its settlement accounts, then your liquidity. The risk, liquidity-withdrawal and report authorities are all set to your wallet ({wallet!.toBase58().slice(0, 4)}…{wallet!.toBase58().slice(-4)}); the liquidity you add can be taken back by that wallet, but only while nobody holds an open position on this market: any open position, however small, holds all of it, and there is no time limit. Withdraw it from My markets once positions are closed.
             Each settlement account also gets {formatUnits(RX_DEPOSIT, 6, 2)} USDC. If an approval fails, press the button again: it continues where it stopped.
           </p>
           <div className="flex flex-wrap items-end gap-2">

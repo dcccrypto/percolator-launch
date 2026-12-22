@@ -81,6 +81,11 @@ describe("Enable trading in the Market limits panel", () => {
     expect(text).toContain("your wallet"); // risk, LP withdrawal and report authorities
     expect(text).toContain("close your whole position"); // PROD-022 exit-window text
     expect(text).toMatch(/3 wallet approvals/);
+    // council r1 F1: the form must not promise more than the chain does: any open position holds the liquidity, no time limit
+    expect(text).toMatch(/only while nobody holds an open position/);
+    expect(text).toMatch(/any open position, however small, holds all of it/);
+    expect(text).toMatch(/no time limit/);
+    expect(text).not.toMatch(/yours to take back/);
     fireEvent.change(screen.getByTestId(`enable-lp-${id}`), { target: { value: "2500" } });
     fireEvent.click(screen.getByTestId(`enable-submit-${id}`));
     expect(enableTrading).toHaveBeenCalledWith({ market: addr, creator, record, lpAmount: 2500n * U, spreadBps: 20n, maxLevX100: 1000n });

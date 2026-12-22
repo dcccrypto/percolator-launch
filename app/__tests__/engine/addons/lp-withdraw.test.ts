@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { companions, STATUS } from "@percolator/lean";
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { EngineRefusal } from "@/lib/engine/send";
+import { EngineRefusal, ENGINE_TX_COMPUTE_UNITS } from "@/lib/engine/send";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 
 const k = () => Keypair.generate().publicKey;
@@ -14,7 +14,7 @@ const LPP = k(), RXL = k(), RXS = k();
 const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rxLong: RXL, rxShort: RXS, rcLong: 0n, rcShort: 0n, padBps: 0n, rxHeldL: 0n, rxHeldS: 0n };
 vi.mock("@/lib/engine/addons/views/rc", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/rc")>()), parseOwnedRiskCfg: () => cfg }));
 
-import { planLpWithdraw, lpLockedByRecords, checkWithdraw, findMaxWithdraw, lpWithdrawFlow, plainWithdrawRefusal, tokenAmountOf, simulateReceive, MAX_SIMS, LP_WITHDRAW_REFUSAL } from "@/lib/engine/addons/views/lp-withdraw";
+import { readLiquidity, LiquidityUnavailable, MARKET_CLOSED, failedIxIndex, NEEDS_SOL, planLpWithdraw, lpLockedByRecords, checkWithdraw, findMaxWithdraw, lpWithdrawFlow, plainWithdrawRefusal, tokenAmountOf, simulateReceive, MAX_SIMS, LP_WITHDRAW_REFUSAL } from "@/lib/engine/addons/views/lp-withdraw";
 
 const portfolio = (legs: { market: PublicKey; rawBasis: bigint }[]) => {
   // minimal Portfolio: parsePortfolio is real, so build the real byte layout via the SDK would be heavy: mock parsePortfolio instead
@@ -31,6 +31,11 @@ const ctx = {
   lean: { deployment: { programs: { percolator: P }, dex: DEX, quoteMint: MINT }, client: { vaultAccounts: async () => ({ dex: DEX, mint: MINT, vault: VAULT }) }, explainError: () => "program refused it" },
   dep: { risk: { program: RC_PROG } },
 } as unknown as AddonsContext;
+
+const readCtx = (infos: ({ data: Buffer; owner?: PublicKey } | null)[]) => ({
+  ...(ctx as unknown as Record<string, unknown>),
+  conn: { ...(ctx as unknown as { conn: object }).conn, getMultipleAccountsInfo: async () => infos },
+}) as unknown as AddonsContext;
 
 describe("lock predicate (risk.ts lpWithdrawLocked)", () => {
   it.each([
@@ -191,5 +196,79 @@ describe("lock wording", () => {
     expect(lockLine({ ...base, locked: true, staleRecords: true, recordsOpen: 3n })).toMatch(/No trader has a position now/);
     expect(lockLine({ ...base, status: 1, statusName: "WindDown" })).toMatch(/winddown/);
     expect(lockLine(base)).toMatch(/Not held back by open positions/);
+  });
+});
+
+describe("council r1 fixes (ui-lp-withdraw-1222)", () => {
+  it("F7: a cfg not bound to this deployment is refused, in the plan and in the read (assertCfgBound is exercised)", async () => {
+    book = { legs: [] };
+    const saved = { dex: cfg.dex, percolator: cfg.percolator };
+    try {
+      const rd = () => readLiquidity(readCtx([{ data: Buffer.alloc(8), owner: RC_PROG }, { data: Buffer.alloc(8) }]), { market: MKT, cfgAddress: CFG, wallet: owner });
+      cfg.dex = k();
+      await expect(planLpWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 1n })).rejects.toThrow(/RiskCfg bound to dex/);
+      await expect(rd()).rejects.toThrow(/RiskCfg bound to dex/);
+      cfg.dex = saved.dex; cfg.percolator = k();
+      await expect(planLpWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 1n })).rejects.toThrow(/RiskCfg bound to Core/);
+      await expect(rd()).rejects.toThrow(/RiskCfg bound to Core/);
+    } finally { Object.assign(cfg, saved); }
+    await expect(planLpWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 1n })).resolves.toBeTruthy(); // bound again: fine
+  });
+  it("F7: a cfg of another market is refused by the read", async () => {
+    const saved = cfg.market;
+    try { cfg.market = k(); await expect(readLiquidity(readCtx([{ data: Buffer.alloc(8), owner: RC_PROG }, { data: Buffer.alloc(8) }]), { market: MKT, cfgAddress: CFG, wallet: owner })).rejects.toThrow(/not bound to this market/); }
+    finally { cfg.market = saved; }
+  });
+  it("F5: a closed market (account gone) is named as unsupported, not a raw error", async () => {
+    const e = await readLiquidity(readCtx([{ data: Buffer.alloc(8), owner: RC_PROG }, null]), { market: MKT, cfgAddress: CFG, wallet: owner }).catch((x) => x);
+    expect(e).toBeInstanceOf(LiquidityUnavailable); expect(e.message).toBe(MARKET_CLOSED); expect(e.message).toMatch(/closed/);
+  });
+  it("F8: 108 is in plain words; a failure in the create-account instruction (rent) is the SOL sentence, not a code", async () => {
+    expect(plainWithdrawRefusal(108)).toMatch(/more than this account holds/);
+    book = { legs: [] };
+    sim.mockResolvedValueOnce({ value: { err: { InstructionError: [2, { Custom: 1 }] }, logs: ["Program 11111111111111111111111111111111 failed: custom program error: 0x1"], accounts: null } });
+    const c = await checkWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 1n, destBefore: 0n });
+    expect(c.ok === false && c.text).toBe(NEEDS_SOL);
+    expect(failedIxIndex(JSON.stringify({ InstructionError: [2, "X"] }))).toBe(2); expect(failedIxIndex("nope")).toBeNull(); expect(failedIxIndex(undefined)).toBeNull();
+    // a refusal of the withdraw instruction itself (index 3) keeps its code
+    sim.mockResolvedValueOnce(simErr(1029));
+    const d = await checkWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 1n, destBefore: 0n });
+    expect(d.ok === false && d.code).toBe(1029);
+  });
+  it("F9: the simulation asks for the same compute limit the send uses", async () => {
+    book = { legs: [] };
+    sim.mockResolvedValueOnce(simOk(10n));
+    await checkWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 1n, destBefore: 0n });
+    const tx = sim.mock.calls.at(-1)![0] as { message: { compiledInstructions: { data: Uint8Array }[] } };
+    const cu = tx.message.compiledInstructions[1].data; // [2, u32 units]
+    expect(cu[0]).toBe(2); expect(new DataView(cu.buffer, cu.byteOffset, cu.byteLength).getUint32(1, true)).toBe(ENGINE_TX_COMPUTE_UNITS);
+  });
+  it("F4: the search says whether it closed in on one amount", async () => {
+    const at = (limit: bigint) => vi.fn(async (_c: unknown, a: { amount: bigint }) => (a.amount <= limit ? { ok: true as const, amount: a.amount, receives: a.amount, unitsConsumed: 1 } : { ok: false as const, amount: a.amount, code: 1029, text: "no", rpcFailed: false }));
+    const base = { owner, cfgAddress: CFG, src: 0 as const, destBefore: 0n };
+    expect((await findMaxWithdraw(ctx, { ...base, proposed: 1000n }, { check: at(1000n) as never })).exact).toBe(true);
+    const small = await findMaxWithdraw(ctx, { ...base, proposed: 5n }, { check: at(3n) as never });
+    expect(small.exact).toBe(true); expect(small.best && small.best.ok && small.best.amount).toBe(3n);
+    const wide = await findMaxWithdraw(ctx, { ...base, proposed: 2_006_000_000n }, { check: at(507_000_000n) as never });
+    expect(wide.exact).toBe(false); expect(wide.sims).toBe(MAX_SIMS);
+    const none = await findMaxWithdraw(ctx, { ...base, proposed: 2_006_000_000n }, { check: at(10_000_000n) as never });
+    expect(none.best).toBeNull(); expect(none.exact).toBe(false);
+  });
+  it("F6: a landed withdrawal is reported as landed even when the balance read lags or fails", async () => {
+    book = { legs: [] };
+    const sender = vi.fn(async () => "sigW");
+    const check = vi.fn(async () => ({ ok: true as const, amount: 100n, receives: 100n, unitsConsumed: 1 }));
+    const mk2 = (): AddonFlowDeps => ({ ctx, wallet: { publicKey: owner }, sender, sleep: async () => {} } as unknown as AddonFlowDeps);
+    // lagging: the balance has not moved after 4 reads -> received null (never "0")
+    const lag = await lpWithdrawFlow(mk2(), { cfgAddress: CFG, src: 0, amount: 100n }, { check: check as never, balance: async () => 50n });
+    expect(lag).toMatchObject({ signature: "sigW", sent: 100n, received: null, after: null });
+    // failing reads after the send: no throw
+    let n = 0;
+    const failing = await lpWithdrawFlow(mk2(), { cfgAddress: CFG, src: 0, amount: 100n }, { check: check as never, balance: async () => { if (n++ === 0) return 50n; throw new Error("429"); } });
+    expect(failing).toMatchObject({ signature: "sigW", received: null });
+    // the balance shows up on the 3rd read
+    let m2 = 0;
+    const late = await lpWithdrawFlow(mk2(), { cfgAddress: CFG, src: 0, amount: 100n }, { check: check as never, balance: async () => (m2++ < 3 ? 50n : 150n) });
+    expect(late).toMatchObject({ received: 100n, before: 50n, after: 150n });
   });
 });

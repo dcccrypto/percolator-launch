@@ -15,6 +15,7 @@ const state = (o: Record<string, unknown> = {}) => ({
 });
 const m = vi.hoisted(() => ({ read: vi.fn(), check: vi.fn(), max: vi.fn(), parsed: vi.fn(), propose: vi.fn(), bal: vi.fn(async () => 7n * 1_000_000n) }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: m.read, checkWithdraw: m.check, findMaxWithdraw: m.max, readParsedBooks: m.parsed, proposeMax: m.propose, readDestBalance: m.bal }));
+import { LiquidityUnavailable, MARKET_CLOSED } from "@/lib/engine/addons/views/lp-withdraw";
 import { LiquidityWithdrawPanel } from "@/components/lean/addons/LiquidityWithdrawPanel";
 
 const item = { address: market, riskCfg: cfgAddr } as unknown as MarketItem;
@@ -81,18 +82,122 @@ describe("Your liquidity panel", () => {
   it("Most I can take out fills the amount from the highest simulated figure", async () => {
     m.read.mockResolvedValue(state());
     m.parsed.mockResolvedValue({}); m.propose.mockReturnValue(900n * U);
-    m.max.mockResolvedValue({ best: { ok: true, amount: 640n * U, receives: 640n * U, unitsConsumed: 1 }, last: null, sims: 4 });
+    m.max.mockResolvedValue({ best: { ok: true, amount: 640n * U, receives: 640n * U, unitsConsumed: 1 }, last: null, sims: 4, exact: true });
     mount();
     fireEvent.click(screen.getByTestId(`lpw-toggle-${id}`));
     await waitFor(() => screen.getByTestId(`lpw-max-${id}`));
     fireEvent.click(screen.getByTestId(`lpw-max-${id}`));
     await waitFor(() => screen.getByTestId(`lpw-sim-${id}`));
     expect((screen.getByTestId(`lpw-amount-${id}`) as HTMLInputElement).value).toBe("640");
-    expect(screen.getByTestId(`lpw-note-${id}`).textContent).toMatch(/most the network accepted/);
+    expect(screen.getByTestId(`lpw-note-${id}`).textContent).toMatch(/most the network accepts right now/);
     expect(screen.getByTestId(`lpw-submit-${id}`)).toBeEnabled();
   });
   it("no risk cfg: nothing is shown", () => {
     render(<LiquidityWithdrawPanel ctx={ctx} item={{ address: market, riskCfg: null } as unknown as MarketItem} wallet={wallet} busy={false} onWithdraw={vi.fn() as never} />);
     expect(screen.queryByTestId(`lpw-${id}`)).toBeNull();
+  });
+  const open = async () => { fireEvent.click(screen.getByTestId(`lpw-toggle-${id}`)); await waitFor(() => screen.getByTestId(`lpw-amount-${id}`)); };
+  it("F2: switching the source while a check is running voids it: a late answer never turns Withdraw on for another account", async () => {
+    m.read.mockResolvedValue(state());
+    let release!: (v: unknown) => void;
+    m.check.mockImplementation(() => new Promise((r) => { release = r; }));
+    mount();
+    await open();
+    fireEvent.change(screen.getByTestId(`lpw-amount-${id}`), { target: { value: "4" } });
+    fireEvent.click(screen.getByTestId(`lpw-check-${id}`));
+    // the select and the amount are locked while the network answers
+    await waitFor(() => expect(screen.getByTestId(`lpw-src-${id}`)).toBeDisabled());
+    expect(screen.getByTestId(`lpw-amount-${id}`)).toBeDisabled();
+    release({ ok: true, amount: 4n * U, receives: 4n * U, unitsConsumed: 1 });
+    await waitFor(() => screen.getByTestId(`lpw-sim-${id}`));
+    // a check made for source 0 does not enable Withdraw for source 1
+    fireEvent.change(screen.getByTestId(`lpw-src-${id}`), { target: { value: "1" } });
+    expect(screen.getByTestId(`lpw-submit-${id}`)).toBeDisabled();
+    expect(screen.queryByTestId(`lpw-sim-${id}`)).toBeNull();
+  });
+  it("F2: an answer that arrives after the source was changed (check in flight) is dropped", async () => {
+    m.read.mockResolvedValue(state());
+    let release!: (v: unknown) => void;
+    m.check.mockImplementation(() => new Promise((r) => { release = r; }));
+    mount();
+    await open();
+    fireEvent.change(screen.getByTestId(`lpw-amount-${id}`), { target: { value: "4" } });
+    fireEvent.click(screen.getByTestId(`lpw-check-${id}`));
+    await waitFor(() => expect(screen.getByTestId(`lpw-src-${id}`)).toBeDisabled());
+    // force the change anyway (as a test would): the answer must not apply
+    fireEvent.change(screen.getByTestId(`lpw-amount-${id}`), { target: { value: "5" } });
+    release({ ok: true, amount: 4n * U, receives: 4n * U, unitsConsumed: 1 });
+    await Promise.resolve(); await Promise.resolve();
+    expect(screen.getByTestId(`lpw-submit-${id}`)).toBeDisabled();
+    expect(screen.queryByTestId(`lpw-sim-${id}`)).toBeNull();
+  });
+  it("F3: 'everything' is said only when the account has no open legs; otherwise the figure is called the whole balance shown", async () => {
+    const whole = { best: { ok: true, amount: 1000n * U, receives: 1000n * U, unitsConsumed: 1 }, last: null, sims: 1, exact: true };
+    m.parsed.mockResolvedValue({}); m.propose.mockReturnValue(1000n * U); m.max.mockResolvedValue(whole);
+    m.read.mockResolvedValue(state());
+    mount(); await open();
+    fireEvent.click(screen.getByTestId(`lpw-max-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-note-${id}`));
+    expect(screen.getByTestId(`lpw-note-${id}`).textContent).toBe("That is everything in this account.");
+    cleanup();
+    const s2 = state(); (s2.books[0] as { openLegs: number }).openLegs = 1;
+    m.read.mockResolvedValue(s2);
+    mount(); await open();
+    fireEvent.click(screen.getByTestId(`lpw-max-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-note-${id}`));
+    expect(screen.getByTestId(`lpw-note-${id}`).textContent).toMatch(/whole balance shown.*open positions.*settled separately/);
+    expect(screen.getByTestId(`lpw-note-${id}`).textContent).not.toMatch(/everything/);
+  });
+  it("F4: a search that did not close in says 'closest I found', not that the market's limit holds the rest; no amount found says so", async () => {
+    m.read.mockResolvedValue(state()); m.parsed.mockResolvedValue({}); m.propose.mockReturnValue(1000n * U);
+    m.max.mockResolvedValue({ best: { ok: true, amount: 500n * U, receives: 500n * U, unitsConsumed: 1 }, last: null, sims: 8, exact: false });
+    mount(); await open();
+    fireEvent.click(screen.getByTestId(`lpw-max-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-note-${id}`));
+    expect(screen.getByTestId(`lpw-note-${id}`).textContent).toMatch(/closest I found in 8 test runs.*may accept a little more/);
+    expect(screen.getByTestId(`lpw-note-${id}`).textContent).not.toMatch(/market's own limit/);
+    cleanup();
+    m.max.mockResolvedValue({ best: null, last: { ok: false, amount: 15n * U, code: 1029, text: "keeps part (1029)", rpcFailed: false }, sims: 8, exact: false });
+    mount(); await open();
+    fireEvent.click(screen.getByTestId(`lpw-max-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-note-${id}`));
+    expect(screen.getByTestId(`lpw-note-${id}`).textContent).toMatch(/No amount was accepted in 8 test runs/);
+  });
+  it("F6: after a withdrawal the check is gone (no second press), and a lagging balance read says Sent, never 'received 0'", async () => {
+    m.read.mockResolvedValue(state());
+    m.check.mockResolvedValue({ ok: true, amount: 100n * U, receives: 100n * U, unitsConsumed: 1 });
+    const onWithdraw = vi.fn(async () => ({ signature: "s", sent: 100n * U, received: null, before: 5n * U, after: null }));
+    mount(onWithdraw); await open();
+    fireEvent.change(screen.getByTestId(`lpw-amount-${id}`), { target: { value: "100" } });
+    fireEvent.click(screen.getByTestId(`lpw-check-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-sim-${id}`));
+    fireEvent.click(screen.getByTestId(`lpw-submit-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-done-${id}`));
+    expect(screen.getByTestId(`lpw-done-${id}`).textContent).toMatch(/Sent: the network accepted the withdrawal of 100 USDC.*before trying again/);
+    expect(screen.getByTestId(`lpw-done-${id}`).textContent).not.toMatch(/received 0/);
+    expect(screen.getByTestId(`lpw-submit-${id}`)).toBeDisabled();
+    expect(onWithdraw).toHaveBeenCalledTimes(1);
+  });
+  it("F5: a closed market is said as it is (no 'try again')", async () => {
+    m.read.mockRejectedValue(new LiquidityUnavailable(MARKET_CLOSED));
+    mount();
+    fireEvent.click(screen.getByTestId(`lpw-toggle-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-error-${id}`));
+    expect(screen.getByTestId(`lpw-error-${id}`).textContent).toContain("has been closed");
+    expect(screen.getByTestId(`lpw-error-${id}`).textContent).not.toMatch(/Try again/);
+  });
+  it("F6: when the send fails or the read after it throws (onWithdraw gives nothing back), Withdraw is off until a fresh check: no second press by accident", async () => {
+    m.read.mockResolvedValue(state());
+    m.check.mockResolvedValue({ ok: true, amount: 100n * U, receives: 100n * U, unitsConsumed: 1 });
+    const onWithdraw = vi.fn(async () => null);
+    mount(onWithdraw); await open();
+    fireEvent.change(screen.getByTestId(`lpw-amount-${id}`), { target: { value: "100" } });
+    fireEvent.click(screen.getByTestId(`lpw-check-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-sim-${id}`));
+    fireEvent.click(screen.getByTestId(`lpw-submit-${id}`));
+    await waitFor(() => expect(onWithdraw).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId(`lpw-submit-${id}`)).toBeDisabled());
+    expect(screen.queryByTestId(`lpw-sim-${id}`)).toBeNull();
+    expect((screen.getByTestId(`lpw-amount-${id}`) as HTMLInputElement).value).toBe("100"); // the amount stays; only the check is void
   });
 });

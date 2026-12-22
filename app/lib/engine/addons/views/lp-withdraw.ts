@@ -18,9 +18,8 @@ import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAd
 import { STATUS, parseMarket, parsePortfolio, refreshLeg, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
-import { errorCodeOf } from "../../send";
+import { errorCodeOf, ENGINE_TX_COMPUTE_UNITS } from "../../send";
 import type { EnginePlan } from "../../types";
-import { MAX_TX_COMPUTE_UNITS } from "@/lib/compute-budget";
 import { formatUnits } from "../../units";
 import { parseOwnedRiskCfg } from "./rc";
 
@@ -57,13 +56,17 @@ export interface LiquidityState {
   cfg: RiskCfg;
 }
 
+/** a state this app does not offer a withdrawal in (the panel shows the message as it is) */
+export class LiquidityUnavailable extends Error { constructor(m: string) { super(m); this.name = "LiquidityUnavailable"; } }
+export const MARKET_CLOSED = "This market has been closed and removed from the network. This app cannot withdraw liquidity from a closed market.";
+
 /** read what the wallet could take out of one market's liquidity: the cfg, the three portfolios, the market and the destination token account */
 export async function readLiquidity(ctx: AddonsContext, a: { market: PublicKey; cfgAddress: PublicKey; wallet: PublicKey }): Promise<LiquidityState> {
   const [cfgInfo, mktInfo] = await ctx.conn.getMultipleAccountsInfo([a.cfgAddress, a.market], "confirmed");
   const cfg = parseOwnedRiskCfg(ctx, cfgInfo, "risk cfg");
   if (!cfg.market.equals(a.market)) throw new Error("this risk cfg is not bound to this market");
   RC.assertCfgBound(cfg, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: a.market });
-  if (!mktInfo) throw new Error("market account not found");
+  if (!mktInfo) throw new LiquidityUnavailable(MARKET_CLOSED);
   const m = parseMarket(Buffer.from(mktInfo.data));
   const keys = [cfg.lpPortfolio, cfg.rxLong, cfg.rxShort];
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.wallet);
@@ -128,6 +131,7 @@ export const LP_WITHDRAW_REFUSAL: Record<number, string> = {
   1021: "These accounts do not belong to this market's risk controller. Reload the page and try again.",
   1033: "The settlement accounts did not match this market. Reload the page and try again.",
   106: "The price is too old right now. Try again after the next price update.",
+  108: "That is more than this account holds. Choose a smaller amount.",
   107: "Core would not leave enough margin behind for the positions this account still has, so that much cannot leave. Take less.",
 };
 /** plain words for a refusal of the simulated or sent withdrawal: ours first, then the app's own naming of the program's code */
@@ -136,6 +140,11 @@ export function plainWithdrawRefusal(code: number | null, fallback?: string): st
   return fallback ? `${fallback}${code !== null ? ` (${code})` : ""}` : code !== null ? `The network refused the withdrawal (code ${code}).` : "The withdrawal could not be checked just now. Try again in a moment.";
 }
 
+/** index of the create-token-account instruction in the simulated list (heap frame, CU limit, then this): its failure means the wallet cannot pay for the account or the fee */
+export const ATA_IX = 2;
+export function failedIxIndex(errText: string | undefined): number | null {
+  try { const e = JSON.parse(errText ?? "null"); return e && Array.isArray(e.InstructionError) && typeof e.InstructionError[0] === "number" ? e.InstructionError[0] : null; } catch { return null; }
+}
 export const NEEDS_SOL = "Your wallet needs a little SOL to pay the network fee and to open its USDC account for this withdrawal.";
 
 // ------------------------------------------------------------------ simulation of the real transaction
@@ -150,7 +159,7 @@ export type WithdrawCheck =
 export async function simulateReceive(
   ctx: AddonsContext, a: { owner: PublicKey; instructions: TransactionInstruction[]; dest: PublicKey; destBefore: bigint },
 ): Promise<{ ok: true; receives: bigint; unitsConsumed: number | null } | { ok: false; code: number | null; logs: string[]; rpcFailed: boolean; errText?: string }> {
-  const list = [ComputeBudgetProgram.requestHeapFrame({ bytes: 131072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: MAX_TX_COMPUTE_UNITS }), ...a.instructions];
+  const list = [ComputeBudgetProgram.requestHeapFrame({ bytes: 131072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: ENGINE_TX_COMPUTE_UNITS }), ...a.instructions];
   let sim;
   try {
     const tx = new Transaction();
@@ -180,7 +189,7 @@ export async function checkWithdraw(ctx: AddonsContext, a: { owner: PublicKey; c
   const r = await simulateReceive(ctx, { owner: a.owner, instructions: plan.instructions, dest, destBefore: a.destBefore });
   if (r.ok) return { ok: true, amount: a.amount, receives: r.receives, unitsConsumed: r.unitsConsumed };
   const fallback = r.code !== null ? ctx.lean.explainError({ message: `custom program error: 0x${r.code.toString(16)}`, logs: r.logs }) : undefined;
-  if (r.code === null && !r.rpcFailed && /InsufficientFunds|AccountNotFound|InsufficientFundsForRent/.test(r.errText ?? "")) return { ok: false, amount: a.amount, code: null, rpcFailed: false, text: NEEDS_SOL };
+  if (!r.rpcFailed && (failedIxIndex(r.errText) === ATA_IX || (r.code === null && /InsufficientFunds|AccountNotFound|InsufficientFundsForRent/.test(r.errText ?? "")))) return { ok: false, amount: a.amount, code: null, rpcFailed: false, text: NEEDS_SOL };
   return { ok: false, amount: a.amount, code: r.code, rpcFailed: r.rpcFailed, text: r.rpcFailed ? plainWithdrawRefusal(null) : plainWithdrawRefusal(r.code, fallback) };
 }
 
@@ -195,9 +204,9 @@ export const MAX_SIMS = 8;
 export async function findMaxWithdraw(
   ctx: AddonsContext, a: { owner: PublicKey; cfgAddress: PublicKey; src: LpSource; proposed: bigint; destBefore: bigint },
   io: { check?: typeof checkWithdraw } = {},
-): Promise<{ best: WithdrawCheck | null; last: WithdrawCheck | null; sims: number }> {
+): Promise<{ best: WithdrawCheck | null; last: WithdrawCheck | null; sims: number; exact: boolean }> {
   const check = io.check ?? checkWithdraw;
-  if (a.proposed <= 0n) return { best: null, last: null, sims: 0 };
+  if (a.proposed <= 0n) return { best: null, last: null, sims: 0, exact: false };
   let sims = 0, best: WithdrawCheck | null = null, last: WithdrawCheck | null = null;
   let lo = 0n, hi = a.proposed, probe = a.proposed;
   while (sims < MAX_SIMS && probe > lo) {
@@ -210,7 +219,8 @@ export async function findMaxWithdraw(
     if (lo >= hi) break;
     probe = (lo + hi + 1n) / 2n;
   }
-  return { best, last, sims };
+  // exact: the search closed in on one amount (the next atom up was refused, or the proposal itself was accepted); otherwise it ran out of simulations with a gap left
+  return { best, last, sims, exact: best !== null && lo >= hi };
 }
 
 /** the amount to try first for `src`: the whole balance when nothing can hold it back, otherwise the client model's headroom (never more than the balance) */
@@ -240,7 +250,8 @@ export async function readParsedBooks(ctx: AddonsContext, st: LiquidityState) {
 }
 
 // ------------------------------------------------------------------ the flow
-export interface WithdrawResult { signature: string; sent: bigint; received: bigint; before: bigint; after: bigint }
+/** `received`/`after` are null when the balance read after the send failed or had not moved yet: the withdrawal was sent (the signature is real) but the figure is not known */
+export interface WithdrawResult { signature: string; sent: bigint; received: bigint | null; before: bigint; after: bigint | null }
 /**
  * Withdraw `amount` from `src`: simulate first (a refusal is named and nothing is signed), then one wallet prompt, then read the token account back: `received`
  * is the chain's balance change, not the simulation's number. `deps.check` / `deps.read` are injectable for tests.
@@ -263,8 +274,14 @@ export async function lpWithdrawFlow(
   const c = await (deps.check ?? checkWithdraw)(ctx, { owner, cfgAddress: a.cfgAddress, src: a.src, amount: a.amount, destBefore: before });
   if (!c.ok) throw new EngineRefusal(c.code, c.text, `withdraw ${SOURCE_NAME[a.src]}`);
   const { signature } = await runPlan(d, `Withdrawing ${formatUnits(a.amount, 6, 2)} USDC…`, () => planLpWithdraw(ctx, { owner, cfgAddress: a.cfgAddress, src: a.src, amount: a.amount }));
-  const after = await bal(ctx, dest);
-  return { signature, sent: a.amount, received: after - before, before, after };
+  // the read after a landed send can lag or fail: say "sent" with what is known, never "received 0" and never throw after the money moved
+  let after: bigint | null = null;
+  for (let i = 0; i < 4; i++) {
+    try { const x = await bal(ctx, dest); after = x; if (x !== before) break; } catch { after = null; }
+    if (i < 3) await (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(1500);
+  }
+  const moved = after !== null && after !== before;
+  return { signature, sent: a.amount, received: moved ? after! - before : null, before, after: moved ? after : null };
 }
 
 // ------------------------------------------------------------------ what the page says about the lock
