@@ -9,7 +9,7 @@ import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
 import { limitsView, previewOrder, maxOrderQty, type LimitsInput, type LimitsView } from "./limits";
-import { readFundingInput, readLimitsInput, relayCfgHalted, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
+import { readFundingInput, MarketGone, readLimitsInput, relayCfgHalted, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
 
 const { feedRelay: F, riskController: RC, launcher: L } = companions;
 import type { RelayCfg } from "./types";
@@ -154,9 +154,15 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   }
   await cycle.prefetch(want); // a failed batch fails the read (retried with backoff), never one request per account
   const out: MarketItem[] = [];
+  const closed: ClosedMarket[] = [];
   for (const k of keys) {
     const address = new PublicKey(k);
-    const f = await readFundingInput(ctx, address, relayBy.get(k) ?? null);
+    let f: Awaited<ReturnType<typeof readFundingInput>>;
+    try { f = await readFundingInput(ctx, address, relayBy.get(k) ?? null); } catch (e) {
+      // a closed market is left out of the list and handed on (closedMarketsOf) with the cfg that may still hold liquidity; the other markets are still listed. A failed RPC read still fails the read.
+      if (e instanceof MarketGone) { const sel = surveys.get(k)?.selected; closed.push({ market: address, creator: creators.get(k) ?? records.get(k)?.creator ?? null, riskCfg: sel?.address ?? null, lpAuth: sel?.cfg.lpAuth ?? null }); continue; }
+      throw e;
+    }
     const rcAddr = rcBy.get(k) ?? null;
     let lim: LimitsInput | null = null;
     if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr, acct?.address ?? null)).input; } catch { lim = null; } }
@@ -166,7 +172,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     const trading = sym && !rcAddr ? undefined : rcAddr && !lim ? undefined : tradingStateOf({ cfg: lim?.cfg ?? null, lpEquity: lim?.lpEquity ?? 0n, rx: lim?.rxCapital ?? null });
     let margins: MarketMargins | undefined;
     let coreState: MktState | undefined;
-    try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps }; coreState = toMktState(address, m); } catch { margins = undefined; coreState = undefined; }
+    try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm, markPrice: m.markPrice }; coreState = toMktState(address, m); } catch { margins = undefined; coreState = undefined; }
     out.push({
       address, label: sym ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted: relayCfgHalted(relayBy.get(k)?.cfg ?? null, address),
@@ -177,6 +183,14 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       asset: sym ? sym.replace(/-?PERP$/i, "") || sym : assetOf(k), smoothed: BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
     });
   }
+  closedBy.set(out, closed);
   return out;
 }
+/** a market that was listed (launcher record / cfg) whose account is gone or no longer a market, with the cfg that may still hold the wallet's liquidity */
+export interface ClosedMarket { market: PublicKey; creator: PublicKey | null; riskCfg: PublicKey | null; lpAuth: PublicKey | null }
+const closedBy = new WeakMap<MarketItem[], ClosedMarket[]>();
+export const closedMarketsOf = (items: readonly MarketItem[] | undefined): ClosedMarket[] => (items ? closedBy.get(items as MarketItem[]) ?? [] : []);
+
+/** the three accounts hold money: the market must stay listed (and open) whatever its state. Unknown (the read of the accounts failed) counts as holding. */
+export const holdsLiquidity = (it: Pick<MarketItem, "trading" | "riskCfg">): boolean => !!it.riskCfg && (!it.trading || it.trading.lpEquity > 0n || it.trading.rx.long > 0n || it.trading.rx.short > 0n);
 export { previewOrder, maxOrderQty };

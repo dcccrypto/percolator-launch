@@ -241,6 +241,53 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     return `buffer ${a.slice(0, 6)}: deposited 20 USDC (${shares} shares), requested and completed the withdrawal; receipt now "${await text(page, `bt-receipt-${k}`)}"`;
   });
 
+  // ui-lp-exit-min-1222: the money the creator put into the new market comes back out through the app. Nobody traded on this market, so nothing holds the market liquidity.
+  // One row per account; "Full balance" only types the number; Withdraw = fresh read + test run of the exact transaction + wallet prompt; the answer stays until dismissed.
+  if (!SKIP_CREATE && created) {
+    await step(page, "market liquidity: take part out, then the rest; both settlement accounts (full balance refused 1037, then all but what stays)", async () => {
+      await go("/my-markets");
+      const first = page.locator('[data-testid^="lpw-row-0-"]').first();
+      await first.waitFor({ timeout: 240_000 });
+      const id = ((await first.getAttribute("data-testid")) ?? "").replace("lpw-row-0-", "");
+      const cap = async (src: number) => BigInt((await page.getByTestId(`lpw-row-${src}-${id}`).getAttribute("data-capital")) ?? "-1");
+      const result = page.locator('[data-testid^="lpw-result-"]').first();
+      const dismiss = async () => { if (await result.count()) await page.locator('[data-testid^="lpw-dismiss-"]').first().click(); };
+      const lp0 = await cap(0);
+      if (lp0 < 1_000_000_000n) throw new Error(`LP capital shown ${lp0} < the 1000 USDC that was added`);
+      if ((await page.getByTestId(`lpw-lock-0-${id}`).getAttribute("data-locked")) !== "0") throw new Error("shown as locked on a market nobody traded on");
+      const p0 = signer.txPrompts;
+      await page.getByTestId(`lpw-amount-0-${id}`).fill("100");
+      await page.getByTestId(`lpw-submit-0-${id}`).click();
+      await expect(result).toHaveAttribute("data-kind", "sent", { timeout: 240_000 });
+      await expect.poll(async () => cap(0), { timeout: 120_000, message: "LP capital after the partial withdrawal" }).toBe(lp0 - 100_000_000n);
+      await dismiss();
+      await page.getByTestId(`lpw-full-0-${id}`).click();
+      if ((await page.getByTestId(`lpw-amount-0-${id}`).inputValue()) !== `${(lp0 - 100_000_000n) / 1_000_000n}.${((lp0 - 100_000_000n) % 1_000_000n).toString().padStart(6, "0")}`) throw new Error("Full balance did not type the exact balance");
+      await page.getByTestId(`lpw-submit-0-${id}`).click();
+      await expect(result).toHaveAttribute("data-kind", "sent", { timeout: 240_000 });
+      await expect.poll(async () => cap(0), { timeout: 120_000, message: "LP capital after the full exit" }).toBe(0n);
+      await dismiss();
+      let rx = "";
+      for (const src of [1, 2]) {
+        const before = await cap(src);
+        await page.getByTestId(`lpw-full-${src}-${id}`).click();
+        await page.getByTestId(`lpw-submit-${src}-${id}`).click();
+        await expect(result).toHaveAttribute("data-kind", "refused", { timeout: 120_000 });
+        const said = (await result.innerText()).match(/at least ([\d.]+) USDC/);
+        if (!said || !/\(1037\)/.test(await result.innerText())) throw new Error(`settlement ${src}: full balance not refused 1037 in words: ${await result.innerText()}`);
+        await dismiss();
+        const stays = BigInt(Math.round(Number(said[1]) * 1_000_000));
+        await page.getByTestId(`lpw-amount-${src}-${id}`).fill(((before - stays) / 1_000_000n).toString() + "." + ((before - stays) % 1_000_000n).toString().padStart(6, "0"));
+        await page.getByTestId(`lpw-submit-${src}-${id}`).click();
+        await expect(result).toHaveAttribute("data-kind", "sent", { timeout: 240_000 });
+        await expect.poll(async () => cap(src), { timeout: 120_000 }).toBe(stays);
+        await dismiss();
+        rx += ` rx${src}: ${before} -> ${stays}`;
+      }
+      return `LP ${lp0} -> 100 USDC out, then ${lp0 - 100_000_000n} out, now 0; ${signer.txPrompts - p0} wallet prompt(s);${rx}`;
+    });
+  }
+
   await step(page, "liquidations are visible", async () => {
     await go("/analytics");
     await page.getByTestId("lean-liquidations").first().waitFor({ timeout: 120_000 });

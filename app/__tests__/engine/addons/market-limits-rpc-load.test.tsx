@@ -111,7 +111,7 @@ describe("idle /lean page: RPC requests per minute of the Market limits poll (5 
     expect(h.result.current.items).toHaveLength(N + 1); // not the other cfg's record, not the unactivated one
     expect(it0.creator!.equals(creator)).toBe(true);
     expect(it0.trading?.stage).toBe("no-risk");
-    expect(it0.margins).toEqual({ imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n });
+    expect(it0.margins).toEqual({ imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: 1_000_000n, markPrice: 100_000_000n }) // minMm + mark: the Enable form's 'what always stays' is computed from them;
     expect(it0.riskCfg).toBeNull();
   });
   it("<= 60 requests in a 60 s window", async () => {

@@ -36,10 +36,10 @@ export const DEFAULT_LP_DEPOSIT = 1_000_000_000n;
  * again: the app builds no RC LpWithdraw yet (ui-lp-withdraw-1222). The whole button is paused, not only step 3, so a market is not left half set up.
  * The PR that ships the withdraw flow sets this to false.
  */
-export const LP_DEPOSIT_PAUSED = true;
+export const LP_DEPOSIT_PAUSED = false;
 export const LP_DEPOSIT_PAUSED_LINE = "Enabling trading is paused because it adds liquidity and this app cannot take liquidity back out yet; liquidity already added stays on chain under the market's LP authority (the creator's wallet unless set otherwise), which controls it, and this app cannot withdraw it for them yet.";
 
-export interface MarketMargins { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint }
+export interface MarketMargins { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint; /** the market's minimum margin per leg (what a settlement account keeps back is computed from it) */ minMm?: bigint; markPrice?: bigint }
 export interface EnableChoices { spreadBps?: bigint; maxLevX100?: bigint }
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
 const max = (a: bigint, b: bigint) => (a > b ? a : b);

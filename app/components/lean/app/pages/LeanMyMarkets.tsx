@@ -7,13 +7,33 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { stageLine, LP_DEPOSIT_PAUSED, LP_DEPOSIT_PAUSED_LINE } from "@/lib/engine/addons/views/enable";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { closedMarketsOf, holdsLiquidity, type ClosedMarket, type MarketItem } from "@/lib/engine/addons/views/read";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
+import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
+import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
+import type { AddonsContext } from "@/lib/engine/addons/context";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { StatusBadge, isCreator, openInterestNotional, useOrderedMarkets } from "../shared";
 import { ActionStatus, ConnectPrompt, DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, price, shortKey, usd } from "../ui";
 
-function MyMarketCard({ it, name, busy, wallet, onEnable }: { it: MarketItem; name: string; busy: boolean; wallet: ReturnType<typeof useWalletCompat>["publicKey"]; onEnable?: Parameters<typeof EnableTradingBox>[0]["onEnable"] }) {
+/** what the withdraw panel needs from the page (null ctx = nothing to withdraw with yet) */
+type Withdraw = { ctx: AddonsContext | null; lm: MarketLimitsData; busy: boolean };
+const WithdrawPanel = ({ w, cfg, wallet }: { w: Withdraw; cfg: ClosedMarket["riskCfg"]; wallet: NonNullable<ReturnType<typeof useWalletCompat>["publicKey"]> }) =>
+  w.ctx && cfg ? <LiquidityWithdrawPanel ctx={w.ctx} cfgAddress={cfg} wallet={wallet} busy={w.busy} status={w.lm.status} onWithdraw={w.lm.lpWithdraw} pressCount={w.lm.pressCount} results={w.lm.lpResults} onDismiss={w.lm.dismissLpResult} /> : null;
+
+/** a market whose account is gone (closed): the network may still pay what the settlement accounts and the LP hold; the test run before sending says whether it does */
+function ClosedMarketCard({ c, wallet, w }: { c: ClosedMarket; wallet: NonNullable<ReturnType<typeof useWalletCompat>["publicKey"]>; w: Withdraw }) {
+  const id = c.market.toBase58();
+  return (
+    <Panel testid={`lean-my-closed-${id}`}>
+      <h3 className="text-[15px] font-medium text-[var(--text)]">Market {shortKey(id)}: not found on the network</h3>
+      <p className="mt-1 text-[12px] text-[var(--text-secondary)]">This market's account can no longer be found (it has probably been closed). The network may still pay out liquidity left in it; press Withdraw and the test run says whether it does.</p>
+      {c.lpAuth && c.lpAuth.equals(wallet) ? <WithdrawPanel w={w} cfg={c.riskCfg} wallet={wallet} /> : null}
+    </Panel>
+  );
+}
+
+function MyMarketCard({ it, name, busy, wallet, onEnable, w }: { it: MarketItem; name: string; busy: boolean; wallet: ReturnType<typeof useWalletCompat>["publicKey"]; onEnable?: Parameters<typeof EnableTradingBox>[0]["onEnable"]; w?: Withdraw }) {
   const id = it.address.toBase58();
   const group = marketGroup(it);
   const needsEnable = !!it.trading && it.trading.stage !== "ready" && group !== "ended";
@@ -39,6 +59,7 @@ function MyMarketCard({ it, name, busy, wallet, onEnable }: { it: MarketItem; na
         </StatGrid>
       </div>
       {it.trading ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-3 text-[12px] text-[var(--text-secondary)]">{stageLine(it.trading)}</p> : null}
+      {w && wallet && holdsLiquidity(it) && it.trading?.lpAuth?.equals(wallet) ? <WithdrawPanel w={w} cfg={it.riskCfg} wallet={wallet} /> : null}
       {needsEnable ? <EnableTradingBox item={it} id={id} busy={busy} connected={!!wallet} wallet={wallet} onEnable={onEnable} /> : null}
     </Panel>
   );
@@ -54,8 +75,16 @@ export default function LeanMyMarkets() {
   const [showEnded, setShowEnded] = useState(false);
   const wallet = w.publicKey ?? null;
   const mine = m.ordered.filter((it) => isCreator(it, wallet));
+  const closedMine = wallet ? closedMarketsOf(m.items).filter((c) => (!!c.creator && c.creator.equals(wallet)) || (!!c.lpAuth && c.lpAuth.equals(wallet))) : [];
   const active = mine.filter((it) => marketGroup(it) !== "ended");
-  const ended = mine.filter((it) => marketGroup(it) === "ended");
+  // an ended market that still holds money in any of its three accounts is always listed (never behind the toggle); only empty ones are folded
+  const endedAll = mine.filter((it) => marketGroup(it) === "ended");
+  const holding = endedAll.filter(holdsLiquidity);
+  const ended = endedAll.filter((it) => !holdsLiquidity(it));
+  const wd: Withdraw = { ctx: app.addons.ctx, lm, busy };
+  // the answer of a press stays until dismissed, also when the market it was about is no longer listed (its last atoms are out)
+  const panelCfgs = new Set<string>([...active, ...holding].filter((it) => holdsLiquidity(it) && it.trading?.lpAuth?.equals(wallet!)).map((it) => it.riskCfg!.toBase58()).concat(closedMine.filter((c) => c.riskCfg && c.lpAuth && c.lpAuth.equals(wallet!)).map((c) => c.riskCfg!.toBase58())));
+  const orphans = lm.lpResults.filter((r) => !panelCfgs.has(r.cfg));
   const loading = !m.items && !m.error && !m.addonsError;
   const onEnable = lm.enableTrading ? (a: Parameters<NonNullable<typeof lm.enableTrading>>[0]) => void lm.enableTrading!(a) : undefined;
 
@@ -67,17 +96,20 @@ export default function LeanMyMarkets() {
           <>
             <ActionStatus status={lm.status} error={lm.actionError} testid="lean-my-markets-status" />
             {LP_DEPOSIT_PAUSED && mine.some((x) => !!x.trading && x.trading.lpEquity > 0n) ? <Notice testid="lean-my-markets-liquidity-paused">{LP_DEPOSIT_PAUSED_LINE}</Notice> : null}
+            {orphans.length > 0 ? <div data-testid="lean-my-markets-results">{orphans.map((r) => <LpResultLine key={r.id} r={r} label={`Market ${shortKey(r.cfg)}`} onDismiss={lm.dismissLpResult} />)}</div> : null}
             {(m.error || m.addonsError) && !m.items ? <Notice tone="error" testid="lean-my-markets-error">{m.error ?? m.addonsError} It retries on its own.</Notice> : null}
             {loading ? (
               <div data-testid="lean-my-markets-loading" className="space-y-2">{[0, 1].map((i) => <div key={i} className="h-[120px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
-            ) : m.items && mine.length === 0 ? (
+            ) : m.items && mine.length === 0 && closedMine.length === 0 ? (
               <Empty testid="lean-my-markets-empty" title="You have not launched a market yet">
                 <Link className="underline" href="/create">Launch a market</Link>
               </Empty>
             ) : m.items ? (
               <div data-testid="lean-my-markets-list" className="flex flex-col gap-3">
                 {active.length === 0 ? <Notice testid="lean-my-markets-none-active">None of your markets is active.</Notice> : null}
-                {active.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} onEnable={onEnable} />)}
+                {active.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} onEnable={onEnable} w={wd} />)}
+                {holding.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} w={wd} />)}
+                {closedMine.map((c) => <ClosedMarketCard key={c.market.toBase58()} c={c} wallet={wallet} w={wd} />)}
               </div>
             ) : null}
             {ended.length > 0 ? (

@@ -14,6 +14,10 @@ import { runPlan } from "@/lib/engine/addons/context";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { enableTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
+import { withdrawPress, type LpSource, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
+
+/** the answer of one press of Withdraw, kept until the person dismisses it (it must outlive the market's card: taking out the last atoms of an ended market removes the card) */
+export interface LpResult { id: number; cfg: string; market: string; src: LpSource; amount: bigint; outcome: PressOutcome; at: number }
 
 export interface MarketLimitsData {
   items: MarketItem[] | undefined;
@@ -32,6 +36,12 @@ export interface MarketLimitsData {
   closePosition: (riskCfg: PublicKey) => Promise<void>;
   /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 3 wallet prompts; resumes from the chain's state) */
   enableTrading: (a: EnableArgs) => Promise<void>;
+  /** one press of Withdraw (market liquidity or a settlement account): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
+  lpWithdraw: (a: { cfgAddress: PublicKey; src: LpSource; amount: bigint }) => Promise<void>;
+  lpResults: readonly LpResult[];
+  dismissLpResult: (id: number) => void;
+  /** counts finished presses: a panel that reads its own balances adds it to its read key */
+  pressCount: number;
 }
 
 /**
@@ -53,6 +63,9 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const [status, setStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const inflight = useRef(false);
+  const [lpResults, setLpResults] = useState<LpResult[]>([]);
+  const [pressCount, setPressCount] = useState(0);
+  const seq = useRef(0);
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
   const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>) => {
     if (inflight.current) return;
@@ -71,6 +84,16 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
     trade: (cfgAddress, buys, qty, limitPx) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, relayCfg: relayCfgOf(swr.data, cfgAddress) })),
     enableTrading: (a) => run("enable trading", (d) => enableTradingFlow(d, a)),
+    lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
+    lpWithdraw: async (a) => {
+      if (inflight.current) return;
+      const push = (outcome: PressOutcome, market = "") => setLpResults((r) => [{ id: ++seq.current, cfg: a.cfgAddress.toBase58(), market, src: a.src, amount: a.amount, outcome, at: Date.now() }, ...r].slice(0, 20));
+      if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { push({ kind: "refused", code: null, text: "Connect a wallet first." }); return; }
+      inflight.current = true; setBusy("withdraw liquidity"); setActionError(null);
+      try { const out = await withdrawPress({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus }, a); push(out, out.kind === "sent" ? out.market.toBase58() : ""); }
+      catch (e) { push({ kind: "failed", text: `${friendlyRpcError(e)} The withdrawal may still have gone through: look at the balances before pressing again.`, maybeSent: true }); }
+      finally { inflight.current = false; setBusy(null); setStatus(null); invalidateReads(); setPressCount((n) => n + 1); await swr.mutate().catch(() => {}); }
+    },
     closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress })),
     updateLimits: (cfgAddress) => run("update limits", async (d) => {
       const { input } = await readLimitsInput(d.ctx, cfgAddress);

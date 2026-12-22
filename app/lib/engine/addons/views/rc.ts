@@ -55,9 +55,15 @@ export async function readOwnedRelayCfg(ctx: AddonsContext, address: PublicKey):
 }
 export const relayCfgHalted = (cfg: RelayCfg | null, market: PublicKey): boolean => !!cfg && cfg.mode === 1 && cfg.market.equals(market) && cfg.halt !== 0;
 
+/** a listed market whose account no longer exists or is no longer a market (closed): one such market must not take the whole list down with it */
+export class MarketGone extends Error { constructor(readonly market: PublicKey) { super("market: account not found"); this.name = "MarketGone"; } }
+
 export async function readFundingInput(ctx: AddonsContext, market: PublicKey, known?: { address: PublicKey; cfg: RelayCfg } | null): Promise<{ relay: RelayCfg | null; relayAddress: PublicKey | null; market: FundingMarket; nowSlot: bigint }> {
   const [info, found, slot] = await Promise.all([ctx.conn.getAccountInfo(market, "confirmed"), known === undefined ? discoverRelayCfg(ctx, market) : Promise.resolve(known), ctx.conn.getSlot("confirmed")]);
-  const data = bytes(info, "market"), m = parseMarket(data);
+  if (!info || !info.owner.equals(ctx.lean.deployment.programs.percolator)) throw new MarketGone(market); // gone, or only lamports sent to its address
+  const data = bytes(info, "market");
+  let m: ReturnType<typeof parseMarket>;
+  try { m = parseMarket(data); } catch { throw new MarketGone(market); } // closed in place (magic overwritten, rent sent back): not a market any more
   return {
     relay: found?.cfg ?? null, relayAddress: found?.address ?? null, nowSlot: BigInt(slot),
     market: {
