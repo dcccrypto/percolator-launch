@@ -257,6 +257,11 @@ describe("refusals in plain words: one table, whichever step refuses; nothing is
     failsAfterAsk(new Error("Confirmation timeout: your wallet did not say whether this transaction was sent, so it may still land."));
     expect(await press(0, 5n)).toMatchObject({ kind: "failed", maybeSent: true });
   });
+  it("a wallet that signs AND sends: an opaque error from it may have been broadcast (maybeSent); an explicit decline did not", async () => {
+    const atomic = (err: Error) => { const d = deps(); d.wallet = { publicKey: owner, signAndSendTransaction: async () => { throw err; } } as never; sender.mockImplementationOnce((async (a: { wallet: { signAndSendTransaction: (t: unknown) => Promise<unknown> } }) => { await a.wallet.signAndSendTransaction({}); return "x"; }) as never); return withdrawPress(d, { cfgAddress: CFG, src: 0, amount: 5n }); };
+    expect(await atomic(new Error("Unexpected error"))).toMatchObject({ kind: "failed", maybeSent: true });
+    expect(await atomic(new Error("User rejected the request."))).toMatchObject({ kind: "failed", maybeSent: false, text: "Your wallet did not approve it. Nothing was withdrawn." });
+  });
   it("a transient program refusal (106, 122, 126) at the send is NOT sent again: the sender runs once, one outcome", async () => {
     for (const c of [106, 122, 126]) { sender.mockClear(); failsAfterAsk(new Error(`Transaction failed: {"InstructionError":[4,{"Custom":${c}}]}`)); const r = await press(0, 5n); expect(r).toMatchObject({ kind: "refused", code: c }); expect(sender).toHaveBeenCalledTimes(1); }
   });

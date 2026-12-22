@@ -111,6 +111,17 @@ describe("the panel: one row per account, real balance, Full balance only types,
     const t = (await screen.findAllByTestId(/^lpw-lock-1-/))[0].textContent!;
     expect(t).toMatch(/cannot be found on the network/); expect(t).toMatch(/test run shows it/); expect(t).not.toMatch(/refused|take a little less/);
   });
+  it("a market listed only because this wallet can withdraw from it (not its verified creator) gets no Enable box; its creator does", async () => {
+    const lpOnly = item(tr(0n, 0n, 0n), { creator: null, lpAuth: me });
+    state.items = [lpOnly];
+    const { unmount } = render(<LeanMyMarkets />);
+    expect(await screen.findByTestId(`lean-my-market-${lpOnly.address.toBase58()}`)).toBeTruthy(); // listed
+    expect(document.querySelector('[data-testid^="enable-form-"]')).toBeNull();
+    unmount(); cleanup();
+    state.items = [item(tr(0n, 0n, 0n), { lpAuth: me })]; // creator = me
+    render(<LeanMyMarkets />);
+    expect(await screen.findByTestId(/^enable-form-/)).toBeTruthy();
+  });
   it("booked profit on the LP account is named as not part of the balance", async () => {
     books.value = [{ src: 0, capital: 1000n * U, pendingPnl: 200n * U }];
     state.items = [item(tr(1000n * U, 5n * U, 5n * U))];

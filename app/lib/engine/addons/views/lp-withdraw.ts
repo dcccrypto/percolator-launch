@@ -184,16 +184,16 @@ function failedProgram(text: string, plan: EnginePlan | null, prefix: number): P
 const isWalletAccountProgram = (p: PublicKey | null) => !!p && (p.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || p.equals(TOKEN_PROGRAM_ID) || p.equals(SystemProgram.programId));
 
 /** what the wallet was asked, recorded by `guardWallet` */
-export interface WalletRecord { asked: number; signThrew: boolean }
+export interface WalletRecord { asked: number; signThrew: boolean; /** which wallet call was made */ via: "sign" | "signAndSend" | null }
 /** the same wallet, counted: it is asked ONCE per press; a second ask is refused before it reaches the wallet (one press, one prompt) */
 export function guardWallet(w: WalletLike): { wallet: WalletLike; rec: WalletRecord } {
-  const rec: WalletRecord = { asked: 0, signThrew: false };
-  const wrap = <F extends (...a: never[]) => Promise<unknown>>(f: F | undefined) => f && (async (...a: Parameters<F>) => {
+  const rec: WalletRecord = { asked: 0, signThrew: false, via: null };
+  const wrap = <F extends (...a: never[]) => Promise<unknown>>(f: F | undefined, via: "sign" | "signAndSend") => f && (async (...a: Parameters<F>) => {
     if (rec.asked > 0) throw markNotBroadcast(new Error("Your wallet was already asked about this withdrawal. Press Withdraw again to ask again."));
-    rec.asked++;
+    rec.asked++; rec.via = via;
     try { return await f.apply(w, a); } catch (e) { rec.signThrew = true; throw e; }
   });
-  const wallet = new Proxy(w, { get: (t, k) => (k === "signTransaction" || k === "signAndSendTransaction" ? wrap(t[k] as never) : (() => { const v = Reflect.get(t, k); return typeof v === "function" ? v.bind(t) : v; })()) });
+  const wallet = new Proxy(w, { get: (t, k) => (k === "signTransaction" ? wrap(t[k] as never, "sign") : k === "signAndSendTransaction" ? wrap(t[k] as never, "signAndSend") : (() => { const v = Reflect.get(t, k); return typeof v === "function" ? v.bind(t) : v; })()) });
   return { wallet, rec };
 }
 
@@ -205,9 +205,7 @@ type Failure =
 /** an error that PROVES the transaction never left (no wallet prompt yet, the wallet's own refusal, a node/proxy refusal): the app's own classifiers, along the cause chain */
 function provablyNotSent(e: unknown, rec: WalletRecord): boolean {
   if (rec.asked === 0) return true;
-  const msg = allText(e);
-  if (/may still land|did not say whether|confirmation timeout/i.test(msg)) return false;
-  if (isNotBroadcast(e) || rec.signThrew && !/signAndSend/i.test(msg)) return true;
+  if (isNotBroadcast(e) || (rec.signThrew && rec.via === "sign")) return true; // a plain sign that threw produced no signature, so nothing left; a wallet that signs AND sends gives no such proof (its error goes through the classifiers below)
   for (let o: unknown = e, i = 0; o instanceof Error && i < 5; i++, o = (o as { cause?: unknown }).cause) {
     if (isNotBroadcast(o) || !sendMayHaveBroadcast(o) || !atomicSendMayHaveBroadcast(o)) return true;
   }
