@@ -143,7 +143,7 @@ export default function LeanEarn() {
           </p>
           {ctx && acct.wallet && mineLp.length > 0 ? (
             <div data-testid="lean-earn-my-liquidity" className="mt-3">
-              <p className="text-[13px] text-[var(--text)]">Liquidity you can withdraw (your wallet is the LP authority)</p>
+              <p className="text-[13px] text-[var(--text)]">Liquidity you can withdraw (your wallet controls this liquidity)</p>
               {mineLp.map((x) => <div key={x.address.toBase58()}><p className="mt-2 text-[12px] text-[var(--text-dim)]">{m.nameOf(x)} · {shortKey(x.address)}</p><LiquidityWithdrawPanel ctx={ctx} item={x} wallet={acct.wallet!} busy={lm.busy !== null || acct.actions.busy !== null} onWithdraw={lm.lpWithdraw} /></div>)}
               <ActionStatus status={lm.status} error={lm.actionError} testid="lean-earn-liquidity-status" />
             </div>
