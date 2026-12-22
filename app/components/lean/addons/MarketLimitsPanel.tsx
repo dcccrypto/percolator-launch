@@ -11,7 +11,7 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { limitsLines, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
 import { tradeGate, defaultOrderSize, type RcQuote } from "@/lib/engine/addons/views/quote";
-import { orderMarkets, startsOpen, marketSummary } from "@/lib/engine/addons/views/market-order";
+import { groupMarkets, marketRank, startsOpen, marketSummary } from "@/lib/engine/addons/views/market-order";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
@@ -135,15 +135,33 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
 };
 
 export const MarketLimitsList: FC<{ data: Pick<MarketLimitsData, "items" | "error" | "status" | "actionError" | "busy" | "updateFunding" | "updateLimits" | "trade" | "closePosition"> & { enableTrading?: MarketLimitsData["enableTrading"] }; connected: boolean; wallet?: PublicKey | null }> = ({ data, connected, wallet }) => {
+  // null = the user has not touched the Ended disclosure; once they do, their choice stands across data refreshes
+  const [endedChoice, setEndedChoice] = useState<boolean | null>(null);
   if (data.error && !data.items) return <div data-testid="limits-unavailable" className={box}>{data.error}</div>;
   if (!data.items) return <div data-testid="limits-loading" className={box}>Loading market limits…</div>;
-  const items = orderMarkets(data.items, wallet);
+  const groups = groupMarkets(data.items, wallet);
+  const card = (it: MarketItem, i: number) => <MarketLimitsCard key={it.address.toBase58()} item={it} defaultOpen={startsOpen(it, i, wallet)} busy={data.busy !== null} connected={connected} onUpdateFunding={(k) => void data.updateFunding(k)} onUpdateLimits={(k) => void data.updateLimits(k)} onTrade={(k, b, q, l) => void (l === undefined ? data.trade(k, b, q) : data.trade(k, b, q, l))} onClose={(k) => void data.closePosition(k)} wallet={wallet} onEnable={data.enableTrading ? (a) => void data.enableTrading!(a) : undefined} />;
+  // the first card of the list opens (a live one, else the first not-trading-yet one); the rest and all ended cards open only for the wallet's own / position markets (index 1 = never "first")
+  const endedHeld = groups.ended.some((it) => marketRank(it, wallet) < 2);
   return (
     <div data-testid="limits-panel" className="flex flex-col gap-3">
-      <h2 className="text-[16px] font-semibold">Market limits</h2>
+      <h2 className="text-[16px] font-semibold">Markets you can trade</h2>
       {(data.actionError || data.status) && <div data-testid="limits-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}</div>}
       {data.items.length === 0 && <p className="text-[13px]">No market to show yet.</p>}
-      {items.map((it, i) => <MarketLimitsCard key={it.address.toBase58()} item={it} defaultOpen={startsOpen(it, i, wallet)} busy={data.busy !== null} connected={connected} onUpdateFunding={(k) => void data.updateFunding(k)} onUpdateLimits={(k) => void data.updateLimits(k)} onTrade={(k, b, q, l) => void (l === undefined ? data.trade(k, b, q) : data.trade(k, b, q, l))} onClose={(k) => void data.closePosition(k)} wallet={wallet} onEnable={data.enableTrading ? (a) => void data.enableTrading!(a) : undefined} />)}
+      {data.items.length > 0 && groups.live.length === 0 && <p data-testid="limits-none-live" className="text-[13px]">No market is open for trading right now.</p>}
+      <div data-testid="limits-group-live" className="flex flex-col gap-3">{groups.live.map((it, i) => card(it, i))}</div>
+      {groups.pending.length > 0 && (
+        <div data-testid="limits-group-pending" className="flex flex-col gap-3">
+          <h3 className="text-[14px] font-semibold">Not trading yet ({groups.pending.length})</h3>
+          {groups.pending.map((it, i) => card(it, groups.live.length + i))}
+        </div>
+      )}
+      {groups.ended.length > 0 && (
+        <details data-testid="limits-group-ended" open={endedChoice ?? endedHeld}>
+          <summary data-testid="limits-ended-toggle" className="cursor-pointer text-[14px] font-semibold" onClick={(e) => { e.preventDefault(); setEndedChoice(!(endedChoice ?? endedHeld)); }}>Ended markets ({groups.ended.length})</summary>
+          <div className="mt-3 flex flex-col gap-3">{groups.ended.map((it) => card(it, 1))}</div>
+        </details>
+      )}
     </div>
   );
 };

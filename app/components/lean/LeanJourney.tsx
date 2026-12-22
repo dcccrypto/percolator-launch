@@ -16,7 +16,8 @@ import { DeploymentIds } from "./DeploymentIds";
 import { ClusterBadge } from "./ClusterBadge";
 import { OpenPreview } from "./OpenPreview";
 import { useAddons } from "@/hooks/lean/addons/useAddons";
-import { AddonsSection } from "@/components/lean/addons/AddonsSection";
+import { AddonsSection, LimitsSection, hasLimits } from "@/components/lean/addons/AddonsSection";
+import { pointerState, POINTER_TEXT } from "@/lib/engine/addons/views/market-order";
 import { LeanHistory } from "@/components/lean/HistoryPanel";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
@@ -48,6 +49,9 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
   const lp = parseUnits(lpText, dec);
   const connected = !!wallet.publicKey;
   const busy = act.busy !== null;
+  // a launcher deployment lists no market in its base manifest: the core table and ticket would be empty, so the launcher's list goes first instead
+  const coreEmpty = data.markets?.length === 0;
+  const launcherFirst = coreEmpty && !!addons.ctx && !!addons.caps && hasLimits(addons.caps);
 
   if (adapterError) return <div data-testid="lean-unavailable" className={box}>{adapterError}</div>;
   if (!adapter) return <div data-testid="lean-loading" className={box}>Loading the Lean deployment…</div>;
@@ -69,20 +73,29 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
         </div>
       )}
 
-      <section data-testid="lean-markets" className={box}>
-        <h2 className="mb-2 font-medium">Markets</h2>
-        <table className="w-full text-[13px]">
-          <thead><tr className="text-left text-[var(--text-muted)]"><th>Market</th><th>Mark</th><th>Status</th><th>Open interest (L / S)</th></tr></thead>
-          <tbody>
-            {data.markets?.map((m) => (
-              <tr key={m.id} data-testid={`lean-market-${m.symbol}`} className="cursor-pointer" onClick={() => setMarketId(m.id)}>
-                <td>{m.symbol}</td><td>${usd(m.markPrice)}</td><td>{m.status}</td>
-                <td>{formatUnits(m.oiLong, 6, 4)} / {formatUnits(m.oiShort, 6, 4)}</td>
-              </tr>
-            )) ?? <tr><td colSpan={4}>Loading…</td></tr>}
-          </tbody>
-        </table>
-      </section>
+      {coreEmpty ? (
+        <section data-testid="lean-markets" data-empty="true" className={box}>
+          <p data-testid="lean-markets-pointer" className="text-[13px]">
+            {POINTER_TEXT[pointerState({ loaded: addons.loaded, error: addons.error, launcherFirst })]}
+          </p>
+        </section>
+      ) : (
+        <section data-testid="lean-markets" className={box}>
+          <h2 className="mb-2 font-medium">Markets</h2>
+          <table className="w-full text-[13px]">
+            <thead><tr className="text-left text-[var(--text-muted)]"><th>Market</th><th>Mark</th><th>Status</th><th>Open interest (L / S)</th></tr></thead>
+            <tbody>
+              {data.markets?.map((m) => (
+                <tr key={m.id} data-testid={`lean-market-${m.symbol}`} className="cursor-pointer" onClick={() => setMarketId(m.id)}>
+                  <td>{m.symbol}</td><td>${usd(m.markPrice)}</td><td>{m.status}</td>
+                  <td>{formatUnits(m.oiLong, 6, 4)} / {formatUnits(m.oiShort, 6, 4)}</td>
+                </tr>
+              )) ?? <tr><td colSpan={4}>Loading…</td></tr>}
+            </tbody>
+          </table>
+        </section>
+      )}
+      {launcherFirst && addons.ctx ? <LimitsSection ctx={addons.ctx} /> : null}
 
       {!connected ? (
         <div data-testid="lean-connect-prompt" className={box}>Connect a wallet to deposit and trade.</div>
@@ -115,7 +128,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
             </div>
           </section>
 
-          <section data-testid="lean-ticket" className={box}>
+          {!coreEmpty && <section data-testid="lean-ticket" className={box}>
             <h2 className="mb-2 font-medium">Trade</h2>
             <div className="flex flex-wrap items-center gap-2">
               <select data-testid="lean-market-select" className={`${input} max-w-32`} value={market?.id ?? ""} onChange={(e) => setMarketId(e.target.value)}>
@@ -130,7 +143,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
               </button>
             </div>
             {market && notional !== null && notional > 0n && <OpenPreview symbol={market.symbol} side={side} notional={notional} mark={market.markPrice} quoteDecimals={dec} />}
-          </section>
+          </section>}
 
           <section data-testid="lean-positions" className={box}>
             <h2 className="mb-2 font-medium">Positions</h2>
@@ -177,7 +190,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
         </>
       )}
 
-      {addons.ctx && addons.caps ? <AddonsSection ctx={addons.ctx} caps={addons.caps} /> : null}
+      {addons.ctx && addons.caps ? <AddonsSection ctx={addons.ctx} caps={addons.caps} skipLimits={launcherFirst} /> : null}
       {addons.error ? <div data-testid="lean-addons-error" className={box}>Add-ons unavailable: {addons.error}</div> : null}
       {!addons.caps?.createMarket && !addons.error ? (
         <p data-testid="lean-create-market-note" className="text-[12px] text-[var(--text-muted)]">Creating a market needs the launcher add-on, which is not configured on this deployment.</p>
