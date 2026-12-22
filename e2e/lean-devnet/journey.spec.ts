@@ -294,7 +294,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     });
   }
 
-  await step(page, "earn vault: deposit and ask for the withdrawal (skipped when this deployment has no Earn vault)", async () => {
+  await step(page, "earn vault: deposit and ask for the withdrawal (skipped when this deployment has no Earn vault; written, never run: devnet has none)", async () => {
     await go("/earn");
     const sec = page.locator('section[data-testid^="earn-"][data-state="verified"]').first();
     const none = page.getByTestId("earn-empty");
@@ -302,12 +302,12 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     if (!(await sec.count())) return `no verified Earn vault on this deployment (${(await none.count()) ? "none created" : "section absent"}): not exercised`;
     const a = ((await sec.getAttribute("data-testid")) ?? "").replace(/^earn-/, "");
     await page.getByTestId(`earn-deposit-amount-${a}`).fill("5");
-    await pressUntil(page, `earn-deposit-${a}`, "earn-status", /deposit: done|deposited/i);
+    await pressUntil(page, `earn-deposit-${a}`, "earn-status", /deposit: done/);
     const mine = await text(page, `earn-mine-senior-${a}`);
     const sh = (mine.match(/^([\d.]+)/) ?? [])[1];
     if (!sh || Number(sh) <= 0) throw new Error(`no shares after the deposit: "${mine}"`);
     await page.getByTestId(`earn-exit-shares-${a}`).fill(sh);
-    await pressUntil(page, `earn-exit-${a}`, "earn-status", /request|done/i);
+    await pressUntil(page, `earn-exit-${a}`, "earn-status", /withdrawal request: done/);
     await page.locator(`[data-testid^="earn-ticket-"]`).first().waitFor({ timeout: 120_000 });
     return `earn ${a.slice(0, 6)}: deposited 5 USDC (${sh} lower-risk shares), withdrawal requested; ticket "${(await page.locator('[data-testid^="earn-ticket-"]').first().innerText()).replace(/\s+/g, " ").slice(0, 120)}" (batch + collect not waited for)`;
   });
