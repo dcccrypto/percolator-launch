@@ -11,6 +11,8 @@ import { TrendingTokensRail } from "@/components/landing/TrendingTokensRail";
 import { InfoTabs } from "@/components/waitlist/InfoTabs";
 import { GradientText } from "@/components/ui/GradientText";
 import { getNetwork } from "@/lib/config";
+import { isLeanEngine } from "@/lib/engine/config";
+import { LeanHomeMarkets } from "@/components/lean/app/pages";
 
 const ARROW = (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
@@ -60,6 +62,7 @@ const HOW_IT_WORKS = [
 ];
 
 export default function Home() {
+  const lean = isLeanEngine();
   return (
     <div className="relative">
       {/* ─── Hero ─── (CSS reveal, not ScrollReveal: it paints from the server HTML; see .reveal-up) */}
@@ -82,7 +85,7 @@ export default function Home() {
               fontWeight: 600,
             }}
           >
-            Trade Solana tokens with leverage;{" "}
+            {lean ? "Trade BTC, SOL and ETH with leverage;" : "Trade Solana tokens with leverage;"}{" "}
             <br className="hidden sm:inline xl:hidden" />
             <GradientText variant="headline">before anyone else</GradientText>
             .
@@ -92,8 +95,10 @@ export default function Home() {
         <div className="reveal-up" style={{ animationDelay: "0.12s" }}>
           <p className="mt-6 max-w-[52ch] text-[15px] sm:max-w-[78ch] leading-relaxed text-[var(--text-secondary)]">
             {/* ux-1209 F11: one sentence of value, what you can do here. */}
-            Go long or short on any Solana token that already trades on a Solana exchange, with up to {MAX_LEVERAGE_X}x leverage, or
-            launch its market yourself.
+            {lean
+              ? <>Go long or short on the majors (BTC, SOL, ETH) with up to {MAX_LEVERAGE_X}x leverage, or launch a market yourself.</>
+              : <>Go long or short on any Solana token that already trades on a Solana exchange, with up to {MAX_LEVERAGE_X}x leverage, or
+            launch its market yourself.</>}
           </p>
         </div>
 
@@ -167,10 +172,12 @@ export default function Home() {
           </div>
         </ScrollReveal>
         <ScrollReveal delay={0.1}>
-          <LiveMarketRail />
+          {lean ? <LeanHomeMarkets /> : <LiveMarketRail />}
         </ScrollReveal>
       </section>
 
+      {!lean && (
+        <>
       {/* ─── Trending on Solana DEXs (third-party tokens without a Percolator market yet) ─── */}
       <section className="relative mx-auto mt-28 max-w-[1100px] px-6 pb-20 sm:mt-40 sm:px-8">
         <Image
@@ -194,6 +201,8 @@ export default function Home() {
           <TrendingTokensRail />
         </ScrollReveal>
       </section>
+        </>
+      )}
 
       {/* ─── More: why it's different / how it works, closed until clicked ─── */}
       <section className="mx-auto max-w-[1100px] px-6 pb-24 sm:px-8">

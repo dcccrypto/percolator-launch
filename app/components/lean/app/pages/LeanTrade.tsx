@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState, type FC } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
-import { Button } from "@/components/ui/Button";
+import { Button, ButtonLink } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
@@ -66,7 +66,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
         </div>
       )}
       {gate.quote && <p data-testid="lean-quote" className="mt-3 text-[12px] text-[var(--text-secondary)]">Expected fill about <span style={mono}>{price(gate.quote.px, 4)}</span>; refused if it fills {buys ? "above" : "below"} <span style={mono}>{price(gate.quote.limitPx, 4)}</span>.</p>}
-      {feeBps !== undefined && spreadBps !== undefined && <p data-testid="lean-cost-line" className="mt-1 text-[11px] text-[var(--text-dim)]" title="The spread pays the liquidity provider; the fee goes to the market's fee account.">Fee {(Number(feeBps) / 100).toFixed(2)}% + spread about {(Number(spreadBps) / 100).toFixed(2)}%. Check the price before you send.</p>}
+      {feeBps !== undefined && spreadBps !== undefined && <p data-testid="lean-cost-line" className="mt-1 text-[11px] text-[var(--text-dim)]" title="The spread pays whoever backs the market; the fee goes to the market's fee account.">Fee {(Number(feeBps) / 100).toFixed(2)}% + spread about {(Number(spreadBps) / 100).toFixed(2)}%. Check the price before you send.</p>}
       {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : null}
       {!connected ? <p className="mt-3 text-[12px] text-[var(--text-secondary)]">Connect a wallet to trade.</p> : !hasAccount && a.account !== undefined ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit collateral first (Trading account panel).</p> : null}
       <Button className="mt-3" fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="lean-open-submit" disabled={!canSend} loading={m.busy === "buy" || m.busy === "sell"} onClick={send}>
@@ -95,9 +95,9 @@ const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
       {it.trading && it.trading.stage !== "ready" && <EnableTradingBox item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(x) => void m.enableTrading(x)} />}
       {!it.limits && <p className="mt-3 text-[11px] text-[var(--text-dim)]">{EXIT_WINDOW_TEXT}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
-        {it.relayCfg && <Button size="sm" variant="secondary" data-testid="lean-update-funding" disabled={!w.publicKey || busy} onClick={() => void m.updateFunding(it.relayCfg!)} title="Anyone may push the funding update; the keeper normally does it.">Update funding</Button>}
+        {it.relayCfg && <Button size="sm" variant="secondary" data-testid="lean-update-funding" disabled={!w.publicKey || busy} onClick={() => void m.updateFunding(it.relayCfg!)} title="Anyone may send the funding update; it normally runs on its own.">Update funding</Button>}
         {it.riskCfg && <Button size="sm" variant="secondary" data-testid="lean-update-limits" disabled={!w.publicKey || busy} onClick={() => void m.updateLimits(it.riskCfg!)}>Refresh limits</Button>}
-        <Link href={`/analytics/${it.address.toBase58()}`}><Button size="sm" variant="secondary">Analytics</Button></Link>
+        <ButtonLink href={`/analytics/${it.address.toBase58()}`} size="sm" variant="secondary">Analytics</ButtonLink>
       </div>
     </Panel>
   );

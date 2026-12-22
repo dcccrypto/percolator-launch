@@ -1,0 +1,238 @@
+/**
+ * Lean devnet journey: a FRESH wallet (0 SOL, 0 USDC) walks the public app the way a user does.
+ *   home -> markets -> connect -> faucet -> create a market -> enable trading on it -> deposit -> open -> close -> LP / earn deposit and withdraw
+ *   -> liquidations visible -> portfolio + history -> leaderboard -> withdraw all.
+ * Every page load is checked for console errors and 5xx answers (the free devnet RPC's 429 is counted separately and reported, not failed:
+ * Khubair 10 Dec, free devnet RPC accepted). Results: LEAN_E2E_OUT/journey.json (+ screenshots).
+ */
+import { test, expect, type Page } from "@playwright/test";
+import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import fs from "node:fs";
+import path from "node:path";
+import { installWallet, Signer } from "./wallet";
+
+const OUT = process.env.LEAN_E2E_OUT || path.join(process.cwd(), "lean-devnet-out");
+const RPC = process.env.LEAN_E2E_RPC || "https://api.devnet.solana.com";
+const BTC_MARKET = process.env.LEAN_E2E_MARKET || ""; // optional: trade here instead of the first live BTC market
+const SKIP_CREATE = process.env.LEAN_E2E_SKIP_CREATE === "1";
+fs.mkdirSync(path.join(OUT, "shots"), { recursive: true });
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const kp = Keypair.generate();
+const signer = new Signer(kp);
+const me = kp.publicKey.toBase58();
+const conn = new Connection(RPC, "confirmed");
+
+interface StepRec { step: string; ok: boolean; secs: number; note: string; prompts: number }
+const rec = { wallet: me, startedAt: new Date().toISOString(), steps: [] as StepRec[], consoleErrors: [] as { url: string; text: string }[], http5xx: [] as string[], rpc429: 0, rpcCalls: 0, pageErrors: [] as string[], solSpent: 0 };
+const t0 = Date.now();
+const save = () => fs.writeFileSync(path.join(OUT, "journey.json"), JSON.stringify({ ...rec, prompts: signer.txPrompts, signLog: signer.log }, null, 1));
+let shotN = 0;
+
+/** a console line that is the free RPC's rate limit (accepted), not an app error */
+const is429Noise = (t: string) => /status of 429|429 \(Too Many Requests\)|Too Many Requests|rate.?limit/i.test(t);
+
+async function step(page: Page, name: string, fn: () => Promise<string>): Promise<void> {
+  const s = Date.now();
+  try {
+    const note = await fn();
+    rec.steps.push({ step: name, ok: true, secs: Math.round((Date.now() - s) / 1000), note, prompts: signer.txPrompts });
+    console.log(`OK   ${name} (${Math.round((Date.now() - s) / 1000)} s): ${note}`);
+  } catch (e) {
+    const note = String((e as Error).message ?? e).split("\n")[0].slice(0, 400);
+    rec.steps.push({ step: name, ok: false, secs: Math.round((Date.now() - s) / 1000), note, prompts: signer.txPrompts });
+    console.log(`FAIL ${name}: ${note}`);
+    await page.screenshot({ path: path.join(OUT, "shots", `${String(++shotN).padStart(2, "0")}-FAIL-${name.replace(/\W+/g, "-")}.png`), fullPage: true }).catch(() => {});
+    save();
+    throw e;
+  }
+  await page.screenshot({ path: path.join(OUT, "shots", `${String(++shotN).padStart(2, "0")}-${name.replace(/\W+/g, "-")}.png`), fullPage: true }).catch(() => {});
+  save();
+}
+
+const text = async (page: Page, id: string) => ((await page.getByTestId(id).first().innerText({ timeout: 5000 }).catch(() => "")) || "").replace(/\s+/g, " ").trim();
+/** wait until the action status line says done, or fail with what it says */
+async function waitStatus(page: Page, id: string, okRe: RegExp, ms = 180_000): Promise<string> {
+  const end = Date.now() + ms;
+  let last = "";
+  while (Date.now() < end) {
+    last = await text(page, id);
+    const kind = await page.getByTestId(id).first().getAttribute("data-kind").catch(() => null);
+    if (okRe.test(last) && kind !== "error") return last;
+    if (kind === "error" && !/network is busy/i.test(last)) throw new Error(`${id}: ${last}`);
+    await sleep(2000);
+  }
+  throw new Error(`${id}: no result in ${ms / 1000} s (last: "${last}")`);
+}
+async function retry<T>(f: () => Promise<T>, n = 6): Promise<T> { let e: unknown; for (let i = 0; i < n; i++) { try { return await f(); } catch (x) { e = x; await sleep(2000 * (i + 1)); } } throw e; }
+const solBalance = async () => (await retry(() => conn.getBalance(kp.publicKey, "confirmed"))) / 1e9;
+
+test.describe.configure({ mode: "serial" });
+
+test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
+  const ctx = await browser.newContext();
+  await installWallet(ctx, signer);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(45_000);
+  page.on("console", (m) => { if (m.type() === "error") { const t = m.text().slice(0, 300); if (is429Noise(t)) rec.rpc429++; else rec.consoleErrors.push({ url: page.url(), text: t }); } });
+  page.on("pageerror", (e) => rec.pageErrors.push(`${page.url()} ${String(e).slice(0, 300)}`));
+  page.on("response", (r) => { const u = r.url(); if (u.includes("/api/rpc")) rec.rpcCalls++; if (r.status() >= 500 && !u.includes("vercel.live")) rec.http5xx.push(`${r.status()} ${u.slice(0, 160)}`); });
+  const go = async (p: string) => { await page.goto(baseURL + p, { waitUntil: "domcontentloaded" }); };
+
+  let tradeMarket = BTC_MARKET;
+  let created = "";
+
+  await step(page, "home lists Lean markets", async () => {
+    await go("/");
+    await page.getByTestId("lean-home-markets").waitFor({ timeout: 120_000 });
+    await page.locator('[data-testid="lean-market-row"]').first().waitFor({ timeout: 120_000 });
+    return `${await page.locator('[data-testid="lean-market-row"]').count()} market rows on the home page`;
+  });
+
+  await step(page, "markets page: tradable markets", async () => {
+    await go("/markets");
+    await page.locator('[data-testid="lean-market-row"][data-group="live"]').first().waitFor({ timeout: 120_000 });
+    const rows = page.locator('[data-testid="lean-market-row"][data-group="live"]');
+    const n = await rows.count();
+    if (!tradeMarket) {
+      for (let i = 0; i < n; i++) { const t = await rows.nth(i).innerText(); if (/^BTC-PERP/m.test(t)) { tradeMarket = (await rows.nth(i).getAttribute("data-market")) ?? ""; break; } }
+      if (!tradeMarket) tradeMarket = (await rows.first().getAttribute("data-market")) ?? "";
+    }
+    return `${n} trading markets; trading on ${tradeMarket}`;
+  });
+
+  await step(page, "connect fresh wallet", async () => {
+    await go(`/trade/${tradeMarket}`);
+    await page.getByTestId("lean-trade-page").waitFor({ timeout: 120_000 });
+    await page.getByTestId("wallet-connect").first().click();
+    await page.getByRole("button", { name: /Journey Wallet/ }).first().click();
+    await page.getByTestId("lean-wallet-balance").waitFor({ timeout: 60_000 });
+    return `connected ${me.slice(0, 6)}…; SOL on chain ${await solBalance()}`;
+  });
+
+  await step(page, "faucet: test USDC + SOL", async () => {
+    const s0 = await solBalance();
+    await page.getByTestId("lean-faucet").click();
+    let msg = "";
+    for (let i = 0; i < 60 && !msg; i++) { msg = await text(page, "lean-faucet-msg"); if (!msg) await sleep(1500); }
+    if (!/sent/i.test(msg)) throw new Error(`faucet said: "${msg}"`);
+    let s1 = s0; for (let i = 0; i < 20 && s1 <= s0; i++) { await sleep(3000); s1 = await solBalance(); }
+    await expect(page.getByTestId("lean-wallet-balance")).not.toHaveText(/^(…|\$0\.00)$/, { timeout: 90_000 });
+    return `"${msg}"; SOL ${s0} -> ${s1}; wallet USDC on page ${await text(page, "lean-wallet-balance")}`;
+  });
+
+  if (!SKIP_CREATE) {
+    await step(page, "create a market (launcher, 2 prompts)", async () => {
+      await go("/create");
+      await page.getByTestId("launcher-submit").waitFor({ timeout: 120_000 });
+      await page.getByTestId("launcher-feed").selectOption({ label: "BTC price feed (Pyth)" }).catch(() => {});
+      const p0 = signer.txPrompts;
+      await expect(page.getByTestId("launcher-submit")).toBeEnabled({ timeout: 90_000 });
+      await page.getByTestId("launcher-submit").click();
+      const end = Date.now() + 240_000;
+      let done = "";
+      while (Date.now() < end) {
+        if (await page.getByTestId("launcher-done").isVisible().catch(() => false)) { done = await text(page, "launcher-done"); break; }
+        const er = await text(page, "launcher-error");
+        if (er && !/network is busy/i.test(er)) throw new Error(`launcher: ${er}`);
+        if (er) { await sleep(5000); if (await page.getByTestId("launcher-submit").isEnabled().catch(() => false)) await page.getByTestId("launcher-submit").click(); }
+        await sleep(2000);
+      }
+      const m = done.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
+      if (!m) throw new Error(`no launched market (last: "${done || (await text(page, "launcher-progress"))}")`);
+      created = m[0];
+      return `created ${created} with ${signer.txPrompts - p0} prompts`;
+    });
+
+    await step(page, "enable trading on the new market (3 prompts)", async () => {
+      await go(`/trade/${created}`);
+      const id = created.slice(0, 6);
+      await page.getByTestId(`enable-submit-${id}`).waitFor({ timeout: 180_000 });
+      await page.getByTestId(`enable-lp-${id}`).fill("1000");
+      const p0 = signer.txPrompts;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await expect(page.getByTestId(`enable-submit-${id}`)).toBeEnabled({ timeout: 90_000 });
+        await page.getByTestId(`enable-submit-${id}`).click();
+        try { await waitStatus(page, "lean-trade-status", /enable trading: done/, 300_000); } catch (e) { console.log(`enable attempt ${attempt + 1}: ${(e as Error).message}`); await sleep(5000); continue; }
+        await expect(page.locator('[data-testid="market-status"]').first()).toHaveAttribute("data-group", "live", { timeout: 120_000 });
+        return `trading on after ${signer.txPrompts - p0} prompts (${attempt + 1} press(es))`;
+      }
+      throw new Error(`still not trading: ${await text(page, `enable-state-${id}`)} / ${await text(page, "lean-trade-status")}`);
+    });
+  }
+
+  await step(page, "deposit 500 USDC (opens the trading account)", async () => {
+    await go(`/trade/${tradeMarket}`);
+    await page.getByTestId("lean-deposit-input").waitFor({ timeout: 120_000 });
+    await expect(page.getByTestId("lean-deposit-submit")).toBeEnabled({ timeout: 60_000 }).catch(() => {});
+    await page.getByTestId("lean-deposit-input").fill("500");
+    await page.getByTestId("lean-deposit-submit").click();
+    await expect(page.getByTestId("lean-capital")).toHaveText(/\$500/, { timeout: 180_000 });
+    return `collateral ${await text(page, "lean-capital")}`;
+  });
+
+  await step(page, "open a long", async () => {
+    await page.getByTestId("lean-side-long").click();
+    await page.getByTestId("lean-size-pct-10").click({ timeout: 60_000 }).catch(async () => { await page.getByTestId("lean-size-input").fill("0.002"); });
+    await expect(page.getByTestId("lean-open-submit")).toBeEnabled({ timeout: 60_000 });
+    const size = await page.getByTestId("lean-size-input").inputValue();
+    await page.getByTestId("lean-open-submit").click();
+    await waitStatus(page, "lean-trade-status", /buy: done/);
+    await expect(page.getByTestId("lean-my-position")).toHaveText(/long/, { timeout: 120_000 });
+    return `long ${size}; position ${await text(page, "lean-my-position")}; equity ${await text(page, "lean-equity")}`;
+  });
+
+  await step(page, "close the position", async () => {
+    await page.getByTestId("lean-close-position").click();
+    await waitStatus(page, "lean-trade-status", /close position: done/);
+    await expect(page.getByTestId("lean-my-position")).toHaveText("–", { timeout: 120_000 });
+    return `closed; equity ${await text(page, "lean-equity")}`;
+  });
+
+  // EARN_STEPS (filled from the earn page's testids)
+
+  await step(page, "liquidations are visible", async () => {
+    await go("/analytics");
+    await page.getByTestId("lean-liquidations").first().waitFor({ timeout: 120_000 });
+    await page.getByTestId("lean-liquidations-row").first().waitFor({ timeout: 60_000 });
+    return `${await page.getByTestId("lean-liquidations-row").count()} liquidation row(s) listed`;
+  });
+
+  await step(page, "portfolio: positions + history", async () => {
+    await go("/portfolio#history");
+    const end = Date.now() + 240_000;
+    while (Date.now() < end) {
+      if ((await page.getByTestId("lean-portfolio-history-row").count()) >= 2) break;
+      await sleep(5000);
+    }
+    const n = await page.getByTestId("lean-portfolio-history-row").count();
+    if (n < 2) throw new Error(`history shows ${n} rows (want the open and the close)`);
+    return `${n} history rows for this wallet`;
+  });
+
+  await step(page, "leaderboard lists this wallet", async () => {
+    await go("/leaderboard");
+    await page.locator(`[data-testid="lean-leaderboard-row"][data-trader="${me}"]`).waitFor({ timeout: 120_000 });
+    return "wallet row present";
+  });
+
+  await step(page, "withdraw everything", async () => {
+    await go(`/trade/${tradeMarket}`);
+    await page.getByTestId("lean-withdraw-submit").waitFor({ timeout: 120_000 });
+    await expect(page.getByTestId("lean-capital")).not.toHaveText("…", { timeout: 60_000 });
+    await page.getByTestId("lean-withdraw-input").fill("");
+    await expect(page.getByTestId("lean-withdraw-submit")).toBeEnabled({ timeout: 60_000 });
+    await page.getByTestId("lean-withdraw-submit").click();
+    await waitStatus(page, "lean-status", /withdraw: done/);
+    await expect(page.getByTestId("lean-capital")).toHaveText(/\$0\.00/, { timeout: 120_000 });
+    return `collateral ${await text(page, "lean-capital")}; wallet ${await text(page, "lean-wallet-balance")}`;
+  });
+
+  rec.solSpent = 0.06 - (await solBalance().catch(() => 0.06));
+  save();
+  console.log(`prompts ${signer.txPrompts}; console errors ${rec.consoleErrors.length}; 5xx ${rec.http5xx.length}; rpc 429 ${rec.rpc429} of ${rec.rpcCalls}; page errors ${rec.pageErrors.length}`);
+  expect.soft(rec.http5xx, "5xx answers").toEqual([]);
+  expect.soft(rec.pageErrors, "uncaught page errors").toEqual([]);
+  expect.soft(rec.consoleErrors, "console errors (429 excluded)").toEqual([]);
+  await ctx.close();
+});

@@ -119,7 +119,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   const labels = new Map<string, string>(base.map((m) => [m.address.toBase58(), m.symbol]));
   const relayBy = new Map(relays.map((r) => [r.cfg.market.toBase58(), r]));
   const feedSym = new Map(Object.entries(ctx.dep.pyth?.feeds ?? {}).map(([sym, f]) => [f.feedId.toLowerCase(), sym] as const));
-  const assetOf = (k: string): string | null => { const r = relayBy.get(k); return r ? feedSym.get(Buffer.from(r.cfg.sourceFeedId).toString("hex").toLowerCase()) ?? null : null; };
+  const assetOf = (k: string): string | null => { const id = relayBy.get(k)?.cfg.sourceFeedId; try { return id ? feedSym.get(Buffer.from(id).toString("hex").toLowerCase()) ?? null : null; } catch { return null; } };
   const rcBy = new Map<string, PublicKey>();
   const rcParsed: { address: PublicKey; cfg: ReturnType<typeof RC.parseRiskCfg> }[] = [];
   const bound: { address: PublicKey; cfg: ReturnType<typeof RC.parseRiskCfg> }[] = [];
@@ -170,7 +170,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       riskCfgWarning: surveys.get(k)?.warning ?? null,
       riskCfgOthers: (surveys.get(k)?.nonCanonical ?? []).map((c) => ({ address: c.address, lpAuth: c.cfg.lpAuth, reason: c.reason })),
       position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, margins, status: f.market.status,
-      asset: sym ? sym.replace(/-?PERP$/i, "") || sym : assetOf(k), smoothed: (relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
+      asset: sym ? sym.replace(/-?PERP$/i, "") || sym : assetOf(k), smoothed: BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
     });
   }
   return out;

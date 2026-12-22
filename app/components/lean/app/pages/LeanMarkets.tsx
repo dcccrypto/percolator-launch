@@ -3,7 +3,7 @@
 /** /markets on the Lean engine: every market of this deployment (launcher markets), tradable ones first; search; one row = one link to /trade/<market>. */
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Button } from "@/components/ui/Button";
+import { Button, ButtonLink } from "@/components/ui/Button";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
 import { useLeanApp } from "../LeanAppProvider";
 import { MarketHeaderRow, MarketRow, useOrderedMarkets } from "../shared";
@@ -31,7 +31,7 @@ export default function LeanMarkets() {
 
   return (
     <PageShell testid="lean-markets-page" eyebrow="BROWSE" title={<><span className="font-normal">All </span>Markets</>} subtitle="Pick a market to trade long or short, or launch your own. Prices come from Pyth feeds relayed on chain."
-      actions={<Link href="/create"><Button variant="glow" size="sm">+ Launch market</Button></Link>}>
+      actions={<ButtonLink href="/create" variant="glow" size="sm">+ Launch market</ButtonLink>}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <input data-testid="lean-markets-search" className={`${inputCls} sm:flex-1`} placeholder="Search a market or address…" value={q} onChange={(e) => setQ(e.target.value)} />

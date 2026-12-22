@@ -7,6 +7,7 @@
 import type { FC, ReactNode } from "react";
 import Link from "next/link";
 import { formatUnits } from "@/lib/engine/units";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 
 export const mono = { fontFamily: "var(--font-mono)" } as const;
@@ -102,7 +103,8 @@ export function usd(v: bigint | null | undefined, dp = 2, dec = 6): string {
   const s = formatUnits(neg ? -v : v, dec, dp);
   const [i, f] = s.split(".");
   const grouped = i.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${neg ? "-" : ""}$${grouped}${f ? `.${f}` : ""}`;
+  const frac = dp > 0 ? (f ?? "").padEnd(Math.min(dp, 2), "0") : "";
+  return `${neg ? "-" : ""}$${grouped}${frac ? `.${frac}` : ""}`;
 }
 /** a price in quote atoms per base unit (6 dp) */
 export const price = (v: bigint | null | undefined, dp = 2): string => (v == null ? "–" : usd(v, dp));
@@ -119,4 +121,4 @@ export function ago(iso: string | undefined | null): string {
 
 /** shown by every Lean page while the deployment manifest loads or when it fails */
 export const DeploymentGate: FC<{ error: string | null; ready: boolean; children: ReactNode }> = ({ error, ready, children }) =>
-  error ? <Notice tone="error" testid="lean-unavailable">{error}</Notice> : !ready ? <div data-testid="lean-loading" className="h-40 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" /> : <>{children}</>;
+  error ? <Notice tone="error" testid="lean-unavailable">{friendlyRpcError(error)} Reload the page in a moment.</Notice> : !ready ? <div data-testid="lean-loading" className="h-40 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" /> : <>{children}</>;

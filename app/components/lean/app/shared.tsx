@@ -75,7 +75,7 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
   const oi = openInterestNotional(it);
   return (
     <Link href={`/trade/${it.address.toBase58()}`} data-testid="lean-market-row" data-market={it.address.toBase58()} data-group={marketGroup(it)}
-      className="grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 border-t border-[var(--border)] px-4 py-3 transition-colors hover:bg-[var(--accent)]/[0.04] md:grid-cols-[minmax(180px,2.4fr)_1fr_1fr_1fr_0.8fr_1.1fr]">
+      className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 border-t border-[var(--border)] px-4 py-3 transition-colors hover:bg-[var(--accent)]/[0.04] ${compact ? "" : "md:grid-cols-[minmax(180px,2.4fr)_1fr_1fr_1fr_0.8fr_1.1fr]"}`}>
       <div className="min-w-0">
         <div className="truncate text-[14px] font-semibold text-[var(--text)]">{name}</div>
         <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.smoothed ? " · smoothed price" : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
@@ -90,7 +90,7 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
 };
 
 export const MarketHeaderRow: FC<{ compact?: boolean }> = ({ compact }) => (
-  <div className="grid grid-cols-[minmax(140px,2fr)_1fr_1fr] gap-2 px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-dim)] md:grid-cols-[minmax(180px,2.4fr)_1fr_1fr_1fr_0.8fr_1.1fr]">
+  <div className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] gap-2 px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-dim)] ${compact ? "" : "md:grid-cols-[minmax(180px,2.4fr)_1fr_1fr_1fr_0.8fr_1.1fr]"}`}>
     <div>Market</div><div className="text-right">Mark</div>
     {!compact && <div className="hidden text-right md:block">Funding 8h</div>}
     {!compact && <div className="hidden text-right md:block">Open interest</div>}

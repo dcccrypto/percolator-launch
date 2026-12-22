@@ -10,6 +10,7 @@ import {
 } from "@/lib/github";
 import { pageMetadata } from "@/lib/seo";
 import { DevelopersClient } from "./DevelopersClient";
+import { DevSwitch } from "./DevSwitch";
 
 // A bare title: the root layout's template adds " | Percolator" (it read "Developers - Percolator | Percolator").
 export const metadata: Metadata = pageMetadata({
@@ -61,6 +62,7 @@ export default async function DevelopersPage() {
       : rawContributorStats;
 
   return (
+    <DevSwitch>
     <DevelopersClient
       repos={repoData}
       isLive={isLive}
@@ -75,5 +77,6 @@ export default async function DevelopersPage() {
         ciStatuses.status === "fulfilled" ? ciStatuses.value : {}
       }
     />
+    </DevSwitch>
   );
 }

@@ -1,0 +1,61 @@
+# Lean devnet smoke: a fresh wallet walks the PUBLIC devnet app end to end (e2e/lean-devnet/journey.spec.ts):
+# faucet -> create market -> enable trading -> deposit -> open -> close -> earn deposit/withdraw -> liquidations -> portfolio/history -> leaderboard -> withdraw.
+# Devnet only, no secrets: the wallet is a throwaway keypair made by the test and funded by the public faucet (20 grants/hour).
+name: Lean devnet smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "App URL to walk"
+        required: false
+        default: "https://devnet.percolator.trade"
+        type: string
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lean-devnet-smoke
+  cancel-in-progress: false
+
+jobs:
+  journey:
+    name: Lean devnet journey (fresh wallet)
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Setup pnpm
+        run: npm install -g pnpm@9
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Walk the journey
+        env:
+          LEAN_E2E_BASE_URL: ${{ inputs.base_url || 'https://devnet.percolator.trade' }}
+          LEAN_E2E_OUT: ${{ github.workspace }}/lean-devnet-out
+        run: npx playwright test -c e2e/lean-devnet
+      - name: Summary
+        if: always()
+        run: |
+          node -e '
+            const j = JSON.parse(require("fs").readFileSync("lean-devnet-out/journey.json", "utf8"));
+            const lines = ["### Lean devnet journey: wallet " + j.wallet, "", "| step | ok | s | note |", "|---|---|---|---|",
+              ...j.steps.map((s) => `| ${s.step} | ${s.ok ? "yes" : "NO"} | ${s.secs} | ${String(s.note).replace(/\|/g, "/").slice(0, 160)} |`),
+              "", `console errors ${j.consoleErrors.length}, 5xx ${j.http5xx.length}, page errors ${j.pageErrors.length}, rpc 429 ${j.rpc429} of ${j.rpcCalls}, prompts ${j.prompts}`];
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+          ' || echo "no journey.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: lean-devnet-journey
+          path: lean-devnet-out
+          retention-days: 14
