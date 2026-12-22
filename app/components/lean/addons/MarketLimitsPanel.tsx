@@ -19,7 +19,7 @@ const field = "min-h-10 w-28 rounded-sm border border-[var(--border)] bg-transpa
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
 
 /** The creator's setup of a launcher market: three approvals (risk controller, settlement accounts, liquidity), resumable from where the chain is. */
-const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connected: boolean; wallet: PublicKey | null | undefined; onEnable?: (a: EnableArgs) => void }> = ({ item, id, busy, connected, wallet, onEnable }) => {
+export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connected: boolean; wallet: PublicKey | null | undefined; onEnable?: (a: EnableArgs) => void }> = ({ item, id, busy, connected, wallet, onEnable }) => {
   const t = item.trading!, m = item.margins;
   const isCreator = !!wallet && !!item.creator && wallet.equals(item.creator);
   const [lp, setLp] = useState(formatUnits(DEFAULT_LP_DEPOSIT, 6, 6));

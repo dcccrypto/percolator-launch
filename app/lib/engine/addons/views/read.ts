@@ -46,6 +46,18 @@ export interface MarketItem {
   margins?: MarketMargins;
   /** Core market status word (0 = active, else wind-down / resolved / closed); absent = unknown, treated as active */
   status?: number;
+  /** the asset the market's price relay follows (the deployment's Pyth feed symbol, e.g. "BTC"); null = unknown feed or no relay */
+  asset?: string | null;
+  /** the relay smooths the price (EWMA on): the long-tail market class */
+  smoothed?: boolean;
+}
+
+/** a market's display name: the asset ticker as a perp ("BTC-PERP"), with a short address when several markets follow the same asset; the raw label otherwise */
+export function marketName(it: Pick<MarketItem, "address" | "label" | "asset">, all?: readonly Pick<MarketItem, "asset">[]): string {
+  if (!it.asset) return it.label;
+  const k = it.address.toBase58();
+  const dup = all ? all.filter((x) => x.asset === it.asset).length > 1 : true;
+  return dup ? `${it.asset}-PERP · ${k.slice(0, 4)}` : `${it.asset}-PERP`;
 }
 
 /** The wallet's position on one market: by label for the base deployment's markets; for any other market (a launcher market) from the risk controller's taker record. */
@@ -106,6 +118,8 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   const creators = new Map([...records].filter(([, r]) => r.verified).map(([m, r]) => [m, r.creator] as const));
   const labels = new Map<string, string>(base.map((m) => [m.address.toBase58(), m.symbol]));
   const relayBy = new Map(relays.map((r) => [r.cfg.market.toBase58(), r]));
+  const feedSym = new Map(Object.entries(ctx.dep.pyth?.feeds ?? {}).map(([sym, f]) => [f.feedId.toLowerCase(), sym] as const));
+  const assetOf = (k: string): string | null => { const r = relayBy.get(k); return r ? feedSym.get(Buffer.from(r.cfg.sourceFeedId).toString("hex").toLowerCase()) ?? null : null; };
   const rcBy = new Map<string, PublicKey>();
   const rcParsed: { address: PublicKey; cfg: ReturnType<typeof RC.parseRiskCfg> }[] = [];
   const bound: { address: PublicKey; cfg: ReturnType<typeof RC.parseRiskCfg> }[] = [];
@@ -156,6 +170,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       riskCfgWarning: surveys.get(k)?.warning ?? null,
       riskCfgOthers: (surveys.get(k)?.nonCanonical ?? []).map((c) => ({ address: c.address, lpAuth: c.cfg.lpAuth, reason: c.reason })),
       position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, margins, status: f.market.status,
+      asset: sym ? sym.replace(/-?PERP$/i, "") || sym : assetOf(k), smoothed: (relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
     });
   }
   return out;

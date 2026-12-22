@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanFaucet as __Lean } from "@/components/lean/app/pages";
 
 import dynamic from "next/dynamic";
 import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
@@ -62,6 +64,12 @@ const DevnetMintContent = dynamic(() => import("./devnet-mint-content"), {
   ),
 });
 
-export default function DevnetMintPage() {
+function DevnetMintPage() {
   return <DevnetMintContent />;
+}
+
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <DevnetMintPage {...props} />;
 }

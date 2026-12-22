@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanMarkets as __Lean } from "@/components/lean/app/pages";
 
 import { resolveDiscoveredPriceE6 } from "@/lib/discovered-price";
 import { useMarketLotExps } from "@/hooks/useMarketLotExp";
@@ -1253,7 +1255,7 @@ const MARKET_SORT_OPTIONS: readonly { key: SortKey; label: string; name: string 
   { key: "recent", label: "RECENT", name: "Newest" },
 ];
 
-export default function MarketsPage() {
+function MarketsPage() {
   return (
     <Suspense fallback={
       <div className="min-h-[calc(100dvh-48px)] relative">
@@ -1279,4 +1281,10 @@ export default function MarketsPage() {
       <MarketsPageInner />
     </Suspense>
   );
+}
+
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <MarketsPage {...props} />;
 }

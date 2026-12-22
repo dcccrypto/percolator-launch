@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanEarn as __Lean } from "@/components/lean/app/pages";
 
 import { useEffect } from "react";
 import dynamic from "next/dynamic";
@@ -29,7 +31,7 @@ import {
  * container (the stake page keeps its own min-h-screen wrapper), so the tab
  * bar sits above them with no extra max-width/padding wrapper.
  */
-export default function EarnHubPage() {
+function EarnHubPage() {
   const [tab, selectTab] = useHashTab(isEarnTabKey, DEFAULT_EARN_TAB);
 
   useEffect(() => {
@@ -69,4 +71,10 @@ export default function EarnHubPage() {
       {tab === "markets" && <MyMarketsPage />}
     </div>
   );
+}
+
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <EarnHubPage {...props} />;
 }

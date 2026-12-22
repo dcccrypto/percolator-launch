@@ -12,6 +12,11 @@ import { ToastContainer } from "@/components/ui/Toast";
 import { LotExpLoaderBridge } from "@/components/v22/LotExpLoaderBridge";
 import dynamic from "next/dynamic";
 import { ObsSelftest } from "@/components/obs/ObsSelftest";
+import { isLeanEngine } from "@/lib/engine/config";
+
+// Lean build only: one engine adapter + add-on context shared by every page (components/lean/app). The rust build never loads the chunk.
+const LeanAppProvider = dynamic(() => import("@/components/lean/app/LeanAppProvider").then((m) => m.LeanAppProvider));
+const LEAN = isLeanEngine();
 
 // Renders nothing; resumes this device's unfinished market registrations once the page has
 // loaded. Loaded after hydration so the keeper-registration client (and the SDK under it)
@@ -25,10 +30,10 @@ export const Providers: FC<{ children: ReactNode }> = ({ children }) => {
   return (
     <WalletProvider>
       <ToastProvider>
-        {children}
+        {LEAN ? <LeanAppProvider>{children}</LeanAppProvider> : children}
         <ToastContainer />
-        <ResumeKeeperRegistrations />
-        <LotExpLoaderBridge />
+        {LEAN ? null : <ResumeKeeperRegistrations />}
+        {LEAN ? null : <LotExpLoaderBridge />}
         <ObsSelftest />
       </ToastProvider>
     </WalletProvider>

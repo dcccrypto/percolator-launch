@@ -1,0 +1,301 @@
+"use client";
+
+/**
+ * Building blocks shared by the Lean pages: market list rows, the trading-account panel (faucet, deposit, withdraw), the positions table and the
+ * trade-history table. Every number comes from lib/engine (adapter reads, add-on views) or the indexer; nothing here builds an instruction.
+ */
+import { useMemo, useState, type FC } from "react";
+import Link from "next/link";
+import type { PublicKey } from "@solana/web3.js";
+import { Button } from "@/components/ui/Button";
+import { parseUnits } from "@/lib/engine/units";
+import { foreignMarketLabel } from "@/lib/engine/lean";
+import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
+import { marketName, type MarketItem } from "@/lib/engine/addons/views/read";
+import { pctOfE6 } from "@/lib/engine/addons/views/funding";
+import { stageLine } from "@/lib/engine/addons/views/enable";
+import type { EnginePosition } from "@/lib/engine/types";
+import { useLeanAccount, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
+import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
+import { ActionStatus, ConnectPrompt, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
+
+/* ------------------------------------------------------------------ markets */
+
+export const STATUS_TEXT: Record<MarketGroup, string> = { live: "Trading", pending: "Not trading yet", ended: "Ended" };
+
+export function statusOf(it: MarketItem): { group: MarketGroup; text: string } {
+  const group = marketGroup(it);
+  if (group === "pending" && it.trading) return { group, text: "Setting up" };
+  if (group === "live" && it.halted) return { group, text: "Closes only" };
+  return { group, text: STATUS_TEXT[group] };
+}
+
+export const StatusBadge: FC<{ it: MarketItem }> = ({ it }) => {
+  const s = statusOf(it);
+  const color = s.group === "live" ? (it.halted ? "var(--warning)" : "var(--long)") : s.group === "pending" ? "var(--text-secondary)" : "var(--text-dim)";
+  return (
+    <span data-testid="market-status" data-group={s.group} className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.08em]" style={{ color }} title={it.trading ? stageLine(it.trading) : undefined}>
+      <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />{s.text}
+    </span>
+  );
+};
+
+/** funding per 8 h as a signed percent (positive: longs pay shorts); "–" when the market has no live funding */
+export function fundingText(it: MarketItem): string {
+  if (it.funding.kind !== "relay") return "–";
+  const r = it.funding.rateE6;
+  return `${r > 0n ? "+" : r < 0n ? "-" : ""}${pctOfE6(r < 0n ? -r : r)}`;
+}
+
+export const maxLevText = (it: MarketItem): string => {
+  if (it.limits) return `${(Number(it.limits.maxLevX100) / 100).toFixed(it.limits.maxLevX100 % 100n === 0n ? 0 : 1)}x`;
+  if (it.margins && it.margins.imBps > 0n) return `${Math.floor(10_000 / Number(it.margins.imBps))}x`;
+  return "–";
+};
+export const openInterestNotional = (it: MarketItem): bigint | null =>
+  it.limitsInput ? ((it.limitsInput.market.oiLong + it.limitsInput.market.oiShort) * it.markPrice) / 1_000_000n : null;
+
+/** the market list in the order a trader wants it: tradable first (largest open interest first), then setting up, then ended */
+export function useOrderedMarkets() {
+  const m = useLeanMarkets();
+  const ordered = useMemo(() => {
+    const items = m.items ?? [];
+    const rank = { live: 0, pending: 1, ended: 2 } as const;
+    return [...items].sort((a, b) => {
+      const ga = rank[marketGroup(a)], gb = rank[marketGroup(b)];
+      if (ga !== gb) return ga - gb;
+      const oa = openInterestNotional(a) ?? 0n, ob = openInterestNotional(b) ?? 0n;
+      return oa === ob ? 0 : oa > ob ? -1 : 1;
+    });
+  }, [m.items]);
+  return { ...m, ordered, nameOf: (it: MarketItem) => marketName(it, m.items) };
+}
+
+export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> = ({ it, name, compact }) => {
+  const oi = openInterestNotional(it);
+  return (
+    <Link href={`/trade/${it.address.toBase58()}`} data-testid="lean-market-row" data-market={it.address.toBase58()} data-group={marketGroup(it)}
+      className="grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 border-t border-[var(--border)] px-4 py-3 transition-colors hover:bg-[var(--accent)]/[0.04] md:grid-cols-[minmax(180px,2.4fr)_1fr_1fr_1fr_0.8fr_1.1fr]">
+      <div className="min-w-0">
+        <div className="truncate text-[14px] font-semibold text-[var(--text)]">{name}</div>
+        <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.smoothed ? " · smoothed price" : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
+      </div>
+      <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}>{price(it.markPrice)}</div>
+      {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono} title="Funding per 8 hours; positive = longs pay shorts">{fundingText(it)}</div>}
+      {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{oi === null ? "–" : usd(oi, 0)}</div>}
+      {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{maxLevText(it)}</div>}
+      <div className="text-right"><StatusBadge it={it} /></div>
+    </Link>
+  );
+};
+
+export const MarketHeaderRow: FC<{ compact?: boolean }> = ({ compact }) => (
+  <div className="grid grid-cols-[minmax(140px,2fr)_1fr_1fr] gap-2 px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-dim)] md:grid-cols-[minmax(180px,2.4fr)_1fr_1fr_1fr_0.8fr_1.1fr]">
+    <div>Market</div><div className="text-right">Mark</div>
+    {!compact && <div className="hidden text-right md:block">Funding 8h</div>}
+    {!compact && <div className="hidden text-right md:block">Open interest</div>}
+    {!compact && <div className="hidden text-right md:block">Max lev</div>}
+    <div className="text-right">Status</div>
+  </div>
+);
+
+/* ------------------------------------------------------------------ account */
+
+/** wallet balance, collateral, equity; faucet; deposit and withdraw. `compact` = the trade page's side panel */
+export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
+  const a = useLeanAccount();
+  const faucet = useLeanAppFaucet();
+  const [dep, setDep] = useState("");
+  const [wd, setWd] = useState("");
+  if (!a.wallet) return <Panel title="Trading account" testid="lean-account"><ConnectPrompt what="deposit and trade" /></Panel>;
+  const deposit = parseUnits(dep, a.quoteDecimals), withdraw = parseUnits(wd, a.quoteDecimals);
+  const busy = a.actions.busy !== null;
+  const acct = a.account;
+  const free = acct ? acct.capital : null;
+  return (
+    <Panel title="Trading account" testid="lean-account">
+      <StatGrid cols={compact ? 2 : 4}>
+        <Stat label="Wallet USDC" testid="lean-wallet-balance" value={a.tokenBalance == null ? "…" : usd(a.tokenBalance)} />
+        <Stat label="Collateral" testid="lean-capital" value={acct === undefined ? "…" : acct ? usd(acct.capital) : "no account yet"} hint="Free collateral in your trading account" />
+        <Stat label="Equity" testid="lean-equity" value={acct ? usd(acct.equity) : "–"} hint="Collateral + margin locked in positions + profit and loss" />
+        <Stat label="Maint. margin" testid="lean-mm" value={acct ? usd(acct.totalMaintenanceMargin) : "–"} hint="If your equity on a position falls below its maintenance margin, it can be liquidated." />
+      </StatGrid>
+      {faucet.enabled && (
+        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-sm border border-dashed border-[var(--border)] px-3 py-2">
+          <span className="text-[12px] text-[var(--text-secondary)]">Devnet test funds:</span>
+          <Button size="sm" variant="glow" data-testid="lean-faucet" loading={faucet.busy} disabled={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>
+          {faucet.msg && <span data-testid="lean-faucet-msg" className="text-[12px] text-[var(--text-secondary)]">{faucet.msg}</span>}
+        </div>
+      )}
+      <div className={`mt-4 grid gap-3 ${compact ? "" : "md:grid-cols-2"}`}>
+        <div className="flex gap-2">
+          <input data-testid="lean-deposit-input" className={inputCls} inputMode="decimal" placeholder="Deposit USDC" value={dep} onChange={(e) => setDep(e.target.value)} />
+          <Button size="md" variant="primary" data-testid="lean-deposit-submit" disabled={busy || acct === undefined || !deposit || deposit <= 0n} loading={a.actions.busy === "deposit"}
+            onClick={() => deposit && void a.actions.deposit(deposit).then(() => setDep(""))}>{acct ? "Deposit" : "Open account & deposit"}</Button>
+        </div>
+        <div className="flex gap-2">
+          <input data-testid="lean-withdraw-input" className={inputCls} inputMode="decimal" placeholder={free != null ? `Withdraw (max ${usd(free)})` : "Withdraw USDC"} value={wd} onChange={(e) => setWd(e.target.value)} />
+          <Button size="md" variant="secondary" data-testid="lean-withdraw-submit" disabled={busy || !acct || (wd.trim() !== "" && !withdraw)} loading={a.actions.busy === "withdraw"}
+            onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined).then(() => setWd(""))}>{wd.trim() ? "Withdraw" : "Withdraw all"}</Button>
+        </div>
+      </div>
+      <p className="mt-2 text-[11px] text-[var(--text-dim)]">You can take out any amount that leaves your account above initial margin. Leave the field empty to withdraw everything free.</p>
+      <div className="mt-3"><ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-status" /></div>
+    </Panel>
+  );
+};
+
+/* ------------------------------------------------------------------ positions */
+
+export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null }
+
+/** the wallet's open positions: each market item that has one (with PnL from the trading account's leg when it is found) */
+export function usePositions(): { rows: PositionRow[] | undefined; markets: ReturnType<typeof useOrderedMarkets>; account: ReturnType<typeof useLeanAccount> } {
+  const markets = useOrderedMarkets();
+  const account = useLeanAccount();
+  const rows = useMemo(() => {
+    if (!markets.items || account.account === undefined) return undefined;
+    const legs = account.account?.positions ?? [];
+    const used = new Set<EnginePosition>();
+    const out: PositionRow[] = [];
+    for (const it of markets.items) {
+      if (!it.position) continue;
+      const leg = legs.find((l) => l.marketId === foreignMarketLabel(it.address) || l.marketId === it.label) ?? null;
+      if (leg) used.add(leg);
+      out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg });
+    }
+    for (const l of legs) if (!used.has(l)) out.push({ key: l.marketId, item: null, name: l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l });
+    return out;
+  }, [markets.items, account.account, markets]);
+  return { rows, markets, account };
+}
+
+export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, testid = "lean-positions" }) => {
+  const { rows, markets, account } = usePositions();
+  const shown = rows?.filter((r) => !only || r.key === only);
+  const busy = markets.busy !== null || account.actions.busy !== null;
+  if (!account.wallet) return <Panel title="Positions" testid={testid}><p className="text-[13px] text-[var(--text-secondary)]">Connect a wallet to see your positions.</p></Panel>;
+  return (
+    <Panel title="Positions" testid={testid} pad={false}>
+      {!shown ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">Loading…</p> : shown.length === 0 ? <p data-testid="lean-no-positions" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">No open positions.</p> : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px]">
+            <thead><tr><th className={thCls}>Market</th><th className={thCls}>Side</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`}>Notional</th><th className={`${thCls} text-right`}>PnL</th><th className={`${thCls} text-right`}>Maint. margin</th><th className={thCls} /></tr></thead>
+            <tbody>
+              {shown.map((r) => (
+                <tr key={r.key} data-testid="lean-position-row" data-market={r.key} data-side={r.side} className="border-t border-[var(--border)]">
+                  <td className={tdCls}>{r.item ? <Link className="hover:text-[var(--accent)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}</td>
+                  <td className={tdCls} style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</td>
+                  <td className={`${tdCls} text-right`} style={mono}>{r.size === null ? "–" : qty(r.size)}</td>
+                  <td className={`${tdCls} text-right`} style={mono}>{usd(r.notional)}</td>
+                  <td className={`${tdCls} text-right`} style={{ ...mono, color: r.pnl === null || r.pnl === 0n ? undefined : r.pnl > 0n ? "var(--long)" : "var(--short)" }} data-testid="lean-position-pnl">{r.pnl === null ? "–" : usd(r.pnl, 4)}</td>
+                  <td className={`${tdCls} text-right`} style={mono}>{r.mm === null ? "–" : usd(r.mm)}</td>
+                  <td className={`${tdCls} text-right`}>
+                    {r.item?.riskCfg ? (
+                      <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} loading={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</Button>
+                    ) : r.core && !r.core.foreign ? (
+                      <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} onClick={() => void account.actions.close(r.core!.marketId)}>Close</Button>
+                    ) : <span className="text-[11px] text-[var(--text-dim)]">wind-down only</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="px-4 pb-3"><ActionStatus status={markets.status} error={markets.actionError} testid="lean-trade-status" /></div>
+    </Panel>
+  );
+};
+
+/* ------------------------------------------------------------------ history */
+
+export interface LiquidationRow { signature: string; market: string | null; at?: string; portfolios: string[] }
+
+/** liquidations from the indexer's events (the indexer stores a Core Liquidate it cannot fully resolve as `unresolved_fill` with the victim portfolios) */
+export function useLiquidations(f: { market?: string | null; portfolio?: string | null; limit?: number }): { rows: LiquidationRow[] | undefined; error: string | null } {
+  const ev = useIndexerEvents({ market: f.market ?? undefined, limit: f.limit ?? 500 });
+  const trades = useIndexerTrades({ market: f.market ?? undefined, limit: f.limit ?? 200 });
+  const rows = useMemo(() => {
+    if (!ev.rows) return undefined;
+    const out: LiquidationRow[] = [];
+    for (const e of ev.rows) {
+      const op = (e.detail as { op?: unknown } | undefined)?.op;
+      if (op !== "Liquidate" && e.kind !== "liquidation") continue;
+      const ps = Array.isArray((e.detail as { portfolios?: unknown }).portfolios) ? ((e.detail as { portfolios: unknown[] }).portfolios.filter((x) => typeof x === "string") as string[]) : [];
+      if (f.portfolio && !ps.includes(f.portfolio) && e.subject !== f.portfolio) continue;
+      out.push({ signature: e.signature, market: e.slab_address, at: (e as { block_time?: string }).block_time ?? e.created_at, portfolios: ps });
+    }
+    for (const t of trades.rows ?? []) if (t.is_liquidation && t.tx_signature && !out.some((o) => o.signature === t.tx_signature)) out.push({ signature: t.tx_signature, market: t.slab_address, at: t.created_at, portfolios: [] });
+    return out;
+  }, [ev.rows, trades.rows, f.portfolio]);
+  return { rows, error: ev.error };
+}
+
+export const HistoryTable: FC<{ trader?: string | null; market?: string | null; title?: string; testid?: string; limit?: number; names?: (address: string) => string }> = ({ trader, market, title = "Trade history", testid = "lean-history", limit = 50, names }) => {
+  const h = useIndexerTrades({ trader, market, limit });
+  if (!h.enabled) return null;
+  const rows: IndexerTrade[] | undefined = h.rows;
+  return (
+    <Panel title={title} testid={testid} pad={false}>
+      {h.error && !rows ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">{h.error}</p> : !rows ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">Loading…</p> : rows.length === 0 ? (
+        <p data-testid={`${testid}-empty`} className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">No trades yet. A trade appears here about a minute after it lands.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[600px]">
+            <thead><tr><th className={thCls}>Time</th>{!market && <th className={thCls}>Market</th>}{!trader && <th className={thCls}>Trader</th>}<th className={thCls}>Side</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`}>Price</th><th className={`${thCls} text-right`}>Tx</th></tr></thead>
+            <tbody>
+              {rows.map((t, i) => (
+                <tr key={`${t.tx_signature ?? i}-${t.leg_index}-${i}`} data-testid={`${testid}-row`} data-kind={t.kind} data-liq={t.is_liquidation ? "1" : "0"} className="border-t border-[var(--border)]">
+                  <td className={`${tdCls} text-[var(--text-secondary)]`} title={t.created_at}>{ago(t.created_at)}</td>
+                  {!market && <td className={tdCls}><Link className="hover:text-[var(--accent)]" href={`/trade/${t.slab_address}`}>{names?.(t.slab_address) ?? shortKey(t.slab_address)}</Link></td>}
+                  {!trader && <td className={tdCls} style={mono}>{t.trader ? <Link className="hover:text-[var(--accent)]" href={`/trader/${t.trader}`}>{shortKey(t.trader)}</Link> : "–"}</td>}
+                  <td className={tdCls} style={{ color: t.side === "long" ? "var(--long)" : t.side === "short" ? "var(--short)" : undefined }}>
+                    {t.kind === "wind_down_close" ? "closed by wind-down" : t.is_liquidation ? `liquidated (${t.side ?? "?"})` : t.side ?? "–"}
+                  </td>
+                  <td className={`${tdCls} text-right`} style={mono}>{t.size === null ? "–" : qty(BigInt(t.size))}</td>
+                  <td className={`${tdCls} text-right`} style={mono}>{t.price === null ? "–" : `$${t.price.toLocaleString(undefined, { maximumFractionDigits: 4 })}`}</td>
+                  <td className={`${tdCls} text-right`}>{t.tx_signature ? <a className="text-[var(--text-secondary)] hover:text-[var(--accent)]" href={explorerTx(t.tx_signature)} target="_blank" rel="noreferrer">{t.tx_signature.slice(0, 6)}…</a> : "–"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
+  );
+};
+
+export const LiquidationsTable: FC<{ market?: string | null; portfolio?: string | null; testid?: string; names?: (address: string) => string; title?: string }> = ({ market, portfolio, testid = "lean-liquidations", names, title = "Liquidations" }) => {
+  const l = useLiquidations({ market, portfolio });
+  return (
+    <Panel title={title} testid={testid} pad={false}>
+      {!l.rows ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">{l.error ?? "Loading…"}</p> : l.rows.length === 0 ? <p data-testid={`${testid}-empty`} className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">No liquidations recorded.</p> : (
+        <table className="w-full">
+          <thead><tr><th className={thCls}>Time</th>{!market && <th className={thCls}>Market</th>}<th className={thCls}>Account</th><th className={`${thCls} text-right`}>Tx</th></tr></thead>
+          <tbody>
+            {l.rows.map((r) => (
+              <tr key={r.signature} data-testid={`${testid}-row`} className="border-t border-[var(--border)]">
+                <td className={`${tdCls} text-[var(--text-secondary)]`}>{ago(r.at)}</td>
+                {!market && <td className={tdCls}>{r.market ? <Link className="hover:text-[var(--accent)]" href={`/trade/${r.market}`}>{names?.(r.market) ?? shortKey(r.market)}</Link> : "–"}</td>}
+                <td className={tdCls} style={mono}>{r.portfolios[0] ? shortKey(r.portfolios[0]) : "–"}</td>
+                <td className={`${tdCls} text-right`}><a className="text-[var(--text-secondary)] hover:text-[var(--accent)]" href={explorerTx(r.signature)} target="_blank" rel="noreferrer">{r.signature.slice(0, 6)}…</a></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Panel>
+  );
+};
+
+/** a name lookup for market addresses (indexer rows name markets by address) */
+export function useMarketNames(): (address: string) => string {
+  const m = useOrderedMarkets();
+  return useMemo(() => {
+    const map = new Map((m.items ?? []).map((it) => [it.address.toBase58(), m.nameOf(it)] as const));
+    return (a: string) => map.get(a) ?? shortKey(a);
+  }, [m]);
+}
+
+export const isCreator = (it: MarketItem, w: PublicKey | null): boolean => !!w && !!it.creator && it.creator.equals(w);

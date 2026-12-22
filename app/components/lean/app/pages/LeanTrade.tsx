@@ -1,0 +1,168 @@
+"use client";
+
+/**
+ * /trade and /trade/<market> on the Lean engine: market header, order ticket (risk-controller route: one wallet prompt per order, with the
+ * quoted limit price), trading account, positions, market info (funding, leverage, room), the market's trades and liquidations.
+ */
+import { useEffect, useMemo, useState, type FC } from "react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { PublicKey } from "@solana/web3.js";
+import { Button } from "@/components/ui/Button";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { parseUnits, formatUnits } from "@/lib/engine/units";
+import { marketGroup } from "@/lib/engine/addons/views/market-order";
+import { tradeGate, defaultOrderSize } from "@/lib/engine/addons/views/quote";
+import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
+import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
+import { limitsLines, maxOrderQty, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
+import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
+import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBadge, fundingText, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
+import { ActionStatus, DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
+
+type Markets = ReturnType<typeof useOrderedMarkets>;
+
+const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
+  const a = useLeanAccount();
+  const [buys, setBuys] = useState(true);
+  const [typed, setTyped] = useState<string | null>(null);
+  useEffect(() => setTyped(null), [it.address]);
+  const size = typed ?? defaultOrderSize(it.limitsInput);
+  const q = parseUnits(size, 6);
+  const connected = !!a.wallet;
+  const hasAccount = !!a.account;
+  const busy = m.busy !== null || a.actions.busy !== null;
+  const blocked = tradeBlockReason(it.trading) ?? (marketGroup(it) === "ended" ? "This market has ended (wind-down or resolved): you cannot open here. Positions are closed by the wind-down." : null);
+  const gate = tradeGate(it.limitsInput, buys, q, it.walletUnknown, !!it.riskCfg && !!it.position, !!it.halted);
+  const equity = a.account?.equity ?? 0n;
+  const max = useMemo(() => { try { return it.limitsInput && equity > 0n ? maxOrderQty(it.limitsInput, { buys, equity }) : null; } catch { return null; } }, [it.limitsInput, buys, equity]);
+  const notional = q ? (q * it.markPrice) / 1_000_000n : null;
+  const asset = it.asset ?? "units";
+  const feeBps = it.margins?.tradeFeeBps, spreadBps = it.limits?.spreadBps;
+  const canSend = connected && hasAccount && !busy && !blocked && !gate.block && !!it.riskCfg && !!q && q > 0n;
+  const send = () => { if (!canSend) return; void (gate.quote ? m.trade(it.riskCfg!, buys, q!, gate.quote.limitPx) : m.trade(it.riskCfg!, buys, q!)).then(() => setTyped(null)); };
+  return (
+    <Panel title="Order" testid="lean-ticket">
+      <div className="grid grid-cols-2 gap-1 rounded-sm border border-[var(--border)] p-1" role="group" aria-label="Side">
+        <button data-testid="lean-side-long" aria-pressed={buys} onClick={() => setBuys(true)} className="rounded-sm py-2 text-[12px] font-semibold uppercase tracking-[0.1em]"
+          style={buys ? { background: "color-mix(in srgb, var(--long) 15%, transparent)", color: "var(--long)" } : { color: "var(--text-secondary)" }}>Long</button>
+        <button data-testid="lean-side-short" aria-pressed={!buys} onClick={() => setBuys(false)} className="rounded-sm py-2 text-[12px] font-semibold uppercase tracking-[0.1em]"
+          style={!buys ? { background: "color-mix(in srgb, var(--short) 15%, transparent)", color: "var(--short)" } : { color: "var(--text-secondary)" }}>Short</button>
+      </div>
+      <label className="mt-3 block text-[10px] uppercase tracking-[0.12em] text-[var(--text-dim)]" title="The most you can order is limited by this market's room on your side and by your collateral.">Size ({asset})</label>
+      <input data-testid="lean-size-input" className={`${inputCls} mt-1`} style={mono} inputMode="decimal" value={size} onChange={(e) => setTyped(e.target.value)} />
+      <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+        <span data-testid="lean-size-notional">{notional !== null ? `≈ ${usd(notional)}` : "Enter a size"}</span>
+        {max !== null && max > 0n && <span>max ≈ {qty(max)} {asset}</span>}
+      </div>
+      {max !== null && max > 0n && (
+        <div className="mt-2 grid grid-cols-4 gap-1">
+          {[10n, 25n, 50n, 90n].map((p) => (
+            <button key={String(p)} data-testid={`lean-size-pct-${p}`} className="rounded-sm border border-[var(--border)] py-1 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent)]/40 hover:text-[var(--text)]"
+              onClick={() => setTyped(formatUnits((max * p) / 100n, 6, 6))}>{String(p)}%</button>
+          ))}
+        </div>
+      )}
+      {gate.quote && <p data-testid="lean-quote" className="mt-3 text-[12px] text-[var(--text-secondary)]">Expected fill about <span style={mono}>{price(gate.quote.px, 4)}</span>; refused if it fills {buys ? "above" : "below"} <span style={mono}>{price(gate.quote.limitPx, 4)}</span>.</p>}
+      {feeBps !== undefined && spreadBps !== undefined && <p data-testid="lean-cost-line" className="mt-1 text-[11px] text-[var(--text-dim)]" title="The spread pays the liquidity provider; the fee goes to the market's fee account.">Fee {(Number(feeBps) / 100).toFixed(2)}% + spread about {(Number(spreadBps) / 100).toFixed(2)}%. Check the price before you send.</p>}
+      {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : null}
+      {!connected ? <p className="mt-3 text-[12px] text-[var(--text-secondary)]">Connect a wallet to trade.</p> : !hasAccount && a.account !== undefined ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit collateral first (Trading account panel).</p> : null}
+      <Button className="mt-3" fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="lean-open-submit" disabled={!canSend} loading={m.busy === "buy" || m.busy === "sell"} onClick={send}>
+        {buys ? "Long" : "Short"} {q && q > 0n ? qty(q, 6) : ""} {it.asset ?? ""}
+      </Button>
+      {it.position && it.riskCfg && (
+        <Button className="mt-2" fullWidth variant="secondary" data-testid="lean-close-position" disabled={busy} loading={m.busy === "close position"} onClick={() => void m.closePosition(it.riskCfg!)}>
+          Close {it.position.side} ({usd(it.position.notional)})
+        </Button>
+      )}
+      <div className="mt-3"><ActionStatus status={m.status} error={m.actionError} testid="lean-trade-status" /></div>
+    </Panel>
+  );
+};
+
+const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
+  const w = useWalletCompat();
+  const busy = m.busy !== null;
+  return (
+    <Panel title="Market info" testid="lean-market-info">
+      <p data-testid="lean-funding-line" className="text-[13px] text-[var(--text)]" title="Longs and shorts pay each other this rate every 8 hours so the price stays near the index. Positive: longs pay shorts.">{fundingLine(it.funding, it.position)}</p>
+      {it.funding.kind === "relay" && <p className="mt-1 text-[11px] text-[var(--text-dim)]">{fundingLandedLine(it.funding)}</p>}
+      {it.limits && <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5 text-[12px] text-[var(--text-secondary)]">{limitsLines(it.limits, it.markPrice).map((l) => <li key={l}>{l}</li>)}</ul>}
+      {it.smoothed && <p className="mt-3 text-[12px] text-[var(--text-secondary)]">Long-tail class: the mark follows a smoothed price (it moves at most a set step per update) so a short spike cannot liquidate you.</p>}
+      {it.riskCfgWarning && <div className="mt-3"><Notice tone="warn">{it.riskCfgWarning}</Notice></div>}
+      {it.trading && it.trading.stage !== "ready" && <EnableTradingBox item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(x) => void m.enableTrading(x)} />}
+      {!it.limits && <p className="mt-3 text-[11px] text-[var(--text-dim)]">{EXIT_WINDOW_TEXT}</p>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {it.relayCfg && <Button size="sm" variant="secondary" data-testid="lean-update-funding" disabled={!w.publicKey || busy} onClick={() => void m.updateFunding(it.relayCfg!)} title="Anyone may push the funding update; the keeper normally does it.">Update funding</Button>}
+        {it.riskCfg && <Button size="sm" variant="secondary" data-testid="lean-update-limits" disabled={!w.publicKey || busy} onClick={() => void m.updateLimits(it.riskCfg!)}>Refresh limits</Button>}
+        <Link href={`/analytics/${it.address.toBase58()}`}><Button size="sm" variant="secondary">Analytics</Button></Link>
+      </div>
+    </Panel>
+  );
+};
+
+export default function LeanTrade({ market: marketProp }: { market?: string }) {
+  const params = useParams<{ slab?: string }>();
+  const market = marketProp ?? (params?.slab ? decodeURIComponent(params.slab) : undefined);
+  const app = useLeanApp();
+  const m = useOrderedMarkets();
+  const names = useMarketNames();
+  const w = useWalletCompat();
+  const router = useRouter();
+  const valid = useMemo(() => { try { return market ? new PublicKey(market).toBase58() : null; } catch { return undefined; } }, [market]);
+  const it = useMemo(() => {
+    if (!m.items) return undefined;
+    if (valid) return m.items.find((x) => x.address.toBase58() === valid) ?? null;
+    return m.ordered.find((x) => marketGroup(x) === "live") ?? m.ordered[0] ?? null;
+  }, [m.items, m.ordered, valid]);
+  const live = m.ordered.filter((x) => marketGroup(x) !== "ended" || x.address.toBase58() === valid);
+  const name = it ? m.nameOf(it) : valid ? shortKey(valid) : "Trade";
+  useEffect(() => { if (it) document.title = `${m.nameOf(it)} ${price(it.markPrice)} | Percolator`; }, [it, m]);
+
+  return (
+    <PageShell wide testid="lean-trade-page" eyebrow="TRADE" title={name}
+      subtitle={it ? <span className="flex flex-wrap items-center gap-3"><StatusBadge it={it} /><span style={mono}>{shortKey(it.address, 6)}</span>{it.creator ? <span>created by <Link className="underline" href={`/trader/${it.creator.toBase58()}`}>{shortKey(it.creator)}</Link></span> : null}</span> : undefined}
+      actions={m.items && live.length > 0 ? (
+        <select data-testid="lean-market-select" aria-label="Market" className={`${inputCls} w-64`} value={it?.address.toBase58() ?? ""} onChange={(e) => router.push(`/trade/${e.target.value}`)}>
+          {live.map((x) => <option key={x.address.toBase58()} value={x.address.toBase58()}>{m.nameOf(x)}{marketGroup(x) !== "live" ? " (not trading)" : ""}</option>)}
+        </select>
+      ) : undefined}>
+      <DeploymentGate error={app.error} ready={!!app.adapter}>
+        {valid === undefined ? <Empty testid="lean-trade-bad-address" title="That is not a market address."><Link className="underline" href="/markets">Browse markets</Link></Empty>
+          : it === undefined ? <div data-testid="lean-trade-loading" className="h-64 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />
+          : it === null ? <Empty testid="lean-trade-not-found" title={valid ? "Market not found on this deployment." : "No markets yet."}><Link className="underline" href={valid ? "/markets" : "/create"}>{valid ? "Browse markets" : "Launch the first one"}</Link></Empty>
+          : (
+            <>
+              <Panel testid="lean-market-header">
+                <StatGrid cols={6}>
+                  <Stat label="Mark" testid="lean-mark" value={price(it.markPrice)} />
+                  <Stat label="Funding 8h" testid="lean-funding" value={fundingText(it)} hint="Positive: longs pay shorts" />
+                  <Stat label="Open interest L / S" value={it.limitsInput ? `${qty(it.limitsInput.market.oiLong, 3)} / ${qty(it.limitsInput.market.oiShort, 3)}` : "–"} />
+                  <Stat label="Max leverage" value={maxLevText(it)} hint="The most you can use today depends on how much liquidity backs this market." />
+                  <Stat label="Margins IM / MM" value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(it.margins.mmBps) / 100).toFixed(1)}%` : "–"} />
+                  <Stat label="Your position" testid="lean-my-position" tone={it.position ? (it.position.side === "long" ? "long" : "short") : null} value={it.position ? `${it.position.side} ${usd(it.position.notional)}` : "–"} />
+                </StatGrid>
+              </Panel>
+              {it.halted && <Notice tone="warn" testid="lean-halted">The price relay is halted: opening is paused. Closes still work.</Notice>}
+              {it.funding.kind === "relay" && it.funding.dtSlots > 750n && <Notice tone="warn" testid="lean-stale">The price has not updated for about {Math.round(Number(it.funding.dtSlots) * 0.4)} s. Funding and the mark are not moving. Do not rely on this rate.</Notice>}
+              <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+                <div className="flex min-w-0 flex-col gap-4">
+                  <MarketInfo it={it} m={m} />
+                  <PositionsTable />
+                  <HistoryTable market={it.address.toBase58()} title="Recent trades in this market" testid="lean-market-trades" limit={12} />
+                  {w.publicKey && <HistoryTable trader={w.publicKey.toBase58()} title="Your trades" testid="lean-history" limit={25} names={names} />}
+                  <LiquidationsTable market={it.address.toBase58()} names={names} />
+                </div>
+                <div className="flex flex-col gap-4">
+                  <Ticket it={it} m={m} />
+                  <AccountPanel compact />
+                </div>
+              </div>
+            </>
+          )}
+      </DeploymentGate>
+    </PageShell>
+  );
+}
