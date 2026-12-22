@@ -64,6 +64,30 @@ async function waitStatus(page: Page, id: string, okRe: RegExp, ms = 180_000): P
   }
   throw new Error(`${id}: no result in ${ms / 1000} s (last: "${last}")`);
 }
+/**
+ * Press an action button and wait for its status. If the page answers "the network is busy" and NO wallet prompt happened since the
+ * press (so nothing was signed or sent), press again, as the message tells a user to. With a prompt in between it only waits: never a double send.
+ */
+async function pressUntil(page: Page, button: string, status: string, okRe: RegExp, ms = 240_000, tries = 5): Promise<string> {
+  for (let i = 1; ; i++) {
+    const p0 = signer.txPrompts;
+    await expect(page.getByTestId(button)).toBeEnabled({ timeout: 60_000 });
+    await page.getByTestId(button).click();
+    const end = Date.now() + ms;
+    let last = "";
+    while (Date.now() < end) {
+      last = await text(page, status);
+      const kind = await page.getByTestId(status).first().getAttribute("data-kind").catch(() => null);
+      if (okRe.test(last) && kind !== "error") return last;
+      if (kind === "error" && !/network is busy/i.test(last)) throw new Error(`${status}: ${last}`);
+      if (kind === "error" && signer.txPrompts === p0 && i < tries) break; // busy before any prompt: press again
+      await sleep(2000);
+    }
+    if (Date.now() >= end || i >= tries) throw new Error(`${status}: no result after ${i} press(es) (last: "${last}")`);
+    console.log(`${button}: network busy before any wallet prompt, pressing again (${i})`);
+    await sleep(3000);
+  }
+}
 async function retry<T>(f: () => Promise<T>, n = 6): Promise<T> { let e: unknown; for (let i = 0; i < n; i++) { try { return await f(); } catch (x) { e = x; await sleep(2000 * (i + 1)); } } throw e; }
 const solBalance = async () => (await retry(() => conn.getBalance(kp.publicKey, "confirmed"))) / 1e9;
 
@@ -195,21 +219,17 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     await sec.waitFor({ timeout: 300_000 }); // buffer reads retry every 10 s while the free RPC rate-limits them
     const a = ((await sec.getAttribute("data-testid")) ?? "").replace(/^bt-/, "");
     await page.getByTestId(`bt-deposit-amount-${a}`).fill("20");
-    await expect(page.getByTestId(`bt-deposit-${a}`)).toBeEnabled({ timeout: 60_000 });
-    await page.getByTestId(`bt-deposit-${a}`).click();
-    await waitStatus(page, "bt-status", /deposit: done/, 240_000);
+    await pressUntil(page, `bt-deposit-${a}`, "bt-status", /deposit: done/);
     const rec0 = page.locator(`[data-testid="bt-receipts-${a}"] li[data-testid^="bt-receipt-"]`).first();
     await rec0.waitFor({ timeout: 120_000 });
     const k = ((await rec0.getAttribute("data-testid")) ?? "").replace(/^bt-receipt-/, "");
     const shares = ((await rec0.innerText()).match(/^(\d+) shares/) ?? [])[1];
     if (!shares || shares === "0") throw new Error(`no shares after deposit: "${await rec0.innerText()}"`);
     await page.getByTestId(`bt-exit-shares-${a}`).fill(shares);
-    await page.getByTestId(`bt-exit-${k}`).click();
-    await waitStatus(page, "bt-status", /withdrawal request: done/, 240_000);
+    await pressUntil(page, `bt-exit-${k}`, "bt-status", /withdrawal request: done/);
     // the exit delay of this buffer (about 4 min), then a short window to complete it
     await expect(page.getByTestId(`bt-receipt-${k}`)).toHaveAttribute("data-state", "ready", { timeout: 600_000 });
-    await page.getByTestId(`bt-complete-${k}`).click();
-    await waitStatus(page, "bt-status", /complete withdrawal: done/, 240_000);
+    await pressUntil(page, `bt-complete-${k}`, "bt-status", /complete withdrawal: done/, 50_000); // the window to complete is about a minute
     // the next read shows the payout: nothing left set aside on this deposit
     await expect(page.getByTestId(`bt-receipt-${k}`)).not.toContainText("set aside", { timeout: 120_000 }).catch(() => {});
     return `buffer ${a.slice(0, 6)}: deposited 20 USDC (${shares} shares), requested and completed the withdrawal; receipt now "${await text(page, `bt-receipt-${k}`)}"`;
@@ -245,9 +265,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     await page.getByTestId("lean-withdraw-submit").waitFor({ timeout: 120_000 });
     await expect(page.getByTestId("lean-capital")).not.toHaveText("…", { timeout: 60_000 });
     await page.getByTestId("lean-withdraw-input").fill("");
-    await expect(page.getByTestId("lean-withdraw-submit")).toBeEnabled({ timeout: 60_000 });
-    await page.getByTestId("lean-withdraw-submit").click();
-    await waitStatus(page, "lean-status", /withdraw: done/);
+    await pressUntil(page, "lean-withdraw-submit", "lean-status", /withdraw: done/, 180_000);
     await expect(page.getByTestId("lean-capital")).toHaveText(/\$0\.00/, { timeout: 120_000 });
     return `collateral ${await text(page, "lean-capital")}; wallet ${await text(page, "lean-wallet-balance")}`;
   });
