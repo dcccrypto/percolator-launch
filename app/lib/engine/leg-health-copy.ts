@@ -35,7 +35,7 @@ export const healthFigures = (h: LegHealth): string => (h.status === "unknown" ?
 export function liqPriceCell(h: LegHealth): { main: string; sub: string | null; together: string | null } {
   if (h.status === "unknown") return { main: "–", sub: null, together: null };
   const main = h.liqPrice === null ? "none" : price(h.liqPrice);
-  const sub = h.liquidatable ? "already past it" : h.liqDistanceBps === null ? null : `${pctOfBps(h.liqDistanceBps)} from the price`;
+  const sub = h.liquidatable ? "already past it" : h.liqPrice === null ? "no price in this market liquidates it at this size" : h.liqDistanceBps === null ? null : `${pctOfBps(h.liqDistanceBps)} from the price`;
   const together = h.liqPriceTogether !== null && h.liqPriceTogether !== h.liqPrice ? `${price(h.liqPriceTogether)} if your other markets move with it` : null;
   return { main, sub, together };
 }

@@ -33,6 +33,7 @@ describe("plain words", () => {
     expect(liqPriceCell({ ...base, liquidatable: false, status: "ok", liqDistanceBps: 769n })).toEqual({ main: "$95.00", sub: "7.7% from the price", together: "$94.00 if your other markets move with it" });
     expect(liqPriceCell({ ...base, status: "unknown", unknownReason: "x" }).main).toBe("–");
     expect(liqPriceCell({ ...base, liqPrice: null, liqPriceTogether: null, liquidatable: false, status: "ok" }).main).toBe("none");
+    expect(liqPriceCell({ ...base, liqPrice: null, liqPriceTogether: null, liquidatable: false, status: "ok" }).sub).toMatch(/no price in this market/);
     expect(pctOfBps(50n)).toBe("0.50%");
   });
   it("hedge text: not protecting, and liquidatable after", () => {
