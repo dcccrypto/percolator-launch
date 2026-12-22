@@ -58,7 +58,7 @@ describe("pause line on the pages", () => {
     closedState.list = [{ market: Keypair.generate().publicKey, creator: me }, { market: Keypair.generate().publicKey, creator: Keypair.generate().publicKey }];
     render(<LeanMyMarkets />);
     const n = screen.getByTestId("lean-my-markets-closed").textContent!;
-    expect(n).toMatch(/closed and removed from the network/); expect(n).toMatch(/liquidity left in it cannot be taken out/);
+    expect(n).toMatch(/closed and removed from the network/); expect(n).toMatch(/this app does not offer it yet/);
     expect(n).not.toMatch(/markets you launched have been closed/); // only the one of this wallet
     expect(screen.queryByTestId("lean-my-markets-empty")).toBeNull();
   });
