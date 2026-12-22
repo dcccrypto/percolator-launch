@@ -26,7 +26,8 @@ const shot = (page: Page, name: string) => page.screenshot({ path: path.join(OUT
 const text = async (page: Page, id: string) => ((await page.getByTestId(id).first().innerText({ timeout: 5000 }).catch(() => "")) || "").replace(/\s+/g, " ").trim();
 
 const RETRYABLE = /network is busy|price too old|retry after the next price update/i;
-/** refused ON CHAIN because the keeper moved the price between the app's leg refresh and the trade: the transaction changed nothing, pressing again is safe */
+/** a refused-on-chain stale leg (122). The app refreshes every other open leg in the order's own transaction, so this must NOT happen: it is never retried here
+ *  (ui-second-market-1222: a retry loop hid the missing refresh for a day, 6 presses over 90 s in 3 runs). */
 const REFUSED_STALE = /stalePortfolioLeg|not refreshed after this slot/i;
 async function waitStatus(page: Page, id: string, okRe: RegExp, ms = 240_000): Promise<string> {
   const end = Date.now() + ms;
@@ -48,7 +49,8 @@ async function press(page: Page, button: string, status: string, okRe: RegExp, t
     await page.getByTestId(button).click();
     try { return await waitStatus(page, status, okRe); } catch (e) {
       const msg = String((e as Error).message);
-      if (i < tries && ((signer.txPrompts === p0 && RETRYABLE.test(msg)) || REFUSED_STALE.test(msg))) { log(`${button}: "${msg.slice(0, 80)}" before any wallet prompt, pressing again (${i})`); await sleep(/price|stale|refreshed/i.test(msg) ? 15_000 : 4000); continue; }
+      if (REFUSED_STALE.test(msg)) throw new Error(`${button}: refused with a stale leg (122), which the app must prevent: ${msg}`);
+      if (i < tries && signer.txPrompts === p0 && RETRYABLE.test(msg)) { log(`${button}: "${msg.slice(0, 80)}" before any wallet prompt, pressing again (${i})`); await sleep(/price|stale|refreshed/i.test(msg) ? 15_000 : 4000); continue; }
       throw e;
     }
   }
@@ -111,18 +113,11 @@ test("per-position health: a hedge on two live markets", async ({ browser, baseU
   log(`ticket hedge warning: ${hasWarn ? await text(page, "lean-hedge-warning") : "(none shown)"}`);
   await shot(page, "ticket-hedge-warning-1440");
   expect(hasWarn, "the second order is opposite to the first position in another market and cannot be paid out until it settles: the ticket must say so").toBe(true);
-  // The hedge itself can be refused on chain (122 stalePortfolioLeg, repeatedly: seen on devnet 22 Dec 2026 when the second order is in another market than the open position).
-  // That is a transaction-building matter, not health display: record it loudly and go on checking the display with the one position that is open.
-  let hedgeOpened = true;
-  try {
-    await press(page, "lean-open-submit", "lean-trade-status", /sell: done/);
-    await expect(page.getByTestId("lean-my-position")).toHaveText(/short/, { timeout: 120_000 });
-  } catch (e) {
-    if (!REFUSED_STALE.test(String((e as Error).message))) throw e;
-    hedgeOpened = false;
-    log(`HEDGE NOT OPENED: ${String((e as Error).message).slice(0, 200)}`);
-    test.info().annotations.push({ type: "hedge-not-opened", description: "second-market order refused stalePortfolioLeg (122) on every retry" });
-  }
+  // SECOND-MARKET STEP: with a position open in A, an order in B must go through on the first press (no 122 retry, see REFUSED_STALE above)
+  await press(page, "lean-open-submit", "lean-trade-status", /sell: done/);
+  await expect(page.getByTestId("lean-my-position")).toHaveText(/short/, { timeout: 120_000 });
+  const hedgeOpened = true;
+  log(`second market: short on B open: ${await text(page, "lean-my-position")}`);
 
   // portfolio: every position row has its own health and liquidation price
   await go("/portfolio#positions");

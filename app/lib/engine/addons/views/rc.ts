@@ -8,10 +8,12 @@ import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { ADL_ONE, parseMarket, parsePortfolio, SIDE, companions, classifyRiskCfgs, readMarketCreator, type RiskCfgSurvey } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
+import { sendPlan, errorCodeOf } from "../../send";
 import type { EnginePlan } from "../../types";
 import { readPremiumRaw, type FundingMarket } from "./funding";
 import type { LimitsInput } from "./limits";
 import { quoteFor, opensPosition, HALTED_LINE } from "./quote";
+import { withRcFreshLegs } from "./rc-legs";
 import type { RelayCfg } from "./types";
 
 const { feedRelay: F, riskController: RC, riskExit: RX } = companions;
@@ -211,7 +213,7 @@ export function planCrankRc(ctx: AddonsContext, a: { cfg: RiskCfg; cfgAddress: P
  * system, +m other open markets of the taker). `qty` in POS_SCALE units; `limitPx` 0 = no limit; `reduceOnly` sets flag bit 0 (the program clamps to the
  * close cap and refuses an order that does not reduce, 1023).
  */
-export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean }): Promise<EnginePlan> {
+export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean; refreshOthers?: boolean }): Promise<EnginePlan> {
   const prog = ctx.dep.risk?.program;
   if (!prog) throw new Error("no RiskController program in this deployment");
   if (a.qty <= 0n) throw new Error("size must be > 0");
@@ -225,12 +227,16 @@ export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; acc
   // the RC takes at most 8 other open markets besides the 12 fixed accounts (20 in all); more would be refused before anything moves, so say it plainly
   if (others.length > MAX_OTHER_MARKETS) throw new Error(`You have positions on ${others.length} other markets. Trading here works with at most ${MAX_OTHER_MARKETS} other open markets: close one first.`);
   const [rcPda] = RC.deriveRcPda(prog, a.cfgAddress);
+  const trade = RC.trade(prog, {
+    cfg: a.cfgAddress, percolator: p, dex: ctx.lean.deployment.dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rxLong: cfg.rxLong, rxShort: cfg.rxShort, rcPda,
+    takerPortfolio: a.account, takerOwner: a.owner, takerBuys: a.buys, qty: a.qty, limitPx: a.limitPx, markets: others, reduceOnly: a.reduceOnly,
+  });
   return {
     label: `${a.reduceOnly ? "reduce: " : ""}${a.buys ? "buy" : "sell"} on a risk-controlled market`, signers: [],
-    instructions: [RC.trade(prog, {
-      cfg: a.cfgAddress, percolator: p, dex: ctx.lean.deployment.dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rxLong: cfg.rxLong, rxShort: cfg.rxShort, rcPda,
-      takerPortfolio: a.account, takerOwner: a.owner, takerBuys: a.buys, qty: a.qty, limitPx: a.limitPx, markets: others, reduceOnly: a.reduceOnly,
-    })],
+    // Core's Trade needs every other open leg of the trader (and of the LP) refreshed in this same slot: RefreshLeg in front of the RC trade.
+    // An order that opens or adds always needs them. A reduction is priced at the mark, where Core does not ask for them (Kernels.lean:1052-1061), so it goes
+    // without by default: a RefreshLeg of an underwater OTHER leg is refused (107) and would block the reduction. The flows ask for them on a retry (`refreshOthers`).
+    instructions: (a.refreshOthers ?? !a.reduceOnly) ? await withRcFreshLegs(ctx, [trade], { strict: !a.reduceOnly }) : [trade],
   };
 }
 
@@ -239,7 +245,7 @@ export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; acc
  * reduce-only trade(s), a Core ClearDeadLeg / StartWindDown where the market needs it, and for the 1-atom case the RC Split. `topUp` (default on) passes the
  * holder's token account and the Core vault so the RC's Split can deposit the receiver's shortfall from the holder's own wallet (sized on-chain). `qty` undefined = the whole position.
  */
-export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; qty?: bigint; topUp?: boolean }): Promise<EnginePlan & { steps: companions.riskExit.ExitStep[]; exitCase: number }> {
+export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; qty?: bigint; topUp?: boolean; refreshOthers?: boolean }): Promise<EnginePlan & { steps: companions.riskExit.ExitStep[]; exitCase: number }> {
   const prog = ctx.dep.risk?.program;
   if (!prog) throw new Error("no RiskController program in this deployment");
   const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"));
@@ -251,12 +257,25 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
   const ctxExit: companions.riskExit.ExitCtx = { program: prog, cfg: a.cfgAddress, percolator: p, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rxLong: cfg.rxLong, rxShort: cfg.rxShort, rcPda, holderPortfolio: a.account, holderOwner: a.owner, topUp };
   const r = a.qty === undefined ? await RX.buildFullExit(ctx.conn, ctxExit) : await RX.buildExit(ctx.conn, ctxExit, a.qty);
   if (!r.ixs.length) throw new Error("no position to close on this market");
-  return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions: r.ixs, steps: r.steps, exitCase: r.ec };
+  // the client's exit carries the other markets on its RC trade but refreshes their legs only on the dead-leg route. A close at the mark needs none; on a retry
+  // (`refreshOthers`) the refreshes go in front of each RC trade
+  return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions: a.refreshOthers ? await withRcFreshLegs(ctx, r.ixs, { strict: false }) : r.ixs, steps: r.steps, exitCase: r.ec };
+}
+
+/**
+ * `d` with a sender that notes a 122 (stalePortfolioLeg). A reduction goes without the other-market refreshes first (a RefreshLeg of an underwater other leg
+ * is refused 107 and would block it) and carries them only once Core has refused it 122; a 106 / 126 retry must not add them.
+ */
+function noting122(d: AddonFlowDeps): { d: AddonFlowDeps; seen: () => boolean } {
+  let seen = false;
+  const base = d.sender ?? sendPlan;
+  return { d: { ...d, sender: async (a) => { try { return await base(a); } catch (e) { if (errorCodeOf(e) === 122) seen = true; throw e; } } }, seen: () => seen };
 }
 
 /** Plain names for the refusals a risk-controlled order can hit besides the RC's own table (decode only). */
 export const RC_REFUSAL_TEXT: Record<number, string> = {
   1031: "LP exposure rule",
+  122: "one of your positions on another market could not be brought up to date (for example its market has closed): close or settle that position first",
   106: "oracle price too old, retry after the next price update",
   107: "margin: close a little less or add collateral",
   1023: "this order does not reduce your position",
@@ -322,7 +341,9 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   // An order that only reduces carries no price limit (by design) but IS reduce-only: if the position vanishes before the transaction lands (liquidation, ADL, another
   // tab), the program refuses it (1023) instead of opening a fresh position of the same size at no limit (audit M-4).
   const reduceOnly = a.reduceOnly || !opens;
-  const send = () => runPlan(d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(d.ctx, { owner, account: acct.address, ...order, limitPx, reduceOnly }));
+  // a reduction is first sent without the other-market refreshes (see planRcTrade); they go in only after Core refused it 122 (a 106 retry does not add them)
+  const w = noting122(d);
+  const send = () => runPlan(w.d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(d.ctx, { owner, account: acct.address, ...order, limitPx, reduceOnly, refreshOthers: !reduceOnly || w.seen() }));
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     const relay = await discoverRelayCfg(d.ctx, input.cfg.market);
@@ -348,7 +369,8 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
   if (!acct) throw new Error("no trading account: nothing to close");
   const cfg = parseOwnedRiskCfg(d.ctx, await d.ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"));
   let exitCase = 9;
-  const send = () => runPlan(d, "Closing…", async () => { const p = await planRcExit(d.ctx, { owner, account: acct.address, ...a }); exitCase = p.exitCase; return p; });
+  const w = noting122(d); // the first plan goes without the other-market refreshes; one after a 122 refusal carries them
+  const send = () => runPlan(w.d, "Closing…", async () => { const p = await planRcExit(d.ctx, { owner, account: acct.address, ...a, refreshOthers: w.seen() }); exitCase = p.exitCase; return p; });
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     const relay = await discoverRelayCfg(d.ctx, cfg.market);

@@ -3,7 +3,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { companions } from "@percolator/lean";
+import { companions, MAGIC, MARKET_SIZE } from "@percolator/lean";
 
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
 
@@ -77,9 +77,11 @@ describe("V7: more than 8 other open markets is refused in plain words before an
     const b = Buffer.alloc(RC_CFG_SIZE); b.writeUInt32LE(0x43524c50, 0); b[7] = 6;
     P.percolator.toBuffer().copy(b, 8); P.dex.toBuffer().copy(b, 40); P.market.toBuffer().copy(b, 72); P.lp.toBuffer().copy(b, 104); P.rxL.toBuffer().copy(b, 464); P.rxS.toBuffer().copy(b, 504);
     const legs = (n: number) => ({ legs: Array.from({ length: n }, () => ({ market: k(), side: 1, rawBasis: 5n })) });
-    const mk = (n: number) => ({ conn: { getAccountInfo: async () => ({ data: b, owner: P.rc }) }, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex }, client: { getPortfolio: async () => legs(n) } }, dep: { risk: { program: P.rc } } }) as never;
+    const market = Buffer.alloc(MARKET_SIZE); market.writeUInt32LE(MAGIC.MARKET, 0);
+    // the trader holds n other legs; the LP holds none outside its own market (an RC LP never does, see rc-legs.ts)
+    const mk = (n: number, held = legs(n)) => ({ conn: { getAccountInfo: async () => ({ data: b, owner: P.rc }), getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(() => ({ data: market, owner: P.percolator })) }, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex }, client: { getPortfolio: async (key: PublicKey) => (key.equals(P.lp) ? { legs: [] } : held) } }, dep: { risk: { program: P.rc } } }) as never;
     const ok = await planRcTrade(mk(MAX_OTHER_MARKETS), { owner: k(), account: k(), cfgAddress: cfgAddr, buys: true, qty: 1n });
-    expect(ok.instructions[0].keys).toHaveLength(20);
+    expect(ok.instructions.at(-1)!.keys).toHaveLength(20); // 8 RefreshLeg in front, then the RC trade
     await expect(planRcTrade(mk(MAX_OTHER_MARKETS + 1), { owner: k(), account: k(), cfgAddress: cfgAddr, buys: true, qty: 1n })).rejects.toThrow(/at most 8 other open markets: close one first/);
   });
 });

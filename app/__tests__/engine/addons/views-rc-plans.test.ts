@@ -2,7 +2,8 @@
 /** RC v8 + FeedRelay v3 plans: account counts / flags against the client, crank read-back, exit through risk-exit. No validator. */
 import { describe, it, expect, vi } from "vitest";
 import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
-import { companions } from "@percolator/lean";
+import { companions, MAGIC, MARKET_SIZE } from "@percolator/lean";
+const activeMarket = () => { const b = Buffer.alloc(MARKET_SIZE); b.writeUInt32LE(MAGIC.MARKET, 0); return b; };
 
 const exitSpy = vi.fn();
 vi.mock("@percolator/lean", async (orig) => {
@@ -28,8 +29,8 @@ const relayBuf = (o: { version?: number; count?: bigint } = {}) => {
   b.writeBigUInt64LE(o.count ?? 0n, 320); return b;
 };
 const mkCtx = (accounts: Map<string, Buffer>, taker: unknown = { legs: [] }): AddonsContext => ({
-  conn: { getAccountInfo: async (a: PublicKey) => { const d = accounts.get(a.toBase58()); return d ? { data: d, owner: P.rcProg } : null; } },
-  lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex, quoteMint: P.mint }, client: { getPortfolio: async () => taker, vaultAccounts: async () => ({ mint: P.mint, vault: k(), tokenProgram: k() }) } },
+  conn: { getAccountInfo: async (a: PublicKey) => { const d = accounts.get(a.toBase58()); return d ? { data: d, owner: P.rcProg } : null; }, getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(() => ({ data: activeMarket(), owner: P.percolator })) },
+  lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex, quoteMint: P.mint }, client: { getPortfolio: async (key: PublicKey) => (key.equals(P.lp) ? { legs: [] } : taker), vaultAccounts: async () => ({ mint: P.mint, vault: k(), tokenProgram: k() }) } },
   dep: { feedRelay: P.relayProg, relayRoot: P.root, risk: { program: P.rcProg } },
 }) as never;
 
@@ -67,7 +68,9 @@ describe("RC v8 trade", () => {
   const taker = (legs: PublicKey[]) => ({ legs: legs.map((market) => ({ market, side: 1, rawBasis: 5n })) });
   it("is 12 + m accounts (rxLong, rxShort, takerRec, system + m other open markets), reduce-only sets flag bit 0, the data carries qty and limit", async () => {
     const ctx = mkCtx(new Map([[cfgAddr.toBase58(), rcCfgBuf()]]), taker([m1, m2, P.market]));
-    const open = (await planRcTrade(ctx, { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n })).instructions[0];
+    const openPlan = (await planRcTrade(ctx, { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n })).instructions;
+    expect(openPlan).toHaveLength(2 + 1); // RefreshLeg for each of the 2 other open markets (ui-second-market-1222), then the RC trade
+    const open = openPlan.at(-1)!;
     expect(open.keys).toHaveLength(12 + 2);
     expect(open.keys[5].pubkey.equals(P.rxL) && open.keys[6].pubkey.equals(P.rxS)).toBe(true);
     expect(open.keys[10].pubkey.equals(RC.deriveTakerRec(P.rcProg, cfgAddr, account)[0])).toBe(true);
