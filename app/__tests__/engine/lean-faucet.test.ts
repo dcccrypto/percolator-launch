@@ -5,7 +5,7 @@ import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-tok
 import type { Transaction } from "@solana/web3.js";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
 import { faucetOkMessage } from "@/hooks/lean/useLeanFaucet";
-import { claim, faucetEnabled, readFaucetKey, resetFaucetLimiter, resetGlobalCap, sameOrigin, solTargetLamports, solTopUp, FAUCET_ENV, FAUCET_KEY_ENV } from "@/app/api/lean/faucet/core";
+import { faucetUnits, claim, faucetEnabled, readFaucetKey, resetFaucetLimiter, resetGlobalCap, sameOrigin, solTargetLamports, solTopUp, FAUCET_ENV, FAUCET_KEY_ENV } from "@/app/api/lean/faucet/core";
 
 const key = Keypair.generate();
 const wallet = Keypair.generate().publicKey.toBase58();
@@ -228,3 +228,19 @@ describe("faucet UI message", () => {
     expect(faucetOkMessage({ solLamports: "0", solNote: "The faucet is low on SOL, so no SOL was sent this time." })).toContain("low on SOL");
   });
 });
+
+describe("faucet amount (LEAN_FAUCET_USDC_UNITS)", () => {
+  afterAll(() => { delete process.env.LEAN_FAUCET_USDC_UNITS; });
+  it("default 1000, env override, clamp 10000, garbage and 0 fall back", () => {
+    expect(faucetUnits({} as NodeJS.ProcessEnv)).toBe(1000n);
+    expect(faucetUnits({ LEAN_FAUCET_USDC_UNITS: "2500" } as unknown as NodeJS.ProcessEnv)).toBe(2500n);
+    expect(faucetUnits({ LEAN_FAUCET_USDC_UNITS: "9999999" } as unknown as NodeJS.ProcessEnv)).toBe(10000n);
+    for (const v of ["0", "-5", "12abc", "1e9", " "]) expect(faucetUnits({ LEAN_FAUCET_USDC_UNITS: v } as unknown as NodeJS.ProcessEnv)).toBe(1000n);
+  });
+  it("a grant sends the configured amount (2500 covers a creator's 1010 to enable trading)", async () => {
+    resetFaucetLimiter(); resetGlobalCap(); process.env.LEAN_FAUCET_USDC_UNITS = "2500";
+    const r = await claim(conn(), key, Keypair.generate().publicKey.toBase58(), mint.toBase58(), async () => "sig");
+    expect(r).toMatchObject({ ok: true, usdc: "2500000000" });
+  });
+});
+
