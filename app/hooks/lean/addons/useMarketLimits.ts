@@ -14,6 +14,7 @@ import { runPlan } from "@/lib/engine/addons/context";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { enableTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
+import { lpWithdrawFlow, type LpSource, type WithdrawResult } from "@/lib/engine/addons/views/lp-withdraw";
 
 export interface MarketLimitsData {
   items: MarketItem[] | undefined;
@@ -32,6 +33,8 @@ export interface MarketLimitsData {
   closePosition: (riskCfg: PublicKey) => Promise<void>;
   /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 3 wallet prompts; resumes from the chain's state) */
   enableTrading: (a: EnableArgs) => Promise<void>;
+  /** the LP authority takes liquidity out of a market (one wallet prompt, after a simulation that named any refusal); resolves to the result, null when it did not go through (the reason is in `actionError`) */
+  lpWithdraw: (a: { cfgAddress: PublicKey; src: LpSource; amount: bigint }) => Promise<WithdrawResult | null>;
 }
 
 /**
@@ -71,6 +74,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
     trade: (cfgAddress, buys, qty, limitPx) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, relayCfg: relayCfgOf(swr.data, cfgAddress) })),
     enableTrading: (a) => run("enable trading", (d) => enableTradingFlow(d, a)),
+    lpWithdraw: async (a) => { let out: WithdrawResult | null = null; await run("withdraw liquidity", async (d) => { out = await lpWithdrawFlow(d, a); }); return out; },
     closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress })),
     updateLimits: (cfgAddress) => run("update limits", async (d) => {
       const { input } = await readLimitsInput(d.ctx, cfgAddress);

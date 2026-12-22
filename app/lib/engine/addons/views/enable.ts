@@ -33,10 +33,10 @@ export const DEFAULT_LP_DEPOSIT = 1_000_000_000n;
 
 /**
  * Adding liquidity (step 3 puts the creator's money into the RC LP portfolio and 5 USDC into each receiver) is paused while this app has no way to take it out
- * again: the app builds no RC LpWithdraw yet (ui-lp-withdraw-1222). The whole button is paused, not only step 3, so a market is not left half set up.
- * The PR that ships the withdraw flow sets this to false.
+ * again: before views/lp-withdraw.ts the app built no RC LpWithdraw (ui-lp-withdraw-1222). The whole button is paused, not only step 3, so a market is not left half set up.
+ * Off since the withdraw flow shipped (views/lp-withdraw.ts; the "Your liquidity" panel on /my-markets and /earn); kept so the pause can be switched on again in one line.
  */
-export const LP_DEPOSIT_PAUSED = true;
+export const LP_DEPOSIT_PAUSED = false;
 export const LP_DEPOSIT_PAUSED_LINE = "Enabling trading is paused because it adds liquidity and this app cannot take liquidity back out yet; liquidity already added stays on chain under the market's LP authority (the creator's wallet unless set otherwise), which controls it, and this app cannot withdraw it for them yet.";
 
 export interface MarketMargins { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint }

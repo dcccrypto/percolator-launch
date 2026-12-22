@@ -241,6 +241,77 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     return `buffer ${a.slice(0, 6)}: deposited 20 USDC (${shares} shares), requested and completed the withdrawal; receipt now "${await text(page, `bt-receipt-${k}`)}"`;
   });
 
+  // ui-lp-withdraw-1222: the money the creator put into the new market comes back out through the app. Nobody traded on this market, so nothing holds it back.
+  // Every figure is the page's own simulation of the real transaction; the chain's change in the wallet is compared with it afterwards.
+  if (!SKIP_CREATE && created) {
+    await step(page, "market liquidity: check, withdraw part, then everything (and both settlement accounts)", async () => {
+      const id = created.slice(0, 6);
+      await go("/my-markets");
+      await page.getByTestId(`lpw-toggle-${id}`).waitFor({ timeout: 240_000 });
+      await page.getByTestId(`lpw-toggle-${id}`).click();
+      await page.getByTestId(`lpw-books-${id}`).waitFor({ timeout: 240_000 });
+      const cap = async (src: number) => BigInt((await page.getByTestId(`lpw-book-${src}-${id}`).getAttribute("data-capital")) ?? "-1");
+      const lp0 = await cap(0);
+      if (lp0 < 1_000_000_000n) throw new Error(`LP capital shown ${lp0} < the 1000 USDC that was added`);
+      if ((await page.getByTestId(`lpw-lock-${id}`).getAttribute("data-locked")) !== "0") throw new Error("shown as locked on a market nobody traded on");
+      // partial: 100 USDC. Check -> the simulated amount -> Withdraw -> the chain's balance change is what the page reports
+      await page.getByTestId(`lpw-amount-${id}`).fill("100");
+      await page.getByTestId(`lpw-check-${id}`).click();
+      await page.getByTestId(`lpw-sim-${id}`).waitFor({ timeout: 120_000 });
+      const simRecv = await page.getByTestId(`lpw-sim-${id}`).getAttribute("data-receives");
+      if (simRecv !== "100000000") throw new Error(`simulated receive ${simRecv} != 100000000`);
+      await expect(page.getByTestId(`lpw-submit-${id}`)).toBeEnabled();
+      const p0 = signer.txPrompts;
+      await page.getByTestId(`lpw-submit-${id}`).click();
+      await page.getByTestId(`lpw-done-${id}`).waitFor({ timeout: 240_000 });
+      const got = await page.getByTestId(`lpw-done-${id}`).getAttribute("data-received");
+      if (got !== "100000000") throw new Error(`withdrawn: page says received ${got}`);
+      await expect.poll(async () => cap(0), { timeout: 120_000, message: "LP capital after the partial withdrawal" }).toBe(lp0 - 100_000_000n);
+      // everything: "Most I can take out" (simulated), Withdraw
+      await page.getByTestId(`lpw-max-${id}`).click();
+      await page.getByTestId(`lpw-sim-${id}`).waitFor({ timeout: 120_000 });
+      const rest = await cap(0);
+      const maxRecv = await page.getByTestId(`lpw-sim-${id}`).getAttribute("data-receives");
+      if (BigInt(maxRecv ?? "-1") !== rest) throw new Error(`most I can take out simulates ${maxRecv}, balance is ${rest}`);
+      await page.getByTestId(`lpw-submit-${id}`).click();
+      await page.getByTestId(`lpw-done-${id}`).waitFor({ timeout: 240_000 });
+      await expect.poll(async () => cap(0), { timeout: 120_000, message: "LP capital after the full exit" }).toBe(0n);
+      // the two settlement accounts: what their own gate allows
+      let rx = "";
+      for (const src of [1, 2]) {
+        await page.getByTestId(`lpw-src-${id}`).selectOption(String(src));
+        const before = await cap(src);
+        await page.getByTestId(`lpw-max-${id}`).click();
+        await page.getByTestId(`lpw-sim-${id}`).waitFor({ timeout: 120_000 });
+        const r = BigInt((await page.getByTestId(`lpw-sim-${id}`).getAttribute("data-receives")) ?? "0");
+        if (r <= 0n || r > before) throw new Error(`settlement ${src}: simulated ${r} of ${before}`);
+        await page.getByTestId(`lpw-submit-${id}`).click();
+        await page.getByTestId(`lpw-done-${id}`).waitFor({ timeout: 240_000 });
+        await expect.poll(async () => cap(src), { timeout: 120_000 }).toBe(before - r);
+        rx += ` rx${src}: -${r}`;
+      }
+      return `LP ${lp0} -> 100 USDC out, then ${rest} out, now 0; ${signer.txPrompts - p0} wallet prompt(s) for the partial;${rx}`;
+    });
+  }
+
+  await step(page, "earn vault: deposit and ask for the withdrawal (skipped when this deployment has no Earn vault)", async () => {
+    await go("/earn");
+    const sec = page.locator('section[data-testid^="earn-"][data-state="verified"]').first();
+    const none = page.getByTestId("earn-empty");
+    await Promise.race([sec.waitFor({ timeout: 240_000 }), none.waitFor({ timeout: 240_000 })]).catch(() => {});
+    if (!(await sec.count())) return `no verified Earn vault on this deployment (${(await none.count()) ? "none created" : "section absent"}): not exercised`;
+    const a = ((await sec.getAttribute("data-testid")) ?? "").replace(/^earn-/, "");
+    await page.getByTestId(`earn-deposit-amount-${a}`).fill("5");
+    await pressUntil(page, `earn-deposit-${a}`, "earn-status", /deposit: done|deposited/i);
+    const mine = await text(page, `earn-mine-senior-${a}`);
+    const sh = (mine.match(/^([\d.]+)/) ?? [])[1];
+    if (!sh || Number(sh) <= 0) throw new Error(`no shares after the deposit: "${mine}"`);
+    await page.getByTestId(`earn-exit-shares-${a}`).fill(sh);
+    await pressUntil(page, `earn-exit-${a}`, "earn-status", /request|done/i);
+    await page.locator(`[data-testid^="earn-ticket-"]`).first().waitFor({ timeout: 120_000 });
+    return `earn ${a.slice(0, 6)}: deposited 5 USDC (${sh} lower-risk shares), withdrawal requested; ticket "${(await page.locator('[data-testid^="earn-ticket-"]').first().innerText()).replace(/\s+/g, " ").slice(0, 120)}" (batch + collect not waited for)`;
+  });
+
   await step(page, "liquidations are visible", async () => {
     await go("/analytics");
     await page.getByTestId("lean-liquidations").first().waitFor({ timeout: 120_000 });

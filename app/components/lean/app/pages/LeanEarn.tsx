@@ -11,6 +11,7 @@ import { useParams } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { EarnTranchePanel } from "@/components/lean/addons/EarnTranchePanel";
+import { LiquidityWithdrawPanel } from "@/components/lean/addons/LiquidityWithdrawPanel";
 import { BufferTranchePanel } from "@/components/lean/addons/BufferTranchePanel";
 import { LP_DEPOSIT_PAUSED, LP_DEPOSIT_PAUSED_LINE } from "@/lib/engine/addons/views/enable";
 import { reviewFor } from "@/lib/engine/addons/review-status";
@@ -87,7 +88,9 @@ export default function LeanEarn() {
   const raw = params?.slab ? decodeURIComponent(params.slab) : undefined;
   const valid = useMemo(() => { try { return raw ? new PublicKey(raw).toBase58() : null; } catch { return undefined; } }, [raw]);
   const it = useMemo(() => (valid && m.items ? m.items.find((x) => x.address.toBase58() === valid) ?? null : undefined), [valid, m.items]);
+  const lm = useLeanMarkets();
   const caps = app.addons.caps, ctx = app.addons.ctx;
+  const mineLp = (m.ordered ?? []).filter((x) => !!acct.wallet && !!x.riskCfg && !!x.trading?.lpAuth?.equals(acct.wallet));
   const any = !!caps && (caps.earnTranches || caps.bufferTranche || caps.longTailVaultListed) || !!acct.vault;
 
   return (
@@ -138,6 +141,13 @@ export default function LeanEarn() {
             A market&apos;s liquidity is added by its creator when they enable trading. It is locked while anyone holds an open position there, and a stress limit can keep part of it in even after that. {LP_DEPOSIT_PAUSED ? <span data-testid="lean-earn-liquidity-paused">{LP_DEPOSIT_PAUSED_LINE}</span> : null}{" "}
             <Link href="/my-markets" data-testid="lean-earn-my-markets" className="underline">Go to My markets</Link>
           </p>
+          {ctx && acct.wallet && mineLp.length > 0 ? (
+            <div data-testid="lean-earn-my-liquidity" className="mt-3">
+              <p className="text-[13px] text-[var(--text)]">Liquidity you can withdraw (your wallet is the LP authority)</p>
+              {mineLp.map((x) => <div key={x.address.toBase58()}><p className="mt-2 text-[12px] text-[var(--text-dim)]">{m.nameOf(x)} · {shortKey(x.address)}</p><LiquidityWithdrawPanel ctx={ctx} item={x} wallet={acct.wallet!} busy={lm.busy !== null || acct.actions.busy !== null} onWithdraw={lm.lpWithdraw} /></div>)}
+              <ActionStatus status={lm.status} error={lm.actionError} testid="lean-earn-liquidity-status" />
+            </div>
+          ) : null}
         </Section>
 
         {caps?.longTailVaultListed ? (

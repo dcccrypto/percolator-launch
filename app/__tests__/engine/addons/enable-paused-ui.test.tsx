@@ -6,6 +6,8 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
 
+// the pause is OFF in the app now; these tests run with it switched on, as before the withdraw flow shipped (and as it can be again in one line)
+vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), LP_DEPOSIT_PAUSED: true }));
 import { MarketLimitsList } from "@/components/lean/addons/MarketLimitsPanel";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -26,8 +28,8 @@ const noop = async () => {};
 const data = (extra: Record<string, unknown> = {}) => ({ items: [item()], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade: noop, closePosition: noop, ...extra });
 
 describe("adding liquidity is paused until the app can withdraw it", () => {
-  it("is on, and the line says what is true for people who already deposited", () => {
-    expect(LP_DEPOSIT_PAUSED).toBe(true);
+  it("the line says what is true for people who already deposited", () => {
+    expect(LP_DEPOSIT_PAUSED).toBe(true); // the mock above
     expect(LP_DEPOSIT_PAUSED_LINE).toMatch(/already added stays on chain under the market's LP authority/);
     expect(LP_DEPOSIT_PAUSED_LINE).toMatch(/this app cannot withdraw it for them yet/);
   });
@@ -49,7 +51,7 @@ describe("adding liquidity is paused until the app can withdraw it", () => {
   it("the flow itself refuses before reading the chain or asking for a signature", async () => {
     const read = vi.fn(), sender = vi.fn();
     const d = { ctx: {}, wallet: { publicKey: creator }, sender } as unknown as AddonFlowDeps;
-    await expect(enableTradingFlow(d, { market: addr, creator, lpAmount: 1000n * U }, { read: read as never })).rejects.toThrow(/paused/);
+    await expect(enableTradingFlow(d, { market: addr, creator, lpAmount: 1000n * U }, { read: read as never, paused: true })).rejects.toThrow(/paused/);
     expect(read).not.toHaveBeenCalled(); expect(sender).not.toHaveBeenCalled();
   });
 });
@@ -58,9 +60,9 @@ describe("trade block reason while paused", () => {
   it("says enabling is paused for every unfinished stage; the old per-step reasons return when the flag is off; ready is never blocked", async () => {
     const { tradeBlockReason } = await import("@/lib/engine/addons/views/enable");
     const t = tradingStateOf({ cfg: null, lpEquity: 0n, rx: null });
-    expect(tradeBlockReason(t)).toMatch(/enabling is paused for now/);
-    expect(tradeBlockReason(t, false)).toMatch(/still has to set up the risk controller and add liquidity/);
+    expect(tradeBlockReason(t, true)).toMatch(/enabling is paused for now/);
+    expect(tradeBlockReason(t)).toMatch(/still has to set up the risk controller and add liquidity/);
     const ready = tradingStateOf({ cfg: { rxLong: Keypair.generate().publicKey, rxShort: Keypair.generate().publicKey, lpAuth: creator }, lpEquity: 1n, rx: { long: 1n, short: 1n } });
-    expect(tradeBlockReason(ready)).toBeNull();
+    expect(tradeBlockReason(ready, true)).toBeNull();
   });
 });
