@@ -101,6 +101,7 @@ export async function planLpWithdraw(ctx: AddonsContext, a: { owner: PublicKey; 
   const prog = ctx.dep.risk?.program;
   if (!prog) throw new Error("no RiskController program in this deployment");
   if (a.amount <= 0n) throw new Error("Choose an amount above zero.");
+  if (a.amount >= 2n ** 64n) throw new Error("That amount is too large.");
   const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg");
   const p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex, mint = ctx.lean.deployment.quoteMint;
   RC.assertCfgBound(cfg, { percolator: p, dex, market: cfg.market });
@@ -153,7 +154,7 @@ export class WithdrawRefusal extends EngineRefusal {
   constructor(code: number | null, text: string, cause?: unknown) { super(code, text, "withdraw liquidity", cause); this.message = text; }
 }
 export const NEEDS_SOL_OR_REFUSED = "The network did not accept the withdrawal. Check that your wallet has a little SOL for the fee, then check the amount again.";
-export const NEEDS_SOL = "Your wallet needs a little SOL to pay the network fee and to open its USDC account for this withdrawal.";
+export const NEEDS_SOL = "Your wallet's USDC account could not be opened or used for this withdrawal. Usually the wallet needs a little more SOL for the network fee and the account's deposit; if it has SOL, check that the USDC account is still yours.";
 
 // ------------------------------------------------------------------ simulation of the real transaction
 export type WithdrawCheck =
@@ -194,9 +195,15 @@ export async function checkWithdraw(ctx: AddonsContext, a: { owner: PublicKey; c
   let plan: EnginePlan;
   try { plan = await planLpWithdraw(ctx, a); } catch (e) { return { ok: false, amount: a.amount, code: null, text: (e as Error).message, rpcFailed: false }; }
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.owner);
-  const r = await simulateReceive(ctx, { owner: a.owner, instructions: plan.instructions, dest, destBefore: a.destBefore });
+  let r = await simulateReceive(ctx, { owner: a.owner, instructions: plan.instructions, dest, destBefore: a.destBefore });
+  // the program pays exactly what is asked, so a different figure means the wallet's balance moved between the balance read and the test run (an outsider's dust, say):
+  // read the balance again and test again, twice at most, before calling it a refusal
+  for (let again = 0; again < 2 && r.ok && r.receives !== a.amount; again++) {
+    let fresh: bigint; try { fresh = await readDestBalance(ctx, a.owner); } catch { break; }
+    r = await simulateReceive(ctx, { owner: a.owner, instructions: plan.instructions, dest, destBefore: fresh });
+  }
   if (r.ok) {
-    // the program pays exactly what is asked: any other figure means the wallet's balance moved between the two reads (or something is off). Never show it as the answer.
+    // still not the amount asked: never show it as the answer.
     if (r.receives !== a.amount) return { ok: false, amount: a.amount, code: null, rpcFailed: false, text: `The test run showed ${formatUnits(r.receives, 6, 6)} USDC for a request of ${formatUnits(a.amount, 6, 6)} USDC, so something moved in your wallet while the network was checking. Check again; if it repeats, do not withdraw.` };
     return { ok: true, amount: a.amount, receives: r.receives, unitsConsumed: r.unitsConsumed };
   }
@@ -223,20 +230,26 @@ export async function findMaxWithdraw(
   const check = io.check ?? checkWithdraw;
   if (a.proposed <= 0n) return { best: null, last: null, sims: 0, exact: false };
   let sims = 0, best: WithdrawCheck | null = null, last: WithdrawCheck | null = null;
-  let lo = 0n, hi = a.proposed, probe = a.proposed, refusedMin: bigint | null = null;
   const ceiling = a.ceiling ?? a.proposed;
+  // lo = the largest amount a simulation accepted; hi = the largest amount that could still be accepted; refusedMin = the smallest amount refused for an amount-dependent reason
+  let lo = 0n, hi = a.proposed > ceiling ? a.proposed : ceiling, probe = a.proposed, refusedMin: bigint | null = null, first = true;
   while (sims < MAX_SIMS && probe > lo) {
     const r = await check(ctx, { ...a, amount: probe });
     sims++; last = r;
-    if (r.ok) { best = r; lo = probe; if (probe === hi) break; } else {
+    if (r.ok) {
+      best = r; lo = probe;
+      if (lo >= hi) break;
+      probe = first && probe < hi ? hi : (lo + hi + 1n) / 2n; // the proposal is a model's estimate: after it is accepted, ask for the whole balance next
+    } else {
       if (r.rpcFailed || r.code === null || !AMOUNT_DEPENDENT.has(r.code)) { best = null; break; } // not a limit a smaller amount fixes (a lock, a wrong wallet, an old price, no SOL, a failed request): the state is not what an earlier accept saw, so nothing earlier is offered
       refusedMin = refusedMin === null || probe < refusedMin ? probe : refusedMin;
       hi = probe - 1n;
+      if (lo >= hi) break;
+      probe = (lo + hi + 1n) / 2n;
     }
-    if (lo >= hi) break;
-    probe = (lo + hi + 1n) / 2n;
+    first = false;
   }
-  // exact: nothing more can be taken: the whole balance was accepted, or the next atom above the best was refused. A proposal below the balance that is accepted on the first try is NOT exact (nothing above it was ever simulated).
+  // exact: nothing more can be taken: the whole balance was accepted, or the next atom above the best was refused (a proposal that was only accepted, never tested above, is not exact)
   return { best, last, sims, exact: best !== null && best.ok && (best.amount === ceiling || (refusedMin !== null && refusedMin === best.amount + 1n)) };
 }
 
@@ -318,9 +331,9 @@ export async function lpWithdrawFlow(
 export function lockLine(st: Pick<LiquidityState, "locked" | "staleRecords" | "recordsOpen" | "status" | "statusName">): string {
   if (st.locked && st.staleRecords) return "Held back: traders' finished positions on this active market still have open records, and one is enough to hold all of the liquidity. No trader has a position now. The records are cleared when someone syncs them (not available in this app yet) or when the market winds down; there is no time limit of its own.";
   if (st.locked) return "Held back: traders hold open positions on this active market, and any open position holds all of the liquidity, however small. There is no time limit: it frees when they close and their records are cleared, or when the market winds down (an old price lets anyone start that). A record left behind by a finished position keeps it held until someone clears it, and this app cannot clear records yet. The two settlement accounts are not held back this way.";
-  if (st.status !== STATUS.ACTIVE) return `Not held back by open positions: the market is ${st.statusName.toLowerCase()}. The market's own limit on what must stay behind still applies, and the amount below is what the network pays out now.`;
+  if (st.status !== STATUS.ACTIVE) return `Open positions do not freeze this liquidity: the market is ${st.statusName.toLowerCase()}. The market's own limit on cover for those positions can still keep part of it in, and the amount below is what the network pays out now.`;
   return "Not held back by open positions. The market's own limit on what must stay behind (cover for the liquidity's own position, if it has one) still applies, and the amount below is what the network pays out now.";
 }
 /** what the Enable trading form says about taking the liquidity back: the same rules `lockLine` states, in one place so the two cannot drift apart */
-export const WITHDRAW_RULES_LINE = "The wallet that adds it can take it back from My markets, but not while anyone holds an open position on the market: any open position, however small, holds all of it, with no time limit, and records of finished positions can hold it too until someone clears them. The market's own limit on cover can also keep part of it in, and a small amount stays in each settlement account.";
+export const WITHDRAW_RULES_LINE = "The wallet that adds it can take it back from My markets, but not while anyone holds an open position on the market: any open position, however small, holds all of it, with no time limit, and records of finished positions can hold it too until someone clears them. The market's own limit on cover can also keep part of it in, and a small amount stays in each settlement account. A market that has been closed and removed from the network cannot be withdrawn from in this app.";
 export const bookLabel = (src: LpSource) => (src === 0 ? "Market liquidity" : src === 1 ? "Settlement account, long side" : "Settlement account, short side");

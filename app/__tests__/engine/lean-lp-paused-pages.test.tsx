@@ -13,6 +13,8 @@ const U = 1_000_000n;
 const me = Keypair.generate().publicKey;
 const state: { items: MarketItem[] } = { items: [] };
 vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), LP_DEPOSIT_PAUSED: true }));
+const closedState: { list: { market: PublicKey; creator: PublicKey | null }[] } = { list: [] };
+vi.mock("@/lib/engine/addons/views/read", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/read")>()), closedMarketsOf: () => closedState.list }));
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/my-markets" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
@@ -32,7 +34,7 @@ const item = (trading: MarketItem["trading"]): MarketItem => ({
   address: new PublicKey("11111111111111111111111111111112"), label: "M", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: PublicKey.default, limits: null, limitsInput: fixtureLimits,
   riskCfg: null, position: null, nowSlot: 300n, creator: me, trading, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n },
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); closedState.list = []; });
 
 describe("pause line on the pages", () => {
   it("/my-markets: shown when a market of this wallet already holds liquidity", () => {
@@ -50,5 +52,20 @@ describe("pause line on the pages", () => {
     state.items = [];
     render(<LeanEarn />);
     expect(screen.getByTestId("lean-earn-liquidity-paused").textContent).toBe(LP_DEPOSIT_PAUSED_LINE);
+  });
+  it("/my-markets: a market of this wallet that was closed is named, so the page does not say 'not launched a market yet' (council r3 F2); another creator's closed market is not", () => {
+    state.items = [];
+    closedState.list = [{ market: Keypair.generate().publicKey, creator: me }, { market: Keypair.generate().publicKey, creator: Keypair.generate().publicKey }];
+    render(<LeanMyMarkets />);
+    const n = screen.getByTestId("lean-my-markets-closed").textContent!;
+    expect(n).toMatch(/closed and removed from the network/); expect(n).toMatch(/cannot withdraw liquidity that was left in a closed market/);
+    expect(n).not.toMatch(/markets you launched have been closed/); // only the one of this wallet
+    expect(screen.queryByTestId("lean-my-markets-empty")).toBeNull();
+  });
+  it("/my-markets: with no closed market the notice is absent and the empty state shows", () => {
+    state.items = [];
+    render(<LeanMyMarkets />);
+    expect(screen.queryByTestId("lean-my-markets-closed")).toBeNull();
+    expect(screen.getByTestId("lean-my-markets-empty")).toBeTruthy();
   });
 });

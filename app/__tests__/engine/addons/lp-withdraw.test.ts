@@ -14,7 +14,7 @@ const LPP = k(), RXL = k(), RXS = k();
 const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rxLong: RXL, rxShort: RXS, rcLong: 0n, rcShort: 0n, padBps: 0n, rxHeldL: 0n, rxHeldS: 0n };
 vi.mock("@/lib/engine/addons/views/rc", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/rc")>()), parseOwnedRiskCfg: () => cfg }));
 
-import { WithdrawRefusal, AMOUNT_DEPENDENT, tokenBalanceOf, lockLine, readLiquidity, LiquidityUnavailable, MARKET_CLOSED, failedIxIndex, NEEDS_SOL, planLpWithdraw, lpLockedByRecords, checkWithdraw, findMaxWithdraw, lpWithdrawFlow, plainWithdrawRefusal, tokenAmountOf, simulateReceive, MAX_SIMS, LP_WITHDRAW_REFUSAL } from "@/lib/engine/addons/views/lp-withdraw";
+import { WITHDRAW_RULES_LINE, WithdrawRefusal, AMOUNT_DEPENDENT, tokenBalanceOf, lockLine, readLiquidity, LiquidityUnavailable, MARKET_CLOSED, failedIxIndex, NEEDS_SOL, planLpWithdraw, lpLockedByRecords, checkWithdraw, findMaxWithdraw, lpWithdrawFlow, plainWithdrawRefusal, tokenAmountOf, simulateReceive, MAX_SIMS, LP_WITHDRAW_REFUSAL } from "@/lib/engine/addons/views/lp-withdraw";
 
 const portfolio = (legs: { market: PublicKey; rawBasis: bigint }[]) => {
   // minimal Portfolio: parsePortfolio is real, so build the real byte layout via the SDK would be heavy: mock parsePortfolio instead
@@ -117,7 +117,7 @@ describe("the amount shown is the simulation's, read from the post-state token a
     book = { legs: [] };
     sim.mockResolvedValueOnce({ value: { err: "InsufficientFundsForRent", logs: [], accounts: null } });
     const c = await checkWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 1n, destBefore: 0n });
-    expect(c.ok === false && c.text).toMatch(/needs a little SOL/);
+    expect(c.ok === false && c.text).toMatch(/could not be opened or used/);
   });
   it("tokenAmountOf reads the SPL amount at byte 64", () => expect(tokenAmountOf(tokenData(77n))).toBe(77n));
   it("tokenAmountOf works on a plain Uint8Array view with a byte offset (no Buffer BigInt reader in the browser)", () => {
@@ -237,7 +237,7 @@ describe("council r1 fixes (ui-lp-withdraw-1222)", () => {
   });
   it("F9: the simulation asks for the same compute limit the send uses", async () => {
     book = { legs: [] };
-    sim.mockResolvedValueOnce(simOk(10n));
+    sim.mockResolvedValueOnce(simOk(1n));
     await checkWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 1n, destBefore: 0n });
     const tx = sim.mock.calls.at(-1)![0] as { message: { compiledInstructions: { data: Uint8Array }[] } };
     const cu = tx.message.compiledInstructions[1].data; // [2, u32 units]
@@ -276,11 +276,29 @@ describe("council r1 fixes (ui-lp-withdraw-1222)", () => {
 describe("council r2 fixes (ui-lp-withdraw-1222)", () => {
   it("r2-F5: a simulated figure that is not exactly what was asked is never shown as the answer (the wallet's balance moved between the two reads)", async () => {
     book = { legs: [] };
-    sim.mockResolvedValueOnce(simOk(150n)); // balance was 100 when read, 150 after: an outsider paid in 50 while 51 was asked
+    sim.mockResolvedValue(simOk(150n)); // balance was 100 when read, 150 after: an outsider paid in 50 while 51 was asked (and the re-read still disagrees)
     const c = await checkWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 51n, destBefore: 100n });
     expect(c.ok).toBe(false); expect(c.ok === false && c.text).toMatch(/something moved in your wallet/);
+    expect(sim).toHaveBeenCalledTimes(3); // one test run plus at most two re-tests
+    sim.mockReset();
     sim.mockResolvedValueOnce(simOk(100n + 51n));
     expect((await checkWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 51n, destBefore: 100n })).ok).toBe(true);
+  });
+  it("r3-F3: one atom of dust between the balance read and the test run is re-tested, not refused", async () => {
+    book = { legs: [] };
+    sim.mockReset();
+    sim.mockResolvedValueOnce(simOk(101n + 51n)); // read 100, dust made it 101 before the run: receives 52 != 51
+    sim.mockResolvedValueOnce(simOk(101n + 51n)); // re-read finds 101: receives 51
+    const conn = ctx.conn as unknown as { getAccountInfo: () => Promise<unknown> };
+    const orig = conn.getAccountInfo; conn.getAccountInfo = async () => ({ data: tokenData(101n), owner: RC_PROG });
+    try {
+      const c = await checkWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 51n, destBefore: 100n });
+      expect(c.ok).toBe(true); expect(sim).toHaveBeenCalledTimes(2);
+    } finally { conn.getAccountInfo = orig; sim.mockReset(); }
+  });
+  it("r3-F2: the rules line shown on the Enable form names the closed-market exception", () => { expect(WITHDRAW_RULES_LINE).toMatch(/closed and removed from the network cannot be withdrawn from/); });
+  it("r3-F5: an amount of 2^64 atoms or more is refused in plain words before anything is built", async () => {
+    await expect(planLpWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 2n ** 64n })).rejects.toThrow(/too large/);
   });
   it("r2-F8: the search steps down only for refusals an amount can fix; a stale price (106), no SOL (null) or anything else stops at once", async () => {
     const refuse = (code: number | null) => vi.fn(async (_c: unknown, a: { amount: bigint }) => ({ ok: false as const, amount: a.amount, code, text: "x", rpcFailed: false }));
@@ -328,7 +346,12 @@ describe("pre-council review fixes (ui-lp-withdraw-1222, independent Opus review
   it("P2: a proposal below the balance that is accepted at once is NOT exact (nothing above it was simulated); the whole balance accepted is", async () => {
     const c = vi.fn(async (_c: unknown, a: { amount: bigint }) => accept(a.amount));
     const below = await findMaxWithdraw(ctx, { ...base, proposed: 600n, ceiling: 1000n }, { check: c as never });
-    expect(below.sims).toBe(1); expect(below.exact).toBe(false); expect(below.best && below.best.ok && below.best.amount).toBe(600n);
+    // a proposal that is accepted is followed by a test of the whole balance (F7): accepted too, so the whole balance is the answer
+    expect(below.sims).toBe(2); expect(below.exact).toBe(true); expect(below.best && below.best.ok && below.best.amount).toBe(1000n);
+    // the proposal is accepted but the whole balance is not and the search runs out of runs before closing in: not exact
+    const cap = vi.fn(async (_c: unknown, a: { amount: bigint }) => (a.amount <= 600n ? accept(a.amount) : refuse(a.amount, 1029)));
+    const part = await findMaxWithdraw(ctx, { ...base, proposed: 600n, ceiling: 1000n }, { check: cap as never });
+    expect(part.exact).toBe(false); expect(part.best && part.best.ok && part.best.amount).toBe(600n);
     const whole = await findMaxWithdraw(ctx, { ...base, proposed: 1000n, ceiling: 1000n }, { check: c as never });
     expect(whole.exact).toBe(true);
     // converged below the balance: the next atom up was refused

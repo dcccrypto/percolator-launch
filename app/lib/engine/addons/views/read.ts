@@ -154,10 +154,11 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   }
   await cycle.prefetch(want); // a failed batch fails the read (retried with backoff), never one request per account
   const out: MarketItem[] = [];
+  const closed: ClosedMarket[] = [];
   for (const k of keys) {
     const address = new PublicKey(k);
     let f: Awaited<ReturnType<typeof readFundingInput>>;
-    try { f = await readFundingInput(ctx, address, relayBy.get(k) ?? null); } catch (e) { if (e instanceof MarketGone) continue; throw e; } // a closed market is left out; the others are still listed
+    try { f = await readFundingInput(ctx, address, relayBy.get(k) ?? null); } catch (e) { if (e instanceof MarketGone) { closed.push({ market: address, creator: creators.get(k) ?? records.get(k)?.creator ?? null }); continue; } throw e; } // a closed market is left out of the list (and named by closedMarketsOf); the others are still listed
     const rcAddr = rcBy.get(k) ?? null;
     let lim: LimitsInput | null = null;
     if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr, acct?.address ?? null)).input; } catch { lim = null; } }
@@ -178,6 +179,11 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       asset: sym ? sym.replace(/-?PERP$/i, "") || sym : assetOf(k), smoothed: BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
     });
   }
+  closedBy.set(out, closed);
   return out;
 }
+/** markets that were listed in the launcher's records but whose account is gone or no longer a market (closed), with their creator, for the list `readMarketItems` returned */
+export interface ClosedMarket { market: PublicKey; creator: PublicKey | null }
+const closedBy = new WeakMap<MarketItem[], ClosedMarket[]>();
+export const closedMarketsOf = (items: readonly MarketItem[] | undefined): ClosedMarket[] => (items ? closedBy.get(items as MarketItem[]) ?? [] : []);
 export { previewOrder, maxOrderQty };

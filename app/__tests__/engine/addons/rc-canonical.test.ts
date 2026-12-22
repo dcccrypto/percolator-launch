@@ -12,10 +12,10 @@ const store = vi.hoisted(() => ({ objs: new Map<string, unknown>() }));
 const objOf = (b: Buffer) => store.objs.get(b.subarray(0, 24).toString().replace(/\0+$/, ""));
 vi.mock("@percolator/lean", async (orig) => {
   const o = await orig<typeof import("@percolator/lean")>();
-  return { ...o, parseMarket: (b: Buffer) => objOf(b), parsePortfolio: (b: Buffer) => objOf(b) };
+  return { ...o, parseMarket: (b: Buffer) => { const o = objOf(b); if (o instanceof Error) throw o; return o; }, parsePortfolio: (b: Buffer) => objOf(b) };
 });
 import { companions } from "@percolator/lean";
-import { readMarketItems } from "@/lib/engine/addons/views/read";
+import { readMarketItems, closedMarketsOf } from "@/lib/engine/addons/views/read";
 import { discoverRiskCfg, surveyMarketRiskCfgs } from "@/lib/engine/addons/views/rc";
 import { PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -166,5 +166,28 @@ describe("a closed market does not take the whole list down (ui-lp-withdraw-1222
     const items = await readMarketItems(ctx(), null);
     expect(items.some((i) => i.address.equals(W.market))).toBe(true);
     expect(items.some((i) => i.address.equals(gone))).toBe(false);
+  });
+});
+
+describe("a market closed in place (still Core-owned, magic overwritten) (ui-lp-withdraw-1222, council r3 F1/F2)", () => {
+  it("F1: parseMarket throwing on it does not hide the other markets; the others are still listed with their panels", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const dead = tagged("dead", 464, P.percolator, new Error("Market: bad magic"));
+    addCfg(P.creator, 2n, { market: dead }); addRecord(P.creator, { market: dead });
+    const items = await readMarketItems(ctx(), null);
+    expect(items.some((i) => i.address.equals(W.market))).toBe(true);
+    expect(items.some((i) => i.address.equals(dead))).toBe(false);
+    expect(items.find((i) => i.address.equals(W.market))!.riskCfg).not.toBeNull();
+  });
+  it("F2: the closed market is named, with its creator, so the page can say so instead of showing 'not launched a market yet'", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const dead = tagged("dead", 464, P.percolator, new Error("Market: bad magic"));
+    addRecord(P.creator, { market: dead });
+    const gone = k(); addRecord(P.mallory, { market: gone });
+    const items = await readMarketItems(ctx(), null);
+    const closed = closedMarketsOf(items);
+    expect(closed.map((c) => c.market.toBase58()).sort()).toEqual([dead.toBase58(), gone.toBase58()].sort());
+    expect(closed.find((c) => c.market.equals(dead))!.creator?.equals(P.creator)).toBe(true);
+    expect(closedMarketsOf(undefined)).toEqual([]);
   });
 });
