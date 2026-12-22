@@ -252,7 +252,7 @@ export function projectOpen(input: HealthInput, order: OrderProjection, market?:
   const fee = order.tradeFeeBps > 0n ? mulDivCeil(mulDivCeil(order.qty, mark, POS_SCALE), order.tradeFeeBps, BPS_DEN) : 0n;
   // Kernels applyExecSpread (:831-853) then the fee check (tradeCore :994-1000): the spread moves first, then the fee needs capital >= fee. The program refuses
   // an exec price further than markPrice * (imBps - mmBps) / BPS from the mark (execPriceClamp), and any shortfall (insufficientFunds): nothing to project.
-  if (diff > mulDiv(mark, target.imBps - target.mmBps, BPS_DEN)) return null;
+  if (target.imBps < target.mmBps || diff > mulDiv(mark, target.imBps - target.mmBps, BPS_DEN)) return null; // (the program's UInt64 subtraction wraps for im < mm; such a market cannot be created)
   if (takerPays) { if (p.capital < spread) return null; p.capital -= spread; } else p.capital += spread;
   if (p.capital < fee) return null;
   p.capital -= fee;
