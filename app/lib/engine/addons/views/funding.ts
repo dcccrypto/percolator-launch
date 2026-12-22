@@ -34,6 +34,8 @@ export interface FundingMarket {
   maxStaleness: bigint;
   /** raw word at Market@352 (0 = never written = neutral) */
   premiumRaw: bigint;
+  /** Core market status word (0 = active); absent = unknown, treated as active */
+  status?: number;
 }
 
 export const readPremiumRaw = (marketData: Buffer): bigint => readU64LE(marketData, PREMIUM_OFFSET);

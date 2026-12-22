@@ -40,8 +40,12 @@ export interface MarketItem {
   record?: PublicKey | null;
   /** where the creator's trading setup stands (risk controller, receivers, liquidity); absent for markets with no setup of ours to wait for */
   trading?: TradingState;
+  /** listed in the deployment's base manifest (has a symbol) with no risk controller of ours: the core ticket trades it, there is no setup to wait for */
+  baseListed?: boolean;
   /** the Core market's margins and fee (the setup's dials scale with them) */
   margins?: MarketMargins;
+  /** Core market status word (0 = active, else wind-down / resolved / closed); absent = unknown, treated as active */
+  status?: number;
 }
 
 /** The wallet's position on one market: by label for the base deployment's markets; for any other market (a launcher market) from the risk controller's taker record. */
@@ -151,7 +155,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr,
       riskCfgWarning: surveys.get(k)?.warning ?? null,
       riskCfgOthers: (surveys.get(k)?.nonCanonical ?? []).map((c) => ({ address: c.address, lpAuth: c.cfg.lpAuth, reason: c.reason })),
-      position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, margins,
+      position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, margins, status: f.market.status,
     });
   }
   return out;

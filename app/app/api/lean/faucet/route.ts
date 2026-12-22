@@ -4,14 +4,14 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { getServerConnection, sendAndConfirmServerTx } from "@/lib/server-rpc";
-import { claim, faucetEnabled, readFaucetKey, sameOrigin, FAUCET_WHOLE_UNITS } from "./core";
+import { claim, faucetEnabled, readFaucetKey, sameOrigin, faucetUnits } from "./core";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(): Promise<NextResponse> {
   const key = readFaucetKey();
   const enabled = await faucetEnabled(getServerConnection(), key);
-  return NextResponse.json(enabled ? { enabled, units: FAUCET_WHOLE_UNITS.toString() } : { enabled }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json(enabled ? { enabled, units: faucetUnits().toString() } : { enabled }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
