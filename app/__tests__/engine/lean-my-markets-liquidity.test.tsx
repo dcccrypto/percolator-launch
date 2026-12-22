@@ -116,7 +116,7 @@ describe("the panel: one row per account, real balance, Full balance only types,
     state.items = [lpOnly];
     const { unmount } = render(<LeanMyMarkets />);
     expect(await screen.findByTestId(`lean-my-market-${lpOnly.address.toBase58()}`)).toBeTruthy(); // listed
-    expect(document.querySelector('[data-testid^="enable-form-"]')).toBeNull();
+    expect(document.querySelector('[data-testid^="enable-"]')).toBeNull(); // not even the 'only the creator can enable' note
     unmount(); cleanup();
     state.items = [item(tr(0n, 0n, 0n), { lpAuth: me })]; // creator = me
     render(<LeanMyMarkets />);
