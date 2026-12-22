@@ -16,7 +16,7 @@ const M = { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n };
 const run = (stage: string) => {
   const read = async () => ({ stage, cfg: stage === "no-risk" ? null : { lpAuth: creator }, cfgAddress: k(), rc: { lpPortfolio: k(), rxLong: k(), rxShort: k() }, market: M, lpEquity: 0n, rx: { long: 0n, short: 0n }, walletBalance: 5000n * U });
   const d = { ctx: {}, wallet: { publicKey: creator } } as unknown as AddonFlowDeps;
-  return enableTradingFlow(d, { market: k(), creator, lpAmount: 1000n * U }, { read: read as never }).catch((e) => e as EngineRefusal);
+  return enableTradingFlow(d, { market: k(), creator, lpAmount: 1000n * U }, { read: read as never, paused: false }).catch((e) => e as EngineRefusal);
 };
 
 describe("set-up refusal wording", () => {

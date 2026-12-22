@@ -31,6 +31,14 @@ export const MAX_TX_BYTES = 1232;
 /** the creator's LP deposit offered by default, in quote atoms (1,000 USDC) */
 export const DEFAULT_LP_DEPOSIT = 1_000_000_000n;
 
+/**
+ * Adding liquidity (step 3 puts the creator's money into the RC LP portfolio and 5 USDC into each receiver) is paused while this app has no way to take it out
+ * again: the app builds no RC LpWithdraw yet (ui-lp-withdraw-1222). The whole button is paused, not only step 3, so a market is not left half set up.
+ * The PR that ships the withdraw flow sets this to false.
+ */
+export const LP_DEPOSIT_PAUSED = true;
+export const LP_DEPOSIT_PAUSED_LINE = "Enabling trading is paused: it needs you to add liquidity, and this app cannot take liquidity back out yet. Liquidity you already added is still yours: only your wallet, the market's LP authority, can withdraw it, and the app cannot do that for you yet.";
+
 export interface MarketMargins { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint }
 export interface EnableChoices { spreadBps?: bigint; maxLevX100?: bigint }
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
@@ -215,9 +223,10 @@ const refusalError = (r: EnableRefusal[]) => new Error(r.map((x) => x.text).join
 /** reads of the chain after a step: 500 ms apart, about 30 s in all */
 export const ENABLE_WAIT_TRIES = 60;
 export async function enableTradingFlow(
-  d: AddonFlowDeps, a: EnableArgs, deps: { read?: (ctx: AddonsContext, market: PublicKey, wallet: PublicKey) => Promise<EnableChain> } = {},
+  d: AddonFlowDeps, a: EnableArgs, deps: { read?: (ctx: AddonsContext, market: PublicKey, wallet: PublicKey) => Promise<EnableChain>; paused?: boolean } = {},
 ): Promise<EnableResult> {
   if (!d.wallet.publicKey.equals(a.creator)) throw new Error("Only the market's creator can enable trading on it: this wallet did not create the market.");
+  if (deps.paused ?? LP_DEPOSIT_PAUSED) throw new Error(LP_DEPOSIT_PAUSED_LINE);
   const read = deps.read ?? readEnableChain, sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const signatures: string[] = [];
   let st = await read(d.ctx, a.market, a.creator);
