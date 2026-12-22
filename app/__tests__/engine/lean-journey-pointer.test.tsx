@@ -15,6 +15,7 @@ vi.mock("@/hooks/lean/useLeanEngine", () => ({
   useLeanActions: () => ({ busy: null, status: null, error: null, withdraw: vi.fn(), deposit: vi.fn(), open: vi.fn(), close: vi.fn(), closeAccount: vi.fn() }),
 }));
 import { LeanJourney } from "@/components/lean/LeanJourney";
+import { pointerState } from "@/lib/engine/addons/views/market-order";
 
 const text = () => screen.getByTestId("lean-markets-pointer").textContent ?? "";
 beforeEach(() => { addons = {}; });
@@ -41,5 +42,28 @@ describe("LeanJourney empty-core pointer", () => {
     render(<LeanJourney />);
     expect(text()).toContain("created through the launcher");
     expect(screen.getByTestId("limits-stub")).toBeTruthy();
+  });
+});
+
+describe("useAddons retry budget", () => {
+  it("a load that never completes turns into the failed state after the budget, and recovers on success", async () => {
+    vi.useFakeTimers();
+    try {
+      const loader = await import("@/lib/engine/addons/loader");
+      const { renderHook, act } = await import("@testing-library/react");
+      const { useAddons: real } = await vi.importActual<typeof import("@/hooks/lean/addons/useAddons")>("@/hooks/lean/addons/useAddons");
+      const spy = vi.spyOn(loader, "createAddonsContext");
+      spy.mockImplementation(() => Promise.reject(new loader.AddonsNotLoadedError("still loading")));
+      const adapter = {} as never, conn = {} as never, manifest = {};
+      const { result } = renderHook(() => real(adapter, conn, manifest, 5000, 20_000));
+      const st = () => pointerState({ loaded: result.current.loaded, error: result.current.error, launcherFirst: false });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(st()).toBe("loading");
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(st()).toBe("failed");
+      spy.mockImplementation(() => Promise.resolve(null as never));
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(result.current).toMatchObject({ loaded: true, error: null });
+    } finally { vi.useRealTimers(); vi.restoreAllMocks(); }
   });
 });

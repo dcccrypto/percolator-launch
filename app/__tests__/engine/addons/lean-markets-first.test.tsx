@@ -70,9 +70,8 @@ describe("MarketLimitsList with a wallet", () => {
   it("inside live, the wallet's market sorts above a bigger one", () => {
     const big = M("big", { limitsInput: withOi(500n) }), mine = M("mine", { limitsInput: withOi(1n), position: pos });
     expect(groupMarkets([big, mine], me).live.map((x) => x.label)).toEqual(["mine", "big"]);
-    // the card needs a full limits input to render; the page order follows groupMarkets, so render the same order with plain cards
-    const g = groupMarkets([big, mine], me).live.map((x) => M(x.label, { position: x.position }));
-    listW(g);
+    // the list itself, given the chain order [big, mine]: the rendered cards must put the wallet's market first (plain cards: no limits input needed)
+    listW([M("big"), M("mine", { position: pos })]);
     const cards = Array.from(document.querySelectorAll("[data-testid='limits-group-live'] > section")).map((s) => s.textContent ?? "");
     expect(cards[0]).toContain("mine");
     expect(cards[1]).toContain("big");
