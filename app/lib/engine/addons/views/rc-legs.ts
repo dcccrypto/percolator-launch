@@ -12,7 +12,7 @@
  * It accepts only ACTIVE and WINDDOWN markets (:85): a leg on a RESOLVED or TOMBSTONED market cannot be refreshed and has to be settled first.
  */
 import { PublicKey, TransactionInstruction } from "@solana/web3.js";
-import { IX, STATUS, openLegs, parseMarket, refreshLeg, type Portfolio } from "@percolator/lean";
+import { STATUS, openLegs, parseMarket, refreshLeg, type Portfolio } from "@percolator/lean";
 import type { AddonsContext } from "../context";
 
 /** the RC takes at most 8 trailing markets after its 12 fixed accounts (Companions/RiskController.lean handleTrade n <= 20, cpiTrade nTrail <= 8) */
@@ -83,4 +83,3 @@ export async function withRcFreshLegs(ctx: AddonsContext, ixs: TransactionInstru
   return out;
 }
 
-void IX; // (the op numbers are the SDK's: refreshLeg builds Core op 10)
