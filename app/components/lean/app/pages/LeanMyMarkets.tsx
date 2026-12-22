@@ -54,12 +54,13 @@ export default function LeanMyMarkets() {
   const lm = useLeanMarkets();
   const accountBusy = useLeanAccount().actions.busy !== null;
   const busy = lm.busy !== null || accountBusy;
-  const [showEnded, setShowEnded] = useState(false);
+  const [endedChoice, setEndedChoice] = useState<boolean | null>(null); // null = the page decides: open when an ended market still holds this wallet's liquidity (that is when people withdraw)
   const wallet = w.publicKey ?? null;
   const mine = m.ordered.filter((it) => isCreator(it, wallet));
   const closedMine = wallet ? closedMarketsOf(m.items).filter((c) => !!c.creator && c.creator.equals(wallet)) : [];
   const active = mine.filter((it) => marketGroup(it) !== "ended");
   const ended = mine.filter((it) => marketGroup(it) === "ended");
+  const showEnded = endedChoice ?? ended.some((it) => !!wallet && !!it.riskCfg && !!it.trading && it.trading.lpEquity > 0n && !!it.trading.lpAuth?.equals(wallet));
   const loading = !m.items && !m.error && !m.addonsError;
   const onEnable = lm.enableTrading ? (a: Parameters<NonNullable<typeof lm.enableTrading>>[0]) => void lm.enableTrading!(a) : undefined;
 
@@ -87,7 +88,7 @@ export default function LeanMyMarkets() {
             ) : null}
             {ended.length > 0 ? (
               <div data-testid="lean-my-markets-ended">
-                <button data-testid="lean-my-markets-ended-toggle" aria-expanded={showEnded} onClick={() => setShowEnded((v) => !v)}
+                <button data-testid="lean-my-markets-ended-toggle" aria-expanded={showEnded} onClick={() => setEndedChoice(!showEnded)}
                   className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)] hover:text-[var(--text)]">
                   {showEnded ? "Hide" : "Show"} ended markets ({ended.length})
                 </button>

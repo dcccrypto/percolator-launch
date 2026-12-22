@@ -12,14 +12,16 @@ import { fixtureLimits } from "./addons/limits-fixture";
 const U = 1_000_000n;
 const me = Keypair.generate().publicKey;
 const state: { items: MarketItem[] } = { items: [] };
+const ctxState: { ctx: object | null } = { ctx: null };
+vi.mock("@/components/lean/addons/LiquidityWithdrawPanel", () => ({ LiquidityWithdrawPanel: ({ item }: { item: { address: { toBase58(): string } } }) => <div data-testid={`lpw-stub-${item.address.toBase58()}`} /> }));
 vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), LP_DEPOSIT_PAUSED: true }));
 const closedState: { list: { market: PublicKey; creator: PublicKey | null }[] } = { list: [] };
 vi.mock("@/lib/engine/addons/views/read", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/read")>()), closedMarketsOf: () => closedState.list }));
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/my-markets" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
-  useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: { earnTranches: false, bufferTranche: false, longTailVaultListed: false }, ctx: null, error: null } }),
-  useLeanMarkets: () => ({ items: state.items, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
+  useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: { earnTranches: false, bufferTranche: false, longTailVaultListed: false }, ctx: ctxState.ctx, error: null } }),
+  useLeanMarkets: () => ({ items: state.items, lpWithdraw: ctxState.ctx ? async () => null : undefined, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
   useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null }),
 }));
 
@@ -34,7 +36,7 @@ const item = (trading: MarketItem["trading"]): MarketItem => ({
   address: new PublicKey("11111111111111111111111111111112"), label: "M", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: PublicKey.default, limits: null, limitsInput: fixtureLimits,
   riskCfg: null, position: null, nowSlot: 300n, creator: me, trading, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n },
 });
-afterEach(() => { cleanup(); closedState.list = []; });
+afterEach(() => { cleanup(); closedState.list = []; ctxState.ctx = null; });
 
 describe("pause line on the pages", () => {
   it("/my-markets: shown when a market of this wallet already holds liquidity", () => {
@@ -67,5 +69,18 @@ describe("pause line on the pages", () => {
     render(<LeanMyMarkets />);
     expect(screen.queryByTestId("lean-my-markets-closed")).toBeNull();
     expect(screen.getByTestId("lean-my-markets-empty")).toBeTruthy();
+  });
+  it("/my-markets: an ended (resolved) market that still holds this wallet's liquidity is shown open with its withdraw panel; one with nothing in it stays folded (round 4)", () => {
+    const ended = (t: MarketItem["trading"]): MarketItem => ({ ...item(t), status: 2, riskCfg: { address: Keypair.generate().publicKey } as never });
+    ctxState.ctx = {};
+    state.items = [ended(ready)];
+    render(<LeanMyMarkets />);
+    expect(screen.getByTestId("lean-my-markets-ended-toggle").getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId(`lean-my-market-${state.items[0].address.toBase58()}`)).toBeTruthy();
+    expect(screen.getByTestId(`lpw-stub-${state.items[0].address.toBase58()}`)).toBeTruthy();
+    cleanup();
+    state.items = [ended(unset)];
+    render(<LeanMyMarkets />);
+    expect(screen.getByTestId("lean-my-markets-ended-toggle").getAttribute("aria-expanded")).toBe("false");
   });
 });
