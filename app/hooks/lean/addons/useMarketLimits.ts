@@ -8,7 +8,7 @@ import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { readMarketItems, type MarketItem } from "@/lib/engine/addons/views/read";
+import { readMarketItems, listIncomplete, closedMarketsOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow } from "@/lib/engine/addons/views/rc";
 import { runPlan } from "@/lib/engine/addons/context";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
@@ -56,9 +56,20 @@ export const relayCfgOf = (items: readonly MarketItem[] | undefined, riskCfg: Pu
   return it ? it.relayCfg : undefined;
 };
 
+/**
+ * What one read hands to SWR. SWR keeps the OLD data when the new data hashes the same, and an array of items hashes by its items only: a failed list read that gives the
+ * same (empty) list as the last good one would be dropped, and the page would say "You have not launched a market yet". `incomplete` and `closedKey` are hashed, so a read that
+ * differs in either replaces the data (the closed-market list and the incomplete flag are carried on the `items` array itself, see read.ts).
+ */
+interface MarketRead { items: MarketItem[]; incomplete: boolean; closedKey: string }
+const readAll = async (ctx: AddonsContext, owner: PublicKey | null): Promise<MarketRead> => {
+  const items = await readMarketItems(ctx, owner);
+  return { items, incomplete: listIncomplete(items), closedKey: closedMarketsOf(items).map((c) => `${c.market.toBase58()}:${c.holds ? 1 : 0}`).join(",") };
+};
+
 export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS): MarketLimitsData {
   const wallet = useWalletCompat();
-  const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readMarketItems(ctx!, owner), { ...LEAN_POLL_OPTS, refreshInterval: refreshMs });
+  const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readAll(ctx!, owner), { ...LEAN_POLL_OPTS, refreshInterval: refreshMs });
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -79,10 +90,10 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     } finally { inflight.current = false; setBusy(null); await swr.mutate().catch(() => {}); }
   }, [ctx, wallet, swr]);
   return {
-    items: swr.data, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError,
+    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
-    trade: (cfgAddress, buys, qty, limitPx) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, relayCfg: relayCfgOf(swr.data, cfgAddress) })),
+    trade: (cfgAddress, buys, qty, limitPx) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) })),
     enableTrading: (a) => run("enable trading", (d) => enableTradingFlow(d, a)),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a) => {

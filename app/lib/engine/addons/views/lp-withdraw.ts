@@ -234,6 +234,8 @@ function provablyNotSent(e: unknown, rec: WalletRecord): boolean {
   }
   return false;
 }
+/** the app's own sign guard re-classified the wallet's answer (a 4001 within milliseconds is "a window is already open", an expired popup is "closed"): that is not a decline the person made */
+const reclassifiedByGuard = (e: unknown): boolean => { for (let o: unknown = e, i = 0; o instanceof Error && i < 4; i++, o = (o as { cause?: unknown }).cause) if (o.name === "WalletBusyError" || o.name === "WalletRequestClosedError") return true; return false; };
 /** sendTx's own balance check threw this (it carries the marker; a text that merely says so does not) */
 const measuredLow = (e: unknown): boolean => { for (let o: unknown = e, i = 0; o instanceof Error && i < 3; i++, o = (o as { cause?: unknown }).cause) if ((o as { code?: unknown }).code === INSUFFICIENT_SOL) return true; return false; };
 
@@ -261,7 +263,7 @@ export async function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<
   const named = provenRefusal(text, code, f.plan, prefix, ctx);
   if (named !== null) return { kind: "refused", code: named, text: refusalText(named, facts) };
   // the wallet's own decline code, on a sign call that threw
-  if (f.at === "send" && f.rec.asked > 0 && f.rec.signThrew && isUserDeclineByCode(f.err)) return { kind: "failed", text: "Your wallet did not approve it. Nothing was withdrawn.", maybeSent: false };
+  if (f.at === "send" && f.rec.asked > 0 && f.rec.signThrew && isUserDeclineByCode(f.err) && !reclassifiedByGuard(f.err)) return { kind: "failed", text: "Your wallet did not approve it. Nothing was withdrawn.", maybeSent: false };
   // no SOL, measured
   if (f.at === "send" && measuredLow(f.err)) return { kind: "refused", code: null, text: NO_SOL };
   const ix = failedInstruction(text, f.plan, prefix);
