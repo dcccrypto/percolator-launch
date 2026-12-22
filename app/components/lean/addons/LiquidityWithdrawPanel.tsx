@@ -11,7 +11,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import {
   readLiquidity, readParsedBooks, proposeMax, checkWithdraw, findMaxWithdraw, lockLine, bookLabel, type LiquidityState, type LpSource, type WithdrawCheck, type WithdrawResult,
-  readDestBalance, LiquidityUnavailable, MAX_SIMS,
+  readDestBalance, LiquidityUnavailable, MAX_SIMS, AMOUNT_DEPENDENT,
 } from "@/lib/engine/addons/views/lp-withdraw";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
@@ -44,7 +44,9 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, item, wal
   const st: LiquidityState | undefined = swr.data;
   const book = st?.books.find((b) => b.src === src);
   const amount = parseUnits(text, 6);
-  const check = checked && checked.src === src && checked.res.amount === amount ? checked.res : null;
+  // what is shown is the last answer for THIS source (a refusal is shown whatever the amount box holds); Withdraw also needs the answer to be for exactly the amount in the box
+  const check = checked && checked.src === src ? checked.res : null;
+  const canWithdraw = !!check && check.ok && check.amount === amount;
   const reset = () => { seq.current++; setChecked(null); setDone(null); setNote(null); setWorking(false); };
 
   const doCheck = useCallback(async () => {
@@ -53,32 +55,37 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, item, wal
     setWorking(true); setDone(null); setNote(null);
     try {
       const res = await checkWithdraw(ctx, { owner: wallet, cfgAddress, src, amount, destBefore: await readDestBalance(ctx, wallet) });
-      if (my === seq.current) setChecked({ src, res });
+      if (my === seq.current) { setChecked({ src, res }); void swr.mutate(); } // the lock line must describe the state just simulated
     } catch (e) { if (my === seq.current) setNote(friendlyRpcError(e)); } finally { if (my === seq.current) setWorking(false); }
-  }, [ctx, st, cfgAddress, wallet, src, amount]);
+  }, [ctx, st, cfgAddress, wallet, src, amount, swr]);
 
   const doMax = useCallback(async () => {
     if (!st || !cfgAddress) return;
     const my = ++seq.current;
     setWorking(true); setDone(null); setNote(null); setChecked(null);
     try {
-      const parsed = await readParsedBooks(ctx, st);
-      const f = await findMaxWithdraw(ctx, { owner: wallet, cfgAddress, src, proposed: proposeMax(ctx, st, src, parsed), destBefore: await readDestBalance(ctx, wallet) });
+      // everything below is judged against a fresh read, not the one from when the panel was opened (a balance or a lock may have changed since)
+      const fresh = await readLiquidity(ctx, { market: item.address, cfgAddress, wallet });
       if (my !== seq.current) return;
-      const whole = !!f.best && f.best.ok && f.best.amount === (book?.capital ?? -1n);
+      await swr.mutate(fresh, { revalidate: false });
+      const fbook = fresh.books.find((b) => b.src === src);
+      const parsed = await readParsedBooks(ctx, fresh);
+      const f = await findMaxWithdraw(ctx, { owner: wallet, cfgAddress, src, proposed: proposeMax(ctx, fresh, src, parsed), destBefore: await readDestBalance(ctx, wallet) });
+      if (my !== seq.current) return;
+      const whole = !!f.best && f.best.ok && f.best.amount === (fbook?.capital ?? -1n);
       if (f.best && f.best.ok) {
         setText(formatUnits(f.best.amount, 6, 6)); setChecked({ src, res: f.best });
         setNote(!f.exact
           ? `The closest I found in ${f.sims} test runs; the network may accept a little more. Try a slightly larger amount with Check.`
-          : whole && (book?.positions ?? 0) === 0 && (book?.pendingPnl ?? 0n) === 0n ? "That is everything in this account."
+          : whole && (fbook?.positions ?? 0) === 0 && (fbook?.pendingPnl ?? 0n) === 0n ? "That is everything in this account."
           : whole ? "That is the whole balance shown. This account also has positions or booked profit that settle separately; they are not part of this figure."
           : "That is the most the network accepts right now; the rest stays behind under the market's own limit.");
       } else {
         setChecked(f.last ? { src, res: f.last } : null);
-        setNote(!f.last ? "Nothing to withdraw here." : f.sims >= MAX_SIMS && !f.last.ok && f.last.code !== 1036 && f.last.code !== 1028 && !f.last.rpcFailed ? `No amount was accepted in ${f.sims} test runs. Try a smaller amount with Check.` : null);
+        setNote(!f.last ? "Nothing to withdraw here." : f.sims >= MAX_SIMS && !f.last.ok && f.last.code !== null && AMOUNT_DEPENDENT.has(f.last.code) ? `No amount was accepted in ${f.sims} test runs. Try a smaller amount with Check.` : null);
       }
     } catch (e) { if (my === seq.current) setNote(friendlyRpcError(e)); } finally { if (my === seq.current) setWorking(false); }
-  }, [ctx, st, cfgAddress, wallet, src, book]);
+  }, [ctx, st, cfgAddress, wallet, src, item.address, swr]);
 
   const doWithdraw = useCallback(async () => {
     if (!cfgAddress || !amount || amount <= 0n) return;
@@ -118,14 +125,15 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, item, wal
             </label>
             <button data-testid={`lpw-max-${id}`} className={btn} disabled={busy || working || !book || book.capital === 0n} onClick={() => void doMax()}>Most I can take out</button>
             <button data-testid={`lpw-check-${id}`} className={btn} disabled={busy || working || !amount || amount <= 0n} onClick={() => void doCheck()}>Check</button>
-            <button data-testid={`lpw-submit-${id}`} className={btn} disabled={busy || working || !amount || amount <= 0n || !check || !check.ok || check.amount !== amount} onClick={() => void doWithdraw()}>Withdraw</button>
+            <button data-testid={`lpw-submit-${id}`} className={btn} disabled={busy || working || !amount || amount <= 0n || !canWithdraw} onClick={() => void doWithdraw()}>Withdraw</button>
           </div>
           {text.trim() !== "" && amount === null ? <p className="text-[12px] text-[var(--danger,#c0392b)]">Amount must be a number of USDC (up to 6 decimals).</p> : null}
           {working ? <p className="text-[12px] text-[var(--text-muted)]">Checking with the network…</p> : null}
           {check && check.ok ? <p data-testid={`lpw-sim-${id}`} data-receives={check.receives.toString()} className="text-[13px]">You would receive <span className="tabular-nums font-medium">{usdc(check.receives)}</span> (from a test run of this exact transaction on the network just now).</p> : null}
           {check && !check.ok ? <p data-testid={`lpw-refusal-${id}`} data-code={check.code ?? ""} className="text-[12px] text-[var(--danger,#c0392b)]">{check.text}</p> : null}
           {note ? <p data-testid={`lpw-note-${id}`} className="text-[12px] text-[var(--text-muted)]">{note}</p> : null}
-          {done && done.received !== null && done.after !== null ? <p data-testid={`lpw-done-${id}`} data-received={done.received.toString()} className="text-[13px]">Withdrawn: your wallet received <span className="tabular-nums font-medium">{usdc(done.received)}</span> (balance {usdc(done.before)} to {usdc(done.after)}).</p> : null}
+          {done && done.received !== null && done.after !== null && done.received !== done.sent ? <p data-testid={`lpw-done-${id}`} data-received={done.received.toString()} className="text-[13px]">Sent: the network accepted the withdrawal of {usdc(done.sent)}. Your balance went from {usdc(done.before)} to {usdc(done.after)}, which is not the same change; other deposits or withdrawals in your wallet may be mixed in. Check your wallet.</p> : null}
+          {done && done.received !== null && done.after !== null && done.received === done.sent ? <p data-testid={`lpw-done-${id}`} data-received={done.received.toString()} className="text-[13px]">Withdrawn: your wallet received <span className="tabular-nums font-medium">{usdc(done.received)}</span> (balance {usdc(done.before)} to {usdc(done.after)}).</p> : null}
           {done && done.received === null ? <p data-testid={`lpw-done-${id}`} data-received="" className="text-[13px]">Sent: the network accepted the withdrawal of {usdc(done.sent)}. Your balance has not shown the change yet; check your wallet in a moment before trying again.</p> : null}
           {st.destExists ? null : <p className="text-[12px] text-[var(--text-muted)]">Your wallet has no USDC account yet; the withdrawal creates it (a small SOL deposit for the account).</p>}
         </div>

@@ -211,4 +211,47 @@ describe("Your liquidity panel", () => {
     const t = screen.getByTestId(`lpw-note-${id}`).textContent!;
     expect(t).not.toMatch(/everything/); expect(t).not.toMatch(/open positions/); expect(t).toMatch(/booked profit/);
   });
+  it("r2-F1: when Most is refused (nothing in the amount box) its reason is shown, whatever the amount box holds", async () => {
+    m.read.mockResolvedValue(state({ locked: true, recordsOpen: 20n })); m.parsed.mockResolvedValue({}); m.propose.mockReturnValue(1000n * U);
+    m.max.mockResolvedValue({ best: null, last: { ok: false, amount: 1000n * U, code: 1036, text: "Traders still hold open positions (1036)", rpcFailed: false }, sims: 1, exact: false });
+    mount(); await open();
+    expect((screen.getByTestId(`lpw-amount-${id}`) as HTMLInputElement).value).toBe("");
+    fireEvent.click(screen.getByTestId(`lpw-max-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-refusal-${id}`));
+    expect(screen.getByTestId(`lpw-refusal-${id}`).textContent).toContain("(1036)");
+    expect(screen.queryByTestId(`lpw-note-${id}`)).toBeNull(); // no 'No amount was accepted': a lock is not an amount problem
+    expect(screen.getByTestId(`lpw-submit-${id}`)).toBeDisabled();
+    cleanup();
+    m.max.mockResolvedValue({ best: null, last: { ok: false, amount: 1000n * U, code: null, text: "Your wallet needs a little SOL", rpcFailed: false }, sims: 1, exact: false });
+    mount(); await open();
+    fireEvent.click(screen.getByTestId(`lpw-max-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-refusal-${id}`));
+    expect(screen.getByTestId(`lpw-refusal-${id}`).textContent).toMatch(/little SOL/);
+    expect(screen.queryByTestId(`lpw-note-${id}`)).toBeNull();
+  });
+  it("r2-F3: Most is judged on a fresh read: the balance and the lock line are the current ones, not those from when the panel was opened", async () => {
+    const first = state(); const now = state({ locked: false }); (now.books[0] as { capital: bigint }).capital = 1200n * U;
+    m.read.mockResolvedValueOnce(first).mockResolvedValue(now); m.parsed.mockResolvedValue({}); m.propose.mockReturnValue(1200n * U);
+    m.max.mockResolvedValue({ best: { ok: true, amount: 1200n * U, receives: 1200n * U, unitsConsumed: 1 }, last: null, sims: 1, exact: true });
+    mount(); await open();
+    expect(screen.getByTestId(`lpw-book-0-${id}`).textContent).toContain("1000 USDC");
+    fireEvent.click(screen.getByTestId(`lpw-max-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-note-${id}`));
+    expect(m.propose.mock.calls[0][1].books[0].capital).toBe(1200n * U); // proposeMax saw the fresh state
+    expect(screen.getByTestId(`lpw-note-${id}`).textContent).toBe("That is everything in this account.");
+    await waitFor(() => expect(screen.getByTestId(`lpw-book-0-${id}`).textContent).toContain("1200 USDC")); // and the list shows it
+  });
+  it("r2-F5: a received figure that is not the amount sent is not announced as the withdrawal's payout", async () => {
+    m.read.mockResolvedValue(state());
+    m.check.mockResolvedValue({ ok: true, amount: 51n, receives: 51n, unitsConsumed: 1 });
+    const onWithdraw = vi.fn(async () => ({ signature: "s", sent: 51n, received: 101n, before: 100n, after: 201n }));
+    mount(onWithdraw); await open();
+    fireEvent.change(screen.getByTestId(`lpw-amount-${id}`), { target: { value: "0.000051" } });
+    fireEvent.click(screen.getByTestId(`lpw-check-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-sim-${id}`));
+    fireEvent.click(screen.getByTestId(`lpw-submit-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-done-${id}`));
+    expect(screen.getByTestId(`lpw-done-${id}`).textContent).toMatch(/not the same change/);
+    expect(screen.getByTestId(`lpw-done-${id}`).textContent).not.toMatch(/your wallet received/);
+  });
 });

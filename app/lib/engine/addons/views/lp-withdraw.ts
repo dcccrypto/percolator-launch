@@ -13,7 +13,7 @@
  *     when stale records are synced (anyone, SyncRec), or when the market leaves ACTIVE (wind-down / resolved) or is closed. One atom keeps the whole principal in.
  *   - src 0 otherwise: Core's own margin rule and the RC's stress lock (1029) keep part of it in while the LP holds a position; src 1 / 2: the receiver gate (1037).
  */
-import { ComputeBudgetProgram, PublicKey, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, SystemProgram, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { STATUS, parseMarket, parsePortfolio, refreshLeg, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
@@ -31,6 +31,8 @@ export type LpSource = 0 | 1 | 2;
 export const SOURCE_NAME: Record<LpSource, string> = { 0: "market liquidity", 1: "long settlement account", 2: "short settlement account" };
 
 /** the SPL token account `amount` field (u64 LE at byte 64) */
+/** the balance of a token account read from an account, 0 when there is no token account there (missing, or only lamports sent to the address: system-owned or too short) */
+export const tokenBalanceOf = (i: { data: Uint8Array; owner: PublicKey } | null): bigint => (i && i.data.length >= 72 && !i.owner.equals(SystemProgram.programId) ? tokenAmountOf(i.data) : 0n);
 /** DataView, not Buffer.readBigUInt64LE: the browser Buffer shim has no BigInt reader (browser-buffer-bigint-guard) */
 export const tokenAmountOf = (data: Uint8Array): bigint => new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(64, true);
 
@@ -67,7 +69,7 @@ export async function readLiquidity(ctx: AddonsContext, a: { market: PublicKey; 
   const cfg = parseOwnedRiskCfg(ctx, cfgInfo, "risk cfg");
   if (!cfg.market.equals(a.market)) throw new Error("this risk cfg is not bound to this market");
   RC.assertCfgBound(cfg, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: a.market });
-  if (!mktInfo) throw new LiquidityUnavailable(MARKET_CLOSED);
+  if (!mktInfo || !mktInfo.owner.equals(ctx.lean.deployment.programs.percolator)) throw new LiquidityUnavailable(MARKET_CLOSED); // gone, or only lamports sent to its address
   const m = parseMarket(Buffer.from(mktInfo.data));
   const keys = [cfg.lpPortfolio, cfg.rxLong, cfg.rxShort];
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.wallet);
@@ -87,7 +89,7 @@ export async function readLiquidity(ctx: AddonsContext, a: { market: PublicKey; 
   return {
     market: a.market, cfgAddress: a.cfgAddress, lpAuth: cfg.lpAuth, status: m.status, statusName: m.statusName, recordsOpen, locked,
     staleRecords: recordsOpen > 0n && m.oiLong === 0n && m.oiShort === 0n, books,
-    destToken: dest, destExists: !!destInfo, destBalance: destInfo ? tokenAmountOf(destInfo.data) : 0n, cfg,
+    destToken: dest, destExists: !!destInfo && destInfo.data.length >= 72 && !destInfo.owner.equals(SystemProgram.programId), destBalance: tokenBalanceOf(destInfo ?? null), cfg,
   };
 }
 
@@ -146,6 +148,11 @@ export const ATA_IX = 2;
 export function failedIxIndex(errText: string | undefined): number | null {
   try { const e = JSON.parse(errText ?? "null"); return e && Array.isArray(e.InstructionError) && typeof e.InstructionError[0] === "number" ? e.InstructionError[0] : null; } catch { return null; }
 }
+/** a refusal whose message IS the plain sentence (EngineRefusal's own message is `flow: name` or `flow failed`, which is not words a user can act on) */
+export class WithdrawRefusal extends EngineRefusal {
+  constructor(code: number | null, text: string, cause?: unknown) { super(code, text, "withdraw liquidity", cause); this.message = text; }
+}
+export const NEEDS_SOL_OR_REFUSED = "The network did not accept the withdrawal. Check that your wallet has a little SOL for the fee, then check the amount again.";
 export const NEEDS_SOL = "Your wallet needs a little SOL to pay the network fee and to open its USDC account for this withdrawal.";
 
 // ------------------------------------------------------------------ simulation of the real transaction
@@ -188,11 +195,18 @@ export async function checkWithdraw(ctx: AddonsContext, a: { owner: PublicKey; c
   try { plan = await planLpWithdraw(ctx, a); } catch (e) { return { ok: false, amount: a.amount, code: null, text: (e as Error).message, rpcFailed: false }; }
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.owner);
   const r = await simulateReceive(ctx, { owner: a.owner, instructions: plan.instructions, dest, destBefore: a.destBefore });
-  if (r.ok) return { ok: true, amount: a.amount, receives: r.receives, unitsConsumed: r.unitsConsumed };
+  if (r.ok) {
+    // the program pays exactly what is asked: any other figure means the wallet's balance moved between the two reads (or something is off). Never show it as the answer.
+    if (r.receives !== a.amount) return { ok: false, amount: a.amount, code: null, rpcFailed: false, text: `The test run showed ${formatUnits(r.receives, 6, 6)} USDC for a request of ${formatUnits(a.amount, 6, 6)} USDC, so something moved in your wallet while the network was checking. Check again; if it repeats, do not withdraw.` };
+    return { ok: true, amount: a.amount, receives: r.receives, unitsConsumed: r.unitsConsumed };
+  }
   const fallback = r.code !== null ? ctx.lean.explainError({ message: `custom program error: 0x${r.code.toString(16)}`, logs: r.logs }) : undefined;
   if (!r.rpcFailed && (failedIxIndex(r.errText) === ATA_IX || (r.code === null && /InsufficientFunds|AccountNotFound|InsufficientFundsForRent/.test(r.errText ?? "")))) return { ok: false, amount: a.amount, code: null, rpcFailed: false, text: NEEDS_SOL };
   return { ok: false, amount: a.amount, code: r.code, rpcFailed: r.rpcFailed, text: r.rpcFailed ? plainWithdrawRefusal(null) : plainWithdrawRefusal(r.code, fallback) };
 }
+
+/** refusals a smaller amount can fix: the stress limit (1029), a receiver's gate (1037), Core's margin rule (107), more than the account holds (108) */
+export const AMOUNT_DEPENDENT: ReadonlySet<number> = new Set([1029, 1037, 107, 108]);
 
 /** most simulations one "most I can take out" press may spend (the devnet RPC is tight) */
 export const MAX_SIMS = 8;
@@ -214,7 +228,7 @@ export async function findMaxWithdraw(
     const r = await check(ctx, { ...a, amount: probe });
     sims++; last = r;
     if (r.ok) { best = r; lo = probe; if (probe === hi) break; } else {
-      if (r.rpcFailed || r.code === 1036 || r.code === 1028) break; // nothing a smaller amount fixes
+      if (r.rpcFailed || r.code === null || !AMOUNT_DEPENDENT.has(r.code)) break; // only a limit that depends on the amount is worth stepping down for; a lock, a wrong wallet, an old price, no SOL are not
       hi = probe - 1n;
     }
     if (lo >= hi) break;
@@ -259,8 +273,7 @@ export interface WithdrawResult { signature: string; sent: bigint; received: big
  */
 /** the wallet's USDC balance right now (the base for "you receive": a stale one would misstate it) */
 export async function readDestBalance(ctx: AddonsContext, owner: PublicKey): Promise<bigint> {
-  const i = await ctx.conn.getAccountInfo(getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, owner), "confirmed");
-  return i ? tokenAmountOf(i.data) : 0n;
+  return tokenBalanceOf(await ctx.conn.getAccountInfo(getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, owner), "confirmed"));
 }
 
 export async function lpWithdrawFlow(
@@ -273,8 +286,17 @@ export async function lpWithdrawFlow(
   const before = await bal(ctx, dest);
   d.onStatus?.("Checking the withdrawal…");
   const c = await (deps.check ?? checkWithdraw)(ctx, { owner, cfgAddress: a.cfgAddress, src: a.src, amount: a.amount, destBefore: before });
-  if (!c.ok) throw new EngineRefusal(c.code, c.text, `withdraw ${SOURCE_NAME[a.src]}`);
-  const { signature } = await runPlan(d, `Withdrawing ${formatUnits(a.amount, 6, 2)} USDC…`, () => planLpWithdraw(ctx, { owner, cfgAddress: a.cfgAddress, src: a.src, amount: a.amount }));
+  if (!c.ok) throw new WithdrawRefusal(c.code, c.text);
+  let signature: string;
+  try {
+    ({ signature } = await runPlan(d, `Withdrawing ${formatUnits(a.amount, 6, 2)} USDC…`, () => planLpWithdraw(ctx, { owner, cfgAddress: a.cfgAddress, src: a.src, amount: a.amount })));
+  } catch (e) {
+    // a refusal that first shows up at the send (a trader opened after the check, the re-simulation, no SOL) is said in the same plain words as the check
+    if (e instanceof WithdrawRefusal || !(e instanceof EngineRefusal)) throw e;
+    const code = e.code ?? errorCodeOf(e);
+    if (code !== null && LP_WITHDRAW_REFUSAL[code]) throw new WithdrawRefusal(code, plainWithdrawRefusal(code), e);
+    throw new WithdrawRefusal(code, code === null ? `${NEEDS_SOL_OR_REFUSED} Nothing was withdrawn.` : `The network refused the withdrawal (${code}). Nothing was withdrawn.`, e);
+  }
   // the read after a landed send can lag or fail: say "sent" with what is known, never "received 0" and never throw after the money moved
   let after: bigint | null = null;
   for (let i = 0; i < 4; i++) {
@@ -289,7 +311,7 @@ export async function lpWithdrawFlow(
 /** one plain paragraph on whether and why the market liquidity (src 0) is held back right now, and when that ends */
 export function lockLine(st: Pick<LiquidityState, "locked" | "staleRecords" | "recordsOpen" | "status" | "statusName">): string {
   if (st.locked && st.staleRecords) return "Held back: traders' finished positions on this active market still have open records, and one is enough to hold all of the liquidity. No trader has a position now. The records are cleared when someone syncs them (not available in this app yet) or when the market winds down; there is no time limit of its own.";
-  if (st.locked) return "Held back: traders hold open positions on this active market, and any open position holds all of the liquidity, however small. There is no time limit: it frees when they close, or when the market winds down (an old price lets anyone start that). The two settlement accounts are not held back this way.";
+  if (st.locked) return "Held back: traders hold open positions on this active market, and any open position holds all of the liquidity, however small. There is no time limit: it frees when they close and their records are cleared, or when the market winds down (an old price lets anyone start that). A record left behind by a finished position keeps it held until someone clears it, and this app cannot clear records yet. The two settlement accounts are not held back this way.";
   if (st.status !== STATUS.ACTIVE) return `Not held back by open positions: the market is ${st.statusName.toLowerCase()}. The market's own limit on what must stay behind still applies, and the amount below is what the network pays out now.`;
   return "Not held back by open positions. The market's own limit on what must stay behind (cover for the liquidity's own position, if it has one) still applies, and the amount below is what the network pays out now.";
 }

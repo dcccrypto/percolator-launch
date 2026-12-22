@@ -53,9 +53,9 @@ const addCfg = (lpAuth: PublicKey, t0Slot: bigint, o: { market?: PublicKey } = {
   rl.toBuffer().copy(b, 464); rs.toBuffer().copy(b, 504);
   const key = k(); rows.push({ key, owner: P.rc, data: b }); return key;
 };
-const addRecord = (creator: PublicKey, o: { cfg?: PublicKey; verified?: number } = {}) => {
+const addRecord = (creator: PublicKey, o: { cfg?: PublicKey; verified?: number; market?: PublicKey } = {}) => {
   const b = Buffer.alloc(launcher.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); b[5] = o.verified ?? 1;
-  (o.cfg ?? P.launcherCfg).toBuffer().copy(b, 8); W.market.toBuffer().copy(b, 40); creator.toBuffer().copy(b, 72);
+  (o.cfg ?? P.launcherCfg).toBuffer().copy(b, 8); (o.market ?? W.market).toBuffer().copy(b, 40); creator.toBuffer().copy(b, 72);
   rows.push({ key: k(), owner: P.launcher, data: b });
 };
 const byKey = () => new Map(rows.map((r) => [r.key.toBase58(), r]));
@@ -147,5 +147,16 @@ describe("discoverRiskCfg (the Enable trading flow's read) never returns a non-c
     const s = await surveyMarketRiskCfgs(ctx(), W.market);
     expect(s.status).toBe("canonical-with-others");
     expect(s.cfgs.map((c) => c.address.toBase58())).toEqual([good, bad].map((x) => x.toBase58()));
+  });
+});
+
+describe("a closed market does not take the whole list down (ui-lp-withdraw-1222, council r2 F4)", () => {
+  it("the market whose account is gone is left out; the others, and their withdraw panels, are still listed", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const gone = k(); addCfg(P.creator, 2n, { market: gone }); addRecord(P.creator, { market: gone }); // a record and a cfg for a market account that no longer exists
+    const items = await readMarketItems(ctx(), null);
+    expect(items.some((i) => i.address.equals(W.market))).toBe(true);
+    expect(items.some((i) => i.address.equals(gone))).toBe(false);
+    expect(items.find((i) => i.address.equals(W.market))!.riskCfg).not.toBeNull();
   });
 });

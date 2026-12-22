@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** RC LpWithdraw flow (ui-lp-withdraw-1222): the plan's instruction list, the lock predicate, the amount shown comes from the SIMULATION, bounded step-down for "most I can take out", refusals in plain words, no prompt on a refusal. No validator. */
 import { describe, it, expect, vi } from "vitest";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import { companions, STATUS } from "@percolator/lean";
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { EngineRefusal, ENGINE_TX_COMPUTE_UNITS } from "@/lib/engine/send";
@@ -14,7 +14,7 @@ const LPP = k(), RXL = k(), RXS = k();
 const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rxLong: RXL, rxShort: RXS, rcLong: 0n, rcShort: 0n, padBps: 0n, rxHeldL: 0n, rxHeldS: 0n };
 vi.mock("@/lib/engine/addons/views/rc", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/rc")>()), parseOwnedRiskCfg: () => cfg }));
 
-import { readLiquidity, LiquidityUnavailable, MARKET_CLOSED, failedIxIndex, NEEDS_SOL, planLpWithdraw, lpLockedByRecords, checkWithdraw, findMaxWithdraw, lpWithdrawFlow, plainWithdrawRefusal, tokenAmountOf, simulateReceive, MAX_SIMS, LP_WITHDRAW_REFUSAL } from "@/lib/engine/addons/views/lp-withdraw";
+import { WithdrawRefusal, AMOUNT_DEPENDENT, tokenBalanceOf, lockLine, readLiquidity, LiquidityUnavailable, MARKET_CLOSED, failedIxIndex, NEEDS_SOL, planLpWithdraw, lpLockedByRecords, checkWithdraw, findMaxWithdraw, lpWithdrawFlow, plainWithdrawRefusal, tokenAmountOf, simulateReceive, MAX_SIMS, LP_WITHDRAW_REFUSAL } from "@/lib/engine/addons/views/lp-withdraw";
 
 const portfolio = (legs: { market: PublicKey; rawBasis: bigint }[]) => {
   // minimal Portfolio: parsePortfolio is real, so build the real byte layout via the SDK would be heavy: mock parsePortfolio instead
@@ -28,7 +28,7 @@ const tokenData = (amount: bigint) => { const b = Buffer.alloc(165); b.writeBigU
 const sim = vi.fn();
 const ctx = {
   conn: { getAccountInfo: async () => ({ data: Buffer.alloc(8), owner: RC_PROG }), simulateTransaction: (...a: unknown[]) => sim(...a) },
-  lean: { deployment: { programs: { percolator: P }, dex: DEX, quoteMint: MINT }, client: { vaultAccounts: async () => ({ dex: DEX, mint: MINT, vault: VAULT }) }, explainError: () => "program refused it" },
+  lean: { isTransientError: () => false, deployment: { programs: { percolator: P }, dex: DEX, quoteMint: MINT }, client: { vaultAccounts: async () => ({ dex: DEX, mint: MINT, vault: VAULT }) }, explainError: () => "program refused it" },
   dep: { risk: { program: RC_PROG } },
 } as unknown as AddonsContext;
 
@@ -92,8 +92,8 @@ describe("the amount shown is the simulation's, read from the post-state token a
   it("receives = post balance - balance before (not the requested amount, not a model)", async () => {
     book = { legs: [] };
     sim.mockResolvedValueOnce(simOk(1_000_000n + 4_998_999n));
-    const c = await checkWithdraw(ctx, { owner, cfgAddress: CFG, src: 1, amount: 5_000_000n, destBefore: 1_000_000n });
-    expect(c).toMatchObject({ ok: true, receives: 4_998_999n, amount: 5_000_000n });
+    const c = await checkWithdraw(ctx, { owner, cfgAddress: CFG, src: 1, amount: 4_998_999n, destBefore: 1_000_000n });
+    expect(c).toMatchObject({ ok: true, receives: 4_998_999n, amount: 4_998_999n });
     const call = sim.mock.calls.at(-1)!;
     expect(call[1]).toMatchObject({ sigVerify: false, replaceRecentBlockhash: true, accounts: { addresses: [ATA.toBase58()] } });
   });
@@ -204,7 +204,7 @@ describe("council r1 fixes (ui-lp-withdraw-1222)", () => {
     book = { legs: [] };
     const saved = { dex: cfg.dex, percolator: cfg.percolator };
     try {
-      const rd = () => readLiquidity(readCtx([{ data: Buffer.alloc(8), owner: RC_PROG }, { data: Buffer.alloc(8) }]), { market: MKT, cfgAddress: CFG, wallet: owner });
+      const rd = () => readLiquidity(readCtx([{ data: Buffer.alloc(8), owner: RC_PROG }, { data: Buffer.alloc(8), owner: P }]), { market: MKT, cfgAddress: CFG, wallet: owner });
       cfg.dex = k();
       await expect(planLpWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 1n })).rejects.toThrow(/RiskCfg bound to dex/);
       await expect(rd()).rejects.toThrow(/RiskCfg bound to dex/);
@@ -216,7 +216,7 @@ describe("council r1 fixes (ui-lp-withdraw-1222)", () => {
   });
   it("F7: a cfg of another market is refused by the read", async () => {
     const saved = cfg.market;
-    try { cfg.market = k(); await expect(readLiquidity(readCtx([{ data: Buffer.alloc(8), owner: RC_PROG }, { data: Buffer.alloc(8) }]), { market: MKT, cfgAddress: CFG, wallet: owner })).rejects.toThrow(/not bound to this market/); }
+    try { cfg.market = k(); await expect(readLiquidity(readCtx([{ data: Buffer.alloc(8), owner: RC_PROG }, { data: Buffer.alloc(8), owner: P }]), { market: MKT, cfgAddress: CFG, wallet: owner })).rejects.toThrow(/not bound to this market/); }
     finally { cfg.market = saved; }
   });
   it("F5: a closed market (account gone) is named as unsupported, not a raw error", async () => {
@@ -270,5 +270,53 @@ describe("council r1 fixes (ui-lp-withdraw-1222)", () => {
     let m2 = 0;
     const late = await lpWithdrawFlow(mk2(), { cfgAddress: CFG, src: 0, amount: 100n }, { check: check as never, balance: async () => (m2++ < 3 ? 50n : 150n) });
     expect(late).toMatchObject({ received: 100n, before: 50n, after: 150n });
+  });
+});
+
+describe("council r2 fixes (ui-lp-withdraw-1222)", () => {
+  it("r2-F5: a simulated figure that is not exactly what was asked is never shown as the answer (the wallet's balance moved between the two reads)", async () => {
+    book = { legs: [] };
+    sim.mockResolvedValueOnce(simOk(150n)); // balance was 100 when read, 150 after: an outsider paid in 50 while 51 was asked
+    const c = await checkWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 51n, destBefore: 100n });
+    expect(c.ok).toBe(false); expect(c.ok === false && c.text).toMatch(/something moved in your wallet/);
+    sim.mockResolvedValueOnce(simOk(100n + 51n));
+    expect((await checkWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 51n, destBefore: 100n })).ok).toBe(true);
+  });
+  it("r2-F8: the search steps down only for refusals an amount can fix; a stale price (106), no SOL (null) or anything else stops at once", async () => {
+    const refuse = (code: number | null) => vi.fn(async (_c: unknown, a: { amount: bigint }) => ({ ok: false as const, amount: a.amount, code, text: "x", rpcFailed: false }));
+    const base = { owner, cfgAddress: CFG, src: 0 as const, destBefore: 0n };
+    for (const code of [106, 1020, null, 1036, 1028]) expect((await findMaxWithdraw(ctx, { ...base, proposed: 1000n }, { check: refuse(code) as never })).sims).toBe(1);
+    for (const code of [1029, 1037, 107, 108]) expect((await findMaxWithdraw(ctx, { ...base, proposed: 1000n }, { check: refuse(code) as never })).sims).toBe(MAX_SIMS);
+    expect([...AMOUNT_DEPENDENT].sort((a, b) => a - b)).toEqual([107, 108, 1029, 1037]);
+  });
+  it("r2-F2: a refusal that first shows up at the send is said in plain words with its code; no SOL / unknown failure is a sentence, never 'failed'", async () => {
+    book = { legs: [] };
+    const check = vi.fn(async () => ({ ok: true as const, amount: 100n, receives: 100n, unitsConsumed: 1 }));
+    const mk3 = (err: unknown): AddonFlowDeps => ({ ctx, wallet: { publicKey: owner }, sender: vi.fn(async () => { throw err; }), sleep: async () => {} } as unknown as AddonFlowDeps);
+    const run = (err: unknown) => lpWithdrawFlow(mk3(err), { cfgAddress: CFG, src: 0, amount: 100n }, { check: check as never, balance: async () => 50n }).catch((x) => x);
+    const a = await run(new EngineRefusal(1036, "risk.unnamed(1036)", "withdraw market liquidity"));
+    expect(a).toBeInstanceOf(WithdrawRefusal); expect(a.code).toBe(1036); expect(a.message).toBe(plainWithdrawRefusal(1036)); expect(a.message).not.toMatch(/unnamed/);
+    const b = await run(new EngineRefusal(1029, "risk.oiLock", "withdraw market liquidity"));
+    expect(b.message).toBe(plainWithdrawRefusal(1029));
+    const c = await run(new EngineRefusal(null, "x", "withdraw market liquidity"));
+    expect(c.message).toMatch(/little SOL.*Nothing was withdrawn/); expect(c.message).not.toMatch(/failed$/);
+    const d = await run(new Error("User rejected the request")); // a wallet rejection is not ours to reword
+    expect(d).not.toBeInstanceOf(WithdrawRefusal); expect(d.message).toBe("User rejected the request");
+    // the refusal of the check itself has the plain sentence as its message too
+    const e = await lpWithdrawFlow(mk3(null), { cfgAddress: CFG, src: 0, amount: 1n }, { check: vi.fn(async () => ({ ok: false as const, amount: 1n, code: 1036, text: "plain (1036)", rpcFailed: false })) as never, balance: async () => 0n }).catch((x) => x);
+    expect(e.message).toBe("plain (1036)");
+  });
+  it("r2-F7: lamports sent to the wallet's missing USDC address or to a closed market's address do not break the panel's read", async () => {
+    expect(tokenBalanceOf(null)).toBe(0n);
+    expect(tokenBalanceOf({ data: new Uint8Array(0), owner: SystemProgram.programId })).toBe(0n);
+    expect(tokenBalanceOf({ data: new Uint8Array(165), owner: SystemProgram.programId })).toBe(0n);
+    expect(tokenBalanceOf({ data: new Uint8Array(tokenData(7n)), owner: TOKEN_PROGRAM_ID })).toBe(7n);
+    // a market address that only holds lamports (system-owned) is a closed market
+    const e = await readLiquidity(readCtx([{ data: Buffer.alloc(8), owner: RC_PROG }, { data: Buffer.alloc(0), owner: SystemProgram.programId }]), { market: MKT, cfgAddress: CFG, wallet: owner }).catch((x) => x);
+    expect(e).toBeInstanceOf(LiquidityUnavailable);
+  });
+  it("r2-F6: the lock line does not say it frees when traders close without saying leftover records hold it", () => {
+    const t = lockLine({ locked: true, staleRecords: false, recordsOpen: 5n, status: STATUS.ACTIVE, statusName: "Active" });
+    expect(t).toMatch(/close and their records are cleared/); expect(t).toMatch(/record left behind by a finished position keeps it held until someone clears it/); expect(t).toMatch(/cannot clear records yet/);
   });
 });

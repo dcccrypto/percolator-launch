@@ -9,7 +9,7 @@ import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
 import { limitsView, previewOrder, maxOrderQty, type LimitsInput, type LimitsView } from "./limits";
-import { readFundingInput, readLimitsInput, relayCfgHalted, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
+import { readFundingInput, MarketGone, readLimitsInput, relayCfgHalted, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
 
 const { feedRelay: F, riskController: RC, launcher: L } = companions;
 import type { RelayCfg } from "./types";
@@ -156,7 +156,8 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   const out: MarketItem[] = [];
   for (const k of keys) {
     const address = new PublicKey(k);
-    const f = await readFundingInput(ctx, address, relayBy.get(k) ?? null);
+    let f: Awaited<ReturnType<typeof readFundingInput>>;
+    try { f = await readFundingInput(ctx, address, relayBy.get(k) ?? null); } catch (e) { if (e instanceof MarketGone) continue; throw e; } // a closed market is left out; the others are still listed
     const rcAddr = rcBy.get(k) ?? null;
     let lim: LimitsInput | null = null;
     if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr, acct?.address ?? null)).input; } catch { lim = null; } }
