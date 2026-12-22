@@ -108,6 +108,12 @@ describe("the amount shown is the simulation's, read from the post-state token a
     const b = await simulateReceive(ctx, { owner, instructions: [], dest: ATA, destBefore: 0n });
     expect(b.ok).toBe(false);
   });
+  it("a wallet with no SOL gets the plain reason, not a code", async () => {
+    book = { legs: [] };
+    sim.mockResolvedValueOnce({ value: { err: "InsufficientFundsForRent", logs: [], accounts: null } });
+    const c = await checkWithdraw(ctx, { owner, cfgAddress: CFG, src: 0, amount: 1n, destBefore: 0n });
+    expect(c.ok === false && c.text).toMatch(/needs a little SOL/);
+  });
   it("tokenAmountOf reads the SPL amount at byte 64", () => expect(tokenAmountOf(tokenData(77n))).toBe(77n));
 });
 

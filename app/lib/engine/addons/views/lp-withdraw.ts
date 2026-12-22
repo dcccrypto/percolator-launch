@@ -135,6 +135,8 @@ export function plainWithdrawRefusal(code: number | null, fallback?: string): st
   return fallback ? `${fallback}${code !== null ? ` (${code})` : ""}` : code !== null ? `The network refused the withdrawal (code ${code}).` : "The withdrawal could not be checked just now. Try again in a moment.";
 }
 
+export const NEEDS_SOL = "Your wallet needs a little SOL to pay the network fee and to open its USDC account for this withdrawal.";
+
 // ------------------------------------------------------------------ simulation of the real transaction
 export type WithdrawCheck =
   | { ok: true; amount: bigint; receives: bigint; unitsConsumed: number | null }
@@ -146,7 +148,7 @@ export type WithdrawCheck =
  */
 export async function simulateReceive(
   ctx: AddonsContext, a: { owner: PublicKey; instructions: TransactionInstruction[]; dest: PublicKey; destBefore: bigint },
-): Promise<{ ok: true; receives: bigint; unitsConsumed: number | null } | { ok: false; code: number | null; logs: string[]; rpcFailed: boolean }> {
+): Promise<{ ok: true; receives: bigint; unitsConsumed: number | null } | { ok: false; code: number | null; logs: string[]; rpcFailed: boolean; errText?: string }> {
   const list = [ComputeBudgetProgram.requestHeapFrame({ bytes: 131072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: MAX_TX_COMPUTE_UNITS }), ...a.instructions];
   let sim;
   try {
@@ -161,7 +163,7 @@ export async function simulateReceive(
     return { ok: false, code: null, logs: [], rpcFailed: true };
   }
   const v = sim.value;
-  if (v.err) return { ok: false, code: errorCodeOf({ message: JSON.stringify(v.err), logs: v.logs ?? [] }), logs: v.logs ?? [], rpcFailed: false };
+  if (v.err) return { ok: false, code: errorCodeOf({ message: JSON.stringify(v.err), logs: v.logs ?? [] }), logs: v.logs ?? [], rpcFailed: false, errText: JSON.stringify(v.err) };
   const acc = v.accounts?.[0];
   const raw = acc?.data?.[0];
   if (!raw) return { ok: false, code: null, logs: v.logs ?? [], rpcFailed: true }; // no post-state: no amount to show, so no verdict either
@@ -177,6 +179,7 @@ export async function checkWithdraw(ctx: AddonsContext, a: { owner: PublicKey; c
   const r = await simulateReceive(ctx, { owner: a.owner, instructions: plan.instructions, dest, destBefore: a.destBefore });
   if (r.ok) return { ok: true, amount: a.amount, receives: r.receives, unitsConsumed: r.unitsConsumed };
   const fallback = r.code !== null ? ctx.lean.explainError({ message: `custom program error: 0x${r.code.toString(16)}`, logs: r.logs }) : undefined;
+  if (r.code === null && !r.rpcFailed && /InsufficientFunds|AccountNotFound|InsufficientFundsForRent/.test(r.errText ?? "")) return { ok: false, amount: a.amount, code: null, rpcFailed: false, text: NEEDS_SOL };
   return { ok: false, amount: a.amount, code: r.code, rpcFailed: r.rpcFailed, text: r.rpcFailed ? plainWithdrawRefusal(null) : plainWithdrawRefusal(r.code, fallback) };
 }
 
