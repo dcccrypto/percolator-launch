@@ -70,7 +70,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                   {b.pendingPnl > 0n ? <span data-testid={`lpw-pending-${b.src}-${id}`} className="text-[var(--text-muted)]"> (booked profit not yet paid into this account: {usdc(b.pendingPnl)}; it is not part of the balance)</span> : null}
                 </p>
                 <p data-testid={`lpw-lock-${b.src}-${id}`} data-locked={b.src === 0 && st.locked ? "1" : "0"} className="text-[12px] text-[var(--text-secondary)]">
-                  {b.src === 0 ? lockLine(st) : settlementLine(st.stays ? (b.src === 1 ? st.stays.long : st.stays.short) : null)}
+                  {b.src === 0 ? lockLine(st) : settlementLine({ stays: st.stays ? (b.src === 1 ? st.stays.long : st.stays.short) : null, capital: b.capital, flat: b.positions === 0 && b.lockedMm === 0n, closed: st.status === null })}
                 </p>
                 <div className="flex flex-wrap items-end gap-2">
                   <label className="text-[12px]">Amount (USDC)

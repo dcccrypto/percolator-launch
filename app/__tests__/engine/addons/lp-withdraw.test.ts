@@ -245,6 +245,20 @@ describe("refusals in plain words: one table, whichever step refuses; nothing is
     const r = (await press(0, 5n)) as { kind: string; maybeSent: boolean; text: string };
     expect(r).toMatchObject({ kind: "failed", maybeSent: true }); expect(r.text).toMatch(/may still have gone through/);
   });
+  it("the app's own 'confirmation cancelled' abort (lib/tx.ts) may still have landed: maybeSent, never 'nothing was withdrawn'", async () => {
+    sender.mockRejectedValueOnce(new Error("Transaction confirmation cancelled by user. Note: transaction may still land on-chain."));
+    const r = (await press(0, 5n)) as { kind: string; maybeSent: boolean; text: string };
+    expect(r).toMatchObject({ kind: "failed", maybeSent: true }); expect(r.text).not.toMatch(/Nothing was withdrawn/); expect(r.text).toMatch(/may still have gone through/);
+  });
+  it("a wallet that did not say whether it sent (the app's timeout text) is maybeSent", async () => {
+    sender.mockRejectedValueOnce(new Error("Confirmation timeout: your wallet did not say whether this transaction was sent, so it may still land."));
+    expect(await press(0, 5n)).toMatchObject({ kind: "failed", maybeSent: true });
+  });
+  it("a refusal with no program code at the send names the right step (the send, not the test run)", async () => {
+    sender.mockRejectedValueOnce(new EngineRefusal(null, "unknown", "withdraw"));
+    const r = (await press(0, 5n)) as { kind: string; code: number | null; text: string };
+    expect(r).toMatchObject({ kind: "refused", code: null }); expect(r.text).toMatch(/when it was sent/); expect(r.text).not.toMatch(/test run/);
+  });
   it("no SOL at the send is the same sentence as at the test run", async () => {
     sender.mockRejectedValueOnce(new Error("Attempt to debit an account but found no record of a prior credit."));
     expect(await press(0, 5n)).toEqual({ kind: "refused", code: null, text: NO_SOL });

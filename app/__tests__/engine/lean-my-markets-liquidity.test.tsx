@@ -91,6 +91,26 @@ describe("the panel: one row per account, real balance, Full balance only types,
     expect(lock0.getAttribute("data-locked")).toBe("1"); expect(lock0.textContent).toMatch(/Held back.*no time limit/);
     expect(screen.getAllByTestId(/^lpw-lock-1-/)[0].textContent).toMatch(/always keeps at least 0\.001001 USDC/);
   });
+  it("a settlement account holding no more than it keeps: says nothing more can leave, not 'take a little less'", async () => {
+    books.value = [{ src: 0, capital: 1000n * U }, { src: 1, capital: 1001n }, { src: 2, capital: 5n * U }];
+    state.items = [item(tr(1000n * U, 1001n, 5n * U))];
+    render(<LeanMyMarkets />);
+    const t = (await screen.findAllByTestId(/^lpw-lock-1-/))[0].textContent!;
+    expect(t).toMatch(/holds no more than the 0\.001001 USDC it keeps/); expect(t).toMatch(/nothing more can leave/); expect(t).not.toMatch(/take a little less/);
+  });
+  it("a settlement account with positions or margin held: no 'always keeps at least' figure (the network decides)", async () => {
+    books.value = [{ src: 0, capital: 1000n * U }, { src: 1, capital: 5n * U, positions: 1 }, { src: 2, capital: 5n * U, lockedMm: 3n * U }];
+    state.items = [item(tr(1000n * U, 5n * U, 5n * U))];
+    render(<LeanMyMarkets />);
+    for (const n of [1, 2]) { const t = (await screen.findAllByTestId(new RegExp(`^lpw-lock-${n}-`)))[0].textContent!; expect(t).toMatch(/may keep an amount back/); expect(t).not.toMatch(/always keeps at least/); expect(t).toMatch(/test run shows it/); }
+  });
+  it("a market that cannot be found: the settlement rows say the test run decides, not 'the full balance is refused'", async () => {
+    Object.assign(stState, { status: null, statusName: "not found", stays: null });
+    state.items = [item(tr(1000n * U, 5n * U, 5n * U))];
+    render(<LeanMyMarkets />);
+    const t = (await screen.findAllByTestId(/^lpw-lock-1-/))[0].textContent!;
+    expect(t).toMatch(/cannot be found on the network/); expect(t).toMatch(/test run shows it/); expect(t).not.toMatch(/refused|take a little less/);
+  });
   it("booked profit on the LP account is named as not part of the balance", async () => {
     books.value = [{ src: 0, capital: 1000n * U, pendingPnl: 200n * U }];
     state.items = [item(tr(1000n * U, 5n * U, 5n * U))];
