@@ -9,7 +9,7 @@ import { stageLine } from "@/lib/engine/addons/views/enable";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
-import { useLeanApp, useLeanMarkets } from "../LeanAppProvider";
+import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { StatusBadge, isCreator, openInterestNotional, useOrderedMarkets } from "../shared";
 import { ActionStatus, ConnectPrompt, DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, price, shortKey, usd } from "../ui";
 
@@ -49,6 +49,8 @@ export default function LeanMyMarkets() {
   const w = useWalletCompat();
   const m = useOrderedMarkets();
   const lm = useLeanMarkets();
+  const accountBusy = useLeanAccount().actions.busy !== null;
+  const busy = lm.busy !== null || accountBusy;
   const [showEnded, setShowEnded] = useState(false);
   const wallet = w.publicKey ?? null;
   const mine = m.ordered.filter((it) => isCreator(it, wallet));
@@ -74,7 +76,7 @@ export default function LeanMyMarkets() {
             ) : m.items ? (
               <div data-testid="lean-my-markets-list" className="flex flex-col gap-3">
                 {active.length === 0 ? <Notice testid="lean-my-markets-none-active">None of your markets is active.</Notice> : null}
-                {active.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={lm.busy !== null} wallet={wallet} onEnable={onEnable} />)}
+                {active.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} onEnable={onEnable} />)}
               </div>
             ) : null}
             {ended.length > 0 ? (
@@ -83,7 +85,7 @@ export default function LeanMyMarkets() {
                   className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)] hover:text-[var(--text)]">
                   {showEnded ? "Hide" : "Show"} ended markets ({ended.length})
                 </button>
-                {showEnded ? <div className="mt-3 flex flex-col gap-3">{ended.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={lm.busy !== null} wallet={wallet} />)}</div> : null}
+                {showEnded ? <div className="mt-3 flex flex-col gap-3">{ended.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} />)}</div> : null}
               </div>
             ) : null}
           </>

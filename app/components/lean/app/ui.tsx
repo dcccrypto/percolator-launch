@@ -121,4 +121,4 @@ export function ago(iso: string | undefined | null): string {
 
 /** shown by every Lean page while the deployment manifest loads or when it fails */
 export const DeploymentGate: FC<{ error: string | null; ready: boolean; children: ReactNode }> = ({ error, ready, children }) =>
-  error ? <Notice tone="error" testid="lean-unavailable">{friendlyRpcError(error)} Reload the page in a moment.</Notice> : !ready ? <div data-testid="lean-loading" className="h-40 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" /> : <>{children}</>;
+  error ? <Notice tone="error" testid="lean-unavailable">{friendlyRpcError(error)} It retries on its own.</Notice> : !ready ? <div data-testid="lean-loading" className="h-40 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" /> : <>{children}</>;

@@ -29,16 +29,28 @@ export function useLeanConnection(): Connection {
   }, [shared]);
 }
 
+/** retry delay after the n-th failed adapter load (n from 1): 3 s, 6 s, 12 s, then every 30 s */
+export const adapterRetryMs = (n: number): number => Math.min(3000 * 2 ** (n - 1), 30_000);
+
 export function useLeanAdapter(manifest?: unknown): { adapter: EngineAdapter | null; info: EngineInfo | null; error: string | null; connection: Connection } {
   const connection = useLeanConnection();
   const [state, setState] = useState<{ adapter: EngineAdapter | null; info: EngineInfo | null; error: string | null }>({ adapter: null, info: null, error: null });
   useEffect(() => {
     if (getEngineKind() !== "lean") { setState({ adapter: null, info: null, error: "The Lean engine is not enabled on this build." }); return; }
     let live = true;
-    createEngineAdapter(connection, manifest)
+    let fails = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // A failed load is usually the free RPC's rate limit: keep the error on screen and try again on our own (a later success clears it),
+    // instead of leaving the page dead until the user reloads.
+    const load = () => createEngineAdapter(connection, manifest)
       .then(async (adapter) => { const info = await adapter.info(); if (live) setState({ adapter, info, error: null }); })
-      .catch((e) => { if (live) setState({ adapter: null, info: null, error: e instanceof Error ? e.message : String(e) }); });
-    return () => { live = false; };
+      .catch((e) => {
+        if (!live) return;
+        setState({ adapter: null, info: null, error: e instanceof Error ? e.message : String(e) });
+        timer = setTimeout(load, adapterRetryMs(++fails));
+      });
+    void load();
+    return () => { live = false; if (timer) clearTimeout(timer); };
   }, [connection, manifest]);
   return { ...state, connection };
 }

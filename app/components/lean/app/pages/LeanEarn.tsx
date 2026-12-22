@@ -14,7 +14,7 @@ import { EarnTranchePanel } from "@/components/lean/addons/EarnTranchePanel";
 import { BufferTranchePanel } from "@/components/lean/addons/BufferTranchePanel";
 import { reviewFor } from "@/lib/engine/addons/review-status";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
-import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
+import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { useOrderedMarkets } from "../shared";
 import { ActionStatus, ConnectPrompt, DeploymentGate, Notice, PageShell, Panel, Stat, StatGrid, inputCls, price, shortKey, usd } from "../ui";
 
@@ -45,11 +45,12 @@ const waitText = (slots: bigint) => `${Math.max(1, Math.ceil((Number(slots) * 0.
 /** the PercolatorVault LP vault (the old lean-vault section) */
 const LpVault: FC = () => {
   const a = useLeanAccount();
+  const marketsBusy = useLeanMarkets().busy !== null;
   const v = a.vault;
   const [text, setText] = useState("");
   const dec = a.quoteDecimals;
   const amount = parseUnits(text, dec);
-  const busy = a.actions.busy !== null;
+  const busy = a.actions.busy !== null || marketsBusy;
   const r = v?.receipt ?? null;
   if (!v) return null;
   return (
