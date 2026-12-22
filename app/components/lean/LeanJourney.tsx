@@ -186,7 +186,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
                 <button data-testid="lean-lp-request" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.shares === 0n || data.vault.receipt.pendingWithdrawShares > 0n} onClick={() => act.vaultRequestWithdraw()}>Request withdrawal</button>
                 <button data-testid="lean-lp-withdraw" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.pendingWithdrawShares === 0n} onClick={() => act.vaultWithdraw()}>Withdraw</button>
               </div>
-              <p className="mt-2 text-[12px] text-[var(--text-muted)]">Withdrawals are queued first and can be completed after about {Math.max(1, Math.ceil(Number(data.vault.withdrawDelaySlots) * 0.4 / 60))} min.</p>
+              <p className="mt-2 text-[12px] text-[var(--text-muted)]">Withdrawals are queued first and can be completed after about {Math.max(1, Math.ceil(Number(data.vault.withdrawDelaySlots) * 0.4 / 60))} min. A withdrawal request you leave open does not expire: you can complete it any time after the wait.</p>
             </section>
           )}
 

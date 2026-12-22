@@ -19,8 +19,8 @@ const Row: FC<{ v: StakeView; busy: boolean; connected: boolean; s: ReturnType<t
   const amount = parseUnits(text, 6), sym = v.market.symbol, u = v.user;
   return (
     <section data-testid={`stake-${sym}`} className={box}>
-      <h3 className="text-[15px] font-semibold">{sym} first-loss pool</h3>
-      <p className="mb-2 text-[12px] text-[var(--text-muted)]">Your stake absorbs {sym} bad debt before anyone else&apos;s money. Unstaking takes two steps with a waiting time of {wait(v.market.delaySlots)}.</p>
+      <h3 className="text-[15px] font-semibold">{sym} buffer pool</h3>
+      <p data-testid={`stake-note-${sym}`} className="mb-2 text-[12px] text-[var(--text-muted)]">This stake sits in the pool that is used first when {sym} has bad debt, but it is not protected: you can ask to unstake and, once the wait is over, complete it at any time, including before a loss, and the stakers still in the pool then take that loss. Unstaking takes two steps with a waiting time of {wait(v.market.delaySlots)}.</p>
       <dl className="mb-3 grid grid-cols-2 gap-1 text-[13px]">
         <dt>Total staked</dt><dd data-testid={`stake-total-${sym}`}>{usd(v.buffer)}</dd>
         <dt>Your stake</dt><dd data-testid={`stake-mine-${sym}`}>{usd(u?.cash)}</dd>

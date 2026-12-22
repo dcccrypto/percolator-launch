@@ -72,6 +72,7 @@ const LpVault: FC = () => {
             <Button data-testid="lean-lp-request" size="sm" disabled={busy || !r || r.shares === 0n || r.pendingWithdrawShares > 0n} onClick={() => void a.actions.vaultRequestWithdraw()}>Request withdrawal</Button>
             <Button data-testid="lean-lp-withdraw" size="sm" disabled={busy || !r || r.pendingWithdrawShares === 0n} onClick={() => void a.actions.vaultWithdraw()}>Withdraw</Button>
           </div>
+          <p data-testid="lean-earn-vault-request-note" className="text-[12px] text-[var(--text-muted)]">A withdrawal request you leave open does not expire: you can complete it any time after the wait.</p>
           <ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-earn-vault-status" />
         </div>
       )}

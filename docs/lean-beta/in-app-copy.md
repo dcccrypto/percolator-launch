@@ -27,7 +27,7 @@ Wording rules: plain words, no unexplained terms, no number the docs do not back
 | T8 | Liquidation tooltip | If your equity on a position falls below its maintenance margin ({mm}), it can be liquidated. Your other markets' locked margin is not touched. | trader §5 |
 | T9 | Liquidation fee tooltip | At most {liqFee}% of the position. Paid from your free collateral first, then that position's locked margin. | trader §5 |
 | T10 | Stale-price banner (opens) | The price is older than this market allows. Opening is paused. Some closes still work; if yours is refused, wind-down is the way out. | trader §7 |
-| T11 | Wind-down banner | This market is winding down. You cannot open. Anyone can close positions one by one after the exit window. | trader §7 |
+| T11 | Wind-down banner | This market is winding down. You cannot open. Anyone can close positions one by one now; there is no waiting period. | trader §7 |
 | T12 | Withdraw tooltip | You can take out any amount that leaves your account above initial margin, if none of your positions is bankrupt. | trader §2 |
 | T13 | Refusal 107 (existing; add a second line when the order is a close) | margin: close a little less or add collateral. (Close: the pool may lack capital to take your position; wait, trade peer to peer, or use wind-down.) | trader §2 |
 | T14 | Refusal 1024 (existing, keep) | the market has no room left on this side right now: try a smaller size | trader §2 |
