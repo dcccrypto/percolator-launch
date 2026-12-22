@@ -83,8 +83,23 @@ export async function readCard(ctx: AddonsContext, address: PublicKey, owner: Pu
 /** Every tranche of the program, each verified; a tranche that fails is returned as not verified. */
 export async function readCards(ctx: AddonsContext, owner: PublicKey | null, reads: BtReads = sdkReads): Promise<BtCard[]> {
   const cfgs = await listCfgs(ctx.conn, btProgram(ctx));
-  return Promise.all(cfgs.map((a) => readCard(ctx, a, owner, reads)));
+  // at most READ_CONCURRENCY cards at a time: all of them at once is a burst the free RPC answers with 429 for every card
+  return mapLimit(cfgs, READ_CONCURRENCY, (a) => readCard(ctx, a, owner, reads));
 }
+
+/** fn over items with at most `limit` calls in flight; results in input order */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i]); } };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  return out;
+}
+
+export const READ_CONCURRENCY = 3;
+
+/** a card that failed to read (RPC busy), as opposed to one that was read and refused: it is read again soon */
+export const isUnreadCard = (c: BtCard): boolean => !(c.view && c.quote) && c.problems.some((p) => /^could not be (verified|read)/.test(p));
 
 /** Plain-words reason for each way the SDK's quote refuses a deposit (null = the quote accepts it). */
 export function refusalText(r: MintRefusal, depositsBlocked = false): string | null {

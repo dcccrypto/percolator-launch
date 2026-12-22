@@ -11,7 +11,7 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useBufferTranches, type BufferTrancheData } from "@/hooks/lean/addons/useBufferTranches";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { slotsToText } from "@percolator/lean";
-import { bt, refusalText, type BtCard, type ReceiptRow } from "@/lib/engine/addons/btranche/tranche";
+import { bt, isUnreadCard, refusalText, type BtCard, type ReceiptRow } from "@/lib/engine/addons/btranche/tranche";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
@@ -47,7 +47,7 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean }> = 
         Your deposit joins this market&apos;s loss buffer. When Core charges a loss to the buffer, the creator&apos;s share is used first, then yours. That is the order only: you can still lose money. Read the terms below before you deposit.
       </p>
       <h4 className="text-[13px] font-semibold">Terms of this buffer</h4>
-      <ul data-testid={`bt-disclosure-${a}`} className="mb-3 list-disc pl-5 text-[12px]">
+      <ul data-testid={`bt-disclosure-${a}`} className="mb-3 max-h-56 list-disc overflow-y-auto rounded-sm border border-[var(--border)] py-2 pl-7 pr-3 text-[12px]">
         {q.disclosure.map((line, i) => <li key={i} data-testid={`bt-disclosure-line-${a}-${i}`}>{line}</li>)}
       </ul>
       <div className="flex flex-col gap-2">
@@ -97,7 +97,7 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
   if (data.error && !data.cards) return <div data-testid="bt-unavailable" className={box}>{data.error}</div>;
   if (!data.cards) return <div data-testid="bt-loading" className={box}>Loading buffers…</div>;
   // a read that failed (busy public RPC) is not "another deployment": say so, the hook reads again on its next poll
-  const unread = (c: (typeof data.cards)[number]) => !(c.view && c.quote) && c.problems.some((p) => /^could not be (verified|read)/.test(p));
+  const unread = isUnreadCard;
   const verified = data.cards.filter((c) => c.view && c.quote), pending = data.cards.filter(unread), other = data.cards.filter((c) => !(c.view && c.quote) && !unread(c)); // "Not verified": other deployments, hidden behind one toggle
   return (
     <div data-testid="bt-panel" className="flex flex-col gap-3">
