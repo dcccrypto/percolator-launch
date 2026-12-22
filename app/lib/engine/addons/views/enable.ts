@@ -37,7 +37,7 @@ export const DEFAULT_LP_DEPOSIT = 1_000_000_000n;
  * The PR that ships the withdraw flow sets this to false.
  */
 export const LP_DEPOSIT_PAUSED = true;
-export const LP_DEPOSIT_PAUSED_LINE = "Enabling trading is paused: it needs you to add liquidity, and this app cannot take liquidity back out yet. Liquidity you already added is still yours: only your wallet, the market's LP authority, can withdraw it, and the app cannot do that for you yet.";
+export const LP_DEPOSIT_PAUSED_LINE = "Enabling trading is paused because it adds liquidity and this app cannot take liquidity back out yet; liquidity already added stays on chain under the market's LP authority (the creator's wallet unless set otherwise), and only that wallet can withdraw it, which this app cannot do for it yet.";
 
 export interface MarketMargins { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint }
 export interface EnableChoices { spreadBps?: bigint; maxLevX100?: bigint }

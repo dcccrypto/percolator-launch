@@ -41,7 +41,7 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
   return (
     <div data-testid={`enable-${id}`} data-stage={t.stage} className="mt-3 rounded-sm border border-[var(--border)] p-3">
       <p data-testid={`enable-state-${id}`} className="text-[13px] font-medium">{stageLine(t)}</p>
-      {!isCreator && <p data-testid={`enable-creator-only-${id}`} className="text-[12px] text-[var(--text-muted)]">Only the creator of this market can enable trading on it. Until then nobody can open a position here.</p>}
+      {!isCreator && <p data-testid={`enable-creator-only-${id}`} className="text-[12px] text-[var(--text-muted)]">Only the creator of this market can enable trading on it{LP_DEPOSIT_PAUSED ? ", and that is paused for now" : ""}. Until then nobody can open a position here.</p>}
       {isCreator && LP_DEPOSIT_PAUSED && <p data-testid={`enable-paused-${id}`} className="mt-2 text-[12px] text-[var(--text-muted)]">{LP_DEPOSIT_PAUSED_LINE}</p>}
       {isCreator && m && !LP_DEPOSIT_PAUSED && (
         <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">

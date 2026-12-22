@@ -1,0 +1,53 @@
+// @vitest-environment happy-dom
+/** ui-lp-withdraw-1222: the pause line reaches the pages a depositor or a visitor reads: /my-markets (only when a market already holds liquidity), /earn market liquidity. */
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, screen, cleanup } from "@testing-library/react";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import { tradingStateOf, RX_DEPOSIT, LP_DEPOSIT_PAUSED_LINE } from "@/lib/engine/addons/views/enable";
+import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+import type { RelayCfg } from "@/lib/engine/addons/views/types";
+import { fixtureLimits } from "./addons/limits-fixture";
+
+const U = 1_000_000n;
+const me = Keypair.generate().publicKey;
+const state: { items: MarketItem[] } = { items: [] };
+vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/my-markets" }));
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
+vi.mock("@/components/lean/app/LeanAppProvider", () => ({
+  useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: { earnTranches: false, bufferTranche: false, longTailVaultListed: false }, ctx: null, error: null } }),
+  useLeanMarkets: () => ({ items: state.items, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
+  useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null }),
+}));
+
+import LeanMyMarkets from "@/components/lean/app/pages/LeanMyMarkets";
+import LeanEarn from "@/components/lean/app/pages/LeanEarn";
+
+const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 100n << 16n | 100n << 32n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: PREM_ZERO };
+const relay = { mode: 1, version: 3, fundCarry: 0n, carrySign: 0, halt: 0, multBps: 10_000n, minFundDt: 0n, cumFundE6: 0n, crankCount: 0n, lastPushSlot: 0n } as unknown as RelayCfg;
+const ready = tradingStateOf({ cfg: { rxLong: Keypair.generate().publicKey, rxShort: Keypair.generate().publicKey, lpAuth: me }, lpEquity: 1000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } });
+const unset = tradingStateOf({ cfg: null, lpEquity: 0n, rx: null });
+const item = (trading: MarketItem["trading"]): MarketItem => ({
+  address: new PublicKey("11111111111111111111111111111112"), label: "M", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: PublicKey.default, limits: null, limitsInput: fixtureLimits,
+  riskCfg: null, position: null, nowSlot: 300n, creator: me, trading, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n },
+});
+afterEach(cleanup);
+
+describe("pause line on the pages", () => {
+  it("/my-markets: shown when a market of this wallet already holds liquidity", () => {
+    state.items = [item(ready)];
+    render(<LeanMyMarkets />);
+    expect(screen.getByTestId("lean-my-markets-lp-paused").textContent).toContain(LP_DEPOSIT_PAUSED_LINE);
+  });
+  it("/my-markets: not duplicated for a market with nothing deposited (its own box carries the line)", () => {
+    state.items = [item(unset)];
+    render(<LeanMyMarkets />);
+    expect(screen.queryByTestId("lean-my-markets-lp-paused")).toBeNull();
+    expect(screen.getAllByTestId(/^enable-paused-/).length).toBe(1);
+  });
+  it("/earn: the market liquidity section carries the line", () => {
+    state.items = [];
+    render(<LeanEarn />);
+    expect(screen.getByTestId("lean-earn-liquidity-paused").textContent).toBe(LP_DEPOSIT_PAUSED_LINE);
+  });
+});
