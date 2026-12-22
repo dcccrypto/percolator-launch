@@ -11,10 +11,10 @@ import { invalidateReads } from "./poll";
 /** Lean transactions are heavier than the wrapper's (per-leg RefreshLeg + CPI to the matcher): same ceiling the SDK uses. */
 export const ENGINE_TX_COMPUTE_UNITS = 1_000_000;
 
-export async function sendPlan(a: { connection: Connection; wallet: WalletLike; plan: EnginePlan; computeUnits?: number }): Promise<string> {
+export async function sendPlan(a: { connection: Connection; wallet: WalletLike; plan: EnginePlan; computeUnits?: number; /** extra send attempts after a failed one (sendTx re-signs on a blockhash expiry); a flow that must prompt once passes 0 */ maxRetries?: number }): Promise<string> {
   invalidateReads(); // a read shared with the polls must never be older than the user's own send
   try {
-    return await sendTx({ connection: a.connection, wallet: a.wallet, instructions: a.plan.instructions, signers: a.plan.signers, computeUnits: a.computeUnits ?? ENGINE_TX_COMPUTE_UNITS });
+    return await sendTx({ connection: a.connection, wallet: a.wallet, instructions: a.plan.instructions, signers: a.plan.signers, computeUnits: a.computeUnits ?? ENGINE_TX_COMPUTE_UNITS, ...(a.maxRetries !== undefined ? { maxRetries: a.maxRetries } : {}) });
   } finally { invalidateReads(); }
 }
 

@@ -340,3 +340,5 @@ export function useMarketNames(): (address: string) => string {
 }
 
 export const isCreator = (it: MarketItem, w: PublicKey | null): boolean => !!w && !!it.creator && it.creator.equals(w);
+/** the wallet can withdraw from this market's liquidity accounts (it is the selected cfg's liquidity authority) */
+export const isLpAuth = (it: MarketItem, w: PublicKey | null): boolean => { const a = it.lpAuth ?? it.trading?.lpAuth ?? null; return !!w && !!a && a.equals(w); };

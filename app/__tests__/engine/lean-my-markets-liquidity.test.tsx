@@ -25,7 +25,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 vi.mock("@/lib/engine/addons/views/read", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/read")>()), closedMarketsOf: () => state.closed }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({
   ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()),
-  readLiquidity: async () => ({ ...stState, recordsOpen: stState.locked ? 1n : 0n, books: books.value.map((b) => ({ address: PublicKey.default, lockedMm: 0n, positions: 0, pendingPnl: 0n, legMarkets: [], ...b })), destExists: true, destBalance: 0n }),
+  readLiquidity: async () => ({ ...stState, recordsOpen: stState.locked ? 1n : 0n, cfg: { rxHeldL: 0n, rxHeldS: 0n }, books: books.value.map((b) => ({ address: PublicKey.default, lockedMm: 0n, positions: 0, pendingPnl: 0n, legMarkets: [], ...b })), destExists: true, destBalance: 0n }),
 }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: { earnTranches: false, bufferTranche: false, longTailVaultListed: false }, ctx: {}, error: null } }),

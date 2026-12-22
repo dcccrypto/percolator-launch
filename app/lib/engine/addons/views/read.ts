@@ -26,6 +26,8 @@ export interface MarketItem {
   limitsInput: LimitsInput | null;
   /** the risk cfg this market trades on: the creator's on a launcher market, never another party's (see riskCfgWarning); null = none usable */
   riskCfg: PublicKey | null;
+  /** who can withdraw from that cfg's accounts (its liquidity authority), whatever the launcher's verified flag says: that flag only decides what is offered to others for trading */
+  lpAuth?: PublicKey | null;
   /** plain sentence when another party also created a risk controller for this market (or only others did); null otherwise */
   riskCfgWarning?: string | null;
   /** the cfgs that are NOT used, with the reason */
@@ -190,7 +192,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     out.push({
       address, label: sym ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted: relayCfgHalted(relayBy.get(k)?.cfg ?? null, address),
-      limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr,
+      limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: surveys.get(k)?.selected?.cfg.lpAuth ?? null,
       riskCfgWarning: surveys.get(k)?.warning ?? null,
       riskCfgOthers: (surveys.get(k)?.nonCanonical ?? []).map((c) => ({ address: c.address, lpAuth: c.cfg.lpAuth, reason: c.reason })),
       position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, margins, coreState, status: f.market.status,

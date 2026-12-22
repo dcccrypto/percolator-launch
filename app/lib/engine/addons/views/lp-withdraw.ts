@@ -13,16 +13,16 @@
  *   - src 1 / 2: the receiver gate (1037): the account keeps `bookReq(RX_ATOMS) + rxHeld` = about minMm + a fee atom (`settlementStays`).
  */
 import { ComputeBudgetProgram, PublicKey, SystemProgram, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
-import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { STATUS, parseMarket, parsePortfolio, refreshLeg, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
-import { runPlan, EngineRefusal } from "../context";
-import { errorCodeOf, ENGINE_TX_COMPUTE_UNITS } from "../../send";
-import { atomicSendMayHaveBroadcast, isNotBroadcast } from "@/lib/tx";
+import { errorCodeOf, sendPlan, ENGINE_TX_COMPUTE_UNITS } from "../../send";
+import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, markNotBroadcast, type WalletLike } from "@/lib/tx";
+import { isUserRejection } from "@/lib/tx-v1/wallet-raw-signer";
 import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
 import { formatUnits } from "../../units";
-import { friendlyRpcError } from "../../friendly-error";
+import { friendlyRpcError, RATE_LIMITED_TEXT } from "../../friendly-error";
 import { parseOwnedRiskCfg } from "./rc";
 
 const { riskController: RC } = companions;
@@ -130,11 +130,19 @@ export async function planLpWithdraw(ctx: AddonsContext, a: { owner: PublicKey; 
 }
 
 // ------------------------------------------------------------------ refusals in plain words: ONE table
-export interface RefusalFacts { closed: boolean; /** what the settlement account keeps back, when known */ stays: bigint | null }
-const keeps = (f: RefusalFacts) => (f.stays !== null ? ` (at least ${usdc(f.stays)} for this market)` : "");
-/** program code -> what to tell the person. Nothing was sent when one of these shows. */
+export interface RefusalFacts {
+  closed: boolean;
+  /** what the settlement account keeps back, when known (includes `held`) */
+  stays: bigint | null;
+  /** what holders of positions topped up into this settlement account (cfg rxHeld): it never leaves */
+  held: bigint;
+}
+const keeps = (f: RefusalFacts) =>
+  f.stays !== null ? ` (at least ${usdc(f.stays)} for this market${f.held > 0n ? `, of which ${usdc(f.held)} is topped up by the people holding positions here` : ""})`
+  : f.held > 0n ? ` (the risk controller records ${usdc(f.held)} as topped up by the people holding positions here)` : "";
+/** program code -> what to tell the person. Nothing was withdrawn when one of these shows. */
 export const REFUSALS: Record<number, (f: RefusalFacts) => string> = {
-  1036: () => "This market liquidity is held back while anyone holds an open position on this active market, however small, and while records of finished positions are still open. There is no time limit: it frees when they close and the records are cleared, or when the market winds down (an old price lets anyone start that). The settlement accounts are not held back this way.",
+  1036: () => "This market liquidity is held back while anyone holds an open position on this active market, however small, and while records of finished positions are still open. There is no time limit: it frees when they have closed and the records are cleared. The settlement accounts are not held back this way.",
   1029: () => "The market has to keep part of its liquidity as cover for the positions it has open, so that much cannot leave. Try a smaller amount, or wait until positions close.",
   1037: (f) => `A settlement account has to keep enough to settle the positions that depend on it${keeps(f)}, so the full balance cannot leave. Try a smaller amount.`,
   1028: () => "Only the wallet that is this market's liquidity authority can withdraw this money.",
@@ -147,22 +155,108 @@ export const REFUSALS: Record<number, (f: RefusalFacts) => string> = {
 };
 export const NO_SOL = "Your wallet's USDC account could not be opened or used for this withdrawal. Usually the wallet needs a little more SOL for the network fee and the account's deposit; if it has SOL, check that the USDC account is still yours. Nothing was withdrawn.";
 export const NETWORK_DOWN = "The network did not answer the test run just now, so nothing was sent. Try again in a moment.";
+const BUSY = "The network is busy right now (the public RPC is rate limited). This is not caused by anything you did. Wait a moment and press Withdraw again.";
 export const refusalText = (code: number | null, f: RefusalFacts, fallback?: string): string =>
   code !== null && REFUSALS[code] ? `${REFUSALS[code](f)} (${code})` : code !== null ? `The network refused the withdrawal${fallback ? `: ${fallback}` : ""} (code ${code}). Nothing was withdrawn.` : NETWORK_DOWN;
 
-/** index of the create-token-account instruction in the simulated list (heap frame, CU limit, then this): its failure means the wallet cannot pay for the account or the fee */
-export const ATA_IX = 2;
-export function failedIxIndex(errText: string | undefined): number | null {
-  try { const e = JSON.parse(errText ?? "null"); return e && Array.isArray(e.InstructionError) && typeof e.InstructionError[0] === "number" ? e.InstructionError[0] : null; } catch { return null; }
+// ------------------------------------------------------------------ ONE mapper: what stopped the press, in words, for the read, the test run and the send
+/** the compute-budget lines in front of the plan: the test run puts 2 (heap frame, limit); sendTx puts 3 (heap frame, limit, price) */
+const PREFIX_AT_TEST = 2, PREFIX_AT_SEND = 3;
+const NO_SOL_TEXT = /InsufficientFunds|AccountNotFound|InsufficientFundsForRent|insufficient (funds|lamports)|no record of a prior credit|Insufficient SOL/i;
+/** every message in an error and its causes, as one string */
+function allText(e: unknown): string {
+  const out: string[] = [];
+  for (let o: unknown = e, i = 0; o !== undefined && o !== null && i < 6; i++, o = (o as { cause?: unknown })?.cause) {
+    if (typeof o === "object") { const x = o as { message?: unknown; logs?: unknown }; if (typeof x.message === "string") out.push(x.message); if (Array.isArray(x.logs)) out.push(...x.logs.map(String)); } else out.push(String(o));
+  }
+  return out.join("\n");
 }
-const NO_SOL_TEXT = /InsufficientFunds|AccountNotFound|InsufficientFundsForRent|insufficient (funds|lamports)|no record of a prior credit/i;
+/** the instruction index of an InstructionError in an error text, or null */
+export function failedIxIndex(text: string | undefined): number | null {
+  const m = /InstructionError\D{0,12}(\d+)/.exec(text ?? "");
+  return m ? Number(m[1]) : null;
+}
+/** the program of the instruction that failed (the plan's list, behind `prefix` compute-budget lines), or null when it cannot be told */
+function failedProgram(text: string, plan: EnginePlan | null, prefix: number): PublicKey | null {
+  const i = failedIxIndex(text);
+  return i !== null && plan && plan.instructions[i - prefix] ? plan.instructions[i - prefix].programId : null;
+}
+const isWalletAccountProgram = (p: PublicKey | null) => !!p && (p.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || p.equals(TOKEN_PROGRAM_ID) || p.equals(SystemProgram.programId));
+
+/** what the wallet was asked, recorded by `guardWallet` */
+export interface WalletRecord { asked: number; signThrew: boolean }
+/** the same wallet, counted: it is asked ONCE per press; a second ask is refused before it reaches the wallet (one press, one prompt) */
+export function guardWallet(w: WalletLike): { wallet: WalletLike; rec: WalletRecord } {
+  const rec: WalletRecord = { asked: 0, signThrew: false };
+  const wrap = <F extends (...a: never[]) => Promise<unknown>>(f: F | undefined) => f && (async (...a: Parameters<F>) => {
+    if (rec.asked > 0) throw markNotBroadcast(new Error("Your wallet was already asked about this withdrawal. Press Withdraw again to ask again."));
+    rec.asked++;
+    try { return await f.apply(w, a); } catch (e) { rec.signThrew = true; throw e; }
+  });
+  const wallet = new Proxy(w, { get: (t, k) => (k === "signTransaction" || k === "signAndSendTransaction" ? wrap(t[k] as never) : (() => { const v = Reflect.get(t, k); return typeof v === "function" ? v.bind(t) : v; })()) });
+  return { wallet, rec };
+}
+
+type Failure =
+  | { at: "read"; err: unknown }
+  | { at: "test"; rpcFailed: boolean; code: number | null; logs: string[]; errText?: string; plan: EnginePlan | null }
+  | { at: "send"; err: unknown; plan: EnginePlan; rec: WalletRecord };
+
+/** an error that PROVES the transaction never left (no wallet prompt yet, the wallet's own refusal, a node/proxy refusal): the app's own classifiers, along the cause chain */
+function provablyNotSent(e: unknown, rec: WalletRecord): boolean {
+  if (rec.asked === 0) return true;
+  const msg = allText(e);
+  if (/may still land|did not say whether|confirmation timeout/i.test(msg)) return false;
+  if (isNotBroadcast(e) || rec.signThrew && !/signAndSend/i.test(msg)) return true;
+  for (let o: unknown = e, i = 0; o instanceof Error && i < 5; i++, o = (o as { cause?: unknown }).cause) {
+    if (isNotBroadcast(o) || !sendMayHaveBroadcast(o) || !atomicSendMayHaveBroadcast(o)) return true;
+  }
+  return false;
+}
+
+/**
+ * ONE mapper for every way a press can stop. Returns the outcome shown. Order: a program code (the table, by the program that raised it), the wallet's own USDC account or fee
+ * (no SOL), then the step: read / test run / send. `maybeSent` is true only when the send may have been broadcast; every other text says nothing was withdrawn (or sent).
+ */
+export function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<AddonsContext, "lean">): PressOutcome {
+  if (f.at === "read") return { kind: "refused", code: null, text: `${friendlyRpcError(f.err)} Nothing was sent.` };
+  const text = f.at === "test" ? `${f.errText ?? ""}\n${f.logs.join("\n")}` : allText(f.err);
+  const plan = f.plan, prefix = f.at === "test" ? PREFIX_AT_TEST : PREFIX_AT_SEND;
+  const code = f.at === "test" ? f.code : errorCodeOf(f.err);
+  const program = failedProgram(text, plan, prefix);
+  if (f.at === "test" && f.rpcFailed) return { kind: "refused", code: null, text: NETWORK_DOWN };
+  // the wallet's own USDC account or the fee: by the failing instruction's program (not by a bare number: Custom 1 of the token programs is not an RC code), or by the node's words
+  if (isWalletAccountProgram(program) || (code === null && NO_SOL_TEXT.test(text))) return { kind: "refused", code: null, text: NO_SOL };
+  if (code !== null) {
+    const named = ctx.lean.explainError({ message: `custom program error: 0x${code.toString(16)}`, logs: f.at === "test" ? f.logs : [] });
+    return { kind: "refused", code, text: refusalText(code, facts, named) };
+  }
+  if (f.at === "test") return { kind: "refused", code: null, text: `The test run of the withdrawal failed${f.errText ? ` (${shortReason(f.errText)})` : ""}. Nothing was sent. Try again in a moment.` };
+  // the send, no program code
+  const rate = friendlyRpcError(f.err) === RATE_LIMITED_TEXT || friendlyRpcError(new Error(text)) === RATE_LIMITED_TEXT;
+  const safe = provablyNotSent(f.err, f.rec);
+  if (!safe) return { kind: "failed", text: `${rate ? "" : `${friendlyRpcError(f.err)} `}The withdrawal may still have gone through: check the balances above before pressing again.`, maybeSent: true };
+  if (f.rec.asked > 0 && (isUserRejection(f.err) || f.rec.signThrew && DECLINE.test(text))) return { kind: "failed", text: "Your wallet did not approve it. Nothing was withdrawn.", maybeSent: false };
+  if (f.rec.signThrew) return { kind: "failed", text: "Your wallet did not sign it. Nothing was withdrawn.", maybeSent: false };
+  const gone = f.rec.asked === 0 ? "Nothing was sent." : "Nothing was withdrawn.";
+  if (rate) return { kind: "failed", text: `${BUSY} ${gone}`, maybeSent: false };
+  return { kind: "failed", text: `The network refused the transaction (${shortReason(text)}). ${gone} Try again in a moment.`, maybeSent: false };
+}
+const DECLINE = /reject|declin|denied|cancel|closed|exited|not approved/i;
+/** a short name for an error text: the node's own refusal name, else the first line cut to 80 characters */
+const shortReason = (t: string): string => {
+  const ix = /InstructionError\D{0,12}\d+\D{1,6}([A-Z][A-Za-z]+)/.exec(t);
+  if (ix) return ix[1];
+  const m = /"?(ProgramFailedToComplete|[A-Z][A-Za-z]+(?:Error|Failed|Funds|Rent)[A-Za-z]*)"?/.exec(t);
+  return (m ? m[1] : t.trim().split("\n")[0] ?? "no reason given").slice(0, 80);
+};
 
 // ------------------------------------------------------------------ simulation of the real transaction
 export type Simulated =
   | { ok: true; after: bigint; unitsConsumed: number | null }
   | { ok: false; code: number | null; logs: string[]; rpcFailed: boolean; errText?: string };
 
-/** Simulate `instructions` as the wallet would send them (heap frame + CU limit in front, sigVerify off, blockhash replaced) and read the wallet's USDC account after. */
+/** Simulate `instructions` as the wallet would send them (heap frame + CU limit in front, sigVerify off, blockhash replaced) and read the wallet's USDC account after. sendTx also puts a priority-fee price line in front; that line is not simulated. */
 export async function simulatePlan(ctx: AddonsContext, a: { owner: PublicKey; instructions: TransactionInstruction[]; dest: PublicKey }): Promise<Simulated> {
   const list = [ComputeBudgetProgram.requestHeapFrame({ bytes: 131072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: ENGINE_TX_COMPUTE_UNITS }), ...a.instructions];
   let sim;
@@ -188,17 +282,15 @@ export async function simulatePlan(ctx: AddonsContext, a: { owner: PublicKey; in
 export type PressOutcome =
   /** the withdrawal was sent and confirmed: `amount` is what op 5 pays (the test run of this same transaction showed it arriving in the wallet's USDC account) */
   | { kind: "sent"; signature: string; amount: bigint; src: LpSource; cfgAddress: PublicKey; market: PublicKey; at: number }
-  /** nothing was sent; `text` is the reason in plain words */
+  /** nothing was withdrawn; `text` is the reason in plain words (`code` = the program's number when there is one) */
   | { kind: "refused"; code: number | null; text: string }
   /** the send did not finish (wallet declined, network): `maybeSent` = it might still have gone through */
   | { kind: "failed"; text: string; maybeSent: boolean };
 
-/** false only when the error PROVES nothing was broadcast (the repo's own classifier: loose words like "cancelled" also read in an aborted confirmation, where the transaction may have landed) */
-const mayHaveGone = (e: unknown) => isNotBroadcast(e) ? false : atomicSendMayHaveBroadcast(e);
-
 /**
  * One press of Withdraw. Order, always: (1) `invalidateReads()` so no read is older than the press, (2) read the accounts fresh, (3) build the transaction once,
- * (4) simulate that transaction, (5) a refusal is named and NOTHING is sent, (6) otherwise send that same transaction (one wallet prompt).
+ * (4) simulate that transaction, (5) a refusal is named and NOTHING is sent, (6) otherwise send that same transaction: ONCE (no automatic second send, the wallet is asked
+ * once), and whatever stops it goes through `explainFailure`, the same mapper as the test run.
  * The simulated post-state of the wallet's USDC account must be at least what it was in step 2 plus the amount asked (an outsider's deposit in between can only make it more);
  * if not, nothing is sent.
  */
@@ -206,8 +298,8 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
   const ctx = d.ctx, owner = d.wallet.publicKey;
   invalidateReads();
   let st: LiquidityState;
-  try { st = await readLiquidity(ctx, { cfgAddress: a.cfgAddress, wallet: owner }); } catch (e) { return { kind: "refused", code: null, text: `${friendlyRpcError(e)} Nothing was sent.` }; }
-  const facts: RefusalFacts = { closed: st.status === null, stays: st.stays ? (a.src === 1 ? st.stays.long : a.src === 2 ? st.stays.short : null) : null };
+  try { st = await readLiquidity(ctx, { cfgAddress: a.cfgAddress, wallet: owner }); } catch (e) { return explainFailure({ at: "read", err: e }, { closed: false, stays: null, held: 0n }, ctx); }
+  const facts: RefusalFacts = { closed: st.status === null, stays: st.stays ? (a.src === 1 ? st.stays.long : a.src === 2 ? st.stays.short : null) : null, held: a.src === 1 ? st.cfg.rxHeldL : a.src === 2 ? st.cfg.rxHeldS : 0n };
   if (a.amount <= 0n) return { kind: "refused", code: null, text: "Choose an amount above zero." };
   if (a.amount >= 2n ** 64n) return { kind: "refused", code: null, text: "That amount is too large." };
   if (!st.lpAuth.equals(owner)) return { kind: "refused", code: 1028, text: refusalText(1028, facts) };
@@ -215,26 +307,16 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
   try { plan = await planLpWithdraw(ctx, { owner, st, src: a.src, amount: a.amount }); } catch (e) { return { kind: "refused", code: null, text: `${(e as Error).message} Nothing was sent.` }; }
   d.onStatus?.("Checking the withdrawal with the network…");
   const r = await simulatePlan(ctx, { owner, instructions: plan.instructions, dest: st.destToken });
-  if (!r.ok) {
-    if (failedIxIndex(r.errText) === ATA_IX || (r.code === null && NO_SOL_TEXT.test(r.errText ?? ""))) return { kind: "refused", code: null, text: NO_SOL };
-    const named = r.code !== null ? ctx.lean.explainError({ message: `custom program error: 0x${r.code.toString(16)}`, logs: r.logs }) : undefined;
-    return { kind: "refused", code: r.code, text: refusalText(r.code, facts, named) };
-  }
+  if (!r.ok) return explainFailure({ at: "test", rpcFailed: r.rpcFailed, code: r.code, logs: r.logs, errText: r.errText, plan }, facts, ctx);
   if (r.after < st.destBalance + a.amount) return { kind: "refused", code: null, text: `The test run did not show ${usdc(a.amount)} arriving in your USDC account (it showed ${r.after >= st.destBalance ? `${usdc(r.after - st.destBalance)}` : "a lower balance than before"}), possibly because your wallet balance changed while the network checked. Nothing was sent. Press Withdraw again.` };
   d.onStatus?.(`The test run shows ${usdc(a.amount)} arriving in your wallet. Approve it in your wallet to send.`);
+  const { wallet, rec } = guardWallet(d.wallet);
   try {
-    const { signature } = await runPlan(d, `The test run shows ${usdc(a.amount)} arriving in your wallet. Approve it in your wallet to send.`, async () => plan); // the SAME transaction that was simulated
+    // the SAME plan that was simulated, sent once: no re-plan and no automatic second send, whatever the refusal (a retried withdrawal would ask the wallet again)
+    const signature = await (d.sender ?? sendPlan)({ connection: ctx.conn, wallet, plan, maxRetries: 0 });
     return { kind: "sent", signature, amount: a.amount, src: a.src, cfgAddress: a.cfgAddress, market: st.market, at: Date.now() };
   } catch (e) {
-    if (e instanceof EngineRefusal) { // a refusal that first shows at the send (a trader opened after the check): same words as the test run
-      const code = e.code ?? errorCodeOf(e);
-      if (code === null) return { kind: "refused", code: null, text: "The network refused the withdrawal when it was sent. Nothing was withdrawn. Press Withdraw again." };
-      return { kind: "refused", code, text: refusalText(code, facts) };
-    }
-    const msg = e instanceof Error ? e.message : String(e);
-    if (NO_SOL_TEXT.test(msg)) return { kind: "refused", code: null, text: NO_SOL };
-    if (!mayHaveGone(e)) return { kind: "failed", text: "Your wallet did not approve it. Nothing was withdrawn.", maybeSent: false };
-    return { kind: "failed", text: `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`, maybeSent: true };
+    return explainFailure({ at: "send", err: e, plan, rec }, facts, ctx);
   }
 }
 
@@ -242,22 +324,23 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
 /** one plain paragraph on whether and why the market liquidity (src 0) is held back right now, and when that ends */
 export function lockLine(st: Pick<LiquidityState, "locked" | "recordsOpen" | "status" | "statusName">): string {
   if (st.status === null) return "This market's account cannot be found on the network (it may have been closed). Open positions cannot hold liquidity back in a market that is gone. What the network pays out is decided when you press Withdraw: the test run shows it, or says why not.";
-  if (st.locked) return "Held back: anyone holding an open position on this active market, however small, holds all of the market liquidity, and so do records left behind by finished positions. There is no time limit: it frees when they close and the records are cleared, or when the market winds down (an old price lets anyone start that). This app cannot clear records.";
+  if (st.locked) return "Held back: anyone holding an open position on this active market, however small, holds all of the market liquidity, and so do records left behind by finished positions. There is no time limit: it frees when they close and the records are cleared. This app cannot clear records.";
   if (st.status !== STATUS.ACTIVE) return `Open positions do not hold this liquidity back now: the market is ${st.statusName.toLowerCase()}. The market's own limit on cover for positions it still has can keep part of it in; the test run shows what the network pays.`;
   return "Not held back right now. As soon as anyone opens a position on this market, however small, all of the market liquidity is held back until they close (no time limit). The market's own limit on cover for the liquidity's own position, if it has one, can also keep part in.";
 }
 /** the note beside a settlement account's button */
-export function settlementLine(a: { stays: bigint | null; capital: bigint; flat: boolean; closed: boolean }): string {
-  if (a.closed) return "This market's account cannot be found on the network (it may have been closed), so nothing here depends on it. What the network pays out is decided when you press Withdraw: the test run shows it, or says why not.";
-  if (a.stays === null || !a.flat) return "This account may keep an amount back for the positions that depend on it. What the network pays out is decided when you press Withdraw: the test run shows it, or says why not.";
-  if (a.capital <= a.stays) return `This account holds no more than the ${usdc(a.stays)} it keeps for this market while the market exists (what its margin rules need for the positions that depend on it, never less than the market's minimum margin, plus a fee), so nothing more can leave it now.`;
-  return `This account always keeps at least ${usdc(a.stays)} for this market (what its margin rules need for the positions that depend on it, never less than the market's minimum margin, plus a fee), so the full balance is refused; take a little less.`;
+export function settlementLine(a: { stays: bigint | null; capital: bigint; flat: boolean; closed: boolean; /** topped up by the people holding positions (cfg rxHeld) */ held: bigint }): string {
+  const heldNote = a.held > 0n ? ` ${usdc(a.held)} of this account is topped up by the people holding positions here.` : "";
+  if (a.closed) return `This market's account cannot be found on the network (it may have been closed). What the network pays out is decided when you press Withdraw: the test run shows it, or says why not.${heldNote}`;
+  if (a.stays === null || !a.flat) return `This account may keep an amount back for the positions that depend on it. What the network pays out is decided when you press Withdraw: the test run shows it, or says why not.${heldNote}`;
+  if (a.capital <= a.stays) return `This account holds no more than the ${usdc(a.stays)} it keeps for this market while the market exists (what its margin rules need for the positions that depend on it, never less than the market's minimum margin, plus a fee), so nothing more can leave it now.${heldNote}`;
+  return `This account always keeps at least ${usdc(a.stays)} for this market (what its margin rules need for the positions that depend on it, never less than the market's minimum margin, plus a fee), so the full balance is refused; take a little less.${heldNote}`;
 }
 
 /** what the Enable trading form tells the creator BEFORE any deposit, computed from the market's own minimum margin (`minMm`), mark and fee */
 export function beforeDepositLines(m: MarginMarket | null): string[] {
   return [
-    "You can take this liquidity back from My markets with the wallet that adds it. While anyone holds an open position on the market, however small, all of it is held back, with no time limit; it frees when they close or when the market winds down. Records left behind by finished positions hold it too until someone clears them.",
+    "You can take this liquidity back from My markets with the wallet that adds it. While anyone holds an open position on the market, however small, all of it is held back, with no time limit; it frees when they close. Records left behind by finished positions hold it too until someone clears them.",
     m ? `What cannot be taken out: each of the two settlement accounts keeps at least ${usdc(settlementStays(m, true))} at today's price (what the market's margin rules need for a tiny position: never less than its minimum margin of ${usdc(m.minMm)}, plus a fee), so about ${usdc(2n * settlementStays(m, true))} in all stays with the market.` : "What cannot be taken out: each of the two settlement accounts keeps back what the market's margin rules need for a tiny position (never less than its minimum margin, plus a fee).",
   ];
 }

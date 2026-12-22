@@ -56,7 +56,10 @@ const ctx = {
   dep: { risk: { program: RC_PROG } },
 } as unknown as AddonsContext;
 const sender = vi.fn(async (_a: { plan: { instructions: unknown[] } }) => "5".repeat(64));
-const deps = (wallet = owner): AddonFlowDeps => ({ ctx, wallet: { publicKey: wallet } as never, sender: sender as never, sleep: async () => {}, onStatus: () => {} });
+const walletFails: { err: Error | null } = { err: null };
+/** the sender stand-in asks the wallet once, as the real sendTx does, then fails with `err` (the guard counts the ask) */
+const failsAfterAsk = (err: Error) => sender.mockImplementationOnce((async (a: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }) => { await a.wallet.signTransaction({}); throw err; }) as never);
+const deps = (wallet = owner): AddonFlowDeps => ({ ctx, wallet: { publicKey: wallet, signTransaction: async (t: unknown) => { if (walletFails.err) throw walletFails.err; return t; } } as never, sender: sender as never, sleep: async () => {}, onStatus: () => {} });
 /** simulation answers: the wallet's USDC account after = what the chain has now + what the instruction pays */
 const simPays = (extra = 0n) => sim.mockImplementation(async (_tx: unknown, o: { accounts?: unknown }) => { void o; return { value: { err: null, logs: [], unitsConsumed: 20_000, accounts: [{ data: [tokenData(chain.wallet + pending.amount + extra).toString("base64"), "base64"] }] } }; });
 const pending = { amount: 0n };
@@ -68,7 +71,7 @@ beforeEach(() => {
   Object.assign(chain, { lp: 1_000_000_000n, rxl: 5_000_000n, rxs: 5_000_000n, wallet: 100n, marketGone: false, marketBytes: 1, marketOwner: null, destMissing: false, reads: 0 });
   Object.assign(world.market, { status: 0, statusName: "Active" }); world.legs = [];
   Object.assign(cfg, { rcLong: 0n, rcShort: 0n, rxHeldL: 0n, rxHeldS: 0n, lpAuth: owner });
-  sim.mockReset(); sender.mockClear(); simPays();
+  sim.mockReset(); sender.mockReset(); sender.mockImplementation(async () => "5".repeat(64)); walletFails.err = null; simPays();
 });
 
 describe("the transaction: op 5, 13 accounts, only lpAuth, the wallet's own USDC account", () => {
@@ -204,8 +207,8 @@ describe("refusals in plain words: one table, whichever step refuses; nothing is
     const t = ((await press(1, 5_000_000n)) as { text: string }).text;
     expect(t).toContain("at least 0.001001 USDC");
     expect(t).toBe(refusalText(1037, { closed: false, stays: settlementStays(world.market, true) }));
-    expect(REFUSALS[1036]({ closed: false, stays: null })).toMatch(/no time limit/);
-    expect(REFUSALS[108]({ closed: false, stays: null })).toMatch(/more than this account holds/);
+    expect(REFUSALS[1036]({ closed: false, stays: null, held: 0n })).toMatch(/no time limit/);
+    expect(REFUSALS[108]({ closed: false, stays: null, held: 0n })).toMatch(/more than this account holds/);
   });
   it("held balances (rxHeld) count in the 1037 figure", async () => {
     cfg.rxHeldL = 7n; simRefuses(1037);
@@ -232,35 +235,40 @@ describe("refusals in plain words: one table, whichever step refuses; nothing is
     expect(sim).not.toHaveBeenCalled();
   });
   it("a refusal that first shows at the send (a trader opened after the test run) is said in the same words, with its code", async () => {
-    sender.mockRejectedValueOnce(new EngineRefusal(1036, "risk.unnamed", "withdraw"));
+    failsAfterAsk(new Error('Transaction failed: {"InstructionError":[4,{"Custom":1036}]}'));
     const r = (await press(0, 5n)) as { kind: string; code: number; text: string };
-    expect(r).toMatchObject({ kind: "refused", code: 1036 }); expect(r.text).toBe(refusalText(1036, { closed: false, stays: null }));
+    expect(r).toMatchObject({ kind: "refused", code: 1036 }); expect(r.text).toBe(refusalText(1036, { closed: false, stays: null, held: 0n }));
   });
   it("the wallet declines: nothing was withdrawn, and it is not called 'maybe sent'", async () => {
-    sender.mockRejectedValueOnce(new Error("User rejected the request"));
+    walletFails.err = new Error("User rejected the request"); failsAfterAsk(new Error("unused: the wallet throws first"));
     expect(await press(0, 5n)).toMatchObject({ kind: "failed", maybeSent: false });
   });
   it("any other failure after the prompt may have landed: says so and points to the balances", async () => {
-    sender.mockRejectedValueOnce(new Error("Transaction was not confirmed in 60 seconds"));
+    failsAfterAsk(new Error("Transaction was not confirmed in 60 seconds"));
     const r = (await press(0, 5n)) as { kind: string; maybeSent: boolean; text: string };
     expect(r).toMatchObject({ kind: "failed", maybeSent: true }); expect(r.text).toMatch(/may still have gone through/);
   });
   it("the app's own 'confirmation cancelled' abort (lib/tx.ts) may still have landed: maybeSent, never 'nothing was withdrawn'", async () => {
-    sender.mockRejectedValueOnce(new Error("Transaction confirmation cancelled by user. Note: transaction may still land on-chain."));
+    failsAfterAsk(new Error("Transaction confirmation cancelled by user. Note: transaction may still land on-chain."));
     const r = (await press(0, 5n)) as { kind: string; maybeSent: boolean; text: string };
     expect(r).toMatchObject({ kind: "failed", maybeSent: true }); expect(r.text).not.toMatch(/Nothing was withdrawn/); expect(r.text).toMatch(/may still have gone through/);
   });
   it("a wallet that did not say whether it sent (the app's timeout text) is maybeSent", async () => {
-    sender.mockRejectedValueOnce(new Error("Confirmation timeout: your wallet did not say whether this transaction was sent, so it may still land."));
+    failsAfterAsk(new Error("Confirmation timeout: your wallet did not say whether this transaction was sent, so it may still land."));
     expect(await press(0, 5n)).toMatchObject({ kind: "failed", maybeSent: true });
   });
-  it("a refusal with no program code at the send names the right step (the send, not the test run)", async () => {
-    sender.mockRejectedValueOnce(new EngineRefusal(null, "unknown", "withdraw"));
-    const r = (await press(0, 5n)) as { kind: string; code: number | null; text: string };
-    expect(r).toMatchObject({ kind: "refused", code: null }); expect(r.text).toMatch(/when it was sent/); expect(r.text).not.toMatch(/test run/);
+  it("a transient program refusal (106, 122, 126) at the send is NOT sent again: the sender runs once, one outcome", async () => {
+    for (const c of [106, 122, 126]) { sender.mockClear(); failsAfterAsk(new Error(`Transaction failed: {"InstructionError":[4,{"Custom":${c}}]}`)); const r = await press(0, 5n); expect(r).toMatchObject({ kind: "refused", code: c }); expect(sender).toHaveBeenCalledTimes(1); }
+  });
+  it("the wallet is asked once per press: a second ask is refused before it reaches the wallet, and the sender is told not to retry", async () => {
+    const asks: number[] = []; let calls = 0;
+    sender.mockImplementationOnce((async (a: { wallet: { signTransaction: (t: unknown) => Promise<unknown> }; maxRetries?: number }) => { expect(a.maxRetries).toBe(0); await a.wallet.signTransaction({}); calls++; await a.wallet.signTransaction({}); calls++; return "5".repeat(64); }) as never);
+    const d = deps(); const inner = d.wallet.signTransaction as (t: unknown) => Promise<unknown>; d.wallet = { ...d.wallet, signTransaction: async (t: unknown) => { asks.push(1); return inner(t); } } as never;
+    const r = await withdrawPress(d, { cfgAddress: CFG, src: 0, amount: 5n });
+    expect(asks.length).toBe(1); expect(calls).toBe(1); expect(r.kind).not.toBe("sent");
   });
   it("no SOL at the send is the same sentence as at the test run", async () => {
-    sender.mockRejectedValueOnce(new Error("Attempt to debit an account but found no record of a prior credit."));
+    failsAfterAsk(new Error("Attempt to debit an account but found no record of a prior credit."));
     expect(await press(0, 5n)).toEqual({ kind: "refused", code: null, text: NO_SOL });
   });
 });
@@ -286,7 +294,7 @@ describe("a market that cannot be found (closed): the three accounts are still r
 
 describe("what the page says about the lock, beside the button", () => {
   const L = (o: Partial<Parameters<typeof lockLine>[0]>) => lockLine({ locked: false, recordsOpen: 0n, status: STATUS.ACTIVE, statusName: "Active", ...o });
-  it("active, records open: held back, no time limit, how it ends", () => expect(L({ locked: true, recordsOpen: 1n })).toMatch(/Held back.*however small.*no time limit.*winds down/));
+  it("active, records open: held back, no time limit, frees when they close; never promises the wind-down frees it", () => { const t = L({ locked: true, recordsOpen: 1n }); expect(t).toMatch(/Held back.*however small.*no time limit.*they close/); expect(t).not.toMatch(/winds down|wind-down/i); });
   it("active, none open: not held back now, and says what changes that", () => expect(L({})).toMatch(/Not held back right now\. As soon as anyone opens a position/));
   it.each([[STATUS.WINDDOWN, "WindDown"], [STATUS.RESOLVED, "Resolved"]])("status %s: positions do not freeze it, the market's own limit can still keep part", (status, statusName) => {
     const t = L({ status, statusName, recordsOpen: 4n });
