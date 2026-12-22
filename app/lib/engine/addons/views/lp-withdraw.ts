@@ -17,7 +17,7 @@ import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAd
 import { STATUS, parseMarket, parsePortfolio, refreshLeg, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { errorCodeOf, sendPlan, ENGINE_TX_COMPUTE_UNITS } from "../../send";
-import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, markNotBroadcast, type WalletLike } from "@/lib/tx";
+import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, type WalletLike } from "@/lib/tx";
 import { isUserRejection } from "@/lib/tx-v1/wallet-raw-signer";
 import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
@@ -189,7 +189,7 @@ export interface WalletRecord { asked: number; signThrew: boolean; /** which wal
 export function guardWallet(w: WalletLike): { wallet: WalletLike; rec: WalletRecord } {
   const rec: WalletRecord = { asked: 0, signThrew: false, via: null };
   const wrap = <F extends (...a: never[]) => Promise<unknown>>(f: F | undefined, via: "sign" | "signAndSend") => f && (async (...a: Parameters<F>) => {
-    if (rec.asked > 0) throw markNotBroadcast(new Error("Your wallet was already asked about this withdrawal. Press Withdraw again to ask again."));
+    if (rec.asked > 0) throw new Error("Your wallet was already asked about this withdrawal."); // a backstop: after a first ask the transaction may have been signed and sent, so this is NOT marked "not broadcast"
     rec.asked++; rec.via = via;
     try { return await f.apply(w, a); } catch (e) { rec.signThrew = true; throw e; }
   });
@@ -202,11 +202,13 @@ type Failure =
   | { at: "test"; rpcFailed: boolean; code: number | null; logs: string[]; errText?: string; plan: EnginePlan | null }
   | { at: "send"; err: unknown; plan: EnginePlan; rec: WalletRecord };
 
+/** the top-level error says it may have landed (sendTx's own words: confirmation cancelled/timeout, the wallet did not say whether it sent) */
+const topSaysMayLand = (e: unknown): boolean => /may still land|did not say whether|confirmation timeout/i.test(e instanceof Error ? e.message : String(e));
 /** an error that PROVES the transaction never left (no wallet prompt yet, the wallet's own refusal, a node/proxy refusal): the app's own classifiers, along the cause chain */
 function provablyNotSent(e: unknown, rec: WalletRecord): boolean {
   if (rec.asked === 0) return true;
   if (isNotBroadcast(e) || (rec.signThrew && rec.via === "sign")) return true; // a plain sign that threw produced no signature, so nothing left; a wallet that signs AND sends gives no such proof (its error goes through the classifiers below)
-  for (let o: unknown = e, i = 0; o instanceof Error && i < 5; i++, o = (o as { cause?: unknown }).cause) {
+  for (let o: unknown = e, i = 0; o instanceof Error && i < 2; i++, o = (o as { cause?: unknown }).cause) {
     if (isNotBroadcast(o) || !sendMayHaveBroadcast(o) || !atomicSendMayHaveBroadcast(o)) return true;
   }
   return false;
@@ -218,6 +220,8 @@ function provablyNotSent(e: unknown, rec: WalletRecord): boolean {
  */
 export function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<AddonsContext, "lean">): PressOutcome {
   if (f.at === "read") return { kind: "refused", code: null, text: `${friendlyRpcError(f.err)} Nothing was sent.` };
+  // sendTx's own verdict that the transaction may have landed wins over anything found in a cause (a code or a no-SOL text inside it)
+  if (f.at === "send" && f.rec.asked > 0 && topSaysMayLand(f.err)) return { kind: "failed", text: "The withdrawal may still have gone through: check the balances above before pressing again.", maybeSent: true };
   const text = f.at === "test" ? `${f.errText ?? ""}\n${f.logs.join("\n")}` : allText(f.err);
   const plan = f.plan, prefix = f.at === "test" ? PREFIX_AT_TEST : PREFIX_AT_SEND;
   const code = f.at === "test" ? f.code : errorCodeOf(f.err);

@@ -257,6 +257,15 @@ describe("refusals in plain words: one table, whichever step refuses; nothing is
     failsAfterAsk(new Error("Confirmation timeout: your wallet did not say whether this transaction was sent, so it may still land."));
     expect(await press(0, 5n)).toMatchObject({ kind: "failed", maybeSent: true });
   });
+  it.each([
+    ["a program code", 'Simulation failed: {"InstructionError":[4,{"Custom":1036}]}'],
+    ["a no-SOL text", "Attempt to debit an account but found no record of a prior credit."],
+    ["a 4xx text", "429 Too Many Requests"],
+  ])("sendTx's 'may still land' verdict wins over %s found in its cause: maybeSent, never 'nothing was withdrawn'", async (_n, inner) => {
+    failsAfterAsk(new Error("Confirmation timeout: your wallet did not say whether this transaction was sent, so it may still land.", { cause: new Error(inner) }));
+    const r = (await press(0, 5n)) as { kind: string; maybeSent: boolean; text: string };
+    expect(r).toMatchObject({ kind: "failed", maybeSent: true }); expect(r.text).not.toMatch(/Nothing was withdrawn|\(1036\)/);
+  });
   it("a wallet that signs AND sends: an opaque error from it may have been broadcast (maybeSent); an explicit decline did not", async () => {
     const atomic = (err: Error) => { const d = deps(); d.wallet = { publicKey: owner, signAndSendTransaction: async () => { throw err; } } as never; sender.mockImplementationOnce((async (a: { wallet: { signAndSendTransaction: (t: unknown) => Promise<unknown> } }) => { await a.wallet.signAndSendTransaction({}); return "x"; }) as never); return withdrawPress(d, { cfgAddress: CFG, src: 0, amount: 5n }); };
     expect(await atomic(new Error("Unexpected error"))).toMatchObject({ kind: "failed", maybeSent: true });
@@ -270,7 +279,7 @@ describe("refusals in plain words: one table, whichever step refuses; nothing is
     sender.mockImplementationOnce((async (a: { wallet: { signTransaction: (t: unknown) => Promise<unknown> }; maxRetries?: number }) => { expect(a.maxRetries).toBe(0); await a.wallet.signTransaction({}); calls++; await a.wallet.signTransaction({}); calls++; return "5".repeat(64); }) as never);
     const d = deps(); const inner = d.wallet.signTransaction as (t: unknown) => Promise<unknown>; d.wallet = { ...d.wallet, signTransaction: async (t: unknown) => { asks.push(1); return inner(t); } } as never;
     const r = await withdrawPress(d, { cfgAddress: CFG, src: 0, amount: 5n });
-    expect(asks.length).toBe(1); expect(calls).toBe(1); expect(r.kind).not.toBe("sent");
+    expect(asks.length).toBe(1); expect(calls).toBe(1); expect(r).toMatchObject({ kind: "failed", maybeSent: true }); // the first ask may have been signed and sent: the backstop fails safe
   });
   it("no SOL at the send is the same sentence as at the test run", async () => {
     failsAfterAsk(new Error("Attempt to debit an account but found no record of a prior credit."));
