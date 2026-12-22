@@ -4,6 +4,8 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 
+// the form is hidden while adding liquidity is paused (enable-paused-ui.test.tsx covers that); these tests cover the form itself
+vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), LP_DEPOSIT_PAUSED: false }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
 
 import { MarketLimitsList } from "@/components/lean/addons/MarketLimitsPanel";

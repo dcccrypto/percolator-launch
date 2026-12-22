@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CreateMarketPanel } from "../../addons/CreateMarketPanel";
 import { reviewFor } from "@/lib/engine/addons/review-status";
+import { LP_DEPOSIT_PAUSED } from "@/lib/engine/addons/views/enable";
 import { useLeanApp } from "../LeanAppProvider";
 import { DeploymentGate, Notice, Panel, PageShell } from "../ui";
 
@@ -38,7 +39,7 @@ export default function LeanCreate() {
 
   return (
     <PageShell testid="lean-create-page" eyebrow="LAUNCH" title={<><span className="font-normal">Launch a </span>Market</>}
-      subtitle="Create a perpetual market on a Pyth price feed, set its rules, then put in the first liquidity to open it for trading.">
+      subtitle={LP_DEPOSIT_PAUSED ? "Create a perpetual market on a Pyth price feed and set its rules. Opening it for trading (first liquidity) is paused for now." : "Create a perpetual market on a Pyth price feed, set its rules, then put in the first liquidity to open it for trading."}>
       <DeploymentGate error={app.error} ready={!!app.adapter && app.addons.loaded}>
         {!available ? (
           <Notice tone="warn" testid="lean-create-unavailable">Market creation is not available on this deployment.</Notice>
@@ -50,8 +51,8 @@ export default function LeanCreate() {
               {launched ? (
                 <Notice testid="lean-create-next">
                   Your market exists but nobody can trade it yet.{" "}
-                  <Link data-testid="lean-create-enable-link" className="font-medium text-[var(--accent)] underline" href={`/trade/${launched}`}>Enable trading</Link>
-                  {" "}(3 wallet approvals), or find it any time under{" "}
+                  {LP_DEPOSIT_PAUSED ? <>Enabling trading is paused for now (see <Link data-testid="lean-create-enable-link" className="font-medium text-[var(--accent)] underline" href={`/trade/${launched}`}>the market page</Link>). Find it any time under{" "}</> : <><Link data-testid="lean-create-enable-link" className="font-medium text-[var(--accent)] underline" href={`/trade/${launched}`}>Enable trading</Link>
+                  {" "}(3 wallet approvals), or find it any time under{" "}</>}
                   <Link data-testid="lean-create-mymarkets-link" className="underline" href="/my-markets">My markets</Link>.
                 </Notice>
               ) : null}
@@ -60,7 +61,11 @@ export default function LeanCreate() {
               <Panel title="What happens" testid="lean-create-what">
                 <ol className="list-decimal space-y-3 pl-5 text-[13px] text-[var(--text-secondary)]">
                   <li><span className="text-[var(--text)]">Launch.</span> Two wallet approvals, about 0.006 SOL in network costs. If one fails, press Finish launch: it continues where it stopped.</li>
-                  <li><span className="text-[var(--text)]">Enable trading.</span> From <Link className="underline" href="/my-markets">My markets</Link> or the market page. Until you do, nobody can open a position. Three approvals: the risk controller, its settlement accounts, then your liquidity. Put in at least what the form asks; the <Link className="underline" href="/faucet">faucet</Link> gives 2,500 test USDC.</li>
+                  {LP_DEPOSIT_PAUSED ? (
+                    <li data-testid="lean-create-enable-paused"><span className="text-[var(--text)]">Enable trading.</span> Paused for now: it adds liquidity, and this app cannot take liquidity back out yet. Until it is on, nobody can open a position on a new market.</li>
+                  ) : (
+                                    <li><span className="text-[var(--text)]">Enable trading.</span> From <Link className="underline" href="/my-markets">My markets</Link> or the market page. Until you do, nobody can open a position. Three approvals: the risk controller, its settlement accounts, then your liquidity. Put in at least what the form asks; the <Link className="underline" href="/faucet">faucet</Link> gives 2,500 test USDC.</li>
+                  )}
                 </ol>
               </Panel>
               <Panel title="Fees" testid="lean-create-fees">

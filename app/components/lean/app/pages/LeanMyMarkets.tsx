@@ -5,7 +5,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
-import { stageLine } from "@/lib/engine/addons/views/enable";
+import { stageLine, LP_DEPOSIT_PAUSED, LP_DEPOSIT_PAUSED_LINE } from "@/lib/engine/addons/views/enable";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
@@ -60,12 +60,13 @@ export default function LeanMyMarkets() {
   const onEnable = lm.enableTrading ? (a: Parameters<NonNullable<typeof lm.enableTrading>>[0]) => void lm.enableTrading!(a) : undefined;
 
   return (
-    <PageShell testid="lean-my-markets-page" eyebrow="CREATOR" title={<><span className="font-normal">My </span>Markets</>} subtitle="Markets you launched. A market cannot be traded until you enable trading on it."
+    <PageShell testid="lean-my-markets-page" eyebrow="CREATOR" title={<><span className="font-normal">My </span>Markets</>} subtitle={LP_DEPOSIT_PAUSED ? "Markets you launched. A market cannot be traded until trading is enabled on it, and enabling is paused for now." : "Markets you launched. A market cannot be traded until you enable trading on it."}
       actions={<ButtonLink href="/create" variant="glow" size="sm">+ Launch market</ButtonLink>}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {!wallet ? <ConnectPrompt what="see the markets you launched" testid="lean-my-markets-connect" /> : (
           <>
             <ActionStatus status={lm.status} error={lm.actionError} testid="lean-my-markets-status" />
+            {LP_DEPOSIT_PAUSED && mine.some((x) => !!x.trading && x.trading.lpEquity > 0n) ? <Notice testid="lean-my-markets-liquidity-paused">{LP_DEPOSIT_PAUSED_LINE}</Notice> : null}
             {(m.error || m.addonsError) && !m.items ? <Notice tone="error" testid="lean-my-markets-error">{m.error ?? m.addonsError} It retries on its own.</Notice> : null}
             {loading ? (
               <div data-testid="lean-my-markets-loading" className="space-y-2">{[0, 1].map((i) => <div key={i} className="h-[120px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>

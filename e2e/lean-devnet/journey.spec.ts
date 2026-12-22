@@ -170,9 +170,15 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
       return `created ${created} with ${signer.txPrompts - p0} prompts`;
     });
 
-    await step(page, "enable trading on the new market (3 prompts)", async () => {
+    await step(page, "enable trading on the new market (3 prompts) - or its pause line while the app cannot withdraw liquidity", async () => {
       await go(`/trade/${created}`);
       const id = created.slice(0, 6);
+      // ui-lp-withdraw-1222: while adding liquidity is paused the page offers no deposit, only the pause line; the later steps trade on an existing market (tradeMarket), not on this one
+      await page.locator(`[data-testid="enable-submit-${id}"], [data-testid="enable-paused-${id}"]`).first().waitFor({ timeout: 180_000 });
+      if (await page.getByTestId(`enable-paused-${id}`).isVisible().catch(() => false)) {
+        if (await page.getByTestId(`enable-submit-${id}`).count()) throw new Error("paused, but a deposit button is shown");
+        return `paused as designed: "${(await text(page, `enable-paused-${id}`)).slice(0, 90)}…"; the trades below run on ${tradeMarket}`;
+      }
       await page.getByTestId(`enable-submit-${id}`).waitFor({ timeout: 180_000 });
       await page.getByTestId(`enable-lp-${id}`).fill("1000");
       const p0 = signer.txPrompts;

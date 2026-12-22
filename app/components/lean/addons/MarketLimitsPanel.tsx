@@ -3,7 +3,7 @@
 /** Market limits: the real funding rate (what longs and shorts pay) and the leverage and room this market allows right now. Reads only; two keeper-style buttons. */
 import { FC, useState } from "react";
 import type { PublicKey } from "@solana/web3.js";
-import { defaultDials, validateEnable, stageLine, tradeBlockReason, DEFAULT_LP_DEPOSIT, RX_DEPOSIT, lTierOf, type EnableArgs } from "@/lib/engine/addons/views/enable";
+import { defaultDials, validateEnable, stageLine, LP_DEPOSIT_PAUSED, LP_DEPOSIT_PAUSED_LINE, tradeBlockReason, DEFAULT_LP_DEPOSIT, RX_DEPOSIT, lTierOf, type EnableArgs } from "@/lib/engine/addons/views/enable";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useMarketLimits, type MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -36,13 +36,14 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
       refusals.push(...validateEnable({ market: m, dials: defaultDials(m, item.creator!, { spreadBps, maxLevX100: levX100 }), lpAmount, walletBalance: 2n ** 63n }));
     }
   }
-  const canSend = isCreator && connected && !busy && !!onEnable && !!m && refusals.length === 0;
+  const canSend = !LP_DEPOSIT_PAUSED && isCreator && connected && !busy && !!onEnable && !!m && refusals.length === 0;
   const half = t.stage !== "no-risk";
   return (
     <div data-testid={`enable-${id}`} data-stage={t.stage} className="mt-3 rounded-sm border border-[var(--border)] p-3">
       <p data-testid={`enable-state-${id}`} className="text-[13px] font-medium">{stageLine(t)}</p>
-      {!isCreator && <p data-testid={`enable-creator-only-${id}`} className="text-[12px] text-[var(--text-muted)]">Only the creator of this market can enable trading on it. Until then nobody can open a position here.</p>}
-      {isCreator && m && (
+      {!isCreator && <p data-testid={`enable-creator-only-${id}`} className="text-[12px] text-[var(--text-muted)]">Only the creator of this market can enable trading on it{LP_DEPOSIT_PAUSED ? ", and that is paused for now" : ""}. Until then nobody can open a position here.</p>}
+      {isCreator && LP_DEPOSIT_PAUSED && <p data-testid={`enable-paused-${id}`} className="mt-2 text-[12px] text-[var(--text-muted)]">{LP_DEPOSIT_PAUSED_LINE}</p>}
+      {isCreator && m && !LP_DEPOSIT_PAUSED && (
         <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">
           <p className="text-[12px] text-[var(--text-muted)]">
             Enabling trading takes 3 wallet approvals: the risk controller, its settlement accounts, then your liquidity. The risk, liquidity-withdrawal and report authorities are all set to your wallet ({wallet!.toBase58().slice(0, 4)}…{wallet!.toBase58().slice(-4)}); the liquidity you add is yours to take back with it.
