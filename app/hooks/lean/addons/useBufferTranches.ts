@@ -22,10 +22,12 @@ export const PENDING_EXIT_POLL_MS = 10_000;
 
 /**
  * Next read of the buffer cards: every 10 s while one of the wallet's withdrawals waits (its completion window is short, about a minute
- * on devnet, and must not be missed between polls) or while a card could not be read (RPC busy: read it again soon, not in a minute or two).
+ * on devnet, and must not be missed between polls), while a card could not be read, or before the first list arrived (RPC busy: read it
+ * again soon, not in a minute or two).
  */
 export function bufferPollMs(latest: BtCard[] | undefined, hasOwner: boolean, refreshMs: number): number {
-  if (latest?.some(isUnreadCard)) return PENDING_EXIT_POLL_MS;
+  // no list yet (the first read failed, e.g. the program scan was rate limited): try again soon too
+  if (!latest || latest.some(isUnreadCard)) return PENDING_EXIT_POLL_MS;
   if (hasOwner && latest?.some((c) => c.receipts.some((r) => r.receipt.pending > 0n))) return PENDING_EXIT_POLL_MS;
   return hasOwner ? refreshMs : Math.max(refreshMs, LEAN_VISITOR_POLL_MS);
 }

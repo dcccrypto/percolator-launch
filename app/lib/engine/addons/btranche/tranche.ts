@@ -76,7 +76,12 @@ export async function readCard(ctx: AddonsContext, address: PublicKey, owner: Pu
     if (view.decimals === null || view.decimals === undefined) problems = [...problems, "the quote token's decimals could not be read"];
   }
   if (problems.length || !view) return { address, problems, view: null, quote: null, receipts: [] };
-  const receipts = owner ? await listReceipts(ctx.conn, prog, address, owner) : [];
+  let receipts: ReceiptRow[] = [];
+  // the wallet's deposits could not be listed (RPC busy): an unread card, read again soon. Never shown as "no deposits" (the
+  // deposit form and the receipts are hidden until they are known), and one failed scan does not fail the whole list.
+  if (owner) try { receipts = await listReceipts(ctx.conn, prog, address, owner); } catch (e) {
+    return { address, problems: [`could not be read: your deposits in this buffer (${e instanceof Error ? e.message : String(e)})`], view: null, quote: null, receipts: [] };
+  }
   return { address, problems: [], view, quote: reads.quote(address, view), receipts };
 }
 
