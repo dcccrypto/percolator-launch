@@ -13,7 +13,8 @@ import { Keypair, PublicKey, SystemProgram, type TransactionInstruction } from "
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PORTFOLIO_SIZE, parseMarket, parsePortfolio, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
-import { runPlan } from "../context";
+import { runPlan, EngineRefusal } from "../context";
+import { plainRcSetupRefusal } from "./rc";
 import type { EnginePlan } from "../../types";
 import { discoverRiskCfg, RC_CFG_SIZE } from "./rc";
 import { rentFor } from "../../rent";
@@ -33,16 +34,22 @@ export const DEFAULT_LP_DEPOSIT = 1_000_000_000n;
 export interface MarketMargins { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint }
 export interface EnableChoices { spreadBps?: bigint; maxLevX100?: bigint }
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
+const max = (a: bigint, b: bigint) => (a > b ? a : b);
 
 /** lTier as InitRisk computes it (x100: 1000 = 10x) */
 export const lTierOf = (imBps: bigint): bigint => (imBps > 0n ? 1_000_000n / imBps : 0n);
+
+/** The largest trade fee a market can carry and still be enabled under RC option B (InitRisk / SetDials need 2 * fee <= spread, and spread + util < im - mm; Core fixes the fee at CreateMarket, so it cannot be fixed later). With util 0: floor((im - mm - 1) / 2). 0 = no fee works. */
+export const maxTradeFeeFor = (imBps: bigint, mmBps: bigint): bigint => (imBps > mmBps ? (imBps - mmBps - 1n) / 2n : 0n);
 
 /** the journey's dials scaled to the market; every authority = `who` (the creator). A top leverage the creator chose is kept as is, so `validateEnable` can name it when the market's margin does not allow it. */
 export function defaultDials(m: MarketMargins, who: PublicKey, c: EnableChoices = {}): Dials {
   const lTier = lTierOf(m.imBps);
   const l3 = c.maxLevX100 ?? min(1000n, lTier), l2 = min(600n, l3), l1 = min(300n, l2), launch = min(200n, l1);
   const budget = m.imBps > m.mmBps ? m.imBps - m.mmBps - 1n : 0n; // spread + util must stay strictly below im - mm
-  const spread = c.spreadBps ?? min(20n, budget / 11n);
+  // RC option B: spread >= 2 * the market's trade fee (the fee is fixed at CreateMarket, so the spread is what moves). Raised to 2 * fee when the usual spread is below it, kept below the gap (budget);
+  // a fee too high for the gap leaves spread = budget and `validateEnable` names it. A spread the creator typed is kept as typed so a too-low one is named, not silently changed.
+  const spread = c.spreadBps ?? min(budget, max(min(20n, budget / 11n), 2n * m.tradeFeeBps));
   const util = spread < budget ? min(200n, budget - spread) : 0n;
   const lam = m.imBps + m.tradeFeeBps > 0n ? min(10_000n, 100_000_000n / (m.imBps + m.tradeFeeBps)) : 10_000n;
   return {
@@ -67,6 +74,8 @@ export function validateEnable(a: { market: MarketMargins; dials: Dials; lpAmoun
   if (d.utilMaxBps > 2000n) r("utilRange", "The most the utilisation fee can add is 20%.");
   if (m.imBps <= m.mmBps) r("marginOrder", "This market's initial margin must be above its maintenance margin.");
   else if (d.spreadBps + d.utilMaxBps >= m.imBps - m.mmBps) r("spreadTooWide", `The spread plus the utilisation fee (${Number(d.spreadBps + d.utilMaxBps) / 100}%) must stay below the gap between this market's initial and maintenance margin (${Number(m.imBps - m.mmBps) / 100}%).`);
+  if (m.imBps > m.mmBps && 2n * m.tradeFeeBps > m.imBps - m.mmBps - 1n) r("feeTooHighForMargin", `This market's trading fee (${Number(m.tradeFeeBps) / 100}%) is too high for the gap between its initial and maintenance margin (${Number(m.imBps - m.mmBps) / 100}%): the spread must be at least twice the fee and stay below that gap, so trading cannot be enabled on this market. A new market needs a fee of at most ${Number(maxTradeFeeFor(m.imBps, m.mmBps)) / 100}%.`);
+  else if (2n * m.tradeFeeBps > d.spreadBps) r("spreadBelowFee", `The spread must be at least twice the market's trading fee: at least ${Number(2n * m.tradeFeeBps) / 100}% (the fee is ${Number(m.tradeFeeBps) / 100}%).`);
   if (d.lLaunch < 100n || d.lLaunch > lTier || d.lLaunch > d.lev[0]) r("launchLeverageRange", `The starting leverage must be at least 1x and no more than the first leverage tier and the market's own limit (${Number(lTier) / 100}x).`);
   if (!(d.thr[0] >= 1n && d.thr[0] < d.thr[1] && d.thr[1] < d.thr[2])) r("thresholdsOrder", "The size thresholds must rise: small below medium below large.");
   if (!(d.lev[0] <= d.lev[1] && d.lev[1] <= d.lev[2])) r("leverageTiersOrder", "The leverage tiers must not fall as the market grows.");
@@ -192,6 +201,11 @@ export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wal
 /** `record`: the market's Launcher MarketRecord (MarketItem.record); RC v8c refuses InitRisk of a launched market without it (notAuthority 1039) */
 export interface EnableArgs extends EnableChoices { market: PublicKey; creator: PublicKey; lpAmount: bigint; record?: PublicKey | null }
 export interface EnableResult { signatures: string[]; state: TradingState }
+/** a refusal of a set-up step keeps its code and gets the plain wording (1023 here is InitRisk's badParams, not the trade's "does not reduce") */
+const plainSetupRefusal = (step: "init-risk" | "other") => (e: unknown): never => {
+  const plain = e instanceof EngineRefusal ? plainRcSetupRefusal(e.code, step) : null;
+  throw e instanceof EngineRefusal && plain ? new EngineRefusal(e.code, plain, e.flow, e) : e;
+};
 const refusalError = (r: EnableRefusal[]) => new Error(r.map((x) => x.text).join(" "));
 
 /**
@@ -222,7 +236,7 @@ export async function enableTradingFlow(
     else if (st.stage === "no-receivers") plan = () => planInitReceivers(d.ctx, { creator: a.creator, cfg: st.cfgAddress! });
     else plan = () => planProvide(d.ctx, { creator: a.creator, rc: st.rc!, lpAmount: a.lpAmount, need: { lp: st.lpEquity === 0n, rxLong: st.rx.long === 0n, rxShort: st.rx.short === 0n } });
     const n = signatures.length + 1;
-    const { signature } = await runPlan(d, `${n}: ${before === "no-risk" ? "setting up the risk controller" : before === "no-receivers" ? "setting up the settlement accounts" : "adding liquidity"}…`, plan);
+    const { signature } = await runPlan(d, `${n}: ${before === "no-risk" ? "setting up the risk controller" : before === "no-receivers" ? "setting up the settlement accounts" : "adding liquidity"}…`, plan).catch(plainSetupRefusal(before === "no-risk" ? "init-risk" : "other"));
     signatures.push(signature);
     // the next step reads what this one wrote: wait (bounded) until the node serves it. 30 s: the app's /api/rpc proxy may serve a program scan (the risk cfg) from a 15 s cache
     // and a rate-limited RPC answers late; 10 s was not enough (seen on devnet: the step landed, the flow gave up, the page showed the new stage a few seconds later).

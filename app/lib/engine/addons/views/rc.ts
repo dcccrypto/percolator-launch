@@ -265,6 +265,19 @@ export const RC_REFUSAL_TEXT: Record<number, string> = {
   1026: "this market is too new for new orders: try again in a little while",
   1027: "the price moved past your limit: try again",
   1038: "the close needs a split first: press Close position again",
+  1036: "the liquidity cannot be withdrawn, and the risk settings cannot be lowered, while traders still have open positions on this active market: try again once they have closed, or when the market winds down",
+};
+/** the same code means something else when the call is a set-up / settings change (InitRisk, SetDials): 1023 is badParams there */
+export const RC_SETUP_REFUSAL_TEXT: Record<number, string> = {
+  1023: "the risk controller's settings were refused: the spread must be at least twice the market's trading fee, and the spread plus the utilisation fee must stay below the gap between the market's initial and maintenance margin",
+  1036: RC_REFUSAL_TEXT[1036],
+};
+/** 1023 is badParams on many paths; the spread wording is right only for InitRisk / SetDials, so other set-up steps get the generic one */
+export const RC_SETUP_OTHER_1023_TEXT = "the step was refused because a setting was not accepted";
+export const plainRcSetupRefusal = (code: number | null, step: "init-risk" | "other" = "init-risk"): string | null => {
+  if (code === null) return null;
+  const t = code === 1023 && step === "other" ? RC_SETUP_OTHER_1023_TEXT : RC_SETUP_REFUSAL_TEXT[code];
+  return t ? `${t} (${code})` : null;
 };
 export const plainRcRefusal = (code: number | null): string | null => (code !== null && RC_REFUSAL_TEXT[code] ? `${RC_REFUSAL_TEXT[code]} (${code})` : null);
 

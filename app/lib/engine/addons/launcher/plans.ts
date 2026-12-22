@@ -14,6 +14,7 @@ import type { EnginePlan } from "../../types";
 import type { PythFeed } from "../deployment";
 import type { AddonsContext } from "../context";
 import { rentFor } from "../../rent";
+import { maxTradeFeeFor } from "../views/enable";
 
 const { launcher: L, feedRelay: F, betaGate: G } = companions;
 export type LauncherCfg = ReturnType<typeof L.parseLauncherCfg>;
@@ -101,6 +102,19 @@ export function validateLaunch(i: Partial<LaunchInputs>, cfg: Pick<LauncherCfg, 
   if (i.maxMoveBps !== undefined && i.maxMoveBps > 0n && (i.maxMoveBps < M.minMoveBps || i.maxMoveBps > M.maxMoveBps)) e.push(`Max price move must be ${Number(M.minMoveBps) / 100}%-${Number(M.maxMoveBps) / 100}% per update`);
   if (i.initPrice !== undefined && i.initPrice > L.MAX_PRICE) e.push("Starting price is above the maximum price");
   if (i.initPrice !== undefined && i.maxMoveBps !== undefined && i.initPrice > 0n && i.maxMoveBps > 0n && !L.markHeadroomOk(i.initPrice, i.maxMoveBps)) e.push("The starting price is too small for this max price move (the mark needs room to move)");
+  // Core CreateMarket's margin rules (a bare 103 invalidParams after the wallet prompt otherwise; marketParamsProblem of the client): liqFee <= mm, 5-slot move + liquidation fee <= mm, mm + maxMove <= im, trade fee <= 10%
+  if (i.liqFeeBps !== undefined && i.mmBps !== undefined && i.liqFeeBps > i.mmBps) e.push("Liquidation fee cannot be above the maintenance margin");
+  if (i.maxMoveBps !== undefined && i.liqFeeBps !== undefined && i.mmBps !== undefined && i.maxMoveBps > 0n && i.mmBps > 0n) {
+    const k5 = 5n * i.maxMoveBps + (i.maxMoveBps * i.maxMoveBps * 12n + 9999n) / 10000n, liq5 = i.liqFeeBps + (i.liqFeeBps * k5 + 9999n) / 10000n;
+    if (k5 + liq5 > i.mmBps) e.push(`Five price updates at the max price move plus the liquidation fee (${Number(k5 + liq5) / 100}%) must fit inside the maintenance margin (${Number(i.mmBps) / 100}%): lower the max price move or the liquidation fee, or raise the maintenance margin`);
+  }
+  if (i.mmBps !== undefined && i.imBps !== undefined && i.maxMoveBps !== undefined && i.mmBps < i.imBps && i.mmBps + i.maxMoveBps > i.imBps) e.push("Maintenance margin plus the max price move must not be above the initial margin");
+  if (i.tradeFeeBps !== undefined && i.tradeFeeBps > 1000n) e.push("Trading fee cannot be above 10%");
+  // RC option B: trading can only be enabled when the spread (>= 2 * fee) fits below the margin gap; the fee is fixed here, so check it now
+  if (i.tradeFeeBps !== undefined && i.imBps !== undefined && i.mmBps !== undefined && i.mmBps < i.imBps && i.tradeFeeBps > maxTradeFeeFor(i.imBps, i.mmBps)) {
+    const mx = maxTradeFeeFor(i.imBps, i.mmBps);
+    e.push(`Trading fee is too high for this margin gap: trading could never be enabled on the market, because the spread must be at least twice the fee and stay below the gap between initial and maintenance margin. Use a fee of at most ${Number(mx) / 100}% or widen the gap`);
+  }
   const g = gateRefusal(gate, i); if (g) e.push(g);
   return e;
 }
