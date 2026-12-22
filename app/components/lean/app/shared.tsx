@@ -205,25 +205,25 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
         <>
         <HiddenRiskNotice rows={shown} account={account.account} />
         <div className="overflow-x-auto">
-          <table className="w-full sm:min-w-[760px] max-sm:block">
+          <table role="table" className="w-full sm:min-w-[760px] max-sm:block">
             <thead className="max-sm:hidden"><tr><th className={thCls}>Market</th><th className={thCls}>Side</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`}>Notional</th><th className={`${thCls} text-right`}>PnL</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} /></tr></thead>
-            <tbody className="max-sm:block">
+            <tbody role="rowgroup" className="max-sm:block">
               {shown.map((r) => {
                 const h = r.health, cell = h ? liqPriceCell(h) : null;
                 return (
-                <tr key={r.key} data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)] max-sm:grid max-sm:grid-cols-3 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-4 max-sm:py-3">
-                  <td data-label="Market" className={`${tdCls} ${mobCell}`}>{r.item ? <Link className="hover:text-[var(--accent)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}</td>
-                  <td data-label="Side" className={`${tdCls} ${mobCell}`} style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</td>
-                  <td data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : qty(r.size)}</td>
-                  <td data-label="Notional" className={`${tdCls} text-right ${mobCell}`} style={mono}>{usd(r.notional)}</td>
-                  <td data-label="PnL" className={`${tdCls} text-right ${mobCell}`} style={{ ...mono, color: r.pnl === null || r.pnl === 0n ? undefined : r.pnl > 0n ? "var(--long)" : "var(--short)" }} data-testid="lean-position-pnl">{r.pnl === null ? "–" : usd(r.pnl, 4)}</td>
-                  <td data-label="Position health" className={`${tdCls} ${mobCell} max-sm:col-span-3`} data-testid="lean-position-health" title={POSITION_HEALTH_HINT}>
+                <tr key={r.key} role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)] max-sm:grid max-sm:grid-cols-3 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-4 max-sm:py-3">
+                  <td role="cell" data-label="Market" className={`${tdCls} ${mobCell}`}>{r.item ? <Link className="hover:text-[var(--accent)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}</td>
+                  <td role="cell" data-label="Side" className={`${tdCls} ${mobCell}`} style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</td>
+                  <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : qty(r.size)}</td>
+                  <td role="cell" data-label="Notional" className={`${tdCls} text-right ${mobCell}`} style={mono}>{usd(r.notional)}</td>
+                  <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell}`} style={{ ...mono, color: r.pnl === null || r.pnl === 0n ? undefined : r.pnl > 0n ? "var(--long)" : "var(--short)" }} data-testid="lean-position-pnl">{r.pnl === null ? "–" : usd(r.pnl, 4)}</td>
+                  <td role="cell" data-label={POSITION_HEALTH_HEADER} className={`${tdCls} ${mobCell} max-sm:col-span-3`} data-testid="lean-position-health" title={POSITION_HEALTH_HINT}>
                     {h ? (<><div className="text-[12px] font-semibold" style={{ color: STATUS_COLOR[h.status] }}>{statusLabel(h)}</div><div className="text-[11px] text-[var(--text-dim)]" style={mono}>{healthFigures(h)}</div></>) : r.mm === null ? "–" : <span className="text-[11px] text-[var(--text-dim)]">needs {usd(r.mm)}</span>}
                   </td>
-                  <td data-label="Liq. price" className={`${tdCls} text-right ${mobCell} max-sm:col-span-2`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
+                  <td role="cell" data-label={LIQ_PRICE_HEADER} className={`${tdCls} text-right ${mobCell} max-sm:col-span-2`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
                     {cell ? (<><div style={mono}>{cell.main}</div>{cell.sub && <div className="text-[11px] text-[var(--text-dim)]">{cell.sub}</div>}{cell.together && <div className="text-[11px] text-[var(--text-dim)]">{cell.together}</div>}</>) : "–"}
                   </td>
-                  <td className={`${tdCls} text-right ${mobCell} max-sm:col-span-1 max-sm:self-end`}>
+                  <td role="cell" className={`${tdCls} text-right ${mobCell} max-sm:col-span-1 max-sm:self-end max-sm:before:hidden`}>
                     {r.item?.riskCfg ? (
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} loading={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</Button>
                     ) : r.core && !r.core.foreign ? (

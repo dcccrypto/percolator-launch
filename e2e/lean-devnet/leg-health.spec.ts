@@ -35,7 +35,7 @@ async function waitStatus(page: Page, id: string, okRe: RegExp, ms = 240_000): P
     last = await text(page, id);
     const kind = await page.getByTestId(id).first().getAttribute("data-kind").catch(() => null);
     if (okRe.test(last) && kind !== "error") return last;
-    if (kind === "error") throw new Error(`${id}: ${last}`);
+    if (kind === "error" && !/network is busy/i.test(last)) throw new Error(`${id}: ${last}`);
     await sleep(2000);
   }
   throw new Error(`${id}: no result in ${ms / 1000} s (last: "${last}")`);
