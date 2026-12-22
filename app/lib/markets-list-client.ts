@@ -15,6 +15,8 @@
  * the per-slab `/api/markets/[slab]` detail.
  */
 
+import { isLeanEngine } from "@/lib/engine/config";
+
 export const MARKETS_LIST_URL = "/api/markets?include_zombie=true&limit=500";
 
 export interface MarketsListBody {
@@ -77,6 +79,12 @@ export function resetMarketsListClient(): void {
  * is never shared with ordinary callers.
  */
 export function fetchMarketsList(opts: { fresh?: boolean } = {}): Promise<MarketsListBody> {
+  // Lean engine: markets come from the indexer, and this legacy Supabase/static list answers 503 on a Lean deployment
+  // (a failed request on every load). Answer with the empty list a 200 would carry; no request is made.
+  if (isLeanEngine()) {
+    setListAsOf(null);
+    return Promise.resolve({ markets: [], total: 0, activeTotal: 0 });
+  }
   if (opts.fresh) return request(`${MARKETS_LIST_URL}&fresh=${Date.now()}`, true);
   const now = Date.now();
   if (inflight) {
