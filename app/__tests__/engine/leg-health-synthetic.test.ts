@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { SIDE, STATUS, K_SCALE, type MktState, type PflState } from "@percolator/lean";
-import { accountFigure, checkHedge, legHealth, liquidationPrice, moveMarketTo, portfolioHealth, projectOpen, type HealthInput } from "@/lib/engine/leg-health";
+import { accountFigure, checkHedge, legHealth, liquidationPrice, moveMarketTo, portfolioHealth, projectOpen, scenarioMove, type HealthInput } from "@/lib/engine/leg-health";
 
 const E6 = 1_000_000n;
 const mkt = (key: string, id: bigint, over: Partial<MktState> = {}): MktState => ({
@@ -112,5 +112,20 @@ describe("order projection", () => {
     const hc = checkHedge(input, { market: "ME", side: "short", qty: 2n * E6, tradeFeeBps: 0n }, h.markets.get("ME")!)!;
     expect(hc.hedges).toHaveLength(1);
     expect(hc.hedges[0].protects).toBe(false);
+  });
+
+  it('"together" puts the other markets at mark * price / targetMark rounded DOWN, clamped to 1..MAX (this app\'s convention, not a program rule)', () => {
+    const markets = new Map([["A", mkt("A", 1n, { markPrice: 100_000_003n })], ["B", mkt("B", 2n, { markPrice: 7_000_001n })], ["C", mkt("C", 3n, { markPrice: 2n })]]);
+    const move = scenarioMove(markets, "A", 91_234_567n, true);
+    // 7_000_001 * 91_234_567 / 100_000_003 = 6386420.3... (floor, not 6386421); 2 * 0.9123 = 1.82 -> 1
+    expect(move("A", markets.get("A")!)).toBe(91_234_567n);
+    expect(move("B", markets.get("B")!)).toBe((7_000_001n * 91_234_567n) / 100_000_003n);
+    expect(move("B", markets.get("B")!)).toBe(6386420n);
+    expect(move("C", markets.get("C")!)).toBe(1n);
+    // a tiny ratio never reaches 0, a huge one never exceeds MAX_PRICE
+    expect(scenarioMove(markets, "A", 1n, true)("C", markets.get("C")!)).toBe(1n);
+    expect(scenarioMove(markets, "A", 1_000_000_000_000n, true)("B", markets.get("B")!)).toBeLessThanOrEqual(1_000_000_000_000n);
+    // alone: nothing else moves
+    expect(scenarioMove(markets, "A", 91_234_567n, false)("B", markets.get("B")!)).toBeNull();
   });
 });

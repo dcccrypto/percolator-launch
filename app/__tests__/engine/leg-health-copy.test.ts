@@ -40,7 +40,7 @@ describe("plain words", () => {
     const after: LegHealth = { ...base, liquidatable: false, status: "near", liqPriceTogether: 93n * E6, liqDistanceTogetherBps: 700n };
     const names = (k: string) => (k === "MB" ? "BTC" : "ETH");
     const t = hedgeWarningText({ hedges: [{ leg: base, after, protects: false }], liquidatableAfter: [], after: { account, legs: [after], hidden: [] } }, names, "ETH short")!;
-    expect(t).toContain("does not protect your BTC long");
+    expect(t).toContain("may not protect your BTC long");
     expect(t).toContain("$93.00");
     expect(hedgeWarningText({ hedges: [{ leg: base, after, protects: true }], liquidatableAfter: [], after: { account, legs: [after], hidden: [] } }, names, "ETH short")).toBeNull();
     expect(hedgeWarningText({ hedges: [], liquidatableAfter: [base], after: { account, legs: [base], hidden: [] } }, names, "ETH short")).toContain("liquidated straight away");

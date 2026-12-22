@@ -22,7 +22,7 @@ export const LIQ_PRICE_HINT = "The price of this market at which this position c
 export function statusLabel(h: LegHealth): string {
   switch (h.status) {
     case "liquidatable": return "Can be liquidated now";
-    case "near": return h.liqDistanceBps !== null || h.liqDistanceTogetherBps !== null ? "Close to liquidation" : "Close to liquidation";
+    case "near": return "Close to liquidation";
     case "ok": return "Healthy";
     default: return "Not available";
   }
@@ -63,5 +63,5 @@ export function hedgeWarningText(c: HedgeCheck, nameOf: (market: string) => stri
   const x = bad[0];
   const d = x.after.liqDistanceTogetherBps;
   const where = x.after.liqPriceTogether !== null && d !== null ? ` It can still be liquidated if the markets fall together to ${price(x.after.liqPriceTogether)} (${pctOfBps(d)} away).` : "";
-  return `This ${orderName} order does not protect your ${nameOf(x.leg.market)} ${x.leg.side}.${where} A gain here only counts for that position once it is paid out, and the margin for this order comes out of the same free collateral.`;
+  return `This ${orderName} order may not protect your ${nameOf(x.leg.market)} ${x.leg.side}.${where} A gain here only counts for that position once it is paid out, and the margin for this order comes out of the same free collateral.`;
 }

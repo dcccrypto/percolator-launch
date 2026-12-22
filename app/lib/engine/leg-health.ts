@@ -104,13 +104,7 @@ export function liquidationPrice(input: HealthInput, legIndex: number, opts: { t
   if (!target || target.markPrice <= 0n) return null;
   const long = leg.side === SIDE.LONG;
   const at = (p: bigint): boolean => {
-    const move = (key: string, m: MktState): bigint | null => {
-      if (key === leg.market) return p;
-      if (!opts.together) return null;
-      const q = mulDiv(m.markPrice, p, target.markPrice);
-      return q < 1n ? 1n : q > MAX_PRICE ? MAX_PRICE : q;
-    };
-    return liquidatableIn(evaluate(input, legIndex, move));
+    return liquidatableIn(evaluate(input, legIndex, scenarioMove(input.markets, leg.market, p, !!opts.together)));
   };
   // long: liquidatable for p <= p*; short: for p >= p*. Reject "never" first.
   if (long ? !at(1n) : !at(MAX_PRICE)) return null;
@@ -180,8 +174,11 @@ export function accountFigureAt(input: HealthInput, move: (key: string, m: MktSt
   return accountFigure({ ...input, portfolio: p, markets });
 }
 
-/** the price a scenario puts every market at: the target at `price`; the others unchanged (alone) or by the same ratio (together) */
-function scenarioMove(markets: ReadonlyMap<string, MktState>, target: string, price: bigint, together: boolean) {
+/**
+ * The price a scenario puts every market at: the target at `price`; the others unchanged (alone) or, together, at mark * price / targetMark ROUNDED DOWN
+ * (clamped to 1..MAX_PRICE). The rounding is this app's definition of "together", not a program rule; the golden harness uses the same definition.
+ */
+export function scenarioMove(markets: ReadonlyMap<string, MktState>, target: string, price: bigint, together: boolean) {
   const t = markets.get(target)!;
   return (key: string, m: MktState): bigint | null => {
     if (key === target) return price;
@@ -306,7 +303,7 @@ export function checkHedge(input: HealthInput, order: OrderProjection, market?: 
     if (!a) continue;
     // "further" = the price of the hedged leg's own market at which both markets, moving together, liquidate it
     const long = b.side === "long";
-    const further = b.liqPriceTogether === null ? a.liqPriceTogether === null || false : a.liqPriceTogether === null || (long ? a.liqPriceTogether < b.liqPriceTogether : a.liqPriceTogether > b.liqPriceTogether);
+    const further = b.liqPriceTogether === null ? a.liqPriceTogether === null : a.liqPriceTogether === null || (long ? a.liqPriceTogether < b.liqPriceTogether : a.liqPriceTogether > b.liqPriceTogether);
     hedges.push({ leg: b, after: a, protects: !a.liquidatable && further });
   }
   return { hedges, liquidatableAfter: after.legs.filter((l) => l.liquidatable), after };

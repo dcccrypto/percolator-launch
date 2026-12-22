@@ -574,3 +574,162 @@ fn golden_leg_health() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("golden.json"), j).unwrap();
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+// ROUNDING FIXTURE (golden_rounding.json): sub-atom rounding the integer liquidation boundary cannot show.
+//   (1) K steps: the program's kLong / kShort after each single oracle move on markets whose long or short side was reduced by ADL
+//       (oi < rawBasis) with non-divisible quantities, up and down, chained (market bytes before/after every step).
+//   (2) trades with a fee and a spread, on plain markets and on ADL-reduced sides (opens, increases, and the other side of the reduced pool):
+//       victim portfolio + market bytes before the (refresh +) trade and after.
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+
+struct AdlEnv {
+    e: BoringEnv,
+    mb: Address,
+    victim: Trader,
+    lp: Trader,
+    lp2: Trader,
+    fresh: Trader,
+}
+
+fn data_of(e: &BoringEnv, a: &Address) -> Vec<u8> {
+    e.svm.get_account(a).unwrap().data
+}
+
+fn mk_fee(e: &mut BoringEnv, fee_bps: u64) -> Address {
+    e.create_market_with_ins_auth(100 * POS_SCALE, 50, 500, 250, 50, fee_bps, 100, Some(5000), None)
+}
+
+/// `mirror=false`: short side reduced (victim short 4_000_007 at 100, price then 103). `mirror=true`: long side reduced (victim long, price then 97).
+fn adl_env(mirror: bool, fee_bps: u64) -> AdlEnv {
+    crate::det_reset();
+    let mut e = BoringEnv::new(&elf());
+    let mb = mk_fee(&mut e, fee_bps);
+    e.deposit_buffer(mb, 500 * POS_SCALE);
+    let keep_tok = create_tok_acc(&mut e.svm, &e.mint, &e.payer.pubkey(), 0);
+    let lp = e.create_trader(20_000 * POS_SCALE, 20_000 * POS_SCALE);
+    let lp2 = e.create_trader(20_000 * POS_SCALE, 20_000 * POS_SCALE);
+    let small = e.create_trader(12 * POS_SCALE, 12 * POS_SCALE);
+    let victim = e.create_trader(25 * POS_SCALE, 25 * POS_SCALE);
+    let fresh = e.create_trader(25 * POS_SCALE, 25 * POS_SCALE);
+    if !mirror {
+        e.trade(mb, &small, &lp, 0, 2_000_003);
+        e.trade(mb, &lp2, &victim, 0, 4_000_007);
+        e.update_oracle(mb, 80 * POS_SCALE, 0, 0);
+    } else {
+        e.trade(mb, &lp, &small, 0, 2_000_003);
+        e.trade(mb, &victim, &lp2, 0, 4_000_007);
+        e.update_oracle(mb, 120 * POS_SCALE, 0, 0);
+    }
+    let ix = ix_liquidate(e.prog_id, e.dex, mb, small.pfl, keep_tok, e.mint, e.dex_vault, TOKEN_PROGRAM_ID);
+    let payer = e.payer.insecure_clone();
+    try_send(&mut e, ix, &[&payer]).expect("mode-0 bankrupt liquidation of small");
+    if !mirror {
+        assert!(read_u64(&e.svm, &mb, MKT_OI_SHORT) < read_u64(&e.svm, &mb, MKT_RAW_BASIS_SHORT), "ADL must reduce the short side");
+        e.update_oracle(mb, 103 * POS_SCALE, 0, 0);
+    } else {
+        assert!(read_u64(&e.svm, &mb, MKT_OI_LONG) < read_u64(&e.svm, &mb, MKT_RAW_BASIS_LONG), "ADL must reduce the long side");
+        e.update_oracle(mb, 97 * POS_SCALE, 0, 0);
+    }
+    AdlEnv { e, mb, victim, lp, lp2, fresh }
+}
+
+fn k_steps(name: &str, mirror: bool) -> String {
+    let mut a = adl_env(mirror, 0);
+    // permille moves (each below the program's per-update limit), plus an odd atom offset so the ratios never divide evenly
+    let deltas: [i64; 10] = [3, 2, -3, -3, -2, 3, 2, -3, 1, -2];
+    let mut steps = Vec::new();
+    for (i, d) in deltas.iter().enumerate() {
+        a.e.advance_slot(3);
+        let cur = read_u64(&a.e.svm, &a.mb, MKT_MARK_PRICE);
+        let next = ((cur as i128) * (1000 + *d as i128) / 1000) as u64 + 7 + i as u64;
+        let pre = data_of(&a.e, &a.mb);
+        let slot0 = get_slot(&a.e.svm);
+        move_oracle(&mut a.e, a.mb, next).expect("single oracle step");
+        assert_eq!(get_slot(&a.e.svm), slot0 + 1, "each step must be ONE program update (a move above maxMoveBps is split into several, each rounded)");
+        assert_eq!(read_u64(&a.e.svm, &a.mb, MKT_MARK_PRICE), next);
+        let post = data_of(&a.e, &a.mb);
+        steps.push(format!(
+            "{{\"price\":\"{}\",\"slot\":\"{}\",\"pre\":\"{}\",\"post\":\"{}\"}}",
+            next, get_slot(&a.e.svm), hex(&pre), hex(&post)
+        ));
+    }
+    format!("{{\"name\":\"{}\",\"market\":\"{}\",\"steps\":[{}]}}", name, a.mb, steps.join(","))
+}
+
+/// One trade with fee + spread. `taker_long`: the actor is the long side. `exec_delta`: exec = mark + delta (atoms, signed).
+fn trade_case(name: &str, env: &mut AdlEnv, actor_is_victim: bool, taker_long: bool, counter_is_lp2: bool, qty: u64, exec_delta: i64, fee_bps: u64) -> String {
+    let mb = env.mb;
+    let actor = if actor_is_victim { &env.victim } else { &env.fresh };
+    let counter = if counter_is_lp2 { &env.lp2 } else { &env.lp };
+    let mark_px = read_u64(&env.e.svm, &mb, MKT_MARK_PRICE);
+    let exec = (mark_px as i128 + exec_delta as i128) as u64;
+    let slot = get_slot(&env.e.svm);
+    let p_before = data_of(&env.e, &actor.pfl);
+    let m_before = data_of(&env.e, &mb);
+    // refresh the actor's open leg (the app's bundle does that first) and the counterparty's, then trade
+    if open_leg_markets_for_pfl(&env.e.svm, &actor.pfl, &[]).contains(&mb) {
+        env.e.refresh(mb, actor);
+    }
+    if open_leg_markets_for_pfl(&env.e.svm, &counter.pfl, &[]).contains(&mb) {
+        env.e.refresh(mb, counter);
+    }
+    let (lt, st) = if taker_long { (actor, counter) } else { (counter, actor) };
+    env.e.trade_ext(mb, lt, st, 0, qty, exec);
+    let p_after = data_of(&env.e, &actor.pfl);
+    let m_after = data_of(&env.e, &mb);
+    format!(
+        "{{\"name\":\"{}\",\"market\":\"{}\",\"portfolioKey\":\"{}\",\"slot\":\"{}\",\"side\":\"{}\",\"qty\":\"{}\",\"markPrice\":\"{}\",\"execPrice\":\"{}\",\"tradeFeeBps\":\"{}\",\"before\":{{\"portfolio\":\"{}\",\"market\":\"{}\"}},\"after\":{{\"portfolio\":\"{}\",\"market\":\"{}\"}}}}",
+        name, mb, actor.pfl, slot, if taker_long { "long" } else { "short" }, qty, mark_px, exec, fee_bps,
+        hex(&p_before), hex(&m_before), hex(&p_after), hex(&m_after)
+    )
+}
+
+fn plain_env(fee_bps: u64) -> AdlEnv {
+    crate::det_reset();
+    let mut e = BoringEnv::new(&elf());
+    let mb = mk_fee(&mut e, fee_bps);
+    let lp = e.create_trader(20_000 * POS_SCALE, 20_000 * POS_SCALE);
+    let lp2 = e.create_trader(20_000 * POS_SCALE, 20_000 * POS_SCALE);
+    let victim = e.create_trader(25 * POS_SCALE, 25 * POS_SCALE);
+    let fresh = e.create_trader(25 * POS_SCALE, 25 * POS_SCALE);
+    e.update_oracle(mb, 100_333_337, 0, 0);
+    AdlEnv { e, mb, victim, lp, lp2, fresh }
+}
+
+#[test]
+fn golden_leg_health_rounding() {
+    let elf_bytes = elf();
+    let sha = hex(&Sha256::digest(&elf_bytes));
+    let fee = 7u64;
+    let mut trades: Vec<String> = Vec::new();
+    // plain markets: fee ceil(ceil(qty*mark/POS)*fee/BPS) and spread ceil(qty*|exec-mark|/POS)
+    let mut p = plain_env(fee);
+    trades.push(trade_case("plain-long-pays-spread", &mut p, false, true, false, 1_333_337, 301_237, fee));
+    // qty*mark/POS = 102_610_000.749867: the inner ceil moves the fee (ceil(102610000*7/1e4)=71827, ceil(102610001*7/1e4)=71828)
+    let mut p = plain_env(fee);
+    trades.push(trade_case("plain-long-inner-ceil-fee", &mut p, false, true, false, 1_022_691, 301_237, fee));
+    let mut p = plain_env(fee);
+    trades.push(trade_case("plain-short-pays-spread", &mut p, false, false, false, 1_777_771, -299_999, fee));
+    let mut p = plain_env(fee);
+    trades.push(trade_case("plain-long-better-than-mark", &mut p, false, true, false, 1_234_567, -150_001, fee));
+    // ADL-reduced short side (victim short 4_000_007), price 103
+    let mut a = adl_env(false, fee);
+    trades.push(trade_case("adl-short-increase-victim", &mut a, true, false, true, 1_000_003, -250_001, fee));
+    let mut a = adl_env(false, fee);
+    trades.push(trade_case("adl-short-side-counterparty-opens-long", &mut a, false, true, false, 1_000_003, 250_001, fee));
+    // ADL-reduced long side (victim long 4_000_007), price 97
+    let mut a = adl_env(true, fee);
+    trades.push(trade_case("adl-long-increase-victim", &mut a, true, true, true, 1_000_003, 250_001, fee));
+    let mut a = adl_env(true, fee);
+    trades.push(trade_case("adl-long-side-counterparty-opens-short", &mut a, false, false, false, 1_000_003, -250_001, fee));
+
+    let ks = vec![k_steps("k-steps-short-side-reduced", false), k_steps("k-steps-long-side-reduced", true)];
+    let j = format!(
+        "{{\"program\":{{\"coreElfSha256\":\"{}\"}},\"kSteps\":[{}],\"trades\":[{}]}}\n",
+        sha, ks.join(","), trades.join(",")
+    );
+    let dir = crate::repo_root().join("out");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("golden_rounding.json"), j).unwrap();
+}
