@@ -265,7 +265,14 @@ export const RC_REFUSAL_TEXT: Record<number, string> = {
   1026: "this market is too new for new orders: try again in a little while",
   1027: "the price moved past your limit: try again",
   1038: "the close needs a split first: press Close position again",
+  1036: "the liquidity cannot be withdrawn while traders still have open positions on this active market: it can be taken out once they have closed, or when the market winds down",
 };
+/** the same code means something else when the call is a set-up / settings change (InitRisk, SetDials): 1023 is badParams there */
+export const RC_SETUP_REFUSAL_TEXT: Record<number, string> = {
+  1023: "the risk controller's settings were refused: the spread must be at least twice the market's trading fee, and the spread plus the utilisation fee must stay below the gap between the market's initial and maintenance margin",
+  1036: RC_REFUSAL_TEXT[1036],
+};
+export const plainRcSetupRefusal = (code: number | null): string | null => (code !== null && RC_SETUP_REFUSAL_TEXT[code] ? `${RC_SETUP_REFUSAL_TEXT[code]} (${code})` : null);
 export const plainRcRefusal = (code: number | null): string | null => (code !== null && RC_REFUSAL_TEXT[code] ? `${RC_REFUSAL_TEXT[code]} (${code})` : null);
 
 /**
