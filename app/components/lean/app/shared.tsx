@@ -104,12 +104,14 @@ export const MarketHeaderRow: FC<{ compact?: boolean }> = ({ compact }) => (
 /** wallet balance, collateral, equity; faucet; deposit and withdraw. `compact` = the trade page's side panel */
 export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
   const a = useLeanAccount();
+  const marketsBusy = useLeanMarkets().busy !== null;
   const faucet = useLeanAppFaucet();
   const [dep, setDep] = useState("");
   const [wd, setWd] = useState("");
   if (!a.wallet) return <Panel title="Trading account" testid="lean-account"><ConnectPrompt what="deposit and trade" /></Panel>;
   const deposit = parseUnits(dep, a.quoteDecimals), withdraw = parseUnits(wd, a.quoteDecimals);
-  const busy = a.actions.busy !== null;
+  // one wallet action at a time across panels: a trade pending in the ticket also holds deposit / withdraw
+  const busy = a.actions.busy !== null || marketsBusy;
   const acct = a.account;
   const free = acct ? acct.capital : null;
   return (

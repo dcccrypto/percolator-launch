@@ -84,7 +84,8 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
 
 const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const w = useWalletCompat();
-  const busy = m.busy !== null;
+  const accountBusy = useLeanAccount().actions.busy !== null;
+  const busy = m.busy !== null || accountBusy;
   return (
     <Panel title="Market info" testid="lean-market-info">
       <p data-testid="lean-funding-line" className="text-[13px] text-[var(--text)]" title="Longs and shorts pay each other this rate every 8 hours so the price stays near the index. Positive: longs pay shorts.">{fundingLine(it.funding, it.position)}</p>

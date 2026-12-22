@@ -2,8 +2,8 @@
 
 /**
  * One Lean engine adapter and one add-on context for the whole app (mounted once in app/providers.tsx on a Lean build), so every page shares
- * them across client navigation. Page data comes from SWR-backed hooks (useLeanData, useMarketLimits) whose keys are global: two pages, or two
- * panels on one page, asking for the same read share one request and one cache.
+ * them across client navigation, plus one shared account and one shared markets instance (useLeanAccount / useLeanMarkets) so the action guards
+ * span every panel.
  */
 import { createContext, useContext, useMemo, type FC, type ReactNode } from "react";
 import type { Connection, PublicKey } from "@solana/web3.js";
@@ -25,36 +25,57 @@ export interface LeanApp {
   addons: { ctx: AddonsContext | null; caps: AddonCapabilities | null; error: string | null; loaded: boolean };
 }
 
-const Ctx = createContext<LeanApp | null>(null);
+type LeanAccount = LeanData & { actions: LeanActions; wallet: PublicKey | null; quoteDecimals: number };
+type LeanMarkets = MarketLimitsData & { loaded: boolean; addonsError: string | null };
 
+const Ctx = createContext<LeanApp | null>(null);
+const AccountCtx = createContext<LeanAccount | null>(null);
+const MarketsCtx = createContext<LeanMarkets | null>(null);
+
+/**
+ * The account and markets hooks run ONCE here, not per panel: their in-flight guard and busy flag must span every panel on a page (a trade
+ * pending in the ticket disables Close in Positions and Withdraw in the account panel), and one wallet prompt at a time.
+ */
 export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const { adapter, info, error, connection } = useLeanAdapter();
   const addons = useAddons(adapter, connection);
   const value = useMemo(() => ({ adapter, info, error, connection, addons }), [adapter, info, error, connection, addons]);
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  const w = useWalletCompat();
+  const wallet = w.publicKey ?? null;
+  const data = useLeanData(adapter, connection, wallet);
+  const actions = useLeanActions(adapter, connection, data.refresh);
+  const account: LeanAccount = { ...data, actions, wallet, quoteDecimals: info?.quoteDecimals ?? 6 };
+  const m = useMarketLimits(addons.ctx, wallet);
+  const markets: LeanMarkets = { ...m, loaded: addons.loaded, addonsError: addons.error };
+  return (
+    <Ctx.Provider value={value}>
+      <AccountCtx.Provider value={account}>
+        <MarketsCtx.Provider value={markets}>{children}</MarketsCtx.Provider>
+      </AccountCtx.Provider>
+    </Ctx.Provider>
+  );
 };
+
+const OUTSIDE = "outside LeanAppProvider (the page is rendered on a non-Lean build)";
 
 export function useLeanApp(): LeanApp {
   const v = useContext(Ctx);
-  if (!v) throw new Error("useLeanApp outside LeanAppProvider (the page is rendered on a non-Lean build)");
+  if (!v) throw new Error(`useLeanApp ${OUTSIDE}`);
   return v;
 }
 
-/** the connected wallet's trading account (collateral, equity, positions), its quote-token balance and the account actions */
-export function useLeanAccount(): LeanData & { actions: LeanActions; wallet: PublicKey | null; quoteDecimals: number } {
-  const app = useLeanApp();
-  const w = useWalletCompat();
-  const data = useLeanData(app.adapter, app.connection, w.publicKey ?? null);
-  const actions = useLeanActions(app.adapter, app.connection, data.refresh);
-  return { ...data, actions, wallet: w.publicKey ?? null, quoteDecimals: app.info?.quoteDecimals ?? 6 };
+/** the connected wallet's trading account (collateral, equity, positions), its quote-token balance and the account actions (one shared instance) */
+export function useLeanAccount(): LeanAccount {
+  const v = useContext(AccountCtx);
+  if (!v) throw new Error(`useLeanAccount ${OUTSIDE}`);
+  return v;
 }
 
-/** every launcher / risk-controlled market with mark, funding, limits, trading state and the wallet's position, plus the trade / enable actions */
-export function useLeanMarkets(): MarketLimitsData & { loaded: boolean; addonsError: string | null } {
-  const app = useLeanApp();
-  const w = useWalletCompat();
-  const d = useMarketLimits(app.addons.ctx, w.publicKey ?? null);
-  return { ...d, loaded: app.addons.loaded, addonsError: app.addons.error };
+/** every launcher / risk-controlled market with mark, funding, limits, trading state and the wallet's position, plus the trade / enable actions (one shared instance) */
+export function useLeanMarkets(): LeanMarkets {
+  const v = useContext(MarketsCtx);
+  if (!v) throw new Error(`useLeanMarkets ${OUTSIDE}`);
+  return v;
 }
 
 /** devnet faucet (test USDC + a little SOL), when the server has it on */

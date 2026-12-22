@@ -11,6 +11,7 @@ import {
 import { pageMetadata } from "@/lib/seo";
 import { DevelopersClient } from "./DevelopersClient";
 import { DevSwitch } from "./DevSwitch";
+import { isLeanEngine } from "@/lib/engine/config";
 
 // A bare title: the root layout's template adds " | Percolator" (it read "Developers - Percolator | Percolator").
 export const metadata: Metadata = pageMetadata({
@@ -21,6 +22,8 @@ export const metadata: Metadata = pageMetadata({
 });
 
 export default async function DevelopersPage() {
+  // Lean build: the deployment page replaces this content, so skip the GitHub fetches.
+  if (isLeanEngine()) return <DevSwitch>{null}</DevSwitch>;
   // Fetch all data in parallel — allSettled ensures one failure never breaks the page
   const [repos, contributorStats, commitActivity, goodFirstIssues, ciStatuses] =
     await Promise.allSettled([
