@@ -11,7 +11,7 @@ const U = 1_000_000n;
 const wallet = Keypair.generate().publicKey, market = Keypair.generate().publicKey, cfgAddr = Keypair.generate().publicKey;
 const state = (o: Record<string, unknown> = {}) => ({
   market, cfgAddress: cfgAddr, lpAuth: wallet, status: 0, statusName: "Active", recordsOpen: 0n, locked: false, staleRecords: false, destToken: wallet, destExists: true, destBalance: 5n * U, cfg: { rcLong: 0n, rcShort: 0n },
-  books: [{ src: 0, address: wallet, capital: 1000n * U, lockedMm: 0n, openLegs: 0 }, { src: 1, address: wallet, capital: 5n * U, lockedMm: 0n, openLegs: 0 }, { src: 2, address: wallet, capital: 5n * U, lockedMm: 0n, openLegs: 0 }], ...o,
+  books: [{ src: 0, address: wallet, capital: 1000n * U, lockedMm: 0n, openLegs: 0, positions: 0, pendingPnl: 0n }, { src: 1, address: wallet, capital: 5n * U, lockedMm: 0n, openLegs: 0, positions: 0, pendingPnl: 0n }, { src: 2, address: wallet, capital: 5n * U, lockedMm: 0n, openLegs: 0, positions: 0, pendingPnl: 0n }], ...o,
 });
 const m = vi.hoisted(() => ({ read: vi.fn(), check: vi.fn(), max: vi.fn(), parsed: vi.fn(), propose: vi.fn(), bal: vi.fn(async () => 7n * 1_000_000n) }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: m.read, checkWithdraw: m.check, findMaxWithdraw: m.max, readParsedBooks: m.parsed, proposeMax: m.propose, readDestBalance: m.bal }));
@@ -140,12 +140,12 @@ describe("Your liquidity panel", () => {
     await waitFor(() => screen.getByTestId(`lpw-note-${id}`));
     expect(screen.getByTestId(`lpw-note-${id}`).textContent).toBe("That is everything in this account.");
     cleanup();
-    const s2 = state(); (s2.books[0] as { openLegs: number }).openLegs = 1;
+    const s2 = state(); (s2.books[0] as { positions: number }).positions = 1;
     m.read.mockResolvedValue(s2);
     mount(); await open();
     fireEvent.click(screen.getByTestId(`lpw-max-${id}`));
     await waitFor(() => screen.getByTestId(`lpw-note-${id}`));
-    expect(screen.getByTestId(`lpw-note-${id}`).textContent).toMatch(/whole balance shown.*open positions.*settled separately/);
+    expect(screen.getByTestId(`lpw-note-${id}`).textContent).toMatch(/whole balance shown.*positions or booked profit that settle separately/);
     expect(screen.getByTestId(`lpw-note-${id}`).textContent).not.toMatch(/everything/);
   });
   it("F4: a search that did not close in says 'closest I found', not that the market's limit holds the rest; no amount found says so", async () => {
@@ -199,5 +199,16 @@ describe("Your liquidity panel", () => {
     await waitFor(() => expect(screen.getByTestId(`lpw-submit-${id}`)).toBeDisabled());
     expect(screen.queryByTestId(`lpw-sim-${id}`)).toBeNull();
     expect((screen.getByTestId(`lpw-amount-${id}`) as HTMLInputElement).value).toBe("100"); // the amount stays; only the check is void
+  });
+  it("F3 (council r1, advisor): a FLAT leg that carries booked profit is not an 'open position'; the profit is shown, not claimed away, and the whole balance is not called everything", async () => {
+    const s3 = state(); Object.assign(s3.books[0] as object, { openLegs: 1, positions: 0, pendingPnl: 200n * U });
+    m.read.mockResolvedValue(s3); m.parsed.mockResolvedValue({}); m.propose.mockReturnValue(1000n * U);
+    m.max.mockResolvedValue({ best: { ok: true, amount: 1000n * U, receives: 1000n * U, unitsConsumed: 1 }, last: null, sims: 1, exact: true });
+    mount(); await open();
+    expect(screen.getByTestId(`lpw-pending-0-${id}`).textContent).toMatch(/booked profit not yet paid into this account: 200 USDC/);
+    fireEvent.click(screen.getByTestId(`lpw-max-${id}`));
+    await waitFor(() => screen.getByTestId(`lpw-note-${id}`));
+    const t = screen.getByTestId(`lpw-note-${id}`).textContent!;
+    expect(t).not.toMatch(/everything/); expect(t).not.toMatch(/open positions/); expect(t).toMatch(/booked profit/);
   });
 });

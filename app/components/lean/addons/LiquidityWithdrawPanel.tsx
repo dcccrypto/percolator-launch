@@ -70,8 +70,8 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, item, wal
         setText(formatUnits(f.best.amount, 6, 6)); setChecked({ src, res: f.best });
         setNote(!f.exact
           ? `The closest I found in ${f.sims} test runs; the network may accept a little more. Try a slightly larger amount with Check.`
-          : whole && (book?.openLegs ?? 0) === 0 ? "That is everything in this account."
-          : whole ? "That is the whole balance shown. This account also has open positions; what they have won or lost is settled separately and is not part of this figure."
+          : whole && (book?.positions ?? 0) === 0 && (book?.pendingPnl ?? 0n) === 0n ? "That is everything in this account."
+          : whole ? "That is the whole balance shown. This account also has positions or booked profit that settle separately; they are not part of this figure."
           : "That is the most the network accepts right now; the rest stays behind under the market's own limit.");
       } else {
         setChecked(f.last ? { src, res: f.last } : null);
@@ -102,6 +102,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, item, wal
             {st.books.map((b) => (
               <li key={b.src} data-testid={`lpw-book-${b.src}-${id}`} data-capital={b.capital.toString()}>
                 {bookLabel(b.src)}: <span className="tabular-nums">{usdc(b.capital)}</span>{b.lockedMm > 0n ? <span className="text-[var(--text-muted)]"> (margin held for open positions: {usdc(b.lockedMm)})</span> : null}
+                {b.pendingPnl > 0n ? <span data-testid={`lpw-pending-${b.src}-${id}`} className="text-[var(--text-muted)]"> (booked profit not yet paid into this account: {usdc(b.pendingPnl)}; it is not part of the balance and cannot be withdrawn until it settles)</span> : null}
               </li>
             ))}
           </ul>

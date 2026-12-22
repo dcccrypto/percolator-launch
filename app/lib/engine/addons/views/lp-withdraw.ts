@@ -40,7 +40,8 @@ export const tokenAmountOf = (data: Uint8Array): bigint => new DataView(data.buf
  */
 export const lpLockedByRecords = (cfg: Pick<RiskCfg, "rcLong" | "rcShort">, marketStatus: number): boolean => (cfg.rcLong !== 0n || cfg.rcShort !== 0n) && marketStatus === STATUS.ACTIVE;
 
-export interface LiquidityBook { src: LpSource; address: PublicKey; capital: bigint; lockedMm: bigint; openLegs: number }
+/** `openLegs` = every active leg slot (flat ones too; what the model proposes from); `positions` = legs that are not flat; `pendingPnl` = booked profit sitting on the legs, not yet paid into `capital` */
+export interface LiquidityBook { src: LpSource; address: PublicKey; capital: bigint; lockedMm: bigint; openLegs: number; positions: number; pendingPnl: bigint }
 export interface LiquidityState {
   market: PublicKey; cfgAddress: PublicKey; lpAuth: PublicKey;
   status: number; statusName: string;
@@ -78,7 +79,7 @@ export async function readLiquidity(ctx: AddonsContext, a: { market: PublicKey; 
     const info = infos[i++];
     if (!info) return;
     const p = parsePortfolio(Buffer.from(info.data));
-    books.push({ src: src as LpSource, address: k, capital: p.capital, lockedMm: p.totalLockedMm, openLegs: p.legs.length });
+    books.push({ src: src as LpSource, address: k, capital: p.capital, lockedMm: p.totalLockedMm, openLegs: p.legs.length, positions: p.legs.filter((l) => l.sideName !== "flat").length, pendingPnl: p.legs.reduce((a, l) => a + l.posPnl, 0n) });
   });
   const destInfo = infos[i];
   const recordsOpen = cfg.rcLong + cfg.rcShort;
@@ -292,4 +293,6 @@ export function lockLine(st: Pick<LiquidityState, "locked" | "staleRecords" | "r
   if (st.status !== STATUS.ACTIVE) return `Not held back by open positions: the market is ${st.statusName.toLowerCase()}. The market's own limit on what must stay behind still applies, and the amount below is what the network pays out now.`;
   return "Not held back by open positions. The market's own limit on what must stay behind (cover for the liquidity's own position, if it has one) still applies, and the amount below is what the network pays out now.";
 }
+/** what the Enable trading form says about taking the liquidity back: the same rules `lockLine` states, in one place so the two cannot drift apart */
+export const WITHDRAW_RULES_LINE = "The wallet that adds it can take it back from My markets, but not while anyone holds an open position on the market: any open position, however small, holds all of it, with no time limit, and records of finished positions can hold it too until someone clears them. The market's own limit on cover can also keep part of it in, and a small amount stays in each settlement account.";
 export const bookLabel = (src: LpSource) => (src === 0 ? "Market liquidity" : src === 1 ? "Settlement account, long side" : "Settlement account, short side");

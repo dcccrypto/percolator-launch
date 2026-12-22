@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 /** Market limits panel x "Enable trading": state line, Buy / Sell off with the reason until trading is on, the creator's form, named refusals before a prompt. */
+import { WITHDRAW_RULES_LINE } from "@/lib/engine/addons/views/lp-withdraw";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
@@ -82,8 +83,11 @@ describe("Enable trading in the Market limits panel", () => {
     expect(text).toContain("close your whole position"); // PROD-022 exit-window text
     expect(text).toMatch(/3 wallet approvals/);
     // council r1 F1: the form must not promise more than the chain does: any open position holds the liquidity, no time limit
-    expect(text).toMatch(/only while nobody holds an open position/);
-    expect(text).toMatch(/any open position, however small, holds all of it/);
+    expect(text).toContain(WITHDRAW_RULES_LINE); // one shared sentence with the panel's lock text
+    expect(text).toMatch(/not while anyone holds an open position/);
+    expect(text).toMatch(/records of finished positions can hold it too until someone clears them/);
+    expect(text).toMatch(/limit on cover can also keep part of it in/);
+    expect(text).toMatch(/small amount stays in each settlement account/);
     expect(text).toMatch(/no time limit/);
     expect(text).not.toMatch(/yours to take back/);
     fireEvent.change(screen.getByTestId(`enable-lp-${id}`), { target: { value: "2500" } });
