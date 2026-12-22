@@ -244,13 +244,19 @@ export interface WithdrawResult { signature: string; sent: bigint; received: big
  * Withdraw `amount` from `src`: simulate first (a refusal is named and nothing is signed), then one wallet prompt, then read the token account back: `received`
  * is the chain's balance change, not the simulation's number. `deps.check` / `deps.read` are injectable for tests.
  */
+/** the wallet's USDC balance right now (the base for "you receive": a stale one would misstate it) */
+export async function readDestBalance(ctx: AddonsContext, owner: PublicKey): Promise<bigint> {
+  const i = await ctx.conn.getAccountInfo(getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, owner), "confirmed");
+  return i ? tokenAmountOf(i.data) : 0n;
+}
+
 export async function lpWithdrawFlow(
   d: AddonFlowDeps, a: { cfgAddress: PublicKey; src: LpSource; amount: bigint },
   deps: { check?: typeof checkWithdraw; balance?: (ctx: AddonsContext, dest: PublicKey) => Promise<bigint> } = {},
 ): Promise<WithdrawResult> {
   const owner = d.wallet.publicKey, ctx = d.ctx;
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, owner);
-  const bal = deps.balance ?? (async (c, k) => { const i = await c.conn.getAccountInfo(k, "confirmed"); return i ? tokenAmountOf(i.data) : 0n; });
+  const bal = deps.balance ?? (async (c: AddonsContext) => readDestBalance(c, owner));
   const before = await bal(ctx, dest);
   d.onStatus?.("Checking the withdrawal…");
   const c = await (deps.check ?? checkWithdraw)(ctx, { owner, cfgAddress: a.cfgAddress, src: a.src, amount: a.amount, destBefore: before });

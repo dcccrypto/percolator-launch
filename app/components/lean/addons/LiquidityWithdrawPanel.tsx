@@ -11,6 +11,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import {
   readLiquidity, readParsedBooks, proposeMax, checkWithdraw, findMaxWithdraw, lockLine, bookLabel, type LiquidityState, type LpSource, type WithdrawCheck, type WithdrawResult,
+  readDestBalance,
 } from "@/lib/engine/addons/views/lp-withdraw";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
@@ -46,7 +47,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, item, wal
   const doCheck = useCallback(async () => {
     if (!st || !cfgAddress || !amount || amount <= 0n) return;
     setWorking(true); setDone(null); setNote(null);
-    try { setCheck(await checkWithdraw(ctx, { owner: wallet, cfgAddress, src, amount, destBefore: st.destBalance })); } finally { setWorking(false); }
+    try { setCheck(await checkWithdraw(ctx, { owner: wallet, cfgAddress, src, amount, destBefore: await readDestBalance(ctx, wallet) })); } catch (e) { setNote(friendlyRpcError(e)); } finally { setWorking(false); }
   }, [ctx, st, cfgAddress, wallet, src, amount]);
 
   const doMax = useCallback(async () => {
@@ -54,7 +55,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, item, wal
     setWorking(true); setDone(null); setNote(null); setCheck(null);
     try {
       const parsed = await readParsedBooks(ctx, st);
-      const f = await findMaxWithdraw(ctx, { owner: wallet, cfgAddress, src, proposed: proposeMax(ctx, st, src, parsed), destBefore: st.destBalance });
+      const f = await findMaxWithdraw(ctx, { owner: wallet, cfgAddress, src, proposed: proposeMax(ctx, st, src, parsed), destBefore: await readDestBalance(ctx, wallet) });
       if (f.best && f.best.ok) { setText(formatUnits(f.best.amount, 6, 6)); setCheck(f.best); setNote(f.best.amount === (book?.capital ?? -1n) ? "That is everything in this account." : "That is the most the network accepted just now; the rest stays behind under the market's own limit."); }
       else { setCheck(f.last); setNote(f.last ? null : "Nothing to withdraw here."); }
     } catch (e) { setNote(friendlyRpcError(e)); } finally { setWorking(false); }

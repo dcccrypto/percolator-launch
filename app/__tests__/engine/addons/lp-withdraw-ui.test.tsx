@@ -13,8 +13,8 @@ const state = (o: Record<string, unknown> = {}) => ({
   market, cfgAddress: cfgAddr, lpAuth: wallet, status: 0, statusName: "Active", recordsOpen: 0n, locked: false, staleRecords: false, destToken: wallet, destExists: true, destBalance: 5n * U, cfg: { rcLong: 0n, rcShort: 0n },
   books: [{ src: 0, address: wallet, capital: 1000n * U, lockedMm: 0n, openLegs: 0 }, { src: 1, address: wallet, capital: 5n * U, lockedMm: 0n, openLegs: 0 }, { src: 2, address: wallet, capital: 5n * U, lockedMm: 0n, openLegs: 0 }], ...o,
 });
-const m = vi.hoisted(() => ({ read: vi.fn(), check: vi.fn(), max: vi.fn(), parsed: vi.fn(), propose: vi.fn() }));
-vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: m.read, checkWithdraw: m.check, findMaxWithdraw: m.max, readParsedBooks: m.parsed, proposeMax: m.propose }));
+const m = vi.hoisted(() => ({ read: vi.fn(), check: vi.fn(), max: vi.fn(), parsed: vi.fn(), propose: vi.fn(), bal: vi.fn(async () => 7n * 1_000_000n) }));
+vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: m.read, checkWithdraw: m.check, findMaxWithdraw: m.max, readParsedBooks: m.parsed, proposeMax: m.propose, readDestBalance: m.bal }));
 import { LiquidityWithdrawPanel } from "@/components/lean/addons/LiquidityWithdrawPanel";
 
 const item = { address: market, riskCfg: cfgAddr } as unknown as MarketItem;
@@ -54,7 +54,7 @@ describe("Your liquidity panel", () => {
     await waitFor(() => screen.getByTestId(`lpw-sim-${id}`));
     expect(screen.getByTestId(`lpw-sim-${id}`).getAttribute("data-receives")).toBe("99999999");
     expect(screen.getByTestId(`lpw-sim-${id}`).textContent).toContain("99.999999 USDC");
-    expect(m.check.mock.calls[0][1]).toMatchObject({ owner: wallet, cfgAddress: cfgAddr, src: 0, amount: 100n * U, destBefore: 5n * U });
+    expect(m.check.mock.calls[0][1]).toMatchObject({ owner: wallet, cfgAddress: cfgAddr, src: 0, amount: 100n * U, destBefore: 7n * U });
     // changing the amount drops the check: the button is off again
     fireEvent.change(screen.getByTestId(`lpw-amount-${id}`), { target: { value: "101" } });
     expect(screen.getByTestId(`lpw-submit-${id}`)).toBeDisabled();
