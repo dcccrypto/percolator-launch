@@ -189,7 +189,29 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     return `closed; equity ${await text(page, "lean-equity")}`;
   });
 
-  // EARN_STEPS (filled from the earn page's testids)
+  await step(page, "earn: buffer deposit, request exit, complete exit", async () => {
+    await go("/earn");
+    const sec = page.locator('section[data-testid^="bt-"][data-state="verified"]').first();
+    await sec.waitFor({ timeout: 180_000 });
+    const a = ((await sec.getAttribute("data-testid")) ?? "").replace(/^bt-/, "");
+    await page.getByTestId(`bt-deposit-amount-${a}`).fill("20");
+    await expect(page.getByTestId(`bt-deposit-${a}`)).toBeEnabled({ timeout: 60_000 });
+    await page.getByTestId(`bt-deposit-${a}`).click();
+    await waitStatus(page, "bt-status", /deposit: done/, 240_000);
+    const rec0 = page.locator(`[data-testid="bt-receipts-${a}"] li[data-testid^="bt-receipt-"]`).first();
+    await rec0.waitFor({ timeout: 120_000 });
+    const k = ((await rec0.getAttribute("data-testid")) ?? "").replace(/^bt-receipt-/, "");
+    const shares = ((await rec0.innerText()).match(/^(\d+) shares/) ?? [])[1];
+    if (!shares || shares === "0") throw new Error(`no shares after deposit: "${await rec0.innerText()}"`);
+    await page.getByTestId(`bt-exit-shares-${a}`).fill(shares);
+    await page.getByTestId(`bt-exit-${k}`).click();
+    await waitStatus(page, "bt-status", /withdrawal request: done/, 240_000);
+    // the exit delay of this buffer (about 4 min), then a short window to complete it
+    await expect(page.getByTestId(`bt-receipt-${k}`)).toHaveAttribute("data-state", "ready", { timeout: 600_000 });
+    await page.getByTestId(`bt-complete-${k}`).click();
+    await waitStatus(page, "bt-status", /complete withdrawal: done/, 240_000);
+    return `buffer ${a.slice(0, 6)}: deposited 20 USDC (${shares} shares), requested and completed the withdrawal; receipt now "${await text(page, `bt-receipt-${k}`)}"`;
+  });
 
   await step(page, "liquidations are visible", async () => {
     await go("/analytics");

@@ -18,8 +18,14 @@ export interface BufferTrancheData {
   completeExit: (card: BtCard, row: ReceiptRow) => Promise<void>;
 }
 
+export const PENDING_EXIT_POLL_MS = 10_000;
+
 export function useBufferTranches(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = LEAN_SLOW_POLL_MS): BufferTrancheData {
-  const swr = useSWR(ctx ? ["buffer-tranches", owner?.toBase58() ?? null] : null, () => readCards(ctx!, owner), { ...LEAN_SLOW_POLL_OPTS, refreshInterval: owner ? refreshMs : Math.max(refreshMs, LEAN_VISITOR_POLL_MS) });
+  const swr = useSWR(ctx ? ["buffer-tranches", owner?.toBase58() ?? null] : null, () => readCards(ctx!, owner), {
+    ...LEAN_SLOW_POLL_OPTS,
+    // while one of the wallet's withdrawals waits, read every 10 s: its completion window is short (about a minute on devnet) and must not be missed between polls
+    refreshInterval: (latest?: BtCard[]) => (owner && latest?.some((c) => c.receipts.some((r) => r.receipt.pending > 0n)) ? PENDING_EXIT_POLL_MS : owner ? refreshMs : Math.max(refreshMs, LEAN_VISITOR_POLL_MS)),
+  });
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
   const { busy, status, error, run } = useEarnRunner(ctx, refresh);
   return {

@@ -85,7 +85,7 @@ export default function Home() {
               fontWeight: 600,
             }}
           >
-            {lean ? "Trade BTC, SOL and ETH with leverage;" : "Trade Solana tokens with leverage;"}{" "}
+            {lean ? "Trade the majors with leverage;" : "Trade Solana tokens with leverage;"}{" "}
             <br className="hidden sm:inline xl:hidden" />
             <GradientText variant="headline">before anyone else</GradientText>
             .

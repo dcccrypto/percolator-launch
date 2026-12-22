@@ -44,7 +44,7 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean }> = 
     <section data-testid={`bt-${a}`} data-state="verified" className={box}>
       <h3 className="text-[15px] font-semibold">Buffer {short(a)}</h3>
       <p className="mb-2 text-[12px] text-[var(--text-muted)]">
-        Your deposit joins this market&apos;s buffer, which pays for losses that nobody else covers. The creator&apos;s own share takes losses first. Read the terms below before you deposit.
+        Your deposit joins this market&apos;s loss buffer. When Core charges a loss to the buffer, the creator&apos;s share is used first, then yours. That is the order only: you can still lose money. Read the terms below before you deposit.
       </p>
       <h4 className="text-[13px] font-semibold">Terms of this buffer</h4>
       <ul data-testid={`bt-disclosure-${a}`} className="mb-3 list-disc pl-5 text-[12px]">
@@ -96,13 +96,16 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
   const [showOthers, setShowOthers] = useState(false);
   if (data.error && !data.cards) return <div data-testid="bt-unavailable" className={box}>{data.error}</div>;
   if (!data.cards) return <div data-testid="bt-loading" className={box}>Loading buffers…</div>;
-  const verified = data.cards.filter((c) => c.view && c.quote), other = data.cards.filter((c) => !(c.view && c.quote)); // "Not verified": other deployments, hidden behind one toggle
+  // a read that failed (busy public RPC) is not "another deployment": say so, the hook reads again on its next poll
+  const unread = (c: (typeof data.cards)[number]) => !(c.view && c.quote) && c.problems.some((p) => /^could not be (verified|read)/.test(p));
+  const verified = data.cards.filter((c) => c.view && c.quote), pending = data.cards.filter(unread), other = data.cards.filter((c) => !(c.view && c.quote) && !unread(c)); // "Not verified": other deployments, hidden behind one toggle
   return (
     <div data-testid="bt-panel" className="flex flex-col gap-3">
       <h2 className="text-[16px] font-semibold">Buffer deposits</h2>
       {(data.actionError || data.status) && <div data-testid="bt-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}</div>}
       {data.cards.length === 0 && <p data-testid="bt-empty" className="text-[13px]">No buffer has been created on this deployment yet.</p>}
       {verified.map((c) => <Tranche key={c.address.toBase58()} card={c} s={data} connected={connected} />)}
+      {pending.length > 0 && <p data-testid="bt-unread" className="text-[12px] text-[var(--text-muted)]">{pending.length} {pending.length === 1 ? "buffer" : "buffers"} could not be read just now (the network is busy). {pending.length === 1 ? "It loads" : "They load"} again on their own.</p>}
       {other.length > 0 && (
         <div data-testid="bt-others">
           <button data-testid="bt-others-toggle" aria-expanded={showOthers} className={btn} onClick={() => setShowOthers((v) => !v)}>
