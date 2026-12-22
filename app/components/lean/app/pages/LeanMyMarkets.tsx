@@ -66,7 +66,7 @@ export default function LeanMyMarkets() {
         {!wallet ? <ConnectPrompt what="see the markets you launched" testid="lean-my-markets-connect" /> : (
           <>
             <ActionStatus status={lm.status} error={lm.actionError} testid="lean-my-markets-status" />
-            {LP_DEPOSIT_PAUSED && mine.some((x) => !!x.trading && x.trading.lpEquity > 0n) ? <Notice testid="lean-my-markets-lp-paused">{LP_DEPOSIT_PAUSED_LINE}</Notice> : null}
+            {LP_DEPOSIT_PAUSED && mine.some((x) => !!x.trading && x.trading.lpEquity > 0n) ? <Notice testid="lean-my-markets-liquidity-paused">{LP_DEPOSIT_PAUSED_LINE}</Notice> : null}
             {(m.error || m.addonsError) && !m.items ? <Notice tone="error" testid="lean-my-markets-error">{m.error ?? m.addonsError} It retries on its own.</Notice> : null}
             {loading ? (
               <div data-testid="lean-my-markets-loading" className="space-y-2">{[0, 1].map((i) => <div key={i} className="h-[120px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>

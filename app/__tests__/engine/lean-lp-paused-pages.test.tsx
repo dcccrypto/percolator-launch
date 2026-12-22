@@ -37,12 +37,12 @@ describe("pause line on the pages", () => {
   it("/my-markets: shown when a market of this wallet already holds liquidity", () => {
     state.items = [item(ready)];
     render(<LeanMyMarkets />);
-    expect(screen.getByTestId("lean-my-markets-lp-paused").textContent).toContain(LP_DEPOSIT_PAUSED_LINE);
+    expect(screen.getByTestId("lean-my-markets-liquidity-paused").textContent).toContain(LP_DEPOSIT_PAUSED_LINE);
   });
   it("/my-markets: not duplicated for a market with nothing deposited (its own box carries the line)", () => {
     state.items = [item(unset)];
     render(<LeanMyMarkets />);
-    expect(screen.queryByTestId("lean-my-markets-lp-paused")).toBeNull();
+    expect(screen.queryByTestId("lean-my-markets-liquidity-paused")).toBeNull();
     expect(screen.getAllByTestId(/^enable-paused-/).length).toBe(1);
   });
   it("/earn: the market liquidity section carries the line", () => {
