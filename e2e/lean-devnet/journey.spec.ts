@@ -127,7 +127,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
       await page.getByTestId("launcher-submit").waitFor({ timeout: 120_000 });
       await page.getByTestId("launcher-feed").selectOption({ label: "BTC price feed (Pyth)" }).catch(() => {});
       const p0 = signer.txPrompts;
-      await expect(page.getByTestId("launcher-submit")).toBeEnabled({ timeout: 90_000 });
+      await expect(page.getByTestId("launcher-submit")).toBeEnabled({ timeout: 240_000 }); // the launcher reads retry on their own under the free RPC's rate limit
       await page.getByTestId("launcher-submit").click();
       const end = Date.now() + 240_000;
       let done = "";

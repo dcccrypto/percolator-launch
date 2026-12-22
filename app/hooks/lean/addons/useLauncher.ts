@@ -113,7 +113,8 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
 
   return {
     markets: markets.data, feeds: feeds.data, cfg: cfg.data, gate: env.data ? env.data.gate : undefined, marks, publishTimes, refresh,
-    error: error ?? ((markets.error ?? feeds.error ?? cfg.error) ? String(markets.error ?? feeds.error ?? cfg.error) : null),
+    // a failed read (usually the free RPC's rate limit) is retried by SWR on its own: say so in plain words, not the raw RPC error
+    error: error ?? ((markets.error ?? feeds.error ?? cfg.error) ? `${friendlyRpcError(markets.error ?? feeds.error ?? cfg.error)} It retries on its own.` : null),
     busy, status, pending, last, waiting, cancelWait,
     launch: (inputs) => run(inputs),
     resume: () => (pending ? run(pending.inputs, pending) : Promise.resolve(null)),
