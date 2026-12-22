@@ -37,7 +37,7 @@ export const DEFAULT_LP_DEPOSIT = 1_000_000_000n;
  * The PR that ships the withdraw flow sets this to false.
  */
 export const LP_DEPOSIT_PAUSED = true;
-export const LP_DEPOSIT_PAUSED_LINE = "Enabling trading is paused because it adds liquidity and this app cannot take liquidity back out yet; liquidity already added stays on chain under the market's LP authority (the creator's wallet unless set otherwise), and only that wallet can withdraw it, which this app cannot do for it yet.";
+export const LP_DEPOSIT_PAUSED_LINE = "Enabling trading is paused because it adds liquidity and this app cannot take liquidity back out yet; liquidity already added stays on chain under the market's LP authority (the creator's wallet unless set otherwise), which controls it, and this app cannot withdraw it for them yet.";
 
 export interface MarketMargins { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint }
 export interface EnableChoices { spreadBps?: bigint; maxLevX100?: bigint }
@@ -118,8 +118,9 @@ export function tradingStateOf(a: { cfg: Pick<RiskCfg, "rxLong" | "rxShort" | "l
   return { stage, lpEquity: a.lpEquity, rx, lpAuth: a.cfg.lpAuth };
 }
 /** why Buy / Sell are off (null = on). `undefined` = a market that has no setup of ours to wait for (base deployment markets). */
-export function tradeBlockReason(t: TradingState | null | undefined): string | null {
+export function tradeBlockReason(t: TradingState | null | undefined, paused: boolean = LP_DEPOSIT_PAUSED): string | null {
   if (!t) return null;
+  if (t.stage !== "ready" && paused) return "Trading is not enabled on this market yet, and enabling is paused for now (the app cannot take liquidity back out yet).";
   switch (t.stage) {
     case "no-risk": return "Trading is not enabled on this market yet: its creator still has to set up the risk controller and add liquidity.";
     case "no-receivers": return "Trading is not enabled on this market yet: the risk controller exists but its settlement accounts are not set up (step 2 of 3).";

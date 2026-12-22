@@ -29,7 +29,7 @@ describe("adding liquidity is paused until the app can withdraw it", () => {
   it("is on, and the line says what is true for people who already deposited", () => {
     expect(LP_DEPOSIT_PAUSED).toBe(true);
     expect(LP_DEPOSIT_PAUSED_LINE).toMatch(/already added stays on chain under the market's LP authority/);
-    expect(LP_DEPOSIT_PAUSED_LINE).toMatch(/this app cannot do for it yet/);
+    expect(LP_DEPOSIT_PAUSED_LINE).toMatch(/this app cannot withdraw it for them yet/);
   });
   it("the creator sees the line and no liquidity field, no submit button", () => {
     const enableTrading = vi.fn(async () => {});
@@ -51,5 +51,16 @@ describe("adding liquidity is paused until the app can withdraw it", () => {
     const d = { ctx: {}, wallet: { publicKey: creator }, sender } as unknown as AddonFlowDeps;
     await expect(enableTradingFlow(d, { market: addr, creator, lpAmount: 1000n * U }, { read: read as never })).rejects.toThrow(/paused/);
     expect(read).not.toHaveBeenCalled(); expect(sender).not.toHaveBeenCalled();
+  });
+});
+
+describe("trade block reason while paused", () => {
+  it("says enabling is paused for every unfinished stage; the old per-step reasons return when the flag is off; ready is never blocked", async () => {
+    const { tradeBlockReason } = await import("@/lib/engine/addons/views/enable");
+    const t = tradingStateOf({ cfg: null, lpEquity: 0n, rx: null });
+    expect(tradeBlockReason(t)).toMatch(/enabling is paused for now/);
+    expect(tradeBlockReason(t, false)).toMatch(/still has to set up the risk controller and add liquidity/);
+    const ready = tradingStateOf({ cfg: { rxLong: Keypair.generate().publicKey, rxShort: Keypair.generate().publicKey, lpAuth: creator }, lpEquity: 1n, rx: { long: 1n, short: 1n } });
+    expect(tradeBlockReason(ready)).toBeNull();
   });
 });

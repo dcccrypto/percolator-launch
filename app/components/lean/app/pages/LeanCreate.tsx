@@ -39,7 +39,7 @@ export default function LeanCreate() {
 
   return (
     <PageShell testid="lean-create-page" eyebrow="LAUNCH" title={<><span className="font-normal">Launch a </span>Market</>}
-      subtitle="Create a perpetual market on a Pyth price feed, set its rules, then put in the first liquidity to open it for trading.">
+      subtitle={LP_DEPOSIT_PAUSED ? "Create a perpetual market on a Pyth price feed and set its rules. Opening it for trading (first liquidity) is paused for now." : "Create a perpetual market on a Pyth price feed, set its rules, then put in the first liquidity to open it for trading."}>
       <DeploymentGate error={app.error} ready={!!app.adapter && app.addons.loaded}>
         {!available ? (
           <Notice tone="warn" testid="lean-create-unavailable">Market creation is not available on this deployment.</Notice>
