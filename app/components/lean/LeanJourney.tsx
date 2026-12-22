@@ -5,6 +5,7 @@
  * PnL -> withdraw -> LP vault. Everything goes through lib/engine (EngineAdapter + flows); this component knows no
  * Lean account layout and builds no instruction. `data-testid`s are the contract with the journey tests.
  */
+import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL } from "@/lib/engine/leg-health-copy";
 import { FC, useMemo, useState } from "react";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
@@ -106,8 +107,8 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
             <dl className="grid grid-cols-2 gap-1 text-[13px] md:grid-cols-4">
               <div><dt className="text-[var(--text-muted)]">Wallet balance</dt><dd data-testid="lean-wallet-balance">{data.tokenBalance == null ? (wallet.publicKey ? "…" : "$-") : `$${usd(data.tokenBalance)}`}</dd></div>
               <div><dt className="text-[var(--text-muted)]">Collateral</dt><dd data-testid="lean-capital">{data.account === undefined ? "…" : data.account ? `$${usd(data.account.capital, 6)}` : "no account yet"}</dd></div>
-              <div><dt className="text-[var(--text-muted)]">Equity</dt><dd data-testid="lean-equity">{data.account ? `$${usd(data.account.equity, 6)}` : "-"}</dd></div>
-              <div><dt className="text-[var(--text-muted)]">Maintenance margin</dt><dd data-testid="lean-mm">{data.account ? `$${usd(data.account.totalMaintenanceMargin, 6)}` : "-"}</dd></div>
+              <div><dt className="text-[var(--text-muted)]" title={ACCOUNT_EQUITY_HINT}>{ACCOUNT_EQUITY_LABEL}</dt><dd data-testid="lean-equity">{data.account ? `$${usd(data.account.equity, 6)}` : "-"}</dd></div>
+              <div><dt className="text-[var(--text-muted)]" title={ACCOUNT_MM_HINT}>{ACCOUNT_MM_LABEL}</dt><dd data-testid="lean-mm">{data.account ? `$${usd(data.account.totalMaintenanceMargin, 6)}` : "-"}</dd></div>
             </dl>
             {faucet.enabled && connected && (
               <div className="mt-2 flex items-center gap-2">

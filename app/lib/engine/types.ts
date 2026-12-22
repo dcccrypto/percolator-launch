@@ -13,6 +13,9 @@
  * Units: `bigint` = on-chain integers. USD-like quote amounts are quote-mint atoms (USDC: 6 decimals); sizes are
  * POS_SCALE (1e6) units of the base asset; prices are quote atoms per whole base unit (e6 for a 6-decimal quote).
  */
+import type { AccountFigure, LegHealth } from "./leg-health-types";
+// type-only (erased at build): the raw state shape the Lean health function reads; no engine package is loaded by it
+import type { HealthInput } from "./leg-health";
 import type { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
 
 export type EngineKind = "rust" | "lean";
@@ -72,6 +75,10 @@ export interface EnginePosition {
   maintenanceMargin: bigint;
   /** a market outside the deployment's list (made through the launcher): shown and counted, but closed from its market card, not by symbol */
   foreign?: boolean;
+  /** this position's OWN health by the program's per-position rule, with its liquidation price (Lean only; see lib/engine/leg-health.ts) */
+  health?: LegHealth;
+  /** the market account address (Lean), so a row can be matched to its market without the label */
+  marketAddress?: string;
 }
 
 export interface EngineAccount {
@@ -86,6 +93,10 @@ export interface EngineAccount {
   totalMaintenanceMargin: bigint;
   totalInitialMargin: bigint;
   positions: EnginePosition[];
+  /** the account figure and the positions that are at risk while it looks fine (Lean only). `equity` above is the account-wide figure. */
+  health?: { account: AccountFigure; hidden: LegHealth[] };
+  /** raw state the health was computed from, kept so the order preview can project an order onto it (Lean only) */
+  healthState?: HealthInput;
 }
 
 export interface EngineVault {

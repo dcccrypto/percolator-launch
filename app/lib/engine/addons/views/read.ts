@@ -1,7 +1,8 @@
 /** Everything the Market limits panel shows, read from chain: one item per market that has a funding or leverage story. */
 import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
-import { companions, parseMarket, classifyRiskCfgs, type RiskCfgSurvey } from "@percolator/lean";
+import { companions, parseMarket, classifyRiskCfgs, type MktState, type RiskCfgSurvey } from "@percolator/lean";
+import { toMktState } from "../../lean";
 import { cycleConnection } from "./batch";
 import { launcherRecordRows } from "../launcher/reads";
 import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
@@ -44,6 +45,8 @@ export interface MarketItem {
   baseListed?: boolean;
   /** the Core market's margins and fee (the setup's dials scale with them) */
   margins?: MarketMargins;
+  /** the Core market account as the health function reads it (margins, K, open interest, pool); absent when the read failed */
+  coreState?: MktState;
   /** Core market status word (0 = active, else wind-down / resolved / closed); absent = unknown, treated as active */
   status?: number;
   /** the asset the market's price relay follows (the deployment's Pyth feed symbol, e.g. "BTC"); null = unknown feed or no relay */
@@ -162,14 +165,15 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     // the setup state matters for markets with no setup of ours to wait for only when they carry a risk cfg; a failed cfg read leaves it unknown (the chain still decides)
     const trading = sym && !rcAddr ? undefined : rcAddr && !lim ? undefined : tradingStateOf({ cfg: lim?.cfg ?? null, lpEquity: lim?.lpEquity ?? 0n, rx: lim?.rxCapital ?? null });
     let margins: MarketMargins | undefined;
-    try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps }; } catch { margins = undefined; }
+    let coreState: MktState | undefined;
+    try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps }; coreState = toMktState(address, m); } catch { margins = undefined; coreState = undefined; }
     out.push({
       address, label: sym ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted: relayCfgHalted(relayBy.get(k)?.cfg ?? null, address),
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr,
       riskCfgWarning: surveys.get(k)?.warning ?? null,
       riskCfgOthers: (surveys.get(k)?.nonCanonical ?? []).map((c) => ({ address: c.address, lpAuth: c.cfg.lpAuth, reason: c.reason })),
-      position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, margins, status: f.market.status,
+      position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, margins, coreState, status: f.market.status,
       asset: sym ? sym.replace(/-?PERP$/i, "") || sym : assetOf(k), smoothed: BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
     });
   }

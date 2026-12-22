@@ -15,9 +15,11 @@ import { marketName, type MarketItem } from "@/lib/engine/addons/views/read";
 import { pctOfE6 } from "@/lib/engine/addons/views/funding";
 import { stageLine } from "@/lib/engine/addons/views/enable";
 import type { EnginePosition } from "@/lib/engine/types";
+import type { LegHealth } from "@/lib/engine/leg-health-types";
+import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, LIQ_PRICE_HEADER, LIQ_PRICE_HINT, POSITION_HEALTH_HEADER, POSITION_HEALTH_HINT, healthFigures, hiddenRiskText, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
 import { useLeanAccount, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
-import { ActionStatus, ConnectPrompt, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
+import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
 
 /* ------------------------------------------------------------------ markets */
 
@@ -119,8 +121,8 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
       <StatGrid cols={compact ? 2 : 4}>
         <Stat label="Wallet USDC" testid="lean-wallet-balance" value={a.tokenBalance == null ? "…" : usd(a.tokenBalance)} />
         <Stat label="Collateral" testid="lean-capital" value={acct === undefined ? "…" : acct ? usd(acct.capital) : "no account yet"} hint="Free collateral in your trading account" />
-        <Stat label="Equity" testid="lean-equity" value={acct ? usd(acct.equity) : "–"} hint="Collateral + margin locked in positions + profit and loss" />
-        <Stat label="Maint. margin" testid="lean-mm" value={acct ? usd(acct.totalMaintenanceMargin) : "–"} hint="If your equity on a position falls below its maintenance margin, it can be liquidated." />
+        <Stat label={ACCOUNT_EQUITY_LABEL} testid="lean-equity" value={acct ? usd(acct.equity) : "–"} hint={ACCOUNT_EQUITY_HINT} />
+        <Stat label={ACCOUNT_MM_LABEL} testid="lean-mm" value={acct ? usd(acct.totalMaintenanceMargin) : "–"} hint={ACCOUNT_MM_HINT} />
       </StatGrid>
       {faucet.enabled && (
         <div className="mt-4 flex flex-wrap items-center gap-2 rounded-sm border border-dashed border-[var(--border)] px-3 py-2">
@@ -149,7 +151,7 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
 
 /* ------------------------------------------------------------------ positions */
 
-export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null }
+export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null }
 
 /** the wallet's open positions: each market item that has one (with PnL from the trading account's leg when it is found) */
 export function usePositions(): { rows: PositionRow[] | undefined; markets: ReturnType<typeof useOrderedMarkets>; account: ReturnType<typeof useLeanAccount> } {
@@ -164,13 +166,31 @@ export function usePositions(): { rows: PositionRow[] | undefined; markets: Retu
       if (!it.position) continue;
       const leg = legs.find((l) => l.marketId === foreignMarketLabel(it.address) || l.marketId === it.label) ?? null;
       if (leg) used.add(leg);
-      out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg });
+      out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null });
     }
-    for (const l of legs) if (!used.has(l)) out.push({ key: l.marketId, item: null, name: l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l });
+    for (const l of legs) if (!used.has(l)) out.push({ key: l.marketId, item: null, name: l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null });
     return out;
   }, [markets.items, account.account, markets]);
   return { rows, markets, account };
 }
+
+const STATUS_COLOR: Record<LegHealth["status"], string> = { liquidatable: "var(--short)", near: "var(--warning)", ok: "var(--long)", unknown: "var(--text-dim)" };
+
+/** the positions that are at risk while the account figure looks fine, in plain words (one line each) */
+export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typeof useLeanAccount>["account"] }> = ({ rows, account }) => {
+  const hidden = account?.health?.hidden ?? [];
+  if (!account?.health || hidden.length === 0) return null;
+  const nameOf = (h: LegHealth) => rows.find((r) => r.health === h || r.core?.marketAddress === h.market)?.name ?? shortKey(h.market);
+  const worst = hidden.some((h) => h.liquidatable);
+  return (
+    <div data-testid="lean-hidden-risk" data-level={worst ? "now" : "near"} className="px-4 pb-3">
+      <Notice tone={worst ? "error" : "warn"}>
+        <strong>{worst ? "A position can be liquidated even though your account looks fine." : "One position is closer to liquidation than your account total shows."}</strong>
+        <ul className="mt-1 list-disc space-y-1 pl-5">{hidden.map((h) => <li key={h.legIndex} data-testid="lean-hidden-risk-line">{hiddenRiskText(h, nameOf(h), account.health!.account)}</li>)}</ul>
+      </Notice>
+    </div>
+  );
+};
 
 export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, testid = "lean-positions" }) => {
   const { rows, markets, account } = usePositions();
@@ -180,18 +200,27 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
   return (
     <Panel title="Positions" testid={testid} pad={false}>
       {!shown ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">Loading…</p> : shown.length === 0 ? <p data-testid="lean-no-positions" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">No open positions.</p> : (
+        <>
+        <HiddenRiskNotice rows={shown} account={account.account} />
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px]">
-            <thead><tr><th className={thCls}>Market</th><th className={thCls}>Side</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`}>Notional</th><th className={`${thCls} text-right`}>PnL</th><th className={`${thCls} text-right`}>Maint. margin</th><th className={thCls} /></tr></thead>
+          <table className="w-full min-w-[760px]">
+            <thead><tr><th className={thCls}>Market</th><th className={thCls}>Side</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`}>Notional</th><th className={`${thCls} text-right`}>PnL</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} /></tr></thead>
             <tbody>
-              {shown.map((r) => (
-                <tr key={r.key} data-testid="lean-position-row" data-market={r.key} data-side={r.side} className="border-t border-[var(--border)]">
+              {shown.map((r) => {
+                const h = r.health, cell = h ? liqPriceCell(h) : null;
+                return (
+                <tr key={r.key} data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)]">
                   <td className={tdCls}>{r.item ? <Link className="hover:text-[var(--accent)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}</td>
                   <td className={tdCls} style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</td>
                   <td className={`${tdCls} text-right`} style={mono}>{r.size === null ? "–" : qty(r.size)}</td>
                   <td className={`${tdCls} text-right`} style={mono}>{usd(r.notional)}</td>
                   <td className={`${tdCls} text-right`} style={{ ...mono, color: r.pnl === null || r.pnl === 0n ? undefined : r.pnl > 0n ? "var(--long)" : "var(--short)" }} data-testid="lean-position-pnl">{r.pnl === null ? "–" : usd(r.pnl, 4)}</td>
-                  <td className={`${tdCls} text-right`} style={mono}>{r.mm === null ? "–" : usd(r.mm)}</td>
+                  <td className={tdCls} data-testid="lean-position-health" title={POSITION_HEALTH_HINT}>
+                    {h ? (<><div className="text-[12px] font-semibold" style={{ color: STATUS_COLOR[h.status] }}>{statusLabel(h)}</div><div className="text-[11px] text-[var(--text-dim)]" style={mono}>{healthFigures(h)}</div></>) : r.mm === null ? "–" : <span className="text-[11px] text-[var(--text-dim)]">needs {usd(r.mm)}</span>}
+                  </td>
+                  <td className={`${tdCls} text-right`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
+                    {cell ? (<><div style={mono}>{cell.main}</div>{cell.sub && <div className="text-[11px] text-[var(--text-dim)]">{cell.sub}</div>}{cell.together && <div className="text-[11px] text-[var(--text-dim)]">{cell.together}</div>}</>) : "–"}
+                  </td>
                   <td className={`${tdCls} text-right`}>
                     {r.item?.riskCfg ? (
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} loading={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</Button>
@@ -200,10 +229,11 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
                     ) : <span className="text-[11px] text-[var(--text-dim)]">wind-down only</span>}
                   </td>
                 </tr>
-              ))}
+              );})}
             </tbody>
           </table>
         </div>
+        </>
       )}
       <div className="px-4 pb-3"><ActionStatus status={markets.status} error={markets.actionError} testid="lean-trade-status" /></div>
     </Panel>
