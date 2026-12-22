@@ -270,6 +270,8 @@ describe("refusals in plain words: one table, whichever step refuses; nothing is
   it("the wallet declines: nothing was withdrawn, and it is not called 'maybe sent'", async () => {
     walletFails.err = Object.assign(new Error("User rejected the request"), { code: 4001 }); failsAfterAsk(new Error("unused: the wallet throws first"));
     expect(await press(0, 5n)).toMatchObject({ kind: "failed", maybeSent: false, text: "Your wallet did not approve it. Nothing was withdrawn." });
+    walletFails.err = null; failsAfterAsk(Object.assign(new Error("the node refused"), { code: 4001 })); // the wallet signed; a 4001 on a later error is not the wallet's decline
+    expect(((await press(0, 5n)) as { text: string }).text).not.toMatch(/did not approve/);
     walletFails.err = new Error("User rejected the request"); failsAfterAsk(new Error("unused: the wallet throws first")); // the same words without the code: not blamed
     const r = (await press(0, 5n)) as { text: string }; expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(r.text).not.toMatch(/did not approve/); expect(r.text).toMatch(/\(ref SEND-WALLET\)$/);
   });
