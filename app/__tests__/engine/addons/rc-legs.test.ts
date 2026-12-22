@@ -138,6 +138,24 @@ describe("a reduction goes without the refreshes first (priced at the mark Core 
       expect(seen).toEqual(expected);
     }
   });
+  it("rcTradeFlow: a 106 / 126 retry of a reduction does NOT add the refreshes (council smk1222-r1 F1); only a 122 does, and then they stay", async () => {
+    const code = (c: number) => Object.assign(new Error(`custom program error: 0x${c.toString(16)}`), { logs: [] });
+    for (const [errs, expected] of [[[106, 106], [false, false, false]], [[126], [false, false]], [[106, 122], [false, false, true]], [[122, 106], [false, true, true]]] as const) {
+      const seen: (boolean | undefined)[] = [];
+      let sends = 0;
+      const d = {
+        ctx: { conn: {}, lean: { findAccount: async () => ({ address: account }), isTransientError: (c: number | null) => c === 122 || c === 106 || c === 126, explainError: () => "x" }, dep: {} } as never,
+        wallet: { publicKey: owner } as never, sleep: async () => {},
+        sender: (async () => { if (sends < errs.length) throw code(errs[sends++]); return { signature: "sig" }; }) as never,
+      };
+      const io = {
+        read: (async () => ({ marketAddress: P.market, input: { ...fixtureLimits, cfg: { ...fixtureCfg, market: P.market }, taker: { signed: 5_000_000n, recSigned: 5_000_000n } } })) as never,
+        plan: (async (_c: unknown, p: { refreshOthers?: boolean }) => { seen.push(p.refreshOthers); return { label: "x", signers: [], instructions: [] }; }) as never,
+      };
+      await rcTradeFlow(d as never, { cfgAddress: cfgAddr, buys: false, qty: 1_000_000n, relayCfg: null }, io);
+      expect(seen).toEqual(expected);
+    }
+  });
 });
 
 describe("close / reduce through the exit route", () => {
@@ -168,5 +186,19 @@ describe("close / reduce through the exit route", () => {
     const r = await closeRcPositionFlow(d as unknown as AddonFlowDeps, { cfgAddress: cfgAddr });
     expect(r.signature).toBe("sig");
     expect(lens).toEqual([1, 3]); // the trade alone, then 2 RefreshLeg + the trade
+  });
+  it("closeRcPositionFlow: a 106 retry does not add the refreshes (F1)", async () => {
+    exitSpy.mockResolvedValue({ steps: [{ op: "trade" }], ixs: [trade()], desc: ["x"], ec: 0 });
+    const { ctx } = mkCtx({ taker: [leg(A), leg(B), leg(P.market)] });
+    (ctx.lean as unknown as { findAccount: unknown; isTransientError: unknown }).findAccount = async () => ({ address: account });
+    (ctx.lean as unknown as { isTransientError: unknown }).isTransientError = (c: number | null) => c === 122 || c === 106;
+    const lens: number[] = [];
+    let sends = 0;
+    const d = {
+      ctx, wallet: { publicKey: owner } as never, sleep: async () => {},
+      sender: (async (a: { plan: { instructions: unknown[] } }) => { lens.push(a.plan.instructions.length); if (++sends <= 2) throw Object.assign(new Error("custom program error: 0x6a"), { logs: [] }); return "sig"; }) as never,
+    };
+    await closeRcPositionFlow(d as unknown as AddonFlowDeps, { cfgAddress: cfgAddr });
+    expect(lens).toEqual([1, 1, 1]);
   });
 });

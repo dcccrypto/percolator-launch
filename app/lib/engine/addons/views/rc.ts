@@ -8,6 +8,7 @@ import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { ADL_ONE, parseMarket, parsePortfolio, SIDE, companions, classifyRiskCfgs, readMarketCreator, type RiskCfgSurvey } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
+import { sendPlan, errorCodeOf } from "../../send";
 import type { EnginePlan } from "../../types";
 import { readPremiumRaw, type FundingMarket } from "./funding";
 import type { LimitsInput } from "./limits";
@@ -261,9 +262,20 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
   return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions: a.refreshOthers ? await withRcFreshLegs(ctx, r.ixs, { strict: false }) : r.ixs, steps: r.steps, exitCase: r.ec };
 }
 
+/**
+ * `d` with a sender that notes a 122 (stalePortfolioLeg). A reduction goes without the other-market refreshes first (a RefreshLeg of an underwater other leg
+ * is refused 107 and would block it) and carries them only once Core has refused it 122; a 106 / 126 retry must not add them.
+ */
+function noting122(d: AddonFlowDeps): { d: AddonFlowDeps; seen: () => boolean } {
+  let seen = false;
+  const base = d.sender ?? sendPlan;
+  return { d: { ...d, sender: async (a) => { try { return await base(a); } catch (e) { if (errorCodeOf(e) === 122) seen = true; throw e; } } }, seen: () => seen };
+}
+
 /** Plain names for the refusals a risk-controlled order can hit besides the RC's own table (decode only). */
 export const RC_REFUSAL_TEXT: Record<number, string> = {
   1031: "LP exposure rule",
+  122: "one of your positions on another market could not be brought up to date (for example its market has closed): close or settle that position first",
   106: "oracle price too old, retry after the next price update",
   107: "margin: close a little less or add collateral",
   1023: "this order does not reduce your position",
@@ -329,9 +341,9 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   // An order that only reduces carries no price limit (by design) but IS reduce-only: if the position vanishes before the transaction lands (liquidation, ADL, another
   // tab), the program refuses it (1023) instead of opening a fresh position of the same size at no limit (audit M-4).
   const reduceOnly = a.reduceOnly || !opens;
-  // a reduction is first sent without the other-market refreshes (see planRcTrade); a second plan means the first was refused (e.g. 122): then they go in
-  let plans = 0;
-  const send = () => runPlan(d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(d.ctx, { owner, account: acct.address, ...order, limitPx, reduceOnly, refreshOthers: !reduceOnly || ++plans > 1 }));
+  // a reduction is first sent without the other-market refreshes (see planRcTrade); they go in only after Core refused it 122 (a 106 retry does not add them)
+  const w = noting122(d);
+  const send = () => runPlan(w.d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(d.ctx, { owner, account: acct.address, ...order, limitPx, reduceOnly, refreshOthers: !reduceOnly || w.seen() }));
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     const relay = await discoverRelayCfg(d.ctx, input.cfg.market);
@@ -357,8 +369,8 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
   if (!acct) throw new Error("no trading account: nothing to close");
   const cfg = parseOwnedRiskCfg(d.ctx, await d.ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"));
   let exitCase = 9;
-  let plans = 0; // the first plan goes without the other-market refreshes; a later one (the first was refused) carries them
-  const send = () => runPlan(d, "Closing…", async () => { const p = await planRcExit(d.ctx, { owner, account: acct.address, ...a, refreshOthers: ++plans > 1 }); exitCase = p.exitCase; return p; });
+  const w = noting122(d); // the first plan goes without the other-market refreshes; one after a 122 refusal carries them
+  const send = () => runPlan(w.d, "Closing…", async () => { const p = await planRcExit(d.ctx, { owner, account: acct.address, ...a, refreshOthers: w.seen() }); exitCase = p.exitCase; return p; });
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     const relay = await discoverRelayCfg(d.ctx, cfg.market);
