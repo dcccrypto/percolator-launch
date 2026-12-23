@@ -13,7 +13,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 
 import type { AddonFlowDeps, AddonsContext } from "@/lib/engine/addons/context";
 import { earnPins, readTranches } from "@/lib/engine/addons/earn/tranche";
-import { CANCEL_LATER, earnCancelExitFlow, earnCloseBatchFlow, earnCollectFlow, earnDepositFlow, earnLaunchBatchFlow, earnRequestExitFlow, OWN_FIRST, PAID_FIRST, SWEPT_FOR_OWNERS, LESS_ARRIVED, NOT_ARRIVED, NOT_SEEN_PAID, SWEPT_FIRST, VALUE_MOVED } from "@/lib/engine/addons/earn/tranche-flows";
+import { CANCEL_LATER, earnCancelExitFlow, earnCloseBatchFlow, earnCollectFlow, earnDepositFlow, earnLaunchBatchFlow, earnRequestExitFlow, OWN_FIRST, PAID_FIRST, PLACED, SWEPT_FOR_OWNERS, LESS_ARRIVED, NOT_ARRIVED, NOT_SEEN_PAID, SWEPT_FIRST, VALUE_MOVED } from "@/lib/engine/addons/earn/tranche-flows";
 import { EarnTrancheList } from "@/components/lean/addons/EarnTranchePanel";
 import { ata, type Chain, earnWorld, k, ticketAcct, tokenAcct, u64, type Earn, type EarnOpts } from "./m5c-chain";
 import { C, cloneChain, DAY, earnExec, refusal, SEEN, settledWorld } from "./earn-program";
@@ -243,6 +243,24 @@ describe("other owners who never come back", () => {
     const { d, sent } = wallet(w); expect((await look(w)).v.overdue).toBe("pay"); await show(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeEnabled();
     await earnCloseBatchFlow(d, (await look(w)).v);
     expect([ops(w, sent[0]), sent.length, has(w, big), has(w, tiny), cash(w, absent), cash(w, other), w.chain.accts.get(a)!.data.readBigUInt64LE(C.batchActive)]).toEqual([[4, 7], 1, false, true, 119_049n, 0n, 0n]);
+  });
+  it("a group of three: the last one gets the rest of the group, one share more than it looks like; Close batch pays all three and closes. When the program says no, the withdrawals are placed first and the next press closes", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "leg-v1");
+    const make = () => {
+      const w = earnWorld({ slot: 1000n, delay: 6n, capital: 2_000_000n, grpSeqS: 3n, grpS: { sh: 100n, pv: 7n, val: 100n }, batchActive: 1n, batchUnlock: 900n, batchEligible: 1n, tktPv: 7n }), at = [60n, 20n, 20n].map((shares, n) => { const t = k(); w.chain.put(t, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: k(), shares, no: BigInt(n + 1) })); return t; });
+      w.chain.patch(w.receipt, (b) => { u64(b, 72, 2_000n); u64(b, 88, 7n); u64(b, 120, 6_993n); });
+      w.chain.patch(w.cfg, (b) => { u64(b, 448, 3n); u64(b, C.recExp, 2_000n); u64(b, C.launchedOpen, 3n); u64(b, C.pvQueued, 7n); u64(b, C.exitCapExp, 6_993n); }); return { w, at };
+    };
+    const { w, at } = make(), { d, sent } = wallet(w); expect((await look(w)).v.overdue).toBe("pay"); await earnCloseBatchFlow(d, (await look(w)).v);
+    expect([sent.map((p) => ops(w, p)), at.map((t) => has(w, t))]).toEqual([[[4, 4, 4, 7]], [false, false, false]]);
+    // refused although it looked right (somebody else was faster, or another version of the program)
+    const o = make(), x = wallet(o.w), send = (x.d as unknown as { sender: (a: { plan: Plan }) => Promise<string> }).sender; let no = 0;
+    (x.d as unknown as { sender: unknown }).sender = async (a: { plan: Plan }) => { if (ops(o.w, a.plan).includes(7) && no++ === 0) throw refusal(o.w.program, 1115); return send(a); };
+    await expect(earnCloseBatchFlow(x.d, (await look(o.w)).v)).rejects.toThrow(PLACED); expect(ops(o.w, x.sent[0])).toEqual([11, 11, 11]);
+    await earnCloseBatchFlow(x.d, (await look(o.w)).v); expect(ops(o.w, x.sent[1])).toEqual([4, 4, 4, 7]);
+    // the wallet's own no is not a reason to ask for another signature
+    const q = make(), y = wallet(q.w); (y.d as unknown as { sender: unknown }).sender = async () => { throw new Error("User rejected the request."); };
+    await expect(earnCloseBatchFlow(y.d, (await look(q.w)).v)).rejects.toThrow(/rejected/); expect(y.sent).toHaveLength(0);
   });
 });
 

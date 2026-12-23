@@ -71,6 +71,9 @@ export const OWN_FIRST = "Collect or close your own withdrawal from the last bat
 export const PAID_FIRST = "Withdrawals from the last batch were paid to their owners. Press Start withdrawal batch again.";
 export const SWEPT_FOR_OWNERS = "The money of the last batch was brought together. Press Start withdrawal batch again.";
 export const PAID_SOME = "Withdrawals in this batch were paid to their owners. Press Close batch again.";
+export const PLACED = "The withdrawals in this batch were prepared. Press Close batch again.";
+/** the program said no to a transaction before it was sent (it was tried without sending): its own codes, or a signature it wants from somebody else. Not: the wallet's no, or a node that does not answer */
+const programSaidNo = (e: unknown): boolean => e instanceof EngineRefusal || /MissingRequiredSignature|missing required signature for instruction/.test(e instanceof Error ? e.message : String(e));
 /** Start or Close would pay the owners in the last batch, and one of them is the user: that is theirs to decide first */
 export const ownFirst = (v: TrancheView, u: { tickets: TicketRow[] } | null): boolean =>
   (v.launch.payFirst || v.overdue === "pay") && !!u && u.tickets.some((t) => t.launched && t.status.kind !== "next-batch");
@@ -209,9 +212,18 @@ export async function earnCloseBatchFlow(d: AddonFlowDeps, v0: TrancheView) {
     const pay = await payOwners(d, v);
     if (!pay) throw new Error(v.closeReason!);
     const whole: EarnPlan = { signers: pay.plan.signers, instructions: [...pay.plan.instructions, ...planCloseBatch(c).instructions] }, end = pay.last && fits(d.wallet.publicKey, whole);
-    const { signature } = await runPlan(d, "Paying the owners in this batch…", async () => asPlan("earn pay owners", end ? whole : pay.plan));
-    if (!end) throw new Error(PAID_SOME);
-    return { signature };
+    try {
+      const { signature } = await runPlan(d, "Paying the owners in this batch…", async () => asPlan("earn pay owners", end ? whole : pay.plan));
+      if (end) return { signature };
+    } catch (e) {
+      // somebody else paid one of them meanwhile, or the split came out differently: place some of them, so that the next press has nothing to work out
+      const loose = programSaidNo(e) ? await readUnplacedTickets(d.ctx.conn, earnProgram(d.ctx), v) : [];
+      if (!loose.length) throw e;
+      const remade = loose.some((t) => t.back?.make === "fresh"), some = loose.slice(0, remade ? 2 : MOVE_PER_TX), shareRent = remade ? await rentFor(d.ctx.conn, 165) : undefined;
+      await runPlan(d, "Preparing the withdrawals in this batch…", async () => asPlan("earn move withdrawals", planMaterialize(c, { payer: d.wallet.publicKey, tickets: some, shareRent })));
+      throw new Error(PLACED);
+    }
+    throw new Error(PAID_SOME);
   }
   const { signature } = await runPlan(d, "Closing the withdrawal batch…", async () => asPlan("earn close batch", planCloseBatch(earnCtx(d.ctx, v))));
   return { signature };
