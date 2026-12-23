@@ -32,6 +32,10 @@ export class Chain {
       value.push({ pubkey: new PublicKey(a), account: { data: { parsed: { info: { mint: new PublicKey(v.data.subarray(0, 32)).toBase58(), state: v.data[108] === 2 ? "frozen" : "initialized", tokenAmount: { amount: v.data.readBigUInt64LE(64).toString(), decimals: 0 } } } } } });
     return { value };
   }
+  async getTokenAccountsByOwner(owner: PublicKey, f: { mint?: PublicKey; programId?: PublicKey }) {
+    return { value: [...this.accts].filter(([, v]) => v.owner.equals(TOKEN_PROGRAM_ID) && v.data.length === 165 && v.data.subarray(32, 64).equals(owner.toBuffer()) && (!f.mint || v.data.subarray(0, 32).equals(f.mint.toBuffer())))
+      .map(([a, v]) => ({ pubkey: new PublicKey(a), account: { owner: v.owner, data: Buffer.from(v.data) } })) };
+  }
   async getProgramAccounts(program: PublicKey, cfg: { filters?: { dataSize?: number; memcmp?: { offset: number; bytes: string } }[] }) {
     return [...this.accts].filter(([, v]) => v.owner.equals(program)).filter(([, v]) => (cfg.filters ?? []).every((f) => f.dataSize !== undefined ? v.data.length === f.dataSize
       : new PublicKey(v.data.subarray(f.memcmp!.offset, f.memcmp!.offset + 32)).toBase58() === f.memcmp!.bytes)).map(([a, v]) => ({ pubkey: new PublicKey(a), account: { owner: v.owner, data: v.data } }));
@@ -46,24 +50,24 @@ export const ata = (mint: PublicKey, owner: PublicKey) => getAssociatedTokenAddr
 
 // ------------------------------------------------------------------------------------------------ Earn
 export interface Earn { chain: Chain; program: PublicKey; core: PublicKey; pv: PublicKey; dex: PublicKey; quote: PublicKey; cfg: PublicKey; vault: PublicKey; receipt: PublicKey; pfl: PublicKey; sMint: PublicKey; jMint: PublicKey }
-export interface EarnOpts { pv?: PublicKey; legs?: number; receipt?: boolean; batchActive?: bigint; batchUnlock?: bigint; batchEligible?: bigint; pendS?: bigint; pendJ?: bigint; grpSeqS?: bigint; grpS?: { sh: bigint; pv: bigint; val: bigint }; extActive?: bigint; every?: bigint; window?: bigint; slot?: bigint }
+export interface EarnOpts { pv?: PublicKey; legs?: number; receipt?: boolean; batchActive?: bigint; batchUnlock?: bigint; batchEligible?: bigint; pendS?: bigint; pendJ?: bigint; grpSeqS?: bigint; grpS?: { sh: bigint; pv: bigint; val: bigint }; extActive?: bigint; every?: bigint; window?: bigint; slot?: bigint; /** the liquidity vault's withdraw delay (default 6) */ delay?: bigint; capital?: bigint; tktPv?: bigint }
 export function earnWorld(o: EarnOpts = {}): Earn {
   const w: Earn = { chain: new Chain(), program: k(), core: k(), pv: k(), dex: k(), quote: k(), cfg: k(), vault: k(), receipt: k(), pfl: k(), sMint: k(), jMint: k() };
   const { chain: c } = w; if (o.slot !== undefined) c.slot = o.slot;
   const b = Buffer.alloc(768); b.writeUInt32LE(0x4e525445, 0); b[4] = 6;
   w.core.toBuffer().copy(b, 8); w.dex.toBuffer().copy(b, 40); w.quote.toBuffer().copy(b, 72); (o.pv ?? w.pv).toBuffer().copy(b, 104); w.vault.toBuffer().copy(b, 136); w.receipt.toBuffer().copy(b, 168);
   w.pfl.toBuffer().copy(b, 200); w.sMint.toBuffer().copy(b, 232); w.jMint.toBuffer().copy(b, 264);
-  u64(b, 296, 3000n); u64(b, 304, 1000n); u64(b, 312, 6n); u64(b, 320, 600_000n); u64(b, 336, 1000n); u64(b, 344, 1000n); u64(b, 352, 600_000n); u64(b, 360, 2_000_000n);
+  u64(b, 296, 3000n); u64(b, 304, 1000n); u64(b, 312, 6n); u64(b, 320, 600_000n); u64(b, 328, 1_400_000n); u64(b, 336, 1000n); u64(b, 344, 1000n); u64(b, 352, 600_000n); u64(b, 360, 2_000_000n);
   u64(b, 384, o.batchActive ?? 0n); u64(b, 400, o.batchUnlock ?? 0n); u64(b, 408, o.batchEligible ?? 0n); u64(b, 416, 6n); u64(b, 480, o.every ?? 16n); u64(b, 488, o.window ?? 8n);
   u64(b, 496, o.pendS ?? 0n); u64(b, 504, o.pendJ ?? 0n); u64(b, 528, o.grpSeqS ?? 0n);
   if (o.grpS) { u64(b, 544, o.grpS.sh); u64(b, 552, o.grpS.pv); u64(b, 560, o.grpS.val); }
-  u64(b, 624, o.extActive ?? 0n);
+  u64(b, 624, o.extActive ?? 0n); u64(b, 432, o.tktPv ?? 0n); u64(b, 424, 9n);
   c.put(w.cfg, w.program, b);
   const pins = Buffer.alloc(72); pins.writeUInt32LE(0x4e505445, 0); w.core.toBuffer().copy(pins, 8); w.pv.toBuffer().copy(pins, 40);
   c.put(companions.earnTranche.derivePins(w.program)[0], w.program, pins);
-  const v = Buffer.alloc(304); v.writeUInt32LE(0x544c5650, 0); v[5] = 1; u64(v, 152, 2000n); u64(v, 160, 1_000_000n); u64(v, 264, 6n); c.put(w.vault, w.pv, v);
+  const v = Buffer.alloc(304); v.writeUInt32LE(0x544c5650, 0); v[5] = 1; u64(v, 152, 2000n); u64(v, 160, 1_000_000n); u64(v, 264, o.delay ?? 6n); c.put(w.vault, w.pv, v);
   if (o.receipt !== false) { const r = Buffer.alloc(152); r.writeUInt32LE(0x524c5650, 0); u64(r, 72, 2000n); c.put(w.receipt, w.pv, r); }
-  const p = Buffer.alloc(976); u64(p, 88, 2_000_000n); for (let i = 0; i < (o.legs ?? 0); i++) p[144 + 104 * i] = 1; c.put(w.pfl, w.core, p);
+  const p = Buffer.alloc(976); u64(p, 88, o.capital ?? 2_000_000n); for (let i = 0; i < (o.legs ?? 0); i++) p[144 + 104 * i] = 1; c.put(w.pfl, w.core, p);
   c.put(w.sMint, TOKEN_PROGRAM_ID, mintAcct(599_000n)); c.put(w.jMint, TOKEN_PROGRAM_ID, mintAcct(1_399_000n));
   return w;
 }

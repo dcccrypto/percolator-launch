@@ -23,3 +23,10 @@ The liquidation boundaries above are whole atoms and cannot show rounding, so th
   both ADL-reduced sides (the taker's side and the other side of the pool, an increase and a fresh open). `projectOpen` must equal the program's
   after-state (capital, locks, margins, rawBasis, oi/rawBasis of the pool). `plain-long-inner-ceil-fee` is chosen so the inner ceil of the fee matters.
 - A move larger than the market's maxMoveBps is split by the program into several updates, each rounded; the app models ONE move to the target price.
+
+## Portfolio-v1 (upgraded Core)
+`golden_portfolio.json` + `golden_portfolio.rs.txt`: the same harness on the upgraded Core ELF (sha256 41ffc0b7…f56a, 134688 B); "accepted" = Liquidate mode 0 or 1.
+Read by `__tests__/engine/leg-health-portfolio.test.ts`.
+
+`fuzz_multi_leg.json`: 24 random multi-position runs on the same ELF (`accepted` / `refused` = markets on which it let a keeper liquidate, or not).
+Read by `__tests__/engine/leg-health-first-price.test.ts`.

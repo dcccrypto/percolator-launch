@@ -11,7 +11,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 vi.mock("@/hooks/lean/addons/useStake", () => ({ useStake: () => hooks.stake }));
 
 import { StakePanel } from "@/components/lean/addons/StakePanel";
-import { planStake, planRequestUnstake, minSharesForStake, readStakeView, stakeMarket } from "@/lib/engine/addons/earn/stake";
+import { planStake, planRequestUnstake, planUnstake, minSharesForStake, readStakeView, stakeMarket } from "@/lib/engine/addons/earn/stake";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { StakeView } from "@/lib/engine/addons/earn/stake";
 
@@ -90,5 +90,19 @@ describe("F-E: all stake receipts", () => {
     fireEvent.click(screen.getByTestId("stake-receipt-unstake-M-0"));
     expect(s.unstake).toHaveBeenCalledWith("M", view.user!.receipts[0].receipt);
     void getAssociatedTokenAddressSync;
+  });
+});
+
+describe("core rules: unstake minimum payout", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const minOf = async () => {
+    const w = world([{ shares: 3_000_000n, pend: 1_000_000n }]);
+    const ix = (await planUnstake(w.ctx, { symbol: "M", owner: w.owner })).instructions.at(-1)!;
+    return ix.data.length === 17 ? ix.data.readBigUInt64LE(9) : null;
+  };
+  it("leg-v1 asks for no minimum", async () => { expect(await minOf()).toBeFalsy(); });
+  it("portfolio-v1 asks for what the pool would pay now less 1%", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
+    expect(await minOf()).toBe(1_980_000n); // 1 share at 2 USDC, minus 1%
   });
 });

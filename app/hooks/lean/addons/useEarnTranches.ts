@@ -17,6 +17,8 @@ export interface EarnTrancheData {
   cancelExit: (v: TrancheView, row: TicketRow) => Promise<void>;
   launchBatch: (v: TrancheView) => Promise<void>;
   collect: (v: TrancheView, row: TicketRow) => Promise<void>;
+  /** a settled batch has less than it owes: take what is there and give up the rest */
+  takeLess: (v: TrancheView, row: TicketRow) => Promise<void>;
   closeBatch: (v: TrancheView) => Promise<void>;
 }
 
@@ -31,6 +33,7 @@ export function useEarnTranches(ctx: AddonsContext | null, owner: PublicKey | nu
     cancelExit: (v, row) => run("cancel", (d) => earnCancelExitFlow(d, v, row)),
     launchBatch: (v) => run("start batch", (d) => earnLaunchBatchFlow(d, v)),
     collect: (v, row) => run("collect", (d) => earnCollectFlow(d, v, row)),
+    takeLess: (v, row) => run("collect", (d) => earnCollectFlow(d, v, row, { takeLess: true })),
     closeBatch: (v) => run("close batch", (d) => earnCloseBatchFlow(d, v)),
   };
 }
