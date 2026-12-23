@@ -28,6 +28,9 @@ export const MAX_REJECTIONS = 3;
 export const PAUSE_MS = 10 * 60_000;
 const HOUR = 3_600_000;
 const NOT_WORKING = "Starting price feeds is not working right now. Try again in 10 minutes.";
+const BUSY = "Many price feeds are being started right now. Try again in half a minute.";
+/** near the capacity nothing is started this long after an hour begins (see ticketFor) */
+export const TURN_MS = 30_000;
 const LOADING = "The list of price feeds is still loading. Try again in a few seconds.";
 const JUST_CREATED = "This token's price feed was just created. Try again in a few seconds.";
 
@@ -119,7 +122,7 @@ const bucketOf = (at: number): number => Math.floor(at / WAKE_EVERY_MS);
  * measured against the newest price of any feed, so pushers that stop do not free the places of the feeds they will come back to; a feed without a market falls behind
  * the others when it goes to sleep. `except` = the feed to be woken: it needs no second place.
  */
-async function awakeFeeds(d: Deps, cfg: RuleConfig, now: number, except: string): Promise<() => number> {
+async function awakeFeeds(d: Deps, cfg: RuleConfig, now: number, except: string): Promise<Awake> {
   const seen = new Map(seenFeeds(d.ids).map((f) => [f.event.f, now - f.createdAt * 1000]));
   const [accounts, at] = await Promise.all([feedAccounts(d.conn, d.ids), d.conn.getSlot("confirmed")]);
   const slot = BigInt(at), newest = accounts.reduce((m, a) => (a.record.publishSlot > m ? a.record.publishSlot : m), 0n);
@@ -134,12 +137,14 @@ async function awakeFeeds(d: Deps, cfg: RuleConfig, now: number, except: string)
     const marks = rest.flatMap((f) => [0, 1].map((back) => deriveHourMark(d.admin.publicKey, new PublicKey(f), hourOf(now) - back)));
     (await accountsOf(d.conn, marks)).forEach((yes, i) => { if (yes) awake.add(rest[i >> 1]!); });
   }
-  return () => { // with what this instance started since
-    const all = new Set(awake);
-    for (const [f, m] of mine) if (now - m.at < WAKE_EVERY_MS) all.add(f);
-    all.delete(except);
-    return all.size;
+  awake.delete(except);
+  const all = () => { // with what this instance started since
+    const out = new Set(awake);
+    for (const [f, m] of mine) if (now - m.at < WAKE_EVERY_MS) out.add(f);
+    out.delete(except);
+    return out.size;
   };
+  return { seen: awake.size, all };
 }
 
 /** null = this visitor may start a feed now */
@@ -151,19 +156,27 @@ function personal(cfg: RuleConfig, ip: string, now: number): RegisterResult | nu
   return { status: "limited", error: `You can start ${cfg.perIpPerHour} price feeds an hour. Try again later.`, retryAfterSec: Math.max(1, Math.ceil((own[0]!.at + HOUR - now) / 1000)) };
 }
 /**
- * The ticket to start with, or why not. Reads nothing: the caller charges in the same synchronous step. Only as many tickets are offered as there are places left, the
- * lowest ones, so servers that look at the same moment compete for the same tickets and cannot pass the capacity together either.
+ * The ticket to start with, or why not. Reads nothing: the caller charges in the same synchronous step.
+ *
+ * Servers that look at the same moment cannot pass the capacity together, because a start may only use one of the lowest W tickets the chain shows free, W = the places the
+ * chain shows free. Say N new feeds start from one state with W places, each server having seen some of the others (s) or not. The one with the highest ticket had fewer
+ * than W - s free tickets below its own, and the other N - 1 starts are all below: N - 1 - s < W - s, so N <= W. Tickets this instance holds are left out AFTER that
+ * window is taken: one of them may belong to a feed that has its place already, and must not push the window up.
  */
-function ticketFor(cfg: RuleConfig, ip: string, taken: boolean[], awake: () => number, now: number): RegisterResult | number {
+function ticketFor(cfg: RuleConfig, ip: string, taken: boolean[], awake: Awake, now: number): RegisterResult | number {
   const no = personal(cfg, ip, now);
   if (no) return no;
-  const hour = hourOf(now), free = taken.flatMap((yes, n) => (yes || held.has(`${hour}:${n}`) ? [] : [n]));
-  if (!free.length) return { status: "limited", error: "Many price feeds are being created right now. Try again later.", retryAfterSec: Math.max(1, Math.ceil(((hour + 1) * HOUR - now) / 1000)) };
-  const left = cfg.maxFeeds - awake();
-  if (left <= 0) return unavailable(`All ${cfg.maxFeeds} price feeds that can run at once are in use. Try again in an hour: feeds without a market stop on their own.`);
-  return free[randomInt(Math.min(free.length, left))]!;
+  const hour = hourOf(now), free = taken.flatMap((yes, n) => (yes ? [] : [n])), ours = (n: number) => held.has(`${hour}:${n}`);
+  if (free.every(ours)) return { status: "limited", error: "Many price feeds are being created right now. Try again later.", retryAfterSec: Math.max(1, Math.ceil(((hour + 1) * HOUR - now) / 1000)) };
+  if (awake.all() >= cfg.maxFeeds) return unavailable(`All ${cfg.maxFeeds} price feeds that can run at once are in use. Try again in an hour: feeds without a market stop on their own.`);
+  const places = cfg.maxFeeds - awake.seen, offer = free.slice(0, places).filter((n) => !ours(n));
+  // the tickets start again every hour: starts of the last seconds before it, which a node that is behind does not show yet, took none of these
+  if (places <= cfg.globalPerHour && now - hour * HOUR < TURN_MS) return unavailable(BUSY);
+  return offer.length ? offer[randomInt(offer.length)]! : unavailable(BUSY);
 }
 
+/** feeds that hold a place: as the chain shows it, and with what this instance started since */
+interface Awake { seen: number; all: () => number }
 interface Start { feed: string; ip: string; /** the transaction, its signers, and the addresses it allocates besides the ticket */ build: (t: Ticket, at: number) => { tx: Transaction; signers: Signer[]; marks?: PublicKey[] }; /** no longer needed */ done?: (at: number) => Promise<boolean>; /** what happened to the feed when the send failed */ landed?: () => Promise<boolean> }
 type Started = { signature: string; at: number } | { no: RegisterResult } | { done: true } | { error: unknown };
 /** count, charge and send one start (a creation or a wake) */

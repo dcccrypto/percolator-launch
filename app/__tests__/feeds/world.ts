@@ -5,7 +5,7 @@ import { MEMO_PROGRAM, QUOTES, SOL_MINT, type QuoteCode } from "@/lib/feeds/user
 import { FEED_SIZE } from "@/lib/feeds/pushfeed";
 import { POOL_PROGRAMS } from "@/lib/feeds/collect";
 
-export const NOW = Date.parse("2026-12-23T12:00:00Z");
+export const NOW = Date.parse("2026-12-23T12:05:00Z");
 export const HOUR = 3_600_000;
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const key = (): string => Keypair.generate().publicKey.toBase58();

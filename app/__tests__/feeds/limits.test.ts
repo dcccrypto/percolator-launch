@@ -47,11 +47,35 @@ describe("several servers at the same moment", () => {
     await Promise.all(servers.flatMap((s, i) => [...[0, 1, 2].map((k) => status(s, old[(i + k) % 6]!, cfg)), status(s, w.add().mint, cfg), status(s, w.add().mint, cfg)]));
     expect(c.sent.length - before).toBe(5);
   }, 30_000);
+  it("a feed that is woken again and has its place already does not open a second one", async () => {
+    const two = await instance(), cfg = rules({ maxFeeds: 3 }), old = [w.add().mint, w.add().mint];
+    for (const m of old) { expect(await status(one, m, cfg)).toBe("created"); pushed(m); }
+    t += 10 * 60_000; c.slot += 200; // no pusher for a while: both still have their places, and can be asked for again
+    const held = () => { let open!: () => void; const gate = new Promise<void>((r) => { open = r; }); return { open, send: async (...a: Parameters<Chain["send"]>) => { await gate; return c.send(...a); } }; }, again = held(), fresh = held();
+    const before = c.sent.length, all = [ask(one, old[0]!, cfg, { send: again.send })];
+    await new Promise((r) => setTimeout(r, 10));
+    all.push(ask(one, w.add().mint, cfg, { send: fresh.send }), ask(two, w.add().mint, cfg, { send: fresh.send })); // one place is left
+    await new Promise((r) => setTimeout(r, 30)); fresh.open(); await new Promise((r) => setTimeout(r, 10)); again.open();
+    expect((await Promise.all(all)).filter((x) => x.status === "created").length).toBeLessThanOrEqual(1);
+    expect(c.sent.length - before).toBeLessThanOrEqual(2);
+  });
+  it("a node that is behind when the hour turns: the last place is not given twice", async () => {
+    const two = await instance(), cfg = rules({ maxFeeds: 2 });
+    t = Math.ceil(t / HOUR) * HOUR - 2_000;
+    expect(await status(one, w.add().mint, cfg)).toBe("created");
+    const behind = new Map(c.accounts), now = c.accounts, late = <A extends unknown[], R>(f: (...a: A) => R) => (...a: A): R => { c.accounts = behind as typeof now; try { return f(...a); } finally { c.accounts = now; } };
+    expect(await status(one, w.add().mint, cfg)).toBe("created");
+    t += 4_000; // the tickets start again, and this node does not show the second feed yet
+    const conn = Object.assign(Object.create(c.conn), { getMultipleAccountsInfo: late(c.conn.getMultipleAccountsInfo), getProgramAccounts: late(c.conn.getProgramAccounts) }) as typeof c.conn;
+    const { mint } = w.add();
+    expect(await ask(two, mint, cfg, { conn })).toMatchObject({ status: "unavailable", error: expect.stringContaining("Try again in half a minute") });
+    expect(await status(two, mint, rules({}))).toBe("created"); // with room for a whole hour of starts nobody waits
+  });
   it("losing a ticket to another server is not a failure of the chain: the next one is tried", async () => {
     const two = await instance(), cfg = rules({ globalPerHour: 2 });
     let stolen = false;
     const send = async (...a: Parameters<Chain["send"]>) => { if (!stolen) { stolen = true; expect(await status(two, w.add().mint, cfg)).toBe("created"); // with one ticket used, only the other is left for one of us
-      c.accounts.set(pushfeed.deriveTicket(c.admin.publicKey, c.set, t / HOUR, 0).toBase58(), { owner: c.program, data: Buffer.alloc(1), lamports: 1 }); c.accounts.set(pushfeed.deriveTicket(c.admin.publicKey, c.set, t / HOUR, 1).toBase58(), { owner: c.program, data: Buffer.alloc(1), lamports: 1 }); }
+      c.accounts.set(pushfeed.deriveTicket(c.admin.publicKey, c.set, Math.floor(t / HOUR), 0).toBase58(), { owner: c.program, data: Buffer.alloc(1), lamports: 1 }); c.accounts.set(pushfeed.deriveTicket(c.admin.publicKey, c.set, Math.floor(t / HOUR), 1).toBase58(), { owner: c.program, data: Buffer.alloc(1), lamports: 1 }); }
       return c.send(...a); };
     expect(await ask(one, w.add().mint, cfg, { send })).toMatchObject({ status: "limited" });
     t += HOUR;
@@ -224,7 +248,7 @@ describe("tickets", () => {
     const cfg = rules({ globalPerHour: 3 });
     for (let n = 0; n < 3; n++) c.accounts.set(pushfeed.deriveTicket(c.admin.publicKey, c.set, NOW / HOUR, n).toBase58(), { owner: Keypair.generate().publicKey, data: Buffer.alloc(0), lamports: 5 });
     for (let i = 0; i < 3; i++) expect(await status(one, w.add().mint, cfg)).toBe("created");
-    expect(await ask(one, w.add().mint, cfg)).toMatchObject({ status: "limited", retryAfterSec: 3600 });
+    expect(await ask(one, w.add().mint, cfg)).toMatchObject({ status: "limited", retryAfterSec: 3300 });
   });
   it("a rejected start gives its ticket back; one with an unknown end keeps it", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
