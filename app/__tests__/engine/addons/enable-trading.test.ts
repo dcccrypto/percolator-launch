@@ -216,6 +216,20 @@ describe("receivers + liquidity in ONE transaction (ux-speed-1223: 3 wallet prom
     expect(p.label).toBe("set up receivers");
     expect(p.instructions).toHaveLength(4);
   });
+  it("a transaction that web3.js CAN encode but whose signed size is over 1232 bytes also falls back (the size check itself, not only the encoder's error)", async () => {
+    // grow the deposits' account lists until the signed wire size is just over the limit while the message still encodes (3 signatures = 193 bytes outside the message)
+    let sizeSeen = 0, extra = 0;
+    for (extra = 1; extra < 40; extra++) {
+      const c = mkCtx();
+      (c.lean as unknown as { client: { deposit: unknown } }).client.deposit = async (a: { portfolio: PublicKey; depositor: PublicKey }) => [new TransactionInstruction({ programId: P.percolator, data: Buffer.alloc(9), keys: [a.portfolio, a.depositor, ...Array.from({ length: extra }, k)].map((pubkey) => ({ pubkey, isSigner: false, isWritable: true })) })];
+      const p = await planReceiversAndProvide(c, { creator, cfg, lpPortfolio, lpAmount: 1000n * U, needLp: true });
+      const merged = p.label === "set up receivers and add liquidity";
+      if (!merged) { sizeSeen = planWireSize({ ...p, label: "x", instructions: [...(await planInitReceivers(c, { creator, cfg })).instructions, ...(await planProvide(c, { creator, rc: { lpPortfolio, rxLong: p.signers[0].publicKey, rxShort: p.signers[1].publicKey }, lpAmount: 1000n * U, need: { lp: true, rxLong: true, rxShort: true } })).instructions] }, creator); break; }
+    }
+    // the first extra count that no longer fits: its merged form must be over the limit but still encodable (finite), i.e. the comparison decided, not the encoder
+    expect(sizeSeen).toBeGreaterThan(MAX_TX_BYTES);
+    expect(Number.isFinite(sizeSeen)).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------- the flow resumes from chain state
