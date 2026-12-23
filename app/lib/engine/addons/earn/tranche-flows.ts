@@ -4,8 +4,7 @@
  */
 import { Keypair, type PublicKey } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAccount, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { companions, minSharesFor } from "@percolator/lean";
-import { simulateForGate } from "@/lib/tx";
+import { companions, depositRefusal, exitRefusal, minSharesFor } from "@percolator/lean";
 
 /** an exit ticket account (128 B, owned by the earn program) */
 const TICKET_BYTES = 128;
@@ -18,7 +17,6 @@ import {
   gateDeposits, type TicketRow, type TrancheView,
 } from "./tranche";
 import { rentFor } from "../../rent";
-import { isPortfolioRules } from "../../core-rules";
 
 /** The screen's numbers are up to a minute old; what decides a time-dependent press (window, unlock, close) is read again right before it. */
 const fresh = (d: AddonFlowDeps, v: TrancheView) => readTrancheView(d.ctx.conn, earnProgram(d.ctx), v.address, earnPins(d.ctx));
@@ -34,8 +32,8 @@ const priceOf = (v: TrancheView, cls: number) => (cls === EarnClass.senior ? v.s
 
 export async function earnDepositFlow(d: AddonFlowDeps, v: TrancheView, a: { cls: number; amount: bigint; slippageBps?: bigint }) {
   if (a.amount <= 0n) throw new Error("The amount must be more than 0.");
-  if (!v.deposit.open) throw new Error(v.deposit.reason ?? "Deposits are closed.");
-  if (isPortfolioRules()) { const now = gateDeposits(await fresh(d, v)); if (!now.deposit.open) throw new Error(now.deposit.reason ?? "Deposits are closed."); }
+  const closed = depositRefusal(v, a.cls, a.amount) ?? depositRefusal(gateDeposits(await fresh(d, v)), a.cls, a.amount);
+  if (closed) throw new Error(closed);
   const user = d.wallet.publicKey, qAta = getAssociatedTokenAddressSync(d.ctx.lean.deployment.quoteMint, user);
   const bal = await getAccount(d.ctx.conn, qAta, "confirmed").then((x) => x.amount, () => 0n);
   if (bal < a.amount) throw new Error("You do not have enough USDC for this deposit.");
@@ -47,7 +45,8 @@ export async function earnDepositFlow(d: AddonFlowDeps, v: TrancheView, a: { cls
 /** Ask to withdraw `shares` (share atoms): this sets them aside at once, nothing is paid yet; the payout follows the next withdrawal batch. */
 export async function earnRequestExitFlow(d: AddonFlowDeps, v: TrancheView, a: { cls: number; shares: bigint }) {
   if (a.shares <= 0n) throw new Error("The number of shares must be more than 0.");
-  if (v.vaultLegs > 0) throw new Error("The vault behind this Earn vault holds open trades: withdrawals are not supported here yet.");
+  const closed = exitRefusal(v, a.cls, a.shares) ?? exitRefusal(await fresh(d, v), a.cls, a.shares);
+  if (closed) throw new Error(closed);
   const user = d.wallet.publicKey, ticket = Keypair.generate();
   const rent = await rentFor(d.ctx.conn, TICKET_BYTES);
   const { signature } = await runPlan(d, "Requesting your withdrawal…", async () => asPlan("earn request exit", planRequestExit(earnCtx(d.ctx, v), { user, cls: a.cls, shares: a.shares, ticket, ticketRent: rent })));
@@ -68,6 +67,7 @@ const MOVE_PER_TX = 3, MOVE_WITH_START = 2;
 export async function earnLaunchBatchFlow(d: AddonFlowDeps, v0: TrancheView) {
   const v = await fresh(d, v0);
   if (!v.launch.ticketsWaiting) throw new Error("No withdrawal is waiting for a batch.");
+  if (!v.exits.open) throw new Error(v.exits.reason!);
   const c = earnCtx(d.ctx, v), payer = d.wallet.publicKey;
   // a withdrawal left over from a closed batch has to be moved up first, or the program refuses the next batch
   const left = v.cfg.batchActive === 0n ? await readUnplacedTickets(d.ctx.conn, earnProgram(d.ctx), v) : [];
@@ -84,18 +84,11 @@ export async function earnLaunchBatchFlow(d: AddonFlowDeps, v0: TrancheView) {
 }
 
 export const VALUE_MOVED = "The value moved while you were collecting, so nothing was paid. Try again.";
-export const PART_ONLY = "Only part of this can be paid right now. You can collect that part now and the rest later.";
-export const PART_NONE = "Nothing of this can be paid right now. Nothing was paid. Try again later.";
-export const PART_UNCHECKED = "Could not check how much can be paid right now. Nothing was sent. Try again.";
 export const NOT_ARRIVED = "The money for this withdrawal has not arrived yet. Nothing was sent.";
 export const LESS_ARRIVED = "Less money than you are owed is here. Nothing was sent. Look at the amount and choose again.";
 export const SWEPT_FIRST = "The money for this batch was collected from several accounts. Press Collect again to receive it.";
 export const NOT_SEEN_PAID = "The payment cannot be seen yet. If the withdrawal is still in the list in a few seconds, nothing was paid: press Collect again.";
-/** the liquidity vault (510) would be left too thin behind its open trades: the screen then offers the part that can be paid */
-export class EarnPartOnly extends Error {
-  constructor(readonly ticket: PublicKey, message: string) { super(message); this.name = "EarnPartOnly"; }
-}
-const VAULT_TOO_THIN = 510, BELOW_MINIMUM = 1009;
+const BELOW_MINIMUM = 1009;
 /** how many of a settled batch's money accounts one collect sweeps, and how many a transaction that only sweeps */
 const SWEEP_WITH_COLLECT = 3, SWEEP_PER_TX = 8;
 
@@ -112,31 +105,16 @@ async function seenPaid(d: AddonFlowDeps, row: TicketRow): Promise<boolean> {
   return false;
 }
 
-/** The largest part (vault shares) of the withdrawal that the liquidity vault pays right now, found by simulation: halve until it is paid, then close in from above. A little less is asked for, because it moves. */
-async function payablePart(d: AddonFlowDeps, v: TrancheView, row: TicketRow): Promise<bigint> {
-  const sim = d.simulate ?? simulateForGate, user = d.wallet.publicKey, c = earnCtx(d.ctx, v);
-  const pays = async (maxShares: bigint) => {
-    const g = await sim(d.ctx.conn, user, planCompleteExit(c, { owner: user, ticket: row, maxShares }).instructions);
-    if (g.rpcFailed) throw new Error(PART_UNCHECKED);
-    return !g.err;
-  };
-  let hi = row.pvShares, lo = hi / 2n;
-  while (lo > 0n && !(await pays(lo))) { hi = lo; lo = lo > row.pvShares / 4096n ? lo / 2n : 0n; }
-  if (lo === 0n) throw new EarnPartOnly(row.address, PART_NONE);
-  for (let n = 0; n < 4 && hi - lo > 1n; n++) { const mid = (lo + hi) / 2n; if (await pays(mid)) lo = mid; else hi = mid; }
-  const less = (lo * 98n) / 100n;
-  return less > 0n && (row.estimate * less) / row.pvShares > 0n ? less : lo;
-}
-
 /**
- * `row0` is the row on screen: its estimate is what the minimum payout (1 % under) is taken from. `part`: collect as much as the liquidity vault can pay now, keep the rest.
+ * `row0` is the row on screen: its estimate is what the minimum payout (1 % under) is taken from.
  * `takeLess`: the user was shown that a settled batch has less than it owes and takes what is there, giving up the rest.
  */
-export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: TicketRow, a: { part?: boolean; takeLess?: boolean } = {}) {
+export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: TicketRow, a: { takeLess?: boolean } = {}) {
   const v = await fresh(d, v0), row = await freshRow(d, v, row0);
   const s = row.status;
   if (s.kind === "waiting") throw new Error("This withdrawal has not been started yet.");
   if (s.kind === "queued") throw new Error(`This withdrawal can be collected in about ${slotsToText(s.slotsLeft)}.`);
+  if (row.blocked) throw new Error(row.blocked);
   if (s.kind === "next-batch") throw new Error("This withdrawal was not collected in time. It waits for the next batch.");
   const user = d.wallet.publicKey, c = earnCtx(d.ctx, v);
   // closing for nothing is only what the user pressed when the screen said so
@@ -145,6 +123,7 @@ export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: T
   if (s.kind === "settled") {
     const cash = v.settled!;
     if (row.estimate === 0n && !(row.closableEmpty && row0.closableEmpty)) throw new Error(NOT_ARRIVED);
+    if (!s.payable) throw new Error(`Not all of the money for this batch is here yet. It can be collected as it is in about ${slotsToText(s.finalAfter - v.slot)}.`);
     if (row.estimate > 0n && !s.full && !a.takeLess) throw new Error(LESS_ARRIVED);
     const minOut = (row0.estimate * 99n) / 100n;
     if (row.estimate < minOut) throw new Error(VALUE_MOVED);
@@ -163,20 +142,18 @@ export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: T
   if (row.estimate === 0n && !row.closableEmpty) throw new Error("This is worth $0.00 now and cannot be closed yet.");
   // said before signing too: the programs that run today ignore the minimum
   if (row.estimate < (row0.estimate * 99n) / 100n || (row.closableEmpty && !row0.closableEmpty)) throw new Error(VALUE_MOVED);
-  const maxShares = a.part ? await payablePart(d, v, row) : undefined;
-  const minOut = ((maxShares === undefined ? row0.estimate : (row0.estimate * maxShares) / row.pvShares) * 99n) / 100n;
+  const minOut = (row0.estimate * 99n) / 100n;
   const qAta = getAssociatedTokenAddressSync(d.ctx.lean.deployment.quoteMint, user), hasAta = await d.ctx.conn.getAccountInfo(qAta, "confirmed").then((x) => x !== null, () => true);
   try {
     const { signature } = await runPlan(d, label, async () => {
-      const p = planCompleteExit(c, { owner: user, ticket: row, maxShares, minOut: minOut > 0n ? minOut : undefined });
+      const p = planCompleteExit(c, { owner: user, ticket: row, minOut: minOut > 0n ? minOut : undefined });
       return asPlan("earn collect", hasAta ? p : { ...p, instructions: [createAssociatedTokenAccountIdempotentInstruction(user, qAta, user, d.ctx.lean.deployment.quoteMint), ...p.instructions] });
     });
     return await paid(signature);
   } catch (e) {
     if (!(e instanceof EngineRefusal)) throw e;
-    const by = failingProgramOf(e), from = (p: PublicKey) => by === null || by === p.toBase58();
-    if (e.code === BELOW_MINIMUM && from(earnProgram(d.ctx))) throw new Error(VALUE_MOVED);
-    if (e.code === VAULT_TOO_THIN && from(v.cfg.pvProgram)) throw new EarnPartOnly(row.address, a.part ? PART_NONE : PART_ONLY);
+    const by = failingProgramOf(e);
+    if (e.code === BELOW_MINIMUM && (by === null || by === earnProgram(d.ctx).toBase58())) throw new Error(VALUE_MOVED);
     throw e;
   }
 }

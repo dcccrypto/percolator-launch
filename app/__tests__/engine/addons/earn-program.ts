@@ -19,16 +19,16 @@ export function cloneChain(c: Chain): Chain {
   return n;
 }
 
-/** Runs the instructions in order. `payable`: how many vault shares the liquidity vault can pay (more: 510). All or nothing, like a transaction. */
-export function earnExec(chain: Chain, program: PublicKey, ixs: Ix[], o: { payable?: bigint; pvProgram?: PublicKey } = {}): void {
+/** Runs the instructions in order. All or nothing, like a transaction. */
+export function earnExec(chain: Chain, program: PublicKey, ixs: Ix[]): void {
   const run = cloneChain(chain);
-  for (const ix of ixs) step(run, program, ix, o);
+  for (const ix of ixs) step(run, program, ix);
   chain.accts.clear(); for (const [k, v] of run.accts) chain.accts.set(k, v);
 }
 
-function step(chain: Chain, program: PublicKey, ix: Ix, o: { payable?: bigint; pvProgram?: PublicKey }) {
+function step(chain: Chain, program: PublicKey, ix: Ix) {
   const key = (i: number) => ix.keys[i].pubkey, acct = (i: number) => chain.accts.get(key(i).toBase58());
-  const need = (ok: boolean, code: number, by = program) => { if (!ok) throw refusal(by, code); };
+  const need = (ok: boolean, code: number) => { if (!ok) throw refusal(program, code); };
   const u = (b: Buffer, at: number) => b.readBigUInt64LE(at);
   if (!ix.programId.equals(program)) { // only "create the token account if it is missing"
     if (ix.data[0] === 1 && !acct(1)) chain.put(key(1), TOKEN_PROGRAM_ID, tokenAcct(key(3), key(2), 0n));
@@ -74,7 +74,6 @@ function step(chain: Chain, program: PublicKey, ix: Ix, o: { payable?: bigint; p
       const pend = u(receipt, 88), snap = u(vault, 264) > 0n; need(!snap || (pend > 0n && x <= pend), 1106);
       const live = (x * cap) / total, lim = snap ? (x * u(receipt, 120)) / pend : live, due = live < lim ? live : lim;
       need(signer, 6); need(due > 0n || (lim === 0n && x === b), 1016); need(x === b || ((b - x) * cap) / total > 0n, 1016);
-      need(o.payable === undefined || x <= o.payable, 510, o.pvProgram);
       need(due >= before, 1009);
       pay(null, dest!.data, due); u64(vault, 152, total - x); u64(pfl, 88, u(pfl, 88) - due); u64(tk, 104, b - x); set(C.tktPv, g(C.tktPv) - x);
       if (x === b) close(1);

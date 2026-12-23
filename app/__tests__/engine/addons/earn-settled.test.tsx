@@ -13,7 +13,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 
 import type { AddonFlowDeps, AddonsContext } from "@/lib/engine/addons/context";
 import { earnPins, readTranches } from "@/lib/engine/addons/earn/tranche";
-import { CANCEL_LATER, earnCancelExitFlow, earnCollectFlow, EarnPartOnly, LESS_ARRIVED, NOT_ARRIVED, NOT_SEEN_PAID, PART_NONE, PART_UNCHECKED, SWEPT_FIRST, VALUE_MOVED } from "@/lib/engine/addons/earn/tranche-flows";
+import { CANCEL_LATER, earnCancelExitFlow, earnCollectFlow, LESS_ARRIVED, NOT_ARRIVED, NOT_SEEN_PAID, SWEPT_FIRST, VALUE_MOVED } from "@/lib/engine/addons/earn/tranche-flows";
 import { EarnTrancheList } from "@/components/lean/addons/EarnTranchePanel";
 import { ata, type Chain, earnWorld, k, ticketAcct, tokenAcct, u64, type Earn, type EarnOpts } from "./m5c-chain";
 import { C, cloneChain, DAY, earnExec, refusal, SEEN, settledWorld } from "./earn-program";
@@ -26,13 +26,12 @@ const ctxOf = (w: Earn) => ({
 }) as unknown as AddonsContext;
 const ops = (w: Earn, p: Plan) => p.instructions.filter((i) => i.programId.equals(w.program)).map((i) => i.data[0]);
 
-/** the wallet: executes the transaction on the fake chain. `payable`: vault shares the liquidity vault can pay */
-const wallet = (w: Earn, o: { payable?: bigint; only?: (p: Plan) => boolean } = {}) => {
-  const sent: Plan[] = [], x = { payable: o.payable, pvProgram: w.pv };
+/** the wallet: executes the transaction on the fake chain */
+const wallet = (w: Earn, o: { only?: (p: Plan) => boolean } = {}) => {
+  const sent: Plan[] = [];
   const d = {
     ctx: ctxOf(w), wallet: { publicKey: user }, sleep: async () => {},
-    sender: async ({ plan }: { plan: Plan }) => { if (o.only?.(plan) !== false) earnExec(w.chain, w.program, plan.instructions, x); sent.push(plan); return "SIG"; },
-    simulate: async (_c: unknown, _p: unknown, ixs: Plan["instructions"]) => { try { earnExec(cloneChain(w.chain), w.program, ixs, x); return { err: null, rpcFailed: false, logs: [] }; } catch (e) { return { err: { Custom: 1 }, rpcFailed: false, logs: (e as { logs: string[] }).logs }; } },
+    sender: async ({ plan }: { plan: Plan }) => { if (o.only?.(plan) !== false) earnExec(w.chain, w.program, plan.instructions); sent.push(plan); return "SIG"; },
   } as unknown as AddonFlowDeps;
   return { d, sent };
 };
@@ -41,7 +40,7 @@ const has = (w: Earn, a: PublicKey) => w.chain.accts.has(a.toBase58());
 const look = async (w: Earn) => { const v = await readTrancheView(w.chain as never, w.program, w.cfg, earnPins(ctxOf(w))); return { v, row: (await readUserEarn(w.chain as never, w.program, v, user, w.quote)).tickets[0] }; };
 const show = async (w: Earn, over: Record<string, unknown> = {}) => {
   const fn = () => vi.fn(async () => {});
-  const d = { cards: await readTranches(ctxOf(w), user), error: null, status: null, actionError: null, busy: null, refresh: async () => {}, collect: fn(), takeLess: fn(), collectPart: fn(), cancelExit: fn(), ...over };
+  const d = { cards: await readTranches(ctxOf(w), user), error: null, status: null, actionError: null, busy: null, refresh: async () => {}, collect: fn(), takeLess: fn(), cancelExit: fn(), ...over };
   render(<EarnTrancheList data={d as never} connected />); return d;
 };
 
@@ -142,29 +141,25 @@ describe("a batch that someone else settled", () => {
   });
 });
 
+describe("the same on the program that runs today (leg-v1): nobody can collect before all of it is in or its short wait is over", () => {
+  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "leg-v1"));
+  it("a short batch: no button that must fail (1112), the right time, nothing sent; after the wait it can be taken as it is", async () => {
+    const { w, id } = settledWorld(user, { cash: 114_000n }), { v, row } = await look(w), { d, sent } = wallet(w); await show(w); // slot 1000, seen 990, delay 6, window 6
+    expect(screen.queryByTestId(`earn-take-${id}`)).toBeNull(); expect(screen.getByTestId(`earn-collect-${id}`)).toBeDisabled();
+    expect(screen.getByTestId(`earn-ticket-${id}`)).toHaveTextContent("$0.11 of up to $0.12 is here. The rest may be a loss the vault took, or money that is still on its way. It can be collected once all of it is here, or as it is in about 1 s.");
+    await expect(earnCollectFlow(d, v, row, { takeLess: true })).rejects.toThrow(/It can be collected as it is in about 1 s/); expect(sent).toHaveLength(0);
+    cleanup(); w.chain.slot = 1003n; await show(w); expect(screen.getByTestId(`earn-take-${id}`)).toBeEnabled();
+  });
+});
+
 describe("an open batch", () => {
-  /** 120 vault shares worth 120,000 atoms, the vault can pay `payable` shares */
+  /** 120 vault shares worth 120,000 atoms */
   const openWorld = (o: EarnOpts = {}) => {
     const w = earnWorld({ slot: 1000n, delay: 0n, batchActive: 1n, batchEligible: 1n, batchUnlock: 990n, grpSeqS: 1n, grpS: { sh: 60_000n, pv: 120n, val: 60_000n }, tktPv: 120n, ...o }), ticket = k();
     w.chain.put(ata(w.quote, user), TOKEN_PROGRAM_ID, tokenAcct(w.quote, user, 0n));
     w.chain.put(ticket, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: user, shares: 60_000n, no: 1n }));
     return { w, ticket, id: ticket.toBase58() };
   };
-  it.each([100n, 60n, 36n, 9n, 1n])("the vault can pay %s of 120 shares: that part (nearly) is found and paid, the rest stays", async (payable) => {
-    const { w, ticket } = openWorld(), { v, row } = await look(w), { d } = wallet(w, { payable });
-    await expect(earnCollectFlow(d, v, row)).rejects.toBeInstanceOf(EarnPartOnly);
-    expect(money(w)).toBe(0n);
-    await earnCollectFlow(d, v, row, { part: true });
-    const got = Number(money(w)) / 1000; // 1,000 atoms a share
-    expect(got).toBeLessThanOrEqual(Number(payable)); expect(got).toBeGreaterThanOrEqual(Math.floor(Number(payable) * 0.85));
-    expect(w.chain.accts.get(ticket.toBase58())!.data.readBigUInt64LE(104)).toBe(120n - BigInt(got));
-  });
-  it("the vault can pay nothing, or that cannot be checked: said so, nothing sent", async () => {
-    const { w } = openWorld(), { v, row } = await look(w), { d, sent } = wallet(w, { payable: 0n });
-    await expect(earnCollectFlow(d, v, row, { part: true })).rejects.toThrow(PART_NONE);
-    await expect(earnCollectFlow({ ...d, simulate: (async () => ({ err: null, rpcFailed: true, logs: [] })) as never }, v, row, { part: true })).rejects.toThrow(PART_UNCHECKED);
-    expect(sent).toHaveLength(0);
-  });
   it("a transaction that went through but paid nothing is not reported as collected (the program only took note of a settle)", async () => {
     const { w } = openWorld(), { v, row } = await look(w), { d, sent } = wallet(w, { only: () => false });
     await expect(earnCollectFlow(d, v, row)).rejects.toThrow(NOT_SEEN_PAID);

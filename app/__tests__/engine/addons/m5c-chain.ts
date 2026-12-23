@@ -57,7 +57,7 @@ export function earnWorld(o: EarnOpts = {}): Earn {
   const b = Buffer.alloc(768); b.writeUInt32LE(0x4e525445, 0); b[4] = 6;
   w.core.toBuffer().copy(b, 8); w.dex.toBuffer().copy(b, 40); w.quote.toBuffer().copy(b, 72); (o.pv ?? w.pv).toBuffer().copy(b, 104); w.vault.toBuffer().copy(b, 136); w.receipt.toBuffer().copy(b, 168);
   w.pfl.toBuffer().copy(b, 200); w.sMint.toBuffer().copy(b, 232); w.jMint.toBuffer().copy(b, 264);
-  u64(b, 296, 3000n); u64(b, 304, 1000n); u64(b, 312, 6n); u64(b, 320, 600_000n); u64(b, 336, 1000n); u64(b, 344, 1000n); u64(b, 352, 600_000n); u64(b, 360, 2_000_000n);
+  u64(b, 296, 3000n); u64(b, 304, 1000n); u64(b, 312, 6n); u64(b, 320, 600_000n); u64(b, 328, 1_400_000n); u64(b, 336, 1000n); u64(b, 344, 1000n); u64(b, 352, 600_000n); u64(b, 360, 2_000_000n);
   u64(b, 384, o.batchActive ?? 0n); u64(b, 400, o.batchUnlock ?? 0n); u64(b, 408, o.batchEligible ?? 0n); u64(b, 416, 6n); u64(b, 480, o.every ?? 16n); u64(b, 488, o.window ?? 8n);
   u64(b, 496, o.pendS ?? 0n); u64(b, 504, o.pendJ ?? 0n); u64(b, 528, o.grpSeqS ?? 0n);
   if (o.grpS) { u64(b, 544, o.grpS.sh); u64(b, 552, o.grpS.pv); u64(b, 560, o.grpS.val); }

@@ -146,6 +146,8 @@ const portfolioLiquidatable = (v: PortfolioView) => v.bankrupt || ((accountShort
  * With one leg the rule has one edge and a bisection finds it. With more legs it can hold, stop holding and hold again: a losing sibling eats the shared
  * capital until it is bankrupt itself, then it is only probed and the capital is there again (both rule sets). So the search walks outward from the mark.
  * `together`: every market moves by the same ratio as the target (price / mark), rounded down, instead of staying put.
+ * The other positions are taken to be refreshed in the order our keeper uses (gains, then unchanged, then losses): someone else can choose another order, which in rare accounts reaches
+ * a nearer price. With all markets moving, other markets priced above 1,000 atoms can round differently inside a step: the price can then be off by about 0.1 %.
  */
 export function liquidationPrice(input: HealthInput, legIndex: number, opts: { together?: boolean } = {}): bigint | null {
   const leg = input.portfolio.legs.find((l) => l.index === legIndex);
@@ -163,16 +165,26 @@ export function liquidationPrice(input: HealthInput, legIndex: number, opts: { t
   };
   if (input.portfolio.legs.filter((l) => isOpen(l) || l.posPnl > 0n).length < 2) return boundary(long, (p) => at(p).holds);
   const mark = target.markPrice, now = at(mark);
-  if (!now.holds) return outward(mark, now, long, at, true);
-  const out = outward(mark, now, !long, at, false);   // the first price where it no longer holds; the one before it is the edge
+  const coarse = !opts.together ? [] : [...new Set(input.portfolio.legs.filter((l) => l.index !== legIndex && (isOpen(l) || l.posPnl > 0n)).map((l) => input.markets.get(l.market)?.markPrice ?? 0n))].filter((m) => m > 0n && m <= COARSE);
+  if (!now.holds) return outward(mark, now, long, at, true, ticks(mark, long, coarse));
+  const out = outward(mark, now, !long, at, false, ticks(mark, !long, coarse));   // the first price where it no longer holds; the one before it is the edge
   return out === null ? (long ? MAX_PRICE : 1n) : long ? out - 1n : out + 1n;
 }
 
 /** the rule at one price: does it hold, and the outcome of each of its parts. Between two prices with the same `parts` it is taken not to change */
 interface Judged { holds: boolean; parts: string }
 
+/** marks up to this many atoms get a search point at every whole atom */
+const COARSE = 1000n;
+/** `together`: a market priced at a few atoms moves in whole atoms, so the rule can switch on and off inside one step. The first and last price of the target at which each such market has the same price, half the way out */
+function ticks(mark: bigint, down: boolean, others: readonly bigint[]): bigint[] {
+  const out: bigint[] = [], up = (k: bigint, m: bigint) => (k * mark + m - 1n) / m; // the lowest target price at which floor(m * p / mark) = k
+  for (const m of others) for (let k = down ? m / 2n : m; k <= (down ? m : (m * 3n) / 2n); k++) out.push(up(k, m), up(k + 1n, m) - 1n);
+  return out.filter((p) => (down ? p < mark && p >= 1n : p > mark));
+}
 /** prices from the mark to the end of the range, close together near it: 0.25 % steps to 10 %, 1 % to 50 %, then 5 % (down) or a fifth more each time (up) */
-function* steps(mark: bigint, down: boolean): Generator<bigint> {
+function* steps(mark: bigint, down: boolean, extra: readonly bigint[] = []): Generator<bigint> {
+  if (extra.length) { const all = [...new Set([...steps(mark, down), ...extra])].sort((a, b) => (a < b ? -1 : 1)); yield* down ? all.reverse() : all; return; }
   const end = down ? 1n : MAX_PRICE;
   let last = mark;
   const next = (bps: bigint) => { const d = (mark * bps) / BPS_DEN; return down ? mark - d : mark + d; };
@@ -185,7 +197,7 @@ function* steps(mark: bigint, down: boolean): Generator<bigint> {
 }
 
 /** going from the mark (down or up), the first price at which `holds` is `want`; null if there is none. A step whose two ends differ in any part is halved until every change in it is found */
-function outward(mark: bigint, now: Judged, down: boolean, at: (p: bigint) => Judged, want: boolean): bigint | null {
+function outward(mark: bigint, now: Judged, down: boolean, at: (p: bigint) => Judged, want: boolean, extra: readonly bigint[] = []): bigint | null {
   const first = (a: bigint, ja: Judged, b: bigint, jb: Judged): bigint | null => {
     if (ja.parts === jb.parts) return null;
     if (abs(a - b) <= 1n) return jb.holds === want ? b : null;
@@ -193,7 +205,7 @@ function outward(mark: bigint, now: Judged, down: boolean, at: (p: bigint) => Ju
     return first(a, ja, m, jm) ?? first(m, jm, b, jb);
   };
   let a = mark, ja = now;
-  for (const b of steps(mark, down)) {
+  for (const b of steps(mark, down, extra)) {
     const jb = at(b), found = first(a, ja, b, jb);
     if (found !== null) return found;
     a = b; ja = jb;

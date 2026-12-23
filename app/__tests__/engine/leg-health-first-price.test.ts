@@ -57,6 +57,14 @@ describe("the liquidation price is the first one", () => {
   });
 });
 
+describe("cheap markets: a price of a few atoms moves in whole atoms, so the rule can hold for two or three prices only", () => {
+  const big = (x: unknown): unknown => Array.isArray(x) ? x.map(big) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, big(v)])) : typeof x === "string" && /^-?\d+n$/.test(x) ? BigInt(x.slice(0, -1)) : x;
+  const cheap = (big(read("leg-health/cheap_markets.json")) as { cases: { c: number; rules: "leg-v1" | "portfolio-v1"; leg: number; first: bigint; slot: bigint; portfolio: HealthInput["portfolio"]; markets: MktState[] }[] }).cases;
+  it.each(cheap.map((x) => [x.c, x.rules, x] as const))("account %s, %s: the first price is found", (_c, rules, x) => {
+    expect(legHealth({ portfolio: x.portfolio, markets: new Map(x.markets.map((m) => [m.key, m])), curSlot: x.slot, rules }, x.leg).liqPriceTogether).toBe(x.first);
+  });
+});
+
 describe("what the adapter feeds the rule (portfolio-v1)", () => {
   afterEach(() => vi.unstubAllEnvs());
   const deployment = deploymentFromManifest(read("manifest.public.json")), core = deployment.programs.percolator.toBase58();

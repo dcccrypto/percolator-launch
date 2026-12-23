@@ -4,7 +4,7 @@
  * each add-on lives in its own files and the engine adapter stays the single entry point.
  */
 import type { Connection } from "@solana/web3.js";
-import type { WalletLike, simulateForGate } from "@/lib/tx";
+import type { WalletLike } from "@/lib/tx";
 import type { PublicKey } from "@solana/web3.js";
 import type { LeanAdapter } from "../lean";
 import type { EnginePlan } from "../types";
@@ -20,8 +20,6 @@ export interface AddonFlowDeps {
   onStatus?: (message: string) => void;
   sender?: typeof sendPlan;
   sleep?: (ms: number) => Promise<void>;
-  /** a dry run of a transaction (tests give their own) */
-  simulate?: typeof simulateForGate;
 }
 
 /** the base adapter, but refusals from companion programs are named by their own tables */

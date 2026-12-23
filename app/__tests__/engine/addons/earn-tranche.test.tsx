@@ -13,7 +13,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 
 import type { AddonFlowDeps, AddonsContext } from "@/lib/engine/addons/context";
 import { readTranches, earnPins, EarnClass, type TrancheCard, type TicketRow } from "@/lib/engine/addons/earn/tranche";
-import { earnDepositFlow, earnRequestExitFlow, earnCancelExitFlow, earnLaunchBatchFlow, earnCollectFlow, earnCloseBatchFlow, EarnPartOnly, VALUE_MOVED, PART_ONLY, PART_NONE } from "@/lib/engine/addons/earn/tranche-flows";
+import { earnDepositFlow, earnRequestExitFlow, earnCancelExitFlow, earnLaunchBatchFlow, earnCollectFlow, earnCloseBatchFlow, VALUE_MOVED } from "@/lib/engine/addons/earn/tranche-flows";
 import { EarnTrancheList, groupThousands } from "@/components/lean/addons/EarnTranchePanel";
 import { Chain, earnWorld, ata, k, tokenAcct, ticketAcct, type Earn, type EarnOpts } from "./m5c-chain";
 import { earnExec } from "./earn-program";
@@ -54,7 +54,7 @@ describe("flows: one prompt each, checks first", () => {
     expect(r.minSharesOut).toBe(99_000n);
     for (const [o, re] of [[{ receipt: false }, /not been opened/], [{ legs: 1 }, /open trades/]] as const) {
       const w2 = world(o), s2: never[] = [];
-      await expect(earnDepositFlow(deps(mkCtx(w2), s2), await view(w2), { cls: 0, amount: 1n })).rejects.toThrow(re);
+      await expect(earnDepositFlow(deps(mkCtx(w2), s2), await view(w2), { cls: 0, amount: 10_000n })).rejects.toThrow(re);
       expect(s2).toHaveLength(0);
     }
     const w3 = world({}, 10n), s3: never[] = [];
@@ -72,16 +72,16 @@ describe("flows: one prompt each, checks first", () => {
     expect(s2).toHaveLength(0);
   });
   it("start batch: only when a withdrawal waits and the launch window is open; says when it opens", async () => {
-    const closed = world({ pendS: 1000n }), s: never[] = [];       // slot 1000 % 16 = 8 >= window 8: closed, opens in 8 slots
+    const closed = world({ pendS: 2000n }), s: never[] = [];       // slot 1000 % 16 = 8 >= window 8: closed, opens in 8 slots
     await expect(earnLaunchBatchFlow(deps(mkCtx(closed), s), await view(closed))).rejects.toThrow(/can start in about 4 s/);
     const none = world({ slot: 1008n }); await expect(earnLaunchBatchFlow(deps(mkCtx(none), s), await view(none))).rejects.toThrow(/No withdrawal is waiting/);
-    const open = world({ pendS: 1000n, slot: 1008n });
+    const open = world({ pendS: 2000n, slot: 1008n });
     await earnLaunchBatchFlow(deps(mkCtx(open), s), await view(open));
     expect(s).toHaveLength(1);
     expect((s[0] as { instructions: { data: Buffer }[] }).instructions.map((i) => i.data[0])).toEqual([2, 6]);
   });
   it("the press is decided on a fresh read, not on the screen's: a view from before the window opened still starts the batch once the chain is in the window; one from inside the window is refused once it closed", async () => {
-    const w = world({ pendS: 1000n }), ctx = mkCtx(w), stale = await view(w), s: never[] = [];   // read at slot 1000: window closed
+    const w = world({ pendS: 2000n }), ctx = mkCtx(w), stale = await view(w), s: never[] = [];   // read at slot 1000: window closed
     w.chain.slot = 1008n;                                                                  // now slot % 16 = 0: open
     await earnLaunchBatchFlow(deps(ctx, s), stale);
     expect(s).toHaveLength(1);
@@ -104,7 +104,7 @@ describe("flows: one prompt each, checks first", () => {
     await expect(earnCancelExitFlow(deps(ctx, sent), v, row(launched))).rejects.toThrow(/already in a batch/);
     expect(sent).toHaveLength(0);
     await earnCancelExitFlow(deps(ctx, sent), v, row(waiting));
-    expect((sent[0] as { instructions: { data: Buffer }[] }).instructions[0].data[0]).toBe(5);
+    expect((sent[0] as { instructions: { data: Buffer }[] }).instructions[1].data[0]).toBe(5); // [share account if it is gone, CancelExit]
     w.chain.slot = 1010n;                                                                   // unlock reached: ready
     const v2 = await view(w), r2 = (await readUserEarn(w.chain as never, w.program, v2, user, w.quote)).tickets.find((r) => r.address.equals(launched))!;
     expect(r2.status.kind).toBe("ready");
@@ -122,8 +122,8 @@ describe("flows: one prompt each, checks first", () => {
   it("a refusal by the earn program is named from the earn table, by the failing program (1006 = impaired); a code no companion claims (PercolatorVault 501) keeps the base wording", async () => {
     const w = world(), ctx = mkCtx(w);
     const fail = (pid: PublicKey, code: number) => ({ ctx, wallet: { publicKey: user }, sleep: async () => {}, sender: async () => { throw Object.assign(new Error("Simulation failed"), { logs: [`Program ${pid.toBase58()} failed: custom program error: 0x${code.toString(16)}`] }); } }) as unknown as AddonFlowDeps;
-    await expect(earnDepositFlow(fail(w.program, 1006), await view(w), { cls: 0, amount: 1n })).rejects.toMatchObject({ code: 1006, message: expect.stringContaining("tranche.impaired (1006)") });
-    await expect(earnDepositFlow(fail(w.pv, 501), await view(w), { cls: 0, amount: 1n })).rejects.toMatchObject({ code: 501, message: expect.stringContaining("base-explained") });
+    await expect(earnDepositFlow(fail(w.program, 1006), await view(w), { cls: 0, amount: 10_000n })).rejects.toMatchObject({ code: 1006, message: expect.stringContaining("tranche.impaired (1006)") });
+    await expect(earnDepositFlow(fail(w.pv, 501), await view(w), { cls: 0, amount: 10_000n })).rejects.toMatchObject({ code: 501, message: expect.stringContaining("base-explained") });
   });
 });
 
@@ -140,7 +140,7 @@ describe("Earn panel", () => {
     render(<EarnTrancheList data={{ ...(base as object), cards: [] } as never} connected />); expect(screen.getByTestId("earn-empty")).toBeInTheDocument();
   });
   it("a verified vault shows prices, holdings and actions that call the hook with the parsed amounts", async () => {
-    const w = world(); w.chain.put(ata(w.jMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.jMint, user, 700_000n));
+    const w = world(); w.chain.put(ata(w.jMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.jMint, user, 700_000n)); w.chain.put(ata(w.quote, user), TOKEN_PROGRAM_ID, tokenAcct(w.quote, user, 3_000_000n));
     const d = await data(w), a = w.cfg.toBase58();
     render(<EarnTrancheList data={d as never} connected />);
     expect(screen.getByTestId(`earn-${a}`)).toHaveAttribute("data-state", "verified");
@@ -154,6 +154,12 @@ describe("Earn panel", () => {
     fireEvent.change(screen.getByTestId(`earn-exit-shares-${a}`), { target: { value: "0.25" } });
     fireEvent.click(screen.getByTestId(`earn-exit-${a}`));
     expect(d.requestExit).toHaveBeenCalledWith(expect.objectContaining({ address: w.cfg }), EarnClass.junior, 250_000n);
+    fireEvent.change(screen.getByTestId(`earn-exit-shares-${a}`), { target: { value: "0.700001" } }); // one more than held
+    expect(screen.getByTestId(`earn-exit-${a}`)).toBeDisabled(); expect(screen.getByTestId(`earn-exit-refusal-${a}`)).toHaveTextContent("You do not have that many");
+    fireEvent.change(screen.getByTestId(`earn-deposit-amount-${a}`), { target: { value: "3.000001" } });
+    expect(screen.getByTestId(`earn-deposit-${a}`)).toBeDisabled(); expect(screen.getByTestId(`earn-deposit-refusal-${a}`)).toHaveTextContent("not have enough USDC");
+    fireEvent.change(screen.getByTestId(`earn-deposit-amount-${a}`), { target: { value: "0.009999" } });
+    expect(screen.getByTestId(`earn-deposit-${a}`)).toBeDisabled(); expect(screen.getByTestId(`earn-deposit-refusal-${a}`)).toHaveTextContent("Deposit at least $0.01");
   });
   it("the intro states the senior split exactly as the program has it: the configured percentage of the senior's PROPORTIONAL share of gains above the previous best, not of the vault's gains", async () => {
     const w = world(), d = await data(w), a = w.cfg.toBase58();
@@ -204,7 +210,7 @@ describe("Earn panel", () => {
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
   it("tickets: waiting can be cancelled, a ready one collected, a queued one neither; batch buttons follow the window", async () => {
-    const w = world({ batchActive: 1n, batchEligible: 1n, batchUnlock: 1010n, grpSeqS: 1n, grpS: { sh: 60_000n, pv: 120n, val: 60_000n }, pendS: 1000n, slot: 1008n });
+    const w = world({ batchActive: 1n, batchEligible: 1n, batchUnlock: 1010n, grpSeqS: 1n, grpS: { sh: 60_000n, pv: 120n, val: 60_000n }, pendS: 2000n, slot: 1008n });
     const waiting = k(), queued = k();
     w.chain.put(waiting, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: user, shares: 1_000n, no: 2n }));
     w.chain.put(queued, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: user, shares: 60_000n, no: 1n }));
@@ -217,13 +223,13 @@ describe("Earn panel", () => {
     expect(screen.getByTestId(`earn-ticket-${t(queued)}`)).toHaveAttribute("data-state", "queued");
     expect(screen.getByTestId(`earn-cancel-${t(queued)}`)).toBeDisabled();
     expect(screen.getByTestId(`earn-collect-${t(queued)}`)).toBeDisabled();
-    expect(screen.getByTestId(`earn-launch-${w.cfg.toBase58()}`)).toBeEnabled();         // slot 1008 % 16 = 0: window open, a withdrawal waits
+    expect(screen.getByTestId(`earn-launch-${w.cfg.toBase58()}`)).toBeDisabled();        // slot 1008 % 16 = 0: window open, a withdrawal waits, but another batch is open (1010)
     expect(screen.getByTestId(`earn-close-${w.cfg.toBase58()}`)).toBeDisabled();
     fireEvent.click(screen.getByTestId(`earn-cancel-${t(waiting)}`));
     expect(d.cancelExit).toHaveBeenCalledTimes(1);
   });
   it("Start batch is pressable while a withdrawal waits even outside the window (the flow says when it opens); with nothing waiting it is off", async () => {
-    const w = world({ pendS: 1000n }), a = w.cfg.toBase58();                               // slot 1000 % 16 = 8: closed
+    const w = world({ pendS: 2000n }), a = w.cfg.toBase58();                               // slot 1000 % 16 = 8: closed
     render(<EarnTrancheList data={(await data(w)) as never} connected />);
     expect(screen.getByTestId(`earn-launch-${a}`)).toBeEnabled();
     expect(screen.getByTestId(`earn-launch-${a}`)).toHaveTextContent(/may have to wait up to 4 s/);
@@ -276,7 +282,7 @@ describe("Earn after the upgrade (program v8)", () => {
   it("portfolio-v1, vault with a delay: closed for deposits in plain words, nothing sent, withdrawing still offered (also while a batch is queued)", async () => {
     vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
     const w = world(), a = w.cfg.toBase58(), sent: never[] = [], reason = "This vault no longer takes deposits. You can still withdraw what you hold.";
-    w.chain.accts.get(w.receipt.toBase58())!.data.writeBigUInt64LE(5n, 88);
+    w.chain.accts.get(w.receipt.toBase58())!.data.writeBigUInt64LE(5n, 88); w.chain.put(ata(w.sMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.sMint, user, 250_000n));
     const card = (await readTranches(mkCtx(w), user))[0];
     expect(card.view!.deposit).toEqual({ open: false, reason });
     await expect(earnDepositFlow(deps(mkCtx(w), sent), await view(w), { cls: 0, amount: 100_000n })).rejects.toThrow(reason);
@@ -309,22 +315,29 @@ describe("Earn after the upgrade (program v8)", () => {
     await expect(earnCollectFlow(deps(ctx, sent), v, row)).rejects.toThrow(VALUE_MOVED);
     expect(sent).toHaveLength(0);
   });
-  it("the liquidity vault refuses (510): says only part can be paid", async () => {
-    const { w, v, row, ticket, ctx } = await launched();
-    const first = await earnCollectFlow(refusing(ctx, w.pv, 510), v, row).catch((e: unknown) => e);
-    expect(first).toBeInstanceOf(EarnPartOnly);
-    expect([(first as EarnPartOnly).message, (first as EarnPartOnly).ticket.equals(ticket)]).toEqual([PART_ONLY, true]);
-    await expect(earnCollectFlow({ ...refusing(ctx, w.pv, 510), simulate: (async () => ({ err: null, rpcFailed: false })) as never }, v, row, { part: true })).rejects.toThrow(PART_NONE);
-  });
-  it("the panel offers to collect a part only for a withdrawal that was refused in part", async () => {
-    const { w, row, id } = await launched();
+  it("the vault holds open trades: collect, request and start are off with the reason, and nothing is sent; cancel still works", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
+    const { w, v, row, id, ctx } = await launched({ legs: 1, pendS: 2_000n }), a = w.cfg.toBase58(), sent: never[] = [], waiting = k(), why = "holds open trades. Withdrawals cannot be requested, started or collected here until those trades are closed.";
+    w.chain.put(waiting, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: user, shares: 2_000n, no: 2n })); w.chain.put(ata(w.sMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.sMint, user, 250_000n));
     await panel(w);
-    expect(screen.queryByTestId(`earn-collect-part-${id}`)).toBeNull();
-    cleanup();
-    const d = await panel(w, { partOnly: new Set([id]), collectPart: vi.fn(async () => {}) });
-    expect(screen.getByTestId(`earn-part-${id}`)).toHaveTextContent("Only part of this can be paid right now. The rest stays yours and can be collected later.");
-    fireEvent.click(screen.getByTestId(`earn-collect-part-${id}`));
-    expect((d as unknown as { collectPart: ReturnType<typeof vi.fn> }).collectPart).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ address: row.address }));
+    fireEvent.change(screen.getByTestId(`earn-exit-shares-${a}`), { target: { value: "0.1" } });
+    for (const b of [`earn-collect-${id}`, `earn-exit-${a}`, `earn-launch-${a}`, `earn-deposit-${a}`]) expect(screen.getByTestId(b)).toBeDisabled();
+    expect(screen.getByTestId(`earn-exits-reason-${a}`)).toHaveTextContent(why); expect(screen.getByTestId(`earn-ticket-${id}`)).toHaveTextContent("ready (about $0.12), but it cannot be collected here now");
+    expect(screen.queryByTestId(`earn-ready-${a}`)).toBeNull(); expect(screen.getByTestId(`earn-cancel-${waiting.toBase58()}`)).toBeEnabled();
+    await expect(earnCollectFlow(deps(ctx, sent), v, row)).rejects.toThrow(why);
+    w.chain.patch(w.cfg, (b) => { b.writeBigUInt64LE(0n, 384); }); await expect(earnLaunchBatchFlow(deps(ctx, sent), v)).rejects.toThrow(why); expect(sent).toHaveLength(0);
+  });
+  it("a vault worth less than the lower-risk claim: Deposit is off and says so (1006 on the real program); higher-risk shares cannot be withdrawn (1007), lower-risk ones can", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
+    const w = world({ delay: 0n, capital: 599_999n }), a = w.cfg.toBase58(), sent: never[] = [];
+    for (const m of [w.sMint, w.jMint, w.quote]) w.chain.put(ata(m, user), TOKEN_PROGRAM_ID, tokenAcct(m, user, 500_000n));
+    await panel(w);
+    expect(screen.getByTestId(`earn-deposit-reason-${a}`)).toHaveTextContent("takes no deposits until it has recovered");
+    fireEvent.change(screen.getByTestId(`earn-deposit-amount-${a}`), { target: { value: "0.1" } }); expect(screen.getByTestId(`earn-deposit-${a}`)).toBeDisabled();
+    fireEvent.change(screen.getByTestId(`earn-exit-shares-${a}`), { target: { value: "0.1" } }); expect(screen.getByTestId(`earn-exit-${a}`)).toBeEnabled();
+    fireEvent.change(screen.getByTestId(`earn-class-${a}`), { target: { value: String(EarnClass.junior) } }); expect(screen.getByTestId(`earn-exit-${a}`)).toBeDisabled();
+    expect(screen.getByTestId(`earn-exit-refusal-${a}`)).toHaveTextContent("still have to protect the lower-risk shares");
+    await expect(earnRequestExitFlow(deps(mkCtx(w), sent), await view(w), { cls: 1, shares: 5n })).rejects.toThrow(/cannot be withdrawn now/); expect(sent).toHaveLength(0);
   });
   it("a withdrawal worth 0: says so, warns, and Close collects it for nothing", async () => {
     const old = await launched({ capital: 10n }); expect(old.row.closableEmpty).toBe(false); // the program that runs today refuses it
@@ -362,7 +375,7 @@ describe("Earn after the upgrade (program v8)", () => {
       const w = world({ delay });
       await panel(w);
       expect(screen.getByTestId(`earn-${w.cfg.toBase58()}`)).toHaveTextContent(text);
-      expect(screen.getByTestId(`earn-${w.cfg.toBase58()}`)).toHaveTextContent("only part of a withdrawal may be payable");
+      expect(screen.getByTestId(`earn-${w.cfg.toBase58()}`)).toHaveTextContent("While the vault behind it holds open trades, withdrawals cannot be requested, started or collected here.");
       cleanup();
     }
   });

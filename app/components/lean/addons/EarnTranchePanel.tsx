@@ -10,6 +10,7 @@ import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useEarnTranches, type EarnTrancheData } from "@/hooks/lean/addons/useEarnTranches";
 import type { AddonsContext } from "@/lib/engine/addons/context";
+import { depositRefusal, exitRefusal } from "@percolator/lean";
 import { EarnClass, slotsToText, type TicketRow, type TrancheCard } from "@/lib/engine/addons/earn/tranche";
 import { CANCEL_LATER } from "@/lib/engine/addons/earn/tranche-flows";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
@@ -34,19 +35,21 @@ const ticketLine = (t: TicketRow, slot: bigint) => {
   if (s.kind === "next-batch") return `${what}: not collected in time, waiting for the next batch (${worth}). Start a withdrawal batch to move it on.${back}`;
   if (s.kind === "settled") {
     if (s.full && t.estimate > 0n) return `${what}: ready to collect (${worth}).${back}`;
-    const wait = s.final ? "" : ` You can wait up to about ${slotsToText(s.finalAfter > slot ? s.finalAfter - slot : 0n)} for the rest; after that anyone can have it paid to you as it is.`;
+    const soon = slotsToText(s.finalAfter > slot ? s.finalAfter - slot : 0n);
+    const wait = s.final ? "" : !s.payable ? ` It can be collected once all of it is here, or as it is in about ${soon}.` : ` You can wait up to about ${soon} for the rest; after that anyone can have it paid to you as it is.`;
     if (t.estimate === 0n) return `${what}: the batch was paid out, but the money has not arrived here yet (up to ${usd(s.owed)}).${s.final ? " Worth $0.00 now." : " Check again later."}${back}`;
     return `${what}: ${usd(t.estimate)} of up to ${usd(s.owed)} is here. The rest may be a loss the vault took, or money that is still on its way.${wait}${back}`;
   }
   const by = t.collectBySlot;
   if (s.kind === "queued") return `${what}: in a batch, ready in about ${slotsToText(s.slotsLeft)} (${worth}). ${by === null ? "" : `Collect it within about ${slotsToText(by - s.unlockSlot)} after that, or it moves to the next batch.`}${back}`;
+  if (t.blocked) return `${what}: ready (${worth}), but it cannot be collected here now.${back}`;
   const line = `${t.estimate === 0n ? `${what}: worth $0.00 now.` : `${what}: ready to collect (${worth}).`}${back}`;
   if (by === null) return line;
   return `${line} ${slot <= by ? `Collect within about ${slotsToText(by - slot)}, or it moves to the next batch.` : "The collect time has passed: it can move to the next batch at any moment."}`;
 };
 /** settled, and less is there than is owed: collecting gives up the rest, so it has its own button */
-const isShort = (t: TicketRow) => t.status.kind === "settled" && !t.status.full && t.estimate > 0n;
-const canCollect = (t: TicketRow) => t.estimate > 0n && (t.status.kind === "ready" || (t.status.kind === "settled" && t.status.full));
+const isShort = (t: TicketRow) => t.status.kind === "settled" && t.status.payable && !t.status.full && t.estimate > 0n;
+const canCollect = (t: TicketRow) => t.estimate > 0n && ((t.status.kind === "ready" && t.blocked === null) || (t.status.kind === "settled" && t.status.full && t.status.payable));
 
 const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> = ({ card, s, connected }) => {
   const a = card.entry.address.toBase58(), v = card.view, u = card.user;
@@ -62,6 +65,8 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
     );
   }
   const amount = parseUnits(dep, 6), want = parseUnits(shares, 6), busy = s.busy !== null;
+  const noDeposit = v.deposit.open && amount && amount > 0n ? depositRefusal(v, cls, amount) ?? (u && amount > u.quoteBalance ? "You do not have enough USDC for this deposit." : null) : null;
+  const held = cls === EarnClass.senior ? u?.seniorShares : u?.juniorShares, tooMany = want && held !== undefined && want > held ? "You do not have that many of these shares." : want && want > 0n && v.exits.open ? exitRefusal(v, cls, want) : null;
   const ready = u?.tickets.filter((t) => canCollect(t) || isShort(t)) ?? [];
   return (
     <section data-testid={`earn-${a}`} data-state="verified" className={box}>
@@ -71,7 +76,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
         Withdrawals are set aside when you ask, paid in batches, and can be collected about {slotsToText(v.cfg.withdrawDelay)} after a batch starts.
         {v.withdrawDelay > 0n ? ` While another batch is open yours has to wait for it: up to about ${slotsToText(v.cfg.withdrawDelay + v.cfg.exitWindow)} more.` : ""}
         {v.withdrawDelay > 0n ? " You get the lower of the value when you collect and the value when the batch started." : " You get the value at the time you collect, which can be lower than shown."}
-        {" While traders are using most of the vault's money, only part of a withdrawal may be payable. The rest stays yours and can be collected once trades close."}
+        {" While the vault behind it holds open trades, withdrawals cannot be requested, started or collected here."}
       </p>
       <dl className="mb-3 grid grid-cols-2 gap-1 text-[13px]">
         <dt>Vault value</dt><dd data-testid={`earn-nav-${a}`}>{usd(v.nav)}</dd>
@@ -89,13 +94,16 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
         </label>
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-[12px]">Deposit (USDC)<input data-testid={`earn-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} onChange={(e) => setDep(e.target.value)} /></label>
-          <button data-testid={`earn-deposit-${a}`} className={btn} disabled={!connected || busy || !v.deposit.open || !amount || amount <= 0n} onClick={() => amount && void s.deposit(v, cls, amount)}>Deposit</button>
+          <button data-testid={`earn-deposit-${a}`} className={btn} disabled={!connected || busy || !v.deposit.open || !amount || amount <= 0n || noDeposit !== null} onClick={() => amount && void s.deposit(v, cls, amount)}>Deposit</button>
         </div>
         {!v.deposit.open && <p data-testid={`earn-deposit-reason-${a}`} className="text-[12px]">{v.deposit.reason}</p>}
+        {noDeposit && <p data-testid={`earn-deposit-refusal-${a}`} className="text-[12px]">{noDeposit}</p>}
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-[12px]">Withdraw (shares)<input data-testid={`earn-exit-shares-${a}`} className={input} inputMode="decimal" placeholder="Number of shares" value={shares} onChange={(e) => setShares(e.target.value)} /></label>
-          <button data-testid={`earn-exit-${a}`} className={btn} disabled={!connected || busy || !want || want <= 0n} onClick={() => want && void s.requestExit(v, cls, want)}>Request withdrawal</button>
+          <button data-testid={`earn-exit-${a}`} className={btn} disabled={!connected || busy || !v.exits.open || !want || want <= 0n || tooMany !== null} onClick={() => want && void s.requestExit(v, cls, want)}>Request withdrawal</button>
         </div>
+        {tooMany && <p data-testid={`earn-exit-refusal-${a}`} className="text-[12px]">{tooMany}</p>}
+        {!v.exits.open && <p data-testid={`earn-exits-reason-${a}`} className="text-[12px]">{v.exits.reason}</p>}
       </div>
       {u && u.tickets.length > 0 && (
         <ul data-testid={`earn-tickets-${a}`} className="mt-3 flex flex-col gap-2 text-[13px]">
@@ -123,19 +131,13 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
                 {!t.launched && !t.cancelable && t.ticket.cls === EarnClass.junior && (
                   <span data-testid={`earn-cancel-later-${k}`} className="w-full text-[12px] text-[var(--text-muted)]">{CANCEL_LATER}</span>
                 )}
-                {s.partOnly?.has(k) && t.status.kind === "ready" && t.pvShares >= 2n && t.estimate > 0n && (
-                  <>
-                    <span data-testid={`earn-part-${k}`} className="w-full text-[12px]">Only part of this can be paid right now. The rest stays yours and can be collected later.</span>
-                    <button data-testid={`earn-collect-part-${k}`} className={btn} disabled={busy} onClick={() => void s.collectPart(v, t)}>Collect what can be paid now</button>
-                  </>
-                )}
               </li>
             );
           })}
         </ul>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
-        <button data-testid={`earn-launch-${a}`} className={btn} disabled={!connected || busy || !v.launch.ticketsWaiting} onClick={() => void s.launchBatch(v)}>
+        <button data-testid={`earn-launch-${a}`} className={btn} disabled={!connected || busy || !v.exits.open || !v.launch.ticketsWaiting} onClick={() => void s.launchBatch(v)}>
           Start withdrawal batch{v.launch.ticketsWaiting && !v.launch.windowOpen ? ` (may have to wait up to ${slotsToText(v.launch.opensInSlots)})` : ""}
         </button>
         <button data-testid={`earn-close-${a}`} className={btn} disabled={!connected || busy || !v.closable} onClick={() => void s.closeBatch(v)}>Close batch</button>
