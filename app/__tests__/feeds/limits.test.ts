@@ -167,6 +167,14 @@ describe("what holds a place", () => {
     t += 2 * HOUR; pushed(a); pushed(b); c.slot += 151;
     expect(await status(one, a, cfg)).toBe("woken");
   });
+  it("new feeds of another server hold their places while a node that is behind does not show them", async () => {
+    const cfg = rules({ maxFeeds: 3 }), two = await instance();
+    for (let i = 0; i < 3; i++) expect(await status(one, w.add().mint, cfg)).toBe("created");
+    expect(await list(two)).toHaveLength(3);
+    c.conn.getProgramAccounts = (async () => []) as never;
+    expect(await status(two, w.add().mint, cfg)).toBe("unavailable");
+    expect(c.sent).toHaveLength(3);
+  });
   it("three missing answers within a second do not free the places of new feeds", async () => {
     const cfg = rules({ maxFeeds: 4 }), scan = c.conn.getProgramAccounts, many = c.conn.getMultipleAccountsInfo, feeds = new Set<string>();
     for (let i = 0; i < 4; i++) { const { mint } = w.add(); feeds.add(feedOf(mint)); expect(await status(one, mint, cfg)).toBe("created"); }
@@ -179,6 +187,16 @@ describe("what holds a place", () => {
 });
 
 describe("tickets", () => {
+  it("races lost to another server do not pause starting", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const cfg = rules({});
+    const taken = async (...a: Parameters<Chain["send"]>) => { // somebody else is always a moment faster
+      for (const ix of a[1].instructions) if (ix.data.readUInt32LE(0) === 9 && ix.keys[0]) c.accounts.set(ix.keys[0].pubkey.toBase58(), { owner: c.program, data: Buffer.alloc(1), lamports: 1 });
+      return c.send(...a);
+    };
+    for (let i = 0; i < 2; i++) expect(await status(one, w.add().mint, cfg, { send: taken })).toBe("unavailable");
+    expect(await status(one, w.add().mint, cfg)).toBe("created");
+  });
   it("lamports a stranger sends to every ticket of the hour neither use nor block one", async () => {
     const cfg = rules({ globalPerHour: 3 });
     for (let n = 0; n < 3; n++) c.accounts.set(pushfeed.deriveTicket(c.admin.publicKey, c.set, NOW / HOUR, n).toBase58(), { owner: Keypair.generate().publicKey, data: Buffer.alloc(0), lamports: 5 });

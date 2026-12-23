@@ -125,6 +125,7 @@ describe("which pools are looked at", () => {
   it.each([
     ["8 pools filled with the token alone", 8, { liq: 9_000_000, quoteUsd: 1 }],
     ["29 pools filled with the token alone", 29, { liq: 9_000_000, quoteUsd: 1 }],
+    ["40 pools filled with the token alone (more than are checked)", 40, { liq: 9_000_000, quoteUsd: 1 }],
     ["8 deeper pools of a dex we do not read", 8, { liq: 9_000_000, account: { owner: key(), data: Buffer.alloc(700) } }],
   ])("%s do not hide the real one", async (_n, n, junk) => {
     const { mint, pools } = w.add({ pools: [...Array.from({ length: n }, () => junk), real] });

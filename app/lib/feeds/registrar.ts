@@ -173,7 +173,6 @@ async function startFeed(d: Deps, cfg: RuleConfig, s: Start): Promise<Started> {
   for (let tries = 1; ; tries++) {
     // other mints ran while we were reading: count again now, and charge in the same synchronous step as the last check
     const at = clock(), hour = hourOf(at);
-    await readFeedLog(conn, ids, 0, at);
     if (await s.done?.(at)) return { done: true };
     // the tickets before the feeds: a start seen in the first is then in the second too
     const taken = await accountsOf(conn, Array.from({ length: cfg.globalPerHour }, (_, n) => deriveTicket(admin.publicKey, ids.set, hour, n)));
