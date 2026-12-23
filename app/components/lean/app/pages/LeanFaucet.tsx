@@ -21,7 +21,7 @@ export default function LeanFaucet() {
           <ul className="list-disc space-y-1 pl-5 text-[13px] text-[var(--text-secondary)]">
             <li>Test USDC in your wallet, sent in one transaction.</li>
             <li>A top-up of devnet SOL for fees and account rent, only if your wallet is low on SOL. If the faucet itself is low on SOL, you get the USDC alone.</li>
-            <li>One claim per wallet every 24 hours, and the faucet as a whole has an hourly limit, so it can say &ldquo;busy&rdquo;. Try again later if it does.</li>
+            <li>A wallet that already holds half a grant or more can&rsquo;t claim again: spend some first. There is also a daily limit per network address and an hourly limit for the whole faucet, so it can say &ldquo;busy&rdquo;. Try again later if it does.</li>
           </ul>
           <StatGrid cols={2}>
             <div className="mt-4"><Stat label="Quote token (test USDC mint)" testid="lean-faucet-mint" value={mint ? <a className="hover:text-[var(--accent)]" href={explorerAddr(mint)} target="_blank" rel="noreferrer" style={mono}>{shortKey(mint, 6)}</a> : "–"} /></div>
