@@ -208,6 +208,13 @@ export interface ClosedMarket { market: PublicKey; creator: PublicKey | null; ri
 const closedBy = new WeakMap<MarketItem[], ClosedMarket[]>();
 /** lists whose read of the market list or the launcher records FAILED (swallowed so the page still shows what it could read): an empty or short list of such a read proves nothing */
 const incompleteBy = new WeakSet<MarketItem[]>();
+/** a reordered or edited copy of a list keeps what was recorded about the read it came from (both are keyed by the array itself) */
+export function sameRead(from: MarketItem[], to: MarketItem[]): MarketItem[] {
+  const c = closedBy.get(from);
+  if (c) closedBy.set(to, c);
+  if (incompleteBy.has(from)) incompleteBy.add(to);
+  return to;
+}
 export const listIncomplete = (items: readonly MarketItem[] | undefined): boolean => !!items && incompleteBy.has(items as MarketItem[]);
 export const closedMarketsOf = (items: readonly MarketItem[] | undefined): ClosedMarket[] => (items ? closedBy.get(items as MarketItem[]) ?? [] : []);
 

@@ -15,7 +15,8 @@ vi.mock("@percolator/lean", async (orig) => {
   return { ...o, parseMarket: (b: Buffer) => { const o = objOf(b); if (o instanceof Error) throw o; return o; }, parsePortfolio: (b: Buffer) => objOf(b) };
 });
 import { companions } from "@percolator/lean";
-import { readMarketItems, closedMarketsOf } from "@/lib/engine/addons/views/read";
+import { readMarketItems, closedMarketsOf, listIncomplete } from "@/lib/engine/addons/views/read";
+import { withStaleMarkets } from "@/components/lean/app/LeanAppProvider";
 import { discoverRiskCfg, surveyMarketRiskCfgs } from "@/lib/engine/addons/views/rc";
 import { PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -162,6 +163,17 @@ describe("a closed market does not take the whole list down, and its liquidity i
     const c = closedMarketsOf(items).find((x) => x.market.equals(gone))!;
     expect(c.riskCfg!.equals(goneCfg)).toBe(true); expect(c.lpAuth!.equals(P.creator)).toBe(true); expect(c.creator!.equals(P.creator)).toBe(true);
     expect(c.holds).toBe(true); // 5000 USDC in each of the three accounts
+    // the list a page gets is the provider's reordered copy: it still names the closed market (the creator's Withdraw row hangs on it)
+    expect(closedMarketsOf(withStaleMarkets(items))).toEqual(closedMarketsOf(items));
+  });
+  it("a failed read of the market list stays marked on the list the pages get", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const good = await readMarketItems(ctx(), null);
+    expect(listIncomplete(withStaleMarkets(good))).toBe(false);
+    const c = ctx(); (c.lean as unknown as { getMarkets: () => Promise<never> }).getMarkets = async () => { throw new Error("429"); };
+    const bad = await readMarketItems(c, null);
+    expect(listIncomplete(bad)).toBe(true);
+    expect(listIncomplete(withStaleMarkets(bad))).toBe(true);
   });
   it("a closed market whose three accounts are all empty is marked as holding nothing (folded on the page); one with a single non-empty account holds", async () => {
     addCfg(P.creator, 1n); addRecord(P.creator);
