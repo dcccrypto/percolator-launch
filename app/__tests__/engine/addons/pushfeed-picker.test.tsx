@@ -5,6 +5,8 @@ import React from "react";
 import { act, cleanup, fireEvent, render, renderHook } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 import { CreateMarketPanel } from "@/components/lean/addons/CreateMarketPanel";
+import { SEARCH_AGAIN_MS } from "@/components/lean/addons/TokenPicker";
+import { FEED_AGAIN_MS } from "@/hooks/lean/addons/useUserFeed";
 import { feedCatchUp, feedIsLive, readFeedAccount } from "@/lib/feeds/client";
 import { memoryLaunchStore, saveLaunch } from "@/lib/engine/addons/launcher/store";
 import { newLaunchSession, userLaunchFeed, USER_LAUNCH } from "@/lib/engine/addons/launcher/plans";
@@ -238,10 +240,45 @@ describe("what the token service says", () => {
     await tick(400);
     expect(r.getByTestId("token-results")).toBeTruthy();
   });
+  it("a busy search is asked again by itself and says so; after the last try there is a button", async () => {
+    const busy = async () => new Response(JSON.stringify({ error: "Token search is not answering right now. Try again shortly." }), { status: 503 });
+    api.mockImplementationOnce(busy);
+    const r = await panel();
+    expect(r.getByTestId("token-search-busy").textContent).toMatch(/Still searching/); expect(r.queryByTestId("token-search-error")).toBeNull();
+    await tick(SEARCH_AGAIN_MS[0]! + 100);
+    expect(r.getByTestId("token-results")).toBeTruthy(); expect(r.queryByTestId("token-search-busy")).toBeNull();
+    for (let i = 0; i <= SEARCH_AGAIN_MS.length; i++) api.mockImplementationOnce(i % 2 ? busy : async () => { throw new TypeError("network"); });
+    fireEvent.change(r.getByTestId("token-search"), { target: { value: "WIFFY" } }); await tick(400);
+    const before = api.mock.calls.length;
+    for (const ms of SEARCH_AGAIN_MS) { expect(r.getByTestId("token-search-busy")).toBeTruthy(); await tick(ms + 100); }
+    expect(api.mock.calls.length - before).toBe(SEARCH_AGAIN_MS.length);
+    expect(r.getByTestId("token-search-error").querySelector("button")).toBeTruthy();
+    await tick(60_000); expect(api.mock.calls.length - before).toBe(SEARCH_AGAIN_MS.length);
+  });
+  it("typing something else ends the asking for the old words", async () => {
+    api.mockImplementationOnce(async () => new Response("{}", { status: 502 }));
+    const r = await panel(), asked = () => api.mock.calls.filter(([u]) => String(u).includes("/tokens")).map(([u]) => String(u).split("q=")[1]);
+    const old = asked().at(-1); fireEvent.change(r.getByTestId("token-search"), { target: { value: "OTHER" } }); await tick(30_000);
+    expect(asked().filter((q) => q === old)).toHaveLength(1); expect(asked().at(-1)).toBe("OTHER");
+  });
+  it("a feed request the server could not answer is made again by itself; after the last try its words and a retry are shown", async () => {
+    const busy = async () => new Response(JSON.stringify({ error: "This token cannot be checked right now, so its price feed was not woken. Try again shortly." }), { status: 503 });
+    const r = await panel(), asked = () => api.mock.calls.filter(([, i]) => (i as RequestInit | undefined)?.method === "POST").length;
+    chain = { price: 23_410_000n, posts: 2 };
+    api.mockImplementationOnce(busy); fireEvent.click(r.getByTestId(`token-pick-${good}`)); await tick(100);
+    expect(r.queryByTestId("launcher-token-problem")).toBeNull();
+    await tick(FEED_AGAIN_MS[0]! + 100); expect(asked()).toBe(2);
+    expect(r.getByTestId("launcher-token-steps").getAttribute("data-phase")).toBe("live");
+    cleanup(); api.mockClear(); const again = await panel();
+    api.mockImplementation(async (url: string, init?: RequestInit) => (init?.method === "POST" ? busy() : answers(url, init)));
+    fireEvent.click(again.getByTestId(`token-pick-${good}`)); await tick(100);
+    for (const ms of FEED_AGAIN_MS) await tick(ms + 100);
+    expect(asked()).toBe(1 + FEED_AGAIN_MS.length); expect(again.getByTestId("launcher-token-problem").textContent).toContain("cannot be checked right now");
+    await tick(60_000); expect(asked()).toBe(1 + FEED_AGAIN_MS.length); api.mockImplementation(answers);
+  });
   it.each<[number, object, string]>([
-    [503, { error: "The list of price feeds is still loading. Try again in a few seconds." }, "still loading"],
     [503, { error: "Starting price feeds is not working right now. Try again in 10 minutes." }, "not working right now"],
-    [503, { error: "This token cannot be checked right now." }, "cannot be checked right now"],
+    [503, { error: "The price feed could not be created. Try again shortly." }, "could not be created"],
     [429, { error: "You can start 5 price feeds an hour. Try again later.", retryAfterSec: 90 }, "You can start 5 price feeds an hour. Try again later. Try again in 90 seconds."],
   ])("a feed request answered %s (%j) shows the server's words and a retry", async (status, body, words) => {
     const r = await panel();

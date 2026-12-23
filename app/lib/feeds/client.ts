@@ -24,12 +24,14 @@ const timeout = (ms: number): AbortSignal | undefined => (typeof AbortSignal.tim
 const body = async (r: Response): Promise<Record<string, unknown>> => { try { return (await r.json()) as Record<string, unknown>; } catch { return {}; } };
 const flagsOf = (g: unknown): Flag[] => (Array.isArray(g) ? FLAGS.filter((f) => g.includes(f)) : []);
 
+/** the service was asked and could not say: the same question may be answered in a moment (not set for a deployment that has no such service, or a limit with its own time) */
+export class BusyError extends Error { override name = "BusyError"; }
 const failure = (status: number, j: Record<string, unknown>): Error =>
-  new Error(status === 429 ? `${typeof j.error === "string" ? j.error : "Too many requests."} Try again in ${typeof j.retryAfterSec === "number" ? j.retryAfterSec : 60} seconds.`
+  new (status >= 500 && !j.off ? BusyError : Error)(status === 429 ? `${typeof j.error === "string" ? j.error : "Too many requests."} Try again in ${typeof j.retryAfterSec === "number" ? j.retryAfterSec : 60} seconds.`
     : typeof j.error === "string" ? j.error : `The token service did not answer (${status}). Try again.`);
 
 export async function searchTokens(q: string, f: Fetch = fetch): Promise<TokenResult[]> {
-  const r = await f(`/api/lean/tokens?q=${encodeURIComponent(q)}`, { signal: timeout(20_000) });
+  const r = await f(`/api/lean/tokens?q=${encodeURIComponent(q)}`, { signal: timeout(20_000) }).catch(() => { throw new BusyError("Token search did not answer."); });
   const j = await body(r);
   if (!r.ok || !Array.isArray(j.results)) throw failure(r.status, j);
   return (j.results as TokenResult[]).filter((x) => B58.test(x.mint) && !!x.check).map((x) => ({ ...x, check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } }));
@@ -37,7 +39,7 @@ export async function searchTokens(q: string, f: Fetch = fetch): Promise<TokenRe
 
 /** create (or wake) the feed of a mint; a refusal is an answer, not an error */
 export async function requestFeed(mint: string, f: Fetch = fetch): Promise<FeedReply> {
-  const r = await f("/api/lean/feeds", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mint }), signal: timeout(45_000) });
+  const r = await f("/api/lean/feeds", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mint }), signal: timeout(45_000) }).catch(() => { throw new BusyError("The token service did not answer."); });
   const j = await body(r);
   if (r.status === 422 && j.status === "refused") return { status: "refused", reasons: (j.reasons as string[] | undefined) ?? [] };
   if (!r.ok || typeof j.feed !== "string" || !B58.test(j.feed)) throw failure(r.status, j);

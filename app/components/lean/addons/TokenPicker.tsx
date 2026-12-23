@@ -5,11 +5,13 @@
  * one way a mint is shown (short form, copy, explorer): a token's name alone never identifies it.
  */
 import { FC, useEffect, useState } from "react";
-import { searchTokens, flagWords, shortMint, mintExplorerUrl, type TokenResult } from "@/lib/feeds/client";
+import { searchTokens, BusyError, flagWords, shortMint, mintExplorerUrl, type TokenResult } from "@/lib/feeds/client";
 
 const input = "min-h-10 w-full rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
 const small = "rounded-sm border border-[var(--border)] px-2 text-[12px]";
 const DEBOUNCE_MS = 350;
+/** a search the server could not answer (the price service allows about one question a second for everybody) is asked again by itself after these waits; then there is a button */
+export const SEARCH_AGAIN_MS = [1_500, 3_000, 6_000, 10_000, 15_000];
 
 export const MintChip: FC<{ mint: string }> = ({ mint }) => {
   const [copied, setCopied] = useState(false);
@@ -27,16 +29,20 @@ const age = (h: number | null) => (h === null ? "unknown" : h < 48 ? `${Math.flo
 
 export const TokenPicker: FC<{ onPick: (t: TokenResult) => void }> = ({ onPick }) => {
   const [q, setQ] = useState("");
-  const [res, setRes] = useState<{ q: string; results?: TokenResult[]; error?: string } | null>(null);
+  const [res, setRes] = useState<{ q: string; results?: TokenResult[]; error?: string; again?: boolean } | null>(null);
   const [tries, setTries] = useState(0);
   const query = q.trim();
   useEffect(() => {
     if (query.length < 2) { setRes(null); return; }
     let alive = true; // a late answer to an older query is dropped
-    const t = setTimeout(() => {
-      setRes({ q: query });
-      searchTokens(query).then((results) => { if (alive) setRes({ q: query, results }); }, (e) => { if (alive) setRes({ q: query, error: e instanceof Error ? e.message : String(e) }); });
-    }, DEBOUNCE_MS);
+    let t: ReturnType<typeof setTimeout>;
+    const ask = (n: number) => searchTokens(query).then((results) => { if (alive) setRes({ q: query, results }); }, (e) => {
+      if (!alive) return;
+      const wait = e instanceof BusyError ? SEARCH_AGAIN_MS[n] : undefined;
+      setRes({ q: query, error: e instanceof Error ? e.message : String(e), again: wait !== undefined });
+      if (wait !== undefined) t = setTimeout(() => void ask(n + 1), wait);
+    });
+    t = setTimeout(() => { setRes({ q: query }); void ask(0); }, DEBOUNCE_MS);
     return () => { alive = false; clearTimeout(t); };
   }, [query, tries]);
   const pick = (t: TokenResult) => { setQ(""); setRes(null); onPick(t); };
@@ -46,7 +52,8 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void }> = ({ onPick }
         <input data-testid="token-search" className={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="BONK" autoComplete="off" />
       </label>
       {res && !res.results && !res.error && <p data-testid="token-searching" className="mt-1 text-[12px] text-[var(--text-muted)]">Searching…</p>}
-      {res?.error && <p data-testid="token-search-error" role="alert" className="mt-1 text-[12px]">{res.error} <button type="button" className={small} onClick={() => setTries((n) => n + 1)}>Retry</button></p>}
+      {res?.error && res.again && <p data-testid="token-search-busy" role="status" className="mt-1 text-[12px] text-[var(--text-muted)]">Token search is busy. Still searching…</p>}
+      {res?.error && !res.again && <p data-testid="token-search-error" role="alert" className="mt-1 text-[12px]">{res.error} <button type="button" className={small} onClick={() => setTries((n) => n + 1)}>Retry</button></p>}
       {res?.results?.length === 0 && <p data-testid="token-none" className="mt-1 text-[12px] text-[var(--text-muted)]">No token found for “{res.q}”.</p>}
       {!!res?.results?.length && (
         <ul data-testid="token-results" className="mt-1 max-h-80 overflow-y-auto rounded-sm border border-[var(--border)]">

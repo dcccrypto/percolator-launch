@@ -64,7 +64,7 @@ export default function LeanCreate() {
                   {LP_DEPOSIT_PAUSED ? (
                     <li data-testid="lean-create-enable-paused"><span className="text-[var(--text)]">Enable trading.</span> Paused for now: it adds liquidity, and this app cannot take liquidity back out yet. Until it is on, nobody can open a position on a new market.</li>
                   ) : (
-                                    <li><span className="text-[var(--text)]">Enable trading.</span> From <Link className="underline" href="/my-markets">My markets</Link> or the market page. Until you do, nobody can open a position. Three approvals: the risk controller, its settlement accounts, then your liquidity. Put in at least what the form asks; the <Link className="underline" href="/faucet">faucet</Link> gives 2,500 test USDC. You can take your liquidity back from My markets, but while anyone holds an open position on the market all of it is held back (no time limit); the form says what always stays behind.</li>
+                                    <li><span className="text-[var(--text)]">Enable trading.</span> From <Link className="underline" href="/my-markets">My markets</Link> or the market page. Until you do, nobody can open a position. Two approvals: the market&apos;s risk rules, then your liquidity. Put in at least what the form asks; the <Link className="underline" href="/faucet">faucet</Link> gives 2,500 test USDC. You can take your liquidity back from My markets, but while anyone holds an open position on the market all of it is held back (no time limit); the form says what always stays behind.</li>
                   )}
                 </ol>
               </Panel>
