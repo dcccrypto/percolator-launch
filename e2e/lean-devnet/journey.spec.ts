@@ -15,6 +15,8 @@ const OUT = process.env.LEAN_E2E_OUT || path.join(process.cwd(), "lean-devnet-ou
 const RPC = process.env.LEAN_E2E_RPC || "https://api.devnet.solana.com";
 const BTC_MARKET = process.env.LEAN_E2E_MARKET || ""; // optional: trade here instead of the first live BTC market
 const SKIP_CREATE = process.env.LEAN_E2E_SKIP_CREATE === "1";
+/** optional: the mint of a token WITHOUT a Pyth feed. The wallet then creates the market of that token, enables it and trades on it; the steps that need other markets are left out. */
+const TOKEN = process.env.LEAN_E2E_TOKEN || "";
 fs.mkdirSync(path.join(OUT, "shots"), { recursive: true });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -108,14 +110,14 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
   let tradeMarket = BTC_MARKET;
   let created = "";
 
-  await step(page, "home lists Lean markets", async () => {
+  if (!TOKEN) await step(page, "home lists Lean markets", async () => {
     await go("/");
     await page.getByTestId("lean-home-markets").waitFor({ timeout: 120_000 });
     await page.locator('[data-testid="lean-market-row"]').first().waitFor({ timeout: 120_000 });
     return `${await page.locator('[data-testid="lean-market-row"]').count()} market rows on the home page`;
   });
 
-  await step(page, "markets page: tradable markets", async () => {
+  if (!TOKEN) await step(page, "markets page: tradable markets", async () => {
     await go("/markets");
     await page.locator('[data-testid="lean-market-row"][data-group="live"]').first().waitFor({ timeout: 120_000 });
     const rows = page.locator('[data-testid="lean-market-row"][data-group="live"]');
@@ -128,8 +130,8 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
   });
 
   await step(page, "connect fresh wallet", async () => {
-    await go(`/trade/${tradeMarket}`);
-    await page.getByTestId("lean-trade-page").waitFor({ timeout: 120_000 });
+    await go(TOKEN ? "/create" : `/trade/${tradeMarket}`);
+    await page.getByTestId(TOKEN ? "launcher-panel" : "lean-trade-page").waitFor({ timeout: 120_000 });
     await page.getByTestId("wallet-connect").first().click();
     await page.getByRole("button", { name: /Journey Wallet/ }).first().click();
     await page.getByTestId("lean-wallet-balance").waitFor({ timeout: 60_000 });
@@ -151,7 +153,27 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     await step(page, "create a market (launcher, 2 prompts)", async () => {
       await go("/create");
       await page.getByTestId("launcher-submit").waitFor({ timeout: 120_000 });
-      await page.getByTestId("launcher-feed").selectOption({ label: "BTC price feed (Pyth)" }).catch(() => {});
+      let feedNote = "";
+      if (TOKEN) {
+        const t = Date.now(), steps = page.getByTestId("launcher-token-steps");
+        await page.getByTestId("token-search").fill(TOKEN);
+        const pick = page.getByTestId(`token-pick-${TOKEN}`);
+        await pick.waitFor({ timeout: 60_000 });
+        if (!(await pick.isEnabled())) throw new Error(`token refused: ${await text(page, `token-reasons-${TOKEN}`)}`);
+        await pick.click();
+        for (let i = 0; i < 4; i++) { // a busy price service answers with a reason and Retry, as a user would press it
+          await expect(steps).toHaveAttribute("data-phase", /live|failed/, { timeout: 120_000 });
+          if ((await steps.getAttribute("data-phase")) === "live") break;
+          console.log(`feed: ${await text(page, "launcher-token-problem")}`);
+          await page.getByTestId("launcher-token-retry").click();
+          await sleep(2000);
+        }
+        await expect(steps).toHaveAttribute("data-phase", "live", { timeout: 5000 });
+        feedNote = `; price live ${Math.round((Date.now() - t) / 1000)} s after the search (${(await text(page, "launcher-token-steps")).slice(-60)})`;
+        const tick = page.getByTestId("launcher-mint-tick");
+        if (await tick.count()) await tick.check();
+        await page.screenshot({ path: path.join(OUT, "shots", "token-live.png"), fullPage: true });
+      } else await page.getByTestId("launcher-feed").selectOption({ label: "BTC price feed (Pyth)" }).catch(() => {});
       const p0 = signer.txPrompts;
       await expect(page.getByTestId("launcher-submit")).toBeEnabled({ timeout: 240_000 }); // the launcher reads retry on their own under the free RPC's rate limit
       await page.getByTestId("launcher-submit").click();
@@ -167,7 +189,8 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
       const m = done.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
       if (!m) throw new Error(`no launched market (last: "${done || (await text(page, "launcher-progress"))}")`);
       created = m[0];
-      return `created ${created} with ${signer.txPrompts - p0} prompts`;
+      if (TOKEN) tradeMarket = created;
+      return `created ${created} with ${signer.txPrompts - p0} prompts${feedNote}`;
     });
 
     await step(page, "enable trading on the new market (3 prompts) - or its pause line while the app cannot withdraw liquidity", async () => {
@@ -219,7 +242,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     return `closed; equity ${await text(page, "lean-equity")}`;
   });
 
-  await step(page, "earn: buffer deposit, request exit, complete exit", async () => {
+  if (!TOKEN) await step(page, "earn: buffer deposit, request exit, complete exit", async () => {
     await go("/earn");
     const sec = page.locator('section[data-testid^="bt-"][data-state="verified"]').first();
     await sec.waitFor({ timeout: 300_000 }); // buffer reads retry every 10 s while the free RPC rate-limits them
@@ -288,14 +311,14 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     });
   }
 
-  await step(page, "liquidations are visible", async () => {
+  if (!TOKEN) await step(page, "liquidations are visible", async () => {
     await go("/analytics");
     await page.getByTestId("lean-liquidations").first().waitFor({ timeout: 120_000 });
     await page.getByTestId("lean-liquidations-row").first().waitFor({ timeout: 60_000 });
     return `${await page.getByTestId("lean-liquidations-row").count()} liquidation row(s) listed`;
   });
 
-  await step(page, "portfolio: positions + history", async () => {
+  if (!TOKEN) await step(page, "portfolio: positions + history", async () => {
     await go("/portfolio#history");
     const end = Date.now() + 240_000;
     while (Date.now() < end) {
@@ -307,7 +330,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     return `${n} history rows for this wallet`;
   });
 
-  await step(page, "leaderboard lists this wallet", async () => {
+  if (!TOKEN) await step(page, "leaderboard lists this wallet", async () => {
     await go("/leaderboard");
     await page.locator(`[data-testid="lean-leaderboard-row"][data-trader="${me}"]`).waitFor({ timeout: 120_000 });
     return "wallet row present";
