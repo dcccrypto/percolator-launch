@@ -291,7 +291,9 @@ export async function enableTradingFlow(
     const carriedLiquidity = sent.label === MERGED_LABEL || before === "no-liquidity";
     const settled = (x: EnableChain) => (carriedLiquidity ? x.stage === "ready" : x.stage !== before);
     let tries = 0;
-    do { st = await read(d.ctx, a.market, a.creator); if (settled(st)) break; await sleep(500); } while (++tries < ENABLE_WAIT_TRIES);
+    // The step is ALREADY sent here: a read that fails (a rate-limited public RPC answers 429) is a late answer, not an error to show. It is tried again; only if no read ever shows the step
+    // does the press end with the message below (measured on the hosted devnet: both sends landed and the market was live, yet the page showed "network is busy").
+    do { try { st = await read(d.ctx, a.market, a.creator); if (settled(st)) break; } catch { /* try again */ } await sleep(500); } while (++tries < ENABLE_WAIT_TRIES);
     if (!settled(st)) throw new Error("The step was sent but the network has not shown it yet. Press Enable trading again in a moment: it continues where it stopped.");
   }
   return { signatures, state: st };
