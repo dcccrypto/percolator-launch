@@ -68,15 +68,32 @@ const inflight = new Map<string, Promise<RegisterResult>>();
 let pending = 0;
 export function resetRegistrar(): void { made.length = 0; lastWake.clear(); inflight.clear(); pending = 0; }
 
+const full = (cfg: RuleConfig) => unavailable(`All ${cfg.maxFeeds} price feeds that can run at once are in use. Try again in an hour: feeds without a market stop on their own.`);
+/** feeds that are being pushed now. A feed without a market goes to sleep, so unused ones never fill the capacity for good. Read only when the log alone could reach the limit. */
+async function awakeFeeds(conn: Connection, cfg: RuleConfig, feeds: LogFeed[], now: number): Promise<number> {
+  if (feeds.length + pending < cfg.maxFeeds) return feeds.length;
+  const slot = BigInt(await conn.getSlot("confirmed"));
+  let n = 0;
+  for (let i = 0; i < feeds.length; i += 100) {
+    const part = feeds.slice(i, i + 100), infos = await conn.getMultipleAccountsInfo(part.map((f) => new PublicKey(f.event.f)), "confirmed");
+    part.forEach((f, j) => {
+      const publishSlot = (infos[j] && parseFeed(infos[j]!.data)?.publishSlot) || 0n;
+      // just created or just woken: the pushers have not posted yet, it counts
+      if ((publishSlot !== 0n && slot - publishSlot <= STALE_SLOTS) || now - Math.max(lastWake.get(f.event.f) ?? 0, f.createdAt * 1000) < WAKE_EVERY_MS) n++;
+    });
+  }
+  return n;
+}
+
 /** null = a creation is allowed now. Reads only; `made` is charged by the caller once everything else passed. */
-function limited(cfg: RuleConfig, ip: string, feeds: LogFeed[], now: number): RegisterResult | null {
+function limited(cfg: RuleConfig, ip: string, feeds: LogFeed[], awake: number, now: number): RegisterResult | null {
   while (made.length && now - made[0]!.at >= HOUR) made.shift();
   const after = (oldest: number) => Math.max(1, Math.ceil((oldest + HOUR - now) / 1000));
   const mine = made.filter((m) => m.ip === ip);
   if (mine.length >= cfg.perIpPerHour) return { status: "limited", error: `You can create ${cfg.perIpPerHour} price feeds an hour. Try again later.`, retryAfterSec: after(mine[0]!.at) };
   const onChain = feeds.map((f) => f.createdAt * 1000).filter((t) => now - t < HOUR);
   if (Math.max(made.length, onChain.length) >= cfg.globalPerHour) return { status: "limited", error: "Many price feeds are being created right now. Try again later.", retryAfterSec: after(Math.min(...onChain, ...made.map((m) => m.at))) };
-  if (feeds.length + pending >= cfg.maxFeeds) return unavailable(`All ${cfg.maxFeeds} price feed slots are taken.`);
+  if (awake + pending >= cfg.maxFeeds) return full(cfg);
   return null;
 }
 
@@ -107,7 +124,8 @@ async function register(d: Deps, mint: string, ip: string): Promise<RegisterResu
   const [facts] = await collectFacts([mint], d.fetch);
   const v = judge(facts!, cfg, now);
   if (v.status !== "ok") return { status: "refused", reasons: v.reasons };
-  const early = limited(cfg, ip, feeds, now);
+  const awake = await awakeFeeds(conn, cfg, feeds, now);
+  const early = limited(cfg, ip, feeds, awake, now);
   if (early) return early;
 
   const event: FeedEvent = {
@@ -117,7 +135,7 @@ async function register(d: Deps, mint: string, ip: string): Promise<RegisterResu
   const rentLamports = await conn.getMinimumBalanceForRentExemption(FEED_SIZE);
   const tx = createFeedTx({ program: ids.program, set: ids.set, admin: admin.publicKey, feed: key, event, rentLamports, prefunded: account?.lamports });
   // check again and charge in one synchronous step: other mints ran while we were reading
-  const late = limited(cfg, ip, feeds, now);
+  const late = limited(cfg, ip, feeds, awake, now);
   if (late) return late;
   const charge = { at: now, ip };
   made.push(charge);
@@ -144,17 +162,22 @@ async function register(d: Deps, mint: string, ip: string): Promise<RegisterResu
   }
 }
 
-/** an existing feed is answered whatever the token looks like now (a market may already use it); it is woken if nobody pushes it */
+/**
+ * An existing feed: checked again before another market is built on it, with half the liquidity floor (a token near the floor must not flip between yes and no). A token
+ * that collapsed since is refused; markets already on the feed keep it. A lookup that fails says nothing about the token: the feed is answered. Woken if nobody pushes it.
+ */
 async function existing(d: Deps, rec: LogFeed, publishSlot: bigint, now: number): Promise<RegisterResult> {
   const e = rec.event, cfg = d.cfg ?? RULES.devnet;
+  const v = await collectFacts([e.m], d.fetch).then(([f]) => (f!.unchecked ? null : judge(f!, { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2 }, now))).catch(() => null);
+  if (v?.status === "refused") return { status: "refused", reasons: v.reasons };
   // cap from today's liquidity; if that cannot be read, from the floor of the recorded tier
-  const oiCapUsd = await collectFacts([e.m], d.fetch).then(([f]) => judge(f!, cfg, now).oiCapUsd)
-    .catch(() => Math.floor(Math.min((e.t === "standard" ? cfg.standardLiquidityUsd : cfg.minLiquidityUsd) * cfg.oiFraction, cfg.oiMaxUsd)));
+  const oiCapUsd = v ? v.oiCapUsd : Math.floor(Math.min((e.t === "standard" ? cfg.standardLiquidityUsd : cfg.minLiquidityUsd) * cfg.oiFraction, cfg.oiMaxUsd));
   const ready: RegisterResult = { status: "ready", ...view(e), oiCapUsd };
   const slot = BigInt(await d.conn.getSlot("confirmed"));
   if (publishSlot !== 0n && slot - publishSlot <= STALE_SLOTS) return ready;
   // creation counts as a wake, and at most one wake per feed per 5 min
   if (now - Math.max(lastWake.get(e.f) ?? 0, rec.createdAt * 1000) < WAKE_EVERY_MS) return ready;
+  if ((await awakeFeeds(d.conn, cfg, await readFeedLog(d.conn, d.ids, undefined, now), now)) + pending >= cfg.maxFeeds) return full(cfg);
   lastWake.set(e.f, now);
   try {
     const signature = await d.send(d.conn, wakeFeedTx(d.ids.program, d.ids.set, d.admin.publicKey, new PublicKey(e.f)), [d.admin]);

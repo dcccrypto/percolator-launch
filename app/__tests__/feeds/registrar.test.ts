@@ -99,6 +99,21 @@ describe("waking", () => {
   });
 });
 
+describe("an existing feed is checked again", () => {
+  const setLiquidity = (mint: string, usd: number) => { for (const p of w.pairs.get(mint)! as { liquidity: { usd: number } }[]) p.liquidity.usd = usd; resetCollectCache(); };
+  it("near the floor it stays usable; a collapsed token is refused; a failed lookup answers the feed", async () => {
+    const { mint } = w.add({ pools: [{ liq: 30_000 }] });
+    expect((await registerFeed(deps(), mint, "a")).status).toBe("created");
+    setLiquidity(mint, 13_000);
+    expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 3_250 });
+    setLiquidity(mint, 12_000);
+    expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "refused", reasons: [expect.stringContaining("$12,000")] });
+    resetCollectCache();
+    const down = (async () => new Response("busy", { status: 500 })) as typeof fetch;
+    expect(await registerFeed(deps({ fetch: down }), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 6_250 });
+  });
+});
+
 describe("limits", () => {
   const cfg = { ...RULES.devnet, perIpPerHour: 2, globalPerHour: 3, maxFeeds: 4 };
   const make = (ip: string) => registerFeed(deps({ cfg }), w.add().mint, ip);
@@ -110,8 +125,22 @@ describe("limits", () => {
     expect((await make("b")).status).toBe("created");
     expect((await make("c")).status).toBe("limited"); // global
     t += HOUR;
+    for (const f of await readFeedLog(c.conn, deps().ids, 0, t)) c.accounts.get(f.event.f)!.data.writeBigUInt64LE(BigInt(c.slot), 24); // all three are being pushed
     expect((await make("a")).status).toBe("created");
-    expect(await make("a")).toMatchObject({ status: "unavailable", error: "All 4 price feed slots are taken." });
+    expect(await make("a")).toMatchObject({ status: "unavailable", error: expect.stringMatching(/^All 4 price feeds that can run at once are in use/) });
+  });
+  it("feeds that went to sleep do not hold a slot, for a new feed or for a wake", async () => {
+    const first = w.add().mint;
+    expect((await registerFeed(deps({ cfg }), first, "a")).status).toBe("created");
+    await make("b"); await make("c");
+    t += HOUR;
+    await make("d");
+    expect(await make("e")).toMatchObject({ status: "created" }); // 4 in the log, 1 awake
+    const awake = (await readFeedLog(c.conn, deps().ids, 0, t)).filter((f) => f.event.m !== first);
+    for (const f of awake) c.accounts.get(f.event.f)!.data.writeBigUInt64LE(BigInt(c.slot), 24);
+    expect(await registerFeed(deps({ cfg }), first, "a")).toMatchObject({ status: "unavailable" }); // the other four run
+    c.accounts.get(awake[0]!.event.f)!.data.writeBigUInt64LE(1n, 24);
+    expect((await registerFeed(deps({ cfg }), first, "a")).status).toBe("woken");
   });
   it("concurrent creations of different mints cannot pass the limit", async () => {
     const res = await Promise.all([1, 2, 3, 4].map(() => make("a")));

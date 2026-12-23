@@ -12,7 +12,8 @@ export const MAX_BYTES = 3_000_000;
 const RETRY_429_MS = 1_200;
 export const CACHE_MS = 30_000;
 const CACHE_MAX = 500;
-const JUP = "https://lite-api.jup.ag";
+/** keyless Jupiter allows about a request a second for the whole server; with JUPITER_API_KEY (server only) the keyed host is used */
+const jup = (): { base: string; init?: RequestInit } => { const k = process.env.JUPITER_API_KEY?.trim(); return k ? { base: "https://api.jup.ag", init: { headers: { "x-api-key": k } } } : { base: "https://lite-api.jup.ag" }; };
 const DEXSCREENER = "https://api.dexscreener.com/token-pairs/v1/solana/";
 const DEFAULT_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
 /** pools per token checked on chain (deepest first) */
@@ -83,8 +84,8 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object"
 
 export function jupSearch(query: string, f: Fetch = fetch): Promise<JupToken[]> {
   return cached(`jup:${query}`, async () => {
-    const raw = await getJson(`${JUP}/tokens/v2/search?query=${encodeURIComponent(query)}`, f);
-    if (!Array.isArray(raw)) throw new UpstreamError("lite-api.jup.ag: unexpected answer");
+    const raw = await getJson(`${jup().base}/tokens/v2/search?query=${encodeURIComponent(query)}`, f, jup().init);
+    if (!Array.isArray(raw)) throw new UpstreamError("jupiter: unexpected answer");
     return raw.map(obj).filter((t) => isKey(t.id)).map((t) => {
       const born = Date.parse(String(obj(t.firstPool).createdAt ?? ""));
       const icon = typeof t.icon === "string" && t.icon.startsWith("https://") && t.icon.length <= 512 ? t.icon : null;
@@ -99,7 +100,7 @@ export function jupSearch(query: string, f: Fetch = fetch): Promise<JupToken[]> 
 function jupPrices(mints: string[], f: Fetch): Promise<Record<string, number>> {
   const ids = [...new Set([...mints, SOL_MINT])].sort().join(",");
   return cached(`price:${ids}`, async () => {
-    const raw = obj(await getJson(`${JUP}/price/v3?ids=${ids}`, f));
+    const raw = obj(await getJson(`${jup().base}/price/v3?ids=${ids}`, f, jup().init));
     return Object.fromEntries(Object.entries(raw).flatMap(([m, v]) => { const p = finite(obj(v).usdPrice); return p && p > 0 ? [[m, p]] : []; }));
   });
 }
@@ -194,7 +195,7 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
   ]);
   const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f);
   const solUsd = prices[SOL_MINT];
-  if (!solUsd) throw new UpstreamError("lite-api.jup.ag: no SOL price");
+  if (!solUsd) throw new UpstreamError("jupiter: no SOL price");
   return Promise.all(rows.map(async ({ mint, jup, pairs }): Promise<TokenFacts> => {
     const pools = pairs.flatMap((c): PoolFact[] => {
       const dex = poolDex(accounts.get(c.pool) ?? null, mint, QUOTES[c.quote].mint);
