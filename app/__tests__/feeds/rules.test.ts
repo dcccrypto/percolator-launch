@@ -120,3 +120,17 @@ describe("the second pool", () => {
     expect(run({ pools: [first, same, md] }).pools).toEqual([first, md]);
   });
 });
+
+describe("two pools must agree with each other, not only with Jupiter", () => {
+  const at = (off: number, o: Partial<PoolFact> = {}) => pool({ priceUsd: 0.01 * (1 + off), ...o });
+  it.each([[0.015, -0.015, 1], [0.0101, -0.0101, 1], [0.009, -0.009, 2], [0.02, 0.001, 2]])("%f and %f off: %i used", (a, b, n) => {
+    const v = run({ pools: [at(a, { liquidityUsd: 200_000, quoteSideUsd: 100_000 }), at(b, { dex: "md" })] });
+    expect(v.status).toBe("ok");
+    expect(v.pools).toHaveLength(n);
+  });
+  it("another pool that agrees is taken instead", () => {
+    const v = run({ pools: [at(0.015, { liquidityUsd: 200_000, quoteSideUsd: 100_000 }), at(-0.015, { dex: "md", pool: "far" }), at(0.01, { dex: "rl", pool: "near" })] });
+    expect(v.pools.map((p) => p.pool)).toContain("near");
+    expect(v.pools.map((p) => p.pool)).not.toContain("far");
+  });
+});

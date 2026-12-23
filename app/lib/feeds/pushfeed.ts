@@ -36,8 +36,32 @@ export function parseFeed(b: Buffer): FeedRecord | null {
 
 const memoIx = (text: string): TransactionInstruction => new TransactionInstruction({ programId: new PublicKey(MEMO_PROGRAM), keys: [], data: Buffer.from(text, "utf8") });
 
-export interface CreateArgs { program: PublicKey; set: PublicKey; admin: PublicKey; feed: Keypair; event: FeedEvent; rentLamports: number; /** lamports a stranger already sent to the address */ prefunded?: number }
-/** create the 512 B account + InitFeed + memo, atomically. Signers: admin (fee payer), then the feed key. */
+/**
+ * Start tickets: every transaction that starts a feed also allocates one byte at an address made from the admin key, the set, the hour and a number below the hourly
+ * limit. The System program allocates an address once, and only with the admin's signature, so the chain itself refuses a second start on the same ticket, whichever
+ * server sent it. A wake also allocates a mark for the feed and the 5 minutes, which is how other servers see it. Lamports sent there by a stranger change nothing.
+ */
+export const TICKET_SIZE = 1;
+const seedAddress = (admin: PublicKey, seed: string): PublicKey =>
+  new PublicKey(createHash("sha256").update(admin.toBuffer()).update(seed, "utf8").update(SystemProgram.programId.toBuffer()).digest());
+const ticketSeed = (set: PublicKey, hour: number, n: number): string => `${set.toBase58().slice(0, 8)}:${hour}:${n}`;
+const markSeed = (feed: PublicKey, bucket: number): string => `w:${feed.toBase58().slice(0, 16)}:${bucket}`;
+export const deriveTicket = (admin: PublicKey, set: PublicKey, hour: number, n: number): PublicKey => seedAddress(admin, ticketSeed(set, hour, n));
+export const deriveWakeMark = (admin: PublicKey, feed: PublicKey, bucket: number): PublicKey => seedAddress(admin, markSeed(feed, bucket));
+/** `rentLamports` = the rent of TICKET_SIZE bytes */
+export interface Ticket { hour: number; n: number; rentLamports: number }
+const allocateOnce = (admin: PublicKey, seed: string, rentLamports: number): TransactionInstruction[] => {
+  const at = seedAddress(admin, seed);
+  return [
+    SystemProgram.allocate({ accountPubkey: at, basePubkey: admin, seed, space: TICKET_SIZE, programId: SystemProgram.programId }),
+    SystemProgram.transfer({ fromPubkey: admin, toPubkey: at, lamports: rentLamports }),
+  ];
+};
+/** taken = a transaction allocated it; lamports alone do not count */
+export const isAllocated = (a: { data: { length: number } } | null | undefined): boolean => !!a && a.data.length > 0;
+
+export interface CreateArgs { ticket: Ticket; program: PublicKey; set: PublicKey; admin: PublicKey; feed: Keypair; event: FeedEvent; rentLamports: number; /** lamports a stranger already sent to the address */ prefunded?: number }
+/** create the 512 B account + take the ticket + InitFeed + memo, atomically. Signers: admin (fee payer), then the feed key. */
 export function createFeedTx(a: CreateArgs): Transaction {
   const feed = a.feed.publicKey;
   const data = Buffer.alloc(40); data[0] = 2; data.writeInt8(a.event.u, 1); policyHash(a.event).copy(data, 8);
@@ -49,6 +73,7 @@ export function createFeedTx(a: CreateArgs): Transaction {
     tx.add(SystemProgram.allocate({ accountPubkey: feed, space: FEED_SIZE }), SystemProgram.assign({ accountPubkey: feed, programId: a.program }));
   }
   return tx.add(
+    ...allocateOnce(a.admin, ticketSeed(a.set, a.ticket.hour, a.ticket.n), a.ticket.rentLamports),
     new TransactionInstruction({ programId: a.program, data, keys: [
       { pubkey: feed, isSigner: false, isWritable: true }, { pubkey: a.set, isSigner: false, isWritable: false },
       { pubkey: deriveRoot(a.program), isSigner: false, isWritable: true }, { pubkey: a.admin, isSigner: true, isWritable: false },
@@ -58,12 +83,12 @@ export function createFeedTx(a: CreateArgs): Transaction {
   );
 }
 
-/** a zero self-transfer that names the feed log, plus the wake memo. The pushers accept it only when the root admin signed. */
-export function wakeFeedTx(program: PublicKey, set: PublicKey, admin: PublicKey, feed: PublicKey): Transaction {
+/** a zero self-transfer that names the feed log, plus the wake memo, the ticket and the feed's mark. The pushers accept it only when the root admin signed. */
+export function wakeFeedTx(program: PublicKey, set: PublicKey, admin: PublicKey, feed: PublicKey, ticket: Ticket, bucket: number): Transaction {
   const carrier = SystemProgram.transfer({ fromPubkey: admin, toPubkey: admin, lamports: 0 });
   carrier.keys.push({ pubkey: deriveFeedLog(program, set), isSigner: false, isWritable: false });
   const event: WakeEvent = { pf: 1, op: "wake", f: feed.toBase58() };
-  const tx = new Transaction().add(carrier, memoIx(memoText(event)));
+  const tx = new Transaction().add(carrier, memoIx(memoText(event)), ...allocateOnce(admin, ticketSeed(set, ticket.hour, ticket.n), ticket.rentLamports), ...allocateOnce(admin, markSeed(feed, bucket), ticket.rentLamports));
   tx.feePayer = admin;
   return tx;
 }

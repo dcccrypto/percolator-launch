@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, SendTransactionError } from "@solana/web3.js";
 import { resetCollectCache } from "@/lib/feeds/collect";
-import { readFeedLog, resetFeedLog, resolveWakes } from "@/lib/feeds/feed-log";
+import { readFeedLog, resetFeedLog } from "@/lib/feeds/feed-log";
 import { deriveFeedKey, readAdmin, registerFeed, resetRegistrar, type Deps } from "@/lib/feeds/registrar";
 import { createFeedTx, deriveFeedLog, policyHash, wakeFeedTx } from "@/lib/feeds/pushfeed";
 import { RULES, type RuleConfig } from "@/lib/feeds/rules";
@@ -59,7 +59,8 @@ describe("the real transaction", () => {
   it.each([undefined, 1])("fits in a packet with 2 pools, every flag and a 12 character symbol (prefunded %s)", (prefunded) => {
     const admin = Keypair.generate(), feed = Keypair.generate(), program = Keypair.generate().publicKey, set = Keypair.generate().publicKey;
     const event: FeedEvent = { pf: 1, op: "feed", f: feed.publicKey.toBase58(), m: key(), s: "WWWWWWWWWWWW", d: 12, u: -12, p: [["r4", key(), "USDC"], ["m2", key(), "USDT"]], t: "standard", g: [...FLAGS] };
-    const tx = createFeedTx({ program, set, admin: admin.publicKey, feed, event, rentLamports: 4_454_400, prefunded });
+    const ticket = { hour: 999_999, n: 59, rentLamports: 897_840 };
+    const tx = createFeedTx({ ticket, program, set, admin: admin.publicKey, feed, event, rentLamports: 4_454_400, prefunded });
     tx.recentBlockhash = key();
     tx.sign(admin, feed);
     const size = tx.serialize().length;
@@ -71,7 +72,7 @@ describe("the real transaction", () => {
   });
   it("the wake names the log read-only and the admin signs it", () => {
     const admin = Keypair.generate(), program = Keypair.generate().publicKey, set = Keypair.generate().publicKey, feed = Keypair.generate().publicKey;
-    const tx = wakeFeedTx(program, set, admin.publicKey, feed);
+    const tx = wakeFeedTx(program, set, admin.publicKey, feed, { hour: 999_999, n: 59, rentLamports: 897_840 }, 9_999_999);
     tx.recentBlockhash = key();
     tx.sign(admin);
     tx.serialize();
@@ -348,34 +349,6 @@ describe("the hourly limit counts every instance's creations and wakes, each onc
     c.log(logKey(), wakeMemo(m[0]!), null, t, [key()], [c.admin.publicKey.toBase58()]);
     expect(await status(w.add().mint, { cfg: three })).toBe("created");
     expect(await status(m[0]!, { cfg: three })).toBe("woken");
-  });
-  it("a wake whose transaction cannot be read yet blocks nothing, and is asked about again", async () => {
-    const m = await asleep(2);
-    for (const mint of m) c.log(logKey(), wakeMemo(mint), null, t, [c.admin.publicKey.toBase58()]);
-    const read = c.conn.getTransaction;
-    c.conn.getTransaction = (async () => { throw new Error("429"); }) as never;
-    const cfg = { ...three, globalPerHour: 2 };
-    expect(await status(w.add().mint, { cfg })).toBe("created");
-    c.conn.getTransaction = read;
-    t += 11_000;
-    expect(await status(w.add().mint, { cfg })).toBe("limited");
-  });
-  it("each signature is asked about once, at most 40 a read, newest first", async () => {
-    const m = await asleep(1);
-    const sigs = Array.from({ length: 100 }, (_, i) => c.log(logKey(), wakeMemo(m[0]!), null, t - (100 - i) * 1000));
-    c.log(logKey(), memoText({ pf: 1, op: "wake", f: key() })); // not a known feed: never asked
-    const spy = vi.spyOn(c.conn, "getTransaction"), ids = deps().ids;
-    const pass = async () => { await resolveWakes(c.conn, ids, c.admin.publicKey, t); return spy.mock.calls.length; };
-    await readFeedLog(c.conn, ids, 0, t);
-    expect(await pass()).toBe(40);
-    expect(spy.mock.calls[0]![0]).toBe(sigs[99]);
-    expect(await pass()).toBe(40);
-    await readFeedLog(c.conn, ids, 0, t);
-    expect(await pass()).toBe(80);
-    await readFeedLog(c.conn, ids, 0, t);
-    expect(await pass()).toBe(100);
-    await readFeedLog(c.conn, ids, 0, t);
-    expect(await pass()).toBe(100);
   });
   it("a feed another instance just woke is not woken again, and holds its place in the capacity", async () => {
     const m = await asleep(1);

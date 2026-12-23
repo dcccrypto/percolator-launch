@@ -6,7 +6,7 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { displaySymbol, pickUnitExp, QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
-import type { PoolFact, TokenFacts } from "./rules";
+import { counted, type PoolFact, type TokenFacts } from "./rules";
 
 export const FETCH_TIMEOUT_MS = 5_000;
 export const MAX_BYTES = 3_000_000;
@@ -33,8 +33,8 @@ function jupKey(): string | undefined {
 const jup = (): { base: string; init?: RequestInit } => { const k = jupKey(); return k ? { base: "https://api.jup.ag", init: { headers: { "x-api-key": k } } } : { base: "https://lite-api.jup.ag" }; };
 const DEXSCREENER = "https://api.dexscreener.com/token-pairs/v1/solana/";
 const DEFAULT_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
-/** pools per token checked on chain (deepest first) */
-const POOLS_CHECKED = 8;
+/** pools per token checked on chain: every one DexScreener lists (it stops at 30), those with the most real money first. What is no pool of ours is thrown out AFTER the check */
+const POOLS_CHECKED = 30;
 
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
@@ -154,7 +154,7 @@ function dexPairs(mint: string, f: Fetch): Promise<Candidate[]> {
       const priceUsd = flipped ? (priceBase && native ? priceBase / native : null) : priceBase;
       if (!liquidityUsd || liquidityUsd <= 0 || !priceUsd || !quoteUsd) return [];
       return [{ pool: p.pairAddress as string, quote, liquidityUsd, priceUsd, quoteSideUsd: (finite(flipped ? liq.base : liq.quote) ?? 0) * quoteUsd, createdAtMs: finite(p.pairCreatedAt) }];
-    }).sort((a, b) => b.liquidityUsd - a.liquidityUsd).slice(0, POOLS_CHECKED);
+    }).sort((a, b) => counted(b) - counted(a)).slice(0, POOLS_CHECKED);
   }, CACHE_MS, STALE_MS);
 }
 
@@ -197,18 +197,23 @@ export function poolDex(a: Account | null, mint: string, quoteMint: string): Dex
 
 /** the symbol as a feed event may carry it */
 export const feedSymbol = (symbol: string, mint: string): string => symbol.normalize("NFKC").replace(/[^A-Za-z0-9]/g, "").slice(0, 12) || mint.slice(0, 4);
-/** Cyrillic and Greek letters that read like Latin ones */
+/** letters that read like Latin ones: Cyrillic, Greek, small capitals and strokes (NFKC leaves those), Cherokee, Lisu. Capitals only where the script has both cases */
 const LOOKALIKE = new Map<string, string>(Object.entries({
-  A: "\u0410\u0430\u0391\u03b1", B: "\u0412\u0432\u0392\u03b2", C: "\u0421\u0441\u03f9\u03f2", D: "\u0500\u0501", E: "\u0415\u0435\u0395\u03b5", H: "\u041d\u043d\u0397", I: "\u0406\u0456\u04c0\u0399\u03b9", J: "\u0408\u0458",
-  K: "\u041a\u043a\u039a\u03ba", M: "\u041c\u043c\u039c", N: "\u039d", O: "\u041e\u043e\u039f\u03bf", P: "\u0420\u0440\u03a1\u03c1", Q: "\u051a\u051b", S: "\u0405\u0455", T: "\u0422\u0442\u03a4\u03c4", U: "\u03c5",
-  V: "\u03bd\u0474\u0475", W: "\u051c\u051d", X: "\u0425\u0445\u03a7\u03c7", Y: "\u0423\u0443\u03a5\u04ae\u04af", Z: "\u0396",
+  A: "\u0410\u0391\u1d00\u13aa\ua4ee", B: "\u0412\u0392\u0299\u13f4\ua4d0", C: "\u0421\u03f9\u1d04\u13df\ua4da", D: "\u0500\u1d05\u0110\u13a0\ua4d3", E: "\u0415\u0395\u1d07\u13ac\ua4f0", F: "\ua730\ua4dd", G: "\u0262\u13c0\ua4d6",
+  H: "\u041d\u0397\u029c\u0126\u13bb\ua4e7", I: "\u0406\u04c0\u0399\u026a\u0131\ua4f2", J: "\u0408\u1d0a\u13ab\ua4d9", K: "\u041a\u039a\u1d0b\u13e6\ua4d7", L: "\u029f\u0141\u13de\ua4e1", M: "\u041c\u039c\u1d0d\u13b7\ua4df",
+  N: "\u039d\u0274\ua4e0", O: "\u041e\u039f\u1d0f\u00d8\ua4f3", P: "\u0420\u03a1\u1d18\u13e2\ua4d1", Q: "\u051a", R: "\u0280\u13a1\ua4e3", S: "\u0405\ua731\u13da\ua4e2", T: "\u0422\u03a4\u1d1b\u0166\u13a2\ua4d4", U: "\u03c5\u1d1c\ua4f4",
+  V: "\u03bd\u0474\u1d20\u13d9\ua4e6", W: "\u051c\u1d21\u13b3\ua4ea", X: "\u0425\u03a7\ua4eb", Y: "\u0423\u03a5\u04ae\u028f\u13a9\ua4ec", Z: "\u0396\u1d22\u13c3\ua4dc",
 }).flatMap(([latin, like]) => [...like].map((c): [string, string] => [c, latin])));
+/** by the letter itself first: the capital of a small Greek nu or upsilon reads like another letter than the small one */
+const latin = (c: string): string | undefined => LOOKALIKE.get(c) ?? LOOKALIKE.get(c.toUpperCase());
 /** a symbol as it reads: compatibility forms and accents folded, look-alike letters turned Latin */
-const reads = (symbol: string): string => [...symbol.normalize("NFKC")].map((c) => LOOKALIKE.get(c) ?? LOOKALIKE.get(c.normalize("NFD")[0]!) ?? c.normalize("NFD").replace(/\p{M}/gu, "")).join("");
-/** what a token is seen as: its symbol, and the name of one unit of its market ("1MBONK") */
+const reads = (symbol: string): string => [...symbol.normalize("NFKC")].map((c) => latin(c) ?? latin(c.normalize("NFD")[0]!) ?? c.normalize("NFD").replace(/\p{M}/gu, "")).join("");
+/** digits written for letters, and the small L that looks like a capital i */
+const DIGITS: Record<string, string> = { 0: "O", 1: "I", l: "I", 3: "E", 5: "S" };
+/** what a token is seen as: its symbol and the name of one unit of its market ("1MBONK"), each also with its digits read as letters ("B0NK") */
 const names = (symbol: string, mint: string, price: number | null): string[] => {
-  const key = feedSymbol(reads(symbol), mint).toUpperCase(), unit = price && price > 0 ? pickUnitExp(price) : null;
-  return unit === null ? [key] : [...new Set([key, displaySymbol(key, unit).toUpperCase()])];
+  const key = feedSymbol(reads(symbol), mint), unit = price && price > 0 ? pickUnitExp(price) : null;
+  return [...new Set((unit === null ? [key] : [key, displaySymbol(key, unit)]).flatMap((k) => [k, k.replace(/[01l35]/g, (c) => DIGITS[c]!)]).map((k) => k.toUpperCase()))];
 };
 
 /** an UNVERIFIED token wearing a verified token's name (a verified one is the original) */

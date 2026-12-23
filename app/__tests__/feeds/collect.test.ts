@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { collectFacts, decodeMint, MAX_BYTES, poolDex, resetCollectCache, UpstreamError } from "@/lib/feeds/collect";
 import { searchTokens } from "@/lib/feeds/tokens";
-import { RULES } from "@/lib/feeds/rules";
+import { judge, RULES } from "@/lib/feeds/rules";
 import { QUOTES, SOL_MINT, USDC_MINT } from "@/lib/feeds/user-policy";
 import { World, NOW, key, mintData, poolData, programOf } from "./world";
 
@@ -120,12 +120,28 @@ describe("busy services", () => {
   });
 });
 
+describe("which pools are looked at", () => {
+  const real = { liq: 3_000_000 };
+  it.each([
+    ["8 pools filled with the token alone", 8, { liq: 9_000_000, quoteUsd: 1 }],
+    ["29 pools filled with the token alone", 29, { liq: 9_000_000, quoteUsd: 1 }],
+    ["8 deeper pools of a dex we do not read", 8, { liq: 9_000_000, account: { owner: key(), data: Buffer.alloc(700) } }],
+  ])("%s do not hide the real one", async (_n, n, junk) => {
+    const { mint, pools } = w.add({ pools: [...Array.from({ length: n }, () => junk), real] });
+    const [facts] = await collectFacts([mint], w.fetch);
+    const v = judge(facts!, RULES.devnet, NOW);
+    expect(v).toMatchObject({ status: "ok", liquidityUsd: 3_000_000 });
+    expect(v.pools.map((p) => p.pool)).toEqual([pools.at(-1)]);
+  });
+});
+
 describe("copied names", () => {
   it("look-alike letters and a market's unit prefix are flagged copycat", async () => {
     const real = w.add({ symbol: "BONK", price: 0.00001 });
     const fake = (symbol: string, price = 0.00001) => w.add({ symbol, price, verified: false }).mint;
     const copies = [fake("\u0412ONK"), fake("B\u039fN\u039a"), fake("b\u043enk"), fake("B\u00d3NK"), fake("BONK\u200b"), fake("1MBONK", 10), fake("1\u041cBONK", 10)];
-    const honest = [fake("BONKX"), fake("1000BONK", 10), real.mint];
+    copies.push(fake("B0NK"), fake("b0nk"), fake("\u0299\u1d0f\u0274\u1d0b"), fake("\u13f4ONK"), fake("\ua4d0\ua4f3\ua4e0\ua4d7"), fake("1MB0NK", 10));
+    const honest = [fake("BONKX"), fake("BANK"), fake("\u041f\u0423\u0422\u0418\u041d"), fake("1000BONK", 10), real.mint];
     const facts = await collectFacts([...copies, ...honest], w.fetch);
     expect(facts.map((f) => f.copycat)).toEqual([...copies.map(() => true), ...honest.map(() => false)]);
   });
