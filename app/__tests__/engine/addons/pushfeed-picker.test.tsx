@@ -105,7 +105,8 @@ describe("token picker", () => {
     cleanup();
     const q = await panel(); fireEvent.click(q.getByTestId(`token-pick-${good}`)); await tick(100);
     api.mockImplementation(async (url: string) => new Response("{}", { status: 503 }));
-    await tick(290_000); expect(q.getByTestId("launcher-token-steps").getAttribute("data-phase")).toBe("catching-up");
+    for (let i = 0; i < 40; i++) { await tick(1_000); expect(q.getByTestId("launcher-token-steps").getAttribute("data-phase")).toBe("catching-up"); } // it does not fall back in between
+    await tick(250_000); expect(q.getByTestId("launcher-token-steps").getAttribute("data-phase")).toBe("catching-up");
     await tick(12_000); expect(q.getByTestId("launcher-token-steps").getAttribute("data-phase")).toBe("live");
     api.mockImplementation(answers);
   });
