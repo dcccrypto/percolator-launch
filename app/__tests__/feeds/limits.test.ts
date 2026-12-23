@@ -105,6 +105,18 @@ describe("an RPC node that leaves out a part of the past", () => {
     for (let i = 0; i < 5; i++) { t += 11_000; await list(fresh); }
     expect((await list(fresh)).sort()).toEqual([...m].sort());
   });
+  it("a log full of junk and a feed no memo explains: one request reads at most 100 pages, and the list comes after a few", async () => {
+    const m = await three(), odd = Keypair.generate().publicKey.toBase58(), copy = Buffer.from(c.accounts.get(feedOf(m[0]!))!.data);
+    copy.fill(9, 72, 104); c.accounts.set(odd, { owner: c.program, data: copy, lamports: 1 });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const real = c.sigs.slice(), page = Array.from({ length: 1_000 }, (_, i) => ({ ...real[0]!, signature: `j${i}`, memo: null })), fresh = await instance();
+    let at = 0, calls = 0; const PAGES = 45; // a whole reading is 46 calls
+    c.conn.getSignaturesForAddress = (async (_a: unknown, o: { before?: string; until?: string }) => { calls++; if (o.until) return []; at = o.before ? at + 1 : 1; return at <= PAGES ? page : real; }) as never;
+    let n = 0;
+    for (; n < 6 && !fresh.log.feedLogComplete(ids()); n++) { calls = 0; await list(fresh); expect(calls).toBeLessThanOrEqual(100); t += 11_000; }
+    expect(n).toBeLessThanOrEqual(3);
+    expect((await list(fresh)).sort()).toEqual([...m].sort());
+  });
   it("the limits hold on a server whose reads of the log are always short", async () => {
     const cfg = rules({ globalPerHour: 3 });
     for (let i = 0; i < 3; i++) expect(await status(one, w.add().mint, cfg)).toBe("created");

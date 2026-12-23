@@ -51,14 +51,13 @@ const stateOf = (ids: Ids): State => {
 };
 
 /** new memos into `s.found`. Every page read is recorded before the next call, so a pass that fails loses nothing. */
-async function readLog(conn: Conn, ids: Ids, s: State, now: number): Promise<void> {
+async function readLog(conn: Conn, ids: Ids, s: State, now: number, budget: { pages: number }): Promise<void> {
   const log = deriveFeedLog(ids.program, ids.set);
-  let pages = MAX_PAGES;
   for (const gap of [{ until: s.cursor }, ...s.gaps] as Gap[]) { // the new end of the log first, then what an earlier pass left
     const top = gap.before === undefined;
     let cursored = false;
-    while (pages > 0) {
-      pages--;
+    while (budget.pages > 0) {
+      budget.pages--;
       const got = await conn.getSignaturesForAddress(log, { limit: PAGE, ...(gap.before ? { before: gap.before } : {}), ...(gap.until ? { until: gap.until } : {}) }, "confirmed");
       for (const sig of got) {
         const at = sig.blockTime ?? Math.floor(now / 1000);
@@ -86,11 +85,12 @@ export async function feedAccounts(conn: Pick<Connection, "getProgramAccounts">,
 }
 
 async function refresh(conn: Conn, ids: Ids, s: State, now: number): Promise<void> {
-  while (await pass(conn, ids, s, now)); // each time round is one more of a limited number of rereads
+  const budget = { pages: MAX_PAGES }; // for all rereads together, so a log full of junk does not make one request read it four times
+  while ((await pass(conn, ids, s, now, budget)) && budget.pages > 0); // each time round is one of a limited number of rereads
 }
 /** the log and the accounts, once. True = the log must be read again from its start now */
-async function pass(conn: Conn, ids: Ids, s: State, now: number): Promise<boolean> {
-  await readLog(conn, ids, s, now);
+async function pass(conn: Conn, ids: Ids, s: State, now: number, budget: { pages: number }): Promise<boolean> {
+  await readLog(conn, ids, s, now, budget);
   // Anyone can write to the log, only the admin can make a feed: the accounts decide, however many memos there are. All feeds of the set in one read when a memo names
   // something new (junk costs one read a pass, and nothing it says is kept), while the list is not complete, and once a minute; else the known ones again, so a feed
   // that was closed or whose policy changed leaves the list.
