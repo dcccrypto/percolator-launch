@@ -54,10 +54,12 @@ export class World {
     const url = new URL(String(input));
     this.requests.push({ url: url.toString(), body: init?.body as string | undefined, headers: init?.headers });
     const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
+    const row = (t: Record<string, unknown>) => ({ ...t, usdPrice: this.prices[t.id as string]?.usdPrice });
     if (url.pathname === "/tokens/v2/search") {
       const q = url.searchParams.get("query")!.toLowerCase();
-      return json(this.tokens.filter((t) => t.id === url.searchParams.get("query") || String(t.symbol).toLowerCase().includes(q)));
+      return json(this.tokens.filter((t) => t.id === url.searchParams.get("query") || String(t.symbol).toLowerCase().includes(q)).map(row));
     }
+    if (url.pathname === "/tokens/v2/tag") return json([...this.tokens.filter((t) => t.isVerified).map(row), { id: SOL_MINT, symbol: "SOL", isVerified: true }]);
     if (url.pathname === "/price/v3") return json(Object.fromEntries(url.searchParams.get("ids")!.split(",").flatMap((m) => (this.prices[m] ? [[m, this.prices[m]]] : []))));
     if (url.host === "api.dexscreener.com") return json(this.pairs.get(url.pathname.split("/").pop()!) ?? []);
     const [keys, cfg] = (JSON.parse(init!.body as string) as { params: [string[], { dataSlice: { length: number } }] }).params;

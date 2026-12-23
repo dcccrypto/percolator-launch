@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { collectFacts, decodeMint, MAX_BYTES, poolDex, resetCollectCache, UpstreamError } from "@/lib/feeds/collect";
 import { searchTokens } from "@/lib/feeds/tokens";
 import { RULES } from "@/lib/feeds/rules";
@@ -94,5 +94,28 @@ describe("token search", () => {
     expect(r!.check.status).toBe("refused");
     for (let i = 0; i < 12; i++) w.add({ symbol: `MANY${i}` });
     expect(await searchTokens("many", RULES.devnet, w.fetch, NOW)).toHaveLength(10);
+  });
+});
+
+describe("busy services", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  it("a search asks Jupiter once, plus one verified list an hour, however many unverified tokens it finds", async () => {
+    for (let i = 0; i < 8; i++) w.add({ symbol: `DOG${i}`, verified: false });
+    w.add({ symbol: "DOG3" });
+    const res = await searchTokens("dog", RULES.devnet, w.fetch, NOW);
+    expect(res.filter((t) => t.check.flags.includes("copycat")).map((t) => t.symbol)).toEqual(["DOG3"]);
+    expect(w.requests.filter((r) => r.url.includes("jup.ag")).map((r) => new URL(r.url).pathname).sort()).toEqual(["/tokens/v2/search", "/tokens/v2/tag"]);
+  });
+  it("answers with the last good facts for 2 minutes when a service refuses, then says it cannot check", async () => {
+    vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true, advanceTimeDelta: 200 });
+    const { mint } = w.add();
+    let down = false;
+    const f: typeof fetch = async (u, i) => (down && String(u).includes("jup.ag") ? new Response("busy", { status: 500 }) : w.fetch(u, i));
+    const [first] = await collectFacts([mint], f);
+    down = true;
+    vi.setSystemTime(NOW + 100_000);
+    expect((await collectFacts([mint], f))[0]).toEqual(first);
+    vi.setSystemTime(NOW + 125_000);
+    await expect(collectFacts([mint], f)).rejects.toThrow(UpstreamError);
   });
 });

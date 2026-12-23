@@ -1,16 +1,22 @@
 /**
  * Facts about a token, READ ONLY: Jupiter (search, price), DexScreener (pool list, liquidity) and the MAINNET RPC. The web APIs never decide what a pool is:
  * a pool counts only if its account is owned by a supported dex program and holds both mints at that program's offsets. Outside services receive the mint or
- * the search text and nothing about the user. Every fetch has a 5 s timeout and a size bound; answers are cached 30 s, failures are not cached.
+ * the search text and nothing about the user. Every fetch has a timeout and a size bound; answers are cached 30 s; when a service then fails, its last answer is
+ * used for up to 2 min. One Jupiter call per search: its rows carry the price, and copied names are found in one list of all verified tokens, read once an hour.
  */
 import { PublicKey } from "@solana/web3.js";
-import { QUOTES, SOL_MINT, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
+import { QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
 import type { PoolFact, TokenFacts } from "./rules";
 
 export const FETCH_TIMEOUT_MS = 5_000;
 export const MAX_BYTES = 3_000_000;
-const RETRY_429_MS = 1_200;
+const RETRY_429_MS = [1_200, 2_500];
 export const CACHE_MS = 30_000;
+/** a failed refresh answers with the last good value up to this age */
+export const STALE_MS = 120_000;
+/** the verified list: about 5 MB for 4,000 tokens, of which only mint and symbol are kept */
+export const VERIFIED_MS = 3_600_000;
+const VERIFIED_STALE_MS = 24 * 3_600_000, VERIFIED_BYTES = 20_000_000, VERIFIED_TIMEOUT_MS = 10_000;
 const CACHE_MAX = 500;
 /** keyless Jupiter allows about a request a second for the whole server; with JUPITER_API_KEY (server only) the keyed host is used */
 const jup = (): { base: string; init?: RequestInit } => { const k = process.env.JUPITER_API_KEY?.trim(); return k ? { base: "https://api.jup.ag", init: { headers: { "x-api-key": k } } } : { base: "https://lite-api.jup.ag" }; };
@@ -38,26 +44,35 @@ export type Fetch = typeof fetch;
 /** an outside service did not answer usefully: "cannot check now", never a refusal */
 export class UpstreamError extends Error {}
 
-const cache = new Map<string, { at: number; value: Promise<unknown> }>();
+interface Entry { at: number; value: Promise<unknown>; good?: { at: number; value: unknown } }
+const cache = new Map<string, Entry>();
 export function resetCollectCache(): void { cache.clear(); }
-function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
+function cached<T>(key: string, load: () => Promise<T>, ttl = CACHE_MS, stale = 0): Promise<T> {
   const hit = cache.get(key), now = Date.now();
-  if (hit && now - hit.at < CACHE_MS) return hit.value as Promise<T>;
-  const value = load();
+  if (hit && now - hit.at < ttl) return hit.value as Promise<T>;
+  const good = hit?.good, entry: Entry = { at: now, value: Promise.resolve(), good };
+  const value = load().then(
+    (v) => { entry.good = { at: now, value: v }; return v; },
+    (e) => {
+      if (cache.get(key) === entry) { if (good && now - good.at < stale) entry.at = 0; else cache.delete(key); } // ask again next time
+      if (good && now - good.at < stale && e instanceof UpstreamError) return good.value as T;
+      throw e;
+    });
+  entry.value = value;
+  value.catch(() => {});
   cache.delete(key);
-  cache.set(key, { at: now, value });
+  cache.set(key, entry);
   if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
-  value.catch(() => { if (cache.get(key)?.value === value) cache.delete(key); });
   return value;
 }
 
 /** bounded JSON over fetch. The thrown message names only the host: an RPC url may carry a key. */
-async function getJson(url: string, f: Fetch, init?: RequestInit): Promise<unknown> {
+async function getJson(url: string, f: Fetch, init?: RequestInit, maxBytes = MAX_BYTES, timeoutMs = FETCH_TIMEOUT_MS): Promise<unknown> {
   const host = new URL(url).host;
   try {
-    const once = () => f(url, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), cache: "no-store" });
+    const once = () => f(url, { ...init, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
     let res = await once();
-    if (res.status === 429) { await new Promise((r) => setTimeout(r, RETRY_429_MS)); res = await once(); } // the keyless services allow about a request a second
+    for (const ms of RETRY_429_MS) { if (res.status !== 429) break; await new Promise((r) => setTimeout(r, ms)); res = await once(); } // the keyless services allow about a request a second
     if (!res.ok) throw new Error(`status ${res.status}`);
     const reader = res.body?.getReader();
     if (!reader) throw new Error("no body");
@@ -67,7 +82,7 @@ async function getJson(url: string, f: Fetch, init?: RequestInit): Promise<unkno
       const { done, value } = await reader.read();
       if (done) break;
       size += value.length;
-      if (size > MAX_BYTES) { void reader.cancel(); throw new Error("answer too large"); }
+      if (size > maxBytes) { void reader.cancel(); throw new Error("answer too large"); }
       parts.push(value);
     }
     return JSON.parse(Buffer.concat(parts).toString("utf8"));
@@ -76,7 +91,7 @@ async function getJson(url: string, f: Fetch, init?: RequestInit): Promise<unkno
   }
 }
 
-export interface JupToken { id: string; symbol: string; name: string; icon: string | null; decimals: number; holderCount: number | null; isVerified: boolean; firstPoolMs: number | null }
+export interface JupToken { id: string; symbol: string; name: string; icon: string | null; decimals: number; holderCount: number | null; isVerified: boolean; firstPoolMs: number | null; usdPrice: number | null }
 const isKey = (s: unknown): s is string => { try { return typeof s === "string" && new PublicKey(s).toBase58() === s; } catch { return false; } };
 export const isMint = isKey;
 const finite = (v: unknown): number | null => { const n = typeof v === "string" ? Number(v) : v; return typeof n === "number" && Number.isFinite(n) ? n : null; };
@@ -88,24 +103,28 @@ export function jupSearch(query: string, f: Fetch = fetch): Promise<JupToken[]> 
     if (!Array.isArray(raw)) throw new UpstreamError("jupiter: unexpected answer");
     return raw.map(obj).filter((t) => isKey(t.id)).map((t) => {
       const born = Date.parse(String(obj(t.firstPool).createdAt ?? ""));
+      const price = finite(t.usdPrice);
       const icon = typeof t.icon === "string" && t.icon.startsWith("https://") && t.icon.length <= 512 ? t.icon : null;
       return {
         id: t.id as string, symbol: String(t.symbol ?? "").slice(0, 32), name: String(t.name ?? "").slice(0, 80), icon,
-        decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null,
+        decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null,
       };
     });
-  });
+  }, CACHE_MS, STALE_MS);
 }
 
-function jupPrices(mints: string[], f: Fetch): Promise<Record<string, number>> {
-  const ids = [...new Set([...mints, SOL_MINT])].sort().join(",");
-  return cached(`price:${ids}`, async () => {
-    const raw = obj(await getJson(`${jup().base}/price/v3?ids=${ids}`, f, jup().init));
-    return Object.fromEntries(Object.entries(raw).flatMap(([m, v]) => { const p = finite(obj(v).usdPrice); return p && p > 0 ? [[m, p]] : []; }));
-  });
+/** symbol (as a feed would carry it, upper case) -> the verified mints that use it */
+function verifiedSymbols(f: Fetch): Promise<Map<string, string[]>> {
+  return cached("verified", async () => {
+    const raw = await getJson(`${jup().base}/tokens/v2/tag?query=verified`, f, jup().init, VERIFIED_BYTES, VERIFIED_TIMEOUT_MS);
+    if (!Array.isArray(raw) || !raw.length) throw new UpstreamError("jupiter: unexpected answer");
+    const out = new Map<string, string[]>();
+    for (const t of raw.map(obj)) if (isKey(t.id)) { const k = symbolKey(String(t.symbol ?? ""), t.id); out.set(k, [...(out.get(k) ?? []), t.id]); }
+    return out;
+  }, VERIFIED_MS, VERIFIED_STALE_MS);
 }
 
-interface Candidate { pool: string; quote: QuoteCode; liquidityUsd: number; priceUsd: number; quoteAmount: number; createdAtMs: number | null }
+interface Candidate { pool: string; quote: QuoteCode; liquidityUsd: number; priceUsd: number; quoteSideUsd: number; createdAtMs: number | null }
 const quoteOf = (mint: string): QuoteCode | undefined => (Object.keys(QUOTES) as QuoteCode[]).find((q) => QUOTES[q].mint === mint);
 
 function dexPairs(mint: string, f: Fetch): Promise<Candidate[]> {
@@ -119,11 +138,13 @@ function dexPairs(mint: string, f: Fetch): Promise<Candidate[]> {
       const quote = quoteOf(String(flipped ? base : quoteAddr));
       if (!quote || (!flipped && base !== mint) || !isKey(p.pairAddress) || p.pairAddress === SOL_USD_LEG.pool) return [];
       const liquidityUsd = finite(liq.usd), priceBase = finite(p.priceUsd), native = finite(p.priceNative);
+      // USD of one SOL / USDC / USDT, from the pair's own two prices
+      const quoteUsd = flipped ? priceBase : priceBase && native ? priceBase / native : null;
       const priceUsd = flipped ? (priceBase && native ? priceBase / native : null) : priceBase;
-      if (!liquidityUsd || liquidityUsd <= 0 || !priceUsd) return [];
-      return [{ pool: p.pairAddress as string, quote, liquidityUsd, priceUsd, quoteAmount: finite(flipped ? liq.base : liq.quote) ?? 0, createdAtMs: finite(p.pairCreatedAt) }];
+      if (!liquidityUsd || liquidityUsd <= 0 || !priceUsd || !quoteUsd) return [];
+      return [{ pool: p.pairAddress as string, quote, liquidityUsd, priceUsd, quoteSideUsd: (finite(flipped ? liq.base : liq.quote) ?? 0) * quoteUsd, createdAtMs: finite(p.pairCreatedAt) }];
     }).sort((a, b) => b.liquidityUsd - a.liquidityUsd).slice(0, POOLS_CHECKED);
-  });
+  }, CACHE_MS, STALE_MS);
 }
 
 export interface Account { owner: string; data: Buffer }
@@ -165,46 +186,34 @@ export function poolDex(a: Account | null, mint: string, quoteMint: string): Dex
 
 /** the symbol as a feed event may carry it */
 export const feedSymbol = (symbol: string, mint: string): string => symbol.normalize("NFKC").replace(/[^A-Za-z0-9]/g, "").slice(0, 12) || mint.slice(0, 4);
-const sameSymbol = (a: string, b: string, mint: string) => feedSymbol(a, mint).toUpperCase() === feedSymbol(b, mint).toUpperCase();
+const symbolKey = (symbol: string, mint: string): string => feedSymbol(symbol, mint).toUpperCase();
 
-/** an UNVERIFIED token wearing a verified token's symbol (a verified one is the original, and needs no extra lookup) */
-async function isCopycat(t: JupToken, seen: JupToken[], query: string, f: Fetch): Promise<boolean> {
-  if (t.isVerified) return false;
-  const clash = (list: JupToken[]) => list.some((o) => o.isVerified && o.id !== t.id && sameSymbol(o.symbol, t.symbol, t.id));
-  if (clash(seen)) return true;
-  const sym = feedSymbol(t.symbol, t.id);
-  if (sym.toUpperCase() === query.toUpperCase()) return false; // `seen` already is the search for this symbol
-  return clash(await jupSearch(sym, f));
-}
+/** an UNVERIFIED token wearing a verified token's symbol (a verified one is the original) */
+const isCopycat = async (t: JupToken, f: Fetch): Promise<boolean> => !t.isVerified && !!(await verifiedSymbols(f)).get(symbolKey(t.symbol, t.id))?.some((m) => m !== t.id);
 
 /**
- * Facts for several mints at once (one price call, one RPC batch). `known` = the Jupiter rows already searched for `query`; a mint missing from them is looked
+ * Facts for several mints at once (one RPC batch). `known` = the Jupiter rows already searched for; a mint missing from them is looked
  * up by itself. Throws UpstreamError when a service fails: a token is never judged on half the facts.
  */
-export async function collectFacts(mints: string[], f: Fetch = fetch, known: JupToken[] = [], query = "", partial = false): Promise<TokenFacts[]> {
+export async function collectFacts(mints: string[], f: Fetch = fetch, known: JupToken[] = [], partial = false): Promise<TokenFacts[]> {
   // `partial` (search only): one token whose own lookups fail is reported "could not be checked" instead of failing the whole list
   const unchecked = new Set<string>();
   const soft = <T>(mint: string, p: Promise<T>, fallback: T): Promise<T> => (partial ? p.catch((e) => { if (!(e instanceof UpstreamError)) throw e; unchecked.add(mint); return fallback; }) : p);
-  const [prices, rows] = await Promise.all([
-    jupPrices(mints, f),
-    Promise.all(mints.map(async (mint) => ({
-      mint,
-      jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupSearch(mint, f), [])).find((t) => t.id === mint),
-      pairs: await soft(mint, dexPairs(mint, f), []),
-    }))),
-  ]);
+  const rows = await Promise.all(mints.map(async (mint) => ({
+    mint,
+    jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupSearch(mint, f), [])).find((t) => t.id === mint),
+    pairs: await soft(mint, dexPairs(mint, f), []),
+  })));
   const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f);
-  const solUsd = prices[SOL_MINT];
-  if (!solUsd) throw new UpstreamError("jupiter: no SOL price");
   return Promise.all(rows.map(async ({ mint, jup, pairs }): Promise<TokenFacts> => {
     const pools = pairs.flatMap((c): PoolFact[] => {
       const dex = poolDex(accounts.get(c.pool) ?? null, mint, QUOTES[c.quote].mint);
-      return dex ? [{ dex, pool: c.pool, quote: c.quote, liquidityUsd: c.liquidityUsd, quoteSideUsd: c.quoteAmount * (c.quote === "SOL" ? solUsd : 1), priceUsd: c.priceUsd, createdAtMs: c.createdAtMs }] : [];
+      return dex ? [{ dex, pool: c.pool, quote: c.quote, liquidityUsd: c.liquidityUsd, quoteSideUsd: c.quoteSideUsd, priceUsd: c.priceUsd, createdAtMs: c.createdAtMs }] : [];
     });
     return {
       mint, symbol: jup?.symbol ?? "", name: jup?.name ?? "", icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
-      spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: prices[mint] ?? null, firstPoolMs: jup?.firstPoolMs ?? null,
-      verified: jup?.isVerified ?? false, copycat: jup ? await soft(mint, isCopycat(jup, known, query, f), false) : false,
+      spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: jup?.usdPrice ?? null, firstPoolMs: jup?.firstPoolMs ?? null,
+      verified: jup?.isVerified ?? false, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
       unchecked: unchecked.has(mint), // after the lookups above: properties are evaluated in order
     };
   }));

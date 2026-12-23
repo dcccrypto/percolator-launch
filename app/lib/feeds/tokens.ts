@@ -13,7 +13,7 @@ export async function searchTokens(q: string, cfg: RuleConfig, f: Fetch = fetch,
   const ranked = [...found].sort((a, b) => Number(b.isVerified) - Number(a.isVerified));
   const mints = isMint(query) ? [query] : ranked.slice(0, MAX_RESULTS).map((t: JupToken) => t.id);
   if (!mints.length) return [];
-  const facts = await collectFacts(mints, f, found, query, true);
+  const facts = await collectFacts(mints, f, found, true);
   return facts.map((t) => {
     const v = judge(t, cfg, now);
     return {
