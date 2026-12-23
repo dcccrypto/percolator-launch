@@ -43,7 +43,7 @@ async function act(page: Page, name: string, fn: (mark: { clicked: () => void; a
   const t0 = Date.now();
   const marks: Record<string, number> = {};
   let ok = true, note = "";
-  try { note = await fn({ clicked: () => { tClick = Date.now(); }, at: (l: string) => { marks[l] = Date.now() - t0; } }); } catch (e) { ok = false; note = String((e as Error).message ?? e).split("\n")[0].slice(0, 300); }
+  try { note = await fn({ clicked: () => { tClick = Date.now(); }, at: (l: string) => { marks[l] = Date.now() - t0; } }); } catch (e) { ok = false; note = String((e as Error).message ?? e).split("\n")[0].slice(0, 300); note += ` | status: ${(await page.getByTestId("lean-status").first().textContent({ timeout: 1500 }).catch(() => "none"))?.slice(0, 200)}`; }
   const t1 = Date.now();
   const c = cur; cur = null;
   const pts = promptTimes.slice(p0);
@@ -180,6 +180,8 @@ test("ux measure: one fresh wallet", async ({ browser, baseURL }) => {
     await go(`/trade/${tradeMarket}`);
     await page.getByTestId("lean-deposit-input").waitFor({ timeout: 120_000 });
     m.at("deposit input visible");
+    // the wallet reconnects after the page load: a press before that is refused with "Connect a wallet first" (twice seen as a silent no-op in runs); wait for the wallet balance
+    await expect(page.getByTestId("lean-wallet-balance")).not.toHaveText("…", { timeout: 60_000 });
     await page.getByTestId("lean-deposit-input").fill("500");
     await expect(page.getByTestId("lean-deposit-submit")).toBeEnabled({ timeout: 60_000 }); m.at("deposit button enabled");
     await page.getByTestId("lean-deposit-submit").click(); m.clicked();
