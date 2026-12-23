@@ -73,6 +73,14 @@ export function feedEventsInMemo(memo: string | null | undefined): (FeedEvent | 
 }
 export const memoText = (e: FeedEvent | WakeEvent): string => JSON.stringify(parseFeedEvent(e));
 
+/**
+ * The feed's own time limit: a pusher never posts a price further than this from the last on-chain price, per minute since that price was published. Core limits a market's
+ * mark per crank, and anyone can crank every slot, so without it a pumped pool reaches the mark as fast as somebody cranks. No limit when the last price is older than
+ * MOVE_LIMIT_RESET_SLOTS (a market on it is past its staleness limit: opens are refused until a new price lands).
+ */
+export const MAX_MOVE_PER_MIN_BPS = 1_000;
+export const MOVE_LIMIT_RESET_SLOTS = 1_500;
+
 /** the full source policy of a feed event (deterministic: same event, same bytes, same hash) */
 export function expandUserPolicy(e: FeedEvent) {
   parseFeedEvent(e);
@@ -81,7 +89,7 @@ export function expandUserPolicy(e: FeedEvent) {
     ...(quote === "SOL" ? { quote: { ...SOL_USD_LEG } } : {}),
   }));
   return {
-    class: "longtail" as const, feed: e.f, heartbeatSec: 8, market: `${e.s}-${e.m.slice(0, 8)}`, maxSpreadBps: 200, minSources: 2, moveBps: 40,
+    class: "longtail" as const, feed: e.f, heartbeatSec: 8, market: `${e.s}-${e.m.slice(0, 8)}`, maxMovePerMinBps: MAX_MOVE_PER_MIN_BPS, maxSpreadBps: 200, minSources: 2, moveBps: 40,
     sources: [...pools, { kind: "jupiter-v3" as const, mint: e.m, maxAgeSec: 15 }],
     token: { flags: [...e.g], mint: e.m, symbol: e.s, tier: e.t }, unitExp: e.u,
   };
