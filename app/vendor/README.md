@@ -1,7 +1,7 @@
 # app/vendor
 
-`percolator-lean-0.1.0-alpha.0-50bc617.tgz` (the package inside says version 0.1.0-beta.0; the file keeps the alpha.0 name used by the pack script) = `@percolator/lean` packed from the `lean/` directory of dcccrypto/percolator-sdk branch `devnet-track/sdk` @ `50bc617` (percolator-sdk#956). Built with `tsc -p tsconfig.build.json` of a `git archive 50bc617 lean` tree, then `pnpm pack`.
-sha256 `bffcc62d8f9865ed28a26651cb7e792b48c208cef2a851e5aa8e4465ebefe5a8`.
+`percolator-lean-0.1.0-alpha.0-db96eb7.tgz` (the package inside says version 0.1.0-beta.0; the file keeps the alpha.0 name used by the pack script) = `@percolator/lean` packed from the `lean/` directory of dcccrypto/percolator-sdk branch `devnet-track/sdk` @ `db96eb7` (percolator-sdk#956). Built with `tsc -p tsconfig.build.json` of a `git archive db96eb7 lean` tree, then `pnpm pack`.
+sha256 `084e686e57b4f2b731dc8f03dea68f935f3f1a1fcb5c6ce7556536d99f3ca02b`.
 
 Changes against 97809b3: a batch settled by someone else (vault op 9) shows what has arrived and what is owed, and is collected with a minimum (`planCollectSettled`, `planSweep`); `TicketRow.cancelable` / `returning`; a withdrawal is closable for nothing only where the program allows it.
 

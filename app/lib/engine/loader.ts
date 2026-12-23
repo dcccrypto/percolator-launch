@@ -9,6 +9,7 @@ import type { EngineAdapter } from "./types";
 import { RustLegacyAdapter } from "./rust";
 import { isStackManifest, leanManifestFromStack } from "./addons/deployment";
 import { assertConnectionCluster, assertManifestCluster, leanCluster } from "./cluster";
+import { assertCoreRules } from "./core-rules";
 import { assertAccountPin, assertDeploymentPin } from "./pin";
 
 export async function loadLeanDeploymentJson(): Promise<unknown> {
@@ -35,6 +36,7 @@ export async function createEngineAdapter(connection: Connection, manifest?: unk
   const [{ LeanAdapter }, { deploymentFromManifest }] = await Promise.all([import("./lean"), import("@percolator/lean")]);
   const raw = await rawLoading;
   assertManifestCluster(raw, cluster);
+  assertCoreRules(raw);
   await connectionChecked;
   const lean = leanManifestOf(raw);
   const deployment = deploymentFromManifest(lean);

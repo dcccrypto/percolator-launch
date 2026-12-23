@@ -16,6 +16,11 @@ export function parseAppCoreRules(v: string | undefined): CoreRules {
 
 // the literal process.env.NEXT_PUBLIC_… read is what Next inlines into the browser bundle
 export const coreRules = (): CoreRules => parseAppCoreRules(process.env.NEXT_PUBLIC_LEAN_CORE_RULES);
+/** a manifest that names its rules must name the ones this build was made for: otherwise every early refusal and every liquidation figure on screen would be the wrong program's */
+export function assertCoreRules(manifest: unknown, rules: CoreRules = coreRules()): void {
+  const m = (manifest as { coreRules?: unknown } | null)?.coreRules;
+  if (m !== undefined && m !== rules) throw new Error(`The deployment manifest says coreRules ${JSON.stringify(m)}, this build was made for "${rules}" (NEXT_PUBLIC_LEAN_CORE_RULES)`);
+}
 export const isPortfolioRules = (rules: CoreRules = coreRules()): boolean => rules === "portfolio-v1";
 
 /** portfolio-v1: the Core refuses a deposit on a vault receipt that has a queued exit (error 515); these are said before anything is signed */

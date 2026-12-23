@@ -71,8 +71,11 @@ export async function earnLaunchBatchFlow(d: AddonFlowDeps, v0: TrancheView) {
   const c = earnCtx(d.ctx, v), payer = d.wallet.publicKey;
   // a withdrawal left over from a closed batch has to be moved up first, or the program refuses the next batch
   const left = v.cfg.batchActive === 0n ? await readUnplacedTickets(d.ctx.conn, earnProgram(d.ctx), v) : [];
-  if (left.length > MOVE_WITH_START) {
-    await runPlan(d, "Moving earlier withdrawals on…", async () => asPlan("earn move on", planMaterialize(c, { payer, tickets: left.slice(0, MOVE_PER_TX) })));
+  // an owner who gave their share account away gets a new one for the shares that come back: a bigger transaction, so it goes on its own
+  const remade = left.filter((x) => x.back?.make === "fresh");
+  if (left.length > MOVE_WITH_START || remade.length > 0) {
+    const tickets = remade.length > 0 ? remade.slice(0, 2) : left.slice(0, MOVE_PER_TX), shareRent = remade.length > 0 ? await rentFor(d.ctx.conn, 165) : undefined;
+    await runPlan(d, "Moving earlier withdrawals on…", async () => asPlan("earn move on", planMaterialize(c, { payer, tickets, shareRent })));
     throw new Error("Earlier withdrawals were moved on. Press Start withdrawal batch again.");
   }
   if (!v.launch.windowOpen) throw new Error(`The next batch can start in about ${slotsToText(v.launch.opensInSlots)}.`);

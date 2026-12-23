@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Keypair } from "@solana/web3.js";
 import { deploymentFromManifest } from "@percolator/lean";
-import { parseAppCoreRules, vaultDepositBlocked, VAULT_DEPOSIT_QUEUED } from "@/lib/engine/core-rules";
+import { assertCoreRules, parseAppCoreRules, vaultDepositBlocked, VAULT_DEPOSIT_QUEUED } from "@/lib/engine/core-rules";
 import { LeanAdapter } from "@/lib/engine/lean";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
 import { FixtureConnection, loadFixture } from "./helpers/fixture-connection";
@@ -22,6 +22,11 @@ describe("core rules", () => {
     expect(parseAppCoreRules("")).toBe("leg-v1");
     expect(parseAppCoreRules("portfolio-v1")).toBe("portfolio-v1");
     expect(() => parseAppCoreRules("portfolio")).toThrow(/must be/);
+  });
+  it("a manifest that names other rules than the build stops the app; one that names none is taken as it is", () => {
+    for (const [m, build, ok] of [[{ coreRules: "portfolio-v1" }, "portfolio-v1", true], [{ coreRules: "portfolio-v1" }, "", false], [{ coreRules: "leg-v1" }, "portfolio-v1", false], [{ coreRules: "leg-v1" }, "", true], [{}, "portfolio-v1", true]] as const) {
+      vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", build); const f = () => assertCoreRules(m); if (ok) expect(f).not.toThrow(); else expect(f).toThrow(/manifest says coreRules/);
+    }
   });
   it("leg-v1 words are the ones it always used", async () => {
     const c = await copyFor("leg-v1");

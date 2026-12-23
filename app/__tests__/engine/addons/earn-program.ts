@@ -2,7 +2,7 @@
  * The Earn program's own accept / refuse rules on the in-memory chain (EarnTranche v8, companions/earn-tranche EarnTranche.lean: handleCompleteExit, handleClaimSettled, handleSweep,
  * handleMaterialize, handleCancelExit, CloseBatch / checkPvState, creditCash), so that a flow which the real program would refuse fails in the tests too. Money moves between the fake token accounts.
  */
-import { PublicKey } from "@solana/web3.js";
+import { PublicKey, SystemProgram } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { companions } from "@percolator/lean";
 import { ata, Chain, earnWorld, k, ticketAcct, tokenAcct, u64, type EarnOpts } from "./m5c-chain";
@@ -30,8 +30,10 @@ function step(chain: Chain, program: PublicKey, ix: Ix) {
   const key = (i: number) => ix.keys[i].pubkey, acct = (i: number) => chain.accts.get(key(i).toBase58());
   const need = (ok: boolean, code: number) => { if (!ok) throw refusal(program, code); };
   const u = (b: Buffer, at: number) => b.readBigUInt64LE(at);
-  if (!ix.programId.equals(program)) { // only "create the token account if it is missing"
-    if (ix.data[0] === 1 && !acct(1)) chain.put(key(1), TOKEN_PROGRAM_ID, tokenAcct(key(3), key(2), 0n));
+  if (ix.programId.equals(SystemProgram.programId)) { if (acct(1)) throw refusal(ix.programId, 0); chain.put(key(1), TOKEN_PROGRAM_ID, Buffer.alloc(165)); return; } // createAccount
+  if (ix.programId.equals(TOKEN_PROGRAM_ID)) { if (ix.data[0] === 18) chain.put(key(0), TOKEN_PROGRAM_ID, tokenAcct(key(1), new PublicKey(ix.data.subarray(1, 33)), 0n)); return; } // InitializeAccount3
+  if (!ix.programId.equals(program)) { // "create the token account if it is missing": refused when it is there and belongs to somebody else
+    if (ix.data[0] === 1) { const a = acct(1); if (!a) chain.put(key(1), TOKEN_PROGRAM_ID, tokenAcct(key(3), key(2), 0n)); else if (!key(2).equals(new PublicKey(a.data.subarray(32, 64)))) throw refusal(ix.programId, 0); }
     return;
   }
   const cfgKey = key(0), cfg = acct(0)!.data, g = (at: number) => u(cfg, at), set = (at: number, v: bigint) => u64(cfg, at, v);
@@ -103,7 +105,7 @@ function step(chain: Chain, program: PublicKey, ix: Ix) {
     }
     case 11: {
       const tk = acct(1)!.data; need(tk[5] === 0 && launched(tk), 1101); materialize(tk);
-      const back = u(tk, 120); if (back > 0n) { need(!!acct(4), 1013); pay(null, acct(4)!.data, back); u64(tk, 120, 0n); }
+      const back = u(tk, 120); if (back > 0n) { const to = ix.keys.length > 4 ? acct(4) : undefined; need(!!to && to.data[108] === 1 && tk.subarray(40, 72).equals(to.data.subarray(32, 64)), 1013); pay(null, acct(4)!.data, back); u64(tk, 120, 0n); }
       if (u(tk, 104) === 0n && g(C.extActive) === 0n) close(1);
       return;
     }

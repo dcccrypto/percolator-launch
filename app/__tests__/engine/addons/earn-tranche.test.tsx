@@ -411,5 +411,20 @@ describe("Earn after the upgrade (program v8)", () => {
       expect(ops(sent[0] as Sent, w)).toEqual([11, 11, 11]);
       expect(fits(sent[0] as Sent)).toBe(true);
     });
+    it("an owner who gave their share account to another key cannot stop the batch: they get a new account for the shares that come back", async () => {
+      const w = leftover(3), sent: never[] = [], t = [...w.chain.accts.values()].filter((a) => a.owner.equals(w.program) && a.data.length === 128).map((a) => new PublicKey(a.data.subarray(40, 72)));
+      for (const o of t) w.chain.put(ata(w.jMint, o), TOKEN_PROGRAM_ID, tokenAcct(w.jMint, k(), 7n)); // all three given away
+      for (let i = 0; i < 2; i++) await expect(earnLaunchBatchFlow(deps(mkCtx(w), sent), await view(w))).rejects.toThrow(/Press Start withdrawal batch again/);
+      await earnLaunchBatchFlow(deps(mkCtx(w), sent), await view(w));
+      expect(sent.map((s) => ops(s, w))).toEqual([[11, 11], [11], [2, 6]]); expect(sent.map((s) => (s as Sent & { signers: Keypair[] }).signers.length)).toEqual([2, 1, 0]);
+      for (const s of sent) expect(fits(s)).toBe(true);
+      for (const o of t) expect((await w.chain.getTokenAccountsByOwner(o, { mint: w.jMint })).value.map((a) => a.account.data.readBigUInt64LE(64))).toEqual([1n]);
+      for (const o of t) expect(w.chain.accts.get(ata(w.jMint, o).toBase58())!.data.readBigUInt64LE(64)).toBe(7n);
+    });
+    it("a group launched in full owes no shares: the share accounts are not even looked at", async () => {
+      const w = leftover(2), sent: never[] = []; w.chain.patch(w.cfg, (b) => b.writeBigUInt64LE(2n, 728));
+      for (const a of [...w.chain.accts.values()].filter((a) => a.owner.equals(w.program) && a.data.length === 128)) { const o = new PublicKey(a.data.subarray(40, 72)); w.chain.put(ata(w.jMint, o), TOKEN_PROGRAM_ID, tokenAcct(w.jMint, k(), 7n)); }
+      await earnLaunchBatchFlow(deps(mkCtx(w), sent), await view(w)); expect(ops(sent[0] as Sent, w)).toEqual([11, 11, 2, 6]);
+    });
   });
 });
