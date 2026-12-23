@@ -18,6 +18,7 @@ import {
 } from "./tranche";
 import { coreRules } from "../../core-rules";
 import { rentFor } from "../../rent";
+import { readU64LE } from "@/lib/u64le";
 import { MAX_TX_BYTES } from "../views/enable";
 
 /** The screen's numbers are up to a minute old; what decides a time-dependent press (window, unlock, close) is read again right before it. */
@@ -144,7 +145,7 @@ const BELOW_MINIMUM = 1009, NOT_ENOUGH_TOKENS = 1;
 async function holdMinimum(d: AddonFlowDeps, plan: EarnPlan, to: PayInto["quote"], minOut: bigint): Promise<EarnPlan> {
   if (minOut <= 0n || coreRules() !== "leg-v1") return plan;
   const made = to.make === "fresh", key = made ? plan.signers[plan.signers.length - 1]!.publicKey : to.ata;
-  const a = made ? null : await d.ctx.conn.getAccountInfo(key, "confirmed"), had = a?.data.length === 165 ? Buffer.from(a.data).readBigUInt64LE(64) : 0n;
+  const a = made ? null : await d.ctx.conn.getAccountInfo(key, "confirmed"), had = a?.data.length === 165 ? readU64LE(a.data, 64) : 0n;
   return { ...plan, instructions: [...plan.instructions, createTransferInstruction(key, key, d.wallet.publicKey, had + minOut)] };
 }
 /** less than the minimum came in: said by the Earn program, or by the transfer above */
