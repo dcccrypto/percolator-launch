@@ -338,6 +338,22 @@ describe("enableTradingFlow is chain-driven", () => {
     await enableTradingFlow(h.d, { market: P.market, creator, lpAmount: 1000n * U }, { read: h.read, paused: false });
     expect(h.sent).toHaveLength(1);
   });
+  it("after a send, a read that fails (rate limit) is tried again: the press still ends done, with the one send", async () => {
+    const h = harness([{ stage: "no-receivers" }, { stage: "ready", lpEquity: 1000n * U, rx: { long: 5n * U, short: 5n * U } }]);
+    let calls = 0; const inner = h.read as unknown as () => Promise<unknown>;
+    const flaky = (async () => { calls++; if (calls === 2 || calls === 3) throw new Error("429 Too Many Requests"); return inner(); }) as never;
+    const r = await enableTradingFlow(h.d, { market: P.market, creator, lpAmount: 1000n * U }, { read: flaky, paused: false });
+    expect(h.sent).toHaveLength(1);
+    expect(r.state.stage).toBe("ready");
+    expect(calls).toBeGreaterThanOrEqual(4);
+  });
+  it("after a send, reads that always fail end the press with the 'not shown yet' message (not the raw error), and nothing more is sent", async () => {
+    const h = harness([{ stage: "no-receivers" }]);
+    let calls = 0; const inner = h.read as unknown as () => Promise<unknown>;
+    const dead = (async () => { if (calls++ === 0) return inner(); throw new Error("429 Too Many Requests"); }) as never;
+    await expect(enableTradingFlow(h.d, { market: P.market, creator, lpAmount: 1000n * U }, { read: dead, paused: false })).rejects.toThrow(/not shown it yet/);
+    expect(h.sent).toHaveLength(1);
+  });
   it("stage no-liquidity (a market an older version left half-way): the liquidity-only step, as before", async () => {
     const cfgAddress = k(), rc = { lpPortfolio: k(), rxLong: k(), rxShort: k() };
     const stages: string[] = ["no-liquidity", "ready"]; let i = 0;
