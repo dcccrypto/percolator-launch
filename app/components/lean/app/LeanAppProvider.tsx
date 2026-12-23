@@ -15,7 +15,7 @@ import { useLeanFaucet } from "@/hooks/lean/useLeanFaucet";
 import type { EngineAdapter, EngineInfo } from "@/lib/engine/types";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { AddonCapabilities } from "@/lib/engine/addons/deployment";
-import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { sameRead, type MarketItem } from "@/lib/engine/addons/views/read";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 
 export interface LeanApp {
@@ -45,7 +45,7 @@ const MarketsCtx = createContext<LeanMarkets | null>(null);
 export function withStaleMarkets(items: MarketItem[] | undefined): MarketItem[] | undefined {
   if (!items) return items;
   const marked = items.map((it) => (isMarketStale(it) && !it.halted ? { ...it, halted: true } : it));
-  return [...marked.filter((it) => !isMarketStale(it)), ...marked.filter((it) => isMarketStale(it))];
+  return sameRead(items, [...marked.filter((it) => !isMarketStale(it)), ...marked.filter((it) => isMarketStale(it))]);
 }
 
 export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {

@@ -1,7 +1,7 @@
 /** Everything the Market limits panel shows, read from chain: one item per market that has a funding or leverage story. */
 import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
-import { companions, parseMarket, classifyRiskCfgs, type MktState, type RiskCfgSurvey } from "@percolator/lean";
+import { companions, parseMarket, parsePortfolio, classifyRiskCfgs, type MktState, type RiskCfgSurvey } from "@percolator/lean";
 import { toMktState } from "../../lean";
 import { cycleConnection } from "./batch";
 import { launcherRecordRows } from "../launcher/reads";
@@ -9,7 +9,7 @@ import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
 import { limitsView, previewOrder, maxOrderQty, type LimitsInput, type LimitsView } from "./limits";
-import { readFundingInput, readLimitsInput, relayCfgHalted, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
+import { readFundingInput, MarketGone, readLimitsInput, relayCfgHalted, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
 
 const { feedRelay: F, riskController: RC, launcher: L } = companions;
 import type { RelayCfg } from "./types";
@@ -26,6 +26,8 @@ export interface MarketItem {
   limitsInput: LimitsInput | null;
   /** the risk cfg this market trades on: the creator's on a launcher market, never another party's (see riskCfgWarning); null = none usable */
   riskCfg: PublicKey | null;
+  /** who can withdraw from that cfg's accounts (its liquidity authority), whatever the launcher's verified flag says: that flag only decides what is offered to others for trading */
+  lpAuth?: PublicKey | null;
   /** plain sentence when another party also created a risk controller for this market (or only others did); null otherwise */
   riskCfgWarning?: string | null;
   /** the cfgs that are NOT used, with the reason */
@@ -112,10 +114,10 @@ async function launcherCreators(ctx: AddonsContext): Promise<Map<string, { creat
 export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | null): Promise<MarketItem[]> {
   // ONE batching connection for the whole cycle: programs read once, then every account of every market in one getMultipleAccounts (see batch.ts)
   const cycle = cycleConnection(ctx0.conn), ctx: AddonsContext = { ...ctx0, conn: cycle };
-  let walletUnknown = false;
+  let walletUnknown = false, incomplete = false;
   const [base, relays, rcs, acct, records] = await Promise.all([
-    ctx.lean.getMarkets().catch(() => []), relayCfgs(ctx), riskCfgs(ctx), owner ? ctx.lean.findAccount(owner).catch(() => { walletUnknown = true; return null; }) : Promise.resolve(null),
-    launcherCreators(ctx).catch(() => new Map<string, { creator: PublicKey; verified: boolean; record: PublicKey }>()),
+    ctx.lean.getMarkets().catch(() => { incomplete = true; return []; }), relayCfgs(ctx), riskCfgs(ctx), owner ? ctx.lean.findAccount(owner).catch(() => { walletUnknown = true; return null; }) : Promise.resolve(null),
+    launcherCreators(ctx).catch(() => { incomplete = true; return new Map<string, { creator: PublicKey; verified: boolean; record: PublicKey }>(); }),
   ]);
   /** the markets the launcher activated: listed, with their creator */
   const creators = new Map([...records].filter(([, r]) => r.verified).map(([m, r]) => [m, r.creator] as const));
@@ -154,9 +156,29 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   }
   await cycle.prefetch(want); // a failed batch fails the read (retried with backoff), never one request per account
   const out: MarketItem[] = [];
+  const closed: ClosedMarket[] = [];
   for (const k of keys) {
     const address = new PublicKey(k);
-    const f = await readFundingInput(ctx, address, relayBy.get(k) ?? null);
+    let f: Awaited<ReturnType<typeof readFundingInput>>;
+    try { f = await readFundingInput(ctx, address, relayBy.get(k) ?? null); } catch (e) {
+      // a closed market is left out of the list and handed on (closedMarketsOf) with the cfg that may still hold liquidity; the other markets are still listed. A failed RPC read still fails the read.
+      if (e instanceof MarketGone) {
+        const sel = surveys.get(k)?.selected;
+        // does a closed market still hold money in any of the three accounts? (read in the same batch as the rest; unknown counts as holding, no cfg as empty)
+        let holds = false;
+        if (sel) {
+          holds = true;
+          try {
+            const keys = [sel.cfg.lpPortfolio, sel.cfg.rxLong, sel.cfg.rxShort].filter((x) => !x.equals(PublicKey.default));
+            const infos = await ctx.conn.getMultipleAccountsInfo(keys, "confirmed");
+            holds = infos.some((i) => { if (!i) return false; try { return parsePortfolio(Buffer.from(i.data)).capital > 0n; } catch { return true; } });
+          } catch { holds = true; }
+        }
+        closed.push({ market: address, creator: creators.get(k) ?? records.get(k)?.creator ?? null, riskCfg: sel?.address ?? null, lpAuth: sel?.cfg.lpAuth ?? null, holds });
+        continue;
+      }
+      throw e;
+    }
     const rcAddr = rcBy.get(k) ?? null;
     let lim: LimitsInput | null = null;
     if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr, acct?.address ?? null)).input; } catch { lim = null; } }
@@ -166,17 +188,36 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     const trading = sym && !rcAddr ? undefined : rcAddr && !lim ? undefined : tradingStateOf({ cfg: lim?.cfg ?? null, lpEquity: lim?.lpEquity ?? 0n, rx: lim?.rxCapital ?? null });
     let margins: MarketMargins | undefined;
     let coreState: MktState | undefined;
-    try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps }; coreState = toMktState(address, m); } catch { margins = undefined; coreState = undefined; }
+    try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm, markPrice: m.markPrice }; coreState = toMktState(address, m); } catch { margins = undefined; coreState = undefined; }
     out.push({
       address, label: sym ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted: relayCfgHalted(relayBy.get(k)?.cfg ?? null, address),
-      limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr,
+      limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: surveys.get(k)?.selected?.cfg.lpAuth ?? null,
       riskCfgWarning: surveys.get(k)?.warning ?? null,
       riskCfgOthers: (surveys.get(k)?.nonCanonical ?? []).map((c) => ({ address: c.address, lpAuth: c.cfg.lpAuth, reason: c.reason })),
       position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, margins, coreState, status: f.market.status,
       asset: sym ? sym.replace(/-?PERP$/i, "") || sym : assetOf(k), smoothed: BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
     });
   }
+  closedBy.set(out, closed);
+  if (incomplete) incompleteBy.add(out);
   return out;
 }
+/** a market that was listed (launcher record / cfg) whose account is gone or no longer a market, with the cfg that may still hold the wallet's liquidity */
+export interface ClosedMarket { market: PublicKey; creator: PublicKey | null; riskCfg: PublicKey | null; lpAuth: PublicKey | null; /** one of the three accounts still holds money (true when that could not be read) */ holds: boolean }
+const closedBy = new WeakMap<MarketItem[], ClosedMarket[]>();
+/** lists whose read of the market list or the launcher records FAILED (swallowed so the page still shows what it could read): an empty or short list of such a read proves nothing */
+const incompleteBy = new WeakSet<MarketItem[]>();
+/** a reordered or edited copy of a list keeps what was recorded about the read it came from (both are keyed by the array itself) */
+export function sameRead(from: MarketItem[], to: MarketItem[]): MarketItem[] {
+  const c = closedBy.get(from);
+  if (c) closedBy.set(to, c);
+  if (incompleteBy.has(from)) incompleteBy.add(to);
+  return to;
+}
+export const listIncomplete = (items: readonly MarketItem[] | undefined): boolean => !!items && incompleteBy.has(items as MarketItem[]);
+export const closedMarketsOf = (items: readonly MarketItem[] | undefined): ClosedMarket[] => (items ? closedBy.get(items as MarketItem[]) ?? [] : []);
+
+/** the three accounts hold money: the market must stay listed (and open) whatever its state. Unknown (the read of the accounts failed) counts as holding. */
+export const holdsLiquidity = (it: Pick<MarketItem, "trading" | "riskCfg">): boolean => !!it.riskCfg && (!it.trading || it.trading.lpEquity > 0n || it.trading.rx.long > 0n || it.trading.rx.short > 0n);
 export { previewOrder, maxOrderQty };

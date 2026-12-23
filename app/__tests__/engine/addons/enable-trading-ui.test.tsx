@@ -20,7 +20,7 @@ const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, funding
 const relay = { mode: 1, version: 3, fundCarry: 0n, carrySign: 0, halt: 0, multBps: 10_000n, minFundDt: 0n, cumFundE6: 0n, crankCount: 0n, lastPushSlot: 0n } as unknown as RelayCfg;
 const addr = new PublicKey("11111111111111111111111111111112");
 const id = "111111";
-const margins = { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n };
+const margins = { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: 1000n, markPrice: 150_000_000n };
 const cfgOf = (rx: boolean) => ({ rxLong: rx ? Keypair.generate().publicKey : k, rxShort: rx ? Keypair.generate().publicKey : k, lpAuth: creator });
 const stage = (s: "no-risk" | "no-receivers" | "no-liquidity" | "ready"): TradingState =>
   s === "no-risk" ? tradingStateOf({ cfg: null, lpEquity: 0n, rx: null })
@@ -83,6 +83,11 @@ describe("Enable trading in the Market limits panel", () => {
     expect(text).toContain("your wallet"); // risk, LP withdrawal and report authorities
     expect(text).toContain("close your whole position"); // PROD-022 exit-window text
     expect(text).toMatch(/3 wallet approvals/);
+    // what can be taken out, said BEFORE the deposit: the lock (any position, however small, no time limit, records of finished ones) and what always stays, from the market's minMm
+    expect(text).toMatch(/anyone holds an open position on the market, however small, all of it is held back, with no time limit/);
+    expect(text).toMatch(/Records left behind by finished positions hold it too until someone clears them/);
+    expect(text).toMatch(/each of the two settlement accounts keeps at least 0\.001001 USDC/);
+    expect(text).not.toMatch(/yours to take back/);
     fireEvent.change(screen.getByTestId(`enable-lp-${id}`), { target: { value: "2500" } });
     fireEvent.click(screen.getByTestId(`enable-submit-${id}`));
     expect(enableTrading).toHaveBeenCalledWith({ market: addr, creator, record, lpAmount: 2500n * U, spreadBps: 20n, maxLevX100: 1000n });

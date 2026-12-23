@@ -24,4 +24,5 @@ export const LeanStake = page(() => import("./pages/LeanStake"));
 export const LeanLeaderboard = page(() => import("./pages/LeanLeaderboard"));
 export const LeanAnalytics = page<{ market?: string }>(() => import("./pages/LeanAnalytics"));
 export const LeanFaucet = page(() => import("./pages/LeanFaucet"));
+export const LeanTry = page(() => import("./pages/LeanTry"));
 export const LeanDevelopers = page(() => import("./pages/LeanDevelopers"));

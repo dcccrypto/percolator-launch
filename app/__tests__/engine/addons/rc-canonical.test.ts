@@ -12,10 +12,11 @@ const store = vi.hoisted(() => ({ objs: new Map<string, unknown>() }));
 const objOf = (b: Buffer) => store.objs.get(b.subarray(0, 24).toString().replace(/\0+$/, ""));
 vi.mock("@percolator/lean", async (orig) => {
   const o = await orig<typeof import("@percolator/lean")>();
-  return { ...o, parseMarket: (b: Buffer) => objOf(b), parsePortfolio: (b: Buffer) => objOf(b) };
+  return { ...o, parseMarket: (b: Buffer) => { const o = objOf(b); if (o instanceof Error) throw o; return o; }, parsePortfolio: (b: Buffer) => objOf(b) };
 });
 import { companions } from "@percolator/lean";
-import { readMarketItems } from "@/lib/engine/addons/views/read";
+import { readMarketItems, closedMarketsOf, listIncomplete } from "@/lib/engine/addons/views/read";
+import { withStaleMarkets } from "@/components/lean/app/LeanAppProvider";
 import { discoverRiskCfg, surveyMarketRiskCfgs } from "@/lib/engine/addons/views/rc";
 import { PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -42,8 +43,9 @@ const world = () => {
 };
 let W = world();
 /** a real RC cfg account bound to W.market */
-const addCfg = (lpAuth: PublicKey, t0Slot: bigint, o: { market?: PublicKey } = {}) => {
-  const lp = tagged(`lp${n++}`, 976, P.percolator, W.pf), rl = tagged(`rl${n++}`, 976, P.percolator, W.pf), rs = tagged(`rs${n++}`, 976, P.percolator, W.pf);
+const addCfg = (lpAuth: PublicKey, t0Slot: bigint, o: { market?: PublicKey; pf?: typeof W.pf } = {}) => {
+  const pf = o.pf ?? W.pf;
+  const lp = tagged(`lp${n++}`, 976, P.percolator, pf), rl = tagged(`rl${n++}`, 976, P.percolator, pf), rs = tagged(`rs${n++}`, 976, P.percolator, pf);
   const b = Buffer.alloc(RC.RC_CFG_SIZE); b.writeUInt32LE(0x43524c50, 0); b[7] = 6;
   P.percolator.toBuffer().copy(b, 8); P.dex.toBuffer().copy(b, 40); (o.market ?? W.market).toBuffer().copy(b, 72); lp.toBuffer().copy(b, 104);
   lpAuth.toBuffer().copy(b, 136); lpAuth.toBuffer().copy(b, 168); lpAuth.toBuffer().copy(b, 200); b.writeBigUInt64LE(t0Slot, 352);
@@ -53,9 +55,9 @@ const addCfg = (lpAuth: PublicKey, t0Slot: bigint, o: { market?: PublicKey } = {
   rl.toBuffer().copy(b, 464); rs.toBuffer().copy(b, 504);
   const key = k(); rows.push({ key, owner: P.rc, data: b }); return key;
 };
-const addRecord = (creator: PublicKey, o: { cfg?: PublicKey; verified?: number } = {}) => {
+const addRecord = (creator: PublicKey, o: { cfg?: PublicKey; verified?: number; market?: PublicKey } = {}) => {
   const b = Buffer.alloc(launcher.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); b[5] = o.verified ?? 1;
-  (o.cfg ?? P.launcherCfg).toBuffer().copy(b, 8); W.market.toBuffer().copy(b, 40); creator.toBuffer().copy(b, 72);
+  (o.cfg ?? P.launcherCfg).toBuffer().copy(b, 8); (o.market ?? W.market).toBuffer().copy(b, 40); creator.toBuffer().copy(b, 72);
   rows.push({ key: k(), owner: P.launcher, data: b });
 };
 const byKey = () => new Map(rows.map((r) => [r.key.toBase58(), r]));
@@ -147,5 +149,76 @@ describe("discoverRiskCfg (the Enable trading flow's read) never returns a non-c
     const s = await surveyMarketRiskCfgs(ctx(), W.market);
     expect(s.status).toBe("canonical-with-others");
     expect(s.cfgs.map((c) => c.address.toBase58())).toEqual([good, bad].map((x) => x.toBase58()));
+  });
+});
+
+describe("a closed market does not take the whole list down, and its liquidity is still reachable (ui-lp-exit-min-1222; old #4089 r2 F4, r3 F1/F2, r4 F4)", () => {
+  it("account gone: left out of the list, the others still listed, and named with the cfg and lpAuth that may still hold money", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const gone = k(); const goneCfg = addCfg(P.creator, 2n, { market: gone }); addRecord(P.creator, { market: gone });
+    const items = await readMarketItems(ctx(), null);
+    expect(items.some((i) => i.address.equals(W.market))).toBe(true);
+    expect(items.some((i) => i.address.equals(gone))).toBe(false);
+    expect(items.find((i) => i.address.equals(W.market))!.riskCfg).not.toBeNull();
+    const c = closedMarketsOf(items).find((x) => x.market.equals(gone))!;
+    expect(c.riskCfg!.equals(goneCfg)).toBe(true); expect(c.lpAuth!.equals(P.creator)).toBe(true); expect(c.creator!.equals(P.creator)).toBe(true);
+    expect(c.holds).toBe(true); // 5000 USDC in each of the three accounts
+    // the list a page gets is the provider's reordered copy: it still names the closed market (the creator's Withdraw row hangs on it)
+    expect(closedMarketsOf(withStaleMarkets(items))).toEqual(closedMarketsOf(items));
+  });
+  it("a failed read of the market list stays marked on the list the pages get", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const good = await readMarketItems(ctx(), null);
+    expect(listIncomplete(withStaleMarkets(good))).toBe(false);
+    const c = ctx(); (c.lean as unknown as { getMarkets: () => Promise<never> }).getMarkets = async () => { throw new Error("429"); };
+    const bad = await readMarketItems(c, null);
+    expect(listIncomplete(bad)).toBe(true);
+    expect(listIncomplete(withStaleMarkets(bad))).toBe(true);
+  });
+  it("a closed market whose three accounts are all empty is marked as holding nothing (folded on the page); one with a single non-empty account holds", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const empty = k(); addCfg(P.creator, 2n, { market: empty, pf: { ...W.pf, capital: 0n } }); addRecord(P.creator, { market: empty });
+    const one = k(); addCfg(P.creator, 3n, { market: one, pf: { ...W.pf, capital: 0n } }); addRecord(P.creator, { market: one });
+    // give the third account of `one` capital: its settlement short account is the only one with money
+    const rows2 = rows.filter((r) => r.owner.equals(P.rc)); const cfgRow = rows2[rows2.length - 1]; const rsKey = new PublicKey(cfgRow.data.subarray(504, 536)); const rsRow = rows.find((r) => r.key.equals(rsKey))!;
+    const tag = rsRow.data.subarray(0, 24).toString().replace(/\0+$/, ""); store.objs.set(tag, { ...W.pf, capital: 7n });
+    const items = await readMarketItems(ctx(), null);
+    const c = closedMarketsOf(items);
+    expect(c.find((x) => x.market.equals(empty))!.holds).toBe(false);
+    expect(c.find((x) => x.market.equals(one))!.holds).toBe(true);
+  });
+  it("a closed market whose portfolio accounts are not on the network at all holds nothing", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const none = k(); addCfg(P.creator, 2n, { market: none }); addRecord(P.creator, { market: none });
+    const cfgRow = rows.filter((r) => r.owner.equals(P.rc)).at(-1)!;
+    const keys = [104, 464, 504].map((o) => new PublicKey(cfgRow.data.subarray(o, o + 32)).toBase58());
+    rows = rows.filter((r) => !keys.includes(r.key.toBase58()));
+    const items = await readMarketItems(ctx(), null);
+    expect(closedMarketsOf(items).find((x) => x.market.equals(none))!.holds).toBe(false);
+  });
+  it("only lamports sent to the closed market's address (system-owned): still closed, the others still listed", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const gone = k(); addCfg(P.creator, 2n, { market: gone }); addRecord(P.creator, { market: gone });
+    rows.push({ key: gone, owner: PublicKey.default, data: Buffer.alloc(0) });
+    const items = await readMarketItems(ctx(), null);
+    expect(items.some((i) => i.address.equals(W.market))).toBe(true);
+    expect(closedMarketsOf(items).some((x) => x.market.equals(gone))).toBe(true);
+  });
+  it("closed in place (Core-owned, magic overwritten, parseMarket throws): same", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const dead = tagged("dead", 464, P.percolator, new Error("Market: bad magic"));
+    addCfg(P.creator, 2n, { market: dead }); addRecord(P.creator, { market: dead });
+    const items = await readMarketItems(ctx(), null);
+    expect(items.some((i) => i.address.equals(W.market))).toBe(true);
+    expect(items.some((i) => i.address.equals(dead))).toBe(false);
+    expect(closedMarketsOf(items).some((x) => x.market.equals(dead))).toBe(true);
+  });
+  it("a closed market with a launcher record but no cfg is named with riskCfg null; another creator's closed market keeps its own creator; undefined list -> []", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator);
+    const gone = k(); addRecord(P.mallory, { market: gone });
+    const items = await readMarketItems(ctx(), null);
+    const c = closedMarketsOf(items).find((x) => x.market.equals(gone))!;
+    expect(c.riskCfg).toBeNull(); expect(c.creator!.equals(P.mallory)).toBe(true); expect(c.holds).toBe(false);
+    expect(closedMarketsOf(undefined)).toEqual([]);
   });
 });

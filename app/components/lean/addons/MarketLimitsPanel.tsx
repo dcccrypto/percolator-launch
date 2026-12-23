@@ -13,6 +13,7 @@ import { limitsLines, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits"
 import { tradeGate, defaultOrderSize, type RcQuote } from "@/lib/engine/addons/views/quote";
 import { groupMarkets, marketRank, startsOpen, marketSummary } from "@/lib/engine/addons/views/market-order";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
+import { beforeDepositLines, freshMarginMarket } from "@/lib/engine/addons/views/lp-withdraw";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const field = "min-h-10 w-28 rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
@@ -46,9 +47,12 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
       {isCreator && m && !LP_DEPOSIT_PAUSED && (
         <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">
           <p className="text-[12px] text-[var(--text-muted)]">
-            Enabling trading takes 3 wallet approvals: the risk controller, its settlement accounts, then your liquidity. The risk, liquidity-withdrawal and report authorities are all set to your wallet ({wallet!.toBase58().slice(0, 4)}…{wallet!.toBase58().slice(-4)}); the liquidity you add is yours to take back with it.
+            Enabling trading takes 3 wallet approvals: the risk controller, its settlement accounts, then your liquidity. The risk, liquidity-withdrawal and report authorities are all set to your wallet ({wallet!.toBase58().slice(0, 4)}…{wallet!.toBase58().slice(-4)}); you take the liquidity back with it.
             Each settlement account also gets {formatUnits(RX_DEPOSIT, 6, 2)} USDC. If an approval fails, press the button again: it continues where it stopped.
           </p>
+          <div data-testid={`enable-withdraw-rules-${id}`} className="flex flex-col gap-1 text-[12px] text-[var(--text-muted)]">
+            {beforeDepositLines(m.minMm !== undefined && m.markPrice !== undefined ? freshMarginMarket({ markPrice: m.markPrice, imBps: m.imBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm }) : null).map((l, i) => <p key={i}>{l}</p>)}
+          </div>
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-[12px]">Liquidity (USDC)<input data-testid={`enable-lp-${id}`} className={field} inputMode="decimal" value={lp} onChange={(e) => setLp(e.target.value)} /></label>
             <label className="text-[12px]">Spread (%)<input data-testid={`enable-spread-${id}`} className={field} inputMode="decimal" value={spread} onChange={(e) => setSpread(e.target.value)} /></label>
