@@ -3,9 +3,9 @@
  * (discover cfg 552 B, read, crank, trade with the receivers + flags, close through risk-exit buildExit / buildFullExit).
  * Plans return EnginePlan; flows go through runPlan (one wallet prompt per call).
  */
-import { PublicKey } from "@solana/web3.js";
+import { PublicKey, type Connection } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { ADL_ONE, parseMarket, parsePortfolio, SIDE, companions, classifyRiskCfgs, readMarketCreator, type RiskCfgSurvey } from "@percolator/lean";
+import { ADL_ONE, LeanClient, parseMarket, parsePortfolio, SIDE, companions, classifyRiskCfgs, readMarketCreator, type RiskCfgSurvey } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
 import { sendPlan, errorCodeOf } from "../../send";
@@ -13,6 +13,7 @@ import type { EnginePlan } from "../../types";
 import { readPremiumRaw, type FundingMarket } from "./funding";
 import type { LimitsInput } from "./limits";
 import { quoteFor, opensPosition, HALTED_LINE } from "./quote";
+import { prefetchedConnection } from "./batch";
 import { withRcFreshLegs } from "./rc-legs";
 import type { RelayCfg } from "./types";
 
@@ -272,6 +273,60 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
  * `d` with a sender that notes a 122 (stalePortfolioLeg). A reduction goes without the other-market refreshes first (a RefreshLeg of an underwater other leg
  * is refused 107 and would block it) and carries them only once Core has refused it 122; a 106 / 126 retry must not add them.
  */
+// ------------------------------------------------------------------ read-ahead for a trade / close press
+/**
+ * The addresses a market's risk cfg points at (market, LP portfolio, the two receivers). They are set once when trading is enabled and never change, so the last read of
+ * a cfg tells the NEXT press which accounts to fetch together with it. Used ONLY to choose what to batch: every value a flow acts on is parsed from the batch's own fresh bytes,
+ * and an account the memo got wrong is simply read on its own.
+ */
+const cfgShapes = new Map<string, PublicKey[]>();
+export const __clearCfgShapesForTest = () => cfgShapes.clear();
+
+export interface ReadAhead {
+  /** the same context over a connection that already holds the batch: reads of those accounts are answered from it (use for the FIRST plan only: a re-plan must read afresh) */
+  ctx: AddonsContext;
+  /** the wallet's trading account, verified from the batch (owner and dex match); null = no usable hint, use findAccount */
+  account: PublicKey | null;
+}
+
+/**
+ * A trade or close press used to read, one after the other: the account hint, the cfg, then market + LP + receivers + slot, then the taker's portfolio + record, then the cfg and the
+ * portfolio again for the plan (5-7 round trips before the wallet prompt). Here the cfg, the wallet's account, its coverage record, the market, the LP, the receivers (and an optional relay
+ * cfg) and the slot go out together (one HTTP request through the batching transport). On the first press of a market in this page the receivers etc. are only known after the cfg
+ * is read, so it takes two round trips; later presses one. A failed batch falls back to plain reads. The result is used by ONE flow press; a fresh one is made per press.
+ */
+export async function readAhead(ctx: AddonsContext, cfgAddress: PublicKey, owner: PublicKey, extra: readonly (PublicKey | null | undefined)[] = []): Promise<ReadAhead> {
+  // best effort: whatever goes wrong in here, the press carries on exactly as it did before (plain reads, findAccount)
+  try { return await readAheadUnsafe(ctx, cfgAddress, owner, extra); } catch { return { ctx, account: null }; }
+}
+async function readAheadUnsafe(ctx: AddonsContext, cfgAddress: PublicKey, owner: PublicKey, extra: readonly (PublicKey | null | undefined)[]): Promise<ReadAhead> {
+  const prog = ctx.dep.risk?.program;
+  const hint = ctx.lean.accountHint(owner);
+  const keys: PublicKey[] = [cfgAddress];
+  const push = (k: PublicKey | null | undefined) => { if (k && !keys.some((x) => x.equals(k))) keys.push(k); };
+  push(hint); push(prog && hint ? RC.deriveTakerRec(prog, cfgAddress, hint)[0] : null);
+  for (const k of cfgShapes.get(cfgAddress.toBase58()) ?? []) push(k);
+  for (const k of extra) push(k);
+  const cc = await prefetchedConnection(ctx.conn, keys, "confirmed", { slot: true });
+  const lean = Object.create(ctx.lean, { conn: { value: cc }, client: { value: new LeanClient(cc as unknown as Connection, ctx.lean.deployment) } }) as AddonsContext["lean"];
+  const ahead: AddonsContext = { ...ctx, conn: cc, lean };
+  try {
+    const raw = parseOwnedRiskCfg(ahead, await cc.getAccountInfo(cfgAddress, "confirmed"));
+    const shape = [raw.market, raw.lpPortfolio, raw.rxLong, raw.rxShort].filter((k) => !k.equals(PublicKey.default));
+    const known = cfgShapes.get(cfgAddress.toBase58());
+    if (!known || known.length !== shape.length || known.some((k, i) => !k.equals(shape[i]))) { cfgShapes.set(cfgAddress.toBase58(), shape); await cc.prefetch(shape, "confirmed"); }
+  } catch { /* the flow's own read of the cfg reports it */ }
+  let account: PublicKey | null = null;
+  if (hint) {
+    try {
+      const info = await cc.getAccountInfo(hint, "confirmed");
+      const p = info ? parsePortfolio(Buffer.from(info.data)) : null;
+      if (p && p.owner.equals(owner) && p.dex.equals(ctx.lean.deployment.dex)) account = hint; // the same check findAccount makes on a remembered address
+    } catch { /* not a portfolio any more: findAccount scans */ }
+  }
+  return { ctx: ahead, account };
+}
+
 function noting122(d: AddonFlowDeps): { d: AddonFlowDeps; seen: () => boolean } {
   let seen = false;
   const base = d.sender ?? sendPlan;
@@ -325,13 +380,15 @@ export async function retryReduceOnStale<T>(reducing: boolean, attempt: () => Pr
  */
 export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean; relayCfg?: PublicKey | null }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string }> {
   const owner = d.wallet.publicKey;
-  const acct = await d.ctx.lean.findAccount(owner);
+  // one batched read of everything the press needs (see readAhead); the flow only needs the account's ADDRESS, the position size comes from the limits read below
+  const ahead = await readAhead(d.ctx, a.cfgAddress, owner, [a.relayCfg]);
+  const acct = ahead.account ? { address: ahead.account } : await d.ctx.lean.findAccount(owner);
   if (!acct) throw new Error("no trading account: deposit first");
   const { relayCfg, ...order } = a;
   // a known relay cfg is read alongside the limits read (no extra round trip); only an opening order waits on it
-  const relayP = relayCfg && d.ctx.dep.feedRelay ? readOwnedRelayCfg(d.ctx, relayCfg) : null;
+  const relayP = relayCfg && d.ctx.dep.feedRelay ? readOwnedRelayCfg(ahead.ctx, relayCfg) : null;
   relayP?.catch(() => {}); // a reduction never awaits it: no unhandled rejection
-  const { input } = await (io.read ?? readLimitsInput)(d.ctx, a.cfgAddress, acct.address);
+  const { input } = await (io.read ?? readLimitsInput)(ahead.ctx, a.cfgAddress, acct.address);
   const held = input.taker?.signed ?? 0n, reducing = held !== 0n && (a.buys ? held < 0n : held > 0n);
   // the fresh read here decides what the order is: an order that opens ANY part (flat, same side, or a flip) always carries a price limit (the one shown, or one derived
   // from this read); an order that only reduces or closes carries none. No limit to be had for an opening order: nothing is sent.
@@ -349,7 +406,9 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   const reduceOnly = a.reduceOnly || !opens;
   // a reduction is first sent without the other-market refreshes (see planRcTrade); they go in only after Core refused it 122 (a 106 retry does not add them)
   const w = noting122(d);
-  const send = () => runPlan(w.d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(d.ctx, { owner, account: acct.address, ...order, limitPx, reduceOnly, refreshOthers: !reduceOnly || w.seen() }));
+  // the FIRST plan builds from the press's batch (read a moment ago, same snapshot the order was decided on); any re-plan (a refused price, a stale leg) reads afresh
+  let planned = 0;
+  const send = () => runPlan(w.d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...order, limitPx, reduceOnly, refreshOthers: !reduceOnly || w.seen() }));
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     const relay = await discoverRelayCfg(d.ctx, input.cfg.market);
@@ -371,12 +430,14 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
 /** Close (all or `qty` of) the wallet's position on an RC market: the client's exit route in one wallet prompt; a refusal 106 (oracle too old) gets one price crank and one retry. */
 export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; qty?: bigint; topUp?: boolean }): Promise<{ signature: string; exitCase: number }> {
   const owner = d.wallet.publicKey;
-  const acct = await d.ctx.lean.findAccount(owner);
+  const ahead = await readAhead(d.ctx, a.cfgAddress, owner); // one batched read for the press (see readAhead)
+  const acct = ahead.account ? { address: ahead.account } : await d.ctx.lean.findAccount(owner);
   if (!acct) throw new Error("no trading account: nothing to close");
-  const cfg = parseOwnedRiskCfg(d.ctx, await d.ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"));
+  const cfg = parseOwnedRiskCfg(ahead.ctx, await ahead.ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"));
   let exitCase = 9;
   const w = noting122(d); // the first plan goes without the other-market refreshes; one after a 122 refusal carries them
-  const send = () => runPlan(w.d, "Closing…", async () => { const p = await planRcExit(d.ctx, { owner, account: acct.address, ...a, refreshOthers: w.seen() }); exitCase = p.exitCase; return p; });
+  let planned = 0; // the FIRST plan builds from the press's batch; a re-plan (refused price, stale leg) reads afresh
+  const send = () => runPlan(w.d, "Closing…", async () => { const p = await planRcExit(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...a, refreshOthers: w.seen() }); exitCase = p.exitCase; return p; });
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     const relay = await discoverRelayCfg(d.ctx, cfg.market);

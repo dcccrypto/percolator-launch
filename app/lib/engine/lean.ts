@@ -87,6 +87,12 @@ export class LeanAdapter implements EngineAdapter {
   }
   private hintKey(owner: PublicKey) { return `percolator:lean:account:${this.deployment.dex.toBase58()}:${owner.toBase58()}`; }
   rememberAccount(owner: PublicKey, address: PublicKey): void { this.hints.set(this.hintKey(owner), address.toBase58()); }
+  /** the trading-account address this wallet used last time (no read: the caller verifies it against the chain with a read it makes anyway), or null */
+  accountHint(owner: PublicKey): PublicKey | null {
+    const h = this.hints.get(this.hintKey(owner));
+    if (!h) return null;
+    try { return new PublicKey(h); } catch { return null; }
+  }
 
   async info(): Promise<EngineInfo> {
     if (this.infoCache) return this.infoCache;

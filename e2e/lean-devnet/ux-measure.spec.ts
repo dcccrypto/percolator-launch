@@ -60,7 +60,11 @@ async function act(page: Page, name: string, fn: (mark: { clicked: () => void; a
 }
 
 function methodsOf(req: Request): string[] {
-  try { const b = JSON.parse(req.postData() ?? "null"); return (Array.isArray(b) ? b : [b]).map((x) => String(x?.method ?? "?")); } catch { return ["?"]; }
+  try {
+    const b = JSON.parse(req.postData() ?? "null");
+    // LEAN_E2E_KEYS=1: tag account reads with the first 4 characters of the account (or "n" for a list of n) to see which accounts a step reads
+    return (Array.isArray(b) ? b : [b]).map((x) => { const m = String(x?.method ?? "?"); if (!process.env.LEAN_E2E_KEYS) return m; const p0 = x?.params?.[0]; return m + (typeof p0 === "string" ? ":" + p0.slice(0, 4) : Array.isArray(p0) ? ":" + p0.map((k: string) => k.slice(0, 4)).join("/") : ""); });
+  } catch { return ["?"]; }
 }
 
 const waitText = (page: Page, id: string, re: RegExp, ms: number) =>

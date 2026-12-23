@@ -52,8 +52,10 @@ export function cycleConnection(conn: Connection): CycleConnection {
  * (one round trip instead of up to seven), and the builder's own reads of them are answered from that. Fresh by construction: the batch is read at the start of the plan,
  * and the answers are used only by this plan (the object is dropped with it). A failed batch is not an error: the builder then reads each account itself, as before.
  */
-export async function prefetchedConnection(conn: Connection, keys: readonly PublicKey[], commitment: Commitment = "confirmed"): Promise<CycleConnection> {
+export async function prefetchedConnection(conn: Connection, keys: readonly PublicKey[], commitment: Commitment = "confirmed", opts: { slot?: boolean } = {}): Promise<CycleConnection> {
   const c = cycleConnection(conn);
+  // `slot`: ask for the slot in the same breath, so it joins the batch's HTTP request instead of costing a round trip of its own later (the connection remembers it for this plan)
+  if (opts.slot) c.getSlot(commitment).catch(() => {});
   try { await c.prefetch(keys, commitment); } catch { /* plain reads follow */ }
   return c;
 }
