@@ -6,9 +6,10 @@ import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
+import { requestFeed } from "@/lib/feeds/client";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { staleFeedLaunchLine } from "@/lib/engine/addons/launcher/flows";
+import { launchRefusalLine } from "@/lib/engine/addons/launcher/flows";
 import { launchMarketFlow, launchEnv, browserLaunchStore, loadLaunches, type LaunchStore, listKnownFeeds, listLauncherMarkets, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv } from "@/lib/engine/addons/launcher";
 import { errorCodeOf, EngineRefusal } from "@/lib/engine/send";
 
@@ -92,6 +93,8 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     const session = resume;
     try {
       const deps = { ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus };
+      // a user token's feed stops being pushed when nobody has used it for a while: ask for it again (wakes it) before finishing its launch
+      if (resume && inputs.feed.kind === "pushfeed") await requestFeed(inputs.feed.token!.mint).catch(() => {});
       // keep the session across failures: the first step that lands makes it resumable
       // a step refused for a stale feed (before any wallet prompt) is retried by itself every few seconds, up to 3 min, until cancelled
       const r = await retryOnStaleFeed((s) => launchMarketFlow(deps, inputs, s, store), session ?? undefined, {
@@ -99,13 +102,13 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
         sleep: (ms) => new Promise<void>((res) => { const t = setTimeout(res, ms); wake.current = () => { clearTimeout(t); res(); }; }),
         onWait: (w) => { setWaiting(w); if (w) setStatus(null); },
       });
-      setPending(null); setLast(r); setStatus("Market launched and verified.");
+      setPending(null); setLast(r); setStatus(inputs.feed.kind === "pushfeed" ? "Market launched." : "Market launched and verified.");
       return r;
     } catch (e) {
       const s = (e as { session?: LaunchSession }).session ?? session ?? null;
       setPending(s && s.done.some(Boolean) ? s : null);
       const code = errorCodeOf(e);
-      setError(staleFeedLaunchLine(e) ?? (e instanceof EngineRefusal ? e.message : friendlyRpcError(e)));
+      setError(launchRefusalLine(e) ?? (e instanceof EngineRefusal ? e.message : friendlyRpcError(e)));
       if (code !== null) setStatus(null);
       return null;
     } finally { inflight.current = false; setBusy(false); await refresh().catch(() => {}); }
