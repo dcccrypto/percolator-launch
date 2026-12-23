@@ -117,6 +117,8 @@ export type FundingView =
       carry: { wholeUnits: bigint; fraction: bigint; sign: number };
       /** gap Core needs to pay one whole unit (slots) and the relay's hold horizon (slots after Core's last update at which it stops holding) */
       gapSlots: bigint; holdSlots: bigint;
+      /** Core maxStaleness (slots): an oracle older than this is refused for opens (see market-stale.ts) */
+      maxStalenessSlots?: bigint;
       /** cumulative funding the relay has sent (atoms per unit, magnitudes) and cranks done: diff two reads for "last applied" */
       cumFundE6: bigint; crankCount: bigint; lastPushSlot: bigint;
     }
@@ -160,7 +162,7 @@ export function fundingView(relay: RelayCfg | null, m: FundingMarket, nowSlot: b
     next: { fundE6: hold ? 0n : amt.fundE6, payer: hold || amt.fundE6 === 0n ? "nobody" : amt.fundSign === 0 ? "longs" : "shorts", hold },
     regime: F.fundingRegime(m.markPrice, capE6, m.maxStaleness),
     carry: { wholeUnits: relay.fundCarry / F.FUND_CARRY_DEN, fraction: relay.fundCarry % F.FUND_CARRY_DEN, sign: relay.carrySign },
-    gapSlots: F.fundingGapSlots(m.markPrice, capE6), holdSlots: F.holdSlots(m.maxStaleness),
+    gapSlots: F.fundingGapSlots(m.markPrice, capE6), holdSlots: F.holdSlots(m.maxStaleness), maxStalenessSlots: m.maxStaleness,
     cumFundE6: relay.cumFundE6, crankCount: relay.crankCount, lastPushSlot: relay.lastPushSlot,
   };
 }
