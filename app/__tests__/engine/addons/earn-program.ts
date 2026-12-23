@@ -33,7 +33,7 @@ function step(chain: Chain, program: PublicKey, ix: Ix) {
   if (ix.programId.equals(SystemProgram.programId)) { if (acct(1)) throw refusal(ix.programId, 0); chain.put(key(1), TOKEN_PROGRAM_ID, Buffer.alloc(165)); return; } // createAccount
   if (ix.programId.equals(TOKEN_PROGRAM_ID)) { if (ix.data[0] === 18) chain.put(key(0), TOKEN_PROGRAM_ID, tokenAcct(key(1), new PublicKey(ix.data.subarray(1, 33)), 0n)); return; } // InitializeAccount3
   if (!ix.programId.equals(program)) { // "create the token account if it is missing": refused when it is there and belongs to somebody else
-    if (ix.data[0] === 1) { const a = acct(1); if (!a) chain.put(key(1), TOKEN_PROGRAM_ID, tokenAcct(key(3), key(2), 0n)); else if (!key(2).equals(new PublicKey(a.data.subarray(32, 64)))) throw refusal(ix.programId, 0); }
+    if (ix.data[0] === 1) { const a = acct(1); if (!a || a.owner.equals(SystemProgram.programId)) chain.put(key(1), TOKEN_PROGRAM_ID, tokenAcct(key(3), key(2), 0n)); else if (!key(2).equals(new PublicKey(a.data.subarray(32, 64)))) throw refusal(ix.programId, 0); }
     return;
   }
   const cfgKey = key(0), cfg = acct(0)!.data, g = (at: number) => u(cfg, at), set = (at: number, v: bigint) => u64(cfg, at, v);

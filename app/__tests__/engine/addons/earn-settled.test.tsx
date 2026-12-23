@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { ComputeBudgetProgram, Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { readTrancheView, readUserEarn } from "@percolator/lean";
 
@@ -71,7 +71,7 @@ describe("a batch that someone else settled", () => {
     const s = await show(w), line = screen.getByTestId(`earn-ticket-${id}`);
     expect(line).toHaveTextContent("$0.11 of up to $0.12 is here"); expect(line).toHaveTextContent(/You can wait up to about/);
     expect(screen.queryByTestId(`earn-collect-${id}`)).toBeNull();
-    expect(screen.getByTestId(`earn-take-warning-${id}`)).toHaveTextContent("gives up the other $0");
+    expect(screen.getByTestId(`earn-take-warning-${id}`)).toHaveTextContent("gives up the other less than $0.01 for good");
     fireEvent.click(screen.getByTestId(`earn-take-${id}`)); expect(s.takeLess).toHaveBeenCalledTimes(1);
     await expect(earnCollectFlow(d, v, row)).rejects.toThrow(LESS_ARRIVED);
     expect(sent).toHaveLength(0);
@@ -169,6 +169,19 @@ describe("an open batch", () => {
     const { w } = openWorld(); w.chain.accts.delete(ata(w.quote, user).toBase58());
     const { v, row } = await look(w); await earnCollectFlow(wallet(w).d, v, row);
     expect(money(w)).toBe(120_000n);
+  });
+  it("anybody can send SOL to the address of a missing USDC account: the account is made all the same and the collect pays", async () => {
+    for (const { w } of [openWorld(), settledWorld(user, { cash: 120_000n })]) {
+      w.chain.put(ata(w.quote, user), SystemProgram.programId, Buffer.alloc(0)); const { v, row } = await look(w); await earnCollectFlow(wallet(w).d, v, row); expect(money(w)).toBe(120_000n);
+    }
+  });
+  it("a payout under one cent: never shown as $0, says that it closes the withdrawal, and the program may not pay nothing instead", async () => {
+    const { w, id } = settledWorld(user, { cash: 120_000n }), cards = await readTranches(ctxOf(w), user), t = cards[0].user!.tickets[0]; t.estimate = 9_999n; await show(w, { cards });
+    expect(screen.getByTestId(`earn-ticket-${id}`)).toHaveTextContent("ready to collect (less than $0.01)"); expect(screen.getByTestId(`earn-collect-${id}`)).toHaveTextContent("Collect less than $0.01");
+    expect(screen.getByTestId(`earn-tiny-warning-${id}`)).toHaveTextContent("closes the withdrawal and cannot be undone"); cleanup();
+    t.estimate = 10_000n; await show(w, { cards }); expect(screen.queryByTestId(`earn-tiny-warning-${id}`)).toBeNull(); expect(screen.getByTestId(`earn-collect-${id}`)).toHaveTextContent(/^Collect$/);
+    const o = openWorld(), { v, row } = await look(o.w), { d, sent } = wallet(o.w); await earnCollectFlow(d, v, { ...row, estimate: 1n });
+    const exit = sent[0].instructions.at(-1)!; expect([exit.data[0], exit.data.readBigUInt64LE(exit.data.length - 8)]).toEqual([4, 1n]);
   });
   it("a higher-risk withdrawal that fitted only in part says how many shares come back", async () => {
     const { w, id, ticket } = openWorld({ grpSeqS: 0n });

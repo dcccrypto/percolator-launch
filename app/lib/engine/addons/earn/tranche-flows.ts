@@ -3,7 +3,6 @@
  * The checks the program would also make (window, readiness, balance) are made first, in plain words, so that a refused press sends nothing.
  */
 import { Keypair, type PublicKey } from "@solana/web3.js";
-import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { companions, depositRefusal, exitRefusal, minSharesFor } from "@percolator/lean";
 
 /** an exit ticket account (128 B, owned by the earn program) */
@@ -94,6 +93,8 @@ export const LESS_ARRIVED = "Less money than you are owed is here. Nothing was s
 export const SWEPT_FIRST = "The money for this batch was collected from several accounts. Press Collect again to receive it.";
 export const NOT_SEEN_PAID = "The payment cannot be seen yet. If the withdrawal is still in the list in a few seconds, nothing was paid: press Collect again.";
 const BELOW_MINIMUM = 1009;
+/** the least a collect accepts: 1 % under what the screen showed, and never nothing when it showed something */
+const atLeast = (shown: bigint) => (shown > 0n && shown < 100n ? 1n : (shown * 99n) / 100n);
 /** how many of a settled batch's money accounts one collect sweeps, and how many a transaction that only sweeps */
 const SWEEP_WITH_COLLECT = 3, SWEEP_PER_TX = 8;
 
@@ -130,7 +131,7 @@ export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: T
     if (row.estimate === 0n && !(row.closableEmpty && row0.closableEmpty)) throw new Error(NOT_ARRIVED);
     if (!s.payable) throw new Error(`Not all of the money for this batch is here yet. It can be collected as it is in about ${slotsToText(s.finalAfter - v.slot)}.`);
     if (row.estimate > 0n && !s.full && !a.takeLess) throw new Error(LESS_ARRIVED);
-    const minOut = (row0.estimate * 99n) / 100n;
+    const minOut = atLeast(row0.estimate);
     if (row.estimate < minOut) throw new Error(VALUE_MOVED);
     if (cash.strays.length > SWEEP_WITH_COLLECT) {
       await runPlan(d, "Bringing the batch's money together…", async () => asPlan("earn sweep", planSweep(c, cash.strays.slice(0, SWEEP_PER_TX))));
@@ -146,14 +147,10 @@ export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: T
   }
   if (row.estimate === 0n && !row.closableEmpty) throw new Error("This is worth $0.00 now and cannot be closed yet.");
   // said before signing too: the programs that run today ignore the minimum
-  if (row.estimate < (row0.estimate * 99n) / 100n || (row.closableEmpty && !row0.closableEmpty)) throw new Error(VALUE_MOVED);
-  const minOut = (row0.estimate * 99n) / 100n;
-  const qAta = getAssociatedTokenAddressSync(d.ctx.lean.deployment.quoteMint, user), hasAta = await d.ctx.conn.getAccountInfo(qAta, "confirmed").then((x) => x !== null, () => true);
+  if (row.estimate < atLeast(row0.estimate) || (row.closableEmpty && !row0.closableEmpty)) throw new Error(VALUE_MOVED);
+  const minOut = atLeast(row0.estimate);
   try {
-    const { signature } = await runPlan(d, label, async () => {
-      const p = planCompleteExit(c, { owner: user, ticket: row, minOut: minOut > 0n ? minOut : undefined });
-      return asPlan("earn collect", hasAta ? p : { ...p, instructions: [createAssociatedTokenAccountIdempotentInstruction(user, qAta, user, d.ctx.lean.deployment.quoteMint), ...p.instructions] });
-    });
+    const { signature } = await runPlan(d, label, async () => asPlan("earn collect", planCompleteExit(c, { owner: user, ticket: row, minOut: minOut > 0n ? minOut : undefined })));
     return await paid(signature);
   } catch (e) {
     if (!(e instanceof EngineRefusal)) throw e;

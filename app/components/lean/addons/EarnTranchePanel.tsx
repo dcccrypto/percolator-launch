@@ -21,6 +21,8 @@ const input = "min-h-10 w-full rounded-sm border border-[var(--border)] bg-trans
 /** "10299.99" -> "10,299.99" (the integer part grouped in thousands) */
 export const groupThousands = (n: string) => n.replace(/^(-?)(\d+)/, (_m, sign: string, int: string) => sign + int.replace(/\B(?=(\d{3})+(?!\d))/g, ","));
 const usd = (v: bigint | null | undefined, f = 2) => (v == null ? "-" : `$${groupThousands(formatUnits(v, 6, f))}`);
+/** an amount to be paid: never "$0.00" for something */
+const pay = (v: bigint) => (v > 0n && v < 10_000n ? "less than $0.01" : usd(v));
 const sh = (v: bigint) => formatUnits(v, 6, 6);
 const price = (e6: bigint) => `${formatUnits(e6, 6, 6)} USDC per share`;
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
@@ -29,7 +31,7 @@ const className = (cls: number) => (cls === EarnClass.senior ? "lower-risk" : "h
 const ticketLine = (t: TicketRow, slot: bigint) => {
   const s = t.status;
   const what = `${sh(t.ticket.shares)} ${className(t.ticket.cls)} shares`;
-  const worth = t.estimate === 0n ? "worth $0.00 now" : `about ${usd(t.estimate)}`;
+  const worth = t.estimate === 0n ? "worth $0.00 now" : t.estimate < 10_000n ? pay(t.estimate) : `about ${usd(t.estimate)}`;
   if (s.kind === "waiting") return `${what}: set aside, waiting for the next batch (${t.estimate === 0n ? worth : `worth ${worth}`})`;
   const back = t.returning > 0n ? ` ${sh(t.returning)} of these shares did not fit into the batch: they come back to you when you collect.` : "";
   if (s.kind === "next-batch") return `${what}: not collected in time, waiting for the next batch (${worth}). Start a withdrawal batch to move it on.${back}`;
@@ -38,7 +40,7 @@ const ticketLine = (t: TicketRow, slot: bigint) => {
     const soon = slotsToText(s.finalAfter > slot ? s.finalAfter - slot : 0n);
     const wait = s.final ? "" : !s.payable ? ` It can be collected once all of it is here, or as it is in about ${soon}.` : ` You can wait up to about ${soon} for the rest; after that anyone can have it paid to you as it is.`;
     if (t.estimate === 0n) return `${what}: the batch was paid out, but the money has not arrived here yet (up to ${usd(s.owed)}).${s.final ? " Worth $0.00 now." : " Check again later."}${back}`;
-    return `${what}: ${usd(t.estimate)} of up to ${usd(s.owed)} is here. The rest may be a loss the vault took, or money that is still on its way.${wait}${back}`;
+    return `${what}: ${pay(t.estimate)} of up to ${pay(s.owed)} is here. The rest may be a loss the vault took, or money that is still on its way.${wait}${back}`;
   }
   const by = t.collectBySlot;
   if (s.kind === "queued") return `${what}: in a batch, ready in about ${slotsToText(s.slotsLeft)} (${worth}). ${by === null ? "" : `Collect it within about ${slotsToText(by - s.unlockSlot)} after that, or it moves to the next batch.`}${back}`;
@@ -50,6 +52,9 @@ const ticketLine = (t: TicketRow, slot: bigint) => {
 /** settled, and less is there than is owed: collecting gives up the rest, so it has its own button */
 const isShort = (t: TicketRow) => t.status.kind === "settled" && t.status.payable && !t.status.full && t.estimate > 0n && t.blocked === null;
 const canCollect = (t: TicketRow) => t.estimate > 0n && t.blocked === null && (t.status.kind === "ready" || (t.status.kind === "settled" && t.status.full && t.status.payable));
+
+/** worth something, but less than the screen can show */
+const isTiny = (t: TicketRow) => canCollect(t) && t.estimate < 10_000n;
 
 const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> = ({ card, s, connected }) => {
   const a = card.entry.address.toBase58(), v = card.view, u = card.user;
@@ -122,11 +127,16 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
                   </>
                 ) : isShort(t) && t.status.kind === "settled" ? (
                   <>
-                    <button data-testid={`earn-take-${k}`} className={btn} disabled={!connected || busy} onClick={() => void s.takeLess(v, t)}>Take {usd(t.estimate)} now</button>
-                    <span data-testid={`earn-take-warning-${k}`} className="w-full text-[12px] text-[var(--warning)]">Taking it now gives up the other {usd(t.status.owed - t.estimate)} for good, even if it arrives later.</span>
+                    <button data-testid={`earn-take-${k}`} className={btn} disabled={!connected || busy} onClick={() => void s.takeLess(v, t)}>Take {pay(t.estimate)} now</button>
+                    <span data-testid={`earn-take-warning-${k}`} className="w-full text-[12px] text-[var(--warning)]">Taking it now gives up the other {pay(t.status.owed - t.estimate)} for good, even if it arrives later.</span>
                   </>
                 ) : (
-                  <button data-testid={`earn-collect-${k}`} className={btn} disabled={busy || !canCollect(t)} onClick={() => void s.collect(v, t)}>Collect</button>
+                  <button data-testid={`earn-collect-${k}`} className={btn} disabled={busy || !canCollect(t)} onClick={() => void s.collect(v, t)}>{isTiny(t) ? "Collect less than $0.01" : "Collect"}</button>
+                )}
+                {isTiny(t) && (
+                  <span data-testid={`earn-tiny-warning-${k}`} className="w-full text-[12px] text-[var(--warning)]">
+                    This pays less than $0.01, closes the withdrawal and cannot be undone.{t.status.kind !== "settled" && v.withdrawDelay === 0n ? " The value could come back, so you may want to wait." : ""}
+                  </span>
                 )}
                 {t.blocked && t.blocked !== v.exits.reason && <span data-testid={`earn-blocked-${k}`} className="w-full text-[12px] text-[var(--warning)]">{t.blocked}</span>}
                 {!t.launched && !t.cancelable && !t.blocked && t.ticket.cls === EarnClass.junior && (
@@ -143,6 +153,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
         </button>
         <button data-testid={`earn-close-${a}`} className={btn} disabled={!connected || busy || !v.closable} onClick={() => void s.closeBatch(v)}>Close batch</button>
       </div>
+      {v.launch.ticketsWaiting && v.exits.open && <p data-testid={`earn-launch-cost-${a}`} className="mt-1 text-[12px] text-[var(--text-muted)]">Whoever starts a batch pays the network fees. If shares come back to somebody who no longer has an account for them, that includes about 0.002 SOL for a new account, which then belongs to them.</p>}
       {v.closeReason && <p data-testid={`earn-close-reason-${a}`} className="mt-1 text-[12px]">{v.closeReason}</p>}
       {ready.length > 0 && <p data-testid={`earn-ready-${a}`} className="mt-2 text-[12px]">{ready.length} withdrawal(s) ready to collect.</p>}
     </section>
