@@ -1,0 +1,124 @@
+/**
+ * Browser side of user-token price feeds (DESIGN "Path"): the three feed API calls, the on-chain feed account read, and the words the app uses for a user
+ * token. The server checks the token and creates the feed; everything here only asks and reads. Nothing signs.
+ */
+import { displaySymbol, FLAGS, type Flag, type Tier } from "./user-policy";
+
+export { displaySymbol, type Flag, type Tier };
+
+export interface TokenResult {
+  mint: string; symbol: string; name: string; icon: string | null; decimals: number; priceUsd: number | null; liquidityUsd: number | null; holders: number | null; ageHours: number | null;
+  check: { status: "ok" | "refused"; tier: Tier | null; flags: Flag[]; reasons: string[] };
+}
+/** one feed as GET /api/lean/feeds lists it */
+export interface FeedInfo { feed: string; mint: string; symbol: string; displaySymbol: string; unitExp: number; tier: Tier; flags: Flag[]; createdAt?: number | string }
+export interface FeedList { program: string; set: string; feeds: FeedInfo[] }
+export type FeedReply =
+  | ({ status: "created" | "ready" | "woken"; oiCapUsd: number; signature?: string } & Omit<FeedInfo, "createdAt">)
+  | { status: "refused"; reasons: string[] };
+
+type Fetch = typeof fetch;
+const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const timeout = (ms: number): AbortSignal | undefined => (typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ms) : undefined);
+const body = async (r: Response): Promise<Record<string, unknown>> => { try { return (await r.json()) as Record<string, unknown>; } catch { return {}; } };
+const flagsOf = (g: unknown): Flag[] => (Array.isArray(g) ? FLAGS.filter((f) => g.includes(f)) : []);
+
+const failure = (status: number, j: Record<string, unknown>): Error =>
+  new Error(status === 429 ? `Too many requests. Try again in ${typeof j.retryAfterSec === "number" ? j.retryAfterSec : 60} seconds.`
+    : typeof j.error === "string" ? j.error : `The token service did not answer (${status}). Try again.`);
+
+export async function searchTokens(q: string, f: Fetch = fetch): Promise<TokenResult[]> {
+  const r = await f(`/api/lean/tokens?q=${encodeURIComponent(q)}`, { signal: timeout(20_000) });
+  const j = await body(r);
+  if (!r.ok || !Array.isArray(j.results)) throw failure(r.status, j);
+  return (j.results as TokenResult[]).filter((x) => B58.test(x.mint) && !!x.check).map((x) => ({ ...x, check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } }));
+}
+
+/** create (or wake) the feed of a mint; a refusal is an answer, not an error */
+export async function requestFeed(mint: string, f: Fetch = fetch): Promise<FeedReply> {
+  const r = await f("/api/lean/feeds", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mint }), signal: timeout(45_000) });
+  const j = await body(r);
+  if (r.status === 422 && j.status === "refused") return { status: "refused", reasons: (j.reasons as string[] | undefined) ?? [] };
+  if (!r.ok || typeof j.feed !== "string" || !B58.test(j.feed)) throw failure(r.status, j);
+  listCache = null; // the new feed must show in the next market list
+  return { ...(j as unknown as Extract<FeedReply, { feed: string }>), flags: flagsOf(j.flags) };
+}
+
+/* ------------------------------------------------------------------ the list of feeds (for the market list) */
+const LIST_TTL_MS = 10_000, LIST_KEY = "percolator:lean:feeds:v1";
+let listCache: { at: number; data: Promise<FeedList | null> } | null = null;
+let lastGood: FeedList | null = null;
+export const resetFeedCache = (): void => { listCache = null; lastGood = null; };
+const stored = (): FeedList | null => { try { return JSON.parse(window.localStorage.getItem(LIST_KEY) ?? "null") as FeedList | null; } catch { return null; } };
+
+/**
+ * Every feed of this deployment, or null when the list has never been readable. It NEVER throws: the market list must load without it. The last good answer is kept
+ * (memory and localStorage), so a short outage does not make user markets (and the positions on them) disappear.
+ */
+export function listFeeds(f: Fetch = fetch, now: () => number = Date.now): Promise<FeedList | null> {
+  if (listCache && now() - listCache.at < LIST_TTL_MS) return listCache.data;
+  const data = (async (): Promise<FeedList | null> => {
+    try {
+      const r = await f("/api/lean/feeds", { signal: timeout(5_000) });
+      const j = await body(r);
+      if (!r.ok || typeof j.program !== "string" || !Array.isArray(j.feeds)) throw failure(r.status, j);
+      const feeds = (j.feeds as FeedInfo[]).filter((x) => B58.test(x.feed) && B58.test(x.mint) && typeof x.displaySymbol === "string").map((x) => ({ ...x, flags: flagsOf(x.flags) }));
+      lastGood = { program: j.program, set: String(j.set), feeds };
+      try { window.localStorage.setItem(LIST_KEY, JSON.stringify(lastGood)); } catch { /* server side / private mode */ }
+      return lastGood;
+    } catch { return lastGood ?? stored(); }
+  })();
+  listCache = { at: now(), data };
+  return data;
+}
+
+/* ------------------------------------------------------------------ words */
+export const FLAG_WORDS: Record<Flag, string> = { copycat: "copycat", freezable: "can freeze", mintable: "can mint more", new: "new", unverified: "unverified" };
+export const flagWords = (flags: readonly Flag[]): string[] => flags.map((f) => FLAG_WORDS[f]);
+/** flags that could make someone take one token for another: the label then carries the mint, and a creator confirms it */
+export const needsMintCheck = (flags: readonly Flag[]): boolean => flags.includes("copycat") || flags.includes("unverified");
+/** the name of a user market: never a bare well-known name when the token may not be that one */
+export const userLabel = (symbol: string, mint: string, flags: readonly Flag[]): string => (needsMintCheck(flags) ? `${symbol} (${mint.slice(0, 4)})` : symbol);
+export const shortMint = (mint: string): string => `${mint.slice(0, 4)}…${mint.slice(-4)}`;
+/** token mints are MAINNET mints even in the devnet app (the price is the real token's), so the explorer link carries no cluster */
+export const mintExplorerUrl = (mint: string): string => `https://explorer.solana.com/address/${mint}`;
+const unitCount = (unitExp: number): string => (unitExp === -12 ? "1M " : unitExp === -9 ? "1,000 " : "");
+/** null when a unit of the market is one token */
+export const unitText = (symbol: string, unitExp: number): string | null => (unitExp === -6 ? null : `1 unit of this market = ${unitExp === -12 ? "1,000,000" : "1,000"} ${symbol}`);
+/** "$23.41 per 1M BONK": `priceE6` is quote atoms per market unit */
+export function priceText(priceE6: bigint, symbol: string, unitExp: number): string {
+  const v = Number(priceE6) / 1e6;
+  return `$${v.toLocaleString("en-US", v >= 1 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumSignificantDigits: 4 })} per ${unitCount(unitExp)}${symbol}`;
+}
+
+/* ------------------------------------------------------------------ the feed account */
+export const FEED_SIZE = 512;
+/** the terms a user market reads its feed with (DESIGN "Market terms"): the adapter refuses an older price (300) or a wider confidence (301) */
+export const FEED_MAX_AGE_SLOTS = 150n, FEED_MAX_CONF_BPS = 102n;
+export const PUSHERS = 3, QUORUM = 2;
+
+export interface FeedRead { price: bigint; conf: bigint; publishSlot: bigint; paused: boolean; /** pushers with a post younger than the market's max age */ reported: number }
+/** null: not (yet) a PushFeed feed account */
+export function readFeedAccount(data: Uint8Array, nowSlot: bigint): FeedRead | null {
+  if (data.length !== FEED_SIZE) return null;
+  const b = Buffer.from(data);
+  if (b.toString("ascii", 0, 4) !== "FEED" || b.toString("ascii", 32, 36) !== "PFDA") return null;
+  let reported = 0;
+  for (let o = 120; o + 40 <= 440; o += 40) {
+    const price = b.readBigUInt64LE(o), slot = b.readBigUInt64LE(o + 24);
+    if (price > 0n && nowSlot - slot <= FEED_MAX_AGE_SLOTS) reported++;
+  }
+  return { price: b.readBigUInt64LE(8), conf: b.readBigUInt64LE(16), publishSlot: b.readBigUInt64LE(24), paused: b[37] === 1, reported };
+}
+/** a price a market could be launched on right now */
+export const feedIsLive = (r: FeedRead | null, nowSlot: bigint): boolean =>
+  !!r && !r.paused && r.price > 0n && nowSlot - r.publishSlot <= FEED_MAX_AGE_SLOTS && r.conf * 10_000n <= r.price * FEED_MAX_CONF_BPS;
+
+/** why there is still no usable price, for the person waiting */
+export function feedProblem(r: FeedRead | null, nowSlot: bigint): string {
+  if (!r) return "The new price feed has not appeared on chain.";
+  if (r.paused) return "This price feed is paused.";
+  if (r.reported < QUORUM) return `Only ${r.reported} of ${PUSHERS} price sources have reported, and a price needs ${QUORUM}. The price pushers may be offline, or this token's pools are not readable right now.`;
+  if (r.price === 0n || r.conf * 10_000n > r.price * FEED_MAX_CONF_BPS) return "The price sources disagree by too much, so there is no usable price.";
+  return nowSlot - r.publishSlot > FEED_MAX_AGE_SLOTS ? "The last price is too old: the sources have not agreed on a new one." : "No usable price yet.";
+}
