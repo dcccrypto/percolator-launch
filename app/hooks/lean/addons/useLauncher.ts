@@ -13,6 +13,8 @@ import { launchRefusalLine } from "@/lib/engine/addons/launcher/flows";
 import { launchMarketFlow, launchEnv, browserLaunchStore, loadLaunches, saveLaunch, clearLaunch, settleLaunch, type LaunchStore, listKnownFeeds, listLauncherMarkets, launcherUnchecked, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv } from "@/lib/engine/addons/launcher";
 import { errorCodeOf, EngineRefusal } from "@/lib/engine/send";
 
+/** the feed the launch form is on is read this often: a launch waits for its price, and the slow read of all feeds would leave the button off for up to a minute after the price is there */
+export const WATCH_POLL_MS = 4_000;
 /** how often the chain is asked where a sent but unconfirmed step 1 stands */
 export const SETTLE_POLL_MS = 3_000;
 const UNSETTLED_LINE = "Your last launch was sent and it is not known yet whether it landed, so a new one cannot start. Press Finish launch, or wait a moment.";
@@ -32,6 +34,8 @@ export interface LauncherData {
   marks: Record<string, bigint> | undefined;
   /** publish time (unix seconds) of each pickable feed, by symbol; null = not readable */
   publishTimes: Record<string, number | null> | undefined;
+  /** the feed (by symbol) the form is on, read every few seconds; null = none */
+  watchFeed: (symbol: string | null) => void;
   refresh: () => Promise<void>;
   error: string | null;
 }
@@ -62,11 +66,22 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const feeds = useSWR(key ? ["launcher-feeds", key] : null, async () => listKnownFeeds(ctx!), LEAN_ONCE_OPTS);
   const env = useSWR(key ? ["launcher-env", key, wallet.publicKey?.toBase58() ?? null] : null, () => launchEnv(ctx!, wallet.publicKey), LEAN_ONCE_OPTS);
   const cfg = { data: env.data?.cfg, error: env.error, mutate: env.mutate };
-  const states = useSWR(key ? ["launcher-marks", key] : null, async () => {
+  const [watched, watchFeed] = useState<string | null>(null);
+  const near = useSWR(key && watched ? ["launcher-mark", key, watched] : null, async () => {
+    const f = listKnownFeeds(ctx!).find((x) => x.symbol === watched);
+    return f ? { symbol: f.symbol, ...(await readFeedState(ctx!, f.feed)) } : null;
+  }, { ...opts, refreshInterval: WATCH_POLL_MS });
+  const all = useSWR(key ? ["launcher-marks", key] : null, async () => {
     const out: Record<string, { price: bigint | null; publishTime: number | null }> = {};
     for (const f of listKnownFeeds(ctx!)) out[f.symbol] = await readFeedState(ctx!, f.feed).catch(() => ({ price: null, publishTime: null }));
     return out;
   }, opts);
+  // the watched feed's own read replaces its row unless the slow read is newer; a read that found nothing never hides a price
+  const states = useMemo(() => {
+    const n = near.data, row = n && all.data?.[n.symbol];
+    const newer = !!n && n.price !== null && (!row || (n.publishTime ?? 0) >= (row.publishTime ?? 0));
+    return { data: newer ? { ...all.data, [n.symbol]: { price: n.price, publishTime: n.publishTime } } : all.data, mutate: all.mutate };
+  }, [all.data, all.mutate, near.data]);
   const marks = useMemo(() => {
     if (!states.data) return undefined;
     const out: Record<string, bigint> = {};
@@ -157,7 +172,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   }, [open, busy, ctx, store]);
 
   return {
-    markets: markets.data?.rows, marketsUnchecked: !!markets.data?.unchecked, unsettled: !!open, note, feeds: feeds.data, cfg: cfg.data, gate: env.data ? env.data.gate : undefined, marks, publishTimes, refresh,
+    markets: markets.data?.rows, marketsUnchecked: !!markets.data?.unchecked, unsettled: !!open, note, feeds: feeds.data, cfg: cfg.data, gate: env.data ? env.data.gate : undefined, marks, publishTimes, watchFeed, refresh,
     // a failed read (usually the free RPC's rate limit) is retried by SWR on its own: say so in plain words, not the raw RPC error
     error: error ?? ((markets.error ?? feeds.error ?? cfg.error) ? `${friendlyRpcError(markets.error ?? feeds.error ?? cfg.error)} It retries on its own.` : null),
     busy, status, pending, last, waiting, cancelWait,

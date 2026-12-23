@@ -63,6 +63,8 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
   const major = useMemo(() => L.feeds?.find((x) => x.symbol === (feedKey || defaultSym)), [L.feeds, feedKey, defaultSym]);
   const userFeed = useMemo(() => (info ? userLaunchFeed(info) : undefined), [info]);
   const feed = token ? userFeed : major;
+  const watched = token ? null : major?.symbol ?? null, { watchFeed } = L;
+  useEffect(() => { watchFeed(watched); }, [watched, watchFeed]);
   const health = (sym: string) => feedHealth(L.publishTimes?.[sym], nowSecs);
 
   const mark = feed && !token ? L.marks?.[feed.symbol] : undefined;

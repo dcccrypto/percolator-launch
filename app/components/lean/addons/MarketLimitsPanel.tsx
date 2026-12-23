@@ -21,7 +21,7 @@ const box = "rounded-sm border border-[var(--border)] p-4";
 const field = "min-h-10 w-28 rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
 
-/** The creator's setup of a launcher market: three approvals (risk controller, settlement accounts, liquidity), resumable from where the chain is. */
+/** The creator's setup of a launcher market: two approvals (risk controller; settlement accounts and liquidity), resumable from where the chain is. */
 export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connected: boolean; wallet: PublicKey | null | undefined; onEnable?: (a: EnableArgs) => void }> = ({ item, id, busy, connected, wallet, onEnable }) => {
   const t = item.trading!, m = item.margins;
   const isCreator = !!wallet && !!item.creator && wallet.equals(item.creator);
@@ -49,7 +49,7 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
       {isCreator && m && !LP_DEPOSIT_PAUSED && (
         <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">
           <p className="text-[12px] text-[var(--text-muted)]">
-            Enabling trading takes 3 wallet approvals: the risk controller, its settlement accounts, then your liquidity. The risk, liquidity-withdrawal and report authorities are all set to your wallet ({wallet!.toBase58().slice(0, 4)}…{wallet!.toBase58().slice(-4)}); you take the liquidity back with it.
+            Enabling trading takes 2 wallet approvals: the risk controller, then its settlement accounts together with your liquidity. The risk, liquidity-withdrawal and report authorities are all set to your wallet ({wallet!.toBase58().slice(0, 4)}…{wallet!.toBase58().slice(-4)}); you take the liquidity back with it.
             Each settlement account also gets {formatUnits(RX_DEPOSIT, 6, 2)} USDC. If an approval fails, press the button again: it continues where it stopped.
           </p>
           <div data-testid={`enable-withdraw-rules-${id}`} className="flex flex-col gap-1 text-[12px] text-[var(--text-muted)]">

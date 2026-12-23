@@ -195,7 +195,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
       return `created ${created} with ${signer.txPrompts - p0} prompts${feedNote}`;
     });
 
-    await step(page, "enable trading on the new market (3 prompts) - or its pause line while the app cannot withdraw liquidity", async () => {
+    await step(page, "enable trading on the new market (2 prompts) - or its pause line while the app cannot withdraw liquidity", async () => {
       await go(`/trade/${created}`);
       const id = created.slice(0, 6);
       // ui-lp-withdraw-1222: while adding liquidity is paused the page offers no deposit, only the pause line; the later steps trade on an existing market (tradeMarket), not on this one

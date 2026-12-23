@@ -4,7 +4,7 @@
  * /trade and /trade/<market> on the Lean engine: market header, order ticket (risk-controller route: one wallet prompt per order, with the
  * quoted limit price), trading account, positions, market info (funding, leverage, room), the market's trades and liquidations.
  */
-import { useEffect, useMemo, useState, type FC } from "react";
+import { useEffect, useMemo, useRef, useState, type FC } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
@@ -12,7 +12,7 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import { tradeGate, defaultOrderSize } from "@/lib/engine/addons/views/quote";
+import { tradeGate, defaultOrderSize, fitDefaultToWallet } from "@/lib/engine/addons/views/quote";
 import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { limitsLines, maxOrderQty, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
@@ -32,20 +32,44 @@ import { ActionStatus, DeploymentGate, Empty, Notice, PageShell, Panel, Stat, St
 
 type Markets = ReturnType<typeof useOrderedMarkets>;
 
+/** a market that is not in the list yet (launched a moment ago) is looked for this often and this many times, then with the list's own slow poll */
+export const LOOK_EVERY_MS = 3_000;
+export const LOOK_TRIES = 10;
+/** true while a market named in the address is missing from the list and still being looked for */
+function useLookFor(address: string | null, refresh: () => Promise<void>): boolean {
+  const read = useRef(refresh);
+  read.current = refresh;
+  const [given, setGiven] = useState<string | null>(null);
+  useEffect(() => {
+    if (!address) return;
+    let alive = true, timer: ReturnType<typeof setTimeout> | undefined, tries = 0;
+    const next = () => { timer = setTimeout(() => void look(), LOOK_EVERY_MS); };
+    const look = async () => {
+      if (document.visibilityState !== "hidden") { tries++; await read.current().catch(() => {}); }
+      if (!alive) return;
+      if (tries >= LOOK_TRIES) setGiven(address); else next();
+    };
+    next();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [address]);
+  return !!address && given !== address;
+}
+
 const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const a = useLeanAccount();
   const [buys, setBuys] = useState(true);
   const [typed, setTyped] = useState<string | null>(null);
   useEffect(() => setTyped(null), [it.address]);
-  const size = typed ?? defaultOrderSize(it.limitsInput);
+  const equity = a.account?.equity ?? 0n;
+  const max = useMemo(() => { try { return it.limitsInput && equity > 0n ? maxOrderQty(it.limitsInput, { buys, equity }) : null; } catch { return null; } }, [it.limitsInput, buys, equity]);
+  // the start size is the market default, or about half of what the collateral is predicted to open when the default is more (fitDefaultToWallet): a start value only: with no equity read or max 0 it stays the default, a typed size is never changed and nothing here disables a button
+  const size = typed ?? fitDefaultToWallet(defaultOrderSize(it.limitsInput), max);
   const q = parseUnits(size, 6);
   const connected = !!a.wallet;
   const hasAccount = !!a.account;
   const busy = m.busy !== null || a.actions.busy !== null;
   const blocked = tradeBlockReason(it.trading) ?? (marketGroup(it) === "ended" ? "This market has ended (wind-down or resolved): you cannot open here. Positions are closed by the wind-down." : null);
   const gate = tradeGate(it.limitsInput, buys, q, it.walletUnknown, !!it.riskCfg && !!it.position, !!it.halted, openBlockLine(it));
-  const equity = a.account?.equity ?? 0n;
-  const max = useMemo(() => { try { return it.limitsInput && equity > 0n ? maxOrderQty(it.limitsInput, { buys, equity }) : null; } catch { return null; } }, [it.limitsInput, buys, equity]);
   const notional = q ? (q * it.markPrice) / 1_000_000n : null;
   const asset = it.asset ?? "units";
   const feeBps = it.margins?.tradeFeeBps, spreadBps = it.limits?.spreadBps;
@@ -135,6 +159,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
     if (valid) return m.items.find((x) => x.address.toBase58() === valid) ?? null;
     return m.ordered.find((x) => marketGroup(x) === "live" && !isMarketStale(x) && !openBlockLine(x)) ?? m.ordered.find((x) => marketGroup(x) === "live") ?? m.ordered[0] ?? null;
   }, [m.items, m.ordered, valid]);
+  const looking = useLookFor(valid && it === null ? valid : null, m.refresh);
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
   const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? valid));
   const name = it ? m.nameOf(it) : valid ? shortKey(valid) : "Trade";
@@ -152,6 +177,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
         {valid === undefined ? <Empty testid="lean-trade-bad-address" title="That is not a market address."><Link className="underline" href="/markets">Browse markets</Link></Empty>
           : it === undefined ? <div data-testid="lean-trade-loading" className="h-64 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />
           : it === null && valid && (listIncomplete(m.items) || feedUnchecked(m.items, valid)) ? <Empty testid="lean-trade-unread" title="This market could not be loaded right now. The page keeps trying; nothing is lost." />
+          : it === null && looking ? <Empty testid="lean-trade-looking" title="Looking for this market. A new one shows up within a few seconds." />
           : it === null ? <Empty testid="lean-trade-not-found" title={valid ? "Market not found on this deployment." : listPartial(m.items) ? "Markets could not be loaded right now. The page keeps trying." : "No markets yet."}><Link className="underline" href={valid ? "/markets" : "/create"}>{valid ? "Browse markets" : "Launch the first one"}</Link></Empty>
           : (
             <>

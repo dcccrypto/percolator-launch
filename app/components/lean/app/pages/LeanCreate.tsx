@@ -52,7 +52,7 @@ export default function LeanCreate() {
                 <Notice testid="lean-create-next">
                   Your market exists but nobody can trade it yet.{" "}
                   {LP_DEPOSIT_PAUSED ? <>Enabling trading is paused for now (see <Link data-testid="lean-create-enable-link" className="font-medium text-[var(--accent)] underline" href={`/trade/${launched}`}>the market page</Link>). Find it any time under{" "}</> : <><Link data-testid="lean-create-enable-link" className="font-medium text-[var(--accent)] underline" href={`/trade/${launched}`}>Enable trading</Link>
-                  {" "}(3 wallet approvals), or find it any time under{" "}</>}
+                  {" "}(2 wallet approvals), or find it any time under{" "}</>}
                   <Link data-testid="lean-create-mymarkets-link" className="underline" href="/my-markets">My markets</Link>.
                 </Notice>
               ) : null}
