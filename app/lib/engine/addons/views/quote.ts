@@ -86,9 +86,10 @@ const BIG_EQUITY = 10n ** 30n;
 /** the size box's fallback when the market's room is not known (POS_SCALE text) */
 export const FALLBACK_ORDER_SIZE = "0.01";
 /**
- * The start size for a FLAT wallet with collateral: the market-room default of `defaultOrderSize`; when that is more than `max` (the most this
- * wallet's collateral is predicted to open, `maxOrderQty`) it becomes half of `max`, rounded down to 2 significant digits (a default that fits is kept). Without it a wallet with $200 started on a 31 SOL ($1,800) order that the program refuses
- * ("above the market's current leverage limit", 1025). `max` unknown or 0 (no collateral, no room): the default unchanged.
+ * The start size of the order box for a wallet with collateral: the market-room default of `defaultOrderSize` when it fits, else about half of `max`
+ * (the most this wallet's collateral is predicted to open, `maxOrderQty`) rounded down to 2 significant digits, never above `max` and never above the default.
+ * Without it a wallet with $200 started on a 31 SOL ($1,800) order that the program refuses ("above the market's current leverage limit", 1025).
+ * `max` unknown or 0 (no collateral, no room): the default unchanged. A start value only: a typed size is never changed and nothing is disabled.
  */
 export function fitDefaultToWallet(def: string, max: bigint | null | undefined): string {
   if (max == null || max <= 0n) return def;

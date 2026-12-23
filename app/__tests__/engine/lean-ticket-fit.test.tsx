@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 /**
  * ui-polish-1223: a new wallet with $200 started on the market-room default size (31 SOL, $1,800) with an enabled Long button; the program then refused it
- * ("above the market's current leverage limit", 1025). The start size now fits the wallet's collateral and an opening order above what the collateral can
- * open.
+ * ("above the market's current leverage limit", 1025). The start size now fits the wallet's collateral (about half of what it can open when the market
+ * default is more). It is a start value only: a typed size is never changed and no button is disabled.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
@@ -34,7 +34,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
   useLeanMarkets: () => ({ items: [state.item], busy: null, status: null, actionError: state.actionError, loaded: true, addonsError: null, error: null, trade: state.trade, closePosition: vi.fn() }),
-  useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null, account: state.equity > 0n ? { equity: state.equity, healthState: null, positions: state.legs } : null }),
+  useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null, account: state.equity !== 0n ? { equity: state.equity, healthState: null, positions: state.legs } : null }),
 }));
 vi.mock("@/components/lean/app/shared", async (orig) => {
   const real = await orig<typeof import("@/components/lean/app/shared")>();
@@ -94,10 +94,21 @@ describe("/trade ticket start size", () => {
     render(<LeanTrade market={addr.toBase58()} />);
     expect(input().value).toBe(defaultOrderSize(fixtureLimits));
   });
-  it("the wallet holding a position here starts on the fitted size too (it is a start value only; the order sent is whatever the box shows)", () => {
-    state.item = { ...base, position: { side: "long", notional: 5n * U } }; state.equity = smallEquity;
+  it("no read of the wallet's equity (none, zero or negative): the start size is the market default and no max line is shown", () => {
+    for (const eq of [0n, -5n * U]) {
+      state.item = base; state.equity = eq;
+      const { unmount } = render(<LeanTrade market={addr.toBase58()} />);
+      expect(input().value).toBe(defaultOrderSize(fixtureLimits));
+      expect(screen.queryByText(/max ≈/)).toBeNull();
+      unmount();
+    }
+  });
+  it("a wallet holding a position here (market read and limits read) is fitted the same way: the start size follows max, whatever the holder state", () => {
+    state.item = { ...base, position: { side: "long", notional: 5n * U }, limitsInput: { ...fixtureLimits, taker: { signed: 3n * U, recSigned: 3n * U } } } as MarketItem;
+    state.equity = smallEquity; state.maxBySide = { buy: 8n * U, sell: 2n * U };
     render(<LeanTrade market={addr.toBase58()} />);
-    expect(parseUnits(input().value, 6)! <= maxFor(smallEquity)).toBe(true);
+    expect(input().value).toBe(fitDefaultToWallet(defaultOrderSize(state.item.limitsInput), 8n * U));
+    expect(input().value).not.toBe(defaultOrderSize(state.item.limitsInput));
   });
   it("the start size follows the side's own max (Long and Short)", () => {
     state.item = base; state.equity = smallEquity; state.maxBySide = { buy: 8n * U, sell: 2n * U };
