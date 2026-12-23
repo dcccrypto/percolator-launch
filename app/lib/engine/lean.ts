@@ -13,6 +13,7 @@ import {
   type LeanProgramKind, type LeanDeployment, type Market, type Portfolio, type Leg, type MktState,
 } from "@percolator/lean";
 import { sharedRead } from "./poll";
+import { prefetchedConnection } from "./addons/views/batch";
 import { portfolioHealth, type HealthInput } from "./leg-health";
 import {
   EngineUnsupportedError,
@@ -205,24 +206,43 @@ export class LeanAdapter implements EngineAdapter {
   }
 
   // ------------------------------------------------------------------ plans
+  /** the AMM's LP portfolio (named by the matcher ctx, which does not change): known after the first plan, so the next one reads it in the same batch */
+  private lpPortfolio: PublicKey | null = null;
+  /**
+   * A client for building ONE transaction: the accounts its builder reads in turn (dex, the taker's portfolio, the market, the AMM ctx and the AMM's LP portfolio) are read in
+   * one batched call first, instead of one request after another (5-7 round trips, 1-2 s before the wallet prompt). Same data, same freshness (read at plan start, used by this plan only).
+   */
+  private async planClient(account: PublicKey, marketId?: string): Promise<LeanClient> {
+    const d = this.deployment, keys: PublicKey[] = [d.dex, account];
+    const market = marketId ? d.markets[marketId]?.market : undefined;
+    if (market) keys.push(market);
+    if (d.ammCtx) keys.push(d.ammCtx);
+    if (this.lpPortfolio) keys.push(this.lpPortfolio);
+    const conn = await prefetchedConnection(this.conn, keys);
+    const client = new LeanClient(conn, d);
+    if (d.ammCtx && !this.lpPortfolio) {
+      try { const ctx = await client.getOracleAmmCtx(); if (ctx.lpPfl) { this.lpPortfolio = ctx.lpPfl; await conn.prefetch([ctx.lpPfl]).catch(() => {}); } } catch { /* the builder reads it itself */ }
+    }
+    return client;
+  }
   async planCreateAccount({ owner }: { owner: PublicKey }): Promise<EnginePlan> {
     const kp = Keypair.generate();
     return { label: "create account", instructions: await this.client.createPortfolio({ owner, portfolio: kp.publicKey }), signers: [kp], created: kp.publicKey };
   }
   async planDeposit(a: { owner: PublicKey; account: PublicKey; sourceToken: PublicKey; amount: bigint }): Promise<EnginePlan> {
-    return { label: "deposit", instructions: await this.client.deposit({ portfolio: a.account, depositor: a.owner, sourceToken: a.sourceToken, amount: a.amount }), signers: [] };
+    return { label: "deposit", instructions: await (await this.planClient(a.account)).deposit({ portfolio: a.account, depositor: a.owner, sourceToken: a.sourceToken, amount: a.amount }), signers: [] };
   }
   async planWithdraw(a: { owner: PublicKey; account: PublicKey; destToken: PublicKey; amount?: bigint }): Promise<EnginePlan> {
-    return { label: "withdraw", instructions: await this.client.withdraw({ portfolio: a.account, owner: a.owner, destToken: a.destToken, amount: a.amount }), signers: [] };
+    return { label: "withdraw", instructions: await (await this.planClient(a.account)).withdraw({ portfolio: a.account, owner: a.owner, destToken: a.destToken, amount: a.amount }), signers: [] };
   }
   async planOpen(a: OpenArgs): Promise<EnginePlan> {
-    const instructions = await this.client.openPosition({ portfolio: a.account, taker: a.owner, symbol: a.marketId, side: a.side, qty: a.size, limitPrice: a.limitPrice, maxSlippageBps: a.maxSlippageBps });
+    const instructions = await (await this.planClient(a.account, a.marketId)).openPosition({ portfolio: a.account, taker: a.owner, symbol: a.marketId, side: a.side, qty: a.size, limitPrice: a.limitPrice, maxSlippageBps: a.maxSlippageBps });
     return { label: `open ${a.side} ${a.marketId}`, signers: [], instructions, limitPrice: tradeLimitOf(instructions) };
   }
   async planClose(a: CloseArgs): Promise<EnginePlan> {
     return {
       label: `close ${a.marketId}`, signers: [],
-      instructions: await this.client.closePosition({ portfolio: a.account, taker: a.owner, symbol: a.marketId, qty: a.size, maxSlippageBps: a.maxSlippageBps }),
+      instructions: await (await this.planClient(a.account, a.marketId)).closePosition({ portfolio: a.account, taker: a.owner, symbol: a.marketId, qty: a.size, maxSlippageBps: a.maxSlippageBps }),
     };
   }
   async planRealizeFlat({ account }: { owner: PublicKey; account: PublicKey }): Promise<EnginePlan | null> {

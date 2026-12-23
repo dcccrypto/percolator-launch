@@ -29,6 +29,8 @@ export function useLeanConnection(): Connection {
   }, [shared]);
 }
 
+const isEngineAccount = (x: unknown): x is EngineAccount => !!x && typeof x === "object" && "address" in x && Array.isArray((x as { positions?: unknown }).positions);
+
 /** retry delay after the n-th failed adapter load (n from 1): 3 s, 6 s, 12 s, then every 30 s */
 export const adapterRetryMs = (n: number): number => Math.min(3000 * 2 ** (n - 1), 30_000);
 
@@ -61,6 +63,8 @@ export interface LeanData {
   vault: EngineVault | null | undefined;
   tokenBalance: bigint | null | undefined;
   refresh: () => Promise<void>;
+  /** show an account the flow itself just read from the chain (after a confirmed send), without waiting for the full refresh */
+  seedAccount: (a: EngineAccount) => void;
   error: string | null;
 }
 
@@ -85,8 +89,11 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
     return readTokenBalance(connection, ata);
   }, { ...opts, refreshInterval: refreshMs === LEAN_MARK_POLL_MS ? 30_000 : refreshMs }); // the wallet's token balance only moves with its own actions (which refresh at once)
   const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), account.mutate(), vault.mutate(), bal.mutate()]); }, [markets, account, vault, bal]);
+  // the account a confirmed open/close/withdraw read back from the chain is shown at once; the refresh that follows revalidates everything, as before
+  const accountMutate = account.mutate;
+  const seedAccount = useCallback((a: EngineAccount) => { void accountMutate(a, { revalidate: false }); }, [accountMutate]);
   const err = markets.error ?? account.error ?? vault.error;
-  return { markets: markets.data, account: account.data, vault: vault.data, tokenBalance: bal.data, refresh, error: err ? (err instanceof Error ? err.message : String(err)) : null };
+  return { markets: markets.data, account: account.data, vault: vault.data, tokenBalance: bal.data, refresh, seedAccount, error: err ? (err instanceof Error ? err.message : String(err)) : null };
 }
 
 export interface LeanActions {
@@ -103,7 +110,7 @@ export interface LeanActions {
   vaultWithdraw: () => Promise<void>;
 }
 
-export function useLeanActions(adapter: EngineAdapter | null, connection: Connection, refresh: () => Promise<void>): LeanActions {
+export function useLeanActions(adapter: EngineAdapter | null, connection: Connection, refresh: () => Promise<void>, seedAccount?: (a: EngineAccount) => void): LeanActions {
   const wallet = useWalletCompat();
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -114,14 +121,17 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
     if (!adapter || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return; }
     inflight.current = true; setBusy(name); setError(null);
     try {
-      await fn({ adapter, connection, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
+      const out = await fn({ adapter, connection, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
+      // open / close / withdraw end by reading the account back from the chain (their own check that the send landed): show that read now, not after the full refresh below
+      const seen = (out as { account?: unknown } | null | undefined)?.account;
+      if (seen && seedAccount && isEngineAccount(seen)) seedAccount(seen);
       setStatus(`${name}: done`);
     } catch (e) {
       const code = errorCodeOf(e);
       setError(friendlyRpcError(e));
       if (code !== null) setStatus(`${name}: refused (${adapter.describeError(code)})`);
     } finally { inflight.current = false; setBusy(null); await refresh().catch(() => {}); }
-  }, [adapter, connection, wallet, refresh]);
+  }, [adapter, connection, wallet, refresh, seedAccount]);
 
   return {
     busy, status, error,

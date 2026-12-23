@@ -46,3 +46,14 @@ export function cycleConnection(conn: Connection): CycleConnection {
   };
   return new Proxy(conn, { get: (t, p, r) => (p in over ? over[p as string] : (() => { const v = Reflect.get(t, p, r); return typeof v === "function" ? v.bind(t) : v; })()) }) as CycleConnection;
 }
+
+/**
+ * A Connection for ONE plan (one transaction being built): the accounts the builder is about to read, one after the other, are fetched first in ONE batched read
+ * (one round trip instead of up to seven), and the builder's own reads of them are answered from that. Fresh by construction: the batch is read at the start of the plan,
+ * and the answers are used only by this plan (the object is dropped with it). A failed batch is not an error: the builder then reads each account itself, as before.
+ */
+export async function prefetchedConnection(conn: Connection, keys: readonly PublicKey[], commitment: Commitment = "confirmed"): Promise<CycleConnection> {
+  const c = cycleConnection(conn);
+  try { await c.prefetch(keys, commitment); } catch { /* plain reads follow */ }
+  return c;
+}
