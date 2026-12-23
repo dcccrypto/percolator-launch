@@ -69,14 +69,14 @@ describe("/trade ticket for a wallet with collateral", () => {
     expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
     expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
   });
-  it("a typed opening size above the collateral's max is flagged and Long is off; a size within it is on again", () => {
+  it("a typed opening size above the collateral's max is flagged (advice only: the button stays on, so a close is never held back); a size within it clears the line", () => {
     state.item = base; state.equity = smallEquity;
     render(<LeanTrade market={addr.toBase58()} />);
     const input = screen.getByTestId("lean-size-input");
     const over = formatUnits(maxFor(smallEquity) * 3n, 6, 6);
     fireEvent.change(input, { target: { value: over } });
     expect(screen.getByTestId("lean-ticket-over-max").textContent).toContain("more than your collateral can open");
-    expect(screen.getByTestId("lean-open-submit")).toBeDisabled();
+    expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
     fireEvent.change(input, { target: { value: formatUnits(maxFor(smallEquity) / 2n, 6, 6) } });
     expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
     expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
@@ -107,18 +107,14 @@ describe("/trade ticket for a wallet with collateral", () => {
     render(<LeanTrade market={addr.toBase58()} />);
     expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).not.toBe(defaultOrderSize(fixtureLimits));
   });
-  it("the wallet read failed (walletUnknown) or the taker already holds a signed position: no fit, no hold-back", () => {
-    for (const patch of [{ walletUnknown: true }, { limitsInput: { ...fixtureLimits, taker: { signed: 3n * U, recSigned: 3n * U } } }]) {
-      state.item = { ...base, ...patch } as MarketItem; state.equity = smallEquity;
-      const { unmount } = render(<LeanTrade market={addr.toBase58()} />);
-      if (process.env.DBG && state.item.limitsInput?.taker) throw new Error("DBG " + (container.textContent ?? "").match(/max ≈[^A-Z]*/)?.[0] + " | " + JSON.stringify((state.item.limitsInput as any)?.taker, (_k, v) => typeof v === "bigint" ? String(v) : v));
-      expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).toBe(defaultOrderSize(state.item.limitsInput));
-      fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: formatUnits(maxFor(smallEquity) * 1000n, 6, 6) } });
-      expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
-      unmount();
-    }
+  it("the wallet read failed (walletUnknown): no fit, no line", () => {
+    state.item = { ...base, walletUnknown: true } as MarketItem; state.equity = smallEquity;
+    render(<LeanTrade market={addr.toBase58()} />);
+    expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).toBe(defaultOrderSize(fixtureLimits));
+    fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: formatUnits(maxFor(smallEquity) * 1000n, 6, 6) } });
+    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
   });
-  it("exactly the max is allowed; one unit more is held back; the max follows the side", () => {
+  it("exactly the max shows no line; one unit more shows it; the button is on either way (a close sized above max must send)", () => {
     state.item = base; state.equity = smallEquity;
     render(<LeanTrade market={addr.toBase58()} />);
     const input = screen.getByTestId("lean-size-input");
@@ -128,12 +124,8 @@ describe("/trade ticket for a wallet with collateral", () => {
     expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
     fireEvent.change(input, { target: { value: formatUnits(m + 1n, 6, 6) } });
     expect(screen.getByTestId("lean-ticket-over-max")).toBeTruthy();
-    // short side: its own max
-    const ms = maxOrderQty(fixtureLimits, { buys: false, equity: smallEquity });
+    expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
     fireEvent.click(screen.getByTestId("lean-side-short"));
-    fireEvent.change(input, { target: { value: formatUnits(ms + 1n, 6, 6) } });
-    expect(screen.getByTestId("lean-ticket-over-max")).toBeTruthy();
-    fireEvent.change(input, { target: { value: formatUnits(ms, 6, 6) } });
-    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
+    expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
   });
 });

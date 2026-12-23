@@ -22,6 +22,7 @@ import { hedgeWarningText } from "@/lib/engine/leg-health-copy";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { foreignMarketLabel } from "@/lib/engine/lean";
+import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBadge, isCreator, fundingText, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
 import { ActionStatus, DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
@@ -35,7 +36,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   useEffect(() => setTyped(null), [it.address]);
   const equity = a.account?.equity ?? 0n;
   const max = useMemo(() => { try { return it.limitsInput && equity > 0n ? maxOrderQty(it.limitsInput, { buys, equity }) : null; } catch { return null; } }, [it.limitsInput, buys, equity]);
-  // max is for a FLAT wallet (maxOrderQty), so the fit and the over-max line apply only when the wallet holds nothing here
+  // max is for a FLAT wallet (maxOrderQty), so the fit and the over-max line apply only when the wallet holds nothing here. The line is advice only: it never disables the button, so no read that lags or fails can hold back a close
   // the account read (10 s poll) is consulted too: if it shows a leg here while the market read (30 s) still says flat, the order may be a close, which is never held back
   const accountLeg = (a.account?.positions ?? []).some((l) => l.marketId === foreignMarketLabel(it.address) || l.marketId === it.label);
   const flat = !it.position && !accountLeg && (it.limitsInput?.taker?.signed ?? 0n) === 0n && !it.walletUnknown;
@@ -50,7 +51,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const notional = q ? (q * it.markPrice) / 1_000_000n : null;
   const asset = it.asset ?? "units";
   const feeBps = it.margins?.tradeFeeBps, spreadBps = it.limits?.spreadBps;
-  const canSend = connected && hasAccount && !busy && !blocked && !gate.block && !overMax && !!it.riskCfg && !!q && q > 0n;
+  const canSend = connected && hasAccount && !busy && !blocked && !gate.block && !!it.riskCfg && !!q && q > 0n;
   // does this order protect the position(s) it looks like a hedge for? Projected on the account's own state with the program's rule (lib/engine/leg-health.ts)
   const hedge = useMemo(() => {
     const st = a.account?.healthState;
@@ -84,7 +85,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
       {gate.quote && <p data-testid="lean-quote" className="mt-3 text-[12px] text-[var(--text-secondary)]">Expected fill about <span style={mono}>{price(gate.quote.px, 4)}</span>; refused if it fills {buys ? "above" : "below"} <span style={mono}>{price(gate.quote.limitPx, 4)}</span>.</p>}
       {feeBps !== undefined && spreadBps !== undefined && <p data-testid="lean-cost-line" className="mt-1 text-[11px] text-[var(--text-dim)]" title="The spread pays whoever backs the market; the fee goes to the market's fee account.">Fee {(Number(feeBps) / 100).toFixed(2)}% + spread about {(Number(spreadBps) / 100).toFixed(2)}%. Check the price before you send.</p>}
       {hedgeText && <p data-testid="lean-hedge-warning" className="mt-3 rounded-sm border border-[var(--warning)]/40 px-3 py-2 text-[12px] text-[var(--warning)]">{hedgeText}</p>}
-      {overMax && max !== null ? <p data-testid="lean-ticket-over-max" className="mt-3 text-[12px] text-[var(--warning)]">That is more than your collateral can open here: at most about {qty(max)} {asset}. Make it smaller (the 10% to 90% buttons) or deposit more.</p> : null}
+      {overMax && max !== null ? <p data-testid="lean-ticket-over-max" className="mt-3 text-[12px] text-[var(--warning)]">That is more than your collateral can open here: at most about {qty(max)} {asset}. The program will probably refuse it. Make it smaller (the 10% to 90% buttons) or deposit more.</p> : null}
       {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : null}
       {!connected ? <p className="mt-3 text-[12px] text-[var(--text-secondary)]">Connect a wallet to trade.</p> : !hasAccount && a.account !== undefined ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit collateral first (Trading account panel).</p> : null}
       <Button className="mt-3" fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="lean-open-submit" disabled={!canSend} loading={m.busy === "buy" || m.busy === "sell"} onClick={send}>
@@ -109,7 +110,8 @@ const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
       <p data-testid="lean-funding-line" className="text-[13px] text-[var(--text)]" title="Longs and shorts pay each other this rate every 8 hours so the price stays near the index. Positive: longs pay shorts.">{fundingLine(it.funding, it.position)}</p>
       {it.funding.kind === "relay" && <p className="mt-1 text-[11px] text-[var(--text-dim)]">{fundingLandedLine(it.funding)}</p>}
       {it.limits && <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5 text-[12px] text-[var(--text-secondary)]">{limitsLines(it.limits, it.markPrice).map((l) => <li key={l}>{l}</li>)}</ul>}
-      {it.smoothed && <p className="mt-3 text-[12px] text-[var(--text-secondary)]">Long-tail class: the mark follows a smoothed price (it moves at most a set step per update) so a short spike cannot liquidate you.</p>}
+      {priceSourceLine(it) && <p data-testid="lean-price-source" className="mt-3 text-[12px] text-[var(--text-secondary)]">{priceSourceLine(it)}</p>}
+      {it.smoothed && <p data-testid="lean-smoothing" className="mt-1 text-[12px] text-[var(--text-secondary)]">{smoothingLine(it) ?? "Long-tail class: the mark follows a smoothed price (it moves at most a set step per update) so a short spike cannot liquidate you."}</p>}
       {it.riskCfgWarning && <div className="mt-3"><Notice tone="warn">{it.riskCfgWarning}</Notice></div>}
       {it.trading && it.trading.stage !== "ready" && <EnableTradingBox item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(x) => void m.enableTrading(x)} />}
       {!it.limits && <p className="mt-3 text-[11px] text-[var(--text-dim)]">{EXIT_WINDOW_TEXT}</p>}
