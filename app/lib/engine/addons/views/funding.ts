@@ -119,6 +119,8 @@ export type FundingView =
       gapSlots: bigint; holdSlots: bigint;
       /** Core maxStaleness (slots): an oracle older than this is refused for opens (see market-stale.ts) */
       maxStalenessSlots?: bigint;
+      /** the relay's price smoothing (long-tail class): each update the feed price is first held within maxDevBps of the current mark, then the mark moves alphaBps of the way to it; null = no smoothing */
+      smoothing?: { alphaBps: bigint; maxDevBps: bigint } | null;
       /** cumulative funding the relay has sent (atoms per unit, magnitudes) and cranks done: diff two reads for "last applied" */
       cumFundE6: bigint; crankCount: bigint; lastPushSlot: bigint;
     }
@@ -163,6 +165,7 @@ export function fundingView(relay: RelayCfg | null, m: FundingMarket, nowSlot: b
     regime: F.fundingRegime(m.markPrice, capE6, m.maxStaleness),
     carry: { wholeUnits: relay.fundCarry / F.FUND_CARRY_DEN, fraction: relay.fundCarry % F.FUND_CARRY_DEN, sign: relay.carrySign },
     gapSlots: F.fundingGapSlots(m.markPrice, capE6), holdSlots: F.holdSlots(m.maxStaleness), maxStalenessSlots: m.maxStaleness,
+    smoothing: relay.ewmaAlphaBps > 0n ? { alphaBps: relay.ewmaAlphaBps, maxDevBps: relay.ewmaMaxDevBps } : null,
     cumFundE6: relay.cumFundE6, crankCount: relay.crankCount, lastPushSlot: relay.lastPushSlot,
   };
 }
