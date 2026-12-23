@@ -13,9 +13,10 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import { maxOrderQty } from "@/lib/engine/addons/views/limits";
 
-import { defaultOrderSize, fitDefaultToWallet } from "@/lib/engine/addons/views/quote";
+import { defaultOrderSize, fitDefaultToWallet, equityForOpening } from "@/lib/engine/addons/views/quote";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { fixtureLimits } from "./addons/limits-fixture";
+import { qty } from "@/components/lean/app/ui";
 
 const U = 1_000_000n;
 const me = Keypair.generate().publicKey;
@@ -27,14 +28,14 @@ const base: MarketItem = {
   address: addr, label: "M", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: PublicKey.default, limits: null, limitsInput: fixtureLimits,
   riskCfg: PublicKey.default, position: null, nowSlot: 1040n, creator: me, trading: ready, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, asset: "SOL",
 };
-const state: { item: MarketItem; equity: bigint; legs: { marketId: string }[]; actionError: string | null; trade: ReturnType<typeof vi.fn>; maxBySide: { buy: bigint; sell: bigint } | null } = { item: base, equity: 0n, legs: [], actionError: null, trade: vi.fn(() => Promise.resolve()), maxBySide: null };
+const state: { item: MarketItem; equity: bigint; legs: { marketId: string }[]; actionError: string | null; im: bigint; capital: bigint | null; locked: bigint; trade: ReturnType<typeof vi.fn>; maxBySide: { buy: bigint; sell: bigint } | null } = { item: base, equity: 0n, legs: [], actionError: null, im: 0n, capital: null, locked: 0n, trade: vi.fn(() => Promise.resolve()), maxBySide: null };
 
 vi.mock("next/navigation", () => ({ useParams: () => ({ slab: addr.toBase58() }), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
   useLeanMarkets: () => ({ items: [state.item], busy: null, status: null, actionError: state.actionError, loaded: true, addonsError: null, error: null, trade: state.trade, closePosition: vi.fn() }),
-  useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null, account: state.equity !== 0n ? { equity: state.equity, healthState: null, positions: state.legs } : null }),
+  useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null, account: state.equity !== 0n ? { equity: state.equity, healthState: null, positions: state.legs, totalInitialMargin: state.im, capital: state.capital ?? state.equity - state.locked, lockedMargin: state.locked } : null }),
 }));
 vi.mock("@/components/lean/app/shared", async (orig) => {
   const real = await orig<typeof import("@/components/lean/app/shared")>();
@@ -46,7 +47,7 @@ vi.mock("@/lib/engine/addons/views/limits", async (orig) => {
   return { ...real, maxOrderQty: (i: Parameters<typeof real.maxOrderQty>[0], o: Parameters<typeof real.maxOrderQty>[1]) => (state.maxBySide && o.equity < 10n ** 29n ? (o.buys ? state.maxBySide.buy : state.maxBySide.sell) : real.maxOrderQty(i, o)) };
 });
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
-afterEach(() => { cleanup(); state.legs = []; state.actionError = null; state.maxBySide = null; });
+afterEach(() => { cleanup(); state.legs = []; state.actionError = null; state.im = 0n; state.capital = null; state.locked = 0n; state.maxBySide = null; });
 
 const maxFor = (equity: bigint) => maxOrderQty(fixtureLimits, { buys: true, equity });
 // a collateral that opens clearly less than the market-room default
@@ -142,5 +143,79 @@ describe("the order sent and the holder's max (real maxOrderQty)", () => {
     fireEvent.click(screen.getByTestId("lean-side-short"));
     expect(input().value).toBe(fitDefaultToWallet(defaultOrderSize(withTaker), holderMax));
     expect(input().value).not.toBe(fitDefaultToWallet(defaultOrderSize(withTaker), flatMax));
+  });
+});
+
+describe("margin already held in other markets", () => {
+  it("equityForOpening: less the other markets' initial margin, never below 0; settled caps the equity; a holder here and a wallet with no other margin keep the equity", () => {
+    expect(equityForOpening(500n * U, null, 0n, false)).toBe(500n * U);
+    expect(equityForOpening(500n * U, 500n * U, 270n * U, false)).toBe(230n * U);
+    expect(equityForOpening(500n * U, 500n * U, 500n * U, false)).toBe(0n);
+    expect(equityForOpening(500n * U, 500n * U, 900n * U, false)).toBe(0n);
+    expect(equityForOpening(500n * U, 500n * U, 270n * U, true)).toBe(500n * U);
+    expect(equityForOpening(545n * U, 500n * U, 450n * U, false)).toBe(50n * U); // an unpaid gain (equity 545, settled 500) is not usable
+    expect(equityForOpening(545n * U, 500n * U, 0n, false)).toBe(500n * U);
+    expect(equityForOpening(450n * U, 500n * U, 100n * U, false)).toBe(350n * U); // a loss lowers it (equity below settled)
+  });
+  it("a wallet with a position in another market sees the max of its FREE equity, and the 50% button and the start size stay inside it", () => {
+    const equity = 50n * U, im = 40n * U; // $40 of margin held elsewhere
+    const full = maxFor(equity), free = maxFor(equity - im);
+    expect(free < full).toBe(true);
+    state.item = base; state.equity = equity; state.im = im;
+    const { container } = render(<LeanTrade market={addr.toBase58()} />);
+    expect(container.textContent).toContain(`max ≈ ${qty(free)}`);
+    fireEvent.click(screen.getByTestId("lean-size-pct-50"));
+    expect(parseUnits(input().value, 6)! <= free).toBe(true);
+    expect(parseUnits(input().value, 6)! > 0n).toBe(true);
+  });
+  it("a wallet that already holds a position in THIS market keeps the max of its full equity (as before)", () => {
+    const equity = 50n * U, im = 40n * U;
+    state.item = { ...base, position: { side: "long", notional: 5n * U } }; state.equity = equity; state.im = im;
+    const { container } = render(<LeanTrade market={addr.toBase58()} />);
+    expect(container.textContent).toContain(`max ≈ ${qty(maxFor(equity))}`);
+  });
+  it("an unpaid gain on another position is not counted: the max follows the settled collateral", () => {
+    const eq = 90n * U, settled = 50n * U, im = 40n * U;
+    state.item = base; state.equity = eq; state.capital = 30n * U; state.locked = 20n * U; state.im = im; // settled = capital + locked margin = 50
+    const { container } = render(<LeanTrade market={addr.toBase58()} />);
+    expect(container.textContent).toContain(`max ≈ ${qty(maxFor(settled - im))}`);
+    expect(maxFor(settled - im) < maxFor(eq - im)).toBe(true);
+  });
+  it("free collateral used up elsewhere: a line says so, the button stays on, and the start size is what the full equity gave before (never larger)", () => {
+    const eq = 50n * U;
+    state.item = base; state.equity = eq; state.im = 50n * U;
+    const { container } = render(<LeanTrade market={addr.toBase58()} />);
+    expect(screen.getByTestId("lean-ticket-no-free").textContent).toContain("used up by positions in other markets");
+    expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
+    expect(container.textContent).not.toContain("max ≈");
+    expect(input().value).toBe(fitDefaultToWallet(defaultOrderSize(fixtureLimits), maxFor(eq)));
+    expect(parseUnits(input().value, 6)! <= parseUnits(defaultOrderSize(fixtureLimits), 6)!).toBe(true);
+  });
+  it("the start size on a wallet with margin elsewhere is inside the free max (reads the box before any button)", () => {
+    state.item = base; state.equity = 50n * U; state.im = 40n * U;
+    render(<LeanTrade market={addr.toBase58()} />);
+    expect(parseUnits(input().value, 6)! <= maxFor(10n * U)).toBe(true);
+    expect(screen.queryByTestId("lean-ticket-no-free")).toBeNull();
+  });
+  it("free equity above 0 but too small to open anything: the start size is never larger than before (the old size, from the full equity)", () => {
+    const eq = smallEquity, im = eq - 500_000n; // $0.5 free, below the fixture's minimum margin
+    expect(maxFor(eq - im) ?? 0n).toBe(0n);
+    const old = fitDefaultToWallet(defaultOrderSize(fixtureLimits), maxFor(eq));
+    expect(old).not.toBe(defaultOrderSize(fixtureLimits)); // the row is only meaningful when the old size is below the market default
+    state.item = base; state.equity = eq; state.im = im;
+    render(<LeanTrade market={addr.toBase58()} />);
+    expect(input().value).toBe(old);
+  });
+  it("equity from an unpaid gain only (settled 0), no margin elsewhere: the start size is the old size, not the market default", () => {
+    const old = fitDefaultToWallet(defaultOrderSize(fixtureLimits), maxFor(smallEquity));
+    expect(old).not.toBe(defaultOrderSize(fixtureLimits));
+    state.item = base; state.equity = smallEquity; state.capital = 0n; state.locked = 0n;
+    render(<LeanTrade market={addr.toBase58()} />);
+    expect(input().value).toBe(old);
+  });
+  it("capital alone is not the settled figure: locked margin counts (capital 10 + locked 40, margin elsewhere 40, equity 50)", () => {
+    state.item = base; state.equity = 50n * U; state.capital = 10n * U; state.locked = 40n * U; state.im = 40n * U;
+    const { container } = render(<LeanTrade market={addr.toBase58()} />);
+    expect(container.textContent).toContain(`max ≈ ${qty(maxFor(10n * U))}`);
   });
 });
