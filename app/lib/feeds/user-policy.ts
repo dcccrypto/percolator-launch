@@ -75,11 +75,10 @@ export const memoText = (e: FeedEvent | WakeEvent): string => JSON.stringify(par
 
 /**
  * The feed's own time limit: a pusher never posts a price further than this from the last on-chain price, per minute since that price was published. Core limits a market's
- * mark per crank, and anyone can crank every slot, so without it a pumped pool reaches the mark as fast as somebody cranks. No limit when the last price is older than
- * MOVE_LIMIT_RESET_SLOTS (a market on it is past its staleness limit: opens are refused until a new price lands).
+ * mark per crank, and anyone can crank every slot, so without it a pumped pool reaches the mark as fast as somebody cranks. Time without a price
+ * gives no extra room: after its first price a feed never moves faster, however long it had none.
  */
 export const MAX_MOVE_PER_MIN_BPS = 1_000;
-export const MOVE_LIMIT_RESET_SLOTS = 1_500;
 
 /** the full source policy of a feed event (deterministic: same event, same bytes, same hash) */
 export function expandUserPolicy(e: FeedEvent) {

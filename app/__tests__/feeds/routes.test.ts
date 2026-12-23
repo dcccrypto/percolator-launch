@@ -92,7 +92,7 @@ const OFF = [503, { error: "not available on this deployment", off: true }];
 
 describe("the two reads are off unless the feature is on", () => {
   it.each<[string, string, string]>([
-    ["no program", "LEAN_PUSHFEED_PROGRAM", ""], ["no set", "LEAN_PUSHFEED_SET", ""], ["no admin key", "LEAN_FEED_ADMIN_KEYPAIR", ""], ["a mainnet build", "NEXT_PUBLIC_LEAN_CLUSTER", "mainnet"],
+    ["no program", "LEAN_PUSHFEED_PROGRAM", ""], ["no set", "LEAN_PUSHFEED_SET", ""], ["a mainnet build", "NEXT_PUBLIC_LEAN_CLUSTER", "mainnet"],
   ])("%s: both say off and ask nobody", async (_n, name, value) => {
     vi.stubEnv("LEAN_FEED_ADMIN_KEYPAIR_FILE", "");
     vi.stubEnv(name, value);
@@ -100,6 +100,11 @@ describe("the two reads are off unless the feature is on", () => {
     expect(await answer(await get())).toEqual(OFF);
     expect(await answer(await tokens())).toEqual(OFF);
     expect(w.requests).toEqual([]);
+  });
+  it("no admin key: no search and nothing new, but the feeds that exist are still listed, for the people with positions on them", async () => {
+    vi.stubEnv("LEAN_FEED_ADMIN_KEYPAIR_FILE", ""); vi.stubEnv("LEAN_FEED_ADMIN_KEYPAIR", "");
+    expect(await answer(await tokens())).toEqual(OFF);
+    const r = await get(); expect(r.status).toBe(200); expect(Array.isArray((await r.json()).feeds)).toBe(true);
   });
   it("an RPC that is not devnet's: both refuse", async () => {
     h.chain.conn.getGenesisHash = async () => "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";

@@ -1,6 +1,7 @@
 /**
  * GET  /api/lean/feeds[?mint=] -> { program, set, feeds } from the on-chain feed log (verified against each feed's policy hash), cached 10 s;
- *      503 { incomplete: true } until the log was read to its end once. Off (503) unless the whole feature is configured, on devnet.
+ *      503 { incomplete: true } until the log was read to its end once. Off (503) without the program and set, and off devnet. It needs
+ *      no admin key: without one nothing new can be made, but markets on existing feeds must stay visible to the people in them.
  * POST /api/lean/feeds { mint } -> created | ready | woken (200), refused (422), limited (429), unavailable (503). No wallet signature: the server signs.
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -18,7 +19,7 @@ const fail = (status: number, body: Record<string, unknown>) => NextResponse.jso
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const ids = readIds();
-  if (!ids || !readAdmin() || !clusterAllowsFaucet()) return fail(503, { error: NOT_HERE, off: true });
+  if (!ids || !clusterAllowsFaucet()) return fail(503, { error: NOT_HERE, off: true });
   const mint = req.nextUrl.searchParams.get("mint");
   try {
     const conn = getServerConnection();
