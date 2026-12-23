@@ -40,13 +40,15 @@ interface State {
   /** the log has been read to its end, and every feed account of the set was explained by it (or REREADS more readings did not explain it) */
   complete: boolean;
   scannedAt: number; rereads: number; rereadAt: number;
+  /** feed accounts of the set at the last scan that no memo had explained */
+  unread: string[];
 }
 const states = new Map<string, State>();
 export function resetFeedLog(): void { states.clear(); }
 const stateOf = (ids: Ids): State => {
   const k = `${ids.program.toBase58()}:${ids.set.toBase58()}`;
   let s = states.get(k);
-  if (!s) states.set(k, (s = { at: 0, gaps: [], feeds: new Map(), found: new Map(), complete: false, scannedAt: 0, rereads: 0, rereadAt: 0 }));
+  if (!s) states.set(k, (s = { at: 0, gaps: [], feeds: new Map(), found: new Map(), complete: false, scannedAt: 0, rereads: 0, rereadAt: 0, unread: [] }));
   return s;
 };
 
@@ -121,7 +123,9 @@ async function pass(conn: Conn, ids: Ids, s: State, now: number, budget: { pages
     s.feeds.set(p.event.f, had && had.hash === p.hash && had.createdAt <= p.createdAt ? { ...had, misses: 0 } : p);
   }
   s.found.clear();
-  return scan && settle(s, [...seen].some(([k, f]) => f && !s.feeds.has(k)), now);
+  if (!scan) return false;
+  s.unread = [...seen].filter(([k, f]) => f && !s.feeds.has(k)).map(([k]) => k);
+  return settle(s, s.unread.length > 0, now);
 }
 
 /** after a read of all accounts: is the list whole, and must the log be read again from its start now? */
@@ -154,6 +158,8 @@ export async function readFeedLog(conn: Conn, ids: Ids, maxAgeMs = LOG_TTL_MS, n
 export const seenFeeds = (ids: Ids): LogFeed[] => [...stateOf(ids).feeds.values()];
 /** false until the list is known to be whole: it may be short, so nothing may be started on it */
 export const feedLogComplete = (ids: Ids): boolean => stateOf(ids).complete;
+/** feeds that exist and that the list cannot say anything about: every feed account of the set is either listed or here */
+export const unreadFeeds = (ids: Ids): string[] => { const s = stateOf(ids); return s.unread.filter((f) => !s.feeds.has(f)); };
 /** a feed this instance just created: listed at once, before the RPC indexes its signature */
 export function rememberFeed(ids: Ids, event: FeedEvent, createdAt: number): void {
   stateOf(ids).feeds.set(event.f, { event, createdAt, hash: policyHash(event).toString("hex"), misses: 0 });

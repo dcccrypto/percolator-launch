@@ -10,7 +10,7 @@ import { collectFacts, feedSymbol, type Fetch } from "./collect";
 import { judge, RULES, type RuleConfig } from "./rules";
 import { displaySymbol, type Flag, type FeedEvent, type Tier } from "./user-policy";
 import { createFeedTx, deriveHourMark, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, type Ticket } from "./pushfeed";
-import { feedAccounts, feedLogComplete, readFeedLog, rememberFeed, seenFeeds, type Ids, type LogFeed } from "./feed-log";
+import { feedAccounts, feedLogComplete, readFeedLog, rememberFeed, seenFeeds, unreadFeeds, type Ids, type LogFeed } from "./feed-log";
 
 export const ADMIN_ENV = "LEAN_FEED_ADMIN_KEYPAIR";
 export const ADMIN_FILE_ENV = "LEAN_FEED_ADMIN_KEYPAIR_FILE";
@@ -218,7 +218,7 @@ async function register(d: Deps, mint: string, ip: string): Promise<RegisterResu
     // another instance made it moments ago: read the log again before giving up
     const rec = known ?? (await readFeedLog(conn, ids, 0, now)).find((f) => f.event.f === address.toBase58());
     const feed = parseFeed(account.data);
-    if (!rec || !feed) return unavailable(feedLogComplete(ids) ? JUST_CREATED : LOADING);
+    if (!rec || !feed) return unavailable(feedLogComplete(ids) && !unreadFeeds(ids).includes(address.toBase58()) ? JUST_CREATED : LOADING);
     return existing(d, rec, feed.publishSlot, now, ip);
   }
   // this mint may have a feed under another address, made with an earlier admin key: nothing is created on a part of the list
