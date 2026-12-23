@@ -31,8 +31,23 @@ describe("scrubbing: no personal data leaves", () => {
       ["Authorization: Bearer tok_live_999", "tok_live_999"],
       ["connect wss://rpc.example/ws?token=SECRETWS", "SECRETWS"],
       ["fetch /rpc?api-key=SECRETREL&x=1 failed", "SECRETREL"],
+      ['{"privateKey":"abc123def456"}', "abc123def456"],
+      ['{"privateKey":[12,34,56,78,90,12,34,56,78,90,12,34,56,78,90,12,34,56]}', "56,78,90"],
+      ["secretKey [12,34,56,78,90,12,34,56,78,90,12,34,56,78,90,12,34,56,78]", "34,56,78"],
+      ["seed phrase: witch collapse practice feed shame open despair creek road again ice least", "creek road"],
+      ['mnemonic="abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"', "abandon abandon abandon"],
+      ["https%3A%2F%2Fevil.example%2Fx%3Ftoken%3Dpct123tok", "pct123tok"],
+      ["/rpc%3Fapi-key%3DPCTKEY99xyz failed", "PCTKEY99xyz"],
+      [`bad ${ADDR.slice(0, 20)}\u2066${ADDR.slice(20)}`, ADDR],
+      [`bad ${ADDR.slice(0, 20)}\u{E0041}${ADDR.slice(20)}`, ADDR],
+      [`bad ${ADDR.slice(0, 20)}\ufe0f${ADDR.slice(20)}`, ADDR],
+      [`bad ${ADDR.slice(0, 20)}%E2%80%8B${ADDR.slice(20)}`, ADDR],
+      ["Authorization: Basic dXNlcjpwYXNzd29yZA", "dXNlcjpwYXNzd29yZA"],
+      ["peer fe80::1 and ::1 and 2001:db8::8a2e:370:7334", "fe80::1"],
     ];
     for (const [input, secret] of cases) expect(scrubClientText(input, 1000), input).not.toContain(secret);
+    expect(scrubClientText("peer ::1 and 2001:db8::8a2e:370:7334 x", 300)).not.toMatch(/::1\b|db8/);
+    expect(scrubClientText("at f (https://devnet.example/_next/static/chunks/app/trade/%5Bslab%5D/page-3f9a.js:10:5)", 300)).toContain("page-3f9a.js:10:5"); // line numbers are not an IPv6
     expect(scrubClientText("at https://devnet.example/_next/static/chunks/app/trade/page-3f9a.js:10:5", 300)).toContain("/_next/static/chunks/app/trade/page-3f9a.js"); // plain paths survive
   });
   it("the page is a path only: query, hash and an address in the path are gone", () => {

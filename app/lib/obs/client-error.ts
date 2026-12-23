@@ -18,15 +18,21 @@ const BASE64 = /(?=[A-Za-z0-9+/]*[A-Z])(?=[A-Za-z0-9+/]*[a-z])(?=[A-Za-z0-9+/]*\
 const JWT = /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g;
 const EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/g;
 const IPV4 = /\b\d{1,3}(?:\.\d{1,3}){3}\b/g;
-const IPV6 = /\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b/g;
+const IPV6 = /\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b|\b(?:[0-9a-fA-F]{1,4}:){1,7}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?|(?<![\w:])::[0-9a-fA-F]{1,4}\b/g;
 /** any scheme (http, wss, ...) */
 const URL_RE = /\b[a-z][a-z0-9+.-]{1,10}:\/\/[^\s"'<>)]+/gi;
 /** a query string on anything else (a relative url): name=value runs after a ? */
 const QUERY = /\?[\w.%~-]+=[^\s"'<>)]*/g;
-const SECRET_KV = /\b(session|sid|token|secret|password|passwd|pass|auth|authorization|bearer|api[-_]?key|key|sig|signature|jwt|cookie)\b(\s*[=:]\s*)[^\s,;"'<>)]+/gi;
-const BEARER = /\bBearer\s+\S+/gi;
+const SECRET_KV = /(\b(?:[\w-]*(?:key|secret|token|passw(?:or)?d|passphrase|mnemonic|seed|signature|session|cookie)|sid|auth(?:orization)?|bearer|sig|jwt))(["']?\s*[=:]\s*["']?)(?:\[[^\]]*\]|[^\s,;"'<>)\]}]+)/gi;
+/** a byte array (secret key bytes): 16 or more small numbers in brackets */
+const BYTE_ARRAY = /\[\s*\d{1,3}(?:\s*,\s*\d{1,3}){15,}\s*\]/g;
+/** a seed phrase named as such, followed by 12-24 words */
+const SEED_PHRASE = /\b(seed phrase|recovery phrase|secret recovery phrase|mnemonic|passphrase)\b(\W{0,12})(?:[a-z]{3,12}[ ,]+){11,23}[a-z]{3,12}/gi;
+const PCT = /(?:%[0-9A-Fa-f]{2})+/g;
+const decodePct = (m: string): string => { try { return decodeURIComponent(m); } catch { return m; } };
+const BEARER = /\b(Bearer|Basic)\s+\S+/gi;
 /** control, zero-width and bidi characters: removed FIRST so they cannot split a token and hide it from the rules below */
-const INVISIBLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g;
+const INVISIBLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u3164\ufe00-\ufe0f\ufeff\uffa0\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
 
 /** cut one URL to origin + path: no query, no hash, no credentials */
 function cutUrl(u: string): string {
@@ -38,10 +44,14 @@ export function scrubClientText(raw: unknown, max: number): string {
   if (typeof raw !== "string") return "";
   return raw
     .replace(INVISIBLE, "")
+    .replace(PCT, decodePct) // percent-encoded urls / secrets are decoded so the rules below see them
+    .replace(INVISIBLE, "")
     .replace(URL_RE, cutUrl)
     .replace(QUERY, "")
     .replace(JWT, "[redacted]")
-    .replace(BEARER, "Bearer [redacted]")
+    .replace(BEARER, "$1 [redacted]")
+    .replace(SEED_PHRASE, "$1$2[redacted]")
+    .replace(BYTE_ARRAY, "[redacted]")
     .replace(SECRET_KV, "$1$2[redacted]")
     .replace(EMAIL, "[email]")
     .replace(IPV6, "[ip]")
