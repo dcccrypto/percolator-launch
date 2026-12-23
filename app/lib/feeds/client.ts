@@ -13,7 +13,7 @@ export interface TokenResult {
 }
 /** one feed as GET /api/lean/feeds lists it */
 export interface FeedInfo { feed: string; mint: string; symbol: string; displaySymbol: string; unitExp: number; tier: Tier; flags: Flag[]; createdAt?: number | string }
-export interface FeedList { program: string; set: string; feeds: FeedInfo[]; /** the last read failed and this is an older copy: a feed that is not in it may exist */ stale?: boolean }
+export interface FeedList { program: string; set: string; feeds: FeedInfo[]; /** the last read failed and this is an older copy: a feed that is not in it may exist */ stale?: boolean; /** feeds that exist and that the server cannot say anything about yet */ unread?: string[] }
 export type FeedReply =
   | ({ status: "created" | "ready" | "woken"; oiCapUsd: number; signature?: string } & Omit<FeedInfo, "createdAt">)
   | { status: "refused"; reasons: string[] };
@@ -65,7 +65,7 @@ export function listFeeds(f: Fetch = fetch, now: () => number = Date.now): Promi
       if (r.status === 503 && j.off === true) return { program: "", set: "", feeds: [] }; // this deployment has no user feeds: a known answer, not a failed read
       if (!r.ok || typeof j.program !== "string" || !Array.isArray(j.feeds)) throw failure(r.status, j);
       const feeds = (j.feeds as FeedInfo[]).filter((x) => B58.test(x.feed) && B58.test(x.mint) && typeof x.displaySymbol === "string").map((x) => ({ ...x, flags: flagsOf(x.flags) }));
-      lastGood = { program: j.program, set: String(j.set), feeds };
+      lastGood = { program: j.program, set: String(j.set), feeds, ...(Array.isArray(j.unread) && j.unread.length ? { unread: j.unread.map(String) } : {}) };
       try { window.localStorage.setItem(LIST_KEY, JSON.stringify(lastGood)); } catch { /* server side / private mode */ }
       return lastGood;
     } catch { const old = lastGood ?? stored(); return old && { ...old, stale: true }; }

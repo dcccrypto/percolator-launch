@@ -45,7 +45,7 @@ export interface UserMarket { feed: FeedInfo; program: string; maxOi: bigint }
  * listed PushFeed feed, no quote leg, no hybrid, no funding, inside the term limits, and the market's oracle authority is that adapter. Anything else is a
  * stranger's market: null. How far the mark is from the feed is not a listing rule: it is checked on every read (userPriceCheck).
  */
-export function userMarketFeed(ctx: AddonsContext, rec: Rec, list: FeedList, adapter: Account, market: Account): UserMarket | null {
+export function userMarketFeed(ctx: AddonsContext, rec: Rec, list: FeedList, adapter: Account, market: Account, onUnread?: () => void): UserMarket | null {
   const prog = ctx.lean.deployment.programs.oracleAdapter, core = ctx.lean.deployment.programs.percolator, T = USER_LIMITS;
   if (rec.oracleClass !== 0 || !adapter || !market || !adapter.owner.equals(prog) || !market.owner.equals(core)) return null;
   try {
@@ -58,20 +58,22 @@ export function userMarketFeed(ctx: AddonsContext, rec: Rec, list: FeedList, ada
     if (m.maxMoveBps < T.minMoveBps || m.maxMoveBps > T.maxMoveBps || m.maxStaleness < T.staleMin || m.maxStaleness > T.staleMax) return null;
     if (m.imBps < T.imMinBps || m.mmBps < T.mmMinBps || !m.dex.equals(ctx.lean.deployment.dex) || !m.oracleAuth.equals(auth)) return null;
     const key = a.feed.toBase58(), feed = list.feeds.find((f) => f.feed === key);
+    if (!feed && list.unread?.includes(key)) onUnread?.();
     return feed ? { feed, program: list.program, maxOi: m.maxOi } : null;
   } catch { return null; }
 }
 
-/** the user-token markets among `records` (market -> its feed). The feed list is asked only when there is a candidate, and a list that cannot be read hides them, never the rest. */
-export async function userMarketsOf<T extends { rec: Rec }>(ctx: AddonsContext, records: readonly T[]): Promise<Map<string, T & UserMarket>> {
+/** the user-token markets among `records` (market -> its feed). The feed list is asked only when there is a candidate, and a list that cannot be read hides them, never the rest.
+ *  `onUnread` hears of a market that would be one of them, but whose feed the list cannot say anything about yet */
+export async function userMarketsOf<T extends { rec: Rec }>(ctx: AddonsContext, records: readonly T[], onUnread?: (record: T) => void): Promise<Map<string, T & UserMarket>> {
   const out = new Map<string, T & UserMarket>();
   const cands = records.filter((c) => c.rec.oracleClass === 0 && c.rec.verified === 0);
   if (!cands.length) return out;
   const list = await listFeeds();
-  if (!list?.feeds.length) return out;
+  if (!list || !(list.feeds.length || list.unread?.length)) return out;
   const infos = await ctx.conn.getMultipleAccountsInfo(cands.flatMap((c) => [c.rec.adapterCfg, c.rec.market]), "confirmed");
   cands.forEach((c, i) => {
-    const user = userMarketFeed(ctx, c.rec, list, infos[2 * i], infos[2 * i + 1]);
+    const user = userMarketFeed(ctx, c.rec, list, infos[2 * i], infos[2 * i + 1], () => onUnread?.(c));
     if (user) out.set(c.rec.market.toBase58(), { ...c, ...user });
   });
   return out;
@@ -147,7 +149,8 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
     });
   }
   // user-token markets are never verified on chain, so `findMarketRecord` cannot list them: they are listed by their feed (userMarketFeed)
-  const users = await userMarketsOf(ctx, cands);
+  let unread = false; // a market here is on a feed the list of feeds cannot say anything about yet
+  const users = await userMarketsOf(ctx, cands, () => { unread = true; });
   const nowSlot = users.size ? BigInt(await ctx.conn.getSlot("confirmed")) : 0n;
   await cyc.prefetch([...users.values()].map((u) => new PublicKey(u.feed.feed)));
   for (const c of users.values()) {
@@ -164,7 +167,7 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
   out.sort((a, b) => (a.marketId < b.marketId ? -1 : a.marketId > b.marketId ? 1 : 0));
   if (cands.some((c) => c.rec.oracleClass === 0 && c.rec.verified === 0 && !users.has(c.rec.market.toBase58()))) {
     const list = await listFeeds();
-    if (!list || list.stale) uncheckedLists.add(out);
+    if (!list || list.stale || unread) uncheckedLists.add(out);
   }
   return out;
 }

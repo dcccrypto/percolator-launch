@@ -296,6 +296,23 @@ describe("an older copy of the feed list", () => {
   });
 });
 
+describe("a feed the server cannot say anything about yet", () => {
+  it("only the market on that feed, and its creator, could not be checked; one on a feed nobody knows is simply not listed", async () => {
+    const old = world(), feed = k(), waiting = world({ feed }), stranger = world({ feed: k() });
+    api.mockImplementation(async () => new Response(JSON.stringify({ program: P.pushfeed.toBase58(), set: "s", feeds: [listed], unread: [feed.toBase58()] })));
+    const list = await items();
+    expect(list.map((i) => i.address.toBase58())).toEqual([old.market.toBase58()]);
+    expect([waiting.market, P.creator, stranger.market, old.market].map((x) => feedUnchecked(list, x.toBase58()))).toEqual([true, true, false, false]);
+    invalidateReads();
+    expect(launcherUnchecked(await listLauncherMarkets(ctx()))).toBe(true);
+  });
+  it("also when no feed at all is explained", async () => {
+    const feed = k(), waiting = world({ feed });
+    api.mockImplementation(async () => new Response(JSON.stringify({ program: P.pushfeed.toBase58(), set: "s", feeds: [], unread: [feed.toBase58()] })));
+    expect(feedUnchecked(await items(), waiting.market.toBase58())).toBe(true);
+  });
+});
+
 describe("opening is held, exits are not", () => {
   const flat = { ...fixtureLimits, taker: { signed: 0n, recSigned: 0n } }, long = { ...fixtureLimits, taker: { signed: 5_000_000n, recSigned: 5_000_000n } };
   it("blocks an order that opens or grows, with the reason; a reduction goes", () => {

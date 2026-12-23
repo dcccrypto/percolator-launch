@@ -137,13 +137,15 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     ctx.lean.getMarkets().catch(() => { incomplete = true; return []; }), relayCfgs(ctx), riskCfgs(ctx), owner ? ctx.lean.findAccount(owner).catch(() => { walletUnknown = true; return null; }) : Promise.resolve(null),
     launcherCreators(ctx).catch(() => { incomplete = true; return new Map<string, LaunchRecord>(); }),
   ]);
-  const users = await userMarketsOf(ctx, [...records.values()]).catch(() => { incomplete = true; return new Map<string, never>(); });
+  const noWord: string[] = []; // user markets on a feed the list of feeds cannot say anything about yet, and their creators
+  const users = await userMarketsOf(ctx, [...records.values()], (r) => noWord.push(r.rec.market.toBase58(), r.creator.toBase58())).catch(() => { incomplete = true; return new Map<string, never>(); });
   // class-0 records that are not activated: user markets only the list of feeds can name. When that list could not be read (or only an older copy, which may lack
   // their feed), the markets it did not name and their creators are kept so a page can say "could not be checked" instead of "not found".
   const maybe = [...records].filter(([m, r]) => r.rec.oracleClass === 0 && !r.verified && !users.has(m));
   const list = maybe.length ? await listFeeds() : null;
   // the same when the wallet's account could not be looked up: any of them may hold its position
-  const unchecked = maybe.length && (!list || list.stale) ? new Set(maybe.flatMap(([m, r]) => [m, r.creator.toBase58()])) : walletUnknown && maybe.length ? new Set(maybe.map(([m]) => m)) : null;
+  const unknown = maybe.length && (!list || list.stale) ? maybe.flatMap(([m, r]) => [m, r.creator.toBase58()]) : [...noWord, ...(walletUnknown ? maybe.map(([m]) => m) : [])];
+  const unchecked = unknown.length ? new Set(unknown) : null;
   /** unactivated markets the wallet's account has a leg on: read (and shown to it) with or without a risk controller */
   const held = new Set((acct?.positions ?? []).flatMap((p) => maybe.flatMap(([m]) => (p.marketAddress === m || p.marketId === foreignMarketLabel(new PublicKey(m)) ? [m] : []))));
   /** the markets the launcher activated, and the user-token markets: listed, with their creator */
