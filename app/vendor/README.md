@@ -1,9 +1,11 @@
 # app/vendor
 
-`percolator-lean-0.1.0-alpha.0-4de9f5f.tgz` (the package inside says version 0.1.0-beta.0; the file keeps the alpha.0 name used by the pack script) = `@percolator/lean` packed from the `lean/` directory of dcccrypto/percolator-sdk branch `devnet-track/sdk` @ `4de9f5f` (percolator-sdk#956). Built with `tsc -p tsconfig.build.json` of a `git archive 4de9f5f lean` tree, then `pnpm pack`.
-sha256 `6843fd1fbf3b5c70d4f4b5127d07ded38e465db2e8631adace727a5e739a4af5`.
+`percolator-lean-0.1.0-alpha.0-97809b3.tgz` (the package inside says version 0.1.0-beta.0; the file keeps the alpha.0 name used by the pack script) = `@percolator/lean` packed from the `lean/` directory of dcccrypto/percolator-sdk branch `devnet-track/sdk` @ `97809b3` (percolator-sdk#956). Built with `tsc -p tsconfig.build.json` of a `git archive 97809b3 lean` tree, then `pnpm pack`.
+sha256 `37a4ef2f07d99b5a41519ad23be291bccd9fe0551e6755116c8e2c24c5d0ff25`.
 
-Changes against 2800690: speaks both today's devnet programs and the upgraded Core (vault 304/320 B, RewardCfg 400/408 B, 17-byte insurance Deposit, vault op 9, insurance op 6, new errors and events, `coreRules`, program sets).
+Changes against 4de9f5f: EarnTranche v8 (error 1116; under `portfolio-v1` a vault with a withdraw delay takes no deposit; `planCompleteExit` takes a minimum payout and a part; uncollected withdrawals: status `next-batch`, `planMaterialize`).
+
+Earlier, 4de9f5f against 2800690: speaks both today's devnet programs and the upgraded Core (vault 304/320 B, RewardCfg 400/408 B, 17-byte insurance Deposit, vault op 9, insurance op 6, new errors and events, `coreRules`, program sets).
 
 Earlier, 2800690 against 7c540a5: #944 recaptured companion golden fixtures; #945 `planEarnDeposit` quotes a default `minSharesOut`; #946 publish metadata; #948 (audit B-1) `classifyRiskCfgs`/`surveyRiskCfgs` take `trusted` (the manifest's `risk.cfgs`): a cfg of a market with no launcher record is selectable only when the deployment lists it (status `untrusted` otherwise); #947 (audit A-1) `closePosition` sends the leg's effective close cap (new export `legCloseCapU64`) and routes a close as `TRADE_MODE.CLOSE` while ADL is active against the AMM's opposite leg; #949 (audit A-2) `vaultDeposit`/`poolDeposit`/`poolWithdraw` derive a default slippage floor (100 bps; `0n` = none).
 

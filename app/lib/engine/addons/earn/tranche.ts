@@ -7,12 +7,12 @@
  */
 import type { PublicKey } from "@solana/web3.js";
 import {
-  listTranches, readTrancheView, readUserEarn, earnCtxOf, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planClaimSettled, planCloseBatch,
+  listTranches, readTrancheView, readUserEarn, earnCtxOf, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planClaimSettled, planCloseBatch, planMaterialize, readUnplacedTickets,
   EarnClass, slotsToText, type EarnPlan, type EarnCtx, type TicketRow, type TrancheEntry, type TrancheView, type UserEarn,
 } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
-import { vaultDepositBlocked, EARN_DEPOSIT_QUEUED, type CoreRules } from "../../core-rules";
+import { coreRules, vaultDepositBlocked, EARN_DEPOSIT_QUEUED, type CoreRules } from "../../core-rules";
 
 export { EarnClass, slotsToText };
 export type { TicketRow, TrancheView, UserEarn, TrancheEntry };
@@ -22,7 +22,7 @@ export const earnProgram = (ctx: AddonsContext): PublicKey => {
   if (!p) throw new Error("Earn vaults are not available on this deployment");
   return p;
 };
-export const earnPins = (ctx: AddonsContext) => ({ percolator: ctx.lean.deployment.programs.percolator, pvProgram: ctx.lean.deployment.programs.percolatorVault, dex: ctx.lean.deployment.dex });
+export const earnPins = (ctx: AddonsContext) => ({ percolator: ctx.lean.deployment.programs.percolator, pvProgram: ctx.lean.deployment.programs.percolatorVault, dex: ctx.lean.deployment.dex, coreRules: coreRules() });
 
 export interface TrancheCard {
   entry: TrancheEntry;
@@ -45,8 +45,8 @@ export async function readTranches(ctx: AddonsContext, owner: PublicKey | null):
 
 /** portfolio-v1: an open exit batch leaves a queued exit on the shared vault receipt, and every deposit is then refused */
 export const gateDeposits = <V extends TrancheView>(v: V, rules?: CoreRules): V =>
-  vaultDepositBlocked(v.receipt?.pendingWithdrawShares, rules) ? { ...v, deposit: { open: false, reason: EARN_DEPOSIT_QUEUED } } : v;
+  v.deposit.open && vaultDepositBlocked(v.receipt?.pendingWithdrawShares, rules) ? { ...v, deposit: { open: false, reason: EARN_DEPOSIT_QUEUED } } : v;
 
 export const earnCtx = (ctx: AddonsContext, v: TrancheView): EarnCtx => earnCtxOf(earnProgram(ctx), v, ctx.lean.deployment.quoteMint);
 const asPlan = (label: string, p: EarnPlan): EnginePlan => ({ label, instructions: p.instructions, signers: p.signers });
-export { planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planClaimSettled, planCloseBatch, asPlan };
+export { planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planClaimSettled, planCloseBatch, planMaterialize, readUnplacedTickets, asPlan };

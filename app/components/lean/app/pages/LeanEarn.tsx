@@ -121,7 +121,7 @@ export default function LeanEarn() {
         {ctx && caps?.earnTranches ? (
           <Section id="tranches" title="Earn vault" addon="earn" risk={<Risk testid="lean-earn-classes-risk">
             Lower-risk shares lose value only after the higher-risk shares are used up. They can still lose. Higher-risk shares take losses first and get what is left.
-            Withdrawals are set aside when you ask, paid in batches, and can be collected after a batch delay. You get the lower of the live value and the value when the batch was set up.
+            Withdrawals are set aside when you ask, paid in batches, and can be collected after a batch delay. What you get is worked out when you collect and can be less than the amount shown.
           </Risk>}><EarnTranchePanel ctx={ctx} /></Section>
         ) : null}
 

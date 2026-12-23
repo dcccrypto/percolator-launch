@@ -46,7 +46,7 @@ export const ata = (mint: PublicKey, owner: PublicKey) => getAssociatedTokenAddr
 
 // ------------------------------------------------------------------------------------------------ Earn
 export interface Earn { chain: Chain; program: PublicKey; core: PublicKey; pv: PublicKey; dex: PublicKey; quote: PublicKey; cfg: PublicKey; vault: PublicKey; receipt: PublicKey; pfl: PublicKey; sMint: PublicKey; jMint: PublicKey }
-export interface EarnOpts { pv?: PublicKey; legs?: number; receipt?: boolean; batchActive?: bigint; batchUnlock?: bigint; batchEligible?: bigint; pendS?: bigint; pendJ?: bigint; grpSeqS?: bigint; grpS?: { sh: bigint; pv: bigint; val: bigint }; extActive?: bigint; every?: bigint; window?: bigint; slot?: bigint }
+export interface EarnOpts { pv?: PublicKey; legs?: number; receipt?: boolean; batchActive?: bigint; batchUnlock?: bigint; batchEligible?: bigint; pendS?: bigint; pendJ?: bigint; grpSeqS?: bigint; grpS?: { sh: bigint; pv: bigint; val: bigint }; extActive?: bigint; every?: bigint; window?: bigint; slot?: bigint; /** the liquidity vault's withdraw delay (default 6) */ delay?: bigint; capital?: bigint; tktPv?: bigint }
 export function earnWorld(o: EarnOpts = {}): Earn {
   const w: Earn = { chain: new Chain(), program: k(), core: k(), pv: k(), dex: k(), quote: k(), cfg: k(), vault: k(), receipt: k(), pfl: k(), sMint: k(), jMint: k() };
   const { chain: c } = w; if (o.slot !== undefined) c.slot = o.slot;
@@ -57,13 +57,13 @@ export function earnWorld(o: EarnOpts = {}): Earn {
   u64(b, 384, o.batchActive ?? 0n); u64(b, 400, o.batchUnlock ?? 0n); u64(b, 408, o.batchEligible ?? 0n); u64(b, 416, 6n); u64(b, 480, o.every ?? 16n); u64(b, 488, o.window ?? 8n);
   u64(b, 496, o.pendS ?? 0n); u64(b, 504, o.pendJ ?? 0n); u64(b, 528, o.grpSeqS ?? 0n);
   if (o.grpS) { u64(b, 544, o.grpS.sh); u64(b, 552, o.grpS.pv); u64(b, 560, o.grpS.val); }
-  u64(b, 624, o.extActive ?? 0n);
+  u64(b, 624, o.extActive ?? 0n); u64(b, 432, o.tktPv ?? 0n);
   c.put(w.cfg, w.program, b);
   const pins = Buffer.alloc(72); pins.writeUInt32LE(0x4e505445, 0); w.core.toBuffer().copy(pins, 8); w.pv.toBuffer().copy(pins, 40);
   c.put(companions.earnTranche.derivePins(w.program)[0], w.program, pins);
-  const v = Buffer.alloc(304); v.writeUInt32LE(0x544c5650, 0); v[5] = 1; u64(v, 152, 2000n); u64(v, 160, 1_000_000n); u64(v, 264, 6n); c.put(w.vault, w.pv, v);
+  const v = Buffer.alloc(304); v.writeUInt32LE(0x544c5650, 0); v[5] = 1; u64(v, 152, 2000n); u64(v, 160, 1_000_000n); u64(v, 264, o.delay ?? 6n); c.put(w.vault, w.pv, v);
   if (o.receipt !== false) { const r = Buffer.alloc(152); r.writeUInt32LE(0x524c5650, 0); u64(r, 72, 2000n); c.put(w.receipt, w.pv, r); }
-  const p = Buffer.alloc(976); u64(p, 88, 2_000_000n); for (let i = 0; i < (o.legs ?? 0); i++) p[144 + 104 * i] = 1; c.put(w.pfl, w.core, p);
+  const p = Buffer.alloc(976); u64(p, 88, o.capital ?? 2_000_000n); for (let i = 0; i < (o.legs ?? 0); i++) p[144 + 104 * i] = 1; c.put(w.pfl, w.core, p);
   c.put(w.sMint, TOKEN_PROGRAM_ID, mintAcct(599_000n)); c.put(w.jMint, TOKEN_PROGRAM_ID, mintAcct(1_399_000n));
   return w;
 }
