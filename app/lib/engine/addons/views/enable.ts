@@ -196,6 +196,9 @@ export function planWireSize(plan: EnginePlan, feePayer: PublicKey): number {
   } catch { return Number.POSITIVE_INFINITY; } // web3.js cannot even encode a message over the packet limit
 }
 
+/** the label of the one-transaction step: the flow recognises a send that carried the liquidity by it */
+export const MERGED_LABEL = "set up receivers and add liquidity";
+
 /**
  * step 2 of 2: the receivers AND the liquidity in one transaction. The deposits name the receivers' fresh keys (known before anything lands) and the cfg's LP portfolio,
  * and run after the two InitReceiver instructions in the same transaction. If the two do not fit one packet (never with the current accounts, a test holds that)
@@ -204,7 +207,7 @@ export function planWireSize(plan: EnginePlan, feePayer: PublicKey): number {
 export async function planReceiversAndProvide(ctx: AddonsContext, a: { creator: PublicKey; cfg: PublicKey; lpPortfolio: PublicKey; lpAmount: bigint; needLp: boolean }): Promise<EnginePlan> {
   const rx = await planInitReceivers(ctx, { creator: a.creator, cfg: a.cfg });
   const prov = await planProvide(ctx, { creator: a.creator, rc: { lpPortfolio: a.lpPortfolio, rxLong: rx.signers[0].publicKey, rxShort: rx.signers[1].publicKey }, lpAmount: a.lpAmount, need: { lp: a.needLp, rxLong: true, rxShort: true } });
-  const merged: EnginePlan = { label: "set up receivers and add liquidity", signers: rx.signers, instructions: [...rx.instructions, ...prov.instructions] };
+  const merged: EnginePlan = { label: MERGED_LABEL, signers: rx.signers, instructions: [...rx.instructions, ...prov.instructions] };
   return planWireSize(merged, a.creator) <= MAX_TX_BYTES ? merged : rx;
 }
 
@@ -277,13 +280,18 @@ export async function enableTradingFlow(
     }
     else plan = () => planProvide(d.ctx, { creator: a.creator, rc: st.rc!, lpAmount: a.lpAmount, need: { lp: st.lpEquity === 0n, rxLong: st.rx.long === 0n, rxShort: st.rx.short === 0n } });
     const n = signatures.length + 1;
-    const { signature } = await runPlan(d, `${n}: ${before === "no-risk" ? "setting up the risk controller" : before === "no-receivers" ? "setting up the settlement accounts and adding liquidity" : "adding liquidity"}…`, plan).catch(plainSetupRefusal(before === "no-risk" ? "init-risk" : "other"));
+    const { signature, plan: sent } = await runPlan(d, `${n}: ${before === "no-risk" ? "setting up the risk controller" : before === "no-receivers" ? "setting up the settlement accounts and adding liquidity" : "adding liquidity"}…`, plan).catch(plainSetupRefusal(before === "no-risk" ? "init-risk" : "other"));
     signatures.push(signature);
     // the next step reads what this one wrote: wait (bounded) until the node serves it. 30 s: the app's /api/rpc proxy may serve a program scan (the risk cfg) from a 15 s cache
     // and a rate-limited RPC answers late; 10 s was not enough (seen on devnet: the step landed, the flow gave up, the page showed the new stage a few seconds later).
+    // A transaction that carried the liquidity deposit (the merged step) is only seen as done when the market reads READY: the cfg and the portfolios may be served out of step by
+    // different nodes, and a read showing the receivers but not yet the deposit (stage no-liquidity) must not make this press deposit the liquidity a second time (council r1 F1).
+    // If it never reads ready, nothing more is sent in this press: the next press starts from a fresh read.
+    const carriedLiquidity = sent.label === MERGED_LABEL;
+    const settled = (x: EnableChain) => (carriedLiquidity ? x.stage === "ready" : x.stage !== before);
     let tries = 0;
-    do { st = await read(d.ctx, a.market, a.creator); if (st.stage !== before) break; await sleep(500); } while (++tries < ENABLE_WAIT_TRIES);
-    if (st.stage === before) throw new Error("The step was sent but the network has not shown it yet. Press Enable trading again in a moment: it continues where it stopped.");
+    do { st = await read(d.ctx, a.market, a.creator); if (settled(st)) break; await sleep(500); } while (++tries < ENABLE_WAIT_TRIES);
+    if (!settled(st)) throw new Error("The step was sent but the network has not shown it yet. Press Enable trading again in a moment: it continues where it stopped.");
   }
   return { signatures, state: st };
 }
