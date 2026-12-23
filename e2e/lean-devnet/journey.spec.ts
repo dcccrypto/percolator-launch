@@ -17,6 +17,7 @@ const BTC_MARKET = process.env.LEAN_E2E_MARKET || ""; // optional: trade here in
 const SKIP_CREATE = process.env.LEAN_E2E_SKIP_CREATE === "1";
 /** optional: the mint of a token WITHOUT a Pyth feed. The wallet then creates the market of that token, enables it and trades on it; the steps that need other markets are left out. */
 const TOKEN = process.env.LEAN_E2E_TOKEN || "";
+const TRADE_CREATED = process.env.LEAN_E2E_TRADE_CREATED !== "0"; // launch-fixes-1223: after enabling the market this run created, deposit/open/close on THAT market (0 = trade on the existing market as before)
 fs.mkdirSync(path.join(OUT, "shots"), { recursive: true });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -212,7 +213,8 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
         await page.getByTestId(`enable-submit-${id}`).click();
         try { await waitStatus(page, "lean-trade-status", /enable trading: done/, 300_000); } catch (e) { console.log(`enable attempt ${attempt + 1}: ${(e as Error).message}`); await sleep(5000); continue; }
         await expect(page.locator('[data-testid="market-status"]').first()).toHaveAttribute("data-group", "live", { timeout: 120_000 });
-        return `trading on after ${signer.txPrompts - p0} prompts (${attempt + 1} press(es))`;
+        if (TRADE_CREATED) tradeMarket = created; // the new market is live: the next steps trade on it
+        return `trading on after ${signer.txPrompts - p0} prompts (${attempt + 1} press(es)); next trades run on ${tradeMarket}${tradeMarket === created ? " (the market created in this run)" : ""}`;
       }
       throw new Error(`still not trading: ${await text(page, `enable-state-${id}`)} / ${await text(page, "lean-trade-status")}`);
     });
@@ -222,7 +224,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     await go(`/trade/${tradeMarket}`);
     await page.getByTestId("lean-deposit-input").waitFor({ timeout: 120_000 });
     await page.getByTestId("lean-deposit-input").fill("500");
-    await expect(page.getByTestId("lean-deposit-submit")).toBeEnabled({ timeout: 60_000 }).catch(() => {});
+    await expect(page.getByTestId("lean-deposit-submit")).toBeEnabled({ timeout: 60_000 }); // enabled only once an amount is typed
     await page.getByTestId("lean-deposit-submit").click();
     await expect(page.getByTestId("lean-capital")).toHaveText(/\$500/, { timeout: 180_000 });
     return `collateral ${await text(page, "lean-capital")}`;

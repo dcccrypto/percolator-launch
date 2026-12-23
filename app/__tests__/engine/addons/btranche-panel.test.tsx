@@ -146,4 +146,30 @@ describe("receipts and withdrawals", () => {
     expect(screen.getByTestId(`bt-complete-${late.address.toBase58()}`)).toBeDisabled();
     expect(screen.getByTestId(`bt-cancel-${late.address.toBase58()}`)).toBeEnabled();
   });
+  it("a typed amount survives a failed re-read of its buffer (the card leaves the list as unread and comes back)", () => {
+    const c = card(books()), a = c.address.toBase58();
+    const unread: BtCard = { address: c.address, problems: ["could not be read: 429"], view: null, quote: null, receipts: [] };
+    const { rerender } = render(<BufferTrancheList data={data([c])} connected />);
+    type(`bt-deposit-amount-${a}`, "20");
+    expect(screen.getByTestId(`bt-deposit-${a}`)).toBeEnabled();
+    rerender(<BufferTrancheList data={data([unread])} connected />); // busy RPC: the poll could not read it
+    expect(screen.queryByTestId(`bt-deposit-${a}`)).toBeNull();
+    rerender(<BufferTrancheList data={data([c])} connected />); // the next poll reads it again
+    expect(screen.getByTestId(`bt-deposit-amount-${a}`)).toHaveValue("20");
+    expect(screen.getByTestId(`bt-deposit-${a}`)).toBeEnabled();
+  });
+  it("the typed withdrawal shares also survive, and one buffer's draft never shows in another", () => {
+    const rcpt = { address: K(), receipt: { cfg: K(), owner: K(), shares: 500n, pending: 0n, unlock: 0n, capVal: 0n } };
+    const c1 = card(books(), { receipts: [rcpt] }), c2 = card(books());
+    const a1 = c1.address.toBase58(), a2 = c2.address.toBase58();
+    const unread1: BtCard = { address: c1.address, problems: ["could not be read: 429"], view: null, quote: null, receipts: [] };
+    const { rerender } = render(<BufferTrancheList data={data([c1, c2])} connected />);
+    type(`bt-exit-shares-${a1}`, "123");
+    type(`bt-deposit-amount-${a1}`, "7");
+    rerender(<BufferTrancheList data={data([unread1, c2])} connected />);
+    rerender(<BufferTrancheList data={data([c1, c2])} connected />);
+    expect(screen.getByTestId(`bt-exit-shares-${a1}`)).toHaveValue("123");
+    expect(screen.getByTestId(`bt-deposit-amount-${a1}`)).toHaveValue("7");
+    expect(screen.getByTestId(`bt-deposit-amount-${a2}`)).toHaveValue("");
+  });
 });
