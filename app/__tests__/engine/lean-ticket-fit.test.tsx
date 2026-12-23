@@ -94,7 +94,7 @@ describe("/trade ticket start size", () => {
     render(<LeanTrade market={addr.toBase58()} />);
     expect(input().value).toBe(defaultOrderSize(fixtureLimits));
   });
-  it("no read of the wallet's equity (none, zero or negative): the start size is the market default and no max line is shown", () => {
+  it("no usable equity (no account read, or a negative one): the start size is the market default and no max line is shown", () => {
     for (const eq of [0n, -5n * U]) {
       state.item = base; state.equity = eq; state.maxBySide = { buy: 8n * U, sell: 2n * U }; // a max that would fit if it were asked for: with no equity it must not be
       const { unmount } = render(<LeanTrade market={addr.toBase58()} />);
@@ -117,5 +117,30 @@ describe("/trade ticket start size", () => {
     fireEvent.click(screen.getByTestId("lean-side-short"));
     expect(input().value).toBe(fitDefaultToWallet(defaultOrderSize(fixtureLimits), 2n * U));
     expect(input().value).not.toBe(fitDefaultToWallet(defaultOrderSize(fixtureLimits), 8n * U));
+  });
+});
+
+describe("the order sent and the holder's max (real maxOrderQty)", () => {
+  it("pressing Long sends exactly the size in the box (the fitted one), not the market default", () => {
+    state.item = base; state.equity = smallEquity;
+    render(<LeanTrade market={addr.toBase58()} />);
+    const shown = parseUnits(input().value, 6)!;
+    expect(shown).not.toBe(parseUnits(defaultOrderSize(fixtureLimits), 6)!);
+    fireEvent.click(screen.getByTestId("lean-open-submit"));
+    expect(state.trade).toHaveBeenCalledTimes(1);
+    const args = state.trade.mock.calls[0] as unknown[];
+    expect(args[1]).toBe(true);
+    expect(args[2]).toBe(shown);
+  });
+  it("a holder's start size comes from max computed WITH the held position (the reducing side has more room than a flat wallet)", () => {
+    const withTaker = { ...fixtureLimits, taker: { signed: 3n * U, recSigned: 3n * U } };
+    const holderMax = maxOrderQty(withTaker, { buys: false, equity: smallEquity });
+    const flatMax = maxOrderQty(fixtureLimits, { buys: false, equity: smallEquity });
+    expect(holderMax).not.toBe(flatMax); // the row is only meaningful when they differ
+    state.item = { ...base, position: { side: "long", notional: 5n * U }, limitsInput: withTaker } as MarketItem; state.equity = smallEquity;
+    render(<LeanTrade market={addr.toBase58()} />);
+    fireEvent.click(screen.getByTestId("lean-side-short"));
+    expect(input().value).toBe(fitDefaultToWallet(defaultOrderSize(withTaker), holderMax));
+    expect(input().value).not.toBe(fitDefaultToWallet(defaultOrderSize(withTaker), flatMax));
   });
 });

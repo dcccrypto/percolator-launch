@@ -35,7 +35,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   useEffect(() => setTyped(null), [it.address]);
   const equity = a.account?.equity ?? 0n;
   const max = useMemo(() => { try { return it.limitsInput && equity > 0n ? maxOrderQty(it.limitsInput, { buys, equity }) : null; } catch { return null; } }, [it.limitsInput, buys, equity]);
-  // the start size is the market default, or about half of what the collateral is predicted to open when the default is more (fitDefaultToWallet): a start value only, a typed size is never changed and nothing here disables a button
+  // the start size is the market default, or about half of what the collateral is predicted to open when the default is more (fitDefaultToWallet): a start value only: with no equity read or max 0 it stays the default, a typed size is never changed and nothing here disables a button
   const size = typed ?? fitDefaultToWallet(defaultOrderSize(it.limitsInput), max);
   const q = parseUnits(size, 6);
   const connected = !!a.wallet;
