@@ -3,6 +3,7 @@
 import { FC } from "react";
 import type { LauncherMarketView } from "@/lib/engine/addons/launcher";
 import { formatUnits } from "@/lib/engine/units";
+import { flagWords, userLabel } from "@/lib/feeds/client";
 
 const short = (s: string) => `${s.slice(0, 4)}…${s.slice(-4)}`;
 const pct = (bps: bigint) => `${Number(bps) / 100}%`;
@@ -19,9 +20,9 @@ export const LauncherMarketsTable: FC<{ markets: LauncherMarketView[] | undefine
         {markets?.length === 0 && <tr><td colSpan={7} data-testid="launcher-markets-empty">No launcher markets yet.</td></tr>}
         {markets?.map((m) => (
           <tr key={m.market.toBase58()} data-testid={`launcher-market-${m.market.toBase58()}`}>
-            <td className="whitespace-nowrap">#{m.marketId.toString()} {short(m.market.toBase58())}</td>
+            <td className="whitespace-nowrap">#{m.marketId.toString()} {m.user ? `${userLabel(m.user.displaySymbol, m.user.mint, m.user.flags)} ` : ""}{short(m.market.toBase58())}</td>
             <td>${formatUnits(m.markPrice, 6, 2)}</td><td>{m.feedLabel}</td><td>{pct(m.tradeFeeBps)}</td><td>{pct(m.creatorBps)}</td><td>{m.status}</td>
-            <td data-testid={`launcher-verified-${m.market.toBase58()}`} data-verified={m.waiting ? "waiting" : m.verified ? "yes" : "no"}>{m.waiting ? "Oracle stale: waiting for the price feed (it resumes by itself)" : m.verified ? "Verified" : "Not verified yet"}</td>
+            <td data-testid={`launcher-verified-${m.market.toBase58()}`} data-verified={m.user ? "user" : m.waiting ? "waiting" : m.verified ? "yes" : "no"}>{m.user ? ["User token", ...flagWords(m.user.flags)].join(", ") : m.waiting ? "Oracle stale: waiting for the price feed (it resumes by itself)" : m.verified ? "Verified" : "Not verified yet"}</td>
           </tr>
         ))}
       </tbody>

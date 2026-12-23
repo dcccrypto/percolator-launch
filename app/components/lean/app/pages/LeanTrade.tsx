@@ -17,6 +17,8 @@ import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { limitsLines, maxOrderQty, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { flagWords, unitText } from "@/lib/feeds/client";
+import { MintChip } from "../../addons/TokenPicker";
 import { checkHedge } from "@/lib/engine/leg-health";
 import { hedgeWarningText } from "@/lib/engine/leg-health-copy";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
@@ -138,7 +140,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
 
   return (
     <PageShell wide testid="lean-trade-page" eyebrow="TRADE" title={name}
-      subtitle={it ? <span className="flex flex-wrap items-center gap-3"><StatusBadge it={it} /><span style={mono}>{shortKey(it.address, 6)}</span>{it.creator ? <span>created by <Link className="underline" href={`/trader/${it.creator.toBase58()}`}>{shortKey(it.creator)}</Link></span> : null}</span> : undefined}
+      subtitle={it ? <span className="flex flex-wrap items-center gap-3"><StatusBadge it={it} /><span style={mono}>{shortKey(it.address, 6)}</span>{it.creator ? <span>created by <Link className="underline" href={`/trader/${it.creator.toBase58()}`}>{shortKey(it.creator)}</Link></span> : null}{it.mint ? <span data-testid="lean-token-line" className="flex flex-wrap items-center gap-2">token <MintChip mint={it.mint} />{it.flags?.length ? <span data-testid="lean-token-flags">{flagWords(it.flags).join(", ")}</span> : null}{unitText(it.displaySymbol!.replace(/^(1000|1M)/, ""), it.unitExp!) ? <span>{unitText(it.displaySymbol!.replace(/^(1000|1M)/, ""), it.unitExp!)}</span> : null}</span> : null}</span> : undefined}
       actions={m.items && live.length > 0 ? (
         <select data-testid="lean-market-select" aria-label="Market" className={`${inputCls} w-64`} value={it?.address.toBase58() ?? ""} onChange={(e) => router.push(`/trade/${e.target.value}`)}>
           {live.map((x) => <option key={x.address.toBase58()} value={x.address.toBase58()}>{m.nameOf(x)}{marketGroup(x) !== "live" ? " (not trading)" : ""}</option>)}

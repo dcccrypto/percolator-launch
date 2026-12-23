@@ -29,7 +29,7 @@ export default function LeanMarkets() {
   }, [m.ordered]);
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return m.ordered.filter((it) => (filter === "all" || pageGroup(it) === filter) && (!s || m.nameOf(it).toLowerCase().includes(s) || it.address.toBase58().toLowerCase().includes(s)));
+    return m.ordered.filter((it) => (filter === "all" || pageGroup(it) === filter) && (!s || m.nameOf(it).toLowerCase().includes(s) || it.address.toBase58().toLowerCase().includes(s) || !!it.mint?.toLowerCase().includes(s)));
   }, [m, q, filter]);
   const loading = !m.items && !m.error && !m.addonsError;
 

@@ -4,7 +4,8 @@ import type { AddonsContext } from "../context";
 import { companions, parseMarket, parsePortfolio, classifyRiskCfgs, type MktState, type RiskCfgSurvey } from "@percolator/lean";
 import { toMktState } from "../../lean";
 import { cycleConnection } from "./batch";
-import { launcherRecordRows } from "../launcher/reads";
+import { launcherRecordRows, userMarketsOf } from "../launcher/reads";
+import { userLabel, type Flag, type Tier } from "@/lib/feeds/client";
 import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
@@ -53,9 +54,14 @@ export interface MarketItem {
   status?: number;
   /** the asset the market's price relay follows (the deployment's Pyth feed symbol, e.g. "BTC"); null = unknown feed or no relay */
   asset?: string | null;
-  /** the relay smooths the price (EWMA on): the long-tail market class */
+  /** the relay (or, on a user token's market, its adapter) smooths the price (EWMA on): the long-tail market class */
   smoothed?: boolean;
+  /** user-token markets only (class 0 on a listed PushFeed feed; never "verified"): what the token is, as the feed list says */
+  displaySymbol?: string; mint?: string; tier?: Tier; flags?: Flag[]; unitExp?: number; priceSource?: string;
+  /** a user market has no relay view, so its price age comes from the Core market itself (market-stale.ts) */
+  oracle?: { dtSlots: bigint; maxStalenessSlots: bigint };
 }
+export const USER_PRICE_SOURCE = "this token's own PushFeed feed (at least 2 of 3 independent price pushers, reading on-chain pools and Jupiter)";
 
 /** a market's display name: the asset ticker as a perp ("BTC-PERP"), with a short address when several markets follow the same asset; the raw label otherwise */
 export function marketName(it: Pick<MarketItem, "address" | "label" | "asset">, all?: readonly Pick<MarketItem, "asset">[]): string {
@@ -99,14 +105,15 @@ export async function riskCfgs(ctx: AddonsContext): Promise<{ address: PublicKey
   return rows.map((r) => ({ address: r.pubkey, data: Buffer.from(r.account.data), owner: risk.program }));
 }
 
-/** market -> creator for every record of OUR launcher cfg (one program-account read); `verified` = activated (those are the listed markets) */
-async function launcherCreators(ctx: AddonsContext): Promise<Map<string, { creator: PublicKey; verified: boolean; record: PublicKey }>> {
+/** market -> record of OUR launcher cfg (one program-account read); `verified` = activated (those are listed markets, as are user-token markets: userMarketsOf) */
+type LaunchRecord = { creator: PublicKey; verified: boolean; record: PublicKey; rec: ReturnType<typeof L.parseMarketRecord> };
+async function launcherCreators(ctx: AddonsContext): Promise<Map<string, LaunchRecord>> {
   const l = ctx.dep.launcher;
-  const out = new Map<string, { creator: PublicKey; verified: boolean; record: PublicKey }>();
+  const out = new Map<string, LaunchRecord>();
   if (!l) return out;
   const rows = await launcherRecordRows(ctx.conn, l.program);
   for (const r of rows) {
-    try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); if (rec.cfg.equals(l.cfg)) out.set(rec.market.toBase58(), { creator: rec.creator, verified: rec.verified > 0, record: r.pubkey }); } catch { /* not a record */ }
+    try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); if (rec.cfg.equals(l.cfg)) out.set(rec.market.toBase58(), { creator: rec.creator, verified: rec.verified > 0, record: r.pubkey, rec }); } catch { /* not a record */ }
   }
   return out;
 }
@@ -117,10 +124,11 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   let walletUnknown = false, incomplete = false;
   const [base, relays, rcs, acct, records] = await Promise.all([
     ctx.lean.getMarkets().catch(() => { incomplete = true; return []; }), relayCfgs(ctx), riskCfgs(ctx), owner ? ctx.lean.findAccount(owner).catch(() => { walletUnknown = true; return null; }) : Promise.resolve(null),
-    launcherCreators(ctx).catch(() => { incomplete = true; return new Map<string, { creator: PublicKey; verified: boolean; record: PublicKey }>(); }),
+    launcherCreators(ctx).catch(() => { incomplete = true; return new Map<string, LaunchRecord>(); }),
   ]);
-  /** the markets the launcher activated: listed, with their creator */
-  const creators = new Map([...records].filter(([, r]) => r.verified).map(([m, r]) => [m, r.creator] as const));
+  const users = await userMarketsOf(ctx, [...records.values()]).catch(() => { incomplete = true; return new Map<string, never>(); });
+  /** the markets the launcher activated, and the user-token markets: listed, with their creator */
+  const creators = new Map([...records].filter(([m, r]) => r.verified || users.has(m)).map(([m, r]) => [m, r.creator] as const));
   const labels = new Map<string, string>(base.map((m) => [m.address.toBase58(), m.symbol]));
   const relayBy = new Map(relays.map((r) => [r.cfg.market.toBase58(), r]));
   const feedSym = new Map(Object.entries(ctx.dep.pyth?.feeds ?? {}).map(([sym, f]) => [f.feedId.toLowerCase(), sym] as const));
@@ -184,21 +192,34 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr, acct?.address ?? null)).input; } catch { lim = null; } }
     const sym = labels.get(k);
     const pos = positionOf(sym, acct?.positions ?? [], lim?.taker, f.market.markPrice);
+    // any other class-0 record that is not activated is a stranger's market (or one whose feed is not listed): hidden, even with a risk controller on it. A position keeps it on screen so it can be closed.
+    const r = records.get(k), user = users.get(k)?.feed;
+    if (r && !r.verified && r.rec.oracleClass === 0 && !user && !sym && !pos) continue;
+    // never a bare well-known name for a user token: flagged ones, and one that reads like another market's asset, carry the mint
+    const name = user ? userLabel(user.displaySymbol, user.mint, user.flags) : null;
+    const asset = sym ? sym.replace(/-?PERP$/i, "") || sym : name ?? assetOf(k);
     // the setup state matters for markets with no setup of ours to wait for only when they carry a risk cfg; a failed cfg read leaves it unknown (the chain still decides)
     const trading = sym && !rcAddr ? undefined : rcAddr && !lim ? undefined : tradingStateOf({ cfg: lim?.cfg ?? null, lpEquity: lim?.lpEquity ?? 0n, rx: lim?.rxCapital ?? null });
     let margins: MarketMargins | undefined;
     let coreState: MktState | undefined;
     try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm, markPrice: m.markPrice }; coreState = toMktState(address, m); } catch { margins = undefined; coreState = undefined; }
     out.push({
-      address, label: sym ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
+      address, label: sym ?? name ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted: relayCfgHalted(relayBy.get(k)?.cfg ?? null, address),
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: surveys.get(k)?.selected?.cfg.lpAuth ?? null,
       riskCfgWarning: surveys.get(k)?.warning ?? null,
       riskCfgOthers: (surveys.get(k)?.nonCanonical ?? []).map((c) => ({ address: c.address, lpAuth: c.cfg.lpAuth, reason: c.reason })),
       position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, margins, coreState, status: f.market.status,
-      asset: sym ? sym.replace(/-?PERP$/i, "") || sym : assetOf(k), smoothed: BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
+      asset, smoothed: !!user || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
+      ...(user ? {
+        displaySymbol: user.displaySymbol, mint: user.mint, tier: user.tier, flags: user.flags, unitExp: user.unitExp, priceSource: USER_PRICE_SOURCE,
+        oracle: coreState ? { dtSlots: f.nowSlot > f.market.lastOracleSlot ? f.nowSlot - f.market.lastOracleSlot : 0n, maxStalenessSlots: f.market.maxStaleness } : undefined,
+      } : {}),
     });
   }
+  // a user token whose label equals another market's asset (a bridged "SOL", "BTC"...) carries its mint too
+  const taken = new Set(out.filter((x) => !x.mint).map((x) => x.asset));
+  for (const x of out) if (x.mint && x.asset && taken.has(x.asset)) x.asset = x.label = `${x.asset} (${x.mint.slice(0, 4)})`;
   closedBy.set(out, closed);
   if (incomplete) incompleteBy.add(out);
   return out;
