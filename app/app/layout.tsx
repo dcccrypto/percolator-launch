@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import Script from "next/script";
 import { RUNTIME_CONFIG_PATH } from "@/lib/price-ws-url";
-import { isLeanEngine, leanDeploymentUrl } from "@/lib/engine/config";
+import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/engine/config";
 import { bootScript } from "@/lib/engine/snapshot";
 import "./globals.css";
 import { Providers } from "./providers";
@@ -124,7 +124,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           // Lean builds (ux-speed-1223): no price feed, so the blocking request to /api/runtime-config (a serverless call before hydration, 0.3-1.2 s) is not made; the
           // client reads the build-time NEXT_PUBLIC_WS_URL (unset on Lean = feed off), the value the route answered with. The same head script starts the two
           // fetches the first reads need (deployment manifest, first-read snapshot) before the JS is parsed (lib/engine/snapshot.ts).
-          <script id="lean-boot" dangerouslySetInnerHTML={{ __html: bootScript(leanDeploymentUrl()) }} />
+          <script id="lean-boot" dangerouslySetInnerHTML={{ __html: bootScript(leanDeploymentInline() ? undefined : leanDeploymentUrl()) }} />
         ) : (
           <Script id="percolator-runtime-config" src={RUNTIME_CONFIG_PATH} strategy="beforeInteractive" />
         )}

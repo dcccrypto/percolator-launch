@@ -19,8 +19,8 @@ const MEMO_MS = 3_000; // the same instance answering twice within 3 s builds on
 
 // The manifest comes from the build's own config, never from a request-supplied host: inline JSON first, then the configured URL. A relative URL
 // (the usual "/lean-deployment.json") is resolved against the request origin only when that host is one of ours, else against this deployment's own URL.
-const OWN_HOST = /^(devnet\.percolator\.trade|localhost(:\d+)?|127\.0\.0\.1(:\d+)?|[a-z0-9-]+\.vercel\.app)$/;
-export function manifestSource(reqOrigin: string, env: { inline?: string; url?: string; vercelUrl?: string }): { inline: string } | { url: string } | null {
+const OWN_HOST = /^(devnet\.percolator\.trade|localhost(:\d+)?|127\.0\.0\.1(:\d+)?)$/;
+export function manifestSource(reqOrigin: string, env: { inline?: string; url?: string; vercelUrl?: string; ownHosts?: string[] }): { inline: string } | { url: string } | null {
   if (env.inline) return { inline: env.inline };
   if (!env.url) return null;
   let abs: URL;
@@ -28,7 +28,7 @@ export function manifestSource(reqOrigin: string, env: { inline?: string; url?: 
     abs = new URL(env.url);
   } catch {
     let base: URL | null = null;
-    try { const o = new URL(reqOrigin); if (OWN_HOST.test(o.host)) base = o; } catch { /* ignore */ }
+    try { const o = new URL(reqOrigin); if (OWN_HOST.test(o.host) || (env.ownHosts ?? []).includes(o.host)) base = o; } catch { /* ignore */ }
     if (!base && env.vercelUrl) base = new URL(`https://${env.vercelUrl}`);
     if (!base) return null;
     abs = new URL(env.url, base);
@@ -37,7 +37,7 @@ export function manifestSource(reqOrigin: string, env: { inline?: string; url?: 
 }
 
 async function manifestOf(origin: string): Promise<unknown> {
-  const src = manifestSource(origin, { inline: leanDeploymentInline(), url: leanDeploymentUrl(), vercelUrl: process.env.VERCEL_URL });
+  const src = manifestSource(origin, { inline: leanDeploymentInline(), url: leanDeploymentUrl(), vercelUrl: process.env.VERCEL_URL, ownHosts: [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL].filter((h): h is string => !!h) });
   if (!src) throw new Error("no manifest source");
   if ("inline" in src) return JSON.parse(src.inline);
   const r = await fetch(src.url, { cache: "no-store" });
