@@ -45,9 +45,9 @@ export interface LaunchInputs {
 /** Core Layout MAX_OI (POS_SCALE units). */
 export const CORE_MAX_OI = 10_000_000_000_000n;
 export const DEFAULT_LAUNCH = { imBps: 1000n, mmBps: 500n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 50n, maxOi: 10_000_000_000n, maxStaleness: 1500n, minMm: 1000n } as const; // 1500 slots (about 10 min, the top of the canon range 300-1500): the keeper gets time before anyone can start a wind-down
-/** DESIGN "Market terms" for user tokens: the form's defaults (the keeper serves a user market only with maxMoveBps <= 20 and staleness 316..1500) */
-export const USER_LAUNCH = { imBps: 2000n, mmBps: 1000n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 20n, maxStaleness: 1500n, minMm: 1000n } as const;
-export const USER_MAX_MOVE_BPS = 20n, USER_MIN_STALENESS = 316n;
+/** DESIGN "Market terms" for user tokens: the form's defaults (the keeper serves a user market only with maxMoveBps <= 100 and staleness 316..1500) */
+export const USER_LAUNCH = { imBps: 2000n, mmBps: 1000n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 100n, maxStaleness: 1500n, minMm: 1000n } as const;
+export const USER_MAX_MOVE_BPS = 100n, USER_MIN_STALENESS = 316n;
 /** the adapter's own smoothing for a user token: it has no verification behind it, so the mark moves half way per update and a spike is held within 5% */
 export const USER_ADAPTER = { maxFeedAge: FEED_MAX_AGE_SLOTS, maxConfBps: FEED_MAX_CONF_BPS, fundingBpsPerStep: 0n, ewmaAlphaBps: 5000n, ewmaMaxDevBps: 500n } as const;
 
