@@ -7,7 +7,8 @@ import type { MarketItem } from "./read";
 
 const pct = (bps: bigint) => { const w = bps / 100n, f = bps % 100n; return f === 0n ? `${w}` : `${w}.${f.toString().padStart(2, "0").replace(/0$/, "")}`; };
 
-export function priceSourceLine(it: Pick<MarketItem, "asset" | "funding">): string | null {
+export function priceSourceLine(it: Pick<MarketItem, "asset" | "funding" | "priceSource">): string | null {
+  if (it.priceSource) return `Price source: ${it.priceSource}.`;
   if (!it.asset || it.funding.kind !== "relay") return null;
   return `Price source: the ${it.asset} feed from Pyth, relayed on chain.`;
 }

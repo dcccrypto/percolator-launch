@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
+import { listPartial } from "@/lib/engine/addons/views/read";
 import { useLeanApp } from "../LeanAppProvider";
 import { MarketHeaderRow, MarketRow, useOrderedMarkets } from "../shared";
 import { DeploymentGate, Empty, Notice, PageShell, inputCls } from "../ui";
@@ -29,12 +30,12 @@ export default function LeanMarkets() {
   }, [m.ordered]);
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return m.ordered.filter((it) => (filter === "all" || pageGroup(it) === filter) && (!s || m.nameOf(it).toLowerCase().includes(s) || it.address.toBase58().toLowerCase().includes(s)));
+    return m.ordered.filter((it) => (filter === "all" || pageGroup(it) === filter) && (!s || m.nameOf(it).toLowerCase().includes(s) || it.address.toBase58().toLowerCase().includes(s) || !!it.mint?.toLowerCase().includes(s)));
   }, [m, q, filter]);
   const loading = !m.items && !m.error && !m.addonsError;
 
   return (
-    <PageShell testid="lean-markets-page" eyebrow="BROWSE" title={<><span className="font-normal">All </span>Markets</>} subtitle="Pick a market to trade long or short, or launch your own. Prices come from Pyth feeds relayed on chain."
+    <PageShell testid="lean-markets-page" eyebrow="BROWSE" title={<><span className="font-normal">All </span>Markets</>} subtitle="Pick a market to trade long or short, or launch your own. Prices come from Pyth, or for other tokens from their pools and Jupiter."
       actions={<ButtonLink href="/create" variant="glow" size="sm">+ Launch market</ButtonLink>}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -52,7 +53,7 @@ export default function LeanMarkets() {
         {loading ? (
           <div data-testid="lean-markets-loading" className="space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="h-[52px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
         ) : m.items && shown.length === 0 ? (
-          <Empty testid="lean-markets-empty" title={m.items.length === 0 ? "No markets yet — launch the first one" : "Nothing here."}>
+          <Empty testid="lean-markets-empty" title={m.items.length > 0 ? "Nothing here." : listPartial(m.items) ? "Markets could not be loaded right now. The page keeps trying." : "No markets yet — launch the first one"}>
             {m.items.length === 0 ? <Link className="underline" href="/create">Launch a market</Link> : "Try a different search or filter."}
           </Empty>
         ) : m.items ? (
@@ -62,7 +63,7 @@ export default function LeanMarkets() {
           </div>
         ) : null}
         {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These markets have no live price right now, so new positions are refused (closing still works). Devnet runs the price feed for a limited set of markets; a paused market trades again by itself when a price lands.</p> : null}
-        <p className="text-[11px] text-[var(--text-dim)]">Majors only for now (BTC, SOL, ETH on Pyth). Markets on other assets need the push-price feed, which is not live yet.</p>
+        <p className="text-[11px] text-[var(--text-dim)]">BTC, SOL and ETH are priced by Pyth. Markets on other tokens are made by users: check the mint address, a name alone proves nothing.</p>
       </DeploymentGate>
     </PageShell>
   );
