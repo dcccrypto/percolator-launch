@@ -1,0 +1,98 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it } from "vitest";
+import { collectFacts, decodeMint, MAX_BYTES, poolDex, resetCollectCache, UpstreamError } from "@/lib/feeds/collect";
+import { searchTokens } from "@/lib/feeds/tokens";
+import { RULES } from "@/lib/feeds/rules";
+import { QUOTES, SOL_MINT, USDC_MINT } from "@/lib/feeds/user-policy";
+import { World, NOW, key, mintData, poolData, programOf } from "./world";
+
+let w: World;
+beforeEach(() => { resetCollectCache(); w = new World(); });
+
+describe("pool identity comes from the chain", () => {
+  it.each(["wp", "rc", "r4", "rl", "ps", "md", "m2"])("%s: owner program and both mints, either order", (dex) => {
+    const mint = key(), owner = programOf(dex);
+    const read = (data: Buffer, o = owner) => poolDex({ owner: o, data: data.subarray(0, 464) }, mint, SOL_MINT);
+    expect(read(poolData(dex, mint, SOL_MINT))).toBe(dex);
+    expect(read(poolData(dex, SOL_MINT, mint))).toBe(dex);
+    expect(read(poolData(dex, mint, USDC_MINT))).toBeNull();
+    expect(read(poolData(dex, key(), SOL_MINT))).toBeNull();
+    expect(read(poolData(dex, mint, SOL_MINT), key())).toBeNull();
+    expect(read(Buffer.alloc(8))).toBeNull();
+  });
+  it("drops a pool DexScreener names that the chain does not confirm", async () => {
+    const t = w.add({ pools: [
+      { liq: 900_000, account: { owner: key(), data: poolData("wp", key(), QUOTES.SOL.mint) } },
+      { liq: 800_000, account: null },
+      { liq: 30_000, flipped: true },
+    ] });
+    const [f] = await collectFacts([t.mint], w.fetch);
+    expect(f!.pools.map((p) => p.pool)).toEqual([t.pools[2]]);
+    expect(f!.pools[0]!.priceUsd).toBeCloseTo(0.01);
+    expect(f!.pools[0]!.quoteSideUsd).toBeCloseTo(15_000);
+  });
+  it("reads a mint only from a token program's mint account", () => {
+    const owner = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+    expect(decodeMint({ owner, data: mintData(9, true, false) })).toEqual({ decimals: 9, mintable: true, freezable: false });
+    expect(decodeMint({ owner: key(), data: mintData() })).toBeNull();
+    expect(decodeMint({ owner, data: Buffer.alloc(165, 1) })).toBeNull();
+  });
+});
+
+describe("outside services", () => {
+  it("get only the mint or the search text, and answers are cached", async () => {
+    const t = w.add({ symbol: "ABC" });
+    await collectFacts([t.mint], w.fetch);
+    const n = w.requests.length;
+    await collectFacts([t.mint], w.fetch);
+    expect(w.requests.length).toBe(n);
+    for (const r of w.requests.filter((r) => !r.body)) expect(r.headers).toBeUndefined();
+  });
+  it("an error or an oversized answer is an UpstreamError, and is not cached", async () => {
+    const t = w.add();
+    const down: typeof fetch = async () => new Response("no", { status: 429 });
+    const huge: typeof fetch = async () => new Response("[" + " ".repeat(MAX_BYTES) + "]");
+    await expect(collectFacts([t.mint], down)).rejects.toBeInstanceOf(UpstreamError);
+    await expect(collectFacts([t.mint], huge)).rejects.toThrow(/too large/);
+    await new Promise((r) => setTimeout(r, 1500)); // the 429 retries still in flight are shared, not cached
+    await expect(collectFacts([t.mint], w.fetch)).resolves.toHaveLength(1);
+  });
+});
+
+describe("rate limits", () => {
+  it("one 429 is retried", async () => {
+    const t = w.add();
+    const seen = new Set<string>();
+    const flaky: typeof fetch = (input, init) => (seen.has(String(input)) ? w.fetch(input, init) : (seen.add(String(input)), Promise.resolve(new Response("", { status: 429 }))));
+    await expect(collectFacts([t.mint], flaky)).resolves.toHaveLength(1);
+  });
+});
+
+describe("token search", () => {
+  it("one token that cannot be looked up does not fail the list", async () => {
+    const bad = w.add({ symbol: "AAA1" }), good = w.add({ symbol: "AAA2" });
+    const f: typeof fetch = (input, init) => (String(input).includes(`/solana/${bad.mint}`) ? Promise.resolve(new Response("", { status: 500 })) : w.fetch(input, init));
+    const res = await searchTokens("aaa", RULES.devnet, f, NOW);
+    expect(res.find((r) => r.mint === good.mint)!.check.status).toBe("ok");
+    expect(res.find((r) => r.mint === bad.mint)!.check).toMatchObject({ status: "refused", reasons: [expect.stringContaining("could not be checked")] });
+    await expect(collectFacts([bad.mint], f)).rejects.toBeInstanceOf(UpstreamError); // the registrar never judges on half the facts
+  });
+  it("returns verified first, flags a copycat, and explains a refusal", async () => {
+    const fake = w.add({ symbol: "$WIF", verified: false, pools: [{ liq: 8_200 }] });
+    const real = w.add({ symbol: "WIF" });
+    const res = await searchTokens("wif", RULES.devnet, w.fetch, NOW);
+    expect(res.map((r) => r.mint)).toEqual([real.mint, fake.mint]);
+    expect(res[0]).toMatchObject({ symbol: "WIF", decimals: 6, liquidityUsd: 200_000, holders: 1234, ageHours: 1000, check: { status: "ok", tier: "standard", flags: [], reasons: [] } });
+    expect(res[1]!.check).toMatchObject({ status: "refused", flags: ["copycat", "unverified"] });
+    expect(res[1]!.check.reasons[0]).toContain("$8,200");
+    // asked by mint: the verified namesake is found with a symbol search
+    resetCollectCache();
+    expect((await searchTokens(fake.mint, RULES.devnet, w.fetch, NOW))[0]!.check.flags).toContain("copycat");
+  });
+  it("answers for a mint nobody knows, and returns at most 10", async () => {
+    const [r] = await searchTokens(key(), RULES.devnet, w.fetch, NOW);
+    expect(r!.check.status).toBe("refused");
+    for (let i = 0; i < 12; i++) w.add({ symbol: `MANY${i}` });
+    expect(await searchTokens("many", RULES.devnet, w.fetch, NOW)).toHaveLength(10);
+  });
+});
