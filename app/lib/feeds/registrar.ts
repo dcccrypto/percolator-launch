@@ -9,7 +9,7 @@ import { Keypair, PublicKey, type Connection, type Signer, type Transaction } fr
 import { collectFacts, feedSymbol, type Fetch } from "./collect";
 import { judge, RULES, type RuleConfig } from "./rules";
 import { displaySymbol, type Flag, type FeedEvent, type Tier } from "./user-policy";
-import { createFeedTx, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, type Ticket } from "./pushfeed";
+import { createFeedTx, deriveHourMark, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, type Ticket } from "./pushfeed";
 import { feedAccounts, feedLogComplete, readFeedLog, rememberFeed, seenFeeds, type Ids, type LogFeed } from "./feed-log";
 
 export const ADMIN_ENV = "LEAN_FEED_ADMIN_KEYPAIR";
@@ -129,9 +129,9 @@ async function awakeFeeds(d: Deps, cfg: RuleConfig, now: number, except: string)
     if (p === 0n ? (seen.get(feed) ?? 0) < HOUR : newest - p <= STALE_SLOTS && slot - p <= STALL_SLOTS) awake.add(feed);
     if (!awake.has(feed)) rest.push(feed);
   }
-  // woken by another server and not pushed yet. Not asked when all of them and an hour of starts would still fit
+  // woken in this hour or the last one and not pushed now: the pushers may be down, and will push it when they are back. Not asked when all of them and an hour of starts would still fit
   if (awake.size + rest.length + cfg.globalPerHour > cfg.maxFeeds) {
-    const marks = rest.flatMap((f) => [0, 1].map((back) => deriveWakeMark(d.admin.publicKey, new PublicKey(f), bucketOf(now) - back)));
+    const marks = rest.flatMap((f) => [0, 1].map((back) => deriveHourMark(d.admin.publicKey, new PublicKey(f), hourOf(now) - back)));
     (await accountsOf(d.conn, marks)).forEach((yes, i) => { if (yes) awake.add(rest[i >> 1]!); });
   }
   return () => { // with what this instance started since
@@ -164,7 +164,7 @@ function ticketFor(cfg: RuleConfig, ip: string, taken: boolean[], awake: () => n
   return free[randomInt(Math.min(free.length, left))]!;
 }
 
-interface Start { feed: string; ip: string; /** the transaction, its signers, and an address only it can allocate besides the ticket */ build: (t: Ticket, at: number) => { tx: Transaction; signers: Signer[]; mark?: PublicKey }; /** no longer needed */ done?: (at: number) => Promise<boolean>; /** what happened to the feed when the send failed */ landed?: () => Promise<boolean> }
+interface Start { feed: string; ip: string; /** the transaction, its signers, and the addresses it allocates besides the ticket */ build: (t: Ticket, at: number) => { tx: Transaction; signers: Signer[]; marks?: PublicKey[] }; /** no longer needed */ done?: (at: number) => Promise<boolean>; /** what happened to the feed when the send failed */ landed?: () => Promise<boolean> }
 type Started = { signature: string; at: number } | { no: RegisterResult } | { done: true } | { error: unknown };
 /** count, charge and send one start (a creation or a wake) */
 async function startFeed(d: Deps, cfg: RuleConfig, s: Start): Promise<Started> {
@@ -178,7 +178,7 @@ async function startFeed(d: Deps, cfg: RuleConfig, s: Start): Promise<Started> {
     const taken = await accountsOf(conn, Array.from({ length: cfg.globalPerHour }, (_, n) => deriveTicket(admin.publicKey, ids.set, hour, n)));
     const n = ticketFor(cfg, s.ip, taken, await awakeFeeds(d, cfg, at, s.feed), at);
     if (typeof n !== "number") return { no: n };
-    const { tx, signers, mark } = s.build({ hour, n, rentLamports }, at), over = start(at, s.ip, s.feed, n);
+    const { tx, signers, marks = [] } = s.build({ hour, n, rentLamports }, at), over = start(at, s.ip, s.feed, n);
     let outcome: Outcome = "unknown";
     try {
       const signature = await d.send(conn, tx, signers);
@@ -188,7 +188,7 @@ async function startFeed(d: Deps, cfg: RuleConfig, s: Start): Promise<Started> {
       outcome = failure(error);
       if (await s.landed?.().catch(() => false)) { outcome = "unknown"; return { done: true }; }
       if (outcome === "rejected") {
-        const raced = await accountsOf(conn, [deriveTicket(admin.publicKey, ids.set, hour, n), ...(mark ? [mark] : [])]).then((a) => a.some(Boolean), () => false);
+        const raced = await accountsOf(conn, [deriveTicket(admin.publicKey, ids.set, hour, n), ...marks]).then((a) => a.some(Boolean), () => false);
         if (raced) { outcome = "raced"; if (tries < TICKET_TRIES) continue; }
       }
       return { error };
@@ -275,12 +275,13 @@ async function existing(d: Deps, rec: LogFeed, publishSlot: bigint, now: number,
   if (!feedLogComplete(d.ids)) return unavailable(LOADING);
   const early = personal(cfg, ip, now);
   if (early) return early;
-  const markAt = (at: number) => deriveWakeMark(d.admin.publicKey, feed, bucketOf(at));
+  const marksAt = (at: number) => [deriveWakeMark(d.admin.publicKey, feed, bucketOf(at)), deriveHourMark(d.admin.publicKey, feed, hourOf(at))];
+  let firstInHour = true;
   // a wake costs the same as a new feed, or old mints would be a way around the limits
   const r = await startFeed(d, cfg, {
     feed: e.f, ip,
-    build: (ticket, at) => ({ tx: wakeFeedTx(d.ids.program, d.ids.set, d.admin.publicKey, feed, ticket, bucketOf(at)), signers: [d.admin], mark: markAt(at) }),
-    done: async (at) => recent(at) || (await accountsOf(d.conn, [markAt(at)]))[0]!, // another instance woke it
+    build: (ticket, at) => ({ tx: wakeFeedTx(d.ids.program, d.ids.set, d.admin.publicKey, feed, ticket, bucketOf(at), firstInHour), signers: [d.admin], marks: marksAt(at).slice(0, firstInHour ? 2 : 1) }),
+    done: async (at) => { const [now5, hour] = await accountsOf(d.conn, marksAt(at)); firstInHour = !hour; return recent(at) || now5!; }, // another instance woke it
   });
   if ("no" in r) return r.no;
   if ("done" in r) return ready;
