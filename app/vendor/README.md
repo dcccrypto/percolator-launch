@@ -1,9 +1,11 @@
 # app/vendor
 
-`percolator-lean-0.1.0-alpha.0-97809b3.tgz` (the package inside says version 0.1.0-beta.0; the file keeps the alpha.0 name used by the pack script) = `@percolator/lean` packed from the `lean/` directory of dcccrypto/percolator-sdk branch `devnet-track/sdk` @ `97809b3` (percolator-sdk#956). Built with `tsc -p tsconfig.build.json` of a `git archive 97809b3 lean` tree, then `pnpm pack`.
-sha256 `37a4ef2f07d99b5a41519ad23be291bccd9fe0551e6755116c8e2c24c5d0ff25`.
+`percolator-lean-0.1.0-alpha.0-cf54b0d.tgz` (the package inside says version 0.1.0-beta.0; the file keeps the alpha.0 name used by the pack script) = `@percolator/lean` packed from the `lean/` directory of dcccrypto/percolator-sdk branch `devnet-track/sdk` @ `cf54b0d` (percolator-sdk#956). Built with `tsc -p tsconfig.build.json` of a `git archive cf54b0d lean` tree, then `pnpm pack`.
+sha256 `4edcdba9fbcb761b3f590d42e22379fe86b20eb5285c54fa32a81cb165158422`.
 
-Changes against 4de9f5f: EarnTranche v8 (error 1116; under `portfolio-v1` a vault with a withdraw delay takes no deposit; `planCompleteExit` takes a minimum payout and a part; uncollected withdrawals: status `next-batch`, `planMaterialize`).
+Changes against 97809b3: a batch settled by someone else (vault op 9) shows what has arrived and what is owed, and is collected with a minimum (`planCollectSettled`, `planSweep`); `TicketRow.cancelable` / `returning`; a withdrawal is closable for nothing only where the program allows it.
+
+Earlier, 97809b3 against 4de9f5f: EarnTranche v8 (error 1116; under `portfolio-v1` a vault with a withdraw delay takes no deposit; `planCompleteExit` takes a minimum payout and a part; uncollected withdrawals: status `next-batch`, `planMaterialize`).
 
 Earlier, 4de9f5f against 2800690: speaks both today's devnet programs and the upgraded Core (vault 304/320 B, RewardCfg 400/408 B, 17-byte insurance Deposit, vault op 9, insurance op 6, new errors and events, `coreRules`, program sets).
 

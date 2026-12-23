@@ -32,6 +32,10 @@ export class Chain {
       value.push({ pubkey: new PublicKey(a), account: { data: { parsed: { info: { mint: new PublicKey(v.data.subarray(0, 32)).toBase58(), state: v.data[108] === 2 ? "frozen" : "initialized", tokenAmount: { amount: v.data.readBigUInt64LE(64).toString(), decimals: 0 } } } } } });
     return { value };
   }
+  async getTokenAccountsByOwner(owner: PublicKey, f: { mint: PublicKey }) {
+    return { value: [...this.accts].filter(([, v]) => v.owner.equals(TOKEN_PROGRAM_ID) && v.data.length === 165 && v.data.subarray(32, 64).equals(owner.toBuffer()) && v.data.subarray(0, 32).equals(f.mint.toBuffer()))
+      .map(([a, v]) => ({ pubkey: new PublicKey(a), account: { owner: v.owner, data: Buffer.from(v.data) } })) };
+  }
   async getProgramAccounts(program: PublicKey, cfg: { filters?: { dataSize?: number; memcmp?: { offset: number; bytes: string } }[] }) {
     return [...this.accts].filter(([, v]) => v.owner.equals(program)).filter(([, v]) => (cfg.filters ?? []).every((f) => f.dataSize !== undefined ? v.data.length === f.dataSize
       : new PublicKey(v.data.subarray(f.memcmp!.offset, f.memcmp!.offset + 32)).toBase58() === f.memcmp!.bytes)).map(([a, v]) => ({ pubkey: new PublicKey(a), account: { owner: v.owner, data: v.data } }));

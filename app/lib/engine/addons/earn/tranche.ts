@@ -7,7 +7,7 @@
  */
 import type { PublicKey } from "@solana/web3.js";
 import {
-  listTranches, readTrancheView, readUserEarn, earnCtxOf, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planClaimSettled, planCloseBatch, planMaterialize, readUnplacedTickets,
+  listTranches, readTrancheView, readUserEarn, earnCtxOf, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planCollectSettled, planSweep, planCloseBatch, planMaterialize, readUnplacedTickets,
   EarnClass, slotsToText, type EarnPlan, type EarnCtx, type TicketRow, type TrancheEntry, type TrancheView, type UserEarn,
 } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
@@ -49,4 +49,4 @@ export const gateDeposits = <V extends TrancheView>(v: V, rules?: CoreRules): V 
 
 export const earnCtx = (ctx: AddonsContext, v: TrancheView): EarnCtx => earnCtxOf(earnProgram(ctx), v, ctx.lean.deployment.quoteMint);
 const asPlan = (label: string, p: EarnPlan): EnginePlan => ({ label, instructions: p.instructions, signers: p.signers });
-export { planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planClaimSettled, planCloseBatch, planMaterialize, readUnplacedTickets, asPlan };
+export { planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planCollectSettled, planSweep, planCloseBatch, planMaterialize, readUnplacedTickets, asPlan };

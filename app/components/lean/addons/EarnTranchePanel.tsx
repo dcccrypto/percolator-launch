@@ -11,6 +11,7 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useEarnTranches, type EarnTrancheData } from "@/hooks/lean/addons/useEarnTranches";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { EarnClass, slotsToText, type TicketRow, type TrancheCard } from "@/lib/engine/addons/earn/tranche";
+import { CANCEL_LATER } from "@/lib/engine/addons/earn/tranche-flows";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
@@ -29,14 +30,23 @@ const ticketLine = (t: TicketRow, slot: bigint) => {
   const what = `${sh(t.ticket.shares)} ${className(t.ticket.cls)} shares`;
   const worth = t.estimate === 0n ? "worth $0.00 now" : `about ${usd(t.estimate)}`;
   if (s.kind === "waiting") return `${what}: set aside, waiting for the next batch (${t.estimate === 0n ? worth : `worth ${worth}`})`;
-  if (s.kind === "next-batch") return `${what}: not collected in time, waiting for the next batch (${worth}). Start a withdrawal batch to move it on.`;
-  if (s.kind === "settled") return `${what}: the batch was settled, ready to collect (${worth})`;
+  const back = t.returning > 0n ? ` ${sh(t.returning)} of these shares did not fit into the batch: they come back to you when you collect.` : "";
+  if (s.kind === "next-batch") return `${what}: not collected in time, waiting for the next batch (${worth}). Start a withdrawal batch to move it on.${back}`;
+  if (s.kind === "settled") {
+    if (s.full && t.estimate > 0n) return `${what}: ready to collect (${worth}).${back}`;
+    const wait = s.final ? "" : ` You can wait up to about ${slotsToText(s.finalAfter > slot ? s.finalAfter - slot : 0n)} for the rest; after that anyone can have it paid to you as it is.`;
+    if (t.estimate === 0n) return `${what}: the batch was paid out, but the money has not arrived here yet (up to ${usd(s.owed)}).${s.final ? " Worth $0.00 now." : " Check again later."}${back}`;
+    return `${what}: ${usd(t.estimate)} of up to ${usd(s.owed)} is here. The rest may be a loss the vault took, or money that is still on its way.${wait}${back}`;
+  }
   const by = t.collectBySlot;
-  if (s.kind === "queued") return `${what}: in a batch, ready in about ${slotsToText(s.slotsLeft)} (${worth}). ${by === null ? "" : `Collect it within about ${slotsToText(by - s.unlockSlot)} after that, or it moves to the next batch.`}`;
-  const line = t.estimate === 0n ? `${what}: worth $0.00 now.` : `${what}: ready to collect (${worth}).`;
+  if (s.kind === "queued") return `${what}: in a batch, ready in about ${slotsToText(s.slotsLeft)} (${worth}). ${by === null ? "" : `Collect it within about ${slotsToText(by - s.unlockSlot)} after that, or it moves to the next batch.`}${back}`;
+  const line = `${t.estimate === 0n ? `${what}: worth $0.00 now.` : `${what}: ready to collect (${worth}).`}${back}`;
   if (by === null) return line;
   return `${line} ${slot <= by ? `Collect within about ${slotsToText(by - slot)}, or it moves to the next batch.` : "The collect time has passed: it can move to the next batch at any moment."}`;
 };
+/** settled, and less is there than is owed: collecting gives up the rest, so it has its own button */
+const isShort = (t: TicketRow) => t.status.kind === "settled" && !t.status.full && t.estimate > 0n;
+const canCollect = (t: TicketRow) => t.estimate > 0n && (t.status.kind === "ready" || (t.status.kind === "settled" && t.status.full));
 
 const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> = ({ card, s, connected }) => {
   const a = card.entry.address.toBase58(), v = card.view, u = card.user;
@@ -52,13 +62,14 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
     );
   }
   const amount = parseUnits(dep, 6), want = parseUnits(shares, 6), busy = s.busy !== null;
-  const ready = u?.tickets.filter((t) => (t.status.kind === "ready" && !t.closableEmpty) || t.status.kind === "settled") ?? [];
+  const ready = u?.tickets.filter((t) => canCollect(t) || isShort(t)) ?? [];
   return (
     <section data-testid={`earn-${a}`} data-state="verified" className={box}>
       <h3 className="text-[15px] font-semibold">Earn vault {short(a)}</h3>
       <p className="mb-2 text-[12px] text-[var(--text-muted)]">
         Higher-risk shares take losses first. Lower-risk shares lose value only after the higher-risk shares are used up, and any recovery restores them first. When an update records the vault&apos;s value above its previous recorded best (deposits and withdrawals do not count), lower-risk shares gain {Number(v.cfg.seniorTargetBps) / 100}% of their proportional share of the amount above it and higher-risk shares keep the rest.
         Withdrawals are set aside when you ask, paid in batches, and can be collected about {slotsToText(v.cfg.withdrawDelay)} after a batch starts.
+        {v.withdrawDelay > 0n ? ` While another batch is open yours has to wait for it: up to about ${slotsToText(v.cfg.withdrawDelay + v.cfg.exitWindow)} more.` : ""}
         {v.withdrawDelay > 0n ? " You get the lower of the value when you collect and the value when the batch started." : " You get the value at the time you collect, which can be lower than shown."}
         {" While traders are using most of the vault's money, only part of a withdrawal may be payable. The rest stays yours and can be collected once trades close."}
       </p>
@@ -93,21 +104,29 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
             return (
               <li key={k} data-testid={`earn-ticket-${k}`} data-state={t.status.kind} className="flex flex-wrap items-center gap-2">
                 <span>{ticketLine(t, v.slot)}</span>
-                <button data-testid={`earn-cancel-${k}`} className={btn} disabled={busy || t.launched} onClick={() => void s.cancelExit(v, t)}>Cancel</button>
+                <button data-testid={`earn-cancel-${k}`} className={btn} disabled={busy || !t.cancelable} onClick={() => void s.cancelExit(v, t)}>Cancel</button>
                 {t.closableEmpty ? (
                   <>
                     <button data-testid={`earn-close-empty-${k}`} className={btn} disabled={!connected || busy} onClick={() => void s.collect(v, t)}>Close</button>
                     <span data-testid={`earn-empty-warning-${k}`} className="w-full text-[12px] text-[var(--warning)]">
-                      Closing pays nothing and cannot be undone.{v.withdrawDelay === 0n ? " The value could come back, so you may want to wait." : ""}
+                      Closing pays nothing and cannot be undone.{t.status.kind === "settled" ? " The money could still arrive, so you may want to wait." : v.withdrawDelay === 0n ? " The value could come back, so you may want to wait." : ""}
                     </span>
                   </>
+                ) : isShort(t) && t.status.kind === "settled" ? (
+                  <>
+                    <button data-testid={`earn-take-${k}`} className={btn} disabled={!connected || busy} onClick={() => void s.takeLess(v, t)}>Take {usd(t.estimate)} now</button>
+                    <span data-testid={`earn-take-warning-${k}`} className="w-full text-[12px] text-[var(--warning)]">Taking it now gives up the other {usd(t.status.owed - t.estimate)} for good, even if it arrives later.</span>
+                  </>
                 ) : (
-                  <button data-testid={`earn-collect-${k}`} className={btn} disabled={busy || !((t.status.kind === "ready" && t.estimate > 0n) || t.status.kind === "settled")} onClick={() => void s.collect(v, t)}>Collect</button>
+                  <button data-testid={`earn-collect-${k}`} className={btn} disabled={busy || !canCollect(t)} onClick={() => void s.collect(v, t)}>Collect</button>
+                )}
+                {!t.launched && !t.cancelable && t.ticket.cls === EarnClass.junior && (
+                  <span data-testid={`earn-cancel-later-${k}`} className="w-full text-[12px] text-[var(--text-muted)]">{CANCEL_LATER}</span>
                 )}
                 {s.partOnly?.has(k) && t.status.kind === "ready" && t.pvShares >= 2n && t.estimate > 0n && (
                   <>
-                    <span data-testid={`earn-part-${k}`} className="w-full text-[12px]">Only part of this can be paid right now. The rest can be collected later.</span>
-                    <button data-testid={`earn-collect-half-${k}`} className={btn} disabled={busy} onClick={() => void s.collectHalf(v, t)}>Collect half</button>
+                    <span data-testid={`earn-part-${k}`} className="w-full text-[12px]">Only part of this can be paid right now. The rest stays yours and can be collected later.</span>
+                    <button data-testid={`earn-collect-part-${k}`} className={btn} disabled={busy} onClick={() => void s.collectPart(v, t)}>Collect what can be paid now</button>
                   </>
                 )}
               </li>
