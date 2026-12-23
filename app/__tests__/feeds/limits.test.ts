@@ -88,15 +88,22 @@ describe("an RPC node that leaves out a part of the past", () => {
   const three = async () => { const m = [w.add().mint, w.add().mint, w.add().mint]; for (const x of m) await ask(one, x, rules({})); t += 10 * 60_000; return m; };
   /** the next answer to getSignaturesForAddress holds only `n` rows, and nothing says so */
   const short = (n: number, times = 1) => { const read = c.conn.getSignaturesForAddress; let left = times; c.conn.getSignaturesForAddress = (async (...a: Parameters<typeof read>) => { const all = await read(...a); return left-- > 0 ? all.slice(0, n) : all; }) as never; };
-  it.each([0, 1])("a first page of %i rows is not taken for the whole log, and the next good read has every feed", async (rows) => {
+  it.each([0, 1])("a first page of %i rows is not taken for the whole log: it is read again at once", async (rows) => {
     const m = await three(), fresh = await instance();
     short(rows);
-    await list(fresh);
-    expect(fresh.log.feedLogComplete(ids())).toBe(false);
-    t += 11_000;
     expect((await list(fresh)).sort()).toEqual([...m].sort());
     expect(fresh.log.feedLogComplete(ids())).toBe(true);
     expect(await status(fresh, m[0]!, rules({}))).toBe("woken");
+  });
+  it("a node whose answers stay short for a while: the feeds it left out are found within 75 seconds", async () => {
+    const m = await three(), fresh = await instance();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    short(1, 1 + fresh.log.REREADS);
+    expect(await list(fresh)).toHaveLength(1);
+    t += 11_000;
+    expect(await status(fresh, m[0]!, rules({}))).toBe("unavailable"); // it is there, and this server cannot say yet what it is for: no second start
+    for (let i = 0; i < 5; i++) { t += 11_000; await list(fresh); }
+    expect((await list(fresh)).sort()).toEqual([...m].sort());
   });
   it("the limits hold on a server whose reads of the log are always short", async () => {
     const cfg = rules({ globalPerHour: 3 });
@@ -123,17 +130,17 @@ describe("an RPC node that leaves out a part of the past", () => {
     for (let i = 0; i < 7; i++) { t += 11_000; await list(fresh); }
     expect((await list(fresh)).sort()).toEqual([...m].sort());
   });
-  it("a feed no memo ever explains does not hold the list back for good, and the log is not read again and again for it", async () => {
+  it("a feed no memo ever explains does not hold the list of a new server back, and the log is not read again and again for it", async () => {
     const m = await three(), odd = Keypair.generate().publicKey.toBase58(), copy = Buffer.from(c.accounts.get(feedOf(m[0]!))!.data);
     copy.fill(9, 72, 104); c.accounts.set(odd, { owner: c.program, data: copy, lamports: 1 });
     vi.spyOn(console, "error").mockImplementation(() => {});
     const fresh = await instance(), read = vi.spyOn(c.conn, "getSignaturesForAddress");
-    for (let i = 0; i <= fresh.log.REREADS; i++) { await list(fresh); t += 11_000; }
+    expect((await list(fresh)).sort()).toEqual([...m].sort()); // in the first answer
     expect(fresh.log.feedLogComplete(ids())).toBe(true);
-    expect((await list(fresh)).sort()).toEqual([...m].sort());
-    read.mockClear();
-    for (let i = 0; i < 40; i++) { t += 11_000; await list(fresh); }
-    expect(read.mock.calls.filter(([, o]) => !o?.until).length).toBeLessThanOrEqual(1);
+    expect(read).toHaveBeenCalledTimes(1 + fresh.log.REREADS);
+    const whole = async (minutes: number) => { read.mockClear(); for (let i = 0; i < minutes * 6; i++) { t += 10_000; await list(fresh); } return read.mock.calls.filter(([, o]) => !o?.until).length; };
+    expect(await whole(10)).toBeLessThanOrEqual(4);
+    expect(await whole(60)).toBeLessThanOrEqual(6);
   });
 });
 

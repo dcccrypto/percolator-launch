@@ -18,9 +18,13 @@ const CURSOR_LAG_SEC = 60;
 export const MISSES_TO_DROP = 3;
 /** all feed accounts of the set are read at least this often, so a feed whose memo an RPC answer left out is noticed */
 export const SCAN_EVERY_MS = 60_000;
-/** the log is read again from the start this many times for a feed no memo explains; after that the list is served without it, and the log is read again every RETRY_MS */
+/**
+ * For a feed no memo explains (made with other tools, or an RPC answer was cut short) the log is read again from the start this many times in the same pass; after that
+ * the list is served without it at once, and the log is read again after RETRY_MS, then twice as long each time, up to RETRY_MAX_MS
+ */
 export const REREADS = 3;
-export const RETRY_MS = 10 * 60_000;
+export const RETRY_MS = 60_000;
+export const RETRY_MAX_MS = 10 * 60_000;
 export interface LogFeed { event: FeedEvent; createdAt: number }
 export interface Ids { program: PublicKey; set: PublicKey }
 type Conn = Pick<Connection, "getSignaturesForAddress" | "getMultipleAccountsInfo" | "getProgramAccounts">;
@@ -82,6 +86,10 @@ export async function feedAccounts(conn: Pick<Connection, "getProgramAccounts">,
 }
 
 async function refresh(conn: Conn, ids: Ids, s: State, now: number): Promise<void> {
+  while (await pass(conn, ids, s, now)); // each time round is one more of a limited number of rereads
+}
+/** the log and the accounts, once. True = the log must be read again from its start now */
+async function pass(conn: Conn, ids: Ids, s: State, now: number): Promise<boolean> {
   await readLog(conn, ids, s, now);
   // Anyone can write to the log, only the admin can make a feed: the accounts decide, however many memos there are. All feeds of the set in one read when a memo names
   // something new (junk costs one read a pass, and nothing it says is kept), while the list is not complete, and once a minute; else the known ones again, so a feed
@@ -113,20 +121,22 @@ async function refresh(conn: Conn, ids: Ids, s: State, now: number): Promise<voi
     s.feeds.set(p.event.f, had && had.hash === p.hash && had.createdAt <= p.createdAt ? { ...had, misses: 0 } : p);
   }
   s.found.clear();
-  if (scan) settle(s, [...seen].some(([k, f]) => f && !s.feeds.has(k)), now);
+  return scan && settle(s, [...seen].some(([k, f]) => f && !s.feeds.has(k)), now);
 }
 
-/** after a read of all accounts: is the list whole, and must the log be read again from its start? */
-function settle(s: State, unexplained: boolean, now: number): void {
+/** after a read of all accounts: is the list whole, and must the log be read again from its start now? */
+function settle(s: State, unexplained: boolean, now: number): boolean {
   s.scannedAt = now;
-  if (s.gaps.length) return; // still on the way to the end of the log
-  if (!unexplained) { s.complete = true; s.rereads = 0; return; }
-  if (s.rereads >= REREADS) {
+  if (s.gaps.length) return false; // still on the way to the end of the log
+  if (!unexplained) { s.complete = true; s.rereads = 0; return false; }
+  const extra = s.rereads - REREADS;
+  if (extra >= 0) {
     if (!s.complete) console.error("[lean-feeds] a feed of the set has no memo in the log; the list is served without it");
     s.complete = true;
-    if (now - s.rereadAt < RETRY_MS) return;
+    if (now - s.rereadAt < Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** extra)) return false;
   }
   s.rereads++; s.rereadAt = now; s.cursor = undefined;
+  return true;
 }
 
 const listed = (s: State): LogFeed[] =>
