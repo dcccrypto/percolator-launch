@@ -7,7 +7,7 @@
  * The key is never logged or returned; a bad key logs a fixed string.
  */
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, type Connection } from "@solana/web3.js";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction, createTransferCheckedInstruction, getAccount, getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import { readFileSync } from "node:fs";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
@@ -117,7 +117,7 @@ export function release(wallet: string): void { last.delete(wallet); }
 export const UNCONFIRMED_HOLD_MS = 600_000;
 export function hold(wallet: string, ms: number, now = Date.now()): void { last.set(wallet, now - FAUCET_WINDOW_MS + ms); }
 
-/** all wallets together: at most `max` mints per hour (a loop over fresh wallets must not drain the authority's SOL; default 20, env LEAN_FAUCET_MAX_PER_HOUR) */
+/** all wallets together: at most `max` mints per hour (a loop over fresh wallets must not drain the authority's SOL; default 60, env LEAN_FAUCET_MAX_PER_HOUR; the durable check below enforces the same number across instances) */
 const recent: number[] = [];
 export function resetGlobalCap(): void { recent.length = 0; }
 export function globalCapOk(now = Date.now(), max = maxPerHour()): boolean {
@@ -149,32 +149,59 @@ export const maxPerIpDay = (env: NodeJS.ProcessEnv = process.env): number => pos
 export function callerTag(ip: string, key: Keypair): string {
   return createHash("sha256").update(key.secretKey).update("|pf1|").update(ip).digest("base64url").slice(0, 11);
 }
-export const memoFor = (tag: string | null): string => (tag ? `pf1:${tag}` : "pf1");
+/**
+ * The memo of a grant: "pf1:<tag or ->:<first 6 chars of the wallet>:<unix minute>:<mac>", the mac an HMAC under the faucet key. Anyone can put a memo on a transaction
+ * that mentions the faucet account (it then shows up in the faucet's history), so the history is only believed where the mac checks out, and a copied memo counts once
+ * (see durableVerdict). Without the key nobody can mint a new valid memo; copying one only repeats a grant that is already counted.
+ */
+const macOf = (key: Keypair, body: string): string => createHmac("sha256", key.secretKey).update(body).digest("base64url").slice(0, 8);
+export function memoFor(tag: string | null, wallet: string, nowMs: number, key: Keypair): string {
+  const body = `pf1:${tag ?? "-"}:${wallet.slice(0, 6)}:${Math.floor(nowMs / 60_000)}`;
+  return `${body}:${macOf(key, body)}`;
+}
 export function memoIx(text: string): TransactionInstruction {
   return new TransactionInstruction({ programId: MEMO_PROGRAM_ID, keys: [], data: Buffer.from(text, "utf8") });
 }
-/** the tag inside a memo as getSignaturesForAddress reports it ("[16] pf1:abc..."), or null */
-export function tagOfMemo(memo: string | null | undefined): string | null {
-  const m = /pf1:([A-Za-z0-9_-]{11})/.exec(memo ?? ""); return m ? m[1]! : null;
+const MEMO_RE = /(pf1:(?:[A-Za-z0-9_-]{11}|-):[1-9A-HJ-NP-Za-km-z]{6}:\d+):([A-Za-z0-9_-]{8})/;
+/** the grant a memo (as getSignaturesForAddress reports it, "[43] pf1:...") records: its text and caller tag; null when it is not a grant memo of this key */
+export function grantOfMemo(memo: string | null | undefined, key: Keypair): { text: string; tag: string | null } | null {
+  const m = MEMO_RE.exec(memo ?? ""); if (!m || macOf(key, m[1]!) !== m[2]) return null;
+  const tag = m[1]!.split(":")[1]!;
+  return { text: `${m[1]}:${m[2]}`, tag: tag === "-" ? null : tag };
 }
 export interface SigInfo { err: unknown; memo?: string | null; blockTime?: number | null }
 export interface DurableVerdict { ok: boolean; status?: number; error?: string }
+/** the faucet's recent signatures, newest first: up to 3 pages of 1000, stopping once a page reaches back past the 24 h window; null when the read fails */
+export async function readHistory(conn: Connection, key: Keypair, nowMs: number): Promise<SigInfo[] | null> {
+  const all: SigInfo[] = []; let before: string | undefined;
+  try {
+    for (let page = 0; page < 3; page++) {
+      const r = (await conn.getSignaturesForAddress(key.publicKey, before ? { limit: 1000, before } : { limit: 1000 }, "confirmed")) as (SigInfo & { signature?: string })[];
+      all.push(...r);
+      const last = r[r.length - 1];
+      if (r.length < 1000 || !last?.signature || typeof last.blockTime !== "number" || nowMs - last.blockTime * 1000 > IP_WINDOW_MS) break;
+      before = last.signature;
+    }
+    return all;
+  } catch { return null; }
+}
 /** pure: the verdict from the faucet's recent signatures (newest first) */
-export function durableVerdict(sigs: SigInfo[], tag: string | null, nowMs: number, caps: { perHour: number; perCallerDay: number }): DurableVerdict {
-  let hour = 0, mine = 0;
+export function durableVerdict(sigs: SigInfo[], tag: string | null, nowMs: number, caps: { perHour: number; perCallerDay: number }, key: Keypair): DurableVerdict {
+  let hour = 0, mine = 0; const seen = new Set<string>();
   for (const s of sigs) {
     if (s.err) continue; // a failed transaction granted nothing
     if (typeof s.blockTime !== "number") continue; // not placed in a block yet or unknown: ignore
+    const g = grantOfMemo(s.memo, key);
+    if (!g || seen.has(g.text)) continue; // not a grant of ours (top-ups, tests, a forged or copied memo)
+    seen.add(g.text);
     const age = nowMs - s.blockTime * 1000;
-    if (!(memoOk(s.memo))) continue; // transactions of the faucet key that are not grants (top-ups, tests)
     if (age < HOUR_MS) hour++;
-    if (tag && age < IP_WINDOW_MS && tagOfMemo(s.memo) === tag) mine++;
+    if (tag && age < IP_WINDOW_MS && g.tag === tag) mine++;
   }
   if (hour >= caps.perHour) return { ok: false, status: 429, error: "the faucet is busy; try again later" };
   if (tag && mine >= caps.perCallerDay) return { ok: false, status: 429, error: IP_REFUSED };
   return { ok: true };
 }
-const memoOk = (memo: string | null | undefined): boolean => /pf1(:|\b)/.test(memo ?? "");
 
 /** per instance, per caller (the durable check above only sees grants that already landed, so a burst from one address would all pass it) */
 const ipHits = new Map<string, number[]>();
@@ -234,16 +261,16 @@ export async function claim(
         release(w);
         return { ok: false, status: 429, error: `This wallet already holds ${(held / 10n ** BigInt(m.decimals)).toLocaleString("en-US")} test USDC. Spend some of it, then claim again when it is below ${(amount / 2n / 10n ** BigInt(m.decimals)).toLocaleString("en-US")}.` };
       }
-      const sigs = await conn.getSignaturesForAddress(key.publicKey, { limit: 1000 }, "confirmed").catch(() => null);
+      const sigs = await readHistory(conn, key, now);
       if (sigs) {
-        const v = durableVerdict(sigs as SigInfo[], tag, now, { perHour: maxPerHour(), perCallerDay: maxPerIpDay() });
+        const v = durableVerdict(sigs, tag, now, { perHour: maxPerHour(), perCallerDay: maxPerIpDay() }, key);
         if (!v.ok) { release(w); return { ok: false, status: v.status!, error: v.error! }; }
       } else console.error("[lean-faucet] the claim history could not be read; only the in-memory limits applied");
     }
-    if (tag && !ipCapOk(tag, now)) { release(w); return { ok: false, status: 429, error: IP_REFUSED }; }
     if (!globalCapOk(now, maxPerHour())) { release(w); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
+    if (tag && !ipCapOk(tag, now)) { release(w); return { ok: false, status: 429, error: IP_REFUSED }; }
     const tx = new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(key.publicKey, ata, wallet, mint));
-    if (opts.durable) tx.add(memoIx(memoFor(tag)));
+    if (opts.durable) tx.add(memoIx(memoFor(tag, w, now, key)));
     tx.add(minting
       ? createMintToInstruction(mint, ata, key.publicKey, amount)
       : createTransferCheckedInstruction(faucetAta, mint, ata, key.publicKey, amount, m.decimals));

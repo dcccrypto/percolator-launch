@@ -8,6 +8,7 @@ import { getClientIp } from "@/lib/get-client-ip";
 import { claim, faucetEnabled, readFaucetKey, sameOrigin, faucetUnits } from "./core";
 
 export const dynamic = "force-dynamic";
+let warnedNoIp = false;
 
 export async function GET(): Promise<NextResponse> {
   const key = readFaucetKey();
@@ -22,7 +23,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   let body: { wallet?: unknown; mint?: unknown };
   try { body = await req.json(); } catch { return NextResponse.json({ error: "bad request" }, { status: 400 }); }
   if (typeof body.wallet !== "string" || typeof body.mint !== "string") return NextResponse.json({ error: "wallet and mint are required" }, { status: 400 });
-  const ip = getClientIp(req); // "unknown" when no trusted proxy header is present: then there is no per-address limit (never one shared bucket for everybody)
+  const ip = getClientIp(req);
+  if (ip === "unknown" && !warnedNoIp) { warnedNoIp = true; console.warn("[lean-faucet] no client address (TRUSTED_PROXY_DEPTH?): the per-address limit is off"); } // "unknown" when no trusted proxy header is present: then there is no per-address limit (never one shared bucket for everybody)
   const r = await claim(getServerConnection(), key, body.wallet, body.mint, (c, tx, k) => sendAndConfirmServerTx(c, tx, [k]), Date.now(), { durable: true, ip: ip === "unknown" ? null : ip });
   return r.ok ? NextResponse.json({ signature: r.signature, amount: r.amount, usdc: r.usdc, solLamports: r.solLamports, ...(r.solNote ? { solNote: r.solNote } : {}) }) : NextResponse.json({ error: r.error }, { status: r.status });
 }
