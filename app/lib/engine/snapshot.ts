@@ -1,0 +1,158 @@
+/**
+ * Cold-start snapshot of the Lean app's first reads (ux-speed-1223).
+ *
+ * A cold page makes ~6 JSON-RPC calls one after the other (genesis hash -> mint -> slot -> three program scans -> two account batches), each a round trip
+ * through /api/rpc: 3-4 s before the first market row. The SERVER runs the same reads once (`buildSnapshot`, cached by the CDN for a few seconds, shared by
+ * every visitor) and records every JSON-RPC answer under the key `method:params`. The page asks for that one file from an inline <head> script, in parallel
+ * with the JS, and `replayFetch` answers the page's first reads from it: the same code runs on the same bytes, only the round trips are gone.
+ *
+ * What it must never do: serve a read that something is about to SIGN on. Three switches end the replay for good (until a reload):
+ *   1. the first pointer / key / touch event of the page (every wallet action starts with one; programmatic sends do not exist),
+ *   2. `invalidateReads()` (every send, manual refresh and action calls it, see poll.ts),
+ *   3. age: a snapshot is used for at most MAX_AGE_MS after the page received it.
+ * Anything the snapshot does not hold (wallet-specific reads, other params) goes to the network as before.
+ */
+
+/** the file the page asks for */
+export const SNAPSHOT_PATH = "/api/lean/snapshot";
+/** the page's first reads happen within a few seconds of load; after this the snapshot is not used any more */
+export const MAX_AGE_MS = 10_000;
+/** only plain reads whose answer is the same JSON for everyone are recorded */
+export const RECORDED_METHODS: ReadonlySet<string> = new Set(["getAccountInfo", "getMultipleAccounts", "getProgramAccounts", "getSlot", "getGenesisHash"]);
+/** a hard cap on what one snapshot may hold (a runaway builder must not make a multi-MB file) */
+export const MAX_SNAPSHOT_BYTES = 4_000_000;
+
+export interface Snapshot {
+  v: 1;
+  /** server time the reads were made (ms) */
+  at: number;
+  /** `method:params` -> the JSON-RPC `result` of that call */
+  entries: Record<string, unknown>;
+}
+
+const sortKeys = (v: unknown): unknown => {
+  if (Array.isArray(v)) return v.map(sortKeys);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => [k, sortKeys(x)]));
+  return v;
+};
+/** the same call gives the same key on the server and in the page: method + params with object keys sorted */
+export const rpcKey = (method: string, params: unknown): string => `${method}:${JSON.stringify(sortKeys(params ?? []))}`;
+
+type RpcItem = { jsonrpc?: string; id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: unknown };
+const parseBody = (init?: RequestInit): unknown => { if (typeof init?.body !== "string") return undefined; try { return JSON.parse(init.body); } catch { return undefined; } };
+
+/** Wrap a fetch so every successful recorded-method answer is stored in `into` (server side: the builder's connection). The answer is passed on unchanged. */
+export function recordingFetch(inner: typeof fetch, into: Record<string, unknown>): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const res = await inner(input, init);
+    const body = parseBody(init);
+    if (body === undefined || !res.ok) return res;
+    try {
+      const reqs = (Array.isArray(body) ? body : [body]) as RpcItem[];
+      const json = (await res.clone().json()) as RpcItem | RpcItem[];
+      const outs = Array.isArray(json) ? json : [json];
+      for (const q of reqs) {
+        if (typeof q.method !== "string" || !RECORDED_METHODS.has(q.method)) continue;
+        const o = outs.find((x) => x && x.id === q.id);
+        if (o && o.error === undefined && o.result !== undefined) into[rpcKey(q.method, q.params)] = o.result;
+      }
+    } catch { /* an answer that is not JSON-RPC is not recorded */ }
+    return res;
+  }) as typeof fetch;
+}
+
+/**
+ * The page side: answers a JSON-RPC call from the snapshot while `usable()` says so, else (and for every call it does not hold) calls `inner`.
+ * A batch is served only when EVERY item is held; otherwise the whole batch goes on unchanged (never a partial answer to merge).
+ */
+export function replayFetch(inner: typeof fetch, snapshot: () => Snapshot | null | Promise<Snapshot | null>, usable: () => boolean, onHit?: (n: number) => void): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const snap = await snapshot();
+    const body = snap && usable() ? parseBody(init) : undefined;
+    if (snap && body !== undefined) {
+      const reqs = (Array.isArray(body) ? body : [body]) as RpcItem[];
+      const outs: RpcItem[] = [];
+      for (const q of reqs) {
+        const hit = q && typeof q.method === "string" && RECORDED_METHODS.has(q.method) ? snap.entries[rpcKey(q.method, q.params)] : undefined;
+        if (hit === undefined) break;
+        outs.push({ jsonrpc: "2.0", id: q.id, result: hit });
+      }
+      if (outs.length === reqs.length && reqs.length > 0) {
+        onHit?.(outs.length);
+        return new Response(JSON.stringify(Array.isArray(body) ? outs : outs[0]), { status: 200, headers: { "content-type": "application/json", "x-lean-snapshot": "1" } });
+      }
+    }
+    return inner(input, init);
+  }) as typeof fetch;
+}
+
+/** a snapshot answer shape check: anything else is dropped, never replayed */
+export function parseSnapshot(j: unknown): Snapshot | null {
+  const s = j as Partial<Snapshot> | null;
+  if (!s || s.v !== 1 || typeof s.at !== "number" || !s.entries || typeof s.entries !== "object" || Array.isArray(s.entries)) return null;
+  return s as Snapshot;
+}
+
+// ------------------------------------------------------------------------------------------------ page state
+interface BootGlobal { snap?: Promise<unknown>; manifest?: Promise<unknown> }
+const BOOT = "__LEAN_BOOT__";
+const boot = (): BootGlobal | undefined => (typeof window === "undefined" ? undefined : (window as unknown as Record<string, BootGlobal | undefined>)[BOOT]);
+
+let current: Snapshot | null = null;
+let receivedAt = 0;
+let disarmed = false;
+let armedFor: object | null = null;
+let hits = 0;
+/** the file is still on its way (the <head> script started it): a first read waits for it, at most WAIT_MS, instead of starting the slow chain */
+let pending: Promise<void> | null = null;
+export const WAIT_MS = 2_000;
+
+/** the replay ends for the rest of this page load (an action started, or a read was refreshed on purpose) */
+export function disarmSnapshot(): void { disarmed = true; current = null; }
+export const snapshotHits = (): number => hits;
+export const snapshotUsable = (now: number = Date.now()): boolean => !disarmed && !!current && now - receivedAt < MAX_AGE_MS;
+
+/** test seam */
+export function __resetSnapshotForTest(): void { current = null; receivedAt = 0; disarmed = false; armedFor = null; hits = 0; pending = null; checkers.length = 0; }
+export function __setSnapshotForTest(s: Snapshot | null, at: number): void { current = s; receivedAt = at; disarmed = false; }
+
+/**
+ * Browser: start listening for the first user gesture (disarms the replay) and pick up the file the <head> script began fetching. Idempotent per page.
+ * `epoch` reads poll.ts's counter: any `invalidateReads()` after arming ends the replay.
+ */
+export function armSnapshot(epoch: () => number): void {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function" || armedFor === window) return; // no real window (a test stub): never armed
+  armedFor = window;
+  const e0 = epoch();
+  const check = () => { if (epoch() !== e0) disarmSnapshot(); };
+  const events = ["pointerdown", "keydown", "touchstart", "wheel"] as const;
+  const off = () => { disarmSnapshot(); for (const ev of events) window.removeEventListener(ev, off, true); };
+  for (const ev of events) window.addEventListener(ev, off, { capture: true, passive: true });
+  // the epoch is checked on every use as well (usable below), so a send that began with no gesture still ends it
+  checkers.push(check);
+  const p = boot()?.snap;
+  if (p) pending = p.then((j) => { const s = parseSnapshot(j); if (s && !disarmed) { current = s; receivedAt = Date.now(); } }).catch(() => {}).finally(() => { pending = null; });
+}
+const checkers: (() => void)[] = [];
+
+/** the fetch for the page's shared Connection: replay in front of `inner` (the batching transport) */
+export function pageSnapshotFetch(inner: typeof fetch): typeof fetch {
+  const get = async (): Promise<Snapshot | null> => {
+    if (!current && pending && !disarmed) await Promise.race([pending, new Promise<void>((r) => setTimeout(r, WAIT_MS))]);
+    return current;
+  };
+  return replayFetch(inner, get, () => { for (const c of checkers) c(); return snapshotUsable(); }, (n) => { hits += n; });
+}
+
+/** the manifest the <head> script began fetching (consumed once); null = none, fetch it as usual */
+export async function takeBootManifest(): Promise<unknown | null> {
+  const p = boot()?.manifest; if (!p) return null;
+  const b = boot()!; b.manifest = undefined; // once: a retry after a failed load must fetch again
+  try { return (await p) ?? null; } catch { return null; }
+}
+
+/** the inline <head> script: starts both fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies. */
+export function bootScript(manifestUrl: string | undefined): string {
+  const m = manifestUrl ? `,manifest:fetch(${JSON.stringify(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
+  return `try{window.${BOOT}={snap:fetch(${JSON.stringify(SNAPSHOT_PATH)}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})${m}}}catch(e){}`;
+}

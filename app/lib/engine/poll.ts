@@ -35,6 +35,8 @@ export const LEAN_MARK_POLL_OPTS = { ...base, refreshInterval: LEAN_MARK_POLL_MS
 let epoch = 0;
 /** forget every shared read (call after a confirmed send and on a manual refresh) */
 export function invalidateReads(): void { epoch++; }
+/** the count of invalidations so far (snapshot.ts ends its cold-start replay when this moves) */
+export const readEpoch = (): number => epoch;
 
 interface Entry<T> { at: number; epoch: number; p: Promise<T> }
 /**
