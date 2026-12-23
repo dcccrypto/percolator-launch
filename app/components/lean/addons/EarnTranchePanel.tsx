@@ -16,7 +16,9 @@ import { formatUnits, parseUnits } from "@/lib/engine/units";
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
 const input = "min-h-10 w-full rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
-const usd = (v: bigint | null | undefined, f = 2) => (v == null ? "-" : `$${formatUnits(v, 6, f)}`);
+/** "10299.99" -> "10,299.99" (the integer part grouped in thousands) */
+export const groupThousands = (n: string) => n.replace(/^(-?)(\d+)/, (_m, sign: string, int: string) => sign + int.replace(/\B(?=(\d{3})+(?!\d))/g, ","));
+const usd = (v: bigint | null | undefined, f = 2) => (v == null ? "-" : `$${groupThousands(formatUnits(v, 6, f))}`);
 const sh = (v: bigint) => formatUnits(v, 6, 6);
 const price = (e6: bigint) => `${formatUnits(e6, 6, 6)} USDC per share`;
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
@@ -111,7 +113,18 @@ export const EarnTrancheList: FC<{ data: EarnTrancheData; connected: boolean }> 
       <h2 className="text-[16px] font-semibold">Earn</h2>
       {(data.actionError || data.status) && <div data-testid="earn-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}</div>}
       {data.cards.length === 0 && <p data-testid="earn-empty" className="text-[13px]">No Earn vault has been created on this deployment yet.</p>}
-      {data.cards.map((c) => <Vault key={c.entry.address.toBase58()} card={c} s={data} connected={connected} />)}
+      {/* vaults that work first; the ones that do not match this deployment (nothing can be done with them) are one collapsed line, not a card each */}
+      {data.cards.filter((c) => c.view).map((c) => <Vault key={c.entry.address.toBase58()} card={c} s={data} connected={connected} />)}
+      {(() => {
+        const bad = data.cards.filter((c) => !c.view);
+        const cards = bad.map((c) => <Vault key={c.entry.address.toBase58()} card={c} s={data} connected={connected} />);
+        return bad.length <= 1 ? cards : (
+          <details data-testid="earn-unverified-group" className={box}>
+            <summary className="cursor-pointer text-[13px]">{bad.length} other vaults on chain do not match this deployment: nothing can be done with them here</summary>
+            <div className="mt-3 flex flex-col gap-3">{cards}</div>
+          </details>
+        );
+      })()}
     </div>
   );
 };
