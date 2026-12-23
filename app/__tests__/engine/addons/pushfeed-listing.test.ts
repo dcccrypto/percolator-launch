@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 import { AdapterOff, ADAPTER_CFG_SIZE, MktOff, MARKET_SIZE, MAGIC, deriveOracleAuth, companions } from "@percolator/lean";
-import { readMarketItems, marketName } from "@/lib/engine/addons/views/read";
+import { readMarketItems, marketName, listIncomplete } from "@/lib/engine/addons/views/read";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine } from "@/lib/engine/addons/views/price-source";
 import { listLauncherMarkets } from "@/lib/engine/addons/launcher/reads";
@@ -84,6 +84,16 @@ describe("market list", () => {
     expect((await items()).map((i) => i.address.toBase58()).sort()).toEqual([major.market.toBase58(), user.market.toBase58()].sort());
     vi.useFakeTimers({ now: Date.now() + 60_000 }); down();
     try { expect(await items()).toHaveLength(2); } finally { vi.useRealTimers(); }
+  });
+  it("the list says it is incomplete only when user markets exist and the feed list could not be read", async () => {
+    world({ verified: 1 }); down();
+    expect(listIncomplete(await items())).toBe(false); // no user market: nothing can be missing
+    world(); resetFeedCache();
+    expect(listIncomplete(await items())).toBe(true);
+    resetFeedCache(); up();
+    expect(listIncomplete(await items())).toBe(false);
+    resetFeedCache(); api.mockImplementation(async () => new Response(JSON.stringify({ error: "x", off: true }), { status: 503 })); // a deployment without user feeds
+    expect(listIncomplete(await items())).toBe(false);
   });
   it("a stranger's class-0 market stays hidden, risk controller or not", async () => {
     world({ feed: k(), riskCfg: true });

@@ -5,7 +5,7 @@ import { companions, parseMarket, parsePortfolio, classifyRiskCfgs, type MktStat
 import { toMktState } from "../../lean";
 import { cycleConnection } from "./batch";
 import { launcherRecordRows, userMarketsOf } from "../launcher/reads";
-import { userLabel, type Flag, type Tier } from "@/lib/feeds/client";
+import { listFeeds, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
 import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
@@ -127,6 +127,8 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     launcherCreators(ctx).catch(() => { incomplete = true; return new Map<string, LaunchRecord>(); }),
   ]);
   const users = await userMarketsOf(ctx, [...records.values()]).catch(() => { incomplete = true; return new Map<string, never>(); });
+  // user markets exist but the list of feeds that names them could not be read: they are missing below, so the list must not be taken as complete
+  if ([...records.values()].some((r) => r.rec.oracleClass === 0 && !r.verified) && (await listFeeds()) === null) incomplete = true;
   /** the markets the launcher activated, and the user-token markets: listed, with their creator */
   const creators = new Map([...records].filter(([m, r]) => r.verified || users.has(m)).map(([m, r]) => [m, r.creator] as const));
   const labels = new Map<string, string>(base.map((m) => [m.address.toBase58(), m.symbol]));

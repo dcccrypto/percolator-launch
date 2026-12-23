@@ -17,7 +17,7 @@ const fail = (status: number, body: Record<string, unknown>) => NextResponse.jso
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const ids = readIds();
-  if (!ids || !clusterAllowsFaucet()) return fail(503, { error: NOT_HERE });
+  if (!ids || !clusterAllowsFaucet()) return fail(503, { error: NOT_HERE, off: true });
   const mint = req.nextUrl.searchParams.get("mint");
   try {
     const conn = getServerConnection();
