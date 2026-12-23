@@ -27,3 +27,6 @@ The liquidation boundaries above are whole atoms and cannot show rounding, so th
 ## Portfolio-v1 (upgraded Core)
 `golden_portfolio.json` + `golden_portfolio.rs.txt`: the same harness on the upgraded Core ELF (sha256 41ffc0b7…f56a, 134688 B); "accepted" = Liquidate mode 0 or 1.
 Read by `__tests__/engine/leg-health-portfolio.test.ts`.
+
+`fuzz_multi_leg.json`: 24 random multi-position runs on the same ELF (`accepted` / `refused` = markets on which it let a keeper liquidate, or not).
+Read by `__tests__/engine/leg-health-first-price.test.ts`.

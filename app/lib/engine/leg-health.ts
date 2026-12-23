@@ -102,7 +102,7 @@ function liquidatableIn(e: LegEval): boolean {
 }
 
 /** the numbers the portfolio-v1 rule compares, after the refreshes the Liquidate transaction runs */
-interface PortfolioView { bankrupt: boolean; portEq: bigint; totMm: bigint; tgtEq: bigint; tgtMm: bigint; sick: boolean }
+interface PortfolioView { bankrupt: boolean; portEq: bigint; totMm: bigint; tgtEq: bigint; tgtMm: bigint; sick: boolean; /** legs whose gain the market has not paid (yet) */ unpaid: string }
 
 /** replays the SDK's refresh order (e.siblings) and the target's own settle on clones, then sums as the program does */
 function portfolioView(input: HealthInput, legIndex: number, e: LegEval, markets: ReadonlyMap<string, MktState>, move?: (key: string, m: MktState) => bigint | null): PortfolioView {
@@ -133,7 +133,7 @@ function portfolioView(input: HealthInput, legIndex: number, e: LegEval, markets
     portEq += l.lockedMm + credited(l);
     if (p.capital + l.lockedMm + credited(l) < l.cachedMm) sick = true;
   }
-  return { bankrupt, portEq, totMm, tgtEq: p.capital + target.lockedMm + target.posPnl, tgtMm: target.cachedMm, sick };
+  return { bankrupt, portEq, totMm, tgtEq: p.capital + target.lockedMm + target.posPnl, tgtMm: target.cachedMm, sick, unpaid: p.legs.filter((l) => l.posPnl > 0n).map((l) => l.index).join() };
 }
 
 const accountShort = (v: PortfolioView) => v.portEq < v.totMm;
@@ -141,8 +141,10 @@ const underHalf = (v: PortfolioView) => v.tgtEq < v.tgtMm / 2n;
 const portfolioLiquidatable = (v: PortfolioView) => v.bankrupt || ((accountShort(v) || underHalf(v)) && (v.tgtEq < v.tgtMm || !v.sick));
 
 /**
- * The boundary price of the rule for one leg: the highest price at which a long is liquidatable / the lowest at which a short is.
- * Integer-exact on the SDK's predicate (monotone in the price for one leg), found by bisection over [1, MAX_PRICE].
+ * The liquidation price of one leg: going away from the mark against the position, the FIRST price at which the whole rule holds (for a position that is
+ * liquidatable at the mark already: the last such price going the other way). Integer-exact on the SDK's predicate.
+ * With one leg the rule has one edge and a bisection finds it. With more legs it can hold, stop holding and hold again: a losing sibling eats the shared
+ * capital until it is bankrupt itself, then it is only probed and the capital is there again (both rule sets). So the search walks outward from the mark.
  * `together`: every market moves by the same ratio as the target (price / mark), rounded down, instead of staying put.
  */
 export function liquidationPrice(input: HealthInput, legIndex: number, opts: { together?: boolean } = {}): bigint | null {
@@ -152,18 +154,51 @@ export function liquidationPrice(input: HealthInput, legIndex: number, opts: { t
   if (!target || target.markPrice <= 0n) return null;
   const long = leg.side === SIDE.LONG;
   const rules = input.rules ?? coreRules();
-  const scenario = (p: bigint) => scenarioMove(input.markets, leg.market, p, !!opts.together, rules);
-  if (rules === "leg-v1") return boundary(long, (p) => liquidatableIn(evaluate(input, legIndex, scenario(p))));
-  const view = (p: bigint) => {
-    const move = scenario(p), markets = fresh(input.markets, input.curSlot, move);
-    return portfolioView(input, legIndex, evaluateLeg(input.portfolio, legIndex, markets, input.curSlot), markets, move);
+  const at = (p: bigint): Judged => {
+    const move = scenarioMove(input.markets, leg.market, p, !!opts.together, rules), markets = fresh(input.markets, input.curSlot, move);
+    const e = evaluateLeg(input.portfolio, legIndex, markets, input.curSlot);
+    const probed = e.siblings.filter((x) => x.kind === "probe").map((x) => x.legIndex).sort().join();
+    const v = portfolioView(input, legIndex, e, markets, move), holds = rules === "leg-v1" ? liquidatableIn(e) : portfolioLiquidatable(v);
+    return { holds, parts: [holds, v.bankrupt, accountShort(v), underHalf(v), v.tgtEq < v.tgtMm, v.sick, v.unpaid, probed].join("|") };
   };
-  // The portfolio rule need not be monotone in the price ("another position is under its margin" can switch it off again),
-  // so take the two monotone boundaries and report the one nearest the mark at which the whole rule holds.
-  const main = boundary(long, (p) => { const v = view(p); return v.bankrupt || underHalf(v) || (accountShort(v) && v.tgtEq < v.tgtMm); });
-  const acct = boundary(long, (p) => { const v = view(p); return v.bankrupt || accountShort(v); });
-  const found = [main, acct !== null && portfolioLiquidatable(view(acct)) ? acct : null].filter((x): x is bigint => x !== null);
-  return found.reduce<bigint | null>((a, b) => (a === null || (long ? b > a : b < a) ? b : a), null);
+  if (input.portfolio.legs.filter((l) => isOpen(l) || l.posPnl > 0n).length < 2) return boundary(long, (p) => at(p).holds);
+  const mark = target.markPrice, now = at(mark);
+  if (!now.holds) return outward(mark, now, long, at, true);
+  const out = outward(mark, now, !long, at, false);   // the first price where it no longer holds; the one before it is the edge
+  return out === null ? (long ? MAX_PRICE : 1n) : long ? out - 1n : out + 1n;
+}
+
+/** the rule at one price: does it hold, and the outcome of each of its parts. Between two prices with the same `parts` it is taken not to change */
+interface Judged { holds: boolean; parts: string }
+
+/** prices from the mark to the end of the range, close together near it: 0.25 % steps to 10 %, 1 % to 50 %, then 5 % (down) or a fifth more each time (up) */
+function* steps(mark: bigint, down: boolean): Generator<bigint> {
+  const end = down ? 1n : MAX_PRICE;
+  let last = mark;
+  const next = (bps: bigint) => { const d = (mark * bps) / BPS_DEN; return down ? mark - d : mark + d; };
+  for (let bps = 25n; ; bps += bps < 1000n ? 25n : bps < 5000n ? 100n : down ? 500n : bps / 5n) {
+    const p = next(bps);
+    if (down ? p <= end : p >= end) break;
+    if (p !== last) yield (last = p);
+  }
+  if (last !== end) yield end;
+}
+
+/** going from the mark (down or up), the first price at which `holds` is `want`; null if there is none. A step whose two ends differ in any part is halved until every change in it is found */
+function outward(mark: bigint, now: Judged, down: boolean, at: (p: bigint) => Judged, want: boolean): bigint | null {
+  const first = (a: bigint, ja: Judged, b: bigint, jb: Judged): bigint | null => {
+    if (ja.parts === jb.parts) return null;
+    if (abs(a - b) <= 1n) return jb.holds === want ? b : null;
+    const m = (a + b) / 2n, jm = at(m);
+    return first(a, ja, m, jm) ?? first(m, jm, b, jb);
+  };
+  let a = mark, ja = now;
+  for (const b of steps(mark, down)) {
+    const jb = at(b), found = first(a, ja, b, jb);
+    if (found !== null) return found;
+    a = b; ja = jb;
+  }
+  return null;
 }
 
 /** the edge of a predicate that is true on the losing side of one price: the highest true price for a long, the lowest for a short */

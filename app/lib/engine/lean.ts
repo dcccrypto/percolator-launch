@@ -117,12 +117,16 @@ export class LeanAdapter implements EngineAdapter {
 
   private async view(address: PublicKey, p: Portfolio): Promise<EngineAccount> {
     const states = new Map<string, { sym: string; st: MktState; foreign?: boolean }>();
+    let slot = 0n;
     if (p.legs.length) {
-      const infos = await this.client.getMarkets();
+      // the real slot decides whether a gain on another market still counts (healthOf); without it the newest price's slot is the best there is
+      const [infos, now] = await Promise.all([this.client.getMarkets(), (async () => this.conn.getSlot("confirmed"))().catch(() => 0)]);
+      slot = BigInt(now);
       for (const { symbol, address: a, market } of Object.values(infos)) states.set(a.toBase58(), { sym: symbol, st: toMktState(a, market) });
       // legs on markets outside the deployment (markets made through the launcher): read the Core market account itself, so the position,
       // its PnL and the account equity are not silently left out. Only accounts owned by this deployment's Core count.
-      const foreign = [...new Set(p.legs.filter((l) => l.side !== SIDE.FLAT && l.rawBasis !== 0n && !states.has(l.market.toBase58())).map((l) => l.market.toBase58()))];
+      // portfolio-v1: the unpaid gain of a closed leg counts for the account too, so its market is needed as well
+      const foreign = [...new Set(p.legs.filter((l) => ((l.side !== SIDE.FLAT && l.rawBasis !== 0n) || (isPortfolioRules() && l.posPnl > 0n)) && !states.has(l.market.toBase58())).map((l) => l.market.toBase58()))];
       await Promise.all(foreign.map(async (k) => {
         try {
           const info = await this.conn.getAccountInfo(new PublicKey(k), "confirmed");
@@ -149,7 +153,7 @@ export class LeanAdapter implements EngineAdapter {
       });
     }
     const pnl = positions.reduce((s, x) => s + x.pnl, 0n) + bookedFlat;
-    const health = this.healthOf(p, address, states, positions);
+    const health = this.healthOf(p, address, states, positions, slot);
     return {
       address, owner: p.owner, capital: p.capital, lockedMargin: p.totalLockedMm,
       equity: p.capital + p.totalLockedMm + pnl, totalMaintenanceMargin: p.totalMm, totalInitialMargin: p.totalIm, positions,
@@ -161,15 +165,15 @@ export class LeanAdapter implements EngineAdapter {
    * Each open leg's own health (lib/engine/leg-health.ts, the program's per-leg rule) and the account figure. Never throws: a failure leaves the
    * positions without `health` (the table then shows no liquidation price rather than a wrong one).
    */
-  private healthOf(p: Portfolio, address: PublicKey, states: Map<string, { sym: string; st: MktState; foreign?: boolean }>, positions: EnginePosition[]): { state: HealthInput; out: ReturnType<typeof portfolioHealth> } | null {
+  private healthOf(p: Portfolio, address: PublicKey, states: Map<string, { sym: string; st: MktState; foreign?: boolean }>, positions: EnginePosition[], now: bigint): { state: HealthInput; out: ReturnType<typeof portfolioHealth> } | null {
     try {
       const open = p.legs.filter((l) => l.side !== SIDE.FLAT && l.rawBasis !== 0n);
       if (!open.length) return null;
       const markets = new Map<string, MktState>();
-      let slot = 0n;
+      let slot = now;
       for (const { st } of states.values()) { markets.set(st.key, st); if (st.lastOracleSlot > slot) slot = st.lastOracleSlot; }
       const state: HealthInput = {
-        curSlot: slot + 1n, markets,
+        curSlot: slot, markets,
         portfolio: {
           key: address.toBase58(), owner: p.owner.toBase58(), dex: p.dex.toBase58(), capital: p.capital, totalLockedMm: p.totalLockedMm, totalMm: p.totalMm, totalIm: p.totalIm,
           legs: p.legs.map((l) => ({ index: l.index, side: l.side, market: l.market.toBase58(), marketId: l.marketId, rawBasis: l.rawBasis, entryK: l.entryK, posPnl: l.posPnl, cachedMm: l.cachedMm, cachedIm: l.cachedIm, lastRefreshSlot: l.lastRefreshSlot, lockedMm: l.lockedMm, bankruptMark: 0 })),
