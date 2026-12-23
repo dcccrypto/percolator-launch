@@ -10,7 +10,7 @@ import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useEarnTranches, type EarnTrancheData } from "@/hooks/lean/addons/useEarnTranches";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { depositRefusal, exitRefusal } from "@percolator/lean";
+import { depositAccountRefusal, depositRefusal, exitRefusal } from "@percolator/lean";
 import { EarnClass, slotsToText, type TicketRow, type TrancheCard } from "@/lib/engine/addons/earn/tranche";
 import { CANCEL_LATER } from "@/lib/engine/addons/earn/tranche-flows";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
@@ -48,8 +48,8 @@ const ticketLine = (t: TicketRow, slot: bigint) => {
   return `${line} ${slot <= by ? `Collect within about ${slotsToText(by - slot)}, or it moves to the next batch.` : "The collect time has passed: it can move to the next batch at any moment."}`;
 };
 /** settled, and less is there than is owed: collecting gives up the rest, so it has its own button */
-const isShort = (t: TicketRow) => t.status.kind === "settled" && t.status.payable && !t.status.full && t.estimate > 0n;
-const canCollect = (t: TicketRow) => t.estimate > 0n && ((t.status.kind === "ready" && t.blocked === null) || (t.status.kind === "settled" && t.status.full && t.status.payable));
+const isShort = (t: TicketRow) => t.status.kind === "settled" && t.status.payable && !t.status.full && t.estimate > 0n && t.blocked === null;
+const canCollect = (t: TicketRow) => t.estimate > 0n && t.blocked === null && (t.status.kind === "ready" || (t.status.kind === "settled" && t.status.full && t.status.payable));
 
 const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> = ({ card, s, connected }) => {
   const a = card.entry.address.toBase58(), v = card.view, u = card.user;
@@ -65,7 +65,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
     );
   }
   const amount = parseUnits(dep, 6), want = parseUnits(shares, 6), busy = s.busy !== null;
-  const noDeposit = v.deposit.open && amount && amount > 0n ? depositRefusal(v, cls, amount) ?? (u && amount > u.quoteBalance ? "You do not have enough USDC for this deposit." : null) : null;
+  const noDeposit = v.deposit.open && amount && amount > 0n ? depositRefusal(v, cls, amount) ?? (u && depositAccountRefusal(u.given, cls)) ?? (u && amount > u.quoteBalance ? "You do not have enough USDC for this deposit." : null) : null;
   const held = cls === EarnClass.senior ? u?.seniorShares : u?.juniorShares, tooMany = want && held !== undefined && want > held ? "You do not have that many of these shares." : want && want > 0n && v.exits.open ? exitRefusal(v, cls, want) : null;
   const ready = u?.tickets.filter((t) => canCollect(t) || isShort(t)) ?? [];
   return (
@@ -128,7 +128,8 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
                 ) : (
                   <button data-testid={`earn-collect-${k}`} className={btn} disabled={busy || !canCollect(t)} onClick={() => void s.collect(v, t)}>Collect</button>
                 )}
-                {!t.launched && !t.cancelable && t.ticket.cls === EarnClass.junior && (
+                {t.blocked && t.blocked !== v.exits.reason && <span data-testid={`earn-blocked-${k}`} className="w-full text-[12px] text-[var(--warning)]">{t.blocked}</span>}
+                {!t.launched && !t.cancelable && !t.blocked && t.ticket.cls === EarnClass.junior && (
                   <span data-testid={`earn-cancel-later-${k}`} className="w-full text-[12px] text-[var(--text-muted)]">{CANCEL_LATER}</span>
                 )}
               </li>

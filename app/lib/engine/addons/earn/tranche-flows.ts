@@ -3,7 +3,7 @@
  * The checks the program would also make (window, readiness, balance) are made first, in plain words, so that a refused press sends nothing.
  */
 import { Keypair, type PublicKey } from "@solana/web3.js";
-import { createAssociatedTokenAccountIdempotentInstruction, getAccount, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { companions, depositRefusal, exitRefusal, minSharesFor } from "@percolator/lean";
 
 /** an exit ticket account (128 B, owned by the earn program) */
@@ -11,7 +11,7 @@ const TICKET_BYTES = 128;
 import type { AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
 import { failingProgramOf } from "../errors";
-import { readTrancheView, readUserEarn } from "@percolator/lean";
+import { depositAccountRefusal, readOwnAccounts, readTrancheView, readUserEarn } from "@percolator/lean";
 import {
   EarnClass, earnCtx, earnPins, earnProgram, asPlan, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planCollectSettled, planSweep, planCloseBatch, planMaterialize, readUnplacedTickets, slotsToText,
   gateDeposits, type TicketRow, type TrancheView,
@@ -34,9 +34,10 @@ export async function earnDepositFlow(d: AddonFlowDeps, v: TrancheView, a: { cls
   if (a.amount <= 0n) throw new Error("The amount must be more than 0.");
   const closed = depositRefusal(v, a.cls, a.amount) ?? depositRefusal(gateDeposits(await fresh(d, v)), a.cls, a.amount);
   if (closed) throw new Error(closed);
-  const user = d.wallet.publicKey, qAta = getAssociatedTokenAddressSync(d.ctx.lean.deployment.quoteMint, user);
-  const bal = await getAccount(d.ctx.conn, qAta, "confirmed").then((x) => x.amount, () => 0n);
-  if (bal < a.amount) throw new Error("You do not have enough USDC for this deposit.");
+  const user = d.wallet.publicKey;
+  const own = await readOwnAccounts(d.ctx.conn, v, user, d.ctx.lean.deployment.quoteMint), given = depositAccountRefusal(own.given, a.cls);
+  if (given) throw new Error(given);
+  if (own.quote < a.amount) throw new Error("You do not have enough USDC for this deposit.");
   const min = minSharesFor(priceOf(v, a.cls), a.amount, a.slippageBps);
   const { signature } = await runPlan(d, `Depositing into the ${clsName(a.cls)} shares…`, async () => asPlan("earn deposit", planEarnDeposit(earnCtx(d.ctx, v), { user, cls: a.cls, amount: a.amount, minSharesOut: min })));
   return { signature, minSharesOut: min };
@@ -57,6 +58,7 @@ export const CANCEL_LATER = "A higher-risk withdrawal can be cancelled only afte
 export async function earnCancelExitFlow(d: AddonFlowDeps, v0: TrancheView, row0: TicketRow) {
   const v = await fresh(d, v0), row = await freshRow(d, v, row0);
   if (row.launched) throw new Error("This withdrawal is already in a batch and cannot be cancelled.");
+  if (row.blocked) throw new Error(row.blocked);
   if (!row.cancelable) throw new Error(row.ticket.cls === EarnClass.junior && row.ticket.requestSlot < v.slot ? CANCEL_LATER : "This withdrawal was only just requested. Try again in a few seconds.");
   const { signature } = await runPlan(d, "Cancelling your withdrawal…", async () => asPlan("earn cancel exit", planCancelExit(earnCtx(d.ctx, v), { user: d.wallet.publicKey, ticket: row.address, cls: row.ticket.cls })));
   return { signature };

@@ -307,6 +307,22 @@ describe("Earn after the upgrade (program v8)", () => {
     const ix = (sent[0] as Sent).instructions.at(-1)!;
     expect([ix.data.length, ix.data[0], ix.data.readBigUInt64LE(1), ix.data.readBigUInt64LE(9)]).toEqual([17, 4, 0n, 118_800n]);
   });
+  it("the wallet's USDC account was given to another wallet: nothing is paid or deposited, the reason is on the screen, nothing is sent", async () => {
+    const { w, v, row, id, ctx } = await launched(), a = w.cfg.toBase58(), sent: never[] = [], why = /Your USDC account belongs to another wallet now/;
+    w.chain.put(ata(w.quote, user), TOKEN_PROGRAM_ID, tokenAcct(w.quote, k(), 5_000_000n));
+    await panel(w); expect(screen.getByTestId(`earn-collect-${id}`)).toBeDisabled(); expect(screen.getByTestId(`earn-blocked-${id}`)).toHaveTextContent(why);
+    await expect(earnCollectFlow(deps(ctx, sent), v, row)).rejects.toThrow(why);
+    const flat = world({ delay: 0n }); flat.chain.put(ata(flat.quote, user), TOKEN_PROGRAM_ID, tokenAcct(flat.quote, k(), 5_000_000n)); cleanup();
+    await expect(earnDepositFlow(deps(mkCtx(flat), sent), await view(flat), { cls: 0, amount: 100_000n })).rejects.toThrow(why); expect(sent).toHaveLength(0);
+    await panel(flat); const f = flat.cfg.toBase58(); fireEvent.change(screen.getByTestId(`earn-deposit-amount-${f}`), { target: { value: "0.1" } }); expect(screen.getByTestId(`earn-deposit-${f}`)).toBeDisabled(); void a;
+  });
+  it("the wallet's share account was given away: Cancel, which would pay shares back into it, is off with the reason; a payout in USDC is not affected", async () => {
+    const { w, v, id, ctx } = await launched(), waiting = k(), sent: never[] = []; w.chain.put(waiting, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: user, shares: 2_000n, no: 2n }));
+    w.chain.put(ata(w.sMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.sMint, k(), 9n)); await panel(w);
+    expect(screen.getByTestId(`earn-cancel-${waiting.toBase58()}`)).toBeDisabled(); expect(screen.getByTestId(`earn-blocked-${waiting.toBase58()}`)).toHaveTextContent(/Your share account belongs to another wallet now/); expect(screen.getByTestId(`earn-collect-${id}`)).toBeEnabled();
+    const row = (await readUserEarn(w.chain as never, w.program, v, user, w.quote)).tickets.find((t) => t.address.equals(waiting))!;
+    await expect(earnCancelExitFlow(deps(ctx, sent), v, row)).rejects.toThrow(/share account belongs/); expect(sent).toHaveLength(0);
+  });
   it("a payout the program refuses as too low, or a value already below the minimum: says the value moved", async () => {
     const { w, v, row, ctx } = await launched();
     await expect(earnCollectFlow(refusing(ctx, w.program, 1009), v, row)).rejects.toThrow(VALUE_MOVED);
