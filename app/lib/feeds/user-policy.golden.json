@@ -1,0 +1,57 @@
+[
+ {
+  "event": {
+   "pf": 1,
+   "op": "feed",
+   "f": "7EGVFci4MjYe6GZL3bqSpfuy2Mn2PPbhCEptA8mCJnbA",
+   "m": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+   "s": "Bonk",
+   "d": 5,
+   "u": -12,
+   "p": [
+    [
+     "wp",
+     "5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9",
+     "SOL"
+    ],
+    [
+     "md",
+     "31p1hptjhFo6ZD8oBqkfutNXQKGGPyi7YcEAfsyKW777",
+     "USDC"
+    ]
+   ],
+   "t": "standard",
+   "g": []
+  },
+  "memo": "{\"pf\":1,\"op\":\"feed\",\"f\":\"7EGVFci4MjYe6GZL3bqSpfuy2Mn2PPbhCEptA8mCJnbA\",\"m\":\"DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263\",\"s\":\"Bonk\",\"d\":5,\"u\":-12,\"p\":[[\"wp\",\"5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9\",\"SOL\"],[\"md\",\"31p1hptjhFo6ZD8oBqkfutNXQKGGPyi7YcEAfsyKW777\",\"USDC\"]],\"t\":\"standard\",\"g\":[]}",
+  "jcs": "{\"class\":\"longtail\",\"feed\":\"7EGVFci4MjYe6GZL3bqSpfuy2Mn2PPbhCEptA8mCJnbA\",\"heartbeatSec\":8,\"market\":\"Bonk-DezXAZ8z\",\"maxSpreadBps\":200,\"minSources\":2,\"moveBps\":40,\"sources\":[{\"baseDecimals\":5,\"baseMint\":\"DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263\",\"dex\":\"orca-whirlpool\",\"kind\":\"pool\",\"maxAgeSec\":15,\"pool\":\"5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9\",\"quote\":{\"baseDecimals\":9,\"baseMint\":\"So11111111111111111111111111111111111111112\",\"dex\":\"orca-whirlpool\",\"pool\":\"Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE\",\"quoteDecimals\":6,\"quoteMint\":\"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\"},\"quoteDecimals\":9,\"quoteMint\":\"So11111111111111111111111111111111111111112\",\"twapSec\":20},{\"baseDecimals\":5,\"baseMint\":\"DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263\",\"dex\":\"meteora-dlmm\",\"kind\":\"pool\",\"maxAgeSec\":15,\"pool\":\"31p1hptjhFo6ZD8oBqkfutNXQKGGPyi7YcEAfsyKW777\",\"quoteDecimals\":6,\"quoteMint\":\"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\"twapSec\":20},{\"kind\":\"jupiter-v3\",\"maxAgeSec\":15,\"mint\":\"DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263\"}],\"token\":{\"flags\":[],\"mint\":\"DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263\",\"symbol\":\"Bonk\",\"tier\":\"standard\"},\"unitExp\":-12}",
+  "sha256": "f8c01137072462e68b7624fa60bdc8a55f4e53fcc7880065fd35b41c905c5183"
+ },
+ {
+  "event": {
+   "pf": 1,
+   "op": "feed",
+   "f": "7EGVFci4MjYe6GZL3bqSpfuy2Mn2PPbhCEptA8mCJnbA",
+   "m": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+   "s": "BONK2",
+   "d": 6,
+   "u": -9,
+   "p": [
+    [
+     "ps",
+     "G7mw1d83ismcQJKkzt62Ug4noXCjVhu3eV7U5EMgge6Z",
+     "SOL"
+    ]
+   ],
+   "t": "thin",
+   "g": [
+    "copycat",
+    "new",
+    "unverified"
+   ]
+  },
+  "memo": "{\"pf\":1,\"op\":\"feed\",\"f\":\"7EGVFci4MjYe6GZL3bqSpfuy2Mn2PPbhCEptA8mCJnbA\",\"m\":\"DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263\",\"s\":\"BONK2\",\"d\":6,\"u\":-9,\"p\":[[\"ps\",\"G7mw1d83ismcQJKkzt62Ug4noXCjVhu3eV7U5EMgge6Z\",\"SOL\"]],\"t\":\"thin\",\"g\":[\"copycat\",\"new\",\"unverified\"]}",
+  "jcs": "{\"class\":\"longtail\",\"feed\":\"7EGVFci4MjYe6GZL3bqSpfuy2Mn2PPbhCEptA8mCJnbA\",\"heartbeatSec\":8,\"market\":\"BONK2-DezXAZ8z\",\"maxSpreadBps\":200,\"minSources\":2,\"moveBps\":40,\"sources\":[{\"baseDecimals\":6,\"baseMint\":\"DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263\",\"dex\":\"pumpswap\",\"kind\":\"pool\",\"maxAgeSec\":15,\"pool\":\"G7mw1d83ismcQJKkzt62Ug4noXCjVhu3eV7U5EMgge6Z\",\"quote\":{\"baseDecimals\":9,\"baseMint\":\"So11111111111111111111111111111111111111112\",\"dex\":\"orca-whirlpool\",\"pool\":\"Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE\",\"quoteDecimals\":6,\"quoteMint\":\"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\"},\"quoteDecimals\":9,\"quoteMint\":\"So11111111111111111111111111111111111111112\",\"twapSec\":20},{\"kind\":\"jupiter-v3\",\"maxAgeSec\":15,\"mint\":\"DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263\"}],\"token\":{\"flags\":[\"copycat\",\"new\",\"unverified\"],\"mint\":\"DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263\",\"symbol\":\"BONK2\",\"tier\":\"thin\"},\"unitExp\":-9}",
+  "sha256": "2f2efbba333e01f0a921f16b6aa4faac2df4f2da50eeeace33ebd66d514b0d23"
+ }
+]
