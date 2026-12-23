@@ -3,7 +3,7 @@
  *   1/2 InitRisk: create the RC cfg (552 B) + the LP portfolio (Core, owner = the RC PDA) + InitRisk with the dials
  *   2/2 InitReceiver x2 + LP provision in ONE transaction (ux-speed-1223): create two receiver portfolios + op 12 for each side (rxLong, rxShort), then Core deposits into
  *       the LP (the creator's amount) and into each receiver (RX_DEPOSIT: the receivers' gate needs IM(leg + 4 atoms) + fee). The two used to be separate prompts
- *       (840 B and 542 B); together 1060 B, inside the 1232 B packet (a test holds that). InitRisk stays alone: with the receivers it would be 1550 B.
+ *       (840 B and 542 B); together 929 B as one transaction (measured; 1358 B as two), inside the 1232 B packet (a test holds that). InitRisk stays alone: with the receivers it would be over the limit.
  * A market that an older version of this app left half-way (receivers set up, no liquidity) still gets its own liquidity-only step.
  * Each step is its own transaction (one wallet prompt) and the flow is DRIVEN BY CHAIN STATE, not by a session: pressing the button again after a refusal,
  * a closed tab or a lost confirmation reads what already landed and continues from the first step still missing.
@@ -202,7 +202,7 @@ export const MERGED_LABEL = "set up receivers and add liquidity";
 /**
  * step 2 of 2: the receivers AND the liquidity in one transaction. The deposits name the receivers' fresh keys (known before anything lands) and the cfg's LP portfolio,
  * and run after the two InitReceiver instructions in the same transaction. If the two do not fit one packet (never with the current accounts, a test holds that)
- * only the receivers go, and the next press adds the liquidity as before.
+ * only the receivers go, and the liquidity follows in a second step of the same press, as before.
  */
 export async function planReceiversAndProvide(ctx: AddonsContext, a: { creator: PublicKey; cfg: PublicKey; lpPortfolio: PublicKey; lpAmount: bigint; needLp: boolean }): Promise<EnginePlan> {
   const rx = await planInitReceivers(ctx, { creator: a.creator, cfg: a.cfg });
@@ -286,8 +286,9 @@ export async function enableTradingFlow(
     // and a rate-limited RPC answers late; 10 s was not enough (seen on devnet: the step landed, the flow gave up, the page showed the new stage a few seconds later).
     // A transaction that carried the liquidity deposit (the merged step) is only seen as done when the market reads READY: the cfg and the portfolios may be served out of step by
     // different nodes, and a read showing the receivers but not yet the deposit (stage no-liquidity) must not make this press deposit the liquidity a second time (council r1 F1).
-    // If it never reads ready, nothing more is sent in this press: the next press starts from a fresh read.
-    const carriedLiquidity = sent.label === MERGED_LABEL;
+    // If it never reads ready, nothing more is sent in this press: a later press starts from a fresh read.
+    // The same holds for the liquidity-only step (before = no-liquidity): its only next stage is ready, so an empty scan or an old portfolio read in between must not count as done (council r2 G3).
+    const carriedLiquidity = sent.label === MERGED_LABEL || before === "no-liquidity";
     const settled = (x: EnableChain) => (carriedLiquidity ? x.stage === "ready" : x.stage !== before);
     let tries = 0;
     do { st = await read(d.ctx, a.market, a.creator); if (settled(st)) break; await sleep(500); } while (++tries < ENABLE_WAIT_TRIES);

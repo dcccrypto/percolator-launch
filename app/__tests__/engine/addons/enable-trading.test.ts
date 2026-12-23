@@ -220,7 +220,7 @@ describe("receivers + liquidity in ONE transaction (ux-speed-1223: 3 wallet prom
     expect(p.instructions).toHaveLength(6);
     expect(p.instructions.slice(4).every((i) => !i.keys[0].pubkey.equals(lpPortfolio))).toBe(true);
   });
-  it("if the two ever stop fitting one packet, only the receivers go (the next press adds the liquidity, as before)", async () => {
+  it("if the two ever stop fitting one packet, only the receivers go (the liquidity follows in a second step of the same press, as before)", async () => {
     const fat = mkCtx(); // a deposit with a lot of extra accounts: over the packet limit
     (fat.lean as unknown as { client: { deposit: unknown } }).client.deposit = async (a: { portfolio: PublicKey; depositor: PublicKey }) => [new TransactionInstruction({ programId: P.percolator, data: Buffer.alloc(9), keys: [a.portfolio, a.depositor, ...Array.from({ length: 40 }, k)].map((pubkey) => ({ pubkey, isSigner: false, isWritable: true })) })];
     const p = await planReceiversAndProvide(fat, { creator, cfg, lpPortfolio, lpAmount: 1000n * U, needLp: true });
@@ -317,6 +317,26 @@ describe("enableTradingFlow is chain-driven", () => {
     expect(h.sent.map((x) => x.label)).toEqual(["set up receivers", "add liquidity"]);
     expect(h.sent[1].deposits).toHaveLength(1); expect(h.sent[1].deposits[0].amount).toBe(1000n * U);
     expect(r.signatures).toHaveLength(2);
+  });
+  it("G1: after the merged send, a read that shows the LP deposit but not the receivers' does NOT count as done and is not deposited again", async () => {
+    const h = harness([{ stage: "no-receivers" }, { stage: "no-receivers", lpEquity: 1000n * U }, { stage: "ready", lpEquity: 1000n * U, rx: { long: 5n * U, short: 5n * U } }]);
+    await enableTradingFlow(h.d, { market: P.market, creator, lpAmount: 1000n * U }, { read: h.read, paused: false });
+    expect(h.sent).toHaveLength(1);
+  });
+  it("G2: the liquidity-only step deposits the chosen amount into the LP portfolio only; funded LP with empty receivers (read as no-liquidity) gets 5 + 5 only", async () => {
+    const rx = { long: 5n * U, short: 5n * U };
+    const a = harness([{ stage: "no-liquidity", rx }, { stage: "ready" }]);
+    await enableTradingFlow(a.d, { market: P.market, creator, lpAmount: 1234n * U }, { read: a.read, paused: false });
+    expect(a.sent[0].deposits).toEqual([{ to: a.rc.lpPortfolio.toBase58(), amount: 1234n * U }]);
+    const b = harness([{ stage: "no-liquidity", lpEquity: 9n * U }, { stage: "ready" }]);
+    await enableTradingFlow(b.d, { market: P.market, creator, lpAmount: 1234n * U }, { read: b.read, paused: false });
+    expect(b.sent[0].deposits.map((x) => [x.to, x.amount])).toEqual([[b.rc.rxLong.toBase58(), RX_DEPOSIT], [b.rc.rxShort.toBase58(), RX_DEPOSIT]]);
+  });
+  it("G3: after the liquidity-only send, an empty scan (no-risk) or an old read does not count as done: one deposit, then it waits for ready", async () => {
+    const rx = { long: 5n * U, short: 5n * U };
+    const h = harness([{ stage: "no-liquidity", rx }, { stage: "no-risk" }, { stage: "no-liquidity", rx }, { stage: "ready", lpEquity: 1000n * U, rx }]);
+    await enableTradingFlow(h.d, { market: P.market, creator, lpAmount: 1000n * U }, { read: h.read, paused: false });
+    expect(h.sent).toHaveLength(1);
   });
   it("stage no-liquidity (a market an older version left half-way): the liquidity-only step, as before", async () => {
     const cfgAddress = k(), rc = { lpPortfolio: k(), rxLong: k(), rxShort: k() };
