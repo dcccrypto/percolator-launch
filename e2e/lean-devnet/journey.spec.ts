@@ -297,9 +297,15 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
       let rx = "";
       for (const src of [1, 2]) {
         const before = await cap(src);
-        await page.getByTestId(`lpw-full-${src}-${id}`).click();
-        await page.getByTestId(`lpw-submit-${src}-${id}`).click();
-        await expect(result).toHaveAttribute("data-kind", "refused", { timeout: 120_000 });
+        // the free RPC may not answer the pre-send test run: the page then says "Nothing was sent ... (ref TEST-NOANSWER)"; press again, as its text tells a user to
+        for (let attempt = 1; ; attempt++) {
+          await page.getByTestId(`lpw-full-${src}-${id}`).click();
+          await page.getByTestId(`lpw-submit-${src}-${id}`).click();
+          await expect(result).toHaveAttribute("data-kind", "refused", { timeout: 120_000 });
+          if (!/TEST-NOANSWER/.test(await result.innerText()) || attempt >= 5) break;
+          console.log(`settlement ${src}: test run had no answer (public RPC), pressing again (${attempt})`);
+          await dismiss(); await sleep(8000);
+        }
         const said = (await result.innerText()).match(/at least ([\d.]+) USDC/);
         if (!said || !/\(1037\)/.test(await result.innerText())) throw new Error(`settlement ${src}: full balance not refused 1037 in words: ${await result.innerText()}`);
         await dismiss();
