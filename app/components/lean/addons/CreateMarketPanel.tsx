@@ -75,7 +75,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
   const problems = !L.cfg ? ["Loading the launcher…"] : token && token.phase !== "live" ? ["Waiting for the token's price."] : validateLaunch(inputs, L.cfg, L.gate ?? null);
   const mustTick = !!info && needsMintCheck(info.flags);
   const split = L.cfg ? feeSplit(L.cfg) : null;
-  const ready = problems.length === 0 && !!wallet.publicKey && !L.busy && (!mustTick || ticked);
+  const ready = problems.length === 0 && !!wallet.publicKey && !L.busy && !L.unsettled && (!mustTick || ticked);
   const userDone = L.last?.session?.inputs.feed.kind === "pushfeed", userPending = L.pending?.inputs.feed.kind === "pushfeed";
   const step = L.status?.match(/^(\d)\/2/)?.[1];
 
@@ -155,10 +155,12 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
           )}
           {L.busy && step && !L.waiting &&<span data-testid="launcher-progress" className="text-[13px]">Step {step} of 2: {L.status?.replace(/^\d\/2\s*/, "")}. Approve in your wallet.</span>}
         </div>
-        {!L.busy && L.error && <p data-testid="launcher-error" role="alert" className="mt-2 text-[13px]">{L.error}{L.pending ? ` The market exists but ${userPending ? "its price is not set up" : "is not verified"} yet: press Finish launch.` : ""}</p>}
+        {!L.busy && L.error && <p data-testid="launcher-error" role="alert" className="mt-2 text-[13px]">{L.error}{L.pending && !L.unsettled ? ` The market exists but ${userPending ? "its price is not set up" : "is not verified"} yet: press Finish launch.` : ""}</p>}
+        {!L.busy && L.unsettled && <p data-testid="launcher-unsettled" role="alert" className="mt-2 text-[13px]">It is not known yet whether your last launch reached the network. Press Finish launch to finish that same launch. Launch market stays off until the network shows it did not go through (usually a minute or two).</p>}
+        {!L.busy && L.note && <p data-testid="launcher-note" role="status" className="mt-2 text-[13px]">{L.note}</p>}
         {!L.busy && !L.error && L.last && <p data-testid="launcher-done" className="mt-2 text-[13px]">{userDone ? "Market launched" : "Market launched and verified"}: {L.last.market}</p>}
       </section>
-      <LauncherMarketsTable markets={L.markets} />
+      <LauncherMarketsTable markets={L.markets} unchecked={L.marketsUnchecked} />
     </div>
   );
 };

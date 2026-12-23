@@ -14,6 +14,8 @@ import { tradeGate, defaultOrderSize, type RcQuote } from "@/lib/engine/addons/v
 import { groupMarkets, marketRank, startsOpen, marketSummary } from "@/lib/engine/addons/views/market-order";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { beforeDepositLines, freshMarginMarket } from "@/lib/engine/addons/views/lp-withdraw";
+import { openBlockLine } from "@/lib/engine/addons/views/user-price";
+import { MarketNotes } from "./UserTokenNotes";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const field = "min-h-10 w-28 rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
@@ -76,7 +78,7 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
   const size = typed ?? defaultOrderSize(item.limitsInput), setSize = setTyped;
   const qty = parseUnits(size, 6);
   const blocked = tradeBlockReason(item.trading);
-  const buyGate = tradeGate(item.limitsInput, true, qty, item.walletUnknown, !!item.riskCfg && !!item.position, !!item.halted), sellGate = tradeGate(item.limitsInput, false, qty, item.walletUnknown, !!item.riskCfg && !!item.position, !!item.halted);
+  const buyGate = tradeGate(item.limitsInput, true, qty, item.walletUnknown, !!item.riskCfg && !!item.position, !!item.halted, openBlockLine(item)), sellGate = tradeGate(item.limitsInput, false, qty, item.walletUnknown, !!item.riskCfg && !!item.position, !!item.halted, openBlockLine(item));
   const buyQuote = buyGate.quote, sellQuote = sellGate.quote;
   // an order that opens needs a quote (a limit); one that is sure to reduce goes without. Nothing else is sent.
   const noBuy = !!buyGate.block, noSell = !!sellGate.block;
@@ -99,6 +101,7 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
         <h3 className="text-[15px] font-semibold">{item.label}</h3>
         {!defaultOpen && <button data-testid={`limits-toggle-${id}`} aria-expanded="true" className={btn} onClick={() => setOpen(false)}>Hide details</button>}
       </div>
+      <MarketNotes it={item} />
       <p data-testid={`funding-${id}`} data-kind={item.funding.kind} className="text-[13px]">{fundingLine(item.funding, item.position)}</p>
       {item.funding.kind === "relay" && <p data-testid={`funding-landed-${id}`} data-landed={item.funding.crankCount.toString()} data-sent-e6={item.funding.cumFundE6.toString()} className="text-[12px] text-[var(--text-muted)]">{fundingLandedLine(item.funding)}</p>}
       {item.funding.kind === "relay" && item.funding.next.hold && <p className="text-[12px] text-[var(--text-muted)]">The next funding update would be held (nothing sent) until it is due.</p>}

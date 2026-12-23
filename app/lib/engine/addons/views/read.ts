@@ -2,7 +2,8 @@
 import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
 import { companions, parseMarket, parsePortfolio, classifyRiskCfgs, type MktState, type RiskCfgSurvey } from "@percolator/lean";
-import { toMktState } from "../../lean";
+import { toMktState, foreignMarketLabel } from "../../lean";
+import { userPriceCheck, oiCapAbove, type PriceCheck } from "./user-price";
 import { cycleConnection } from "./batch";
 import { launcherRecordRows, userMarketsOf } from "../launcher/reads";
 import { listFeeds, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
@@ -54,10 +55,18 @@ export interface MarketItem {
   status?: number;
   /** the asset the market's price relay follows (the deployment's Pyth feed symbol, e.g. "BTC"); null = unknown feed or no relay */
   asset?: string | null;
-  /** the relay (or, on a user token's market, its adapter) smooths the price (EWMA on): the long-tail market class */
+  /** the relay (EWMA on) or, on a user token's market, its adapter (a weight or a clamp under 100 %) smooths the price: the long-tail market class */
   smoothed?: boolean;
   /** a launcher market that is neither activated nor on a listed feed: shown only to a wallet with a position or liquidity in it (visibleItems) */
   unlisted?: boolean;
+  /** unlisted markets: the wallet's account has a leg on it (a position the risk controller's record does not show) */
+  held?: boolean;
+  /** unlisted markets: the wallet has a trading account but this market's taker record could not be read */
+  positionUnknown?: boolean;
+  /** user-token markets: the mark is far from its feed, or the feed has no current price. Opening is paused while set (openBlockLine) */
+  priceCheck?: PriceCheck;
+  /** user-token markets: the open interest cap is above what the create form allows for this token */
+  oiCapAbove?: boolean;
   /** user-token markets only (class 0 on a listed PushFeed feed; never "verified"): what the token is, as the feed list says */
   displaySymbol?: string; mint?: string; tier?: Tier; flags?: Flag[]; unitExp?: number; priceSource?: string;
   /** a user market has no relay view, so its price age comes from the Core market itself (market-stale.ts) */
@@ -129,9 +138,14 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     launcherCreators(ctx).catch(() => { incomplete = true; return new Map<string, LaunchRecord>(); }),
   ]);
   const users = await userMarketsOf(ctx, [...records.values()]).catch(() => { incomplete = true; return new Map<string, never>(); });
-  // class-0 records that are not activated: user markets only the list of feeds can name. When that list could not be read, their markets and creators are kept so a page can say so.
-  const maybe = [...records].filter(([, r]) => r.rec.oracleClass === 0 && !r.verified);
-  const unchecked = maybe.length && (await listFeeds()) === null ? new Set(maybe.flatMap(([m, r]) => [m, r.creator.toBase58()])) : null;
+  // class-0 records that are not activated: user markets only the list of feeds can name. When that list could not be read (or only an older copy, which may lack
+  // their feed), the markets it did not name and their creators are kept so a page can say "could not be checked" instead of "not found".
+  const maybe = [...records].filter(([m, r]) => r.rec.oracleClass === 0 && !r.verified && !users.has(m));
+  const list = maybe.length ? await listFeeds() : null;
+  // the same when the wallet's account could not be looked up: any of them may hold its position
+  const unchecked = maybe.length && (!list || list.stale) ? new Set(maybe.flatMap(([m, r]) => [m, r.creator.toBase58()])) : walletUnknown && maybe.length ? new Set(maybe.map(([m]) => m)) : null;
+  /** unactivated markets the wallet's account has a leg on: read (and shown to it) with or without a risk controller */
+  const held = new Set((acct?.positions ?? []).flatMap((p) => maybe.flatMap(([m]) => (p.marketAddress === m || p.marketId === foreignMarketLabel(new PublicKey(m)) ? [m] : []))));
   /** the markets the launcher activated, and the user-token markets: listed, with their creator */
   const creators = new Map([...records].filter(([m, r]) => r.verified || users.has(m)).map(([m, r]) => [m, r.creator] as const));
   const labels = new Map<string, string>(base.map((m) => [m.address.toBase58(), m.symbol]));
@@ -159,9 +173,9 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     surveys.set(m, s);
     if (s.selected) { rcBy.set(m, s.selected.address); rcParsed.push({ address: s.selected.address, cfg: s.selected.cfg }); }
   }
-  const keys = [...new Set([...labels.keys(), ...relayBy.keys(), ...rcBy.keys(), ...creators.keys()])];
+  const keys = [...new Set([...labels.keys(), ...relayBy.keys(), ...rcBy.keys(), ...creators.keys(), ...held])];
   // everything the per-market reads below will ask for, in one batched read
-  const want: PublicKey[] = keys.map((k) => new PublicKey(k));
+  const want: PublicKey[] = [...keys, ...[...users.values()].map((u) => u.feed.feed)].map((k) => new PublicKey(k));
   for (const { address, cfg } of rcParsed) {
     want.push(cfg.lpPortfolio);
     if (!cfg.rxLong.equals(PublicKey.default) && !cfg.rxShort.equals(PublicKey.default)) want.push(cfg.rxLong, cfg.rxShort);
@@ -198,7 +212,8 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     const sym = labels.get(k);
     const pos = positionOf(sym, acct?.positions ?? [], lim?.taker, f.market.markPrice);
     // any other class-0 record that is not activated is a stranger's market (or one whose feed is not listed), even with a risk controller on it: see visibleItems
-    const r = records.get(k), user = users.get(k)?.feed, unlisted = !!r && !r.verified && r.rec.oracleClass === 0 && !user && !sym;
+    const r = records.get(k), u = users.get(k), user = u?.feed, unlisted = !!r && !r.verified && r.rec.oracleClass === 0 && !user && !sym;
+    const priceCheck = u ? userPriceCheck(f.market.markPrice, await ctx.conn.getAccountInfo(new PublicKey(u.feed.feed), "confirmed"), u.program, f.nowSlot) : undefined;
     // never a bare well-known name for a user token: flagged ones, and one that reads like another market's asset, carry the mint
     const name = user ? userLabel(user.displaySymbol, user.mint, user.flags) : null;
     const asset = sym ? sym.replace(/-?PERP$/i, "") || sym : name ?? assetOf(k);
@@ -214,8 +229,9 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       riskCfgWarning: surveys.get(k)?.warning ?? null,
       riskCfgOthers: (surveys.get(k)?.nonCanonical ?? []).map((c) => ({ address: c.address, lpAuth: c.cfg.lpAuth, reason: c.reason })),
       position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, margins, coreState, status: f.market.status,
-      ...(unlisted ? { unlisted } : {}),
-      asset, smoothed: !!user || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
+      ...(unlisted ? { unlisted, held: held.has(k), positionUnknown: !!acct?.address && !!rcAddr && !lim } : {}),
+      ...(priceCheck ? { priceCheck } : {}), ...(u && oiCapAbove(u.maxOi, f.market.markPrice, u.feed.tier) ? { oiCapAbove: true } : {}),
+      asset, smoothed: u ? u.smoothed : BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
       ...(user ? {
         displaySymbol: user.displaySymbol, mint: user.mint, tier: user.tier, flags: user.flags, unitExp: user.unitExp, priceSource: USER_PRICE_SOURCE,
         oracle: coreState ? { dtSlots: f.nowSlot > f.market.lastOracleSlot ? f.nowSlot - f.market.lastOracleSlot : 0n, maxStalenessSlots: f.market.maxStaleness } : undefined,
@@ -238,10 +254,19 @@ const incompleteBy = new WeakSet<MarketItem[]>();
 /** lists read while the feed list was unreadable: the markets, and their creators, that may be user markets missing from the list */
 const uncheckedBy = new WeakMap<MarketItem[], Set<string>>();
 export const feedUnchecked = (items: readonly MarketItem[] | undefined, marketOrCreator: string | null | undefined): boolean => !!items && !!marketOrCreator && !!uncheckedBy.get(items as MarketItem[])?.has(marketOrCreator);
-/** what this wallet is shown: an unlisted market only when the wallet has a position in it (to close) or its liquidity (to withdraw) */
+/** the markets (and creators) of this list that could not be checked, as one string: SWR must see a read that differs only in this (useMarketLimits) */
+export const uncheckedKey = (items: MarketItem[]): string => [...(uncheckedBy.get(items) ?? [])].join(",");
+/**
+ * What this wallet is shown: an unlisted market only when the wallet has a position in it (to close) or its liquidity (to withdraw). It is left out as "not
+ * yours" only when the reads SHOW no position: with the account or the taker record unread it is recorded as unchecked, so a page never says "not found".
+ */
 export function visibleItems(items: MarketItem[], owner: PublicKey | null): MarketItem[] {
-  const seen = items.filter((x) => !x.unlisted || !!x.position || (!!owner && !!x.lpAuth?.equals(owner)));
-  return seen.length === items.length ? items : sameRead(items, seen);
+  const seen = items.filter((x) => !x.unlisted || !!x.position || !!x.held || (!!owner && !!x.lpAuth?.equals(owner)));
+  if (seen.length === items.length) return items;
+  const out = sameRead(items, seen);
+  const unread = items.filter((x) => x.positionUnknown && !seen.includes(x)).map((x) => x.address.toBase58());
+  if (unread.length) uncheckedBy.set(out, new Set([...(uncheckedBy.get(out) ?? []), ...unread]));
+  return out;
 }
 /** a reordered or edited copy of a list keeps what was recorded about the read it came from (both are keyed by the array itself) */
 export function sameRead(from: MarketItem[], to: MarketItem[]): MarketItem[] {
@@ -253,6 +278,8 @@ export function sameRead(from: MarketItem[], to: MarketItem[]): MarketItem[] {
   return to;
 }
 export const listIncomplete = (items: readonly MarketItem[] | undefined): boolean => !!items && incompleteBy.has(items as MarketItem[]);
+/** something could be missing from this list (a failed read, or markets that could not be checked): an empty one must not be called "none" */
+export const listPartial = (items: readonly MarketItem[] | undefined): boolean => listIncomplete(items) || (!!items && uncheckedKey(items as MarketItem[]) !== "");
 export const closedMarketsOf = (items: readonly MarketItem[] | undefined): ClosedMarket[] => (items ? closedBy.get(items as MarketItem[]) ?? [] : []);
 
 /** the three accounts hold money: the market must stay listed (and open) whatever its state. Unknown (the read of the accounts failed) counts as holding. */

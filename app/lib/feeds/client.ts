@@ -13,7 +13,7 @@ export interface TokenResult {
 }
 /** one feed as GET /api/lean/feeds lists it */
 export interface FeedInfo { feed: string; mint: string; symbol: string; displaySymbol: string; unitExp: number; tier: Tier; flags: Flag[]; createdAt?: number | string }
-export interface FeedList { program: string; set: string; feeds: FeedInfo[] }
+export interface FeedList { program: string; set: string; feeds: FeedInfo[]; /** the last read failed and this is an older copy: a feed that is not in it may exist */ stale?: boolean }
 export type FeedReply =
   | ({ status: "created" | "ready" | "woken"; oiCapUsd: number; signature?: string } & Omit<FeedInfo, "createdAt">)
   | { status: "refused"; reasons: string[] };
@@ -25,7 +25,7 @@ const body = async (r: Response): Promise<Record<string, unknown>> => { try { re
 const flagsOf = (g: unknown): Flag[] => (Array.isArray(g) ? FLAGS.filter((f) => g.includes(f)) : []);
 
 const failure = (status: number, j: Record<string, unknown>): Error =>
-  new Error(status === 429 ? `Too many requests. Try again in ${typeof j.retryAfterSec === "number" ? j.retryAfterSec : 60} seconds.`
+  new Error(status === 429 ? `${typeof j.error === "string" ? j.error : "Too many requests."} Try again in ${typeof j.retryAfterSec === "number" ? j.retryAfterSec : 60} seconds.`
     : typeof j.error === "string" ? j.error : `The token service did not answer (${status}). Try again.`);
 
 export async function searchTokens(q: string, f: Fetch = fetch): Promise<TokenResult[]> {
@@ -54,7 +54,7 @@ const stored = (): FeedList | null => { try { return JSON.parse(window.localStor
 
 /**
  * Every feed of this deployment, or null when the list has never been readable. It NEVER throws: the market list must load without it. The last good answer is kept
- * (memory and localStorage), so a short outage does not make user markets (and the positions on them) disappear.
+ * (memory and localStorage), so a short outage does not make user markets (and the positions on them) disappear. That copy is marked `stale`.
  */
 export function listFeeds(f: Fetch = fetch, now: () => number = Date.now): Promise<FeedList | null> {
   if (listCache && now() - listCache.at < LIST_TTL_MS) return listCache.data;
@@ -68,7 +68,7 @@ export function listFeeds(f: Fetch = fetch, now: () => number = Date.now): Promi
       lastGood = { program: j.program, set: String(j.set), feeds };
       try { window.localStorage.setItem(LIST_KEY, JSON.stringify(lastGood)); } catch { /* server side / private mode */ }
       return lastGood;
-    } catch { return lastGood ?? stored(); }
+    } catch { const old = lastGood ?? stored(); return old && { ...old, stale: true }; }
   })();
   listCache = { at: now(), data };
   return data;

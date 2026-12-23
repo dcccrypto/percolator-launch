@@ -10,14 +10,20 @@ import { requestFeed } from "@/lib/feeds/client";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { launchRefusalLine } from "@/lib/engine/addons/launcher/flows";
-import { launchMarketFlow, launchEnv, browserLaunchStore, loadLaunches, type LaunchStore, listKnownFeeds, listLauncherMarkets, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv } from "@/lib/engine/addons/launcher";
+import { launchMarketFlow, launchEnv, browserLaunchStore, loadLaunches, saveLaunch, clearLaunch, settleLaunch, type LaunchStore, listKnownFeeds, listLauncherMarkets, launcherUnchecked, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv } from "@/lib/engine/addons/launcher";
 import { errorCodeOf, EngineRefusal } from "@/lib/engine/send";
+
+/** how often the chain is asked where a sent but unconfirmed step 1 stands */
+export const SETTLE_POLL_MS = 3_000;
+const UNSETTLED_LINE = "Your last launch was sent and it is not known yet whether it landed, so a new one cannot start. Press Finish launch, or wait a moment.";
 
 let shared: LaunchStore | null = null;
 const defaultStore = (): LaunchStore => (shared ??= browserLaunchStore());
 
 export interface LauncherData {
   markets: LauncherMarketView[] | undefined;
+  /** the list of markets may be missing user markets that could not be checked */
+  marketsUnchecked: boolean;
   feeds: LaunchFeed[] | undefined;
   cfg: LauncherCfg | undefined;
   /** the BetaGate state for this wallet when the launcher cfg pins a gate (null = no gate) */
@@ -35,6 +41,10 @@ export interface LauncherActions {
   error: string | null;
   /** a launch that landed its first step but not all of them: `resume()` finishes it with the same accounts */
   pending: LaunchSession | null;
+  /** `pending`'s first step was sent and it is not known yet whether it landed: `launch` is refused until the chain shows */
+  unsettled: boolean;
+  /** what the chain showed about such a launch */
+  note: string | null;
   last: LaunchResult | null;
   /** set while a launch step refused for a stale price feed is being retried by itself */
   waiting: StaleWait | null;
@@ -46,7 +56,8 @@ export interface LauncherActions {
 export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = LEAN_SLOW_POLL_MS, store: LaunchStore = defaultStore()): LauncherData & LauncherActions {
   const opts = { ...LEAN_SLOW_POLL_OPTS, refreshInterval: refreshMs };
   const key = ctx?.dep.launcher ? ctx.dep.launcher.cfg.toBase58() : null;
-  const markets = useSWR(key ? ["launcher-markets", key] : null, () => listLauncherMarkets(ctx!), opts);
+  // the flag is part of the data: SWR would keep the old value of a property set on the list alone
+  const markets = useSWR(key ? ["launcher-markets", key] : null, async () => { const rows = await listLauncherMarkets(ctx!); return { rows, unchecked: launcherUnchecked(rows) }; }, opts);
   const wallet = useWalletCompat();
   const feeds = useSWR(key ? ["launcher-feeds", key] : null, async () => listKnownFeeds(ctx!), LEAN_ONCE_OPTS);
   const env = useSWR(key ? ["launcher-env", key, wallet.publicKey?.toBase58() ?? null] : null, () => launchEnv(ctx!, wallet.publicKey), LEAN_ONCE_OPTS);
@@ -67,6 +78,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<LaunchSession | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [last, setLast] = useState<LaunchResult | null>(null);
   const [waiting, setWaiting] = useState<StaleWait | null>(null);
   const inflight = useRef(false);
@@ -80,8 +92,9 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const cfgKey = ctx?.dep.launcher?.cfg;
   useEffect(() => {
     if (!cfgKey || !wallet.publicKey) return;
-    const found = loadLaunches(store, cfgKey, wallet.publicKey);
-    if (found.length) setPending((p) => p ?? found[0]);
+    const me = wallet.publicKey, found = loadLaunches(store, cfgKey, me);
+    const first = found.find((s) => s.unsettled) ?? found.find((s) => s.done[0]) ?? found[0];
+    setPending((p) => (p && p.creator.equals(me) ? p : first ?? null));
   }, [cfgKey, wallet.publicKey, store]);
 
   const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), feeds.mutate(), cfg.mutate(), states.mutate()]); }, [markets, feeds, cfg, states]);
@@ -89,7 +102,10 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const run = useCallback(async (inputs: LaunchInputs, resume?: LaunchSession): Promise<LaunchResult | null> => {
     if (inflight.current) return null;
     if (!ctx?.dep.launcher || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return null; }
-    inflight.current = true; cancelled.current = false; setBusy(true); setError(null);
+    // one intended launch, one market: no new keys while an earlier send may still land
+    const open = resume ? undefined : loadLaunches(store, ctx.dep.launcher.cfg, wallet.publicKey).find((s) => s.unsettled);
+    if (open) { setPending(open); setError(UNSETTLED_LINE); return null; }
+    inflight.current = true; cancelled.current = false; setBusy(true); setError(null); setNote(null);
     const session = resume;
     try {
       const deps = { ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus };
@@ -106,7 +122,8 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
       return r;
     } catch (e) {
       const s = (e as { session?: LaunchSession }).session ?? session ?? null;
-      setPending(s && s.done.some(Boolean) ? s : null);
+      // a copy: the session is changed in place, and the page must see it
+      setPending(s && (s.done.some(Boolean) || s.unsettled) ? { ...s } : null);
       const code = errorCodeOf(e);
       setError(launchRefusalLine(e) ?? (e instanceof EngineRefusal ? e.message : friendlyRpcError(e)));
       if (code !== null) setStatus(null);
@@ -114,8 +131,33 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     } finally { inflight.current = false; setBusy(false); await refresh().catch(() => {}); }
   }, [ctx, wallet, refresh, store]);
 
+  // a sent but unconfirmed step 1: ask the chain until it shows the market, or that the transaction can no longer land
+  const open = pending?.unsettled && wallet.publicKey && pending.creator.equals(wallet.publicKey) ? pending : null;
+  useEffect(() => {
+    const l = ctx?.dep.launcher;
+    if (!open || busy || !l) return;
+    let alive = true, timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async () => {
+      const probe: LaunchSession = { ...open, done: [...open.done] };
+      try {
+        const at = await settleLaunch(ctx!.conn, probe, l.program, ctx!.lean.deployment?.programs.oracleAdapter);
+        if (!alive) return;
+        if (at === "gone") {
+          clearLaunch(store, l.cfg, probe); setPending(null); setError(null); setNote("The earlier launch did not go through and no market was created. You can launch again.");
+          return;
+        }
+        saveLaunch(store, l.cfg, probe);
+        if (at === "landed") { setPending(probe); setError(null); setNote("Your market was created. Press Finish launch to set up the rest."); return; }
+        open.unsettled = probe.unsettled;
+      } catch { /* the chain could not be read: still unknown */ }
+      if (alive) timer = setTimeout(() => void look(), SETTLE_POLL_MS);
+    };
+    void look();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [open, busy, ctx, store]);
+
   return {
-    markets: markets.data, feeds: feeds.data, cfg: cfg.data, gate: env.data ? env.data.gate : undefined, marks, publishTimes, refresh,
+    markets: markets.data?.rows, marketsUnchecked: !!markets.data?.unchecked, unsettled: !!open, note, feeds: feeds.data, cfg: cfg.data, gate: env.data ? env.data.gate : undefined, marks, publishTimes, refresh,
     // a failed read (usually the free RPC's rate limit) is retried by SWR on its own: say so in plain words, not the raw RPC error
     error: error ?? ((markets.error ?? feeds.error ?? cfg.error) ? `${friendlyRpcError(markets.error ?? feeds.error ?? cfg.error)} It retries on its own.` : null),
     busy, status, pending, last, waiting, cancelWait,

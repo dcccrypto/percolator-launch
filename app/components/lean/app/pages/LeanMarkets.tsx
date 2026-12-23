@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
+import { listPartial } from "@/lib/engine/addons/views/read";
 import { useLeanApp } from "../LeanAppProvider";
 import { MarketHeaderRow, MarketRow, useOrderedMarkets } from "../shared";
 import { DeploymentGate, Empty, Notice, PageShell, inputCls } from "../ui";
@@ -52,7 +53,7 @@ export default function LeanMarkets() {
         {loading ? (
           <div data-testid="lean-markets-loading" className="space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="h-[52px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
         ) : m.items && shown.length === 0 ? (
-          <Empty testid="lean-markets-empty" title={m.items.length === 0 ? "No markets yet — launch the first one" : "Nothing here."}>
+          <Empty testid="lean-markets-empty" title={m.items.length > 0 ? "Nothing here." : listPartial(m.items) ? "Markets could not be loaded right now. The page keeps trying." : "No markets yet — launch the first one"}>
             {m.items.length === 0 ? <Link className="underline" href="/create">Launch a market</Link> : "Try a different search or filter."}
           </Empty>
         ) : m.items ? (

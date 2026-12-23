@@ -70,6 +70,8 @@ export function isAddressInUse(e: unknown): boolean {
 export const ADDRESS_IN_USE_LINE = "One of the new market's addresses already holds funds (someone sent it lamports), so it cannot be created. Nothing was lost and nothing was changed: press Launch market again and the launch starts over with fresh addresses.";
 
 const RECHECK_WAIT_MS = 1500;
+/** after such an error the transaction may still be on its way (lib/tx.ts says so in these words); any other error means step 1 was refused or never sent */
+export const mayStillLand = (e: unknown): boolean => /may still land|did not say whether|confirmation timeout/i.test(e instanceof Error ? e.message : String(e));
 export interface LaunchResult { market: string; record: string; adapterCfg: string; signatures: string[]; session: LaunchSession }
 
 export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, resume?: LaunchSession, store?: LaunchStore): Promise<LaunchResult> {
@@ -82,8 +84,16 @@ export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, r
     for (let k = 0; k < LAUNCH_STEPS; k++) {
       if (s.done[k]) continue;
       const plans = buildLaunchPlans(s, env);
-      const { signature } = await runPlan(d, `${k + 1}/${LAUNCH_STEPS} ${plans[k].label}`, async () => plans[k]);
-      s.done[k] = true; s.signatures.push(signature);
+      // step 1 is stored as unsettled BEFORE the prompt, so a page closed while it is in flight does not offer a fresh launch
+      const before = s.unsettled;
+      if (k === 0) { s.unsettled = before ?? { until: null }; if (store) saveLaunch(store, cfgKey, s); }
+      let signature: string;
+      try { ({ signature } = await runPlan(d, `${k + 1}/${LAUNCH_STEPS} ${plans[k].label}`, async () => plans[k])); } catch (e) {
+        // a refused retry says nothing about an earlier send: that one stays unsettled
+        if (k === 0) { s.unsettled = mayStillLand(e) ? { until: null } : before; if (store) saveLaunch(store, cfgKey, s); }
+        throw e;
+      }
+      s.done[k] = true; s.signatures.push(signature); delete s.unsettled;
       if (store) saveLaunch(store, cfgKey, s);
     }
   };
@@ -102,7 +112,8 @@ export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, r
     if (store) clearLaunch(store, cfgKey, s);
   } catch (e) {
     // step 1 cannot land with these keys (the record / market address holds something else, e.g. dusted): drop the stored session so the next launch starts over with new keys, and say so in plain words
-    if (!s.done[0] && isAddressInUse(e)) {
+    // (not while an earlier send is unsettled: the address may be in use by that very transaction)
+    if (!s.done[0] && !s.unsettled && isAddressInUse(e)) {
       if (store) clearLaunch(store, cfgKey, s);
       throw Object.assign(new Error(ADDRESS_IN_USE_LINE, { cause: e }), { session: undefined });
     }

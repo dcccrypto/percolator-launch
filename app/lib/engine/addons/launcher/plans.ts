@@ -48,7 +48,14 @@ export const CORE_MAX_OI = 10_000_000_000_000n;
 export const DEFAULT_LAUNCH = { imBps: 1000n, mmBps: 500n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 50n, maxOi: 10_000_000_000n, maxStaleness: 1500n, minMm: 1000n } as const; // 1500 slots (about 10 min, the top of the canon range 300-1500): the keeper gets time before anyone can start a wind-down
 /** DESIGN "Market terms" for user tokens: the form's defaults (the keeper serves a user market only with maxMoveBps <= 100 and staleness 316..1500) */
 export const USER_LAUNCH = { imBps: 2000n, mmBps: 1000n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 100n, maxStaleness: 1500n, minMm: 1000n } as const;
-export const USER_MAX_MOVE_BPS = 100n, USER_MIN_STALENESS = 316n;
+/**
+ * The bounds a user-token market must be inside to be listed (and that the form holds a creator to). The same numbers as the keeper's USER_LIMITS and
+ * checkUserMarket (percolator-oracle-keeper src/lean/user-market.ts): change them there first. `markGapBps` = how far the mark may be from its feed.
+ */
+export const USER_LIMITS = {
+  minFeedAge: 50n, maxFeedAge: 150n, minConfBps: 50n, maxConfBps: 200n, minMoveBps: 1n, maxMoveBps: 100n, imMinBps: 1_000n, mmMinBps: 500n,
+  staleMin: 316n, staleMax: 1_500n, alphaMin: 5_000n, alphaMax: 10_000n, markGapBps: 1_000n,
+} as const;
 /** the adapter's own smoothing for a user token: it has no verification behind it, so the mark moves half way per update and a spike is held within 5% */
 export const USER_ADAPTER = { maxFeedAge: FEED_MAX_AGE_SLOTS, maxConfBps: FEED_MAX_CONF_BPS, fundingBpsPerStep: 0n, ewmaAlphaBps: 5000n, ewmaMaxDevBps: 500n } as const;
 
@@ -149,8 +156,10 @@ export function validateLaunch(i: Partial<LaunchInputs>, cfg: Pick<LauncherCfg, 
   if (i.feed?.kind === "pushfeed") {
     // outside these the keeper does not serve the market: nobody would update its price
     if (i.oracleClass === 1) e.push("A user token's market uses the price-only oracle");
-    if (i.maxMoveBps !== undefined && i.maxMoveBps > USER_MAX_MOVE_BPS) e.push(`Max price move must be at most ${Number(USER_MAX_MOVE_BPS) / 100}% per update for this token`);
-    if (i.maxStaleness !== undefined && i.maxStaleness < USER_MIN_STALENESS) e.push("Price max age must be at least 127 seconds for this token");
+    if (i.maxMoveBps !== undefined && i.maxMoveBps > USER_LIMITS.maxMoveBps) e.push(`Max price move must be at most ${Number(USER_LIMITS.maxMoveBps) / 100}% per update for this token`);
+    if (i.maxStaleness !== undefined && i.maxStaleness < USER_LIMITS.staleMin) e.push("Price max age must be at least 127 seconds for this token");
+    if (i.imBps !== undefined && i.imBps < USER_LIMITS.imMinBps) e.push(`Initial margin must be at least ${Number(USER_LIMITS.imMinBps) / 100}% for this token`);
+    if (i.mmBps !== undefined && i.mmBps < USER_LIMITS.mmMinBps) e.push(`Maintenance margin must be at least ${Number(USER_LIMITS.mmMinBps) / 100}% for this token`);
     const cap = i.feed.token?.oiCapUsd;
     if (cap !== undefined && i.maxOi !== undefined && i.initPrice !== undefined && i.maxOi * i.initPrice > BigInt(Math.floor(cap * 1e6)) * 1_000_000n) e.push(`Open interest cap cannot be above $${cap.toLocaleString("en-US")} for this token (its pools are too thin for more)`);
   }
@@ -167,6 +176,8 @@ export interface LaunchSession {
   /** steps already landed (0-based): the flow skips them on resume */
   done: boolean[];
   signatures: string[];
+  /** step 1 was sent and the chain has not yet shown whether it landed; `until` = the block height after which it no longer can (null: not read yet) */
+  unsettled?: { until: number | null };
 }
 export const LAUNCH_STEPS = 2;
 export function newLaunchSession(inputs: LaunchInputs, creator: PublicKey): LaunchSession {

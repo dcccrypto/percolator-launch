@@ -71,6 +71,8 @@ describe("plans of a user token's market", () => {
     expect(validateLaunch({ ...inputs, maxMoveBps: 101n }, cfg).join()).toMatch(/at most 1% per update/);
     expect(validateLaunch({ ...inputs, maxStaleness: 315n }, cfg).join()).toMatch(/at least 127 seconds/);
     expect(validateLaunch({ ...inputs, oracleClass: 1 }, cfg).join()).toMatch(/price-only/);
+    expect(validateLaunch({ ...inputs, imBps: 999n, mmBps: 500n, maxMoveBps: 50n }, cfg).join()).toMatch(/Initial margin must be at least 10%/);
+    expect(validateLaunch({ ...inputs, mmBps: 499n, maxMoveBps: 50n }, cfg).join()).toMatch(/Maintenance margin must be at least 5%/);
     expect(validateLaunch({ ...inputs, maxOi: 218_000_000n }, cfg).join()).toMatch(/cannot be above \$5,000/); // $5,014
     expect(validateLaunch({ ...inputs, maxOi: 217_000_000n }, cfg)).toEqual([]); // $4,991
   });

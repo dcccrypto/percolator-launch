@@ -13,6 +13,8 @@ import { foreignMarketLabel } from "@/lib/engine/lean";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
 import { marketName, type MarketItem } from "@/lib/engine/addons/views/read";
 import { flagWords, shortMint } from "@/lib/feeds/client";
+import { openBlockLine } from "@/lib/engine/addons/views/user-price";
+import { MarketWarnings, MarketNotes, nameWithNotes } from "../addons/UserTokenNotes";
 import { pctOfE6 } from "@/lib/engine/addons/views/funding";
 import { stageLine } from "@/lib/engine/addons/views/enable";
 import type { EnginePosition } from "@/lib/engine/types";
@@ -29,13 +31,13 @@ export const STATUS_TEXT: Record<MarketGroup, string> = { live: "Trading", pendi
 export function statusOf(it: MarketItem): { group: MarketGroup; text: string } {
   const group = marketGroup(it);
   if (group === "pending" && it.trading) return { group, text: "Setting up" };
-  if (group === "live" && it.halted) return { group, text: "Closes only" };
+  if (group === "live" && (it.halted || openBlockLine(it))) return { group, text: "Closes only" };
   return { group, text: STATUS_TEXT[group] };
 }
 
 export const StatusBadge: FC<{ it: MarketItem }> = ({ it }) => {
   const s = statusOf(it);
-  const color = s.group === "live" ? (it.halted ? "var(--warning)" : "var(--long)") : s.group === "pending" ? "var(--text-secondary)" : "var(--text-dim)";
+  const color = s.group === "live" ? (it.halted || openBlockLine(it) ? "var(--warning)" : "var(--long)") : s.group === "pending" ? "var(--text-secondary)" : "var(--text-dim)";
   return (
     <span data-testid="market-status" data-group={s.group} className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.08em]" style={{ color }} title={it.trading ? stageLine(it.trading) : undefined}>
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />{s.text}
@@ -82,6 +84,7 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
       <div className="min-w-0">
         <div className="truncate text-[14px] font-semibold text-[var(--text)]">{name}</div>
         <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.mint ? ` · mint ${shortMint(it.mint)}` : ""}{it.flags?.length ? ` · ${flagWords(it.flags).join(", ")}` : ""}{it.smoothed ? " · smoothed price" : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
+        <MarketWarnings it={it} />
       </div>
       <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}>{price(it.markPrice)}</div>
       {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono} title="Funding per 8 hours; positive = longs pay shorts">{fundingText(it)}</div>}
@@ -213,7 +216,7 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
                 const h = r.health, cell = h ? liqPriceCell(h) : null;
                 return (
                 <tr key={r.key} role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)] max-sm:grid max-sm:grid-cols-3 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-4 max-sm:py-3">
-                  <td role="cell" data-label="Market" className={`${tdCls} ${mobCell}`}>{r.item ? <Link className="hover:text-[var(--accent)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}</td>
+                  <td role="cell" data-label="Market" className={`${tdCls} ${mobCell}`}>{r.item ? <Link className="hover:text-[var(--accent)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}{r.item ? <MarketNotes it={r.item} /> : null}</td>
                   <td role="cell" data-label="Side" className={`${tdCls} ${mobCell}`} style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</td>
                   <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : qty(r.size)}</td>
                   <td role="cell" data-label="Notional" className={`${tdCls} text-right ${mobCell}`} style={mono}>{usd(r.notional)}</td>
@@ -335,7 +338,7 @@ export const LiquidationsTable: FC<{ market?: string | null; portfolio?: string 
 export function useMarketNames(): (address: string) => string {
   const m = useOrderedMarkets();
   return useMemo(() => {
-    const map = new Map((m.items ?? []).map((it) => [it.address.toBase58(), m.nameOf(it)] as const));
+    const map = new Map((m.items ?? []).map((it) => [it.address.toBase58(), nameWithNotes(m.nameOf(it), it)] as const));
     return (a: string) => map.get(a) ?? shortKey(a);
   }, [m]);
 }

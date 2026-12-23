@@ -4,13 +4,15 @@
 import { MarketHeaderRow, MarketRow, useOrderedMarkets } from "../shared";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
+import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 
 export default function LeanHomeMarkets() {
   const m = useOrderedMarkets();
   // markets you can open on now; with none, the paused ones (labelled) rather than an empty list
   const live = m.ordered.filter((it) => marketGroup(it) === "live");
-  const fresh = live.filter((it) => !isMarketStale(it));
-  const held = live.filter((it) => isMarketStale(it) && it.position); // a paused market you hold a position in stays visible (closes work)
+  const closesOnly = (it: (typeof live)[number]) => isMarketStale(it) || !!openBlockLine(it); // no live price, or a mark far from its token's
+  const fresh = live.filter((it) => !closesOnly(it));
+  const held = live.filter((it) => closesOnly(it) && it.position); // a paused market you hold a position in stays visible (closes work)
   const top = (fresh.length > 0 ? [...held, ...fresh] : live).slice(0, 6);
   return (
     <div data-testid="lean-home-markets" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]">

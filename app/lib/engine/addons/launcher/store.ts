@@ -39,7 +39,7 @@ export function saveLaunch(store: LaunchStore, cfg: PublicKey, s: LaunchSession)
   const i = s.inputs, key = entryKey(cfg, s.creator, s.record.publicKey);
   const entry = {
     v: 2, creator: s.creator.toBase58(), record: s.record.publicKey.toBase58(), market: s.market.publicKey.toBase58(), oracleCfg: s.adapter.publicKey.toBase58(),
-    done: s.done, signatures: s.signatures,
+    done: s.done, signatures: s.signatures, unsettled: s.unsettled,
     secrets: { record: s.done[0] ? null : b58s(s.record), market: s.done[0] ? null : b58s(s.market), oracleCfg: s.done[1] ? null : b58s(s.adapter) },
     inputs: {
       feed: { label: i.feed.label, symbol: i.feed.symbol, feed: i.feed.feed.toBase58(), feedType: i.feed.feedType, feedId: i.feed.feedId.toString("hex"), shard: i.feed.shard, kind: i.feed.kind, token: i.feed.token },
@@ -78,6 +78,7 @@ export function loadLaunches(store: LaunchStore, cfg: PublicKey, wallet: PublicK
       s.record = sec.record ? kp(sec.record) : addressOnly(e.record); s.market = sec.market ? kp(sec.market) : addressOnly(e.market);
       s.adapter = sec.oracleCfg ? kp(sec.oracleCfg) : addressOnly(e.oracleCfg);
       s.done = e.done; s.signatures = e.signatures;
+      if (e.unsettled) s.unsettled = { until: e.unsettled.until ?? null };
       out.push(s);
     } catch { /* corrupt entry: ignore */ }
   }
@@ -101,6 +102,7 @@ export async function reconcileLaunch(conn: Connection, s: LaunchSession, launch
   if (info && info.owner.equals(launcher)) { try { rec = companions.launcher.parseMarketRecord(Buffer.from(info.data)); } catch { rec = null; } }
   const ok = !!rec && rec.market.equals(s.market.publicKey) && rec.creator.equals(s.creator);
   s.done[0] = s.done[0] || ok;
+  if (s.done[0]) delete s.unsettled;
   let second = ok && rec!.verified !== 0;
   if (push) {
     second = false;
@@ -109,4 +111,19 @@ export async function reconcileLaunch(conn: Connection, s: LaunchSession, launch
     }
   }
   s.done[1] = s.done[1] || second;
+}
+
+/**
+ * Where a sent but unconfirmed step 1 stands. "gone" only when the chain is past the last block that could include it AND the record is still not there (the
+ * height is read first, so a landing at or below it is visible to the read after it).
+ */
+export async function settleLaunch(conn: Connection, s: LaunchSession, launcher: PublicKey, adapterProgram?: PublicKey): Promise<"landed" | "gone" | "unknown"> {
+  if (!s.unsettled) return s.done[0] ? "landed" : "gone";
+  // a blockhash read now expires no earlier than the one the transaction was signed with
+  const until = s.unsettled.until ?? (await conn.getLatestBlockhash("confirmed")).lastValidBlockHeight;
+  s.unsettled = { until };
+  const height = await conn.getBlockHeight("finalized");
+  await reconcileLaunch(conn, s, launcher, "confirmed", adapterProgram);
+  if (s.done[0]) return "landed";
+  return height > until ? "gone" : "unknown";
 }

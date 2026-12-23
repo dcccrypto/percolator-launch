@@ -17,6 +17,7 @@ import { reviewFor } from "@/lib/engine/addons/review-status";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { useOrderedMarkets } from "../shared";
+import { MarketNotes } from "../../addons/UserTokenNotes";
 import { ActionStatus, ConnectPrompt, DeploymentGate, Notice, PageShell, Panel, Stat, StatGrid, inputCls, price, shortKey, usd } from "../ui";
 
 const STATE_TEXT = { "not-passed": "security review not passed", "passed-with-notes": "reviewed, fixes pending recheck", "beta-accepted": "reviewed, not a plain pass, accepted for the beta", passed: "security review passed", "no-custom-program": "no program of ours" } as const;
@@ -103,7 +104,7 @@ export default function LeanEarn() {
           {valid === undefined ? <p className="text-[13px] text-[var(--text-secondary)]">That is not a market address.</p>
             : it ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div><div data-testid="lean-earn-market-name" className="text-[15px] text-[var(--text)]">{m.nameOf(it)}</div><div className="text-[12px] text-[var(--text-dim)]">Mark <span data-testid="lean-earn-market-mark" className="tabular-nums">{price(it.markPrice)}</span></div></div>
+                <div><div data-testid="lean-earn-market-name" className="text-[15px] text-[var(--text)]">{m.nameOf(it)}</div><div className="text-[12px] text-[var(--text-dim)]">Mark <span data-testid="lean-earn-market-mark" className="tabular-nums">{price(it.markPrice)}</span></div><MarketNotes it={it} /></div>
                 <div className="flex gap-2"><ButtonLink href={`/trade/${valid}`} size="sm">Trade</ButtonLink><ButtonLink href="/earn" size="sm">All liquidity products</ButtonLink></div>
               </div>
             ) : it === null ? <p className="text-[13px] text-[var(--text-secondary)]">Market {shortKey(valid!)} is not on this deployment.</p>

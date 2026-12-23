@@ -178,3 +178,47 @@ describe("finishing a user token's launch", () => {
     h.unmount();
   });
 });
+
+describe("a launch that may still land", () => {
+  it("Launch is off and the page says what to do, without claiming the market exists", async () => {
+    Object.assign(L, { unsettled: true, pending: { inputs: { feed: { kind: "pushfeed" } } }, error: "Confirmation timeout: may still land." });
+    try {
+      const r = await panel();
+      chain = { price: 23_410_000n, posts: 2 };
+      fireEvent.click(r.getByTestId(`token-pick-${good}`));
+      await tick(2_100);
+      expect(submit(r).disabled).toBe(true);
+      expect(r.getByTestId("launcher-resume")).toBeTruthy();
+      expect(r.getByTestId("launcher-unsettled").textContent).toMatch(/not known yet/);
+      expect(r.getByTestId("launcher-error").textContent).not.toMatch(/The market exists/);
+    } finally { Object.assign(L, { unsettled: false, pending: null, error: null }); }
+  });
+});
+
+describe("what the token service says", () => {
+  const off = async () => new Response(JSON.stringify({ error: "not available on this deployment", off: true }), { status: 503 });
+  it("a search that answers off shows its text and a retry that asks again", async () => {
+    api.mockImplementationOnce(off);
+    const r = await panel();
+    expect(r.getByTestId("token-search-error").textContent).toContain("not available on this deployment");
+    fireEvent.click(r.getByTestId("token-search-error").querySelector("button")!);
+    await tick(400);
+    expect(r.getByTestId("token-results")).toBeTruthy();
+  });
+  it.each<[number, object, string]>([
+    [503, { error: "The list of price feeds is still loading. Try again in a few seconds." }, "still loading"],
+    [503, { error: "Starting price feeds is not working right now. Try again in 10 minutes." }, "not working right now"],
+    [503, { error: "This token cannot be checked right now." }, "cannot be checked right now"],
+    [429, { error: "You can start 5 price feeds an hour. Try again later.", retryAfterSec: 90 }, "You can start 5 price feeds an hour. Try again later. Try again in 90 seconds."],
+  ])("a feed request answered %s (%j) shows the server's words and a retry", async (status, body, words) => {
+    const r = await panel();
+    chain = { price: 23_410_000n, posts: 2 };
+    api.mockImplementationOnce(async () => new Response(JSON.stringify(body), { status }));
+    fireEvent.click(r.getByTestId(`token-pick-${good}`));
+    await tick(100);
+    expect(r.getByTestId("launcher-token-problem").textContent).toContain(words);
+    fireEvent.click(r.getByTestId("launcher-token-retry"));
+    await tick(100);
+    expect(r.getByTestId("launcher-token-steps").getAttribute("data-phase")).toBe("live");
+  });
+});

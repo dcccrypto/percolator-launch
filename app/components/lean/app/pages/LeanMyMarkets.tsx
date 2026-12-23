@@ -9,6 +9,7 @@ import { stageLine, LP_DEPOSIT_PAUSED, LP_DEPOSIT_PAUSED_LINE } from "@/lib/engi
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { closedMarketsOf, feedUnchecked, listIncomplete, holdsLiquidity, type ClosedMarket, type MarketItem } from "@/lib/engine/addons/views/read";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
+import { MarketNotes } from "../../addons/UserTokenNotes";
 import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -50,6 +51,7 @@ function MyMarketCard({ it, name, busy, wallet, onEnable, w }: { it: MarketItem;
           <ButtonLink href={`/analytics/${id}`} size="sm"><span data-testid={`lean-my-market-analytics-${id}`}>Analytics</span></ButtonLink>
         </div>
       </div>
+      <MarketNotes it={it} />
       <div className="mt-3">
         <StatGrid cols={4}>
           <Stat label="Mark" value={price(it.markPrice)} testid={`lean-my-market-mark-${id}`} />
