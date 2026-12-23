@@ -31,6 +31,10 @@ function step(chain: Chain, program: PublicKey, ix: Ix) {
   const need = (ok: boolean, code: number) => { if (!ok) throw refusal(program, code); };
   const u = (b: Buffer, at: number) => b.readBigUInt64LE(at);
   if (ix.programId.equals(SystemProgram.programId)) { if (acct(1)) throw refusal(ix.programId, 0); chain.put(key(1), TOKEN_PROGRAM_ID, Buffer.alloc(165)); return; } // createAccount
+  if (ix.programId.equals(TOKEN_PROGRAM_ID) && ix.data[0] === 3) { // Transfer: the balance is looked at first, also when both accounts are the same
+    const from = acct(0)?.data, n = u(ix.data, 1); if (!from || u(from, 64) < n) throw refusal(TOKEN_PROGRAM_ID, 1);
+    from.writeBigUInt64LE(u(from, 64) - n, 64); const to = acct(1)!.data; to.writeBigUInt64LE(u(to, 64) + n, 64); return;
+  }
   if (ix.programId.equals(TOKEN_PROGRAM_ID)) { if (ix.data[0] === 18) chain.put(key(0), TOKEN_PROGRAM_ID, tokenAcct(key(1), new PublicKey(ix.data.subarray(1, 33)), 0n)); return; } // InitializeAccount3
   if (!ix.programId.equals(program)) { // "create the token account if it is missing": refused when it is there and belongs to somebody else
     if (ix.data[0] === 1) { const a = acct(1); if (!a || a.owner.equals(SystemProgram.programId)) chain.put(key(1), TOKEN_PROGRAM_ID, tokenAcct(key(3), key(2), 0n)); else if (!key(2).equals(new PublicKey(a.data.subarray(32, 64)))) throw refusal(ix.programId, 0); }

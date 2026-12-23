@@ -113,6 +113,22 @@ describe("a batch that someone else settled", () => {
     const x = settledWorld(user, { cash: 120_000n }), y = await look(x.w), z = wallet(x.w);
     await expect(earnCollectFlow({ ...z.d, sender: (async () => { throw refusal(x.w.program, 1009); }) as never }, y.v, y.row)).rejects.toThrow(VALUE_MOVED);
   });
+  it("today's programs ignore the minimum: the transaction itself fails when less comes in, also into a missing or a new account; with the upgraded ones nothing is added", async () => {
+    for (const rules of ["leg-v1", "portfolio-v1"] as const) for (const acct of ["there", "missing", "given away"] as const) {
+      vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", rules);
+      const { w, cash } = settledWorld(user, { cash: 120_000n }), mine = ata(w.quote, user), { v, row } = await look(w), { d, sent } = wallet(w), own = acct === "there" ? 777n : 0n;
+      if (acct === "there") w.chain.patch(mine, (b) => u64(b, 64, own)); else if (acct === "missing") w.chain.accts.delete(mine.toBase58()); else w.chain.put(mine, TOKEN_PROGRAM_ID, tokenAcct(w.quote, k(), 0n));
+      const send = (d as unknown as { sender: (a: { plan: Plan }) => Promise<string> }).sender, last = (p: Plan) => { const i = p.instructions[p.instructions.length - 1]!; return i.programId.equals(TOKEN_PROGRAM_ID) && i.data[0] === 3 ? i : null; };
+      // the money shrinks between the app's last look and the landing; the program of today would pay what is there
+      let plan: Plan | null = null; (d as unknown as { sender: unknown }).sender = async (a: { plan: Plan }) => { plan = a.plan; w.chain.patch(cash, (b) => u64(b, 64, 100_000n)); return send(a); };
+      if (rules === "leg-v1") {
+        await expect(earnCollectFlow(d, v, row, { takeLess: true })).rejects.toThrow(VALUE_MOVED);
+        const i = last(plan!)!; expect([i.keys[0]!.pubkey.equals(i.keys[1]!.pubkey), i.data.readBigUInt64LE(1)]).toEqual([true, own + (row.estimate * 99n) / 100n]);
+        const paidTo = plan!.instructions[plan!.instructions.length - 2]!.keys.some((x) => x.pubkey.equals(i.keys[0]!.pubkey)); expect(paidTo).toBe(true);
+      } else { await earnCollectFlow(d, v, row, { takeLess: true }).catch(() => {}); expect(last(plan!)).toBeNull(); }
+      expect(sent.length <= 1).toBe(true);
+    }
+  });
   it("the money sits in more accounts than fit: it is brought together first, then collected", async () => {
     const { w } = settledWorld(user, { strays: [30_000n, 30_000n, 30_000n, 30_000n] }), { v, row } = await look(w), { d, sent } = wallet(w);
     await expect(earnCollectFlow(d, v, row)).rejects.toThrow(SWEPT_FIRST);
@@ -258,6 +274,9 @@ describe("other owners who never come back", () => {
     (x.d as unknown as { sender: unknown }).sender = async (a: { plan: Plan }) => { if (ops(o.w, a.plan).includes(7) && no++ === 0) throw refusal(o.w.program, 1115); return send(a); };
     await expect(earnCloseBatchFlow(x.d, (await look(o.w)).v)).rejects.toThrow(PLACED); expect(ops(o.w, x.sent[0])).toEqual([11, 11, 11]);
     await earnCloseBatchFlow(x.d, (await look(o.w)).v); expect(ops(o.w, x.sent[1])).toEqual([4, 4, 4, 7]);
+    // a refusal that placing cannot cure is shown as it is
+    const g = make(), h = wallet(g.w); (h.d as unknown as { sender: unknown }).sender = async () => { throw refusal(g.w.program, 1012); };
+    await expect(earnCloseBatchFlow(h.d, (await look(g.w)).v)).rejects.toThrow(/1012|open trades|refused|earn/i); expect(h.sent).toHaveLength(0);
     // the wallet's own no is not a reason to ask for another signature
     const q = make(), y = wallet(q.w); (y.d as unknown as { sender: unknown }).sender = async () => { throw new Error("User rejected the request."); };
     await expect(earnCloseBatchFlow(y.d, (await look(q.w)).v)).rejects.toThrow(/rejected/); expect(y.sent).toHaveLength(0);

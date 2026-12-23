@@ -3,6 +3,7 @@
  * The checks the program would also make (window, readiness, balance) are made first, in plain words, so that a refused press sends nothing.
  */
 import { Keypair, Transaction, type PublicKey } from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID, createTransferInstruction } from "@solana/spl-token";
 import { companions, depositRefusal, exitRefusal, minSharesNow, type EarnPlan } from "@percolator/lean";
 
 /** an exit ticket account (128 B, owned by the earn program) */
@@ -15,6 +16,7 @@ import {
   EarnClass, earnCtx, earnPins, earnProgram, asPlan, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planCollectSettled, planSweep, planCloseBatch, planMaterialize, readUnplacedTickets, planPayOwners, planSettleQueue, readOpenTickets, slotsToText,
   gateDeposits, type TicketRow, type TrancheView,
 } from "./tranche";
+import { coreRules } from "../../core-rules";
 import { rentFor } from "../../rent";
 import { MAX_TX_BYTES } from "../views/enable";
 
@@ -72,8 +74,10 @@ export const PAID_FIRST = "Withdrawals from the last batch were paid to their ow
 export const SWEPT_FOR_OWNERS = "The money of the last batch was brought together. Press Start withdrawal batch again.";
 export const PAID_SOME = "Withdrawals in this batch were paid to their owners. Press Close batch again.";
 export const PLACED = "The withdrawals in this batch were prepared. Press Close batch again.";
-/** the program said no to a transaction before it was sent (it was tried without sending): its own codes, or a signature it wants from somebody else. Not: the wallet's no, or a node that does not answer */
-const programSaidNo = (e: unknown): boolean => e instanceof EngineRefusal || /MissingRequiredSignature|missing required signature for instruction/.test(e instanceof Error ? e.message : String(e));
+/** what the program answers when the payments do not leave the batch closable, or a payment wants its owner's signature: the split came out differently than worked out here */
+const FORFEIT_OPEN = 1115, EXIT_TOO_SMALL = 1016;
+const splitRefused = (e: unknown): boolean =>
+  (e instanceof EngineRefusal && (e.code === FORFEIT_OPEN || e.code === EXIT_TOO_SMALL)) || /MissingRequiredSignature|missing required signature for instruction/.test(e instanceof Error ? `${e.message} ${String((e.cause as Error | undefined)?.message ?? "")}` : String(e));
 /** Start or Close would pay the owners in the last batch, and one of them is the user: that is theirs to decide first */
 export const ownFirst = (v: TrancheView, u: { tickets: TicketRow[] } | null): boolean =>
   (v.launch.payFirst || v.overdue === "pay") && !!u && u.tickets.some((t) => t.launched && t.status.kind !== "next-batch");
@@ -132,7 +136,23 @@ export const NOT_ARRIVED = "The money for this withdrawal has not arrived yet. N
 export const LESS_ARRIVED = "Less money than you are owed is here. Nothing was sent. Look at the amount and choose again.";
 export const SWEPT_FIRST = "The money for this batch was collected from several accounts. Press Collect again to receive it.";
 export const NOT_SEEN_PAID = "The payment cannot be seen yet. If the withdrawal is still in the list in a few seconds, nothing was paid: press Collect again.";
-const BELOW_MINIMUM = 1009;
+const BELOW_MINIMUM = 1009, NOT_ENOUGH_TOKENS = 1;
+/**
+ * The programs that run today ignore the minimum. There the transaction ends with a transfer from the user's USDC account to itself of what was in it before plus the
+ * minimum: it moves nothing, and the token program refuses it, and with it everything before, when less came in.
+ */
+async function holdMinimum(d: AddonFlowDeps, plan: EarnPlan, to: PayInto["quote"], minOut: bigint): Promise<EarnPlan> {
+  if (minOut <= 0n || coreRules() !== "leg-v1") return plan;
+  const made = to.make === "fresh", key = made ? plan.signers[plan.signers.length - 1]!.publicKey : to.ata;
+  const a = made ? null : await d.ctx.conn.getAccountInfo(key, "confirmed"), had = a?.data.length === 165 ? Buffer.from(a.data).readBigUInt64LE(64) : 0n;
+  return { ...plan, instructions: [...plan.instructions, createTransferInstruction(key, key, d.wallet.publicKey, had + minOut)] };
+}
+/** less than the minimum came in: said by the Earn program, or by the transfer above */
+const tooLittle = (d: AddonFlowDeps, e: unknown): boolean => {
+  if (!(e instanceof EngineRefusal)) return false;
+  const by = failingProgramOf(e);
+  return (e.code === BELOW_MINIMUM && (by === null || by === earnProgram(d.ctx).toBase58())) || (e.code === NOT_ENOUGH_TOKENS && by === TOKEN_PROGRAM_ID.toBase58() && coreRules() === "leg-v1");
+};
 /** the least a collect accepts: 1 % under what the screen showed, and never nothing when it showed something */
 const atLeast = (shown: bigint) => (shown > 0n && shown < 100n ? 1n : (shown * 99n) / 100n);
 /** how many of a settled batch's money accounts one collect sweeps, and how many a transaction that only sweeps */
@@ -173,30 +193,28 @@ export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: T
     if (row.estimate > 0n && !s.full && !a.takeLess) throw new Error(LESS_ARRIVED);
     const minOut = atLeast(row0.estimate);
     if (row.estimate < minOut) throw new Error(VALUE_MOVED);
-    const plan = () => planCollectSettled(c, { owner: user, ticket: row, settled: cash, minOut, ...to });
-    if (cash.strays.length > SWEEP_WITH_COLLECT || (cash.strays.length > 0 && !fits(user, plan()))) {
+    const plan = () => holdMinimum(d, planCollectSettled(c, { owner: user, ticket: row, settled: cash, minOut, ...to }), to.into.quote, minOut);
+    if (cash.strays.length > SWEEP_WITH_COLLECT || (cash.strays.length > 0 && !fits(user, await plan()))) {
       await runPlan(d, "Bringing the batch's money together…", async () => asPlan("earn sweep", planSweep(c, cash.strays.slice(0, SWEEP_PER_TX))));
       throw new Error(SWEPT_FIRST);
     }
     try {
-      const { signature } = await runPlan(d, label, async () => asPlan("earn collect", plan()));
+      const { signature } = await runPlan(d, label, async () => asPlan("earn collect", await plan()));
       return await paid(signature);
     } catch (e) {
-      if (e instanceof EngineRefusal && e.code === BELOW_MINIMUM) throw new Error(VALUE_MOVED);
+      if (tooLittle(d, e)) throw new Error(VALUE_MOVED);
       throw e;
     }
   }
   if (row.estimate === 0n && !row.closableEmpty) throw new Error("This is worth $0.00 now and cannot be closed yet.");
-  // said before signing too: the programs that run today ignore the minimum
+  // said before signing too
   if (row.estimate < atLeast(row0.estimate) || (row.closableEmpty && !row0.closableEmpty)) throw new Error(VALUE_MOVED);
   const minOut = atLeast(row0.estimate);
   try {
-    const { signature } = await runPlan(d, label, async () => asPlan("earn collect", planCompleteExit(c, { owner: user, ticket: row, minOut: minOut > 0n ? minOut : undefined, ...to })));
+    const { signature } = await runPlan(d, label, async () => asPlan("earn collect", await holdMinimum(d, planCompleteExit(c, { owner: user, ticket: row, minOut: minOut > 0n ? minOut : undefined, ...to }), to.into.quote, minOut)));
     return await paid(signature);
   } catch (e) {
-    if (!(e instanceof EngineRefusal)) throw e;
-    const by = failingProgramOf(e);
-    if (e.code === BELOW_MINIMUM && (by === null || by === earnProgram(d.ctx).toBase58())) throw new Error(VALUE_MOVED);
+    if (tooLittle(d, e)) throw new Error(VALUE_MOVED);
     throw e;
   }
 }
@@ -216,8 +234,8 @@ export async function earnCloseBatchFlow(d: AddonFlowDeps, v0: TrancheView) {
       const { signature } = await runPlan(d, "Paying the owners in this batch…", async () => asPlan("earn pay owners", end ? whole : pay.plan));
       if (end) return { signature };
     } catch (e) {
-      // somebody else paid one of them meanwhile, or the split came out differently: place some of them, so that the next press has nothing to work out
-      const loose = programSaidNo(e) ? await readUnplacedTickets(d.ctx.conn, earnProgram(d.ctx), v) : [];
+      // place some of them, so that the next press has nothing to work out
+      const loose = splitRefused(e) ? await readUnplacedTickets(d.ctx.conn, earnProgram(d.ctx), v) : [];
       if (!loose.length) throw e;
       const remade = loose.some((t) => t.back?.make === "fresh"), some = loose.slice(0, remade ? 2 : MOVE_PER_TX), shareRent = remade ? await rentFor(d.ctx.conn, 165) : undefined;
       await runPlan(d, "Preparing the withdrawals in this batch…", async () => asPlan("earn move withdrawals", planMaterialize(c, { payer: d.wallet.publicKey, tickets: some, shareRent })));
