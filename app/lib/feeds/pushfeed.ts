@@ -11,7 +11,6 @@ import { expandUserPolicy, FEED_LOG_SEED, MEMO_PROGRAM, memoText, type FeedEvent
 
 export const FEED_SIZE = 512;
 const ROOT_SEED = Buffer.from("pfrt");
-const MAGIC_PFDA = Buffer.from("PFDA");
 
 /** JCS (RFC 8785) for the JSON subset a policy uses; byte for byte what the pusher hashes. */
 export function jcs(v: unknown): string {
@@ -27,11 +26,11 @@ export const policyHash = (e: FeedEvent): Buffer => createHash("sha256").update(
 export const deriveRoot = (prog: PublicKey): PublicKey => PublicKey.findProgramAddressSync([ROOT_SEED], prog)[0];
 export const deriveFeedLog = (prog: PublicKey, set: PublicKey): PublicKey => PublicKey.findProgramAddressSync([Buffer.from(FEED_LOG_SEED), set.toBuffer()], prog)[0];
 
-export interface FeedRecord { publishSlot: bigint; unitExp: number; set: PublicKey; policyHash: Buffer }
+export interface FeedRecord { publishSlot: bigint; unitExp: number; set: PublicKey; /** hex. Text, not bytes: web3.js may hand out the npm Buffer, and its equals() throws on a Node one */ policyHash: string }
 /** null = not an initialised PushFeed feed. The caller checks the account OWNER. */
 export function parseFeed(b: Buffer): FeedRecord | null {
-  if (b.length !== FEED_SIZE || !b.subarray(32, 36).equals(MAGIC_PFDA)) return null;
-  return { publishSlot: b.readBigUInt64LE(24), unitExp: b.readInt8(38), set: new PublicKey(b.subarray(40, 72)), policyHash: Buffer.from(b.subarray(72, 104)) };
+  if (b.length !== FEED_SIZE || b.toString("latin1", 32, 36) !== "PFDA") return null;
+  return { publishSlot: b.readBigUInt64LE(24), unitExp: b.readInt8(38), set: new PublicKey(b.subarray(40, 72)), policyHash: b.toString("hex", 72, 104) };
 }
 
 const memoIx = (text: string): TransactionInstruction => new TransactionInstruction({ programId: new PublicKey(MEMO_PROGRAM), keys: [], data: Buffer.from(text, "utf8") });

@@ -21,7 +21,7 @@ export interface LogFeed { event: FeedEvent; createdAt: number }
 export interface Ids { program: PublicKey; set: PublicKey }
 type Conn = Pick<Connection, "getSignaturesForAddress" | "getMultipleAccountsInfo">;
 
-interface State { at: number; cursor?: string; pending: Map<string, LogFeed & { hash: Buffer }>; feeds: Map<string, LogFeed & { hash: Buffer }>; inflight?: Promise<void> }
+interface State { at: number; cursor?: string; pending: Map<string, LogFeed & { hash: string }>; feeds: Map<string, LogFeed & { hash: string }>; inflight?: Promise<void> }
 const states = new Map<string, State>();
 export function resetFeedLog(): void { states.clear(); }
 const stateOf = (ids: Ids): State => {
@@ -48,8 +48,8 @@ async function refresh(conn: Conn, ids: Ids, s: State, now: number): Promise<voi
     if (sig.err) continue;
     for (const e of feedEventsInMemo(sig.memo)) {
       if (e.op !== "feed") continue;
-      const hash = policyHash(e), key = `${e.f}:${hash.toString("hex")}`;
-      if (s.feeds.get(e.f)?.hash.equals(hash) || s.pending.has(key)) continue;
+      const hash = policyHash(e).toString("hex"), key = `${e.f}:${hash}`;
+      if (s.feeds.get(e.f)?.hash === hash || s.pending.has(key)) continue;
       s.pending.set(key, { event: e, createdAt: at, hash });
       if (s.pending.size > PENDING_MAX) s.pending.delete(s.pending.keys().next().value!);
     }
@@ -62,9 +62,9 @@ async function refresh(conn: Conn, ids: Ids, s: State, now: number): Promise<voi
     const infos = await conn.getMultipleAccountsInfo(chunk.map((k) => new PublicKey(k)), "confirmed");
     chunk.forEach((k, j) => { const a = infos[j]; seen.set(k, a && a.owner.equals(ids.program) ? parseFeed(a.data) : null); });
   }
-  const matches = (p: LogFeed & { hash: Buffer }) => {
+  const matches = (p: LogFeed & { hash: string }) => {
     const f = seen.get(p.event.f);
-    return !!f && f.set.equals(ids.set) && f.unitExp === p.event.u && f.policyHash.equals(p.hash);
+    return !!f && f.set.equals(ids.set) && f.unitExp === p.event.u && f.policyHash === p.hash;
   };
   for (const [k, p] of s.feeds) if (seen.has(k) && !matches(p)) s.feeds.delete(k);
   for (const [k, p] of s.pending) {
@@ -85,5 +85,5 @@ export async function readFeedLog(conn: Conn, ids: Ids, maxAgeMs = LOG_TTL_MS, n
 }
 /** a feed this instance just created: listed at once, before the RPC indexes its signature */
 export function rememberFeed(ids: Ids, event: FeedEvent, createdAt: number): void {
-  stateOf(ids).feeds.set(event.f, { event, createdAt, hash: policyHash(event) });
+  stateOf(ids).feeds.set(event.f, { event, createdAt, hash: policyHash(event).toString("hex") });
 }

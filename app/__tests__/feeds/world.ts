@@ -1,5 +1,6 @@
 /** A fake outside world for the feed tests: Jupiter, DexScreener, a mainnet RPC (accounts) and a devnet chain that applies the registrar's transactions. */
 import { Keypair, PublicKey, SystemProgram, Transaction, type Connection, type Signer } from "@solana/web3.js";
+import { Buffer as NpmBuffer } from "buffer/";
 import { MEMO_PROGRAM, QUOTES, SOL_MINT, type QuoteCode } from "@/lib/feeds/user-policy";
 import { FEED_SIZE } from "@/lib/feeds/pushfeed";
 import { POOL_PROGRAMS } from "@/lib/feeds/collect";
@@ -79,10 +80,13 @@ export class Chain {
   now = () => NOW;
   fail: Error | null = null;
 
+  /** as in the bundled server: account data is the npm Buffer, whose equals() throws on a Node one */
+  private read = (k: PublicKey) => { const a = this.accounts.get(k.toBase58()); return a ? { ...a, data: NpmBuffer.from(a.data) } : null; };
+
   conn = {
     getGenesisHash: async () => "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
-    getAccountInfo: async (k: PublicKey) => this.accounts.get(k.toBase58()) ?? null,
-    getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => this.accounts.get(k.toBase58()) ?? null),
+    getAccountInfo: async (k: PublicKey) => this.read(k),
+    getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(this.read),
     getMinimumBalanceForRentExemption: async () => 4_454_400,
     getSlot: async () => this.slot,
     getSignaturesForAddress: async (address: PublicKey, o: { limit: number; before?: string; until?: string }) => {
