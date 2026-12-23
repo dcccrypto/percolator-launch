@@ -38,13 +38,14 @@ export class World {
     this.accounts.set(mint, { owner: TOKEN_PROGRAM, data: mintData(t.decimals ?? 6, t.mintable, t.freezable) });
     const pools = (t.pools ?? [{ liq: 150_000 }, { dex: "md", quote: "USDC" as const, liq: 50_000 }]).map((p) => {
       const address = p.address ?? key(), dex = p.dex ?? "wp", quote = p.quote ?? "SOL", q = QUOTES[quote].mint;
-      const liq = p.liq ?? 150_000, quoteAmount = (p.quoteUsd ?? liq / 2) / (quote === "SOL" ? 100 : 1), usd = p.price ?? price ?? 0.01;
+      const quoteUsd = quote === "SOL" ? 100 : 1; // a USDC or USDT pair is quoted in dollars
+      const liq = p.liq ?? 150_000, quoteAmount = (p.quoteUsd ?? liq / 2) / quoteUsd, usd = p.price ?? price ?? 0.01;
       const account = p.account === undefined ? { owner: programOf(dex), data: poolData(dex, mint, q) } : p.account;
       if (account) this.accounts.set(address, account);
       const list = this.pairs.get(mint) ?? [];
       // flipped: the pair lists SOL/USDC as base and the token as quote
       list.push({ pairAddress: address, pairCreatedAt: NOW - (p.ageH ?? 1000) * HOUR, baseToken: { address: p.flipped ? q : mint }, quoteToken: { address: p.flipped ? mint : q },
-        priceUsd: String(p.flipped ? 100 : usd), priceNative: String(p.flipped ? 100 / usd : usd / 100), liquidity: { usd: liq, base: p.flipped ? quoteAmount : 1, quote: p.flipped ? 1 : quoteAmount } });
+        priceUsd: String(p.flipped ? quoteUsd : usd), priceNative: String(p.flipped ? quoteUsd / usd : usd / quoteUsd), liquidity: { usd: liq, base: p.flipped ? quoteAmount : 1, quote: p.flipped ? 1 : quoteAmount } });
       this.pairs.set(mint, list);
       return address;
     });
@@ -68,6 +69,7 @@ export class World {
   };
 }
 
+const refused = (why: string) => Object.assign(new Error(why), { name: "ServerSignatureExecutionError" });
 /** devnet: applies createAccount/InitFeed/memo like the programs would, and serves the log */
 export class Chain {
   program = Keypair.generate().publicKey;
@@ -115,6 +117,15 @@ export class Chain {
   send = async (_c: Connection, tx: Transaction, signers: Signer[]): Promise<string> => {
     await new Promise((r) => setTimeout(r, 1)); // lets concurrent requests interleave
     if (this.fail) throw this.fail;
+    // the System program allocates an address once: checked before anything is applied, a transaction is all or nothing. Lamports alone do not stop it
+    const allocated = tx.instructions.filter((ix) => ix.programId.equals(SystemProgram.programId) && ix.data.readUInt32LE(0) === 9);
+    for (const ix of allocated) {
+      const base = new PublicKey(ix.data.subarray(4, 36)), n = ix.data.readUInt32LE(36);
+      const at = await PublicKey.createWithSeed(base, ix.data.toString("utf8", 44, 44 + n), SystemProgram.programId);
+      if (!at.equals(ix.keys[0]!.pubkey) || !base.equals(ix.keys[1]!.pubkey) || !signers.some((s) => s.publicKey.equals(base))) throw refused("wrong address or signer");
+      if (this.accounts.get(at.toBase58())?.data.length) throw refused("already in use");
+    }
+    for (const ix of allocated) { const at = ix.keys[0]!.pubkey.toBase58(); this.accounts.set(at, { owner: SystemProgram.programId, data: Buffer.alloc(1), lamports: this.accounts.get(at)?.lamports ?? 0 }); }
     this.sent.push({ tx, signers });
     let memo = "", logAddress = "";
     for (const ix of tx.instructions) {

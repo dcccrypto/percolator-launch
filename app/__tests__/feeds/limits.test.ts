@@ -1,0 +1,204 @@
+// @vitest-environment node
+/** The limits hold for all server instances together and do not depend on what an RPC node remembers of the past: they are counted from accounts. */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Keypair } from "@solana/web3.js";
+import * as pushfeed from "@/lib/feeds/pushfeed";
+import { RULES, type RuleConfig } from "@/lib/feeds/rules";
+import { Chain, HOUR, NOW, World } from "./world";
+
+type Registrar = typeof import("@/lib/feeds/registrar");
+type Log = typeof import("@/lib/feeds/feed-log");
+type Collect = typeof import("@/lib/feeds/collect");
+interface Instance extends Registrar { log: Log; collect: Collect }
+let w: World, c: Chain, t = NOW, one: Instance;
+/** one more server: its own copy of every module, so nothing is shared but the chain */
+const instance = async (): Promise<Instance> => {
+  vi.resetModules();
+  const [log, collect, reg] = [await import("@/lib/feeds/feed-log"), await import("@/lib/feeds/collect"), await import("@/lib/feeds/registrar")];
+  return { ...reg, log, collect };
+};
+beforeEach(async () => { vi.restoreAllMocks(); w = new World(); c = new Chain(); t = NOW; c.now = () => t; one = await instance(); });
+const ids = () => ({ program: c.program, set: c.set });
+let visitor = 0;
+const ask = (i: Instance, mint: string, cfg: RuleConfig, o: Partial<Parameters<Registrar["registerFeed"]>[0]> = {}) =>
+  i.registerFeed({ conn: c.conn, admin: c.admin, ids: ids(), send: c.send, fetch: w.fetch, cfg, now: () => t, ...o }, mint, `ip${visitor++}`);
+const status = async (...a: Parameters<typeof ask>) => (await ask(...a)).status;
+const feedOf = (mint: string) => one.deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58();
+const pushed = (mint: string, slot = c.slot) => c.accounts.get(feedOf(mint))!.data.writeBigUInt64LE(BigInt(slot), 24);
+const list = async (i: Instance) => (await i.log.readFeedLog(c.conn, ids(), 0, t)).map((f) => f.event.m);
+const rules = (o: Partial<RuleConfig>): RuleConfig => ({ ...RULES.devnet, perIpPerHour: 100, ...o });
+/** feeds made in earlier hours, never pushed: asleep */
+const asleep = async (n: number) => { const out: string[] = []; for (let i = 0; i < n; i++) { const { mint } = w.add(); out.push(mint); expect(await status(one, mint, rules({}))).toBe("created"); t += HOUR; } return out; };
+
+describe("several servers at the same moment", () => {
+  it.each([2, 4])("%i servers with a burst each start no more than the hourly limit together", async (n) => {
+    const servers = [one]; while (servers.length < n) servers.push(await instance());
+    const cfg = rules({ globalPerHour: 12 });
+    const res = (await Promise.all(servers.flatMap((s) => Array.from({ length: 12 }, () => status(s, w.add().mint, cfg))))).filter((s) => s === "created");
+    expect(c.sent).toHaveLength(12);
+    expect(res).toHaveLength(12);
+    expect(await status(one, w.add().mint, cfg)).toBe("limited");
+    t += HOUR;
+    expect(await status(one, w.add().mint, cfg)).toBe("created"); // the next hour has its own tickets
+  }, 30_000);
+  it("creations and wakes on 4 servers together cannot pass the capacity", async () => {
+    const old = await asleep(6), servers = [one, await instance(), await instance(), await instance()], cfg = rules({ maxFeeds: 5 });
+    const before = c.sent.length;
+    await Promise.all(servers.flatMap((s, i) => [...[0, 1, 2].map((k) => status(s, old[(i + k) % 6]!, cfg)), status(s, w.add().mint, cfg), status(s, w.add().mint, cfg)]));
+    expect(c.sent.length - before).toBe(5);
+  }, 30_000);
+  it("losing a ticket to another server is not a failure of the chain: the next one is tried", async () => {
+    const two = await instance(), cfg = rules({ globalPerHour: 2 });
+    let stolen = false;
+    const send = async (...a: Parameters<Chain["send"]>) => { if (!stolen) { stolen = true; expect(await status(two, w.add().mint, cfg)).toBe("created"); // with one ticket used, only the other is left for one of us
+      c.accounts.set(pushfeed.deriveTicket(c.admin.publicKey, c.set, t / HOUR, 0).toBase58(), { owner: c.program, data: Buffer.alloc(1), lamports: 1 }); c.accounts.set(pushfeed.deriveTicket(c.admin.publicKey, c.set, t / HOUR, 1).toBase58(), { owner: c.program, data: Buffer.alloc(1), lamports: 1 }); }
+      return c.send(...a); };
+    expect(await ask(one, w.add().mint, cfg, { send })).toMatchObject({ status: "limited" });
+    t += HOUR;
+    expect(await status(one, w.add().mint, cfg)).toBe("created");
+  });
+  it("the same sleeping feed is woken once by two servers", async () => {
+    const [m] = await asleep(1), two = await instance();
+    const res = await Promise.all([status(one, m!, rules({})), status(two, m!, rules({}))]);
+    expect(res.sort()).toEqual(["ready", "woken"]);
+    expect(c.sent).toHaveLength(2);
+  });
+  it("a feed made by another server while this token was being checked takes the last place", async () => {
+    const two = await instance(), cfg = rules({ maxFeeds: 1 }), { mint } = w.add();
+    let open!: () => void; const gate = new Promise<void>((r) => { open = r; });
+    const fetch = (async (u: string, i: RequestInit) => { await gate; return w.fetch(u, i); }) as typeof globalThis.fetch;
+    const slow = ask(one, mint, cfg, { fetch });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await status(two, w.add().mint, cfg)).toBe("created");
+    open();
+    expect(await slow).toMatchObject({ status: "unavailable", error: expect.stringContaining("All 1 price feeds") });
+  });
+  it.each([["place", { maxFeeds: 1 }, "unavailable"], ["ticket", { globalPerHour: 1 }, "limited"]] as const)("a start whose send is still under way holds its %s", async (_n, limit, answer) => {
+    let land!: () => void; const gate = new Promise<void>((r) => { land = r; }), cfg = rules(limit);
+    const send = async (...a: Parameters<Chain["send"]>) => { await gate; return c.send(...a); };
+    const first = ask(one, w.add().mint, cfg, { send });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await status(one, w.add().mint, cfg)).toBe(answer);
+    land();
+    expect((await first).status).toBe("created");
+  });
+});
+
+describe("an RPC node that leaves out a part of the past", () => {
+  const three = async () => { const m = [w.add().mint, w.add().mint, w.add().mint]; for (const x of m) await ask(one, x, rules({})); t += 10 * 60_000; return m; };
+  /** the next answer to getSignaturesForAddress holds only `n` rows, and nothing says so */
+  const short = (n: number, times = 1) => { const read = c.conn.getSignaturesForAddress; let left = times; c.conn.getSignaturesForAddress = (async (...a: Parameters<typeof read>) => { const all = await read(...a); return left-- > 0 ? all.slice(0, n) : all; }) as never; };
+  it.each([0, 1])("a first page of %i rows is not taken for the whole log, and the next good read has every feed", async (rows) => {
+    const m = await three(), fresh = await instance();
+    short(rows);
+    await list(fresh);
+    expect(fresh.log.feedLogComplete(ids())).toBe(false);
+    t += 11_000;
+    expect((await list(fresh)).sort()).toEqual([...m].sort());
+    expect(fresh.log.feedLogComplete(ids())).toBe(true);
+    expect(await status(fresh, m[0]!, rules({}))).toBe("woken");
+  });
+  it("the limits hold on a server whose reads of the log are always short", async () => {
+    const cfg = rules({ globalPerHour: 3 });
+    for (let i = 0; i < 3; i++) expect(await status(one, w.add().mint, cfg)).toBe("created");
+    const fresh = await instance();
+    short(0, Infinity);
+    const refused: string[] = [];
+    for (let i = 0; i < 6; i++) { refused.push(await status(fresh, w.add().mint, cfg)); t += 11_000; }
+    expect(refused.every((s) => s === "limited" || s === "unavailable")).toBe(true);
+    expect(c.sent).toHaveLength(3);
+  });
+  it("wakes the log does not show are counted", async () => {
+    const m = await asleep(3), cfg = rules({ globalPerHour: 2 });
+    for (const x of m.slice(0, 2)) expect(await status(await instance(), x, cfg)).toBe("woken");
+    c.sigs = c.sigs.filter((s) => !s.memo?.includes('"wake"'));
+    expect(await status(await instance(), m[2]!, cfg)).toBe("limited");
+  });
+  it("one read of the accounts that lacks a feed does not lose it", async () => {
+    const m = await three(), fresh = await instance(), scan = c.conn.getProgramAccounts;
+    t += HOUR;
+    c.conn.getProgramAccounts = (async (...a: Parameters<typeof scan>) => ((await scan(...a)) as unknown[]).slice(1)) as never;
+    await list(fresh);
+    c.conn.getProgramAccounts = scan;
+    for (let i = 0; i < 7; i++) { t += 11_000; await list(fresh); }
+    expect((await list(fresh)).sort()).toEqual([...m].sort());
+  });
+  it("a feed no memo ever explains does not hold the list back for good, and the log is not read again and again for it", async () => {
+    const m = await three(), odd = Keypair.generate().publicKey.toBase58(), copy = Buffer.from(c.accounts.get(feedOf(m[0]!))!.data);
+    copy.fill(9, 72, 104); c.accounts.set(odd, { owner: c.program, data: copy, lamports: 1 });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fresh = await instance(), read = vi.spyOn(c.conn, "getSignaturesForAddress");
+    for (let i = 0; i <= fresh.log.REREADS; i++) { await list(fresh); t += 11_000; }
+    expect(fresh.log.feedLogComplete(ids())).toBe(true);
+    expect((await list(fresh)).sort()).toEqual([...m].sort());
+    read.mockClear();
+    for (let i = 0; i < 40; i++) { t += 11_000; await list(fresh); }
+    expect(read.mock.calls.filter(([, o]) => !o?.until).length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("what holds a place", () => {
+  it("pushers that stop for a while do not free the places of the feeds they push", async () => {
+    const cfg = rules({ maxFeeds: 4 }), m: string[] = [];
+    for (let i = 0; i < 4; i++) { const { mint } = w.add(); m.push(mint); expect(await status(one, mint, cfg)).toBe("created"); }
+    t += 2 * HOUR; for (const x of m) pushed(x);
+    c.slot += 151;
+    expect(await status(one, w.add().mint, cfg)).toBe("unavailable");
+    expect(await status(await instance(), w.add().mint, cfg)).toBe("unavailable");
+    c.slot += 9_000; // an hour without any pusher: whoever comes back first gets a place
+    expect(await status(one, w.add().mint, cfg)).toBe("created");
+  });
+  it("with no pusher running, new feeds hold their places for the hour the pushers would keep them", async () => {
+    const cfg = rules({ maxFeeds: 3 });
+    for (let i = 0; i < 3; i++) { expect(await status(one, w.add().mint, cfg)).toBe("created"); t += 10 * 60_000; }
+    expect(await status(await instance(), w.add().mint, cfg)).toBe("unavailable");
+    t += 30 * 60_000; // the first one is an hour old now
+    expect(await status(one, w.add().mint, cfg)).toBe("created");
+  });
+  it("a feed that stopped while the others go on frees its place", async () => {
+    const cfg = rules({ maxFeeds: 2 }), a = w.add().mint, b = w.add().mint;
+    await ask(one, a, cfg); await ask(one, b, cfg);
+    t += 2 * HOUR; pushed(a, c.slot - 151); pushed(b);
+    expect(await status(one, w.add().mint, cfg)).toBe("created");
+  });
+  it("a stalled feed can be started again when every place is taken: it has one", async () => {
+    const cfg = rules({ maxFeeds: 2 }), a = w.add().mint, b = w.add().mint;
+    await ask(one, a, cfg); await ask(one, b, cfg);
+    t += 2 * HOUR; pushed(a); pushed(b); c.slot += 151;
+    expect(await status(one, a, cfg)).toBe("woken");
+  });
+  it("three missing answers within a second do not free the places of new feeds", async () => {
+    const cfg = rules({ maxFeeds: 4 }), scan = c.conn.getProgramAccounts, many = c.conn.getMultipleAccountsInfo, feeds = new Set<string>();
+    for (let i = 0; i < 4; i++) { const { mint } = w.add(); feeds.add(feedOf(mint)); expect(await status(one, mint, cfg)).toBe("created"); }
+    c.conn.getProgramAccounts = (async () => []) as never; // a node that is behind
+    c.conn.getMultipleAccountsInfo = (async (ks: { toBase58(): string }[]) => (await many.call(c.conn, ks as never)).map((a, i) => (feeds.has(ks[i]!.toBase58()) ? null : a))) as never;
+    for (let i = 0; i < 5; i++) { t += 300; expect(await status(one, w.add().mint, cfg)).toBe("unavailable"); }
+    c.conn.getProgramAccounts = scan; c.conn.getMultipleAccountsInfo = many;
+    expect(c.sent).toHaveLength(4);
+  });
+});
+
+describe("tickets", () => {
+  it("lamports a stranger sends to every ticket of the hour neither use nor block one", async () => {
+    const cfg = rules({ globalPerHour: 3 });
+    for (let n = 0; n < 3; n++) c.accounts.set(pushfeed.deriveTicket(c.admin.publicKey, c.set, NOW / HOUR, n).toBase58(), { owner: Keypair.generate().publicKey, data: Buffer.alloc(0), lamports: 5 });
+    for (let i = 0; i < 3; i++) expect(await status(one, w.add().mint, cfg)).toBe("created");
+    expect(await ask(one, w.add().mint, cfg)).toMatchObject({ status: "limited", retryAfterSec: 3600 });
+  });
+  it("a rejected start gives its ticket back; one with an unknown end keeps it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const cfg = rules({ globalPerHour: 1 });
+    c.fail = Object.assign(new Error("x"), { name: "ServerSignatureExecutionError" });
+    expect(await status(one, w.add().mint, cfg)).toBe("unavailable");
+    c.fail = new Error("timeout");
+    expect(await status(one, w.add().mint, cfg)).toBe("unavailable");
+    c.fail = null;
+    expect(await status(one, w.add().mint, cfg)).toBe("limited");
+  });
+  it("addresses are the ones web3.js derives, and differ by admin, set, hour and number", async () => {
+    const { PublicKey, SystemProgram } = await import("@solana/web3.js"), a = Keypair.generate().publicKey, s = Keypair.generate().publicKey;
+    expect(pushfeed.deriveTicket(a, s, 5, 7).toBase58()).toBe((await PublicKey.createWithSeed(a, `${s.toBase58().slice(0, 8)}:5:7`, SystemProgram.programId)).toBase58());
+    const all = [[a, s, 5, 7], [a, s, 5, 8], [a, s, 6, 7], [a, a, 5, 7], [s, s, 5, 7]] as const;
+    expect(new Set(all.map((x) => pushfeed.deriveTicket(...x).toBase58())).size).toBe(5);
+  });
+});

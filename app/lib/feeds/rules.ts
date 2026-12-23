@@ -42,7 +42,7 @@ export const usd = (n: number): string => `$${Math.floor(n).toLocaleString("en-U
 const hours = (h: number): string => (h < 1 ? "less than an hour" : h < 2 ? "1 hour" : `${Math.floor(h)} hours`);
 
 /** what a pool's depth counts for: at most twice its SOL, USDC or USDT side, so more of the token itself adds nothing */
-export const counted = (p: PoolFact): number => Math.max(0, Math.min(p.liquidityUsd, 2 * p.quoteSideUsd));
+export const counted = (p: Pick<PoolFact, "liquidityUsd" | "quoteSideUsd">): number => Math.max(0, Math.min(p.liquidityUsd, 2 * p.quoteSideUsd));
 const total = (pools: PoolFact[]): number => pools.reduce((s, p) => s + counted(p), 0);
 
 export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
@@ -55,7 +55,9 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   const liquidityUsd = total(usable);
   // up to 2 pools, deepest first, preferring a second one on another dex: one dex failing must not take both
   const first = usable[0];
-  const others = first ? usable.slice(1).filter((p) => counted(p) >= SECOND_POOL_SHARE * counted(first)) : [];
+  // the pushers post nothing while their sources are further apart than this, so two pools on opposite sides of Jupiter's price are not a pair
+  const agree = (a: PoolFact, b: PoolFact) => Math.abs(a.priceUsd - b.priceUsd) <= cfg.maxDisagreement * Math.min(a.priceUsd, b.priceUsd) + 1e-12 * a.priceUsd;
+  const others = first ? usable.slice(1).filter((p) => counted(p) >= SECOND_POOL_SHARE * counted(first) && agree(first, p)) : [];
   const second = others.find((p) => p.dex !== first!.dex) ?? others[0];
   const picked = first ? (second ? [first, second] : [first]) : [];
   // the age of the pools picked (of all of them when none can be, to say it too); Jupiter's first pool (which may be a launch curve) only when none of them is dated
