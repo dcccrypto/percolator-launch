@@ -60,6 +60,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
         Higher-risk shares take losses first. Lower-risk shares lose value only after the higher-risk shares are used up, and any recovery restores them first. When an update records the vault&apos;s value above its previous recorded best (deposits and withdrawals do not count), lower-risk shares gain {Number(v.cfg.seniorTargetBps) / 100}% of their proportional share of the amount above it and higher-risk shares keep the rest.
         Withdrawals are set aside when you ask, paid in batches, and can be collected about {slotsToText(v.cfg.withdrawDelay)} after a batch starts.
         {v.withdrawDelay > 0n ? " You get the lower of the value when you collect and the value when the batch started." : " You get the value at the time you collect, which can be lower than shown."}
+        {" While traders are using most of the vault's money, only part of a withdrawal may be payable. The rest stays yours and can be collected once trades close."}
       </p>
       <dl className="mb-3 grid grid-cols-2 gap-1 text-[13px]">
         <dt>Vault value</dt><dd data-testid={`earn-nav-${a}`}>{usd(v.nav)}</dd>

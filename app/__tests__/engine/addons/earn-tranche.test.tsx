@@ -361,6 +361,7 @@ describe("Earn after the upgrade (program v8)", () => {
       const w = world({ delay });
       await panel(w);
       expect(screen.getByTestId(`earn-${w.cfg.toBase58()}`)).toHaveTextContent(text);
+      expect(screen.getByTestId(`earn-${w.cfg.toBase58()}`)).toHaveTextContent("only part of a withdrawal may be payable");
       cleanup();
     }
   });
