@@ -12,11 +12,12 @@ import { fixtureLimits } from "./addons/limits-fixture";
 const U = 1_000_000n;
 const me = Keypair.generate().publicKey;
 const state: { items: MarketItem[] } = { items: [] };
+vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), LP_DEPOSIT_PAUSED: true })); // the pause is OFF in the app now; these rows cover the pause text for when it is switched on
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/my-markets" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: { earnTranches: false, bufferTranche: false, longTailVaultListed: false }, ctx: null, error: null } }),
-  useLeanMarkets: () => ({ items: state.items, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
+  useLeanMarkets: () => ({ items: state.items, lpWithdraw: async () => {}, lpResults: [], pressCount: 0, dismissLpResult: () => {}, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
   useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null }),
 }));
 

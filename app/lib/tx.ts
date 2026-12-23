@@ -398,25 +398,22 @@ function isLighthouseFailureMessage(msg: string): boolean {
 /**
  * Final thrown message for a failed sendRawTransaction: the filtered extract
  * of everything already on the error object, plus — for SendTransactionError,
- * whose logs sometimes only materialize via getLogs() — any failure-relevant
+ * whose logs the error object may carry — any failure-relevant
  * log lines the extract didn't already surface. Line-wise deduped so the
  * message carries ONE copy of each failing log line (previously the same
  * failing lines could appear up to three times: embedded in web3.js's own
  * message, again via the error's log array, and a third time via a manual
  * "relevant logs" append).
  */
-async function buildSendErrorMessage(connection: Connection, sendErr: unknown): Promise<string> {
+function buildSendErrorMessage(sendErr: unknown): string {
+  // No network call here: the outcome of a refused send is known, and an extra read (web3.js getLogs() = getTransaction) under a rate-limited RPC held the answer for 35-65 s (council lpe1222-r4 G2).
   const sendMsg = extractTxErrorMessage(sendErr);
   if (!(sendErr instanceof SendTransactionError)) return sendMsg;
-  try {
-    const logs = await sendErr.getLogs(connection);
-    if (logs && logs.length > 0) {
-      const seen = new Set(sendMsg.split("\n").map((l) => l.trim()));
-      const fresh = filterTxErrorLogLines(logs).filter((l) => !seen.has(l));
-      if (fresh.length > 0) return `${sendMsg}\n${fresh.join("\n")}`;
-    }
-  } catch {
-    // Best-effort log fetch — the extract alone is already informative.
+  const logs = (sendErr as { logs?: unknown }).logs; // whatever the error already carries
+  if (Array.isArray(logs) && logs.length > 0) {
+    const seen = new Set(sendMsg.split("\n").map((l) => l.trim()));
+    const fresh = filterTxErrorLogLines(logs.map(String)).filter((l) => !seen.has(l));
+    if (fresh.length > 0) return `${sendMsg}\n${fresh.join("\n")}`;
   }
   return sendMsg;
 }
@@ -1297,7 +1294,7 @@ export async function sendTx({
             // One source of log lines: the filtered extract (+ getLogs() lines
             // it couldn't see), deduped — see buildSendErrorMessage. Original
             // error preserved as `cause`.
-            throw new Error(await buildSendErrorMessage(connection, sendErr), { cause: sendErr });
+            throw new Error(buildSendErrorMessage(sendErr), { cause: sendErr });
           }
         }
       } else {
@@ -1332,6 +1329,9 @@ export async function sendTx({
       }
 
       if (isBlockhashExpired) {
+        // The node's preflight refused the send (it never forwards such a tx) and no attempt is left to re-sign: the outcome is known, so answer
+        // at once. The status read below guards a RE-SIGN; with none left it could only delay the answer (council lpe1222-r5 G2b).
+        if (broadcast === "rejected-preflight" && attempt >= maxRetries) throw lastError;
         // R2-S7: Before retrying, check if the original tx actually landed
         const landedCheckSig = preSendSignature ?? lastSignature;
         if (landedCheckSig) {
@@ -1731,7 +1731,7 @@ export async function broadcastSignedTx(
     // attaches the signature to any failure); a definite refusal throws the filtered extracted message, original
     // error kept as `cause`.
     if (!(signedTx.signature && sendMayHaveBroadcast(sendErr))) {
-      throw new Error(await buildSendErrorMessage(connection, sendErr), { cause: sendErr });
+      throw new Error(buildSendErrorMessage(sendErr), { cause: sendErr });
     }
     signature = bs58.encode(signedTx.signature);
   }

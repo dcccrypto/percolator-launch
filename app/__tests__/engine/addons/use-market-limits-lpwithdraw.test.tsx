@@ -1,0 +1,44 @@
+// @vitest-environment happy-dom
+/** the hook keeps every answer of a press until it is dismissed (ui-lp-exit-min-1222; old r4 F1: the answer must outlive the market's card), and one press at a time. */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { renderHook, act } from "@testing-library/react";
+import { Keypair, PublicKey } from "@solana/web3.js";
+
+const me = Keypair.generate().publicKey, cfgA = Keypair.generate().publicKey;
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }));
+vi.mock("swr", () => ({ default: () => ({ data: [], error: undefined, mutate: async () => [] }) }));
+const press = vi.fn();
+vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), withdrawPress: (...a: unknown[]) => press(...a) }));
+import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
+
+const ctx = {} as never;
+beforeEach(() => press.mockReset());
+
+describe("lpWithdraw results", () => {
+  it("every answer is kept (newest first) until dismissed; a refusal and a sent withdrawal alike; the page refreshes its balances after each (pressCount)", async () => {
+    press.mockResolvedValueOnce({ kind: "refused", code: 1037, text: "keeps at least (1037)" }).mockResolvedValueOnce({ kind: "sent", signature: "s".repeat(64), amount: 5n, src: 1, cfgAddress: cfgA, market: PublicKey.default, at: 1 });
+    const { result } = renderHook(() => useMarketLimits(ctx, me));
+    expect(result.current.lpResults).toEqual([]);
+    await act(async () => { await result.current.lpWithdraw({ cfgAddress: cfgA, src: 1, amount: 5_000_000n }); });
+    await act(async () => { await result.current.lpWithdraw({ cfgAddress: cfgA, src: 1, amount: 5n }); });
+    expect(result.current.lpResults.map((r) => r.outcome.kind)).toEqual(["sent", "refused"]);
+    expect(result.current.pressCount).toBe(2); expect(result.current.busy).toBeNull(); expect(result.current.status).toBeNull();
+    expect(result.current.lpResults[0].cfg).toBe(cfgA.toBase58()); expect(result.current.lpResults[0].amount).toBe(5n);
+    const id = result.current.lpResults[1].id;
+    act(() => result.current.dismissLpResult(id));
+    expect(result.current.lpResults.map((r) => r.outcome.kind)).toEqual(["sent"]); // only the dismissed one is gone
+  });
+  it("a press that throws is still an answer on the page ('may still have gone through'), never silence", async () => {
+    press.mockRejectedValueOnce(new Error("boom"));
+    const { result } = renderHook(() => useMarketLimits(ctx, me));
+    await act(async () => { await result.current.lpWithdraw({ cfgAddress: cfgA, src: 0, amount: 1n }); });
+    expect(result.current.lpResults[0].outcome).toMatchObject({ kind: "failed", maybeSent: true });
+    expect((result.current.lpResults[0].outcome as { text: string }).text).toMatch(/may still have gone through/);
+  });
+  it("the wallet is the one connected: a press with no wallet connected says so", async () => {
+    const { result } = renderHook(() => useMarketLimits(null, me));
+    await act(async () => { await result.current.lpWithdraw({ cfgAddress: cfgA, src: 0, amount: 1n }); });
+    expect(press).not.toHaveBeenCalled();
+    expect(result.current.lpResults[0].outcome).toMatchObject({ kind: "refused" });
+  });
+});
