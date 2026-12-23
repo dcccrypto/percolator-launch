@@ -1,6 +1,8 @@
 // @vitest-environment node
 /**
- * One invariant for every limit: whatever a server was told, at most `globalPerHour` starts land in a clock hour, and the pushers never have more than `maxFeeds` feeds to push.
+ * One invariant for every limit: whatever a server was told, at most `globalPerHour` starts land in a clock hour, so at most twice that many feeds without a market are awake.
+ * In worlds where the two reads of a server agree, the pushers also never have more than `maxFeeds` feeds to push. In rough worlds a server's tickets and feeds come from different
+ * nodes, and pushers that come back push only some of their feeds at first: there only the first limit holds, which is the one the pushers are sized for.
  * Random worlds: three servers on one chain, bursts of creations and wakes, restarts, answers that leave out a part of the log, nodes that are a step behind, pushers that stop.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -19,7 +21,7 @@ const instance = async (): Promise<Instance> => {
 const random = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
 const MIN = 60_000, SLOT_MS = 400;
 
-async function run(seed: number, servers: Instance[]): Promise<{ starts: number; refused: number; most: number }> {
+async function run(seed: number, servers: Instance[], rough = false): Promise<{ starts: number; refused: number; most: number }> {
   const r = random(seed), pick = (n: number) => Math.floor(r() * n), w = new World(), c = new Chain();
   let t = NOW + pick(HOUR), slot = 1_000_000, stalled = 0;
   c.now = () => t;
@@ -35,24 +37,25 @@ async function run(seed: number, servers: Instance[]): Promise<{ starts: number;
   };
   // an RPC node of its own for every server: it may be up to 23 s behind and may leave out a part of the log
   let behind = new Map(c.accounts);
-  const nodes = servers.map(() => ({ lag: false, cut: false }));
+  const nodes = servers.map(() => ({ lag: false, lagFeeds: false, cut: false }));
   const conns = nodes.map((n) => {
-    const at = <A extends unknown[], R>(f: (...a: A) => R) => (...a: A): R => { const now = c.accounts; if (n.lag) c.accounts = behind as typeof now; try { return f(...a); } finally { c.accounts = now; } };
+    const at = <A extends unknown[], R>(f: (...a: A) => R, feeds = false) => (...a: A): R => { const now = c.accounts; if (feeds ? n.lagFeeds : n.lag) c.accounts = behind as typeof now; try { return f(...a); } finally { c.accounts = now; } };
     return Object.assign(Object.create(c.conn), {
-      getAccountInfo: at(c.conn.getAccountInfo), getMultipleAccountsInfo: at(c.conn.getMultipleAccountsInfo), getProgramAccounts: at(c.conn.getProgramAccounts), getSlot: async () => slot,
+      getAccountInfo: at(c.conn.getAccountInfo), getMultipleAccountsInfo: at(c.conn.getMultipleAccountsInfo), getProgramAccounts: at(c.conn.getProgramAccounts, true), getSlot: async () => slot,
       getSignaturesForAddress: async (...a: Parameters<typeof c.conn.getSignaturesForAddress>) => { const all = await c.conn.getSignaturesForAddress(...a); return n.cut ? all.slice(0, pick(all.length + 1)) : all; },
     }) as typeof c.conn;
   });
   servers.forEach((s) => s.reset());
   const mints = Array.from({ length: 14 }, () => w.add().mint), out = { starts: 0, refused: 0, most: 0 };
   for (let step = 0; step < 30; step++) {
-    nodes.forEach((n) => { n.lag = r() < 0.25; n.cut = r() < 0.25; });
+    nodes.forEach((n) => { n.lag = r() < 0.25; n.cut = r() < 0.25; n.lagFeeds = rough ? r() < 0.5 : n.lag; });
     if (r() < 0.15) servers[pick(3)]!.reset();
     const asked = Array.from({ length: 1 + pick(8) }, () => { const i = pick(3); return servers[i]!.reg.registerFeed({ conn: conns[i]!, admin: c.admin, ids: { program: c.program, set: c.set }, send, fetch: w.fetch, cfg, now: () => t }, mints[pick(mints.length)]!, `ip${pick(50)}`); });
     for (const x of await Promise.all(asked)) if (x.status === "created" || x.status === "woken") out.starts++; else if (x.status !== "ready") out.refused++;
     const awake = [...until.values()].filter((end) => end > t).length;
     out.most = Math.max(out.most, awake / cfg.maxFeeds);
-    expect(awake, `feeds to push, seed ${seed} step ${step}`).toBeLessThanOrEqual(cfg.maxFeeds);
+    if (!rough) expect(awake, `feeds to push, seed ${seed} step ${step}`).toBeLessThanOrEqual(cfg.maxFeeds);
+    expect(awake, `feeds without a market awake, seed ${seed} step ${step}`).toBeLessThanOrEqual(2 * cfg.globalPerHour);
     expect(Math.max(0, ...perHour.values()), `starts in an hour, seed ${seed} step ${step}`).toBeLessThanOrEqual(cfg.globalPerHour);
     // time goes on: seconds, or minutes; the pushers post on every feed they have, unless they are down (for less than an hour)
     const dt = r() < 0.5 ? 3_000 + pick(20_000) : pick(25) * MIN;
@@ -60,7 +63,7 @@ async function run(seed: number, servers: Instance[]): Promise<{ starts: number;
     if (dt < MIN) behind = copy(); // a node is seconds behind, not minutes
     t += dt; slot += Math.floor(dt / SLOT_MS);
     if (stalled > 0) stalled -= dt; else if (r() < 0.12) stalled = pick(40) * MIN;
-    if (stalled <= 0) for (const [f, end] of until) { const last = Math.min(t, end); c.accounts.get(f)!.data.writeBigUInt64LE(BigInt(slot - Math.floor((t - last) / SLOT_MS)), 24); }
+    if (stalled <= 0) for (const [f, end] of until) { if (rough && r() < 0.4) continue; const last = Math.min(t, end); c.accounts.get(f)!.data.writeBigUInt64LE(BigInt(slot - Math.floor((t - last) / SLOT_MS)), 24); }
     if (dt >= MIN) behind = copy();
   }
   return out;
@@ -77,6 +80,15 @@ describe("the limits hold in random worlds", () => {
     expect(all.starts).toBeGreaterThan(worlds * 7);
     expect(all.refused).toBeGreaterThan(worlds * 7);
     expect(all.full).toBeGreaterThan(worlds / 2);
+    vi.restoreAllMocks();
+  }, 120_000);
+  it("15 rough worlds: the tickets alone hold", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const servers = [await instance(), await instance(), await instance()], from = Number(process.env.SEED ?? 1), worlds = Number(process.env.WORLDS ?? 15);
+    let over = 0, starts = 0;
+    for (let seed = from; seed < from + worlds; seed++) { const o = await run(seed, servers, true); starts += o.starts; if (o.most > 1) over++; }
+    expect(starts).toBeGreaterThan(worlds * 7);
+    expect(over).toBeGreaterThan(0); // the capacity count alone would not have held here
     vi.restoreAllMocks();
   }, 120_000);
 });

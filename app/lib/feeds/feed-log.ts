@@ -16,6 +16,8 @@ const MAX_PAGES = 100;
 const CURSOR_LAG_SEC = 60;
 /** a known feed leaves the list only after its account was missing in this many reads in a row: one node may lag */
 export const MISSES_TO_DROP = 3;
+/** feeds a new memo names and the read of all accounts lacks are asked for by address, this many of the oldest and of the newest in one pass: more than the pushers can take, few enough for a log full of junk */
+export const ASK_MAX = 200;
 /** all feed accounts of the set are read at least this often, so a feed whose memo an RPC answer left out is noticed */
 export const SCAN_EVERY_MS = 60_000;
 /**
@@ -102,7 +104,9 @@ async function pass(conn: Conn, ids: Ids, s: State, now: number, budget: { pages
   const seen = new Map<string, FeedRecord | null | undefined>();
   if (scan) for (const a of await feedAccounts(conn, ids)) seen.set(a.feed, a.record);
   // a known feed the scan does not show is asked for by its address: it was closed, or is another program's or another set's now
-  const ask = known.filter((k) => !seen.has(k));
+  // and so is one that a memo just read names: the answer may be a part of the accounts
+  const named = [...new Set(found.map((e) => e.event.f))].filter((k) => !seen.has(k) && !s.feeds.has(k));
+  const ask = [...known.filter((k) => !seen.has(k)), ...(named.length > 2 * ASK_MAX ? [...named.slice(0, ASK_MAX), ...named.slice(-ASK_MAX)] : named)];
   for (let i = 0; i < ask.length; i += 100) {
     const chunk = ask.slice(i, i + 100);
     const infos = await conn.getMultipleAccountsInfo(chunk.map((k) => new PublicKey(k)), "confirmed");

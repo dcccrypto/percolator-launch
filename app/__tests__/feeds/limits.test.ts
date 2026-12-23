@@ -69,7 +69,23 @@ describe("several servers at the same moment", () => {
     const conn = Object.assign(Object.create(c.conn), { getMultipleAccountsInfo: late(c.conn.getMultipleAccountsInfo), getProgramAccounts: late(c.conn.getProgramAccounts) }) as typeof c.conn;
     const { mint } = w.add();
     expect(await ask(two, mint, cfg, { conn })).toMatchObject({ status: "unavailable", error: expect.stringContaining("Try again in half a minute") });
-    expect(await status(two, mint, rules({}))).toBe("created"); // with room for a whole hour of starts nobody waits
+    expect(await status(two, mint, rules({}))).toBe("created"); // with room for two hours of starts nobody waits
+  });
+  it("starts of the last second of an hour are still under way when the next hour's tickets open: with less room than two hours of starts the new ones wait", async () => {
+    const cfg = rules({ globalPerHour: 4, maxFeeds: 7 }), two = await instance(); // one hour of starts fits, two do not
+    t = Math.ceil(t / HOUR) * HOUR - 1_000;
+    let open!: () => void; const gate = new Promise<void>((r) => { open = r; }), slow: Chain["send"] = async (...a) => { await gate; return c.send(...a); };
+    const late = Array.from({ length: 5 }, () => status(one, w.add().mint, cfg, { send: slow }));
+    await new Promise((r) => setTimeout(r, 100)); t += 2_000;
+    const next = await Promise.all(Array.from({ length: 5 }, () => status(two, w.add().mint, cfg)));
+    open(); await Promise.all(late);
+    expect(next.every((s) => s === "unavailable")).toBe(true);
+    expect(c.sent).toHaveLength(4);
+    t += 31_000; expect(await status(two, w.add().mint, cfg)).toBe("created");
+  });
+  it("the launch numbers: at most 50 feeds without a market awake, and never more than the pushers take", () => {
+    expect(2 * RULES.devnet.globalPerHour).toBeLessThanOrEqual(50);
+    expect(2 * RULES.devnet.globalPerHour).toBeLessThanOrEqual(RULES.devnet.maxFeeds); expect(RULES.devnet.maxFeeds).toBe(200);
   });
   it("losing a ticket to another server is not a failure of the chain: the next one is tried", async () => {
     const two = await instance(), cfg = rules({ globalPerHour: 2 });
@@ -168,6 +184,31 @@ describe("an RPC node that leaves out a part of the past", () => {
     c.conn.getProgramAccounts = scan;
     for (let i = 0; i < 7; i++) { t += 11_000; await list(fresh); }
     expect((await list(fresh)).sort()).toEqual([...m].sort());
+  });
+  it.each([0, 2])("a new server whose first read of all accounts shows %i of 3 feeds asks for the others by address: its first list is whole", async (keep) => {
+    const m = await three(), fresh = await instance(), scan = c.conn.getProgramAccounts;
+    t += HOUR;
+    c.conn.getProgramAccounts = (async (...a: Parameters<typeof scan>) => ((await scan(...a)) as unknown[]).slice(0, keep)) as never;
+    expect((await list(fresh)).sort()).toEqual([...m].sort());
+    expect(fresh.log.feedLogComplete(ids())).toBe(true); expect(fresh.log.unreadFeeds(ids())).toEqual([]);
+  });
+  it("a log full of memos that name feeds that do not exist costs a bounded number of reads, and the oldest and the newest real feed are still found", async () => {
+    const m = await three(), junk = c.sigs[0]!, own = c.sigs.slice(), name = (i: number) => ({ ...junk, signature: `n${i}`, memo: junk.memo!.replace(feedOf(m[0]!), Keypair.generate().publicKey.toBase58()) });
+    c.sigs = [own[0]!, ...Array.from({ length: 900 }, (_, i) => name(i)), ...own.slice(1)]; t += HOUR;
+    c.conn.getProgramAccounts = (async () => []) as never;
+    const fresh = await instance(), many = vi.spyOn(c.conn, "getMultipleAccountsInfo");
+    expect((await list(fresh)).sort()).toEqual([...m].sort());
+    expect(many.mock.calls.length).toBeLessThanOrEqual((2 * fresh.log.ASK_MAX) / 100);
+  });
+  it("the log is read again for a feed no memo explains after 1, 2, 4 and 8 minutes and then every 10; a memo that shows up later is found then", async () => {
+    const m = await three(), hidden = c.sigs.pop()!; vi.spyOn(console, "error").mockImplementation(() => {});
+    const fresh = await instance(), read = vi.spyOn(c.conn, "getSignaturesForAddress"), from = t, full: number[] = [];
+    await list(fresh); read.mockClear();
+    for (let i = 0; i < 6 * 45; i++) { t += 10_000; await list(fresh); if (read.mock.calls.some(([, o]) => !o?.until)) full.push(Math.round((t - from) / 60_000)); read.mockClear(); }
+    expect(full.slice(0, 7)).toEqual([1, 3, 7, 15, 25, 35, 45]);
+    c.sigs.push(hidden);
+    for (let i = 0; i < 6 * 11; i++) { t += 10_000; await list(fresh); }
+    expect((await list(fresh)).sort()).toEqual([...m].sort()); expect(fresh.log.unreadFeeds(ids())).toEqual([]);
   });
   it("a feed no memo ever explains does not hold the list of a new server back, and the log is not read again and again for it", async () => {
     const m = await three(), odd = Keypair.generate().publicKey.toBase58(), copy = Buffer.from(c.accounts.get(feedOf(m[0]!))!.data);
