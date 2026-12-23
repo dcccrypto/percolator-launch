@@ -114,7 +114,7 @@ describe("flows: one prompt each, checks first", () => {
   });
   it("close batch only when the program would accept it", async () => {
     const w = world({ batchActive: 1n, batchEligible: 3n, batchUnlock: 1000n }), s: never[] = [];
-    await expect(earnCloseBatchFlow(deps(mkCtx(w), s), await view(w))).rejects.toThrow(/not ready to be closed/);
+    await expect(earnCloseBatchFlow(deps(mkCtx(w), s), await view(w))).rejects.toThrow(/^The batch can be closed once all of it is collected, or in about/);
     const w2 = world({ batchActive: 1n, batchEligible: 0n, batchUnlock: 1000n });
     await earnCloseBatchFlow(deps(mkCtx(w2), s), await view(w2));
     expect((s[0] as { instructions: { data: Buffer }[] }).instructions[0].data[0]).toBe(7);
@@ -314,6 +314,13 @@ describe("Earn after the upgrade (program v8)", () => {
     const sent: never[] = [];
     await expect(earnCollectFlow(deps(ctx, sent), v, row)).rejects.toThrow(VALUE_MOVED);
     expect(sent).toHaveLength(0);
+  });
+  it("close batch while the vault keeps the batch's request (515): off with the reason, nothing sent", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
+    const { w, v, ctx } = await launched({}), a = w.cfg.toBase58(), sent: never[] = [], held = { ...v, closable: false, closeReason: "The batch cannot be closed now: another withdrawal from the vault behind it has to be paid first." };
+    render(<EarnTrancheList data={{ cards: [{ entry: { address: w.cfg, problems: [] }, view: held, user: null }], error: null, busy: null, status: null, actionError: null, refresh: async () => {} } as never} connected />);
+    expect(screen.getByTestId(`earn-close-${a}`)).toBeDisabled(); expect(screen.getByTestId(`earn-close-reason-${a}`)).toHaveTextContent(held.closeReason); cleanup();
+    await expect(earnCloseBatchFlow(deps(ctx, sent), v)).rejects.toThrow(/The batch can be closed once all of it is collected, or in about/); expect(sent).toHaveLength(0);
   });
   it("the vault holds open trades: collect, request and start are off with the reason, and nothing is sent; cancel still works", async () => {
     vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");

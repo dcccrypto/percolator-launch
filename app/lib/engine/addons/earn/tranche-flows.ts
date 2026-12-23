@@ -159,7 +159,7 @@ export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: T
 }
 export async function earnCloseBatchFlow(d: AddonFlowDeps, v0: TrancheView) {
   const v = await fresh(d, v0);
-  if (!v.closable) throw new Error("The batch is not ready to be closed yet.");
+  if (!v.closable) throw new Error(v.closeReason ?? "There is no open batch to close.");
   const { signature } = await runPlan(d, "Closing the withdrawal batch…", async () => asPlan("earn close batch", planCloseBatch(earnCtx(d.ctx, v))));
   return { signature };
 }

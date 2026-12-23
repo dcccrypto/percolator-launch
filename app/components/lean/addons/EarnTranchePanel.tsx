@@ -142,6 +142,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
         </button>
         <button data-testid={`earn-close-${a}`} className={btn} disabled={!connected || busy || !v.closable} onClick={() => void s.closeBatch(v)}>Close batch</button>
       </div>
+      {v.closeReason && <p data-testid={`earn-close-reason-${a}`} className="mt-1 text-[12px]">{v.closeReason}</p>}
       {ready.length > 0 && <p data-testid={`earn-ready-${a}`} className="mt-2 text-[12px]">{ready.length} withdrawal(s) ready to collect.</p>}
     </section>
   );

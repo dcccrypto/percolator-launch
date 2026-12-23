@@ -147,7 +147,8 @@ const portfolioLiquidatable = (v: PortfolioView) => v.bankrupt || ((accountShort
  * capital until it is bankrupt itself, then it is only probed and the capital is there again (both rule sets). So the search walks outward from the mark.
  * `together`: every market moves by the same ratio as the target (price / mark), rounded down, instead of staying put.
  * The other positions are taken to be refreshed in the order our keeper uses (gains, then unchanged, then losses): someone else can choose another order, which in rare accounts reaches
- * a nearer price. With all markets moving, other markets priced above 1,000 atoms can round differently inside a step: the price can then be off by about 0.1 %.
+ * a nearer price. With all markets moving, another market's price is rounded to whole atoms, so the rule can switch on and off inside one search step and be missed there. Usually that is under
+ * 0.1 % of the mark, at worst one step (see `steps`): 0.25 % of the mark up to 10 % away, 1 % up to 50 %, beyond that 5 % (down) or a fifth more each time (up). Markets up to 1,000 atoms get every whole atom up to 50 % away.
  */
 export function liquidationPrice(input: HealthInput, legIndex: number, opts: { together?: boolean } = {}): bigint | null {
   const leg = input.portfolio.legs.find((l) => l.index === legIndex);
