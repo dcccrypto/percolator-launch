@@ -1,0 +1,85 @@
+/**
+ * Token rules (DESIGN "Token rules"): a pure function over collected facts. Every number is in RULES, keyed by cluster, so mainnet is a config change.
+ * Reasons are shown to users as they are, so each carries its numbers.
+ */
+import { pickUnitExp, type DexCode, type Flag, type QuoteCode, type Tier, FLAGS, SOL_MINT, USDC_MINT, USDT_MINT } from "./user-policy";
+
+export interface RuleConfig {
+  minLiquidityUsd: number; standardLiquidityUsd: number; minAgeHours: number; newAgeHours: number; maxDisagreement: number;
+  /** the pushers drop a pool whose quote side is under this; a feed made of such pools would never get a price */
+  minQuoteSideUsd: number; oiFraction: number; oiMaxUsd: number; maxFeeds: number; perIpPerHour: number; globalPerHour: number;
+}
+const BASE: RuleConfig = {
+  minLiquidityUsd: 25_000, standardLiquidityUsd: 100_000, minAgeHours: 24, newAgeHours: 7 * 24, maxDisagreement: 0.02,
+  minQuoteSideUsd: 5_000, oiFraction: 0.25, oiMaxUsd: 100_000, maxFeeds: 200, perIpPerHour: 5, globalPerHour: 60,
+};
+export const RULES: Record<"devnet" | "mainnet", RuleConfig> = {
+  devnet: BASE,
+  mainnet: { ...BASE, oiFraction: 0.05 }, // proposal; the council sets the mainnet number
+};
+/** PushFeed MAX_PRICE: a price above this many atoms is never counted on chain */
+const MAX_PRICE_ATOMS = 1e12;
+
+export interface PoolFact { dex: DexCode; pool: string; quote: QuoteCode; liquidityUsd: number; quoteSideUsd: number; priceUsd: number; createdAtMs: number | null }
+export interface TokenFacts {
+  mint: string; symbol: string; name: string; icon: string | null; holders: number | null;
+  /** null = no SPL mint at this address on mainnet */
+  spl: { decimals: number; mintable: boolean; freezable: boolean } | null;
+  /** pools whose account passed the on-chain owner + both-mints check */
+  pools: PoolFact[];
+  jupPriceUsd: number | null; firstPoolMs: number | null; verified: boolean; copycat: boolean;
+  /** a lookup about this token failed: nothing can be said about it yet */
+  unchecked?: boolean;
+}
+export interface Verdict {
+  status: "ok" | "refused"; tier: Tier | null; flags: Flag[]; reasons: string[];
+  liquidityUsd: number; ageHours: number | null; unitExp: number | null; oiCapUsd: number; pools: PoolFact[];
+}
+
+export const usd = (n: number): string => `$${Math.floor(n).toLocaleString("en-US")}`;
+const hours = (h: number): string => (h < 1 ? "less than an hour" : h < 2 ? "1 hour" : `${Math.floor(h)} hours`);
+
+export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
+  const liquidityUsd = f.pools.reduce((s, p) => s + p.liquidityUsd, 0);
+  // the age of the pools we can read; Jupiter's first pool (which may be a launch curve) only when none of them is dated
+  const dated = f.pools.flatMap((p) => (p.createdAtMs ? [p.createdAtMs] : []));
+  const born = dated.length ? Math.min(...dated) : f.firstPoolMs;
+  const ageHours = born === null ? null : Math.max(0, (nowMs - born) / 3_600_000);
+  const has: Record<Flag, boolean> = {
+    copycat: f.copycat, freezable: !!f.spl?.freezable, mintable: !!f.spl?.mintable,
+    new: ageHours !== null && ageHours < cfg.newAgeHours, unverified: !f.verified,
+  };
+  const out: Verdict = {
+    status: "refused", tier: liquidityUsd >= cfg.standardLiquidityUsd ? "standard" : liquidityUsd >= cfg.minLiquidityUsd ? "thin" : null,
+    flags: FLAGS.filter((x) => has[x]), reasons: [], liquidityUsd, ageHours, unitExp: null, oiCapUsd: Math.floor(Math.min(liquidityUsd * cfg.oiFraction, cfg.oiMaxUsd)), pools: [],
+  };
+  const no = (r: string) => { out.reasons.push(r); };
+  if (f.unchecked) { out.tier = null; out.flags = []; no("This token could not be checked right now. Try again in a minute."); return out; }
+  if (([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(f.mint)) { no("SOL, USDC and USDT are what token prices are measured in, so they cannot get a feed of this kind."); return out; }
+  if (!f.spl) { no("This address is not a token on Solana mainnet. Check that you copied the token's mint address."); return out; }
+  if (f.spl.decimals > 12) no(`This token uses ${f.spl.decimals} decimals. A market supports at most 12.`);
+  if (!f.pools.length) { no("This token has no pool against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora, so there is no price to read."); return out; }
+  if (liquidityUsd < cfg.minLiquidityUsd) no(`This token's pools hold ${usd(liquidityUsd)}. A market needs at least ${usd(cfg.minLiquidityUsd)}, because a thin pool lets one person move the price.`);
+  if (ageHours === null) no(`The age of this token's pools could not be read. A market needs a pool at least ${cfg.minAgeHours} hours old.`);
+  else if (ageHours < cfg.minAgeHours) no(`This token's oldest pool is ${hours(ageHours)} old. A market needs at least ${cfg.minAgeHours} hours of trading first.`);
+  const jup = f.jupPriceUsd;
+  if (jup === null || !(jup > 0)) { no("Jupiter has no price for this token, so the pool price cannot be cross-checked."); return out; }
+  const gap = (p: PoolFact) => Math.abs(p.priceUsd - jup) / jup;
+  const close = (p: PoolFact) => gap(p) <= cfg.maxDisagreement + 1e-9;
+  const deep = [...f.pools].sort((a, b) => b.liquidityUsd - a.liquidityUsd);
+  if (!close(deep[0]!)) no(`The deepest pool and Jupiter disagree on the price by ${(gap(deep[0]!) * 100).toFixed(1)}%. A market needs them within ${cfg.maxDisagreement * 100}%.`);
+  const usable = deep.filter((p) => p.quoteSideUsd >= cfg.minQuoteSideUsd && close(p));
+  if (liquidityUsd >= cfg.minLiquidityUsd && !deep.some((p) => p.quoteSideUsd >= cfg.minQuoteSideUsd)) no(`No pool holds at least ${usd(cfg.minQuoteSideUsd)} of SOL or USDC on its other side, so one person could set the price.`);
+  else if (!usable.length && !out.reasons.length) no(`No pool deep enough to use agrees with Jupiter's price within ${cfg.maxDisagreement * 100}%.`);
+  const unit = pickUnitExp(jup);
+  if (unit === null) no(`One million of this token is worth $${(jup * 1e6).toPrecision(2)}. That is too small for a market to price.`);
+  else if (jup * 10 ** -unit > MAX_PRICE_ATOMS) no(`One token is worth ${usd(jup)}, more than a market can price.`);
+  out.unitExp = unit;
+  if (out.reasons.length) return out;
+  // up to 2 pools, deepest first, preferring a second one on another dex: one dex failing must not take both
+  const first = usable[0]!;
+  const second = usable.find((p) => p !== first && p.dex !== first.dex) ?? usable[1];
+  out.pools = second ? [first, second] : [first];
+  out.status = "ok";
+  return out;
+}

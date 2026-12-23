@@ -1,0 +1,84 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import { judge, RULES, type PoolFact, type TokenFacts } from "@/lib/feeds/rules";
+import { SOL_MINT } from "@/lib/feeds/user-policy";
+import { HOUR, NOW, key } from "./world";
+
+const pool = (o: Partial<PoolFact> = {}): PoolFact => ({ dex: "wp", pool: key(), quote: "SOL", liquidityUsd: 150_000, quoteSideUsd: 70_000, priceUsd: 0.01, createdAtMs: NOW - 1000 * HOUR, ...o });
+const facts = (o: Partial<TokenFacts> = {}): TokenFacts => ({
+  mint: key(), symbol: "TKN", name: "Token", icon: null, holders: 1, spl: { decimals: 6, mintable: false, freezable: false },
+  pools: [pool()], jupPriceUsd: 0.01, firstPoolMs: null, verified: true, copycat: false, ...o,
+});
+const run = (o: Partial<TokenFacts> = {}, cluster: "devnet" | "mainnet" = "devnet") => judge(facts(o), RULES[cluster], NOW);
+
+describe("token rules", () => {
+  it("accepts a deep old token with no flags", () => {
+    const v = run();
+    expect(v).toMatchObject({ status: "ok", tier: "standard", flags: [], reasons: [], unitExp: -9, oiCapUsd: 37_500 });
+    expect(v.pools).toHaveLength(1);
+  });
+  it("refuses what is not an SPL token, and the quote tokens", () => {
+    expect(run({ spl: null }).reasons[0]).toMatch(/not a token on Solana mainnet/);
+    expect(run({ mint: SOL_MINT }).status).toBe("refused");
+    expect(run({ spl: { decimals: 13, mintable: false, freezable: false } }).status).toBe("refused");
+  });
+  it("refuses a token with no supported pool", () => {
+    expect(run({ pools: [] }).reasons[0]).toMatch(/no pool against SOL, USDC or USDT/);
+  });
+  it("liquidity: $25,000 is the floor, $100,000 makes it standard, summed over pools", () => {
+    const at = (l: number) => run({ pools: [pool({ liquidityUsd: l })] });
+    expect(at(24_999)).toMatchObject({ status: "refused", tier: null });
+    expect(at(8_200).reasons[0]).toBe("This token's pools hold $8,200. A market needs at least $25,000, because a thin pool lets one person move the price.");
+    expect(at(25_000)).toMatchObject({ status: "ok", tier: "thin" });
+    expect(at(99_999).tier).toBe("thin");
+    expect(at(100_000).tier).toBe("standard");
+    expect(run({ pools: [pool({ liquidityUsd: 13_000 }), pool({ liquidityUsd: 12_000 })] }).status).toBe("ok");
+  });
+  it("age: under 24 h refused, under 7 d flagged new, unknown refused", () => {
+    const at = (h: number) => run({ pools: [pool({ createdAtMs: NOW - h * HOUR })] });
+    expect(at(23.9).reasons[0]).toMatch(/23 hours old.*at least 24 hours/);
+    expect(at(24)).toMatchObject({ status: "ok", flags: ["new"] });
+    expect(at(167.9).flags).toContain("new");
+    expect(at(168).flags).not.toContain("new");
+    expect(run({ pools: [pool({ createdAtMs: null })] }).reasons[0]).toMatch(/could not be read/);
+    expect(run({ pools: [pool({ createdAtMs: null })], firstPoolMs: NOW - 100 * HOUR }).status).toBe("ok");
+    // a launch curve's date does not stand in for the age of the pools the price is read from
+    expect(run({ pools: [pool({ createdAtMs: NOW - HOUR })], firstPoolMs: NOW - 100 * HOUR }).status).toBe("refused");
+  });
+  it("price: none refused; 2% apart passes, more refused", () => {
+    expect(run({ jupPriceUsd: null }).reasons[0]).toMatch(/no price/);
+    expect(run({ pools: [pool({ priceUsd: 0.0102 })] }).status).toBe("ok");
+    expect(run({ pools: [pool({ priceUsd: 0.0098 })] }).status).toBe("ok");
+    expect(run({ pools: [pool({ priceUsd: 0.01021 })] }).reasons[0]).toMatch(/disagree on the price by 2\.1%/);
+    // the deepest pool is the one that must agree; a shallow outlier is only left out
+    const v = run({ pools: [pool(), pool({ liquidityUsd: 30_000, priceUsd: 0.02, dex: "md" })] });
+    expect(v.status).toBe("ok");
+    expect(v.pools).toHaveLength(1);
+  });
+  it("unit: the smallest that keeps 100,000 atoms; too cheap or too dear refused", () => {
+    const at = (p: number) => run({ jupPriceUsd: p, pools: [pool({ priceUsd: p })] });
+    expect(at(0.1).unitExp).toBe(-6);
+    expect(at(2e-6).unitExp).toBe(-12);
+    expect(at(1e-8).unitExp).toBe(-12);
+    expect(at(9e-9).reasons[0]).toMatch(/too small/);
+    expect(at(2_000_000).reasons[0]).toMatch(/more than a market can price/);
+  });
+  it("quote side: pools under $5,000 are not used, and a token with only those is refused", () => {
+    expect(run({ pools: [pool({ quoteSideUsd: 4_999 })] }).reasons[0]).toMatch(/at least \$5,000/);
+    expect(run({ pools: [pool({ quoteSideUsd: 5_000 })] }).status).toBe("ok");
+  });
+  it("picks two pools, deepest first, preferring another dex", () => {
+    const [a, b, c] = [pool({ liquidityUsd: 90_000 }), pool({ liquidityUsd: 80_000 }), pool({ liquidityUsd: 40_000, dex: "md" })];
+    expect(run({ pools: [c, b, a] }).pools).toEqual([a, c]);
+    expect(run({ pools: [b, a] }).pools).toEqual([a, b]);
+  });
+  it("flags, sorted", () => {
+    const v = run({ verified: false, copycat: true, spl: { decimals: 6, mintable: true, freezable: true }, pools: [pool({ createdAtMs: NOW - 48 * HOUR })] });
+    expect(v.flags).toEqual(["copycat", "freezable", "mintable", "new", "unverified"]);
+  });
+  it("open-interest cap: 25% of liquidity up to $100k on devnet, 5% on mainnet", () => {
+    const deep = { pools: [pool({ liquidityUsd: 2_000_000 })] };
+    expect(run(deep).oiCapUsd).toBe(100_000);
+    expect(run({ pools: [pool({ liquidityUsd: 200_000 })] }, "mainnet").oiCapUsd).toBe(10_000);
+  });
+});

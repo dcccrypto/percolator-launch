@@ -1,0 +1,120 @@
+/** A fake outside world for the feed tests: Jupiter, DexScreener, a mainnet RPC (accounts) and a devnet chain that applies the registrar's transactions. */
+import { Keypair, PublicKey, SystemProgram, Transaction, type Connection, type Signer } from "@solana/web3.js";
+import { MEMO_PROGRAM, QUOTES, SOL_MINT, type QuoteCode } from "@/lib/feeds/user-policy";
+import { FEED_SIZE } from "@/lib/feeds/pushfeed";
+import { POOL_PROGRAMS } from "@/lib/feeds/collect";
+
+export const NOW = Date.parse("2026-12-23T12:00:00Z");
+export const HOUR = 3_600_000;
+const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+export const key = (): string => Keypair.generate().publicKey.toBase58();
+export const programOf = (dex: string): string => Object.entries(POOL_PROGRAMS).find(([, p]) => p.dex === dex)![0];
+
+export function mintData(decimals = 6, mintable = false, freezable = false): Buffer {
+  const d = Buffer.alloc(82); d[44] = decimals; d[45] = 1; d.writeUInt32LE(mintable ? 1 : 0, 0); d.writeUInt32LE(freezable ? 1 : 0, 46); return d;
+}
+export function poolData(dex: string, a: string, b: string): Buffer {
+  const p = POOL_PROGRAMS[programOf(dex)]!;
+  const d = Buffer.alloc(p.size ?? p.mints[1] + 64);
+  new PublicKey(a).toBuffer().copy(d, p.mints[0]); new PublicKey(b).toBuffer().copy(d, p.mints[1]);
+  return d;
+}
+
+export interface PoolSpec { dex?: string; quote?: QuoteCode; liq?: number; quoteUsd?: number; price?: number; ageH?: number; address?: string; flipped?: boolean; /** what the chain really holds there */ account?: { owner: string; data: Buffer } | null }
+export interface TokenSpec { mint?: string; symbol?: string; verified?: boolean; price?: number | null; decimals?: number; mintable?: boolean; freezable?: boolean; pools?: PoolSpec[] }
+
+export class World {
+  tokens: Record<string, unknown>[] = [];
+  prices: Record<string, { usdPrice: number }> = { [SOL_MINT]: { usdPrice: 100 } };
+  pairs = new Map<string, unknown[]>();
+  accounts = new Map<string, { owner: string; data: Buffer }>();
+  requests: { url: string; body?: string; headers?: unknown }[] = [];
+
+  add(t: TokenSpec = {}): { mint: string; pools: string[] } {
+    const mint = t.mint ?? key(), symbol = t.symbol ?? "TKN", price = t.price === undefined ? 0.01 : t.price;
+    this.tokens.push({ id: mint, symbol, name: `${symbol} token`, icon: "https://example.org/i.png", decimals: t.decimals ?? 6, holderCount: 1234, isVerified: t.verified ?? true, firstPool: { createdAt: new Date(NOW - 1000 * HOUR).toISOString() } });
+    if (price !== null) this.prices[mint] = { usdPrice: price };
+    this.accounts.set(mint, { owner: TOKEN_PROGRAM, data: mintData(t.decimals ?? 6, t.mintable, t.freezable) });
+    const pools = (t.pools ?? [{ liq: 150_000 }, { dex: "md", quote: "USDC" as const, liq: 50_000 }]).map((p) => {
+      const address = p.address ?? key(), dex = p.dex ?? "wp", quote = p.quote ?? "SOL", q = QUOTES[quote].mint;
+      const liq = p.liq ?? 150_000, quoteAmount = (p.quoteUsd ?? liq / 2) / (quote === "SOL" ? 100 : 1), usd = p.price ?? price ?? 0.01;
+      const account = p.account === undefined ? { owner: programOf(dex), data: poolData(dex, mint, q) } : p.account;
+      if (account) this.accounts.set(address, account);
+      const list = this.pairs.get(mint) ?? [];
+      // flipped: the pair lists SOL/USDC as base and the token as quote
+      list.push({ pairAddress: address, pairCreatedAt: NOW - (p.ageH ?? 1000) * HOUR, baseToken: { address: p.flipped ? q : mint }, quoteToken: { address: p.flipped ? mint : q },
+        priceUsd: String(p.flipped ? 100 : usd), priceNative: String(p.flipped ? 100 / usd : usd / 100), liquidity: { usd: liq, base: p.flipped ? quoteAmount : 1, quote: p.flipped ? 1 : quoteAmount } });
+      this.pairs.set(mint, list);
+      return address;
+    });
+    return { mint, pools };
+  }
+
+  fetch: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    this.requests.push({ url: url.toString(), body: init?.body as string | undefined, headers: init?.headers });
+    const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
+    if (url.pathname === "/tokens/v2/search") {
+      const q = url.searchParams.get("query")!.toLowerCase();
+      return json(this.tokens.filter((t) => t.id === url.searchParams.get("query") || String(t.symbol).toLowerCase().includes(q)));
+    }
+    if (url.pathname === "/price/v3") return json(Object.fromEntries(url.searchParams.get("ids")!.split(",").flatMap((m) => (this.prices[m] ? [[m, this.prices[m]]] : []))));
+    if (url.host === "api.dexscreener.com") return json(this.pairs.get(url.pathname.split("/").pop()!) ?? []);
+    const [keys, cfg] = (JSON.parse(init!.body as string) as { params: [string[], { dataSlice: { length: number } }] }).params;
+    return json({ result: { value: keys.map((k) => { const a = this.accounts.get(k); return a ? { owner: a.owner, data: [a.data.subarray(0, cfg.dataSlice.length).toString("base64"), "base64"] } : null; }) } });
+  };
+}
+
+/** devnet: applies createAccount/InitFeed/memo like the programs would, and serves the log */
+export class Chain {
+  program = Keypair.generate().publicKey;
+  set = Keypair.generate().publicKey;
+  admin = Keypair.generate();
+  slot = 1_000_000;
+  accounts = new Map<string, { owner: PublicKey; data: Buffer; lamports: number }>();
+  sigs: { signature: string; memo: string | null; err: unknown; blockTime: number; address: string }[] = [];
+  sent: { tx: Transaction; signers: Signer[] }[] = [];
+  now = () => NOW;
+  fail: Error | null = null;
+
+  conn = {
+    getGenesisHash: async () => "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+    getAccountInfo: async (k: PublicKey) => this.accounts.get(k.toBase58()) ?? null,
+    getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => this.accounts.get(k.toBase58()) ?? null),
+    getMinimumBalanceForRentExemption: async () => 4_454_400,
+    getSlot: async () => this.slot,
+    getSignaturesForAddress: async (address: PublicKey, o: { limit: number; before?: string; until?: string }) => {
+      let list = this.sigs.filter((s) => s.address === address.toBase58()).reverse();
+      if (o.before) list = list.slice(list.findIndex((s) => s.signature === o.before) + 1);
+      const stop = o.until ? list.findIndex((s) => s.signature === o.until) : -1;
+      return (stop >= 0 ? list.slice(0, stop) : list).slice(0, o.limit);
+    },
+  } as unknown as Connection;
+
+  log(address: string, memo: string, err: unknown = null, at = this.now()): string {
+    const signature = `sig${this.sigs.length}`;
+    this.sigs.push({ signature, memo: `[${memo.length}] ${memo}`, err, blockTime: Math.floor(at / 1000), address });
+    return signature;
+  }
+
+  send = async (_c: Connection, tx: Transaction, signers: Signer[]): Promise<string> => {
+    await new Promise((r) => setTimeout(r, 1)); // lets concurrent requests interleave
+    if (this.fail) throw this.fail;
+    this.sent.push({ tx, signers });
+    let memo = "", logAddress = "";
+    for (const ix of tx.instructions) {
+      if (ix.programId.toBase58() === MEMO_PROGRAM) memo = ix.data.toString("utf8");
+      else if (ix.programId.equals(this.program)) {
+        const feed = this.accounts.get(ix.keys[0]!.pubkey.toBase58())!;
+        ix.data.copy(feed.data, 72, 8, 40); feed.data.writeInt8(ix.data.readInt8(1), 38); feed.data.write("PFDA", 32); this.set.toBuffer().copy(feed.data, 40);
+        logAddress = ix.keys[4]!.pubkey.toBase58();
+      } else if (ix.programId.equals(SystemProgram.programId)) {
+        const tag = ix.data.readUInt32LE(0);
+        if (tag === 0) this.accounts.set(ix.keys[1]!.pubkey.toBase58(), { owner: this.program, data: Buffer.alloc(FEED_SIZE), lamports: 4_454_400 });
+        if (tag === 1) this.accounts.set(ix.keys[0]!.pubkey.toBase58(), { owner: this.program, data: Buffer.alloc(FEED_SIZE), lamports: 4_454_400 });
+        if (tag === 2 && ix.keys[2]) logAddress = ix.keys[2].pubkey.toBase58();
+      }
+    }
+    return this.log(logAddress, memo);
+  };
+}
