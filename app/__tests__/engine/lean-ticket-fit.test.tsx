@@ -96,7 +96,7 @@ describe("/trade ticket start size", () => {
   });
   it("no read of the wallet's equity (none, zero or negative): the start size is the market default and no max line is shown", () => {
     for (const eq of [0n, -5n * U]) {
-      state.item = base; state.equity = eq;
+      state.item = base; state.equity = eq; state.maxBySide = { buy: 8n * U, sell: 2n * U }; // a max that would fit if it were asked for: with no equity it must not be
       const { unmount } = render(<LeanTrade market={addr.toBase58()} />);
       expect(input().value).toBe(defaultOrderSize(fixtureLimits));
       expect(screen.queryByText(/max ≈/)).toBeNull();
