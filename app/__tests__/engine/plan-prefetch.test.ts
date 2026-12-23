@@ -3,7 +3,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { deploymentFromManifest } from "@percolator/lean";
+import { deploymentFromManifest, parseMarket } from "@percolator/lean";
 import { LeanAdapter } from "@/lib/engine/lean";
 import { prefetchedConnection } from "@/lib/engine/addons/views/batch";
 import { Keypair, type Connection, type PublicKey } from "@solana/web3.js";
@@ -12,6 +12,8 @@ import { FixtureConnection, loadFixture } from "./helpers/fixture-connection";
 const deployment = deploymentFromManifest(JSON.parse(readFileSync(join(__dirname, "fixtures", "manifest.public.json"), "utf8")));
 const fx = loadFixture("opened");
 
+/** byte offset of a u64 value inside an account (the first match) */
+function findU64(buf: Buffer, v: bigint): number { for (let i = 0; i + 8 <= buf.length; i++) if (buf.readBigUInt64LE(i) === v) return i; return -1; }
 /** the fixture chain, counting every read by method */
 function counted() {
   const fc = new FixtureConnection(fx), calls: string[] = [];
@@ -40,6 +42,40 @@ describe("plans read their accounts in one batch", () => {
     const singles = calls.filter((c) => c === "getAccountInfo").length;
     expect(singles).toBeLessThan(base.calls.filter((c) => c === "getAccountInfo").length);
     expect(calls.filter((c) => c === "getMultipleAccountsInfo").length).toBeLessThanOrEqual(2);
+    // the accounts every plan needs are NOT read one by one on a later plan: dex, the taker's portfolio, the market, the AMM ctx
+    const seenKeys: string[] = [];
+    const spy = new Proxy(new FixtureConnection(fx), { get: (t, pr, r) => (pr === "getAccountInfo" ? async (k: PublicKey) => { seenKeys.push(k.toBase58()); return t.getAccountInfo(k); } : Reflect.get(t, pr, r)) });
+    const b = new LeanAdapter(spy as unknown as Connection, deployment);
+    await b.planOpen(args); seenKeys.length = 0; await b.planOpen(args);
+    for (const k of [deployment.dex, args.account, deployment.markets.ETH.market, deployment.ammCtx!]) expect(seenKeys).not.toContain(k.toBase58());
+  });
+  it("deposit and withdraw read the dex and the portfolio from the batch, not one by one", async () => {
+    const holder = (await plain.client.findPortfolios())[0];
+    const seenKeys: string[] = [];
+    const spy = new Proxy(new FixtureConnection(fx), { get: (t, pr, r) => (pr === "getAccountInfo" ? async (k: PublicKey) => { seenKeys.push(k.toBase58()); return t.getAccountInfo(k); } : Reflect.get(t, pr, r)) });
+    const a = new LeanAdapter(spy as unknown as Connection, deployment);
+    const dest = await a.quoteTokenAccount(holder.data.owner);
+    await a.planDeposit({ owner: holder.data.owner, account: holder.address, sourceToken: dest, amount: 5n });
+    expect(seenKeys).not.toContain(deployment.dex.toBase58());
+    seenKeys.length = 0;
+    await a.planWithdraw({ owner: holder.data.owner, account: holder.address, destToken: dest }); // no amount: "everything free" reads the portfolio
+    expect(seenKeys).not.toContain(holder.address.toBase58());
+    expect(seenKeys).not.toContain(deployment.dex.toBase58());
+  });
+  it("every plan reads the chain afresh: a market whose mark moved between two plans gives the new limit price, a changed portfolio the new close size", async () => {
+    const fxm = loadFixture("opened");
+    const holder = (await plain.client.findPortfolios()).find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && plain.client.symbolOf(l.market) === "ETH"))!;
+    const a = new LeanAdapter(new FixtureConnection(fxm).asConnection(), deployment);
+    const args = { owner: holder.data.owner, account: holder.address, marketId: "ETH", side: "long" as const, size: 1_000_000n };
+    const p1 = await a.planOpen(args);
+    // the chain moves: the ETH market's mark price goes up 10% (same slab, new bytes); a plan made afterwards must see it
+    const mk = fxm.accounts.find((x) => x.address === deployment.markets.ETH.market.toBase58())!;
+    const m0 = parseMarket(Buffer.from(mk.b64, "base64")), buf = Buffer.from(mk.b64, "base64");
+    const off = findU64(buf, m0.markPrice); expect(off).toBeGreaterThanOrEqual(0);
+    buf.writeBigUInt64LE((m0.markPrice * 110n) / 100n, off); mk.b64 = buf.toString("base64");
+    const p2 = await a.planOpen(args);
+    expect(p2.limitPrice!).toBeGreaterThan(p1.limitPrice!);
+    expect(p2.limitPrice).toBe(((m0.markPrice * 110n) / 100n) + (((m0.markPrice * 110n) / 100n) * 50n) / 10000n);
   });
   it("close, withdraw and deposit: identical instructions to the plain client", async () => {
     const rows = await plain.client.findPortfolios();

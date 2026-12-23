@@ -1,7 +1,7 @@
 /** ux-speed-1223: a confirmed open/close/withdraw shows the account the flow just read back from the chain at once; the full refresh follows (and still runs). */
 import { describe, it, expect, vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
-import { Keypair } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 
 const owner = Keypair.generate().publicKey;
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: owner, signTransaction: async (t: unknown) => t }) }));
@@ -9,7 +9,7 @@ const { account } = vi.hoisted(() => ({ account: { address: { toBase58: () => "a
 vi.mock("@/lib/engine/flows", async (orig) => ({
   ...(await orig<typeof import("@/lib/engine/flows")>()),
   openFlow: vi.fn(async () => ({ signatures: ["s"], account })),
-  depositFlow: vi.fn(async () => ({ signature: "s", account: "owner", created: false })),
+  depositFlow: vi.fn(async () => ({ signature: "s", account: new PublicKey("11111111111111111111111111111111"), created: false })),
   closeFlow: vi.fn(async () => { throw new Error("boom"); }),
 }));
 
