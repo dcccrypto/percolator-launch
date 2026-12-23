@@ -12,7 +12,7 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import { tradeGate, defaultOrderSize, fitDefaultToWallet } from "@/lib/engine/addons/views/quote";
+import { tradeGate, defaultOrderSize, fitDefaultToWallet, equityForOpening } from "@/lib/engine/addons/views/quote";
 import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { limitsLines, maxOrderQty, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
@@ -33,7 +33,8 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const [buys, setBuys] = useState(true);
   const [typed, setTyped] = useState<string | null>(null);
   useEffect(() => setTyped(null), [it.address]);
-  const equity = a.account?.equity ?? 0n;
+  // what an opening order here can use: the equity less the margin the wallet's positions in other markets already hold (equityForOpening)
+  const equity = equityForOpening(a.account?.equity ?? 0n, a.account?.totalInitialMargin ?? 0n, !!it.position);
   const max = useMemo(() => { try { return it.limitsInput && equity > 0n ? maxOrderQty(it.limitsInput, { buys, equity }) : null; } catch { return null; } }, [it.limitsInput, buys, equity]);
   // the start size is the market default, or about half of what the collateral is predicted to open when the default is more (fitDefaultToWallet): a start value only: with no equity read or max 0 it stays the default, a typed size is never changed and nothing here disables a button
   const size = typed ?? fitDefaultToWallet(defaultOrderSize(it.limitsInput), max);

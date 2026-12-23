@@ -82,6 +82,17 @@ export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, 
   return { quote: null, block: `This order would be refused right now: ${v.reason}. Try a smaller size or wait for the next update.` };
 }
 
+/**
+ * The equity an OPENING order on this market can use: the account's equity less the initial margin already held by its positions in OTHER markets.
+ * `maxOrderQty` / `previewOrder` model a single-leg account ("no other margin in use"), so with a position elsewhere the app's max was too high and
+ * its 10-90% buttons and start size produced orders the program refused (1025, "above the market's current leverage limit"). A wallet that already
+ * holds a position in this market keeps the full equity (its own leg's margin is not separable here: no change from before). Never below 0.
+ */
+export function equityForOpening(equity: bigint, otherMarginIm: bigint, holdsHere: boolean): bigint {
+  if (holdsHere || otherMarginIm <= 0n) return equity;
+  return equity > otherMarginIm ? equity - otherMarginIm : 0n;
+}
+
 const BIG_EQUITY = 10n ** 30n;
 /** the size box's fallback when the market's room is not known (POS_SCALE text) */
 export const FALLBACK_ORDER_SIZE = "0.01";
