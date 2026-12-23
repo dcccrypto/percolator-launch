@@ -13,7 +13,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 
 import type { AddonFlowDeps, AddonsContext } from "@/lib/engine/addons/context";
 import { earnPins, readTranches } from "@/lib/engine/addons/earn/tranche";
-import { CANCEL_LATER, earnCancelExitFlow, earnCollectFlow, LESS_ARRIVED, NOT_ARRIVED, NOT_SEEN_PAID, SWEPT_FIRST, VALUE_MOVED } from "@/lib/engine/addons/earn/tranche-flows";
+import { CANCEL_LATER, earnCancelExitFlow, earnCloseBatchFlow, earnCollectFlow, earnDepositFlow, earnLaunchBatchFlow, earnRequestExitFlow, OWN_FIRST, PAID_FIRST, SWEPT_FOR_OWNERS, LESS_ARRIVED, NOT_ARRIVED, NOT_SEEN_PAID, SWEPT_FIRST, VALUE_MOVED } from "@/lib/engine/addons/earn/tranche-flows";
 import { EarnTrancheList } from "@/components/lean/addons/EarnTranchePanel";
 import { ata, type Chain, earnWorld, k, ticketAcct, tokenAcct, u64, type Earn, type EarnOpts } from "./m5c-chain";
 import { C, cloneChain, DAY, earnExec, refusal, SEEN, settledWorld } from "./earn-program";
@@ -201,5 +201,46 @@ describe("an open batch", () => {
     cleanup(); w.chain.patch(w.cfg, (b) => u64(b, C.jSkipSeq, 3n)); await show(w);
     expect(screen.getByTestId(`earn-cancel-${at}`)).toBeEnabled(); expect(screen.queryByTestId(`earn-cancel-later-${at}`)).toBeNull();
     await earnCancelExitFlow(d, v, row); expect([sent.length, has(w, t)]).toEqual([1, false]);
+  });
+});
+
+describe("other owners who never come back", () => {
+  const absent = k();
+  /** the settled batch belongs to `owner`; the user waits with a withdrawal for the next one */
+  const world = (owner: PublicKey, o: Parameters<typeof settledWorld>[1] = {}) => {
+    const s = settledWorld(owner, { slot: 1008n, ...o, earn: { pendS: 50_000n, ...o.earn } }), mine = k(); s.w.chain.put(mine, s.w.program, ticketAcct({ cls: 0, cfg: s.w.cfg, owner: user, shares: 50_000n, no: 2n })); s.w.chain.put(ata(s.w.quote, user), TOKEN_PROGRAM_ID, tokenAcct(s.w.quote, user, 0n)); return { ...s, a: s.w.cfg.toBase58() };
+  };
+  const cash = (w: Earn, o: PublicKey) => [...w.chain.accts.values()].filter((x) => x.data.length === 165 && w.quote.equals(new PublicKey(x.data.subarray(0, 32))) && o.equals(new PublicKey(x.data.subarray(32, 64)))).reduce((n, x) => n + x.data.readBigUInt64LE(64), 0n);
+  it("Start pays them what they are owed, says so, and the next press starts the batch", async () => {
+    const { w, ticket, a } = world(absent, { cash: 120_000n }), { d, sent } = wallet(w); w.chain.accts.delete(ata(w.quote, absent).toBase58()); await show(w);
+    expect(screen.getByTestId(`earn-launch-${a}`)).toBeEnabled(); expect(screen.getByTestId(`earn-pay-first-${a}`)).toHaveTextContent(/Starting the next one pays them first/);
+    await expect(earnLaunchBatchFlow(d, (await look(w)).v)).rejects.toThrow(PAID_FIRST); expect([cash(w, absent), has(w, ticket), ops(w, sent[0])]).toEqual([120_000n, false, [9]]);
+    await earnLaunchBatchFlow(d, (await look(w)).v); expect(ops(w, sent[1])).toEqual([2, 6]);
+  });
+  it("an owner who gave the USDC account away is paid into a new account of theirs; money in stray accounts is brought in first", async () => {
+    const { w, ticket } = world(absent, { strays: [120_000n] }), { d } = wallet(w); w.chain.put(ata(w.quote, absent), TOKEN_PROGRAM_ID, tokenAcct(w.quote, k(), 0n));
+    await expect(earnLaunchBatchFlow(d, (await look(w)).v)).rejects.toThrow(SWEPT_FOR_OWNERS); await expect(earnLaunchBatchFlow(d, (await look(w)).v)).rejects.toThrow(PAID_FIRST); expect([cash(w, absent), has(w, ticket)]).toEqual([120_000n, false]);
+  });
+  it("one of them is the user: Start is off until they have collected or closed their own, and nothing is paid over their head", async () => {
+    const { w, a, ticket } = world(user, { cash: 120_000n }), { d, sent } = wallet(w); await show(w);
+    expect(screen.getByTestId(`earn-launch-${a}`)).toBeDisabled(); expect(screen.getByTestId(`earn-pay-first-${a}`)).toHaveTextContent(OWN_FIRST); expect(screen.getByTestId(`earn-collect-${ticket.toBase58()}`)).toBeEnabled();
+    await expect(earnLaunchBatchFlow(d, (await look(w)).v)).rejects.toThrow(OWN_FIRST); expect(sent).toHaveLength(0);
+  });
+  it("part of the money is missing: Start is off with the time; nothing is paid before", async () => {
+    const { w, a } = world(absent, { cash: 60_000n }), { d, sent } = wallet(w); await show(w); expect(screen.getByTestId(`earn-launch-${a}`)).toBeDisabled(); expect(screen.getByTestId(`earn-launch-reason-${a}`)).toHaveTextContent(/part of its money is missing.*in about/);
+    await expect(earnLaunchBatchFlow(d, (await look(w)).v)).rejects.toThrow(/part of its money is missing/); expect(sent).toHaveLength(0);
+  });
+  it("paid out at the vault but not on record, with money missing: Close batch puts it on record, so that the day starts to count", async () => {
+    const { w, a } = world(absent, { recorded: false, cash: 60_000n }), { d, sent } = wallet(w); await show(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeEnabled(); expect(screen.getByTestId(`earn-close-reason-${a}`)).toHaveTextContent(/puts that on record/);
+    await earnCloseBatchFlow(d, (await look(w)).v); expect([ops(w, sent[0]), (await look(w)).v.settled!.recorded]).toEqual([[7], true]); cleanup(); await show(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeDisabled();
+  });
+});
+
+describe("tokens in another account of the wallet", () => {
+  it("are shown, and a withdrawal and a deposit can use them", async () => {
+    const w = earnWorld({ delay: 0n }), a = w.cfg.toBase58(), { d, sent } = wallet(w), v = async () => (await look(w)).v; w.chain.put(k(), TOKEN_PROGRAM_ID, tokenAcct(w.sMint, user, 90_000n)); w.chain.put(ata(w.sMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.sMint, user, 10_000n)); w.chain.put(k(), TOKEN_PROGRAM_ID, tokenAcct(w.quote, user, 5_000_000n));
+    await show(w); expect(screen.getByTestId(`earn-mine-senior-${a}`)).toHaveTextContent("0.1 ($0.1)"); expect(screen.getByTestId(`earn-mine-usdc-${a}`)).toHaveTextContent("$5 ($5 of it in another account of this wallet; you can use it here)");
+    await earnRequestExitFlow(d, await v(), { cls: 0, shares: 95_000n }); expect(sent[0]!.instructions.map((i) => i.programId.equals(TOKEN_PROGRAM_ID) && i.data[0] === 3)).toEqual([true, false, false]);
+    await earnDepositFlow(d, await v(), { cls: 0, amount: 1_000_000n }); expect(sent).toHaveLength(2);
   });
 });

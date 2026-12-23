@@ -10,9 +10,9 @@ import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useEarnTranches, type EarnTrancheData } from "@/hooks/lean/addons/useEarnTranches";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { depositAccountRefusal, depositRefusal, exitRefusal } from "@percolator/lean";
+import { depositAccountRefusal, depositRefusal, exitRefusal, reachOf, TOO_SPREAD } from "@percolator/lean";
 import { EarnClass, slotsToText, type TicketRow, type TrancheCard } from "@/lib/engine/addons/earn/tranche";
-import { CANCEL_LATER } from "@/lib/engine/addons/earn/tranche-flows";
+import { CANCEL_LATER, OWN_FIRST, ownFirst } from "@/lib/engine/addons/earn/tranche-flows";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
@@ -39,7 +39,7 @@ const ticketLine = (t: TicketRow, slot: bigint) => {
     if (s.full && t.estimate > 0n) return `${what}: ready to collect (${worth}).${back}`;
     const soon = slotsToText(s.finalAfter > slot ? s.finalAfter - slot : 0n);
     const wait = s.final ? "" : !s.payable ? ` It can be collected once all of it is here, or as it is in about ${soon}.` : ` You can wait up to about ${soon} for the rest; after that anyone can have it paid to you as it is.`;
-    if (t.estimate === 0n) return `${what}: the batch was paid out, but the money has not arrived here yet (up to ${usd(s.owed)}).${s.final ? " Worth $0.00 now." : " Check again later."}${back}`;
+    if (t.estimate === 0n) return `${what}: the batch was paid out, but the money has not arrived here yet (up to ${pay(s.owed)}).${s.final ? " Worth $0.00 now." : " Check again later."}${back}`;
     return `${what}: ${pay(t.estimate)} of up to ${pay(s.owed)} is here. The rest may be a loss the vault took, or money that is still on its way.${wait}${back}`;
   }
   const by = t.collectBySlot;
@@ -56,6 +56,14 @@ const canCollect = (t: TicketRow) => t.estimate > 0n && t.blocked === null && (t
 /** worth something, but less than the screen can show */
 const isTiny = (t: TicketRow) => canCollect(t) && t.estimate < 10_000n;
 
+/** the time to collect is over and somebody has not: what Close batch does then */
+const OVERDUE = {
+  settle: "The time to collect is over, but some withdrawals in this batch are not collected. Close batch has all of them paid out at today's value, at most the value when the batch started. After that everybody can collect.",
+  pay: "The time to collect is over, but some withdrawals in this batch are not collected. Close batch pays them to their owners first. That can take more than one press.",
+};
+
+const NOT_NOTED = "Somebody had this batch paid out. Close batch puts that on record, so that the time after which it can be collected as it is starts to count.";
+
 const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> = ({ card, s, connected }) => {
   const a = card.entry.address.toBase58(), v = card.view, u = card.user;
   const [cls, setCls] = useState<number>(EarnClass.senior);
@@ -70,8 +78,10 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
     );
   }
   const amount = parseUnits(dep, 6), want = parseUnits(shares, 6), busy = s.busy !== null;
-  const noDeposit = v.deposit.open && amount && amount > 0n ? depositRefusal(v, cls, amount) ?? (u && depositAccountRefusal(u.given, cls)) ?? (u && amount > u.quoteBalance ? "You do not have enough USDC for this deposit." : null) : null;
-  const held = cls === EarnClass.senior ? u?.seniorShares : u?.juniorShares, tooMany = want && held !== undefined && want > held ? "You do not have that many of these shares." : want && want > 0n && v.exits.open ? exitRefusal(v, cls, want) : null;
+  const noDeposit = v.deposit.open && amount && amount > 0n ? depositRefusal(v, cls, amount) ?? (u && depositAccountRefusal(u.given, cls)) ?? (u && amount > u.quoteBalance ? "You do not have enough USDC for this deposit." : u && amount > reachOf(u.accounts.quote) ? TOO_SPREAD : null) : null;
+  const held = cls === EarnClass.senior ? u?.seniorShares : u?.juniorShares, tooMany = want && held !== undefined && want > held ? "You do not have that many of these shares." : want && u && want > reachOf(cls === EarnClass.senior ? u.accounts.senior : u.accounts.junior) ? TOO_SPREAD : want && want > 0n && v.exits.open ? exitRefusal(v, cls, want) : null;
+  const elsewhere = u ? u.accounts.quote.reduce((x, y) => (y.main ? x : x + y.amount), 0n) : 0n;
+  const mine = ownFirst(v, u), reason = v.overdue ? OVERDUE[v.overdue] : v.settled && !v.settled.recorded ? NOT_NOTED : v.closeReason;
   const ready = u?.tickets.filter((t) => canCollect(t) || isShort(t)) ?? [];
   return (
     <section data-testid={`earn-${a}`} data-state="verified" className={box}>
@@ -89,6 +99,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
         <dt>Higher-risk share price</dt><dd data-testid={`earn-price-junior-${a}`}>{price(v.junior.priceE6)}</dd>
         <dt>Your lower-risk shares</dt><dd data-testid={`earn-mine-senior-${a}`}>{u ? `${sh(u.seniorShares)} (${usd(u.seniorValue)})` : "-"}</dd>
         <dt>Your higher-risk shares</dt><dd data-testid={`earn-mine-junior-${a}`}>{u ? `${sh(u.juniorShares)} (${usd(u.juniorValue)})` : "-"}</dd>
+        <dt>Your USDC</dt><dd data-testid={`earn-mine-usdc-${a}`}>{u ? `${pay(u.quoteBalance)}${elsewhere > 0n ? ` (${pay(elsewhere)} of it in another account of this wallet; you can use it here)` : ""}` : "-"}</dd>
       </dl>
       <div className="flex flex-col gap-2">
         <label className="text-[12px]">Shares
@@ -148,13 +159,15 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
         </ul>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
-        <button data-testid={`earn-launch-${a}`} className={btn} disabled={!connected || busy || !v.exits.open || !v.launch.ticketsWaiting} onClick={() => void s.launchBatch(v)}>
+        <button data-testid={`earn-launch-${a}`} className={btn} disabled={!connected || busy || !v.exits.open || !v.launch.ticketsWaiting || mine} onClick={() => void s.launchBatch(v)}>
           Start withdrawal batch{v.launch.ticketsWaiting && !v.launch.windowOpen ? ` (may have to wait up to ${slotsToText(v.launch.opensInSlots)})` : ""}
         </button>
-        <button data-testid={`earn-close-${a}`} className={btn} disabled={!connected || busy || !v.closable} onClick={() => void s.closeBatch(v)}>Close batch</button>
+        <button data-testid={`earn-close-${a}`} className={btn} disabled={!connected || busy || !(v.closable || v.overdue) || mine} onClick={() => void s.closeBatch(v)}>Close batch</button>
       </div>
-      {v.launch.ticketsWaiting && v.exits.open && <p data-testid={`earn-launch-cost-${a}`} className="mt-1 text-[12px] text-[var(--text-muted)]">Whoever starts a batch pays the network fees. If shares come back to somebody who no longer has an account for them, that includes about 0.002 SOL for a new account, which then belongs to them.</p>}
-      {v.closeReason && <p data-testid={`earn-close-reason-${a}`} className="mt-1 text-[12px]">{v.closeReason}</p>}
+      {v.launch.ticketsWaiting && v.exits.open && <p data-testid={`earn-launch-cost-${a}`} className="mt-1 text-[12px] text-[var(--text-muted)]">Whoever starts a batch pays the network fees. If somebody who gets shares or money has no account for them, that includes about 0.002 SOL for a new account, which then belongs to them.</p>}
+      {v.launch.payFirst && <p data-testid={`earn-pay-first-${a}`} className="mt-1 text-[12px]">Some owners have not collected their withdrawals from the last batch. {mine ? OWN_FIRST : "Starting the next one pays them first. That can take more than one press."}</p>}
+      {v.launch.reason && <p data-testid={`earn-launch-reason-${a}`} className="mt-1 text-[12px]">{v.launch.reason}</p>}
+      {reason && <p data-testid={`earn-close-reason-${a}`} className="mt-1 text-[12px]">{reason}{v.overdue === "pay" && mine ? ` ${OWN_FIRST}` : ""}</p>}
       {ready.length > 0 && <p data-testid={`earn-ready-${a}`} className="mt-2 text-[12px]">{ready.length} withdrawal(s) ready to collect.</p>}
     </section>
   );

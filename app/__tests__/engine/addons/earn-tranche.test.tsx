@@ -63,7 +63,7 @@ describe("flows: one prompt each, checks first", () => {
     expect(s3).toHaveLength(0);
   });
   it("request exit: ONE plan, the new ticket key signs; refused (nothing sent) for a vault with open trades", async () => {
-    const w = world(), sent: never[] = [];
+    const w = world(), sent: never[] = []; w.chain.put(ata(w.jMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.jMint, user, 50_000n));
     const r = await earnRequestExitFlow(deps(mkCtx(w), sent), await view(w), { cls: EarnClass.junior, shares: 50_000n });
     const plan = sent[0] as { signers: Keypair[]; instructions: { data: Buffer }[] };
     expect([sent.length, plan.signers.length, plan.signers[0].publicKey.equals(r.ticket), plan.instructions[1].data[0], plan.instructions[1].data[1]]).toEqual([1, 1, true, 3, 1]);
@@ -331,14 +331,16 @@ describe("Earn after the upgrade (program v8)", () => {
     await expect(earnCollectFlow(deps(ctx, sent), v, row)).rejects.toThrow(VALUE_MOVED);
     expect(sent).toHaveLength(0);
   });
-  it("close batch while the vault keeps the batch's request (515): off with the reason, nothing sent", async () => {
+  it("close batch past its time while the vault keeps the batch's request (515): the whole batch is paid out at the vault first, on the upgraded programs; on today's there is no such press", async () => {
     vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
-    const { w, v, ctx } = await launched({ batchUnlock: 900n }), a = w.cfg.toBase58(), sent: never[] = [], why = "The batch cannot be closed now: another withdrawal from the vault behind it has to be paid first.";
+    const { w, v, ctx } = await launched({ batchUnlock: 900n }), a = w.cfg.toBase58(), sent: never[] = [], why = "another withdrawal from the vault behind it has to be paid first.";
     expect(v.closable).toBe(true); // the screen from before
     // the upgraded vault (320 B): its exit armed once (304), 121 shares asked for before that (312), 120 of them this batch's (receipt 88, asked for at epoch 0)
     const big = Buffer.alloc(320); w.chain.accts.get(w.vault.toBase58())!.data.copy(big); big.writeBigUInt64LE(1n, 304); big.writeBigUInt64LE(121n, 312); w.chain.put(w.vault, w.pv, big);
     w.chain.patch(w.receipt, (b) => { b.writeBigUInt64LE(120n, 88); b.writeBigUInt64LE(1_000_000_000n, 120); });
-    await panel(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeDisabled(); expect(screen.getByTestId(`earn-close-reason-${a}`)).toHaveTextContent(why);
+    await panel(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeEnabled(); expect(screen.getByTestId(`earn-close-reason-${a}`)).toHaveTextContent(/The time to collect is over.*has all of them paid out at today's value/);
+    await earnCloseBatchFlow(deps(ctx, sent, { sender: (async ({ plan }: { plan: never }) => { sent.push(plan); return "SIG"; }) as never }), v); expect((sent as Sent[]).map((p) => p.instructions.map((i) => [i.programId.equals(w.pv) ? "vault" : "earn", i.data[0]]))).toEqual([[["vault", 9], ["earn", 7]]]);
+    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "leg-v1"); cleanup(); sent.length = 0; await panel(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeDisabled(); expect(screen.getByTestId(`earn-close-reason-${a}`)).toHaveTextContent(why);
     await expect(earnCloseBatchFlow(deps(ctx, sent), v)).rejects.toThrow(why); expect(sent).toHaveLength(0);
   });
   it("the vault holds open trades: collect, request and start are off with the reason, and nothing is sent; cancel still works", async () => {

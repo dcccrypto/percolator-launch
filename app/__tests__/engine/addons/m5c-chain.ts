@@ -32,8 +32,8 @@ export class Chain {
       value.push({ pubkey: new PublicKey(a), account: { data: { parsed: { info: { mint: new PublicKey(v.data.subarray(0, 32)).toBase58(), state: v.data[108] === 2 ? "frozen" : "initialized", tokenAmount: { amount: v.data.readBigUInt64LE(64).toString(), decimals: 0 } } } } } });
     return { value };
   }
-  async getTokenAccountsByOwner(owner: PublicKey, f: { mint: PublicKey }) {
-    return { value: [...this.accts].filter(([, v]) => v.owner.equals(TOKEN_PROGRAM_ID) && v.data.length === 165 && v.data.subarray(32, 64).equals(owner.toBuffer()) && v.data.subarray(0, 32).equals(f.mint.toBuffer()))
+  async getTokenAccountsByOwner(owner: PublicKey, f: { mint?: PublicKey; programId?: PublicKey }) {
+    return { value: [...this.accts].filter(([, v]) => v.owner.equals(TOKEN_PROGRAM_ID) && v.data.length === 165 && v.data.subarray(32, 64).equals(owner.toBuffer()) && (!f.mint || v.data.subarray(0, 32).equals(f.mint.toBuffer())))
       .map(([a, v]) => ({ pubkey: new PublicKey(a), account: { owner: v.owner, data: Buffer.from(v.data) } })) };
   }
   async getProgramAccounts(program: PublicKey, cfg: { filters?: { dataSize?: number; memcmp?: { offset: number; bytes: string } }[] }) {
@@ -61,7 +61,7 @@ export function earnWorld(o: EarnOpts = {}): Earn {
   u64(b, 384, o.batchActive ?? 0n); u64(b, 400, o.batchUnlock ?? 0n); u64(b, 408, o.batchEligible ?? 0n); u64(b, 416, 6n); u64(b, 480, o.every ?? 16n); u64(b, 488, o.window ?? 8n);
   u64(b, 496, o.pendS ?? 0n); u64(b, 504, o.pendJ ?? 0n); u64(b, 528, o.grpSeqS ?? 0n);
   if (o.grpS) { u64(b, 544, o.grpS.sh); u64(b, 552, o.grpS.pv); u64(b, 560, o.grpS.val); }
-  u64(b, 624, o.extActive ?? 0n); u64(b, 432, o.tktPv ?? 0n);
+  u64(b, 624, o.extActive ?? 0n); u64(b, 432, o.tktPv ?? 0n); u64(b, 424, 9n);
   c.put(w.cfg, w.program, b);
   const pins = Buffer.alloc(72); pins.writeUInt32LE(0x4e505445, 0); w.core.toBuffer().copy(pins, 8); w.pv.toBuffer().copy(pins, 40);
   c.put(companions.earnTranche.derivePins(w.program)[0], w.program, pins);
