@@ -144,6 +144,12 @@ export const DEFAULT_MAX_PER_HOUR = 60;
 export const DEFAULT_MAX_PER_IP_DAY = 5;
 const posInt = (raw: string | undefined, d: number): number => { const n = Number(raw); return Number.isInteger(n) && n > 0 && n <= 100_000 ? n : d; };
 export const maxPerHour = (env: NodeJS.ProcessEnv = process.env): number => posInt(env.LEAN_FAUCET_MAX_PER_HOUR, DEFAULT_MAX_PER_HOUR);
+/** addresses that are not held to the per-address cap (our own test machines): env LEAN_FAUCET_IP_ALLOW, comma separated; the hourly cap still applies to them */
+export function ipAllowed(ip: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!ip) return false;
+  const raw = env.LEAN_FAUCET_IP_ALLOW?.trim(); if (!raw) return false;
+  return raw.split(",").some((x) => x.trim() === ip);
+}
 export const maxPerIpDay = (env: NodeJS.ProcessEnv = process.env): number => posInt(env.LEAN_FAUCET_MAX_PER_IP_24H, DEFAULT_MAX_PER_IP_DAY);
 
 /** a short salted hash of the caller's address (salt = the faucet key, so the tag cannot be tested against a list of addresses) */
@@ -257,7 +263,7 @@ export async function claim(
       if (have < amount) { release(w); return { ok: false, status: 503, error: "The faucet is empty right now; try later" }; }
     }
     const ata = await getAssociatedTokenAddress(mint, wallet);
-    const tag = opts.ip ? callerTag(opts.ip, key) : null;
+    const tag = opts.ip && !ipAllowed(opts.ip) ? callerTag(opts.ip, key) : null; // an allow-listed address is not tracked per address
     if (opts.durable) {
       const held = await getAccount(conn, ata, "confirmed").then((a) => a.amount).catch(() => 0n);
       if (alreadyHolds(held, amount)) {

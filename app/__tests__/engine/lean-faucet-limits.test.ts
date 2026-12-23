@@ -95,6 +95,22 @@ describe("durable faucet limits", () => {
     expect(m.send).toHaveBeenCalledTimes(1);
   });
 
+  it("an allow-listed address (our test machines) is not held to the per-address cap, and others still are; the hourly cap still applies to it", async () => {
+    process.env.LEAN_FAUCET_IP_ALLOW = "192.0.2.1, 192.0.2.2";
+    try {
+      const m = capture(); const c = conn();
+      for (let i = 0; i < 12; i++) expect((await claim(c, key, wal(), mint.toBase58(), m.send, NOW + i, { durable: true, ip: "192.0.2.2" })).ok).toBe(true);
+      const other = [];
+      for (let i = 0; i < 7; i++) other.push((await claim(c, key, wal(), mint.toBase58(), m.send, NOW + 100 + i, { durable: true, ip: "192.0.2.3" })).ok);
+      expect(other.filter(Boolean).length).toBe(5);
+      const memo = m.txs[0]!.instructions.find((i) => i.programId.equals(MEMO_PROGRAM_ID))!;
+      expect(grantOfMemo(memo.data.toString("utf8"), key)).toMatchObject({ tag: null }); // no address tag on an allow-listed grant
+      process.env.LEAN_FAUCET_MAX_PER_HOUR = "5"; resetGlobalCap();
+      const busy = Array.from({ length: 5 }, () => grant(null, 10 * MIN));
+      expect((await claim(conn({ sigs: busy }), key, wal(), mint.toBase58(), m.send, NOW + 500, { durable: true, ip: "192.0.2.1" }))).toMatchObject({ ok: false, status: 429, error: "the faucet is busy; try again later" });
+    } finally { delete process.env.LEAN_FAUCET_IP_ALLOW; delete process.env.LEAN_FAUCET_MAX_PER_HOUR; }
+  });
+
   it("a burst from one address inside one instance is stopped by the in-memory per-address cap (the chain does not show grants still in flight)", async () => {
     const m = capture(); const c = conn();
     const res = [];
