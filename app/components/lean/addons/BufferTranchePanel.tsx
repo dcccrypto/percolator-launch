@@ -19,9 +19,13 @@ const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] 
 const input = "min-h-10 w-full rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
-const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean }> = ({ card, s, connected }) => {
+/** what the user has typed in one buffer's two boxes */
+type Draft = { dep: string; shares: string };
+type Drafts = { get: (a: string) => Draft; set: (a: string, d: Partial<Draft>) => void };
+
+const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; drafts: Drafts }> = ({ card, s, connected, drafts }) => {
   const a = card.address.toBase58(), v = card.view, q = card.quote;
-  const [dep, setDep] = useState(""), [shares, setShares] = useState("");
+  const { dep, shares } = drafts.get(a), setDep = (dep: string) => drafts.set(a, { dep }), setShares = (shares: string) => drafts.set(a, { shares });
   if (!v || !q) {
     return (
       <section data-testid={`bt-${a}`} data-state="unverified" className={box}>
@@ -94,6 +98,13 @@ const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connect
 /** the list + status line (separate from the hook so tests can feed it data) */
 export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean }> = ({ data, connected }) => {
   const [showOthers, setShowOthers] = useState(false);
+  // The typed amounts live here, not in the card: a card whose re-read fails on a busy RPC leaves the list for a moment and comes back,
+  // and what the user had typed must survive that (it used to come back empty, with the button off).
+  const [typed, setTyped] = useState<Record<string, Draft>>({});
+  const drafts: Drafts = {
+    get: (a) => typed[a] ?? { dep: "", shares: "" },
+    set: (a, d) => setTyped((t) => ({ ...t, [a]: { ...(t[a] ?? { dep: "", shares: "" }), ...d } })),
+  };
   if (data.error && !data.cards) return <div data-testid="bt-unavailable" className={box}>{data.error}</div>;
   if (!data.cards) return <div data-testid="bt-loading" className={box}>Loading buffers…</div>;
   // a read that failed (busy public RPC) is not "another deployment": say so, the hook reads again on its next poll
@@ -104,14 +115,14 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
       <h2 className="text-[16px] font-semibold">Buffer deposits</h2>
       {(data.actionError || data.status) && <div data-testid="bt-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}</div>}
       {data.cards.length === 0 && <p data-testid="bt-empty" className="text-[13px]">No buffer has been created on this deployment yet.</p>}
-      {verified.map((c) => <Tranche key={c.address.toBase58()} card={c} s={data} connected={connected} />)}
+      {verified.map((c) => <Tranche key={c.address.toBase58()} card={c} s={data} connected={connected} drafts={drafts} />)}
       {pending.length > 0 && <p data-testid="bt-unread" className="text-[12px] text-[var(--text-muted)]">{pending.length} {pending.length === 1 ? "buffer" : "buffers"} could not be read just now (the network is busy). {pending.length === 1 ? "It loads" : "They load"} again on their own.</p>}
       {other.length > 0 && (
         <div data-testid="bt-others">
           <button data-testid="bt-others-toggle" aria-expanded={showOthers} className={btn} onClick={() => setShowOthers((v) => !v)}>
             {showOthers ? "Hide" : "Show"} {other.length} {other.length === 1 ? "buffer" : "buffers"} of other deployments
           </button>
-          {showOthers && <div className="mt-3 flex flex-col gap-3">{other.map((c) => <Tranche key={c.address.toBase58()} card={c} s={data} connected={connected} />)}</div>}
+          {showOthers && <div className="mt-3 flex flex-col gap-3">{other.map((c) => <Tranche key={c.address.toBase58()} card={c} s={data} connected={connected} drafts={drafts} />)}</div>}
         </div>
       )}
     </div>
