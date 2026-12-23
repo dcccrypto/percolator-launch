@@ -1,6 +1,7 @@
 "use client";
 
 import * as Sentry from "@sentry/nextjs";
+import { reportClientError } from "@/lib/obs/client-error-browser";
 import { useEffect } from "react";
 
 /**
@@ -17,6 +18,7 @@ export default function GlobalError({
 }) {
   useEffect(() => {
     // Report to Sentry
+    reportClientError(error, "boundary");
     Sentry.captureException(error, {
       tags: {
         errorBoundary: "global",
