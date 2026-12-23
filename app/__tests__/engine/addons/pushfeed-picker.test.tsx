@@ -68,7 +68,7 @@ describe("token picker", () => {
     expect((r.getByTestId("launcher-oi") as HTMLInputElement).value).toBe("5000.5"); // never above the token's cap
     fireEvent.click(submit(r));
     const sent = (launch.mock.calls[0] as unknown as [{ initPrice: bigint; oracleClass: number; imBps: bigint; maxMoveBps: bigint; feed: { kind: string } }])[0];
-    expect(sent).toMatchObject({ initPrice: 23_410_000n, oracleClass: 0, imBps: 2000n, maxMoveBps: 20n });
+    expect(sent).toMatchObject({ initPrice: 23_410_000n, oracleClass: 0, imBps: 2000n, maxMoveBps: 100n });
     expect(sent.feed.kind).toBe("pushfeed");
   });
   it("after 90 s without a price it says what is wrong and offers a retry that asks again", async () => {

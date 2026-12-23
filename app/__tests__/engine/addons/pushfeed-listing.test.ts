@@ -91,7 +91,7 @@ describe("market list", () => {
   });
   it.each<[string, Terms]>([
     ["no smoothing", { alpha: 0n }], ["a deviation clamp too tight for the price move", { maxDev: 0n }], ["an old price accepted", { maxAge: 151n }], ["funding", { funding: 1n }],
-    ["a price move above 20 bps", { maxMove: 21n }], ["staleness under 316", { staleness: 315n }], ["another oracle authority", { auth: k() }],
+    ["a price move above 100 bps", { maxMove: 101n }], ["staleness under 316", { staleness: 315n }], ["another oracle authority", { auth: k() }],
   ])("a market on a listed feed with %s is not listed", async (_n, terms) => {
     world({ ...terms, riskCfg: true });
     expect(await items()).toEqual([]);
