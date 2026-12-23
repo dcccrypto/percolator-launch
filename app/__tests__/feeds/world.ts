@@ -75,7 +75,7 @@ export class Chain {
   admin = Keypair.generate();
   slot = 1_000_000;
   accounts = new Map<string, { owner: PublicKey; data: Buffer; lamports: number }>();
-  sigs: { signature: string; memo: string | null; err: unknown; blockTime: number; address: string }[] = [];
+  sigs: { signature: string; memo: string | null; err: unknown; blockTime: number; address: string; /** who signed it, fee payer first */ signers?: string[]; accounts?: string[] }[] = [];
   sent: { tx: Transaction; signers: Signer[] }[] = [];
   now = () => NOW;
   fail: Error | null = null;
@@ -93,6 +93,10 @@ export class Chain {
     },
     getMinimumBalanceForRentExemption: async () => 4_454_400,
     getSlot: async () => this.slot,
+    getTransaction: async (signature: string) => {
+      const s = this.sigs.find((x) => x.signature === signature);
+      return s ? { meta: { err: s.err }, transaction: { message: { header: { numRequiredSignatures: s.signers?.length ?? 0 }, staticAccountKeys: [...(s.signers ?? []), ...(s.accounts ?? [])].map((k) => new PublicKey(k)) } } } : null;
+    },
     getSignaturesForAddress: async (address: PublicKey, o: { limit: number; before?: string; until?: string }) => {
       let list = this.sigs.filter((s) => s.address === address.toBase58()).reverse();
       if (o.before) list = list.slice(list.findIndex((s) => s.signature === o.before) + 1);
@@ -101,9 +105,10 @@ export class Chain {
     },
   } as unknown as Connection;
 
-  log(address: string, memo: string, err: unknown = null, at = this.now()): string {
+  /** a memo in the log; unless said otherwise, signed by a stranger */
+  log(address: string, memo: string, err: unknown = null, at = this.now(), signers: string[] = [key()], accounts: string[] = []): string {
     const signature = `sig${this.sigs.length}`;
-    this.sigs.push({ signature, memo: `[${memo.length}] ${memo}`, err, blockTime: Math.floor(at / 1000), address });
+    this.sigs.push({ signature, memo: `[${memo.length}] ${memo}`, err, blockTime: Math.floor(at / 1000), address, signers, accounts });
     return signature;
   }
 
@@ -125,6 +130,6 @@ export class Chain {
         if (tag === 2 && ix.keys[2]) logAddress = ix.keys[2].pubkey.toBase58();
       }
     }
-    return this.log(logAddress, memo);
+    return this.log(logAddress, memo, null, this.now(), signers.map((s) => s.publicKey.toBase58()));
   };
 }

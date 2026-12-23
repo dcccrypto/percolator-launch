@@ -4,7 +4,8 @@ import { judge, RULES, type PoolFact, type TokenFacts } from "@/lib/feeds/rules"
 import { SOL_MINT } from "@/lib/feeds/user-policy";
 import { HOUR, NOW, key } from "./world";
 
-const pool = (o: Partial<PoolFact> = {}): PoolFact => ({ dex: "wp", pool: key(), quote: "SOL", liquidityUsd: 150_000, quoteSideUsd: 70_000, priceUsd: 0.01, createdAtMs: NOW - 1000 * HOUR, ...o });
+// a balanced pool unless a row says otherwise: half of its depth is the quote side
+const pool = (o: Partial<PoolFact> = {}): PoolFact => ({ dex: "wp", pool: key(), quote: "SOL", liquidityUsd: 150_000, quoteSideUsd: (o.liquidityUsd ?? 150_000) / 2, priceUsd: 0.01, createdAtMs: NOW - 1000 * HOUR, ...o });
 const facts = (o: Partial<TokenFacts> = {}): TokenFacts => ({
   mint: key(), symbol: "TKN", name: "Token", icon: null, holders: 1, spl: { decimals: 6, mintable: false, freezable: false },
   pools: [pool()], jupPriceUsd: 0.01, firstPoolMs: null, verified: true, copycat: false, ...o,
@@ -65,7 +66,7 @@ describe("token rules", () => {
   });
   it("quote side: pools under $5,000 are not used, and a token with only those is refused", () => {
     expect(run({ pools: [pool({ quoteSideUsd: 4_999 })] }).reasons[0]).toMatch(/at least \$5,000/);
-    expect(run({ pools: [pool({ quoteSideUsd: 5_000 })] }).status).toBe("ok");
+    expect(run({ pools: [1, 2, 3].map(() => pool({ quoteSideUsd: 5_000 })) }).status).toBe("ok"); // $10,000 counts from each
   });
   it("picks two pools, deepest first, preferring another dex", () => {
     const [a, b, c] = [pool({ liquidityUsd: 90_000 }), pool({ liquidityUsd: 80_000 }), pool({ liquidityUsd: 40_000, dex: "md" })];
@@ -80,5 +81,42 @@ describe("token rules", () => {
     const deep = { pools: [pool({ liquidityUsd: 2_000_000 })] };
     expect(run(deep).oiCapUsd).toBe(100_000);
     expect(run({ pools: [pool({ liquidityUsd: 200_000 })] }, "mainnet").oiCapUsd).toBe(10_000);
+  });
+});
+
+describe("only money on the other side of a pool counts", () => {
+  it("a pool filled with the token itself passes no floor and raises no tier or cap", () => {
+    const own = run({ pools: [pool({ liquidityUsd: 400_000, quoteSideUsd: 5_000 })] });
+    expect(own).toMatchObject({ status: "refused", tier: null, oiCapUsd: 2_500 });
+    expect(own.reasons[0]).toMatch(/hold \$10,000 that counts \(at most twice their SOL, USDC or USDT side\)/);
+    expect(run({ pools: [pool({ liquidityUsd: 1_000_000, quoteSideUsd: 30_000 })] })).toMatchObject({ status: "ok", tier: "thin", liquidityUsd: 60_000, oiCapUsd: 15_000 });
+  });
+  it("a stranger's one-sided pool at an absurd price does not refuse a good token", () => {
+    const good = pool();
+    const v = run({ pools: [good, pool({ liquidityUsd: 9e9, quoteSideUsd: 0, priceUsd: 1e6 }), pool({ liquidityUsd: 9e9, quoteSideUsd: 6_000, priceUsd: 1e6 })] });
+    expect(v).toMatchObject({ status: "ok", pools: [good] });
+  });
+  it("a pool off the price or without a quote side counts for nothing", () => {
+    expect(run({ pools: [pool({ liquidityUsd: 20_000 }), pool({ liquidityUsd: 15_000, priceUsd: 0.02 })] }).status).toBe("refused");
+    expect(run({ pools: [pool({ liquidityUsd: 20_000 }), pool({ liquidityUsd: 15_000, quoteSideUsd: 4_999 })] }).status).toBe("refused");
+  });
+  it("a pool under $5,000 on its quote side is not picked, whatever its share", () => {
+    const main = pool({ liquidityUsd: 35_000 });
+    expect(run({ pools: [main, pool({ dex: "md", liquidityUsd: 100_000, quoteSideUsd: 4_999 })] })).toMatchObject({ pools: [main], liquidityUsd: 35_000 });
+  });
+  it("age comes from the pools picked, not from a $1 pool", () => {
+    const v = run({ pools: [pool({ liquidityUsd: 60_000, createdAtMs: NOW - HOUR }), pool({ liquidityUsd: 1, createdAtMs: NOW - 25 * HOUR, dex: "rc" })] });
+    expect(v).toMatchObject({ status: "refused", ageHours: 1 });
+  });
+});
+
+describe("the second pool", () => {
+  it("is taken only with at least a quarter of the first one's depth; another dex is still preferred", () => {
+    const first = pool({ liquidityUsd: 400_000 }), same = pool({ liquidityUsd: 300_000 });
+    const other = (l: number) => pool({ liquidityUsd: l, dex: "md" });
+    expect(run({ pools: [first, other(99_999)] }).pools).toEqual([first]);
+    expect(run({ pools: [first, same, other(10_000)] }).pools).toEqual([first, same]);
+    const md = other(100_000);
+    expect(run({ pools: [first, same, md] }).pools).toEqual([first, md]);
   });
 });

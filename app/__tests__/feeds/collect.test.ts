@@ -119,3 +119,46 @@ describe("busy services", () => {
     await expect(collectFacts([mint], f)).rejects.toThrow(UpstreamError);
   });
 });
+
+describe("copied names", () => {
+  it("look-alike letters and a market's unit prefix are flagged copycat", async () => {
+    const real = w.add({ symbol: "BONK", price: 0.00001 });
+    const fake = (symbol: string, price = 0.00001) => w.add({ symbol, price, verified: false }).mint;
+    const copies = [fake("\u0412ONK"), fake("B\u039fN\u039a"), fake("b\u043enk"), fake("B\u00d3NK"), fake("BONK\u200b"), fake("1MBONK", 10), fake("1\u041cBONK", 10)];
+    const honest = [fake("BONKX"), fake("1000BONK", 10), real.mint];
+    const facts = await collectFacts([...copies, ...honest], w.fetch);
+    expect(facts.map((f) => f.copycat)).toEqual([...copies.map(() => true), ...honest.map(() => false)]);
+  });
+});
+
+describe("account bytes", () => {
+  it("a mint that was never initialised is not a token", () => {
+    const data = mintData(); data[45] = 0;
+    expect(decodeMint({ owner: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", data })).toBeNull();
+  });
+  it("a pool program's account of another size is not a pool", () => {
+    const mint = key(), data = Buffer.concat([poolData("wp", mint, SOL_MINT), Buffer.alloc(1)]).subarray(0, 400);
+    expect(poolDex({ owner: programOf("wp"), data }, mint, SOL_MINT)).toBeNull();
+  });
+});
+
+describe("the Jupiter key", () => {
+  afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+  it("is ignored when it is no header value, and only that is logged, once", async () => {
+    vi.stubEnv("JUPITER_API_KEY", "abc\nSECRETKEY123");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const t = w.add();
+    await collectFacts([t.mint], w.fetch);
+    const asked = w.requests.filter((r) => r.url.includes("jup.ag"));
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.map((r) => [new URL(r.url).host, r.headers])).toEqual(asked.map(() => ["lite-api.jup.ag", undefined]));
+    resetCollectCache();
+    await collectFacts([t.mint], w.fetch);
+    expect(log.mock.calls).toEqual([["[lean-feeds] JUPITER_API_KEY is not a usable header value; it is ignored"]]);
+  });
+  it("a good one is trimmed and sent", async () => {
+    vi.stubEnv("JUPITER_API_KEY", "  k-123 \n");
+    await collectFacts([w.add().mint], w.fetch);
+    expect(w.requests[0]).toMatchObject({ url: expect.stringContaining("https://api.jup.ag/"), headers: { "x-api-key": "k-123" } });
+  });
+});

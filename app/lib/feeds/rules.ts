@@ -9,6 +9,8 @@ export interface RuleConfig {
   /** the pushers drop a pool whose quote side is under this; a feed made of such pools would never get a price */
   minQuoteSideUsd: number; oiFraction: number; oiMaxUsd: number; maxFeeds: number; perIpPerHour: number; globalPerHour: number;
 }
+/** a second pool is a source only with at least this share of the first one's depth: a small pool that drifts would stop the feed */
+export const SECOND_POOL_SHARE = 0.25;
 const BASE: RuleConfig = {
   minLiquidityUsd: 25_000, standardLiquidityUsd: 100_000, minAgeHours: 24, newAgeHours: 7 * 24, maxDisagreement: 0.02,
   minQuoteSideUsd: 5_000, oiFraction: 0.25, oiMaxUsd: 100_000, maxFeeds: 200, perIpPerHour: 5, globalPerHour: 60,
@@ -39,10 +41,25 @@ export interface Verdict {
 export const usd = (n: number): string => `$${Math.floor(n).toLocaleString("en-US")}`;
 const hours = (h: number): string => (h < 1 ? "less than an hour" : h < 2 ? "1 hour" : `${Math.floor(h)} hours`);
 
+/** what a pool's depth counts for: at most twice its SOL, USDC or USDT side, so more of the token itself adds nothing */
+export const counted = (p: PoolFact): number => Math.max(0, Math.min(p.liquidityUsd, 2 * p.quoteSideUsd));
+const total = (pools: PoolFact[]): number => pools.reduce((s, p) => s + counted(p), 0);
+
 export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
-  const liquidityUsd = f.pools.reduce((s, p) => s + p.liquidityUsd, 0);
-  // the age of the pools we can read; Jupiter's first pool (which may be a launch curve) only when none of them is dated
-  const dated = f.pools.flatMap((p) => (p.createdAtMs ? [p.createdAtMs] : []));
+  const jup = f.jupPriceUsd, priced = jup !== null && jup > 0;
+  const gap = (p: PoolFact) => Math.abs(p.priceUsd - jup!) / jup!;
+  const close = (p: PoolFact) => !priced || gap(p) <= cfg.maxDisagreement + 1e-9;
+  // pools with real money on the other side, deepest first; only those on the price count for the floor, the tier, the cap and the sources
+  const backed = f.pools.filter((p) => p.quoteSideUsd >= cfg.minQuoteSideUsd).sort((a, b) => counted(b) - counted(a));
+  const usable = backed.filter(close);
+  const liquidityUsd = total(usable);
+  // up to 2 pools, deepest first, preferring a second one on another dex: one dex failing must not take both
+  const first = usable[0];
+  const others = first ? usable.slice(1).filter((p) => counted(p) >= SECOND_POOL_SHARE * counted(first)) : [];
+  const second = others.find((p) => p.dex !== first!.dex) ?? others[0];
+  const picked = first ? (second ? [first, second] : [first]) : [];
+  // the age of the pools picked (of all of them when none can be, to say it too); Jupiter's first pool (which may be a launch curve) only when none of them is dated
+  const dated = (picked.length ? picked : f.pools).flatMap((p) => (p.createdAtMs ? [p.createdAtMs] : []));
   const born = dated.length ? Math.min(...dated) : f.firstPoolMs;
   const ageHours = born === null ? null : Math.max(0, (nowMs - born) / 3_600_000);
   const has: Record<Flag, boolean> = {
@@ -59,27 +76,22 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   if (!f.spl) { no("This address is not a token on Solana mainnet. Check that you copied the token's mint address."); return out; }
   if (f.spl.decimals > 12) no(`This token uses ${f.spl.decimals} decimals. A market supports at most 12.`);
   if (!f.pools.length) { no("This token has no pool against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora, so there is no price to read."); return out; }
-  if (liquidityUsd < cfg.minLiquidityUsd) no(`This token's pools hold ${usd(liquidityUsd)}. A market needs at least ${usd(cfg.minLiquidityUsd)}, because a thin pool lets one person move the price.`);
+  const raw = f.pools.reduce((s, p) => s + p.liquidityUsd, 0), deepest = backed[0];
+  const thin = (n: number) => no(`This token's pools hold ${usd(n)}${n < raw ? " that counts (at most twice their SOL, USDC or USDT side)" : ""}. A market needs at least ${usd(cfg.minLiquidityUsd)}, because a thin pool lets one person move the price.`);
+  if (!deepest) {
+    if (raw < cfg.minLiquidityUsd) thin(total(f.pools));
+    else no(`No pool holds at least ${usd(cfg.minQuoteSideUsd)} of SOL or USDC on its other side, so one person could set the price.`);
+  } else if (!close(deepest)) no(`The deepest pool and Jupiter disagree on the price by ${(gap(deepest) * 100).toFixed(1)}%. A market needs them within ${cfg.maxDisagreement * 100}%.`);
+  else if (liquidityUsd < cfg.minLiquidityUsd) thin(liquidityUsd);
   if (ageHours === null) no(`The age of this token's pools could not be read. A market needs a pool at least ${cfg.minAgeHours} hours old.`);
   else if (ageHours < cfg.minAgeHours) no(`This token's oldest pool is ${hours(ageHours)} old. A market needs at least ${cfg.minAgeHours} hours of trading first.`);
-  const jup = f.jupPriceUsd;
-  if (jup === null || !(jup > 0)) { no("Jupiter has no price for this token, so the pool price cannot be cross-checked."); return out; }
-  const gap = (p: PoolFact) => Math.abs(p.priceUsd - jup) / jup;
-  const close = (p: PoolFact) => gap(p) <= cfg.maxDisagreement + 1e-9;
-  const deep = [...f.pools].sort((a, b) => b.liquidityUsd - a.liquidityUsd);
-  if (!close(deep[0]!)) no(`The deepest pool and Jupiter disagree on the price by ${(gap(deep[0]!) * 100).toFixed(1)}%. A market needs them within ${cfg.maxDisagreement * 100}%.`);
-  const usable = deep.filter((p) => p.quoteSideUsd >= cfg.minQuoteSideUsd && close(p));
-  if (liquidityUsd >= cfg.minLiquidityUsd && !deep.some((p) => p.quoteSideUsd >= cfg.minQuoteSideUsd)) no(`No pool holds at least ${usd(cfg.minQuoteSideUsd)} of SOL or USDC on its other side, so one person could set the price.`);
-  else if (!usable.length && !out.reasons.length) no(`No pool deep enough to use agrees with Jupiter's price within ${cfg.maxDisagreement * 100}%.`);
+  if (!priced) { no("Jupiter has no price for this token, so the pool price cannot be cross-checked."); return out; }
   const unit = pickUnitExp(jup);
   if (unit === null) no(`One million of this token is worth $${(jup * 1e6).toPrecision(2)}. That is too small for a market to price.`);
   else if (jup * 10 ** -unit > MAX_PRICE_ATOMS) no(`One token is worth ${usd(jup)}, more than a market can price.`);
   out.unitExp = unit;
   if (out.reasons.length) return out;
-  // up to 2 pools, deepest first, preferring a second one on another dex: one dex failing must not take both
-  const first = usable[0]!;
-  const second = usable.find((p) => p !== first && p.dex !== first.dex) ?? usable[1];
-  out.pools = second ? [first, second] : [first];
+  out.pools = picked;
   out.status = "ok";
   return out;
 }
