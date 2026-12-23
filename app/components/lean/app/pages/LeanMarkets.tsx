@@ -10,9 +10,9 @@ import { useLeanApp } from "../LeanAppProvider";
 import { MarketHeaderRow, MarketRow, useOrderedMarkets } from "../shared";
 import { DeploymentGate, Empty, Notice, PageShell, inputCls } from "../ui";
 
-/** the page's own grouping: "Trading" = open for new positions now; "Paused" = listed as trading but no live price, so opens are refused (closes work) */
+/** the page's own grouping: "Trading" = open for new positions now; "Paused" = listed as trading but no live price, so opens are refused (closes work); one you hold a position in stays under Trading */
 type PageGroup = MarketGroup | "paused";
-export const pageGroup = (it: Parameters<typeof marketGroup>[0]): PageGroup => { const g = marketGroup(it); return g === "live" && isMarketStale(it) ? "paused" : g; };
+export const pageGroup = (it: Parameters<typeof marketGroup>[0]): PageGroup => { const g = marketGroup(it); return g === "live" && isMarketStale(it) && !it.position ? "paused" : g; };
 const FILTERS: { key: PageGroup | "all"; label: string }[] = [
   { key: "live", label: "Trading" }, { key: "paused", label: "Paused" }, { key: "pending", label: "Setting up" }, { key: "ended", label: "Ended" }, { key: "all", label: "All" },
 ];
