@@ -166,7 +166,8 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                   {w.publicKey && <HistoryTable trader={w.publicKey.toBase58()} title="Your trades" testid="lean-history" limit={25} names={names} />}
                   <LiquidationsTable market={it.address.toBase58()} names={names} />
                 </div>
-                <div className="flex flex-col gap-4">
+                {/* on a phone the order ticket comes first (it was after the whole market history); from lg it is the right-hand column */}
+                <div data-testid="lean-trade-side" className="order-first flex flex-col gap-4 lg:order-none">
                   <Ticket it={it} m={m} />
                   <AccountPanel compact />
                 </div>
