@@ -8,7 +8,7 @@ import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { readMarketItems, listIncomplete, closedMarketsOf, type MarketItem } from "@/lib/engine/addons/views/read";
+import { readMarketItems, visibleItems, feedUnchecked, listIncomplete, closedMarketsOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow } from "@/lib/engine/addons/views/rc";
 import { runPlan } from "@/lib/engine/addons/context";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
@@ -61,10 +61,10 @@ export const relayCfgOf = (items: readonly MarketItem[] | undefined, riskCfg: Pu
  * same (empty) list as the last good one would be dropped, and the page would say "You have not launched a market yet". `incomplete` and `closedKey` are hashed, so a read that
  * differs in either replaces the data (the closed-market list and the incomplete flag are carried on the `items` array itself, see read.ts).
  */
-interface MarketRead { items: MarketItem[]; incomplete: boolean; closedKey: string }
+interface MarketRead { items: MarketItem[]; incomplete: boolean; unchecked: boolean; closedKey: string }
 const readAll = async (ctx: AddonsContext, owner: PublicKey | null): Promise<MarketRead> => {
-  const items = await readMarketItems(ctx, owner);
-  return { items, incomplete: listIncomplete(items), closedKey: closedMarketsOf(items).map((c) => `${c.market.toBase58()}:${c.holds ? 1 : 0}`).join(",") };
+  const items = visibleItems(await readMarketItems(ctx, owner), owner);
+  return { items, incomplete: listIncomplete(items), unchecked: !!owner && feedUnchecked(items, owner.toBase58()), closedKey: closedMarketsOf(items).map((c) => `${c.market.toBase58()}:${c.holds ? 1 : 0}`).join(",") };
 };
 
 export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS): MarketLimitsData {

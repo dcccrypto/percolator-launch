@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 import { AdapterOff, ADAPTER_CFG_SIZE, MktOff, MARKET_SIZE, MAGIC, deriveOracleAuth, companions } from "@percolator/lean";
-import { readMarketItems, marketName, listIncomplete } from "@/lib/engine/addons/views/read";
+import { readMarketItems, marketName, listIncomplete, feedUnchecked, visibleItems } from "@/lib/engine/addons/views/read";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine } from "@/lib/engine/addons/views/price-source";
 import { listLauncherMarkets } from "@/lib/engine/addons/launcher/reads";
@@ -56,7 +56,7 @@ const ctx = () => {
 const api = vi.fn();
 const up = () => api.mockImplementation(async () => new Response(JSON.stringify({ program: P.pushfeed.toBase58(), set: "s", feeds: [listed] })));
 const down = () => api.mockRejectedValue(new Error("ECONNREFUSED"));
-const items = async () => { invalidateReads(); return readMarketItems(ctx(), null); };
+const items = async () => { invalidateReads(); return visibleItems(await readMarketItems(ctx(), null), null); };
 beforeEach(() => { rows = []; resetFeedCache(); api.mockReset(); up(); vi.stubGlobal("fetch", api); });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -85,19 +85,30 @@ describe("market list", () => {
     vi.useFakeTimers({ now: Date.now() + 60_000 }); down();
     try { expect(await items()).toHaveLength(2); } finally { vi.useRealTimers(); }
   });
-  it("the list says it is incomplete only when user markets exist and the feed list could not be read", async () => {
-    world({ verified: 1 }); down();
-    expect(listIncomplete(await items())).toBe(false); // no user market: nothing can be missing
-    world(); resetFeedCache();
-    expect(listIncomplete(await items())).toBe(true);
+  it("while the feed list cannot be read, only the market and creator it concerns are marked; a deployment without user feeds marks nothing", async () => {
+    const major = world({ verified: 1 }); down();
+    expect(feedUnchecked(await items(), P.creator.toBase58())).toBe(false); // no user market: nothing can be missing
+    const user = world(); resetFeedCache();
+    const list = await items();
+    expect(listIncomplete(list)).toBe(false);
+    expect([user.market, P.creator, major.market, k()].map((x) => feedUnchecked(list, x.toBase58()))).toEqual([true, true, false, false]);
     resetFeedCache(); up();
-    expect(listIncomplete(await items())).toBe(false);
-    resetFeedCache(); api.mockImplementation(async () => new Response(JSON.stringify({ error: "x", off: true }), { status: 503 })); // a deployment without user feeds
-    expect(listIncomplete(await items())).toBe(false);
+    expect(feedUnchecked(await items(), user.market.toBase58())).toBe(false);
+    resetFeedCache(); api.mockImplementation(async () => new Response(JSON.stringify({ error: "x", off: true }), { status: 503 }));
+    expect(feedUnchecked(await items(), user.market.toBase58())).toBe(false);
   });
   it("a stranger's class-0 market stays hidden, risk controller or not", async () => {
     world({ feed: k(), riskCfg: true });
     expect(await items()).toEqual([]);
+  });
+  it("but the wallet that can withdraw its liquidity, or holds a position in it, still sees it", async () => {
+    world({ feed: k(), riskCfg: true });
+    invalidateReads(); const all = await readMarketItems(ctx(), null);
+    expect(all.map((x) => x.unlisted)).toEqual([true]);
+    expect(visibleItems(all, k())).toEqual([]);
+    expect(visibleItems(all, P.creator)).toEqual(all);
+    const held = [{ ...all[0], position: { side: "long" as const, notional: 1n } }];
+    expect(visibleItems(held, null)).toEqual(held);
   });
   it.each<[string, Terms]>([
     ["no smoothing", { alpha: 0n }], ["a deviation clamp too tight for the price move", { maxDev: 0n }], ["an old price accepted", { maxAge: 151n }], ["funding", { funding: 1n }],

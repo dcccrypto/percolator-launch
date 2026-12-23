@@ -16,7 +16,7 @@ import { tradeGate, defaultOrderSize } from "@/lib/engine/addons/views/quote";
 import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { limitsLines, maxOrderQty, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
-import { listIncomplete, type MarketItem } from "@/lib/engine/addons/views/read";
+import { feedUnchecked, listIncomplete, type MarketItem } from "@/lib/engine/addons/views/read";
 import { flagWords, unitText } from "@/lib/feeds/client";
 import { MintChip } from "../../addons/TokenPicker";
 import { checkHedge } from "@/lib/engine/leg-health";
@@ -149,7 +149,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {valid === undefined ? <Empty testid="lean-trade-bad-address" title="That is not a market address."><Link className="underline" href="/markets">Browse markets</Link></Empty>
           : it === undefined ? <div data-testid="lean-trade-loading" className="h-64 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />
-          : it === null && valid && listIncomplete(m.items) ? <Empty testid="lean-trade-unread" title="This market could not be loaded right now. The page keeps trying; nothing is lost." />
+          : it === null && valid && (listIncomplete(m.items) || feedUnchecked(m.items, valid)) ? <Empty testid="lean-trade-unread" title="This market could not be loaded right now. The page keeps trying; nothing is lost." />
           : it === null ? <Empty testid="lean-trade-not-found" title={valid ? "Market not found on this deployment." : "No markets yet."}><Link className="underline" href={valid ? "/markets" : "/create"}>{valid ? "Browse markets" : "Launch the first one"}</Link></Empty>
           : (
             <>

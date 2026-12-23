@@ -7,7 +7,7 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { stageLine, LP_DEPOSIT_PAUSED, LP_DEPOSIT_PAUSED_LINE } from "@/lib/engine/addons/views/enable";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import { closedMarketsOf, listIncomplete, holdsLiquidity, type ClosedMarket, type MarketItem } from "@/lib/engine/addons/views/read";
+import { closedMarketsOf, feedUnchecked, listIncomplete, holdsLiquidity, type ClosedMarket, type MarketItem } from "@/lib/engine/addons/views/read";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
@@ -76,6 +76,7 @@ export default function LeanMyMarkets() {
   const wallet = w.publicKey ?? null;
   // every market whose liquidity accounts this wallet can withdraw from is listed, whatever the launcher's verified flag says (that flag only decides what others are offered to trade)
   const mine = m.ordered.filter((it) => isCreator(it, wallet) || isLpAuth(it, wallet));
+  const partial = listIncomplete(m.items) || feedUnchecked(m.items, wallet?.toBase58());
   const closedMine = wallet ? closedMarketsOf(m.items).filter((c) => (!!c.creator && c.creator.equals(wallet)) || (!!c.lpAuth && c.lpAuth.equals(wallet))) : [];
   const active = mine.filter((it) => marketGroup(it) !== "ended");
   // an ended market that still holds money in any of its three accounts is always listed (never behind the toggle); only empty ones are folded
@@ -102,7 +103,7 @@ export default function LeanMyMarkets() {
             {(m.error || m.addonsError) && !m.items ? <Notice tone="error" testid="lean-my-markets-error">{m.error ?? m.addonsError} It retries on its own.</Notice> : null}
             {loading ? (
               <div data-testid="lean-my-markets-loading" className="space-y-2">{[0, 1].map((i) => <div key={i} className="h-[120px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
-            ) : m.items && mine.length === 0 && closedMine.length === 0 && listIncomplete(m.items) ? (
+            ) : m.items && mine.length === 0 && closedMine.length === 0 && partial ? (
               <Notice tone="error" testid="lean-my-markets-incomplete">Could not load your markets. This is a problem reading the network, not a sign that you have none. It retries on its own.</Notice>
             ) : m.items && mine.length === 0 && closedMine.length === 0 ? (
               <Empty testid="lean-my-markets-empty" title="You have not launched a market yet">
@@ -110,7 +111,7 @@ export default function LeanMyMarkets() {
               </Empty>
             ) : m.items ? (
               <div data-testid="lean-my-markets-list" className="flex flex-col gap-3">
-                {listIncomplete(m.items) ? <Notice tone="error" testid="lean-my-markets-incomplete">Part of your list could not be loaded, so it may be incomplete. It retries on its own.</Notice> : null}
+                {partial ? <Notice tone="error" testid="lean-my-markets-incomplete">Part of your list could not be loaded, so it may be incomplete. It retries on its own.</Notice> : null}
                 {active.length === 0 ? <Notice testid="lean-my-markets-none-active">None of your markets is active.</Notice> : null}
                 {active.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} onEnable={onEnable} w={wd} />)}
                 {holding.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} w={wd} />)}
