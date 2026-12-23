@@ -2,7 +2,7 @@
 /**
  * ui-polish-1223: a new wallet with $200 started on the market-room default size (31 SOL, $1,800) with an enabled Long button; the program then refused it
  * ("above the market's current leverage limit", 1025). The start size now fits the wallet's collateral and an opening order above what the collateral can
- * open is flagged and held back before the press.
+ * open is flagged (advice only, the button stays on) before the press.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
@@ -27,13 +27,13 @@ const base: MarketItem = {
   address: addr, label: "M", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: PublicKey.default, limits: null, limitsInput: fixtureLimits,
   riskCfg: PublicKey.default, position: null, nowSlot: 1040n, creator: me, trading: ready, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, asset: "SOL",
 };
-const state: { item: MarketItem; equity: bigint; legs: { marketId: string }[] } = { item: base, equity: 0n, legs: [] };
+const state: { item: MarketItem; equity: bigint; legs: { marketId: string }[]; actionError: string | null; trade: ReturnType<typeof vi.fn> } = { item: base, equity: 0n, legs: [], actionError: null, trade: vi.fn(() => Promise.resolve()) };
 
 vi.mock("next/navigation", () => ({ useParams: () => ({ slab: addr.toBase58() }), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
-  useLeanMarkets: () => ({ items: [state.item], busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null, trade: vi.fn(), closePosition: vi.fn() }),
+  useLeanMarkets: () => ({ items: [state.item], busy: null, status: null, actionError: state.actionError, loaded: true, addonsError: null, error: null, trade: state.trade, closePosition: vi.fn() }),
   useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null, account: state.equity > 0n ? { equity: state.equity, healthState: null, positions: state.legs } : null }),
 }));
 vi.mock("@/components/lean/app/shared", async (orig) => {
@@ -42,7 +42,7 @@ vi.mock("@/components/lean/app/shared", async (orig) => {
   return { ...real, HistoryTable: Stub("stub-history"), LiquidationsTable: Stub("stub-liq"), PositionsTable: Stub("stub-positions"), AccountPanel: Stub("stub-account") };
 });
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
-afterEach(() => { cleanup(); state.legs = []; });
+afterEach(() => { cleanup(); state.legs = []; state.actionError = null; state.trade = vi.fn(() => Promise.resolve()); });
 
 const maxFor = (equity: bigint) => maxOrderQty(fixtureLimits, { buys: true, equity });
 // a collateral that opens clearly less than the market-room default
@@ -120,6 +120,13 @@ describe("/trade ticket for a wallet with collateral", () => {
     fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: formatUnits(maxFor(smallEquity) * 1000n, 6, 6) } });
     expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
   });
+  it("the taker already has a signed position in the limits read (the market read has no position yet): no fit, no line", () => {
+    state.item = { ...base, limitsInput: { ...fixtureLimits, taker: { signed: -3n * U, recSigned: -3n * U } } } as MarketItem; state.equity = smallEquity;
+    render(<LeanTrade market={addr.toBase58()} />);
+    expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).toBe(defaultOrderSize(state.item.limitsInput));
+    fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: formatUnits(maxFor(smallEquity) * 1000n, 6, 6) } });
+    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
+  });
   it("exactly the max shows no line; one unit more shows it; the button is on either way (a close sized above max must send)", () => {
     state.item = base; state.equity = smallEquity;
     render(<LeanTrade market={addr.toBase58()} />);
@@ -133,5 +140,23 @@ describe("/trade ticket for a wallet with collateral", () => {
     expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
     fireEvent.click(screen.getByTestId("lean-side-short"));
     expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
+  });
+});
+
+describe("after an order was sent from this ticket", () => {
+  it("both reads may still say flat, so the next order may be a close: the start size is the market default again, no line; an error brings the fit back", async () => {
+    state.item = base; state.equity = smallEquity;
+    const { rerender } = render(<LeanTrade market={addr.toBase58()} />);
+    const input = () => screen.getByTestId("lean-size-input") as HTMLInputElement;
+    const fitted = input().value;
+    expect(fitted).not.toBe(defaultOrderSize(fixtureLimits));
+    fireEvent.click(screen.getByTestId("lean-open-submit"));
+    expect(state.trade).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    expect(input().value).toBe(defaultOrderSize(fixtureLimits));
+    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
+    state.actionError = "wallet rejected";
+    rerender(<LeanTrade market={addr.toBase58()} />);
+    expect(input().value).toBe(fitted);
   });
 });
