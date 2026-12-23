@@ -1,0 +1,67 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { resetCollectCache } from "@/lib/feeds/collect";
+import { resetFeedLog } from "@/lib/feeds/feed-log";
+import { resetRegistrar } from "@/lib/feeds/registrar";
+import { Chain, World, NOW } from "./world";
+
+const h = vi.hoisted(() => ({ chain: null as unknown as import("./world").Chain }));
+vi.mock("@/lib/server-rpc", () => ({ getServerConnection: () => h.chain.conn, sendAndConfirmServerTx: (...a: Parameters<import("./world").Chain["send"]>) => h.chain.send(...a) }));
+import { GET, POST } from "@/app/api/lean/feeds/route";
+import { GET as TOKENS } from "@/app/api/lean/tokens/route";
+
+let w: World;
+beforeEach(() => {
+  resetCollectCache(); resetFeedLog(); resetRegistrar();
+  w = new World(); h.chain = new Chain(); h.chain.now = () => Date.now();
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW);
+  vi.stubGlobal("fetch", w.fetch);
+  vi.stubEnv("NEXT_PUBLIC_LEAN_CLUSTER", "devnet");
+  vi.stubEnv("LEAN_FEED_ADMIN_KEYPAIR", JSON.stringify([...h.chain.admin.secretKey]));
+  vi.stubEnv("LEAN_PUSHFEED_PROGRAM", h.chain.program.toBase58());
+  vi.stubEnv("LEAN_PUSHFEED_SET", h.chain.set.toBase58());
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+const post = (mint: unknown, origin = "http://app.test") => POST(new NextRequest("http://app.test/api/lean/feeds", { method: "POST", headers: { origin, host: "app.test" }, body: JSON.stringify({ mint }) }));
+const get = (q = "") => GET(new NextRequest(`http://app.test/api/lean/feeds${q}`));
+
+describe("routes", () => {
+  it("POST then GET, in the contract's shape", async () => {
+    const { mint } = w.add();
+    const r = await post(mint);
+    expect(r.status).toBe(200);
+    expect(Object.keys(await r.json()).sort()).toEqual(["displaySymbol", "feed", "flags", "mint", "oiCapUsd", "signature", "status", "symbol", "tier", "unitExp"]);
+    const list = await (await get()).json();
+    expect(list).toMatchObject({ program: h.chain.program.toBase58(), set: h.chain.set.toBase58() });
+    expect(Object.keys(list.feeds[0]).sort()).toEqual(["createdAt", "displaySymbol", "feed", "flags", "mint", "symbol", "tier", "unitExp"]);
+    expect((await (await get(`?mint=${h.chain.set.toBase58()}`)).json()).feeds).toEqual([]);
+  });
+  it("422 refused, 403 other origin, 400 bad mint, 503 when the outside is down", async () => {
+    const thin = w.add({ pools: [{ liq: 100 }] });
+    const r = await post(thin.mint);
+    expect(r.status).toBe(422);
+    expect(await r.json()).toMatchObject({ status: "refused", reasons: [expect.stringContaining("$100")] });
+    expect((await post(thin.mint, "http://evil.test")).status).toBe(403);
+    expect((await post("nope")).status).toBe(400);
+    vi.stubGlobal("fetch", async () => new Response("", { status: 500 }));
+    resetCollectCache();
+    expect((await post(thin.mint)).status).toBe(503);
+    expect((await TOKENS(new NextRequest("http://app.test/api/lean/tokens?q=abc"))).status).toBe(503);
+  });
+  it("503 'not available' without the env, and never on a mainnet build", async () => {
+    const { mint } = w.add();
+    vi.stubEnv("LEAN_PUSHFEED_SET", "");
+    for (const r of [await post(mint), await get()]) expect([r.status, (await r.json()).error]).toEqual([503, "not available on this deployment"]);
+    vi.stubEnv("LEAN_PUSHFEED_SET", h.chain.set.toBase58());
+    vi.stubEnv("NEXT_PUBLIC_LEAN_CLUSTER", "mainnet");
+    expect((await post(mint)).status).toBe(503);
+    expect(h.chain.sent).toHaveLength(0);
+  });
+  it("token search answers { results }", async () => {
+    w.add({ symbol: "ABC" });
+    const body = await (await TOKENS(new NextRequest("http://app.test/api/lean/tokens?q=abc"))).json();
+    expect(Object.keys(body.results[0]).sort()).toEqual(["ageHours", "check", "decimals", "holders", "icon", "liquidityUsd", "mint", "name", "priceUsd", "symbol"]);
+  });
+});
