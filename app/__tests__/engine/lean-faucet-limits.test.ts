@@ -144,6 +144,19 @@ describe("durable faucet limits", () => {
     expect(durableVerdict([...copies, ...Array.from({ length: 4 }, () => grant(t, MIN))], t, NOW, caps, key).ok).toBe(false); // 1 + 4 = 5 distinct: at the cap
   });
 
+  it("a valid memo copied from the public history onto a new transaction is not a new grant (its minute does not match the block time)", () => {
+    const t = callerTag("198.51.100.1", key), o = callerTag("198.51.100.2", key);
+    const old = Array.from({ length: 60 }, () => grant(o, 20 * HOUR));
+    // an attacker copies each old memo onto a transaction that lands now
+    const replays = old.map((s) => ({ ...s, blockTime: Math.floor((NOW - MIN) / 1000) }));
+    expect(durableVerdict([...replays, ...old], t, NOW, caps, key).ok).toBe(true); // hourly cap not filled by replays
+    const mine = Array.from({ length: 5 }, () => grant(t, 20 * HOUR));
+    expect(durableVerdict([...mine.map((s) => ({ ...s, blockTime: Math.floor((NOW - MIN) / 1000) })), ...mine], t, NOW, { perHour: 60, perCallerDay: 6 }, key).ok).toBe(true);
+    expect(durableVerdict(mine.map((s) => ({ ...s, blockTime: Math.floor((NOW - MIN) / 1000) })), t, NOW, caps, key).ok).toBe(true); // replays alone say nothing about the caller
+    const sameMinute = [grant(t, MIN), grant(t, MIN)]; // same caller, same minute: two grants, not one (the random part keeps them apart)
+    expect(new Set(sameMinute.map((s) => s.memo)).size).toBe(2);
+  });
+
   it("history: reads further pages while the page reaches back inside 24 h, stops at the window, and returns null on error", async () => {
     const page = (n: number, ageMs: number, tag: string) => Array.from({ length: n }, (_, i) => ({ ...grant(tag, ageMs), signature: `s${tag}${i}` }));
     const calls: unknown[] = [];

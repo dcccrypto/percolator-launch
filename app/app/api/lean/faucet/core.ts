@@ -7,7 +7,7 @@
  * The key is never logged or returned; a bad key logs a fixed string.
  */
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, type Connection } from "@solana/web3.js";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction, createTransferCheckedInstruction, getAccount, getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import { readFileSync } from "node:fs";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
@@ -137,6 +137,7 @@ export function globalCapOk(now = Date.now(), max = maxPerHour()): boolean {
  * Reads that fail let the claim through (the in-memory limits still apply): a flaky RPC must not lock every user out.
  */
 export const MEMO_PROGRAM_ID = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+const MEMO_SKEW_MINUTES = 10;
 export const IP_WINDOW_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 3_600_000;
 export const DEFAULT_MAX_PER_HOUR = 60;
@@ -156,18 +157,18 @@ export function callerTag(ip: string, key: Keypair): string {
  */
 const macOf = (key: Keypair, body: string): string => createHmac("sha256", key.secretKey).update(body).digest("base64url").slice(0, 8);
 export function memoFor(tag: string | null, wallet: string, nowMs: number, key: Keypair): string {
-  const body = `pf1:${tag ?? "-"}:${wallet.slice(0, 6)}:${Math.floor(nowMs / 60_000)}`;
+  const body = `pf1:${tag ?? "-"}:${wallet.slice(0, 6)}:${Math.floor(nowMs / 60_000)}:${randomBytes(3).toString("base64url")}`;
   return `${body}:${macOf(key, body)}`;
 }
 export function memoIx(text: string): TransactionInstruction {
   return new TransactionInstruction({ programId: MEMO_PROGRAM_ID, keys: [], data: Buffer.from(text, "utf8") });
 }
-const MEMO_RE = /(pf1:(?:[A-Za-z0-9_-]{11}|-):[1-9A-HJ-NP-Za-km-z]{6}:\d+):([A-Za-z0-9_-]{8})/;
+const MEMO_RE = /(pf1:(?:[A-Za-z0-9_-]{11}|-):[1-9A-HJ-NP-Za-km-z]{6}:(\d+):[A-Za-z0-9_-]{4}):([A-Za-z0-9_-]{8})/;
 /** the grant a memo (as getSignaturesForAddress reports it, "[43] pf1:...") records: its text and caller tag; null when it is not a grant memo of this key */
-export function grantOfMemo(memo: string | null | undefined, key: Keypair): { text: string; tag: string | null } | null {
-  const m = MEMO_RE.exec(memo ?? ""); if (!m || macOf(key, m[1]!) !== m[2]) return null;
+export function grantOfMemo(memo: string | null | undefined, key: Keypair): { text: string; tag: string | null; minute: number } | null {
+  const m = MEMO_RE.exec(memo ?? ""); if (!m || macOf(key, m[1]!) !== m[3]) return null;
   const tag = m[1]!.split(":")[1]!;
-  return { text: `${m[1]}:${m[2]}`, tag: tag === "-" ? null : tag };
+  return { text: `${m[1]}:${m[3]}`, tag: tag === "-" ? null : tag, minute: Number(m[2]) };
 }
 export interface SigInfo { err: unknown; memo?: string | null; blockTime?: number | null }
 export interface DurableVerdict { ok: boolean; status?: number; error?: string }
@@ -192,7 +193,8 @@ export function durableVerdict(sigs: SigInfo[], tag: string | null, nowMs: numbe
     if (s.err) continue; // a failed transaction granted nothing
     if (typeof s.blockTime !== "number") continue; // not placed in a block yet or unknown: ignore
     const g = grantOfMemo(s.memo, key);
-    if (!g || seen.has(g.text)) continue; // not a grant of ours (top-ups, tests, a forged or copied memo)
+    // a memo copied from the public history onto a new transaction carries an old minute: it must match the block time of the transaction it is on
+    if (!g || Math.abs(Math.floor(s.blockTime / 60) - g.minute) > MEMO_SKEW_MINUTES || seen.has(g.text)) continue; // not a grant of ours (top-ups, tests, a forged, replayed or copied memo)
     seen.add(g.text);
     const age = nowMs - s.blockTime * 1000;
     if (age < HOUR_MS) hour++;
