@@ -16,12 +16,12 @@ export class Signer {
     try {
       const tx = VersionedTransaction.deserialize(raw);
       tx.sign([this.kp]);
-      this.log.push(`signTx#${this.txPrompts} ${new Date().toISOString()} ixs=${tx.message.compiledInstructions.length}`);
+      this.log.push(`signTx#${this.txPrompts} ${new Date().toISOString()} ixs=${tx.message.compiledInstructions.length} bytes=${raw.length} keys=${tx.message.staticAccountKeys.length}`);
       return Buffer.from(tx.serialize()).toString("base64");
     } catch {
       const tx = Transaction.from(raw);
       tx.partialSign(this.kp);
-      this.log.push(`signTx#${this.txPrompts} legacy ${new Date().toISOString()} ixs=${tx.instructions.length}`);
+      this.log.push(`signTx#${this.txPrompts} legacy ${new Date().toISOString()} ixs=${tx.instructions.length} bytes=${raw.length} keys=${tx.compileMessage().accountKeys.length}`);
       return tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64");
     }
   };

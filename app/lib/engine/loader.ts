@@ -4,6 +4,7 @@
  */
 import type { Connection } from "@solana/web3.js";
 import { getEngineKind, leanDeploymentInline, leanDeploymentUrl } from "./config";
+import { takeBootManifest } from "./snapshot";
 import type { EngineAdapter } from "./types";
 import { RustLegacyAdapter } from "./rust";
 import { isStackManifest, leanManifestFromStack } from "./addons/deployment";
@@ -14,6 +15,8 @@ export async function loadLeanDeploymentJson(): Promise<unknown> {
   const inline = leanDeploymentInline();
   if (inline) return JSON.parse(inline);
   const url = leanDeploymentUrl();
+  const early = await takeBootManifest(); // the <head> script fetched it while the JS loaded (lib/engine/snapshot.ts); null = fetch it here
+  if (early) return early;
   if (!url) throw new Error("Lean engine selected but no deployment is configured (NEXT_PUBLIC_LEAN_DEPLOYMENT or NEXT_PUBLIC_LEAN_DEPLOYMENT_URL)");
   const r = await fetch(url, { cache: "no-store" });
   if (!r.ok) throw new Error(`Lean deployment manifest ${url}: HTTP ${r.status}`);

@@ -56,7 +56,7 @@ export function makeRotatingFetch(upstreams: readonly UpstreamSpec[], cluster: R
 
 export function getServerConnection(
   commitment: Commitment = "confirmed",
-  opts: { disableRetryOnRateLimit?: boolean } = {},
+  opts: { disableRetryOnRateLimit?: boolean; /** wraps the transport (the snapshot builder records the answers); default: none */ wrapFetch?: (f: typeof fetch) => typeof fetch } = {},
 ): Connection {
   const cluster: RpcNetwork = getNetwork() === "mainnet" ? "mainnet" : "devnet";
   // Ordered failover (lib/rpc-upstreams.ts appUpstreams): devnet = APP_DEVNET_RPC_URLS, else the keyless list (api.devnet.solana.com →
@@ -70,7 +70,7 @@ export function getServerConnection(
     // web3.js derives the subscription socket from the URL; for a built-in keyless endpoint whose WS path differs (OnFinality) that guess is wrong (its WS
     // path differs), so server-side subscriptions (confirmTransaction) use the keyless public devnet WS instead.
     ...(upstreams[0]!.builtin ? { wsEndpoint: PUBLIC_DEVNET_WS } : {}),
-    ...(rotating ? { fetch: rotating } : {}),
+    ...(opts.wrapFetch ? { fetch: opts.wrapFetch(rotating ?? ((...a: Parameters<typeof fetch>) => fetch(...a))) } : rotating ? { fetch: rotating } : {}),
     // Opt-in per call (default unchanged): web3.js otherwise retries HTTP 429 with backoff, which a
     // latency-sensitive probe must not do.
     ...(opts.disableRetryOnRateLimit ? { disableRetryOnRateLimit: true } : {}),
