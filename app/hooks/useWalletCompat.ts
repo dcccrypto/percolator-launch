@@ -6,7 +6,8 @@ import { getConfig, getWsEndpoint } from "@/lib/config";
 import { WalletApiContext } from "@/hooks/walletApiContext";
 import { getBatchRpc } from "@/lib/batchRpc";
 import { isLeanEngine } from "@/lib/engine/config";
-import { armSnapshot, pageSnapshotFetch } from "@/lib/engine/snapshot";
+import { mutate as swrMutate } from "swr";
+import { armSnapshot, pageSnapshotFetch, setReplayEndHandler } from "@/lib/engine/snapshot";
 import { readEpoch } from "@/lib/engine/poll";
 import { guardWsReconnect } from "@/lib/ws-backoff";
 
@@ -65,7 +66,7 @@ function getSharedConnection(): Connection {
   const isClient = typeof window !== "undefined";
   const batchFetch = isClient ? getBatchRpc().batchFetch : undefined;
   // Lean: the page's first reads are answered from the cold-start snapshot (lib/engine/snapshot.ts), in front of the batching transport; it ends at the first gesture / send
-  if (isClient && isLeanEngine()) armSnapshot(readEpoch);
+  if (isClient && isLeanEngine()) { setReplayEndHandler(() => { void swrMutate(() => true); }); armSnapshot(readEpoch); }
   const fetchOption = batchFetch && isClient && isLeanEngine() ? pageSnapshotFetch(batchFetch as unknown as typeof fetch) : batchFetch;
 
   _sharedConnection = new Connection(url, {

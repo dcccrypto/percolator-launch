@@ -48,7 +48,7 @@ describe("record on the server, replay in the page (through a real web3.js Conne
     const server = new Connection("http://rpc.test", { commitment: "confirmed", fetch: recordingFetch(live.f, entries) });
     const want = { slot: await server.getSlot(), gen: await server.getGenesisHash(), acc: await server.getAccountInfo(A), multi: await server.getMultipleAccountsInfo([A, B]), gpa: await server.getProgramAccounts(A, { filters: [{ dataSize: 3 }] }) };
     expect(Object.keys(entries).length).toBe(5);
-    const snap: Snapshot = { v: 1, at: 1, entries };
+    const snap: Snapshot = { v: 1, at: Date.now(), entries };
     const net = node();
     __setSnapshotForTest(snap, Date.now());
     const page = new Connection("http://rpc.test", { commitment: "confirmed", fetch: replayFetch(net.f, () => snap, () => snapshotUsable()) });
@@ -68,7 +68,7 @@ describe("record on the server, replay in the page (through a real web3.js Conne
 });
 
 describe("replayFetch rules", () => {
-  const snap: Snapshot = { v: 1, at: 1, entries: { [rpcKey("getSlot", [])]: 99, [rpcKey("sendTransaction", ["x"])]: "sigX" } };
+  const snap: Snapshot = { v: 1, at: Date.now(), entries: { [rpcKey("getSlot", [])]: 99, [rpcKey("sendTransaction", ["x"])]: "sigX" } };
   const req = (b: unknown) => ({ method: "POST", body: JSON.stringify(b) }) as RequestInit;
   it("answers a held read with the caller's id; anything else, a send even if somebody put it in the file, goes to the network", async () => {
     const inner = vi.fn(async () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 9, result: "net" })));
@@ -100,7 +100,7 @@ describe("replayFetch rules", () => {
 describe("when the replay ends", () => {
   beforeEach(() => { vi.useFakeTimers(); __resetSnapshotForTest(); });
   afterEach(() => { vi.useRealTimers(); __resetSnapshotForTest(); });
-  const snap: Snapshot = { v: 1, at: 1, entries: {} };
+  const snap: Snapshot = { v: 1, at: Date.now(), entries: {} };
   it("usable only while armed, held, and younger than MAX_AGE_MS", () => {
     expect(snapshotUsable()).toBe(false);
     __setSnapshotForTest(snap, Date.now());
@@ -124,6 +124,10 @@ describe("file shape and head script", () => {
     expect(s).toContain(SNAPSHOT_PATH); expect(s).toContain("/lean-deployment.json");
     expect(() => new Function(s)).not.toThrow();
     expect(bootScript(undefined)).not.toContain("manifest");
+    // a value with </script> or <!-- can not end the inline script early
+    const evil = bootScript('/x</script><script>alert(1)</script><!--');
+    expect(evil).not.toMatch(/<\/script|<!--/i);
+    expect(() => new Function(evil)).not.toThrow();
     expect(() => new Function(bootScript(undefined))).not.toThrow();
   });
 });

@@ -108,9 +108,20 @@ let pending: Promise<void> | null = null;
 export const WAIT_MS = 2_000;
 
 /** the replay ends for the rest of this page load (an action started, or a read was refreshed on purpose) */
-export function disarmSnapshot(): void { disarmed = true; current = null; }
+export function disarmSnapshot(refresh = false): void {
+  const had = !disarmed && hits > 0;
+  disarmed = true; current = null;
+  // data the page already holds came from the file (up to ~MAX_AGE + the CDN's age old): one live refresh of what is on screen, so a gesture or the
+  // timeout never leaves it waiting for the next poll (10-60 s). Not on an epoch end: that is a send or refresh, which refreshes its own reads.
+  if (refresh && had) { try { onEnd?.(); } catch { /* a refresh hook must never break a click */ } }
+}
+let onEnd: (() => void) | null = null;
+/** the page's "refresh everything on screen" (SWR mutate); set once by the shared connection */
+export function setReplayEndHandler(fn: (() => void) | null): void { onEnd = fn; }
 export const snapshotHits = (): number => hits;
-export const snapshotUsable = (now: number = Date.now()): boolean => !disarmed && !!current && now - receivedAt < MAX_AGE_MS;
+/** also capped by the server time of the reads: a late-loading page does not extend the file's life past MAX_TOTAL_AGE_MS */
+export const MAX_TOTAL_AGE_MS = 40_000;
+export const snapshotUsable = (now: number = Date.now()): boolean => !disarmed && !!current && now - receivedAt < MAX_AGE_MS && now - current.at < MAX_TOTAL_AGE_MS;
 
 /** test seam */
 export function __resetSnapshotForTest(): void { current = null; receivedAt = 0; disarmed = false; armedFor = null; hits = 0; pending = null; checkers.length = 0; }
@@ -125,13 +136,13 @@ export function armSnapshot(epoch: () => number): void {
   armedFor = window;
   const e0 = epoch();
   const check = () => { if (epoch() !== e0) disarmSnapshot(); };
-  const events = ["pointerdown", "keydown", "touchstart", "wheel"] as const;
-  const off = () => { disarmSnapshot(); for (const ev of events) window.removeEventListener(ev, off, true); };
+  const events = ["pointerdown", "pointerup", "click", "focusin", "keydown", "touchstart", "wheel"] as const;
+  const off = () => { disarmSnapshot(true); for (const ev of events) window.removeEventListener(ev, off, true); };
   for (const ev of events) window.addEventListener(ev, off, { capture: true, passive: true });
   // the epoch is checked on every use as well (usable below), so a send that began with no gesture still ends it
   checkers.push(check);
   const p = boot()?.snap;
-  if (p) pending = p.then((j) => { const s = parseSnapshot(j); if (s && !disarmed) { current = s; receivedAt = Date.now(); } }).catch(() => {}).finally(() => { pending = null; });
+  if (p) pending = p.then((j) => { const s = parseSnapshot(j); if (s && !disarmed) { current = s; receivedAt = Date.now(); setTimeout(() => { if (current === s) disarmSnapshot(true); }, MAX_AGE_MS + 50); } }).catch(() => {}).finally(() => { pending = null; });
 }
 const checkers: (() => void)[] = [];
 
@@ -151,8 +162,11 @@ export async function takeBootManifest(): Promise<unknown | null> {
   try { return (await p) ?? null; } catch { return null; }
 }
 
+/** a JS string literal that is also safe inside an inline <script> (no "</script>", no "<!--") */
+const js = (v: string): string => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+
 /** the inline <head> script: starts both fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies. */
 export function bootScript(manifestUrl: string | undefined): string {
-  const m = manifestUrl ? `,manifest:fetch(${JSON.stringify(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
-  return `try{window.${BOOT}={snap:fetch(${JSON.stringify(SNAPSHOT_PATH)}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})${m}}}catch(e){}`;
+  const m = manifestUrl ? `,manifest:fetch(${js(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
+  return `try{window.${BOOT}={snap:fetch(${js(SNAPSHOT_PATH)}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})${m}}}catch(e){}`;
 }

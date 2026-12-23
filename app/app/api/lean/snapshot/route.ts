@@ -5,7 +5,7 @@
  * to its own reads).
  */
 import { NextRequest, NextResponse } from "next/server";
-import { isLeanEngine } from "@/lib/engine/config";
+import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/engine/config";
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
 import type { Snapshot } from "@/lib/engine/snapshot";
 import { getServerConnection } from "@/lib/server-rpc";
@@ -17,8 +17,30 @@ let inflight: Promise<Snapshot> | null = null;
 let last: { at: number; snap: Snapshot } | null = null;
 const MEMO_MS = 3_000; // the same instance answering twice within 3 s builds once
 
+// The manifest comes from the build's own config, never from a request-supplied host: inline JSON first, then the configured URL. A relative URL
+// (the usual "/lean-deployment.json") is resolved against the request origin only when that host is one of ours, else against this deployment's own URL.
+const OWN_HOST = /^(devnet\.percolator\.trade|localhost(:\d+)?|127\.0\.0\.1(:\d+)?|[a-z0-9-]+\.vercel\.app)$/;
+export function manifestSource(reqOrigin: string, env: { inline?: string; url?: string; vercelUrl?: string }): { inline: string } | { url: string } | null {
+  if (env.inline) return { inline: env.inline };
+  if (!env.url) return null;
+  let abs: URL;
+  try {
+    abs = new URL(env.url);
+  } catch {
+    let base: URL | null = null;
+    try { const o = new URL(reqOrigin); if (OWN_HOST.test(o.host)) base = o; } catch { /* ignore */ }
+    if (!base && env.vercelUrl) base = new URL(`https://${env.vercelUrl}`);
+    if (!base) return null;
+    abs = new URL(env.url, base);
+  }
+  return { url: abs.toString() };
+}
+
 async function manifestOf(origin: string): Promise<unknown> {
-  const r = await fetch(new URL("/lean-deployment.json", origin), { cache: "no-store" });
+  const src = manifestSource(origin, { inline: leanDeploymentInline(), url: leanDeploymentUrl(), vercelUrl: process.env.VERCEL_URL });
+  if (!src) throw new Error("no manifest source");
+  if ("inline" in src) return JSON.parse(src.inline);
+  const r = await fetch(src.url, { cache: "no-store" });
   if (!r.ok) throw new Error(`manifest HTTP ${r.status}`);
   return r.json();
 }
