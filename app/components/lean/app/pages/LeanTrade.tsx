@@ -4,7 +4,7 @@
  * /trade and /trade/<market> on the Lean engine: market header, order ticket (risk-controller route: one wallet prompt per order, with the
  * quoted limit price), trading account, positions, market info (funding, leverage, room), the market's trades and liquidations.
  */
-import { useEffect, useMemo, useState, type FC } from "react";
+import { useEffect, useMemo, useRef, useState, type FC } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
@@ -16,7 +16,11 @@ import { tradeGate, defaultOrderSize, fitDefaultToWallet, equityForOpening } fro
 import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { limitsLines, maxOrderQty, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
-import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { feedUnchecked, listIncomplete, listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
+import { flagWords, unitText } from "@/lib/feeds/client";
+import { MintChip } from "../../addons/TokenPicker";
+import { MarketWarnings } from "../../addons/UserTokenNotes";
+import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { checkHedge } from "@/lib/engine/leg-health";
 import { hedgeWarningText } from "@/lib/engine/leg-health-copy";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
@@ -27,6 +31,29 @@ import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBa
 import { ActionStatus, DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
 
 type Markets = ReturnType<typeof useOrderedMarkets>;
+
+/** a market that is not in the list yet (launched a moment ago) is looked for this often and this many times, then with the list's own slow poll */
+export const LOOK_EVERY_MS = 3_000;
+export const LOOK_TRIES = 10;
+/** true while a market named in the address is missing from the list and still being looked for */
+function useLookFor(address: string | null, refresh: () => Promise<void>): boolean {
+  const read = useRef(refresh);
+  read.current = refresh;
+  const [given, setGiven] = useState<string | null>(null);
+  useEffect(() => {
+    if (!address) return;
+    let alive = true, timer: ReturnType<typeof setTimeout> | undefined, tries = 0;
+    const next = () => { timer = setTimeout(() => void look(), LOOK_EVERY_MS); };
+    const look = async () => {
+      if (document.visibilityState !== "hidden") { tries++; await read.current().catch(() => {}); }
+      if (!alive) return;
+      if (tries >= LOOK_TRIES) setGiven(address); else next();
+    };
+    next();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [address]);
+  return !!address && given !== address;
+}
 
 const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const a = useLeanAccount();
@@ -56,7 +83,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const hasAccount = !!a.account;
   const busy = m.busy !== null || a.actions.busy !== null;
   const blocked = tradeBlockReason(it.trading) ?? (marketGroup(it) === "ended" ? "This market has ended (wind-down or resolved): you cannot open here. Positions are closed by the wind-down." : null);
-  const gate = tradeGate(it.limitsInput, buys, q, it.walletUnknown, !!it.riskCfg && !!it.position, !!it.halted);
+  const gate = tradeGate(it.limitsInput, buys, q, it.walletUnknown, !!it.riskCfg && !!it.position, !!it.halted, openBlockLine(it));
   const notional = q ? (q * it.markPrice) / 1_000_000n : null;
   const asset = it.asset ?? "units";
   const feeBps = it.margins?.tradeFeeBps, spreadBps = it.limits?.spreadBps;
@@ -145,8 +172,9 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const it = useMemo(() => {
     if (!m.items) return undefined;
     if (valid) return m.items.find((x) => x.address.toBase58() === valid) ?? null;
-    return m.ordered.find((x) => marketGroup(x) === "live" && !isMarketStale(x)) ?? m.ordered.find((x) => marketGroup(x) === "live") ?? m.ordered[0] ?? null;
+    return m.ordered.find((x) => marketGroup(x) === "live" && !isMarketStale(x) && !openBlockLine(x)) ?? m.ordered.find((x) => marketGroup(x) === "live") ?? m.ordered[0] ?? null;
   }, [m.items, m.ordered, valid]);
+  const looking = useLookFor(valid && it === null ? valid : null, m.refresh);
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
   const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? valid));
   const name = it ? m.nameOf(it) : valid ? shortKey(valid) : "Trade";
@@ -154,16 +182,18 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
 
   return (
     <PageShell wide testid="lean-trade-page" eyebrow="TRADE" title={name}
-      subtitle={it ? <span className="flex flex-wrap items-center gap-3"><StatusBadge it={it} /><span style={mono}>{shortKey(it.address, 6)}</span>{it.creator ? <span>created by <Link className="underline" href={`/trader/${it.creator.toBase58()}`}>{shortKey(it.creator)}</Link></span> : null}</span> : undefined}
+      subtitle={it ? <span className="flex flex-wrap items-center gap-3"><StatusBadge it={it} /><span style={mono}>{shortKey(it.address, 6)}</span><MarketWarnings it={it} />{it.creator ? <span>created by <Link className="underline" href={`/trader/${it.creator.toBase58()}`}>{shortKey(it.creator)}</Link></span> : null}{it.mint ? <span data-testid="lean-token-line" className="flex flex-wrap items-center gap-2">token <MintChip mint={it.mint} />{it.flags?.length ? <span data-testid="lean-token-flags">{flagWords(it.flags).join(", ")}</span> : null}{unitText(it.displaySymbol!.replace(/^(1000|1M)/, ""), it.unitExp!) ? <span>{unitText(it.displaySymbol!.replace(/^(1000|1M)/, ""), it.unitExp!)}</span> : null}</span> : null}</span> : undefined}
       actions={m.items && live.length > 0 ? (
         <select data-testid="lean-market-select" aria-label="Market" className={`${inputCls} w-64`} value={it?.address.toBase58() ?? ""} onChange={(e) => router.push(`/trade/${e.target.value}`)}>
-          {live.map((x) => <option key={x.address.toBase58()} value={x.address.toBase58()}>{m.nameOf(x)}{marketGroup(x) !== "live" ? " (not trading)" : ""}</option>)}
+          {live.map((x) => <option key={x.address.toBase58()} value={x.address.toBase58()}>{m.nameOf(x)}{marketGroup(x) !== "live" ? " (not trading)" : openBlockLine(x) ? " (closes only)" : ""}</option>)}
         </select>
       ) : undefined}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {valid === undefined ? <Empty testid="lean-trade-bad-address" title="That is not a market address."><Link className="underline" href="/markets">Browse markets</Link></Empty>
           : it === undefined ? <div data-testid="lean-trade-loading" className="h-64 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />
-          : it === null ? <Empty testid="lean-trade-not-found" title={valid ? "Market not found on this deployment." : "No markets yet."}><Link className="underline" href={valid ? "/markets" : "/create"}>{valid ? "Browse markets" : "Launch the first one"}</Link></Empty>
+          : it === null && valid && (listIncomplete(m.items) || feedUnchecked(m.items, valid)) ? <Empty testid="lean-trade-unread" title="This market could not be loaded right now. The page keeps trying; nothing is lost." />
+          : it === null && looking ? <Empty testid="lean-trade-looking" title="Looking for this market. A new one shows up within a few seconds." />
+          : it === null ? <Empty testid="lean-trade-not-found" title={valid ? "Market not found on this deployment." : listPartial(m.items) ? "Markets could not be loaded right now. The page keeps trying." : "No markets yet."}><Link className="underline" href={valid ? "/markets" : "/create"}>{valid ? "Browse markets" : "Launch the first one"}</Link></Empty>
           : (
             <>
               <Panel testid="lean-market-header">
@@ -182,6 +212,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                   {it.halted && <Notice tone="warn" testid="lean-halted">The price relay is halted: opening is paused. Closes still work.</Notice>}
                   {it.funding.kind === "relay" && it.funding.dtSlots > 750n && <Notice tone="warn" testid="lean-stale">The price has not updated for about {slotsAge(it.funding.dtSlots)}. Funding and the mark are not moving. Do not rely on this rate.</Notice>}
                 </>}
+              {openBlockLine(it) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(it)}</Notice>}
               <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
                 <div className="flex min-w-0 flex-col gap-4">
                   <MarketInfo it={it} m={m} />

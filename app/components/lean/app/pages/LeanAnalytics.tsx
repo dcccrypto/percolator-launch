@@ -6,11 +6,12 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useLeanApp } from "../LeanAppProvider";
 import { HistoryTable, LiquidationsTable, StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useMarketNames, useOrderedMarkets } from "../shared";
 import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, mono, price, qty, shortKey, tdCls, thCls, usd } from "../ui";
+import { MarketNotes } from "../../addons/UserTokenNotes";
 
 const DAY = 24 * 3600 * 1000;
 const notionalOf = (t: IndexerTrade): number => (t.size === null || t.price === null ? 0 : (Math.abs(Number(t.size)) / 1e6) * t.price);
@@ -124,7 +125,7 @@ function Overview() {
       </Panel>
       {(m.error || m.addonsError) && !m.items ? <Notice tone="error" testid="lean-analytics-error">{m.error ?? m.addonsError} It retries on its own.</Notice>
         : !m.items ? <div data-testid="lean-analytics-loading" className="h-40 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />
-        : m.ordered.length === 0 ? <Empty testid="lean-analytics-empty" title="No markets yet.">Nothing to analyse until a market is launched.</Empty>
+        : m.ordered.length === 0 ? (listPartial(m.items) ? <Empty testid="lean-analytics-unread" title="Markets could not be loaded right now. The page keeps trying." /> : <Empty testid="lean-analytics-empty" title="No markets yet.">Nothing to analyse until a market is launched.</Empty>)
         : (
           <Panel title="Markets" testid="lean-analytics-markets" pad={false}>
             <div className="overflow-x-auto">
@@ -135,7 +136,7 @@ function Overview() {
                     const a = it.address.toBase58(), s = stats.get(a);
                     return (
                       <tr key={a} data-testid="lean-analytics-row" data-market={a} className="border-t border-[var(--border)]">
-                        <td className={tdCls}><Link className="hover:text-[var(--accent)]" href={`/analytics/${a}`}>{m.nameOf(it)}</Link></td>
+                        <td className={tdCls}><Link className="hover:text-[var(--accent)]" href={`/analytics/${a}`}>{m.nameOf(it)}</Link><MarketNotes it={it} /></td>
                         <td className={`${tdCls} text-right`} style={mono}>{price(it.markPrice)}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{(() => { const o = openInterestNotional(it); return o === null ? "–" : usd(o, 0); })()}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{!t.rows ? "–" : money(s?.vol ?? 0)}</td>
@@ -172,7 +173,7 @@ export default function LeanAnalytics({ market: marketProp }: { market?: string 
           : valid === null ? <Overview />
           : it === undefined ? <div data-testid="lean-analytics-loading" className="h-64 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />
           : it === null ? <Empty testid="lean-analytics-not-found" title="Market not found on this deployment."><Link className="underline" href="/analytics">All markets</Link></Empty>
-          : <MarketAnalytics it={it} name={name} />}
+          : <><MarketNotes it={it} /><MarketAnalytics it={it} name={name} /></>}
       </DeploymentGate>
     </PageShell>
   );

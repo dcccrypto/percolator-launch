@@ -61,13 +61,15 @@ export const HALTED_LINE = "This market's price feed is halted, so new positions
 /**
  * What Buy / Sell may do for this order. `walletUnknown` = the wallet has a trading account but its position could not be read (a reduction must not be
  * classed as an open on a guess). An opening order needs a quote: without one it is blocked with a plain line, never sent unprotected. `halted` (the market's
- * FeedRelay halt bit) blocks every order that opens or grows a position; a reduction is never blocked by it.
+ * FeedRelay halt bit) blocks every order that opens or grows a position; a reduction is never blocked by it. `openBlock` is another reason with the same
+ * effect (a user market whose mark is far from its feed: user-price.ts), said in its own words.
  */
-export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, qty: bigint | null | undefined, walletUnknown = false, closeOn = false, halted = false): TradeGate {
+export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, qty: bigint | null | undefined, walletUnknown = false, closeOn = false, halted = false, openBlock: string | null = null): TradeGate {
   if (!qty || qty <= 0n) return { quote: null, block: null }; // the size box says what is wrong; the buttons are off anyway
   if (walletUnknown) return { quote: null, block: NO_POSITION_READ_LINE };
   if (!input) return { quote: null, block: noPricesLine(closeOn) };
   const held = input.taker?.signed ?? 0n;
+  if (openBlock && opensPosition(held, buys, qty)) return { quote: null, block: openBlock };
   if (halted && opensPosition(held, buys, qty)) return { quote: null, block: HALTED_LINE };
   const q = quoteFor(input, buys, qty);
   if (q) return { quote: q, block: null };

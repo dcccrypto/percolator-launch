@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, cleanup } from "@testing-library/react";
 import { invalidateReads } from "@/lib/engine/poll";
+import { resetFeedCache } from "@/lib/feeds/client";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 
@@ -106,6 +107,12 @@ describe("a failed read is not 'you have not launched a market'", () => {
   it("the scan fails but the deployment lists the wallet's risk cfg, so its liquidity is found: the list is shown, with a note that it may be incomplete", async () => {
     setStatus(0); TRUST.push(addCfg(P.creator, 1n)); addRecord(P.creator); FAIL.launcher = true; await show(P.creator);
     expect(rowsShown()).toBe(1); expect(document.querySelector(INCOMPLETE)?.textContent).toMatch(/may be incomplete/); expect(document.body.textContent).not.toMatch(/You have not launched a market yet/);
+  });
+  it("the feed list cannot be read and this wallet's record may be a user token's market: 'Could not load', never 'You have not launched a market yet'", async () => {
+    addRecord(P.creator, { verified: 0 }); resetFeedCache(); window.localStorage.clear();
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("ECONNREFUSED"); }));
+    try { await show(P.creator); } finally { vi.unstubAllGlobals(); resetFeedCache(); }
+    expect(document.body.textContent).toMatch(/Could not load your markets/); expect(document.body.textContent).not.toMatch(/You have not launched a market yet/);
   });
   it("the scan works: a wallet with no market is told so, and nobody sees the 'could not load' notices", async () => {
     setStatus(0); addCfg(P.creator, 1n); addRecord(P.creator); await show(P.mallory);

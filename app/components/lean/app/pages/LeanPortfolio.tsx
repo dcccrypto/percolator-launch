@@ -8,6 +8,8 @@ import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBadge, isCreator, useMarketNames, useOrderedMarkets } from "../shared";
 import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, ConnectPrompt, mono, shortKey, usd } from "../ui";
 import { AccountStats, useHashTab } from "./LeanPortfolioParts";
+import { feedUnchecked, listIncomplete } from "@/lib/engine/addons/views/read";
+import { MarketNotes } from "../../addons/UserTokenNotes";
 
 const TABS = [["overview", "Overview"], ["positions", "Positions"], ["history", "History"], ["earn", "Earn"], ["markets", "My markets"]] as const;
 type Tab = (typeof TABS)[number][0];
@@ -41,13 +43,16 @@ function MyMarketsTab() {
   const mine = m.ordered.filter((it) => isCreator(it, a.wallet));
   return (
     <Panel title="Markets you launched" testid="lean-portfolio-markets" right={<ButtonLink href="/my-markets" size="sm" variant="secondary" data-testid="lean-portfolio-mymarkets-link">Manage</ButtonLink>} pad={false}>
-      {!m.items ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">{m.error ?? "Loading…"}</p> : mine.length === 0 ? (
+      {!m.items ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">{m.error ?? "Loading…"}</p> : mine.length === 0 && (listIncomplete(m.items) || feedUnchecked(m.items, a.wallet?.toBase58())) ? (
+        <p data-testid="lean-portfolio-markets-unread" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">Your markets could not be loaded right now. It retries on its own.</p>
+      ) : mine.length === 0 ? (
         <p data-testid="lean-portfolio-markets-empty" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">You have not launched a market. <Link className="underline" href="/create">Launch one</Link>.</p>
       ) : mine.map((it) => (
         <div key={it.address.toBase58()} data-testid="lean-portfolio-market-row" data-market={it.address.toBase58()} className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3">
           <div className="min-w-0">
             <div className="truncate text-[14px] font-semibold text-[var(--text)]">{m.nameOf(it)}</div>
             <div className="text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}</div>
+            <MarketNotes it={it} />
           </div>
           <StatusBadge it={it} />
           <Link className="text-[12px] underline text-[var(--text-secondary)] hover:text-[var(--accent)]" href={`/trade/${it.address.toBase58()}`}>Trade</Link>

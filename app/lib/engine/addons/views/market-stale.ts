@@ -2,16 +2,16 @@
  * A market whose oracle is older than its maxStaleness is PAUSED for the user: the program refuses opens (closes still work) until a price lands.
  * Devnet serves a capped set of markets on the free RPC budget, so most markets sit in this state on purpose (22 Dec). The pages say so before the
  * user tries (this is the MarketItem twin of lib/engine/market-paused.ts, which serves the internal /lean page).
- * Unknown age or unknown limit (no FeedRelay funding view, limit 0) is not stale: nothing is claimed.
+ * Unknown age or unknown limit (no FeedRelay funding view and no user-market oracle age, limit 0) is not stale: nothing is claimed.
  */
 import type { MarketItem } from "./read";
 
 export const SLOT_SECONDS = 0.4;
 
-export function isMarketStale(it: Pick<MarketItem, "funding" | "status">): boolean {
+export function isMarketStale(it: Pick<MarketItem, "funding" | "status" | "oracle">): boolean {
   if (it.status !== undefined && it.status !== 0) return false; // ended markets have their own status
-  const f = it.funding;
-  return f.kind === "relay" && f.maxStalenessSlots !== undefined && f.maxStalenessSlots > 0n && f.dtSlots > f.maxStalenessSlots;
+  const f = it.funding.kind === "relay" ? it.funding : it.oracle;
+  return !!f && f.maxStalenessSlots !== undefined && f.maxStalenessSlots > 0n && f.dtSlots > f.maxStalenessSlots;
 }
 
 /** "27 h", "12 min", "45 s": an age in slots as a person reads it */
@@ -21,8 +21,8 @@ export function slotsAge(slots: bigint): string {
 }
 
 export const STALE_TITLE = "No live price";
-export function staleLine(it: Pick<MarketItem, "funding">): string {
-  const f = it.funding;
-  const age = f.kind === "relay" ? ` (last update ${slotsAge(f.dtSlots)} ago)` : "";
+export function staleLine(it: Pick<MarketItem, "funding" | "oracle">): string {
+  const f = it.funding.kind === "relay" ? it.funding : it.oracle;
+  const age = f ? ` (last update ${slotsAge(f.dtSlots)} ago)` : "";
   return `${STALE_TITLE}: this market's price feed is not running right now${age}, so new positions are refused. You can still close an existing position. It trades again by itself when a price lands.`;
 }
