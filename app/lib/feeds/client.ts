@@ -2,6 +2,7 @@
  * Browser side of user-token price feeds (DESIGN "Path"): the three feed API calls, the on-chain feed account read, and the words the app uses for a user
  * token. The server checks the token and creates the feed; everything here only asks and reads. Nothing signs.
  */
+import { readU64LE } from "@/lib/u64le";
 import { displaySymbol, FLAGS, type Flag, type Tier } from "./user-policy";
 
 export { displaySymbol, type Flag, type Tier };
@@ -106,10 +107,10 @@ export function readFeedAccount(data: Uint8Array, nowSlot: bigint): FeedRead | n
   if (b.toString("ascii", 0, 4) !== "FEED" || b.toString("ascii", 32, 36) !== "PFDA") return null;
   let reported = 0;
   for (let o = 120; o + 40 <= 440; o += 40) {
-    const price = b.readBigUInt64LE(o), slot = b.readBigUInt64LE(o + 24);
+    const price = readU64LE(b, o), slot = readU64LE(b, o + 24);
     if (price > 0n && nowSlot - slot <= FEED_MAX_AGE_SLOTS) reported++;
   }
-  return { price: b.readBigUInt64LE(8), conf: b.readBigUInt64LE(16), publishSlot: b.readBigUInt64LE(24), paused: b[37] === 1, reported };
+  return { price: readU64LE(b, 8), conf: readU64LE(b, 16), publishSlot: readU64LE(b, 24), paused: b[37] === 1, reported };
 }
 /** a price a market could be launched on right now */
 export const feedIsLive = (r: FeedRead | null, nowSlot: bigint): boolean =>

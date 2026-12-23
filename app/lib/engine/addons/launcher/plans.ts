@@ -8,6 +8,7 @@
  * Canonical terms (CANON_MARK / CANON of the client) are the defaults and are checked in the form; the program stays the authority.
  * A launcher cfg that pins a BetaGate needs the creator's permit (launchMarket gets the 3 gate accounts).
  */
+import { writeU64LE } from "@/lib/u64le";
 import { Keypair, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
 import { MARKET_SIZE, ADAPTER_CFG_SIZE, FEED_TYPE, adapterInit, adapterCrank, deriveOracleAuth, deriveInsPool, insInitPool, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
@@ -59,8 +60,8 @@ export function adapterInitSmoothed(prog: PublicKey, a: { cfg: PublicKey; payer:
   const base = adapterInit(prog, { ...a, feedType: FEED_TYPE.CUSTOM, maxFeedAge: USER_ADAPTER.maxFeedAge, maxConfBps: USER_ADAPTER.maxConfBps, fundingBpsPerStep: USER_ADAPTER.fundingBpsPerStep });
   const data = Buffer.alloc(117);
   base.data.copy(data, 0, 0, 28);
-  data.writeBigUInt64LE(USER_ADAPTER.ewmaAlphaBps, 93);
-  data.writeBigUInt64LE(USER_ADAPTER.ewmaMaxDevBps, 101);
+  writeU64LE(data, USER_ADAPTER.ewmaAlphaBps, 93);
+  writeU64LE(data, USER_ADAPTER.ewmaMaxDevBps, 101);
   return new TransactionInstruction({ programId: base.programId, keys: base.keys, data });
 }
 

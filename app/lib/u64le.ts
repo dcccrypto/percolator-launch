@@ -10,3 +10,8 @@
 export function readU64LE(bytes: Uint8Array, offset: number): bigint {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(offset, true);
 }
+
+/** Browser-safe little-endian u64 write (the same Buffer has no BigInt write methods either). */
+export function writeU64LE(bytes: Uint8Array, value: bigint, offset: number): void {
+  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setBigUint64(offset, value, true);
+}
