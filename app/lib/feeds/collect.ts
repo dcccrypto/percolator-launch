@@ -5,7 +5,7 @@
  * used for up to 2 min. One Jupiter call per search: its rows carry the price, and copied names are found in one list of all verified tokens, read once an hour.
  */
 import { PublicKey } from "@solana/web3.js";
-import { QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
+import { displaySymbol, pickUnitExp, QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
 import type { PoolFact, TokenFacts } from "./rules";
 
 export const FETCH_TIMEOUT_MS = 5_000;
@@ -14,12 +14,23 @@ const RETRY_429_MS = [1_200, 2_500];
 export const CACHE_MS = 30_000;
 /** a failed refresh answers with the last good value up to this age */
 export const STALE_MS = 120_000;
-/** the verified list: about 5 MB for 4,000 tokens, of which only mint and symbol are kept */
+/** the verified list: about 5 MB for 4,000 tokens, of which only mint and the names it shows are kept */
 export const VERIFIED_MS = 3_600_000;
 const VERIFIED_STALE_MS = 24 * 3_600_000, VERIFIED_BYTES = 20_000_000, VERIFIED_TIMEOUT_MS = 10_000;
 const CACHE_MAX = 500;
+let jupKeyRead: { raw: string | undefined; key?: string } | undefined;
+/** JUPITER_API_KEY, checked once per value. One that cannot be a header is not used: fetch would quote it in its error */
+function jupKey(): string | undefined {
+  const raw = process.env.JUPITER_API_KEY;
+  if (!jupKeyRead || jupKeyRead.raw !== raw) {
+    const k = raw?.trim(), ok = !!k && /^[\x20-\x7e]+$/.test(k);
+    if (k && !ok) console.error("[lean-feeds] JUPITER_API_KEY is not a usable header value; it is ignored");
+    jupKeyRead = { raw, key: ok ? k : undefined };
+  }
+  return jupKeyRead.key;
+}
 /** keyless Jupiter allows about a request a second for the whole server; with JUPITER_API_KEY (server only) the keyed host is used */
-const jup = (): { base: string; init?: RequestInit } => { const k = process.env.JUPITER_API_KEY?.trim(); return k ? { base: "https://api.jup.ag", init: { headers: { "x-api-key": k } } } : { base: "https://lite-api.jup.ag" }; };
+const jup = (): { base: string; init?: RequestInit } => { const k = jupKey(); return k ? { base: "https://api.jup.ag", init: { headers: { "x-api-key": k } } } : { base: "https://lite-api.jup.ag" }; };
 const DEXSCREENER = "https://api.dexscreener.com/token-pairs/v1/solana/";
 const DEFAULT_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
 /** pools per token checked on chain (deepest first) */
@@ -42,7 +53,7 @@ const SLICE = 464;
 
 export type Fetch = typeof fetch;
 /** an outside service did not answer usefully: "cannot check now", never a refusal */
-export class UpstreamError extends Error {}
+export class UpstreamError extends Error { override name = "UpstreamError"; }
 
 interface Entry { at: number; value: Promise<unknown>; good?: { at: number; value: unknown } }
 const cache = new Map<string, Entry>();
@@ -113,13 +124,13 @@ export function jupSearch(query: string, f: Fetch = fetch): Promise<JupToken[]> 
   }, CACHE_MS, STALE_MS);
 }
 
-/** symbol (as a feed would carry it, upper case) -> the verified mints that use it */
+/** a name a token shows (see `names`) -> the verified mints that show it */
 function verifiedSymbols(f: Fetch): Promise<Map<string, string[]>> {
   return cached("verified", async () => {
     const raw = await getJson(`${jup().base}/tokens/v2/tag?query=verified`, f, jup().init, VERIFIED_BYTES, VERIFIED_TIMEOUT_MS);
     if (!Array.isArray(raw) || !raw.length) throw new UpstreamError("jupiter: unexpected answer");
     const out = new Map<string, string[]>();
-    for (const t of raw.map(obj)) if (isKey(t.id)) { const k = symbolKey(String(t.symbol ?? ""), t.id); out.set(k, [...(out.get(k) ?? []), t.id]); }
+    for (const t of raw.map(obj)) if (isKey(t.id)) for (const k of names(String(t.symbol ?? ""), t.id, finite(t.usdPrice))) out.set(k, [...(out.get(k) ?? []), t.id]);
     return out;
   }, VERIFIED_MS, VERIFIED_STALE_MS);
 }
@@ -186,10 +197,26 @@ export function poolDex(a: Account | null, mint: string, quoteMint: string): Dex
 
 /** the symbol as a feed event may carry it */
 export const feedSymbol = (symbol: string, mint: string): string => symbol.normalize("NFKC").replace(/[^A-Za-z0-9]/g, "").slice(0, 12) || mint.slice(0, 4);
-const symbolKey = (symbol: string, mint: string): string => feedSymbol(symbol, mint).toUpperCase();
+/** Cyrillic and Greek letters that read like Latin ones */
+const LOOKALIKE = new Map<string, string>(Object.entries({
+  A: "\u0410\u0430\u0391\u03b1", B: "\u0412\u0432\u0392\u03b2", C: "\u0421\u0441\u03f9\u03f2", D: "\u0500\u0501", E: "\u0415\u0435\u0395\u03b5", H: "\u041d\u043d\u0397", I: "\u0406\u0456\u04c0\u0399\u03b9", J: "\u0408\u0458",
+  K: "\u041a\u043a\u039a\u03ba", M: "\u041c\u043c\u039c", N: "\u039d", O: "\u041e\u043e\u039f\u03bf", P: "\u0420\u0440\u03a1\u03c1", Q: "\u051a\u051b", S: "\u0405\u0455", T: "\u0422\u0442\u03a4\u03c4", U: "\u03c5",
+  V: "\u03bd\u0474\u0475", W: "\u051c\u051d", X: "\u0425\u0445\u03a7\u03c7", Y: "\u0423\u0443\u03a5\u04ae\u04af", Z: "\u0396",
+}).flatMap(([latin, like]) => [...like].map((c): [string, string] => [c, latin])));
+/** a symbol as it reads: compatibility forms and accents folded, look-alike letters turned Latin */
+const reads = (symbol: string): string => [...symbol.normalize("NFKC")].map((c) => LOOKALIKE.get(c) ?? LOOKALIKE.get(c.normalize("NFD")[0]!) ?? c.normalize("NFD").replace(/\p{M}/gu, "")).join("");
+/** what a token is seen as: its symbol, and the name of one unit of its market ("1MBONK") */
+const names = (symbol: string, mint: string, price: number | null): string[] => {
+  const key = feedSymbol(reads(symbol), mint).toUpperCase(), unit = price && price > 0 ? pickUnitExp(price) : null;
+  return unit === null ? [key] : [...new Set([key, displaySymbol(key, unit).toUpperCase()])];
+};
 
-/** an UNVERIFIED token wearing a verified token's symbol (a verified one is the original) */
-const isCopycat = async (t: JupToken, f: Fetch): Promise<boolean> => !t.isVerified && !!(await verifiedSymbols(f)).get(symbolKey(t.symbol, t.id))?.some((m) => m !== t.id);
+/** an UNVERIFIED token wearing a verified token's name (a verified one is the original) */
+async function isCopycat(t: JupToken, f: Fetch): Promise<boolean> {
+  if (t.isVerified) return false;
+  const verified = await verifiedSymbols(f);
+  return names(t.symbol, t.id, t.usdPrice).some((k) => verified.get(k)?.some((m) => m !== t.id));
+}
 
 /**
  * Facts for several mints at once (one RPC batch). `known` = the Jupiter rows already searched for; a mint missing from them is looked

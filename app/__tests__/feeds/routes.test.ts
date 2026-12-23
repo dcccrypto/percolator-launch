@@ -6,8 +6,8 @@ import { resetFeedLog } from "@/lib/feeds/feed-log";
 import { resetRegistrar } from "@/lib/feeds/registrar";
 import { Chain, World, NOW } from "./world";
 
-const h = vi.hoisted(() => ({ chain: null as unknown as import("./world").Chain }));
-vi.mock("@/lib/server-rpc", () => ({ getServerConnection: () => h.chain.conn, sendAndConfirmServerTx: (...a: Parameters<import("./world").Chain["send"]>) => h.chain.send(...a) }));
+const h = vi.hoisted(() => ({ chain: null as unknown as import("./world").Chain, sendOptions: [] as unknown[] }));
+vi.mock("@/lib/server-rpc", () => ({ getServerConnection: () => h.chain.conn, sendAndConfirmServerTx: (...a: [...Parameters<import("./world").Chain["send"]>, unknown?]) => { h.sendOptions.push(a[3]); return h.chain.send(a[0], a[1], a[2]); } }));
 import { GET, POST } from "@/app/api/lean/feeds/route";
 import { GET as TOKENS } from "@/app/api/lean/tokens/route";
 
@@ -82,6 +82,55 @@ describe("POST guards", () => {
     expect(r.status).toBe(503);
     expect(JSON.stringify([await r.json(), log.mock.calls])).not.toContain("SECRET");
     expect(log).toHaveBeenCalledWith("[lean-feeds] Error");
+    log.mockRestore();
+  });
+});
+
+const tokens = (q = "abc") => TOKENS(new NextRequest(`http://app.test/api/lean/tokens?q=${q}`));
+const answer = async (r: Response) => [r.status, await r.json()];
+const OFF = [503, { error: "not available on this deployment", off: true }];
+
+describe("the two reads are off unless the feature is on", () => {
+  it.each<[string, string, string]>([
+    ["no program", "LEAN_PUSHFEED_PROGRAM", ""], ["no set", "LEAN_PUSHFEED_SET", ""], ["no admin key", "LEAN_FEED_ADMIN_KEYPAIR", ""], ["a mainnet build", "NEXT_PUBLIC_LEAN_CLUSTER", "mainnet"],
+  ])("%s: both say off and ask nobody", async (_n, name, value) => {
+    vi.stubEnv("LEAN_FEED_ADMIN_KEYPAIR_FILE", "");
+    vi.stubEnv(name, value);
+    w.add({ symbol: "ABC" });
+    expect(await answer(await get())).toEqual(OFF);
+    expect(await answer(await tokens())).toEqual(OFF);
+    expect(w.requests).toEqual([]);
+  });
+  it("an RPC that is not devnet's: both refuse", async () => {
+    h.chain.conn.getGenesisHash = async () => "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+    w.add({ symbol: "ABC" });
+    for (const r of [await get(), await tokens()]) expect([r.status, (await r.json()).error]).toEqual([503, "not available on this deployment"]);
+    expect(w.requests).toEqual([]);
+  });
+});
+
+describe("a feed log still being read", () => {
+  it("the list answers 503 'still loading', which the app does not take for an empty list", async () => {
+    h.chain.conn.getSignaturesForAddress = (async () => Array.from({ length: 1_000 }, (_, i) => ({ signature: `j${i}`, memo: "x", err: null, blockTime: Math.floor(NOW / 1000) - 600 }))) as never;
+    const [status, body] = await answer(await get());
+    expect(status).toBe(503);
+    expect(body).toEqual({ error: expect.stringContaining("still loading"), incomplete: true });
+  });
+});
+
+describe("what is sent and what is logged", () => {
+  it("the transaction is simulated before it is sent", async () => {
+    h.sendOptions.length = 0;
+    expect((await post(w.add().mint)).status).toBe(200);
+    expect(h.sendOptions).toEqual([{ skipPreflight: false }]);
+  });
+  it("a token search that fails logs no error message", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", async () => { throw new Error('Headers.append: "SECRETKEY" is an invalid header value.'); });
+    const r = await tokens();
+    expect(r.status).toBe(503);
+    expect(JSON.stringify([await r.json(), log.mock.calls])).not.toContain("SECRET");
+    expect(log).toHaveBeenCalledWith("[lean-tokens] search failed: UpstreamError");
     log.mockRestore();
   });
 });

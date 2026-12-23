@@ -1,5 +1,6 @@
 /**
- * GET  /api/lean/feeds[?mint=] -> { program, set, feeds } from the on-chain feed log (verified against each feed's policy hash), cached 10 s
+ * GET  /api/lean/feeds[?mint=] -> { program, set, feeds } from the on-chain feed log (verified against each feed's policy hash), cached 10 s;
+ *      503 { incomplete: true } until the log was read to its end once. Off (503) unless the whole feature is configured, on devnet.
  * POST /api/lean/feeds { mint } -> created | ready | woken (200), refused (422), limited (429), unavailable (503). No wallet signature: the server signs.
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -7,7 +8,7 @@ import { getServerConnection, sendAndConfirmServerTx } from "@/lib/server-rpc";
 import { getClientIp } from "@/lib/get-client-ip";
 import { clusterAllowsFaucet, isDevnet, sameOrigin } from "@/app/api/lean/faucet/core";
 import { isMint } from "@/lib/feeds/collect";
-import { readFeedLog } from "@/lib/feeds/feed-log";
+import { feedLogComplete, readFeedLog } from "@/lib/feeds/feed-log";
 import { NOT_HERE, readAdmin, readIds, registerFeed, view } from "@/lib/feeds/registrar";
 
 export const dynamic = "force-dynamic";
@@ -17,12 +18,14 @@ const fail = (status: number, body: Record<string, unknown>) => NextResponse.jso
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const ids = readIds();
-  if (!ids || !clusterAllowsFaucet()) return fail(503, { error: NOT_HERE });
+  if (!ids || !readAdmin() || !clusterAllowsFaucet()) return fail(503, { error: NOT_HERE, off: true });
   const mint = req.nextUrl.searchParams.get("mint");
   try {
     const conn = getServerConnection();
     if (!(await isDevnet(conn))) return fail(503, { error: NOT_HERE });
     const feeds = (await readFeedLog(conn, ids)).filter((f) => !mint || f.event.m === mint);
+    // a part of the list must not be taken for all of it: the app keeps the last list it had
+    if (!feedLogComplete(ids)) return fail(503, { error: "The list of price feeds is still loading. Try again shortly.", incomplete: true });
     return NextResponse.json({ program: ids.program.toBase58(), set: ids.set.toBase58(), feeds: feeds.map((f) => ({ ...view(f.event), createdAt: f.createdAt })) }, { headers: { "Cache-Control": "public, max-age=10" } });
   } catch {
     return fail(503, { error: "The list of price feeds could not be read. Try again shortly." });
@@ -39,7 +42,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
     const conn = getServerConnection();
     if (!(await isDevnet(conn))) return fail(503, { error: NOT_HERE });
-    const r = await registerFeed({ conn, admin, ids, send: (c, tx, s) => sendAndConfirmServerTx(c, tx, s) }, mint, getClientIp(req));
+    const r = await registerFeed({ conn, admin, ids, send: (c, tx, s) => sendAndConfirmServerTx(c, tx, s, { skipPreflight: false }) }, mint, getClientIp(req));
     if (r.status === "refused") return fail(422, r);
     if (r.status === "limited") return fail(429, { error: r.error, retryAfterSec: r.retryAfterSec });
     if (r.status === "unavailable") return fail(503, { error: r.error });
