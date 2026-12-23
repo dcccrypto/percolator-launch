@@ -251,10 +251,10 @@ const ref = (step: string, code?: number | null) => `(ref ${step}${code != null 
  * everything else:
  *   - a program refusal: the failing instruction belongs to the program that owns the code (`provenRefusal`);
  *   - the wallet's own decline: the sign call threw and the error carries the wallet's decline code (no word matching);
- *   - no SOL: sendTx's balance check threw its marked error, or the USDC-account step failed, the account does not exist yet and a fresh balance read is below its rent.
+ *   - no SOL: sendTx's balance check threw its marked error, or the test run / send failed and the wallet's SOL, read in the press's OWN batch BEFORE the outcome, is below the fee (or below the USDC account's rent when that step failed and the account does not exist yet). The mapper does no I/O: it takes no connection.
  * The neutral sentence says what is certain ("Nothing was sent" / "may still have gone through") and a short ref. `maybeSent` is true only when the send may have been broadcast.
  */
-export async function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<AddonsContext, "lean" | "dep">): Promise<PressOutcome> {
+export function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<AddonsContext, "lean" | "dep">): PressOutcome {
   if (f.at === "read" || f.at === "plan") return { kind: "refused", code: null, text: `${NOT_SENT} ${ref(f.at === "read" ? "READ" : "PLAN")}` };
   if (f.at === "test" && f.rpcFailed) return { kind: "refused", code: null, text: `${NOT_SENT} ${ref("TEST-NOANSWER")}` };
   // sendTx's own verdict that the transaction may have landed wins over anything found in a cause
