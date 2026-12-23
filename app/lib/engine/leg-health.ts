@@ -24,7 +24,7 @@
  * PORTFOLIO-V1 (upgraded Core, `coreRules` below; source percolator-lean Percolator/Core/Impl/LiquidateDsl.lean and Core/Kernels.lean
  * creditedLegPnl / sumPortfolioEqLoop / hasUnderMmLegLoop): after the same refreshes, a leg is liquidatable iff it is bankrupt, or
  *   (portEq < totMm || tgtEq < tgtMm/2) && (tgtEq < tgtMm || no open leg is under its own margin)
- * with tgtEq = free + the leg's locked + posPnl, portEq = free + Σ(locked + posPnl of live-market legs), totMm = Σ cachedMm.
+ * with tgtEq = free + the leg's locked + posPnl, portEq = free + Σ(locked + posPnl of legs whose market is live and has a fresh price), totMm = Σ cachedMm.
  *
  * POOLS ARE TAKEN AS THEY ARE. A winner's gain is paid into free capital only if the market's realizedPool covers all unpaid winners (realizedPool >= totalPosPnl,
  * Kernels.lean realizeWinnerPnl). The pool is filled when the OTHER side's losses are settled, and the program does not make anyone settle them before it accepts
@@ -50,7 +50,8 @@ export interface HealthInput {
   portfolio: PflState;
   /** every market the portfolio has an open leg on, keyed by the market account address */
   markets: ReadonlyMap<string, MktState>;
-  /** any slot at or after every market's lastOracleSlot; only used to stamp refreshes (staleness is neutralised, see `fresh`) */
+  /** any slot at or after every market's lastOracleSlot, and not after the real one. It stamps refreshes (staleness of the judged market is neutralised, see
+   *  `fresh`); under portfolio-v1 a gain on ANOTHER market whose price is older than its maxStaleness at this slot does not count, as in the program */
   curSlot: bigint;
   /** which liquidation rule; default: what this build is configured for (NEXT_PUBLIC_LEAN_CORE_RULES) */
   rules?: CoreRules;
@@ -104,7 +105,7 @@ function liquidatableIn(e: LegEval): boolean {
 interface PortfolioView { bankrupt: boolean; portEq: bigint; totMm: bigint; tgtEq: bigint; tgtMm: bigint; sick: boolean }
 
 /** replays the SDK's refresh order (e.siblings) and the target's own settle on clones, then sums as the program does */
-function portfolioView(input: HealthInput, legIndex: number, e: LegEval, markets: ReadonlyMap<string, MktState>): PortfolioView {
+function portfolioView(input: HealthInput, legIndex: number, e: LegEval, markets: ReadonlyMap<string, MktState>, move?: (key: string, m: MktState) => bigint | null): PortfolioView {
   const p = clonePfl(input.portfolio);
   const mk = new Map<string, MktState>();
   for (const [k, m] of markets) mk.set(k, cloneMkt(m));
@@ -118,8 +119,12 @@ function portfolioView(input: HealthInput, legIndex: number, e: LegEval, markets
   const target = legAt(legIndex);
   const bankrupt = simSettleLeg(mk.get(target.market)!, p, target, input.curSlot, true).shortfall > 0n;
   target.bankruptMark = 0;
-  // gains count only while their market is live
-  const credited = (l: LegState) => (mk.get(l.market)?.status === STATUS.ACTIVE ? l.posPnl : 0n);
+  // gains count only while their market is live and its price is not too old (Kernels creditedLegPnl); a market the scenario moves has just had a new price
+  const credited = (l: LegState) => {
+    const m = input.markets.get(l.market);
+    if (l.posPnl === 0n || m?.status !== STATUS.ACTIVE) return 0n;
+    return l.market === target.market || input.curSlot <= m.lastOracleSlot + m.maxStaleness || (move?.(l.market, m) ?? null) !== null ? l.posPnl : 0n;
+  };
   let portEq = p.capital, totMm = 0n, sick = false;
   for (const l of p.legs) {
     if (l.side === SIDE.FLAT) { if (l.posPnl > 0n) portEq += credited(l); continue; }
@@ -150,8 +155,8 @@ export function liquidationPrice(input: HealthInput, legIndex: number, opts: { t
   const scenario = (p: bigint) => scenarioMove(input.markets, leg.market, p, !!opts.together, rules);
   if (rules === "leg-v1") return boundary(long, (p) => liquidatableIn(evaluate(input, legIndex, scenario(p))));
   const view = (p: bigint) => {
-    const markets = fresh(input.markets, input.curSlot, scenario(p));
-    return portfolioView(input, legIndex, evaluateLeg(input.portfolio, legIndex, markets, input.curSlot), markets);
+    const move = scenario(p), markets = fresh(input.markets, input.curSlot, move);
+    return portfolioView(input, legIndex, evaluateLeg(input.portfolio, legIndex, markets, input.curSlot), markets, move);
   };
   // The portfolio rule need not be monotone in the price ("another position is under its margin" can switch it off again),
   // so take the two monotone boundaries and report the one nearest the mark at which the whole rule holds.
@@ -346,7 +351,8 @@ export function projectOpen(input: HealthInput, order: OrderProjection, market?:
   leg.rawBasis += addT;
   simSyncLegMargins(target, p, leg, input.curSlot);
   // the legs of the other side of the pool are not ours: the matcher's portfolio is not modelled
-  const markets = new Map<string, MktState>(mk);
+  // the other markets keep the age of their price: the order does not bring them a new one
+  const markets = new Map<string, MktState>([...mk].map(([k, m]) => [k, k === order.market ? m : { ...m, lastOracleSlot: input.markets.get(k)!.lastOracleSlot }]));
   return { portfolio: p, markets, curSlot: input.curSlot, rules: input.rules };
 }
 
