@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from "vitest";
 import { Keypair, PublicKey, Transaction, TransactionInstruction, ComputeBudgetProgram } from "@solana/web3.js";
 import { PORTFOLIO_SIZE, companions } from "@percolator/lean";
 import {
-  defaultDials, validateEnable, planInitRisk, planInitReceivers, planProvide, tradingStateOf, tradeBlockReason, RX_DEPOSIT, enableTradingFlow, MAX_TX_BYTES,
+  defaultDials, validateEnable, planInitRisk, planInitReceivers, planProvide, planReceiversAndProvide, planWireSize, tradingStateOf, tradeBlockReason, RX_DEPOSIT, enableTradingFlow, MAX_TX_BYTES,
 } from "@/lib/engine/addons/views/enable";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 
@@ -185,6 +185,39 @@ describe("the three plans (SDK builders, journey S3 account lists) fit one trans
   });
 });
 
+describe("receivers + liquidity in ONE transaction (ux-speed-1223: 3 wallet prompts -> 2)", () => {
+  const cfg = k(), lpPortfolio = k();
+  it("4 receiver instructions then 3 deposits, the deposits name the receivers' fresh keys, the signers are those two keys, and it fits the packet", async () => {
+    const p = await planReceiversAndProvide(mkCtx(), { creator, cfg, lpPortfolio, lpAmount: 1000n * U, needLp: true });
+    expect(p.label).toBe("set up receivers and add liquidity");
+    expect(p.instructions).toHaveLength(7);
+    expect(p.signers).toHaveLength(2);
+    const [xl, xs] = p.signers.map((s) => s.publicKey);
+    expect([...p.instructions[2].data]).toEqual([12, 1]);
+    expect([...p.instructions[3].data]).toEqual([12, 2]);
+    const deps = p.instructions.slice(4);
+    expect(deps[0].keys[0].pubkey.equals(lpPortfolio)).toBe(true);
+    expect(deps[1].keys[0].pubkey.equals(xl)).toBe(true);
+    expect(deps[2].keys[0].pubkey.equals(xs)).toBe(true);
+    expect(planWireSize(p, creator)).toBeLessThanOrEqual(MAX_TX_BYTES);
+    // and it is what the two separate plans carried (same instruction bytes in the same order), nothing added or dropped
+    const sep = [...(await planInitReceivers(mkCtx(), { creator, cfg })).instructions.map((i) => i.data.length), ...(await planProvide(mkCtx(), { creator, rc: { lpPortfolio, rxLong: xl, rxShort: xs }, lpAmount: 1000n * U, need: { lp: true, rxLong: true, rxShort: true } })).instructions.map((i) => i.data.length)];
+    expect(p.instructions.map((i) => i.data.length)).toEqual(sep);
+  });
+  it("an LP that already has money is not deposited into again: only the two receivers get a deposit", async () => {
+    const p = await planReceiversAndProvide(mkCtx(), { creator, cfg, lpPortfolio, lpAmount: 1000n * U, needLp: false });
+    expect(p.instructions).toHaveLength(6);
+    expect(p.instructions.slice(4).every((i) => !i.keys[0].pubkey.equals(lpPortfolio))).toBe(true);
+  });
+  it("if the two ever stop fitting one packet, only the receivers go (the next press adds the liquidity, as before)", async () => {
+    const fat = mkCtx(); // a deposit with a lot of extra accounts: over the packet limit
+    (fat.lean as unknown as { client: { deposit: unknown } }).client.deposit = async (a: { portfolio: PublicKey; depositor: PublicKey }) => [new TransactionInstruction({ programId: P.percolator, data: Buffer.alloc(9), keys: [a.portfolio, a.depositor, ...Array.from({ length: 40 }, k)].map((pubkey) => ({ pubkey, isSigner: false, isWritable: true })) })];
+    const p = await planReceiversAndProvide(fat, { creator, cfg, lpPortfolio, lpAmount: 1000n * U, needLp: true });
+    expect(p.label).toBe("set up receivers");
+    expect(p.instructions).toHaveLength(4);
+  });
+});
+
 // ---------------------------------------------------------------- the flow resumes from chain state
 describe("enableTradingFlow is chain-driven", () => {
   it("refuses a wallet that did not create the market", async () => {
@@ -196,17 +229,35 @@ describe("enableTradingFlow is chain-driven", () => {
     const d = { ctx: mkCtx(), wallet: { publicKey: creator } } as unknown as AddonFlowDeps;
     await expect(enableTradingFlow(d, { market: P.market, creator, lpAmount: 1000n * U }, { read: async () => state as never, paused: false })).rejects.toThrow(/different LP authority/i);
   });
-  it("runs only the steps the chain still needs: stage no-receivers -> step 2 then 3 (no InitRisk)", async () => {
+  it("stage no-receivers: ONE send for the receivers and the liquidity (no InitRisk, no second prompt)", async () => {
     const cfgAddress = k(), rc = { lpPortfolio: k(), rxLong: k(), rxShort: k() };
-    const stages: string[] = ["no-receivers", "no-liquidity", "ready"];
+    const stages: string[] = ["no-receivers", "ready"];
     let i = 0;
     const read = async () => ({ stage: stages[Math.min(i, stages.length - 1)], cfg: { lpAuth: creator }, cfgAddress, rc, market: M, lpEquity: 0n, rx: { long: 0n, short: 0n }, walletBalance: 5000n * U });
     const sent: string[] = [];
     const sender = vi.fn(async ({ plan }: { plan: { label: string } }) => { sent.push(plan.label); i++; return `sig${sent.length}`; });
     const d = { ctx: { ...mkCtx(), lean: { ...mkCtx().lean, isTransientError: () => false, explainError: () => "" } }, wallet: { publicKey: creator }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
     const r = await enableTradingFlow(d, { market: P.market, creator, lpAmount: 1000n * U }, { read: read as never, paused: false });
-    expect(sent).toEqual(["set up receivers", "add liquidity"]);
-    expect(r.signatures).toEqual(["sig1", "sig2"]);
+    expect(sent).toEqual(["set up receivers and add liquidity"]);
+    expect(r.signatures).toEqual(["sig1"]);
+  });
+  it("stage no-liquidity (a market an older version left half-way): the liquidity-only step, as before", async () => {
+    const cfgAddress = k(), rc = { lpPortfolio: k(), rxLong: k(), rxShort: k() };
+    const stages: string[] = ["no-liquidity", "ready"]; let i = 0;
+    const read = async () => ({ stage: stages[Math.min(i, stages.length - 1)], cfg: { lpAuth: creator }, cfgAddress, rc, market: M, lpEquity: 0n, rx: { long: 5n * U, short: 5n * U }, walletBalance: 5000n * U });
+    const sent: string[] = [];
+    const sender = vi.fn(async ({ plan }: { plan: { label: string } }) => { sent.push(plan.label); i++; return "sig"; });
+    const d = { ctx: { ...mkCtx(), lean: { ...mkCtx().lean, isTransientError: () => false, explainError: () => "" } }, wallet: { publicKey: creator }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
+    await enableTradingFlow(d, { market: P.market, creator, lpAmount: 1000n * U }, { read: read as never, paused: false });
+    expect(sent).toEqual(["add liquidity"]);
+  });
+  it("stage no-receivers with too little in the wallet: refused before any prompt, naming the amounts (the deposits are in this transaction now)", async () => {
+    const cfgAddress = k(), rc = { lpPortfolio: k(), rxLong: k(), rxShort: k() };
+    const read = async () => ({ stage: "no-receivers", cfg: { lpAuth: creator }, cfgAddress, rc, market: M, lpEquity: 0n, rx: { long: 0n, short: 0n }, walletBalance: 500n * U });
+    const sender = vi.fn(async () => "sig");
+    const d = { ctx: { ...mkCtx(), lean: { ...mkCtx().lean, isTransientError: () => false, explainError: () => "" } }, wallet: { publicKey: creator }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
+    await expect(enableTradingFlow(d, { market: P.market, creator, lpAmount: 1000n * U }, { read: read as never, paused: false })).rejects.toThrow(/takes 1010 USDC; this wallet holds 500 USDC/);
+    expect(sender).not.toHaveBeenCalled();
   });
   it("waits about 30 s for the chain to show a step (a cached program scan lags 15 s), then gives up with the retry message", async () => {
     const cfgAddress = k(), rc = { lpPortfolio: k(), rxLong: k(), rxShort: k() };

@@ -82,7 +82,7 @@ describe("Enable trading in the Market limits panel", () => {
     const text = screen.getByTestId(`enable-form-${id}`).textContent!;
     expect(text).toContain("your wallet"); // risk, LP withdrawal and report authorities
     expect(text).toContain("close your whole position"); // PROD-022 exit-window text
-    expect(text).toMatch(/3 wallet approvals/);
+    expect(text).toMatch(/2 wallet approvals/);
     // what can be taken out, said BEFORE the deposit: the lock (any position, however small, no time limit, records of finished ones) and what always stays, from the market's minMm
     expect(text).toMatch(/anyone holds an open position on the market, however small, all of it is held back, with no time limit/);
     expect(text).toMatch(/Records left behind by finished positions hold it too until someone clears them/);

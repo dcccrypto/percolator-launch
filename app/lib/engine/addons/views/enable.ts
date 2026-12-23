@@ -1,15 +1,17 @@
 /**
  * "Enable trading" for a launcher-created market (the creator's setup of the RiskController, ~/leanmig/e2e/journey/journey.ts S3 step by step):
- *   1/3 InitRisk: create the RC cfg (552 B) + the LP portfolio (Core, owner = the RC PDA) + InitRisk with the dials
- *   2/3 InitReceiver x2: create two receiver portfolios + op 12 for each side (rxLong, rxShort)
- *   3/3 LP provision: Core deposits into the LP (the creator's amount) and into each receiver (RX_DEPOSIT: the receivers' gate needs IM(leg + 4 atoms) + fee)
+ *   1/2 InitRisk: create the RC cfg (552 B) + the LP portfolio (Core, owner = the RC PDA) + InitRisk with the dials
+ *   2/2 InitReceiver x2 + LP provision in ONE transaction (ux-speed-1223): create two receiver portfolios + op 12 for each side (rxLong, rxShort), then Core deposits into
+ *       the LP (the creator's amount) and into each receiver (RX_DEPOSIT: the receivers' gate needs IM(leg + 4 atoms) + fee). The two used to be separate prompts
+ *       (840 B and 542 B); together 1060 B, inside the 1232 B packet (a test holds that). InitRisk stays alone: with the receivers it would be 1550 B.
+ * A market that an older version of this app left half-way (receivers set up, no liquidity) still gets its own liquidity-only step.
  * Each step is its own transaction (one wallet prompt) and the flow is DRIVEN BY CHAIN STATE, not by a session: pressing the button again after a refusal,
  * a closed tab or a lost confirmation reads what already landed and continues from the first step still missing.
  * Dials: the journey's, scaled to the market (InitRisk's `dialsOk`, Companions/RiskController.lean ~1186: leverage tiers <= lTier = 1e6 / imBps, spread + util
  * below im - mm, the lambda tie, launch leverage >= 1x). The creator chooses the LP amount, the spread and the top leverage; the three authorities (risk, LP
  * withdrawal, report key) default to the creator's wallet. The program stays the authority; `validateEnable` mirrors it only to name a refusal before a prompt.
  */
-import { Keypair, PublicKey, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PORTFOLIO_SIZE, parseMarket, parsePortfolio, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
@@ -123,8 +125,8 @@ export function tradeBlockReason(t: TradingState | null | undefined, paused: boo
   if (t.stage !== "ready" && paused) return "Trading is not enabled on this market yet, and enabling is paused for now (the app cannot take liquidity back out yet).";
   switch (t.stage) {
     case "no-risk": return "Trading is not enabled on this market yet: its creator still has to set up the risk controller and add liquidity.";
-    case "no-receivers": return "Trading is not enabled on this market yet: the risk controller exists but its settlement accounts are not set up (step 2 of 3).";
-    case "no-liquidity": return "Trading is not enabled on this market yet: it has no liquidity, so there is nobody to trade against (step 3 of 3).";
+    case "no-receivers": return "Trading is not enabled on this market yet: the risk controller exists but its settlement accounts are not set up (step 2 of 2).";
+    case "no-liquidity": return "Trading is not enabled on this market yet: it has no liquidity, so there is nobody to trade against (step 2 of 2).";
     case "ready": return null;
   }
 }
@@ -182,6 +184,30 @@ export async function planProvide(ctx: AddonsContext, a: { creator: PublicKey; r
   return { label: "add liquidity", signers: [], instructions: ixs };
 }
 
+/** the wire size of a signed transaction carrying `plan` (Infinity when it cannot be encoded: far over the packet) (what sendTx builds: heap frame + CU limit + CU price in front, one signature per signer + the fee payer) */
+export function planWireSize(plan: EnginePlan, feePayer: PublicKey): number {
+  const tx = new Transaction().add(
+    ComputeBudgetProgram.requestHeapFrame({ bytes: 131072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1_000_000 }), ...plan.instructions,
+  );
+  tx.feePayer = feePayer; tx.recentBlockhash = PublicKey.default.toBase58();
+  try {
+    const msg = tx.serializeMessage();
+    return 1 + 64 * msg[0] + msg.length;
+  } catch { return Number.POSITIVE_INFINITY; } // web3.js cannot even encode a message over the packet limit
+}
+
+/**
+ * step 2 of 2: the receivers AND the liquidity in one transaction. The deposits name the receivers' fresh keys (known before anything lands) and the cfg's LP portfolio,
+ * and run after the two InitReceiver instructions in the same transaction. If the two do not fit one packet (never with the current accounts, a test holds that)
+ * only the receivers go, and the next press adds the liquidity as before.
+ */
+export async function planReceiversAndProvide(ctx: AddonsContext, a: { creator: PublicKey; cfg: PublicKey; lpPortfolio: PublicKey; lpAmount: bigint; needLp: boolean }): Promise<EnginePlan> {
+  const rx = await planInitReceivers(ctx, { creator: a.creator, cfg: a.cfg });
+  const prov = await planProvide(ctx, { creator: a.creator, rc: { lpPortfolio: a.lpPortfolio, rxLong: rx.signers[0].publicKey, rxShort: rx.signers[1].publicKey }, lpAmount: a.lpAmount, need: { lp: a.needLp, rxLong: true, rxShort: true } });
+  const merged: EnginePlan = { label: "set up receivers and add liquidity", signers: rx.signers, instructions: [...rx.instructions, ...prov.instructions] };
+  return planWireSize(merged, a.creator) <= MAX_TX_BYTES ? merged : rx;
+}
+
 // ------------------------------------------------------------------ chain read + flow
 export interface EnableChain extends TradingState {
   cfg: RiskCfg | null; cfgAddress: PublicKey | null;
@@ -218,7 +244,7 @@ const plainSetupRefusal = (step: "init-risk" | "other") => (e: unknown): never =
 const refusalError = (r: EnableRefusal[]) => new Error(r.map((x) => x.text).join(" "));
 
 /**
- * Run the missing steps (up to 3 wallet prompts, one each). Chain-driven: re-reading after each step, so the flow resumes wherever it stopped.
+ * Run the missing steps (up to 2 wallet prompts, one each; 3 for a market an older version left half-way). Chain-driven: re-reading after each step, so the flow resumes wherever it stopped.
  * `deps.read` is injectable for tests.
  */
 /** reads of the chain after a step: 500 ms apart, about 30 s in all */
@@ -243,10 +269,15 @@ export async function enableTradingFlow(
     const before = st.stage;
     let plan: () => Promise<EnginePlan>;
     if (st.stage === "no-risk") plan = () => planInitRisk(d.ctx, { creator: a.creator, market: a.market, dials, record: a.record });
-    else if (st.stage === "no-receivers") plan = () => planInitReceivers(d.ctx, { creator: a.creator, cfg: st.cfgAddress! });
+    else if (st.stage === "no-receivers") {
+      // one transaction for the receivers and the liquidity: the wallet and balance must be able to pay the deposits now, so those refusals apply at this stage too
+      const bal = refusals.filter((r) => r.name === "walletBalanceLow" || r.name === "lpAmountZero");
+      if (bal.length) throw refusalError(bal);
+      plan = () => planReceiversAndProvide(d.ctx, { creator: a.creator, cfg: st.cfgAddress!, lpPortfolio: st.rc!.lpPortfolio, lpAmount: a.lpAmount, needLp: st.lpEquity === 0n });
+    }
     else plan = () => planProvide(d.ctx, { creator: a.creator, rc: st.rc!, lpAmount: a.lpAmount, need: { lp: st.lpEquity === 0n, rxLong: st.rx.long === 0n, rxShort: st.rx.short === 0n } });
     const n = signatures.length + 1;
-    const { signature } = await runPlan(d, `${n}: ${before === "no-risk" ? "setting up the risk controller" : before === "no-receivers" ? "setting up the settlement accounts" : "adding liquidity"}…`, plan).catch(plainSetupRefusal(before === "no-risk" ? "init-risk" : "other"));
+    const { signature } = await runPlan(d, `${n}: ${before === "no-risk" ? "setting up the risk controller" : before === "no-receivers" ? "setting up the settlement accounts and adding liquidity" : "adding liquidity"}…`, plan).catch(plainSetupRefusal(before === "no-risk" ? "init-risk" : "other"));
     signatures.push(signature);
     // the next step reads what this one wrote: wait (bounded) until the node serves it. 30 s: the app's /api/rpc proxy may serve a program scan (the risk cfg) from a 15 s cache
     // and a rate-limited RPC answers late; 10 s was not enough (seen on devnet: the step landed, the flow gave up, the page showed the new stage a few seconds later).
