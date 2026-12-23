@@ -14,6 +14,7 @@ import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import { maxOrderQty } from "@/lib/engine/addons/views/limits";
 import { defaultOrderSize, fitDefaultToWallet } from "@/lib/engine/addons/views/quote";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
+import { foreignMarketLabel } from "@/lib/engine/lean";
 import { fixtureLimits } from "./addons/limits-fixture";
 
 const U = 1_000_000n;
@@ -101,6 +102,11 @@ describe("/trade ticket for a wallet with collateral", () => {
     fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: formatUnits(maxFor(smallEquity) * 3n, 6, 6) } });
     expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
     expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
+  });
+  it("an account leg labelled by the market address (foreignMarketLabel) counts as a leg here too", () => {
+    state.item = base; state.equity = smallEquity; state.legs = [{ marketId: foreignMarketLabel(addr) }];
+    render(<LeanTrade market={addr.toBase58()} />);
+    expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).toBe(defaultOrderSize(fixtureLimits));
   });
   it("a leg on another market does not turn the fit off", () => {
     state.item = base; state.equity = smallEquity; state.legs = [{ marketId: "someone-else" }];
