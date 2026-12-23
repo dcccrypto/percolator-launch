@@ -141,6 +141,21 @@ describe("the flows use it", () => {
     expect(seen[0]).not.toBe(ctx); expect(seen[1]).toBe(seen[0]);   // the batch's context
     expect(seen[2]).toBe(ctx);                          // the re-plan: live reads
     expect(reqs(calls).filter((m) => m === "getMultipleAccountsInfo").length).toBeLessThanOrEqual(2);
-    void EngineRefusal; void RC; void closeRcPositionFlow;
+    // sending goes over the ORIGINAL connection, never the batch's
+    for (const c of sender.mock.calls as unknown as { connection: unknown }[][]) expect(c[0].connection).toBe(ctx.conn);
+  });
+  it("an opening order whose relay cfg is unknown (a relay scan runs before the plan): even the first plan reads live", async () => {
+    const h = await holder(), { ctx, lean } = world();
+    lean.rememberAccount(h.data.owner, h.address);
+    const seen: AddonsContext[] = [];
+    const read = vi.fn(async (c: AddonsContext) => { seen.push(c); return { marketAddress: mkt, input: { cfg: { market: mkt }, taker: { signed: 0n, recSigned: 0n }, market: { markPrice: 1n }, nowSlot: 1n, lpEquity: 0n, lpSigned: 0n, lpLock: null, rxCap: 0n } as never }; });
+    const plan = vi.fn(async (c: AddonsContext) => { seen.push(c); return { label: "t", signers: [], instructions: [] }; });
+    const sender = vi.fn(async () => "sig");
+    // relayCfg omitted = scan; the limit price is given so the open is not refused for lack of a quote; the halt scan may throw (no relay in this fixture): then the open is refused, so stub it out
+    const live = { ...ctx, dep: { ...ctx.dep, feedRelay: null } } as AddonsContext;
+    await rcTradeFlow(mkDeps(live, h.data.owner, sender), { cfgAddress: cfgAddr, buys: true, qty: 1n, limitPx: 5n }, { read: read as never, plan: plan as never }).catch(() => {});
+    expect(plan).toHaveBeenCalledTimes(1);
+    expect(seen[1]).toBe(live);   // the plan did not get the limits read's batch context (seen[0] is the read's)
+    expect(seen[0]).not.toBe(live);
   });
 });

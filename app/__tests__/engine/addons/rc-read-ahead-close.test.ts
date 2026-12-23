@@ -43,6 +43,7 @@ describe("closeRcPositionFlow", () => {
     const [c1, c2] = [exitSpy.mock.calls[0][1], exitSpy.mock.calls[1][1]];
     expect(c1).not.toBe(conn);  // first plan: the batch's connection
     expect(c2).toBe(conn);      // re-plan: live
+    for (const c of sender.mock.calls as unknown as { connection: unknown }[][]) expect(c[0].connection).toBe(conn); // sending is over the original connection, never the batch's
     // before the first plan: the cold press made 2 batched requests (cfg+account+record+slot, then market+LP+receivers) and nothing was read one by one
     const beforeFirstPlan = calls.slice(0, calls.indexOf("gai") === -1 ? calls.length : calls.indexOf("gai"));
     expect(beforeFirstPlan.filter((x) => x === "gma").length).toBe(2);

@@ -409,7 +409,8 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   // a reduction is first sent without the other-market refreshes (see planRcTrade); they go in only after Core refused it 122 (a 106 retry does not add them)
   const w = noting122(d);
   // the FIRST plan builds from the press's batch (read a moment ago, same snapshot the order was decided on); any re-plan (a refused price, a stale leg) reads afresh
-  let planned = 0;
+  // (an opening order with no known relay cfg runs a relay SCAN between the batch and the plan: then the batch is older than one round trip, so even the first plan reads fresh; council r2 F3)
+  let planned = opens && !a.reduceOnly && relayCfg === undefined ? 1 : 0;
   const send = () => runPlan(w.d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...order, limitPx, reduceOnly, refreshOthers: !reduceOnly || w.seen() }));
   const refresh = async () => {
     d.onStatus?.("Updating the price…");

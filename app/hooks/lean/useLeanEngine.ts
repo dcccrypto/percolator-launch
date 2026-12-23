@@ -91,7 +91,9 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
   const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), account.mutate(), vault.mutate(), bal.mutate()]); }, [markets, account, vault, bal]);
   // the account a confirmed open/close/withdraw read back from the chain is shown at once; the refresh that follows revalidates everything, as before
   const accountMutate = account.mutate;
-  const seedAccount = useCallback((a: EngineAccount) => { void accountMutate(a, { revalidate: false }); }, [accountMutate]);
+  // shown only under its own owner, judged by the wallet connected NOW (a wallet switched while the send confirmed must not be shown the old wallet's account; council r2 F1)
+  const ownerRef = useRef(owner); ownerRef.current = owner;
+  const seedAccount = useCallback((a: EngineAccount) => { if (ownerRef.current && a.owner.equals(ownerRef.current)) void accountMutate(a, { revalidate: false }); }, [accountMutate]);
   const err = markets.error ?? account.error ?? vault.error;
   return { markets: markets.data, account: account.data, vault: vault.data, tokenBalance: bal.data, refresh, seedAccount, error: err ? (err instanceof Error ? err.message : String(err)) : null };
 }
@@ -124,7 +126,7 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
       const out = await fn({ adapter, connection, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
       // open / close / withdraw end by reading the account back from the chain (their own check that the send landed): show that read now, not after the full refresh below
       const seen = (out as { account?: unknown } | null | undefined)?.account;
-      if (seen && seedAccount && isEngineAccount(seen) && seen.owner.equals(wallet.publicKey)) seedAccount(seen); // only under its own owner (a wallet switched during the send)
+      if (seen && seedAccount && isEngineAccount(seen)) seedAccount(seen); // (seedAccount shows it only under its own owner)
       setStatus(`${name}: done`);
     } catch (e) {
       const code = errorCodeOf(e);

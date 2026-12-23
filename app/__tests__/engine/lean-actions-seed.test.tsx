@@ -18,16 +18,6 @@ import { useLeanActions } from "@/hooks/lean/useLeanEngine";
 
 const adapter = { describeError: () => "" } as never;
 describe("useLeanActions seeds the account from a flow's own read", () => {
-  it("an account of another owner (wallet switched during the send) is not seeded", async () => {
-    const refresh = vi.fn(async () => {}), seed = vi.fn();
-    const mine = (account as { owner: unknown }).owner;
-    (account as { owner: unknown }).owner = Keypair.generate().publicKey;
-    try {
-      const { result } = renderHook(() => useLeanActions(adapter, {} as never, refresh, seed));
-      await act(async () => { await result.current.open({ marketId: "SOL", side: "long", notional: 100_000_000n, markPrice: 100_000_000n }); });
-      expect(seed).not.toHaveBeenCalled(); expect(refresh).toHaveBeenCalled();
-    } finally { (account as { owner: unknown }).owner = mine; }
-  });
   it("open: the account is seeded BEFORE the refresh finishes, then the refresh runs", async () => {
     const order: string[] = [];
     let release!: () => void;
