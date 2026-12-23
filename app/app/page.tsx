@@ -132,7 +132,8 @@ export default function Home() {
           {getNetwork() === "devnet" && (
             <p data-testid="landing-devnet-line" className="mt-5 max-w-[60ch] text-[12px] leading-relaxed text-[var(--text-secondary)]">
               Devnet: free test USDC in one click, plus a little devnet SOL for network fees (the app shows you where to
-              get it). Nothing here is real money.
+              get it). Nothing here is real money.{" "}
+              <Link href="/try" data-testid="landing-try-link" className="underline hover:text-[var(--text)]">New here? How to try it</Link>
             </p>
           )}
         </div>
