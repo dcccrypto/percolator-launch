@@ -214,6 +214,10 @@ const nextConfig = {
         destination: "/trade/:slab",
         permanent: true,
       },
+      // Pages people type or link that this app answers elsewhere (were a 404): not permanent, so they can move later.
+      { source: "/docs", destination: "/developers", permanent: false },
+      { source: "/risk", destination: "/earn/risk", permanent: false },
+      { source: "/liquidations", destination: "/analytics", permanent: false },
     ];
   },
   // No rewrites: every /api/* route is served by this app (2026-10-01). The percolator-api proxy
