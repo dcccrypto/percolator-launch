@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * ui-polish-1223: a market with no live price (oracle older than its maxStaleness) used to show "Trading" with an enabled ticket on /markets,
- * the home page and /trade, and the order then failed with "oracle price too old". Now it is "Closes only" / Paused, listed after the live ones,
+ * the home page and /trade, and the order then failed with "oracle price too old". Now it is Paused, listed after the live ones,
  * kept out of the home list and the trade picker, and /trade says why in one line.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
@@ -88,7 +88,7 @@ describe("pages", () => {
     expect(screen.getAllByTestId("lean-market-row").map((r) => r.getAttribute("data-market"))).toEqual([K(2).toBase58()]);
     fireEvent.click(screen.getByTestId("lean-markets-filter-paused"));
     expect(screen.getAllByTestId("lean-market-row").map((r) => r.getAttribute("data-market"))).toEqual([K(1).toBase58()]);
-    expect(screen.getByTestId("market-status").textContent).toBe("Closes only");
+    expect(screen.getByTestId("market-status").textContent).toBe("Paused");
     expect(screen.getByTestId("lean-markets-paused-note").textContent).toContain("no live price");
   });
   it("home: shows the live-price markets only, and the paused ones only when nothing else is trading", () => {
@@ -99,7 +99,7 @@ describe("pages", () => {
     state.items = [mk(1, STALE)];
     render(<LeanHomeMarkets />);
     expect(screen.getAllByTestId("lean-market-row").length).toBe(1);
-    expect(screen.getByTestId("market-status").textContent).toBe("Closes only");
+    expect(screen.getByTestId("market-status").textContent).toBe("Paused");
   });
   it("/trade: a stale market says why in one line and blocks opens; the picker lists live-price markets and the one on screen only", () => {
     state.items = [mk(1, STALE), mk(2, FRESH), mk(3, FRESH, unset), mk(4, STALE)];
@@ -137,5 +137,14 @@ describe("pages", () => {
     render(<LeanTrade />);
     expect(screen.queryByTestId("lean-paused")).toBeNull();
     expect((screen.getByTestId("lean-market-select") as HTMLSelectElement).value).toBe(K(2).toBase58());
+  });
+});
+
+describe("status badge words", () => {
+  it("no live price reads Paused; a market the operator halted (fresh price) still reads Closes only", () => {
+    state.items = [mk(1, FRESH)];
+    state.items[0] = { ...state.items[0], halted: true };
+    render(<LeanHomeMarkets />);
+    expect(screen.getByTestId("market-status").textContent).toBe("Closes only");
   });
 });
