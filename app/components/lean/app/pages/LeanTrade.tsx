@@ -33,11 +33,17 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const [buys, setBuys] = useState(true);
   const [typed, setTyped] = useState<string | null>(null);
   useEffect(() => setTyped(null), [it.address]);
-  // what an opening order here can use: the equity less the margin the wallet's positions in other markets already hold (equityForOpening)
-  const equity = equityForOpening(a.account?.equity ?? 0n, a.account?.totalInitialMargin ?? 0n, !!it.position);
-  const max = useMemo(() => { try { return it.limitsInput && equity > 0n ? maxOrderQty(it.limitsInput, { buys, equity }) : null; } catch { return null; } }, [it.limitsInput, buys, equity]);
+  // what an opening order here can use: the settled equity less the margin the wallet's positions in other markets already hold (equityForOpening)
+  const fullEquity = a.account?.equity ?? 0n;
+  const otherIm = it.position ? 0n : (a.account?.totalInitialMargin ?? 0n);
+  const equity = equityForOpening(fullEquity, a.account ? a.account.capital + a.account.lockedMargin : null, a.account?.totalInitialMargin ?? 0n, !!it.position);
+  const maxFor = (e: bigint) => { try { return it.limitsInput && e > 0n ? maxOrderQty(it.limitsInput, { buys, equity: e }) : null; } catch { return null; } };
+  const max = useMemo(() => maxFor(equity), [it.limitsInput, buys, equity]); // eslint-disable-line react-hooks/exhaustive-deps
+  // all collateral is held by positions elsewhere: nothing can open here. The start size then falls back to what the full equity would give (never larger than before this change)
+  const noFree = !it.position && otherIm > 0n && fullEquity > 0n && equity === 0n;
+  const startMax = useMemo(() => (max !== null && max > 0n ? max : noFree ? maxFor(fullEquity) : max), [max, noFree, fullEquity, it.limitsInput, buys]); // eslint-disable-line react-hooks/exhaustive-deps
   // the start size is the market default, or about half of what the collateral is predicted to open when the default is more (fitDefaultToWallet): a start value only: with no equity read or max 0 it stays the default, a typed size is never changed and nothing here disables a button
-  const size = typed ?? fitDefaultToWallet(defaultOrderSize(it.limitsInput), max);
+  const size = typed ?? fitDefaultToWallet(defaultOrderSize(it.limitsInput), startMax);
   const q = parseUnits(size, 6);
   const connected = !!a.wallet;
   const hasAccount = !!a.account;
@@ -81,6 +87,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
       {gate.quote && <p data-testid="lean-quote" className="mt-3 text-[12px] text-[var(--text-secondary)]">Expected fill about <span style={mono}>{price(gate.quote.px, 4)}</span>; refused if it fills {buys ? "above" : "below"} <span style={mono}>{price(gate.quote.limitPx, 4)}</span>.</p>}
       {feeBps !== undefined && spreadBps !== undefined && <p data-testid="lean-cost-line" className="mt-1 text-[11px] text-[var(--text-dim)]" title="The spread pays whoever backs the market; the fee goes to the market's fee account.">Fee {(Number(feeBps) / 100).toFixed(2)}% + spread about {(Number(spreadBps) / 100).toFixed(2)}%. Check the price before you send.</p>}
       {hedgeText && <p data-testid="lean-hedge-warning" className="mt-3 rounded-sm border border-[var(--warning)]/40 px-3 py-2 text-[12px] text-[var(--warning)]">{hedgeText}</p>}
+      {noFree ? <p data-testid="lean-ticket-no-free" className="mt-3 text-[12px] text-[var(--warning)]">All your collateral is held by positions in other markets, so nothing can open here. Close one of them or deposit more.</p> : null}
       {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : null}
       {!connected ? <p className="mt-3 text-[12px] text-[var(--text-secondary)]">Connect a wallet to trade.</p> : !hasAccount && a.account !== undefined ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit collateral first (Trading account panel).</p> : null}
       <Button className="mt-3" fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="lean-open-submit" disabled={!canSend} loading={m.busy === "buy" || m.busy === "sell"} onClick={send}>

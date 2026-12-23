@@ -83,14 +83,17 @@ export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, 
 }
 
 /**
- * The equity an OPENING order on this market can use: the account's equity less the initial margin already held by its positions in OTHER markets.
+ * The equity an OPENING order on this market can use: the account's equity, but no more than its settled collateral (`settled` = capital + locked margin:
+ * the program does not count a gain that is not paid out yet), less the initial margin already held by its positions in OTHER markets.
  * `maxOrderQty` / `previewOrder` model a single-leg account ("no other margin in use"), so with a position elsewhere the app's max was too high and
  * its 10-90% buttons and start size produced orders the program refused (1025, "above the market's current leverage limit"). A wallet that already
- * holds a position in this market keeps the full equity (its own leg's margin is not separable here: no change from before). Never below 0.
+ * holds a position in this market keeps the full equity (its own leg's margin is not separable here: no change from before). Never below 0, never above `equity`.
  */
-export function equityForOpening(equity: bigint, otherMarginIm: bigint, holdsHere: boolean): bigint {
-  if (holdsHere || otherMarginIm <= 0n) return equity;
-  return equity > otherMarginIm ? equity - otherMarginIm : 0n;
+export function equityForOpening(equity: bigint, settled: bigint | null, otherMarginIm: bigint, holdsHere: boolean): bigint {
+  if (holdsHere) return equity;
+  const base = settled !== null && settled < equity ? settled : equity;
+  if (otherMarginIm <= 0n) return base;
+  return base > otherMarginIm ? base - otherMarginIm : 0n;
 }
 
 const BIG_EQUITY = 10n ** 30n;
