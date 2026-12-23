@@ -7,7 +7,7 @@
  * position that could not be read) into a plain reason that disables Buy / Sell. Only a order that is sure to reduce goes without a limit.
  */
 import { previewOrder, maxOrderQty, type LimitsInput } from "./limits";
-import { formatUnits } from "../../units";
+import { formatUnits, parseUnits } from "../../units";
 
 export const LIMIT_TOLERANCE_BPS = 100n;
 /**
@@ -85,6 +85,23 @@ export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, 
 const BIG_EQUITY = 10n ** 30n;
 /** the size box's fallback when the market's room is not known (POS_SCALE text) */
 export const FALLBACK_ORDER_SIZE = "0.01";
+/**
+ * The start size of the order box for a wallet with collateral: the market-room default of `defaultOrderSize` when it fits, else about half of `max`
+ * (the most this wallet's collateral is predicted to open, `maxOrderQty`) rounded down to 2 significant digits, never above `max` and never above the default.
+ * Without it a wallet with $200 started on a 31 SOL ($1,800) order that the program refuses ("above the market's current leverage limit", 1025).
+ * `max` unknown or 0 (no collateral, no room): the default unchanged. A start value only: a typed size is never changed and nothing is disabled.
+ */
+export function fitDefaultToWallet(def: string, max: bigint | null | undefined): string {
+  if (max == null || max <= 0n) return def;
+  const d = parseUnits(def, 6);
+  if (d === null || d <= max) return def;
+  let t = max / 2n;
+  if (t === 0n) t = max;
+  const digits = t.toString().length;
+  if (digits > 2) { const unit = 10n ** BigInt(digits - 2); t = (t / unit) * unit; }
+  return formatUnits(t, 6, 6);
+}
+
 /**
  * The size the order box starts with: about 10 % of the most a flat wallet could open on the tighter side right now, rounded down to 2 significant
  * digits (so it does not jitter with every poll). Unknown or full room: a small fixed size.

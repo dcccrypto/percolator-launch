@@ -12,7 +12,7 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import { tradeGate, defaultOrderSize } from "@/lib/engine/addons/views/quote";
+import { tradeGate, defaultOrderSize, fitDefaultToWallet } from "@/lib/engine/addons/views/quote";
 import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { limitsLines, maxOrderQty, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
@@ -33,15 +33,16 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const [buys, setBuys] = useState(true);
   const [typed, setTyped] = useState<string | null>(null);
   useEffect(() => setTyped(null), [it.address]);
-  const size = typed ?? defaultOrderSize(it.limitsInput);
+  const equity = a.account?.equity ?? 0n;
+  const max = useMemo(() => { try { return it.limitsInput && equity > 0n ? maxOrderQty(it.limitsInput, { buys, equity }) : null; } catch { return null; } }, [it.limitsInput, buys, equity]);
+  // the start size is the market default, or about half of what the collateral is predicted to open when the default is more (fitDefaultToWallet): a start value only: with no equity read or max 0 it stays the default, a typed size is never changed and nothing here disables a button
+  const size = typed ?? fitDefaultToWallet(defaultOrderSize(it.limitsInput), max);
   const q = parseUnits(size, 6);
   const connected = !!a.wallet;
   const hasAccount = !!a.account;
   const busy = m.busy !== null || a.actions.busy !== null;
   const blocked = tradeBlockReason(it.trading) ?? (marketGroup(it) === "ended" ? "This market has ended (wind-down or resolved): you cannot open here. Positions are closed by the wind-down." : null);
   const gate = tradeGate(it.limitsInput, buys, q, it.walletUnknown, !!it.riskCfg && !!it.position, !!it.halted);
-  const equity = a.account?.equity ?? 0n;
-  const max = useMemo(() => { try { return it.limitsInput && equity > 0n ? maxOrderQty(it.limitsInput, { buys, equity }) : null; } catch { return null; } }, [it.limitsInput, buys, equity]);
   const notional = q ? (q * it.markPrice) / 1_000_000n : null;
   const asset = it.asset ?? "units";
   const feeBps = it.margins?.tradeFeeBps, spreadBps = it.limits?.spreadBps;
