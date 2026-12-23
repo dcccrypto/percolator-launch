@@ -189,7 +189,8 @@ export async function readHistory(conn: Connection, key: Keypair, nowMs: number)
 /** pure: the verdict from the faucet's recent signatures (newest first) */
 export function durableVerdict(sigs: SigInfo[], tag: string | null, nowMs: number, caps: { perHour: number; perCallerDay: number }, key: Keypair): DurableVerdict {
   let hour = 0, mine = 0; const seen = new Set<string>();
-  for (const s of sigs) {
+  // oldest first: a memo copied onto a later transaction is ignored and the grant keeps the age of the transaction it really belongs to
+  for (const s of [...sigs].sort((a, b) => (a.blockTime ?? Infinity) - (b.blockTime ?? Infinity))) {
     if (s.err) continue; // a failed transaction granted nothing
     if (typeof s.blockTime !== "number") continue; // not placed in a block yet or unknown: ignore
     const g = grantOfMemo(s.memo, key);

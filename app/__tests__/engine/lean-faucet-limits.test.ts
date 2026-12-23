@@ -153,6 +153,12 @@ describe("durable faucet limits", () => {
     const mine = Array.from({ length: 5 }, () => grant(t, 20 * HOUR));
     expect(durableVerdict([...mine.map((s) => ({ ...s, blockTime: Math.floor((NOW - MIN) / 1000) })), ...mine], t, NOW, { perHour: 60, perCallerDay: 6 }, key).ok).toBe(true);
     expect(durableVerdict(mine.map((s) => ({ ...s, blockTime: Math.floor((NOW - MIN) / 1000) })), t, NOW, caps, key).ok).toBe(true); // replays alone say nothing about the caller
+    // a copy landing a few minutes after the original must not make the grant look younger (it would stay in the window longer)
+    const orig = grant(o, 61 * MIN); // 61 min old: outside the hour
+    const copy5Later = { ...orig, blockTime: Math.floor((NOW - 56 * MIN) / 1000) }; // same memo, 5 min later: inside the skew allowance
+    const fiftyNine = Array.from({ length: 59 }, () => grant(o, 10 * MIN));
+    expect(durableVerdict([...fiftyNine, copy5Later, orig], t, NOW, caps, key).ok).toBe(true); // 59 in the hour, the copy is not a 60th
+    expect(durableVerdict([copy5Later, orig, ...fiftyNine], t, NOW, caps, key).ok).toBe(true); // order of the list does not matter
     const sameMinute = [grant(t, MIN), grant(t, MIN)]; // same caller, same minute: two grants, not one (the random part keeps them apart)
     expect(new Set(sameMinute.map((s) => s.memo)).size).toBe(2);
   });
