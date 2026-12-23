@@ -40,5 +40,7 @@ export function discordLimitOk(r: ClientErrorReport, now = Date.now(), perFp = 6
 
 export function webhookBody(r: ClientErrorReport, release: string): { content: string; allowed_mentions: { parse: never[] } } {
   const head = `**devnet app error (${r.kind})** ${r.page || "/"}${release ? ` build ${release.slice(0, 8)}` : ""}`;
-  return { content: `${head}\n${r.message}\n\`\`\`${r.stack.replace(/`/g, "'")}\`\`\``.slice(0, 1900), allowed_mentions: { parse: [] } };
+  // message and stack both inside one code block (nothing renders as markdown or a link); cut to fit BEFORE the closing fence is added
+  const inner = `${r.message}\n${r.stack}`.replace(/`/g, "'").slice(0, 1900 - head.length - 12);
+  return { content: `${head}\n\`\`\`\n${inner}\n\`\`\``, allowed_mentions: { parse: [] } };
 }

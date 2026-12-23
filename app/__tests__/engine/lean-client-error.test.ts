@@ -18,15 +18,34 @@ describe("scrubbing: no personal data leaves", () => {
     for (const bad of [ADDR, SIG, "me@example.com", "SECRET123", "pw@", "frag", "ab".repeat(20)]) expect(t).not.toContain(bad);
     expect(t).toContain("[redacted]"); expect(t).toContain("[email]");
   });
+  it("bypasses: a control / zero-width character inside a token, base64 with + and /, JWT, IPs, key=value secrets, non-http urls, relative query", () => {
+    const b64 = "Qm9vbS9zaWduYXR1cmUrZGF0YTEyMzQ1Njc4OTBBQkNERUZHSElK+/Zm9v";
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r";
+    const cases: Array<[string, string]> = [
+      [`bad ${ADDR.slice(0, 20)}\u0001${ADDR.slice(20)}`, ADDR],
+      [`bad ${ADDR.slice(0, 20)}\u200b${ADDR.slice(20)}`, ADDR],
+      [`sig ${b64}`, b64],
+      [`jwt ${jwt}`, jwt],
+      ["from 203.0.113.77 and 2001:db8:85a3:0:0:8a2e:370:7334", "203.0.113.77"],
+      ["session=abc123secret and Authorization: Bearer tok_live_999", "abc123secret"],
+      ["Authorization: Bearer tok_live_999", "tok_live_999"],
+      ["connect wss://rpc.example/ws?token=SECRETWS", "SECRETWS"],
+      ["fetch /rpc?api-key=SECRETREL&x=1 failed", "SECRETREL"],
+    ];
+    for (const [input, secret] of cases) expect(scrubClientText(input, 1000), input).not.toContain(secret);
+    expect(scrubClientText("at https://devnet.example/_next/static/chunks/app/trade/page-3f9a.js:10:5", 300)).toContain("/_next/static/chunks/app/trade/page-3f9a.js"); // plain paths survive
+  });
   it("the page is a path only: query, hash and an address in the path are gone", () => {
-    expect(scrubPage(`/trader/${ADDR}?ref=me@example.com#x`)).toBe("/trader/[redacted]");
+    expect(scrubPage(`/trader/${ADDR}?ref=me@example.com#x`)).toBe("/trader/:id");
+    expect(scrubPage("/trader/vitalik.eth")).toBe("/trader/:id");
     expect(scrubPage("/markets?token=abc")).toBe("/markets");
+    expect(scrubPage("/")).toBe("/");
     expect(scrubPage(42)).toBe("");
   });
   it("mentions and control characters are removed, long text is cut", () => {
     const r = cleanReport({ kind: "error", message: "hi @everyone \u0000\u0007 " + "x ".repeat(500), stack: "s\n".repeat(50), page: "/a\nb" })!;
     expect(r.message).not.toMatch(/@everyone|[\u0000-\u0008]/);
-    expect(r.message.length).toBeLessThanOrEqual(300); expect(r.stack.split("\n").length).toBeLessThanOrEqual(6); expect(r.page).toBe("/a b");
+    expect(r.message.length).toBeLessThanOrEqual(300); expect(r.stack.split("\n").length).toBeLessThanOrEqual(6); expect(r.page).toBe("/:id");
   });
   it("noise is not reported: wallet prompt rejected, ResizeObserver, aborted fetch; unusable input is null", () => {
     for (const m of ["User rejected the request.", "ResizeObserver loop completed with undelivered notifications", "AbortError: The user aborted a request.", ""]) expect(cleanReport(rep({ message: m }))).toBeNull();
@@ -48,6 +67,10 @@ describe("limits", () => {
     for (const m of ["b", "c", "d", "e"]) expect(ok(mk(m))).toBe(true);
     expect(ok(mk("f"))).toBe(false);
   });
+  it("a boundary report and the window error for the same error count once", () => {
+    const ok = makeBrowserLimiter();
+    expect(ok(cleanReport(rep({ kind: "error" }))!)).toBe(true); expect(ok(cleanReport(rep({ kind: "boundary" }))!)).toBe(false);
+  });
   it("fingerprint ignores digits (ids, counters, line numbers)", () => {
     expect(fingerprint(cleanReport(rep({ message: "slot 123 failed" }))!)).toBe(fingerprint(cleanReport(rep({ message: "slot 9 failed" }))!));
   });
@@ -68,9 +91,13 @@ describe("limits", () => {
     for (let i = 0; i < 20; i++) expect(discordLimitOk(cleanReport(rep({ message: `m${"a".repeat(i + 1)}` }))!, t + i)).toBe(true);
     expect(discordLimitOk(cleanReport(rep({ message: "another one" }))!, t + 100)).toBe(false);
   });
-  it("webhook message allows no mentions, fits Discord, and only a https discord url counts", () => {
-    const b = webhookBody(cleanReport(rep({ stack: "x\n".repeat(5) + "`" }))!, "abcdef1234567");
+  it("webhook message allows no mentions, keeps message and stack in one closed code block, fits Discord, and only a https discord url counts", () => {
+    const b = webhookBody(cleanReport(rep({ message: "[click](https://evil.example) `x`", stack: "x\n".repeat(5) + "`" }))!, "abcdef1234567");
     expect(b.allowed_mentions).toEqual({ parse: [] }); expect(b.content.length).toBeLessThanOrEqual(1900); expect(b.content).toContain("build abcdef12");
+    expect(b.content.match(/```/g)!.length).toBe(2); expect(b.content.endsWith("```")).toBe(true);
+    expect(b.content.indexOf("[click]")).toBeGreaterThan(b.content.indexOf("```"));
+    const big = webhookBody({ kind: "error", message: "m".repeat(300), stack: "s".repeat(700), page: "/x" }, "r".repeat(40));
+    expect(big.content.length).toBeLessThanOrEqual(1900); expect(big.content.endsWith("```")).toBe(true);
     expect(errorWebhook({ LEAN_ERROR_WEBHOOK: HOOK } as unknown as NodeJS.ProcessEnv)).toBe(HOOK);
     for (const v of [undefined, "", "http://discord.com/api/webhooks/1/a", "https://evil.example/api/webhooks/1/a"]) expect(errorWebhook({ LEAN_ERROR_WEBHOOK: v } as unknown as NodeJS.ProcessEnv)).toBeNull();
   });
@@ -103,6 +130,16 @@ describe("POST /api/lean/client-error", () => {
     process.env.LEAN_ERROR_FALLBACK = "1"; delete process.env.LEAN_ERROR_WEBHOOK;
     expect((await POST(req(rep()))).status).toBe(204);
     expect(log).toHaveBeenCalled(); expect(fetchSpy).not.toHaveBeenCalled();
+  });
+  it("no origin and no referer is refused (403); a webhook that is down does not fail the request; the release field is scrubbed", async () => {
+    process.env.LEAN_ERROR_FALLBACK = "1"; process.env.LEAN_ERROR_WEBHOOK = HOOK;
+    expect((await POST(req(rep(), { host: "devnet.example", "x-forwarded-for": "203.0.113.5" }))).status).toBe(403);
+    expect((await POST(req(rep(), { origin: "null", host: "devnet.example" }))).status).toBe(403);
+    fetchSpy.mockImplementation(async () => { throw new Error("down"); });
+    expect((await POST(req(rep({ release: `${ADDR}me@example.com` })))).status).toBe(204);
+    const lines = log.mock.calls.map((c) => c.join(" ")).filter((l) => l.includes("[lean-client-error]"));
+    expect(lines.some((l) => l.includes("webhook unreachable"))).toBe(true);
+    for (const l of lines) { expect(l).not.toContain(ADDR); expect(l).not.toContain("me@example.com"); }
   });
   it("refuses another origin (403), a body over 4 KB (413), bad JSON (400); noise is accepted and dropped; the 21st from one caller is 429", async () => {
     process.env.LEAN_ERROR_FALLBACK = "1";
