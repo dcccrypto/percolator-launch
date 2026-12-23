@@ -5,7 +5,7 @@
  * one way a mint is shown (short form, copy, explorer): a token's name alone never identifies it.
  */
 import { FC, useEffect, useState } from "react";
-import { searchTokens, BusyError, flagWords, shortMint, mintExplorerUrl, type TokenResult } from "@/lib/feeds/client";
+import { listFeeds, searchTokens, BusyError, flagWords, shortMint, mintExplorerUrl, type TokenResult } from "@/lib/feeds/client";
 
 const input = "min-h-10 w-full rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
 const small = "rounded-sm border border-[var(--border)] px-2 text-[12px]";
@@ -31,6 +31,8 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void }> = ({ onPick }
   const [q, setQ] = useState("");
   const [res, setRes] = useState<{ q: string; results?: TokenResult[]; error?: string; again?: boolean } | null>(null);
   const [tries, setTries] = useState(0);
+  const [off, setOff] = useState(false); // this deployment has no price feeds for other tokens (listFeeds answers with no program, and never throws)
+  useEffect(() => { let alive = true; void listFeeds().then((l) => { if (alive) setOff(l?.program === ""); }); return () => { alive = false; }; }, []);
   const query = q.trim();
   useEffect(() => {
     if (query.length < 2) { setRes(null); return; }
@@ -46,6 +48,7 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void }> = ({ onPick }
     return () => { alive = false; clearTimeout(t); };
   }, [query, tries]);
   const pick = (t: TokenResult) => { setQ(""); setRes(null); onPick(t); };
+  if (off) return <p data-testid="token-search-off" className="mb-3 text-[12px] text-[var(--text-muted)]">Markets here run on BTC, SOL and ETH for now. Other tokens are not open yet.</p>;
   return (
     <div data-testid="token-picker" className="mb-3">
       <label className="block text-[13px]">Any token: name, symbol or mint address

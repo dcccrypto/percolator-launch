@@ -7,7 +7,7 @@ import { Keypair } from "@solana/web3.js";
 import { CreateMarketPanel } from "@/components/lean/addons/CreateMarketPanel";
 import { SEARCH_AGAIN_MS } from "@/components/lean/addons/TokenPicker";
 import { FEED_AGAIN_MS } from "@/hooks/lean/addons/useUserFeed";
-import { feedCatchUp, feedIsLive, readFeedAccount } from "@/lib/feeds/client";
+import { feedCatchUp, feedIsLive, readFeedAccount, resetFeedCache } from "@/lib/feeds/client";
 import { memoryLaunchStore, saveLaunch } from "@/lib/engine/addons/launcher/store";
 import { newLaunchSession, userLaunchFeed, USER_LAUNCH } from "@/lib/engine/addons/launcher/plans";
 
@@ -28,7 +28,10 @@ const good = Keypair.generate().publicKey.toBase58(), bad = Keypair.generate().p
 const token = (mint: string, symbol: string, status: "ok" | "refused", flags: string[], reasons: string[] = []) =>
   ({ mint, symbol, name: `${symbol} coin`, icon: null, decimals: 5, priceUsd: 0.000023, liquidityUsd: 80_000, holders: 10, ageHours: 100, check: { status, tier: "thin", flags, reasons } });
 let flags: string[] = [];
+/** what the next searches answer, instead of the results */
+const searches: (() => Promise<Response>)[] = [];
 const answers = async (url: string, init?: RequestInit) => {
+  if (url.startsWith("/api/lean/tokens") && searches.length) return searches.shift()!();
   if (url.startsWith("/api/lean/tokens")) return new Response(JSON.stringify({ results: [token(good, "BONK", "ok", flags), token(other, "BONK2", "ok", flags), token(bad, "RUG", "refused", ["new"], ["This token's pools hold $8,200. A market needs at least $25,000."])] }));
   if (init?.method === "POST") return new Response(JSON.stringify({ status: "created", feed, mint: good, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags, oiCapUsd: 5000.5 }));
   return new Response("{}", { status: 500 });
@@ -52,10 +55,20 @@ const panel = async () => {
   return r;
 };
 const submit = (r: Awaited<ReturnType<typeof panel>>) => r.getByTestId("launcher-submit") as HTMLButtonElement;
-beforeEach(() => { vi.useFakeTimers(); flags = []; chain = null; launch.mockClear(); api.mockClear(); vi.stubGlobal("fetch", api); });
+beforeEach(() => { vi.useFakeTimers(); resetFeedCache(); searches.length = 0; flags = []; chain = null; launch.mockClear(); api.mockClear(); vi.stubGlobal("fetch", api); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("token picker", () => {
+  it("says so instead of offering a search when this deployment has no price feeds for other tokens; a list that cannot be read hides nothing", async () => {
+    const list = (status: number, body: object) => api.mockImplementation(async (url: string, init?: RequestInit) => (url === "/api/lean/feeds" && !init?.method ? new Response(JSON.stringify(body), { status }) : answers(url, init)));
+    const open = async () => { const r = render(<CreateMarketPanel ctx={{ dep: { feedRelay: null }, conn } as never} />); await tick(400); return r; };
+    try {
+      list(503, { error: "not available on this deployment", off: true });
+      const r = await open(); expect(r.queryByTestId("token-search")).toBeNull(); expect(r.getByTestId("token-search-off").textContent).toMatch(/BTC, SOL and ETH/); r.unmount();
+      resetFeedCache(); list(503, { error: "The list of price feeds is still loading. Try again shortly.", incomplete: true });
+      const s = await open(); expect(s.getByTestId("token-search")).toBeTruthy(); expect(s.queryByTestId("token-search-off")).toBeNull();
+    } finally { api.mockImplementation(answers); }
+  });
   it("shows each result with its check; a refused one says why and cannot be picked", async () => {
     const r = await panel();
     expect(r.getByTestId(`token-result-${good}`).textContent).toMatch(/BONK.*Liquidity \$80,000 · age 4 d · thin market/);
@@ -233,7 +246,7 @@ describe("a launch that may still land", () => {
 describe("what the token service says", () => {
   const off = async () => new Response(JSON.stringify({ error: "not available on this deployment", off: true }), { status: 503 });
   it("a search that answers off shows its text and a retry that asks again", async () => {
-    api.mockImplementationOnce(off);
+    searches.push(off);
     const r = await panel();
     expect(r.getByTestId("token-search-error").textContent).toContain("not available on this deployment");
     fireEvent.click(r.getByTestId("token-search-error").querySelector("button")!);
@@ -242,12 +255,12 @@ describe("what the token service says", () => {
   });
   it("a busy search is asked again by itself and says so; after the last try there is a button", async () => {
     const busy = async () => new Response(JSON.stringify({ error: "Token search is not answering right now. Try again shortly." }), { status: 503 });
-    api.mockImplementationOnce(busy);
+    searches.push(busy);
     const r = await panel();
     expect(r.getByTestId("token-search-busy").textContent).toMatch(/Still searching/); expect(r.queryByTestId("token-search-error")).toBeNull();
     await tick(SEARCH_AGAIN_MS[0]! + 100);
     expect(r.getByTestId("token-results")).toBeTruthy(); expect(r.queryByTestId("token-search-busy")).toBeNull();
-    for (let i = 0; i <= SEARCH_AGAIN_MS.length; i++) api.mockImplementationOnce(i % 2 ? busy : async () => { throw new TypeError("network"); });
+    for (let i = 0; i <= SEARCH_AGAIN_MS.length; i++) searches.push(i % 2 ? busy : async () => { throw new TypeError("network"); });
     fireEvent.change(r.getByTestId("token-search"), { target: { value: "WIFFY" } }); await tick(400);
     const before = api.mock.calls.length;
     for (const ms of SEARCH_AGAIN_MS) { expect(r.getByTestId("token-search-busy")).toBeTruthy(); await tick(ms + 100); }
@@ -256,7 +269,7 @@ describe("what the token service says", () => {
     await tick(60_000); expect(api.mock.calls.length - before).toBe(SEARCH_AGAIN_MS.length);
   });
   it("typing something else ends the asking for the old words", async () => {
-    api.mockImplementationOnce(async () => new Response("{}", { status: 502 }));
+    searches.push(async () => new Response("{}", { status: 502 }));
     const r = await panel(), asked = () => api.mock.calls.filter(([u]) => String(u).includes("/tokens")).map(([u]) => String(u).split("q=")[1]);
     const old = asked().at(-1); fireEvent.change(r.getByTestId("token-search"), { target: { value: "OTHER" } }); await tick(30_000);
     expect(asked().filter((q) => q === old)).toHaveLength(1); expect(asked().at(-1)).toBe("OTHER");
