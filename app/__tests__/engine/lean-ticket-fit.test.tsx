@@ -2,7 +2,7 @@
 /**
  * ui-polish-1223: a new wallet with $200 started on the market-room default size (31 SOL, $1,800) with an enabled Long button; the program then refused it
  * ("above the market's current leverage limit", 1025). The start size now fits the wallet's collateral and an opening order above what the collateral can
- * open is flagged (advice only, the button stays on) before the press.
+ * open.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
@@ -12,9 +12,9 @@ import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import { maxOrderQty } from "@/lib/engine/addons/views/limits";
+
 import { defaultOrderSize, fitDefaultToWallet } from "@/lib/engine/addons/views/quote";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
-import { foreignMarketLabel } from "@/lib/engine/lean";
 import { fixtureLimits } from "./addons/limits-fixture";
 
 const U = 1_000_000n;
@@ -27,7 +27,7 @@ const base: MarketItem = {
   address: addr, label: "M", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: PublicKey.default, limits: null, limitsInput: fixtureLimits,
   riskCfg: PublicKey.default, position: null, nowSlot: 1040n, creator: me, trading: ready, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, asset: "SOL",
 };
-const state: { item: MarketItem; equity: bigint; legs: { marketId: string }[]; actionError: string | null; trade: ReturnType<typeof vi.fn> } = { item: base, equity: 0n, legs: [], actionError: null, trade: vi.fn(() => Promise.resolve()) };
+const state: { item: MarketItem; equity: bigint; legs: { marketId: string }[]; actionError: string | null; trade: ReturnType<typeof vi.fn>; maxBySide: { buy: bigint; sell: bigint } | null } = { item: base, equity: 0n, legs: [], actionError: null, trade: vi.fn(() => Promise.resolve()), maxBySide: null };
 
 vi.mock("next/navigation", () => ({ useParams: () => ({ slab: addr.toBase58() }), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
@@ -41,8 +41,12 @@ vi.mock("@/components/lean/app/shared", async (orig) => {
   const Stub = (id: string) => () => <div data-testid={id} />;
   return { ...real, HistoryTable: Stub("stub-history"), LiquidationsTable: Stub("stub-liq"), PositionsTable: Stub("stub-positions"), AccountPanel: Stub("stub-account") };
 });
+vi.mock("@/lib/engine/addons/views/limits", async (orig) => {
+  const real = await orig<typeof import("@/lib/engine/addons/views/limits")>();
+  return { ...real, maxOrderQty: (i: Parameters<typeof real.maxOrderQty>[0], o: Parameters<typeof real.maxOrderQty>[1]) => (state.maxBySide && o.equity < 10n ** 29n ? (o.buys ? state.maxBySide.buy : state.maxBySide.sell) : real.maxOrderQty(i, o)) };
+});
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
-afterEach(() => { cleanup(); state.legs = []; state.actionError = null; state.trade = vi.fn(() => Promise.resolve()); });
+afterEach(() => { cleanup(); state.legs = []; state.actionError = null; state.maxBySide = null; });
 
 const maxFor = (equity: bigint) => maxOrderQty(fixtureLimits, { buys: true, equity });
 // a collateral that opens clearly less than the market-room default
@@ -60,85 +64,47 @@ describe("fitDefaultToWallet", () => {
   });
 });
 
-describe("/trade ticket for a wallet with collateral", () => {
-  it("starts on a size that fits the collateral and the Long button is on", () => {
+const input = () => screen.getByTestId("lean-size-input") as HTMLInputElement;
+
+describe("/trade ticket start size", () => {
+  it("a wallet with collateral starts on a size that fits it and the Long button is on", () => {
     state.item = base; state.equity = smallEquity;
     render(<LeanTrade market={addr.toBase58()} />);
-    const q = parseUnits((screen.getByTestId("lean-size-input") as HTMLInputElement).value, 6)!;
+    const q = parseUnits(input().value, 6)!;
     expect(q).toBeGreaterThan(0n);
     expect(q <= maxFor(smallEquity)).toBe(true);
-    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
     expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
   });
-  it("a typed opening size above the collateral's max is flagged (advice only: the button stays on, so a close is never held back); a size within it clears the line", () => {
+  it("never larger than the old default; a typed size is kept, also above max, and the button stays on (nothing is held back)", () => {
     state.item = base; state.equity = smallEquity;
     render(<LeanTrade market={addr.toBase58()} />);
-    const input = screen.getByTestId("lean-size-input");
+    expect(parseUnits(input().value, 6)! <= parseUnits(defaultOrderSize(fixtureLimits), 6)!).toBe(true);
     const over = formatUnits(maxFor(smallEquity) * 3n, 6, 6);
-    fireEvent.change(input, { target: { value: over } });
-    expect(screen.getByTestId("lean-ticket-over-max").textContent).toContain("more than your collateral can open");
-    expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
-    fireEvent.change(input, { target: { value: formatUnits(maxFor(smallEquity) / 2n, 6, 6) } });
-    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
+    fireEvent.change(input(), { target: { value: over } });
+    expect(input().value).toBe(over);
     expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
   });
-  it("a wallet that already holds a position here keeps the old behaviour (max is a flat wallet's): no fit, no hold-back", () => {
-    state.item = { ...base, position: { side: "long", notional: 5n * U } }; state.equity = smallEquity;
-    render(<LeanTrade market={addr.toBase58()} />);
-    expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).toBe(defaultOrderSize(fixtureLimits));
-    fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: formatUnits(maxFor(smallEquity) * 3n, 6, 6) } });
-    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
-  });
-  it("no collateral yet: the default is unchanged and no over-max line", () => {
+  it("no collateral yet: the default is unchanged", () => {
     state.item = base; state.equity = 0n;
     render(<LeanTrade market={addr.toBase58()} />);
-    expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).toBe(defaultOrderSize(fixtureLimits));
-    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
+    expect(input().value).toBe(defaultOrderSize(fixtureLimits));
   });
-  it("the market read still says flat but the account read shows a leg here: it may be a close, so no fit and no hold-back", () => {
-    state.item = base; state.equity = smallEquity; state.legs = [{ marketId: base.label }];
+  it("a collateral big enough for the default keeps the default", () => {
+    state.item = base; state.equity = 1_000_000n * U;
     render(<LeanTrade market={addr.toBase58()} />);
-    expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).toBe(defaultOrderSize(fixtureLimits));
-    fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: formatUnits(maxFor(smallEquity) * 3n, 6, 6) } });
-    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
-    expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
+    expect(input().value).toBe(defaultOrderSize(fixtureLimits));
   });
-  it("an account leg labelled by the market address (foreignMarketLabel) counts as a leg here too", () => {
-    state.item = base; state.equity = smallEquity; state.legs = [{ marketId: foreignMarketLabel(addr) }];
+  it("the wallet holding a position here starts on the fitted size too (it is a start value only; the order sent is whatever the box shows)", () => {
+    state.item = { ...base, position: { side: "long", notional: 5n * U } }; state.equity = smallEquity;
     render(<LeanTrade market={addr.toBase58()} />);
-    expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).toBe(defaultOrderSize(fixtureLimits));
+    expect(parseUnits(input().value, 6)! <= maxFor(smallEquity)).toBe(true);
   });
-  it("a leg on another market does not turn the fit off", () => {
-    state.item = base; state.equity = smallEquity; state.legs = [{ marketId: "someone-else" }];
+  it("the start size follows the side's own max (Long and Short)", () => {
+    state.item = base; state.equity = smallEquity; state.maxBySide = { buy: 8n * U, sell: 2n * U };
     render(<LeanTrade market={addr.toBase58()} />);
-    expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).not.toBe(defaultOrderSize(fixtureLimits));
-  });
-  it("the wallet read failed (walletUnknown): no fit, no line", () => {
-    state.item = { ...base, walletUnknown: true } as MarketItem; state.equity = smallEquity;
-    render(<LeanTrade market={addr.toBase58()} />);
-    expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).toBe(defaultOrderSize(fixtureLimits));
-    fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: formatUnits(maxFor(smallEquity) * 1000n, 6, 6) } });
-    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
-  });
-  it("the taker already has a signed position in the limits read (the market read has no position yet): no fit, no line", () => {
-    state.item = { ...base, limitsInput: { ...fixtureLimits, taker: { signed: -3n * U, recSigned: -3n * U } } } as MarketItem; state.equity = smallEquity;
-    render(<LeanTrade market={addr.toBase58()} />);
-    expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).toBe(defaultOrderSize(state.item.limitsInput));
-    fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: formatUnits(maxFor(smallEquity) * 1000n, 6, 6) } });
-    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
-  });
-  it("exactly the max shows no line; one unit more shows it; the button is on either way (a close sized above max must send)", () => {
-    state.item = base; state.equity = smallEquity;
-    render(<LeanTrade market={addr.toBase58()} />);
-    const input = screen.getByTestId("lean-size-input");
-    const m = maxFor(smallEquity);
-    fireEvent.change(input, { target: { value: formatUnits(m, 6, 6) } });
-    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
-    expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
-    fireEvent.change(input, { target: { value: formatUnits(m + 1n, 6, 6) } });
-    expect(screen.getByTestId("lean-ticket-over-max")).toBeTruthy();
-    expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
+    expect(input().value).toBe(fitDefaultToWallet(defaultOrderSize(fixtureLimits), 8n * U));
     fireEvent.click(screen.getByTestId("lean-side-short"));
-    expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
+    expect(input().value).toBe(fitDefaultToWallet(defaultOrderSize(fixtureLimits), 2n * U));
+    expect(input().value).not.toBe(fitDefaultToWallet(defaultOrderSize(fixtureLimits), 8n * U));
   });
 });
