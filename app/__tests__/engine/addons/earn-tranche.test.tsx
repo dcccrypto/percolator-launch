@@ -317,10 +317,13 @@ describe("Earn after the upgrade (program v8)", () => {
   });
   it("close batch while the vault keeps the batch's request (515): off with the reason, nothing sent", async () => {
     vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
-    const { w, v, ctx } = await launched({}), a = w.cfg.toBase58(), sent: never[] = [], held = { ...v, closable: false, closeReason: "The batch cannot be closed now: another withdrawal from the vault behind it has to be paid first." };
-    render(<EarnTrancheList data={{ cards: [{ entry: { address: w.cfg, problems: [] }, view: held, user: null }], error: null, busy: null, status: null, actionError: null, refresh: async () => {} } as never} connected />);
-    expect(screen.getByTestId(`earn-close-${a}`)).toBeDisabled(); expect(screen.getByTestId(`earn-close-reason-${a}`)).toHaveTextContent(held.closeReason); cleanup();
-    await expect(earnCloseBatchFlow(deps(ctx, sent), v)).rejects.toThrow(/The batch can be closed once all of it is collected, or in about/); expect(sent).toHaveLength(0);
+    const { w, v, ctx } = await launched({ batchUnlock: 900n }), a = w.cfg.toBase58(), sent: never[] = [], why = "The batch cannot be closed now: another withdrawal from the vault behind it has to be paid first.";
+    expect(v.closable).toBe(true); // the screen from before
+    // the upgraded vault (320 B): its exit armed once (304), 121 shares asked for before that (312), 120 of them this batch's (receipt 88, asked for at epoch 0)
+    const big = Buffer.alloc(320); w.chain.accts.get(w.vault.toBase58())!.data.copy(big); big.writeBigUInt64LE(1n, 304); big.writeBigUInt64LE(121n, 312); w.chain.put(w.vault, w.pv, big);
+    w.chain.patch(w.receipt, (b) => { b.writeBigUInt64LE(120n, 88); b.writeBigUInt64LE(1_000_000_000n, 120); });
+    await panel(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeDisabled(); expect(screen.getByTestId(`earn-close-reason-${a}`)).toHaveTextContent(why);
+    await expect(earnCloseBatchFlow(deps(ctx, sent), v)).rejects.toThrow(why); expect(sent).toHaveLength(0);
   });
   it("the vault holds open trades: collect, request and start are off with the reason, and nothing is sent; cancel still works", async () => {
     vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
