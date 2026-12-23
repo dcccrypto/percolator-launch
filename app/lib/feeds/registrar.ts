@@ -29,7 +29,7 @@ export const PAUSE_MS = 10 * 60_000;
 const HOUR = 3_600_000;
 const NOT_WORKING = "Starting price feeds is not working right now. Try again in 10 minutes.";
 const BUSY = "Many price feeds are being started right now. Try again in half a minute.";
-/** near the capacity nothing is started this long after an hour begins (see ticketFor) */
+/** with less room than two hours of starts nothing is started this long after an hour begins (see ticketFor) */
 export const TURN_MS = 30_000;
 const LOADING = "The list of price feeds is still loading. Try again in a few seconds.";
 const JUST_CREATED = "This token's price feed was just created. Try again in a few seconds.";
@@ -158,7 +158,10 @@ function personal(cfg: RuleConfig, ip: string, now: number): RegisterResult | nu
 /**
  * The ticket to start with, or why not. Reads nothing: the caller charges in the same synchronous step.
  *
- * Servers that look at the same moment cannot pass the capacity together, because a start may only use one of the lowest W tickets the chain shows free, W = the places the
+ * The tickets are the hard limit (RuleConfig.globalPerHour). The capacity is a count of what the reads show: a feed that had no price for a while, or a node that is behind in
+ * one of the two reads, can make it too low. The pushers then leave out the feeds without a market that are over it.
+ *
+ * With reads that agree, servers that look at the same moment cannot pass the capacity together, because a start may only use one of the lowest W tickets the chain shows free, W = the places the
  * chain shows free. Say N new feeds start from one state with W places, each server having seen some of the others (s) or not. The one with the highest ticket had fewer
  * than W - s free tickets below its own, and the other N - 1 starts are all below: N - 1 - s < W - s, so N <= W. Tickets this instance holds are left out AFTER that
  * window is taken: one of them may belong to a feed that has its place already, and must not push the window up.
@@ -170,8 +173,8 @@ function ticketFor(cfg: RuleConfig, ip: string, taken: boolean[], awake: Awake, 
   if (free.every(ours)) return { status: "limited", error: "Many price feeds are being created right now. Try again later.", retryAfterSec: Math.max(1, Math.ceil(((hour + 1) * HOUR - now) / 1000)) };
   if (awake.all() >= cfg.maxFeeds) return unavailable(`All ${cfg.maxFeeds} price feeds that can run at once are in use. Try again in an hour: feeds without a market stop on their own.`);
   const places = cfg.maxFeeds - awake.seen, offer = free.slice(0, places).filter((n) => !ours(n));
-  // the tickets start again every hour: starts of the last seconds before it, which a node that is behind does not show yet, took none of these
-  if (places <= cfg.globalPerHour && now - hour * HOUR < TURN_MS) return unavailable(BUSY);
+  // the tickets start again every hour: starts of the last seconds before it, which a node that is behind does not show yet, took none of these. Up to an hour of them and an hour of new ones can come together
+  if (places < 2 * cfg.globalPerHour && now - hour * HOUR < TURN_MS) return unavailable(BUSY);
   return offer.length ? offer[randomInt(offer.length)]! : unavailable(BUSY);
 }
 

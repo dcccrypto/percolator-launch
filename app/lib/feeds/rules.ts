@@ -7,13 +7,20 @@ import { pickUnitExp, type DexCode, type Flag, type QuoteCode, type Tier, FLAGS,
 export interface RuleConfig {
   minLiquidityUsd: number; standardLiquidityUsd: number; minAgeHours: number; newAgeHours: number; maxDisagreement: number;
   /** the pushers drop a pool whose quote side is under this; a feed made of such pools would never get a price */
-  minQuoteSideUsd: number; oiFraction: number; oiMaxUsd: number; maxFeeds: number; perIpPerHour: number; globalPerHour: number;
+  minQuoteSideUsd: number; oiFraction: number; oiMaxUsd: number; perIpPerHour: number;
+  /**
+   * The hard limit: starts (creations and wakes) per clock hour. The chain keeps it, one ticket address each. A feed without a market is pushed for an hour after its last start, so never
+   * more than twice this many feeds without a market are awake, whatever any server or node says.
+   */
+  globalPerHour: number;
+  /** what the pushers can take (USER_FEEDS_MAX; they push feeds with a market first and stop there). Here it only gives an early answer when they are full: it is counted from reads that can be seconds old */
+  maxFeeds: number;
 }
 /** a second pool is a source only with at least this share of the first one's depth: a small pool that drifts would stop the feed */
 export const SECOND_POOL_SHARE = 0.25;
 const BASE: RuleConfig = {
   minLiquidityUsd: 25_000, standardLiquidityUsd: 100_000, minAgeHours: 24, newAgeHours: 7 * 24, maxDisagreement: 0.02,
-  minQuoteSideUsd: 5_000, oiFraction: 0.25, oiMaxUsd: 100_000, maxFeeds: 200, perIpPerHour: 5, globalPerHour: 60,
+  minQuoteSideUsd: 5_000, oiFraction: 0.25, oiMaxUsd: 100_000, perIpPerHour: 5, globalPerHour: 25, maxFeeds: 200,
 };
 export const RULES: Record<"devnet" | "mainnet", RuleConfig> = {
   devnet: BASE,
