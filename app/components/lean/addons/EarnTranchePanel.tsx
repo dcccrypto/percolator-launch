@@ -10,7 +10,7 @@ import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useEarnTranches, type EarnTrancheData } from "@/hooks/lean/addons/useEarnTranches";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { depositAccountRefusal, depositRefusal, exitRefusal, reachOf, TOO_SPREAD } from "@percolator/lean";
+import { depositAccountRefusal, depositRefusal, exitRefusal, reachOf, TOO_SPREAD, type UserEarn } from "@percolator/lean";
 import { EarnClass, slotsToText, type TicketRow, type TrancheCard } from "@/lib/engine/addons/earn/tranche";
 import { CANCEL_LATER, OWN_FIRST, ownFirst } from "@/lib/engine/addons/earn/tranche-flows";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
@@ -48,6 +48,12 @@ const ticketLine = (t: TicketRow, slot: bigint) => {
   const line = `${t.estimate === 0n ? `${what}: worth $0.00 now.` : `${what}: ready to collect (${worth}).`}${back}`;
   if (by === null) return line;
   return `${line} ${slot <= by ? `Collect within about ${slotsToText(by - slot)}, or it moves to the next batch.` : "The collect time has passed: it can move to the next batch at any moment."}`;
+};
+/** the wallet's usual account takes no payment for it any more: said before the press, with where the payment goes */
+const paidElsewhere = (t: TicketRow, u: UserEarn): string | null => {
+  const usdc = t.launched && u.into.quote.make !== "ata", shares = t.launched ? t.ticket.state === 0 && t.returning > 0n && u.into.junior.make !== "ata" : u.into[t.ticket.cls === EarnClass.senior ? "senior" : "junior"].make !== "ata";
+  if (!usdc && !shares) return null;
+  return `Your ${usdc && shares ? "USDC and share accounts belong" : `${usdc ? "USDC" : "share"} account belongs`} to another wallet now, or ${usdc && shares ? "are" : "is"} frozen. ${t.launched ? "Collect pays" : "Cancel pays the shares back"} into another account of your wallet. If you did not change that yourself, somebody else may have access to your wallet.`;
 };
 /** settled, and less is there than is owed: collecting gives up the rest, so it has its own button */
 const isShort = (t: TicketRow) => t.status.kind === "settled" && t.status.payable && !t.status.full && t.estimate > 0n && t.blocked === null;
@@ -124,7 +130,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
       {u && u.tickets.length > 0 && (
         <ul data-testid={`earn-tickets-${a}`} className="mt-3 flex flex-col gap-2 text-[13px]">
           {u.tickets.map((t) => {
-            const k = t.address.toBase58();
+            const k = t.address.toBase58(), elsewhere = paidElsewhere(t, u);
             return (
               <li key={k} data-testid={`earn-ticket-${k}`} data-state={t.status.kind} className="flex flex-wrap items-center gap-2">
                 <span>{ticketLine(t, v.slot)}</span>
@@ -150,6 +156,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
                   </span>
                 )}
                 {t.blocked && t.blocked !== v.exits.reason && <span data-testid={`earn-blocked-${k}`} className="w-full text-[12px] text-[var(--warning)]">{t.blocked}</span>}
+                {elsewhere && <span data-testid={`earn-elsewhere-${k}`} className="w-full text-[12px] text-[var(--warning)]">{elsewhere}</span>}
                 {!t.launched && !t.cancelable && !t.blocked && t.ticket.cls === EarnClass.junior && (
                   <span data-testid={`earn-cancel-later-${k}`} className="w-full text-[12px] text-[var(--text-muted)]">{CANCEL_LATER}</span>
                 )}

@@ -10,7 +10,7 @@ const TICKET_BYTES = 128;
 import type { AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
 import { failingProgramOf } from "../errors";
-import { depositAccountRefusal, readOwnAccounts, readTrancheView, readUserEarn } from "@percolator/lean";
+import { depositAccountRefusal, payUntilClosable, readOwnAccounts, readTrancheView, readUserEarn, type PayInto } from "@percolator/lean";
 import {
   EarnClass, earnCtx, earnPins, earnProgram, asPlan, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planCollectSettled, planSweep, planCloseBatch, planMaterialize, readUnplacedTickets, planPayOwners, planSettleQueue, readOpenTickets, slotsToText,
   gateDeposits, type TicketRow, type TrancheView,
@@ -20,11 +20,12 @@ import { MAX_TX_BYTES } from "../views/enable";
 
 /** The screen's numbers are up to a minute old; what decides a time-dependent press (window, unlock, close) is read again right before it. */
 const fresh = (d: AddonFlowDeps, v: TrancheView) => readTrancheView(d.ctx.conn, earnProgram(d.ctx), v.address, earnPins(d.ctx));
-async function freshRow(d: AddonFlowDeps, v: TrancheView, row: TicketRow): Promise<TicketRow> {
+/** the withdrawal as it is now, and where the wallet is paid: when it gave its usual account away (or that is frozen), another one of its own or a new one */
+async function freshRow(d: AddonFlowDeps, v: TrancheView, row: TicketRow): Promise<{ row: TicketRow; into: PayInto; shareRent?: number }> {
   const u = await readUserEarn(d.ctx.conn, earnProgram(d.ctx), v, d.wallet.publicKey, d.ctx.lean.deployment.quoteMint);
   const r = u.tickets.find((t) => t.address.equals(row.address));
   if (!r) throw new Error("This withdrawal is no longer there. It was collected or cancelled, or somebody else had it paid out to your wallet.");
-  return r;
+  return { row: r, into: u.into, ...(Object.values(u.into).some((x) => x.make === "fresh") ? { shareRent: await rentFor(d.ctx.conn, 165) } : {}) };
 }
 
 const clsName = (cls: number) => (cls === EarnClass.senior ? "lower-risk" : "higher-risk");
@@ -57,11 +58,11 @@ export async function earnRequestExitFlow(d: AddonFlowDeps, v: TrancheView, a: {
 /** the program lets a higher-risk withdrawal go back only when a batch could not take it along (1108 before) */
 export const CANCEL_LATER = "A higher-risk withdrawal can be cancelled only after a batch has started without it.";
 export async function earnCancelExitFlow(d: AddonFlowDeps, v0: TrancheView, row0: TicketRow) {
-  const v = await fresh(d, v0), row = await freshRow(d, v, row0);
+  const v = await fresh(d, v0), { row, ...to } = await freshRow(d, v, row0);
   if (row.launched) throw new Error("This withdrawal is already in a batch and cannot be cancelled.");
   if (row.blocked) throw new Error(row.blocked);
   if (!row.cancelable) throw new Error(row.ticket.cls === EarnClass.junior && row.ticket.requestSlot < v.slot ? CANCEL_LATER : "This withdrawal was only just requested. Try again in a few seconds.");
-  const { signature } = await runPlan(d, "Cancelling your withdrawal…", async () => asPlan("earn cancel exit", planCancelExit(earnCtx(d.ctx, v), { user: d.wallet.publicKey, ticket: row.address, cls: row.ticket.cls })));
+  const { signature } = await runPlan(d, "Cancelling your withdrawal…", async () => asPlan("earn cancel exit", planCancelExit(earnCtx(d.ctx, v), { user: d.wallet.publicKey, ticket: row.address, cls: row.ticket.cls, ...to })));
   return { signature };
 }
 /** how many not-yet-moved tickets one transaction carries: alone, or together with the batch start (the transaction size limit) */
@@ -71,23 +72,26 @@ export const PAID_FIRST = "Withdrawals from the last batch were paid to their ow
 export const SWEPT_FOR_OWNERS = "The money of the last batch was brought together. Press Start withdrawal batch again.";
 export const PAID_SOME = "Withdrawals in this batch were paid to their owners. Press Close batch again.";
 /** Start or Close would pay the owners in the last batch, and one of them is the user: that is theirs to decide first */
-export const ownFirst = (v: TrancheView, u: { tickets: TicketRow[]; given: { quote: boolean } } | null): boolean =>
-  (v.launch.payFirst || v.overdue === "pay") && !!u && !u.given.quote && u.tickets.some((t) => t.launched && t.status.kind !== "next-batch");
+export const ownFirst = (v: TrancheView, u: { tickets: TicketRow[] } | null): boolean =>
+  (v.launch.payFirst || v.overdue === "pay") && !!u && u.tickets.some((t) => t.launched && t.status.kind !== "next-batch");
 /** how many withdrawals of others one transaction pays at most; fewer when they do not fit into it */
 const PAY_PER_TX = 6;
 /** room for the two compute budget instructions the sender adds */
 const BUDGET_BYTES = 70;
 const sizeOf = (payer: PublicKey, p: EarnPlan) => { const m = new Transaction({ feePayer: payer, blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0 }).add(...p.instructions).compileMessage(); return 1 + 64 * m.header.numRequiredSignatures + m.serialize().length; };
-/** the withdrawals that others have left in a batch, and the plan that pays the first few of them; `last` = these were all */
+const fits = (payer: PublicKey, p: EarnPlan) => sizeOf(payer, p) <= MAX_TX_BYTES - BUDGET_BYTES;
+/** the withdrawals that others have left in a batch, and the plan that pays the first few of those that have to be paid; `last` = these were all */
 async function payOwners(d: AddonFlowDeps, v: TrancheView): Promise<{ plan: EarnPlan; last: boolean } | null> {
   const payer = d.wallet.publicKey, c = earnCtx(d.ctx, v), open = await readOpenTickets(d.ctx.conn, earnProgram(d.ctx), v);
-  // the user decides about their own: collect it, wait, or take less. Only when their USDC account is no longer theirs the app cannot collect it; then it is paid like the others, into a new account of theirs
-  if (open.some((x) => x.ticket.owner.equals(payer) && x.pay.make !== "fresh")) throw new Error(OWN_FIRST);
-  if (!open.length) return null;
-  const shareRent = open.some((x) => x.pay.make === "fresh" || x.back?.make === "fresh") ? await rentFor(d.ctx.conn, 165) : undefined;
-  for (let n = Math.min(PAY_PER_TX, open.length); n > 0; n--) {
-    const plan = planPayOwners(c, { payer, tickets: open.slice(0, n), settled: v.settled, shareRent });
-    if (n === 1 || sizeOf(payer, plan) <= MAX_TX_BYTES - BUDGET_BYTES) return { plan, last: n === open.length };
+  // the user decides about their own: collect it, wait, or take less
+  if (open.some((x) => x.ticket.owner.equals(payer))) throw new Error(OWN_FIRST);
+  // before a batch can be closed not everybody has to be paid, and a tiny withdrawal cannot always be: it goes with the next batch then
+  const list = v.overdue === "pay" ? payUntilClosable(v, open) : open;
+  if (!list.length) return null;
+  const shareRent = list.some((x) => x.pay.make === "fresh" || x.back?.make === "fresh") ? await rentFor(d.ctx.conn, 165) : undefined;
+  for (let n = Math.min(PAY_PER_TX, list.length); n > 0; n--) {
+    const plan = planPayOwners(c, { payer, tickets: list.slice(0, n), settled: v.settled, shareRent });
+    if (n === 1 || fits(payer, plan)) return { plan, last: n === list.length };
   }
   return null;
 }
@@ -149,7 +153,7 @@ async function seenPaid(d: AddonFlowDeps, row: TicketRow): Promise<boolean> {
  * `takeLess`: the user was shown that a settled batch has less than it owes and takes what is there, giving up the rest.
  */
 export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: TicketRow, a: { takeLess?: boolean } = {}) {
-  const v = await fresh(d, v0), row = await freshRow(d, v, row0);
+  const v = await fresh(d, v0), { row, ...to } = await freshRow(d, v, row0);
   const s = row.status;
   if (s.kind === "waiting") throw new Error("This withdrawal has not been started yet.");
   if (s.kind === "queued") throw new Error(`This withdrawal can be collected in about ${slotsToText(s.slotsLeft)}.`);
@@ -166,12 +170,13 @@ export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: T
     if (row.estimate > 0n && !s.full && !a.takeLess) throw new Error(LESS_ARRIVED);
     const minOut = atLeast(row0.estimate);
     if (row.estimate < minOut) throw new Error(VALUE_MOVED);
-    if (cash.strays.length > SWEEP_WITH_COLLECT) {
+    const plan = () => planCollectSettled(c, { owner: user, ticket: row, settled: cash, minOut, ...to });
+    if (cash.strays.length > SWEEP_WITH_COLLECT || (cash.strays.length > 0 && !fits(user, plan()))) {
       await runPlan(d, "Bringing the batch's money together…", async () => asPlan("earn sweep", planSweep(c, cash.strays.slice(0, SWEEP_PER_TX))));
       throw new Error(SWEPT_FIRST);
     }
     try {
-      const { signature } = await runPlan(d, label, async () => asPlan("earn collect", planCollectSettled(c, { owner: user, ticket: row, settled: cash, minOut })));
+      const { signature } = await runPlan(d, label, async () => asPlan("earn collect", plan()));
       return await paid(signature);
     } catch (e) {
       if (e instanceof EngineRefusal && e.code === BELOW_MINIMUM) throw new Error(VALUE_MOVED);
@@ -183,7 +188,7 @@ export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: T
   if (row.estimate < atLeast(row0.estimate) || (row.closableEmpty && !row0.closableEmpty)) throw new Error(VALUE_MOVED);
   const minOut = atLeast(row0.estimate);
   try {
-    const { signature } = await runPlan(d, label, async () => asPlan("earn collect", planCompleteExit(c, { owner: user, ticket: row, minOut: minOut > 0n ? minOut : undefined })));
+    const { signature } = await runPlan(d, label, async () => asPlan("earn collect", planCompleteExit(c, { owner: user, ticket: row, minOut: minOut > 0n ? minOut : undefined, ...to })));
     return await paid(signature);
   } catch (e) {
     if (!(e instanceof EngineRefusal)) throw e;
@@ -203,7 +208,7 @@ export async function earnCloseBatchFlow(d: AddonFlowDeps, v0: TrancheView) {
     }
     const pay = await payOwners(d, v);
     if (!pay) throw new Error(v.closeReason!);
-    const whole: EarnPlan = { signers: pay.plan.signers, instructions: [...pay.plan.instructions, ...planCloseBatch(c).instructions] }, end = pay.last && sizeOf(d.wallet.publicKey, whole) <= MAX_TX_BYTES - BUDGET_BYTES;
+    const whole: EarnPlan = { signers: pay.plan.signers, instructions: [...pay.plan.instructions, ...planCloseBatch(c).instructions] }, end = pay.last && fits(d.wallet.publicKey, whole);
     const { signature } = await runPlan(d, "Paying the owners in this batch…", async () => asPlan("earn pay owners", end ? whole : pay.plan));
     if (!end) throw new Error(PAID_SOME);
     return { signature };

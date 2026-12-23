@@ -234,6 +234,16 @@ describe("other owners who never come back", () => {
     const { w, a } = world(absent, { recorded: false, cash: 60_000n }), { d, sent } = wallet(w); await show(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeEnabled(); expect(screen.getByTestId(`earn-close-reason-${a}`)).toHaveTextContent(/puts that on record/);
     await earnCloseBatchFlow(d, (await look(w)).v); expect([ops(w, sent[0]), (await look(w)).v.settled!.recorded]).toEqual([[7], true]); cleanup(); await show(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeDisabled();
   });
+  it("the vault pays the price fixed at the start and the value has risen: Close batch pays the big withdrawal and closes; the tiny one, which nobody else could be paid for after it, goes with the next batch", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "leg-v1");
+    const w = earnWorld({ slot: 1000n, delay: 6n, capital: 2_000_850n, grpSeqS: 2n, grpS: { sh: 60_000n, pv: 120n, val: 60_000n }, batchActive: 1n, batchUnlock: 900n, batchEligible: 1n, tktPv: 120n }), a = w.cfg.toBase58(), big = k(), tiny = k(), other = k();
+    w.chain.patch(w.receipt, (b) => { u64(b, 72, 2_000n); u64(b, 88, 120n); u64(b, 120, 120_050n); });
+    w.chain.patch(w.cfg, (b) => { u64(b, 448, 2n); u64(b, C.recExp, 2_000n); u64(b, C.launchedOpen, 2n); u64(b, C.pvQueued, 120n); u64(b, C.exitCapExp, 120_050n); });
+    w.chain.put(tiny, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: other, shares: 500n, no: 2n })); w.chain.put(big, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: absent, shares: 59_500n, no: 1n }));
+    const { d, sent } = wallet(w); expect((await look(w)).v.overdue).toBe("pay"); await show(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeEnabled();
+    await earnCloseBatchFlow(d, (await look(w)).v);
+    expect([ops(w, sent[0]), sent.length, has(w, big), has(w, tiny), cash(w, absent), cash(w, other), w.chain.accts.get(a)!.data.readBigUInt64LE(C.batchActive)]).toEqual([[4, 7], 1, false, true, 119_049n, 0n, 0n]);
+  });
 });
 
 describe("tokens in another account of the wallet", () => {

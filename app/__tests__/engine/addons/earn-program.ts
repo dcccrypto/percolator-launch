@@ -75,9 +75,10 @@ function step(chain: Chain, program: PublicKey, ix: Ix) {
       need(cap > 0n && total > x, 1003);
       const pend = u(receipt, 88), snap = u(vault, 264) > 0n; need(!snap || (pend > 0n && x <= pend), 1106);
       const live = (x * cap) / total, lim = snap ? (x * u(receipt, 120)) / pend : live, due = live < lim ? live : lim;
-      need(signer, 6); need(due > 0n || (lim === 0n && x === b), 1016); need(x === b || ((b - x) * cap) / total > 0n, 1016);
+      need(signer || (snap && lim <= live), 6); /* strangerMayPay */ need(due > 0n || (lim === 0n && x === b), 1016); need(x === b || ((b - x) * cap) / total > 0n, 1016);
       need(due >= before, 1009);
       pay(null, dest!.data, due); u64(vault, 152, total - x); u64(pfl, 88, u(pfl, 88) - due); u64(tk, 104, b - x); set(C.tktPv, g(C.tktPv) - x);
+      if (snap) { u64(receipt, 88, pend - x); u64(receipt, 120, u(receipt, 120) - due); u64(receipt, 72, u(receipt, 72) - x); if (g(C.pvQueued) > 0n) { set(C.pvQueued, g(C.pvQueued) - x); set(C.exitCapExp, g(C.exitCapExp) - due); set(C.recExp, g(C.recExp) - x); } }
       if (x === b) close(1);
       return;
     }
@@ -86,7 +87,10 @@ function step(chain: Chain, program: PublicKey, ix: Ix) {
       need(!launched(t), 1108); need(t[4] === 0 || u(t, 112) <= g(C.jSkipSeq), 1108); need(chain.slot > u(t, 96), 1108);
       close(ix.keys.findIndex((x) => chain.accts.get(x.pubkey.toBase58())?.data === t)); return;
     }
-    case 7: { if (settle(acct(3)!.data)) return; need(g(C.batchActive) === 1n, 1019); need(g(C.batchEligible) === 0n || chain.slot > g(C.batchUnlock) + g(C.exitWindow), 1104); set(C.batchActive, 0n); return; }
+    case 7: { if (settle(acct(3)!.data)) return; need(g(C.batchActive) === 1n, 1019); need(g(C.batchEligible) === 0n || chain.slot > g(C.batchUnlock) + g(C.exitWindow), 1104); 
+      const r = acct(3)!.data, V = chain.accts.get(new PublicKey(cfg.subarray(136, 168)).toBase58())!.data, P = chain.accts.get(new PublicKey(cfg.subarray(200, 232)).toBase58())!.data;
+      need(u(V, 264) === 0n || u(r, 88) === 0n || (u(r, 88) * (u(P, 88) + u(P, 16))) / u(V, 152) <= u(r, 120), 1115); // the queue forfeits
+      u64(r, 88, 0n); u64(r, 120, 0n); set(C.pvQueued, 0n); set(C.exitCapExp, 0n); set(C.batchActive, 0n); return; }
     case 9: {
       const t = acct(1); need(!!t, 1011); const tk = t!.data, dest = acct(3), cash = acct(4)!.data; need(!!dest, 1013);
       need(g(C.extActive) !== 0n, 1113); need(new PublicKey(cfg.subarray(C.cashTok, C.cashTok + 32)).equals(key(4)), 1013); credit(cash);
