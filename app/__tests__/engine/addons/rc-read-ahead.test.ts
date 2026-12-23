@@ -29,7 +29,8 @@ function world(opts: { gmaFails?: boolean } = {}) {
   const fc = new FixtureConnection(fx), calls: { m: string; keys: string[] }[] = [];
   const extra = new Map<string, Buffer>([[cfgAddr.toBase58(), cfgBytes()]]);
   const info = (b: Buffer, owner: PublicKey) => ({ data: b, lamports: 1, owner, executable: false, rentEpoch: 0 });
-  const lookup = async (key: PublicKey) => { const e = extra.get(key.toBase58()); return e ? info(e, rcProg) : fc.getAccountInfo(key); };
+  const nulls = new Set<string>();
+  const lookup = async (key: PublicKey) => { if (nulls.has(key.toBase58())) return null; const e = extra.get(key.toBase58()); return e ? info(e, rcProg) : fc.getAccountInfo(key); };
   const conn = {
     getAccountInfo: async (key: PublicKey) => { calls.push({ m: "getAccountInfo", keys: [key.toBase58()] }); return lookup(key); },
     getMultipleAccountsInfo: async (ks: PublicKey[]) => { calls.push({ m: "getMultipleAccountsInfo", keys: ks.map((x) => x.toBase58()) }); if (opts.gmaFails) throw new Error("429"); return Promise.all(ks.map(lookup)); },
@@ -38,7 +39,7 @@ function world(opts: { gmaFails?: boolean } = {}) {
   // (the inner getAccountInfo calls of the batch must not be counted as separate requests)
   const lean = new LeanAdapter(conn, deployment);
   const ctx = { conn, lean, dep: { risk: { program: rcProg } } } as unknown as AddonsContext;
-  return { ctx, calls, extra, lean };
+  return { ctx, calls, extra, lean, nulls };
 }
 const holder = async () => { const rows = await new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment).client.findPortfolios(); return rows.find((r) => r.data.legs.length > 0) ?? rows[0]; };
 const reqs = (calls: { m: string }[]) => calls.map((c) => c.m);
@@ -81,6 +82,25 @@ describe("readAhead", () => {
     expect((await readAhead(ctx, cfgAddr, h.data.owner)).account).toBeNull();
     lean.rememberAccount(h.data.owner, k()); // not an account at all
     expect((await readAhead(ctx, cfgAddr, h.data.owner)).account).toBeNull();
+    lean.rememberAccount(h.data.owner, cfgAddr); // an existing account that is not a portfolio
+    expect((await readAhead(ctx, cfgAddr, h.data.owner)).account).toBeNull();
+  });
+  it("a portfolio of this owner on ANOTHER dex is not used (the dex check)", async () => {
+    const h = await holder(), { ctx, extra, lean } = world();
+    const raw = Buffer.from((await new FixtureConnection(fx).getAccountInfo(h.address))!.data);
+    const at = raw.indexOf(deployment.dex.toBuffer()); expect(at).toBeGreaterThanOrEqual(0);
+    k().toBuffer().copy(raw, at); extra.set(h.address.toBase58(), raw);
+    lean.rememberAccount(h.data.owner, h.address);
+    expect((await readAhead(ctx, cfgAddr, h.data.owner)).account).toBeNull();
+  });
+  it("no verified account (null answer, foreign, none): the PLAIN context comes back, so nothing from the batch (a null account answer, an older mark) reaches the plan", async () => {
+    const h = await holder(), { ctx, nulls, lean } = world();
+    lean.rememberAccount(h.data.owner, h.address);
+    nulls.add(h.address.toBase58());   // a node answering "no such account" for it
+    const r = await readAhead(ctx, cfgAddr, h.data.owner);
+    expect(r.account).toBeNull(); expect(r.ctx).toBe(ctx);
+    const none = await readAhead(ctx, cfgAddr, k());  // no hint at all
+    expect(none.account).toBeNull(); expect(none.ctx).toBe(ctx);
   });
   it("every press reads afresh: a market that changed between two presses is seen by the second", async () => {
     const h = await holder(), { ctx, extra, lean } = world();

@@ -124,7 +124,7 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
       const out = await fn({ adapter, connection, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
       // open / close / withdraw end by reading the account back from the chain (their own check that the send landed): show that read now, not after the full refresh below
       const seen = (out as { account?: unknown } | null | undefined)?.account;
-      if (seen && seedAccount && isEngineAccount(seen)) seedAccount(seen);
+      if (seen && seedAccount && isEngineAccount(seen) && seen.owner.equals(wallet.publicKey)) seedAccount(seen); // only under its own owner (a wallet switched during the send)
       setStatus(`${name}: done`);
     } catch (e) {
       const code = errorCodeOf(e);

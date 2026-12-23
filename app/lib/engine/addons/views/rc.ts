@@ -324,7 +324,9 @@ async function readAheadUnsafe(ctx: AddonsContext, cfgAddress: PublicKey, owner:
       if (p && p.owner.equals(owner) && p.dex.equals(ctx.lean.deployment.dex)) account = hint; // the same check findAccount makes on a remembered address
     } catch { /* not a portfolio any more: findAccount scans */ }
   }
-  return { ctx: ahead, account };
+  // No verified account of this wallet: the account is found by a scan next, and everything after it must be read fresh as before (the batch would be older than the scan, and a
+  // null answer for the account in it must not be replayed to the plan): give the plain context back (council r1 G1/G2).
+  return account ? { ctx: ahead, account } : { ctx, account: null };
 }
 
 function noting122(d: AddonFlowDeps): { d: AddonFlowDeps; seen: () => boolean } {
