@@ -5,7 +5,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, renderHook } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 import { CreateMarketPanel } from "@/components/lean/addons/CreateMarketPanel";
-import { feedIsLive, readFeedAccount } from "@/lib/feeds/client";
+import { feedCatchUp, feedIsLive, readFeedAccount } from "@/lib/feeds/client";
 import { memoryLaunchStore, saveLaunch } from "@/lib/engine/addons/launcher/store";
 import { newLaunchSession, userLaunchFeed, USER_LAUNCH } from "@/lib/engine/addons/launcher/plans";
 
@@ -26,11 +26,12 @@ const good = Keypair.generate().publicKey.toBase58(), bad = Keypair.generate().p
 const token = (mint: string, symbol: string, status: "ok" | "refused", flags: string[], reasons: string[] = []) =>
   ({ mint, symbol, name: `${symbol} coin`, icon: null, decimals: 5, priceUsd: 0.000023, liquidityUsd: 80_000, holders: 10, ageHours: 100, check: { status, tier: "thin", flags, reasons } });
 let flags: string[] = [];
-const api = vi.fn(async (url: string, init?: RequestInit) => {
+const answers = async (url: string, init?: RequestInit) => {
   if (url.startsWith("/api/lean/tokens")) return new Response(JSON.stringify({ results: [token(good, "BONK", "ok", flags), token(other, "BONK2", "ok", flags), token(bad, "RUG", "refused", ["new"], ["This token's pools hold $8,200. A market needs at least $25,000."])] }));
   if (init?.method === "POST") return new Response(JSON.stringify({ status: "created", feed, mint: good, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags, oiCapUsd: 5000.5 }));
   return new Response("{}", { status: 500 });
-});
+};
+const api = vi.fn(answers);
 
 /** the 512-byte PushFeed account: `posts` pushers have reported, `price` is the aggregate */
 const account = (price: bigint, posts: number, slot: bigint) => {
@@ -76,6 +77,37 @@ describe("token picker", () => {
     const sent = (launch.mock.calls[0] as unknown as [{ initPrice: bigint; oracleClass: number; imBps: bigint; maxMoveBps: bigint; feed: { kind: string } }])[0];
     expect(sent).toMatchObject({ initPrice: 23_410_000n, oracleClass: 0, imBps: 2000n, maxMoveBps: 100n });
     expect(sent.feed.kind).toBe("pushfeed");
+  });
+  it("a feed that slept while its token moved: Launch waits while the price walks to the market, and says how long", async () => {
+    const r = await panel();
+    chain = { price: 11_500_000n, posts: 3 }; // the market is at 23.00
+    fireEvent.click(r.getByTestId(`token-pick-${good}`));
+    await tick(100);
+    const steps = () => r.getByTestId("launcher-token-steps");
+    expect(steps().getAttribute("data-phase")).toBe("catching-up");
+    expect(steps().textContent).toContain("The price is catching up with the market: $11.50 per 1M BONK now, about $23.00 per 1M BONK on the market. It moves at most 10% a minute, so about 8 more minutes");
+    expect(r.getByTestId("launcher-problems").textContent).toMatch(/would start on an old price/);
+    expect(submit(r).disabled).toBe(true);
+    await tick(100_000); // longer than the wait for a first price: this one is on its way
+    expect(steps().getAttribute("data-phase")).toBe("catching-up");
+    chain = { price: 21_900_000n, posts: 3 }; // 4.8 % below
+    await tick(2_000);
+    expect(steps().getAttribute("data-phase")).toBe("live"); expect(submit(r).disabled).toBe(false);
+  });
+  it("while catching up the market price is asked for again every 30 s; one it cannot refresh holds nothing up after 5 minutes", async () => {
+    const r = await panel(), searches = () => api.mock.calls.filter(([u]) => String(u).includes(`q=${good}`)).length;
+    chain = { price: 11_500_000n, posts: 3 };
+    fireEvent.click(r.getByTestId(`token-pick-${good}`));
+    await tick(100); expect(searches()).toBe(0);
+    api.mockImplementationOnce(async () => new Response(JSON.stringify({ results: [{ ...token(good, "BONK", "ok", []), priceUsd: 0.0000115 }] })));
+    await tick(34_000);
+    expect(searches()).toBe(1); expect(r.getByTestId("launcher-token-steps").getAttribute("data-phase")).toBe("live"); // the token fell back to the feed's price
+    cleanup();
+    const q = await panel(); fireEvent.click(q.getByTestId(`token-pick-${good}`)); await tick(100);
+    api.mockImplementation(async (url: string) => new Response("{}", { status: 503 }));
+    await tick(290_000); expect(q.getByTestId("launcher-token-steps").getAttribute("data-phase")).toBe("catching-up");
+    await tick(12_000); expect(q.getByTestId("launcher-token-steps").getAttribute("data-phase")).toBe("live");
+    api.mockImplementation(answers);
   });
   it("after 90 s without a price it says what is wrong and offers a retry that asks again", async () => {
     const r = await panel();
@@ -220,5 +252,14 @@ describe("what the token service says", () => {
     fireEvent.click(r.getByTestId("launcher-token-retry"));
     await tick(100);
     expect(r.getByTestId("launcher-token-steps").getAttribute("data-phase")).toBe("live");
+  });
+});
+
+describe("feedCatchUp", () => {
+  it("compares per market unit, 5 % either way is there, and counts minutes at 10 % each", () => {
+    expect(feedCatchUp(95_000_000n, 100, -6)).toBeNull(); expect(feedCatchUp(94_999_999n, 100, -6)).toEqual({ market: 100_000_000n, minutes: 1 });
+    expect(feedCatchUp(105_000_000n, 100, -6)).toBeNull(); expect(feedCatchUp(200_000_000n, 100, -6)).toEqual({ market: 100_000_000n, minutes: 7 });
+    expect(feedCatchUp(23_000_000n, 0.000023, -12)).toBeNull(); expect(feedCatchUp(46_000n, 0.000023, -9)?.market).toBe(23_000n);
+    expect(feedCatchUp(1n, null, -6)).toBeNull(); expect(feedCatchUp(1n, 0, -6)).toBeNull();
   });
 });

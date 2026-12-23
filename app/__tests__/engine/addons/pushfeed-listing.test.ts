@@ -40,7 +40,7 @@ const formTerms = { im: USER_LAUNCH.imBps, mm: USER_LAUNCH.mmBps, maxMove: USER_
 const world = (o: Terms = {}) => {
   const market = k(), adp = k();
   const m = Buffer.alloc(MARKET_SIZE); m.writeUInt32LE(MAGIC.MARKET, MktOff.magic); (o.dex ?? P.dex).toBuffer().copy(m, MktOff.dex); (o.auth ?? deriveOracleAuth(P.oracleAdapter, adp)[0]).toBuffer().copy(m, MktOff.oracleAuth);
-  u64(m, MktOff.markPrice, o.mark ?? 23_000_000n); u64(m, MktOff.maxOi, o.maxOi ?? 100_000_000n); u64(m, MktOff.lastOracleSlot, o.lastSlot ?? 4_900n); u64(m, MktOff.maxStaleness, o.staleness ?? 1500n); u64(m, MktOff.maxMoveBps, o.maxMove ?? 20n);
+  u64(m, MktOff.markPrice, o.mark ?? 23_000_000n); u64(m, MktOff.maxOi, o.maxOi ?? 100_000_000n); u64(m, MktOff.lastOracleSlot, o.lastSlot ?? 4_900n); u64(m, MktOff.maxStaleness, o.staleness ?? 1500n); u64(m, MktOff.maxMoveBps, o.maxMove ?? USER_LAUNCH.maxMoveBps);
   u64(m, MktOff.imBps, o.im ?? 2000n); u64(m, MktOff.mmBps, o.mm ?? 1000n); u64(m, MktOff.tradeFeeBps, 10n);
   add(o.marketOwner ?? P.percolator, m, market);
   const a = Buffer.alloc(ADAPTER_CFG_SIZE); a.writeUInt32LE(MAGIC.ADAPTER, AdapterOff.magic); P.percolator.toBuffer().copy(a, AdapterOff.percProg); (o.boundTo ?? market).toBuffer().copy(a, AdapterOff.market); a[AdapterOff.flags] = o.flags ?? 0; a[AdapterOff.pdaBump] = deriveOracleAuth(P.oracleAdapter, adp)[1] - (o.bumpOff ?? 0); a[AdapterOff.feedType] = o.feedType ?? 0;
@@ -171,7 +171,7 @@ describe("a mark against its feed", () => {
   const one = async () => (await items())[0];
   it.each<[string, Terms]>([
     ["5x the feed", { mark: 115_000_000n }], ["a fifth of the feed", { mark: 4_600_000n }], ["just over 10% above", { mark: 25_300_001n }], ["just over 10% below", { mark: 20_699_999n }],
-    ["5x the feed and a 1 bps move", { mark: 115_000_000n, maxMove: 1n }],
+    ["5x the feed and the slowest move", { mark: 115_000_000n, maxMove: 50n }],
   ])("a mark %s is listed, marked far, and cannot be opened", async (_n, terms) => {
     world(terms);
     const it0 = await one();
@@ -213,7 +213,7 @@ describe("a mark against its feed", () => {
 
 describe("the keeper's terms", () => {
   it.each<[string, Terms]>([
-    ["a feed age under 50 slots", { maxAge: 49n }], ["a confidence under 50 bps", { conf: 49n }], ["a price that never moves", { maxMove: 0n }], ["initial margin under 10%", { im: 999n }],
+    ["a feed age under 50 slots", { maxAge: 49n }], ["a confidence under 50 bps", { conf: 49n }], ["a price that never moves", { maxMove: 0n }], ["a move under 50 bps", { maxMove: 49n }], ["initial margin under 10%", { im: 999n }],
     ["maintenance margin under 5%", { mm: 499n }], ["staleness over 1500", { staleness: 1501n }], ["a non-canonical adapter bump", { bumpOff: 1 }],
   ])("a market with %s is not listed", async (_n, terms) => {
     world({ ...terms, riskCfg: true });
@@ -221,7 +221,7 @@ describe("the keeper's terms", () => {
     expect(await listLauncherMarkets(ctx())).toEqual([]);
   });
   it.each<[string, Terms]>([
-    ["the lowest bounds", { maxAge: 50n, conf: 50n, maxMove: 1n, im: 1000n, mm: 500n, staleness: 316n }],
+    ["the lowest bounds", { maxAge: 50n, conf: 50n, maxMove: 50n, im: 1000n, mm: 500n, staleness: 316n }],
     ["the highest bounds", { maxAge: 150n, conf: 200n, maxMove: 100n, staleness: 1500n }],
     ["the create form's own terms", { ...formTerms }],
   ])("a market at %s is listed", async (_n, terms) => {

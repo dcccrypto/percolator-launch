@@ -100,6 +100,8 @@ test.describe.configure({ mode: "serial" });
 test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
   const ctx = await browser.newContext();
   await installWallet(ctx, signer);
+  // the analytics beacon refuses a local host name (CORS) and would be the only console error of a run there
+  if (/localhost|127\.0\.0\.1/.test(process.env.LEAN_E2E_BASE_URL ?? "")) await ctx.route(/cloudflareinsights\.com/, (r) => r.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } }));
   const page = await ctx.newPage();
   page.setDefaultTimeout(45_000);
   page.on("console", (m) => { if (m.type() === "error") { const t = m.text().slice(0, 300); if (is429Noise(t)) rec.rpc429++; else rec.consoleErrors.push({ url: page.url(), text: t }); } });
@@ -219,8 +221,8 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
   await step(page, "deposit 500 USDC (opens the trading account)", async () => {
     await go(`/trade/${tradeMarket}`);
     await page.getByTestId("lean-deposit-input").waitFor({ timeout: 120_000 });
-    await expect(page.getByTestId("lean-deposit-submit")).toBeEnabled({ timeout: 60_000 }).catch(() => {});
     await page.getByTestId("lean-deposit-input").fill("500");
+    await expect(page.getByTestId("lean-deposit-submit")).toBeEnabled({ timeout: 60_000 }).catch(() => {});
     await page.getByTestId("lean-deposit-submit").click();
     await expect(page.getByTestId("lean-capital")).toHaveText(/\$500/, { timeout: 180_000 });
     return `collateral ${await text(page, "lean-capital")}`;

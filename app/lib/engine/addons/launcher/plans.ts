@@ -46,7 +46,7 @@ export interface LaunchInputs {
 /** Core Layout MAX_OI (POS_SCALE units). */
 export const CORE_MAX_OI = 10_000_000_000_000n;
 export const DEFAULT_LAUNCH = { imBps: 1000n, mmBps: 500n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 50n, maxOi: 10_000_000_000n, maxStaleness: 1500n, minMm: 1000n } as const; // 1500 slots (about 10 min, the top of the canon range 300-1500): the keeper gets time before anyone can start a wind-down
-/** DESIGN "Market terms" for user tokens: the form's defaults (the keeper serves a user market only with maxMoveBps <= 100 and staleness 316..1500) */
+/** DESIGN "Market terms" for user tokens: the form's defaults (the keeper serves a user market only with maxMoveBps 50..100 and staleness 316..1500) */
 export const USER_LAUNCH = { imBps: 2000n, mmBps: 1000n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 100n, maxStaleness: 1500n, minMm: 1000n } as const;
 /**
  * The bounds a user-token market must be inside to be listed (and that the form holds a creator to). The same numbers as the keeper's USER_LIMITS and
@@ -157,6 +157,7 @@ export function validateLaunch(i: Partial<LaunchInputs>, cfg: Pick<LauncherCfg, 
     // outside these the keeper does not serve the market: nobody would update its price
     if (i.oracleClass === 1) e.push("A user token's market uses the price-only oracle");
     if (i.maxMoveBps !== undefined && i.maxMoveBps > USER_LIMITS.maxMoveBps) e.push(`Max price move must be at most ${Number(USER_LIMITS.maxMoveBps) / 100}% per update for this token`);
+    if (i.maxMoveBps !== undefined && i.maxMoveBps > 0n && i.maxMoveBps < USER_LIMITS.minMoveBps) e.push(`Max price move must be at least ${Number(USER_LIMITS.minMoveBps) / 100}% per update for this token`);
     if (i.maxStaleness !== undefined && i.maxStaleness < USER_LIMITS.staleMin) e.push("Price max age must be at least 127 seconds for this token");
     if (i.imBps !== undefined && i.imBps < USER_LIMITS.imMinBps) e.push(`Initial margin must be at least ${Number(USER_LIMITS.imMinBps) / 100}% for this token`);
     if (i.mmBps !== undefined && i.mmBps < USER_LIMITS.mmMinBps) e.push(`Maintenance margin must be at least ${Number(USER_LIMITS.mmMinBps) / 100}% for this token`);

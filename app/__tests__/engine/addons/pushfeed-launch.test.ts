@@ -69,6 +69,8 @@ describe("plans of a user token's market", () => {
   it("the form refuses what the keeper would not serve, and an open interest cap above the token's", () => {
     expect(validateLaunch(inputs, cfg)).toEqual([]);
     expect(validateLaunch({ ...inputs, maxMoveBps: 101n }, cfg).join()).toMatch(/at most 1% per update/);
+    expect(validateLaunch({ ...inputs, maxMoveBps: 49n }, cfg).join()).toMatch(/at least 0.5% per update/);
+    expect(validateLaunch({ ...inputs, maxMoveBps: 50n }, cfg).join()).not.toMatch(/per update/);
     expect(validateLaunch({ ...inputs, maxStaleness: 315n }, cfg).join()).toMatch(/at least 127 seconds/);
     expect(validateLaunch({ ...inputs, oracleClass: 1 }, cfg).join()).toMatch(/price-only/);
     expect(validateLaunch({ ...inputs, imBps: 999n, mmBps: 500n, maxMoveBps: 50n }, cfg).join()).toMatch(/Initial margin must be at least 10%/);
