@@ -246,9 +246,35 @@ describe("tickets", () => {
   });
   it("lamports a stranger sends to every ticket of the hour neither use nor block one", async () => {
     const cfg = rules({ globalPerHour: 3 });
-    for (let n = 0; n < 3; n++) c.accounts.set(pushfeed.deriveTicket(c.admin.publicKey, c.set, NOW / HOUR, n).toBase58(), { owner: Keypair.generate().publicKey, data: Buffer.alloc(0), lamports: 5 });
+    for (let n = 0; n < 3; n++) c.accounts.set(pushfeed.deriveTicket(c.admin.publicKey, c.set, Math.floor(NOW / HOUR), n).toBase58(), { owner: Keypair.generate().publicKey, data: Buffer.alloc(0), lamports: 5 });
     for (let i = 0; i < 3; i++) expect(await status(one, w.add().mint, cfg)).toBe("created");
     expect(await ask(one, w.add().mint, cfg)).toMatchObject({ status: "limited", retryAfterSec: 3300 });
+  });
+  it("a node that is behind does not show the tickets this server used: no one is sent twice", async () => {
+    const cfg = rules({ globalPerHour: 6 }), many = c.conn.getMultipleAccountsInfo, tried: string[] = [];
+    c.conn.getMultipleAccountsInfo = (async (ks: never[]) => (await many.call(c.conn, ks)).map((a) => (a?.data.length === 1 ? null : a))) as never;
+    const send: Chain["send"] = (...a) => { tried.push(a[1].instructions.find((ix) => ix.data.readUInt32LE(0) === 9)!.keys[0]!.pubkey.toBase58()); return c.send(...a); };
+    for (let i = 0; i < 6; i++) expect(await status(one, w.add().mint, cfg, { send })).toBe("created");
+    expect(new Set(tried).size).toBe(6);
+    expect(tried).toHaveLength(6);
+  });
+  it("a node that shows the tickets but not yet the wakes: this server counts its own", async () => {
+    const [a, b, d] = await asleep(3), cfg = rules({ maxFeeds: 2 }), many = c.conn.getMultipleAccountsInfo;
+    t += HOUR;
+    const tickets = new Set(Array.from({ length: cfg.globalPerHour }, (_, n) => pushfeed.deriveTicket(c.admin.publicKey, c.set, Math.floor(t / HOUR), n).toBase58()));
+    c.conn.getMultipleAccountsInfo = (async (ks: { toBase58(): string }[]) => (await many.call(c.conn, ks as never)).map((x, i) => (x?.data.length === 1 && !tickets.has(ks[i]!.toBase58()) ? null : x))) as never;
+    expect(await status(one, a!, cfg)).toBe("woken");
+    expect(await status(one, b!, cfg)).toBe("woken");
+    expect(await status(one, d!, cfg)).toBe("unavailable");
+  });
+  it("a start with an unknown end can be tried again in the next hour, also when it has the last place", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const cfg = rules({ maxFeeds: 1 }), { mint } = w.add();
+    t += 54 * 60_000; c.fail = new Error("timeout"); // 12:59
+    expect(await status(one, mint, cfg)).toBe("unavailable");
+    c.fail = null; t += 2 * 60_000;
+    expect(await status(one, w.add().mint, cfg)).toBe("unavailable"); // it may still land: nobody else gets the place
+    expect(await status(one, mint, cfg)).toBe("created");
   });
   it("a rejected start gives its ticket back; one with an unknown end keeps it", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
