@@ -20,6 +20,7 @@ export default defineConfig({
     navigationTimeout: 120_000,
     screenshot: "on",
     trace: "retain-on-failure",
-    launchOptions: process.env.LEAN_E2E_CHROMIUM ? { executablePath: process.env.LEAN_E2E_CHROMIUM } : {},
+    // LEAN_E2E_HOSTMAP=1: resolve devnet.percolator.trade to 127.0.0.1 (a local production build served on :3123 passes /api/rpc's origin check as that host)
+    launchOptions: { ...(process.env.LEAN_E2E_CHROMIUM ? { executablePath: process.env.LEAN_E2E_CHROMIUM } : {}), ...(process.env.LEAN_E2E_HOSTMAP ? { args: ["--host-resolver-rules=MAP devnet.percolator.trade 127.0.0.1"] } : {}) },
   },
 });

@@ -20,6 +20,7 @@ import { stageLine } from "@/lib/engine/addons/views/enable";
 import type { EnginePosition } from "@/lib/engine/types";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
 import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, LIQ_PRICE_HEADER, LIQ_PRICE_HINT, POSITION_HEALTH_HEADER, POSITION_HEALTH_HINT, healthFigures, hiddenRiskText, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
+import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
@@ -31,7 +32,8 @@ export const STATUS_TEXT: Record<MarketGroup, string> = { live: "Trading", pendi
 export function statusOf(it: MarketItem): { group: MarketGroup; text: string } {
   const group = marketGroup(it);
   if (group === "pending" && it.trading) return { group, text: "Setting up" };
-  if (group === "live" && (it.halted || openBlockLine(it))) return { group, text: "Closes only" };
+  // a market with no live price is "Paused" (the same word as the Markets filter); "Closes only" is for a market the operator halted, or a user token's that opening is paused on
+  if (group === "live" && (it.halted || openBlockLine(it))) return { group, text: it.halted && isMarketStale(it) ? "Paused" : "Closes only" };
   return { group, text: STATUS_TEXT[group] };
 }
 

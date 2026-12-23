@@ -29,10 +29,11 @@ const parseBps = (t: string): bigint | null => { const v = parseUnits(t, 2); ret
 /** the four steps between picking a token and having a price; never a bare spinner: a failure says why and offers Retry */
 const FeedSteps: FC<{ s: UserFeedState; onRetry: () => void }> = ({ s, onRetry }) => {
   if (s.phase === "refused") return <ul data-testid="launcher-token-refused" role="alert" className="mt-2 text-[13px]">{s.reasons.map((r) => <li key={r}>{r}</li>)}</ul>;
-  const at = s.phase === "checking" ? 0 : s.phase === "creating" || (s.phase === "failed" && !s.read) ? (s.info ? 1 : 0) : s.phase === "live" ? 3 : 2;
+  const at = s.phase === "checking" ? 0 : s.phase === "creating" || (s.phase === "failed" && !s.read) ? (s.info ? 1 : 0) : s.phase === "live" || s.phase === "catching-up" ? 3 : 2;
   const live = s.phase === "live" && s.read && s.info;
   const steps = ["Checking the token", "Creating its price feed", `Waiting for the first price (${s.read?.reported ?? 0} of ${PUSHERS} price sources have reported, needs ${QUORUM})`,
-    live ? `Price is live: ${perUnit(s.read!.price, s.info!.symbol, s.info!.unitExp)}` : "Price is live"];
+    s.phase === "catching-up" && s.catchUp && s.read && s.info ? `The price is catching up with the market: ${perUnit(s.read.price, s.info.symbol, s.info.unitExp)} now, about ${perUnit(s.catchUp.market, s.info.symbol, s.info.unitExp)} on the market. It moves at most 10% a minute, so about ${s.catchUp.minutes} more minute${s.catchUp.minutes === 1 ? "" : "s"}` :
+      live ? `Price is live: ${perUnit(s.read!.price, s.info!.symbol, s.info!.unitExp)}` : "Price is live"];
   return (
     <div data-testid="launcher-token-steps" data-phase={s.phase} className="mt-2 text-[13px]">
       <ol>{steps.map((t, i) => <li key={i} data-step={i} data-state={i < at || live ? "done" : i === at ? "now" : "todo"} className={i <= at ? "" : "text-[var(--text-muted)]"}>{i < at || live ? "✓ " : i === at ? "• " : ""}{t}</li>)}</ol>
@@ -72,7 +73,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
     tradeFeeBps: parseBps(form.fee) ?? undefined, maxMoveBps: parseBps(form.move) ?? undefined, maxOi: maxOiFromNotional(parseUnits(form.oi, 6), parseUnits(priceText, 6)), // the field is USDC notional; Core wants base units at the starting price
     maxStaleness: /^\d+$/.test(form.age) ? (BigInt(form.age) * 5n) / 2n : 0n, minMm: parseUnits(form.minMm, 6) ?? undefined, // max age: about 2.5 slots per second
   };
-  const problems = !L.cfg ? ["Loading the launcher…"] : token && token.phase !== "live" ? ["Waiting for the token's price."] : validateLaunch(inputs, L.cfg, L.gate ?? null);
+  const problems = !L.cfg ? ["Loading the launcher…"] : token && token.phase !== "live" ? [token.phase === "catching-up" ? "Waiting for the price to catch up with the market: a market started now would start on an old price." : "Waiting for the token's price."] : validateLaunch(inputs, L.cfg, L.gate ?? null);
   const mustTick = !!info && needsMintCheck(info.flags);
   const split = L.cfg ? feeSplit(L.cfg) : null;
   const ready = problems.length === 0 && !!wallet.publicKey && !L.busy && !L.unsettled && (!mustTick || ticked);

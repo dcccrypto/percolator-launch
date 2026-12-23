@@ -1,0 +1,64 @@
+/**
+ * GET /api/lean/snapshot -> the Lean app's first reads, recorded (lib/engine/snapshot.ts). Lean builds only.
+ * Public, no parameters. The CDN keeps an answer for 6 s and serves a stale one for 20 s more while a new one is built, so any number of visitors cost
+ * about one set of RPC calls per 6 s instead of ~6 calls each. One build at a time per instance; a failed build is never cached (503, the page falls back
+ * to its own reads).
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/engine/config";
+import { buildSnapshot } from "@/lib/engine/snapshot-build";
+import type { Snapshot } from "@/lib/engine/snapshot";
+import { getServerConnection } from "@/lib/server-rpc";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 20;
+
+let inflight: Promise<Snapshot> | null = null;
+let last: { at: number; snap: Snapshot } | null = null;
+const MEMO_MS = 3_000; // the same instance answering twice within 3 s builds once
+
+// The manifest comes from the build's own config, never from a request-supplied host: inline JSON first, then the configured URL. A relative URL
+// (the usual "/lean-deployment.json") is resolved against the request origin only when that host is one of ours, else against this deployment's own URL.
+const OWN_HOST = /^(devnet\.percolator\.trade|localhost(:\d+)?|127\.0\.0\.1(:\d+)?)$/;
+export function manifestSource(reqOrigin: string, env: { inline?: string; url?: string; vercelUrl?: string; ownHosts?: string[] }): { inline: string } | { url: string } | null {
+  if (env.inline) return { inline: env.inline };
+  if (!env.url) return null;
+  let abs: URL;
+  try {
+    abs = new URL(env.url);
+  } catch {
+    let base: URL | null = null;
+    try { const o = new URL(reqOrigin); if (OWN_HOST.test(o.host) || (env.ownHosts ?? []).includes(o.host)) base = o; } catch { /* ignore */ }
+    if (!base && env.vercelUrl) base = new URL(`https://${env.vercelUrl}`);
+    if (!base) return null;
+    abs = new URL(env.url, base);
+  }
+  return { url: abs.toString() };
+}
+
+async function manifestOf(origin: string): Promise<unknown> {
+  const src = manifestSource(origin, { inline: leanDeploymentInline(), url: leanDeploymentUrl(), vercelUrl: process.env.VERCEL_URL, ownHosts: [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL].filter((h): h is string => !!h) });
+  if (!src) throw new Error("no manifest source");
+  if ("inline" in src) return JSON.parse(src.inline);
+  const r = await fetch(src.url, { cache: "no-store" });
+  if (!r.ok) throw new Error(`manifest HTTP ${r.status}`);
+  return r.json();
+}
+
+export async function GET(req: NextRequest): Promise<NextResponse> {
+  if (!isLeanEngine()) return NextResponse.json({ error: "not a Lean build" }, { status: 404 });
+  const now = Date.now();
+  try {
+    if (last && now - last.at < MEMO_MS) return reply(last.snap);
+    inflight ??= (async () => {
+      return buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin) });
+    })().finally(() => { inflight = null; });
+    const snap = await inflight;
+    last = { at: Date.now(), snap };
+    return reply(snap);
+  } catch {
+    return NextResponse.json({ error: "snapshot unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
+}
+
+const reply = (snap: Snapshot) => NextResponse.json(snap, { headers: { "Cache-Control": "public, s-maxage=6, stale-while-revalidate=20" } });

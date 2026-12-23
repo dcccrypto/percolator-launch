@@ -53,7 +53,7 @@ export const USER_LAUNCH = { imBps: 2000n, mmBps: 1000n, liqFeeBps: 50n, tradeFe
  * checkUserMarket (percolator-oracle-keeper src/lean/user-market.ts): change them there first. `markGapBps` = how far the mark may be from its feed.
  */
 export const USER_LIMITS = {
-  minFeedAge: 50n, maxFeedAge: 150n, minConfBps: 50n, maxConfBps: 200n, minMoveBps: 1n, maxMoveBps: 100n, imMinBps: 1_000n, mmMinBps: 500n,
+  minFeedAge: 50n, maxFeedAge: 150n, minConfBps: 50n, maxConfBps: 200n, minMoveBps: 50n, maxMoveBps: 100n, imMinBps: 1_000n, mmMinBps: 500n,
   staleMin: 316n, staleMax: 1_500n, alphaMin: 5_000n, alphaMax: 10_000n, markGapBps: 1_000n,
 } as const;
 /** the adapter's own smoothing for a user token: it has no verification behind it, so the mark moves half way per update and a spike is held within 5% */
