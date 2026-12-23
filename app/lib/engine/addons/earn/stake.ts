@@ -9,6 +9,7 @@ import { discoverModuleInsReceipts, parseMarket, parseInsPool, companions, type 
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
 import { rentFor } from "../../rent";
+import { isPortfolioRules } from "../../core-rules";
 const S = companions.stake;
 const { STAKE_RECEIPT_SIZE, STAKE_DEAD_SHARES } = S;
 type StakeCfg = companions.stake.StakeCfg;
@@ -82,7 +83,17 @@ export async function planUnstake(ctx: AddonsContext, a: { symbol: string; owner
   const m = stakeMarket(ctx, a.symbol), cfg = await stakeCfgFor(ctx, m), r = await need(ctx, m, a.owner, a.receipt);
   const burn = a.shares ?? r.data.pendingWithdrawShares;
   if (burn <= 0n) throw new Error("no queued unstake: request one first");
-  return { label: `unstake from ${a.symbol}`, signers: [], instructions: [S.unstake(cfg, { market: m.market, receipt: r.address, owner: a.owner, destToken: getAssociatedTokenAddressSync(cfg.v.mint, a.owner), burnShares: burn })] };
+  const minPayout = isPortfolioRules() ? await minUnstakePayout(ctx, m, r.data, burn) : undefined;
+  return { label: `unstake from ${a.symbol}`, signers: [], instructions: [S.unstake(cfg, { market: m.market, receipt: r.address, owner: a.owner, destToken: getAssociatedTokenAddressSync(cfg.v.mint, a.owner), burnShares: burn, ...(minPayout ? { minPayout } : {}) })] };
+}
+/** the least this unstake may pay: what the pool would pay now less STAKE_SLIPPAGE_BPS. undefined when the shares are worth nothing (no floor to ask for) */
+async function minUnstakePayout(ctx: AddonsContext, m: StakeMarket, receipt: ModuleInsReceipt, burn: bigint): Promise<bigint | undefined> {
+  const [pi, mi] = await Promise.all([ctx.conn.getAccountInfo(m.pool, "confirmed"), ctx.conn.getAccountInfo(m.market, "confirmed")]);
+  if (!pi || !mi) throw new Error("buffer pool or market not found");
+  const pool = parseInsPool(Buffer.from(pi.data)), mkt = parseMarket(Buffer.from(mi.data));
+  const payout = S.insQueuedWithdrawPayout(pool, receipt, burn, mkt.buffer).payout;
+  const floor = (payout * (10_000n - STAKE_SLIPPAGE_BPS)) / 10_000n;
+  return floor > 0n ? floor : undefined;
 }
 export async function planCancelUnstake(ctx: AddonsContext, a: { symbol: string; owner: PublicKey; receipt?: PublicKey }): Promise<EnginePlan> {
   const m = stakeMarket(ctx, a.symbol), cfg = await stakeCfgFor(ctx, m), r = await need(ctx, m, a.owner, a.receipt);

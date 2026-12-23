@@ -236,3 +236,20 @@ describe("Earn panel", () => {
     expect(screen.getByTestId("earn-status")).toHaveAttribute("data-kind", "error");
   });
 });
+
+describe("core rules: an open exit batch closes Earn deposits (portfolio-v1)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const queued = (w: Earn) => { w.chain.accts.get(w.receipt.toBase58())!.data.writeBigUInt64LE(5n, 88); return w; };
+  it("leg-v1 is unchanged: a queued exit on the shared receipt does not close deposits", async () => {
+    const w = queued(world());
+    expect((await readTranches(mkCtx(w), user))[0].view!.deposit.open).toBe(true);
+  });
+  it("portfolio-v1: the card is closed with the reason, and a view from before the batch opened sends nothing", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
+    const w = world(), stale = await view(w), sent: never[] = [];
+    queued(w);
+    expect((await readTranches(mkCtx(w), user))[0].view!.deposit).toEqual({ open: false, reason: "Deposits reopen when the current exit batch closes" });
+    await expect(earnDepositFlow(deps(mkCtx(w), sent), stale, { cls: EarnClass.senior, amount: 100_000n })).rejects.toThrow(/exit batch closes/);
+    expect(sent).toHaveLength(0);
+  });
+});

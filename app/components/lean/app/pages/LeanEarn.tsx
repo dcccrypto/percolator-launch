@@ -18,6 +18,7 @@ import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { useOrderedMarkets } from "../shared";
 import { ActionStatus, ConnectPrompt, DeploymentGate, Notice, PageShell, Panel, Stat, StatGrid, inputCls, price, shortKey, usd } from "../ui";
+import { vaultDepositBlocked, VAULT_DEPOSIT_QUEUED } from "@/lib/engine/core-rules";
 
 const STATE_TEXT = { "not-passed": "security review not passed", "passed-with-notes": "reviewed, fixes pending recheck", "beta-accepted": "reviewed, not a plain pass, accepted for the beta", passed: "security review passed", "no-custom-program": "no program of ours" } as const;
 
@@ -53,6 +54,7 @@ const LpVault: FC = () => {
   const amount = parseUnits(text, dec);
   const busy = a.actions.busy !== null || marketsBusy;
   const r = v?.receipt ?? null;
+  const depositBlocked = vaultDepositBlocked(r?.pendingWithdrawShares);
   if (!v) return null;
   return (
     <Section id="vault" title="Liquidity vault" risk={<>
@@ -68,10 +70,11 @@ const LpVault: FC = () => {
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
             <input data-testid="lean-lp-input" aria-label="Amount to deposit (USDC)" className={`${inputCls} max-w-[180px]`} inputMode="decimal" placeholder="USDC" value={text} onChange={(e) => setText(e.target.value)} />
-            <Button data-testid="lean-lp-deposit" variant="glow" size="sm" disabled={busy || !amount || amount <= 0n} onClick={() => amount && void a.actions.vaultDeposit(amount).then(() => setText(""))}>Deposit</Button>
+            <Button data-testid="lean-lp-deposit" variant="glow" size="sm" disabled={busy || depositBlocked || !amount || amount <= 0n} onClick={() => amount && void a.actions.vaultDeposit(amount).then(() => setText(""))}>Deposit</Button>
             <Button data-testid="lean-lp-request" size="sm" disabled={busy || !r || r.shares === 0n || r.pendingWithdrawShares > 0n} onClick={() => void a.actions.vaultRequestWithdraw()}>Request withdrawal</Button>
             <Button data-testid="lean-lp-withdraw" size="sm" disabled={busy || !r || r.pendingWithdrawShares === 0n} onClick={() => void a.actions.vaultWithdraw()}>Withdraw</Button>
           </div>
+          {depositBlocked && <p data-testid="lean-lp-blocked" className="mt-2 text-[12px] text-[var(--warning)]">{VAULT_DEPOSIT_QUEUED}</p>}
           <p data-testid="lean-earn-vault-request-note" className="text-[12px] text-[var(--text-muted)]">A withdrawal request you leave open does not expire: you can complete it any time after the wait.</p>
           <ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-earn-vault-status" />
         </div>

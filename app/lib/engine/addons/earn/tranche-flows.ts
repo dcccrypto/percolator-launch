@@ -13,9 +13,10 @@ import { runPlan } from "../context";
 import { readTrancheView, readUserEarn } from "@percolator/lean";
 import {
   EarnClass, earnCtx, earnPins, earnProgram, asPlan, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planClaimSettled, planCloseBatch, slotsToText,
-  type TicketRow, type TrancheView,
+  gateDeposits, type TicketRow, type TrancheView,
 } from "./tranche";
 import { rentFor } from "../../rent";
+import { isPortfolioRules } from "../../core-rules";
 
 /** The screen's numbers are up to a minute old; what decides a time-dependent press (window, unlock, close) is read again right before it. */
 const fresh = (d: AddonFlowDeps, v: TrancheView) => readTrancheView(d.ctx.conn, earnProgram(d.ctx), v.address, earnPins(d.ctx));
@@ -32,6 +33,7 @@ const priceOf = (v: TrancheView, cls: number) => (cls === EarnClass.senior ? v.s
 export async function earnDepositFlow(d: AddonFlowDeps, v: TrancheView, a: { cls: number; amount: bigint; slippageBps?: bigint }) {
   if (a.amount <= 0n) throw new Error("The amount must be more than 0.");
   if (!v.deposit.open) throw new Error(v.deposit.reason ?? "Deposits are closed.");
+  if (isPortfolioRules()) { const now = gateDeposits(await fresh(d, v)); if (!now.deposit.open) throw new Error(now.deposit.reason ?? "Deposits are closed."); }
   const user = d.wallet.publicKey, qAta = getAssociatedTokenAddressSync(d.ctx.lean.deployment.quoteMint, user);
   const bal = await getAccount(d.ctx.conn, qAta, "confirmed").then((x) => x.amount, () => 0n);
   if (bal < a.amount) throw new Error("You do not have enough USDC for this deposit.");

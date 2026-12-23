@@ -24,6 +24,8 @@ export interface LegHealth {
   liqDistanceBps: bigint | null;
   liqDistanceTogetherBps: bigint | null;
   status: LegStatus;
+  /** portfolio-v1 only: what `equity` / `maintenance` measure: the whole account against the total margin, or this position against HALF its margin */
+  basis?: "account" | "half";
   /** why `status` is unknown (a market is not loaded, resolved, the leg is dead): plain text */
   unknownReason?: string;
 }

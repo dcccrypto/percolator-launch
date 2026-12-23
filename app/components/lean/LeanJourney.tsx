@@ -21,6 +21,7 @@ import { AddonsSection, LimitsSection, hasLimits } from "@/components/lean/addon
 import { pointerState, POINTER_TEXT } from "@/lib/engine/addons/views/market-order";
 import { LeanHistory } from "@/components/lean/HistoryPanel";
 import { isMarketPaused, PAUSED_HINT, PAUSED_LABEL } from "@/lib/engine/market-paused";
+import { vaultDepositBlocked, VAULT_DEPOSIT_QUEUED } from "@/lib/engine/core-rules";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -182,10 +183,11 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
               </dl>
               <div className="mt-3 flex flex-wrap gap-2">
                 <input data-testid="lean-lp-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="USDC" value={lpText} onChange={(e) => setLpText(e.target.value)} />
-                <button data-testid="lean-lp-deposit" className={btn} disabled={busy || !lp || lp <= 0n} onClick={() => lp && act.vaultDeposit(lp).then(() => setLpText(""))}>Deposit</button>
+                <button data-testid="lean-lp-deposit" className={btn} disabled={busy || vaultDepositBlocked(data.vault.receipt?.pendingWithdrawShares) || !lp || lp <= 0n} onClick={() => lp && act.vaultDeposit(lp).then(() => setLpText(""))}>Deposit</button>
                 <button data-testid="lean-lp-request" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.shares === 0n || data.vault.receipt.pendingWithdrawShares > 0n} onClick={() => act.vaultRequestWithdraw()}>Request withdrawal</button>
                 <button data-testid="lean-lp-withdraw" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.pendingWithdrawShares === 0n} onClick={() => act.vaultWithdraw()}>Withdraw</button>
               </div>
+              {vaultDepositBlocked(data.vault.receipt?.pendingWithdrawShares) && <p data-testid="lean-lp-blocked" className="mt-2 text-[12px] text-[var(--warning)]">{VAULT_DEPOSIT_QUEUED}</p>}
               <p className="mt-2 text-[12px] text-[var(--text-muted)]">Withdrawals are queued first and can be completed after about {Math.max(1, Math.ceil(Number(data.vault.withdrawDelaySlots) * 0.4 / 60))} min. A withdrawal request you leave open does not expire: you can complete it any time after the wait.</p>
             </section>
           )}

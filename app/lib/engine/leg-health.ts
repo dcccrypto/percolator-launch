@@ -21,6 +21,11 @@
  * (the exact-integer boundary of that rule, found by search on the SDK's own predicate), (c) the account figure, (d) the "one leg at risk while the account
  * looks fine" test, (e) an order projection for the preview. `__tests__/engine/leg-health.test.ts` checks it against bytes dumped from the real program.
  *
+ * PORTFOLIO-V1 (upgraded Core, `coreRules` below; source percolator-lean Percolator/Core/Impl/LiquidateDsl.lean and Core/Kernels.lean
+ * creditedLegPnl / sumPortfolioEqLoop / hasUnderMmLegLoop): after the same refreshes, a leg is liquidatable iff it is bankrupt, or
+ *   (portEq < totMm || tgtEq < tgtMm/2) && (tgtEq < tgtMm || no open leg is under its own margin)
+ * with tgtEq = free + the leg's locked + posPnl, portEq = free + Σ(locked + posPnl of live-market legs), totMm = Σ cachedMm.
+ *
  * POOLS ARE TAKEN AS THEY ARE. A winner's gain is paid into free capital only if the market's realizedPool covers all unpaid winners (realizedPool >= totalPosPnl,
  * Kernels.lean realizeWinnerPnl). The pool is filled when the OTHER side's losses are settled, and the program does not make anyone settle them before it accepts
  * a Liquidate. So a price scenario is evaluated with the pools as they are now: "if nobody settles the counterparties first". That is the worst case and what
@@ -35,6 +40,7 @@ import {
   clonePfl, cloneMkt, evaluateLeg, simSettleLeg, simSyncLegMargins, unsettledPnl,
   type LegEval, type LegState, type MktState, type PflState,
 } from "@percolator/lean";
+import { coreRules, type CoreRules } from "./core-rules";
 import type { AccountFigure, LegHealth, LegStatus, PortfolioHealth } from "./leg-health-types";
 
 /** A leg counts as "near" liquidation when its liquidation price is within this many bps of the mark (10%). */
@@ -46,6 +52,8 @@ export interface HealthInput {
   markets: ReadonlyMap<string, MktState>;
   /** any slot at or after every market's lastOracleSlot; only used to stamp refreshes (staleness is neutralised, see `fresh`) */
   curSlot: bigint;
+  /** which liquidation rule; default: what this build is configured for (NEXT_PUBLIC_LEAN_CORE_RULES) */
+  rules?: CoreRules;
 }
 
 export type { LegStatus, LegHealth, AccountFigure, PortfolioHealth } from "./leg-health-types";
@@ -92,6 +100,41 @@ function liquidatableIn(e: LegEval): boolean {
   return e.liq.liquidatable || e.liq.settle.shortfall > 0n || (!e.refreshOk && !e.liq.ok && e.liq.err === "insufficientMargin");
 }
 
+/** the numbers the portfolio-v1 rule compares, after the refreshes the Liquidate transaction runs */
+interface PortfolioView { bankrupt: boolean; portEq: bigint; totMm: bigint; tgtEq: bigint; tgtMm: bigint; sick: boolean }
+
+/** replays the SDK's refresh order (e.siblings) and the target's own settle on clones, then sums as the program does */
+function portfolioView(input: HealthInput, legIndex: number, e: LegEval, markets: ReadonlyMap<string, MktState>): PortfolioView {
+  const p = clonePfl(input.portfolio);
+  const mk = new Map<string, MktState>();
+  for (const [k, m] of markets) mk.set(k, cloneMkt(m));
+  const legAt = (i: number) => p.legs.find((l) => l.index === i)!;
+  for (const s of e.siblings) {
+    const l = legAt(s.legIndex);
+    if (s.kind === "probe") { l.bankruptMark = 1; continue; }
+    simSettleLeg(mk.get(s.market)!, p, l, input.curSlot, false);
+    l.bankruptMark = 0;
+  }
+  const target = legAt(legIndex);
+  const bankrupt = simSettleLeg(mk.get(target.market)!, p, target, input.curSlot, true).shortfall > 0n;
+  target.bankruptMark = 0;
+  // gains count only while their market is live
+  const credited = (l: LegState) => (mk.get(l.market)?.status === STATUS.ACTIVE ? l.posPnl : 0n);
+  let portEq = p.capital, totMm = 0n, sick = false;
+  for (const l of p.legs) {
+    if (l.side === SIDE.FLAT) { if (l.posPnl > 0n) portEq += credited(l); continue; }
+    totMm += l.cachedMm;
+    if (l.bankruptMark !== 0) { if (l.cachedMm > 0n) sick = true; continue; }
+    portEq += l.lockedMm + credited(l);
+    if (p.capital + l.lockedMm + credited(l) < l.cachedMm) sick = true;
+  }
+  return { bankrupt, portEq, totMm, tgtEq: p.capital + target.lockedMm + target.posPnl, tgtMm: target.cachedMm, sick };
+}
+
+const accountShort = (v: PortfolioView) => v.portEq < v.totMm;
+const underHalf = (v: PortfolioView) => v.tgtEq < v.tgtMm / 2n;
+const portfolioLiquidatable = (v: PortfolioView) => v.bankrupt || ((accountShort(v) || underHalf(v)) && (v.tgtEq < v.tgtMm || !v.sick));
+
 /**
  * The boundary price of the rule for one leg: the highest price at which a long is liquidatable / the lowest at which a short is.
  * Integer-exact on the SDK's predicate (monotone in the price for one leg), found by bisection over [1, MAX_PRICE].
@@ -103,10 +146,23 @@ export function liquidationPrice(input: HealthInput, legIndex: number, opts: { t
   const target = input.markets.get(keyOfLeg(leg));
   if (!target || target.markPrice <= 0n) return null;
   const long = leg.side === SIDE.LONG;
-  const at = (p: bigint): boolean => {
-    return liquidatableIn(evaluate(input, legIndex, scenarioMove(input.markets, leg.market, p, !!opts.together)));
+  const rules = input.rules ?? coreRules();
+  const scenario = (p: bigint) => scenarioMove(input.markets, leg.market, p, !!opts.together, rules);
+  if (rules === "leg-v1") return boundary(long, (p) => liquidatableIn(evaluate(input, legIndex, scenario(p))));
+  const view = (p: bigint) => {
+    const markets = fresh(input.markets, input.curSlot, scenario(p));
+    return portfolioView(input, legIndex, evaluateLeg(input.portfolio, legIndex, markets, input.curSlot), markets);
   };
-  // long: liquidatable for p <= p*; short: for p >= p*. Reject "never" first.
+  // The portfolio rule need not be monotone in the price ("another position is under its margin" can switch it off again),
+  // so take the two monotone boundaries and report the one nearest the mark at which the whole rule holds.
+  const main = boundary(long, (p) => { const v = view(p); return v.bankrupt || underHalf(v) || (accountShort(v) && v.tgtEq < v.tgtMm); });
+  const acct = boundary(long, (p) => { const v = view(p); return v.bankrupt || accountShort(v); });
+  const found = [main, acct !== null && portfolioLiquidatable(view(acct)) ? acct : null].filter((x): x is bigint => x !== null);
+  return found.reduce<bigint | null>((a, b) => (a === null || (long ? b > a : b < a) ? b : a), null);
+}
+
+/** the edge of a predicate that is true on the losing side of one price: the highest true price for a long, the lowest for a short */
+function boundary(long: boolean, at: (p: bigint) => boolean): bigint | null {
   if (long ? !at(1n) : !at(MAX_PRICE)) return null;
   let lo = 1n, hi = MAX_PRICE; // long: invariant at(lo) true, find the largest true; short: invariant at(hi) true, find the smallest true
   if (long) {
@@ -152,9 +208,22 @@ export function legHealth(input: HealthInput, legIndex: number, opts: { prices?:
   const e = evaluate(input, legIndex);
   if (e.blocked) return unknown(e.blocked);
   if (e.liq.err === "adlHaircutActive") return unknown("the other side of this market has no open interest left, so this position is cleared by the market, not liquidated");
-  const liquidatable = liquidatableIn(e);
-  const bankrupt = e.liq.settle.shortfall > 0n || (!e.refreshOk && liquidatable);
-  const equity = bankrupt ? 0n : e.liq.eq, maintenance = e.liq.mm || leg.cachedMm;
+  let liquidatable: boolean, bankrupt: boolean, equity: bigint, maintenance: bigint;
+  let basis: LegHealth["basis"];
+  if ((input.rules ?? coreRules()) === "leg-v1") {
+    liquidatable = liquidatableIn(e);
+    bankrupt = e.liq.settle.shortfall > 0n || (!e.refreshOk && liquidatable);
+    equity = bankrupt ? 0n : e.liq.eq; maintenance = e.liq.mm || leg.cachedMm;
+  } else {
+    const v = portfolioView(input, legIndex, e, fresh(input.markets, input.curSlot));
+    liquidatable = portfolioLiquidatable(v);
+    bankrupt = v.bankrupt;
+    // show the test that bites: the account total, or this position against half its own margin
+    const account = !bankrupt && (liquidatable ? !underHalf(v) : !accountShort(v) && v.portEq - v.totMm < v.tgtEq - v.tgtMm / 2n);
+    basis = bankrupt ? undefined : account ? "account" : "half";
+    equity = bankrupt ? 0n : account ? v.portEq : v.tgtEq;
+    maintenance = bankrupt ? v.tgtMm : account ? v.totMm : v.tgtMm / 2n;
+  }
   const long = leg.side === SIDE.LONG;
   const prices = opts.prices !== false;
   const liqPrice = prices ? liquidationPrice(input, legIndex) : null;
@@ -163,7 +232,7 @@ export function legHealth(input: HealthInput, legIndex: number, opts: { prices?:
   const liqDistanceTogetherBps = liquidatable ? 0n : distanceBps(m.markPrice, liqPriceTogether, long);
   const closest = [liqDistanceBps, liqDistanceTogetherBps].filter((x): x is bigint => x !== null).reduce<bigint | null>((a, b) => (a === null || b < a ? b : a), null);
   const status: LegStatus = liquidatable ? "liquidatable" : closest !== null && closest <= NEAR_LIQUIDATION_BPS ? "near" : "ok";
-  return { ...base, equity, maintenance, surplus: equity - maintenance, liquidatable, bankrupt, liqPrice, liqPriceTogether, liqDistanceBps, liqDistanceTogetherBps, status };
+  return { ...base, equity, maintenance, surplus: equity - maintenance, liquidatable, bankrupt, liqPrice, liqPriceTogether, liqDistanceBps, liqDistanceTogetherBps, status, ...(basis ? { basis } : {}) };
 }
 
 /** The account figure after the markets moved by `move` (same K rule as the program; maintenance recomputed at the new marks). */
@@ -178,11 +247,12 @@ export function accountFigureAt(input: HealthInput, move: (key: string, m: MktSt
  * The price a scenario puts every market at: the target at `price`; the others unchanged (alone) or, together, at mark * price / targetMark ROUNDED DOWN
  * (clamped to 1..MAX_PRICE). The rounding is this app's definition of "together", not a program rule; the golden harness uses the same definition.
  */
-export function scenarioMove(markets: ReadonlyMap<string, MktState>, target: string, price: bigint, together: boolean) {
+export function scenarioMove(markets: ReadonlyMap<string, MktState>, target: string, price: bigint, together: boolean, rules: CoreRules = "leg-v1") {
   const t = markets.get(target)!;
   return (key: string, m: MktState): bigint | null => {
     if (key === target) return price;
-    if (!together) return null;
+    // portfolio-v1: a market that is not active takes no more prices, so it stays put
+    if (!together || (rules === "portfolio-v1" && m.status !== STATUS.ACTIVE)) return null;
     const q = mulDiv(m.markPrice, price, t.markPrice);
     return q < 1n ? 1n : q > MAX_PRICE ? MAX_PRICE : q;
   };
@@ -199,7 +269,7 @@ export function portfolioHealth(input: HealthInput, opts: { prices?: boolean } =
     if (l.liquidatable) return account.looksFine;
     if (l.status !== "near") return false;
     const cases: [bigint | null, bigint | null, boolean][] = [[l.liqPrice, l.liqDistanceBps, false], [l.liqPriceTogether, l.liqDistanceTogetherBps, true]];
-    return cases.some(([price, dist, together]) => price !== null && dist !== null && dist <= NEAR_LIQUIDATION_BPS && accountFigureAt(input, scenarioMove(input.markets, l.market, price, together)).looksFine);
+    return cases.some(([price, dist, together]) => price !== null && dist !== null && dist <= NEAR_LIQUIDATION_BPS && accountFigureAt(input, scenarioMove(input.markets, l.market, price, together, input.rules ?? coreRules())).looksFine);
   }).sort((a, b) => rank(a.status) - rank(b.status));
   return { account, legs, hidden };
 }
@@ -277,7 +347,7 @@ export function projectOpen(input: HealthInput, order: OrderProjection, market?:
   simSyncLegMargins(target, p, leg, input.curSlot);
   // the legs of the other side of the pool are not ours: the matcher's portfolio is not modelled
   const markets = new Map<string, MktState>(mk);
-  return { portfolio: p, markets, curSlot: input.curSlot };
+  return { portfolio: p, markets, curSlot: input.curSlot, rules: input.rules };
 }
 
 export interface HedgeCheck {

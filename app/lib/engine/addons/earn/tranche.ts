@@ -12,6 +12,7 @@ import {
 } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
+import { vaultDepositBlocked, EARN_DEPOSIT_QUEUED, type CoreRules } from "../../core-rules";
 
 export { EarnClass, slotsToText };
 export type { TicketRow, TrancheView, UserEarn, TrancheEntry };
@@ -36,11 +37,15 @@ export async function readTranches(ctx: AddonsContext, owner: PublicKey | null):
   const entries = await listTranches(ctx.conn, program, pins);
   return Promise.all(entries.map(async (entry): Promise<TrancheCard> => {
     if (entry.problems.length) return { entry, view: null, user: null };
-    const view = await readTrancheView(ctx.conn, program, entry.address, pins);
+    const view = gateDeposits(await readTrancheView(ctx.conn, program, entry.address, pins));
     const user = owner ? await readUserEarn(ctx.conn, program, view, owner, ctx.lean.deployment.quoteMint) : null;
     return { entry, view, user };
   }));
 }
+
+/** portfolio-v1: an open exit batch leaves a queued exit on the shared vault receipt, and every deposit is then refused */
+export const gateDeposits = <V extends TrancheView>(v: V, rules?: CoreRules): V =>
+  vaultDepositBlocked(v.receipt?.pendingWithdrawShares, rules) ? { ...v, deposit: { open: false, reason: EARN_DEPOSIT_QUEUED } } : v;
 
 export const earnCtx = (ctx: AddonsContext, v: TrancheView): EarnCtx => earnCtxOf(earnProgram(ctx), v, ctx.lean.deployment.quoteMint);
 const asPlan = (label: string, p: EarnPlan): EnginePlan => ({ label, instructions: p.instructions, signers: p.signers });

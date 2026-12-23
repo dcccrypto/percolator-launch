@@ -15,6 +15,7 @@ import {
 import { sharedRead } from "./poll";
 import { prefetchedConnection } from "./addons/views/batch";
 import { portfolioHealth, type HealthInput } from "./leg-health";
+import { isPortfolioRules, vaultDepositBlocked, VAULT_DEPOSIT_QUEUED } from "./core-rules";
 import {
   EngineUnsupportedError,
   type CloseArgs, type EngineAccount, type EngineAdapter, type EngineCapabilities, type EngineInfo, type EngineMarket,
@@ -301,6 +302,7 @@ export class LeanAdapter implements EngineAdapter {
   async planVaultDeposit(a: { owner: PublicKey; sourceToken: PublicKey; amount: bigint; minSharesOut?: bigint }): Promise<EnginePlan> {
     const minSharesOut = a.minSharesOut ?? await this.vaultMinSharesOut(a.amount); // the share-price floor; never an open-ended deposit
     const existing = await this.receiptOf(a.owner);
+    if (vaultDepositBlocked(existing?.data.pendingWithdrawShares)) throw new Error(VAULT_DEPOSIT_QUEUED);
     const fresh = existing ? null : Keypair.generate();
     const receipt = existing ? existing.address : fresh!.publicKey;
     return {
@@ -334,7 +336,9 @@ export class LeanAdapter implements EngineAdapter {
       [p.percolator.toBase58()]: "core", [p.oracleAdapter.toBase58()]: "adapter", [p.rewardModule.toBase58()]: "reward",
       [p.insuranceModule.toBase58()]: "insurance", [p.oracleAmmMatcher.toBase58()]: "matcher", [p.percolatorVault.toBase58()]: "vault",
     };
-    return explainLeanError(kinds, logsOf(e), e).line;
+    const line = explainLeanError(kinds, logsOf(e), e).line;
+    if (isPortfolioRules() && line.includes("withdrawAlreadyPending")) return `${line}. A withdrawal is already queued in the liquidity vault: it has to be completed first (in Earn, wait until the current exit batch closes).`;
+    return line;
   }
 }
 
