@@ -31,7 +31,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => ({
   ...(await orig<typeof import("@/components/lean/app/LeanAppProvider")>()),
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
   useLeanMarkets: () => ({ items: state.items, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null, closePosition: close, trade, lpResults: [], pressCount: 0 }),
-  useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null, account: { address: K(30), capital: 1000n * U, equity: 1000n * U, positions: [] } }),
+  useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null, account: { address: K(30), capital: 1000n * U, lockedMargin: 0n, totalInitialMargin: 0n, equity: 1000n * U, positions: [] } }),
 }));
 vi.mock("@/components/lean/app/shared", async (orig) => {
   const real = await orig<typeof import("@/components/lean/app/shared")>();
