@@ -232,6 +232,29 @@ describe("a failed send", () => {
   });
 });
 
+describe("a listed feed is checked again on every read", () => {
+  it.each<[string, (a: { owner: unknown; data: Buffer }) => void]>([
+    ["is owned by another program", (a) => { a.owner = Keypair.generate().publicKey; }],
+    ["is on another set", (a) => { Keypair.generate().publicKey.toBuffer().copy(a.data, 40); }],
+    ["stores another policy", (a) => { a.data.fill(7, 72, 104); }],
+  ])("and leaves the list when its account %s", async (_n, change) => {
+    const { mint } = w.add();
+    await registerFeed(deps(), mint, "a");
+    t += HOUR; // nothing new in the log from here on: only the known feeds are read
+    expect(await readFeedLog(c.conn, deps().ids, 0, t)).toHaveLength(1);
+    change(c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!);
+    expect(await readFeedLog(c.conn, deps().ids, 0, t)).toEqual([]);
+  });
+  it("a memo that names a real feed with another policy is never listed, older or newer than the real one", async () => {
+    await registerFeed(deps(), w.add().mint, "a");
+    const [real] = feedEventsInMemo(c.sigs[0]!.memo) as FeedEvent[], forged = memoText({ ...real!, s: "SCAM" });
+    c.log(logKey(), forged);
+    c.sigs.unshift({ ...c.sigs[1]!, signature: "older" });
+    resetFeedLog();
+    expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event)).toEqual([real]);
+  });
+});
+
 describe("strangers and heavy users", () => {
   const start = async (n: number, cfg: RuleConfig) => {
     const mints: string[] = [];
