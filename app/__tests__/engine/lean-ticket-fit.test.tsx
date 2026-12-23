@@ -26,14 +26,14 @@ const base: MarketItem = {
   address: addr, label: "M", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: PublicKey.default, limits: null, limitsInput: fixtureLimits,
   riskCfg: PublicKey.default, position: null, nowSlot: 1040n, creator: me, trading: ready, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, asset: "SOL",
 };
-const state: { item: MarketItem; equity: bigint } = { item: base, equity: 0n };
+const state: { item: MarketItem; equity: bigint; legs: { marketId: string }[] } = { item: base, equity: 0n, legs: [] };
 
 vi.mock("next/navigation", () => ({ useParams: () => ({ slab: addr.toBase58() }), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
   useLeanMarkets: () => ({ items: [state.item], busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null, trade: vi.fn(), closePosition: vi.fn() }),
-  useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null, account: state.equity > 0n ? { equity: state.equity, healthState: null } : null }),
+  useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null, account: state.equity > 0n ? { equity: state.equity, healthState: null, positions: state.legs } : null }),
 }));
 vi.mock("@/components/lean/app/shared", async (orig) => {
   const real = await orig<typeof import("@/components/lean/app/shared")>();
@@ -41,7 +41,7 @@ vi.mock("@/components/lean/app/shared", async (orig) => {
   return { ...real, HistoryTable: Stub("stub-history"), LiquidationsTable: Stub("stub-liq"), PositionsTable: Stub("stub-positions"), AccountPanel: Stub("stub-account") };
 });
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
-afterEach(cleanup);
+afterEach(() => { cleanup(); state.legs = []; });
 
 const maxFor = (equity: bigint) => maxOrderQty(fixtureLimits, { buys: true, equity });
 // a collateral that opens clearly less than the market-room default
@@ -92,6 +92,48 @@ describe("/trade ticket for a wallet with collateral", () => {
     state.item = base; state.equity = 0n;
     render(<LeanTrade market={addr.toBase58()} />);
     expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).toBe(defaultOrderSize(fixtureLimits));
+    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
+  });
+  it("the market read still says flat but the account read shows a leg here: it may be a close, so no fit and no hold-back", () => {
+    state.item = base; state.equity = smallEquity; state.legs = [{ marketId: base.label }];
+    render(<LeanTrade market={addr.toBase58()} />);
+    expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).toBe(defaultOrderSize(fixtureLimits));
+    fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: formatUnits(maxFor(smallEquity) * 3n, 6, 6) } });
+    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
+    expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
+  });
+  it("a leg on another market does not turn the fit off", () => {
+    state.item = base; state.equity = smallEquity; state.legs = [{ marketId: "someone-else" }];
+    render(<LeanTrade market={addr.toBase58()} />);
+    expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).not.toBe(defaultOrderSize(fixtureLimits));
+  });
+  it("the wallet read failed (walletUnknown) or the taker already holds a signed position: no fit, no hold-back", () => {
+    for (const patch of [{ walletUnknown: true }, { limitsInput: { ...fixtureLimits, taker: { signed: 3n * U, recSigned: 3n * U } } }]) {
+      state.item = { ...base, ...patch } as MarketItem; state.equity = smallEquity;
+      const { unmount } = render(<LeanTrade market={addr.toBase58()} />);
+      if (process.env.DBG && state.item.limitsInput?.taker) throw new Error("DBG " + (container.textContent ?? "").match(/max ≈[^A-Z]*/)?.[0] + " | " + JSON.stringify((state.item.limitsInput as any)?.taker, (_k, v) => typeof v === "bigint" ? String(v) : v));
+      expect((screen.getByTestId("lean-size-input") as HTMLInputElement).value).toBe(defaultOrderSize(state.item.limitsInput));
+      fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: formatUnits(maxFor(smallEquity) * 1000n, 6, 6) } });
+      expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
+      unmount();
+    }
+  });
+  it("exactly the max is allowed; one unit more is held back; the max follows the side", () => {
+    state.item = base; state.equity = smallEquity;
+    render(<LeanTrade market={addr.toBase58()} />);
+    const input = screen.getByTestId("lean-size-input");
+    const m = maxFor(smallEquity);
+    fireEvent.change(input, { target: { value: formatUnits(m, 6, 6) } });
+    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
+    expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
+    fireEvent.change(input, { target: { value: formatUnits(m + 1n, 6, 6) } });
+    expect(screen.getByTestId("lean-ticket-over-max")).toBeTruthy();
+    // short side: its own max
+    const ms = maxOrderQty(fixtureLimits, { buys: false, equity: smallEquity });
+    fireEvent.click(screen.getByTestId("lean-side-short"));
+    fireEvent.change(input, { target: { value: formatUnits(ms + 1n, 6, 6) } });
+    expect(screen.getByTestId("lean-ticket-over-max")).toBeTruthy();
+    fireEvent.change(input, { target: { value: formatUnits(ms, 6, 6) } });
     expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
   });
 });

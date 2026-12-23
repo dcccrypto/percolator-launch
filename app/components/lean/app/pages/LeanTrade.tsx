@@ -21,6 +21,7 @@ import { checkHedge } from "@/lib/engine/leg-health";
 import { hedgeWarningText } from "@/lib/engine/leg-health-copy";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
+import { foreignMarketLabel } from "@/lib/engine/lean";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBadge, isCreator, fundingText, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
 import { ActionStatus, DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
@@ -35,7 +36,9 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const equity = a.account?.equity ?? 0n;
   const max = useMemo(() => { try { return it.limitsInput && equity > 0n ? maxOrderQty(it.limitsInput, { buys, equity }) : null; } catch { return null; } }, [it.limitsInput, buys, equity]);
   // max is for a FLAT wallet (maxOrderQty), so the fit and the over-max line apply only when the wallet holds nothing here
-  const flat = !it.position && (it.limitsInput?.taker?.signed ?? 0n) === 0n && !it.walletUnknown;
+  // the account read (10 s poll) is consulted too: if it shows a leg here while the market read (30 s) still says flat, the order may be a close, which is never held back
+  const accountLeg = (a.account?.positions ?? []).some((l) => l.marketId === foreignMarketLabel(it.address) || l.marketId === it.label);
+  const flat = !it.position && !accountLeg && (it.limitsInput?.taker?.signed ?? 0n) === 0n && !it.walletUnknown;
   const size = typed ?? (flat ? fitDefaultToWallet(defaultOrderSize(it.limitsInput), max) : defaultOrderSize(it.limitsInput));
   const q = parseUnits(size, 6);
   const overMax = flat && max !== null && max > 0n && q !== null && q > max;
