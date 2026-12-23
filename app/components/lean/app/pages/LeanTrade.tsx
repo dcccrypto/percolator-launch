@@ -21,6 +21,7 @@ import { checkHedge } from "@/lib/engine/leg-health";
 import { hedgeWarningText } from "@/lib/engine/leg-health-copy";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
+import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBadge, isCreator, fundingText, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
 import { ActionStatus, DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
@@ -102,7 +103,8 @@ const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
       <p data-testid="lean-funding-line" className="text-[13px] text-[var(--text)]" title="Longs and shorts pay each other this rate every 8 hours so the price stays near the index. Positive: longs pay shorts.">{fundingLine(it.funding, it.position)}</p>
       {it.funding.kind === "relay" && <p className="mt-1 text-[11px] text-[var(--text-dim)]">{fundingLandedLine(it.funding)}</p>}
       {it.limits && <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5 text-[12px] text-[var(--text-secondary)]">{limitsLines(it.limits, it.markPrice).map((l) => <li key={l}>{l}</li>)}</ul>}
-      {it.smoothed && <p className="mt-3 text-[12px] text-[var(--text-secondary)]">Long-tail class: the mark follows a smoothed price (it moves at most a set step per update) so a short spike cannot liquidate you.</p>}
+      {priceSourceLine(it) && <p data-testid="lean-price-source" className="mt-3 text-[12px] text-[var(--text-secondary)]">{priceSourceLine(it)}</p>}
+      {it.smoothed && <p data-testid="lean-smoothing" className="mt-1 text-[12px] text-[var(--text-secondary)]">{smoothingLine(it) ?? "Long-tail class: the mark follows a smoothed price (it moves at most a set step per update) so a short spike cannot liquidate you."}</p>}
       {it.riskCfgWarning && <div className="mt-3"><Notice tone="warn">{it.riskCfgWarning}</Notice></div>}
       {it.trading && it.trading.stage !== "ready" && <EnableTradingBox item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(x) => void m.enableTrading(x)} />}
       {!it.limits && <p className="mt-3 text-[11px] text-[var(--text-dim)]">{EXIT_WINDOW_TEXT}</p>}
