@@ -34,7 +34,7 @@ export default function LeanMarkets() {
   const loading = !m.items && !m.error && !m.addonsError;
 
   return (
-    <PageShell testid="lean-markets-page" eyebrow="BROWSE" title={<><span className="font-normal">All </span>Markets</>} subtitle="Pick a market to trade long or short, or launch your own. Prices come from Pyth feeds relayed on chain."
+    <PageShell testid="lean-markets-page" eyebrow="BROWSE" title={<><span className="font-normal">All </span>Markets</>} subtitle="Pick a market to trade long or short, or launch your own. Prices come from Pyth, or for other tokens from their pools and Jupiter."
       actions={<ButtonLink href="/create" variant="glow" size="sm">+ Launch market</ButtonLink>}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -62,7 +62,7 @@ export default function LeanMarkets() {
           </div>
         ) : null}
         {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These markets have no live price right now, so new positions are refused (closing still works). Devnet runs the price feed for a limited set of markets; a paused market trades again by itself when a price lands.</p> : null}
-        <p className="text-[11px] text-[var(--text-dim)]">Majors only for now (BTC, SOL, ETH on Pyth). Markets on other assets need the push-price feed, which is not live yet.</p>
+        <p className="text-[11px] text-[var(--text-dim)]">BTC, SOL and ETH are priced by Pyth. Markets on other tokens are made by users: check the mint address, a name alone proves nothing.</p>
       </DeploymentGate>
     </PageShell>
   );

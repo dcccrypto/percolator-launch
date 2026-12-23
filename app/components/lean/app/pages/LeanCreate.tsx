@@ -39,7 +39,7 @@ export default function LeanCreate() {
 
   return (
     <PageShell testid="lean-create-page" eyebrow="LAUNCH" title={<><span className="font-normal">Launch a </span>Market</>}
-      subtitle={LP_DEPOSIT_PAUSED ? "Create a perpetual market on a Pyth price feed and set its rules. Opening it for trading (first liquidity) is paused for now." : "Create a perpetual market on a Pyth price feed, set its rules, then put in the first liquidity to open it for trading."}>
+      subtitle={LP_DEPOSIT_PAUSED ? "Create a perpetual market on any Solana token with enough trading, and set its rules. Opening it for trading (first liquidity) is paused for now." : "Create a perpetual market on any Solana token with enough trading, set its rules, then put in the first liquidity to open it for trading."}>
       <DeploymentGate error={app.error} ready={!!app.adapter && app.addons.loaded}>
         {!available ? (
           <Notice tone="warn" testid="lean-create-unavailable">Market creation is not available on this deployment.</Notice>
@@ -74,12 +74,12 @@ export default function LeanCreate() {
               <Panel title="Fixed and not yours" testid="lean-create-fixed">
                 <ul className="list-disc space-y-2 pl-5 text-[13px] text-[var(--text-secondary)]">
                   <li>Margins, fees, speed limit and fee recipient cannot be changed after launch.</li>
-                  <li>You cannot pause or halt this market. Only the protocol can halt the price relay.</li>
-                  <li>The price relay accepts a price only if its feed updated less than 60 seconds ago. If your price goes stale, anyone can wind your market down.</li>
+                  <li>You cannot pause or halt this market. Only the protocol can halt its price.</li>
+                  <li>A price counts only if its feed updated less than 60 seconds ago. If your price goes stale, anyone can wind your market down.</li>
                 </ul>
               </Panel>
               <Panel title="Which assets" testid="lean-create-assets">
-                <p className="text-[13px] text-[var(--text-secondary)]">The feeds you can pick are this deployment&apos;s Pyth feeds (BTC, SOL, ETH). Other assets need the push-price feed, which is not live yet.</p>
+                <p className="text-[13px] text-[var(--text-secondary)]">BTC, SOL and ETH use Pyth. For any other Solana token, search it in the form: its price feed is set up for you, free, in about a minute. The token needs at least $25,000 in its pools and a pool at least 24 hours old. Its price can move at most about 10% a minute, so a short spike moves the market less than the pool.</p>
               </Panel>
               <p className="text-[11px] text-[var(--text-dim)]">Your liquidity is the market&apos;s money: it backs every trade and it can lose. <Link href="/earn/risk" className="underline">Risk disclosures</Link></p>
             </div>

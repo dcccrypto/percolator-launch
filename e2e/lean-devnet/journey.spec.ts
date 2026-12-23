@@ -130,8 +130,8 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
   });
 
   await step(page, "connect fresh wallet", async () => {
-    await go(TOKEN ? "/create" : `/trade/${tradeMarket}`);
-    await page.getByTestId(TOKEN ? "launcher-panel" : "lean-trade-page").waitFor({ timeout: 120_000 });
+    await go(TOKEN ? "/portfolio" : `/trade/${tradeMarket}`);
+    await page.getByTestId(TOKEN ? "lean-portfolio-page" : "lean-trade-page").waitFor({ timeout: 120_000 });
     await page.getByTestId("wallet-connect").first().click();
     await page.getByRole("button", { name: /Journey Wallet/ }).first().click();
     await page.getByTestId("lean-wallet-balance").waitFor({ timeout: 60_000 });
