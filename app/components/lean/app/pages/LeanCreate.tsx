@@ -44,7 +44,7 @@ export default function LeanCreate() {
         {!available ? (
           <Notice tone="warn" testid="lean-create-unavailable">Market creation is not available on this deployment.</Notice>
         ) : (
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+          <div data-testid="lean-create-grid" className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
             <div className="flex flex-col gap-3">
               {review ? <p data-testid="lean-create-review" data-state={review.state} className="text-[12px] text-[var(--text-dim)]">Test network only · {stateText[review.state]} ({review.note})</p> : null}
               <div ref={ref} data-testid="lean-create-panel"><CreateMarketPanel ctx={ctx!} /></div>
