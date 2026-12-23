@@ -132,5 +132,6 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
 export const BufferTranchePanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
   const wallet = useWalletCompat();
   const data = useBufferTranches(ctx, wallet.publicKey);
-  return <BufferTrancheList data={data} connected={!!wallet.publicKey} />;
+  // keyed by wallet: what was typed under one wallet is never carried to another
+  return <BufferTrancheList key={wallet.publicKey?.toBase58() ?? "none"} data={data} connected={!!wallet.publicKey} />;
 };
