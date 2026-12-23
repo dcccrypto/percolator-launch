@@ -1,5 +1,6 @@
 /**
- * GET  /api/lean/feeds[?mint=] -> { program, set, feeds } from the on-chain feed log (verified against each feed's policy hash), cached 10 s;
+ * GET  /api/lean/feeds[?mint=] -> { program, set, feeds, unread } from the on-chain feed log (verified against each feed's policy hash), cached 10 s;
+ *      `unread` = addresses of feeds that exist and that no memo read so far explains: a market on one of them may be a listed one;
  *      503 { incomplete: true } until the log was read to its end once. Off (503) without the program and set, and off devnet. It needs
  *      no admin key: without one nothing new can be made, but markets on existing feeds must stay visible to the people in them.
  * POST /api/lean/feeds { mint } -> created | ready | woken (200), refused (422), limited (429), unavailable (503). No wallet signature: the server signs.
@@ -9,7 +10,7 @@ import { getServerConnection, sendAndConfirmServerTx } from "@/lib/server-rpc";
 import { getClientIp } from "@/lib/get-client-ip";
 import { clusterAllowsFaucet, isDevnet, sameOrigin } from "@/app/api/lean/faucet/core";
 import { isMint } from "@/lib/feeds/collect";
-import { feedLogComplete, readFeedLog } from "@/lib/feeds/feed-log";
+import { feedLogComplete, readFeedLog, unreadFeeds } from "@/lib/feeds/feed-log";
 import { NOT_HERE, readAdmin, readIds, registerFeed, view } from "@/lib/feeds/registrar";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +28,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     const feeds = (await readFeedLog(conn, ids)).filter((f) => !mint || f.event.m === mint);
     // a part of the list must not be taken for all of it: the app keeps the last list it had
     if (!feedLogComplete(ids)) return fail(503, { error: "The list of price feeds is still loading. Try again shortly.", incomplete: true });
-    return NextResponse.json({ program: ids.program.toBase58(), set: ids.set.toBase58(), feeds: feeds.map((f) => ({ ...view(f.event), createdAt: f.createdAt })) }, { headers: { "Cache-Control": "public, max-age=10" } });
+    return NextResponse.json({ program: ids.program.toBase58(), set: ids.set.toBase58(), feeds: feeds.map((f) => ({ ...view(f.event), createdAt: f.createdAt })), unread: unreadFeeds(ids) }, { headers: { "Cache-Control": "public, max-age=10" } });
   } catch {
     return fail(503, { error: "The list of price feeds could not be read. Try again shortly." });
   }

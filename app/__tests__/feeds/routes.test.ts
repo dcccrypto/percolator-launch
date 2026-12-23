@@ -35,6 +35,7 @@ describe("routes", () => {
     expect(Object.keys(await r.json()).sort()).toEqual(["displaySymbol", "feed", "flags", "mint", "oiCapUsd", "signature", "status", "symbol", "tier", "unitExp"]);
     const list = await (await get()).json();
     expect(list).toMatchObject({ program: h.chain.program.toBase58(), set: h.chain.set.toBase58() });
+    expect(list.unread).toEqual([]);
     expect(Object.keys(list.feeds[0]).sort()).toEqual(["createdAt", "displaySymbol", "feed", "flags", "mint", "symbol", "tier", "unitExp"]);
     expect((await (await get(`?mint=${h.chain.set.toBase58()}`)).json()).feeds).toEqual([]);
   });

@@ -99,11 +99,14 @@ describe("an RPC node that leaves out a part of the past", () => {
     const m = await three(), fresh = await instance();
     vi.spyOn(console, "error").mockImplementation(() => {});
     short(1, 1 + fresh.log.REREADS);
-    expect(await list(fresh)).toHaveLength(1);
+    const got = await list(fresh);
+    expect(got).toHaveLength(1);
+    expect(fresh.log.unreadFeeds(ids()).sort()).toEqual(m.filter((x) => x !== got[0]).map((x) => feedOf(x)).sort()); // nothing is missing without a word
     t += 11_000;
-    expect(await status(fresh, m[0]!, rules({}))).toBe("unavailable"); // it is there, and this server cannot say yet what it is for: no second start
+    expect(await ask(fresh, m[0]!, rules({}))).toMatchObject({ status: "unavailable", error: expect.stringContaining("still loading") }); // it is there, and this server cannot say yet what it is for
     for (let i = 0; i < 5; i++) { t += 11_000; await list(fresh); }
     expect((await list(fresh)).sort()).toEqual([...m].sort());
+    expect(fresh.log.unreadFeeds(ids())).toEqual([]);
   });
   it("a log full of junk and a feed no memo explains: one request reads at most 100 pages, and the list comes after a few", async () => {
     const m = await three(), odd = Keypair.generate().publicKey.toBase58(), copy = Buffer.from(c.accounts.get(feedOf(m[0]!))!.data);
@@ -149,6 +152,7 @@ describe("an RPC node that leaves out a part of the past", () => {
     const fresh = await instance(), read = vi.spyOn(c.conn, "getSignaturesForAddress");
     expect((await list(fresh)).sort()).toEqual([...m].sort()); // in the first answer
     expect(fresh.log.feedLogComplete(ids())).toBe(true);
+    expect(fresh.log.unreadFeeds(ids())).toEqual([odd]);
     expect(read).toHaveBeenCalledTimes(1 + fresh.log.REREADS);
     const whole = async (minutes: number) => { read.mockClear(); for (let i = 0; i < minutes * 6; i++) { t += 10_000; await list(fresh); } return read.mock.calls.filter(([, o]) => !o?.until).length; };
     expect(await whole(10)).toBeLessThanOrEqual(4);
