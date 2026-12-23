@@ -5,27 +5,31 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
+import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanApp } from "../LeanAppProvider";
 import { MarketHeaderRow, MarketRow, useOrderedMarkets } from "../shared";
 import { DeploymentGate, Empty, Notice, PageShell, inputCls } from "../ui";
 
-const FILTERS: { key: MarketGroup | "all"; label: string }[] = [
-  { key: "live", label: "Trading" }, { key: "pending", label: "Setting up" }, { key: "ended", label: "Ended" }, { key: "all", label: "All" },
+/** the page's own grouping: "Trading" = open for new positions now; "Paused" = listed as trading but no live price, so opens are refused (closes work); one you hold a position in stays under Trading */
+type PageGroup = MarketGroup | "paused";
+export const pageGroup = (it: Parameters<typeof marketGroup>[0]): PageGroup => { const g = marketGroup(it); return g === "live" && isMarketStale(it) && !it.position ? "paused" : g; };
+const FILTERS: { key: PageGroup | "all"; label: string }[] = [
+  { key: "live", label: "Trading" }, { key: "paused", label: "Paused" }, { key: "pending", label: "Setting up" }, { key: "ended", label: "Ended" }, { key: "all", label: "All" },
 ];
 
 export default function LeanMarkets() {
   const app = useLeanApp();
   const m = useOrderedMarkets();
   const [q, setQ] = useState("");
-  const [filter, setFilter] = useState<MarketGroup | "all">("live");
+  const [filter, setFilter] = useState<PageGroup | "all">("live");
   const counts = useMemo(() => {
-    const c: Record<MarketGroup, number> = { live: 0, pending: 0, ended: 0 };
-    for (const it of m.ordered) c[marketGroup(it)]++;
+    const c: Record<PageGroup, number> = { live: 0, paused: 0, pending: 0, ended: 0 };
+    for (const it of m.ordered) c[pageGroup(it)]++;
     return c;
   }, [m.ordered]);
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return m.ordered.filter((it) => (filter === "all" || marketGroup(it) === filter) && (!s || m.nameOf(it).toLowerCase().includes(s) || it.address.toBase58().toLowerCase().includes(s)));
+    return m.ordered.filter((it) => (filter === "all" || pageGroup(it) === filter) && (!s || m.nameOf(it).toLowerCase().includes(s) || it.address.toBase58().toLowerCase().includes(s)));
   }, [m, q, filter]);
   const loading = !m.items && !m.error && !m.addonsError;
 
@@ -57,6 +61,7 @@ export default function LeanMarkets() {
             {shown.map((it) => <MarketRow key={it.address.toBase58()} it={it} name={m.nameOf(it)} />)}
           </div>
         ) : null}
+        {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These markets have no live price right now, so new positions are refused (closing still works). Devnet runs the price feed for a limited set of markets; a paused market trades again by itself when a price lands.</p> : null}
         <p className="text-[11px] text-[var(--text-dim)]">Majors only for now (BTC, SOL, ETH on Pyth). Markets on other assets need the push-price feed, which is not live yet.</p>
       </DeploymentGate>
     </PageShell>

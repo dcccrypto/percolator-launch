@@ -20,8 +20,9 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { checkHedge } from "@/lib/engine/leg-health";
 import { hedgeWarningText } from "@/lib/engine/leg-health-copy";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
+import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
-import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBadge, fundingText, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
+import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBadge, isCreator, fundingText, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
 import { ActionStatus, DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
 
 type Markets = ReturnType<typeof useOrderedMarkets>;
@@ -126,9 +127,10 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const it = useMemo(() => {
     if (!m.items) return undefined;
     if (valid) return m.items.find((x) => x.address.toBase58() === valid) ?? null;
-    return m.ordered.find((x) => marketGroup(x) === "live") ?? m.ordered[0] ?? null;
+    return m.ordered.find((x) => marketGroup(x) === "live" && !isMarketStale(x)) ?? m.ordered.find((x) => marketGroup(x) === "live") ?? m.ordered[0] ?? null;
   }, [m.items, m.ordered, valid]);
-  const live = m.ordered.filter((x) => marketGroup(x) !== "ended" || x.address.toBase58() === valid);
+  // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
+  const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? valid));
   const name = it ? m.nameOf(it) : valid ? shortKey(valid) : "Trade";
   useEffect(() => { if (it) document.title = `${m.nameOf(it)} ${price(it.markPrice)} | Percolator`; }, [it, m]);
 
@@ -156,8 +158,12 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                   <Stat label="Your position" testid="lean-my-position" tone={it.position ? (it.position.side === "long" ? "long" : "short") : null} value={it.position ? `${it.position.side} ${usd(it.position.notional)}` : "–"} />
                 </StatGrid>
               </Panel>
-              {it.halted && <Notice tone="warn" testid="lean-halted">The price relay is halted: opening is paused. Closes still work.</Notice>}
-              {it.funding.kind === "relay" && it.funding.dtSlots > 750n && <Notice tone="warn" testid="lean-stale">The price has not updated for about {Math.round(Number(it.funding.dtSlots) * 0.4)} s. Funding and the mark are not moving. Do not rely on this rate.</Notice>}
+              {isMarketStale(it)
+                ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
+                : <>
+                  {it.halted && <Notice tone="warn" testid="lean-halted">The price relay is halted: opening is paused. Closes still work.</Notice>}
+                  {it.funding.kind === "relay" && it.funding.dtSlots > 750n && <Notice tone="warn" testid="lean-stale">The price has not updated for about {slotsAge(it.funding.dtSlots)}. Funding and the mark are not moving. Do not rely on this rate.</Notice>}
+                </>}
               <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
                 <div className="flex min-w-0 flex-col gap-4">
                   <MarketInfo it={it} m={m} />

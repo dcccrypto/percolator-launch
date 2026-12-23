@@ -15,6 +15,8 @@ import { useLeanFaucet } from "@/hooks/lean/useLeanFaucet";
 import type { EngineAdapter, EngineInfo } from "@/lib/engine/types";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { AddonCapabilities } from "@/lib/engine/addons/deployment";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 
 export interface LeanApp {
   adapter: EngineAdapter | null;
@@ -36,6 +38,16 @@ const MarketsCtx = createContext<LeanMarkets | null>(null);
  * The account and markets hooks run ONCE here, not per panel: their in-flight guard and busy flag must span every panel on a page (a trade
  * pending in the ticket disables Close in Positions and Withdraw in the account panel), and one wallet prompt at a time.
  */
+/**
+ * A market with no live price refuses opens on chain (closes still work), the same effect as the relay's halt bit: set that bit on the item so every
+ * page (status badge "Closes only", the ticket's block line) says so before the user presses, and list the markets with a live price first.
+ */
+export function withStaleMarkets(items: MarketItem[] | undefined): MarketItem[] | undefined {
+  if (!items) return items;
+  const marked = items.map((it) => (isMarketStale(it) && !it.halted ? { ...it, halted: true } : it));
+  return [...marked.filter((it) => !isMarketStale(it)), ...marked.filter((it) => isMarketStale(it))];
+}
+
 export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const { adapter, info, error, connection } = useLeanAdapter();
   const addons = useAddons(adapter, connection);
@@ -46,7 +58,8 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const actions = useLeanActions(adapter, connection, data.refresh);
   const account: LeanAccount = { ...data, actions, wallet, quoteDecimals: info?.quoteDecimals ?? 6 };
   const m = useMarketLimits(addons.ctx, wallet);
-  const markets: LeanMarkets = { ...m, loaded: addons.loaded, addonsError: addons.error };
+  const items = useMemo(() => withStaleMarkets(m.items), [m.items]);
+  const markets: LeanMarkets = { ...m, items, loaded: addons.loaded, addonsError: addons.error };
   return (
     <Ctx.Provider value={value}>
       <AccountCtx.Provider value={account}>

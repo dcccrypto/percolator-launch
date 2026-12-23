@@ -1,0 +1,141 @@
+// @vitest-environment happy-dom
+/**
+ * ui-polish-1223: a market with no live price (oracle older than its maxStaleness) used to show "Trading" with an enabled ticket on /markets,
+ * the home page and /trade, and the order then failed with "oracle price too old". Now it is "Closes only" / Paused, listed after the live ones,
+ * kept out of the home list and the trade picker, and /trade says why in one line.
+ */
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
+import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+import type { RelayCfg } from "@/lib/engine/addons/views/types";
+import { isMarketStale, slotsAge, staleLine } from "@/lib/engine/addons/views/market-stale";
+import { fixtureLimits } from "./addons/limits-fixture";
+
+const U = 1_000_000n;
+const me = Keypair.generate().publicKey;
+const other = Keypair.generate().publicKey;
+const K = (n: number) => new PublicKey(new Uint8Array(32).fill(n));
+const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 100n << 16n | 100n << 32n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: PREM_ZERO };
+const relay = { mode: 1, version: 3, fundCarry: 0n, carrySign: 0, halt: 0, multBps: 10_000n, minFundDt: 0n, cumFundE6: 0n, crankCount: 0n, lastPushSlot: 0n } as unknown as RelayCfg;
+const ready = tradingStateOf({ cfg: { rxLong: Keypair.generate().publicKey, rxShort: Keypair.generate().publicKey, lpAuth: me }, lpEquity: 1000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } });
+const unset = tradingStateOf({ cfg: null, lpEquity: 0n, rx: null });
+const mk = (n: number, nowSlot: bigint, trading = ready, oi = 0n): MarketItem => ({
+  address: K(n), label: `M${n}`, asset: "BTC", markPrice: 100n * U, funding: fundingView(relay, fm, nowSlot), relayCfg: PublicKey.default, limits: null,
+  limitsInput: { ...fixtureLimits, market: { ...fixtureLimits.market, oiLong: oi, oiShort: oi } },
+  riskCfg: PublicKey.default, position: null, nowSlot, creator: other, trading, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n },
+});
+const FRESH = 1040n, STALE = 1000n + 600n + 1n;
+const state: { items: MarketItem[]; wallet: PublicKey | null } = { items: [], wallet: null };
+
+vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/markets" }));
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: state.wallet, connected: !!state.wallet }), useConnectionCompat: () => ({ connection: null }) }));
+vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => {
+  const real = await orig<typeof import("@/components/lean/app/LeanAppProvider")>();
+  return {
+    ...real,
+    useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
+    // what the real provider hands out: the items after withStaleMarkets
+    useLeanMarkets: () => ({ items: real.withStaleMarkets(state.items), busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
+    useLeanAccount: () => ({ actions: { busy: null }, wallet: null, quoteDecimals: 6, vault: null, account: null }),
+  };
+});
+vi.mock("@/components/lean/app/shared", async (orig) => {
+  const real = await orig<typeof import("@/components/lean/app/shared")>();
+  const Stub = (id: string) => () => <div data-testid={id} />;
+  return { ...real, HistoryTable: Stub("stub-history"), LiquidationsTable: Stub("stub-liq"), PositionsTable: Stub("stub-positions"), AccountPanel: Stub("stub-account") };
+});
+
+import { withStaleMarkets } from "@/components/lean/app/LeanAppProvider";
+import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
+import LeanHomeMarkets from "@/components/lean/app/pages/LeanHomeMarkets";
+import LeanTrade from "@/components/lean/app/pages/LeanTrade";
+afterEach(() => { cleanup(); state.wallet = null; });
+
+describe("isMarketStale", () => {
+  it("is true only past maxStaleness on a relay-funded active market", () => {
+    expect(isMarketStale(mk(1, FRESH))).toBe(false);
+    expect(isMarketStale(mk(1, 1600n))).toBe(false); // exactly at the limit still trades
+    expect(isMarketStale(mk(1, STALE))).toBe(true);
+    expect(isMarketStale({ ...mk(1, STALE), status: 1 })).toBe(false); // ended: its own status
+    expect(isMarketStale({ ...mk(1, STALE), funding: { kind: "none", rule: "" } })).toBe(false); // unknown age: nothing claimed
+  });
+  it("says the age the way a person reads it", () => {
+    expect(slotsAge(100n)).toBe("40 s");
+    expect(slotsAge(1500n)).toBe("10 min");
+    expect(slotsAge(245_000n)).toBe("27 h");
+    expect(staleLine(mk(1, 245_000n + 1000n))).toContain("27 h ago");
+    expect(staleLine(mk(1, STALE))).toContain("You can still close");
+  });
+});
+
+describe("withStaleMarkets", () => {
+  it("marks a stale market closes-only and lists live-price markets first", () => {
+    const out = withStaleMarkets([mk(1, STALE), mk(2, FRESH), mk(3, STALE), mk(4, FRESH)])!;
+    expect(out.map((x) => x.label)).toEqual(["M2", "M4", "M1", "M3"]);
+    expect(out.map((x) => !!x.halted)).toEqual([false, false, true, true]);
+  });
+});
+
+describe("pages", () => {
+  it("/markets: Trading lists live-price markets, Paused lists the rest with the reason; counts agree", () => {
+    state.items = [mk(1, STALE), mk(2, FRESH), mk(3, FRESH, unset)];
+    render(<LeanMarkets />);
+    expect(screen.getByTestId("lean-markets-filter-live").textContent).toContain("Trading 1");
+    expect(screen.getByTestId("lean-markets-filter-paused").textContent).toContain("Paused 1");
+    expect(screen.getAllByTestId("lean-market-row").map((r) => r.getAttribute("data-market"))).toEqual([K(2).toBase58()]);
+    fireEvent.click(screen.getByTestId("lean-markets-filter-paused"));
+    expect(screen.getAllByTestId("lean-market-row").map((r) => r.getAttribute("data-market"))).toEqual([K(1).toBase58()]);
+    expect(screen.getByTestId("market-status").textContent).toBe("Closes only");
+    expect(screen.getByTestId("lean-markets-paused-note").textContent).toContain("no live price");
+  });
+  it("home: shows the live-price markets only, and the paused ones only when nothing else is trading", () => {
+    state.items = [mk(1, STALE), mk(2, FRESH)];
+    const a = render(<LeanHomeMarkets />);
+    expect(screen.getAllByTestId("lean-market-row").length).toBe(1);
+    a.unmount();
+    state.items = [mk(1, STALE)];
+    render(<LeanHomeMarkets />);
+    expect(screen.getAllByTestId("lean-market-row").length).toBe(1);
+    expect(screen.getByTestId("market-status").textContent).toBe("Closes only");
+  });
+  it("/trade: a stale market says why in one line and blocks opens; the picker lists live-price markets and the one on screen only", () => {
+    state.items = [mk(1, STALE), mk(2, FRESH), mk(3, FRESH, unset), mk(4, STALE)];
+    state.items[2] = { ...state.items[2], creator: Keypair.generate().publicKey }; // not mine
+    state.items[0] = { ...state.items[0], creator: Keypair.generate().publicKey };
+    render(<LeanTrade market={K(1).toBase58()} />);
+    expect(screen.getByTestId("lean-paused").textContent).toContain("No live price");
+    expect(screen.queryByTestId("lean-halted")).toBeNull();
+    expect(screen.queryByTestId("lean-stale")).toBeNull();
+    const opts = Array.from(screen.getByTestId("lean-market-select").querySelectorAll("option")).map((o) => o.getAttribute("value"));
+    expect(new Set(opts)).toEqual(new Set([K(1).toBase58(), K(2).toBase58()]));
+  });
+  it("/trade picker also keeps a paused market the wallet holds a position in and a setting-up market the wallet created", () => {
+    state.wallet = me;
+    const held = { ...mk(4, STALE), position: { side: "long" as const, notional: 5n * U }, creator: Keypair.generate().publicKey };
+    const mine = { ...mk(3, FRESH, unset), creator: me };
+    const theirs = { ...mk(5, FRESH, unset), creator: Keypair.generate().publicKey };
+    state.items = [mk(1, STALE), mk(2, FRESH), mine, held, theirs];
+    render(<LeanTrade market={K(2).toBase58()} />);
+    const opts = Array.from(screen.getByTestId("lean-market-select").querySelectorAll("option")).map((o) => o.getAttribute("value"));
+    expect(new Set(opts)).toEqual(new Set([K(2).toBase58(), K(3).toBase58(), K(4).toBase58()]));
+  });
+  it("a paused market the wallet holds a position in stays under Trading on /markets and on home", () => {
+    const held = { ...mk(4, STALE), position: { side: "short" as const, notional: 5n * U } };
+    state.items = [mk(1, STALE), mk(2, FRESH), held];
+    const a = render(<LeanMarkets />);
+    expect(screen.getByTestId("lean-markets-filter-live").textContent).toContain("Trading 2");
+    expect(screen.getByTestId("lean-markets-filter-paused").textContent).toContain("Paused 1");
+    a.unmount();
+    render(<LeanHomeMarkets />);
+    expect(screen.getAllByTestId("lean-market-row").map((r) => r.getAttribute("data-market"))).toEqual([K(4).toBase58(), K(2).toBase58()]);
+  });
+  it("/trade with no market in the address opens on one with a live price", () => {
+    state.items = [mk(1, STALE), mk(2, FRESH)];
+    render(<LeanTrade />);
+    expect(screen.queryByTestId("lean-paused")).toBeNull();
+    expect((screen.getByTestId("lean-market-select") as HTMLSelectElement).value).toBe(K(2).toBase58());
+  });
+});
