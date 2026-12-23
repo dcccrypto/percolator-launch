@@ -14,7 +14,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 import type { AddonFlowDeps, AddonsContext } from "@/lib/engine/addons/context";
 import { readTranches, earnPins, EarnClass, type TrancheCard, type TicketRow } from "@/lib/engine/addons/earn/tranche";
 import { earnDepositFlow, earnRequestExitFlow, earnCancelExitFlow, earnLaunchBatchFlow, earnCollectFlow, earnCloseBatchFlow } from "@/lib/engine/addons/earn/tranche-flows";
-import { EarnTrancheList } from "@/components/lean/addons/EarnTranchePanel";
+import { EarnTrancheList, groupThousands } from "@/components/lean/addons/EarnTranchePanel";
 import { Chain, earnWorld, ata, k, tokenAcct, ticketAcct, type Earn, type EarnOpts } from "./m5c-chain";
 
 const { earnTranche: earn } = companions;
@@ -174,6 +174,24 @@ describe("Earn panel", () => {
     const w2 = world(); render(<EarnTrancheList data={(await data(w2)) as never} connected={false} />);
     fireEvent.change(screen.getByTestId(`earn-deposit-amount-${w2.cfg.toBase58()}`), { target: { value: "1" } });
     expect(screen.getByTestId(`earn-deposit-${w2.cfg.toBase58()}`)).toBeDisabled();
+  });
+  it("ui-polish-1223: working vaults first; two or more that do not match are one collapsed line; amounts have thousands separators", async () => {
+    const w = world();
+    const d = (await data(w)) as { cards: TrancheCard[] };
+    const bad = (n: number): TrancheCard => ({ entry: { address: k(), problems: [`p${n}`] }, view: null, user: null } as unknown as TrancheCard);
+    render(<EarnTrancheList data={{ ...d, cards: [bad(1), d.cards[0], bad(2), bad(3)] } as never} connected />);
+    const ids = screen.getAllByTestId(/^earn-[1-9A-HJ-NP-Za-km-z]{32,44}$/).map((e) => e.getAttribute("data-state"));
+    expect(ids).toEqual(["verified", "unverified", "unverified", "unverified"]); // verified first
+    const group = screen.getByTestId("earn-unverified-group");
+    expect(group.tagName).toBe("DETAILS");
+    expect(group.querySelector("summary")?.textContent).toContain("3 other vaults");
+    expect(group.hasAttribute("open")).toBe(false);
+  });
+  it("ui-polish-1223: groupThousands", () => {
+    expect(groupThousands("10299.99")).toBe("10,299.99");
+    expect(groupThousands("999.5")).toBe("999.5");
+    expect(groupThousands("1234567")).toBe("1,234,567");
+    expect(groupThousands("-1234.5")).toBe("-1,234.5");
   });
   it("a vault that does not match the pins is 'Not verified' with no action and no button", async () => {
     const w = world({ pv: k() }); w.chain.patch(earn.derivePins(w.program)[0], (b) => w.pv.toBuffer().copy(b, 40)); // pins say another PV than the cfg
