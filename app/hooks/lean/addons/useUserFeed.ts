@@ -7,7 +7,8 @@ import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import type { UserToken } from "@/lib/engine/addons/launcher/plans";
 import { requestFeed, readFeedAccount, feedIsLive, feedProblem, type FeedRead, type TokenResult } from "@/lib/feeds/client";
 
-export const FEED_POLL_MS = 2_000, FEED_GIVE_UP_MS = 90_000;
+/** a price this page has not been able to read again for FEED_UNREAD_MS is no longer called live (Launch goes off): one failed read is not enough */
+export const FEED_POLL_MS = 2_000, FEED_GIVE_UP_MS = 90_000, FEED_UNREAD_MS = 15_000;
 export type FeedPhase = "checking" | "creating" | "waiting" | "live" | "refused" | "failed";
 export interface UserFeedState {
   token: TokenResult; phase: FeedPhase;
@@ -33,6 +34,7 @@ export function useUserFeed(conn: Connection | undefined): { state: UserFeedStat
     const put = (p: Partial<UserFeedState>) => { if (alive) setState((cur = { ...cur, ...p })); };
     const stop = () => { alive = false; clearTimeout(timer); clearInterval(watchdog); };
     const watchdog = setInterval(() => {
+      if (cur.phase === "live" && Date.now() - since >= FEED_UNREAD_MS) put({ phase: "waiting" });
       if (Date.now() - since < FEED_GIVE_UP_MS) return;
       const why = !cur.info ? "The token service has not answered." : readError ? `The network could not be read: ${readError}` : feedProblem(cur.read, cur.nowSlot);
       put({ phase: "failed", problem: why }); stop();

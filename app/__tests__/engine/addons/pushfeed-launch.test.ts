@@ -57,6 +57,11 @@ describe("plans of a user token's market", () => {
     expect(b.instructions.some((i) => i.programId.equals(env.launcher))).toBe(false);
     for (const p of [a, b]) expect(new Transaction({ feePayer: creator, recentBlockhash: PublicKey.default.toBase58() }).add(...p.instructions).serialize({ requireAllSignatures: false, verifySignatures: false }).length + 64 * (p.signers.length + 1)).toBeLessThanOrEqual(1132);
   });
+  it("the launched market's oracle authority is the adapter's PDA, under the adapter program", () => {
+    const s = newLaunchSession(inputs, creator), [a] = buildLaunchPlans(s, env), ix = a.instructions[2];
+    const auth = PublicKey.findProgramAddressSync([Buffer.from("orac"), s.adapter.publicKey.toBuffer()], env.oracleAdapter)[0];
+    expect(ix.keys.some((x) => x.pubkey.equals(auth)) || ix.data.includes(auth.toBuffer())).toBe(true);
+  });
   it("a major's class-0 launch is unchanged: registry, SDK adapterInit, Activate", () => {
     const major: LaunchInputs = { ...inputs, feed: { label: "BTC", symbol: "BTC", feed: feedKey, feedType: 1, feedId: Buffer.alloc(32, 7), shard: 0 } };
     expect(() => buildLaunchPlans(newLaunchSession(major, creator), env)).toThrow(/not registered with the launcher/);

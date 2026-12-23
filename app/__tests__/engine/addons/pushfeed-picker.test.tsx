@@ -2,9 +2,12 @@
 /** Create panel with any token: picker ok / refused, the live steps (waiting, live, timeout + retry), and the mint tick on a flagged token. */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 import { CreateMarketPanel } from "@/components/lean/addons/CreateMarketPanel";
+import { feedIsLive, readFeedAccount } from "@/lib/feeds/client";
+import { memoryLaunchStore, saveLaunch } from "@/lib/engine/addons/launcher/store";
+import { newLaunchSession, userLaunchFeed, USER_LAUNCH } from "@/lib/engine/addons/launcher/plans";
 
 const launch = vi.fn(async () => null);
 const L = {
@@ -13,15 +16,18 @@ const L = {
   refresh: async () => {}, error: null, busy: false, status: null, pending: null, last: null, waiting: null, cancelWait: () => {}, launch, resume: async () => null,
 };
 vi.mock("@/hooks/lean/addons/useLauncher", () => ({ useLauncher: () => L }));
-vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: Keypair.generate().publicKey }) }));
+const me = vi.hoisted(() => ({ key: null as unknown }));
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me.key, signTransaction: async (t: unknown) => t }) }));
 vi.mock("@/components/lean/addons/LauncherMarketsTable", () => ({ LauncherMarketsTable: () => null }));
 
+me.key = Keypair.generate().publicKey;
+const other = Keypair.generate().publicKey.toBase58();
 const good = Keypair.generate().publicKey.toBase58(), bad = Keypair.generate().publicKey.toBase58(), feed = Keypair.generate().publicKey.toBase58();
 const token = (mint: string, symbol: string, status: "ok" | "refused", flags: string[], reasons: string[] = []) =>
   ({ mint, symbol, name: `${symbol} coin`, icon: null, decimals: 5, priceUsd: 0.000023, liquidityUsd: 80_000, holders: 10, ageHours: 100, check: { status, tier: "thin", flags, reasons } });
 let flags: string[] = [];
 const api = vi.fn(async (url: string, init?: RequestInit) => {
-  if (url.startsWith("/api/lean/tokens")) return new Response(JSON.stringify({ results: [token(good, "BONK", "ok", flags), token(bad, "RUG", "refused", ["new"], ["This token's pools hold $8,200. A market needs at least $25,000."])] }));
+  if (url.startsWith("/api/lean/tokens")) return new Response(JSON.stringify({ results: [token(good, "BONK", "ok", flags), token(other, "BONK2", "ok", flags), token(bad, "RUG", "refused", ["new"], ["This token's pools hold $8,200. A market needs at least $25,000."])] }));
   if (init?.method === "POST") return new Response(JSON.stringify({ status: "created", feed, mint: good, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags, oiCapUsd: 5000.5 }));
   return new Response("{}", { status: 500 });
 });
@@ -86,6 +92,22 @@ describe("token picker", () => {
     expect(r.getByTestId("launcher-token-steps").getAttribute("data-phase")).toBe("live");
     expect(api.mock.calls.filter((c) => (c[1] as RequestInit)?.method === "POST")).toHaveLength(2);
   });
+  it("a live price that cannot be read any more stops being launchable after 15 s, not after one failed read, and comes back", async () => {
+    const r = await panel();
+    chain = { price: 23_410_000n, posts: 2 };
+    fireEvent.click(r.getByTestId(`token-pick-${good}`));
+    await tick(2_100);
+    expect(submit(r).disabled).toBe(false);
+    const read = conn.getAccountInfoAndContext.getMockImplementation()!;
+    conn.getAccountInfoAndContext.mockImplementation(async () => { throw new Error("429"); });
+    await tick(10_000);
+    expect(submit(r).disabled).toBe(false);
+    await tick(8_000);
+    expect(submit(r).disabled).toBe(true);
+    conn.getAccountInfoAndContext.mockImplementation(read);
+    await tick(2_100);
+    expect(submit(r).disabled).toBe(false);
+  });
   it("a server that never answers is not a dead spinner", async () => {
     const r = await panel();
     api.mockImplementationOnce(() => new Promise<Response>(() => {}));
@@ -103,5 +125,56 @@ describe("token picker", () => {
     expect(r.getByTestId("launcher-mint-tick").parentElement!.textContent).toContain(good);
     fireEvent.click(r.getByTestId("launcher-mint-tick"));
     expect(submit(r).disabled).toBe(false);
+  });
+  it("the tick is for one token: picking another flagged one asks again", async () => {
+    flags = ["copycat"];
+    const r = await panel();
+    chain = { price: 23_410_000n, posts: 3 };
+    fireEvent.click(r.getByTestId(`token-pick-${good}`));
+    await tick(100);
+    fireEvent.click(r.getByTestId("launcher-mint-tick"));
+    fireEvent.change(r.getByTestId("token-search"), { target: { value: "bonk" } });
+    await tick(400);
+    fireEvent.click(r.getByTestId(`token-pick-${other}`));
+    await tick(100);
+    expect((r.getByTestId("launcher-mint-tick") as HTMLInputElement).checked).toBe(false);
+    expect(submit(r).disabled).toBe(true);
+  });
+  it("a feed account with no price yet is waiting, not live", async () => {
+    const r = await panel();
+    chain = { price: 0n, posts: 1 };
+    fireEvent.click(r.getByTestId(`token-pick-${good}`));
+    await tick(100);
+    expect(r.getByTestId("launcher-token-steps").getAttribute("data-phase")).toBe("waiting");
+  });
+});
+
+describe("a live price", () => {
+  const read = (o: { paused?: boolean; at?: bigint; conf?: bigint }) => {
+    const b = account(1_000_000n, 2, o.at ?? 990n);
+    b[37] = o.paused ? 1 : 0; b.writeBigUInt64LE(o.conf ?? 0n, 16);
+    return feedIsLive(readFeedAccount(b, 1000n), 1000n);
+  };
+  it("is not one that is paused, older than 150 slots or wider than 1.02%", () => {
+    expect([read({}), read({ at: 850n }), read({ conf: 10_200n })]).toEqual([true, true, true]);
+    expect([read({ paused: true }), read({ at: 849n }), read({ conf: 10_201n })]).toEqual([false, false, false]);
+  });
+});
+
+describe("finishing a user token's launch", () => {
+  it("asks for the feed again first (wakes a sleeping one)", async () => {
+    const { useLauncher } = await vi.importActual<typeof import("@/hooks/lean/addons/useLauncher")>("@/hooks/lean/addons/useLauncher");
+    const cfg = Keypair.generate().publicKey, store = memoryLaunchStore();
+    const inputs = { feed: userLaunchFeed({ feed, mint: good, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags: [], oiCapUsd: 5000 }), initPrice: 1n, ...USER_LAUNCH, maxOi: 1n };
+    const s = newLaunchSession(inputs, me.key as never); s.done[0] = true;
+    saveLaunch(store, cfg, s);
+    const ctx = { dep: { launcher: { cfg, program: cfg } }, conn: {}, lean: {} } as never;
+    const h = renderHook(() => useLauncher(ctx, null, 1_000_000, store));
+    await tick(100);
+    expect(h.result.current.pending).not.toBeNull();
+    api.mockClear();
+    await act(async () => { await h.result.current.resume(); });
+    expect(api.mock.calls.filter((c) => c[0] === "/api/lean/feeds" && (c[1] as RequestInit)?.method === "POST").map((c) => JSON.parse((c[1] as RequestInit).body as string))).toEqual([{ mint: good }]);
+    h.unmount();
   });
 });

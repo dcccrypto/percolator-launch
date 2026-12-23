@@ -10,6 +10,7 @@ import { priceSourceLine } from "@/lib/engine/addons/views/price-source";
 import { listLauncherMarkets } from "@/lib/engine/addons/launcher/reads";
 import { invalidateReads } from "@/lib/engine/poll";
 import { resetFeedCache } from "@/lib/feeds/client";
+import { withStaleMarkets } from "@/components/lean/app/LeanAppProvider";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 
 const { launcher: L, riskController: RC } = companions;
@@ -22,18 +23,18 @@ type Row = { key: PublicKey; owner: PublicKey; data: Buffer };
 let rows: Row[] = [];
 const add = (owner: PublicKey, data: Buffer, key = k()) => { rows.push({ key, owner, data }); return key; };
 const u64 = (b: Buffer, o: number, v: bigint) => b.writeBigUInt64LE(v, o);
-interface Terms { verified?: number; feed?: PublicKey; alpha?: bigint; maxDev?: bigint; maxAge?: bigint; maxMove?: bigint; staleness?: bigint; funding?: bigint; auth?: PublicKey; lastSlot?: bigint; riskCfg?: boolean }
+interface Terms { verified?: number; feed?: PublicKey; alpha?: bigint; maxDev?: bigint; maxAge?: bigint; maxMove?: bigint; staleness?: bigint; funding?: bigint; auth?: PublicKey; lastSlot?: bigint; riskCfg?: boolean; flags?: number; conf?: bigint; feedType?: number; feedOwner?: PublicKey; boundTo?: PublicKey; adapterOwner?: PublicKey; marketOwner?: PublicKey; dex?: PublicKey }
 /** one launcher record with its market and adapter cfg, by default a healthy user market */
 const world = (o: Terms = {}) => {
   const market = k(), adp = k();
-  const m = Buffer.alloc(MARKET_SIZE); m.writeUInt32LE(MAGIC.MARKET, MktOff.magic); P.dex.toBuffer().copy(m, MktOff.dex); (o.auth ?? deriveOracleAuth(P.oracleAdapter, adp)[0]).toBuffer().copy(m, MktOff.oracleAuth);
+  const m = Buffer.alloc(MARKET_SIZE); m.writeUInt32LE(MAGIC.MARKET, MktOff.magic); (o.dex ?? P.dex).toBuffer().copy(m, MktOff.dex); (o.auth ?? deriveOracleAuth(P.oracleAdapter, adp)[0]).toBuffer().copy(m, MktOff.oracleAuth);
   u64(m, MktOff.markPrice, 23_000_000n); u64(m, MktOff.lastOracleSlot, o.lastSlot ?? 4_900n); u64(m, MktOff.maxStaleness, o.staleness ?? 1500n); u64(m, MktOff.maxMoveBps, o.maxMove ?? 20n);
   u64(m, MktOff.imBps, 2000n); u64(m, MktOff.mmBps, 1000n); u64(m, MktOff.tradeFeeBps, 10n);
-  add(P.percolator, m, market);
-  const a = Buffer.alloc(ADAPTER_CFG_SIZE); a.writeUInt32LE(MAGIC.ADAPTER, AdapterOff.magic); P.percolator.toBuffer().copy(a, AdapterOff.percProg); market.toBuffer().copy(a, AdapterOff.market);
-  (o.feed ?? feedKey).toBuffer().copy(a, AdapterOff.feedAccount); P.pushfeed.toBuffer().copy(a, AdapterOff.feedOwner);
-  u64(a, AdapterOff.maxFeedAge, o.maxAge ?? 150n); u64(a, AdapterOff.maxConfBps, 102n); u64(a, AdapterOff.fundingBpsPerStep, o.funding ?? 0n); u64(a, AdapterOff.ewmaAlphaBps, o.alpha ?? 5000n); u64(a, AdapterOff.ewmaMaxDevBps, o.maxDev ?? 500n);
-  add(P.oracleAdapter, a, adp);
+  add(o.marketOwner ?? P.percolator, m, market);
+  const a = Buffer.alloc(ADAPTER_CFG_SIZE); a.writeUInt32LE(MAGIC.ADAPTER, AdapterOff.magic); P.percolator.toBuffer().copy(a, AdapterOff.percProg); (o.boundTo ?? market).toBuffer().copy(a, AdapterOff.market); a[AdapterOff.flags] = o.flags ?? 0; a[AdapterOff.feedType] = o.feedType ?? 0;
+  (o.feed ?? feedKey).toBuffer().copy(a, AdapterOff.feedAccount); (o.feedOwner ?? P.pushfeed).toBuffer().copy(a, AdapterOff.feedOwner);
+  u64(a, AdapterOff.maxFeedAge, o.maxAge ?? 150n); u64(a, AdapterOff.maxConfBps, o.conf ?? 102n); u64(a, AdapterOff.fundingBpsPerStep, o.funding ?? 0n); u64(a, AdapterOff.ewmaAlphaBps, o.alpha ?? 5000n); u64(a, AdapterOff.ewmaMaxDevBps, o.maxDev ?? 500n);
+  add(o.adapterOwner ?? P.oracleAdapter, a, adp);
   const r = Buffer.alloc(L.MARKET_RECORD_SIZE); r.writeUInt32LE(0x524d4c50, 0); r[5] = o.verified ?? 0; P.cfg.toBuffer().copy(r, 8); market.toBuffer().copy(r, 40); P.creator.toBuffer().copy(r, 72); adp.toBuffer().copy(r, 176);
   const record = add(P.launcher, r);
   if (o.riskCfg) {
@@ -97,6 +98,19 @@ describe("market list", () => {
     resetFeedCache(); api.mockImplementation(async () => new Response(JSON.stringify({ error: "x", off: true }), { status: 503 }));
     expect(feedUnchecked(await items(), user.market.toBase58())).toBe(false);
   });
+  it("the provider's reordered copy keeps the unchecked mark", async () => {
+    const user = world({ riskCfg: false }); down();
+    invalidateReads(); const read = await readMarketItems(ctx(), null);
+    expect(feedUnchecked(withStaleMarkets(read), user.market.toBase58())).toBe(true);
+  });
+  it("an unflagged token named like another market's asset carries its mint", async () => {
+    api.mockImplementation(async () => new Response(JSON.stringify({ program: P.pushfeed.toBase58(), set: "s", feeds: [{ ...listed, flags: [] }] })));
+    const major = world({ verified: 1 }), user = world();
+    const c = ctx(); (c.lean as unknown as { getMarkets: () => Promise<unknown[]> }).getMarkets = async () => [{ address: major.market, symbol: "1MBONK-PERP" }];
+    invalidateReads(); const all = await readMarketItems(c, null);
+    expect(all.find((x) => x.address.equals(user.market))).toMatchObject({ asset: `1MBONK (${mint.slice(0, 4)})`, label: `1MBONK (${mint.slice(0, 4)})` });
+    expect(all.find((x) => x.address.equals(major.market))?.asset).toBe("1MBONK");
+  });
   it("a stranger's class-0 market stays hidden, risk controller or not", async () => {
     world({ feed: k(), riskCfg: true });
     expect(await items()).toEqual([]);
@@ -113,6 +127,9 @@ describe("market list", () => {
   it.each<[string, Terms]>([
     ["no smoothing", { alpha: 0n }], ["a deviation clamp too tight for the price move", { maxDev: 0n }], ["an old price accepted", { maxAge: 151n }], ["funding", { funding: 1n }],
     ["a price move above 100 bps", { maxMove: 101n }], ["staleness under 316", { staleness: 315n }], ["another oracle authority", { auth: k() }],
+    ["an adapter owned by another program", { adapterOwner: k() }], ["a market owned by another program", { marketOwner: k() }], ["an adapter bound to another market", { boundTo: k() }],
+    ["a feed owned by another program", { feedOwner: k() }], ["a quote leg", { flags: 1 }], ["hybrid after hours", { flags: 8 }], ["a wide confidence accepted", { conf: 201n }],
+    ["smoothing weight under 50%", { alpha: 4999n }], ["another matcher", { dex: k() }], ["a feed type other than custom", { feedType: 1 }],
   ])("a market on a listed feed with %s is not listed", async (_n, terms) => {
     world({ ...terms, riskCfg: true });
     expect(await items()).toEqual([]);
