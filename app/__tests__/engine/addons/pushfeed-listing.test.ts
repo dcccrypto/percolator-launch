@@ -215,6 +215,7 @@ describe("the keeper's terms", () => {
   it.each<[string, Terms]>([
     ["a feed age under 50 slots", { maxAge: 49n }], ["a confidence under 50 bps", { conf: 49n }], ["a price that never moves", { maxMove: 0n }], ["a move under 50 bps", { maxMove: 49n }], ["initial margin under 10%", { im: 999n }],
     ["maintenance margin under 5%", { mm: 499n }], ["staleness over 1500", { staleness: 1501n }], ["a non-canonical adapter bump", { bumpOff: 1 }],
+    ["hardly any smoothing", { alpha: 7_501n }], ["a spike limit over 10%", { maxDev: 1_001n }],
   ])("a market with %s is not listed", async (_n, terms) => {
     world({ ...terms, riskCfg: true });
     expect(await items()).toEqual([]);
@@ -222,16 +223,11 @@ describe("the keeper's terms", () => {
   });
   it.each<[string, Terms]>([
     ["the lowest bounds", { maxAge: 50n, conf: 50n, maxMove: 50n, im: 1000n, mm: 500n, staleness: 316n }],
-    ["the highest bounds", { maxAge: 150n, conf: 200n, maxMove: 100n, staleness: 1500n }],
+    ["the highest bounds", { maxAge: 150n, conf: 200n, maxMove: 100n, staleness: 1500n, alpha: 7_500n, maxDev: 1_000n }],
     ["the create form's own terms", { ...formTerms }],
   ])("a market at %s is listed", async (_n, terms) => {
     world(terms);
     expect((await items()).map((i) => i.unlisted)).toEqual([undefined]);
-  });
-  it.each<[bigint, bigint, boolean]>([[10_000n, 10_000n, false], [10_000n, 500n, true], [5_000n, 10_000n, true]])("alpha %s, clamp %s: smoothed %s", async (alpha, maxDev, smoothed) => {
-    world({ alpha, maxDev });
-    const it0 = (await items())[0];
-    expect([it0.unlisted, it0.smoothed]).toEqual([undefined, smoothed]);
   });
   it("an open interest cap above what the form allows for the token is listed with a label", async () => {
     world({ maxOi: 1_086_956_522n }); // a thin token: just over $25,000 at $23

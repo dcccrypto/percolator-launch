@@ -38,8 +38,8 @@ export interface LauncherMarketView {
 
 type Account = { owner: PublicKey; data: Uint8Array } | null | undefined;
 type Rec = ReturnType<typeof L.parseMarketRecord>;
-/** what a listed user market carries besides its feed: the feed program it must be on, whether its adapter smooths at all, and its OI cap (POS_SCALE units) */
-export interface UserMarket { feed: FeedInfo; program: string; smoothed: boolean; maxOi: bigint }
+/** what a listed user market carries besides its feed: the feed program it must be on, and its OI cap (POS_SCALE units) */
+export interface UserMarket { feed: FeedInfo; program: string; maxOi: bigint }
 /**
  * Is this class-0 record a user-token market the keeper serves? The same rules as the keeper (USER_LIMITS): the adapter is bound to the market and reads ONE
  * listed PushFeed feed, no quote leg, no hybrid, no funding, inside the term limits, and the market's oracle authority is that adapter. Anything else is a
@@ -54,11 +54,11 @@ export function userMarketFeed(ctx: AddonsContext, rec: Rec, list: FeedList, ada
     if (!a.market.equals(rec.market) || !a.percolator.equals(core) || a.pdaBump !== bump || a.feedType !== FEED_TYPE.CUSTOM || a.hasQuote || a.hybridAfterHours) return null;
     if (a.feedOwner.toBase58() !== list.program || a.fundingBpsPerStep !== 0n) return null;
     if (a.maxFeedAge < T.minFeedAge || a.maxFeedAge > T.maxFeedAge || a.maxConfBps < T.minConfBps || a.maxConfBps > T.maxConfBps) return null;
-    if (a.ewmaAlphaBps < T.alphaMin || a.ewmaAlphaBps > T.alphaMax || a.ewmaAlphaBps * a.ewmaMaxDevBps < m.maxMoveBps * 10_000n) return null;
+    if (a.ewmaAlphaBps < T.alphaMin || a.ewmaAlphaBps > T.alphaMax || a.ewmaMaxDevBps > T.maxDevBps || a.ewmaAlphaBps * a.ewmaMaxDevBps < m.maxMoveBps * 10_000n) return null;
     if (m.maxMoveBps < T.minMoveBps || m.maxMoveBps > T.maxMoveBps || m.maxStaleness < T.staleMin || m.maxStaleness > T.staleMax) return null;
     if (m.imBps < T.imMinBps || m.mmBps < T.mmMinBps || !m.dex.equals(ctx.lean.deployment.dex) || !m.oracleAuth.equals(auth)) return null;
     const key = a.feed.toBase58(), feed = list.feeds.find((f) => f.feed === key);
-    return feed ? { feed, program: list.program, smoothed: a.ewmaAlphaBps < 10_000n || a.ewmaMaxDevBps < 10_000n, maxOi: m.maxOi } : null;
+    return feed ? { feed, program: list.program, maxOi: m.maxOi } : null;
   } catch { return null; }
 }
 

@@ -54,7 +54,7 @@ export const USER_LAUNCH = { imBps: 2000n, mmBps: 1000n, liqFeeBps: 50n, tradeFe
  */
 export const USER_LIMITS = {
   minFeedAge: 50n, maxFeedAge: 150n, minConfBps: 50n, maxConfBps: 200n, minMoveBps: 50n, maxMoveBps: 100n, imMinBps: 1_000n, mmMinBps: 500n,
-  staleMin: 316n, staleMax: 1_500n, alphaMin: 5_000n, alphaMax: 10_000n, markGapBps: 1_000n,
+  staleMin: 316n, staleMax: 1_500n, alphaMin: 5_000n, alphaMax: 7_500n, maxDevBps: 1_000n, markGapBps: 1_000n,
 } as const;
 /** the adapter's own smoothing for a user token: it has no verification behind it, so the mark moves half way per update and a spike is held within 5% */
 export const USER_ADAPTER = { maxFeedAge: FEED_MAX_AGE_SLOTS, maxConfBps: FEED_MAX_CONF_BPS, fundingBpsPerStep: 0n, ewmaAlphaBps: 5000n, ewmaMaxDevBps: 500n } as const;
