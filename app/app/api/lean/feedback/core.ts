@@ -5,6 +5,7 @@
  */
 export const MAX_MESSAGE = 1500;
 export const MIN_MESSAGE = 8;
+export const MAX_BODY = 8_000;
 export const KINDS = ["bug", "idea", "other"] as const;
 export type FeedbackKind = (typeof KINDS)[number];
 export interface Feedback { message: string; page: string; wallet: string; kind: FeedbackKind }
@@ -47,4 +48,18 @@ export function webhookBody(f: Feedback, release: string): { content: string; al
 export function webhookUrl(env: NodeJS.ProcessEnv = process.env): string | null {
   const u = env.LEAN_FEEDBACK_WEBHOOK?.trim();
   return u && /^https:\/\/(?:discord\.com|discordapp\.com)\/api\/webhooks\/\d+\/[\w-]+$/.test(u) ? u : null;
+}
+
+/** the request body as text, or null when it is larger than `max` bytes: counted while reading, so a chunked body without a content-length cannot get past it */
+export async function readCapped(req: { body: ReadableStream<Uint8Array> | null }, max: number): Promise<string | null> {
+  if (!req.body) return "";
+  const reader = req.body.getReader(); const parts: Uint8Array[] = []; let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) { void reader.cancel().catch(() => {}); return null; }
+    parts.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(parts));
 }

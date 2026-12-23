@@ -9,6 +9,11 @@ import { Notice, PageShell, Panel } from "../ui";
 type Kind = "bug" | "idea" | "other";
 const STEP = "mt-3 list-decimal space-y-2 pl-5 text-[13px] text-[var(--text-secondary)]";
 
+/** the page the visitor came from, when it is on this site (where the problem was), else this page */
+function cameFrom(): string {
+  try { const r = new URL(document.referrer); return r.host === window.location.host ? r.pathname.slice(0, 120) : "/try"; } catch { return "/try"; }
+}
+
 export function FeedbackBox() {
   const [kind, setKind] = useState<Kind>("bug");
   const [message, setMessage] = useState("");
@@ -17,7 +22,7 @@ export function FeedbackBox() {
   async function send() {
     setBusy(true); setNote(null);
     try {
-      const r = await fetch("/api/lean/feedback", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, kind, page: typeof window !== "undefined" ? document.referrer ? new URL(document.referrer).pathname : "/try" : "/try" }) });
+      const r = await fetch("/api/lean/feedback", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, kind, page: cameFrom() }) });
       const j = (await r.json().catch(() => ({}))) as { error?: string };
       if (r.ok) { setNote({ ok: true, text: "Thanks, we read every one." }); setMessage(""); } else setNote({ ok: false, text: j.error ?? "Could not send it. Please try again." });
     } catch { setNote({ ok: false, text: "Could not send it. Please try again." }); } finally { setBusy(false); }
@@ -30,7 +35,7 @@ export function FeedbackBox() {
             className={`rounded-sm border px-3 py-1 ${kind === k ? "border-[var(--accent)] text-[var(--text)]" : "border-[var(--border)] text-[var(--text-secondary)]"}`}>{k === "bug" ? "Something broke" : k === "idea" ? "An idea" : "Other"}</button>
         ))}
       </div>
-      <textarea data-testid="lean-feedback-text" value={message} onChange={(e) => setMessage(e.target.value.slice(0, 1500))} rows={4} maxLength={1500}
+      <textarea data-testid="lean-feedback-text" aria-label="Your message" value={message} onChange={(e) => setMessage(e.target.value.slice(0, 1500))} rows={4} maxLength={1500}
         placeholder="What did you do, what did you expect, what happened? Include the market name if there is one."
         className="w-full rounded-sm border border-[var(--border)] bg-transparent p-3 text-[13px] text-[var(--text)] placeholder:text-[var(--text-dim)]" />
       <div className="flex items-center gap-3">
@@ -56,7 +61,7 @@ export default function LeanTry() {
       <Panel title="2. Get test funds" testid="lean-try-funds">
         <ol className={STEP}>
           <li>Press <b>Connect Wallet</b> (top right) and pick your wallet.</li>
-          <li>Open <Link className="underline" href="/faucet">Test funds</Link> and press the claim button. You get test USDC and a little devnet SOL for fees.</li>
+          <li>Open the <Link className="underline" href="/faucet">Faucet</Link> page and press the claim button. You get test USDC and a little devnet SOL for fees.</li>
           <li>If it says &ldquo;busy&rdquo;, wait a few minutes and try again. If it says your wallet already holds test USDC, you are set.</li>
           <li>Need more devnet SOL? <a className="underline" href="https://faucet.solana.com" target="_blank" rel="noreferrer">faucet.solana.com</a> hands out more.</li>
         </ol>
@@ -73,7 +78,7 @@ export default function LeanTry() {
         <ul className="list-disc space-y-1 pl-5 text-[13px] text-[var(--text-secondary)]">
           <li>Test network only. Balances and markets can be reset without notice. Beta software, not audited.</li>
           <li>Majors first: BTC, SOL and ETH markets have live prices. A market with no recent price pauses by itself.</li>
-          <li>You can launch your own market, but turning trading on for it is paused for now.</li>
+          <li>Markets other people launched can be thin or have no fresh price. Check the label (Trading, Paused, Closes only) before you trade.</li>
           <li>The network can get busy. If a button says so, wait a few seconds and press it again. Your funds are not touched when it says that.</li>
           <li>Withdrawing from Earn takes a few minutes (request, then complete).</li>
           <li>Each market shows its own maximum leverage and open-interest cap.</li>

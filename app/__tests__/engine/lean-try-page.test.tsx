@@ -12,6 +12,7 @@ describe("/try", () => {
     expect(getByTestId("lean-try-funds").querySelector('a[href="/faucet"]')).not.toBeNull();
     expect(getByTestId("lean-try-trade").querySelector('a[href="/markets"]')).not.toBeNull();
     expect(getByTestId("lean-try-limits").textContent).toMatch(/Test network only/);
+    expect(getByTestId("lean-try-limits").textContent).not.toMatch(/paused for now/); // trading on a new market is not paused (lib/engine/addons/views/enable.ts LP_DEPOSIT_PAUSED)
     expect(getByTestId("lean-feedback")).toBeTruthy();
   });
   it("feedback: send is disabled for a few words, posts the text and kind, and shows the answer", async () => {

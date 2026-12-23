@@ -67,6 +67,21 @@ describe("POST /api/lean/feedback", () => {
     f.mockResolvedValue(new Response(null, { status: 204 }));
     for (let i = 0; i < 4; i++) expect((await POST(req({ message: `message number ${i} here` }))).status).toBe(200);
     expect((await POST(req({ message: "one more message here" }))).status).toBe(429);
-    expect((await POST(req({ message: "z" }, { origin: "https://devnet.example", host: "devnet.example", "content-length": "50000", "x-forwarded-for": "198.51.100.9" }))).status).toBe(413);
+    expect((await POST(req({ message: "z".repeat(9000) }, { origin: "https://devnet.example", host: "devnet.example", "x-forwarded-for": "198.51.100.9" }))).status).toBe(413);
+  });
+  it("a chunked body with no content-length is cut off at 8 KB while it is read", async () => {
+    process.env.LEAN_FEEDBACK_WEBHOOK = HOOK;
+    const f = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({ pull(c) { if (sent >= 3_000_000) { c.close(); return; } sent += 1000; c.enqueue(new TextEncoder().encode("a".repeat(1000))); } });
+    const r = new NextRequest("https://devnet.example/api/lean/feedback", { method: "POST", headers: { origin: "https://devnet.example", host: "devnet.example", "x-forwarded-for": "198.51.100.10" }, body, duplex: "half" } as RequestInit);
+    expect((await POST(r)).status).toBe(413);
+    expect(sent).toBeLessThan(100_000); expect(f).not.toHaveBeenCalled();
+  });
+  it("no Origin and no Referer is refused; a Referer on the same host is enough", async () => {
+    process.env.LEAN_FEEDBACK_WEBHOOK = HOOK;
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+    expect((await POST(req({ message: "something broke here" }, { host: "devnet.example", "x-forwarded-for": "198.51.100.11" }))).status).toBe(403);
+    expect((await POST(req({ message: "something broke here" }, { referer: "https://devnet.example/try", host: "devnet.example", "x-forwarded-for": "198.51.100.12" }))).status).toBe(200);
   });
 });
