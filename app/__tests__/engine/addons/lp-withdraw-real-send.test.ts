@@ -17,7 +17,7 @@ vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()), 
 vi.mock("@percolator/lean", async (o) => ({ ...(await o<object>()),
   parseMarket: (b: Buffer) => { if (b[0] !== 1) throw new Error("bad magic"); return { status: 0, statusName: "Active", markPrice: 150_000_000n, imBps: 1000n, tradeFeeBps: 10n, minMm: 1000n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n }; },
   parsePortfolio: (b: Buffer) => ({ capital: b.readBigUInt64LE(8), totalLockedMm: 0n, legs: [] }) }));
-import { withdrawPress, settlementLine, NO_SOL, REFUSALS, refusalText, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
+import { withdrawPress, settlementLine, REFUSALS, refusalText, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { dedupeConnection } from "@/lib/engine/poll";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 const ATA = getAssociatedTokenAddressSync(MINT, owner);
@@ -102,25 +102,25 @@ describe("withdrawPress through the real sendTx and Connection: one press, one p
     Connection.prototype.simulateTransaction = (async () => { throw new Error("fetch failed"); }) as never;
     try { expect(await press()).toEqual({ kind: "refused", code: null, text: "Nothing was sent. Try again in a moment. (ref TEST-NOANSWER)" }); } finally { Connection.prototype.simulateTransaction = conn0; void real; }
   });
-  it("P3: SOL below the priced fee: the no-SOL sentence at both steps, before any prompt (not 'may still have gone through')", async () => {
+  it("P3: SOL below the priced fee: neutral at both steps, before any prompt, never a SOL sentence (council r5 H1)", async () => {
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + 60_000); S.prio = [1_000_000, 1_000_000]; S.lamports = 1_000_000;
-    try { const r = await press(); expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); expect(S.prompts).toBe(0); expect(S.sends).toBe(0); } finally { vi.useRealTimers(); }
+    try { const r = await press(); expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(text(r)).toMatch(NEUTRAL("SEND-PRE")); expect(text(r)).not.toMatch(/enough SOL/i); expect(S.prompts).toBe(0); expect(S.sends).toBe(0); } finally { vi.useRealTimers(); }
   });
   it("P8: the node says 'rent' at the send's check while the wallet holds 1 SOL: its words name nothing, only the press's own measured balance does", async () => {
     S.simErr = [null, { InsufficientFundsForRent: { account_index: 0 } }]; const r = await press();
-    expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(text(r)).not.toContain(NO_SOL.slice(0, 40)); expect(text(r)).toMatch(NEUTRAL("SEND-PRE")); expect(S.prompts).toBe(0);
+    expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(text(r)).not.toMatch(/enough SOL/i); expect(text(r)).toMatch(NEUTRAL("SEND-PRE")); expect(S.prompts).toBe(0);
   });
   it("P8b: the wallet's token account step fails at the SEND (index 3 there) while the account exists and the wallet holds 1 SOL: neutral with its ref, not no-SOL, not '(code 1)'", async () => {
     S.simErr = [null, { InstructionError: [3, { Custom: 1 }] }]; const r = await press();
-    expect(text(r)).toMatch(NEUTRAL("SEND-PRE")); expect(text(r)).not.toContain(NO_SOL.slice(0, 40)); expect(text(r)).not.toMatch(/\(code 1\)/); expect(S.prompts).toBe(0);
+    expect(text(r)).toMatch(NEUTRAL("SEND-PRE")); expect(text(r)).not.toMatch(/enough SOL/i); expect(text(r)).not.toMatch(/\(code 1\)/); expect(S.prompts).toBe(0);
   });
-  it("P8c: the same step fails at the test run when the account does not exist and the balance in the press's own batch is below its rent: the no-SOL sentence (measured)", async () => {
+  it("P8c: that step fails at the test run, the account does not exist, the wallet holds less than its rent: neutral (council r5 H1: no SOL sentence)", async () => {
     S.noAta = true; S.lamports = 1_500_000; S.simErr = [{ InstructionError: [2, { Custom: 1 }] }]; const r = await press();
-    expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); expect(S.sends).toBe(0);
+    expect(text(r)).toMatch(NEUTRAL("TEST")); expect(text(r)).not.toMatch(/enough SOL/i); expect(S.sends).toBe(0);
   });
   it("P8d: that step fails at the test run, the account does not exist, the wallet holds 1 SOL: neutral, nothing named", async () => {
     S.noAta = true; S.simErr = [{ InstructionError: [2, { Custom: 1 }] }]; const r = await press();
-    expect(text(r)).toMatch(NEUTRAL("TEST")); expect(text(r)).not.toContain(NO_SOL.slice(0, 40));
+    expect(text(r)).toMatch(NEUTRAL("TEST")); expect(text(r)).not.toMatch(/enough SOL/i);
   });
   it("P6: 106 at the send's check: one outcome, no prompt, no second broadcast", async () => {
     S.simErr = [null, { InstructionError: [4, { Custom: 106 }] }, null]; const r = await press();

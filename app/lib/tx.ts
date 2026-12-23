@@ -651,8 +651,6 @@ export function estimateFees(
  * that account's CreateAccount instruction will move out of the payer.
  * Throws an informative error if the balance is insufficient.
  */
-/** marker on the error sendTx throws when it MEASURED the payer's balance below the need (a text that merely says so does not carry it) */
-export const INSUFFICIENT_SOL = "INSUFFICIENT_SOL";
 async function checkSufficientBalance(
   connection: Connection,
   payer: PublicKey,
@@ -678,12 +676,12 @@ async function checkSufficientBalance(
         accountCreationLamports > 0
           ? ` + ~${(accountCreationLamports / 1e9).toFixed(6)} SOL account rent`
           : "";
-      throw Object.assign(new Error(
+      throw new Error(
         `Insufficient SOL for transaction fees${accountCreationLamports > 0 ? " and account rent" : ""}. ` +
         `Balance: ${balanceSol} SOL, Required: ~${requiredSol} SOL ` +
         `(base fee: ${feeEstimate.baseFee} lamports + priority fee: ${feeEstimate.priorityFee} lamports${rentNote}). ` +
         `Please add at least ${((requiredWithBuffer - balance) / 1e9).toFixed(6)} SOL to your wallet.`
-      ), { code: INSUFFICIENT_SOL });
+      );
     }
   } catch (e) {
     // Rethrow our own insufficient balance error
@@ -1331,6 +1329,9 @@ export async function sendTx({
       }
 
       if (isBlockhashExpired) {
+        // The node's preflight refused the send (it never forwards such a tx) and no attempt is left to re-sign: the outcome is known, so answer
+        // at once. The status read below guards a RE-SIGN; with none left it could only delay the answer (council lpe1222-r5 G2b).
+        if (broadcast === "rejected-preflight" && attempt >= maxRetries) throw lastError;
         // R2-S7: Before retrying, check if the original tx actually landed
         const landedCheckSig = preSendSignature ?? lastSignature;
         if (landedCheckSig) {

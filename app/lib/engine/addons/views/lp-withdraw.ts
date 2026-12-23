@@ -13,11 +13,11 @@
  *   - src 1 / 2: the receiver gate (1037): the account keeps `bookReq(RX_ATOMS) + rxHeld` = about minMm + a fee atom (`settlementStays`).
  */
 import { ComputeBudgetProgram, PublicKey, SystemProgram, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
-import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { STATUS, parseMarket, parsePortfolio, refreshLeg, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { errorCodeOf, sendPlan, ENGINE_TX_COMPUTE_UNITS } from "../../send";
-import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, INSUFFICIENT_SOL, type WalletLike } from "@/lib/tx";
+import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, type WalletLike } from "@/lib/tx";
 import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-raw-signer";
 import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
@@ -65,8 +65,6 @@ export interface LiquidityState {
   /** what each settlement account keeps back (null when the market account is not readable) */
   stays: { long: bigint; short: bigint } | null;
   destToken: PublicKey; destExists: boolean; destBalance: bigint;
-  /** the wallet's SOL (lamports) in the SAME batch as everything above (0 when the account does not exist): the only balance the press ever uses, read before the outcome, never after */
-  lamports: bigint;
   cfg: RiskCfg;
 }
 
@@ -78,7 +76,7 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
   const keys = [cfg.lpPortfolio, cfg.rxLong, cfg.rxShort];
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.wallet);
   const real = keys.filter((k) => !k.equals(PublicKey.default));
-  const [mktInfo, ...infos] = await ctx.conn.getMultipleAccountsInfo([cfg.market, ...real, dest, a.wallet], "confirmed");
+  const [mktInfo, ...infos] = await ctx.conn.getMultipleAccountsInfo([cfg.market, ...real, dest], "confirmed");
   let market: ReturnType<typeof parseMarket> | null = null;
   if (mktInfo && mktInfo.owner.equals(p)) { try { market = parseMarket(Buffer.from(mktInfo.data)); } catch { market = null; } } // only lamports at the address, or closed in place (magic gone): not a market
   let i = 0;
@@ -93,13 +91,13 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
       pendingPnl: pf.legs.reduce((s, l) => s + l.posPnl, 0n), legMarkets: pf.legs.filter((l) => l.rawBasis > 0n).map((l) => l.market),
     });
   });
-  const destInfo = infos[i], walletInfo = infos[i + 1];
+  const destInfo = infos[i];
   const status = market ? market.status : null;
   return {
     market: cfg.market, cfgAddress: a.cfgAddress, lpAuth: cfg.lpAuth, status, statusName: market ? market.statusName : "not found",
     recordsOpen: cfg.rcLong + cfg.rcShort, locked: lpLockedByRecords(cfg, status), books,
     stays: market ? { long: settlementStays(market, true, cfg.rxHeldL), short: settlementStays(market, false, cfg.rxHeldS) } : null,
-    destToken: dest, destExists: !!destInfo && destInfo.data.length >= 72 && !destInfo.owner.equals(SystemProgram.programId), destBalance: tokenBalanceOf(destInfo ?? null), lamports: BigInt(walletInfo?.lamports ?? 0), cfg,
+    destToken: dest, destExists: !!destInfo && destInfo.data.length >= 72 && !destInfo.owner.equals(SystemProgram.programId), destBalance: tokenBalanceOf(destInfo ?? null), cfg,
   };
 }
 
@@ -156,17 +154,11 @@ export const REFUSALS: Record<number, (f: RefusalFacts) => string> = {
   1021: () => "These accounts do not belong to this market's risk controller. Reload the page and try again.",
   1033: () => "The settlement accounts did not match this market. Reload the page and try again.",
 };
-/** Named only when the wallet's balance was MEASURED below the need (sendTx's own balance check, or a fresh read after the USDC-account step failed). */
-export const NO_SOL = "Your wallet does not have enough SOL to pay the network fee and open your USDC account. Add a little SOL and try again. Nothing was withdrawn.";
 export const refusalText = (code: number, f: RefusalFacts): string => `${REFUSALS[code](f)} (${code})`;
 
 // ------------------------------------------------------------------ ONE mapper: what stopped the press, in words, for the read, the test run and the send
 /** the compute-budget lines in front of the plan: the test run puts 2 (heap frame, limit); sendTx puts 3 (heap frame, limit, price) */
 const PREFIX_AT_TEST = 2, PREFIX_AT_SEND = 3;
-/** the rent a new 165-byte token account must be funded with (a larger Token-2022 account needs more, never less) */
-const ATA_RENT_LAMPORTS = 2_039_280;
-/** the base fee of one signature: a payer below this cannot pay for any transaction */
-const FEE_FLOOR_LAMPORTS = 5_000;
 /** every message and log line in an error and its causes, as one string */
 function allText(e: unknown): string {
   const out: string[] = [];
@@ -222,8 +214,8 @@ export function guardWallet(w: WalletLike): { wallet: WalletLike; rec: WalletRec
 type Failure =
   | { at: "read"; err: unknown }
   | { at: "plan"; err: unknown }
-  | { at: "test"; rpcFailed: boolean; code: number | null; logs: string[]; errText?: string; plan: EnginePlan | null; destExists: boolean; lamports: bigint }
-  | { at: "send"; err: unknown; plan: EnginePlan; rec: WalletRecord; destExists: boolean; lamports: bigint };
+  | { at: "test"; rpcFailed: boolean; code: number | null; logs: string[]; errText?: string; plan: EnginePlan | null }
+  | { at: "send"; err: unknown; plan: EnginePlan; rec: WalletRecord };
 
 /** the top-level error says it may have landed (sendTx's own words: confirmation cancelled/timeout, the wallet did not say whether it sent) */
 const topSaysMayLand = (e: unknown): boolean => /may still land|did not say whether|confirmation timeout/i.test(e instanceof Error ? e.message : String(e));
@@ -238,20 +230,17 @@ function provablyNotSent(e: unknown, rec: WalletRecord): boolean {
 }
 /** the app's own sign guard re-classified the wallet's answer (a 4001 within milliseconds is "a window is already open", an expired popup is "closed"): that is not a decline the person made */
 const reclassifiedByGuard = (e: unknown): boolean => { for (let o: unknown = e, i = 0; o instanceof Error && i < 4; i++, o = (o as { cause?: unknown }).cause) if (o.name === "WalletBusyError" || o.name === "WalletRequestClosedError") return true; return false; };
-/** sendTx's own balance check threw this (it carries the marker; a text that merely says so does not) */
-const measuredLow = (e: unknown): boolean => { for (let o: unknown = e, i = 0; o instanceof Error && i < 3; i++, o = (o as { cause?: unknown }).cause) if ((o as { code?: unknown }).code === INSUFFICIENT_SOL) return true; return false; };
-
 /** the one neutral sentence: what is known for certain, then a short code for support */
 const NOT_SENT = "Nothing was sent. Try again in a moment.", NOT_WITHDRAWN = "Nothing was withdrawn. Try again in a moment.";
 const MAY_LAND = "The withdrawal may still have gone through: check the balances above before pressing again.";
 const ref = (step: string, code?: number | null) => `(ref ${step}${code != null ? `-${code}` : ""})`;
 
 /**
- * ONE mapper for every way a press can stop (the read, the plan, the test run, the send). It NAMES a cause on three exact proofs only, and says the same neutral sentence for
+ * ONE mapper for every way a press can stop (the read, the plan, the test run, the send). It NAMES a cause on two exact proofs only, and says the same neutral sentence for
  * everything else:
  *   - a program refusal: the failing instruction belongs to the program that owns the code (`provenRefusal`);
  *   - the wallet's own decline: the sign call threw and the error carries the wallet's decline code (no word matching);
- *   - no SOL: sendTx's balance check threw its marked error, or the test run / send failed and the wallet's SOL, read in the press's OWN batch BEFORE the outcome, is below the fee (or below the USDC account's rent when that step failed and the account does not exist yet). The mapper does no I/O: it takes no connection.
+ *   - nothing else is ever named: no "not enough SOL" (council r5 H1: a number read at the start of a press cannot prove a cause at its end, and sendTx's own check can be late); a short wallet gets the neutral sentence like any other unproven stop.
  * The neutral sentence says what is certain ("Nothing was sent" / "may still have gone through") and a short ref. `maybeSent` is true only when the send may have been broadcast.
  */
 export function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<AddonsContext, "lean" | "dep">): PressOutcome {
@@ -266,14 +255,6 @@ export function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<Addons
   if (named !== null) return { kind: "refused", code: named, text: refusalText(named, facts) };
   // the wallet's own decline code, on a sign call that threw
   if (f.at === "send" && f.rec.asked > 0 && f.rec.signThrew && isUserDeclineByCode(f.err) && !reclassifiedByGuard(f.err)) return { kind: "failed", text: "Your wallet did not approve it. Nothing was withdrawn.", maybeSent: false };
-  // no SOL, measured
-  if (f.at === "send" && measuredLow(f.err)) return { kind: "refused", code: null, text: NO_SOL };
-  const ix = failedInstruction(text, f.plan, prefix);
-  // no SOL, from the number this press read BEFORE its outcome (readLiquidity's own batch): the failure names no instruction (the fee could not be charged) and the wallet held less than one fee,
-  // or the USDC-account step that must be funded failed, the account did not exist and the wallet held less than its rent. No read happens here: the error path makes no network call.
-  if (f.at === "test" || provablyNotSent(f.err, f.rec)) {
-    if (!ix ? f.lamports < BigInt(FEE_FLOOR_LAMPORTS) : !f.destExists && ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) && f.lamports < BigInt(ATA_RENT_LAMPORTS)) return { kind: "refused", code: null, text: NO_SOL };
-  }
   if (f.at === "test") return { kind: "refused", code: null, text: `The test run of the withdrawal did not pass. Nothing was sent. ${ref("TEST", code)}` };
   if (!provablyNotSent(f.err, f.rec)) return { kind: "failed", text: `${MAY_LAND} ${ref("SEND-MAYBE", code)}`, maybeSent: true };
   const step = f.rec.asked === 0 ? "SEND-PRE" : f.rec.signThrew ? "SEND-WALLET" : "SEND-NODE";
@@ -336,7 +317,7 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
   try { plan = await planLpWithdraw(ctx, { owner, st, src: a.src, amount: a.amount }); } catch (e) { return e instanceof PlanRefusal ? { kind: "refused", code: null, text: `${e.message} Nothing was sent.` } : explainFailure({ at: "plan", err: e }, facts, ctx); }
   d.onStatus?.("Checking the withdrawal with the network…");
   const r = await simulatePlan(ctx, { owner, instructions: plan.instructions, dest: st.destToken });
-  if (!r.ok) return explainFailure({ at: "test", rpcFailed: r.rpcFailed, code: r.code, logs: r.logs, errText: r.errText, plan, destExists: st.destExists, lamports: st.lamports }, facts, ctx);
+  if (!r.ok) return explainFailure({ at: "test", rpcFailed: r.rpcFailed, code: r.code, logs: r.logs, errText: r.errText, plan }, facts, ctx);
   if (r.after < st.destBalance + a.amount) return { kind: "refused", code: null, text: `The test run did not show ${usdc(a.amount)} arriving in your USDC account (it showed ${r.after >= st.destBalance ? `${usdc(r.after - st.destBalance)}` : "a lower balance than before"}), possibly because your wallet balance changed while the network checked. Nothing was sent. Press Withdraw again.` };
   d.onStatus?.(`The test run shows ${usdc(a.amount)} arriving in your wallet. Approve it in your wallet to send.`);
   const { wallet, rec } = guardWallet(d.wallet);
@@ -345,7 +326,7 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
     const signature = await (d.sender ?? sendPlan)({ connection: ctx.conn, wallet, plan, maxRetries: 0 });
     return { kind: "sent", signature, amount: a.amount, src: a.src, cfgAddress: a.cfgAddress, market: st.market, at: Date.now() };
   } catch (e) {
-    return explainFailure({ at: "send", err: e, plan, rec, destExists: st.destExists, lamports: st.lamports }, facts, ctx);
+    return explainFailure({ at: "send", err: e, plan, rec }, facts, ctx);
   }
 }
 

@@ -23,7 +23,7 @@ vi.mock("@percolator/lean", async (orig) => ({
   parseMarket: (b: Buffer) => { if (b[0] !== 1) throw new Error("Market: bad magic"); return world.market; },
   parsePortfolio: (b: Buffer) => ({ capital: b.readBigUInt64LE(8), totalLockedMm: 0n, legs: world.legs.map((l) => ({ ...l, sideName: "long", posPnl: 0n })) }),
 }));
-import { withdrawPress, readLiquidity, planLpWithdraw, lockLine, REFUSALS, refusalText, settlementStays, freshMarginMarket, beforeDepositLines, exactUsdc, tokenAmountOf, NO_SOL, lpLockedByRecords, failedIxIndex, type PressOutcome, type LpSource } from "@/lib/engine/addons/views/lp-withdraw";
+import { withdrawPress, readLiquidity, planLpWithdraw, lockLine, REFUSALS, refusalText, settlementStays, freshMarginMarket, beforeDepositLines, exactUsdc, tokenAmountOf, lpLockedByRecords, failedIxIndex, type PressOutcome, type LpSource } from "@/lib/engine/addons/views/lp-withdraw";
 import { parseUnits } from "@/lib/engine/units";
 import { invalidateReads } from "@/lib/engine/poll";
 
@@ -215,20 +215,13 @@ describe("refusals in plain words: one table, whichever step refuses; nothing is
     cfg.rxHeldL = 7n; simRefuses(1037);
     expect(((await press(1, 5_000_000n)) as { text: string }).text).toContain("at least 0.001008 USDC");
   });
-  it("no SOL is named only from the balance the press read in its own batch: the USDC-account step failed, the account does not exist, the wallet holds less than its rent", async () => {
+  it("no SOL is ever named (council r5 H1): whatever the wallet holds, a failed test run shows the one neutral sentence with its ref", async () => {
     const ataFails = () => sim.mockResolvedValue({ value: { err: { InstructionError: [2, { Custom: 1 }] }, logs: [], accounts: null } });
-    chain.destMissing = true; chain.lamports = 1_000_000; ataFails();
-    expect(await press(0, 5n)).toEqual({ kind: "refused", code: null, text: NO_SOL });
-    chain.lamports = 1_000_000_000; // the same failure with a healthy wallet: nothing is named
-    expect(await press(0, 5n)).toEqual({ kind: "refused", code: null, text: "The test run of the withdrawal did not pass. Nothing was sent. (ref TEST-1)" });
-    chain.destMissing = false; chain.lamports = 1_000_000; // the account exists: its rent is not the cause
-    expect(((await press(0, 5n)) as { text: string }).text).toMatch(/\(ref TEST-1\)$/);
+    const neutral = (ref: string) => ({ kind: "refused", code: null, text: `The test run of the withdrawal did not pass. Nothing was sent. (ref ${ref})` });
+    for (const lam of [1_000_000, 1_000_000_000]) { chain.destMissing = true; chain.lamports = lam; ataFails(); expect(await press(0, 5n)).toEqual(neutral("TEST-1")); }
+    chain.destMissing = false; chain.lamports = 1_000_000; expect(await press(0, 5n)).toEqual(neutral("TEST-1"));
     sim.mockResolvedValue({ value: { err: "AccountNotFound", logs: [], accounts: null } }); // the node's words alone name nothing
-    expect(await press(0, 5n)).toEqual({ kind: "refused", code: null, text: "The test run of the withdrawal did not pass. Nothing was sent. (ref TEST)" });
-    chain.lamports = 0; // the failure names no instruction and the fee payer holds less than one signature's fee: measured, so named
-    expect(await press(0, 5n)).toEqual({ kind: "refused", code: null, text: NO_SOL });
-    chain.lamports = 4_999; expect(await press(0, 5n)).toEqual({ kind: "refused", code: null, text: NO_SOL });
-    chain.lamports = 5_000; expect(((await press(0, 5n)) as { text: string }).text).toMatch(/\(ref TEST\)$/);
+    for (const lam of [1_000_000_000, 0, 4_999, 5_000]) { chain.lamports = lam; expect(await press(0, 5n)).toEqual(neutral("TEST")); }
     expect(sender).not.toHaveBeenCalled();
   });
   it("a refusal code is named only when the failing instruction belongs to the program that owns it: Custom 1036 on the USDC-account step, or on an index that names no plan instruction, is neutral", async () => {
@@ -318,13 +311,11 @@ describe("refusals in plain words: one table, whichever step refuses; nothing is
     const r = await withdrawPress(d, { cfgAddress: CFG, src: 0, amount: 5n });
     expect(asks.length).toBe(1); expect(calls).toBe(1); expect(r).toMatchObject({ kind: "failed", maybeSent: true }); // the first ask may have been signed and sent: the backstop fails safe
   });
-  it("no SOL at the send: only sendTx's own marked balance error names it (the same sentence as at the test run); the same words from elsewhere do not", async () => {
-    failsAfterAsk(Object.assign(new Error("Insufficient SOL for transaction fees. Balance: 0.000001 SOL"), { code: "INSUFFICIENT_SOL" }));
-    expect(await press(0, 5n)).toEqual({ kind: "refused", code: null, text: NO_SOL });
-    failsAfterAsk(new Error("Attempt to debit an account but found no record of a prior credit."));
-    expect(((await press(0, 5n)) as { text: string }).text).not.toContain(NO_SOL.slice(0, 40));
-    failsAfterAsk(new Error("Insufficient SOL for transaction fees. Balance: 0 SOL")); // a node's text, not sendTx's measurement
-    expect(((await press(0, 5n)) as { text: string }).text).not.toContain(NO_SOL.slice(0, 40));
+  it("no SOL is never named at the send either (council r5 H1): sendTx's own marked balance error, a node's words and a plain error all give the neutral sentence", async () => {
+    for (const err of [Object.assign(new Error("Insufficient SOL for transaction fees. Balance: 0.000001 SOL"), { code: "INSUFFICIENT_SOL" }), new Error("Attempt to debit an account but found no record of a prior credit."), new Error("Insufficient SOL for transaction fees. Balance: 0 SOL")]) {
+      failsAfterAsk(err); const r = (await press(0, 5n)) as { text: string };
+      expect(r.text).not.toMatch(/enough SOL/i); expect(r.text).toMatch(/\(ref SEND-[A-Z]+\)$/);
+    }
   });
 });
 

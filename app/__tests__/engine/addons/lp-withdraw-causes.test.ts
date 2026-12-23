@@ -24,7 +24,7 @@ vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()), 
 vi.mock("@percolator/lean", async (o) => ({ ...(await o<object>()),
   parseMarket: () => ({ status: 0, statusName: "Active", markPrice: 150_000_000n, imBps: 1000n, tradeFeeBps: 10n, minMm: 1000n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n }),
   parsePortfolio: (b: Buffer) => ({ capital: b.readBigUInt64LE(8), totalLockedMm: 0n, legs: [] }) }));
-import { withdrawPress, NO_SOL, REFUSALS, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
+import { withdrawPress, REFUSALS, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { dedupeConnection } from "@/lib/engine/poll";
 import { LeanClient } from "@percolator/lean";
 import { guardSign, noteBlockhash } from "@/lib/v22/sign-guard";
@@ -67,13 +67,15 @@ const DECLINES = { plain: () => new Error("User rejected the request."), window:
 const e = (d: Buffer, o: PublicKey, lamports = 1) => ({ data: [d.toString("base64"), "base64"], owner: o.toBase58(), lamports, executable: false, rentEpoch: 0, space: d.length });
 const SYS = new PublicKey("11111111111111111111111111111111");
 const acct = (key: string) => key === owner.toBase58() ? (W.lamports > 0 ? e(Buffer.alloc(0), SYS, W.lamports) : null) : key === MKT.toBase58() ? e(Buffer.alloc(64), P) : key === LPP.toBase58() ? e(pf(1_000_000_000n), P) : key === RXL.toBase58() || key === RXS.toBase58() ? e(pf(7_000_000n), P) : key === ATA.toBase58() ? (W.noAta ? null : e(tok(100n), TOKEN_PROGRAM_ID)) : key === CFG.toBase58() ? e(Buffer.alloc(8), RC_PROG) : key === DEX.toBase58() ? e(Buffer.alloc(64), P) : null;
-const X = { hangBalFrom: null as number | null, edge429: false, lateFirstBal: false, balHttp: 0 };
+const X = { hangBalFrom: null as number | null, edge429: false, lateFirstBal: false, balHttp: 0, topUpAtSim: false, hangStatus: false };
 const AFTER_OUTCOME_FORBIDDEN = new Set(["getBalance", "getTransaction", "getAccountInfo", "getMultipleAccounts", "getMinimumBalanceForRentExemption", "getRecentPrioritizationFees", "getLatestBlockhash", "getSlot"]);
 const LIM = new Set<string>(["getBalance"]); const SEEN: string[] = [];
 const http = async (_u: unknown, init: { body: string }) => {
   const q = JSON.parse(init.body), m = q.method as string, ctx = { slot: 1 };
   const ok = (result: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result }), { status: 200 });
   const nth = W.seen.get(m) ?? 0; W.seen.set(m, nth + 1); W.seq.push(`${m}#${nth}`);
+  if (m === "simulateTransaction" && nth === 0 && X.topUpAtSim) W.lamports = 1e9; // SOL arrives after the press's batched read and before its test run
+  if (m === "getSignatureStatuses" && X.hangStatus) return await new Promise<Response>(() => {}); // a status read that never answers
   if (m === "getBalance" && X.lateFirstBal && X.balHttp++ === 0) { const v = W.lamports; await new Promise((r) => setTimeout(r, 7_000)); return ok({ context: ctx, value: v }); } // the first balance read is answered 7 s late with the balance of when it was asked
   if (m === "getBalance" && X.hangBalFrom !== null && nth >= X.hangBalFrom) { return await new Promise<Response>(() => {}); } // a read that never answers
   const f = [W.fault, W.fault2].find((x) => x && x.method === m && x.nth === nth) ?? null;
@@ -115,14 +117,14 @@ const f0 = { closed: false, stays: null, held: 0n };
 const text = (r: PressOutcome) => (r.kind === "sent" ? "" : r.text);
 const causes = (t: string) => ({
   refusal: Object.keys(REFUSALS).some((c) => t.includes(REFUSALS[+c](f0).slice(0, 45))) || /The network refused the withdrawal/.test(t),
-  noSol: t.includes(NO_SOL.slice(0, 40)), decline: /did not approve it/.test(t), notSent: /Nothing was sent/.test(t),
+  noSol: /enough SOL/i.test(t), decline: /did not approve it/.test(t), notSent: /Nothing was sent/.test(t),
 });
 type Exp = { rc?: boolean; low?: boolean; decline?: boolean };
 /** the oracle: only the fake world's facts, never the mapper's own helpers */
 const judge = (id: string, r: PressOutcome, x: Exp = {}) => {
   const t = text(r), c = causes(t), why: string[] = [];
   if (c.refusal && !x.rc) why.push("names a program refusal without a structured custom error on the owning instruction");
-  if (c.noSol && !x.low) why.push("names no-SOL although the wallet's balance is fine");
+  if (c.noSol) why.push("names a SOL shortage: the mapper never names one (council r5 H1)");
   if (c.decline && !x.decline) why.push("blames the wallet without its own decline code");
   if (c.notSent && W.forwarded) why.push("says nothing was sent although the node accepted the transaction");
   if (r.kind === "sent" && !W.forwarded) why.push("says sent but the node accepted nothing");
@@ -141,7 +143,7 @@ const bridgeSas = (signer: (t: Transaction) => Promise<Transaction>) => async (t
     throw err;
   }
 };
-beforeEach(() => { reset(); X.hangBalFrom = null; X.edge429 = false; X.lateFirstBal = false; X.balHttp = 0; LIM.clear(); LIM.add("getBalance"); SEEN.length = 0; NET.n = "devnet"; __setDevnetV22ForTest(null); });
+beforeEach(() => { reset(); X.hangBalFrom = null; X.edge429 = false; X.lateFirstBal = false; X.balHttp = 0; X.topUpAtSim = false; X.hangStatus = false; LIM.clear(); LIM.add("getBalance"); SEEN.length = 0; NET.n = "devnet"; __setDevnetV22ForTest(null); });
 
 describe("control", () => {
   it("a clean press through the real LeanClient, Connection and sendTx: sent, one prompt, one broadcast; the call sequence is recorded", async () => {
@@ -165,9 +167,11 @@ describe("the table: faults thrown at every call of the press and at the wallet;
           const r = await press(); cases++; if (W.injected) injected++;
           const exp: Exp = { low: lamports < 5_000_000, rc: !!f.structured && f.structured.at === (method === "sendTransaction" ? 4 : 3) || (f.name === "struct-1036@withdraw-send" && method === "sendTransaction") };
           const v = judge(`${method}#${nth} <- ${f.name}`, r, exp); if (v) bad.push(v);
-          // the class rule (council r1-r4: every fix added a read inside the error path): a press decided at its own test run or at the send makes no read-type call after the deciding call
-          if (r.kind !== "sent" && ((method === "simulateTransaction" && nth === 0) || method === "sendTransaction")) {
-            const at = W.seq.indexOf(`${method}#${nth}`), late = at < 0 ? [] : W.seq.slice(at + 1).filter((c) => AFTER_OUTCOME_FORBIDDEN.has(c.split("#")[0]));
+          // the class rule (council r1-r5: every fix added a read inside the error path): a press decided at its own test run, at sendTx's own simulation or at the send makes no read-type call after the deciding call;
+          // after a DEFINITE refusal (the node's preflight says the blockhash is unknown: never forwarded) not even the status read; after an ambiguous send that read decides the outcome and is allowed
+          const definite = f.name.startsWith("rpc-text-") && /Blockhash not found/i.test(TEXTS[+f.name.slice(9)] ?? "");
+          if (r.kind !== "sent" && ((method === "simulateTransaction" && (nth === 0 || W.sends === 0)) || method === "sendTransaction")) {
+            const at = W.seq.indexOf(`${method}#${nth}`), late = at < 0 ? [] : W.seq.slice(at + 1).filter((c) => AFTER_OUTCOME_FORBIDDEN.has(c.split("#")[0]) || (definite && method === "sendTransaction" && c.startsWith("getSignatureStatuses")));
             if (late.length) bad.push(`${method}#${nth} <- ${f.name}: reads after the outcome was known: ${late.join(",")}`);
           }
         }
@@ -188,18 +192,32 @@ describe("the table: faults thrown at every call of the press and at the wallet;
       expect(text(r), name).not.toContain(REFUSALS[1036](f0).slice(0, 45)); expect(text(r), name).toMatch(/\(ref [A-Z]+(-[A-Z]+)?-1036\)/);
     }
   });
-  it("no SOL is named from the number the press read BEFORE its outcome (its own batch carries the wallet's account), and nothing is read after the test run's answer", async () => {
+  it("no SOL is ever named (council r5 H1): a failed press with an empty or low wallet shows the one neutral sentence with its ref, and nothing is read after the test run's answer", async () => {
     const lastIs = (m: string) => expect(W.seq.at(-1)?.startsWith(m), `the press ended on ${W.seq.at(-1)}`).toBe(true);
-    reset(1_500_000); W.noAta = true; W.simErr = { code: 1, at: 2 }; let r = await press(); expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); lastIs("simulateTransaction"); // the account is missing and the wallet holds less than its rent
-    reset(1e9); W.noAta = true; W.simErr = { code: 1, at: 2 }; r = await press(); expect(text(r)).toMatch(/\(ref TEST-1\)$/); lastIs("simulateTransaction"); // a healthy wallet: neutral
-    reset(1_500_000); W.simErr = { code: 1, at: 2 }; r = await press(); expect(text(r)).toMatch(/\(ref TEST-1\)$/); expect(text(r)).not.toContain(NO_SOL.slice(0, 40)); // the account exists: its rent is not the cause
-    reset(0); W.simErr = { code: 1, at: 9 }; r = await press(); expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); lastIs("simulateTransaction"); // no instruction named, the wallet has nothing: it cannot pay a fee
-    reset(5_000); W.simErr = { code: 1, at: 9 }; r = await press(); expect(text(r)).toMatch(/\(ref TEST-1\)$/); lastIs("simulateTransaction");
+    for (const [lam, ata, at] of [[1_500_000, true, 2], [1e9, true, 2], [1_500_000, false, 2], [0, false, 9], [5_000, false, 9]] as const) {
+      reset(lam); W.noAta = ata; W.simErr = { code: 1, at }; const r = await press();
+      expect(text(r), `${lam} ${ata} ${at}`).toMatch(/\(ref TEST-1\)$/); expect(text(r)).not.toMatch(/enough SOL/i); lastIs("simulateTransaction");
+    }
   });
+  it("H1 (council r5): SOL arrives after the press's batched read, the press then stops for another reason: neutral, never 'not enough SOL' (node 429 at the send; the wallet's sign call throws without a decline code)", async () => {
+    reset(0); X.topUpAtSim = true; W.fault = { method: "sendTransaction", nth: 0, f: FAULTS[0], phase: "send" }; let r = await press();
+    expect(text(r)).toMatch(/\(ref SEND-NODE\)$/); expect(text(r)).not.toMatch(/enough SOL/i); expect(W.prompts).toBe(1); expect(W.sends).toBe(1); expect(judge("H1-429", r)).toBeNull();
+    reset(0); X.topUpAtSim = true; r = await press({ signTransaction: async () => { W.prompts++; throw new Error("boom"); } });
+    expect(text(r)).toMatch(/\(ref SEND-WALLET\)$/); expect(text(r)).not.toMatch(/enough SOL/i); expect(W.sends).toBe(0); expect(judge("H1-wallet", r)).toBeNull();
+  });
+  it("G2b (council r5, base code in sendTx): the node refuses the send at preflight (blockhash unknown: never forwarded) while the status read never answers: the answer comes at once, no status read, one prompt, one send", async () => {
+    reset(); X.hangStatus = true; W.fault = { method: "sendTransaction", nth: 0, f: { name: "bhnf", res: rpcErr("Transaction simulation failed: Blockhash not found", -32002, { err: "BlockhashNotFound" }) }, phase: "send" };
+    const o = await answered(press()); expect(o.r, "no answer within 12 s").not.toBeNull(); expect(o.ms).toBeLessThan(ANSWER_BOUND_MS);
+    expect(W.seq.some((c) => c.startsWith("getSignatureStatuses")), "no status read after a definite refusal").toBe(false); expect(W.prompts).toBe(1); expect(W.sends).toBe(1); expect(judge("G2b", o.r!)).toBeNull();
+  }, 30_000);
+  it("G2b control: after an AMBIGUOUS send failure (the node answered 500 and had forwarded it) the status read still decides the outcome", async () => {
+    reset(); W.fault = { method: "sendTransaction", nth: 0, f: FAULTS.find((x) => x.name === "http500")!, phase: "send" }; const r = await press();
+    expect(W.seq.some((c) => c.startsWith("getSignatureStatuses"))).toBe(true); expect(W.sends).toBe(1); expect(judge("G2b-ctl", r)).toBeNull();
+  }, 30_000);
   it("a fault on the press's own batched read (the one that carries the wallet's account) ends the press at READ: neutral, never no-SOL, nothing else called", async () => {
     for (const f of FAULTS.filter((x) => !x.structured && !x.name.startsWith("struct"))) {
       reset(0); W.fault = { method: "getMultipleAccounts", nth: 0, f, phase: "other" }; const r = await press(); expect(W.injected, f.name).toBe(true);
-      expect(text(r), f.name).not.toContain(NO_SOL.slice(0, 40)); expect(text(r), f.name).toMatch(/\(ref (READ|PLAN)\)$/); expect(W.seq.some((c) => c.startsWith("simulateTransaction")), f.name).toBe(false); expect(W.prompts).toBe(0);
+      expect(text(r), f.name).not.toMatch(/enough SOL/i); expect(text(r), f.name).toMatch(/\(ref (READ|PLAN)\)$/); expect(W.seq.some((c) => c.startsWith("simulateTransaction")), f.name).toBe(false); expect(W.prompts).toBe(0);
     }
   });
   const verdict = (id: string, r: PressOutcome) => { const v = judge(id, r); expect(v, v ?? "").toBeNull(); return r; };
@@ -303,13 +321,13 @@ describe("the table: faults thrown at every call of the press and at the wallet;
     const r = await press({ signTransaction: sign, signAndSendTransaction: bridgeSas(sign) });
     const v = judge("sas 429", r); expect(v, v ?? "").toBeNull(); expect(text(r)).not.toMatch(/did not sign|did not approve/);
   });
-  it("sendTx's own balance check (it measured): the no-SOL sentence, before any prompt", async () => {
-    reset(1_000); const r = await press(); expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); expect(W.prompts).toBe(0);
+  it("sendTx's own balance check (it measured 1,000 lamports): neutral, before any prompt, never a SOL sentence (council r5 H1)", async () => {
+    reset(1_000); const r = await press(); expect(r.kind).toBe("failed"); expect(text(r)).toMatch(/Nothing was sent\..*\(ref SEND-PRE\)/); expect(text(r)).not.toMatch(/enough SOL/i); expect(W.prompts).toBe(0);
   });
-  it("N3: the USDC account step fails at the send with 1 SOL in the wallet: neutral, with its ref (not 'code 1', not no-SOL); with too little SOL (measured): the no-SOL sentence", async () => {
-    for (const [lam, expectNoSol] of [[1e9, false], [1_500_000, true]] as const) {
-      reset(lam); W.noAta = expectNoSol; W.fault = { method: "sendTransaction", nth: 0, f: { name: "ata1", res: rpcErr("Transaction simulation failed: Error processing Instruction 3: custom program error: 0x1", -32002, { err: { InstructionError: [3, { Custom: 1 }] }, logs: [] }) }, phase: "send" };
-      const r = await press(); if (expectNoSol) { /* sendTx's own check may stop it first: the sentence is the same */ expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); } else { expect(text(r)).not.toMatch(/code 1\b/); expect(text(r)).not.toContain(NO_SOL.slice(0, 40)); expect(text(r)).toMatch(/\(ref [A-Z0-9-]+\)/); }
+  it("N3: the USDC account step fails at the send: neutral, with its ref (not 'code 1', never a SOL sentence), with 1 SOL in the wallet and with too little SOL (sendTx's own check stops it)", async () => {
+    for (const [lam, noAta] of [[1e9, false], [1_500_000, true]] as const) {
+      reset(lam); W.noAta = noAta; W.fault = { method: "sendTransaction", nth: 0, f: { name: "ata1", res: rpcErr("Transaction simulation failed: Error processing Instruction 3: custom program error: 0x1", -32002, { err: { InstructionError: [3, { Custom: 1 }] }, logs: [] }) }, phase: "send" };
+      const r = await press(); expect(text(r)).not.toMatch(/code 1\b/); expect(text(r)).not.toMatch(/enough SOL/i); expect(text(r)).toMatch(/\(ref [A-Z0-9-]+\)/);
     }
   });
   it("N1 (stand-in client): the plan-build read (the dex account) hits a 429: neutral, nothing sent, zero prompts", async () => {
