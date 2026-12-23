@@ -33,16 +33,13 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const a = useLeanAccount();
   const [buys, setBuys] = useState(true);
   const [typed, setTyped] = useState<string | null>(null);
-  // an order was sent from this ticket and no error has come back: the position it opens may not be in either read yet, so the next order may be a close
-  const [sent, setSent] = useState(false);
-  useEffect(() => { setTyped(null); setSent(false); }, [it.address]);
-  useEffect(() => { if (m.actionError) setSent(false); }, [m.actionError]);
+  useEffect(() => setTyped(null), [it.address]);
   const equity = a.account?.equity ?? 0n;
   const max = useMemo(() => { try { return it.limitsInput && equity > 0n ? maxOrderQty(it.limitsInput, { buys, equity }) : null; } catch { return null; } }, [it.limitsInput, buys, equity]);
   // max is for a FLAT wallet (maxOrderQty), so the fit and the over-max line apply only when the wallet holds nothing here. The line is advice only: it never disables the button, so no read that lags or fails can hold back a close
   // the account read (10 s poll) is consulted too: if it shows a leg here while the market read (30 s) still says flat, the order may be a close, which is never held back
   const accountLeg = (a.account?.positions ?? []).some((l) => l.marketId === foreignMarketLabel(it.address) || l.marketId === it.label);
-  const flat = !it.position && !accountLeg && !sent && (it.limitsInput?.taker?.signed ?? 0n) === 0n && !it.walletUnknown;
+  const flat = !it.position && !accountLeg && (it.limitsInput?.taker?.signed ?? 0n) === 0n && !it.walletUnknown;
   const size = typed ?? (flat ? fitDefaultToWallet(defaultOrderSize(it.limitsInput), max) : defaultOrderSize(it.limitsInput));
   const q = parseUnits(size, 6);
   const overMax = flat && max !== null && max > 0n && q !== null && q > max;
@@ -62,7 +59,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
     try { return checkHedge(st, { market: it.address.toBase58(), side: buys ? "long" : "short", qty: q, execPrice: gate.quote?.px, tradeFeeBps: feeBps }, it.coreState); } catch { return null; }
   }, [a.account?.healthState, it.coreState, it.address, q, buys, feeBps, gate.quote?.px]);
   const hedgeText = hedge ? hedgeWarningText(hedge, (k) => m.items?.find((x) => x.address.toBase58() === k) ? m.nameOf(m.items.find((x) => x.address.toBase58() === k)!) : `${k.slice(0, 4)}…${k.slice(-4)}`, m.nameOf(it)) : null;
-  const send = () => { if (!canSend) return; setSent(true); void (gate.quote ? m.trade(it.riskCfg!, buys, q!, gate.quote.limitPx) : m.trade(it.riskCfg!, buys, q!)).then(() => setTyped(null)); };
+  const send = () => { if (!canSend) return; void (gate.quote ? m.trade(it.riskCfg!, buys, q!, gate.quote.limitPx) : m.trade(it.riskCfg!, buys, q!)).then(() => setTyped(null)); };
   return (
     <Panel title="Order" testid="lean-ticket">
       <div className="grid grid-cols-2 gap-1 rounded-sm border border-[var(--border)] p-1" role="group" aria-label="Side">

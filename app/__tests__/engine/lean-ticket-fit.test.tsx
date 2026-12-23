@@ -142,21 +142,3 @@ describe("/trade ticket for a wallet with collateral", () => {
     expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
   });
 });
-
-describe("after an order was sent from this ticket", () => {
-  it("both reads may still say flat, so the next order may be a close: the start size is the market default again, no line; an error brings the fit back", async () => {
-    state.item = base; state.equity = smallEquity;
-    const { rerender } = render(<LeanTrade market={addr.toBase58()} />);
-    const input = () => screen.getByTestId("lean-size-input") as HTMLInputElement;
-    const fitted = input().value;
-    expect(fitted).not.toBe(defaultOrderSize(fixtureLimits));
-    fireEvent.click(screen.getByTestId("lean-open-submit"));
-    expect(state.trade).toHaveBeenCalledTimes(1);
-    await Promise.resolve();
-    expect(input().value).toBe(defaultOrderSize(fixtureLimits));
-    expect(screen.queryByTestId("lean-ticket-over-max")).toBeNull();
-    state.actionError = "wallet rejected";
-    rerender(<LeanTrade market={addr.toBase58()} />);
-    expect(input().value).toBe(fitted);
-  });
-});
