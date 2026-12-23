@@ -78,6 +78,17 @@ describe("POST /api/lean/feedback", () => {
     expect((await POST(r)).status).toBe(413);
     expect(sent).toBeLessThan(100_000); expect(f).not.toHaveBeenCalled();
   });
+  it("a body that errors half way (client abort) is a 400, not a 500; exactly 8000 bytes is read in full", async () => {
+    process.env.LEAN_FEEDBACK_WEBHOOK = HOOK;
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+    const broken = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode('{"message":"abc')); c.error(new Error("aborted")); } });
+    const r = new NextRequest("https://devnet.example/api/lean/feedback", { method: "POST", headers: { origin: "https://devnet.example", host: "devnet.example", "x-forwarded-for": "198.51.100.20" }, body: broken, duplex: "half" } as RequestInit);
+    expect((await POST(r)).status).toBe(400);
+    const { readCapped } = await import("@/app/api/lean/feedback/core");
+    const exact = (n: number) => ({ body: new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode("a".repeat(n))); c.close(); } }) });
+    expect((await readCapped(exact(8000), 8000))?.length).toBe(8000);
+    expect(await readCapped(exact(8001), 8000)).toBeNull();
+  });
   it("no Origin and no Referer is refused; a Referer on the same host is enough", async () => {
     process.env.LEAN_FEEDBACK_WEBHOOK = HOOK;
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));

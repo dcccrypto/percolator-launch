@@ -54,12 +54,14 @@ export function webhookUrl(env: NodeJS.ProcessEnv = process.env): string | null 
 export async function readCapped(req: { body: ReadableStream<Uint8Array> | null }, max: number): Promise<string | null> {
   if (!req.body) return "";
   const reader = req.body.getReader(); const parts: Uint8Array[] = []; let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    n += value.byteLength;
-    if (n > max) { void reader.cancel().catch(() => {}); return null; }
-    parts.push(value);
-  }
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      n += value.byteLength;
+      if (n > max) { void reader.cancel().catch(() => {}); return null; }
+      parts.push(value);
+    }
+  } catch { return ""; } // the client dropped the connection mid-body: not a usable message (the route answers 400)
   return new TextDecoder().decode(Buffer.concat(parts));
 }
