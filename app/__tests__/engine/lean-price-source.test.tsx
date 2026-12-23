@@ -44,6 +44,10 @@ describe("price source and smoothing lines", () => {
     expect(s).toContain("moves 50% of the way");
     expect(s).toContain("lag a fast move");
     expect(smoothingLine(mk(relay({ ewmaAlphaBps: 2550n, ewmaMaxDevBps: 125n }), true))).toContain("within 1.25% of the current mark");
+    const noClamp = smoothingLine(mk(relay({ ewmaAlphaBps: 5000n, ewmaMaxDevBps: 0n }), true))!;
+    expect(noClamp).not.toContain("held to within");
+    expect(noClamp).toContain("moves 50% of the way");
+    expect(smoothingLine(mk(relay({ ewmaAlphaBps: 5000n }), true))).not.toContain("held to within");
     expect(smoothingLine(mk(relay({ ewmaAlphaBps: 0n, ewmaMaxDevBps: 500n }), false))).toBeNull();
     expect(smoothingLine(mk(relay(), false))).toBeNull();
   });

@@ -165,7 +165,7 @@ export function fundingView(relay: RelayCfg | null, m: FundingMarket, nowSlot: b
     regime: F.fundingRegime(m.markPrice, capE6, m.maxStaleness),
     carry: { wholeUnits: relay.fundCarry / F.FUND_CARRY_DEN, fraction: relay.fundCarry % F.FUND_CARRY_DEN, sign: relay.carrySign },
     gapSlots: F.fundingGapSlots(m.markPrice, capE6), holdSlots: F.holdSlots(m.maxStaleness), maxStalenessSlots: m.maxStaleness,
-    smoothing: relay.ewmaAlphaBps > 0n ? { alphaBps: relay.ewmaAlphaBps, maxDevBps: relay.ewmaMaxDevBps } : null,
+    smoothing: (relay.ewmaAlphaBps ?? 0n) > 0n ? { alphaBps: relay.ewmaAlphaBps ?? 0n, maxDevBps: relay.ewmaMaxDevBps ?? 0n } : null,
     cumFundE6: relay.cumFundE6, crankCount: relay.crankCount, lastPushSlot: relay.lastPushSlot,
   };
 }
