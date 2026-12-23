@@ -46,7 +46,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const startSize = useMemo(() => {
     const def = defaultOrderSize(it.limitsInput);
     const old = fitDefaultToWallet(def, baseMax);
-    const fitted = fitDefaultToWallet(def, max !== null && max > 0n ? max : baseMax);
+    const fitted = fitDefaultToWallet(def, max);
     const o = parseUnits(old, 6), f = parseUnits(fitted, 6);
     return o !== null && f !== null && f > o ? old : fitted;
   }, [it.limitsInput, baseMax, max]);

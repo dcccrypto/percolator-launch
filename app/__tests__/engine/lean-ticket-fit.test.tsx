@@ -198,16 +198,20 @@ describe("margin already held in other markets", () => {
     expect(screen.queryByTestId("lean-ticket-no-free")).toBeNull();
   });
   it("free equity above 0 but too small to open anything: the start size is never larger than before (the old size, from the full equity)", () => {
-    state.item = base; state.equity = 50n * U; state.im = 49_500_000n; // $0.5 free, the fixture's minimum margin is $1
-    expect(maxFor(50n * U - 49_500_000n) ?? 0n).toBe(0n);
+    const eq = smallEquity, im = eq - 500_000n; // $0.5 free, below the fixture's minimum margin
+    expect(maxFor(eq - im) ?? 0n).toBe(0n);
+    const old = fitDefaultToWallet(defaultOrderSize(fixtureLimits), maxFor(eq));
+    expect(old).not.toBe(defaultOrderSize(fixtureLimits)); // the row is only meaningful when the old size is below the market default
+    state.item = base; state.equity = eq; state.im = im;
     render(<LeanTrade market={addr.toBase58()} />);
-    expect(input().value).toBe(fitDefaultToWallet(defaultOrderSize(fixtureLimits), maxFor(50n * U)));
+    expect(input().value).toBe(old);
   });
   it("equity from an unpaid gain only (settled 0), no margin elsewhere: the start size is the old size, not the market default", () => {
-    state.item = base; state.equity = 50n * U; state.capital = 0n; state.locked = 0n;
+    const old = fitDefaultToWallet(defaultOrderSize(fixtureLimits), maxFor(smallEquity));
+    expect(old).not.toBe(defaultOrderSize(fixtureLimits));
+    state.item = base; state.equity = smallEquity; state.capital = 0n; state.locked = 0n;
     render(<LeanTrade market={addr.toBase58()} />);
-    expect(input().value).toBe(fitDefaultToWallet(defaultOrderSize(fixtureLimits), maxFor(50n * U)));
-    expect(input().value).not.toBe(defaultOrderSize(fixtureLimits));
+    expect(input().value).toBe(old);
   });
   it("capital alone is not the settled figure: locked margin counts (capital 10 + locked 40, margin elsewhere 40, equity 50)", () => {
     state.item = base; state.equity = 50n * U; state.capital = 10n * U; state.locked = 40n * U; state.im = 40n * U;
