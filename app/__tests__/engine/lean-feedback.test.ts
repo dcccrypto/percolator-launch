@@ -1,0 +1,72 @@
+// @vitest-environment node
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { NextRequest } from "next/server";
+import { cleanFeedback, feedbackLimitOk, resetFeedbackLimits, webhookBody, webhookUrl } from "@/app/api/lean/feedback/core";
+import { POST } from "@/app/api/lean/feedback/route";
+
+const HOOK = "https://discord.com/api/webhooks/123456789/abc-DEF_ghi";
+const req = (body: unknown, headers: Record<string, string> = { origin: "https://devnet.example", host: "devnet.example", "x-forwarded-for": "203.0.113.5" }) =>
+  new NextRequest("https://devnet.example/api/lean/feedback", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
+
+describe("feedback text", () => {
+  it("is plain, bounded text: control characters and mentions removed, short ones refused", () => {
+    expect(cleanFeedback({ message: "short" })).toBeNull();
+    expect(cleanFeedback(null)).toBeNull();
+    expect(cleanFeedback({ message: 12345678 })).toBeNull();
+    const f = cleanFeedback({ message: "hello @everyone and <@123> \u0000\u0007 it broke", kind: "weird", page: "/trade/abc\n\nINJECT", wallet: "not a wallet" })!;
+    expect(f.message).not.toMatch(/@everyone|<@1/); expect(f.message).not.toMatch(/[\u0000-\u0008]/);
+    expect(f.kind).toBe("other"); expect(f.wallet).toBe(""); expect(f.page).toBe("/trade/abc INJECT");
+    expect(cleanFeedback({ message: "x".repeat(5000) })!.message.length).toBe(1500);
+    expect(cleanFeedback({ message: "a real message here", wallet: "2m4oenaj1LGcVt8EbL3TgvpEZAdr9m9YeDxfnm35GHWR", kind: "bug" })).toMatchObject({ kind: "bug", wallet: "2m4oenaj1LGcVt8EbL3TgvpEZAdr9m9YeDxfnm35GHWR" });
+  });
+  it("the webhook message allows no mentions and is under the Discord limit", () => {
+    const b = webhookBody(cleanFeedback({ message: "y".repeat(1500), wallet: "2m4oenaj1LGcVt8EbL3TgvpEZAdr9m9YeDxfnm35GHWR" })!, "abcdef1234567");
+    expect(b.allowed_mentions).toEqual({ parse: [] }); expect(b.content.length).toBeLessThanOrEqual(1900);
+    expect(b.content).toContain("2m4o…GHWR"); expect(b.content).toContain("build abcdef12");
+  });
+  it("only a discord webhook https URL counts as configured", () => {
+    expect(webhookUrl({ LEAN_FEEDBACK_WEBHOOK: HOOK } as unknown as NodeJS.ProcessEnv)).toBe(HOOK);
+    for (const v of [undefined, "", "http://discord.com/api/webhooks/1/a", "https://evil.example/api/webhooks/1/a", "https://discord.com.evil.example/api/webhooks/1/a", "https://discord.com/api/webhooks/x/a"]) expect(webhookUrl({ LEAN_FEEDBACK_WEBHOOK: v } as unknown as NodeJS.ProcessEnv)).toBeNull();
+  });
+  it("limits: 5 per address per hour, 300 overall", () => {
+    resetFeedbackLimits();
+    for (let i = 0; i < 5; i++) expect(feedbackLimitOk("a", 1000 + i)).toBe(true);
+    expect(feedbackLimitOk("a", 1010)).toBe(false); expect(feedbackLimitOk("b", 1010)).toBe(true);
+    expect(feedbackLimitOk("a", 1000 + 3_600_001)).toBe(true);
+    resetFeedbackLimits();
+    for (let i = 0; i < 300; i++) expect(feedbackLimitOk(null, 5000 + i)).toBe(true);
+    expect(feedbackLimitOk(null, 6000)).toBe(false);
+  });
+});
+
+describe("POST /api/lean/feedback", () => {
+  beforeEach(() => { resetFeedbackLimits(); vi.spyOn(console, "log").mockImplementation(() => {}); vi.spyOn(console, "error").mockImplementation(() => {}); });
+  afterEach(() => { vi.restoreAllMocks(); delete process.env.LEAN_FEEDBACK_WEBHOOK; });
+  it("is off (503) without the webhook, and sends nothing", async () => {
+    const f = vi.spyOn(globalThis, "fetch");
+    expect((await POST(req({ message: "something broke here" }))).status).toBe(503);
+    expect(f).not.toHaveBeenCalled();
+  });
+  it("refuses another origin, junk and empty text; sends one webhook post for a good message and never the sender's address", async () => {
+    process.env.LEAN_FEEDBACK_WEBHOOK = HOOK;
+    const f = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+    expect((await POST(req({ message: "something broke here" }, { origin: "https://evil.example", host: "devnet.example" }))).status).toBe(403);
+    expect((await POST(req("not json"))).status).toBe(400);
+    expect((await POST(req({ message: "no" }))).status).toBe(400);
+    expect(f).not.toHaveBeenCalled();
+    const ok = await POST(req({ message: "the long button did nothing on SOL-PERP", kind: "bug", page: "/trade/x" }));
+    expect(ok.status).toBe(200);
+    expect(f).toHaveBeenCalledTimes(1);
+    const [url, init] = f.mock.calls[0]!; expect(url).toBe(HOOK);
+    expect(String((init as RequestInit).body)).toContain("the long button did nothing"); expect(String((init as RequestInit).body)).not.toContain("203.0.113.5");
+  });
+  it("answers 502 when the webhook fails, 429 after 5 messages from one address, 413 for a huge body", async () => {
+    process.env.LEAN_FEEDBACK_WEBHOOK = HOOK;
+    const f = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 500 }));
+    expect((await POST(req({ message: "the faucet said busy twice" }))).status).toBe(502);
+    f.mockResolvedValue(new Response(null, { status: 204 }));
+    for (let i = 0; i < 4; i++) expect((await POST(req({ message: `message number ${i} here` }))).status).toBe(200);
+    expect((await POST(req({ message: "one more message here" }))).status).toBe(429);
+    expect((await POST(req({ message: "z" }, { origin: "https://devnet.example", host: "devnet.example", "content-length": "50000", "x-forwarded-for": "198.51.100.9" }))).status).toBe(413);
+  });
+});
