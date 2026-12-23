@@ -87,6 +87,10 @@ export class Chain {
     getGenesisHash: async () => "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
     getAccountInfo: async (k: PublicKey) => this.read(k),
     getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(this.read),
+    getProgramAccounts: async (p: PublicKey, o: { filters: [{ dataSize: number }, { memcmp: { offset: number; bytes: string } }] }) => {
+      const [{ dataSize }, { memcmp: m }] = o.filters, want = new PublicKey(m.bytes).toBuffer();
+      return [...this.accounts].filter(([, a]) => a.owner.equals(p) && a.data.length === dataSize && a.data.subarray(m.offset, m.offset + 32).equals(want)).map(([k]) => ({ pubkey: new PublicKey(k), account: this.read(new PublicKey(k))! }));
+    },
     getMinimumBalanceForRentExemption: async () => 4_454_400,
     getSlot: async () => this.slot,
     getSignaturesForAddress: async (address: PublicKey, o: { limit: number; before?: string; until?: string }) => {

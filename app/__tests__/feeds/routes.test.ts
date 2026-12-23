@@ -65,3 +65,23 @@ describe("routes", () => {
     expect(Object.keys(body.results[0]).sort()).toEqual(["ageHours", "check", "decimals", "holders", "icon", "liquidityUsd", "mint", "name", "priceUsd", "symbol"]);
   });
 });
+
+describe("POST guards", () => {
+  it("503 and nothing signed when the RPC is not devnet's", async () => {
+    const { mint } = w.add();
+    h.chain.conn.getGenesisHash = async () => "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+    const r = await post(mint);
+    expect([r.status, (await r.json()).error]).toEqual([503, "not available on this deployment"]);
+    expect(h.chain.sent).toHaveLength(0);
+  });
+  it("an RPC error is logged by name only and not returned", async () => {
+    const { mint } = w.add();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    h.chain.conn.getAccountInfo = async () => { throw new Error("fetch failed: https://rpc.example/?api-key=SECRET"); };
+    const r = await post(mint);
+    expect(r.status).toBe(503);
+    expect(JSON.stringify([await r.json(), log.mock.calls])).not.toContain("SECRET");
+    expect(log).toHaveBeenCalledWith("[lean-feeds] Error");
+    log.mockRestore();
+  });
+});

@@ -7,6 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { readU64LE } from "@/lib/u64le";
 import { expandUserPolicy, FEED_LOG_SEED, MEMO_PROGRAM, memoText, type FeedEvent, type WakeEvent } from "./user-policy";
 
 export const FEED_SIZE = 512;
@@ -30,7 +31,7 @@ export interface FeedRecord { publishSlot: bigint; unitExp: number; set: PublicK
 /** null = not an initialised PushFeed feed. The caller checks the account OWNER. */
 export function parseFeed(b: Buffer): FeedRecord | null {
   if (b.length !== FEED_SIZE || b.toString("latin1", 32, 36) !== "PFDA") return null;
-  return { publishSlot: b.readBigUInt64LE(24), unitExp: b.readInt8(38), set: new PublicKey(b.subarray(40, 72)), policyHash: b.toString("hex", 72, 104) };
+  return { publishSlot: readU64LE(b, 24), unitExp: b.readInt8(38), set: new PublicKey(b.subarray(40, 72)), policyHash: b.toString("hex", 72, 104) };
 }
 
 const memoIx = (text: string): TransactionInstruction => new TransactionInstruction({ programId: new PublicKey(MEMO_PROGRAM), keys: [], data: Buffer.from(text, "utf8") });

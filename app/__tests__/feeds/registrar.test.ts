@@ -1,11 +1,11 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair } from "@solana/web3.js";
 import { resetCollectCache } from "@/lib/feeds/collect";
 import { readFeedLog, resetFeedLog } from "@/lib/feeds/feed-log";
 import { deriveFeedKey, readAdmin, registerFeed, resetRegistrar, type Deps } from "@/lib/feeds/registrar";
 import { createFeedTx, deriveFeedLog, policyHash, wakeFeedTx } from "@/lib/feeds/pushfeed";
-import { RULES } from "@/lib/feeds/rules";
+import { RULES, type RuleConfig } from "@/lib/feeds/rules";
 import { feedEventsInMemo, FLAGS, memoText, type FeedEvent } from "@/lib/feeds/user-policy";
 import { Chain, HOUR, NOW, World, key } from "./world";
 
@@ -197,3 +197,86 @@ describe("admin key", () => {
     expect(readAdmin({} as never)).toBeNull();
   });
 });
+
+describe("a listed feed account must be PushFeed's, on the pinned set, in the announced unit", () => {
+  const cold = async (change: (a: { owner: unknown; data: Buffer }) => void) => {
+    const { mint } = w.add();
+    await registerFeed(deps(), mint, "a");
+    const account = c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!;
+    resetFeedLog();
+    expect(await readFeedLog(c.conn, deps().ids, 0, t)).toHaveLength(1);
+    change(account);
+    resetFeedLog();
+    return readFeedLog(c.conn, deps().ids, 0, t);
+  };
+  it("the same record owned by another program is not listed", async () => {
+    expect(await cold((a) => { a.owner = Keypair.generate().publicKey; })).toEqual([]);
+  });
+  it("the same record on another set is not listed", async () => {
+    expect(await cold((a) => { Keypair.generate().publicKey.toBuffer().copy(a.data, 40); })).toEqual([]);
+  });
+  it("the same record stored with another unit is not listed", async () => {
+    expect(await cold((a) => { a.data.writeInt8(a.data.readInt8(38) === -6 ? -9 : -6, 38); })).toEqual([]);
+  });
+});
+
+describe("a failed send", () => {
+  it("is logged by error name only", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    c.fail = new Error("fetch failed: https://rpc.example/?api-key=SECRET");
+    const r = await registerFeed(deps(), w.add().mint, "a");
+    expect(r.status).toBe("unavailable");
+    expect(JSON.stringify([r, log.mock.calls])).not.toContain("SECRET");
+    expect(log).toHaveBeenCalledWith("[lean-feeds] feed creation failed: Error");
+    log.mockRestore();
+  });
+});
+
+describe("strangers and heavy users", () => {
+  const start = async (n: number, cfg: RuleConfig) => {
+    const mints: string[] = [];
+    for (let i = 0; i < n; i++) { const m = w.add().mint; mints.push(m); expect((await registerFeed(deps({ cfg }), m, `ip${i}`)).status).toBe("created"); t += HOUR; }
+    return mints; // an hour apart and never pushed: all asleep
+  };
+  it("thousands of junk memos do not hide a real feed from a new instance, and cost it one read of the feed accounts", async () => {
+    const { mint } = w.add();
+    await registerFeed(deps(), mint, "a");
+    const [real] = feedEventsInMemo(c.sigs[0]!.memo) as FeedEvent[];
+    for (let i = 0; i < 2_500; i++) c.log(logKey(), memoText({ ...real!, f: key() }));
+    resetFeedLog(); t += 2 * HOUR;
+    const scan = vi.spyOn(c.conn, "getProgramAccounts");
+    expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event)).toEqual([real]);
+    expect(scan).toHaveBeenCalledTimes(1);
+    await readFeedLog(c.conn, deps().ids, 0, t); // the cursor is past the junk now
+    expect(scan).toHaveBeenCalledTimes(1);
+  }, 30_000);
+  it("a log longer than one pass is read on from where it stopped", async () => {
+    const { mint } = w.add();
+    await registerFeed(deps(), mint, "a");
+    const creation = c.sigs[0]!, junk = Array.from({ length: 1_000 }, (_, i) => ({ ...creation, signature: `j${i}`, memo: "x" }));
+    let page = 0; // 100 full pages of junk, then the creation
+    c.conn.getSignaturesForAddress = (async (_a: unknown, o: { until?: string }) => (o.until ? [] : ++page <= 100 ? junk : [creation])) as never;
+    resetFeedLog(); t += 2 * HOUR;
+    expect(await readFeedLog(c.conn, deps().ids, 0, t)).toEqual([]);
+    expect(page).toBe(100);
+    expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event.m)).toEqual([mint]);
+  });
+  it("waking feeds counts against the same limits as creating them", async () => {
+    const cfg = { ...RULES.devnet, perIpPerHour: 2 };
+    const mints = await start(4, cfg);
+    const as = async (m: string, ip: string) => (await registerFeed(deps({ cfg }), m, ip)).status;
+    expect([await as(mints[0]!, "one"), await as(mints[1]!, "one"), await as(mints[2]!, "one"), await as(mints[2]!, "two")]).toEqual(["woken", "woken", "limited", "woken"]);
+    c.fail = Object.assign(new Error("x"), { name: "ServerSignatureExecutionError" }); // rejected on chain: nothing was woken, the slot comes back
+    expect(await as(mints[3]!, "two")).toBe("unavailable");
+    c.fail = null;
+    expect(await as(mints[3]!, "two")).toBe("woken");
+  });
+  it("concurrent wakes and creations together cannot pass the capacity", async () => {
+    const cfg = { ...RULES.devnet, maxFeeds: 2 };
+    const mints = await start(3, cfg);
+    const res = await Promise.all([...mints, w.add().mint].map((m) => registerFeed(deps({ cfg }), m, m)));
+    expect(res.map((r) => r.status).filter((x) => x === "woken" || x === "created")).toHaveLength(2);
+    expect(res.map((r) => r.status).filter((x) => x === "unavailable")).toHaveLength(2);
+  });
+});
+
