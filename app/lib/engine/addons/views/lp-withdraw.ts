@@ -65,10 +65,12 @@ export interface LiquidityState {
   /** what each settlement account keeps back (null when the market account is not readable) */
   stays: { long: bigint; short: bigint } | null;
   destToken: PublicKey; destExists: boolean; destBalance: bigint;
+  /** the wallet's SOL (lamports) in the SAME batch as everything above (0 when the account does not exist): the only balance the press ever uses, read before the outcome, never after */
+  lamports: bigint;
   cfg: RiskCfg;
 }
 
-/** Read the cfg, the market, the three accounts and the wallet's USDC account in ONE batch. Call `invalidateReads()` first when the answer must be newer than the page's shared reads. */
+/** Read the cfg, the market, the three accounts, the wallet's USDC account and the wallet's own (SOL) account in ONE batch. Call `invalidateReads()` first when the answer must be newer than the page's shared reads. */
 export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<LiquidityState> {
   const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg");
   const p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
@@ -76,7 +78,7 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
   const keys = [cfg.lpPortfolio, cfg.rxLong, cfg.rxShort];
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.wallet);
   const real = keys.filter((k) => !k.equals(PublicKey.default));
-  const [mktInfo, ...infos] = await ctx.conn.getMultipleAccountsInfo([cfg.market, ...real, dest], "confirmed");
+  const [mktInfo, ...infos] = await ctx.conn.getMultipleAccountsInfo([cfg.market, ...real, dest, a.wallet], "confirmed");
   let market: ReturnType<typeof parseMarket> | null = null;
   if (mktInfo && mktInfo.owner.equals(p)) { try { market = parseMarket(Buffer.from(mktInfo.data)); } catch { market = null; } } // only lamports at the address, or closed in place (magic gone): not a market
   let i = 0;
@@ -91,13 +93,13 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
       pendingPnl: pf.legs.reduce((s, l) => s + l.posPnl, 0n), legMarkets: pf.legs.filter((l) => l.rawBasis > 0n).map((l) => l.market),
     });
   });
-  const destInfo = infos[i];
+  const destInfo = infos[i], walletInfo = infos[i + 1];
   const status = market ? market.status : null;
   return {
     market: cfg.market, cfgAddress: a.cfgAddress, lpAuth: cfg.lpAuth, status, statusName: market ? market.statusName : "not found",
     recordsOpen: cfg.rcLong + cfg.rcShort, locked: lpLockedByRecords(cfg, status), books,
     stays: market ? { long: settlementStays(market, true, cfg.rxHeldL), short: settlementStays(market, false, cfg.rxHeldS) } : null,
-    destToken: dest, destExists: !!destInfo && destInfo.data.length >= 72 && !destInfo.owner.equals(SystemProgram.programId), destBalance: tokenBalanceOf(destInfo ?? null), cfg,
+    destToken: dest, destExists: !!destInfo && destInfo.data.length >= 72 && !destInfo.owner.equals(SystemProgram.programId), destBalance: tokenBalanceOf(destInfo ?? null), lamports: BigInt(walletInfo?.lamports ?? 0), cfg,
   };
 }
 
@@ -163,18 +165,6 @@ export const refusalText = (code: number, f: RefusalFacts): string => `${REFUSAL
 const PREFIX_AT_TEST = 2, PREFIX_AT_SEND = 3;
 /** the rent a new 165-byte token account must be funded with (a larger Token-2022 account needs more, never less) */
 const ATA_RENT_LAMPORTS = 2_039_280;
-/** How long the answer may wait on the mapper's own balance read. The outcome is already known when it starts; a rate-limited or silent RPC must not hold the press (council r3 F1). */
-export const BALANCE_READ_TIMEOUT_MS = 1_500;
-/** the fee payer's lamports, or null when the read failed or did not answer within BALANCE_READ_TIMEOUT_MS (null = not measured) */
-async function measureBalance(conn: AddonsContext["conn"], owner: PublicKey): Promise<number | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      conn.getBalance(owner, "confirmed"),
-      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), BALANCE_READ_TIMEOUT_MS); }),
-    ]);
-  } catch { return null; } finally { if (timer !== undefined) clearTimeout(timer); }
-}
 /** the base fee of one signature: a payer below this cannot pay for any transaction */
 const FEE_FLOOR_LAMPORTS = 5_000;
 /** every message and log line in an error and its causes, as one string */
@@ -232,8 +222,8 @@ export function guardWallet(w: WalletLike): { wallet: WalletLike; rec: WalletRec
 type Failure =
   | { at: "read"; err: unknown }
   | { at: "plan"; err: unknown }
-  | { at: "test"; rpcFailed: boolean; code: number | null; logs: string[]; errText?: string; plan: EnginePlan | null; owner: PublicKey; destExists: boolean }
-  | { at: "send"; err: unknown; plan: EnginePlan; rec: WalletRecord; owner: PublicKey; destExists: boolean };
+  | { at: "test"; rpcFailed: boolean; code: number | null; logs: string[]; errText?: string; plan: EnginePlan | null; destExists: boolean; lamports: bigint }
+  | { at: "send"; err: unknown; plan: EnginePlan; rec: WalletRecord; destExists: boolean; lamports: bigint };
 
 /** the top-level error says it may have landed (sendTx's own words: confirmation cancelled/timeout, the wallet did not say whether it sent) */
 const topSaysMayLand = (e: unknown): boolean => /may still land|did not say whether|confirmation timeout/i.test(e instanceof Error ? e.message : String(e));
@@ -264,7 +254,7 @@ const ref = (step: string, code?: number | null) => `(ref ${step}${code != null 
  *   - no SOL: sendTx's balance check threw its marked error, or the USDC-account step failed, the account does not exist yet and a fresh balance read is below its rent.
  * The neutral sentence says what is certain ("Nothing was sent" / "may still have gone through") and a short ref. `maybeSent` is true only when the send may have been broadcast.
  */
-export async function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<AddonsContext, "lean" | "dep" | "conn">): Promise<PressOutcome> {
+export async function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<AddonsContext, "lean" | "dep">): Promise<PressOutcome> {
   if (f.at === "read" || f.at === "plan") return { kind: "refused", code: null, text: `${NOT_SENT} ${ref(f.at === "read" ? "READ" : "PLAN")}` };
   if (f.at === "test" && f.rpcFailed) return { kind: "refused", code: null, text: `${NOT_SENT} ${ref("TEST-NOANSWER")}` };
   // sendTx's own verdict that the transaction may have landed wins over anything found in a cause
@@ -279,12 +269,10 @@ export async function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<
   // no SOL, measured
   if (f.at === "send" && measuredLow(f.err)) return { kind: "refused", code: null, text: NO_SOL };
   const ix = failedInstruction(text, f.plan, prefix);
-  // the failure names no instruction (the fee could not be charged) or the USDC-account step that must be funded: read the balance now. Only a balance below what that step needs names no-SOL.
-  // (After a send that may have landed the balance proves nothing, so that case is not measured.)
-  if ((f.at === "test" || provablyNotSent(f.err, f.rec)) && (!ix || (!f.destExists && ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)))) {
-    invalidateReads();
-    const have = await measureBalance(ctx.conn, f.owner);
-    if (have !== null && have < (ix ? ATA_RENT_LAMPORTS : FEE_FLOOR_LAMPORTS)) return { kind: "refused", code: null, text: NO_SOL }; // not measured (null): no cause is named
+  // no SOL, from the number this press read BEFORE its outcome (readLiquidity's own batch): the failure names no instruction (the fee could not be charged) and the wallet held less than one fee,
+  // or the USDC-account step that must be funded failed, the account did not exist and the wallet held less than its rent. No read happens here: the error path makes no network call.
+  if (f.at === "test" || provablyNotSent(f.err, f.rec)) {
+    if (!ix ? f.lamports < BigInt(FEE_FLOOR_LAMPORTS) : !f.destExists && ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) && f.lamports < BigInt(ATA_RENT_LAMPORTS)) return { kind: "refused", code: null, text: NO_SOL };
   }
   if (f.at === "test") return { kind: "refused", code: null, text: `The test run of the withdrawal did not pass. Nothing was sent. ${ref("TEST", code)}` };
   if (!provablyNotSent(f.err, f.rec)) return { kind: "failed", text: `${MAY_LAND} ${ref("SEND-MAYBE", code)}`, maybeSent: true };
@@ -348,7 +336,7 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
   try { plan = await planLpWithdraw(ctx, { owner, st, src: a.src, amount: a.amount }); } catch (e) { return e instanceof PlanRefusal ? { kind: "refused", code: null, text: `${e.message} Nothing was sent.` } : explainFailure({ at: "plan", err: e }, facts, ctx); }
   d.onStatus?.("Checking the withdrawal with the network…");
   const r = await simulatePlan(ctx, { owner, instructions: plan.instructions, dest: st.destToken });
-  if (!r.ok) return explainFailure({ at: "test", rpcFailed: r.rpcFailed, code: r.code, logs: r.logs, errText: r.errText, plan, owner, destExists: st.destExists }, facts, ctx);
+  if (!r.ok) return explainFailure({ at: "test", rpcFailed: r.rpcFailed, code: r.code, logs: r.logs, errText: r.errText, plan, destExists: st.destExists, lamports: st.lamports }, facts, ctx);
   if (r.after < st.destBalance + a.amount) return { kind: "refused", code: null, text: `The test run did not show ${usdc(a.amount)} arriving in your USDC account (it showed ${r.after >= st.destBalance ? `${usdc(r.after - st.destBalance)}` : "a lower balance than before"}), possibly because your wallet balance changed while the network checked. Nothing was sent. Press Withdraw again.` };
   d.onStatus?.(`The test run shows ${usdc(a.amount)} arriving in your wallet. Approve it in your wallet to send.`);
   const { wallet, rec } = guardWallet(d.wallet);
@@ -357,7 +345,7 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
     const signature = await (d.sender ?? sendPlan)({ connection: ctx.conn, wallet, plan, maxRetries: 0 });
     return { kind: "sent", signature, amount: a.amount, src: a.src, cfgAddress: a.cfgAddress, market: st.market, at: Date.now() };
   } catch (e) {
-    return explainFailure({ at: "send", err: e, plan, rec, owner, destExists: st.destExists }, facts, ctx);
+    return explainFailure({ at: "send", err: e, plan, rec, destExists: st.destExists, lamports: st.lamports }, facts, ctx);
   }
 }
 

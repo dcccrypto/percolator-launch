@@ -25,7 +25,8 @@ const pf = (c: bigint) => { const b = Buffer.alloc(32); b[0] = 2; b.writeBigUInt
 const tok = (a: bigint) => { const b = Buffer.alloc(165); b.writeBigUInt64LE(a, 64); return b; };
 const S = { sims: 0, prompts: 0, sends: 0, sendHttp429: false, blockhashHttp429: false, noAta: false, sendBhnf: false, lamports: 1e9, prio: [] as number[], simErr: [] as unknown[], marketGone: false, calls: [] as string[], statusErr: [] as unknown[] };
 const acct = (key: string) => {
-  const e = (d: Buffer, o: PublicKey) => ({ data: [d.toString("base64"), "base64"], owner: o.toBase58(), lamports: 1, executable: false, rentEpoch: 0, space: d.length });
+  const e = (d: Buffer, o: PublicKey, lamports = 1) => ({ data: [d.toString("base64"), "base64"], owner: o.toBase58(), lamports, executable: false, rentEpoch: 0, space: d.length });
+  if (key === owner.toBase58()) return S.lamports > 0 ? e(Buffer.alloc(0), new PublicKey("11111111111111111111111111111111"), S.lamports) : null; // the wallet's own SOL account, in the press's batched read
   if (key === MKT.toBase58()) return S.marketGone ? null : e(Buffer.concat([Buffer.from([1]), Buffer.alloc(63)]), P);
   if (key === LPP.toBase58()) return e(pf(1_000_000_000n), P);
   if (key === RXL.toBase58() || key === RXS.toBase58()) return e(pf(7_000_000n), P);
@@ -105,7 +106,7 @@ describe("withdrawPress through the real sendTx and Connection: one press, one p
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + 60_000); S.prio = [1_000_000, 1_000_000]; S.lamports = 1_000_000;
     try { const r = await press(); expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); expect(S.prompts).toBe(0); expect(S.sends).toBe(0); } finally { vi.useRealTimers(); }
   });
-  it("P8: the node says 'rent' at the send's check while the wallet holds 1 SOL: its words name nothing, only the measured balance does", async () => {
+  it("P8: the node says 'rent' at the send's check while the wallet holds 1 SOL: its words name nothing, only the press's own measured balance does", async () => {
     S.simErr = [null, { InsufficientFundsForRent: { account_index: 0 } }]; const r = await press();
     expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(text(r)).not.toContain(NO_SOL.slice(0, 40)); expect(text(r)).toMatch(NEUTRAL("SEND-PRE")); expect(S.prompts).toBe(0);
   });
@@ -113,7 +114,7 @@ describe("withdrawPress through the real sendTx and Connection: one press, one p
     S.simErr = [null, { InstructionError: [3, { Custom: 1 }] }]; const r = await press();
     expect(text(r)).toMatch(NEUTRAL("SEND-PRE")); expect(text(r)).not.toContain(NO_SOL.slice(0, 40)); expect(text(r)).not.toMatch(/\(code 1\)/); expect(S.prompts).toBe(0);
   });
-  it("P8c: the same step fails at the test run when the account does not exist and a fresh balance read is below its rent: the no-SOL sentence (measured)", async () => {
+  it("P8c: the same step fails at the test run when the account does not exist and the balance in the press's own batch is below its rent: the no-SOL sentence (measured)", async () => {
     S.noAta = true; S.lamports = 1_500_000; S.simErr = [{ InstructionError: [2, { Custom: 1 }] }]; const r = await press();
     expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); expect(S.sends).toBe(0);
   });

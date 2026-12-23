@@ -43,11 +43,11 @@ const raw = {
       if (key.equals(LPP)) return { data: portfolio(chain.lp), owner: P };
       if (key.equals(RXL)) return { data: portfolio(chain.rxl), owner: P };
       if (key.equals(RXS)) return { data: portfolio(chain.rxs), owner: P };
+      if (key.equals(owner)) return chain.lamports > 0 ? { data: Buffer.alloc(0), owner: new PublicKey("11111111111111111111111111111111"), lamports: chain.lamports } : null; // the wallet's own SOL account, in the same batch
       if (key.equals(ATA)) return chain.destMissing ? null : { data: tokenData(chain.wallet), owner: TOKEN_PROGRAM_ID };
       return null;
     });
   },
-  getBalance: async () => chain.lamports,
   simulateTransaction: (...a: unknown[]) => sim(...a),
 };
 const conn = dedupeConnection(raw as never);
@@ -215,7 +215,7 @@ describe("refusals in plain words: one table, whichever step refuses; nothing is
     cfg.rxHeldL = 7n; simRefuses(1037);
     expect(((await press(1, 5_000_000n)) as { text: string }).text).toContain("at least 0.001008 USDC");
   });
-  it("no SOL is named only when the balance was measured: the USDC-account step failed, the account does not exist, a fresh read is below its rent", async () => {
+  it("no SOL is named only from the balance the press read in its own batch: the USDC-account step failed, the account does not exist, the wallet holds less than its rent", async () => {
     const ataFails = () => sim.mockResolvedValue({ value: { err: { InstructionError: [2, { Custom: 1 }] }, logs: [], accounts: null } });
     chain.destMissing = true; chain.lamports = 1_000_000; ataFails();
     expect(await press(0, 5n)).toEqual({ kind: "refused", code: null, text: NO_SOL });

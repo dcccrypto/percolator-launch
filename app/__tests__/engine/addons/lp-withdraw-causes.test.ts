@@ -64,13 +64,17 @@ const FAULTS: Fault[] = [
   { name: "struct-1036@ata-test", structured: { code: 1036, at: 2 } },
 ];
 const DECLINES = { plain: () => new Error("User rejected the request."), window: () => new Error("The wallet already has a request window open. Finish or close it first."), type: () => new TypeError("x is not a function"), code4001: () => Object.assign(new Error("User rejected the request."), { code: 4001 }), wrapped4001: () => Object.assign(new Error("Wallet sign failed"), { error: Object.assign(new Error("rejected"), { code: 4001 }) }) } as const;
-const e = (d: Buffer, o: PublicKey) => ({ data: [d.toString("base64"), "base64"], owner: o.toBase58(), lamports: 1, executable: false, rentEpoch: 0, space: d.length });
-const acct = (key: string) => key === MKT.toBase58() ? e(Buffer.alloc(64), P) : key === LPP.toBase58() ? e(pf(1_000_000_000n), P) : key === RXL.toBase58() || key === RXS.toBase58() ? e(pf(7_000_000n), P) : key === ATA.toBase58() ? (W.noAta ? null : e(tok(100n), TOKEN_PROGRAM_ID)) : key === CFG.toBase58() ? e(Buffer.alloc(8), RC_PROG) : key === DEX.toBase58() ? e(Buffer.alloc(64), P) : null;
-const X = { hangBalFrom: null as number | null, edge429: false };
+const e = (d: Buffer, o: PublicKey, lamports = 1) => ({ data: [d.toString("base64"), "base64"], owner: o.toBase58(), lamports, executable: false, rentEpoch: 0, space: d.length });
+const SYS = new PublicKey("11111111111111111111111111111111");
+const acct = (key: string) => key === owner.toBase58() ? (W.lamports > 0 ? e(Buffer.alloc(0), SYS, W.lamports) : null) : key === MKT.toBase58() ? e(Buffer.alloc(64), P) : key === LPP.toBase58() ? e(pf(1_000_000_000n), P) : key === RXL.toBase58() || key === RXS.toBase58() ? e(pf(7_000_000n), P) : key === ATA.toBase58() ? (W.noAta ? null : e(tok(100n), TOKEN_PROGRAM_ID)) : key === CFG.toBase58() ? e(Buffer.alloc(8), RC_PROG) : key === DEX.toBase58() ? e(Buffer.alloc(64), P) : null;
+const X = { hangBalFrom: null as number | null, edge429: false, lateFirstBal: false, balHttp: 0 };
+const AFTER_OUTCOME_FORBIDDEN = new Set(["getBalance", "getTransaction", "getAccountInfo", "getMultipleAccounts", "getMinimumBalanceForRentExemption", "getRecentPrioritizationFees", "getLatestBlockhash", "getSlot"]);
+const LIM = new Set<string>(["getBalance"]); const SEEN: string[] = [];
 const http = async (_u: unknown, init: { body: string }) => {
   const q = JSON.parse(init.body), m = q.method as string, ctx = { slot: 1 };
   const ok = (result: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result }), { status: 200 });
   const nth = W.seen.get(m) ?? 0; W.seen.set(m, nth + 1); W.seq.push(`${m}#${nth}`);
+  if (m === "getBalance" && X.lateFirstBal && X.balHttp++ === 0) { const v = W.lamports; await new Promise((r) => setTimeout(r, 7_000)); return ok({ context: ctx, value: v }); } // the first balance read is answered 7 s late with the balance of when it was asked
   if (m === "getBalance" && X.hangBalFrom !== null && nth >= X.hangBalFrom) { return await new Promise<Response>(() => {}); } // a read that never answers
   const f = [W.fault, W.fault2].find((x) => x && x.method === m && x.nth === nth) ?? null;
   if (m === "sendTransaction") W.sends++;
@@ -137,7 +141,7 @@ const bridgeSas = (signer: (t: Transaction) => Promise<Transaction>) => async (t
     throw err;
   }
 };
-beforeEach(() => { reset(); X.hangBalFrom = null; X.edge429 = false; NET.n = "devnet"; __setDevnetV22ForTest(null); });
+beforeEach(() => { reset(); X.hangBalFrom = null; X.edge429 = false; X.lateFirstBal = false; X.balHttp = 0; LIM.clear(); LIM.add("getBalance"); SEEN.length = 0; NET.n = "devnet"; __setDevnetV22ForTest(null); });
 
 describe("control", () => {
   it("a clean press through the real LeanClient, Connection and sendTx: sent, one prompt, one broadcast; the call sequence is recorded", async () => {
@@ -161,6 +165,11 @@ describe("the table: faults thrown at every call of the press and at the wallet;
           const r = await press(); cases++; if (W.injected) injected++;
           const exp: Exp = { low: lamports < 5_000_000, rc: !!f.structured && f.structured.at === (method === "sendTransaction" ? 4 : 3) || (f.name === "struct-1036@withdraw-send" && method === "sendTransaction") };
           const v = judge(`${method}#${nth} <- ${f.name}`, r, exp); if (v) bad.push(v);
+          // the class rule (council r1-r4: every fix added a read inside the error path): a press decided at its own test run or at the send makes no read-type call after the deciding call
+          if (r.kind !== "sent" && ((method === "simulateTransaction" && nth === 0) || method === "sendTransaction")) {
+            const at = W.seq.indexOf(`${method}#${nth}`), late = at < 0 ? [] : W.seq.slice(at + 1).filter((c) => AFTER_OUTCOME_FORBIDDEN.has(c.split("#")[0]));
+            if (late.length) bad.push(`${method}#${nth} <- ${f.name}: reads after the outcome was known: ${late.join(",")}`);
+          }
         }
       }
       expect(control0 === "sent" || lamports < 5_000_000).toBe(true);
@@ -179,13 +188,19 @@ describe("the table: faults thrown at every call of the press and at the wallet;
       expect(text(r), name).not.toContain(REFUSALS[1036](f0).slice(0, 45)); expect(text(r), name).toMatch(/\(ref [A-Z]+(-[A-Z]+)?-1036\)/);
     }
   });
-  it("the mapper's OWN balance read is an await point too: the USDC-account step fails at the test run, the account does not exist, and every fault hits that read: the press still answers, neutral, never no-SOL", async () => {
-    for (const lam of [1e9, 1_500_000]) for (const f of FAULTS.filter((x) => !x.structured && !x.name.startsWith("struct"))) {
-      reset(lam); W.noAta = true; W.simErr = { code: 1, at: 2 }; W.fault = { method: "getBalance", nth: 0, f, phase: "other" };
-      const r = await press(); expect(W.injected, `${f.name} reached the balance read`).toBe(true);
-      expect(r.kind, f.name).toBe("refused"); expect(text(r), `${lam} ${f.name}`).toMatch(/\(ref TEST-1\)$/); expect(text(r)).not.toContain(NO_SOL.slice(0, 40)); expect(W.prompts).toBe(0); expect(W.sends).toBe(0);
+  it("no SOL is named from the number the press read BEFORE its outcome (its own batch carries the wallet's account), and nothing is read after the test run's answer", async () => {
+    const lastIs = (m: string) => expect(W.seq.at(-1)?.startsWith(m), `the press ended on ${W.seq.at(-1)}`).toBe(true);
+    reset(1_500_000); W.noAta = true; W.simErr = { code: 1, at: 2 }; let r = await press(); expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); lastIs("simulateTransaction"); // the account is missing and the wallet holds less than its rent
+    reset(1e9); W.noAta = true; W.simErr = { code: 1, at: 2 }; r = await press(); expect(text(r)).toMatch(/\(ref TEST-1\)$/); lastIs("simulateTransaction"); // a healthy wallet: neutral
+    reset(1_500_000); W.simErr = { code: 1, at: 2 }; r = await press(); expect(text(r)).toMatch(/\(ref TEST-1\)$/); expect(text(r)).not.toContain(NO_SOL.slice(0, 40)); // the account exists: its rent is not the cause
+    reset(0); W.simErr = { code: 1, at: 9 }; r = await press(); expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); lastIs("simulateTransaction"); // no instruction named, the wallet has nothing: it cannot pay a fee
+    reset(5_000); W.simErr = { code: 1, at: 9 }; r = await press(); expect(text(r)).toMatch(/\(ref TEST-1\)$/); lastIs("simulateTransaction");
+  });
+  it("a fault on the press's own batched read (the one that carries the wallet's account) ends the press at READ: neutral, never no-SOL, nothing else called", async () => {
+    for (const f of FAULTS.filter((x) => !x.structured && !x.name.startsWith("struct"))) {
+      reset(0); W.fault = { method: "getMultipleAccounts", nth: 0, f, phase: "other" }; const r = await press(); expect(W.injected, f.name).toBe(true);
+      expect(text(r), f.name).not.toContain(NO_SOL.slice(0, 40)); expect(text(r), f.name).toMatch(/\(ref (READ|PLAN)\)$/); expect(W.seq.some((c) => c.startsWith("simulateTransaction")), f.name).toBe(false); expect(W.prompts).toBe(0);
     }
-    reset(1_500_000); W.noAta = true; W.simErr = { code: 1, at: 2 }; const r = await press(); expect(r).toEqual({ kind: "refused", code: null, text: NO_SOL }); // read fine and low: named
   });
   const verdict = (id: string, r: PressOutcome) => { const v = judge(id, r); expect(v, v ?? "").toBeNull(); return r; };
   it("R1 no SOL for the USDC account in the probe's words: sendTx's own simulation unanswered (429), the node's preflight refuses instruction 3 with 0x1, the wallet holds 1 SOL: neutral, never '(code 1)', never no-SOL", async () => {
@@ -227,10 +242,30 @@ describe("the table: faults thrown at every call of the press and at the wallet;
   const answered = async (p: Promise<PressOutcome>): Promise<{ r: PressOutcome | null; ms: number }> => { const t0 = realNow(); const r = await Promise.race([p, new Promise<null>((res) => setTimeout(() => res(null), 12_000))]); return { r, ms: realNow() - t0 }; };
   const viaBatch = () => { // the REAL browser transport with its DEFAULT timings; fetch = the fake world; the edge refuses every balance read once the wallet was asked
     vi.stubGlobal("fetch", async (_u: unknown, i: { body: string }) => { const q = JSON.parse(i.body); const list = Array.isArray(q) ? q : [q];
-      if (X.edge429 && list.some((x: { method: string }) => x.method === "getBalance") && W.prompts > 0) return new Response(RLS, { status: 429 });
+      if (W.prompts > 0) SEEN.push(list.map((x: { method: string }) => x.method).join("+"));
+      if (X.edge429 && list.some((x: { method: string }) => LIM.has(x.method)) && W.prompts > 0) return new Response(RLS, { status: 429 });
       if (!Array.isArray(q)) return http(null, i); return new Response(JSON.stringify(await Promise.all(q.map(async (x: unknown) => (await http(null, { body: JSON.stringify(x) })).json()))), { status: 200 }); });
     return new Connection("http://x/api/rpc", { fetch: createBatchRpc({ endpoint: "http://x/api/rpc" }).batchFetch as never, disableRetryOnRateLimit: true, commitment: "confirmed" });
   };
+  // ---- council r4 G1 / G2, and the class: no read after the outcome is known
+  it("G1 (council r4 N1/N1r, TWO presses on ONE connection and transport): press 1 fails at the test run with 0 SOL while a balance read is 7 s late; the wallet is topped up; press 2 is SENT, never told 'not enough SOL'", async () => {
+    try {
+      reset(0); W.simErr = { code: 1, at: 9 }; X.lateFirstBal = true; const conn = viaBatch();
+      const a = await answered(press(undefined, conn)); expect(a.r, "press 1 answered").not.toBeNull(); expect(a.r!.kind).not.toBe("sent"); expect(W.sends).toBe(0);
+      W.lamports = 1e9; W.simErr = null;
+      const b = await Promise.race([press(undefined, conn), new Promise<null>((res) => setTimeout(() => res(null), 40_000))]);
+      expect(b, "press 2 answered").not.toBeNull(); expect(b!.kind, text(b!)).toBe("sent"); expect(W.sends).toBe(1);
+    } finally { vi.unstubAllGlobals(); }
+  }, 120_000);
+  it("G2 (council r4, base code): the node refuses the send with an error that carries no logs ('Node is unhealthy') while every later read is 429: the answer comes within the bound and no getTransaction is made", async () => {
+    try {
+      reset(); X.edge429 = true; LIM.clear(); LIM.add("getBalance"); LIM.add("getTransaction"); SEEN.length = 0;
+      W.fault = { method: "sendTransaction", nth: 0, f: { name: "unhealthy", res: () => new Response(JSON.stringify({ jsonrpc: "2.0", id: "1", error: { code: -32005, message: "Node is unhealthy", data: { numSlotsBehind: 200 } } }), { status: 200 }) } as never, phase: "send" };
+      let t0 = 0; const { r } = await answered(press({ signTransaction: async (t: Transaction) => { const x = await sign(t); t0 = realNow(); return x; } }, viaBatch()));
+      expect(r, "no answer within 12 s").not.toBeNull(); expect(realNow() - t0, "time from the signature to the answer").toBeLessThan(ANSWER_BOUND_MS);
+      expect(SEEN.join(","), "no log fetch").not.toMatch(/getTransaction/); expect(W.prompts).toBe(1); expect(W.sends).toBe(1); expect(judge("G2", r!)).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  }, 60_000);
   it("B1 (council r3, real batch transport, default timings): the wallet signs, the edge answers 429 to the send and to every later balance read: the answer comes within the bound, neutral with its ref, one prompt, one broadcast", async () => {
     try {
       reset(); X.edge429 = true; W.fault = { method: "sendTransaction", nth: 0, f: FAULTS[0], phase: "send" };
@@ -247,19 +282,14 @@ describe("the table: faults thrown at every call of the press and at the wallet;
       expect(text(r!)).toMatch(/\(ref SEND-WALLET\)$/); expect(text(r!)).not.toMatch(/did not approve/); expect(W.sends).toBe(0); expect(judge("B2", r!)).toBeNull();
     } finally { vi.unstubAllGlobals(); }
   }, 60_000);
-  it("a balance read that NEVER answers, after the send failed (step: send): the press still answers within the bound, neutral, one prompt, one broadcast", async () => {
-    reset(); X.hangBalFrom = 1; W.fault = { method: "sendTransaction", nth: 0, f: FAULTS[0], phase: "send" }; // getBalance#0 is sendTx's own check, #1 the mapper's
+  it("a balance read that NEVER answers cannot hold a failed send: the press makes no balance read after the outcome (only sendTx's own check before the prompt), answers within the bound, neutral", async () => {
+    reset(); X.hangBalFrom = 1; W.fault = { method: "sendTransaction", nth: 0, f: FAULTS[0], phase: "send" }; // getBalance#0 is sendTx's own pre-send check; a #1 would be a read in the error path
     const { r, ms } = await answered(press()); expect(r, "no answer within 12 s").not.toBeNull(); expect(ms).toBeLessThan(ANSWER_BOUND_MS);
-    expect(text(r!)).toMatch(/\(ref SEND-NODE\)$/); expect(W.prompts).toBe(1); expect(W.sends).toBe(1); expect(judge("hang@send", r!)).toBeNull();
+    expect(text(r!)).toMatch(/\(ref SEND-NODE\)$/); expect(W.seq.filter((c) => c.startsWith("getBalance")).length).toBe(1); expect(W.prompts).toBe(1); expect(W.sends).toBe(1); expect(judge("hang@send", r!)).toBeNull();
   }, 30_000);
-  it("a balance read that NEVER answers at the test run (the USDC-account step failed, no account yet): the press still answers within the bound, neutral, nothing sent, no prompt", async () => {
-    reset(1_500_000); W.noAta = true; W.simErr = { code: 1, at: 2 }; X.hangBalFrom = 0;
-    const { r, ms } = await answered(press()); expect(r, "no answer within 12 s").not.toBeNull(); expect(ms).toBeLessThan(ANSWER_BOUND_MS);
-    expect(text(r!)).toMatch(/\(ref TEST-1\)$/); expect(text(r!)).not.toContain(NO_SOL.slice(0, 40)); expect(W.prompts).toBe(0); expect(W.sends).toBe(0);
-  }, 30_000);
-  it("the same, a failure that names no instruction at the test run (the fee payer's balance is the only proof): the press answers within the bound, neutral", async () => {
-    reset(0); W.simErr = { code: 1, at: 9 }; X.hangBalFrom = 0;
-    const { r, ms } = await answered(press()); expect(r, "no answer within 12 s").not.toBeNull(); expect(ms).toBeLessThan(ANSWER_BOUND_MS); expect(text(r!)).toMatch(/\(ref TEST-1\)$/); expect(W.prompts).toBe(0);
+  it("the same at the test run (a failure that names no instruction, a wallet with nothing; and the USDC-account step): no balance read at all, an answer at once", async () => {
+    reset(0); W.simErr = { code: 1, at: 9 }; X.hangBalFrom = 0; let o = await answered(press()); expect(o.r, "no answer within 12 s").not.toBeNull(); expect(o.ms).toBeLessThan(ANSWER_BOUND_MS); expect(W.seq.some((c) => c.startsWith("getBalance"))).toBe(false); expect(W.prompts).toBe(0);
+    reset(1_500_000); W.noAta = true; W.simErr = { code: 1, at: 2 }; X.hangBalFrom = 0; o = await answered(press()); expect(o.r, "no answer within 12 s").not.toBeNull(); expect(o.ms).toBeLessThan(ANSWER_BOUND_MS); expect(W.seq.some((c) => c.startsWith("getBalance"))).toBe(false);
   }, 30_000);
   it("the wallet's sign call throws: only its own decline code is named as a decline; every other error is neutral", async () => {
     for (const [name, mk] of Object.entries(DECLINES)) {
