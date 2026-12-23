@@ -42,7 +42,8 @@ export function cycleConnection(conn: Connection): CycleConnection {
       return info;
     },
     getMultipleAccountsInfo: async (ks: PublicKey[], c?: unknown) => { await prefetch(ks, (c as Commitment) ?? "confirmed"); return ks.map((k) => known.get(k.toBase58()) ?? null); },
-    getSlot: (c?: unknown) => (slot ??= conn.getSlot(c as Commitment)),
+    // a failed slot read is not remembered: the next caller asks again (as it would without the cycle)
+    getSlot: (c?: unknown) => (slot ??= conn.getSlot(c as Commitment).catch((e) => { slot = null; throw e; })),
   };
   return new Proxy(conn, { get: (t, p, r) => (p in over ? over[p as string] : (() => { const v = Reflect.get(t, p, r); return typeof v === "function" ? v.bind(t) : v; })()) }) as CycleConnection;
 }
