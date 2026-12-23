@@ -12,7 +12,7 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import { tradeGate, defaultOrderSize } from "@/lib/engine/addons/views/quote";
+import { tradeGate, defaultOrderSize, fitDefaultToWallet } from "@/lib/engine/addons/views/quote";
 import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { limitsLines, maxOrderQty, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
@@ -32,19 +32,22 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const [buys, setBuys] = useState(true);
   const [typed, setTyped] = useState<string | null>(null);
   useEffect(() => setTyped(null), [it.address]);
-  const size = typed ?? defaultOrderSize(it.limitsInput);
+  const equity = a.account?.equity ?? 0n;
+  const max = useMemo(() => { try { return it.limitsInput && equity > 0n ? maxOrderQty(it.limitsInput, { buys, equity }) : null; } catch { return null; } }, [it.limitsInput, buys, equity]);
+  // max is for a FLAT wallet (maxOrderQty), so the fit and the over-max line apply only when the wallet holds nothing here
+  const flat = !it.position && (it.limitsInput?.taker?.signed ?? 0n) === 0n && !it.walletUnknown;
+  const size = typed ?? (flat ? fitDefaultToWallet(defaultOrderSize(it.limitsInput), max) : defaultOrderSize(it.limitsInput));
   const q = parseUnits(size, 6);
+  const overMax = flat && max !== null && max > 0n && q !== null && q > max;
   const connected = !!a.wallet;
   const hasAccount = !!a.account;
   const busy = m.busy !== null || a.actions.busy !== null;
   const blocked = tradeBlockReason(it.trading) ?? (marketGroup(it) === "ended" ? "This market has ended (wind-down or resolved): you cannot open here. Positions are closed by the wind-down." : null);
   const gate = tradeGate(it.limitsInput, buys, q, it.walletUnknown, !!it.riskCfg && !!it.position, !!it.halted);
-  const equity = a.account?.equity ?? 0n;
-  const max = useMemo(() => { try { return it.limitsInput && equity > 0n ? maxOrderQty(it.limitsInput, { buys, equity }) : null; } catch { return null; } }, [it.limitsInput, buys, equity]);
   const notional = q ? (q * it.markPrice) / 1_000_000n : null;
   const asset = it.asset ?? "units";
   const feeBps = it.margins?.tradeFeeBps, spreadBps = it.limits?.spreadBps;
-  const canSend = connected && hasAccount && !busy && !blocked && !gate.block && !!it.riskCfg && !!q && q > 0n;
+  const canSend = connected && hasAccount && !busy && !blocked && !gate.block && !overMax && !!it.riskCfg && !!q && q > 0n;
   // does this order protect the position(s) it looks like a hedge for? Projected on the account's own state with the program's rule (lib/engine/leg-health.ts)
   const hedge = useMemo(() => {
     const st = a.account?.healthState;
@@ -78,6 +81,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
       {gate.quote && <p data-testid="lean-quote" className="mt-3 text-[12px] text-[var(--text-secondary)]">Expected fill about <span style={mono}>{price(gate.quote.px, 4)}</span>; refused if it fills {buys ? "above" : "below"} <span style={mono}>{price(gate.quote.limitPx, 4)}</span>.</p>}
       {feeBps !== undefined && spreadBps !== undefined && <p data-testid="lean-cost-line" className="mt-1 text-[11px] text-[var(--text-dim)]" title="The spread pays whoever backs the market; the fee goes to the market's fee account.">Fee {(Number(feeBps) / 100).toFixed(2)}% + spread about {(Number(spreadBps) / 100).toFixed(2)}%. Check the price before you send.</p>}
       {hedgeText && <p data-testid="lean-hedge-warning" className="mt-3 rounded-sm border border-[var(--warning)]/40 px-3 py-2 text-[12px] text-[var(--warning)]">{hedgeText}</p>}
+      {overMax && max !== null ? <p data-testid="lean-ticket-over-max" className="mt-3 text-[12px] text-[var(--warning)]">That is more than your collateral can open here: at most about {qty(max)} {asset}. Make it smaller (the 10% to 90% buttons) or deposit more.</p> : null}
       {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : null}
       {!connected ? <p className="mt-3 text-[12px] text-[var(--text-secondary)]">Connect a wallet to trade.</p> : !hasAccount && a.account !== undefined ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit collateral first (Trading account panel).</p> : null}
       <Button className="mt-3" fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="lean-open-submit" disabled={!canSend} loading={m.busy === "buy" || m.busy === "sell"} onClick={send}>
