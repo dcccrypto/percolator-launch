@@ -25,12 +25,17 @@ export async function loadLeanDeploymentJson(): Promise<unknown> {
 
 export async function createEngineAdapter(connection: Connection, manifest?: unknown): Promise<EngineAdapter> {
   if (getEngineKind() !== "lean") return new RustLegacyAdapter();
-  const [{ LeanAdapter }, { deploymentFromManifest }] = await Promise.all([import("./lean"), import("@percolator/lean")]);
-  const raw = manifest ?? (await loadLeanDeploymentJson());
-  // fail closed before anything is built: the manifest and the RPC must both be this build's cluster (lib/engine/cluster.ts)
+  // fail closed before anything is built: the manifest and the RPC must both be this build's cluster (lib/engine/cluster.ts).
+  // The RPC check (one getGenesisHash round trip) starts now, beside the code download and the manifest download (instead of after them, three serial waits); all are awaited before the adapter is built.
   const cluster = leanCluster();
+  const connectionChecked = assertConnectionCluster(connection, cluster);
+  connectionChecked.catch(() => {}); // a rejection is raised below, where it is awaited; this only stops an unhandled-rejection report meanwhile
+  const rawLoading = manifest ?? loadLeanDeploymentJson();
+  Promise.resolve(rawLoading).catch(() => {});
+  const [{ LeanAdapter }, { deploymentFromManifest }] = await Promise.all([import("./lean"), import("@percolator/lean")]);
+  const raw = await rawLoading;
   assertManifestCluster(raw, cluster);
-  await assertConnectionCluster(connection, cluster);
+  await connectionChecked;
   const lean = leanManifestOf(raw);
   const deployment = deploymentFromManifest(lean);
   // the ids the manifest names must be the ones this build pins (mandatory on mainnet-beta): a served manifest cannot swap the programs (audit M-1)
