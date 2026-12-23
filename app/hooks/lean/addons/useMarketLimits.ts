@@ -34,7 +34,7 @@ export interface MarketLimitsData {
   trade: (riskCfg: PublicKey, buys: boolean, qty: bigint, limitPx?: bigint) => Promise<void>;
   /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
   closePosition: (riskCfg: PublicKey) => Promise<void>;
-  /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 3 wallet prompts; resumes from the chain's state) */
+  /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 2 wallet prompts, 3 for a market an older version left half-way; resumes from the chain's state) */
   enableTrading: (a: EnableArgs) => Promise<void>;
   /** one press of Withdraw (market liquidity or a settlement account): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
   lpWithdraw: (a: { cfgAddress: PublicKey; src: LpSource; amount: bigint }) => Promise<void>;
