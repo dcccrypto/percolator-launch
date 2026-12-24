@@ -4,7 +4,7 @@
  * Rules this file enforces (tests: __tests__/lib/live-client.test.ts):
  *  - a price is `live` only while the server says its source is alive (frames carry ages, never clocks) AND a price has arrived since the stream was last not live.
  *    So a reconnect, a pause, or a source that came back never shows the price from before as a new one.
- *  - alive for more than STALE_MS ago (no heartbeat, closed socket, source silent) = `stale`, within STALE_MS of the last sign of life, with the age in whole seconds.
+ *  - alive more than STALE_MS ago (no heartbeat, closed socket, source silent) = `stale`: grey within 2 s of the last sign of life, with the age in whole seconds.
  *  - a hidden tab sends an empty subscription at once (the server stops sending) and closes the socket after a minute; showing the tab resumes.
  *  - listeners hear at most one change per UI_MS, and only for keys whose snapshot really changed, so a page re-renders only where a price is drawn.
  * Nothing here is an input to an order. It never touches the chain price.
@@ -111,7 +111,7 @@ export class LiveClient {
     const ms = this.backoff * (0.75 + this.d.random() * 0.5); this.backoff = Math.min(10_000, this.backoff * 2);
     this.retry = this.d.setTimeout(() => { this.retry = null; this.ensureConnected(); }, ms);
   }
-  private ensureTick(): void { if (!this.tick) this.tick = this.d.setInterval(() => this.recompute(), Math.min(250, HB_MS)); }
+  private ensureTick(): void { if (!this.tick) this.tick = this.d.setInterval(() => this.recompute(), 100); }
 
   private onFrame(raw: string): void {
     const m = parseServerMsg(raw); if (!m) return;

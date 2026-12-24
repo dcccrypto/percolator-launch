@@ -25,10 +25,18 @@ export interface LiveConfig {
 }
 export interface LiveServer { hub: PriceHub; http: Server; port: number; close: () => Promise<void> }
 
+/**
+ * The majors' default sources, best first. Measured over 15 s on 24 Dec, updates per second (BTC / ETH / SOL):
+ *   coinbase 15 / 2 / 1.3 (USD, trades)   okx 5.9 / 5.9 / 5.6 (USDT, book mid, every ~150 ms)   kraken 0.7 / 0.1 / 0.3 (USD, trades)   binance 132 / 167 / 26 (USDT, book mid; blocked from US hosts)
+ * Default = USD sources first: Coinbase is the index the chart's history already uses and is on the same basis as the chain's Pyth mark. OKX is the first fallback (USDT: a constant
+ * 5-7 bps from USD on ETH/SOL in the same test, which the page would show once above DIFF_BPS); Kraken the last. For a faster price on ETH and SOL at the cost of that basis:
+ *   LIVE_SOURCES="BTC=coinbase,okx;ETH=okx,coinbase;SOL=okx,coinbase"     (or binance first, where the host may use it)
+ */
+export const DEFAULT_SOURCES = "coinbase,okx,kraken";
 /** parse LIVE_SOURCES: "coinbase,kraken" (all majors) or "BTC=coinbase,okx;SOL=kraken" */
 export function parseSources(raw: string | undefined): Record<string, string[]> {
   const out: Record<string, string[]> = {};
-  const all = (raw ?? "coinbase,kraken").trim();
+  const all = (raw ?? DEFAULT_SOURCES).trim();
   if (!all.includes("=")) { for (const k of MAJOR_KEYS) out[k] = all.split(",").map((s) => s.trim()).filter(Boolean); return out; }
   for (const part of all.split(";")) { const [k, v] = part.split("="); if (k && v && (MAJOR_KEYS as readonly string[]).includes(k.trim())) out[k.trim()] = v.split(",").map((s) => s.trim()).filter(Boolean); }
   return out;

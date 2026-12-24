@@ -27,7 +27,8 @@ describe("protocol", () => {
     expect(parseServerMsg("{")).toBeNull(); expect(parseServerMsg(JSON.stringify({ t: "zzz" }))).toBeNull();
   });
   it("LIVE_SOURCES", () => {
-    expect(parseSources(undefined).BTC).toEqual(["coinbase", "kraken"]);
+    expect(parseSources(undefined)).toEqual({ BTC: ["coinbase", "okx", "kraken"], ETH: ["coinbase", "okx", "kraken"], SOL: ["coinbase", "okx", "kraken"] });
+    expect(parseSources("coinbase,kraken").SOL).toEqual(["coinbase", "kraken"]);
     expect(parseSources("BTC=okx,coinbase;SOL=kraken")).toEqual({ BTC: ["okx", "coinbase"], SOL: ["kraken"] });
   });
 });
@@ -48,7 +49,8 @@ describe("sources: parsing", () => {
     expect(ADAPTERS.coinbase.parse({ type: "ticker", product_id: "BTC-USD", price: "100.5", time: "2026-12-24T10:00:00.000000Z" })).toEqual([{ sym: "BTC", price: 100.5, at: Date.parse("2026-12-24T10:00:00Z") }]);
     expect(ADAPTERS.coinbase.parse({ type: "heartbeat" })).toEqual([]);
     expect(ADAPTERS.kraken.parse({ channel: "ticker", data: [{ symbol: "SOL/USD", last: 60.2 }] })).toEqual([{ sym: "SOL", price: 60.2 }]);
-    expect(ADAPTERS.okx.parse({ arg: { channel: "tickers" }, data: [{ instId: "ETH-USDT", last: "1500", ts: "1700000000000" }] })[0]).toMatchObject({ sym: "ETH", price: 1500 });
+    expect(ADAPTERS.okx.parse({ arg: { channel: "tickers" }, data: [{ instId: "ETH-USDT", last: "1500", bidPx: "1499", askPx: "1501", ts: "1700000000000" }] })[0]).toMatchObject({ sym: "ETH", price: 1500 });
+    expect(ADAPTERS.okx.parse({ arg: { channel: "tickers" }, data: [{ instId: "ETH-USDT", last: "1498", bidPx: "", askPx: "", ts: "1" }] })[0]).toMatchObject({ price: 1498 });
     expect(ADAPTERS.binance.parse({ data: { s: "BTCUSDT", b: "100", a: "102" } })).toEqual([{ sym: "BTC", price: 101 }]);
     expect(ADAPTERS.coinbase.parse({ type: "ticker", product_id: "BTC-USD", price: "abc" })).toEqual([]);
   });

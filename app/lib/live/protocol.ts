@@ -12,10 +12,10 @@
  * Ages, not clocks, cross the wire: no clock sync between server and phone is needed, and a replayed old price arrives with its true age.
  */
 export const PROTOCOL_VERSION = 1;
-/** a stream that has not been heard alive for this long is grey and the page uses the chain's price */
-export const STALE_MS = 2_000;
+/** a stream that has not been heard alive for this long is grey and the page uses the chain's price. Grey shows within 2 s: this plus the client's 100 ms check and 100 ms paint. Sources are pinged every 500 ms, so a healthy one is never older than about 700 ms */
+export const STALE_MS = 1_200;
 /** the server's frame to every client, even when nothing moved: this is what tells a quiet market from a dead stream */
-export const HB_MS = 500;
+export const HB_MS = 400;
 /** the server sends at most one update per key per this many ms (the browser then paints at most this often) */
 export const FLUSH_MS = 100;
 /** live and chain price differ by more than this (basis points of the chain price) and the page says so */

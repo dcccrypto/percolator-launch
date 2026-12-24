@@ -36,8 +36,8 @@ describe("PriceHub", () => {
   });
   it("a calm market stays alive on pings; silence does not", () => {
     const { hub, adv } = mk(); hub.setOrder("SOL", ["a"]); hub.update("SOL", "a", 60);
-    adv(1500); hub.aliveSource("a"); adv(1500);
-    expect(hub.current("SOL")?.price).toBe(60); expect(hub.aliveAge("SOL")).toBe(1500);
+    adv(1000); hub.aliveSource("a"); adv(1000);
+    expect(hub.current("SOL")?.price).toBe(60); expect(hub.aliveAge("SOL")).toBe(1000);
     adv(STALE_MS); expect(hub.current("SOL")).toBeNull(); expect(hub.aliveAge("SOL")).toBeGreaterThan(STALE_MS);
   });
   it("a trade delivered more than STALE_MS late does not count as alive (a lagging stream)", () => {

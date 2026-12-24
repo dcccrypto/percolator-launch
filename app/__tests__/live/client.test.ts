@@ -39,13 +39,14 @@ describe("LiveClient", () => {
     ws.push({ t: "px", d: [["BTC", 101, 5, "coinbase"]] }); vi.advanceTimersByTime(150);
     expect(c.getSnapshot("BTC").price).toBe(101); expect(on).toHaveBeenCalled();
   });
-  it("turns grey within 2 s of silence, shows the age, and the age counts up", () => {
+  it("turns grey within 2 s of silence (STALE_MS 1.2 s + the 100 ms check), shows the age, and the age counts up", () => {
     const c = make(); c.subscribe("BTC", () => {}); const ws = last(); ws.open();
-    ws.push({ t: "px", d: [["BTC", 100, 0, "a"]] }); vi.advanceTimersByTime(300);
+    ws.push({ t: "px", d: [["BTC", 100, 0, "a"]] }); vi.advanceTimersByTime(300); // t = 0.3 s
     expect(c.getSnapshot("BTC").status).toBe("live");
-    vi.advanceTimersByTime(STALE_MS + 300);
-    expect(c.getSnapshot("BTC")).toMatchObject({ status: "stale", price: 100, ageSec: 2 });
-    vi.advanceTimersByTime(3_000); expect(c.getSnapshot("BTC").ageSec).toBe(5);
+    vi.advanceTimersByTime(800); expect(c.getSnapshot("BTC").status).toBe("live"); // t = 1.1 s
+    vi.advanceTimersByTime(500); // t = 1.6 s: past STALE_MS, inside 2 s
+    expect(c.getSnapshot("BTC")).toMatchObject({ status: "stale", price: 100, ageSec: 1 });
+    vi.advanceTimersByTime(3_000); expect(c.getSnapshot("BTC").ageSec).toBe(4);
   });
   it("heartbeats keep a calm market live without any new price", () => {
     const c = make(); c.subscribe("SOL", () => {}); const ws = last(); ws.open();

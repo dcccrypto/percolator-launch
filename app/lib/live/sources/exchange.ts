@@ -42,7 +42,12 @@ export const okx: Adapter = {
   subscribe: (syms) => [{ op: "subscribe", args: syms.map((s) => ({ channel: "tickers", instId: `${s}-USDT` })) }],
   parse(m) {
     if (!isObj(m) || !Array.isArray(m.data) || !isObj(m.arg) || m.arg.channel !== "tickers") return [];
-    return m.data.flatMap((d): Tick[] => { if (!isObj(d) || typeof d.instId !== "string") return []; const price = num(d.last), at = num(d.ts); return Number.isFinite(price) ? [{ sym: d.instId.replace("-USDT", "") as Sym, price, at: Number.isFinite(at) ? at : undefined }] : []; });
+    // the middle of the best bid and ask (it moves with every quote, not only with a trade); the last trade when the book side is missing
+    return m.data.flatMap((d): Tick[] => {
+      if (!isObj(d) || typeof d.instId !== "string") return [];
+      const bid = num(d.bidPx), ask = num(d.askPx), price = bid > 0 && ask > 0 ? (bid + ask) / 2 : num(d.last), at = num(d.ts);
+      return Number.isFinite(price) ? [{ sym: d.instId.replace("-USDT", "") as Sym, price, at: Number.isFinite(at) ? at : undefined }] : [];
+    });
   },
 };
 export const binance: Adapter = {
@@ -59,7 +64,7 @@ export const ADAPTERS: Record<string, Adapter> = { coinbase, kraken, okx, binanc
 export interface ExchangeOptions { adapter: Adapter; syms: readonly Sym[]; hub: PriceHub; pingMs?: number; silentMs?: number; log?: (s: string) => void; WS?: typeof WebSocket }
 /** Connects, keeps connected (backoff 0.5 s .. 8 s), and feeds the hub. Returns stop(). */
 export function startExchange(o: ExchangeOptions): () => void {
-  const { adapter, syms, hub } = o, WS = o.WS ?? WebSocket, pingMs = o.pingMs ?? 700, silentMs = o.silentMs ?? 5_000, log = o.log ?? (() => {});
+  const { adapter, syms, hub } = o, WS = o.WS ?? WebSocket, pingMs = o.pingMs ?? 500, silentMs = o.silentMs ?? 5_000, log = o.log ?? (() => {});
   let ws: WebSocket | null = null, stopped = false, backoff = 500, timer: ReturnType<typeof setTimeout> | null = null, ping: ReturnType<typeof setInterval> | null = null, lastMsg = 0;
   const want = new Set<string>(syms);
   const connect = () => {
