@@ -57,3 +57,34 @@ describe("pool programs beyond the first three: prices from the official layouts
     expect(pickPool([mk("rc", "A", 1000), mk("wp", "B", 9000), mk("xx", "C", 99000)] as never)?.pool).toBe("B");
   });
 });
+
+describe("pool state gates and the AMM v4 extras", () => {
+  const find = (dex: MoreDex, label?: string) => fx.pools.find((x) => x.dex === dex && (!label || x.pairLabel === label))!;
+  const run = (f: (typeof fx.pools)[number], mut: (d: Uint8Array) => void, deps = f.deps.map(bytes)) => {
+    const d = new Uint8Array(bytes(f.poolData)!); mut(d); const p = parseMore(f.dex, d);
+    return priceBperA(f.dex, d, deps, p.decimals ?? { a: f.mintDecimals[0]!, b: f.mintDecimals[1]! });
+  };
+  it("a pool that cannot trade, or holds no liquidity, has no price", () => {
+    const cp = find("raydium-cpmm"), v4 = find("raydium-amm-v4"), wp = find("orca-whirlpool"), dm = find("meteora-damm-v2");
+    for (const f of [cp, v4, wp, dm]) expect(run(f, () => {})).not.toBeNull(); // the untouched pools are priced
+    expect(run(cp, (d) => { d[329] = 4; })).toBeNull(); // swap disabled
+    expect(run(v4, (d) => { d[0] = 7; })).toBeNull(); // waiting for its open time
+    expect(run(wp, (d) => d.fill(0, 49, 65))).toBeNull(); // liquidity 0
+    expect(run(dm, (d) => d.fill(0, 360, 376))).toBeNull();
+    expect(run(dm, (d) => { d[481] = 1; })).toBeNull(); // pool disabled
+    expect(run(dm, (d) => { d[484] = 2; })).toBeNull(); // a fee mode this reader does not know
+  });
+  it("AMM v4: the reserve is vault + open-orders total - pnl owed, and an unreadable open-orders account gives no price", () => {
+    const f = find("raydium-amm-v4", "KM/SOL"), raw = (b: Uint8Array | null) => new DataView(b!.buffer, b!.byteOffset).getBigUint64(64, true);
+    const va = raw(bytes(f.deps[0]!)), vb = raw(bytes(f.deps[1]!));
+    const base = run(f, () => {})!, dec = parseMore(f.dex, bytes(f.poolData)!).decimals!;
+    expect(base).toBeCloseTo((Number(vb) / 10 ** dec.b) / (Number(va) / 10 ** dec.a), 12);
+    const oo = new Uint8Array(109), dv = new DataView(oo.buffer); dv.setBigUint64(85, va / 10n, true); dv.setBigUint64(101, vb / 5n, true); // the pool has a tenth of its base and a fifth of its quote resting on the book
+    const withOo = run(f, () => {}, [bytes(f.deps[0]!), bytes(f.deps[1]!), oo])!;
+    expect(withOo / base).toBeCloseTo((1.2 / 1.1), 9);
+    const withPnl = run(f, (d) => new DataView(d.buffer).setBigUint64(192, va / 2n, true), [bytes(f.deps[0]!), bytes(f.deps[1]!), new Uint8Array(109)])!; // half the base side is profit owed out
+    expect(withPnl / base).toBeCloseTo(2, 9);
+    expect(run(f, () => {}, [bytes(f.deps[0]!), bytes(f.deps[1]!), null])).toBeNull();
+    expect(run(f, () => {}, [bytes(f.deps[0]!), bytes(f.deps[1]!), new Uint8Array(50)])).toBeNull();
+  });
+});

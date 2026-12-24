@@ -48,6 +48,11 @@ const tokenAmount = (acc: Uint8Array | null | undefined): bigint | null => (acc 
 
 /** price of one whole mintA in whole mintB (B per A), from the pool bytes and the dependent accounts' bytes (same order as `deps`) */
 export function priceBperA(dex: MoreDex, d: Uint8Array, deps: (Uint8Array | null | undefined)[], dec: { a: number; b: number }): number | null {
+  // a pool that cannot trade or holds no liquidity shows no price (its last price would otherwise stand as live)
+  if (dex === "raydium-cpmm" && (d[329]! & 4) !== 0) return null; // status bit 2 = swap disabled
+  if (dex === "raydium-amm-v4" && u64(d, 0) !== 6n) return null; // AmmStatus::SwapOnly: the normal trading state
+  if (dex === "orca-whirlpool" && u128(d, 49) === 0n) return null; // no liquidity at the current price
+  if (dex === "meteora-damm-v2" && (u128(d, 360) === 0n || d[481] !== 0 || d[484]! > 1)) return null; // no liquidity, pool disabled, or a fee mode whose price does not come from sqrt_price (modes 0 and 1 only)
   if (dex === "orca-whirlpool" || dex === "meteora-damm-v2") {
     const sqrt = dex === "orca-whirlpool" ? u128(d, 65) : u128(d, 456);
     if (sqrt === 0n) return null;
@@ -60,8 +65,9 @@ export function priceBperA(dex: MoreDex, d: Uint8Array, deps: (Uint8Array | null
   if (dex === "raydium-cpmm") {
     ra = va - u64(d, 341) - u64(d, 357) - u64(d, 397); rb = vb - u64(d, 349) - u64(d, 365) - u64(d, 405); // protocol + fund + creator fees owed to token 0 / token 1 (the pool's own reserve excludes them)
   } else {
-    const oo = deps[2]; // OpenBook open orders: the tokens the pool has resting on the book (almost always none today)
-    const ooA = oo && oo.length >= 109 ? u64(oo, 85) : 0n, ooB = oo && oo.length >= 109 ? u64(oo, 101) : 0n;
+    const oo = deps[2]; // OpenBook open orders: the tokens the pool has resting on the book (almost always none today). Not readable = no price: a guess could be far off
+    if (!oo || oo.length < 109) return null;
+    const ooA = u64(oo, 85), ooB = u64(oo, 101);
     ra = va + ooA - u64(d, 192); rb = vb + ooB - u64(d, 200); // pnl owed on the base / quote side
   }
   if (ra <= 0n || rb <= 0n) return null;
