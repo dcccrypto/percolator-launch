@@ -5,7 +5,7 @@
  * (lower-risk / higher-risk shares, "set aside", "batch"). The numbers are the program's own pricing (SDK `earn-flow`), read from one batched request.
  * A vault that does not match this deployment's pinned programs is listed as "Not verified" and offers no action.
  */
-import { FC, useState } from "react";
+import { FC } from "react";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useEarnTranches, type EarnTrancheData } from "@/hooks/lean/addons/useEarnTranches";
@@ -15,7 +15,7 @@ import { EarnClass, slotsToText, type TicketRow, type TrancheCard } from "@/lib/
 import { CANCEL_LATER, OWN_FIRST, ownFirst } from "@/lib/engine/addons/earn/tranche-flows";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { Fold, useFoldMemory, type FoldMemory } from "./Fold";
-import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { useChoice, useTypedAmount } from "@/hooks/lean/useTypedAmount";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -74,7 +74,7 @@ const NOT_NOTED = "Somebody had this batch paid out. Close batch puts that on re
 
 const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean; only?: boolean; folds: FoldMemory }> = ({ card, s, connected, only, folds }) => {
   const a = card.entry.address.toBase58(), v = card.view, u = card.user;
-  const [cls, setCls] = useState<number>(EarnClass.senior);
+  const [klass, setKlass] = useChoice(`earn-cls:${a}`, "", String(EarnClass.senior)), cls = Number(klass);
   const depBox = useTypedAmount(`earn-dep:${a}`), sharesBox = useTypedAmount(`earn-out:${a}`), dep = depBox.text ?? "", shares = sharesBox.text ?? "";
   if (!v) {
     return (
@@ -110,7 +110,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean; onl
       </dl>
       <div className="flex flex-col gap-2">
         <label className="text-[12px]">Shares
-          <select data-testid={`earn-class-${a}`} aria-label="Share class" className={input} value={cls} onChange={(e) => setCls(Number(e.target.value))}>
+          <select data-testid={`earn-class-${a}`} aria-label="Share class" className={input} value={cls} disabled={depBox.locked || sharesBox.locked} onChange={(e) => setKlass(e.target.value)}>
             <option value={EarnClass.senior}>Lower-risk shares</option>
             <option value={EarnClass.junior}>Higher-risk shares</option>
           </select>

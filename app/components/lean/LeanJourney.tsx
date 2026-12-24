@@ -22,7 +22,7 @@ import { pointerState, POINTER_TEXT } from "@/lib/engine/addons/views/market-ord
 import { LeanHistory } from "@/components/lean/HistoryPanel";
 import { isMarketPaused, PAUSED_HINT, PAUSED_LABEL } from "@/lib/engine/market-paused";
 import { vaultDepositBlocked, VAULT_DEPOSIT_QUEUED } from "@/lib/engine/core-rules";
-import { UNCLEAR_TEXT, useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { UNCLEAR_TEXT, useChoice, useTypedAmount } from "@/hooks/lean/useTypedAmount";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -39,10 +39,10 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
   const usd = (v: bigint | null | undefined, f = 2) => (v == null ? "-" : formatUnits(v, dec, f));
 
   const [marketId, setMarketId] = useState("");
-  const [side, setSide] = useState<Side>("long");
 
   const market = useMemo(() => data.markets?.find((m) => m.id === (marketId || data.markets?.[0]?.id)), [data.markets, marketId]);
   const depBox = useTypedAmount("deposit"), wdBox = useTypedAmount("withdraw", "", true), sizeBox = useTypedAmount("core-order", market?.id ?? ""), lpBox = useTypedAmount("lp");
+  const [side, setSide] = useChoice<Side>("core-order", market?.id ?? "", "long");
   const depositText = depBox.text ?? "", withdrawText = wdBox.text ?? "", notionalText = sizeBox.text ?? "", lpText = lpBox.text ?? "";
   const notional = parseUnits(notionalText, dec);
   const deposit = parseUnits(depositText, dec);
@@ -137,8 +137,8 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
               <select data-testid="lean-market-select" className={`${input} max-w-32`} value={market?.id ?? ""} onChange={(e) => setMarketId(e.target.value)}>
                 {data.markets?.map((m) => <option key={m.id} value={m.id}>{isMarketPaused(m) ? `${m.symbol} (paused)` : m.symbol}</option>)}
               </select>
-              <button data-testid="lean-side-long" aria-pressed={side === "long"} className={btn} onClick={() => setSide("long")}>Long</button>
-              <button data-testid="lean-side-short" aria-pressed={side === "short"} className={btn} onClick={() => setSide("short")}>Short</button>
+              <button data-testid="lean-side-long" aria-pressed={side === "long"} className={btn} disabled={sizeBox.locked} onClick={() => setSide("long")}>Long</button>
+              <button data-testid="lean-side-short" aria-pressed={side === "short"} className={btn} disabled={sizeBox.locked} onClick={() => setSide("short")}>Short</button>
               <input data-testid="lean-size-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="Size in USDC" value={notionalText} readOnly={sizeBox.locked} onChange={(e) => sizeBox.type(e.target.value)} />
               <button data-testid="lean-open-submit" className={btn} disabled={sizeBox.resting || busy || !data.account || !market || isMarketPaused(market) || !notional || notional <= 0n}
                 onClick={() => market && notional && act.open({ marketId: market.id, side, notional, markPrice: market.markPrice }, sizeBox.sending())}>
