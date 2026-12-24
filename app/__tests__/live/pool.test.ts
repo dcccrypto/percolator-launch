@@ -64,6 +64,25 @@ describe("PoolSource", () => {
     release({ pool: POOL, dex: "pumpswap" }); await sleep(60); hub.flush();
     expect(got.find((m) => m.t === "px")?.d[0][1]).toBe(1); await src.stop();
   });
+  it("a read that finishes after the pool was dropped leaves no listener behind and publishes nothing", async () => {
+    const f = fakeConn(); let release: () => void = () => {}; const gate = new Promise<void>((r) => { release = r; });
+    const inner = f.conn.getAccountInfo; f.conn.getAccountInfo = async (pk: PublicKey) => { await gate; return inner(pk); };
+    const { hub, src } = make(f, { idleMs: 0 }); src.ensure(`mint:${M1}`); await sleep(30);
+    src.sweep(new Set()); await sleep(10); release(); await sleep(40);
+    expect(f.subs.size).toBe(0); expect(hub.current(`mint:${M1}`)).toBeNull(); await src.stop();
+  });
+  it("a change notified while the first read is in flight is not overwritten by that older read", async () => {
+    const f = fakeConn(); let release: () => void = () => {}; const gate = new Promise<void>((r) => { release = r; });
+    const inner = f.conn.getAccountInfo; f.conn.getAccountInfo = async (pk: PublicKey) => { const a = await inner(pk); await gate; return a; };
+    const { hub, src } = make(f); src.ensure(`mint:${M1}`); await sleep(30);
+    f.push(2_000_000); release(); await sleep(60);
+    expect(hub.current(`mint:${M1}`)?.price).toBe(2); await src.stop();
+  });
+  it("a failed first read is tried again", async () => {
+    const f = fakeConn(); const inner = f.conn.getAccountInfo; let n = 0; f.conn.getAccountInfo = async (pk: PublicKey) => { if (n++ === 0) throw new Error("rpc"); return inner(pk); };
+    const { hub, src } = make(f, { retryMs: 20 }); src.ensure(`mint:${M1}`); await sleep(120);
+    expect(hub.current(`mint:${M1}`)?.price).toBe(1); await src.stop();
+  });
   it("a token with no supported pool is not priced and nothing is published", async () => {
     const f = fakeConn(); const hub = new PriceHub(); const src = new PoolSource({ hub, conn: f.conn, solUsdE6: () => 1n, resolve: async () => null }); src.start();
     src.ensure(`mint:${M3}`); await sleep(30); expect(src.size()).toBe(0); expect(hub.current(`mint:${M3}`)).toBeNull(); await src.stop();

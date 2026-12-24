@@ -34,19 +34,20 @@ export interface PoolSourceOptions {
   maxPools?: number;
   idleMs?: number;
   coalesceMs?: number;
+  /** retry after a failed read */
+  retryMs?: number;
   log?: (s: string) => void;
 }
-interface Watch { key: string; scale: 0 | 3 | 6; pool: string; dex: DexType; cache: Map<string, AccountInfo<Buffer>>; subs: Map<string, number>; timer: ReturnType<typeof setTimeout> | null; touched: number; busy: boolean; again: boolean }
+interface Watch { key: string; scale: 0 | 3 | 6; pool: string; dex: DexType; cache: Map<string, AccountInfo<Buffer>>; subs: Map<string, number>; timer: ReturnType<typeof setTimeout> | null; touched: number; busy: boolean; again: boolean; dead: boolean; decimals: DecimalsCache }
 
 export class PoolSource {
   private watches = new Map<string, Watch>();
   private pending = new Map<string, Promise<void>>();
-  private decimals: DecimalsCache = new Map();
   private lastSlot = 0;
   private slotSub: number | null = null;
   private o: Required<Omit<PoolSourceOptions, "hub" | "conn" | "solUsdE6" | "resolve">> & PoolSourceOptions;
   stats = { updates: 0, reads: 0, resyncs: 0 };
-  constructor(o: PoolSourceOptions) { this.o = { maxPools: 40, idleMs: 60_000, coalesceMs: 50, log: () => {}, ...o }; }
+  constructor(o: PoolSourceOptions) { this.o = { maxPools: 40, idleMs: 60_000, coalesceMs: 50, retryMs: 2_000, log: () => {}, ...o }; }
 
   start(): void {
     this.slotSub = this.o.conn.onSlotChange(() => {
@@ -61,6 +62,8 @@ export class PoolSource {
     for (const w of [...this.watches.values()]) await this.drop(w);
   }
   size(): number { return this.watches.size; }
+  /** already watched or being found: asking again costs nothing */
+  knows(key: string): boolean { return this.watches.has(key) || this.pending.has(key); }
 
   /**
    * make sure `key` ("mint:<mint>[@scale]") is being priced. The key is accepted at once (a client may subscribe to it while the pool is still being found) and gets its price when the first read lands;
@@ -87,28 +90,30 @@ export class PoolSource {
     if (!mk) throw new Error("not a mint key");
     const found = await this.o.resolve(mk.mint);
     if (!found) throw new Error("no supported pool");
-    const w: Watch = { key, scale: mk.scale, pool: found.pool, dex: found.dex, cache: new Map(), subs: new Map(), timer: null, touched: Date.now(), busy: false, again: false };
+    const w: Watch = { key, scale: mk.scale, pool: found.pool, dex: found.dex, cache: new Map(), subs: new Map(), timer: null, touched: Date.now(), busy: false, again: false, dead: false, decimals: new Map() };
     this.watches.set(key, w);
     await this.reprice(w);
   }
   private async drop(w: Watch): Promise<void> {
-    this.watches.delete(w.key); this.o.hub.removeKey(w.key); if (w.timer) clearTimeout(w.timer);
+    w.dead = true; this.watches.delete(w.key); this.o.hub.removeKey(w.key); if (w.timer) { clearTimeout(w.timer); w.timer = null; }
     for (const id of w.subs.values()) await this.o.conn.removeAccountChangeListener(id).catch(() => {});
     w.subs.clear();
   }
-  private schedule(w: Watch): void {
-    if (w.timer) return;
-    w.timer = setTimeout(() => { w.timer = null; void this.reprice(w); }, this.o.coalesceMs);
+  private schedule(w: Watch, ms = this.o.coalesceMs): void {
+    if (w.timer || w.dead) return;
+    w.timer = setTimeout(() => { w.timer = null; void this.reprice(w); }, ms);
   }
   /** read through the notification cache; an account not seen yet is read once and then watched */
   private async account(w: Watch, pk: PublicKey): Promise<AccountInfo<Buffer> | null> {
     const k = pk.toBase58(), hit = w.cache.get(k);
     if (hit) return hit;
+    // subscribe first, then read: a change between the two is seen by the subscription, and a newer notification is never overwritten by the (older) read
+    if (!w.subs.has(k) && !w.dead) w.subs.set(k, this.o.conn.onAccountChange(pk, (a) => { w.cache.set(k, a); this.schedule(w); }, "confirmed"));
     this.stats.reads++;
     const info = await this.o.conn.getAccountInfo(pk, "confirmed");
-    if (info) w.cache.set(k, info);
-    if (!w.subs.has(k)) w.subs.set(k, this.o.conn.onAccountChange(pk, (a) => { w.cache.set(k, a); this.schedule(w); }, "confirmed"));
-    return info;
+    if (info && !w.cache.has(k) && !w.dead) w.cache.set(k, info);
+    if (w.dead) for (const id of w.subs.values()) void this.o.conn.removeAccountChangeListener(id).catch(() => {}); // dropped while the read was in flight: no listener stays behind
+    return w.cache.get(k) ?? info;
   }
   private async reprice(w: Watch): Promise<void> {
     if (w.busy) { w.again = true; return; }
@@ -118,12 +123,13 @@ export class PoolSource {
         w.again = false;
         const sol = this.o.solUsdE6();
         await this.scaleDecimals(w);
-        const r = await priceFromAccounts(this.o.conn, { poolAddress: w.pool, dexType: w.dex, label: w.key }, this.decimals, sol, (pk) => this.account(w, pk));
+        const r = await priceFromAccounts(this.o.conn, { poolAddress: w.pool, dexType: w.dex, label: w.key }, w.decimals, sol, (pk) => this.account(w, pk));
+        if (w.dead) return;
         // clmm has no decimals to scale: its e6 price is multiplied instead (the digits it lost are lost)
         const e6 = w.dex === "raydium-clmm" ? r.priceE6 * 10n ** BigInt(w.scale) : r.priceE6;
         if (!r.skipped && e6 > 0n) { this.stats.updates++; this.o.hub.update(w.key, POOL_SRC, Number(e6) / 1e6); }
       } while (w.again);
-    } catch (e) { this.o.log(`[live] pool ${w.key.slice(0, 14)} read failed: ${e instanceof Error ? e.message : e}`); }
+    } catch (e) { this.o.log(`[live] pool ${w.key.slice(0, 14)} read failed: ${e instanceof Error ? e.message : e}`); this.schedule(w, this.o.retryMs); }
     finally { w.busy = false; }
   }
   /**
@@ -131,13 +137,13 @@ export class PoolSource {
    * token's decimals raised: the answer is then e6 of a unit of 10^scale tokens, the unit the market itself trades in. DLMM and PumpSwap read decimals from this cache, so it is filled here.
    */
   private async scaleDecimals(w: Watch): Promise<void> {
-    if (!w.scale || w.dex === "raydium-clmm" || this.decimals.has(w.pool)) return;
+    if (!w.scale || w.dex === "raydium-clmm" || w.decimals.has(w.pool)) return;
     const pool = await this.account(w, new PublicKey(w.pool));
     if (!pool) return;
     const parsed = parseDexPool(w.dex, new PublicKey(w.pool), new Uint8Array(pool.data));
     const dec = async (mint: PublicKey) => { const a = await this.o.conn.getAccountInfo(mint, "confirmed"); if (!a || a.data.length < 45) throw new Error("mint not found"); return a.data[44]!; };
     const [b, q] = await Promise.all([dec(parsed.baseMint), dec(parsed.quoteMint)]);
-    this.decimals.set(w.pool, { base: b + w.scale, quote: q });
+    w.decimals.set(w.pool, { base: b + w.scale, quote: q });
   }
   /** after a gap: forget the cached bytes and price again from fresh reads */
   private async resync(w: Watch): Promise<void> { w.cache.clear(); await this.reprice(w); }

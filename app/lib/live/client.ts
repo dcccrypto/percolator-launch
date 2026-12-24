@@ -70,7 +70,7 @@ export class LiveClient {
   /** visibility changed (the page wires document's event to this) */
   visibility(): void {
     if (this.d.hidden()) { this.sendSub([]); this.scheduleIdleClose(60_000); }
-    else { if (this.idleClose) { this.d.clearTimeout(this.idleClose); this.idleClose = null; } for (const k of this.keys.values()) { k.needPx = true; } this.recompute(); this.ensureConnected(); this.refreshWanted(); }
+    else { if (this.idleClose) { this.d.clearTimeout(this.idleClose); this.idleClose = null; } for (const k of this.keys.values()) { k.needPx = true; } this.recompute(); this.ensureConnected(); this.ensureTick(); this.refreshWanted(); }
   }
 
   private wanted(): string[] { return [...this.keys.keys()]; }
@@ -95,7 +95,7 @@ export class LiveClient {
     if (!url || !this.d.WS) return; // no stream configured: every key stays `off` and the page shows the chain's price
     let w: WebSocket;
     try { w = new this.d.WS(url); } catch { this.scheduleRetry(); return; }
-    this.ws = w;
+    this.ws = w; this.ensureTick(); // close() stops the tick: it must run again whenever a socket is in use, or a silent drop after a long hide would never turn grey
     w.onopen = () => { if (this.ws !== w) return; this.open = true; this.backoff = 500; this.refreshWanted(); };
     w.onmessage = (e) => { if (this.ws === w) this.onFrame(String(e.data)); };
     const down = () => {

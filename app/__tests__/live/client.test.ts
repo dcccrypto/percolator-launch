@@ -92,6 +92,14 @@ describe("LiveClient", () => {
     const ws2 = last(); expect(ws2).not.toBe(ws); ws2.open(); expect(ws2.sent.at(-1)).toEqual({ t: "sub", k: ["BTC"] });
     expect(c.getSnapshot("BTC").status).toBe("stale");
   });
+  it("after a long hide the tick runs again: a server that goes silent without a close still turns the price grey", () => {
+    const c = make(); c.subscribe("BTC", () => {}); const ws = last(); ws.open(); ws.push({ t: "px", d: [["BTC", 100, 0, "a"]] }); vi.advanceTimersByTime(200);
+    hidden = true; c.visibility(); vi.advanceTimersByTime(61_000);
+    hidden = false; c.visibility(); vi.advanceTimersByTime(100); const ws2 = last(); ws2.open(); ws2.push({ t: "px", d: [["BTC", 101, 0, "a"]] }); vi.advanceTimersByTime(100);
+    expect(c.getSnapshot("BTC").status).toBe("live");
+    vi.advanceTimersByTime(STALE_MS + 300); // no frame, no close event
+    expect(c.getSnapshot("BTC").status).toBe("stale");
+  });
   it("hearing is throttled: ticks every 10 ms reach a listener at most every 100 ms", () => {
     const c = make(); const on = vi.fn(); c.subscribe("BTC", on); const ws = last(); ws.open();
     for (let i = 0; i < 100; i++) { ws.push({ t: "px", d: [["BTC", 100 + i, 0, "a"]] }); vi.advanceTimersByTime(10); }

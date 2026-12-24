@@ -41,6 +41,7 @@ const server = await startLiveServer({
       const [f] = await collectFacts([mint], fetch, [stub], true);
       const p = f ? pickPool(f.pools) : null;
       const v = p ? { pool: p.pool, dex: p.dex } : null;
+      if (resolveCache.size >= 500) resolveCache.delete(resolveCache.keys().next().value as string); // bounded: a visitor can name any mint
       resolveCache.set(mint, { at: Date.now(), v });
       return v;
     },

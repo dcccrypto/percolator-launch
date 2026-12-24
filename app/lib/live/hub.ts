@@ -66,12 +66,12 @@ export class PriceHub {
     for (const src of k.order) { const s = k.src.get(src); if (s && s.price !== null && now - s.aliveAt <= this.staleMs) return { src, s }; }
     return null;
   }
-  /** ms since the key's best source was heard alive; -1 = never */
+  /** ms since the key's chosen source was heard alive; -1 = no source holds a fresh price */
   aliveAge(key: string): number {
     const k = this.keys.get(key); if (!k) return -1;
-    let best = Infinity; const now = this.now();
-    for (const s of k.src.values()) if (s.aliveAt > 0) best = Math.min(best, now - s.aliveAt);
-    return best === Infinity ? -1 : best;
+    // only a source that holds a price counts: a source that reconnected (price cleared) and answers pings must not make a key look alive
+    const c = this.choose(k);
+    return c ? this.now() - c.s.aliveAt : -1;
   }
   /** the published price now (null = none, or none fresh) */
   current(key: string): { price: number; ageMs: number; src: string } | null {

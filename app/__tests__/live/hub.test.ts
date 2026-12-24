@@ -38,7 +38,11 @@ describe("PriceHub", () => {
     const { hub, adv } = mk(); hub.setOrder("SOL", ["a"]); hub.update("SOL", "a", 60);
     adv(1000); hub.aliveSource("a"); adv(1000);
     expect(hub.current("SOL")?.price).toBe(60); expect(hub.aliveAge("SOL")).toBe(1000);
-    adv(STALE_MS); expect(hub.current("SOL")).toBeNull(); expect(hub.aliveAge("SOL")).toBeGreaterThan(STALE_MS);
+    adv(STALE_MS); expect(hub.current("SOL")).toBeNull(); expect(hub.aliveAge("SOL")).toBe(-1);
+  });
+  it("a source that reconnected (price cleared) and answers pings does not make the key look alive: no heartbeat without a price", () => {
+    const { hub, adv } = mk(); hub.setOrder("ETH", ["a"]); hub.update("ETH", "a", 3000); hub.reset("a"); adv(100); hub.aliveSource("a");
+    expect(hub.aliveAge("ETH")).toBe(-1); hub.update("ETH", "a", 3001); expect(hub.aliveAge("ETH")).toBe(0);
   });
   it("a trade delivered more than STALE_MS late does not count as alive (a lagging stream)", () => {
     const { hub, now } = mk(); hub.setOrder("BTC", ["a"]);

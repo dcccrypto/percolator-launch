@@ -32,6 +32,16 @@ describe("live server", () => {
     ws.send(JSON.stringify({ t: "sub", k: ["BTC", "ETH", "SOL"] })); await sleep(60);
     expect(got.some((m) => m.t === "err" && /SOL/.test(m.r))).toBe(true); // valid key, no source configured
   });
+  it("a client that floods messages is cut; mint keys past the per-client cap are never looked up; a known mint costs no new-mint budget", async () => {
+    const asked: string[] = []; const fake = { start() {}, stop: async () => {}, sweep() {}, size: () => 0, knows: (k: string) => asked.includes(k), ensure: (k: string) => { asked.push(k); return true; } };
+    const s = await startLiveServer({ port: 0, host: "127.0.0.1", sources: { BTC: ["x"] }, startSources: () => () => {}, makePool: () => fake as never }); servers.push(s);
+    const M = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"; const { ws } = await connect(s);
+    ws.send(JSON.stringify({ t: "sub", k: Array.from({ length: 30 }, (_, i) => `mint:${M.slice(0, 41)}${"ABCDEFGH"[i % 8]}${"JKLMNPQR"[Math.floor(i / 8)]}`) })); await sleep(60);
+    expect(asked.length).toBeLessThanOrEqual(24);
+    const flood = await connect(s); let closed = false; flood.ws.on("close", () => { closed = true; });
+    for (let i = 0; i < 80; i++) flood.ws.send(JSON.stringify({ t: "sub", k: ["BTC"] })); await sleep(150);
+    expect(closed).toBe(true);
+  });
   it("many browsers cost the sources nothing: sources start once, every client gets the same frame", async () => {
     const calls = { n: 0 }; const s = await boot({ startCalls: calls }); s.hub.update("BTC", "x", 5);
     const cs = await Promise.all(Array.from({ length: 18 }, () => connect(s))); for (const c of cs) c.ws.send(JSON.stringify({ t: "sub", k: ["BTC"] }));

@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import type { AddressInfo } from "node:net";
 import { PriceHub } from "./hub";
-import { FLUSH_MS, HB_MS, MAJOR_KEYS, parseClientMsg, STALE_MS, isMintKey } from "./protocol";
+import { FLUSH_MS, HB_MS, MAJOR_KEYS, MAX_KEYS_PER_CLIENT, parseClientMsg, STALE_MS, isMintKey } from "./protocol";
 import { ConnectionLimiter, RateLimiter, createUpgradeGate } from "../chart/ws-guards";
 import { PoolSource, POOL_SRC } from "./sources/pool";
 
@@ -59,17 +59,21 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
     }
     res.writeHead(404); res.end();
   });
+  const msgs = new RateLimiter(50, 1_000), newMints = new RateLimiter(20, 60_000);
   const wss = new WebSocketServer({
     server: http, maxPayload: 4_096, perMessageDeflate: false,
     verifyClient: createUpgradeGate({ upgrades: new RateLimiter(60, 60_000), connections: new ConnectionLimiter() }),
   });
   wss.on("connection", (ws, req) => {
     if (cfg.origins?.length && !cfg.origins.includes(String(req.headers.origin ?? ""))) { ws.close(1008, "origin"); return; }
-    const client = hub.addClient((frame) => { if (ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 64 * 1024) return false; ws.send(frame); return true; });
+    // a client that cannot keep up is cut: it reconnects and needs a fresh price before it shows live (a dropped frame must not leave a price standing)
+    const client = hub.addClient((frame) => { if (ws.readyState !== WebSocket.OPEN) return false; if (ws.bufferedAmount > 64 * 1024) { ws.terminate(); return false; } ws.send(frame); return true; });
+    const who = String(req.socket.remoteAddress ?? "?");
     ws.on("message", (raw) => {
+      if (!msgs.allow(who, Date.now())) { ws.terminate(); return; } // a page changes its set a few times at load; a flood is cut, and a real client reconnects with its full set
       const m = parseClientMsg(raw.toString());
       if (!m) return;
-      for (const k of m.k) if (isMintKey(k) && pool) pool.ensure(k); // before the subscription: it makes the key one the hub knows
+      if (pool) for (const k of m.k.slice(0, MAX_KEYS_PER_CLIENT)) if (isMintKey(k)) { if (pool.knows(k) || newMints.allow(who, Date.now())) pool.ensure(k); } // before the subscription: it makes the key one the hub knows
       hub.setSubscription(client, m.k);
     });
     ws.on("close", () => hub.removeClient(client));
