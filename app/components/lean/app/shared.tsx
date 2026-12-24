@@ -22,6 +22,9 @@ import { stageLine } from "@/lib/engine/addons/views/enable";
 import type { EnginePosition } from "@/lib/engine/types";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
 import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, LIQ_PRICE_HEADER, LIQ_PRICE_HINT, POSITION_HEALTH_HEADER, POSITION_HEALTH_HINT, healthFigures, hiddenRiskText, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
+import { describeEntryPrice } from "@/lib/entry-price-display";
+import { sinceEntry } from "@/lib/engine/entry";
+import { useEntryPrices } from "@/hooks/lean/useEntryPrices";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanApp, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
 import { isOffered } from "@/lib/engine/offer";
@@ -113,7 +116,12 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
       {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono} title="Funding per 8 hours; positive = longs pay shorts">{fundingText(it)}</div>}
       {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{oi === null ? "–" : usd(oi, 0)}</div>}
       {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{maxLevText(it)}</div>}
-      <div className="text-right"><StatusBadge it={it} /></div>
+      <div className="text-right">
+        {/* where there is no 24 h column of its own (phone, home page) a market that trades normally shows its day instead of the word "Trading" */}
+        {marketGroup(it) === "live" && !it.halted && !openBlockLine(it)
+          ? <><span data-testid="lean-row-day" className={compact ? "" : "md:hidden"}><Change pct={forMarket(it)?.change24h} /><span className="block text-[11px] tabular-nums text-[var(--text-dim)]" style={mono}>{volumeText(volumeOf(it))}</span></span>{!compact && <span className="max-md:hidden"><StatusBadge it={it} /></span>}</>
+          : <StatusBadge it={it} />}
+      </div>
     </Link>
   );
 };
@@ -126,7 +134,7 @@ export const MarketHeaderRow: FC<{ compact?: boolean }> = ({ compact }) => (
     {!compact && <div className="hidden text-right md:block">Funding 8h</div>}
     {!compact && <div className="hidden text-right md:block">Open interest</div>}
     {!compact && <div className="hidden text-right md:block">Max lev</div>}
-    <div className="text-right">Status</div>
+    <div className="text-right">{compact ? "24h / volume" : "Status"}</div>
   </div>
 );
 
@@ -187,28 +195,42 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
 
 /* ------------------------------------------------------------------ positions */
 
-export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null }
+export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null; /** average fill price, when the fills add up to the position */ entry: bigint | null; /** profit since entry at the mark */ since: { pnl: bigint; bps: bigint } | null }
 
 /** the wallet's open positions: each market item that has one (with PnL from the trading account's leg when it is found) */
 export function usePositions(): { rows: PositionRow[] | undefined; markets: ReturnType<typeof useOrderedMarkets>; account: ReturnType<typeof useLeanAccount> } {
   const markets = useOrderedMarkets();
   const account = useLeanAccount();
+  const entryPrice = useEntryPrices(useLeanApp().connection, account.wallet?.toBase58() ?? null, account.account);
   const rows = useMemo(() => {
     if (!markets.items || account.account === undefined) return undefined;
     const legs = account.account?.positions ?? [];
     const used = new Set<EnginePosition>();
     const out: PositionRow[] = [];
+    const entryOf = (l: EnginePosition | null, mark: bigint | null): Pick<PositionRow, "entry" | "since"> => {
+      const held = !l ? 0n : l.side === "long" ? l.size : -l.size, entry = l?.marketAddress ? entryPrice(l.marketAddress) : null;
+      return { entry, since: entry !== null && mark !== null ? sinceEntry(held, entry, mark) : null };
+    };
     for (const it of markets.items) {
       if (!it.position) continue;
       const leg = it.bySeat ? it.seat?.account.positions[0] ?? null : legs.find((l) => l.marketId === foreignMarketLabel(it.address) || l.marketId === it.label) ?? null;
       if (leg) used.add(leg);
-      out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null });
+      out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null, ...entryOf(leg, it.markPrice) });
     }
-    for (const l of legs) if (!used.has(l)) out.push({ key: l.marketId, item: null, name: l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null });
+    for (const l of legs) if (!used.has(l)) out.push({ key: l.marketId, item: null, name: l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null, ...entryOf(l, null) });
     return out;
-  }, [markets.items, account.account, markets]);
+  }, [markets.items, account.account, markets, entryPrice]);
   return { rows, markets, account };
 }
+
+const ENTRY_HINT = "Average price of your fills, from the trade history. A dash while a fill may be missing there.";
+const PNL_HINT = "At the mark price against your entry. Fees and funding are not included.";
+const UNSETTLED_HINT = "Not yet moved into your collateral. Your entry price is not known yet, so this is not the whole result.";
+/** under a cent is zero: no "-$0.00" and no colour for it */
+const cents = (v: bigint): bigint => (v > -10_000n && v < 10_000n ? 0n : v);
+export const pnlText = (v: bigint): string => usd(cents(v));
+export const pnlTone = (v: bigint): string | undefined => { const c = cents(v); return c === 0n ? undefined : c > 0n ? "var(--long)" : "var(--short)"; };
+const signedPct = (bps: bigint): string => `${bps > 0n ? "+" : ""}${(Number(bps) / 100).toFixed(2)}%`;
 
 const STATUS_COLOR: Record<LegHealth["status"], string> = { liquidatable: "var(--short)", near: "var(--warning)", ok: "var(--long)", unknown: "var(--text-dim)" };
 
@@ -228,6 +250,12 @@ export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typ
   );
 };
 
+/** profit since entry; while the entry is not known, what the chain has not settled yet, and called that */
+const PnlCell: FC<{ r: PositionRow }> = ({ r }) => {
+  const v = r.since?.pnl ?? r.pnl;
+  return <div style={{ ...mono, color: v === null ? undefined : pnlTone(v) }}>{v === null ? "–" : pnlText(v)}{v !== null && <div className={`text-[11px] ${r.since ? "" : "text-[var(--text-dim)]"}`}>{r.since ? signedPct(r.since.bps) : "unsettled"}</div>}</div>;
+};
+
 /** below sm each position row becomes a small card: label above value, health and liquidation price on their own lines (the table needs 760 px) */
 const mobCell = "max-sm:block max-sm:p-0! max-sm:text-left! max-sm:before:mb-0.5 max-sm:before:block max-sm:before:text-[10px] max-sm:before:uppercase max-sm:before:tracking-wide max-sm:before:text-[var(--text-dim)] max-sm:before:content-[attr(data-label)]";
 export const PositionsTable: FC<{ only?: string; /** the ticket beside it says what happened */ quiet?: boolean; testid?: string }> = ({ only, quiet, testid = "lean-positions" }) => {
@@ -242,22 +270,27 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
         <HiddenRiskNotice rows={shown} account={account.account} />
         <div className="overflow-x-auto">
           <table role="table" className="w-full sm:min-w-[760px] max-sm:block">
-            <thead className="max-sm:hidden"><tr><th className={thCls}>Market</th><th className={thCls}>Side</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`}>Notional</th><th className={`${thCls} text-right`}>PnL</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} /></tr></thead>
+            <thead className="max-sm:hidden"><tr><th className={thCls}>Market</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`} title={ENTRY_HINT}>Entry</th><th className={`${thCls} text-right`}>Mark</th><th className={`${thCls} text-right`} title={PNL_HINT}>PnL</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={thCls}><span className="sr-only">Close</span></th></tr></thead>
             <tbody role="rowgroup" className="max-sm:block">
               {shown.map((r) => {
                 const h = r.health, cell = h ? liqPriceCell(h) : null;
+                const entryDisplay = describeEntryPrice({ entryE6: r.entry, source: r.entry === null ? "unknown" : "server", formatPrice: price, unknownText: "–" });
                 return (
                 <tr key={r.key} role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)] max-sm:grid max-sm:grid-cols-3 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-4 max-sm:py-3">
-                  <td role="cell" data-label="Market" className={`${tdCls} ${mobCell}`}>{r.item ? <Link className="hover:text-[var(--accent-text)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}{r.item ? <MarketNotes it={r.item} /> : null}</td>
-                  <td role="cell" data-label="Side" className={`${tdCls} ${mobCell}`} style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</td>
-                  <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : qty(r.size)}</td>
-                  <td role="cell" data-label="Notional" className={`${tdCls} text-right ${mobCell}`} style={mono}>{usd(r.notional)}</td>
-                  <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell}`} style={{ ...mono, color: r.pnl === null || r.pnl === 0n ? undefined : r.pnl > 0n ? "var(--long)" : "var(--short)" }} data-testid="lean-position-pnl">{r.pnl === null ? "–" : usd(r.pnl, 4)}</td>
-                  <td role="cell" data-label={POSITION_HEALTH_HEADER} className={`${tdCls} ${mobCell} max-sm:col-span-3`} data-testid="lean-position-health" title={POSITION_HEALTH_HINT}>
-                    {h ? (<><div className="text-[12px] font-semibold" style={{ color: STATUS_COLOR[h.status] }}>{statusLabel(h)}</div><div className="text-[11px] text-[var(--text-dim)]" style={mono}>{healthFigures(h)}</div></>) : r.mm === null ? "–" : <span className="text-[11px] text-[var(--text-dim)]">needs {usd(r.mm)}</span>}
+                  <td role="cell" data-label="Market" className={`${tdCls} ${mobCell}`}>
+                    {r.item ? <Link className="hover:text-[var(--accent-text)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}
+                    <div className="text-[11px]" style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</div>
+                    {r.item ? <MarketNotes it={r.item} /> : null}
                   </td>
-                  <td role="cell" data-label={LIQ_PRICE_HEADER} className={`${tdCls} text-right ${mobCell} max-sm:col-span-2`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
+                  <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : qty(r.size)}<div className="text-[11px] text-[var(--text-dim)]">{usd(r.notional)}</div></td>
+                  <td role="cell" data-label="Entry" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-entry" title={ENTRY_HINT}>{entryDisplay.text}{entryDisplay.known && <div className="text-[11px] text-[var(--text-dim)]">from trades</div>}</td>
+                  <td role="cell" data-label="Mark" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-mark">{r.item ? price(r.item.markPrice) : "–"}</td>
+                  <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell}`} title={r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
+                  <td role="cell" data-label={LIQ_PRICE_HEADER} className={`${tdCls} text-right ${mobCell}`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
                     {cell ? (<><div style={mono}>{cell.main}</div>{cell.sub && <div className="text-[11px] text-[var(--text-dim)]">{cell.sub}</div>}</>) : "–"}
+                  </td>
+                  <td role="cell" data-label={POSITION_HEALTH_HEADER} className={`${tdCls} ${mobCell} max-sm:col-span-2`} data-testid="lean-position-health" title={POSITION_HEALTH_HINT}>
+                    {h ? (<><div className="text-[12px] font-semibold" style={{ color: STATUS_COLOR[h.status] }}>{statusLabel(h)}</div><div className="text-[11px] text-[var(--text-dim)]" style={mono}>{healthFigures(h)}</div></>) : r.mm === null ? "–" : <span className="text-[11px] text-[var(--text-dim)]">needs {usd(r.mm)}</span>}
                   </td>
                   <td role="cell" className={`${tdCls} text-right ${mobCell} max-sm:col-span-1 max-sm:self-end max-sm:before:hidden`}>
                     {r.item?.bySeat ? (

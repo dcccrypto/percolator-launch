@@ -35,7 +35,8 @@ describe("market figures", () => {
   it("a list row carries the volume and the 24 h change", () => {
     day.stats = { last: 1, change24h: -2, high24h: 1, low24h: 1 }; day.volume = 70.7;
     render(<MarketRow it={item()} name="BTC-PERP" />);
-    expect(text("lean-row-volume")).toBe("$71"); expect(screen.getByText("-2.00%")).toBeTruthy();
+    expect(text("lean-row-volume")).toBe("$71"); expect(text("lean-row-day")).toBe("-2.00%$71"); // the phone's cell
+    expect(screen.getAllByText("-2.00%").map((e) => !!e.closest('[data-testid="lean-row-day"]'))).toEqual([false, true]); // the 24 h column, then the phone's cell
   });
   it("official markets are marked and keep the plain name; one launched by a user on the same asset carries its address", () => {
     const [mine, other] = [item({ official: true }), item()];
