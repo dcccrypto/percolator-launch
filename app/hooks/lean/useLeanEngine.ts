@@ -19,6 +19,7 @@ import {
 import type { EngineAccount, EngineAdapter, EngineInfo, EngineMarket, EngineVault, Side } from "@/lib/engine/types";
 import { errorCodeOf } from "@/lib/engine/send";
 import { rateLimitRetryFetch } from "@/lib/engine/rpc";
+import { outcomeOf, type Settle } from "@/hooks/lean/useTypedAmount";
 
 export function useLeanConnection(): Connection {
   const { connection: shared } = useConnectionCompat();
@@ -98,17 +99,17 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
   return { markets: markets.data, account: account.data, vault: vault.data, tokenBalance: bal.data, refresh, seedAccount, error: err ? (err instanceof Error ? err.message : String(err)) : null };
 }
 
+/** `settle` hears how the action ended, before the buttons are free again: it decides what happens to the typed amount (useTypedAmount). */
 export interface LeanActions {
   busy: string | null;
   status: string | null;
   error: string | null;
-  /** deposit / withdraw answer true when they went through, false when not (declined, refused, failed): the page keeps the typed amount unless true */
-  deposit: (amount: bigint) => Promise<boolean>;
-  withdraw: (amount?: bigint) => Promise<boolean>;
-  open: (a: { marketId: string; side: Side; notional: bigint; markPrice: bigint }) => Promise<unknown>;
+  deposit: (amount: bigint, settle?: Settle) => Promise<void>;
+  withdraw: (amount?: bigint, settle?: Settle) => Promise<void>;
+  open: (a: { marketId: string; side: Side; notional: bigint; markPrice: bigint }, settle?: Settle) => Promise<unknown>;
   close: (marketId: string) => Promise<unknown>;
   closeAccount: () => Promise<unknown>;
-  vaultDeposit: (amount: bigint) => Promise<unknown>;
+  vaultDeposit: (amount: bigint, settle?: Settle) => Promise<unknown>;
   vaultRequestWithdraw: () => Promise<unknown>;
   vaultWithdraw: () => Promise<unknown>;
 }
@@ -119,9 +120,9 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inflight = useRef(false);
-  const run = useCallback(async (name: string, fn: (d: FlowDeps) => Promise<unknown>): Promise<boolean> => {
-    if (inflight.current) return false;
-    if (!adapter || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return false; }
+  const run = useCallback(async (name: string, fn: (d: FlowDeps) => Promise<unknown>, settle?: Settle): Promise<void> => {
+    if (inflight.current) return;
+    if (!adapter || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return; }
     inflight.current = true; setBusy(name); setError(null);
     try {
       const out = await fn({ adapter, connection, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
@@ -129,23 +130,23 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
       const seen = (out as { account?: unknown } | null | undefined)?.account;
       if (seen && seedAccount && isEngineAccount(seen)) seedAccount(seen); // (seedAccount shows it only under its own owner)
       setStatus(`${name}: done`);
-      return true;
+      settle?.("landed");
     } catch (e) {
       const code = errorCodeOf(e);
       setError(friendlyRpcError(e));
       if (code !== null) setStatus(`${name}: refused (${adapter.describeError(code)})`);
-      return false;
+      settle?.(outcomeOf(e));
     } finally { inflight.current = false; setBusy(null); await refresh().catch(() => {}); }
   }, [adapter, connection, wallet, refresh, seedAccount]);
 
   return {
     busy, status, error,
-    deposit: (amount) => run("deposit", (d) => depositFlow(d, amount)),
-    withdraw: (amount) => run("withdraw", (d) => withdrawFlow(d, amount)),
-    open: (a) => run("open", (d) => openFlow(d, { marketId: a.marketId, side: a.side, size: sizeForNotional(a.notional, a.markPrice) })),
+    deposit: (amount, settle) => run("deposit", (d) => depositFlow(d, amount), settle),
+    withdraw: (amount, settle) => run("withdraw", (d) => withdrawFlow(d, amount), settle),
+    open: (a, settle) => run("open", (d) => openFlow(d, { marketId: a.marketId, side: a.side, size: sizeForNotional(a.notional, a.markPrice) }), settle),
     close: (marketId) => run("close", (d) => closeFlow(d, { marketId })),
     closeAccount: () => run("close account", (d) => closeAccountFlow(d)),
-    vaultDeposit: (amount) => run("LP deposit", (d) => vaultDepositFlow(d, amount)),
+    vaultDeposit: (amount, settle) => run("LP deposit", (d) => vaultDepositFlow(d, amount), settle),
     vaultRequestWithdraw: () => run("LP withdraw request", (d) => vaultRequestWithdrawFlow(d)),
     vaultWithdraw: () => run("LP withdraw", (d) => vaultWithdrawFlow(d)),
   };

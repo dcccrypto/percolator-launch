@@ -15,6 +15,7 @@ import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { enableTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
 import { withdrawPress, type LpSource, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
+import { outcomeOf, type Settle } from "@/hooks/lean/useTypedAmount";
 
 /** the answer of one press of Withdraw, kept until the person dismisses it (it must outlive the market's card: taking out the last atoms of an ended market removes the card) */
 export interface LpResult { id: number; cfg: string; market: string; src: LpSource; amount: bigint; outcome: PressOutcome; at: number }
@@ -27,15 +28,15 @@ export interface MarketLimitsData {
   status: string | null;
   actionError: string | null;
   /** update the price and funding of a relay market (anyone may) */
-  updateFunding: (relayCfg: PublicKey) => Promise<boolean>;
+  updateFunding: (relayCfg: PublicKey) => Promise<void>;
   /** refresh the leverage limit of a risk-controlled market (anyone may) */
-  updateLimits: (riskCfg: PublicKey) => Promise<boolean>;
-  /** buy / sell `qty` (POS_SCALE units) on a risk-controlled market with the wallet's trading account (one wallet prompt). True = it went through: the ticket keeps the typed size unless the answer is true. */
-  trade: (riskCfg: PublicKey, buys: boolean, qty: bigint, limitPx?: bigint) => Promise<boolean>;
+  updateLimits: (riskCfg: PublicKey) => Promise<void>;
+  /** buy / sell `qty` (POS_SCALE units) on a risk-controlled market with the wallet's trading account (one wallet prompt). `settle` hears how it ended, before the buttons are free again (useTypedAmount). */
+  trade: (riskCfg: PublicKey, buys: boolean, qty: bigint, limitPx?: bigint, settle?: Settle) => Promise<void>;
   /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
-  closePosition: (riskCfg: PublicKey) => Promise<boolean>;
+  closePosition: (riskCfg: PublicKey) => Promise<void>;
   /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 2 wallet prompts, 3 for a market an older version left half-way; resumes from the chain's state) */
-  enableTrading: (a: EnableArgs) => Promise<boolean>;
+  enableTrading: (a: EnableArgs) => Promise<void>;
   /** one press of Withdraw (market liquidity or a settlement account): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
   lpWithdraw: (a: { cfgAddress: PublicKey; src: LpSource; amount: bigint }) => Promise<void>;
   lpResults: readonly LpResult[];
@@ -78,24 +79,24 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const [pressCount, setPressCount] = useState(0);
   const seq = useRef(0);
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
-  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>): Promise<boolean> => {
-    if (inflight.current) return false;
-    if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); return false; }
+  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>, settle?: Settle): Promise<void> => {
+    if (inflight.current) return;
+    if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); return; }
     inflight.current = true; setBusy(name); setActionError(null);
     try {
       await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
       setStatus(`${name}: done`);
-      return true;
+      settle?.("landed");
     } catch (e) {
       setActionError(friendlyRpcError(e));
-      return false;
+      settle?.(outcomeOf(e));
     } finally { inflight.current = false; setBusy(null); await swr.mutate().catch(() => {}); }
   }, [ctx, wallet, swr]);
   return {
     items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
-    trade: (cfgAddress, buys, qty, limitPx) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) })),
+    trade: (cfgAddress, buys, qty, limitPx, settle) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) }), settle),
     enableTrading: (a) => run("enable trading", (d) => enableTradingFlow(d, a)),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a) => {

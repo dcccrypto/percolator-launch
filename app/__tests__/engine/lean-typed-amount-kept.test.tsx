@@ -4,8 +4,9 @@
  * withdrawal emptied its box, which makes the button "Withdraw all". The next press then did something much bigger than what the person had typed.
  * Real hooks, only the sending flows are stubbed: a typed amount stays until its action went through.
  */
+import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
@@ -23,21 +24,21 @@ const item: MarketItem = {
 };
 /** the wallet window was closed; or the send came back unknown */
 const DECLINED = () => Promise.reject(Object.assign(new Error("User rejected the request."), { name: "WalletSignTransactionError" }));
-const h = vi.hoisted(() => ({ flow: vi.fn(), me: null as unknown as PublicKey }));
+const h = vi.hoisted(() => ({ flow: vi.fn(), me: null as unknown as PublicKey, refresh: (async () => {}) as () => Promise<void>, read: (async () => []) as () => Promise<unknown[]>, items: null as unknown }));
 h.me = me;
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade" }));
 vi.mock("@/hooks/useWalletCompat", () => { let w: object | null = null; return { useWalletCompat: () => (w ??= { publicKey: h.me, connected: true, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }; });
 vi.mock("@/lib/engine/addons/views/rc", async (orig) => ({ ...(await orig<object>()), rcTradeFlow: (_: unknown, a: unknown) => h.flow("trade", a) }));
 vi.mock("@/lib/engine/flows", async (orig) => ({ ...(await orig<object>()), withdrawFlow: (_: unknown, a: unknown) => h.flow("withdraw", a), depositFlow: (_: unknown, a: unknown) => h.flow("deposit", a) }));
-vi.mock("@/lib/engine/addons/views/read", async (orig) => ({ ...(await orig<object>()), readMarketItems: async () => [], visibleItems: () => [] }));
+vi.mock("@/lib/engine/addons/views/read", async (orig) => ({ ...(await orig<object>()), readMarketItems: () => h.read(), visibleItems: () => [] }));
 vi.mock("@/components/lean/app/LeanAppProvider", async () => {
-  const U = 1_000_000n, adapter = { describeError: () => "" } as never, ctx = {} as never, conn = {} as never, refresh = async () => {};
+  const U = 1_000_000n, adapter = { describeError: () => "" } as never, ctx = {} as never, conn = {} as never, refresh = () => h.refresh();
   const { useLeanActions } = await vi.importActual<typeof import("@/hooks/lean/useLeanEngine")>("@/hooks/lean/useLeanEngine");
   const { useMarketLimits } = await vi.importActual<typeof import("@/hooks/lean/addons/useMarketLimits")>("@/hooks/lean/addons/useMarketLimits");
   const account = { equity: 500n * U, healthState: null, positions: [], totalInitialMargin: 0n, totalMaintenanceMargin: 0n, capital: 500n * U, lockedMargin: 0n };
   return {
     useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
-    useLeanMarkets: () => ({ ...useMarketLimits(ctx, h.me), items: [item], loaded: true, addonsError: null, error: null }),
+    useLeanMarkets: () => ({ ...useMarketLimits(ctx, h.me), items: h.items as MarketItem[], loaded: true, addonsError: null, error: null }),
     useLeanAccount: () => ({ actions: useLeanActions(adapter, conn, refresh), wallet: h.me, quoteDecimals: 6, vault: null, tokenBalance: 5000n * U, refresh, account }),
     useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }),
   };
@@ -51,8 +52,8 @@ import { AccountPanel } from "@/components/lean/app/shared";
 
 const box = (id: string) => screen.getAllByTestId(id)[0] as HTMLInputElement;
 const press = async (id: string, times: number) => { await waitFor(() => expect(box(id)).toBeEnabled()); fireEvent.click(box(id)); await waitFor(() => expect(h.flow).toHaveBeenCalledTimes(times)); await waitFor(() => expect(box(id)).toBeEnabled()); };
-beforeEach(() => { h.flow.mockReset(); });
-afterEach(cleanup);
+beforeEach(() => { h.flow.mockReset(); h.refresh = async () => {}; h.read = async () => []; h.items = [item]; });
+afterEach(() => { cleanup(); __forgetTypedForTest(); });
 
 describe("a typed amount stays until its action went through", () => {
   it("order: declined = the typed size stays, and the second press sends that size; sent = back to the start size", async () => {
@@ -88,5 +89,128 @@ describe("a typed amount stays until its action went through", () => {
     h.flow.mockResolvedValue({ signature: "s" });
     fireEvent.click(box("lean-deposit-submit"));
     await waitFor(() => expect(box("lean-deposit-input").value).toBe(""));
+  });
+});
+
+/** council ui-typed-kept-r1: older ways to the same result */
+const type = (id: string, v: string) => fireEvent.change(box(id), { target: { value: v } });
+const click = async (id: string, times: number) => { await waitFor(() => expect(box(id)).toBeEnabled()); fireEvent.click(box(id)); await waitFor(() => expect(h.flow).toHaveBeenCalledTimes(times)); };
+const gate = () => { let open!: () => void; const p = new Promise<void>((r) => { open = r; }); return { p, open }; };
+const sent = () => h.flow.mock.calls.map((c) => (c[0] === "trade" ? (c[1] as { qty: bigint }).qty : c[1]));
+const SENT = () => h.flow.mockResolvedValue({ signature: "s" }), DECLINE = () => h.flow.mockImplementation(DECLINED);
+const pause = (ms = 30) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+
+describe("only the outcome of the press that used an amount touches it", () => {
+  it("withdrawal: 10 landed and the page still refreshes; 20 typed and declined; the refresh ends: still 20, and 20 is what the next press sends", async () => {
+    render(<AccountPanel />);
+    const g = gate(); h.refresh = () => g.p;
+    type("lean-withdraw-input", "10"); SENT(); await click("lean-withdraw-submit", 1); await pause();
+    h.refresh = async () => {};
+    type("lean-withdraw-input", "20"); DECLINE(); await click("lean-withdraw-submit", 2); await pause();
+    await act(async () => { g.open(); await g.p; }); await pause();
+    expect(box("lean-withdraw-input").value).toBe("20");
+    SENT(); await click("lean-withdraw-submit", 3);
+    expect(sent()).toEqual([10n * U, 20n * U, 20n * U]);
+  });
+  it("order: the same", async () => {
+    render(<LeanTrade market={addr.toBase58()} />); await pause();
+    const g = gate(); h.read = async () => { await g.p; return []; };
+    type("lean-size-input", "0.001"); SENT(); await click("lean-open-submit", 1); await pause();
+    type("lean-size-input", "0.002"); DECLINE(); await click("lean-open-submit", 2); await pause();
+    await act(async () => { g.open(); await g.p; }); await pause();
+    expect(box("lean-size-input").value).toBe("0.002");
+    SENT(); await click("lean-open-submit", 3);
+    expect(sent()).toEqual([1_000n, 2_000n, 2_000n]);
+  });
+  it("20 typed while the withdrawal of 10 is still in the wallet: it stays when 10 lands", async () => {
+    render(<AccountPanel />);
+    const g = gate(); h.flow.mockImplementation(() => g.p.then(() => ({ signature: "s" })));
+    type("lean-withdraw-input", "10"); await click("lean-withdraw-submit", 1);
+    type("lean-withdraw-input", "20"); await act(async () => { g.open(); await g.p; }); await pause();
+    expect(box("lean-withdraw-input").value).toBe("20");
+  });
+  it.each([["deposit", "lean-deposit-input", "lean-deposit-submit", "25"], ["withdrawal", "lean-withdraw-input", "lean-withdraw-submit", "10"]])("%s landed, the page still refreshes: a second press at once sends nothing", async (_n, input, submit, amount) => {
+    render(<AccountPanel />);
+    const g = gate(); h.refresh = () => g.p;
+    type(input, amount); SENT(); await click(submit, 1); await pause();
+    expect(box(input).value).toBe("");
+    fireEvent.click(box(submit)); await pause();
+    expect(sent()).toEqual([BigInt(amount) * U]);
+    g.open();
+  });
+  it("order landed: the second half of a double click does not send the start size", async () => {
+    render(<LeanTrade market={addr.toBase58()} />); await pause();
+    type("lean-size-input", "0.001"); SENT(); await click("lean-open-submit", 1); await pause();
+    fireEvent.click(box("lean-open-submit")); await pause();
+    expect(sent()).toEqual([1_000n]);
+  });
+});
+
+it("an order typed in USD landed: the box is still in USD, before and after the rest", async () => {
+  render(<LeanTrade market={addr.toBase58()} />); await pause();
+  fireEvent.click(box("lean-size-unit")); type("lean-size-input", "5"); SENT(); await click("lean-open-submit", 1); await pause();
+  expect(box("lean-size-unit").textContent).toMatch(/^USD/); expect(box("lean-open-submit")).toBeDisabled();
+  await pause(800); expect(box("lean-size-unit").textContent).toMatch(/^USD/); expect(box("lean-open-submit")).toBeEnabled();
+  type("lean-size-input", "5"); await click("lean-open-submit", 2);
+  expect(sent()[1]).toBe(sent()[0]);
+});
+
+describe("after an answer that says the transaction may still land, the next press cannot do it twice by accident", () => {
+  const UNKNOWN = () => Promise.reject(new Error("Confirmation timeout (90s) \u2014 tx may still land. Check explorer: abc"));
+  it("order and deposit: the box is empty and the button off; withdrawal: the amount stays, because empty there means all", async () => {
+    render(<LeanTrade market={addr.toBase58()} />); await pause(); h.flow.mockImplementation(UNKNOWN);
+    type("lean-size-input", "0.001"); await click("lean-open-submit", 1); await pause();
+    expect(box("lean-size-input").value).toBe(""); expect(box("lean-open-submit")).toBeDisabled();
+    type("lean-deposit-input", "25"); await click("lean-deposit-submit", 2); await pause();
+    expect(box("lean-deposit-input").value).toBe(""); expect(box("lean-deposit-submit")).toBeDisabled();
+    type("lean-withdraw-input", "10"); await click("lean-withdraw-submit", 3); await pause();
+    expect(box("lean-withdraw-input").value).toBe("10"); expect(box("lean-withdraw-submit")).toHaveTextContent(/^Withdraw$/);
+  });
+  it.each([["refused", "withdraw: explained 501"], ["busy", "429 Too Many Requests"]])("%s: every amount stays", async (_n, message) => {
+    render(<LeanTrade market={addr.toBase58()} />); await pause(); h.flow.mockImplementation(() => Promise.reject(new Error(message)));
+    type("lean-size-input", "0.001"); await click("lean-open-submit", 1); await pause();
+    type("lean-withdraw-input", "10"); await click("lean-withdraw-submit", 2); await pause();
+    type("lean-deposit-input", "25"); await click("lean-deposit-submit", 3); await pause();
+    expect(["lean-size-input", "lean-withdraw-input", "lean-deposit-input"].map((i) => box(i).value)).toEqual(["0.001", "10", "25"]);
+  });
+});
+
+describe("the page's own reads never change what was typed", () => {
+  const other = Keypair.generate().publicKey;
+  const withOi = (x: MarketItem, oi: bigint): MarketItem => ({ ...x, limitsInput: x.limitsInput ? { ...x.limitsInput, market: { ...x.limitsInput.market, oiLong: oi, oiShort: oi } } : x.limitsInput });
+  const A = withOi(item, 10n * U), B = withOi({ ...item, address: other, label: "B", asset: "BTC" }, 5n * U);
+  const show = async (r: ReturnType<typeof render>, items: MarketItem[], ui: React.ReactElement) => { h.items = items; await act(async () => { r.rerender(ui); }); await pause(); };
+  it("one read without this market, then it is back: size, unit and withdrawal are as typed", async () => {
+    const ui = () => <LeanTrade market={addr.toBase58()} />, r = render(ui()); await pause();
+    fireEvent.click(box("lean-size-unit")); type("lean-size-input", "5"); type("lean-withdraw-input", "10"); DECLINE(); await click("lean-open-submit", 1); await pause();
+    await show(r, [], ui()); expect(screen.queryAllByTestId("lean-size-input")).toHaveLength(0);
+    await show(r, [A], ui());
+    expect([box("lean-size-input").value, box("lean-size-unit").textContent?.slice(0, 3), box("lean-withdraw-input").value]).toEqual(["5", "USD", "10"]);
+    SENT(); await click("lean-open-submit", 2);
+    expect(sent()[1]).toBe(sent()[0]);
+  });
+  it("a real change of market starts at the start size, there and on the way back", async () => {
+    // the start size is worked out from each market's own limits, so each market is compared with itself
+    h.items = [A, B];
+    const start = async (m: PublicKey) => { const x = render(<LeanTrade market={m.toBase58()} />); await pause(); const v = box("lean-size-input").value; x.unmount(); __forgetTypedForTest(); return v; };
+    const startA = await start(addr), startB = await start(other);
+    const r = render(<LeanTrade market={addr.toBase58()} />); await pause();
+    type("lean-size-input", "0.001");
+    await show(r, [A, B], <LeanTrade market={other.toBase58()} />); expect(box("lean-size-input").value).toBe(startB);
+    await show(r, [A, B], <LeanTrade market={addr.toBase58()} />); expect(box("lean-size-input").value).toBe(startA);
+  });
+  const stale = { ...A, halted: true, funding: { ...A.funding, dtSlots: 100_000n, maxStalenessSlots: 600n } as MarketItem["funding"] };
+  it.each([["another market passes it in open interest", [A, withOi(B, 50n * U)]], ["its price goes quiet", [stale, B]], ["it is missing from one read", [B]]] as [string, MarketItem[]][])("/trade without an address, %s: the page never puts another market under a typed size", async (_n, next) => {
+    h.items = [A, B]; const r = render(<LeanTrade />); await pause();
+    expect(box("lean-open-submit").textContent).toContain("SOL");
+    type("lean-size-input", "0.001"); DECLINE(); await click("lean-open-submit", 1); await pause();
+    await show(r, next, <LeanTrade />);
+    expect(screen.queryAllByTestId("lean-open-submit").every((b) => !b.textContent?.includes("BTC"))).toBe(true);
+    await show(r, [A, B], <LeanTrade />);
+    expect([box("lean-size-input").value, box("lean-open-submit").textContent]).toEqual(["0.001", expect.stringContaining("SOL")]);
+  });
+  it("/trade without an address opens on a market that trades now, also when the first one is quiet", async () => {
+    h.items = [stale, B]; render(<LeanTrade />); await pause();
+    expect(box("lean-open-submit").textContent).toContain("BTC");
   });
 });

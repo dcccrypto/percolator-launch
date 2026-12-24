@@ -77,6 +77,8 @@ export async function depositFlow(d: FlowDeps, amount: bigint): Promise<DepositR
 const UNSTALE_MS = 120_000;
 const stalled = new WeakMap<object, Map<string, { before: bigint; at: number; signature: string }>>();
 
+/** part of the order is open although the action failed: a second press with the same typed size would add all of it again */
+export const partlyFilled = (e: unknown): boolean => /The order stopped after \d+ fill|did not move after a landed fill/.test(e instanceof Error ? e.message : String(e));
 export interface OpenResult { signatures: string[]; filled: bigint; wanted: bigint; account: EngineAccount }
 
 /**
@@ -126,7 +128,7 @@ export async function openFlow(d: FlowDeps, a: { marketId: string; side: Side; s
     let moved = false;
     for (let r = 0; r < 12 && !moved; r++) {
       if (r > 0) await (d.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms))))(500);
-      acct = (await d.adapter.getAccount(acct.address))!;
+      acct = (await look(d, acct.address)) ?? acct; // a failed read is a late one
       moved = signedSize(acct, a.marketId) !== have;
     }
     if (!moved) {
@@ -169,11 +171,17 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
   return { signatures, account: (await d.adapter.getAccount(acct.address))! };
 }
 
+/** one read of the account that takes 2.5 s at most: on a busy RPC a single read can wait for minutes, and the page would stay locked on an action that is done */
+const LOOK_MS = 2_500;
+async function look(d: FlowDeps, address: PublicKey): Promise<EngineAccount | null> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  try { return await Promise.race([d.adapter.getAccount(address).catch(() => null), new Promise<null>((r) => { t = setTimeout(() => r(null), LOOK_MS); })]); } finally { clearTimeout(t); }
+}
 /** The account after a CONFIRMED transaction. The action is done whatever this read says, so a busy RPC here is null (not known), never an error that reads as "try again". */
 async function readAfter(d: FlowDeps, address: PublicKey): Promise<EngineAccount | null> {
   for (let i = 0; i < 4; i++) {
     if (i > 0) await (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(500);
-    try { const a = await d.adapter.getAccount(address); if (a) return a; } catch { /* busy or late */ }
+    const a = await look(d, address); if (a) return a;
   }
   return null;
 }

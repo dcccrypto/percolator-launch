@@ -25,10 +25,10 @@ describe("LeanJourney withdraw", () => {
     render(<LeanJourney />);
     const input = screen.getByTestId("lean-withdraw-input"), btn = screen.getByTestId("lean-withdraw-submit") as HTMLButtonElement;
     expect(btn.disabled).toBe(false);
-    fireEvent.click(btn); expect(withdraw).toHaveBeenLastCalledWith(undefined);
+    fireEvent.click(btn); expect(withdraw).toHaveBeenLastCalledWith(undefined, expect.any(Function));
     fireEvent.change(input, { target: { value: "1.5" } });
     expect(btn.disabled).toBe(false);
-    fireEvent.click(btn); expect(withdraw).toHaveBeenLastCalledWith(1_500_000n);
+    fireEvent.click(btn); expect(withdraw).toHaveBeenLastCalledWith(1_500_000n, expect.any(Function));
     withdraw.mockClear();
     for (const bad of ["abc", "1.2.3", "0", "1.1234567", "-1"]) {
       fireEvent.change(input, { target: { value: bad } });

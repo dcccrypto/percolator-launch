@@ -4,6 +4,7 @@
  * ("above the market's current leverage limit", 1025). The start size now fits the wallet's collateral (about half of what it can open when the market
  * default is more). It is a start value only: a typed size is never changed and no button is disabled.
  */
+import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
@@ -47,7 +48,7 @@ vi.mock("@/lib/engine/addons/views/limits", async (orig) => {
   return { ...real, maxOrderQty: (i: Parameters<typeof real.maxOrderQty>[0], o: Parameters<typeof real.maxOrderQty>[1]) => (state.maxBySide && o.equity < 10n ** 29n ? (o.buys ? state.maxBySide.buy : state.maxBySide.sell) : real.maxOrderQty(i, o)) };
 });
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
-afterEach(() => { cleanup(); state.legs = []; state.actionError = null; state.im = 0n; state.capital = null; state.locked = 0n; state.maxBySide = null; });
+afterEach(() => { cleanup(); __forgetTypedForTest(); state.legs = []; state.actionError = null; state.im = 0n; state.capital = null; state.locked = 0n; state.maxBySide = null; });
 
 const maxFor = (equity: bigint) => maxOrderQty(fixtureLimits, { buys: true, equity });
 // a collateral that opens clearly less than the market-room default
