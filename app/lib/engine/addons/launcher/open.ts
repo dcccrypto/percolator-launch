@@ -8,6 +8,7 @@
  */
 import { PublicKey, type Transaction } from "@solana/web3.js";
 import { broadcastSignedTx, buildBatchTx, getFreshBlockhash, getPriorityFee, isBlockhashExpiredError, presimulateOrThrow, signAllCompat, LIGHTHOUSE_PROGRAM_ID } from "@/lib/tx";
+import { isRefusedAfterSigning } from "@/lib/error-text";
 import { ENGINE_TX_COMPUTE_UNITS } from "../../send";
 import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
@@ -68,7 +69,7 @@ async function sendStep(d: OpenDeps, b: SignedBatch, i: number, label: string): 
     for (let n = 1; ; n++) {
       try { return await b.send(i); } catch (e) {
         // no signature on the error = refused before it was broadcast
-        if ((e as { signature?: string }).signature || n >= LAG_TRIES || (isBlockhashExpiredError(e) && n >= 3)) throw e;
+        if ((e as { signature?: string }).signature || isRefusedAfterSigning(e) || n >= LAG_TRIES || (isBlockhashExpiredError(e) && n >= 3)) throw e;
         await sleep(LAG_MS);
       }
     }
@@ -87,7 +88,7 @@ export type OpenStage = "create" | "price" | "liquidity" | "ready";
 type OnStage = (s: OpenStage) => void;
 
 /** a sender for runPlan that signs `plan` together with `rest` and sends only `plan`; `keep` receives the signed batch. An approval that took longer than the blockhash lives is asked for once more (nothing was sent). */
-const signAndSendFirst = (d: OpenDeps, rest: EnginePlan[], keep: (b: SignedBatch) => void): NonNullable<AddonFlowDeps["sender"]> => async ({ plan }) => {
+export const signAndSendFirst = (d: OpenDeps, rest: EnginePlan[], keep: (b: SignedBatch) => void): NonNullable<AddonFlowDeps["sender"]> => async ({ plan }) => {
   for (let n = 1; ; n++) {
     const b = await signTogether(d, [plan, ...rest]);
     try { const sig = await b.send(0); keep(b); return sig; } catch (e) {

@@ -36,7 +36,7 @@ describe("CreateMarketPanel: the OI cap in USDC", () => {
     const inp = (launch.mock.calls[0] as unknown as [{ maxOi: bigint; feedPrice: bigint }])[0];
     const notionalUsdcAtoms = (inp.maxOi * inp.feedPrice) / 1_000_000n; // Core: initNot = ceil(maxOi * feedPrice / POS_SCALE)
     expect(notionalUsdcAtoms).toBe(10_000n * 1_000_000n);               // FAILS: 1e15 atoms = 1,000,000,000 USDC
-  });
+  }, 30_000); // loads the whole panel: 4 s alone, more on a busy machine
 });
 
 describe("maxOiFromNotional", () => {

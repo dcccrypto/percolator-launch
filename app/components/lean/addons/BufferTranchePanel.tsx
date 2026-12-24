@@ -60,6 +60,10 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; draf
   const U = (n: bigint) => `${bt.fmtUnits(n, v.decimals)} USDC`;
   const stakes = card.receipts.filter((r) => r.receipt.shares > 0n || r.receipt.pending > 0n); // an emptied one has nothing to show or do
   const free = stakes.filter((r) => r.receipt.pending === 0n);
+  // each deposit is a stake of its own, and each is withdrawn by its own button
+  const biggest = free.reduce((n, r) => { const w = valueOf(r, q.books); return w > n ? w : n; }, 0n), typedOut = out === MAX ? null : parseUnits(out, dec);
+  const exitNote = typedOut !== null && typedOut > biggest ? (free.length > 1 ? `Your largest stake here holds about ${U(biggest)}. Withdraw them one by one.` : `Your stake holds about ${U(biggest)}.`)
+    : free.length > 1 ? "You have several stakes here. Each is withdrawn on its own." : null;
   return (
     <section data-testid={`bt-${a}`} data-state="verified" className="rounded-sm border border-[var(--border)]">
       <Fold id={a} memory={folds} start={!!(stakes.length > 0 || only)} summaryClass="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-[13px] hover:bg-[var(--bg-elevated)]" summary={<>
@@ -92,6 +96,7 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; draf
             <input data-testid={`bt-exit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={out === MAX ? bt.fmtUnits(free.reduce((n, r) => n + valueOf(r, q.books), 0n), v.decimals) : out} onChange={(e) => setOut(e.target.value)} />
           </label>
           <button data-testid={`bt-exit-max-${a}`} className={btn} onClick={() => setOut(MAX)}>Max</button>
+          {exitNote && <p data-testid={`bt-exit-note-${a}`} className="w-full text-[12px]">{exitNote}</p>}
         </div>
       )}
       {stakes.length > 0 && (

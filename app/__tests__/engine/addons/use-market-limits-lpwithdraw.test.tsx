@@ -45,6 +45,19 @@ describe("lpWithdraw results", () => {
   });
 });
 
+describe("a press that waits for a busy RPC", () => {
+  it("stops once the page is left: no wallet prompt later", async () => {
+    let d!: { stopped: () => boolean }, end = () => {};
+    opening.mockImplementationOnce((x) => { d = x; return new Promise<void>((r) => { end = r; }); });
+    const { result, unmount } = renderHook(() => useMarketLimits(ctx, me));
+    await act(async () => { void result.current.enableTrading({} as never); await Promise.resolve(); });
+    expect(d.stopped()).toBe(false);
+    unmount();
+    expect(d.stopped()).toBe(true);
+    end();
+  });
+});
+
 describe("the status line", () => {
   it("a new press does not show the last action's line", async () => {
     const { result } = renderHook(() => useMarketLimits(ctx, me));

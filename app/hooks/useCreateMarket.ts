@@ -1796,16 +1796,8 @@ export async function attemptFreshBatchedLaunch(ctx: FreshBatchContext): Promise
               );
               return sig; // it's on-chain; treat exactly like a normal success
             }
-            if (landed === "not-found" && action === "sequential-fallback") abandonToSequential();
-            if (landed === "not-found" && canRecover) {
-              console.warn(
-                `[useCreateMarket] batch: tail step ${idx} timed out and did not land — recovering (attempt ${blockhashRecoveries + 1}/${MAX_BLOCKHASH_RECOVERIES})`,
-              );
-              await recoverTailFrom(idx);
-              continue;
-            }
-            // "unknown" (indeterminate — never rebuild), or "not-found" with the
-            // recovery budget exhausted → fall through and propagate (resumable).
+            // Not seen, or unreadable: it was sent and may still land, so the wallet is not opened again by itself (lib/tx.ts notTaken).
+            // The error is resumable: Retry continues from the right step.
           }
           throw err;
         }

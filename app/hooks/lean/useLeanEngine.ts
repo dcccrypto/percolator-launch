@@ -96,15 +96,16 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
   return { markets: markets.data, account: account.data, tokenBalance: bal.data, refresh, seedAccount, error: err ? (err instanceof Error ? err.message : String(err)) : null };
 }
 
+/** Every action answers true when it went through and false when it did not (declined, refused, failed, unknown): the page keeps what was typed unless the answer is true. */
 export interface LeanActions {
   busy: string | null;
   status: string | null;
   error: string | null;
-  deposit: (amount: bigint) => Promise<void>;
-  withdraw: (amount?: bigint) => Promise<void>;
-  open: (a: { marketId: string; side: Side; notional: bigint; markPrice: bigint }) => Promise<void>;
-  close: (marketId: string) => Promise<void>;
-  closeAccount: () => Promise<void>;
+  deposit: (amount: bigint) => Promise<boolean>;
+  withdraw: (amount?: bigint) => Promise<boolean>;
+  open: (a: { marketId: string; side: Side; notional: bigint; markPrice: bigint }) => Promise<boolean>;
+  close: (marketId: string) => Promise<boolean>;
+  closeAccount: () => Promise<boolean>;
 }
 
 export function useLeanActions(adapter: EngineAdapter | null, connection: Connection, refresh: () => Promise<void>, seedAccount?: (a: EngineAccount) => void): LeanActions {
@@ -113,9 +114,9 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inflight = useRef(false);
-  const run = useCallback(async (name: string, fn: (d: FlowDeps) => Promise<unknown>) => {
-    if (inflight.current) return;
-    if (!adapter || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return; }
+  const run = useCallback(async (name: string, fn: (d: FlowDeps) => Promise<unknown>): Promise<boolean> => {
+    if (inflight.current) return false;
+    if (!adapter || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return false; }
     inflight.current = true; setBusy(name); setError(null);
     try {
       const out = await fn({ adapter, connection, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
@@ -123,10 +124,12 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
       const seen = (out as { account?: unknown } | null | undefined)?.account;
       if (seen && seedAccount && isEngineAccount(seen)) seedAccount(seen); // (seedAccount shows it only under its own owner)
       setStatus(`${name}: done`);
+      return true;
     } catch (e) {
       const code = errorCodeOf(e);
       setError(friendlyRpcError(e));
       if (code !== null) setStatus(`${name}: refused (${adapter.describeError(code)})`);
+      return false;
     } finally { inflight.current = false; setBusy(null); await refresh().catch(() => {}); }
   }, [adapter, connection, wallet, refresh, seedAccount]);
 

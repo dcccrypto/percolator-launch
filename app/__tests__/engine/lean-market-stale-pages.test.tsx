@@ -130,6 +130,14 @@ describe("pages", () => {
     expect(rows.slice(0, 3)).toEqual([K(2).toBase58(), K(3).toBase58(), "users"]);
     expect(new Set(rows.slice(3))).toEqual(new Set([K(1).toBase58(), K(4).toBase58()]));
   });
+  it("an official market that does not trade right now still stands above the line Launched by users", () => {
+    state.items = [mk(1, FRESH), { ...mk(2, FRESH, unset), official: true }, { ...mk(3, FRESH), official: true }];
+    render(<LeanMarkets />);
+    fireEvent.click(screen.getByTestId("lean-markets-filter-all"));
+    const rows = Array.from(screen.getByTestId("lean-markets-table").querySelectorAll("[data-testid=lean-market-row],[data-testid=lean-markets-users]")).map((e) => e.getAttribute("data-market") ?? "users");
+    expect(new Set(rows.slice(0, 2))).toEqual(new Set([K(2).toBase58(), K(3).toBase58()]));
+    expect(rows.slice(2)).toEqual(["users", K(1).toBase58()]);
+  });
   it("a paused market the wallet holds a position in stays under Trading on /markets and on home", () => {
     const held = { ...mk(4, STALE), position: { side: "short" as const, notional: 5n * U } };
     state.items = [mk(1, STALE), mk(2, FRESH), held];

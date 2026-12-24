@@ -172,6 +172,19 @@ describe("receipts and withdrawals", () => {
     fireEvent.click(screen.getByTestId(`bt-complete-${k(ready)}`));
     expect(d.completeExit).toHaveBeenCalledWith(c, ready);
   });
+  it("says why a withdrawal is off: more than the stake holds, and that several stakes go one by one", () => {
+    const one = card(books(), { receipts: [rc({})] }), a = one.address.toBase58();
+    const v = render(<BufferTrancheList data={data([one])} connected />);
+    expect(screen.queryByTestId(`bt-exit-note-${a}`)).toBeNull();
+    type(`bt-exit-amount-${a}`, "0.6");
+    expect(screen.getByTestId(`bt-exit-note-${a}`)).toHaveTextContent("Your stake holds about 0.500000 USDC.");
+    v.unmount();
+    const two = card(books(), { receipts: [rc({}), rc({ shares: 200_000n })] }), b = two.address.toBase58();
+    render(<BufferTrancheList data={data([two])} connected />);
+    expect(screen.getByTestId(`bt-exit-note-${b}`)).toHaveTextContent("Each is withdrawn on its own");
+    type(`bt-exit-amount-${b}`, "0.6");
+    expect(screen.getByTestId(`bt-exit-note-${b}`)).toHaveTextContent("Your largest stake here holds about 0.500000 USDC. Withdraw them one by one.");
+  });
   it("Max keeps meaning everything when the stake's worth moves between two reads", () => {
     const mine = rc({}), c = card(books(), { receipts: [mine] }), a = c.address.toBase58(), d = data([c]);
     const { rerender } = render(<BufferTrancheList data={d} connected />);

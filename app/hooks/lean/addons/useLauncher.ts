@@ -191,7 +191,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
       return r;
     } catch (e) {
       const at = (e as { unopened?: Unopened }).unopened;
-      if (at) { endPending(launcherCfg, me, null); setUnopened(at); setError(openingFailed(e)); setStatus(null); return null; }
+      if (at) { endPending(launcherCfg, me, firstStored(store, launcherCfg, me)); setUnopened(at); setError(openingFailed(e)); setStatus(null); return null; }
       const s = (e as { session?: LaunchSession }).session ?? session ?? null;
       // a copy: the session is changed in place, and the page must see it
       endPending(launcherCfg, me, s && (s.done.some(Boolean) || s.unsettled) ? { ...s } : firstStored(store, launcherCfg, me)); // an earlier unfinished launch stays on offer

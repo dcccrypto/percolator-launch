@@ -15,7 +15,7 @@ vi.mock("@/lib/config", () => ({
 import { rateLimitRetryFetch } from "@/lib/engine/rpc";
 import { humanizeError, withTransientRetry } from "@/lib/errorMessages";
 import { NETWORK_BUSY_MESSAGE } from "@/lib/limits/copy";
-import { broadcastSignedTx, sendTx } from "@/lib/tx";
+import { broadcastSignedTx, isBlockhashExpiredError, sendTx } from "@/lib/tx";
 
 const BUSY = () => new Error('429 Too Many Requests:  {"jsonrpc":"2.0","error":{"code":429,"message":"rate limited"}}');
 const SIG = "sent";
@@ -71,6 +71,15 @@ describe("a send refused with HTTP 429", () => {
     expect(r.error?.message).toMatch(/429/);
     expect(t.sign).toHaveBeenCalledTimes(1);
     expect(t.sent).toHaveLength(5);
+  });
+
+  it("refusals that take 8 s each: no send starts later than 15 s after the first", async () => {
+    const t = setup(Array(10).fill(BUSY)), at: number[] = [];
+    const c = t.connection as unknown as { sendRawTransaction: (w: Uint8Array) => Promise<string> }, fast = c.sendRawTransaction;
+    c.sendRawTransaction = async (w) => { at.push(Date.now()); await new Promise((r) => setTimeout(r, 8_000)); return fast(w); };
+    expect((await settle(sendTx({ connection: t.connection, wallet: t.wallet, instructions: [ix()] }))).error?.message).toMatch(/429/);
+    expect(at.length).toBeGreaterThan(1);
+    expect(at[at.length - 1] - at[0]).toBeLessThanOrEqual(15_000);
   });
 
   it("maxRetries 0 (the liquidity withdrawal) still sends once", async () => {
@@ -134,16 +143,37 @@ describe("a send refused with HTTP 429", () => {
       expect((await send(t)).value).toHaveProperty("sig");
       expect(t.sign).toHaveBeenCalledTimes(1);
     });
-    it("its status cannot be read: no second signature", async () => {
+    it.each([1, 2])("its status cannot be read from look %i on: no second signature, and the busy error at once instead of a minute of Confirming", async (from) => {
       const t = setup([BUSY, EXPIRED]);
-      status(t, async () => { throw new Error("503 Service Unavailable: "); });
-      expect((await send(t)).value).toHaveProperty("failed");
+      let n = 0;
+      status(t, async () => { if (++n >= from) throw new Error("503 Service Unavailable: "); return { value: [null] }; });
+      const t0 = Date.now();
+      expect((await send(t)).value).toEqual({ failed: expect.stringMatching(/^429 Too Many Requests/) });
+      expect(Date.now() - t0).toBeLessThan(5_000);
       expect(t.sign).toHaveBeenCalledTimes(1);
       expect(t.sent).toHaveLength(2);
     });
-    it.each([[1], [3]])("a node that does not know the blockhash yet, after %i rate limits: the busy error at once, no second signature even inside the retry helper", async (limits) => {
+    it.each([true, false])("broadcastSignedTx (launch, rent reclaim, orders of 3+ legs; blockhash called valid: %s): the busy error, not the expiry its callers open the wallet again for", async (valid) => {
+      const t = setup([BUSY, EXPIRED]);
+      status(t, async () => ({ value: [null] }), valid);
+      const tx = new Transaction({ feePayer: t.kp.publicKey, recentBlockhash: Keypair.generate().publicKey.toBase58() }).add(ix());
+      tx.sign(t.kp);
+      const { error } = await settle(withTransientRetry(() => broadcastSignedTx(t.connection, tx), { maxRetries: 2, delayMs: 3_000 }));
+      expect(error?.message).toMatch(/^429 Too Many Requests/);
+      expect(isBlockhashExpiredError(error)).toBe(false);
+      expect(t.sent).toHaveLength(2);
+    });
+    it("broadcastSignedTx without a rate limit before it: the expiry, as before", async () => {
+      const t = setup([EXPIRED]);
+      const tx = new Transaction({ feePayer: t.kp.publicKey, recentBlockhash: Keypair.generate().publicKey.toBase58() }).add(ix());
+      tx.sign(t.kp);
+      expect(isBlockhashExpiredError((await settle(broadcastSignedTx(t.connection, tx))).error)).toBe(true);
+      expect(t.sent).toHaveLength(1);
+    });
+    // a node that lags calls a new blockhash invalid as well, so neither answer is proof
+    it.each([[1, true], [3, true], [1, false], [3, false]])("nobody has seen it, after %i rate limits, blockhash called valid: %s: the busy error at once, no second signature even inside the retry helper", async (limits, valid) => {
       const t = setup([...Array(limits).fill(BUSY), EXPIRED]);
-      status(t, async () => ({ value: [null] }), true); // nobody has seen it, and its blockhash is still good for a minute
+      status(t, async () => ({ value: [null] }), valid);
       const t0 = Date.now();
       const r = await settle(withTransientRetry(() => sendTx({ connection: t.connection, wallet: t.wallet, instructions: [ix()] }), { maxRetries: 2, delayMs: 3_000 }));
       expect(r.error?.message).toMatch(/^429 Too Many Requests/);
@@ -166,14 +196,6 @@ describe("a send refused with HTTP 429", () => {
       expect((await send(t)).value).toHaveProperty("sig");
       expect(t.sign).toHaveBeenCalledTimes(2);
       expect(Date.now() - t0).toBeLessThan(10_000);
-    });
-    it("it provably did not land: a new signature, as before", async () => {
-      const t = setup([BUSY, EXPIRED]);
-      const landed = () => t.sent.length >= 3;
-      status(t, async () => ({ value: [landed() ? { confirmationStatus: "confirmed", err: null } : null] }));
-      expect((await send(t)).value).toHaveProperty("sig");
-      expect(t.sign).toHaveBeenCalledTimes(2);
-      expect(new Set(t.sent).size).toBe(2);
     });
   });
 

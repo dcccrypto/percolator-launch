@@ -203,6 +203,16 @@ describe("a launch belongs to the wallet that made it", () => {
     expect(h.result.current.opened).toBe(last![1].toBase58());
     expect(h.result.current.pending?.record.publicKey.toBase58()).toBe(first);
   });
+  it("after a different market was launched but not opened, the earlier stopped launch is still offered", async () => {
+    next = [null, "User rejected the request."];
+    const h = await mount();
+    await launch(h);
+    const first = h.result.current.pending!.record.publicKey.toBase58();
+    holder.openFails = true;
+    await launch(h);
+    expect(h.result.current.unopened?.market.toBase58()).toBe(last![1].toBase58());
+    expect(h.result.current.pending?.record.publicKey.toBase58()).toBe(first);
+  });
   it("a launch declined before anything was sent is not offered later, neither after a successful one nor after a reload", async () => {
     next = ["User rejected the request."];
     const h = await mount();

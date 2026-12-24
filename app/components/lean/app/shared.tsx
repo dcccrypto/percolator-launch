@@ -68,7 +68,7 @@ export const volumeText = (v: number | null): string => (v === null ? "–" : `$
 export const openInterestNotional = (it: MarketItem): bigint | null =>
   it.limitsInput ? ((it.limitsInput.market.oiLong + it.limitsInput.market.oiShort) * it.markPrice) / 1_000_000n : null;
 
-/** the market list in the order a trader wants it: tradable first (largest open interest first), then setting up, then ended */
+/** the market list in the order a trader wants it: the deployment's own first, then users' markets; in each: tradable (largest open interest first), setting up, ended */
 export function useOrderedMarkets() {
   const m = useLeanMarkets();
   const ordered = useMemo(() => {
@@ -76,8 +76,8 @@ export function useOrderedMarkets() {
     const rank = { live: 0, pending: 1, ended: 2 } as const;
     return [...items].sort((a, b) => {
       const ga = rank[marketGroup(a)], gb = rank[marketGroup(b)];
+      if (!!a.official !== !!b.official) return a.official ? -1 : 1; // also one that does not trade right now: it never stands under Launched by users
       if (ga !== gb) return ga - gb;
-      if (!!a.official !== !!b.official) return a.official ? -1 : 1;
       if (a.official) return 0; // the deployment's own order (BTC, SOL, ETH)
       const oa = openInterestNotional(a) ?? 0n, ob = openInterestNotional(b) ?? 0n;
       return oa === ob ? 0 : oa > ob ? -1 : 1;
@@ -159,12 +159,12 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
         <div className="flex gap-2">
           <input data-testid="lean-deposit-input" className={inputCls} inputMode="decimal" aria-label="Deposit (USDC)" placeholder="USDC" value={dep} onChange={(e) => setDep(e.target.value)} />
           <Button size="md" variant="primary" data-testid="lean-deposit-submit" disabled={busy || acct === undefined || !deposit || deposit <= 0n} loading={a.actions.busy === "deposit"}
-            onClick={() => deposit && void a.actions.deposit(deposit).then(() => setDep(""))}>Deposit</Button>
+            onClick={() => deposit && void a.actions.deposit(deposit).then((ok) => { if (ok) setDep(""); })}>Deposit</Button>
         </div>
         <div className="flex gap-2">
           <input data-testid="lean-withdraw-input" className={inputCls} inputMode="decimal" aria-label="Withdraw (USDC)" title="Any amount that leaves your account above initial margin. Leave empty to withdraw everything free." placeholder={free != null && free > 0n ? `max ${usd(free)}` : "USDC"} value={wd} onChange={(e) => setWd(e.target.value)} />
           <Button size="md" variant="secondary" data-testid="lean-withdraw-submit" disabled={busy || !acct || (wd.trim() !== "" && !withdraw)} loading={a.actions.busy === "withdraw"}
-            onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined).then(() => setWd(""))}>{wd.trim() ? "Withdraw" : "Withdraw all"}</Button>
+            onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined).then((ok) => { if (ok) setWd(""); })}>{wd.trim() ? "Withdraw" : "Withdraw all"}</Button>
         </div>
       </div>
       <div className="mt-3"><ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-status" /></div>
