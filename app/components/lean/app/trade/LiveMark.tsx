@@ -31,7 +31,7 @@ export const LiveNote: FC<{ it: MarketItem }> = memo(function LiveNote({ it }) {
   const m = useLiveMark(it, markUsd(it));
   if (m.status === "off") return null;
   return (
-    <span data-testid="lean-live-note" data-differs={m.differs || m.status === "stale" ? "1" : "0"} className={`inline-block min-w-[26ch] ${m.status === "stale" || m.differs ? "text-[var(--warn,var(--text))]" : "text-[var(--text-dim)]"}`}>
+    <span data-testid="lean-live-note" data-differs={m.differs || m.status === "stale" ? "1" : "0"} className={`inline-block min-w-[36ch] ${m.status === "stale" || m.differs ? "text-[var(--warn,var(--text))]" : "text-[var(--text-dim)]"}`}>
       {m.note ?? "live, in line with the mark"}
     </span>
   );
