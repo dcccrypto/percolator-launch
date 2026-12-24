@@ -10,7 +10,6 @@ import { useParams } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
 import { ButtonLink } from "@/components/ui/Button";
 import { BufferTranchePanel } from "@/components/lean/addons/BufferTranchePanel";
-import { LP_DEPOSIT_PAUSED, LP_DEPOSIT_PAUSED_LINE } from "@/lib/engine/addons/views/enable";
 import { reviewFor, STATE_TEXT } from "@/lib/engine/addons/review-status";
 import { useLeanApp } from "../LeanAppProvider";
 import { useOrderedMarkets } from "../shared";
@@ -86,7 +85,7 @@ export default function LeanEarn() {
           Liquidity can lose money when traders win. You earn the spread; the trade fee goes to the market&apos;s fee account.
         </Risk>}>
           <p data-testid="lean-earn-liquidity-line" className="text-[13px] text-[var(--text-secondary)]">
-            Added by a market&apos;s creator at launch. It is locked while anyone holds an open position there, and a stress limit can keep part of it in even after that. {LP_DEPOSIT_PAUSED ? <span data-testid="lean-earn-liquidity-paused">{LP_DEPOSIT_PAUSED_LINE}</span> : null}{" "}
+            Added by a market&apos;s creator at launch. It is locked while anyone holds an open position there, and a stress limit can keep part of it in even after that.{" "}
             <Link href="/my-markets" data-testid="lean-earn-my-markets" className="underline">Go to My markets</Link>
           </p>
         </Section>

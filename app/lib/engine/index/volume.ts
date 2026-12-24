@@ -11,7 +11,7 @@ export function dayVolume(rows: unknown, now = Date.now(), page = VOLUME_PAGE): 
   const out: Record<string, number> = {};
   let oldest = Infinity;
   for (const r of rows as Record<string, unknown>[]) {
-    const at = Date.parse(String(r?.created_at)), usd = (Math.abs(Number(r?.size)) / 1e6) * Number(r?.price), k = r?.slab_address;
+    const at = Date.parse(String(r?.created_at)), usd = (Math.abs(Number(r?.size)) / 1e6) * (r?.price == null ? NaN : Number(r.price)), k = r?.slab_address;
     if (typeof k !== "string" || !Number.isFinite(at) || !Number.isFinite(usd)) return null; // a trade that cannot be counted: the sum would be wrong
     oldest = Math.min(oldest, at);
     if (at > now - DAY) out[k] = (out[k] ?? 0) + usd;
@@ -22,7 +22,11 @@ export function dayVolume(rows: unknown, now = Date.now(), page = VOLUME_PAGE): 
 export async function readDayVolume(base: string | null, f: typeof fetch = fetch): Promise<Record<string, number> | null> {
   if (!base) return null;
   try {
-    const r = await f(`${base}/lean/trades?limit=${VOLUME_PAGE}`, { cache: "no-store", signal: AbortSignal.timeout(6_000) });
+    const get = (path: string) => f(`${base}${path}`, { cache: "no-store", signal: AbortSignal.timeout(6_000) });
+    const [h, r] = await Promise.all([get("/health"), get(`/lean/trades?limit=${VOLUME_PAGE}`)]);
+    // an indexer that is behind still answers with old trades: no number then, not a "$0"
+    const health = h.ok ? ((await h.json()) as { status?: unknown; behind?: unknown }) : null;
+    if (health?.status !== "ok" || health.behind === true) return null;
     return r.ok ? dayVolume(((await r.json()) as { trades?: unknown }).trades) : null;
   } catch { return null; }
 }

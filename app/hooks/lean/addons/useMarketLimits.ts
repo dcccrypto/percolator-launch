@@ -13,11 +13,11 @@ import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow } from "@/lib/engine/a
 import { runPlan } from "@/lib/engine/addons/context";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
-import { enableTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
-import { withdrawPress, type LpSource, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
+import { openTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
+import { withdrawPress, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 
 /** the answer of one press of Withdraw, kept until the person dismisses it (it must outlive the market's card: taking out the last atoms of an ended market removes the card) */
-export interface LpResult { id: number; cfg: string; market: string; src: LpSource; amount: bigint; outcome: PressOutcome; at: number }
+export interface LpResult { id: number; cfg: string; market: string; amount: bigint; outcome: PressOutcome; at: number }
 
 export interface MarketLimitsData {
   items: MarketItem[] | undefined;
@@ -34,10 +34,10 @@ export interface MarketLimitsData {
   trade: (riskCfg: PublicKey, buys: boolean, qty: bigint, limitPx?: bigint) => Promise<void>;
   /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
   closePosition: (riskCfg: PublicKey) => Promise<void>;
-  /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 2 wallet prompts, 3 for a market an older version left half-way; resumes from the chain's state) */
+  /** finish opening a launched market: risk controller and liquidity (one wallet prompt; what is missing is read from the chain) */
   enableTrading: (a: EnableArgs) => Promise<void>;
-  /** one press of Withdraw (market liquidity or a settlement account): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
-  lpWithdraw: (a: { cfgAddress: PublicKey; src: LpSource; amount: bigint }) => Promise<void>;
+  /** one press of Withdraw (market liquidity): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
+  lpWithdraw: (a: { cfgAddress: PublicKey; amount: bigint }) => Promise<void>;
   lpResults: readonly LpResult[];
   dismissLpResult: (id: number) => void;
   /** counts finished presses: a panel that reads its own balances adds it to its read key */
@@ -94,11 +94,11 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
     trade: (cfgAddress, buys, qty, limitPx) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) })),
-    enableTrading: (a) => run("enable trading", (d) => enableTradingFlow(d, a)),
+    enableTrading: (a) => run("enable trading", (d) => openTradingFlow(d, a)),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a) => {
       if (inflight.current) return;
-      const push = (outcome: PressOutcome, market = "") => setLpResults((r) => [{ id: ++seq.current, cfg: a.cfgAddress.toBase58(), market, src: a.src, amount: a.amount, outcome, at: Date.now() }, ...r].slice(0, 20));
+      const push = (outcome: PressOutcome, market = "") => setLpResults((r) => [{ id: ++seq.current, cfg: a.cfgAddress.toBase58(), market, amount: a.amount, outcome, at: Date.now() }, ...r].slice(0, 20));
       if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { push({ kind: "refused", code: null, text: "Connect a wallet first." }); return; }
       inflight.current = true; setBusy("withdraw liquidity"); setActionError(null);
       try { const out = await withdrawPress({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus }, a); push(out, out.kind === "sent" ? out.market.toBase58() : ""); }

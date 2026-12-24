@@ -12,16 +12,13 @@ import { invalidateReads } from "./poll";
 import type { AddonsContext } from "./addons/context";
 
 /** what a page reads on top of the market list, with no wallet: the page's own functions, so the keys match. A read that fails is left out (the page asks for it itself). */
-const PAGE_READS: Record<SnapshotPage, (ctx: AddonsContext, vault: () => Promise<unknown>) => Promise<unknown>> = {
+const PAGE_READS: Record<SnapshotPage, (ctx: AddonsContext) => Promise<unknown>> = {
   create: async (ctx) => {
     if (!ctx.dep.launcher) return;
     const L = await import("./addons/launcher");
     return Promise.allSettled([L.listLauncherMarkets(ctx), L.launchEnv(ctx, null), ...L.listKnownFeeds(ctx).map((f) => L.readFeedState(ctx, f.feed))]);
   },
-  earn: async (ctx, vault) => {
-    const [t, b, s] = await Promise.all([import("./addons/earn/tranche"), import("./addons/btranche/tranche"), import("./addons/earn/stake")]);
-    return Promise.allSettled([vault(), t.readTranches(ctx, null), b.readCards(ctx, null), ...s.stakeMarkets(ctx).map((m) => s.readStakeView(ctx, m.symbol, null))]);
-  },
+  earn: async (ctx) => { const b = await import("./addons/btranche/tranche"); return Promise.allSettled([b.readCards(ctx, null)]); },
 };
 
 /** `connect` builds the server's Connection with the given transport wrapper (lib/server-rpc getServerConnection), `manifest` = the deployment manifest json */
@@ -35,7 +32,7 @@ export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => ty
   const add = await createAddonsContext(conn, adapter, a.manifest);
   // a read that swallowed a failure (a 429 on one scan) would leave holes in the file: such a snapshot is not published, the page does its own reads
   if (add && listIncomplete(await readMarketItems(add.ctx, null))) throw new Error("incomplete read");
-  if (add && a.page) await PAGE_READS[a.page](add.ctx, () => adapter.getVault(undefined));
+  if (add && a.page) await PAGE_READS[a.page](add.ctx);
   const snap: Snapshot = { v: 1, at: (a.now ?? Date.now)(), entries };
   if (JSON.stringify(snap).length > MAX_SNAPSHOT_BYTES) throw new Error("snapshot too large");
   return snap;

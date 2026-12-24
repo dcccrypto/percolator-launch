@@ -3,7 +3,10 @@
 /** /portfolio on the Lean engine: the account hub. Hash tabs: #overview, #positions, #history, #earn, #markets. */
 import Link from "next/link";
 import { Button, ButtonLink } from "@/components/ui/Button";
-import { formatUnits } from "@/lib/engine/units";
+import type { PublicKey } from "@solana/web3.js";
+import { companions } from "@percolator/lean";
+import { useBufferTranches } from "@/hooks/lean/addons/useBufferTranches";
+import { isUnreadCard } from "@/lib/engine/addons/btranche/tranche";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBadge, isCreator, useMarketNames, useOrderedMarkets } from "../shared";
 import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, ConnectPrompt, mono, shortKey, usd } from "../ui";
@@ -11,28 +14,29 @@ import { AccountStats, useHashTab } from "./LeanPortfolioParts";
 import { feedUnchecked, listIncomplete } from "@/lib/engine/addons/views/read";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 
+const { bufferTranche: bt } = companions;
 const TABS = [["overview", "Overview"], ["positions", "Positions"], ["history", "History"], ["earn", "Earn"], ["markets", "My markets"]] as const;
 type Tab = (typeof TABS)[number][0];
 const KEYS = TABS.map((t) => t[0]);
 
 function EarnTab() {
   const a = useLeanAccount();
-  const v = a.vault;
-  const r = v?.receipt;
+  const ctx = useLeanApp().addons.ctx;
+  const m = useOrderedMarkets();
+  const on = !!ctx?.dep.bufferTranche;
+  const s = useBufferTranches(on ? ctx : null, a.wallet ?? null);
+  const rows = s.cards?.flatMap((c) => c.receipts.map((r) => ({ c, r })));
+  const unread = s.cards?.some(isUnreadCard);
+  const nameOf = (k: PublicKey | undefined) => { const it = k && m.items?.find((x) => x.address.equals(k)); return it ? m.nameOf(it) : k ? shortKey(k) : "Market"; };
   return (
-    <Panel title="Liquidity vault" testid="lean-portfolio-earn" right={<ButtonLink href="/earn" size="sm" variant="secondary" data-testid="lean-portfolio-earn-link">Open Earn</ButtonLink>}>
-      {v === undefined ? <p className="text-[13px] text-[var(--text-secondary)]">Loading…</p> : v === null ? <p data-testid="lean-portfolio-earn-none" className="text-[13px] text-[var(--text-secondary)]">No liquidity vault on this deployment.</p> : !r || (r.shares === 0n && r.pendingWithdrawShares === 0n) ? (
-        <p data-testid="lean-portfolio-earn-none" className="text-[13px] text-[var(--text-secondary)]">You have no liquidity in the vault. <Link className="underline" href="/earn">Add liquidity on Earn</Link>. Liquidity can lose value; read the <Link className="underline" href="/earn/risk">risk disclosures</Link> first.</p>
-      ) : (
-        <>
-          <StatGrid cols={3}>
-            <Stat label="Your value" testid="lean-portfolio-vault-value" value={usd(r.value)} />
-            <Stat label="Your shares" testid="lean-portfolio-vault-shares" value={formatUnits(r.shares, 6, 4)} />
-            <Stat label="Queued withdrawal (shares)" testid="lean-portfolio-vault-queued" value={r.pendingWithdrawShares > 0n ? formatUnits(r.pendingWithdrawShares, 6, 4) : "none"} tone={r.pendingWithdrawShares > 0n ? "warn" : null} hint={r.pendingWithdrawShares > 0n ? "Can be completed on Earn once the withdrawal delay has passed" : undefined} />
-          </StatGrid>
-          <p className="mt-3 text-[11px] text-[var(--text-dim)]">Vault total {usd(v.nav)}. Share price {usd(v.sharePriceE6)}. Manage or withdraw on Earn.</p>
-        </>
-      )}
+    <Panel title="Your stakes" testid="lean-portfolio-earn" right={<ButtonLink href="/earn" size="sm" variant="secondary" data-testid="lean-portfolio-earn-link">Open Earn</ButtonLink>}>
+      {on && !s.cards ? <p className="text-[13px] text-[var(--text-secondary)]">{s.error ?? "Loading…"}</p> : rows?.length ? rows.map(({ c, r }) => (
+        <div key={r.address.toBase58()} data-testid="lean-portfolio-stake-row" className="flex items-center justify-between gap-3 border-t border-[var(--border)] py-2 text-[13px] first:border-t-0">
+          <span className="text-[var(--text)]">{nameOf(c.view?.cfg.market)}</span>
+          <span className="tabular-nums" style={mono}>{c.quote && c.quote.books.seniorShares > 0n ? usd(bt.seniorRedeem(r.receipt.shares + r.receipt.pending, c.quote.books.seniorShares, c.quote.books.L.sv)) : "–"}{r.receipt.pending > 0n ? <span className="text-[var(--warning)]"> · withdrawal waiting</span> : null}</span>
+        </div>
+      )) : unread ? <p data-testid="lean-portfolio-earn-unread" className="text-[13px] text-[var(--text-secondary)]">Your stakes could not be loaded right now. It retries on its own.</p>
+        : <p data-testid="lean-portfolio-earn-none" className="text-[13px] text-[var(--text-secondary)]">You have not staked. <Link className="underline" href="/earn">See market buffers</Link>.</p>}
     </Panel>
   );
 }

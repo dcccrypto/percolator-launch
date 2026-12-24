@@ -2,7 +2,7 @@
 /** a market this page just created is in the list at once, for its creator only, until a read has it */
 import { describe, expect, it, vi } from "vitest";
 import { Keypair } from "@solana/web3.js";
-import { justLaunched, missingLaunched, noteLaunched, onLaunched } from "@/lib/engine/addons/launcher/just-launched";
+import { justLaunched, missingLaunched, noteLaunched, onLaunched, withOwnNew } from "@/lib/engine/addons/launcher/just-launched";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { marketName, visibleItems } from "@/lib/engine/addons/views/read";
 
@@ -25,6 +25,14 @@ describe("a market launched on this page", () => {
     expect(missingLaunched([], mine, null)).toHaveLength(0);
     expect(missingLaunched(mine, mine, creator)).toHaveLength(0);
     expect(missingLaunched([], mine, creator, [a.market])).toHaveLength(0);
+  });
+  it("stands in front of the first tab of the Markets page, for its creator only", () => {
+    const a = launched(), b = launched(); noteLaunched(b); noteLaunched(a);
+    const of = (m: typeof a) => justLaunched().filter((x) => x.address.equals(m.market)), [A] = of(a), [B] = of(b);
+    expect(withOwnNew([B, A], [B], [A], creator)).toEqual([A, B]); // hidden from the tab while it is being set up
+    expect(withOwnNew([B, A], [B, A], [A], creator)).toEqual([A, B]); // never twice
+    expect(withOwnNew([B, A], [B], [A], k())).toEqual([B]);
+    expect(withOwnNew([B, A], [B], [A], null)).toEqual([B]);
   });
   it("is dropped after five minutes, and a second note replaces the first", () => {
     const a = launched(), t = Date.now(); noteLaunched(a, t); noteLaunched(a, t);

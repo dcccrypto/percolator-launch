@@ -22,8 +22,6 @@ import { flagWords, unitText } from "@/lib/feeds/client";
 import { MintChip } from "../../addons/TokenPicker";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
-import { checkHedge } from "@/lib/engine/leg-health";
-import { hedgeWarningText } from "@/lib/engine/leg-health-copy";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
@@ -95,13 +93,6 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
   const asset = it.asset ?? "units";
   const feeBps = it.margins?.tradeFeeBps, spreadBps = it.limits?.spreadBps;
   const canSend = connected && hasAccount && !busy && !blocked && !gate.block && !!it.riskCfg && !!q && q > 0n;
-  // does this order protect the position(s) it looks like a hedge for? Projected on the account's own state with the program's rule (lib/engine/leg-health.ts)
-  const hedge = useMemo(() => {
-    const st = a.account?.healthState;
-    if (!st || !it.coreState || !q || q <= 0n || feeBps === undefined) return null;
-    try { return checkHedge(st, { market: it.address.toBase58(), side: buys ? "long" : "short", qty: q, execPrice: gate.quote?.px, tradeFeeBps: feeBps }, it.coreState); } catch { return null; }
-  }, [a.account?.healthState, it.coreState, it.address, q, buys, feeBps, gate.quote?.px]);
-  const hedgeText = hedge ? hedgeWarningText(hedge, (k) => m.items?.find((x) => x.address.toBase58() === k) ? m.nameOf(m.items.find((x) => x.address.toBase58() === k)!) : `${k.slice(0, 4)}…${k.slice(-4)}`, m.nameOf(it)) : null;
   const m1 = it.markPrice;
   // USD entry is a way to type the size: the order itself is always the asset quantity
   const flip = () => { setTyped(q && q > 0n ? (inUsd ? formatUnits(q, 6, 6) : formatUnits((q * m1) / 1_000_000n, 6, 2)) : ""); setInUsd(!inUsd); };
@@ -155,7 +146,6 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
         {feeBps !== undefined && spreadBps !== undefined && <div data-testid="lean-cost-line" className="flex justify-between" title="The spread pays whoever backs the market; the fee goes to the market's fee account."><dt>Fee / spread</dt><dd className="tabular-nums" style={mono}>{(Number(feeBps) / 100).toFixed(2)}% / {(Number(spreadBps) / 100).toFixed(2)}%</dd></div>}
       </dl>
 
-      {hedgeText && <p data-testid="lean-hedge-warning" className="mt-3 border border-[var(--warning)]/40 px-3 py-2 text-[12px] text-[var(--warning)]">{hedgeText}</p>}
       {noFree ? <p data-testid="lean-ticket-no-free" className="mt-3 text-[12px] text-[var(--warning)]">Your collateral is in use by other positions. Close one or deposit more.</p> : null}
       {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : null}
       {!connected ? <div className="mt-3 [&_button]:w-full"><ConnectButton /></div> : (
@@ -192,7 +182,6 @@ const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
         <Stat label="Room to sell" value={it.limits ? usd((it.limits.roomSell * it.markPrice) / 1_000_000n, 0) : "–"} hint="How much more this market can take on the short side" />
       </StatGrid>
       <p data-testid="lean-funding-line" className="mt-4 text-[13px] text-[var(--text)]" title="Paid every 8 hours between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</p>
-      {it.riskCfgWarning && <div className="mt-3"><Notice tone="warn">{it.riskCfgWarning}</Notice></div>}
       <p className="mt-3 flex flex-wrap items-center gap-3 text-[12px] text-[var(--text-secondary)]">
         <span style={mono}>{shortKey(it.address, 6)}</span>
         {it.creator ? <span>created by <Link className="underline" href={`/trader/${it.creator.toBase58()}`}>{shortKey(it.creator)}</Link></span> : null}

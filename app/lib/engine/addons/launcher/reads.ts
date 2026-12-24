@@ -22,7 +22,7 @@ export interface LauncherMarketView {
   /** record.verified: 0 = created, not activated; 1 = verified (Toly OracleAdapter); 2 = verified (FeedRelay) */
   verifiedLevel: number; verified: boolean;
   status: string; markPrice: bigint; tradeFeeBps: bigint;
-  protocolBps: bigint; bufferBps: bigint; lpBps: bigint; creatorBps: bigint;
+  protocolBps: bigint; bufferBps: bigint; creatorBps: bigint;
   oracleClass: number; feedLabel: string; launchSlot: bigint;
   /** the oracle cfg the record pins: Toly OracleAdapter cfg (class 0) or the FeedRelay cfg (class 1) */
   oracleCfg: PublicKey;
@@ -52,7 +52,7 @@ export function userMarketFeed(ctx: AddonsContext, rec: Rec, list: FeedList, ada
     const a = parseAdapterConfig(Buffer.from(adapter.data)), m = parseMarket(Buffer.from(market.data));
     const [auth, bump] = deriveOracleAuth(prog, rec.adapterCfg);
     if (!a.market.equals(rec.market) || !a.percolator.equals(core) || a.pdaBump !== bump || a.feedType !== FEED_TYPE.CUSTOM || a.hasQuote || a.hybridAfterHours) return null;
-    if (a.feedOwner.toBase58() !== list.program || a.fundingBpsPerStep !== 0n) return null;
+    if (a.feedOwner.toBase58() !== list.program || a.fundingBps !== 0n) return null;
     if (a.maxFeedAge < T.minFeedAge || a.maxFeedAge > T.maxFeedAge || a.maxConfBps < T.minConfBps || a.maxConfBps > T.maxConfBps) return null;
     if (a.ewmaAlphaBps < T.alphaMin || a.ewmaAlphaBps > T.alphaMax || a.ewmaMaxDevBps > T.maxDevBps || a.ewmaAlphaBps * a.ewmaMaxDevBps < m.maxMoveBps * 10_000n) return null;
     if (m.maxMoveBps < T.minMoveBps || m.maxMoveBps > T.maxMoveBps || m.maxStaleness < T.staleMin || m.maxStaleness > T.staleMax) return null;
@@ -144,7 +144,7 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
     out.push({
       market: r.market, record: c.key, creator: r.creator, marketId: r.marketId, verifiedLevel: r.verified, verified: stale ? false : hit.verdict.verified, ...(stale ? { waiting: "price feed older than 60 s" } : {}),
       status: m.statusName.toLowerCase(), markPrice: m.markPrice, tradeFeeBps: m.tradeFeeBps,
-      protocolBps: r.protocolBps, bufferBps: r.bufferBps, lpBps: r.lpBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps - r.lpBps,
+      protocolBps: r.protocolBps, bufferBps: r.bufferBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps,
       oracleClass: r.oracleClass, feedLabel, launchSlot: r.launchSlot, oracleCfg: r.adapterCfg,
     });
   }
@@ -160,7 +160,7 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
       priceCheck: userPriceCheck(m.markPrice, account, c.program, nowSlot), oiCapAbove: oiCapAbove(c.maxOi, m.markPrice, c.feed.tier),
       market: r.market, record: c.key, creator: r.creator, marketId: r.marketId, verifiedLevel: 0, verified: false, user: c.feed,
       status: m.statusName.toLowerCase(), markPrice: m.markPrice, tradeFeeBps: m.tradeFeeBps,
-      protocolBps: r.protocolBps, bufferBps: r.bufferBps, lpBps: r.lpBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps - r.lpBps,
+      protocolBps: r.protocolBps, bufferBps: r.bufferBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps,
       oracleClass: r.oracleClass, feedLabel: `${userLabel(c.feed.displaySymbol, c.feed.mint, c.feed.flags)} price feed`, launchSlot: r.launchSlot, oracleCfg: r.adapterCfg,
     });
   }
