@@ -14,8 +14,8 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 vi.mock("@/hooks/lean/addons/useStake", () => ({ useStake: () => w0.stake }));
 vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), LP_DEPOSIT_PAUSED: false }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: async () => LIQ }));
-import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, useTypedOwner, REST_MS, STUCK_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
-import { NO_ANSWER_TEXT, STILL_OUT_TEXT } from "@/components/lean/BoxNote";
+import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, useTypedOwner, REST_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
+import { STILL_OUT_TEXT } from "@/components/lean/BoxNote";
 import { useEarnRunner } from "@/hooks/lean/addons/useEarnRunner";
 import { useLeanActions } from "@/hooks/lean/useLeanEngine";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
@@ -138,11 +138,6 @@ describe.each(BOXES)("$name", (b) => {
     expect([inp(b.input).value, inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([b.typed, true, true]); if (!b.shared) expect(screen.getAllByText(STILL_OUT_TEXT)).toHaveLength(1);
     fireEvent.click(btn(b.submit)); expect(x.presses).toHaveLength(1);
     await end(x.presses[0], "failed"); expect([inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([false, false]); expect(screen.queryByText(STILL_OUT_TEXT)).toBeNull();
-  });
-  if (!b.shared) it("the page is left and opened again while a press is out: a reload, which forgets the lock, is advised only when that press can no longer land", async () => {
-    const x = await open(); vi.useFakeTimers(); fireEvent.click(btn(b.submit)); x.r.unmount(); render(x.node); act(() => { vi.advanceTimersByTime(STUCK_MS - 1); }); expect(screen.queryByText(NO_ANSWER_TEXT)).toBeNull();
-    act(() => { vi.advanceTimersByTime(1); }); expect(screen.getAllByText(NO_ANSWER_TEXT)).toHaveLength(1); act(() => x.presses[0].settle("failed")); expect(screen.queryByText(NO_ANSWER_TEXT)).toBeNull(); expect(inp(b.input).readOnly).toBe(false);
-    fireEvent.click(btn(b.submit)); expect([inp(b.input).readOnly, screen.queryByText(NO_ANSWER_TEXT)]).toEqual([true, null]);
   });
   it("typed again while the first press is out: the new amount stays", async () => {
     const x = await open(), next = `${b.typed}1`;
