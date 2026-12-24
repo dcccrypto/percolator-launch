@@ -1,8 +1,7 @@
 /** the entry price is shown only when the fills prove it; the after-order liquidation price is the SDK's own */
 import { describe, expect, it } from "vitest";
 import { liquidationPrice } from "@percolator/lean";
-import { FILLS_LIMIT, averageEntry, netOf, sinceEntry, type Fill } from "@/lib/engine/entry";
-import { FillGate, indexerComplete } from "@/hooks/lean/useEntryPrices";
+import { FILLS_LIMIT, averageEntry, sinceEntry, type Fill } from "@/lib/engine/entry";
 import { afterOrder } from "@/lib/engine/after-order";
 import { E6, MB, account, legSpec, market } from "./helpers/hedged";
 
@@ -37,6 +36,7 @@ describe("averageEntry", () => {
     expect(at(fills([1, 100, s], [-1, 110, s], [1, 120, s]), 1)).toBeNull();
     expect(at(fills([1, 100, s], [1, 120, s]), 2)).toBe(110); // the same side: any order gives the same average
     expect(at(fills([1, 100, s], [-1, 110, s], [2, 90, { created_at: "2026-12-24T02:00:00Z" }]), 2)).toBe(90);
+    expect(at(fills([1, 100], [-1, 110, s], [-1, 120, s]), -1)).toBeNull(); // which of the two closed the long, and which opened the short?
   });
   it("profit since entry, both sides", () => {
     expect(sinceEntry(2n * U, 100n * U, 110n * U)).toEqual({ pnl: 20n * U, bps: 1000n });
@@ -81,24 +81,5 @@ describe("afterOrder", () => {
     const m = market(1n, 100n * E6, { mmBps: 500n, imBps: 1000n }), min = { ...m, minMm: 20n * U };
     const sdk = liquidationPrice(account(40n * U, [{ ...legSpec("MB"), side: 1, rawBasis: U, mm: 20n * U, im: 20n * U }]), new Map([[MB.toBase58(), min]]), 1_001n, MB)!;
     expect(Math.abs(Number(afterOrder({ ...o, held: 0n, buys: true, qty: U, minMm: 20n * U }).liq) / Number(sdk) - 1)).toBeLessThan(0.0005);
-  });
-});
-
-describe("FillGate: fills that add up may still be old", () => {
-  const see = (g: FillGate, held: bigint, f: Fill[] | null) => g.caughtUp("w:m", held, f ? f.length : null, f ? netOf(f, M) : null);
-  const one = fills([1, 100]), all = fills([1, 100], [-1, 150], [1, 200]);
-  it("close and open the same size again: a dash until both fills are there", () => {
-    const g = new FillGate(); expect(see(g, U, one)).toBe(true);
-    g.flat("w", new Set()); expect(see(g, U, one)).toBe(false); expect(see(g, U, fills([1, 100], [-1, 150]))).toBe(false);
-    expect(see(g, U, all)).toBe(true); expect(see(g, U, all)).toBe(true);
-  });
-  it("a fill that arrives before the chain's answer does not lock the price away", () => {
-    const g = new FillGate(), two = fills([1, 100], [1, 120]); see(g, U, one); expect(see(g, U, two)).toBe(false); expect(see(g, 2n * U, two)).toBe(true);
-  });
-  it("another wallet's positions are not touched", () => { const g = new FillGate(); see(g, U, one); g.flat("x", new Set()); expect(see(g, U, one)).toBe(true); });
-  it("an indexer that is behind, skipped something or stopped is not trusted", () => {
-    const h = { status: "ok", behind: false, skippedSignatures: 0, lastPassAgeSec: 43 };
-    expect(indexerComplete(h)).toBe(true);
-    for (const bad of [undefined, null, {}, { ...h, status: "degraded" }, { ...h, behind: true }, { ...h, skippedSignatures: 1 }, { ...h, lastPassAgeSec: 900 }]) expect(indexerComplete(bad)).toBe(false);
   });
 });

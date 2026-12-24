@@ -21,7 +21,7 @@ import type { EnginePosition } from "@/lib/engine/types";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
 import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, LIQ_PRICE_HEADER, LIQ_PRICE_HINT, POSITION_HEALTH_HEADER, POSITION_HEALTH_HINT, healthFigures, hiddenRiskText, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
-import { useLeanAccount, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
+import { useLeanApp, useLeanAccount, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { sinceEntry } from "@/lib/engine/entry";
@@ -192,9 +192,7 @@ export interface PositionRow { key: string; item: MarketItem | null; name: strin
 export function usePositions(): { rows: PositionRow[] | undefined; markets: ReturnType<typeof useOrderedMarkets>; account: ReturnType<typeof useLeanAccount> } {
   const markets = useOrderedMarkets();
   const account = useLeanAccount();
-  const legs = account.account === undefined ? undefined : account.account?.positions;
-  const open = useMemo(() => (account.account === undefined ? undefined : new Map((legs ?? []).flatMap((l) => (l.marketAddress ? [[l.marketAddress, l.side === "long" ? l.size : -l.size] as const] : [])))), [account.account, legs]);
-  const entryPrice = useEntryPrices(account.wallet?.toBase58() ?? null, open);
+  const entryPrice = useEntryPrices(useLeanApp().connection, account.wallet?.toBase58() ?? null, account.account);
   const rows = useMemo(() => {
     if (!markets.items || account.account === undefined) return undefined;
     const legs = account.account?.positions ?? [];

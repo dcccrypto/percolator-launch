@@ -11,12 +11,11 @@ const item = (o: Partial<MarketItem> = {}): MarketItem => ({
   address: addr, label: "BTC", asset: "BTC", markPrice: 110n * U, status: 0, riskCfg: PublicKey.default, relayCfg: null, limits: null, position: { side: "long", notional: 220n * U }, nowSlot: 1n,
   funding: { kind: "none", rule: "" }, limitsInput: { ...fixtureLimits, market: { ...fixtureLimits.market, markPrice: 110n * U } }, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, ...o,
 } as MarketItem);
-const st = vi.hoisted(() => ({ items: [] as unknown[], fills: undefined as unknown, asked: [] as unknown[], leg: {} as Record<string, unknown>, health: {} as object, me: { wallet: null as unknown }, stats: {} as Record<string, number>, volume: {} as Record<string, number | null> }));
+const st = vi.hoisted(() => ({ items: [] as unknown[], entry: null as bigint | null, leg: {} as Record<string, unknown>, me: { wallet: null as unknown }, stats: {} as Record<string, number>, volume: {} as Record<string, number | null> }));
 const legOf = (o = {}) => ({ marketId: "BTC", symbol: "BTC", side: "long", size: 2n * U, rawSize: 2n * U, notional: 220n * U, unsettledPnl: 1n * U, bookedPnl: 0n, pnl: 1n * U, maintenanceMargin: 11n * U, marketAddress: addr.toBase58(), ...o });
 vi.mock("next/link", () => ({ default: ({ children, ...p }: { children: React.ReactNode; href: string }) => <a {...p}>{children}</a> }));
-vi.mock("@/hooks/lean/useLeanIndexer", () => ({ useIndexerEvents: () => ({ rows: [], error: null, enabled: true }), useIndexerTrades: (f: unknown) => { st.asked.push(f); return { rows: st.fills, error: null, enabled: true }; } }));
-vi.mock("swr", () => ({ default: (k: string | null) => ({ data: k?.endsWith("/health") ? st.health : undefined }) }));
-vi.mock("@/lib/engine/indexer-url", () => ({ indexerUrl: () => "https://idx.test" }));
+vi.mock("@/hooks/lean/useEntryPrices", () => ({ useEntryPrices: () => () => st.entry }));
+vi.mock("@/hooks/lean/useLeanIndexer", () => ({ useIndexerEvents: () => ({ rows: [], error: null, enabled: true }), useIndexerTrades: () => ({ rows: [], error: null, enabled: true }) }));
 vi.mock("@/hooks/lean/useIndexStats", () => ({ markUsd: (it: { markPrice: bigint }) => Number(it.markPrice) / 1e6, useIndexStats: () => ({ forMarket: (it: MarketItem) => (it.label in st.stats ? { change24h: st.stats[it.label] } : null), volumeOf: (it: MarketItem) => st.volume[it.label] ?? null }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: {}, error: null }), useLeanAppFaucet: () => ({ enabled: false }),
@@ -29,42 +28,31 @@ import { AfterOrderLines } from "@/components/lean/app/trade/AfterOrderLines";
 import { AccountStats } from "@/components/lean/app/pages/LeanPortfolioParts";
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
 
-const fill = (price: number, size = 2) => ({ slab_address: addr.toBase58(), side: "long", size: String(size * 1e6), price, leg_index: 0, kind: "trade", is_liquidation: false });
 const text = (id: string) => screen.getByTestId(id).textContent;
-const OK = { status: "ok", behind: false, skippedSignatures: 0, lastPassAgeSec: 5 };
-/** a new wallet each time: the gate remembers what a wallet held */
-const setup = (o: { fills?: { trader?: string }[]; leg?: object } = {}) => { const w = Keypair.generate().publicKey; st.me.wallet = w; st.health = OK; o.fills = o.fills?.map((f) => ({ trader: w.toBase58(), ...f })); st.items = [item()]; st.leg = legOf(o.leg); st.fills = o.fills; };
-afterEach(() => { cleanup(); st.stats = {}; st.volume = {}; st.asked = []; });
+const setup = (o: { entry?: number; leg?: object } = {}) => { st.me.wallet = Keypair.generate().publicKey; st.items = [item()]; st.leg = legOf(o.leg); st.entry = o.entry ? BigInt(o.entry) * U : null; };
+afterEach(() => { cleanup(); st.stats = {}; st.volume = {}; });
 
 describe("position row", () => {
   it("entry, mark and profit since entry, not the part the chain has not settled yet", () => {
-    setup({ fills: [fill(100)] }); render(<><PositionsTable /><AccountStats /></>);
+    setup({ entry: 100 }); render(<><PositionsTable /><AccountStats /></>);
     expect(text("lean-position-entry")).toBe("$100.00from trades"); expect(text("lean-position-mark")).toBe("$110.00");
     expect(text("lean-position-pnl")).toBe("$20.00+10.00%");
     expect(text("lean-summary-pnl")).toBe("$20.00"); expect(screen.getByText("Unrealised PnL")).toBeTruthy();
   });
-  it("fills that do not add up: no entry, and the chain's figure under its own name", () => {
-    setup({ fills: [fill(100, 1)] }); render(<><PositionsTable /><AccountStats /></>);
+  it("no proven entry: a dash, and the chain's figure under its own name", () => {
+    setup(); render(<><PositionsTable /><AccountStats /></>);
     expect(text("lean-position-entry")).toBe("–"); expect(text("lean-position-pnl")).toBe("$1.00unsettled");
     expect(text("lean-summary-pnl")).toBe("$1.00"); expect(screen.getByText("Unsettled PnL")).toBeTruthy();
   });
   it("a loss below a cent is zero, never -$0.00", () => {
-    setup({ fills: undefined, leg: { pnl: -3_000n } }); render(<PositionsTable />);
+    setup({ leg: { pnl: -3_000n } }); render(<PositionsTable />);
     expect(text("lean-position-pnl")).toBe("$0.00unsettled");
-  });
-  it("another wallet's cached fills, or an indexer that is behind: no entry", () => {
-    setup({ fills: [{ ...fill(100), trader: Keypair.generate().publicKey.toBase58() }] }); render(<PositionsTable />); expect(text("lean-position-entry")).toBe("–"); cleanup();
-    setup({ fills: [fill(100)] }); st.health = { ...OK, behind: true }; render(<PositionsTable />); expect(text("lean-position-entry")).toBe("–");
-  });
-  it("without a position nobody asks for the fills", () => {
-    setup(); st.items = [item({ position: null })]; st.leg = {}; render(<PositionsTable />);
-    expect(st.asked.length).toBeGreaterThan(0); expect(st.asked.every((f) => (f as { trader: unknown }).trader === null)).toBe(true);
   });
 });
 
 describe("phone position strip", () => {
   it("side, size and profit; a press opens the Positions tab and goes to it", () => {
-    setup({ fills: [fill(100)] }); const go = vi.fn(), tab = vi.fn(); Element.prototype.scrollIntoView = go;
+    setup({ entry: 100 }); const go = vi.fn(), tab = vi.fn(); Element.prototype.scrollIntoView = go;
     render(<><button id="lean-tab-positions" onClick={tab} /><div id="lean-dock" /><PositionStrip market={addr.toBase58()} /></>);
     const s = screen.getByTestId("lean-position-strip"); expect(s.textContent).toBe("long2 BTC$20.00›"); expect(s.getAttribute("aria-label")).toBe("Your position: long 2 BTC, $20.00 since entry. Show it");
     fireEvent.click(s); expect(tab).toHaveBeenCalledOnce(); expect(go).toHaveBeenCalledOnce();
