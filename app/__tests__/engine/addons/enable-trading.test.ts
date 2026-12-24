@@ -173,6 +173,7 @@ describe("the plans (SDK builders) fit one transaction each", () => {
 
 // ---------------------------------------------------------------- the flow resumes from chain state
 describe("openTradingFlow is chain-driven", () => {
+  type Send = { plan: { label: string; instructions: TransactionInstruction[] }; wallet: { signTransaction: (t: unknown) => Promise<unknown> } };
   type Read = { stage: string; lpAuth?: PublicKey; market?: typeof M; walletBalance?: bigint };
   /** `reads` is what each chain read returns, in order (the last one repeats); `sent` records each send's plan */
   const harness = (reads: Read[]) => {
@@ -180,8 +181,8 @@ describe("openTradingFlow is chain-driven", () => {
     let n = 0;
     const read = vi.fn(async () => { const r = reads[Math.min(n++, reads.length - 1)]; return { stage: r.stage, cfg: r.stage === "no-risk" ? null : { lpAuth: r.lpAuth ?? creator, lpPortfolio }, cfgAddress: null, market: r.market ?? M, lpEquity: 0n, lpAuth: null, walletBalance: r.walletBalance ?? 5000n * U }; });
     const sent: { label: string; instructions: TransactionInstruction[] }[] = [];
-    const sender = vi.fn(async ({ plan }: { plan: { label: string; instructions: TransactionInstruction[] } }) => { sent.push(plan); return `sig${sent.length}`; });
-    const d = { ctx: mkCtx(), wallet: { publicKey: creator }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
+    const sender = vi.fn(async ({ plan, wallet }: Send) => { await wallet.signTransaction({}); sent.push(plan); return `sig${sent.length}`; });
+    const d = { ctx: mkCtx(), wallet: { publicKey: creator, signTransaction: async (t: unknown) => t }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
     const run = (o: Partial<Parameters<typeof openTradingFlow>[1]> = {}, r: unknown = read) => openTradingFlow(d, { market: P.market, creator, lpAmount: 1000n * U, ...o }, { read: r as never });
     /** the market's launch record on chain, with this `verified` byte; null = the node does not have it */
     const record = (verified: number | null) => { (d.ctx.conn as unknown as Record<string, unknown>).getAccountInfo = async () => { if (verified === null) return null; const b = Buffer.alloc(companions.launcher.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); b[5] = verified; return { data: b }; }; };
@@ -284,19 +285,21 @@ describe("openTradingFlow is chain-driven", () => {
       await expect(h.run({ refill: true })).rejects.toThrow(/last deposit is not confirmed yet, so nothing more was sent/);
       expect(h.sent).toHaveLength(1);
       vi.setSystemTime(Date.now() + REFILL_HOLD_MS);
-      h.sender.mockRejectedValueOnce(new Error("User rejected the request."));
+      h.sender.mockImplementationOnce(async (a: Send) => { await a.wallet.signTransaction({}); throw new Error("User rejected the request."); });
       await expect(h.run({ refill: true })).rejects.toThrow(/rejected/);
-      h.sender.mockRejectedValueOnce(new Error("Confirmation timeout (90s) — tx may still land."));
+      h.sender.mockRejectedValueOnce(new Error("429 Too Many Requests")); // before the wallet was asked: nothing was sent, nothing is held
+      await expect(h.run({ refill: true })).rejects.toThrow(/429/);
+      h.sender.mockImplementationOnce(async (a: Send) => { await a.wallet.signTransaction({}); throw new Error("Confirmation timeout (90s) — tx may still land."); });
       await expect(h.run({ refill: true })).rejects.toThrow(/may still land/);
       await expect(h.run({ refill: true })).rejects.toThrow(/not confirmed yet/);
       vi.setSystemTime(Date.now() + REFILL_HOLD_MS); // leave nothing behind for the next test
     } finally { vi.useRealTimers(); }
   });
   it("a market whose price step has not landed is not opened: no money goes into a market without a price", async () => {
-    for (const verified of [0, null]) {
+    for (const [verified, why] of [[0, /has no price yet, so nothing was sent. Press Finish launch/], [null, /has not shown this market yet, so nothing was sent/]] as const) {
       const h = harness([{ stage: "no-risk" }, { stage: "ready" }]);
       h.record(verified);
-      await expect(h.run({ record: k() })).rejects.toThrow(/has no price yet, so nothing was sent. Press Finish launch/);
+      await expect(h.run({ record: k() })).rejects.toThrow(why);
       expect(h.sender).not.toHaveBeenCalled();
     }
   });

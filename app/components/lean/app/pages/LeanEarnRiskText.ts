@@ -19,7 +19,7 @@ export const RISK_SECTIONS: { title: string; items: string[] }[] = [
     "Anyone can create a market. A market is only as good as the money behind it, and a bad one can take all the free money of the people who trade in it.",
     "The creator's liquidity is on the other side of every trade. It earns the spread and loses when traders win.",
     "The creator cannot take the liquidity back while anyone has an open position there. There is no time limit.",
-    "A market's rules never change after launch.",
+    "A market's margins and fees never change after launch. Its creator can move the leverage limit inside those margins.",
   ] },
   { title: "Earn", items: [
     "A market buffer pays what losing traders cannot. The creator's share goes first, then yours. You can lose all of it.",

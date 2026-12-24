@@ -205,10 +205,11 @@ export const REFILL_PENDING = "Your last deposit is not confirmed yet, so nothin
 const refills = new Map<string, number>();
 export const OPENED_BEFORE = "This market was opened before and has no liquidity now. Nothing was sent. You can add liquidity on My markets.";
 export const NO_PRICE_YET = "This market has no price yet, so nothing was sent. Press Finish launch on the Create page first.";
+export const MARKET_NOT_SHOWN = "The network has not shown this market yet, so nothing was sent. Try again in a moment.";
 /** a launched market whose second step (price feed, first price, activation) has not landed */
 async function withoutPrice(ctx: AddonsContext, record: PublicKey): Promise<boolean> {
   const info = await ctx.conn.getAccountInfo(record, "confirmed");
-  if (!info) return true;
+  if (!info) throw new Error(MARKET_NOT_SHOWN);
   try { return companions.launcher.parseMarketRecord(Buffer.from(info.data)).verified === 0; } catch { return false; } // not a record this app can read: the program decides
 }
 
@@ -234,8 +235,10 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
   // a plain deposit can land again and again: until the chain shows the last one, or it can no longer land, this page sends no other
   const key = a.market.toBase58(), now = Date.now();
   if (now - (refills.get(key) ?? -Infinity) < REFILL_HOLD_MS) throw new Error(REFILL_PENDING);
-  refills.set(key, now);
-  const { signature } = await runPlan(d, "Adding your liquidity…", plan).catch((e) => {
+  // the hold starts when the wallet signs: whatever failed before that sent nothing
+  const w = d.wallet, held = <T,>(f: ((tx: Transaction) => Promise<T>) | undefined) => f && (async (tx: Transaction) => { refills.set(key, Date.now()); return f.call(w, tx); });
+  const wallet = { ...w, publicKey: w.publicKey, signTransaction: held(w.signTransaction), signAndSendTransaction: held(w.signAndSendTransaction) };
+  const { signature } = await runPlan({ ...d, wallet }, "Adding your liquidity…", plan).catch((e) => {
     if (e instanceof EngineRefusal || /reject|declin|denied|cancel/i.test(e instanceof Error ? e.message : String(e))) refills.delete(key); // nothing went in
     return plainSetupRefusal("other")(e);
   });

@@ -18,6 +18,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 const { launcher: L, feedRelay: F } = companions;
 const k = () => Keypair.generate().publicKey;
 const creator = k(); holder.me = creator;
+let creatorNow = creator;
 const feedKey = k();
 const inputs: LaunchInputs = { feed: { label: "BTC", symbol: "BTC", feed: feedKey, feedType: 1, feedId: Buffer.alloc(32, 7), shard: 0 }, feedPrice: 100_000_000n, ...DEFAULT_LAUNCH };
 const open = { lpAmount: 1_000_000_000n };
@@ -39,7 +40,7 @@ const ctx = { conn, lean: { isTransientError: () => false, explainError: (e: unk
 
 const MAY_LAND = "Confirmation timeout (90s) — tx may still land. Check explorer: abc";
 /** put the record of the step-1 transaction on chain */
-const land = (record: PublicKey, market: PublicKey) => { const b = Buffer.alloc(L.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); market.toBuffer().copy(b, 40); creator.toBuffer().copy(b, 72); records.set(record.toBase58(), b); };
+const land = (record: PublicKey, market: PublicKey) => { const b = Buffer.alloc(L.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); market.toBuffer().copy(b, 40); creatorNow.toBuffer().copy(b, 72); records.set(record.toBase58(), b); };
 let next: (string | null)[] = [], last: [PublicKey, PublicKey] | null = null;
 holder.send = async (a) => {
   const step = (a.instructions as TransactionInstruction[]).length === 3 ? 1 : 2, keys = (a.signers as Signer[]).map((s) => s.publicKey);
@@ -201,6 +202,31 @@ describe("a launch belongs to the wallet that made it", () => {
     await launch(h);
     expect(h.result.current.opened).toBe(last![1].toBase58());
     expect(h.result.current.pending?.record.publicKey.toBase58()).toBe(first);
+  });
+  it("a launch declined before anything was sent is not offered later, neither after a successful one nor after a reload", async () => {
+    next = ["User rejected the request."];
+    const h = await mount();
+    await launch(h);
+    expect([h.result.current.pending, sends.length]).toEqual([null, 1]);
+    await launch(h);
+    expect([h.result.current.opened, h.result.current.pending]).toEqual([last![1].toBase58(), null]);
+    h.unmount();
+    expect((await mount()).result.current.pending).toBeNull();
+  });
+  it("a launch that ends after a wallet switch leaves the new wallet's own stopped launch on offer", async () => {
+    const other = k(); holder.me = other; next = [null, "User rejected the request."];
+    const h = await mount();
+    creatorNow = other; await launch(h); creatorNow = creator;
+    const theirs = h.result.current.pending!.record.publicKey.toBase58();
+    await as(h, creator);
+    const real = holder.send; let go = () => {};
+    holder.send = async (a) => { await new Promise<void>((r) => { go = r; }); return real(a); };
+    let run!: Promise<unknown>;
+    act(() => { run = h.result.current.launch(inputs, open); });
+    await tick(100); holder.send = real; await as(h, other);
+    await act(async () => { go(); await vi.advanceTimersByTimeAsync(5_000); await run; });
+    expect(h.result.current.pending?.record.publicKey.toBase58()).toBe(theirs);
+    expect(h.result.current.opened).toBeNull();
   });
   it("a USDC balance that could not be read is not called 0: nothing is sent and the text says the network is the problem", async () => {
     holder.usdcRead = new Error("429 Too Many Requests");

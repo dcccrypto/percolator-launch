@@ -46,7 +46,7 @@ const PROOF_POINTS = [
 /** the Lean engine: every line is true for its programs (no seeded insurance, no admin key on a market, three feeds) */
 const LEAN_PROOF_POINTS = [
   { index: "01", title: "Each market pays for itself", body: "A market pays only from its own money. If its losing side cannot pay, winners there may get only part of their gain." },
-  { index: "02", title: "Rules fixed at launch", body: "Leverage, margins and fees of a market cannot be changed after launch, not even by its creator." },
+  { index: "02", title: "Margins and fees fixed at launch", body: "Nobody can change a market's margins or fees after launch. Its creator can only move the leverage limit inside those margins." },
   { index: "03", title: "Launch a market yourself", body: "Open your own leveraged market on BTC, SOL or ETH. No listing committee, no gatekeeper." },
   PROOF_POINTS[3],
 ];

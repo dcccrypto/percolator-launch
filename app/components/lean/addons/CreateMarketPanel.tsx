@@ -236,7 +236,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
             <summary className="cursor-pointer select-none text-[var(--text-secondary)] hover:text-[var(--text)]">Good to know</summary>
             <ul className="mt-2 list-disc space-y-1.5 pl-4">
               <li>Your liquidity backs every trade: it earns fees and it can lose.</li>
-              <li>Leverage, fees and rules cannot be changed after launch.</li>
+              <li>Margins and fees cannot be changed after launch.</li>
               <li>You cannot pause or halt this market. Only the protocol can halt its price.</li>
               <li>A new market has no loss buffer. If a trader ends up owing more than they have, the market closes and everyone is settled.</li>
               <li>Longs and shorts pay each other a small funding rate.</li>
@@ -261,7 +261,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
           {/* an unfinished launch comes first: a second market is not what the next press should make */}
           {L.pending && <Button data-testid="launcher-resume" size="lg" fullWidth variant="primary" disabled={L.busy} onClick={() => void L.resume(open)}>Finish launch</Button>}
           <Button data-testid="launcher-submit" size={L.pending ? "sm" : "lg"} fullWidth variant={L.pending ? "secondary" : "primary"} className={wallet.publicKey ? "" : "hidden!"} disabled={!ready} loading={L.busy} onClick={() => void L.launch(inputs as LaunchInputs, open)}>{L.pending ? "Launch a different market instead" : "Launch market"}</Button>
-          {!L.busy && L.error && <p data-testid="launcher-error" role="alert" className="text-[12px] text-[var(--short)]">{L.error}{L.pending && !L.unsettled ? ` The market exists but has no price yet: press Finish launch.` : ""}</p>}
+          {!L.busy && L.error && <p data-testid="launcher-error" role="alert" className="text-[12px] text-[var(--short)]">{L.error}</p>}
           {!L.busy && L.unsettled && <p data-testid="launcher-unsettled" role="alert" className="text-[12px] text-[var(--warning)]">It is not known yet whether your last launch reached the network. Press Finish launch, or wait a minute.</p>}
           {!L.busy && L.note && <p data-testid="launcher-note" role="status" className="text-[12px] text-[var(--text-secondary)]">{L.note}</p>}
         </section>
