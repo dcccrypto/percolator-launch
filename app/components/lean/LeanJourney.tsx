@@ -22,7 +22,8 @@ import { pointerState, POINTER_TEXT } from "@/lib/engine/addons/views/market-ord
 import { LeanHistory } from "@/components/lean/HistoryPanel";
 import { isMarketPaused, PAUSED_HINT, PAUSED_LABEL } from "@/lib/engine/market-paused";
 import { vaultDepositBlocked, VAULT_DEPOSIT_QUEUED } from "@/lib/engine/core-rules";
-import { UNCLEAR_TEXT, useChoice, useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { useChoice, useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { BoxNote } from "@/components/lean/BoxNote";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -127,7 +128,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
                 Withdraw
               </button>
               <button data-testid="lean-close-account" className={btn} disabled={busy || !data.account || data.account.capital > 0n || data.account.positions.length > 0} onClick={() => act.closeAccount()}>Close account</button>
-              {wdBox.waiting && <p data-testid="lean-withdraw-wait" role="status" className="mt-2 text-[12px] text-[var(--warning)]">{UNCLEAR_TEXT}</p>}
+              <BoxNote boxes={[depBox, wdBox, sizeBox, lpBox]} busy={busy} testid="lean-withdraw-wait" />
             </div>
           </section>
 

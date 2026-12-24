@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { Keypair } from "@solana/web3.js";
-import { rcTradeFlow } from "@/lib/engine/addons/views/rc";
+import { NOTHING_TO_REDUCE, rcTradeFlow } from "@/lib/engine/addons/views/rc";
 import type { LimitsInput } from "@/lib/engine/addons/views/limits";
 import { fixtureLimits } from "./limits-fixture";
 
@@ -59,8 +59,10 @@ describe("rcTradeFlow: an order that opens any part is not reduce-only", () => {
       expect(sent[0].reduceOnly).toBeFalsy();
     }
   });
-  it("a caller's own reduceOnly is kept on an opening order", async () => {
-    const sent = await run(at(0n), { buys: true, qty: 2n * U, reduceOnly: true });
-    expect(sent[0].reduceOnly).toBe(true);
+  it("a caller's own reduceOnly is kept when the order is larger than the position, and goes without a limit", async () => {
+    expect(await run(at(5n * U), { buys: false, qty: 8n * U, reduceOnly: true })).toEqual([{ reduceOnly: true, limitPx: undefined }]);
+  });
+  it("reduceOnly with nothing to reduce (flat, or the same side): refused before the wallet is asked", async () => {
+    for (const held of [0n, 5n * U]) await expect(run(at(held), { buys: true, qty: 2n * U, reduceOnly: true })).rejects.toThrow(NOTHING_TO_REDUCE);
   });
 });

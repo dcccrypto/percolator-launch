@@ -16,6 +16,7 @@ import { CANCEL_LATER, OWN_FIRST, ownFirst } from "@/lib/engine/addons/earn/tran
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { Fold, useFoldMemory, type FoldMemory } from "./Fold";
 import { useChoice, useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { BoxNote } from "@/components/lean/BoxNote";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -126,6 +127,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean; onl
           <label className="text-[12px]">Withdraw (shares)<input data-testid={`earn-exit-shares-${a}`} className={input} inputMode="decimal" placeholder="Number of shares" value={shares} readOnly={sharesBox.locked} onChange={(e) => sharesBox.type(e.target.value)} /></label>
           <button data-testid={`earn-exit-${a}`} className={btn} disabled={sharesBox.resting || !connected || busy || !v.exits.open || !want || want <= 0n || tooMany !== null} onClick={() => want && void s.requestExit(v, cls, want, sharesBox.sending())}>Request withdrawal</button>
         </div>
+        <BoxNote boxes={[depBox, sharesBox]} busy={busy} testid={`earn-wait-box-${a}`} />
         {tooMany && <p data-testid={`earn-exit-refusal-${a}`} className="text-[12px]">{tooMany}</p>}
         {!v.exits.open && <p data-testid={`earn-exits-reason-${a}`} className="text-[12px]">{v.exits.reason}</p>}
       </div>

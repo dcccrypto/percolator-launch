@@ -26,7 +26,8 @@ import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/l
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { Change } from "./trade/Change";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
-import { UNCLEAR_TEXT, useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { BoxNote } from "@/components/lean/BoxNote";
 
 /* ------------------------------------------------------------------ markets */
 
@@ -162,7 +163,7 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
             onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined, wdBox.sending())}>{wd.trim() ? "Withdraw" : "Withdraw all"}</Button>
         </div>
       </div>
-      {wdBox.waiting && <p data-testid="lean-withdraw-wait" role="status" className="mt-2 text-[12px] text-[var(--warning)]">{UNCLEAR_TEXT}</p>}
+      <BoxNote boxes={[depBox, wdBox]} busy={busy} testid="lean-withdraw-wait" />
       <div className="mt-3"><ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-status" /></div>
     </Panel>
   );

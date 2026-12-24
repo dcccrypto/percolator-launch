@@ -15,6 +15,7 @@ vi.mock("@/hooks/lean/addons/useStake", () => ({ useStake: () => w0.stake }));
 vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), LP_DEPOSIT_PAUSED: false }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: async () => LIQ }));
 import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, useTypedWallet, REST_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
+import { NO_ANSWER_TEXT } from "@/components/lean/BoxNote";
 import { useEarnRunner } from "@/hooks/lean/addons/useEarnRunner";
 import { useLeanActions } from "@/hooks/lean/useLeanEngine";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
@@ -38,7 +39,7 @@ beforeEach(() => { w0.me = me; });
 afterEach(() => { cleanup(); __forgetTypedForTest(); vi.useRealTimers(); });
 
 type Press = { amount: bigint | undefined; settle: Settle; /** the argument before the amount: the share class of an earn vault */ before?: unknown };
-type Box = { name: string; input: string; submit: string; typed: string; sends: bigint; /** what the box shows when nothing is typed */ start?: string; /** an empty box does something: withdraw all, mint without funds */ emptyActs?: boolean; ui: () => Promise<{ node: React.ReactElement; presses: Press[] }> };
+type Box = { name: string; input: string; submit: string; typed: string; sends: bigint; /** what the box shows when nothing is typed */ start?: string; /** an empty box does something: withdraw all, mint without funds */ emptyActs?: boolean; /** its action runs in the app's shared provider, which shows it on every page */ shared?: boolean; ui: () => Promise<{ node: React.ReactElement; presses: Press[] }> };
 const spy = () => { const presses: Press[] = []; return { presses, act: (at: number) => async (...a: unknown[]) => { presses.push({ amount: a[at] as bigint | undefined, settle: a[at + 1] as Settle, before: a[at - 1] }); } }; };
 
 const E = earnWorld({}), earn = E.cfg.toBase58();
@@ -89,9 +90,9 @@ const BOXES: Box[] = [
   { name: "position NFT: add funds", input: `nft-add-amount-${nft}`, submit: `nft-add-${nft}`, typed: "3", sends: 3n * U, ui: nftUi("deposit") },
   { name: "position NFT: withdraw (blank = all)", input: `nft-withdraw-amount-${nft}`, submit: `nft-withdraw-${nft}`, typed: "3", sends: 3n * U, emptyActs: true, ui: nftUi("withdraw") },
   { name: "position NFT: mint (blank = no funds)", input: "nft-mint-amount", submit: "nft-mint", typed: "3", sends: 3n * U, emptyActs: true, ui: nftUi("mint") },
-  ...[0, 1, 2].map((src): Box => ({ name: `creator's liquidity out, account ${src}`, input: `lpw-amount-${src}-${lpw}`, submit: `lpw-submit-${src}-${lpw}`, typed: "10", sends: 10n * U, ui: lpwUi })),
-  { name: "order box of the /lean card (buy)", input: `trade-size-${mk}`, submit: `trade-buy-${mk}`, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
-  { name: "order box of the /lean card (sell)", input: `trade-size-${mk}`, submit: `trade-sell-${mk}`, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
+  ...[0, 1, 2].map((src): Box => ({ name: `creator's liquidity out, account ${src}`, input: `lpw-amount-${src}-${lpw}`, submit: `lpw-submit-${src}-${lpw}`, shared: true, typed: "10", sends: 10n * U, ui: lpwUi })),
+  { name: "order box of the /lean card (buy)", input: `trade-size-${mk}`, submit: `trade-buy-${mk}`, shared: true, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
+  { name: "order box of the /lean card (sell)", input: `trade-size-${mk}`, submit: `trade-sell-${mk}`, shared: true, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
   { name: "liquidity that opens a market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, start: "1000", emptyActs: true, ui: cardUi("new") },
 ];
 const inp = (id: string) => screen.getByTestId(id) as HTMLInputElement, btn = (id: string) => screen.getByTestId(id) as HTMLButtonElement;
@@ -134,9 +135,9 @@ describe.each(BOXES)("$name", (b) => {
     const x = await open(); expect(inp(b.input).readOnly).toBe(false);
     fireEvent.click(btn(b.submit)); expect([inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([true, true]);
     x.r.unmount(); render(x.node); await flush();
-    expect([inp(b.input).value, inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([b.typed, true, true]);
+    expect([inp(b.input).value, inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([b.typed, true, true]); if (!b.shared) expect(screen.getAllByText(NO_ANSWER_TEXT)).toHaveLength(1);
     fireEvent.click(btn(b.submit)); expect(x.presses).toHaveLength(1);
-    await end(x.presses[0], "failed"); expect([inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([false, false]);
+    await end(x.presses[0], "failed"); expect([inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([false, false]); expect(screen.queryByText(NO_ANSWER_TEXT)).toBeNull();
   });
   it("typed again while the first press is out: the new amount stays", async () => {
     const x = await open(), next = `${b.typed}1`;
@@ -145,12 +146,21 @@ describe.each(BOXES)("$name", (b) => {
   });
 });
 
+/** every input element, also one written over several lines; an amount is one with a number keyboard or of the type number */
+const INPUT = /<input\b(?:(?!<input\b)[\s\S])*?\/>/g, isAmount = (x: string) => /inputMode=\{?"(?:decimal|numeric)"|type=\{?"number"/.test(x);
+const follows = (x: string) => /readOnly=\{\w*[bB]ox\.locked\}\s+onChange=\{\(e\) => \w*[bB]ox\.type\(e\.target\.value\)\}/.test(x);
+it("the scan sees an amount box in any spelling", () => {
+  const seen = (x: string) => [...x.matchAll(INPUT)].filter((m) => isAmount(m[0])).map((m) => follows(m[0]));
+  expect(seen('<input data-testid="a"\n  inputMode="decimal"\n  value={v} onChange={(e) => setV(e.target.value)} />')).toEqual([false]); expect(seen('<input type="number" value={v} onChange={(e) => setV(e.target.value)} />')).toEqual([false]);
+  expect(seen('<input type="checkbox" /><input\n inputMode="numeric" value={v} readOnly={aBox.locked}\n onChange={(e) => aBox.type(e.target.value)} />')).toEqual([true]);
+});
 it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx) and follow the rule", () => {
   const root = path.join(process.cwd(), "components/lean"), found: string[] = [], outside: string[] = [];
   const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith(".tsx")) scan(p); } };
-  const scan = (p: string) => { for (const m of fs.readFileSync(p, "utf8").matchAll(/<input\b[^\n]*inputMode=\{?"(?:decimal|numeric)"[^\n]*/g)) {
+  const scan = (p: string) => { for (const m of fs.readFileSync(p, "utf8").matchAll(INPUT)) {
+    if (!isAmount(m[0])) continue;
     const id = /data-testid=(?:"([^"]+)"|\{`([^`$]+))/.exec(m[0]), name = `${path.basename(p, ".tsx")}:${(id?.[1] ?? id?.[2] ?? "?").replace(/-$/, "")}`;
-    (/readOnly=\{\w*[bB]ox\.locked\} onChange=\{\(e\) => \w*[bB]ox\.type\(e\.target\.value\)\}/.test(m[0]) ? found : outside).push(name);
+    (follows(m[0]) ? found : outside).push(name);
   } };
   walk(root);
   expect(found.sort()).toEqual(FOLLOW.sort());
@@ -190,13 +200,31 @@ describe("the choice that goes with an amount (Long or Short, the share class)",
     act(() => b().box.type("5")); let end!: Settle; act(() => { end = b().box.sending(); }); act(() => end("landed")); act(() => b().side[1]("short")); expect(b().box.resting).toBe(true);
     act(() => { vi.advanceTimersByTime(REST_MS); }); expect([b().box.resting, b().side[0]]).toEqual([false, "short"]);
   });
-  it("each wallet has its own boxes: neither amount nor lock goes to the next wallet; the first one finds them again; typed before connecting stays", () => {
+  it("another wallet: what is on screen stays (amount, unit, side), a lock or an unclear answer of the first wallet does not reach it, and the first wallet finds its own box again", () => {
     vi.useFakeTimers(); const h = renderHook(({ w }) => { useTypedWallet(w); return { ...both("A"), wd: useTypedAmount("wd", "", true) }; }, { initialProps: { w: null as string | null } }), b = () => h.result.current;
     act(() => { b().box.type("5"); b().side[1]("short"); }); h.rerender({ w: "one" }); expect([b().box.text, b().side[0]]).toEqual(["5", "short"]);
     act(() => b().wd.type("10")); let end!: Settle; act(() => { end = b().wd.sending(); });
-    h.rerender({ w: null }); expect(b().wd.locked).toBe(true); h.rerender({ w: "two" }); expect([b().box.text, b().side[0], b().wd.text, b().wd.locked]).toEqual([null, "long", null, false]);
+    h.rerender({ w: null }); expect([b().wd.text, b().wd.locked]).toEqual(["10", false]); h.rerender({ w: "one" }); expect([b().wd.text, b().wd.locked]).toEqual(["10", true]); h.rerender({ w: null }); h.rerender({ w: "two" }); expect([b().box.text, b().side[0], b().wd.text, b().wd.locked]).toEqual(["5", "short", "10", false]);
     act(() => b().wd.type("3")); act(() => end("unknown")); expect([b().wd.text, b().wd.locked, b().wd.waiting]).toEqual(["3", false, false]);
     h.rerender({ w: "one" }); expect([b().box.text, b().wd.text, b().wd.waiting]).toEqual(["5", "10", true]); act(() => { vi.advanceTimersByTime(UNCLEAR_MS); }); expect(b().wd.locked).toBe(false);
+  });
+  it("another wallet: a box that an unclear answer emptied starts fresh; one that a person emptied stays empty; an amount the next wallet has there itself is not replaced", () => {
+    const h = renderHook(({ w }) => { useTypedWallet(w); return both("A"); }, { initialProps: { w: "one" as string | null } }), b = () => h.result.current;
+    act(() => { b().box.type("5"); b().side[1]("short"); }); let end!: Settle; act(() => { end = b().box.sending(); }); act(() => end("unknown")); expect(b().box.text).toBe("");
+    h.rerender({ w: "two" }); expect([b().box.text, b().side[0]]).toEqual([null, "short"]); act(() => b().box.type("7")); act(() => b().box.type(""));
+    h.rerender({ w: "three" }); expect(b().box.text).toBe(""); act(() => b().box.type("8")); h.rerender({ w: "two" }); act(() => b().box.type("9")); h.rerender({ w: "three" }); expect(b().box.text).toBe("8");
+  });
+  it("no wallet: what is typed or chosen there goes to the wallet that connects next, never into a box with a press out, and the boxes of the wallet that left stay as they were", () => {
+    const h = renderHook(({ w }) => { useTypedWallet(w); return both("A"); }, { initialProps: { w: "one" as string | null } }), b = () => h.result.current, to = (w: string | null) => h.rerender({ w }), now = () => [b().box.text, b().side[0]];
+    act(() => { b().box.type("5"); b().side[1]("short"); }); to(null); expect(now()).toEqual(["5", "short"]); to("one"); expect(now()).toEqual(["5", "short"]);
+    to("two"); act(() => b().box.type("8")); to(null); to("one"); expect(now()).toEqual(["5", "short"]); // only looked at without a wallet: each wallet keeps its own
+    to(null); act(() => b().side[1]("long")); to("one"); expect(now()).toEqual(["5", "long"]); to(null); act(() => b().box.type("6")); to("one"); expect(now()).toEqual(["6", "long"]);
+    act(() => { b().box.sending(); }); to(null); act(() => b().box.type("7")); to("one"); expect([...now(), b().box.locked]).toEqual(["6", "long", true]); to("two"); expect(now()).toEqual(["8", "short"]);
+  });
+  it("one read without the market (no owner) drops nothing; a real change does", () => {
+    const h = renderHook(({ of }) => both(of), { initialProps: { of: "A" } }); act(() => { h.result.current.side[1]("short"); h.result.current.box.type("100"); });
+    h.rerender({ of: "" }); h.rerender({ of: "A" }); expect([h.result.current.side[0], h.result.current.box.text]).toEqual(["short", "100"]);
+    h.rerender({ of: "B" }); h.rerender({ of: "A" }); expect([h.result.current.side[0], h.result.current.box.text]).toEqual(["long", null]);
   });
   it("no page keeps such a choice in a component", () => {
     const root = path.join(process.cwd(), "components/lean"), bad: string[] = [];
@@ -229,7 +257,7 @@ describe("a send whose first try got no clear answer is never reported as 'busy,
     return f("http://localhost:1", { method: "POST", body: JSON.stringify({ method }) }).then((r) => r.status as number | string, (e: Error) => e.message);
   };
   it.each([[[502, 429, 429], 502], [["drop", 429, 429], "fetch failed"], [[429, 502, 429], 502], [[429, 429, 429], 429], [[502, 200], 200], [[429, 502], 502], [[502, 403], 502], [["drop", 413], "fetch failed"], [[502, "Node is unhealthy"], 502], [["drop", "Blockhash not found"], "fetch failed"],
-    [[502, "This transaction has already been processed"], 200], [[502, "custom program error: 0x1f5"], 200], [[403], 403], [["Node is unhealthy"], 200]] as [(number | string)[], number | string][])("sendTransaction answered %j is reported as %s", async (a, want) => { expect(await call("sendTransaction", a)).toBe(want); });
+    [[502, "This transaction has already been processed"], 200], [[502, "custom program error: 0x1f5"], 502], [["custom program error: 0x1f5"], 200], [[429, "custom program error: 0x1f5"], 200], [[403], 403], [["Node is unhealthy"], 200]] as [(number | string)[], number | string][])("sendTransaction answered %j is reported as %s", async (a, want) => { expect(await call("sendTransaction", a)).toBe(want); });
   it("a read is as before", async () => { expect(await call("getAccountInfo", [502, 429])).toBe(429); });
   it("the words of the market opening are the ones the rule knows", () => { expect(fs.readFileSync(path.join(process.cwd(), "lib/engine/addons/views/enable.ts"), "utf8")).toMatch(/sent,? but the network has not shown it yet/i); });
   it("and the box is told: it may still land", () => { expect(outcomeOf(new Error("Confirmation timeout: tx may still land"))).toBe("unknown"); expect(outcomeOf(new Error("429 Too Many Requests"))).toBe("failed"); });
