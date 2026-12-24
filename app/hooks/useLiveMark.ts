@@ -15,6 +15,23 @@ import { getLiveClient, OFF_STATE, type LiveState } from "@/lib/live/client";
 import { DIFF_BPS, isMajorKey, liveKeyOf } from "@/lib/live/protocol";
 import { getLiveWsUrl } from "@/lib/price-ws-url";
 
+/**
+ * Where the stream is: the build-time value when there is one (no request), else /api/live-config, asked once after the page is up (a Lean page does not block on /api/runtime-config).
+ * "" = none: the page shows the chain's price. A failed ask is repeated in 30 s.
+ */
+let asked: "no" | "yes" | "done" = "no", fetched = "";
+function liveUrl(): string {
+  const direct = getLiveWsUrl();
+  if (direct) return direct;
+  if (asked === "no" && typeof window !== "undefined") {
+    asked = "yes";
+    fetch("/api/live-config", { cache: "no-store" }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((j: { url?: unknown }) => { fetched = typeof j.url === "string" ? j.url : ""; asked = "done"; getLiveClient(liveUrl).poke(); })
+      .catch(() => { setTimeout(() => { asked = "no"; getLiveClient(liveUrl).poke(); }, 30_000); });
+  }
+  return fetched;
+}
+
 export interface LiveMark {
   /** the price to draw */
   shown: number;
@@ -47,15 +64,15 @@ export function describeLive(s: LiveState, chain: number): LiveMark {
 export function useLiveMark(m: { asset?: string | null; mint?: string | null }, chainUsd: number, opts: { tokens?: boolean; active?: boolean } = {}): LiveMark {
   const raw = liveKeyOf(m);
   const key = raw && (opts.active ?? true) && (opts.tokens !== false || isMajorKey(raw)) ? raw : null;
-  const subscribe = useCallback((cb: () => void) => (key ? getLiveClient(getLiveWsUrl).subscribe(key, cb) : () => {}), [key]);
-  const get = useCallback((): LiveState => (key ? getLiveClient(getLiveWsUrl).getSnapshot(key) : OFF_STATE), [key]);
+  const subscribe = useCallback((cb: () => void) => (key ? getLiveClient(liveUrl).subscribe(key, cb) : () => {}), [key]);
+  const get = useCallback((): LiveState => (key ? getLiveClient(liveUrl).getSnapshot(key) : OFF_STATE), [key]);
   const s = useSyncExternalStore(subscribe, get, () => OFF_STATE);
   return useMemo(() => describeLive(s, chainUsd), [s, chainUsd]);
 }
 
 /** imperative feed for the chart: calls `on` with every new snapshot of `key`; returns the unsubscribe. No React state involved. */
 export function watchLive(key: string, on: (s: LiveState) => void): () => void {
-  const c = getLiveClient(getLiveWsUrl);
+  const c = getLiveClient(liveUrl);
   on(c.getSnapshot(key));
   return c.subscribe(key, () => on(c.getSnapshot(key)));
 }

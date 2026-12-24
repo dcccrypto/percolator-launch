@@ -64,6 +64,9 @@ export class LiveClient {
   }
   getSnapshot(key: string): LiveState { return this.keys.get(key)?.snap ?? OFF_STATE; }
 
+  /** the stream's URL became known (or changed): connect if somebody is waiting */
+  poke(): void { this.ensureConnected(); this.recompute(); }
+
   /** visibility changed (the page wires document's event to this) */
   visibility(): void {
     if (this.d.hidden()) { this.sendSub([]); this.scheduleIdleClose(60_000); }
