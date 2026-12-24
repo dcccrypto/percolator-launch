@@ -4,6 +4,7 @@
 import { LEAN_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { formatUnits } from "@/lib/engine/units";
+import { formatMarkPrice } from "@/lib/format";
 import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -88,14 +89,14 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const [pressCount, setPressCount] = useState(0);
   const seq = useRef(0);
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
-  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>, settle?: Settle, done = `${name}: done`): Promise<void> => {
+  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>, settle?: Settle, done: string | ((r: unknown) => string) = `${name}: done`): Promise<void> => {
     if (inflight.current) { settle?.("failed"); return; }
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); settle?.("failed"); return; }
     inflight.current = true; setBusy(name); setActionError(null); setStatus(null); setStatusTx(null);
     try {
       const by = wallet.publicKey.toBase58();
       const r = await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus, stopped: () => presser.current !== by });
-      setStatus(done); setStatusTx((r as { signature?: string } | undefined)?.signature ?? null);
+      setStatus(typeof done === "string" ? done : done(r)); setStatusTx((r as { signature?: string } | undefined)?.signature ?? null);
       settle?.("landed");
     } catch (e) {
       setActionError(friendlyRpcError(e));
@@ -109,7 +110,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     // every order that opens anything shows its price limit first (tradeGate); one pressed without a limit was shown as a reduction, and must never open, whatever became of the position since
     trade: (cfgAddress, buys, qty, limitPx, settle) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, reduceOnly: !limitPx, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) }), settle,
       // an order without a limit only reduces, and the program takes what is left of the position: its size is not known here
-      limitPx ? `${buys ? "Bought" : "Sold"} ${formatUnits(qty, 6, 6)} ${itemOf(swr.data?.items, cfgAddress)?.asset ?? ""}`.trim() : "Position reduced"),
+      (r) => { const px = (r as { limitPx?: bigint } | undefined)?.limitPx; return px ? `${[buys ? "Bought" : "Sold", formatUnits(qty, 6, 6), itemOf(swr.data?.items, cfgAddress)?.asset].filter(Boolean).join(" ")} at ${formatMarkPrice(Number(px) / 1e6)} or better` : "Position reduced"; }),
     enableTrading: (a, settle) => run("enable trading", (d) => openTradingFlow(d, a), settle, "Trading is open"),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a, settle) => {

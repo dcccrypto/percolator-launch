@@ -306,7 +306,7 @@ export const NOTHING_TO_REDUCE = "Your position on this market has changed, so t
  * `relayCfg`: the market's FeedRelay cfg as the market list found it (null = none; omitted = scan). An order that opens or grows a position on a halted relay is
  * refused before anything is signed; the halt read runs alongside the limits read (no extra round trip) and a reduction never waits on it.
  */
-export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean; relayCfg?: PublicKey | null }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string }> {
+export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean; relayCfg?: PublicKey | null }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string; /** the worst price the order could take; none = it only reduced */ limitPx?: bigint }> {
   const owner = d.wallet.publicKey;
   // one batched read of everything the press needs (see readAhead); the flow only needs the account's ADDRESS, the position size comes from the limits read below
   const ahead = await readAhead(d.ctx, a.cfgAddress, owner, [a.relayCfg]);
@@ -348,7 +348,7 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   };
   try {
     const { signature } = await retryReduceOnStale(reducing, send, refresh);
-    return { signature };
+    return { signature, limitPx };
   } catch (e) {
     const plain = e instanceof EngineRefusal ? plainRcRefusal(e.code) : null;
     if (e instanceof EngineRefusal && plain) throw new EngineRefusal(e.code, plain, e.flow, e);
