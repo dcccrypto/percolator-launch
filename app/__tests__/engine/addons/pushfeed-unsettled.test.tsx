@@ -213,6 +213,15 @@ describe("a launch belongs to the wallet that made it", () => {
     h.unmount();
     expect((await mount()).result.current.pending).toBeNull();
   });
+  it("a different launch declined before anything was sent leaves the earlier stopped launch on offer", async () => {
+    next = [null, "User rejected the request.", "User rejected the request."];
+    const h = await mount();
+    await launch(h);
+    const first = h.result.current.pending!.record.publicKey.toBase58();
+    await launch(h);
+    expect(h.result.current.opened).toBeNull();
+    expect(h.result.current.pending?.record.publicKey.toBase58()).toBe(first);
+  });
   it("a launch that ends after a wallet switch leaves the new wallet's own stopped launch on offer", async () => {
     const other = k(); holder.me = other; next = [null, "User rejected the request."];
     const h = await mount();

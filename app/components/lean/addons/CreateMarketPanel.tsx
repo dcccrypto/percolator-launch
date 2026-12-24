@@ -236,7 +236,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
             <summary className="cursor-pointer select-none text-[var(--text-secondary)] hover:text-[var(--text)]">Good to know</summary>
             <ul className="mt-2 list-disc space-y-1.5 pl-4">
               <li>Your liquidity backs every trade: it earns fees and it can lose.</li>
-              <li>Margins and fees cannot be changed after launch.</li>
+              <li>Margins and the trading fee are fixed at launch.</li>
               <li>You cannot pause or halt this market. Only the protocol can halt its price.</li>
               <li>A new market has no loss buffer. If a trader ends up owing more than they have, the market closes and everyone is settled.</li>
               <li>Longs and shorts pay each other a small funding rate.</li>

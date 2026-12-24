@@ -81,7 +81,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>) => {
     if (inflight.current) return;
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); return; }
-    inflight.current = true; setBusy(name); setActionError(null);
+    inflight.current = true; setBusy(name); setActionError(null); setStatus(null);
     try {
       await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
       setStatus(`${name}: done`);
