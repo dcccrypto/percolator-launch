@@ -25,3 +25,16 @@ describe("/create layout on a phone", () => {
     for (const g of container.querySelectorAll<HTMLElement>(".grid")) expect(g.className).not.toMatch(/(^|\s)grid-cols-([2-9]|\[)/);
   });
 });
+
+describe("/create says what a creator must know before paying", () => {
+  const panel = () => <CreateMarketPanel ctx={{ dep: { feedRelay: null } } as never} unfinished={[{ market: Keypair.generate().publicKey, record: Keypair.generate().publicKey, name: "BTC" }]} />;
+  it("the exact USDC to finish opening is on the page, not in a tooltip; the no-halt rule is there", () => {
+    render(panel());
+    expect(screen.getByTestId("launcher-finish-cost").textContent).toMatch(/1,010 USDC/);
+    expect(screen.getByTestId("launcher-know").textContent).toMatch(/cannot pause or halt/);
+  });
+  it("a stale price feed is said in words", () => {
+    const at = L.publishTimes.BTC; render(panel()); expect(screen.queryByTestId("launcher-stale-feed")).toBeNull(); cleanup();
+    L.publishTimes.BTC = at - 86_400; render(panel()); expect(screen.getByTestId("launcher-stale-feed").textContent).toMatch(/stale/); L.publishTimes.BTC = at;
+  });
+});

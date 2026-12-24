@@ -147,6 +147,13 @@ describe("launchAndOpenFlow", () => {
     expect(h.prompts).toEqual([["create"], ["price"], ["risk"], ["money"]]);
     expect(h.landed).toEqual(["create", "price", "risk", "money"]);
   });
+  it("one approval per step: the page is told about the price step too, so it never shows step 1 while the wallet asks for step 2", async () => {
+    const h = world({ batch: false }), log: string[] = [];
+    const sign = h.d.wallet.signTransaction!;
+    (h.d.wallet as { signTransaction: typeof sign }).signTransaction = async (t: Transaction) => { log.push(`wallet:${kindOf(t)}`); return sign(t as never) as never; };
+    await go(h, { onStage: (x) => log.push(x) });
+    expect(log.slice(0, 4)).toEqual(["create", "wallet:create", "price", "wallet:price"]);
+  });
 });
 
 describe("openTradingFlow (Finish opening)", () => {
