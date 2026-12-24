@@ -34,14 +34,27 @@ describe("the watched feed", () => {
     expect(h.result.current.marks!.A).toBe(160n);
     expect(new Set(s.reads)).toEqual(new Set(["A"]));
   });
-  it("a visitor without a wallet reads it twice a minute, not every few seconds", async () => {
+  it("a visitor without a wallet reads it once: an idle page sends nothing", async () => {
     s.wallet = null;
     const h = mount();
     await pass(100);
     act(() => h.result.current.watchFeed("A"));
-    await pass(100); s.reads = [];
-    await pass(28_000); expect(s.reads).toEqual([]);
-    await pass(2_500); expect(s.reads).toEqual(["A"]);
+    await pass(100);
+    expect(s.reads).toContain("A"); s.reads = [];
+    await pass(180_000); expect(s.reads).toEqual([]);
+  });
+  it("the visitor's copy says when it was read, and connecting a wallet reads every feed again at once", async () => {
+    s.wallet = null;
+    const h = mount();
+    await pass(100);
+    const at = h.result.current.readAt!;
+    expect(Math.abs(at - Math.floor(Date.now() / 1000))).toBeLessThanOrEqual(1);
+    await pass(900_000); expect(h.result.current.readAt).toBe(at);
+    s.reads = []; s.time = { A: 900, B: 900 }; s.wallet = Keypair.generate().publicKey;
+    h.rerender(); await pass(100);
+    expect(new Set(s.reads)).toEqual(new Set(["A", "B"]));
+    expect(h.result.current.publishTimes).toEqual({ A: 900, B: 900 });
+    expect(h.result.current.readAt!).toBeGreaterThan(at);
   });
   it("an answer that is older or empty never replaces a newer one, and nothing is watched any more after null", async () => {
     const h = mount();

@@ -36,6 +36,8 @@ export interface LauncherData {
   marks: Record<string, bigint> | undefined;
   /** publish time (unix seconds) of each pickable feed, by symbol; null = not readable */
   publishTimes: Record<string, number | null> | undefined;
+  /** when all feeds were last read (unix seconds): a visitor's copy is not refreshed by a timer, so its ages count from here */
+  readAt?: number;
   /** the feed (by symbol) the form is on, read every few seconds; null = none */
   watchFeed: (symbol: string | null) => void;
   refresh: () => Promise<void>;
@@ -70,11 +72,12 @@ export interface LauncherActions {
 }
 
 export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = LEAN_SLOW_POLL_MS, store: LaunchStore = defaultStore()): LauncherData & LauncherActions {
-  const opts = { ...LEAN_SLOW_POLL_OPTS, refreshInterval: refreshMs };
+  const wallet = useWalletCompat();
+  // a visitor cannot launch: lists and prices are read when the page opens and when it is looked at again, with no timer in between
+  const opts = { ...LEAN_SLOW_POLL_OPTS, refreshInterval: wallet.publicKey ? refreshMs : 0 };
   const key = ctx?.dep.launcher ? ctx.dep.launcher.cfg.toBase58() : null;
   // the flag is part of the data: SWR would keep the old value of a property set on the list alone
   const markets = useSWR(key ? ["launcher-markets", key] : null, async () => { const rows = await listLauncherMarkets(ctx!); return { rows, unchecked: launcherUnchecked(rows) }; }, opts);
-  const wallet = useWalletCompat();
   const feeds = useSWR(key ? ["launcher-feeds", key] : null, async () => listKnownFeeds(ctx!), LEAN_ONCE_OPTS);
   const env = useSWR(key ? ["launcher-env", key, wallet.publicKey?.toBase58() ?? null] : null, () => launchEnv(ctx!, wallet.publicKey), LEAN_ONCE_OPTS);
   const cfg = { data: env.data?.cfg, error: env.error, mutate: env.mutate };
@@ -82,17 +85,17 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const near = useSWR(key && watched ? ["launcher-mark", key, watched] : null, async () => {
     const f = listKnownFeeds(ctx!).find((x) => x.symbol === watched);
     return f ? { symbol: f.symbol, ...(await readFeedState(ctx!, f.feed)) } : null;
-  }, { ...opts, refreshInterval: wallet.publicKey ? WATCH_POLL_MS : 30_000 });
+  }, { ...opts, refreshInterval: wallet.publicKey ? WATCH_POLL_MS : 0 });
   const all = useSWR(key ? ["launcher-marks", key] : null, async () => {
     const out: Record<string, { price: bigint | null; publishTime: number | null }> = {};
     for (const f of listKnownFeeds(ctx!)) out[f.symbol] = await readFeedState(ctx!, f.feed).catch(() => ({ price: null, publishTime: null }));
-    return out;
+    return { rows: out, at: Math.floor(Date.now() / 1000) };
   }, opts);
   // the watched feed's own read replaces its row unless the slow read is newer; a read that found nothing never hides a price
   const states = useMemo(() => {
-    const n = near.data, row = n && all.data?.[n.symbol];
+    const n = near.data, rows = all.data?.rows, row = n && rows?.[n.symbol];
     const newer = !!n && n.price !== null && (!row || (n.publishTime ?? 0) >= (row.publishTime ?? 0));
-    return { data: newer ? { ...all.data, [n.symbol]: { price: n.price, publishTime: n.publishTime } } : all.data, mutate: all.mutate };
+    return { data: newer ? { ...rows, [n.symbol]: { price: n.price, publishTime: n.publishTime } } : rows, mutate: all.mutate };
   }, [all.data, all.mutate, near.data]);
   const marks = useMemo(() => {
     if (!states.data) return undefined;
@@ -101,6 +104,9 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     return out;
   }, [states.data]);
   const publishTimes = useMemo(() => states.data && Object.fromEntries(Object.entries(states.data).map(([k, v]) => [k, v.publishTime])), [states.data]);
+  // a visitor's copy has no timer: read again at once when a wallet connects, so a launch never starts from it
+  const me58 = wallet.publicKey?.toBase58() ?? null, was = useRef(me58), readMarks = all.mutate, readMarkets = markets.mutate;
+  useEffect(() => { if (me58 && !was.current) { void readMarks(); void readMarkets(); } was.current = me58; }, [me58, readMarks, readMarkets]);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -218,7 +224,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   }, [open, busy, ctx, store]);
 
   return {
-    markets: markets.data?.rows, marketsUnchecked: !!markets.data?.unchecked, unsettled: !!open, note, feeds: feeds.data, cfg: cfg.data, gate: env.data ? env.data.gate : undefined, marks, publishTimes, watchFeed, refresh,
+    markets: markets.data?.rows, marketsUnchecked: !!markets.data?.unchecked, unsettled: !!open, note, feeds: feeds.data, cfg: cfg.data, gate: env.data ? env.data.gate : undefined, marks, publishTimes, readAt: all.data?.at, watchFeed, refresh,
     // a failed read (usually the free RPC's rate limit) is retried by SWR on its own: say so in plain words, not the raw RPC error
     error: error ?? ((markets.error ?? feeds.error ?? cfg.error) ? `${friendlyRpcError(markets.error ?? feeds.error ?? cfg.error)} It retries on its own.` : null),
     busy, status, pending, last, waiting, cancelWait,

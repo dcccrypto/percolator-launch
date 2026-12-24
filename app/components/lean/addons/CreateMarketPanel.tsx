@@ -108,13 +108,15 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
   useEffect(() => { if (info) setUf({ ...USER_FORM, oi: String(Math.min(Math.floor(info.oiCapUsd * 100) / 100, Number(USER_FORM.oi))) }); }, [info?.feed, info?.oiCapUsd]); // eslint-disable-line react-hooks/exhaustive-deps
   const form = token ? uf : f;
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => (token ? setUf : setF)((o) => ({ ...o, [k]: e.target.value }));
-  const defaultSym = useMemo(() => (L.feeds ? freshestFeedSymbol(L.feeds, L.publishTimes, nowSecs) : undefined), [L.feeds, L.publishTimes, nowSecs]);
+  // without a wallet the prices are read once: how old a feed is counts from that read, or an idle page would call every feed stale
+  const feedNow = wallet.publicKey ? nowSecs : L.readAt ?? nowSecs;
+  const defaultSym = useMemo(() => (L.feeds ? freshestFeedSymbol(L.feeds, L.publishTimes, feedNow) : undefined), [L.feeds, L.publishTimes, feedNow]);
   const major = useMemo(() => L.feeds?.find((x) => x.symbol === (feedKey || defaultSym)), [L.feeds, feedKey, defaultSym]);
   const userFeed = useMemo(() => (info ? userLaunchFeed(info) : undefined), [info]);
   const feed = token ? userFeed : major;
   const watched = token ? null : major?.symbol ?? null, { watchFeed } = L;
   useEffect(() => { watchFeed(watched); }, [watched, watchFeed]);
-  const health = (sym: string) => feedHealth(L.publishTimes?.[sym], nowSecs);
+  const health = (sym: string) => feedHealth(L.publishTimes?.[sym], feedNow);
 
   const mark = feed && !token ? L.marks?.[feed.symbol] : undefined;
   const priceText = token ? (token.phase === "live" && token.read ? formatUnits(token.read.price, 6, 6) : "") : mark !== undefined ? formatUnits(mark, 6, 2) : "";

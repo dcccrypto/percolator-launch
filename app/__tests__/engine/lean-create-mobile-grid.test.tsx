@@ -8,13 +8,14 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 
+const w = vi.hoisted(() => ({ visitor: false }));
 const L = {
   markets: [], feeds: [{ label: "BTC / USD", symbol: "BTC", feed: Keypair.generate().publicKey, feedType: 0, feedId: Buffer.alloc(32, 1), shard: 0 }],
   cfg: { minTradeFeeBps: 0n, protocolBps: 1000n, bufferBps: 1000n, lpBps: 1000n }, gate: null, marks: { BTC: 100_000_000_000n }, publishTimes: { BTC: Math.floor(Date.now() / 1000) },
   error: null, busy: false, status: null, pending: null, last: null, waiting: null, watchFeed: () => {},
 };
 vi.mock("@/hooks/lean/addons/useLauncher", () => ({ useLauncher: () => L }));
-vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: Keypair.generate().publicKey }) }));
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: w.visitor ? null : Keypair.generate().publicKey }) }));
 import { CreateMarketPanel } from "@/components/lean/addons/CreateMarketPanel";
 afterEach(cleanup);
 
@@ -38,6 +39,14 @@ describe("/create says what a creator must know before paying", () => {
   it("a stale price feed is said in words", () => {
     const at = L.publishTimes.BTC; render(panel()); expect(screen.queryByTestId("launcher-stale-feed")).toBeNull(); cleanup();
     L.publishTimes.BTC = at - 86_400; render(panel()); expect(screen.getByTestId("launcher-stale-feed").textContent).toMatch(/stale/); L.publishTimes.BTC = at;
+  });
+  it("a page left open without a wallet does not call a feed stale because the page itself is old; with a wallet the real age counts", () => {
+    const at = L.publishTimes.BTC, l = L as { readAt?: number };
+    L.publishTimes.BTC = at - 3_600; l.readAt = at - 3_590;
+    try {
+      w.visitor = true; render(panel()); expect(screen.queryByTestId("launcher-stale-feed")).toBeNull(); cleanup();
+      w.visitor = false; render(panel()); expect(screen.getByTestId("launcher-stale-feed")).toBeTruthy();
+    } finally { w.visitor = false; L.publishTimes.BTC = at; delete l.readAt; }
   });
   it("an unfinished launch: finishing it is the main button, a different market is the small one", () => {
     const l = L as { pending: unknown }; l.pending = { inputs: { feed: { kind: "pyth" } }, done: [true, false] };
