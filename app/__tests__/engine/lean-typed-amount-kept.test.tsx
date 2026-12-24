@@ -210,6 +210,11 @@ describe("the page's own reads never change what was typed", () => {
     await show(r, [A, B], <LeanTrade />);
     expect([box("lean-size-input").value, box("lean-open-submit").textContent]).toEqual(["0.001", expect.stringContaining("SOL")]);
   });
+  it("/trade without an address, nothing typed, the order declined, another market passes it in open interest: the next press is still on the same market", async () => {
+    h.items = [A, B]; const r = render(<LeanTrade />); await pause(); const start = box("lean-open-submit").textContent;
+    DECLINE(); await click("lean-open-submit", 1); await pause(); await show(r, [A, withOi(B, 50n * U)], <LeanTrade />);
+    expect(start).toMatch(/SOL/); expect(box("lean-open-submit").textContent).toBe(start);
+  });
   it("/trade without an address opens on a market that trades now, also when the first one is quiet", async () => {
     h.items = [stale, B]; render(<LeanTrade />); await pause();
     expect(box("lean-open-submit").textContent).toContain("BTC");
