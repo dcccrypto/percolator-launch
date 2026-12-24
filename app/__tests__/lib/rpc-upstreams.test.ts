@@ -520,3 +520,32 @@ describe("amplification, deadline, redirects", () => {
     expect(seen).toHaveLength(1);
   });
 });
+
+describe("backward wall-clock step (#3895)", () => {
+  it("a cooldown set before a 1h backward step is not stretched past the configured maximum", async () => {
+    let t = 1_000_000_000;
+    const net = fakeNet({ [PRIMARY_URL]: { status: 429 } }, { [FB1]: G });
+    const pool = new UpstreamPool({ fetchImpl: net.fetchImpl, now: () => t, cooldownBaseMs: 300_000, cooldownMaxMs: 300_000 });
+    const ups = mk();
+    await pool.post(ups, REQ, "devnet").catch(() => undefined);
+    expect(pool.isCooling(ups[0]!)).toBe(true);
+    t -= 3_600_000; // host clock steps back 1h: without the cap the cooldown would last 65 min
+    expect(pool.isCooling(ups[0]!)).toBe(true); // still inside the original window
+    t += 300_000 + 1; // 5 min of the stepped clock later
+    expect(pool.isCooling(ups[0]!)).toBe(false);
+  });
+  it("a negative strike gap is a fresh first strike, not a second strike", async () => {
+    const run = async (gapMs: number): Promise<boolean> => {
+      let t = 10_000_000_000;
+      const net = fakeNet({ [PRIMARY_URL]: { status: 500 } }, { [FB1]: G });
+      const pool = new UpstreamPool({ fetchImpl: net.fetchImpl, now: () => t });
+      const ups = mk();
+      await pool.post(ups, REQ, "devnet").catch(() => undefined);
+      t += gapMs;
+      await pool.post(ups, REQ, "devnet").catch(() => undefined);
+      return pool.isCooling(ups[0]!);
+    };
+    expect(await run(5_000)).toBe(true); // control: a real second strike cools
+    expect(await run(-3_600_000)).toBe(false);
+  });
+});
