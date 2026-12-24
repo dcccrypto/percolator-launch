@@ -21,6 +21,7 @@ import {
   type SeniorDrawRepairResult,
 } from "@/lib/limits/senior-draw-repair";
 import type { AccountMeta } from "@solana/web3.js";
+import { isRateLimitText } from "@/lib/errorMessages";
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { resolveDevnetProgramIds } from "@/lib/program-ids";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
@@ -997,6 +998,8 @@ export async function sendTx({
     // "attempted" = it may be on the wire. Only the first two make an expiry error safe to re-sign after without waiting.
     let broadcast = "none" as "none" | "rejected-preflight" | "attempted";
     let sentBlockhash: string | undefined;
+    /** the signed bytes went out again after a rate limit (sendSignedBytes) */
+    let resent = false;
     try {
       // Latency: kick the blockhash fetch off FIRST so it overlaps the fee
       // lookup below (both usually resolve instantly from their caches after
@@ -1225,7 +1228,8 @@ export async function sendTx({
           // failures in a generic "Unexpected error" whose real detail lives
           // in nested cause/logs — rethrowing sendErr verbatim discarded it.
           // The original error rides along as `cause` for debugging.
-          throw new Error(sendMsg, { cause: sendErr });
+          const err = new Error(sendMsg, { cause: sendErr });
+          throw isRateLimitText(sendMsg) ? markRefusedAfterSigning(err) : err; // the user approved it: only they open the wallet again
         }
       } else if (wallet.signTransaction) {
         // Fallback: signTransaction + sendRawTransaction (legacy path)
@@ -1263,7 +1267,6 @@ export async function sendTx({
         }
         // Serialized before "attempted": a size or missing-signature error never left the browser.
         const wire = signed.serialize();
-        let resent = false;
         try {
           broadcast = "attempted";
           sentBlockhash = signed.recentBlockhash ?? undefined;
@@ -1357,7 +1360,10 @@ export async function sendTx({
         // else is confirmed like a sent tx (below).
         if (broadcast === "attempted") {
           const sig = preSendSignature ?? lastSignature;
-          const outcome = sig && sentBlockhash ? await awaitAmbiguousOutcome(connection, sig, sentBlockhash) : "unknown";
+          const outcome = sig && sentBlockhash ? await awaitAmbiguousOutcome(connection, sig, sentBlockhash, resent) : "unknown";
+          // Every answer so far was a refusal (rate limits, then a node that does not know the blockhash yet), nobody has seen the transaction, and
+          // proof that it never lands would take up to a minute of silence: the busy error now, and the user decides (council r2 F1).
+          if (outcome === "not-seen") throw markRefusedAfterSigning(new Error("429 Too Many Requests: the network did not take this transaction", { cause: lastError }));
           if (outcome === "landed" && sig) return sig;
           // Not proven gone: confirm it like any sent tx. Thrown straight away, the blockhash text read "nothing was
           // sent" and was retried as transient, and a fast "unknown" (one failed status read) reached the 30 s
@@ -1510,6 +1516,7 @@ export const AMBIGUOUS_OUTCOME_WAIT = { intervalMs: 2_000, maxMs: 100_000 };
  *  - "landed": confirmed / finalized without error;
  *  - "failed": it landed and failed on chain (a re-sign would not be a retry of a lost tx);
  *  - "not-landed": no status, and its blockhash is no longer valid (re-checked once after), so it can never land;
+ *  - "not-seen" (only with `once`: one look, no wait): no status, and its blockhash is still valid;
  *  - "unknown": an RPC error, a missing capability, or still pending when the wait ends.
  * Only "not-landed" makes a re-sign safe.
  */
@@ -1517,7 +1524,8 @@ export async function awaitAmbiguousOutcome(
   connection: Connection,
   signature: string,
   blockhash: string,
-): Promise<"landed" | "failed" | "not-landed" | "unknown"> {
+  once = false,
+): Promise<"landed" | "failed" | "not-landed" | "not-seen" | "unknown"> {
   const status = async () => (await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })).value[0] ?? null;
   const start = Date.now();
   try {
@@ -1533,8 +1541,9 @@ export async function awaitAmbiguousOutcome(
           if (!again) return "not-landed";
           if (again.err) return "failed";
           if (again.confirmationStatus === "confirmed" || again.confirmationStatus === "finalized") return "landed";
-        }
+        } else if (once) return "not-seen";
       }
+      if (once) return "unknown";
       await new Promise((r) => setTimeout(r, AMBIGUOUS_OUTCOME_WAIT.intervalMs));
     }
   } catch {
