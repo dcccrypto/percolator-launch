@@ -17,6 +17,7 @@ vi.mock("@percolator/lean", async (orig) => {
 });
 import { companions } from "@percolator/lean";
 import { readMarketItems, closedMarketsOf, listIncomplete } from "@/lib/engine/addons/views/read";
+import { readEnableChain } from "@/lib/engine/addons/views/enable";
 import { withStaleMarkets } from "@/components/lean/app/LeanAppProvider";
 import { discoverRiskCfg } from "@/lib/engine/addons/views/rc";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -198,5 +199,23 @@ describe("a closed market does not take the whole list down, and its liquidity i
     const c = closedMarketsOf(items).find((x) => x.market.equals(gone))!;
     expect(c.riskCfg).toBeNull(); expect(c.creator!.equals(P.mallory)).toBe(true); expect(c.holds).toBe(false);
     expect(closedMarketsOf(undefined)).toEqual([]);
+  });
+});
+
+describe("the read an opening press decides on", () => {
+  const read = (tokens: () => Promise<{ value: { amount: string } }> = async () => ({ value: { amount: "7000000" } })) => {
+    const c = ctx() as unknown as { conn: Record<string, unknown>; lean: { deployment: Record<string, unknown> } };
+    c.conn.getTokenAccountBalance = tokens; c.lean.deployment.quoteMint = k();
+    return readEnableChain(c as unknown as AddonsContext, W.market, P.creator);
+  };
+  it("a controller whose LP account the node does not show is a late answer, never an empty market (the controller and the funded account land together)", async () => {
+    addCfg(P.creator);
+    expect(await read()).toMatchObject({ stage: "ready", lpEquity: 5000n * U, walletBalance: 7n * U });
+    rows = rows.filter((r) => !r.data.subarray(0, 2).equals(Buffer.from("lp")));
+    await expect(read()).rejects.toThrow(/has not shown this market's liquidity yet, so nothing was sent/);
+  });
+  it("only a missing token account is an empty wallet; a read that failed is an error", async () => {
+    expect((await read(async () => { throw new Error("Invalid param: could not find account"); })).walletBalance).toBe(0n);
+    await expect(read(async () => { throw new Error("429 Too Many Requests"); })).rejects.toThrow("429");
   });
 });

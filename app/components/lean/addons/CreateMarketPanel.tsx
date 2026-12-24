@@ -144,7 +144,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
   const done = L.opened;
   useEffect(() => { if (L.opened) onOpened?.(); }, [L.opened]); // eslint-disable-line react-hooks/exhaustive-deps
   // the market of an opening that stopped a moment ago comes first; the chain's own list follows (it survives a reload or another device)
-  const todo: UnfinishedMarket[] = [...(L.unopened ? [{ market: L.unopened.market, record: L.unopened.record, name: "Your new market" }] : []), ...unfinished.filter((u) => !L.unopened?.market.equals(u.market) && u.market.toBase58() !== L.opened)];
+  const todo: UnfinishedMarket[] = [...(L.unopened ? [{ market: L.unopened.market, record: L.unopened.record, name: "Your new market" }] : []), ...unfinished.filter((u) => !L.unopened?.market.equals(u.market) && !L.pending?.market.publicKey.equals(u.market) /* Finish launch does it all */ && u.market.toBase58() !== L.opened)];
 
   if (done) return (
     <div data-testid="launcher-panel" className={`${box} flex flex-col items-start gap-3`}>

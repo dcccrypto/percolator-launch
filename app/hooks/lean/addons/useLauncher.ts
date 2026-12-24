@@ -43,6 +43,11 @@ export interface LauncherData {
   refresh: () => Promise<void>;
   error: string | null;
 }
+/** the stored launch to offer: one that may still land first, then one that exists on chain */
+const firstStored = (store: LaunchStore, cfg: PublicKey, me: PublicKey): LaunchSession | null => {
+  const found = loadLaunches(store, cfg, me);
+  return found.find((s) => s.unsettled) ?? found.find((s) => s.done[0]) ?? found[0] ?? null;
+};
 const SAVED = " Your market is saved: press Finish opening.";
 
 export interface LauncherActions {
@@ -138,9 +143,8 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const cfgKey = ctx?.dep.launcher?.cfg;
   useEffect(() => {
     if (!cfgKey || !wallet.publicKey) return;
-    const me = wallet.publicKey, found = loadLaunches(store, cfgKey, me);
-    const first = found.find((s) => s.unsettled) ?? found.find((s) => s.done[0]) ?? found[0];
-    setPending((p) => (p && p.creator.equals(me) ? p : first ?? null));
+    const me = wallet.publicKey, first = firstStored(store, cfgKey, me);
+    setPending((p) => (p && p.creator.equals(me) ? p : first));
   }, [cfgKey, wallet.publicKey, store]);
 
   const { mutate: mutateAll } = useSWRConfig();
@@ -177,7 +181,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
         onWait: (w) => { setWaiting(w); if (w) setStatus(null); },
       });
       const r = await launchAndOpenFlow(deps, inputs, openWith, { resume: session, store, retry, onStage: setStage });
-      setPending(null); setLast(r); setUnopened(null); setOpened(r.market); setStatus("Your market is open.");
+      setPending(firstStored(store, launcherCfg, me)); setLast(r); setUnopened(null); setOpened(r.market); setStatus("Your market is open.");
       return r;
     } catch (e) {
       const at = (e as { unopened?: Unopened }).unopened;

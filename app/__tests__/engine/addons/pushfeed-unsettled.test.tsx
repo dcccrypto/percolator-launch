@@ -9,10 +9,10 @@ import { DEFAULT_LAUNCH, type LaunchEnv, type LaunchInputs } from "@/lib/engine/
 import { memoryLaunchStore, loadLaunches, type LaunchStore } from "@/lib/engine/addons/launcher/store";
 import { ADDRESS_IN_USE_LINE } from "@/lib/engine/addons/launcher/flows";
 
-const holder = vi.hoisted(() => ({ env: null as unknown, me: null as unknown, openFails: false, usdcRead: null as Error | null, send: null as unknown as (a: { instructions: unknown[]; signers: unknown[] }) => Promise<string> }));
+const holder = vi.hoisted(() => ({ env: null as unknown, me: null as unknown, openFails: false, elsewhere: false, usdcRead: null as Error | null, send: null as unknown as (a: { instructions: unknown[]; signers: unknown[] }) => Promise<string> }));
 vi.mock("@/lib/engine/addons/launcher/plans", async (o) => ({ ...(await o<typeof import("@/lib/engine/addons/launcher/plans")>()), launchEnv: async () => holder.env }));
 vi.mock("@/lib/tx", async (o) => ({ ...(await o<typeof import("@/lib/tx")>()), sendTx: (a: { instructions: unknown[]; signers: unknown[] }) => holder.send(a) }));
-vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<typeof import("@/lib/engine/addons/views/enable")>()), openTradingFlow: async () => { if (holder.openFails) throw new Error("User rejected the request."); return { signatures: [], state: { stage: "ready", lpEquity: 1n, lpAuth: null } }; } }));
+vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<typeof import("@/lib/engine/addons/views/enable")>()), readEnableChain: async () => { if (holder.elsewhere) return { stage: "ready", lpEquity: 1n, lpAuth: null }; throw new Error("market account not found"); }, openTradingFlow: async () => { if (holder.openFails) throw new Error("User rejected the request."); return { signatures: [], state: { stage: "ready", lpEquity: 1n, lpAuth: null } }; } }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: holder.me, signTransaction: async (t: unknown) => t }) }));
 
 const { launcher: L, feedRelay: F } = companions;
@@ -179,6 +179,28 @@ describe("a launch belongs to the wallet that made it", () => {
     expect(market).toBe(sends[0].market);
     await as(h, k()); expect(shown(h)).toEqual(nothing);
     await as(h, creator); expect(h.result.current.opened).toBe(market);
+  });
+  it("a launch that was finished in another tab ends here too: nothing is sent, and the money that left the wallet does not stop it", async () => {
+    next = [null, "User rejected the request."];
+    const h = await mount();
+    await launch(h);
+    expect(h.result.current.pending?.done).toEqual([true, false]);
+    const before = sends.length;
+    holder.elsewhere = true; holder.usdcRead = new Error("could not find account");
+    await resume(h);
+    holder.elsewhere = false;
+    expect(sends).toHaveLength(before);
+    expect([h.result.current.opened, h.result.current.pending, h.result.current.error]).toEqual([last![1].toBase58(), null, null]);
+    expect(loadLaunches(store, env.cfgKey, creator)).toEqual([]);
+  });
+  it("after a different market was launched, the earlier stopped launch is offered again", async () => {
+    next = [null, "User rejected the request."];
+    const h = await mount();
+    await launch(h);
+    const first = h.result.current.pending!.record.publicKey.toBase58();
+    await launch(h);
+    expect(h.result.current.opened).toBe(last![1].toBase58());
+    expect(h.result.current.pending?.record.publicKey.toBase58()).toBe(first);
   });
   it("a USDC balance that could not be read is not called 0: nothing is sent and the text says the network is the problem", async () => {
     holder.usdcRead = new Error("429 Too Many Requests");

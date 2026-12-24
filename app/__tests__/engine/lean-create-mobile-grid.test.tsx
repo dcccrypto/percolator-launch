@@ -48,6 +48,14 @@ describe("/create says what a creator must know before paying", () => {
       w.visitor = false; render(panel()); expect(screen.getByTestId("launcher-stale-feed")).toBeTruthy();
     } finally { w.visitor = false; L.publishTimes.BTC = at; delete l.readAt; }
   });
+  it("a stopped launch has one way on: Finish launch, and no Finish opening beside it for the same market", () => {
+    const l = L as { pending: unknown }, market = Keypair.generate().publicKey, row = { market, record: Keypair.generate().publicKey, name: "BTC-PERP" };
+    const show = () => render(<CreateMarketPanel ctx={{ dep: { feedRelay: null } } as never} unfinished={[row]} />);
+    show(); expect(screen.getByTestId("launcher-finish-opening")).toBeTruthy(); cleanup();
+    l.pending = { inputs: { feed: { kind: "pyth" } }, done: [true, false], market: { publicKey: market } };
+    show(); l.pending = null;
+    expect(screen.getByTestId("launcher-resume")).toBeTruthy(); expect(screen.queryByTestId("launcher-finish-opening")).toBeNull();
+  });
   it("an unfinished launch: finishing it is the main button, a different market is the small one", () => {
     const l = L as { pending: unknown }; l.pending = { inputs: { feed: { kind: "pyth" } }, done: [true, false] };
     render(panel()); l.pending = null;

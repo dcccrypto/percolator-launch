@@ -48,8 +48,8 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
         <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-[12px]">Liquidity (USDC)<input data-testid={`enable-lp-${id}`} className={field} inputMode="decimal" value={lp} onChange={(e) => setLp(e.target.value)} /></label>
-            <button data-testid={`enable-submit-${id}`} className={btn} disabled={!canSend} title="Adds your liquidity and opens the market."
-              onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100! })}>Finish opening</button>
+            <button data-testid={`enable-submit-${id}`} className={btn} disabled={!canSend} title={t.stage === "no-liquidity" ? "Adds your liquidity to this market." : "Adds your liquidity and opens the market."}
+              onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100!, refill: t.stage === "no-liquidity" })}>{t.stage === "no-liquidity" ? "Add liquidity" : "Finish opening"}</button>
           </div>
           <p data-testid={`enable-lock-${id}`} className="text-[12px]">You cannot take liquidity out while anyone has an open position here. There is no time limit.</p>
           <details className="text-[12px] text-[var(--text-muted)]">

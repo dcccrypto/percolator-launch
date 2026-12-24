@@ -97,7 +97,13 @@ async function pressUntil(page: Page, button: string, status: string, okRe: RegE
   }
 }
 async function retry<T>(f: () => Promise<T>, n = 6): Promise<T> { let e: unknown; for (let i = 0; i < n; i++) { try { return await f(); } catch (x) { e = x; await sleep(2000 * (i + 1)); } } throw e; }
-const solBalance = async () => (await retry(() => conn.getBalance(kp.publicKey, "confirmed"))) / 1e9;
+/** asked through the app's own RPC route, like every read of a user's page (our shared gateway may be busy for minutes) */
+const solBalance = async (page: Page) => (await retry(() => page.evaluate(async (key) => {
+  const r = await fetch("/api/rpc", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getBalance", params: [key, { commitment: "confirmed" }] }), signal: AbortSignal.timeout(15_000) });
+  const v = (await r.json())?.result?.value;
+  if (typeof v !== "number") throw new Error(`no balance (${r.status})`);
+  return v;
+}, me))) / 1e9;
 
 test.describe.configure({ mode: "serial" });
 
@@ -143,11 +149,11 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     for (let i = 0; i < 10 && !(await entry.isVisible().catch(() => false)); i++) { await page.getByTestId("wallet-connect").first().click({ timeout: 10_000 }); await entry.waitFor({ timeout: 3_000 }).catch(() => {}); }
     await entry.click({ timeout: 10_000 });
     await page.getByTestId("lean-wallet-balance").waitFor({ timeout: 60_000 });
-    return `connected ${me.slice(0, 6)}…; SOL on chain ${await solBalance()}`;
+    return `connected ${me.slice(0, 6)}…; SOL on chain ${await solBalance(page)}`;
   });
 
   await step(page, "faucet: test USDC + SOL", async () => {
-    const s0 = await solBalance();
+    const s0 = await solBalance(page);
     if (await localFunds(conn, kp.publicKey, new PublicKey(await page.evaluate(async () => ((await (await fetch("/lean-deployment.json")).json()) as { singletons: { quoteMint: string } }).singletons.quoteMint)))) {
       await page.reload({ waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("lean-wallet-balance")).toHaveText(/2,?500/, { timeout: 90_000 });
@@ -157,7 +163,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     let msg = "";
     for (let i = 0; i < 60 && !msg; i++) { msg = await text(page, "lean-faucet-msg"); if (!msg) await sleep(1500); }
     if (!/sent/i.test(msg)) throw new Error(`faucet said: "${msg}"`);
-    let s1 = s0; for (let i = 0; i < 20 && s1 <= s0; i++) { await sleep(3000); s1 = await solBalance(); }
+    let s1 = s0; for (let i = 0; i < 20 && s1 <= s0; i++) { await sleep(3000); s1 = await solBalance(page); }
     await expect(page.getByTestId("lean-wallet-balance")).not.toHaveText(/^(…|\$0\.00)$/, { timeout: 90_000 });
     return `"${msg}"; SOL ${s0} -> ${s1}; wallet USDC on page ${await text(page, "lean-wallet-balance")}`;
   });
@@ -334,7 +340,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     return `collateral ${await text(page, "lean-capital")}; wallet ${await text(page, "lean-wallet-balance")}`;
   });
 
-  rec.solSpent = 0.06 - (await solBalance().catch(() => 0.06));
+  rec.solSpent = 0.06 - (await solBalance(page).catch(() => 0.06));
   save();
   console.log(`prompts ${signer.approvals}; console errors ${rec.consoleErrors.length}; 5xx ${rec.http5xx.length}; rpc 429 ${rec.rpc429} of ${rec.rpcCalls}; page errors ${rec.pageErrors.length}`);
   expect.soft(rec.http5xx, "5xx answers").toEqual([]);

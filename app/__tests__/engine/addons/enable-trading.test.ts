@@ -5,7 +5,7 @@ import { Keypair, PublicKey, Transaction, TransactionInstruction, ComputeBudgetP
 import { PORTFOLIO_SIZE, companions } from "@percolator/lean";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import {
-  defaultDials, validateEnable, planOpen, planProvide, planWireSize, tradingStateOf, tradeBlockReason, openTradingFlow, ENABLE_WAIT_TRIES, MAX_TX_BYTES,
+  defaultDials, validateEnable, planOpen, planProvide, planWireSize, tradingStateOf, tradeBlockReason, openTradingFlow, ENABLE_WAIT_TRIES, MAX_TX_BYTES, REFILL_HOLD_MS,
 } from "@/lib/engine/addons/views/enable";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 
@@ -183,7 +183,9 @@ describe("openTradingFlow is chain-driven", () => {
     const sender = vi.fn(async ({ plan }: { plan: { label: string; instructions: TransactionInstruction[] } }) => { sent.push(plan); return `sig${sent.length}`; });
     const d = { ctx: mkCtx(), wallet: { publicKey: creator }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
     const run = (o: Partial<Parameters<typeof openTradingFlow>[1]> = {}, r: unknown = read) => openTradingFlow(d, { market: P.market, creator, lpAmount: 1000n * U, ...o }, { read: r as never });
-    return { d, read, sent, sender, lpPortfolio, run };
+    /** the market's launch record on chain, with this `verified` byte; null = the node does not have it */
+    const record = (verified: number | null) => { (d.ctx.conn as unknown as Record<string, unknown>).getAccountInfo = async () => { if (verified === null) return null; const b = Buffer.alloc(companions.launcher.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); b[5] = verified; return { data: b }; }; };
+    return { d, read, sent, sender, lpPortfolio, run, record };
   };
   it("refuses a wallet that did not create the market", async () => {
     const h = harness([{ stage: "no-risk" }]);
@@ -210,9 +212,9 @@ describe("openTradingFlow is chain-driven", () => {
     expect(r.signatures).toEqual(["sig1"]);
     expect(r.state.stage).toBe("ready");
   });
-  it("a market with no liquidity: one deposit of the chosen amount into its LP portfolio, no InitRisk", async () => {
+  it("Add liquidity on an emptied market: one deposit of the chosen amount into its LP portfolio, no InitRisk", async () => {
     const h = harness([{ stage: "no-liquidity" }, { stage: "ready" }]);
-    await h.run({ lpAmount: 1234n * U });
+    await h.run({ lpAmount: 1234n * U, refill: true });
     expect(h.sent.map((x) => x.label)).toEqual(["add liquidity"]);
     expect(h.sent[0].instructions).toHaveLength(1);
     expect(h.sent[0].instructions[0].keys[0].pubkey.equals(h.lpPortfolio)).toBe(true);
@@ -224,12 +226,12 @@ describe("openTradingFlow is chain-driven", () => {
     await expect(open.run()).rejects.toThrow(/too high for the gap/);
     expect(open.sender).not.toHaveBeenCalled();
     const provide = harness([{ stage: "no-liquidity", market: tight }, { stage: "ready" }]);
-    await provide.run();
+    await provide.run({ refill: true });
     expect(provide.sent).toHaveLength(1);
   });
   it.each(["no-risk", "no-liquidity"])("stage %s with too little in the wallet: refused before any prompt, naming the amounts", async (stage) => {
     const h = harness([{ stage, walletBalance: 500n * U }]);
-    await expect(h.run()).rejects.toThrow(/Providing 1000 USDC needs that much in this wallet; it holds 500 USDC/);
+    await expect(h.run({ refill: true })).rejects.toThrow(/Providing 1000 USDC needs that much in this wallet; it holds 500 USDC/);
     expect(h.sender).not.toHaveBeenCalled();
   });
   it("if the market never reads ready after the send, nothing more is sent: the press ends with 'not shown yet'", async () => {
@@ -262,9 +264,40 @@ describe("openTradingFlow is chain-driven", () => {
   });
   it("the market's Launcher record is passed to InitRisk (the creator proves the fee recipient through it)", async () => {
     const record = k(), h = harness([{ stage: "no-risk" }, { stage: "ready" }]);
+    h.record(2);
     await h.run({ record });
     const init = h.sent[0].instructions.find((i) => i.programId.equals(P.rcProg) && i.data[0] === 0)!;
     expect(init.keys).toHaveLength(8);
     expect(init.keys[7].pubkey.equals(record)).toBe(true);
+  });
+  // PRE-READ 1 of council r3: a late read makes an opened market look empty; the press then paid the liquidity a second time
+  it("a press on Finish opening never sends a plain deposit: a controller that exists ends the press", async () => {
+    const h = harness([{ stage: "no-liquidity" }, { stage: "ready" }]);
+    await expect(h.run()).rejects.toThrow(/was opened before and has no liquidity now. Nothing was sent/);
+    expect(h.sender).not.toHaveBeenCalled();
+  });
+  it("a deposit whose result is not shown yet blocks the next one until it can no longer land; a declined one does not", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness([{ stage: "no-liquidity" }]);
+      await expect(h.run({ refill: true })).rejects.toThrow(/not shown it yet/);
+      await expect(h.run({ refill: true })).rejects.toThrow(/last deposit is not confirmed yet, so nothing more was sent/);
+      expect(h.sent).toHaveLength(1);
+      vi.setSystemTime(Date.now() + REFILL_HOLD_MS);
+      h.sender.mockRejectedValueOnce(new Error("User rejected the request."));
+      await expect(h.run({ refill: true })).rejects.toThrow(/rejected/);
+      h.sender.mockRejectedValueOnce(new Error("Confirmation timeout (90s) — tx may still land."));
+      await expect(h.run({ refill: true })).rejects.toThrow(/may still land/);
+      await expect(h.run({ refill: true })).rejects.toThrow(/not confirmed yet/);
+      vi.setSystemTime(Date.now() + REFILL_HOLD_MS); // leave nothing behind for the next test
+    } finally { vi.useRealTimers(); }
+  });
+  it("a market whose price step has not landed is not opened: no money goes into a market without a price", async () => {
+    for (const verified of [0, null]) {
+      const h = harness([{ stage: "no-risk" }, { stage: "ready" }]);
+      h.record(verified);
+      await expect(h.run({ record: k() })).rejects.toThrow(/has no price yet, so nothing was sent. Press Finish launch/);
+      expect(h.sender).not.toHaveBeenCalled();
+    }
   });
 });

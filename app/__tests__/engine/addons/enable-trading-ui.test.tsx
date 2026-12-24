@@ -84,7 +84,7 @@ describe("Enable trading in the Market limits panel", () => {
     expect(text).not.toMatch(/settlement/);
     fireEvent.change(screen.getByTestId(`enable-lp-${id}`), { target: { value: "2500" } });
     fireEvent.click(screen.getByTestId(`enable-submit-${id}`));
-    expect(enableTrading).toHaveBeenCalledWith({ market: addr, creator, record, lpAmount: 2500n * U, spreadBps: 20n, maxLevX100: 1000n });
+    expect(enableTrading).toHaveBeenCalledWith({ market: addr, creator, record, lpAmount: 2500n * U, spreadBps: 20n, maxLevX100: 1000n, refill: false });
     cleanup();
   });
   it("a choice the program would refuse is named and nothing can be sent: leverage above the market's limit, zero liquidity", () => {
@@ -107,7 +107,13 @@ describe("Enable trading in the Market limits panel", () => {
     cleanup();
     render(<MarketLimitsList connected wallet={creator} data={data([item("no-liquidity")], { busy: "enable trading" })} />);
     expect(screen.getByTestId(`enable-submit-${id}`)).toBeDisabled();
-    expect(screen.getByTestId(`enable-submit-${id}`).textContent).toBe("Finish opening");
+    expect(screen.getByTestId(`enable-submit-${id}`).textContent).toBe("Add liquidity");
+    cleanup();
+    // only this button, on a market shown as emptied, may send a plain deposit
+    const enableTrading = vi.fn(async () => {});
+    render(<MarketLimitsList connected wallet={creator} data={data([item("no-liquidity")], { enableTrading })} />);
+    fireEvent.click(screen.getByTestId(`enable-submit-${id}`));
+    expect(enableTrading).toHaveBeenCalledWith(expect.objectContaining({ market: addr, refill: true }));
     cleanup();
   });
 });

@@ -3,6 +3,7 @@
  *   prepare the controller's address, create the LP portfolio (owned by the controller), InitRisk, Core Deposit.
  * The network allows one controller per market and creator (its address is made from the two), so a second press, a second tab or a second device fails as a whole:
  * the liquidity cannot go in twice. What is missing is always read from the chain, never from what the page remembers.
+ * A plain deposit has no such protection, so it is never what "open" falls back to: only a press on "Add liquidity" of a market shown as emptied (`refill`) sends one.
  * The creator chooses the liquidity, the spread and the top leverage; the three authorities (risk, LP withdrawal, report key) are the creator's wallet.
  * `validateEnable` mirrors InitRisk's checks only to name a refusal before a prompt; the program stays the authority.
  */
@@ -151,20 +152,31 @@ export interface EnableChain extends TradingState {
   /** the wallet's quote tokens (its associated token account), atoms */
   walletBalance: bigint;
 }
+/** the wallet's quote tokens. Only a missing token account is zero: a read that failed is an error, not an empty wallet */
+export const readWalletQuote = (ctx: AddonsContext, wallet: PublicKey): Promise<bigint> =>
+  ctx.conn.getTokenAccountBalance(getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, wallet), "confirmed").then((b) => BigInt(b.value.amount), (e) => {
+    if (/could not find account|account \w+ not found/i.test(e instanceof Error ? e.message : String(e))) return 0n;
+    throw e;
+  });
+export const LP_NOT_SHOWN = "The network has not shown this market's liquidity yet, so nothing was sent. Try again in a moment.";
 export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<EnableChain> {
-  const ata = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, wallet);
   const [mi, found, bal] = await Promise.all([
     ctx.conn.getAccountInfo(market, "confirmed"), discoverRiskCfg(ctx, market, wallet), // the opening wallet is the creator: its controller is at a known address
-    ctx.conn.getTokenAccountBalance(ata, "confirmed").then((b) => BigInt(b.value.amount)).catch(() => 0n),
+    readWalletQuote(ctx, wallet),
   ]);
   if (!mi) throw new Error("market account not found");
   const m = parseMarket(Buffer.from(mi.data)), margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps };
   const li = found ? await ctx.conn.getAccountInfo(found.cfg.lpPortfolio, "confirmed") : null, lp = li ? parsePortfolio(Buffer.from(li.data)) : null;
+  // the controller and its funded LP account appear in one transaction: one without the other is a late answer, not an empty market
+  if (found && !lp) throw new Error(LP_NOT_SHOWN);
   return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };
 }
 
 /** `record`: the market's Launcher MarketRecord (MarketItem.record); InitRisk of a launched market is refused without it (notAuthority 1039) */
-export interface EnableArgs extends EnableChoices { market: PublicKey; creator: PublicKey; lpAmount: bigint; record?: PublicKey | null }
+export interface EnableArgs extends EnableChoices { market: PublicKey; creator: PublicKey; lpAmount: bigint; record?: PublicKey | null;
+  /** the user pressed "Add liquidity" on a market shown as emptied: only then may a plain deposit be sent */
+  refill?: boolean;
+}
 export interface EnableResult { signatures: string[]; state: TradingState }
 /** a refusal of a set-up step keeps its code and gets the plain wording (1023 here is InitRisk's badParams, not the trade's "does not reduce") */
 export const plainSetupRefusal = (step: "init-risk" | "other") => (e: unknown): never => {
@@ -187,16 +199,47 @@ export async function waitOpen(d: AddonFlowDeps, market: PublicKey, read: Read =
   throw new Error(OPEN_NOT_SHOWN);
 }
 
-/** Open a market that exists (or put liquidity back into one that has none): one wallet prompt, decided by what the chain shows now. An open market is left alone. */
-export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { read?: Read } = {}): Promise<EnableResult> {
+/** longer than a signed transaction can live */
+export const REFILL_HOLD_MS = 150_000;
+export const REFILL_PENDING = "Your last deposit is not confirmed yet, so nothing more was sent. Wait a few minutes and look at the market again.";
+const refills = new Map<string, number>();
+export const OPENED_BEFORE = "This market was opened before and has no liquidity now. Nothing was sent. You can add liquidity on My markets.";
+export const NO_PRICE_YET = "This market has no price yet, so nothing was sent. Press Finish launch on the Create page first.";
+/** a launched market whose second step (price feed, first price, activation) has not landed */
+async function withoutPrice(ctx: AddonsContext, record: PublicKey): Promise<boolean> {
+  const info = await ctx.conn.getAccountInfo(record, "confirmed");
+  if (!info) return true;
+  try { return companions.launcher.parseMarketRecord(Buffer.from(info.data)).verified === 0; } catch { return false; } // not a record this app can read: the program decides
+}
+
+/**
+ * Open a market that exists, or (`refill`) put liquidity back into one that was emptied: one wallet prompt, decided by what the chain shows now. An open market is left alone.
+ * `priced`: the caller has just seen the price step confirmed.
+ */
+export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { read?: Read; priced?: boolean } = {}): Promise<EnableResult> {
   if (!d.wallet.publicKey.equals(a.creator)) throw new Error("Only the market's creator can open it: this wallet did not create the market.");
   const read = deps.read ?? readEnableChain, st = await read(d.ctx, a.market, a.creator);
   if (st.stage === "ready") return { signatures: [], state: st };
   if (st.cfg && !st.cfg.lpAuth.equals(a.creator)) throw new Error(`This market's liquidity belongs to another wallet (${st.cfg.lpAuth.toBase58().slice(0, 6)}…), so this app will not add any.`);
+  if (st.cfg && !a.refill) throw new Error(OPENED_BEFORE);
+  if (!st.cfg && a.record && !deps.priced && await withoutPrice(d.ctx, a.record)) throw new Error(NO_PRICE_YET);
   const dials = defaultDials(st.market, a.creator, a), bad = validateEnable({ market: st.market, dials, lpAmount: a.lpAmount, walletBalance: st.walletBalance });
   const relevant = st.stage === "no-risk" ? bad : bad.filter((r) => r.name === "walletBalanceLow" || r.name === "lpAmountZero");
   if (relevant.length) throw refusalError(relevant);
   const plan = st.cfg ? () => planProvide(d.ctx, { creator: a.creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.lpAmount }) : () => planOpen(d.ctx, { creator: a.creator, market: a.market, dials, lpAmount: a.lpAmount, record: a.record });
-  const { signature } = await runPlan(d, st.cfg ? "Adding your liquidity…" : "Opening the market…", plan).catch(plainSetupRefusal(st.cfg ? "other" : "init-risk"));
-  return { signatures: [signature], state: await waitOpen(d, a.market, read) };
+  if (!st.cfg) {
+    const { signature } = await runPlan(d, "Opening the market…", plan).catch(plainSetupRefusal("init-risk"));
+    return { signatures: [signature], state: await waitOpen(d, a.market, read) };
+  }
+  // a plain deposit can land again and again: until the chain shows the last one, or it can no longer land, this page sends no other
+  const key = a.market.toBase58(), now = Date.now();
+  if (now - (refills.get(key) ?? -Infinity) < REFILL_HOLD_MS) throw new Error(REFILL_PENDING);
+  refills.set(key, now);
+  const { signature } = await runPlan(d, "Adding your liquidity…", plan).catch((e) => {
+    if (e instanceof EngineRefusal || /reject|declin|denied|cancel/i.test(e instanceof Error ? e.message : String(e))) refills.delete(key); // nothing went in
+    return plainSetupRefusal("other")(e);
+  });
+  const state = await waitOpen(d, a.market, read);
+  refills.delete(key);
+  return { signatures: [signature], state };
 }

@@ -7,19 +7,18 @@
  * whatever other tabs or devices do. What is missing after an interruption is read from the chain (openTradingFlow), so any device can finish it.
  */
 import { PublicKey, type Transaction } from "@solana/web3.js";
-import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { broadcastSignedTx, buildBatchTx, getFreshBlockhash, getPriorityFee, isBlockhashExpiredError, presimulateOrThrow, signAllCompat, LIGHTHOUSE_PROGRAM_ID } from "@/lib/tx";
 import { ENGINE_TX_COMPUTE_UNITS } from "../../send";
 import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
 import { runPlan, type AddonFlowDeps } from "../context";
 import {
-  defaultDials, openTradingFlow, plainSetupRefusal, planOpen, readEnableChain, refusalError, validateEnable, waitOpen,
+  defaultDials, openTradingFlow, plainSetupRefusal, planOpen, readEnableChain, readWalletQuote, refusalError, validateEnable, waitOpen,
   type EnableChain, type EnableChoices, type EnableRefusal, type EnableResult, type MarketMargins,
 } from "../views/enable";
 import { launchMarketFlow, type LaunchResult } from "./flows";
 import type { LaunchInputs, LaunchSession } from "./plans";
-import type { LaunchStore } from "./store";
+import { clearLaunch, type LaunchStore } from "./store";
 
 export type BatchWallet = AddonFlowDeps["wallet"] & { signAllTransactions?: (txs: Transaction[]) => Promise<Transaction[]> };
 export type OpenDeps = Omit<AddonFlowDeps, "wallet"> & { wallet: BatchWallet };
@@ -99,12 +98,6 @@ export interface Unopened { market: PublicKey; record: PublicKey; open: OpenChoi
 
 /** rent of the six new accounts and the fees of three transactions: 0.009 SOL measured, with room for a busy network */
 export const LAUNCH_SOL_LAMPORTS = 15_000_000;
-const walletUsdc = (d: OpenDeps): Promise<bigint> =>
-  d.ctx.conn.getTokenAccountBalance(getAssociatedTokenAddressSync(d.ctx.lean.deployment.quoteMint, d.wallet.publicKey), "confirmed").then((b) => BigInt(b.value.amount), (e) => {
-    // only a missing account is zero; a read that failed is not
-    if (/could not find account|account \w+ not found/i.test(e instanceof Error ? e.message : String(e))) return 0n;
-    throw e;
-  });
 
 export interface LaunchOpenOptions {
   resume?: LaunchSession; store?: LaunchStore; read?: Read; onStage?: OnStage;
@@ -115,8 +108,17 @@ export interface LaunchOpenOptions {
 export async function launchAndOpenFlow(d: OpenDeps, inputs: LaunchInputs, open: OpenChoices, o: LaunchOpenOptions = {}): Promise<LaunchResult & { opened: EnableResult }> {
   const margins: MarketMargins = { imBps: inputs.imBps, mmBps: inputs.mmBps, tradeFeeBps: inputs.tradeFeeBps }, creator = d.wallet.publicKey;
   const read = o.read ?? readEnableChain, on = o.onStage;
+  // finished in another tab or on another device meanwhile: say so, before any check on the wallet (its money has moved by then)
+  if (o.resume) {
+    const s = o.resume, now = await read(d.ctx, s.market.publicKey, creator).catch(() => null);
+    if (now?.stage === "ready") {
+      if (o.store && d.ctx.dep.launcher) clearLaunch(o.store, d.ctx.dep.launcher.cfg, s);
+      on?.("ready");
+      return { market: s.market.publicKey.toBase58(), record: s.record.publicKey.toBase58(), adapterCfg: s.adapter.publicKey.toBase58(), signatures: s.signatures, session: s, opened: { signatures: [], state: now } };
+    }
+  }
   // the money check comes before the first approval: a market nobody can open is worse than none
-  const [usdc, sol] = await Promise.all([walletUsdc(d), d.ctx.conn.getBalance(creator, "confirmed")]);
+  const [usdc, sol] = await Promise.all([readWalletQuote(d.ctx, creator), d.ctx.conn.getBalance(creator, "confirmed")]);
   const bad = openRefusals({ margins, creator, open, walletBalance: usdc });
   if (bad.length) throw refusalError(bad);
   if (!o.resume && sol < LAUNCH_SOL_LAMPORTS) throw new Error(`Launching takes about ${LAUNCH_SOL_LAMPORTS / 1e9} SOL for the new accounts; this wallet holds ${(sol / 1e9).toFixed(3)}.`);
@@ -144,7 +146,7 @@ export async function launchAndOpenFlow(d: OpenDeps, inputs: LaunchInputs, open:
         if (now?.stage !== "ready") throw e;
       }
       opened = { signatures: signature ? [signature] : [], state: await waitOpen(d, at.market, read) };
-    } else opened = await openTradingFlow(d, { ...open, market: at.market, record: at.record, creator }, { read });
+    } else opened = await openTradingFlow(d, { ...open, market: at.market, record: at.record, creator }, { read, priced: true });
     on?.("ready");
     return { ...r, signatures: [...r.signatures, ...opened.signatures], opened };
   } catch (e) {
