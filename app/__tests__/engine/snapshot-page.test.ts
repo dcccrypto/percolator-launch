@@ -140,6 +140,14 @@ describe("a visitor with no wallet", () => {
     expect((await (await call(page)).json()).result).toBe("net");
     expect(setVisitorReads(false)).toBe(false);
   });
+  it("a file whose reads are too old is not shown as current; the age is counted by the servers' clocks, not this device's", async () => {
+    const at = Date.parse("2020-01-01T00:00:00Z"); // this device is years off
+    const aged = (s: number) => new Response(JSON.stringify({ v: 1, at, entries: { "getSlot:[]": 7 } }), { headers: { date: new Date(at + 1_000).toUTCString(), age: String(s) } });
+    serve(() => aged(30)); await arm(Promise.resolve(null)); setVisitorReads(true); await Promise.resolve();
+    expect((await (await call(page)).json()).result).toBe(7);
+    __resetSnapshotForTest(); serve(() => aged(39)); await arm(Promise.resolve(null)); setVisitorReads(true); await Promise.resolve();
+    expect((await (await call(page)).json()).result).toBe("net");
+  });
   it("a file that cannot be had, or lacks the read, never holds the page: the network answers, and the file is left alone for a while", async () => {
     serve(() => new Response("", { status: 503 })); await arm(Promise.resolve(null)); setVisitorReads(true); await new Promise((r) => setTimeout(r));
     expect((await (await call(page)).json()).result).toBe("net"); await call(page);

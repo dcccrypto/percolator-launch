@@ -6,13 +6,12 @@
  * Khubair 10 Dec, free devnet RPC accepted). Results: LEAN_E2E_OUT/journey.json (+ screenshots).
  */
 import { test, expect, type Page } from "@playwright/test";
-import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import fs from "node:fs";
 import path from "node:path";
 import { installWallet, Signer } from "./wallet";
 
 const OUT = process.env.LEAN_E2E_OUT || path.join(process.cwd(), "lean-devnet-out");
-const RPC = process.env.LEAN_E2E_RPC || "https://api.devnet.solana.com";
 const BTC_MARKET = process.env.LEAN_E2E_MARKET || ""; // optional: trade here instead of the first live BTC market
 const SKIP_CREATE = process.env.LEAN_E2E_SKIP_CREATE === "1";
 /** optional: the mint of a token WITHOUT a Pyth feed. The wallet then creates the market of that token, enables it and trades on it; the steps that need other markets are left out. */
@@ -24,7 +23,6 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const kp = Keypair.generate();
 const signer = new Signer(kp);
 const me = kp.publicKey.toBase58();
-const conn = new Connection(RPC, "confirmed");
 
 interface StepRec { step: string; ok: boolean; secs: number; note: string; prompts: number }
 const rec = { wallet: me, startedAt: new Date().toISOString(), steps: [] as StepRec[], consoleErrors: [] as { url: string; text: string }[], http5xx: [] as string[], http404: [] as string[], rpc429: 0, rpcCalls: 0, pageErrors: [] as string[], solSpent: 0 };
@@ -94,7 +92,13 @@ async function pressUntil(page: Page, button: string, status: string, okRe: RegE
   }
 }
 async function retry<T>(f: () => Promise<T>, n = 6): Promise<T> { let e: unknown; for (let i = 0; i < n; i++) { try { return await f(); } catch (x) { e = x; await sleep(2000 * (i + 1)); } } throw e; }
-const solBalance = async () => (await retry(() => conn.getBalance(kp.publicKey, "confirmed"))) / 1e9;
+/** asked through the app's own RPC route, like every read of a user's page (our shared gateway may be busy for minutes) */
+const solBalance = async (page: Page) => (await retry(() => page.evaluate(async (key) => {
+  const r = await fetch("/api/rpc", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getBalance", params: [key, { commitment: "confirmed" }] }), signal: AbortSignal.timeout(15_000) });
+  const v = (await r.json())?.result?.value;
+  if (typeof v !== "number") throw new Error(`no balance (${r.status})`);
+  return v;
+}, me))) / 1e9;
 
 test.describe.configure({ mode: "serial" });
 
@@ -135,19 +139,21 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
   await step(page, "connect fresh wallet", async () => {
     await go(TOKEN ? "/portfolio" : `/trade/${tradeMarket}`);
     await page.getByTestId(TOKEN ? "lean-portfolio-page" : "lean-trade-page").waitFor({ timeout: 120_000 });
-    await page.getByTestId("wallet-connect").first().click();
-    await page.getByRole("button", { name: /Journey Wallet/ }).first().click();
+    // the page paints before its script runs: a press that came too early opens nothing, so press again as a user would
+    const entry = page.getByRole("button", { name: /Journey Wallet/ }).first();
+    for (let i = 0; i < 10 && !(await entry.isVisible().catch(() => false)); i++) { await page.getByTestId("wallet-connect").first().click({ timeout: 10_000 }); await entry.waitFor({ timeout: 3_000 }).catch(() => {}); }
+    await entry.click({ timeout: 10_000 });
     await page.getByTestId("lean-wallet-balance").waitFor({ timeout: 60_000 });
-    return `connected ${me.slice(0, 6)}…; SOL on chain ${await solBalance()}`;
+    return `connected ${me.slice(0, 6)}…; SOL on chain ${await solBalance(page)}`;
   });
 
   await step(page, "faucet: test USDC + SOL", async () => {
-    const s0 = await solBalance();
+    const s0 = await solBalance(page);
     await page.getByTestId("lean-faucet").click();
     let msg = "";
     for (let i = 0; i < 60 && !msg; i++) { msg = await text(page, "lean-faucet-msg"); if (!msg) await sleep(1500); }
     if (!/sent/i.test(msg)) throw new Error(`faucet said: "${msg}"`);
-    let s1 = s0; for (let i = 0; i < 20 && s1 <= s0; i++) { await sleep(3000); s1 = await solBalance(); }
+    let s1 = s0; for (let i = 0; i < 20 && s1 <= s0; i++) { await sleep(3000); s1 = await solBalance(page); }
     await expect(page.getByTestId("lean-wallet-balance")).not.toHaveText(/^(…|\$0\.00)$/, { timeout: 90_000 });
     return `"${msg}"; SOL ${s0} -> ${s1}; wallet USDC on page ${await text(page, "lean-wallet-balance")}`;
   });
@@ -193,6 +199,8 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
       if (!created) throw new Error(`no launched market (last: "${done}")`);
       const used = signer.approvals - p0;
       expect(used, "wallet approvals for one launch").toBeLessThanOrEqual(2);
+      // the finished screen has the opening step itself: the next step presses it there
+      if (await page.getByTestId("launcher-open-step").count()) return `created ${created} with ${used} approvals${feedNote}; the page goes on to opening it`;
       // it is in the Markets list at once, without a reload
       const t1 = Date.now();
       await page.locator('a[href="/markets"]:visible').first().click();
@@ -205,8 +213,8 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     });
 
     await step(page, "enable trading on the new market (2 prompts) - or its pause line while the app cannot withdraw liquidity", async () => {
-      await go(`/trade/${created}`);
-      const id = created.slice(0, 6);
+      const id = created.slice(0, 6), here = (await page.getByTestId("launcher-open-step").count()) > 0;
+      if (!here) await go(`/trade/${created}`);
       // ui-lp-withdraw-1222: while adding liquidity is paused the page offers no deposit, only the pause line; the later steps trade on an existing market (tradeMarket), not on this one
       await page.locator(`[data-testid="enable-submit-${id}"], [data-testid="enable-paused-${id}"]`).first().waitFor({ timeout: 180_000 });
       if (await page.getByTestId(`enable-paused-${id}`).isVisible().catch(() => false)) {
@@ -219,6 +227,20 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
       for (let attempt = 0; attempt < 4; attempt++) {
         await expect(page.getByTestId(`enable-submit-${id}`)).toBeEnabled({ timeout: 90_000 });
         await page.getByTestId(`enable-submit-${id}`).click();
+        if (here) {
+          const open = await page.getByTestId("launcher-open-step").waitFor({ state: "detached", timeout: 300_000 }).then(() => true, () => false);
+          if (!open) { console.log(`opening attempt ${attempt + 1}: ${await text(page, "launcher-open-error")}`); continue; }
+          await page.locator(`[data-testid="launcher-done"][data-market="${created}"]`).waitFor();
+          await page.screenshot({ path: path.join(OUT, "shots", "opened-on-create.png") });
+          const t1 = Date.now();
+          await page.locator('a[href="/markets"]:visible').first().click();
+          await page.locator(`[data-testid="lean-market-row"][data-market="${created}"]`).waitFor({ timeout: 60_000 });
+          const listed = Date.now() - t1;
+          await expect(page.locator(`[data-testid="lean-market-row"][data-market="${created}"]`)).toHaveAttribute("data-group", "live", { timeout: 60_000 });
+          expect(listed, "ms until the new market is in the Markets list").toBeLessThan(5_000);
+          if (TRADE_CREATED) tradeMarket = created;
+          return `opened on the create page after ${signer.approvals - p0} prompts (${attempt + 1} press(es)); next trades run on ${tradeMarket}`;
+        }
         try { await waitStatus(page, "lean-trade-status", /enable trading: done/, 300_000); } catch (e) { console.log(`enable attempt ${attempt + 1}: ${(e as Error).message}`); await sleep(5000); continue; }
         await expect(page.locator('[data-testid="market-status"]').first()).toHaveAttribute("data-group", "live", { timeout: 120_000 });
         if (TRADE_CREATED) tradeMarket = created; // the new market is live: the next steps trade on it
@@ -320,7 +342,14 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
         await dismiss();
         const stays = BigInt(Math.round(Number(said[1]) * 1_000_000));
         await page.getByTestId(`lpw-amount-${src}-${id}`).fill(((before - stays) / 1_000_000n).toString() + "." + ((before - stays) % 1_000_000n).toString().padStart(6, "0"));
-        await page.getByTestId(`lpw-submit-${src}-${id}`).click();
+        // the free RPC may not answer a read before the send: "Nothing was sent. Try again in a moment." - press again, as the text says
+        for (let attempt = 1; ; attempt++) {
+          await page.getByTestId(`lpw-submit-${src}-${id}`).click();
+          await expect(result).toHaveAttribute("data-kind", /sent|refused/, { timeout: 240_000 });
+          if (!/Nothing was sent.*\(ref (PLAN|TEST-NOANSWER)\)/.test(await result.innerText()) || attempt >= 5) break;
+          console.log(`settlement ${src}: a read had no answer (public RPC), pressing again (${attempt})`);
+          await dismiss(); await sleep(8000);
+        }
         await expect(result).toHaveAttribute("data-kind", "sent", { timeout: 240_000 });
         await expect.poll(async () => cap(src), { timeout: 120_000 }).toBe(stays);
         await dismiss();
@@ -365,7 +394,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     return `collateral ${await text(page, "lean-capital")}; wallet ${await text(page, "lean-wallet-balance")}`;
   });
 
-  rec.solSpent = 0.06 - (await solBalance().catch(() => 0.06));
+  rec.solSpent = 0.06 - (await solBalance(page).catch(() => 0.06));
   save();
   console.log(`prompts ${signer.approvals}; console errors ${rec.consoleErrors.length}; 5xx ${rec.http5xx.length}; rpc 429 ${rec.rpc429} of ${rec.rpcCalls}; page errors ${rec.pageErrors.length}`);
   expect.soft(rec.http5xx, "5xx answers").toEqual([]);
