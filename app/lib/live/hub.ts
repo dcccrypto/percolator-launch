@@ -27,6 +27,8 @@ export class PriceHub {
   /** the sources a key may use, best first */
   setOrder(key: string, order: string[]): void { this.state(key).order = [...order]; this.state(key).dirty = true; }
   hasKey(key: string): boolean { return this.keys.has(key); }
+  /** forget a key (its pool is no longer watched); clients that still list it simply get nothing for it */
+  removeKey(key: string): void { this.keys.delete(key); }
   private state(key: string): KeyState {
     let s = this.keys.get(key);
     if (!s) { s = { order: [], src: new Map(), published: null, dirty: false }; this.keys.set(key, s); }

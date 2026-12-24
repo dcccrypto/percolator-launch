@@ -69,7 +69,7 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
     ws.on("message", (raw) => {
       const m = parseClientMsg(raw.toString());
       if (!m) return;
-      for (const k of m.k) if (isMintKey(k) && pool) pool.ensure(k);
+      for (const k of m.k) if (isMintKey(k) && pool) pool.ensure(k); // before the subscription: it makes the key one the hub knows
       hub.setSubscription(client, m.k);
     });
     ws.on("close", () => hub.removeClient(client));

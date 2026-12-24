@@ -12,6 +12,7 @@ vi.mock("@/lib/priceStore/dexPoolReader", () => ({
 }));
 const { PoolSource } = await import("@/lib/live/sources/pool");
 
+const M1 = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", M2 = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", M3 = "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm";
 const POOL = "So11111111111111111111111111111111111111112";
 const bytes = (e6: number) => { const b = Buffer.alloc(16); b.writeBigUInt64LE(BigInt(e6), 0); return b; };
 const fakeConn = () => {
@@ -33,29 +34,38 @@ const make = (f: ReturnType<typeof fakeConn>, o: Record<string, unknown> = {}) =
 
 describe("PoolSource", () => {
   it("prices from the pool's account changes: one read to start, then none per change", async () => {
-    const f = fakeConn(); const { hub, src } = make(f); src.ensure("mint:abc"); await sleep(50);
-    expect(hub.current("mint:abc")?.price).toBe(1); expect(f.reads).toHaveLength(1);
+    const f = fakeConn(); const { hub, src } = make(f); src.ensure(`mint:${M1}`); await sleep(50);
+    expect(hub.current(`mint:${M1}`)?.price).toBe(1); expect(f.reads).toHaveLength(1);
     f.push(1_250_000); await sleep(60);
-    expect(hub.current("mint:abc")?.price).toBe(1.25); expect(f.reads).toHaveLength(1);
-    f.push(1_300_000); f.push(1_350_000); await sleep(60); expect(hub.current("mint:abc")?.price).toBe(1.35); // a burst is one pricing
+    expect(hub.current(`mint:${M1}`)?.price).toBe(1.25); expect(f.reads).toHaveLength(1);
+    f.push(1_300_000); f.push(1_350_000); await sleep(60); expect(hub.current(`mint:${M1}`)?.price).toBe(1.35); // a burst is one pricing
     await src.stop();
   });
   it("is alive while the RPC's slots arrive, and silent after a gap longer than 2 s; after the gap everything is read again before it is trusted", async () => {
-    const f = fakeConn(); const { hub, src } = make(f); src.ensure("mint:abc"); await sleep(50);
-    f.slot(); expect(hub.aliveAge("mint:abc")).toBeLessThan(50);
+    const f = fakeConn(); const { hub, src } = make(f); src.ensure(`mint:${M1}`); await sleep(50);
+    f.slot(); expect(hub.aliveAge(`mint:${M1}`)).toBeLessThan(50);
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + 3_000);
     f.set(2_000_000); f.slot(); vi.useRealTimers(); await sleep(60); // the change during the gap was never notified
-    expect(f.reads.length).toBeGreaterThanOrEqual(2); expect(hub.current("mint:abc")?.price).toBe(2);
+    expect(f.reads.length).toBeGreaterThanOrEqual(2); expect(hub.current(`mint:${M1}`)?.price).toBe(2);
     await src.stop();
   });
   it("drops pools nobody asked for, keeps the wanted ones, and never exceeds its limit", async () => {
     const f = fakeConn(); const { src } = make(f, { idleMs: 20, maxPools: 1 });
-    src.ensure("mint:one"); await sleep(40); src.ensure("mint:two"); await sleep(40); expect(src.size()).toBe(1);
-    await sleep(40); src.sweep(new Set(["mint:one"])); await sleep(20); expect(src.size()).toBe(1); expect(f.subs.size).toBe(1);
+    src.ensure(`mint:${M1}`); await sleep(40); src.ensure(`mint:${M2}`); await sleep(40); expect(src.size()).toBe(1);
+    await sleep(40); src.sweep(new Set([`mint:${M1}`])); await sleep(20); expect(src.size()).toBe(1); expect(f.subs.size).toBe(1);
     await sleep(40); src.sweep(new Set()); await sleep(20); expect(src.size()).toBe(0); expect(f.subs.size).toBe(0);
+  });
+  it("a client may subscribe the moment it asks: the key is known to the hub before the pool is found, and the price follows", async () => {
+    const f = fakeConn(); const hub = new PriceHub(); let release: (v: { pool: string; dex: "pumpswap" }) => void = () => {};
+    const src = new PoolSource({ hub, conn: f.conn, solUsdE6: () => 1n, resolve: () => new Promise((r) => { release = r as typeof release; }), coalesceMs: 10 }); src.start();
+    expect(src.ensure(`mint:${M1}`)).toBe(true); expect(src.ensure("BTC")).toBe(false); expect(src.ensure("mint:short")).toBe(false);
+    const got: any[] = []; const c = hub.addClient((fr) => { got.push(JSON.parse(fr)); return true; }); hub.setSubscription(c, [`mint:${M1}`]);
+    expect(got.some((m) => m.t === "err")).toBe(false); // accepted, nothing to send yet
+    release({ pool: POOL, dex: "pumpswap" }); await sleep(60); hub.flush();
+    expect(got.find((m) => m.t === "px")?.d[0][1]).toBe(1); await src.stop();
   });
   it("a token with no supported pool is not priced and nothing is published", async () => {
     const f = fakeConn(); const hub = new PriceHub(); const src = new PoolSource({ hub, conn: f.conn, solUsdE6: () => 1n, resolve: async () => null }); src.start();
-    src.ensure("mint:none"); await sleep(30); expect(src.size()).toBe(0); expect(hub.current("mint:none")).toBeNull(); await src.stop();
+    src.ensure(`mint:${M3}`); await sleep(30); expect(src.size()).toBe(0); expect(hub.current(`mint:${M3}`)).toBeNull(); await src.stop();
   });
 });

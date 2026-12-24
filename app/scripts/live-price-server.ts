@@ -36,7 +36,9 @@ const server = await startLiveServer({
     resolve: async (mint) => {
       const hit = resolveCache.get(mint);
       if (hit && Date.now() - hit.at < (hit.v ? 600_000 : 60_000)) return hit.v;
-      const [f] = await collectFacts([mint]);
+      // pool discovery only: DexScreener's pair list, each pool checked on chain. A stub token row keeps Jupiter's (rate-limited) search out of the live path; what a token is allowed to trade is decided elsewhere
+      const stub = { id: mint, symbol: "", name: "", icon: null, decimals: 0, holderCount: null, isVerified: true, firstPoolMs: null, usdPrice: null };
+      const [f] = await collectFacts([mint], fetch, [stub], true);
       const p = f ? pickPool(f.pools) : null;
       const v = p ? { pool: p.pool, dex: p.dex } : null;
       resolveCache.set(mint, { at: Date.now(), v });

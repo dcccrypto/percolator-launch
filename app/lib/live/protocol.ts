@@ -23,15 +23,17 @@ export const DIFF_BPS = 10;
 export const MAX_KEYS_PER_CLIENT = 24;
 
 export const MAJOR_KEYS = ["BTC", "ETH", "SOL"] as const;
-const MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const MINT_KEY_RE = /^mint:([1-9A-HJ-NP-Za-km-z]{32,44})(?:@(3|6))?$/;
 export const isMajorKey = (k: string): boolean => (MAJOR_KEYS as readonly string[]).includes(k);
-export const mintKey = (mint: string): string => `mint:${mint}`;
-export const isMintKey = (k: string): boolean => k.startsWith("mint:") && MINT_RE.test(k.slice(5));
+/** `scale` 3 or 6: the market's unit is 1,000 or 1,000,000 tokens (the launcher's unitExp -9 / -12), so a micro-priced token has digits to show; the price is then per unit, like the chain's mark */
+export const mintKey = (mint: string, scale: 0 | 3 | 6 = 0): string => `mint:${mint}${scale ? `@${scale}` : ""}`;
+export const isMintKey = (k: string): boolean => MINT_KEY_RE.test(k);
+export const parseMintKey = (k: string): { mint: string; scale: 0 | 3 | 6 } | null => { const m = MINT_KEY_RE.exec(k); return m ? { mint: m[1]!, scale: (m[2] ? Number(m[2]) : 0) as 0 | 3 | 6 } : null; };
 export const isValidKey = (k: unknown): k is string => typeof k === "string" && (isMajorKey(k) || isMintKey(k));
 
 /** which live key a Lean market follows: a user token by its mint, an official major by its feed symbol, anything else none */
-export function liveKeyOf(m: { asset?: string | null; mint?: string | null }): string | null {
-  if (m.mint) return isMintKey(mintKey(m.mint)) ? mintKey(m.mint) : null;
+export function liveKeyOf(m: { asset?: string | null; mint?: string | null; unitExp?: number | null }): string | null {
+  if (m.mint) { const scale = m.unitExp === -9 ? 3 : m.unitExp === -12 ? 6 : 0, k = mintKey(m.mint, scale); return isMintKey(k) ? k : null; }
   return m.asset && isMajorKey(m.asset) ? m.asset : null;
 }
 

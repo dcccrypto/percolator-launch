@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isValidKey, liveKeyOf, parseClientMsg, parseServerMsg, mintKey } from "@/lib/live/protocol";
+import { isValidKey, liveKeyOf, parseClientMsg, parseMintKey, parseServerMsg, mintKey } from "@/lib/live/protocol";
 import { describeLive } from "@/hooks/useLiveMark";
 import { parseSources } from "@/lib/live/server";
 import { ADAPTERS } from "@/lib/live/sources/exchange";
@@ -16,6 +16,10 @@ describe("protocol", () => {
     expect(liveKeyOf({ asset: "BTC" })).toBe("BTC");
     expect(liveKeyOf({ asset: "BTC", mint: MINT })).toBe(mintKey(MINT)); // a token that calls itself BTC is not BTC
     expect(liveKeyOf({ asset: "DOGE" })).toBeNull(); expect(liveKeyOf({})).toBeNull();
+  });
+  it("a token whose market unit is 1,000 or 1,000,000 tokens asks for a price in that unit", () => {
+    expect(liveKeyOf({ mint: MINT, unitExp: -9 })).toBe(`mint:${MINT}@3`); expect(liveKeyOf({ mint: MINT, unitExp: -12 })).toBe(`mint:${MINT}@6`); expect(liveKeyOf({ mint: MINT, unitExp: -6 })).toBe(`mint:${MINT}`);
+    expect(parseMintKey(`mint:${MINT}@3`)).toEqual({ mint: MINT, scale: 3 }); expect(parseMintKey(`mint:${MINT}@4`)).toBeNull(); expect(isValidKey(`mint:${MINT}@6`)).toBe(true);
   });
   it("parses a subscription, drops bad keys and oversize input", () => {
     expect(parseClientMsg(JSON.stringify({ t: "sub", k: ["BTC", "BTC", "x", mintKey(MINT)] }))?.k).toEqual(["BTC", mintKey(MINT)]);

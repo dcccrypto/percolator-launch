@@ -61,7 +61,7 @@ export function describeLive(s: LiveState, chain: number): LiveMark {
 }
 
 /** `tokens: false` limits a list row to the majors (three shared keys) so a list of 70 markets opens no 70 pool watches; `active: false` subscribes to nothing (a closed menu) */
-export function useLiveMark(m: { asset?: string | null; mint?: string | null }, chainUsd: number, opts: { tokens?: boolean; active?: boolean } = {}): LiveMark {
+export function useLiveMark(m: { asset?: string | null; mint?: string | null; unitExp?: number | null }, chainUsd: number, opts: { tokens?: boolean; active?: boolean } = {}): LiveMark {
   const raw = liveKeyOf(m);
   const key = raw && (opts.active ?? true) && (opts.tokens !== false || isMajorKey(raw)) ? raw : null;
   const subscribe = useCallback((cb: () => void) => (key ? getLiveClient(liveUrl).subscribe(key, cb) : () => {}), [key]);
