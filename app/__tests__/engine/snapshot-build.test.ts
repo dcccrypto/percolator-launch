@@ -98,3 +98,19 @@ it("a file that lost one of the page's own reads says so; without the market lis
   expect((await build("getAccountInfo")).partial).toBe(true);
   await expect(build("getProgramAccounts")).rejects.toThrow();
 });
+
+it("what a file made a moment ago holds is not asked again, and the new file is as old as its oldest read", async () => {
+  const asked: string[] = [];
+  const rpc = (async (_u: unknown, i?: RequestInit) => { const q = JSON.parse(String(i?.body)) as { id: string; method: string }; asked.push(q.method); return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: q.method === "getAccountInfo" ? { context: { slot: 1 }, value: null } : [] }), { headers: { "content-type": "application/json" } }); }) as unknown as typeof fetch;
+  const connect = (wrap: (f: typeof fetch) => typeof fetch) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never });
+  const base = await buildSnapshot({ connect, manifest: {}, now: () => 1_000 });
+  asked.length = 0;
+  const earn = await buildSnapshot({ connect, manifest: {}, page: "earn", base, now: () => 5_000 });
+  expect(asked).toEqual(["getAccountInfo"]);
+  expect(Object.keys(earn.entries)).toEqual(expect.arrayContaining(Object.keys(base.entries)));
+  expect([earn.at, earn.partial]).toEqual([1_000, undefined]);
+});
+it("a read that throws (no answer at all) counts as lost too", async () => {
+  const rpc = (async (_u: unknown, i?: RequestInit) => { const q = JSON.parse(String(i?.body)) as { id: string; method: string }; if (q.method === "getAccountInfo") throw new Error("socket closed"); return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: [] }), { headers: { "content-type": "application/json" } }); }) as unknown as typeof fetch;
+  expect((await buildSnapshot({ page: "earn", manifest: {}, connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never }) })).partial).toBe(true);
+});

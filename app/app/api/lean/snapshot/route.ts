@@ -17,7 +17,11 @@ const inflight = new Map<string, Promise<Snapshot>>();
 const last = new Map<string, { at: number; snap: Snapshot }>();
 let queue: Promise<unknown> = Promise.resolve(); // one build at a time: two at once would share reads, and each file must hold all of its own
 /** a busy RPC is waited for until this long after the request came in, and the request is answered after ANSWER_MS at the latest (a build may be queued behind two others) */
-const WAIT_RPC_MS = 6_000, ANSWER_MS = 9_000;
+const WAIT_RPC_MS = 5_000, ANSWER_MS = 7_000; // a page gives the file 8 s
+/** a build that hangs holds the ones behind it for this long at most */
+const QUEUE_MS = 10_000;
+/** a complete file this young lends its answers to the next build: all three pages need the same program scans, which a free RPC limits hardest */
+const BASE_MS = 10_000;
 const MEMO_MS = 3_000; // the same instance answering twice within 3 s builds once
 
 // The manifest comes from the build's own config, never from a request-supplied host: inline JSON first, then the configured URL. A relative URL
@@ -52,11 +56,12 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   if (!isLeanEngine()) return NextResponse.json({ error: "not a Lean build" }, { status: 404 });
   const now = Date.now(), page = snapshotPage(`/${req.nextUrl.searchParams.get("page") ?? ""}`), key = page ?? "", had = last.get(key);
   try {
-    if (had && now - had.at < MEMO_MS) return reply(had.snap);
+    if (had && now - had.at < MEMO_MS) return had.snap.partial ? reply(had.snap, SHORT) : reply(had.snap);
     let p = inflight.get(key);
     if (!p) {
-      p = queue.catch(() => {}).then(async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page, deadline: now + WAIT_RPC_MS }));
-      queue = p;
+      p = queue.then(async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page, deadline: now + WAIT_RPC_MS, base: youngest() }));
+      const done = p.catch(() => {}); // never an unhandled rejection
+      queue = queue.then(() => Promise.race([done, new Promise((r) => setTimeout(r, QUEUE_MS))]));
       inflight.set(key, p);
       p.then((snap) => { if (!snap.partial || !fresh(last.get(key)?.snap)) last.set(key, { at: Date.now(), snap }); }).catch(() => {}).finally(() => inflight.delete(key)); // also when its request was answered before it was done
     }
@@ -73,9 +78,11 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
 }
 
+/** the newest complete file of any page, if it is young enough to lend its answers */
+const youngest = (): Snapshot | null => [...last.values()].map((l) => l.snap).filter((s) => !s.partial && Date.now() - s.at < BASE_MS).sort((a, b) => b.at - a.at)[0] ?? null;
 /** a page still accepts it */
 const fresh = (s: Snapshot | undefined): boolean => !!s && Date.now() - s.at < MAX_TOTAL_AGE_MS;
 /** for an answer that is not the newest complete file: ask again soon */
-const SHORT = "public, s-maxage=3";
+const SHORT = "public, s-maxage=5";
 // stale-if-error: when a new file cannot be built the CDN keeps serving the last one; a page refuses it once its reads are MAX_TOTAL_AGE_MS old
 const reply = (snap: Snapshot, cache = "public, s-maxage=10, stale-while-revalidate=20, stale-if-error=30") => NextResponse.json(snap, { headers: { "Cache-Control": cache } });

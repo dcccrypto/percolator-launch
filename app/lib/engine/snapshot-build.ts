@@ -7,7 +7,7 @@ import type { Connection } from "@solana/web3.js";
 import { createEngineAdapter } from "./loader";
 import { createAddonsContext } from "./addons/loader";
 import { readMarketItems, listIncomplete } from "./addons/views/read";
-import { recordingFetch, MAX_SNAPSHOT_BYTES, type Snapshot, type SnapshotPage } from "./snapshot";
+import { recordingFetch, replayFetch, MAX_SNAPSHOT_BYTES, type Snapshot, type SnapshotPage } from "./snapshot";
 import { mergeAccountReads, retryRefusedReads } from "./snapshot-fetch";
 import { invalidateReads } from "./poll";
 import { resetRentCache } from "./rent";
@@ -27,7 +27,8 @@ const PAGE_READS: Record<SnapshotPage, (ctx: AddonsContext, vault: () => Promise
 };
 
 /** `connect` builds the server's Connection with the given transport wrapper (lib/server-rpc getServerConnection), `manifest` = the deployment manifest json */
-export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => typeof fetch) => Connection; manifest: unknown; page?: SnapshotPage | null; now?: () => number; /** no waiting for a busy RPC after this time (Date.now()) */ deadline?: number }): Promise<Snapshot> {
+export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => typeof fetch) => Connection; manifest: unknown; page?: SnapshotPage | null; now?: () => number; /** no waiting for a busy RPC after this time (Date.now()) */ deadline?: number; /** a complete file made a moment ago (any page): what it holds is not asked again */ base?: Snapshot | null }): Promise<Snapshot> {
+  const start = (a.now ?? Date.now)(), at = Math.min(start, a.base?.at ?? start); // the oldest read in the file, so that its age is never understated
   const entries: Record<string, unknown> = {};
   // the scans are shared in memory for a minute (sharedRead): on a server that built a file before, they would not be asked again, so they would be missing from this one
   invalidateReads();
@@ -35,8 +36,8 @@ export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => ty
   let lost = 0;
   const conn = a.connect((f) => {
     const asked = retryRefusedReads(f, a.deadline ?? Infinity);
-    const counted = (async (i: RequestInfo | URL, init?: RequestInit) => { const res = await asked(i, init); if (!res.ok) lost++; return res; }) as typeof fetch;
-    return recordingFetch(mergeAccountReads(counted), entries);
+    const counted = (async (i: RequestInfo | URL, init?: RequestInit) => { try { const res = await asked(i, init); if (!res.ok) lost++; return res; } catch (e) { lost++; throw e; } }) as typeof fetch;
+    return recordingFetch(replayFetch(mergeAccountReads(counted), async () => a.base ?? null, () => !!a.base), entries);
   });
   const adapter = await createEngineAdapter(conn, a.manifest);
   await adapter.info(); // the mint read the page makes first
@@ -44,7 +45,7 @@ export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => ty
   // a read that swallowed a failure (a 429 on one scan) would leave holes in the file: such a snapshot is not published, the page does its own reads
   if (add && listIncomplete(await readMarketItems(add.ctx, null))) throw new Error("incomplete read");
   if (add && a.page) await PAGE_READS[a.page](add.ctx, () => adapter.getVault(undefined));
-  const snap: Snapshot = { v: 1, at: (a.now ?? Date.now)(), entries, ...(lost ? { partial: true as const } : {}) };
+  const snap: Snapshot = { v: 1, at, entries, ...(lost ? { partial: true as const } : {}) };
   if (JSON.stringify(snap).length > MAX_SNAPSHOT_BYTES) throw new Error("snapshot too large");
   return snap;
 }
