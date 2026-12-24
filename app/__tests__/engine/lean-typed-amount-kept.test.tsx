@@ -26,6 +26,7 @@ const item: MarketItem = {
 const DECLINED = () => Promise.reject(Object.assign(new Error("User rejected the request."), { name: "WalletSignTransactionError" }));
 const h = vi.hoisted(() => ({ flow: vi.fn(), me: null as unknown as PublicKey, refresh: (async () => {}) as () => Promise<void>, read: (async () => []) as () => Promise<unknown[]>, items: null as unknown }));
 h.me = me;
+vi.mock("@/components/lean/app/trade/LeanChart", () => ({ LeanChart: () => null })); // it draws on a canvas, which this environment does not have
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade" }));
 vi.mock("@/hooks/useWalletCompat", () => { let w: object | null = null; return { useWalletCompat: () => (w ??= { publicKey: h.me, connected: true, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }; });
 vi.mock("@/lib/engine/addons/views/rc", async (orig) => ({ ...(await orig<object>()), rcTradeFlow: (_: unknown, a: unknown) => h.flow("trade", a) }));
