@@ -103,7 +103,7 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
       </div>
       <MarketNotes it={item} />
       <p data-testid={`funding-${id}`} data-kind={item.funding.kind} className="text-[13px]">{fundingLine(item.funding, item.position)}</p>
-      {item.funding.kind === "relay" && <p data-testid={`funding-landed-${id}`} data-landed={item.funding.crankCount.toString()} data-sent-e6={item.funding.cumFundE6.toString()} className="text-[12px] text-[var(--text-muted)]">{fundingLandedLine(item.funding)}</p>}
+      {item.funding.kind === "relay" && <p data-testid={`funding-landed-${id}`} data-landed={item.funding.crankCount.toString()} data-sent-e6={item.funding.scale === 1n ? item.funding.cumFundE6.toString() : undefined} className="text-[12px] text-[var(--text-muted)]">{fundingLandedLine(item.funding)}</p>}
       {item.funding.kind === "relay" && item.funding.next.hold && <p className="text-[12px] text-[var(--text-muted)]">The next funding update would be held (nothing sent) until it is due.</p>}
       {item.limits && (
         <ul data-testid={`leverage-${id}`} className="mt-2 list-disc pl-5 text-[13px]">

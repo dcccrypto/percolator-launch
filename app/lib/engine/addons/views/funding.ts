@@ -10,6 +10,7 @@
  */
 import { companions } from "@percolator/lean";
 import { readU64LE } from "../u64";
+import { coreRules, isPortfolioRules, type CoreRules } from "../../core-rules";
 import type { RelayCfg } from "./types";
 
 const F = companions.feedRelay;
@@ -69,6 +70,8 @@ export function relayRateE6(a: { premium: bigint; deadbandE6: bigint; baseIntE6:
 }
 
 export const FUND_DEN = 1_000_000n * SLOTS_PER_8H;
+/** the upgraded Core and its FeedRelay ("portfolio-v1") count funding in 1/10,000 of a price unit, today's in whole price units */
+export const fundScale = (rules: CoreRules = coreRules()): bigint => (isPortfolioRules(rules) ? 10_000n : 1n);
 
 /**
  * What ONE relay crank sends to Core for `dt` elapsed slots with the price moving by `priceDiff` (default: unchanged), including the
@@ -77,22 +80,25 @@ export const FUND_DEN = 1_000_000n * SLOTS_PER_8H;
  */
 export function relayCrankAmount(a: {
   oldP: bigint; rate: bigint; fundingCfg: bigint; maxFund8hBps: bigint; maxMoveBps: bigint; dt: bigint; priceDiff?: bigint; empty: boolean; carry?: bigint; carrySign?: number;
+  /** counting units per price unit (`fundScale`); every amount returned is in that unit */
+  scale?: bigint;
 }) {
+  const den = FUND_DEN / (a.scale ?? 1n);
   const diff = a.priceDiff ?? 0n;
   const eff = a.dt === 1n && a.maxMoveBps > 1n ? a.maxMoveBps >> 1n : a.maxMoveBps;
   const maxAllowed = (a.oldP * eff) / 10_000n;
-  const rem = maxAllowed > diff ? maxAllowed - diff : 0n;
+  const rem = (maxAllowed > diff ? maxAllowed - diff : 0n) * (a.scale ?? 1n);
   const dtCap = min(a.dt < 0n ? 0n : a.dt, FUND_DT_CAP);
-  const byCfg = dtCap === 0n || rem === 0n ? 0n : (a.oldP * (a.maxFund8hBps * 100n * dtCap)) / FUND_DEN;
+  const byCfg = dtCap === 0n || rem === 0n ? 0n : (a.oldP * (a.maxFund8hBps * 100n * dtCap)) / den;
   const fundCap = min(byCfg, rem);
   const rateSign = a.rate < 0n ? 1 : 0;
   const due = !(a.empty || a.fundingCfg === 0n || a.rate === 0n || dtCap === 0n);
   const tot = due ? ((a.carrySign ?? 0) === rateSign ? (a.carry ?? 0n) : 0n) + a.oldP * (abs(a.rate) * dtCap) : 0n;
-  const whole = tot / FUND_DEN, frac = tot % FUND_DEN;
+  const whole = tot / den, frac = tot % den;
   const fundE6 = min(whole, fundCap);
   return {
     fundE6, fundSign: fundE6 === 0n ? 0 : rateSign, fundCap, starved: whole > 0n && fundE6 < whole,
-    carryOut: due ? (whole <= fundCap ? frac : FUND_DEN - 1n) : 0n, whole, rateSign,
+    carryOut: due ? (whole <= fundCap ? frac : den - 1n) : 0n, whole, rateSign,
   };
 }
 
@@ -110,6 +116,8 @@ export type FundingView =
       dtSlots: bigint;
       /** the next crank: funding per 1.0 unit of position it would charge (quote atoms) and which side pays; 0 when it would hold / empty / starved.
        *  `hold`: a crank now is a HOLD (FeedRelay v3: it succeeds, logs EVT_HOLD, sends nothing; `crankCount` does not move), not an error. */
+      /** counting units per price unit of the amounts below (`fundScale`) */
+      scale: bigint;
       next: { fundE6: bigint; payer: "longs" | "shorts" | "nobody"; hold: boolean };
       /** where the market sits for funding (FeedRelay `fundingRegime`): only "pays" collects every unit Core allows; the others lose funding by design (see regimeNote) */
       regime: FundingRegime;
@@ -146,25 +154,28 @@ export function regimeNote(r: FundingRegime): string | null {
   }
 }
 
-export function fundingView(relay: RelayCfg | null, m: FundingMarket, nowSlot: bigint): FundingView {
+export function fundingView(relay: RelayCfg | null, m: FundingMarket, nowSlot: bigint, rules: CoreRules = coreRules()): FundingView {
   const f = fundingCfgFields(m.fundingCfg);
   if (m.fundingCfg === 0n) return { kind: "none", rule: NONE_RULE };
+  const scale = fundScale(rules);
   if (!relay || relay.mode !== 1) return { kind: "flat", capBps: f.maxFund8hBps, rule: FLAT_RULE };
   if (relay.version !== F.RELAY_VERSION) return { kind: "unsupported", rule: UNSUPPORTED_RULE };
   const prem = premiumE6(m.premiumRaw);
   const dt = nowSlot > m.lastOracleSlot ? nowSlot - m.lastOracleSlot : 0n;
   const rate = relayRateE6({ premium: prem, deadbandE6: f.deadbandE6, baseIntE6: f.baseIntE6, multBps: relay.multBps, maxFund8hBps: f.maxFund8hBps, decaySlots: f.decaySlots, dt });
   const empty = m.oiLong === 0n && m.oiShort === 0n && m.rawBasisLong === 0n && m.rawBasisShort === 0n;
-  const amt = relayCrankAmount({ oldP: m.markPrice, rate, fundingCfg: m.fundingCfg, maxFund8hBps: f.maxFund8hBps, maxMoveBps: m.maxMoveBps, dt, empty, carry: relay.fundCarry, carrySign: relay.carrySign });
+  const amt = relayCrankAmount({ oldP: m.markPrice, rate, fundingCfg: m.fundingCfg, maxFund8hBps: f.maxFund8hBps, maxMoveBps: m.maxMoveBps, dt, empty, carry: relay.fundCarry, carrySign: relay.carrySign, scale });
   const hold = relay.minFundDt > 0n && dt < relay.minFundDt;
   const capE6 = f.maxFund8hBps * 100n;
   return {
     kind: "relay", rateE6: rate, payer: payerOf(rate), capE6: f.maxFund8hBps * 100n,
     premiumE6: prem, deadbandE6: f.deadbandE6, baseIntE6: f.baseIntE6, multBps: relay.multBps, halted: relay.halt !== 0, dtSlots: dt,
+    scale,
     next: { fundE6: hold ? 0n : amt.fundE6, payer: hold || amt.fundE6 === 0n ? "nobody" : amt.fundSign === 0 ? "longs" : "shorts", hold },
-    regime: F.fundingRegime(m.markPrice, capE6, m.maxStaleness),
-    carry: { wholeUnits: relay.fundCarry / F.FUND_CARRY_DEN, fraction: relay.fundCarry % F.FUND_CARRY_DEN, sign: relay.carrySign },
-    gapSlots: F.fundingGapSlots(m.markPrice, capE6), holdSlots: F.holdSlots(m.maxStaleness), maxStalenessSlots: m.maxStaleness,
+    // a finer counting unit works like a price that is higher by the same factor
+    regime: F.fundingRegime(m.markPrice * scale, capE6, m.maxStaleness),
+    carry: { wholeUnits: relay.fundCarry / (FUND_DEN / scale), fraction: relay.fundCarry % (FUND_DEN / scale), sign: relay.carrySign },
+    gapSlots: F.fundingGapSlots(m.markPrice * scale, capE6), holdSlots: F.holdSlots(m.maxStaleness), maxStalenessSlots: m.maxStaleness,
     smoothing: (relay.ewmaAlphaBps ?? 0n) > 0n ? { alphaBps: relay.ewmaAlphaBps ?? 0n, maxDevBps: relay.ewmaMaxDevBps ?? 0n } : null,
     cumFundE6: relay.cumFundE6, crankCount: relay.crankCount, lastPushSlot: relay.lastPushSlot,
   };
@@ -190,8 +201,11 @@ export function fundingForPosition(v: FundingView, p: { side: "long" | "short"; 
 export function fundingLandedLine(v: FundingView): string | null {
   if (v.kind !== "relay") return null;
   if (v.crankCount === 0n) return "No funding update has landed on this market yet.";
+  const last = v.lastPushSlot > 0n ? ` (last at slot ${v.lastPushSlot})` : "";
+  // the relay's running total holds price units from before the upgrade and finer units after it: no amount can be read from it
+  if (v.scale !== 1n) return `Funding updates landed: ${v.crankCount}${last}.`;
   const a = v.cumFundE6;
-  return `Funding updates landed: ${v.crankCount}. Sent so far: $${a / 1_000_000n}.${(a % 1_000_000n).toString().padStart(6, "0")} per 1.0 of position${v.lastPushSlot > 0n ? ` (last at slot ${v.lastPushSlot})` : ""}.`;
+  return `Funding updates landed: ${v.crankCount}. Sent so far: $${a / 1_000_000n}.${(a % 1_000_000n).toString().padStart(6, "0")} per 1.0 of position${last}.`;
 }
 
 /** plain one-line wording for the panel */
