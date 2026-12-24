@@ -2,8 +2,9 @@
  * Launch a market AND open it for trading in one press: 2 wallet approvals with a wallet that can sign several transactions at once.
  *   approval 1: create the market (record + market + LaunchMarket)
  *   approval 2: price feed + activate, risk controller, settlement accounts + liquidity (3 transactions, signed together, sent one after another)
- * A transaction goes out only after the one before it is confirmed, and nothing is sent after a failure: the rest of the signed ones are dropped with the page's memory.
+ * A transaction goes out only after the one before it is confirmed, and nothing is sent after a failure. Moving to another page of the app does not stop a batch; closing the tab does.
  * The liquidity is in the last one, together with the accounts it needs, so money never moves unless every step before it landed.
+ * The risk step and the liquidity step each carry a claim (claimOnce): the network lets each land once per market, whatever other tabs, devices or late reads do.
  * What is missing after an interruption is read from the chain (enableTradingFlow), never from what this file remembers.
  */
 import { PublicKey, type Transaction } from "@solana/web3.js";
@@ -14,7 +15,7 @@ import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
 import { runPlan, type AddonFlowDeps } from "../context";
 import {
-  defaultDials, enableTradingFlow, plainSetupRefusal, LP_DEPOSIT_PAUSED, LP_DEPOSIT_PAUSED_LINE, planInitRisk, planReceiversAndProvide, readEnableChain, validateEnable, ENABLE_WAIT_TRIES, MERGED_LABEL, RX_DEPOSIT,
+  claimOnce, defaultDials, enableTradingFlow, isClaimed, plainSetupRefusal, LP_DEPOSIT_PAUSED, LP_DEPOSIT_PAUSED_LINE, planInitRisk, planReceiversAndProvide, readEnableChain, validateEnable, ENABLE_WAIT_TRIES, MERGED_LABEL, RX_DEPOSIT,
   type EnableArgs, type EnableChain, type EnableChoices, type EnableRefusal, type EnableResult, type MarketMargins,
 } from "../views/enable";
 import { launchMarketFlow, type LaunchResult } from "./flows";
@@ -28,6 +29,10 @@ export interface OpenChoices extends EnableChoices { lpAmount: bigint }
 
 export const canSignTogether = (w: BatchWallet): boolean => !!w.signAllTransactions;
 export const OPEN_NOT_SHOWN = "Everything was sent but the network has not shown it yet. Wait a moment: the market opens by itself once it does.";
+export const OPEN_NOT_SHOWN_YET = "The risk rules were sent but the network has not shown them yet. No USDC was moved. Press Finish opening again in a moment.";
+/** one opening at a time in this page, whichever screen it was started from (the network's own guard is claimOnce; this one spares the second prompt) */
+export const openingNow = { busy: false };
+export const OPENING_ELSEWHERE = "A market is being opened right now. Wait until it is done.";
 /** a signed transaction refused because the node answering has not seen the one before it yet is sent again (the same bytes: it can land once at most) */
 const LAG_TRIES = 8, LAG_MS = 1_500;
 
@@ -68,7 +73,7 @@ async function sendStep(d: OpenDeps, b: SignedBatch, i: number, label: string): 
       try { return await b.send(i); } catch (e) {
         // no signature on the error = refused before it was broadcast
         const sent = !!(e as { signature?: string }).signature;
-        if (sent || n >= LAG_TRIES || (isBlockhashExpiredError(e) && n >= 3)) throw e;
+        if (sent || isClaimed(e) || n >= LAG_TRIES || (isBlockhashExpiredError(e) && n >= 3)) throw e;
         await sleep(LAG_MS);
       }
     }
@@ -86,9 +91,9 @@ export const openCost = (lpAmount: bigint): bigint => lpAmount + 2n * RX_DEPOSIT
 /** the two opening transactions: risk controller, then settlement accounts + liquidity. null = they do not fit the two packets (then the step-by-step flow runs) */
 export async function planOpen(d: OpenDeps, a: { market: PublicKey; record: PublicKey | null; margins: MarketMargins; open: OpenChoices }): Promise<[EnginePlan, EnginePlan] | null> {
   const creator = d.wallet.publicKey;
-  const risk = await planInitRisk(d.ctx, { creator, market: a.market, dials: defaultDials(a.margins, creator, a.open), record: a.record });
+  const risk = await planInitRisk(d.ctx, { creator, market: a.market, dials: defaultDials(a.margins, creator, a.open), record: a.record, claim: await claimOnce(d.ctx, creator, a.market, "risk") });
   const [cfg, lp] = risk.signers;
-  const fund = await planReceiversAndProvide(d.ctx, { creator, cfg: cfg.publicKey, lpPortfolio: lp.publicKey, lpAmount: a.open.lpAmount, needLp: true });
+  const fund = await planReceiversAndProvide(d.ctx, { creator, cfg: cfg.publicKey, lpPortfolio: lp.publicKey, lpAmount: a.open.lpAmount, needLp: true, claim: await claimOnce(d.ctx, creator, a.market, "liquidity") });
   return fund.label === MERGED_LABEL ? [risk, fund] : null;
 }
 
@@ -148,6 +153,11 @@ export async function openTradingFlow(d: OpenDeps, a: EnableArgs, deps: { read?:
         let batch: SignedBatch | undefined;
         deps.onStage?.("risk");
         const { signature } = await runPlan({ ...d, sender: signAndSendFirst(d, [plans[1]], (b) => { batch = b; }) }, "Setting the risk rules…", async () => plans[0]).catch(plainSetupRefusal("init-risk"));
+        // A market that existed before this press can have an older risk controller that the first read missed (made by an earlier version of the app, so without a claim).
+        // The signed liquidity is for OUR controller: it goes out only once a read names ours as the market's own. Otherwise it is dropped and the market's own one is used.
+        const seen = await waitFor(d, a.market, (s) => s.stage !== "no-risk", read);
+        if (!seen) throw new Error(OPEN_NOT_SHOWN_YET);
+        if (!seen.cfgAddress?.equals(plans[0].created!)) return enableTradingFlow(d, a, deps);
         const r = await finishBatch(d, batch!, 1, a.market, read, deps.onStage);
         return { signatures: [signature, ...r.signatures], state: r.state };
       }
@@ -191,7 +201,7 @@ export async function launchAndOpenFlow(d: OpenDeps, inputs: LaunchInputs, open:
   }
 }
 
-/** rent of the seven new accounts (0.034) and the fees of four transactions */
+/** rent of the seven new accounts and the two claims (0.036) and the fees of four transactions */
 export const LAUNCH_SOL_LAMPORTS = 40_000_000;
 const walletUsdc = (d: OpenDeps): Promise<bigint> =>
   d.ctx.conn.getTokenAccountBalance(getAssociatedTokenAddressSync(d.ctx.lean.deployment.quoteMint, d.wallet.publicKey), "confirmed").then((b) => BigInt(b.value.amount), () => 0n);

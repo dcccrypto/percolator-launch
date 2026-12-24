@@ -37,4 +37,11 @@ describe("/create says what a creator must know before paying", () => {
     const at = L.publishTimes.BTC; render(panel()); expect(screen.queryByTestId("launcher-stale-feed")).toBeNull(); cleanup();
     L.publishTimes.BTC = at - 86_400; render(panel()); expect(screen.getByTestId("launcher-stale-feed").textContent).toMatch(/stale/); L.publishTimes.BTC = at;
   });
+  it("an unfinished launch: finishing it is the main button, a different market is the small one", () => {
+    const l = L as { pending: unknown }; l.pending = { inputs: { feed: { kind: "pyth" } }, done: [true, false] };
+    render(panel()); l.pending = null;
+    const [finish, other] = [screen.getByTestId("launcher-resume"), screen.getByTestId("launcher-submit")];
+    expect(finish.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(finish.textContent).toBe("Finish launch"); expect(other.textContent).toBe("Launch a different market instead");
+  });
 });

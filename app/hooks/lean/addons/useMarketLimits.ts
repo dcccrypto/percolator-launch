@@ -14,7 +14,7 @@ import { runPlan } from "@/lib/engine/addons/context";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
 import type { EnableArgs } from "@/lib/engine/addons/views/enable";
-import { openTradingFlow } from "@/lib/engine/addons/launcher/open";
+import { openTradingFlow, openingNow, OPENING_ELSEWHERE } from "@/lib/engine/addons/launcher/open";
 import { withdrawPress, type LpSource, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 
 /** the answer of one press of Withdraw, kept until the person dismisses it (it must outlive the market's card: taking out the last atoms of an ended market removes the card) */
@@ -95,7 +95,11 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
     trade: (cfgAddress, buys, qty, limitPx) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) })),
-    enableTrading: (a) => run("enable trading", (d) => openTradingFlow(d, a)),
+    enableTrading: (a) => run("enable trading", async (d) => {
+      if (openingNow.busy) throw new Error(OPENING_ELSEWHERE);
+      openingNow.busy = true;
+      try { return await openTradingFlow(d, a); } finally { openingNow.busy = false; }
+    }),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a) => {
       if (inflight.current) return;

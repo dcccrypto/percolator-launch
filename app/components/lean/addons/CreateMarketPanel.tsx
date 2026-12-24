@@ -164,7 +164,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
     <div data-testid="launcher-panel" className="flex flex-col gap-4">
       {!L.busy && open && todo.slice(0, 3).map((u) => (
         <section key={u.market.toBase58()} data-testid={`launcher-unfinished-${u.market.toBase58()}`} className="flex flex-wrap items-center justify-between gap-3 border border-[var(--warning)]/40 bg-[var(--warning)]/[0.05] px-4 py-3">
-          <div className="text-[13px] text-[var(--text)]">{u.name} <span className="text-[var(--text-secondary)]" style={{ fontFamily: "var(--font-mono)" }}>{u.market.toBase58().slice(0, 4)}…{u.market.toBase58().slice(-4)}</span> is not open yet. <span data-testid="launcher-finish-cost" className="text-[var(--text-secondary)]">Finishing takes {usdText(openCost(lpAmount))} USDC.</span></div>
+          <div className="text-[13px] text-[var(--text)]"><span title={u.market.toBase58()}>{u.name}</span> is not open yet. <span data-testid="launcher-finish-cost" className="text-[var(--text-secondary)]">Finishing takes {usdText(openCost(lpAmount))} USDC.</span></div>
           <Button size="sm" variant="primary" data-testid="launcher-finish-opening" disabled={!wallet.publicKey || lpAmount <= 0n || short} title={`Adds ${lp} USDC of liquidity and opens it`} onClick={() => void L.finishOpening({ market: u.market, record: u.record, open })}>Finish opening</Button>
         </section>
       ))}
@@ -266,8 +266,9 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
           {!L.busy && short && <div data-testid="launcher-short" role="status" className="flex flex-col gap-2 text-[12px] text-[var(--warning)]">You need {usdText(openCost(lpAmount))} USDC; this wallet has {usdText(usdc ?? 0n)}.{faucet}</div>}
           {[...problems, ...refusals].length > 0 && <ul data-testid="launcher-problems" className="space-y-1 text-[12px] text-[var(--text-secondary)]">{[...problems, ...refusals].map((p) => <li key={p}>{p}</li>)}</ul>}
           {!wallet.publicKey ? <div className="[&_button]:w-full"><ConnectButton /></div> : null}
-          <Button data-testid="launcher-submit" size="lg" fullWidth variant="primary" className={wallet.publicKey ? "" : "hidden!"} disabled={!ready} loading={L.busy} onClick={() => void L.launch(inputs as LaunchInputs, open)}>Launch market</Button>
-          {L.pending && <Button data-testid="launcher-resume" fullWidth variant="secondary" disabled={L.busy} onClick={() => void L.resume(open)}>Finish launch</Button>}
+          {/* an unfinished launch comes first: a second market is not what the next press should make */}
+          {L.pending && <Button data-testid="launcher-resume" size="lg" fullWidth variant="primary" disabled={L.busy} onClick={() => void L.resume(open)}>Finish launch</Button>}
+          <Button data-testid="launcher-submit" size={L.pending ? "sm" : "lg"} fullWidth variant={L.pending ? "secondary" : "primary"} className={wallet.publicKey ? "" : "hidden!"} disabled={!ready} loading={L.busy} onClick={() => void L.launch(inputs as LaunchInputs, open)}>{L.pending ? "Launch a different market instead" : "Launch market"}</Button>
           {!L.busy && L.error && <p data-testid="launcher-error" role="alert" className="text-[12px] text-[var(--short)]">{L.error}{L.pending && !L.unsettled ? ` The market exists but ${userPending ? "its price is not set up" : "is not verified"} yet: press Finish launch.` : L.unopened ? " Your market is saved: press Finish opening." : ""}</p>}
           {!L.busy && L.unsettled && <p data-testid="launcher-unsettled" role="alert" className="text-[12px] text-[var(--warning)]">It is not known yet whether your last launch reached the network. Press Finish launch, or wait a minute.</p>}
           {!L.busy && L.note && <p data-testid="launcher-note" role="status" className="text-[12px] text-[var(--text-secondary)]">{L.note}</p>}

@@ -36,7 +36,7 @@ interface World { usdc: bigint; sol: number; ready: boolean; refuse: (kind: stri
 function world(o: Partial<World> & { batch?: boolean; tamper?: boolean; decline?: number } = {}) {
   const w: World = { usdc: 5_000n * U, sol: 60_000_000, ready: true, refuse: () => null, failOnChain: null, simFail: null, ...o };
   const wire: { kind: string; bytes: string; sig: string }[] = [], landed: string[] = [], prompts: string[][] = [], tries: Record<string, number> = {};
-  let last: Transaction | null = null, bh = 0;
+  let last: Transaction | null = null, bh = 0, riskCfg: PublicKey | null = null;
   const sign = (txs: Transaction[]) => {
     prompts.push(txs.map(kindOf));
     if (o.decline === prompts.length) throw new Error("User rejected the request.");
@@ -54,7 +54,7 @@ function world(o: Partial<World> & { batch?: boolean; tamper?: boolean; decline?
       const t = Transaction.from(raw), kind = kindOf(t); last = t; tries[kind] = (tries[kind] ?? 0) + 1;
       const bs = Buffer.from(raw).toString("base64");
       const no = w.refuse(kind, tries[kind]); if (no) throw new SendTransactionError({ action: "send", signature: "", transactionMessage: no, logs: [] });
-      const sig = `${kind}-sig`; wire.push({ kind, bytes: bs, sig }); if (w.failOnChain !== kind) landed.push(kind); return sig;
+      const sig = `${kind}-sig`; wire.push({ kind, bytes: bs, sig }); if (w.failOnChain !== kind) { landed.push(kind); if (kind === "risk") riskCfg = t.instructions.find((i) => i.programId.equals(P.rc))!.keys[0].pubkey; } return sig;
     },
     getSignatureStatuses: async ([sig]: string[]) => ({ value: [{ err: w.failOnChain && sig === `${w.failOnChain}-sig` ? { InstructionError: [3, { Custom: 1023 }] } : null, confirmationStatus: "confirmed" }] }),
   };
@@ -67,7 +67,7 @@ function world(o: Partial<World> & { batch?: boolean; tamper?: boolean; decline?
   const rc = { lpPortfolio: k(), rxLong: k(), rxShort: k() }, cfgAddress = k();
   const read = async () => {
     const stage = landed.includes("money") && w.ready ? "ready" : landed.includes("risk") ? "no-receivers" : "no-risk";
-    return { ...base, stage, cfg: stage === "no-risk" ? null : { lpAuth: creator }, cfgAddress, rc, walletBalance: w.usdc } as never;
+    return { ...base, stage, cfg: stage === "no-risk" ? null : { lpAuth: creator }, cfgAddress: riskCfg ?? cfgAddress, rc, walletBalance: w.usdc } as never;
   };
   return { d, read, prompts, wire, landed, tries, lastTx: () => last };
 }
@@ -135,6 +135,12 @@ describe("launchAndOpenFlow", () => {
     await go(h);
     expect(h.prompts).toEqual([["create"], ["price", "risk", "money"], ["price", "risk", "money"]]);
     expect(h.landed).toEqual(["create", "price", "risk", "money"]);
+  });
+  it("the batch was broadcast and only its confirmation says the blockhash expired: it may have landed, so the wallet is never asked for a second one", async () => {
+    const h = world(), raw = h.d.ctx.conn as unknown as { getSignatureStatuses: (s: string[]) => Promise<unknown> }, orig = raw.getSignatureStatuses;
+    raw.getSignatureStatuses = async ([s]) => (s === "price-sig" ? { value: [{ err: "BlockhashNotFound", confirmationStatus: "confirmed" }] } : orig([s]));
+    await expect(go(h)).rejects.toThrow(/blockhash/i);
+    expect(h.prompts).toEqual([["create"], ["price", "risk", "money"]]); expect(h.tries.price).toBe(1); expect(h.tries.money).toBeUndefined();
   });
   it("sent but not shown yet: says so, sends nothing more", async () => {
     const h = world({ ready: false });

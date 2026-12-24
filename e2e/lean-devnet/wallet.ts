@@ -8,10 +8,12 @@ import crypto from "node:crypto";
 import type { BrowserContext } from "@playwright/test";
 
 export class Signer {
+  /** the next wallet window is closed by the user */
+  declineNext = false;
   approvals = 0; txPrompts = 0; msgPrompts = 0; log: string[] = [];
   constructor(readonly kp: Keypair) {}
   /** one wallet window, whatever number of transactions it lists */
-  approve = async (n: number): Promise<void> => { this.approvals++; this.log.push(`approval#${this.approvals} ${new Date().toISOString()} txs=${n}`); };
+  approve = async (n: number): Promise<void> => { this.approvals++; this.log.push(`approval#${this.approvals} ${new Date().toISOString()} txs=${n}${this.declineNext ? " DECLINED" : ""}`); if (this.declineNext) { this.declineNext = false; throw new Error("User rejected the request."); } };
   signTx = async (b64: string): Promise<string> => {
     this.txPrompts++;
     const raw = Buffer.from(b64, "base64");

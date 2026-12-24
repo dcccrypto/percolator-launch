@@ -18,7 +18,7 @@ import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
 import { plainRcSetupRefusal } from "./rc";
 import type { EnginePlan } from "../../types";
-import { discoverRiskCfg, RC_CFG_SIZE } from "./rc";
+import { discoverRiskCfg, parseOwnedRiskCfg, RC_CFG_SIZE } from "./rc";
 import { rentFor } from "../../rent";
 import { formatUnits } from "../../units";
 
@@ -138,8 +138,30 @@ export const stageLine = (t: TradingState): string => {
 const create = (from: PublicKey, k: PublicKey, space: number, lamports: number, owner: PublicKey) => SystemProgram.createAccount({ fromPubkey: from, newAccountPubkey: k, lamports, space, programId: owner });
 const rcProgram = (ctx: AddonsContext) => { const p = ctx.dep.risk?.program; if (!p) throw new Error("no RiskController program in this deployment"); return p; };
 
+/**
+ * "Only once", enforced by the network: the transaction that carries these two instructions allocates an account whose address follows from the creator, the market and
+ * the step. A second transaction for the same step (another tab or device, a press after a late read, an earlier one that lands late) fails as a whole, whatever it carries.
+ * Transfer + allocate, not createAccount: lamports sent to the address by a stranger must not block it. Costs about 0.0009 SOL.
+ */
+export type Once = "risk" | "liquidity";
+const onceSeed = (market: PublicKey, step: Once) => `${step === "risk" ? "r" : "l"}${market.toBase58().slice(0, 24)}`;
+export const onceAddress = (creator: PublicKey, market: PublicKey, step: Once): Promise<PublicKey> => PublicKey.createWithSeed(creator, onceSeed(market, step), SystemProgram.programId);
+export async function claimOnce(ctx: AddonsContext, creator: PublicKey, market: PublicKey, step: Once): Promise<TransactionInstruction[]> {
+  const at = await onceAddress(creator, market, step);
+  return [
+    SystemProgram.transfer({ fromPubkey: creator, toPubkey: at, lamports: await rentFor(ctx.conn, 1) }),
+    SystemProgram.allocate({ accountPubkey: at, basePubkey: creator, seed: onceSeed(market, step), space: 1, programId: SystemProgram.programId }),
+  ];
+}
+export const ALREADY_OPENING = "This market is already being opened, maybe in another tab. Wait a few seconds and look again.";
+/** the refusal of a second claim (the System program's "already in use") */
+export function isClaimed(e: unknown): boolean {
+  const o = e as { message?: unknown; logs?: unknown; cause?: unknown; transactionMessage?: unknown } | null;
+  return !!o && (/already in use/i.test([o.message, o.transactionMessage, ...(Array.isArray(o.logs) ? o.logs : [])].join(" ")) || (!!o.cause && isClaimed(o.cause)));
+}
+
 /** step 1: [create cfg, create LP portfolio, InitRisk], signers: the two fresh keys. The creator signs as payer (RC v8c: `payer` must control the market's rewardRecipient: with a launched market, via `record` as the 8th account) */
-export async function planInitRisk(ctx: AddonsContext, a: { creator: PublicKey; market: PublicKey; dials: Dials; record?: PublicKey | null }): Promise<EnginePlan> {
+export async function planInitRisk(ctx: AddonsContext, a: { creator: PublicKey; market: PublicKey; dials: Dials; record?: PublicKey | null; claim?: TransactionInstruction[] }): Promise<EnginePlan> {
   const prog = rcProgram(ctx), p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
   const [cfg, lp] = [Keypair.generate(), Keypair.generate()];
   const [rcPda, bump] = RC.deriveRcPda(prog, cfg.publicKey);
@@ -149,34 +171,38 @@ export async function planInitRisk(ctx: AddonsContext, a: { creator: PublicKey; 
     instructions: [
       create(a.creator, cfg.publicKey, RC_CFG_SIZE, cfgRent, prog), create(a.creator, lp.publicKey, PORTFOLIO_SIZE, lpRent, p),
       RC.initRisk(prog, { cfg: cfg.publicKey, payer: a.creator, percolator: p, dex, market: a.market, lpPortfolio: lp.publicKey, rcPda, bump, dials: a.dials, ...(a.record ? { launcherRecord: a.record } : {}) }),
+      ...(a.claim ?? []),
     ],
   };
 }
 
+/** receivers that exist already: InitReceiver is open to anyone, so a stranger can have made one of the two; the program refuses to set a side twice */
+export type HaveRx = { long: PublicKey | null; short: PublicKey | null };
 /** step 2: [create rxLong, create rxShort, InitReceiver long, InitReceiver short], signers: the two fresh keys (anyone may send; the creator pays) */
-export async function planInitReceivers(ctx: AddonsContext, a: { creator: PublicKey; cfg: PublicKey }): Promise<EnginePlan> {
+export async function planInitReceivers(ctx: AddonsContext, a: { creator: PublicKey; cfg: PublicKey; have?: HaveRx }): Promise<EnginePlan & { rx: { long: PublicKey; short: PublicKey } }> {
   const prog = rcProgram(ctx), p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
   const [xl, xs] = [Keypair.generate(), Keypair.generate()];
   const [rcPda] = RC.deriveRcPda(prog, a.cfg);
   const rent = await rentFor(ctx.conn, PORTFOLIO_SIZE);
+  const make = [...(a.have?.long ? [] : [{ key: xl, long: true }]), ...(a.have?.short ? [] : [{ key: xs, long: false }])];
   return {
-    label: "set up receivers", signers: [xl, xs],
+    label: "set up receivers", signers: make.map((m) => m.key), rx: { long: a.have?.long ?? xl.publicKey, short: a.have?.short ?? xs.publicKey },
     instructions: [
-      create(a.creator, xl.publicKey, PORTFOLIO_SIZE, rent, p), create(a.creator, xs.publicKey, PORTFOLIO_SIZE, rent, p),
-      RC.initRx(prog, { cfg: a.cfg, percolator: p, dex, rx: xl.publicKey, rcPda, long: true }), RC.initRx(prog, { cfg: a.cfg, percolator: p, dex, rx: xs.publicKey, rcPda, long: false }),
+      ...make.map((m) => create(a.creator, m.key.publicKey, PORTFOLIO_SIZE, rent, p)),
+      ...make.map((m) => RC.initRx(prog, { cfg: a.cfg, percolator: p, dex, rx: m.key.publicKey, rcPda, long: m.long })),
     ],
   };
 }
 
 /** step 3: Core deposits from the creator's token account into the LP and (when still empty) into each receiver. Only what is missing. */
-export async function planProvide(ctx: AddonsContext, a: { creator: PublicKey; rc: { lpPortfolio: PublicKey; rxLong: PublicKey; rxShort: PublicKey }; lpAmount: bigint; need: { lp: boolean; rxLong: boolean; rxShort: boolean } }): Promise<EnginePlan> {
+export async function planProvide(ctx: AddonsContext, a: { creator: PublicKey; rc: { lpPortfolio: PublicKey; rxLong: PublicKey; rxShort: PublicKey }; lpAmount: bigint; need: { lp: boolean; rxLong: boolean; rxShort: boolean }; claim?: TransactionInstruction[] }): Promise<EnginePlan> {
   const src = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.creator);
   const dep = (portfolio: PublicKey, amount: bigint) => ctx.lean.client.deposit({ portfolio, depositor: a.creator, sourceToken: src, amount });
   const ixs: TransactionInstruction[] = [];
   if (a.need.lp) ixs.push(...(await dep(a.rc.lpPortfolio, a.lpAmount)));
   if (a.need.rxLong) ixs.push(...(await dep(a.rc.rxLong, RX_DEPOSIT)));
   if (a.need.rxShort) ixs.push(...(await dep(a.rc.rxShort, RX_DEPOSIT)));
-  return { label: "add liquidity", signers: [], instructions: ixs };
+  return { label: "add liquidity", signers: [], instructions: [...ixs, ...(a.claim ?? [])] };
 }
 
 /** the wire size of a signed transaction carrying `plan` (Infinity when it cannot be encoded: far over the packet) (what sendTx builds: heap frame + CU limit + CU price in front, one signature per signer + the fee payer) */
@@ -199,9 +225,9 @@ export const MERGED_LABEL = "set up receivers and add liquidity";
  * and run after the two InitReceiver instructions in the same transaction. If the two do not fit one packet (never with the current accounts, a test holds that)
  * only the receivers go, and the liquidity follows in a second step of the same press, as before.
  */
-export async function planReceiversAndProvide(ctx: AddonsContext, a: { creator: PublicKey; cfg: PublicKey; lpPortfolio: PublicKey; lpAmount: bigint; needLp: boolean }): Promise<EnginePlan> {
-  const rx = await planInitReceivers(ctx, { creator: a.creator, cfg: a.cfg });
-  const prov = await planProvide(ctx, { creator: a.creator, rc: { lpPortfolio: a.lpPortfolio, rxLong: rx.signers[0].publicKey, rxShort: rx.signers[1].publicKey }, lpAmount: a.lpAmount, need: { lp: a.needLp, rxLong: true, rxShort: true } });
+export async function planReceiversAndProvide(ctx: AddonsContext, a: { creator: PublicKey; cfg: PublicKey; lpPortfolio: PublicKey; lpAmount: bigint; needLp: boolean; have?: HaveRx; claim?: TransactionInstruction[] }): Promise<EnginePlan> {
+  const rx = await planInitReceivers(ctx, { creator: a.creator, cfg: a.cfg, have: a.have });
+  const prov = await planProvide(ctx, { creator: a.creator, rc: { lpPortfolio: a.lpPortfolio, rxLong: rx.rx.long, rxShort: rx.rx.short }, lpAmount: a.lpAmount, need: { lp: a.needLp, rxLong: true, rxShort: true }, claim: a.claim });
   const merged: EnginePlan = { label: MERGED_LABEL, signers: rx.signers, instructions: [...rx.instructions, ...prov.instructions] };
   return planWireSize(merged, a.creator) <= MAX_TX_BYTES ? merged : rx;
 }
@@ -213,7 +239,12 @@ export interface EnableChain extends TradingState {
   market: MarketMargins;
   /** the wallet's quote tokens (its associated token account), atoms */
   walletBalance: bigint;
+  /** the liquidity step was done once on this market (its claim exists); absent = not known, treated as not done */
+  provided?: boolean;
 }
+const isSet = (x: PublicKey) => !x.equals(PublicKey.default);
+/** an LP account with less than this counts as empty: anyone can send it a few atoms, and that must not replace the creator's liquidity */
+export const EMPTY_LP = 1_000_000n;
 export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<EnableChain> {
   const ata = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, wallet);
   const [mi, found, bal] = await Promise.all([
@@ -223,12 +254,23 @@ export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wal
   if (!mi) throw new Error("market account not found");
   const m = parseMarket(Buffer.from(mi.data)), margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps };
   if (!found) return { ...tradingStateOf({ cfg: null, lpEquity: 0n, rx: null }), cfg: null, cfgAddress: null, rc: null, market: margins, walletBalance: bal };
-  const c = found.cfg, set = !c.rxLong.equals(PublicKey.default) && !c.rxShort.equals(PublicKey.default);
-  const infos = await ctx.conn.getMultipleAccountsInfo(set ? [c.lpPortfolio, c.rxLong, c.rxShort] : [c.lpPortfolio], "confirmed");
+  // The config, its accounts and the liquidity claim come from ONE answer: read apart, a late node could show the receivers without the money that landed with them, and the
+  // liquidity would be paid again. The scan above only finds the address; when it was older than the answer, ask again for the accounts the answer names.
+  const claim = await onceAddress(wallet, market, "liquidity");
+  let c = found.cfg, infos: ({ data: Uint8Array } | null)[] = [], provided = false;
+  for (let i = 0; ; i++) {
+    const asked = [c.lpPortfolio, c.rxLong, c.rxShort];
+    const [cfgInfo, claimInfo, ...rest] = await ctx.conn.getMultipleAccountsInfo([found.address, claim, ...asked.filter(isSet)], "confirmed");
+    if (!cfgInfo) throw new Error("The network is a little behind. Try again in a moment.");
+    c = parseOwnedRiskCfg(ctx, cfgInfo); provided = !!claimInfo;
+    let n = 0; infos = asked.map((x) => (isSet(x) ? rest[n++] ?? null : null));
+    if ([c.lpPortfolio, c.rxLong, c.rxShort].every((x, j) => x.equals(asked[j]))) break;
+    if (i >= 3) throw new Error("The network is a little behind. Try again in a moment.");
+  }
   const cap = (i: { data: Uint8Array } | null | undefined) => (i ? parsePortfolio(Buffer.from(i.data)) : null);
   const lp = cap(infos[0]), rl = cap(infos[1]), rs = cap(infos[2]);
   const st = tradingStateOf({ cfg: c, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n, rx: { long: rl?.capital ?? 0n, short: rs?.capital ?? 0n } });
-  return { ...st, cfg: c, cfgAddress: found.address, rc: { lpPortfolio: c.lpPortfolio, rxLong: c.rxLong, rxShort: c.rxShort }, market: margins, walletBalance: bal };
+  return { ...st, cfg: c, cfgAddress: found.address, rc: { lpPortfolio: c.lpPortfolio, rxLong: c.rxLong, rxShort: c.rxShort }, market: margins, walletBalance: bal, provided };
 }
 
 /** `record`: the market's Launcher MarketRecord (MarketItem.record); RC v8c refuses InitRisk of a launched market without it (notAuthority 1039) */
@@ -236,6 +278,7 @@ export interface EnableArgs extends EnableChoices { market: PublicKey; creator: 
 export interface EnableResult { signatures: string[]; state: TradingState }
 /** a refusal of a set-up step keeps its code and gets the plain wording (1023 here is InitRisk's badParams, not the trade's "does not reduce") */
 export const plainSetupRefusal = (step: "init-risk" | "other") => (e: unknown): never => {
+  if (isClaimed(e)) throw new Error(ALREADY_OPENING);
   const plain = e instanceof EngineRefusal ? plainRcSetupRefusal(e.code, step) : null;
   throw e instanceof EngineRefusal && plain ? new EngineRefusal(e.code, plain, e.flow, e) : e;
 };
@@ -262,18 +305,23 @@ export async function enableTradingFlow(
     const choices = { spreadBps: a.spreadBps, maxLevX100: a.maxLevX100 };
     const dials = defaultDials(st.market, a.creator, choices);
     const needRx = (st.rx.long === 0n ? 1 : 0) + (st.rx.short === 0n ? 1 : 0);
-    const refusals = validateEnable({ market: st.market, dials: st.stage === "no-risk" ? dials : { ...dials, lpAuth: st.cfg?.lpAuth ?? a.creator }, lpAmount: st.lpEquity > 0n ? 1n : a.lpAmount, walletBalance: st.walletBalance, rxCount: st.stage === "no-liquidity" ? needRx : 2 });
+    const refusals = validateEnable({ market: st.market, dials: st.stage === "no-risk" ? dials : { ...dials, lpAuth: st.cfg?.lpAuth ?? a.creator }, lpAmount: st.lpEquity >= EMPTY_LP ? 1n : a.lpAmount, walletBalance: st.walletBalance, rxCount: st.stage === "no-liquidity" ? needRx : 2 });
     if (st.stage !== "no-receivers" && refusals.length) throw refusalError(refusals);
-    const before = st.stage;
+    const before = st.stage, done = st.provided === true;
+    // a claim that exists while the LP account is empty in the same answer: the liquidity was added and withdrawn since, and the creator is adding it again
+    const liquidityClaim = async () => (done ? [] : claimOnce(d.ctx, a.creator, a.market, "liquidity"));
     let plan: () => Promise<EnginePlan>;
-    if (st.stage === "no-risk") plan = () => planInitRisk(d.ctx, { creator: a.creator, market: a.market, dials, record: a.record });
+    if (st.stage === "no-risk") plan = async () => planInitRisk(d.ctx, { creator: a.creator, market: a.market, dials, record: a.record, claim: await claimOnce(d.ctx, a.creator, a.market, "risk") });
     else if (st.stage === "no-receivers") {
       // one transaction for the receivers and the liquidity: the wallet and balance must be able to pay the deposits now, so those refusals apply at this stage too
       const bal = refusals.filter((r) => r.name === "walletBalanceLow" || r.name === "lpAmountZero");
       if (bal.length) throw refusalError(bal);
-      plan = () => planReceiversAndProvide(d.ctx, { creator: a.creator, cfg: st.cfgAddress!, lpPortfolio: st.rc!.lpPortfolio, lpAmount: a.lpAmount, needLp: st.lpEquity === 0n });
+      // only when exactly ONE side exists: with both there, this read is old, and the InitReceivers in the transaction are what refuses it
+      const one = !!st.rc && isSet(st.rc.rxLong) !== isSet(st.rc.rxShort);
+      const have: HaveRx = { long: one && isSet(st.rc!.rxLong) ? st.rc!.rxLong : null, short: one && isSet(st.rc!.rxShort) ? st.rc!.rxShort : null };
+      plan = async () => planReceiversAndProvide(d.ctx, { creator: a.creator, cfg: st.cfgAddress!, lpPortfolio: st.rc!.lpPortfolio, lpAmount: a.lpAmount, needLp: st.lpEquity < EMPTY_LP, have, claim: await liquidityClaim() });
     }
-    else plan = () => planProvide(d.ctx, { creator: a.creator, rc: st.rc!, lpAmount: a.lpAmount, need: { lp: st.lpEquity === 0n, rxLong: st.rx.long === 0n, rxShort: st.rx.short === 0n } });
+    else plan = async () => planProvide(d.ctx, { creator: a.creator, rc: st.rc!, lpAmount: a.lpAmount, need: { lp: st.lpEquity < EMPTY_LP, rxLong: st.rx.long === 0n, rxShort: st.rx.short === 0n }, claim: await liquidityClaim() });
     const n = signatures.length + 1;
     const { signature, plan: sent } = await runPlan(d, `${n}: ${before === "no-risk" ? "setting up the risk controller" : before === "no-receivers" ? "setting up the settlement accounts and adding liquidity" : "adding liquidity"}…`, plan).catch(plainSetupRefusal(before === "no-risk" ? "init-risk" : "other"));
     signatures.push(signature);

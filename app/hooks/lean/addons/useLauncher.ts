@@ -10,7 +10,7 @@ import { requestFeed } from "@/lib/feeds/client";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { launchRefusalLine } from "@/lib/engine/addons/launcher/flows";
-import { launchMarketFlow, launchEnv, browserLaunchStore, loadLaunches, saveLaunch, clearLaunch, settleLaunch, type LaunchStore, listKnownFeeds, listLauncherMarkets, launcherUnchecked, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv, launchAndOpenFlow, openTradingFlow, type OpenChoices, type OpenStage, type Unopened } from "@/lib/engine/addons/launcher";
+import { launchMarketFlow, launchEnv, browserLaunchStore, loadLaunches, saveLaunch, clearLaunch, settleLaunch, type LaunchStore, listKnownFeeds, listLauncherMarkets, launcherUnchecked, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv, launchAndOpenFlow, openTradingFlow, openingNow, OPENING_ELSEWHERE, type OpenChoices, type OpenStage, type Unopened } from "@/lib/engine/addons/launcher";
 import { errorCodeOf, EngineRefusal } from "@/lib/engine/send";
 
 /** the feed the launch form is on is read this often: a launch waits for its price, and the slow read of all feeds would leave the button off for up to a minute after the price is there */
@@ -133,6 +133,8 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     // one intended launch, one market: no new keys while an earlier send may still land
     const open = resume ? undefined : loadLaunches(store, ctx.dep.launcher.cfg, wallet.publicKey).find((s) => s.unsettled);
     if (open) { setPending(open); setError(UNSETTLED_LINE); return null; }
+    if (openWith && openingNow.busy) { setError(OPENING_ELSEWHERE); return null; }
+    if (openWith) openingNow.busy = true;
     inflight.current = true; cancelled.current = false; setBusy(true); setError(null); setNote(null); setOpened(null);
     const session = resume;
     try {
@@ -160,7 +162,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
       setError(launchRefusalLine(e) ?? (e instanceof EngineRefusal ? e.message : friendlyRpcError(e)));
       if (code !== null) setStatus(null);
       return null;
-    } finally { inflight.current = false; setBusy(false); setStage(null); await refresh().catch(() => {}); }
+    } finally { if (openWith) openingNow.busy = false; inflight.current = false; setBusy(false); setStage(null); await refresh().catch(() => {}); }
   }, [ctx, wallet, refresh, store]);
 
   const again = useCallback(() => { if (!inflight.current) { setOpened(null); setLast(null); setStatus(null); setError(null); setNote(null); } }, []);
@@ -168,7 +170,8 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const finishOpening = useCallback(async (a: Unopened): Promise<boolean> => {
     if (inflight.current) return false;
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return false; }
-    inflight.current = true; setBusy(true); setError(null); setNote(null); setOpened(null);
+    if (openingNow.busy) { setError(OPENING_ELSEWHERE); return false; }
+    openingNow.busy = inflight.current = true; setBusy(true); setError(null); setNote(null); setOpened(null);
     try {
       await openTradingFlow({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus }, { ...a.open, market: a.market, record: a.record, creator: wallet.publicKey }, { onStage: setStage });
       setUnopened(null); setOpened(a.market.toBase58()); setStatus("Your market is open.");
@@ -176,7 +179,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     } catch (e) {
       setUnopened(a); setError(e instanceof EngineRefusal ? e.message : friendlyRpcError(e)); setStatus(null);
       return false;
-    } finally { inflight.current = false; setBusy(false); setStage(null); await refresh().catch(() => {}); }
+    } finally { openingNow.busy = inflight.current = false; setBusy(false); setStage(null); await refresh().catch(() => {}); }
   }, [ctx, wallet, refresh]);
 
   // a sent but unconfirmed step 1: ask the chain until it shows the market, or that the transaction can no longer land
