@@ -4,7 +4,7 @@
  */
 import { buildSentryOptions, scrubEvent } from "./scrub";
 
-type Sentry = typeof import("@sentry/nextjs");
+type Sentry = typeof import("./sentry-sdk");
 let pending: Promise<Sentry> | null = null;
 let loaded: Sentry | null = null;
 
@@ -16,7 +16,7 @@ export const sentryOptions = buildSentryOptions({
 });
 
 export function loadSentry(): Promise<Sentry> {
-  return (pending ??= import("@sentry/nextjs").then((s) => {
+  return (pending ??= import("./sentry-sdk").then((s) => {
     if (sentryOptions && typeof window !== "undefined") {
       s.init({ ...sentryOptions, beforeSend: (event) => scrubEvent(event), beforeSendTransaction: (event) => scrubEvent(event) });
     }
