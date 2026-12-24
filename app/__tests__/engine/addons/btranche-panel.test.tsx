@@ -8,7 +8,7 @@ import { render, screen, fireEvent, within } from "@testing-library/react";
 import { Keypair, type PublicKey } from "@solana/web3.js";
 import { bt, refusalText, type BtCard } from "@/lib/engine/addons/btranche/tranche";
 import type { BufferTrancheData } from "@/hooks/lean/addons/useBufferTranches";
-import { BufferTrancheList } from "@/components/lean/addons/BufferTranchePanel";
+import { BufferTrancheList, sharesFor } from "@/components/lean/addons/BufferTranchePanel";
 
 const K = () => Keypair.generate().publicKey;
 const DISC = ["Terms line one: the creator's share takes losses first.", "REQUIRED: a donation to the buffer raises the share price (1 bp rule).", "Terms line three: withdrawals wait for the exit delay <b>not html</b>."];
@@ -42,6 +42,8 @@ describe("BufferTrancheList", () => {
     type(`bt-deposit-amount-${a}`, "100.5");
     const lines = within(screen.getByTestId(`bt-quote-${a}`)).getAllByRole("listitem").map((l) => l.textContent);
     expect(lines).toEqual(bt.mintLines(bt.mintQuote(books(), 100_500_000n), 100_500_000n));
+    expect(screen.getByTestId(`bt-worth-${a}`)).toHaveTextContent("You get a stake worth about 100.500000 USDC."); // in the open; the share lines are folded
+    expect(screen.getByTestId(`bt-worth-${a}`).closest("details details")).toBeNull();
     fireEvent.click(screen.getByTestId(`bt-deposit-${a}`));
     expect(d.deposit).toHaveBeenCalledWith(d.cards![0], 100_500_000n);
   });
@@ -127,34 +129,69 @@ describe("each way the quote refuses is named and blocks the button", () => {
 
 describe("receipts and withdrawals", () => {
   const rc = (o: Partial<{ shares: bigint; pending: bigint; unlock: bigint }>) => ({ address: K(), receipt: { cfg: K(), owner: K(), shares: o.shares ?? 500_000n, pending: o.pending ?? 0n, unlock: o.unlock ?? 0n, capVal: 0n } });
-  it("request: needs shares within the holding; cancel/complete only with a withdrawal waiting; complete only inside its window", () => {
+  it("takes USDC, sends the shares it stands for; each stake shows only the buttons its state allows", () => {
     const idle = rc({}), waitingSoon = rc({ pending: 100n, unlock: 500n }), ready = rc({ pending: 100n, unlock: 50n });
-    const c = card(books(), { receipts: [idle, waitingSoon, ready] }), a = c.address.toBase58(), d = data([c]);
+    const c = card(books({ sv: 2_000_000n }), { receipts: [idle, waitingSoon, ready] }), a = c.address.toBase58(), d = data([c]); // one share is worth 2
     render(<BufferTrancheList data={d} connected />);
     const k = (r: typeof idle) => r.address.toBase58();
+    expect(screen.getByTestId(`bt-receipt-${k(idle)}`)).toHaveTextContent("Your stake: about 1.000000 USDC");
     expect(screen.getByTestId(`bt-exit-${k(idle)}`)).toBeDisabled();
-    type(`bt-exit-shares-${a}`, "200000");
-    expect(screen.getByTestId(`bt-exit-${k(idle)}`)).toBeEnabled();
+    type(`bt-exit-amount-${a}`, "0.4");
     fireEvent.click(screen.getByTestId(`bt-exit-${k(idle)}`));
-    expect(d.requestExit).toHaveBeenCalledWith(c, idle, 200_000n);
-    type(`bt-exit-shares-${a}`, "999999999");
+    expect(d.requestExit).toHaveBeenLastCalledWith(c, idle, 200_000n);
+    type(`bt-exit-amount-${a}`, "1.000001"); // more than the stake is worth
     expect(screen.getByTestId(`bt-exit-${k(idle)}`)).toBeDisabled();
-    expect(screen.getByTestId(`bt-cancel-${k(idle)}`)).toBeDisabled();
-    expect(screen.getByTestId(`bt-complete-${k(idle)}`)).toBeDisabled();
-    expect(screen.getByTestId(`bt-exit-${k(waitingSoon)}`)).toBeDisabled();
+    fireEvent.click(screen.getByTestId(`bt-exit-max-${a}`));
+    expect(screen.getByTestId(`bt-exit-amount-${a}`)).toHaveValue("1.000000"); // only the stake that is free to go
+    fireEvent.click(screen.getByTestId(`bt-exit-${k(idle)}`));
+    expect(d.requestExit).toHaveBeenLastCalledWith(c, idle, 500_000n);
+    for (const gone of [`bt-cancel-${k(idle)}`, `bt-complete-${k(idle)}`, `bt-exit-${k(waitingSoon)}`, `bt-complete-${k(waitingSoon)}`, `bt-exit-${k(ready)}`]) expect(screen.queryByTestId(gone)).toBeNull();
     expect(screen.getByTestId(`bt-cancel-${k(waitingSoon)}`)).toBeEnabled();
-    expect(screen.getByTestId(`bt-complete-${k(waitingSoon)}`)).toBeDisabled();
     expect(screen.getByTestId(`bt-receipt-${k(ready)}`)).toHaveAttribute("data-state", "ready");
     fireEvent.click(screen.getByTestId(`bt-complete-${k(ready)}`));
     expect(d.completeExit).toHaveBeenCalledWith(c, ready);
+  });
+  it("Max keeps meaning everything when the stake's worth moves between two reads", () => {
+    const mine = rc({}), c = card(books(), { receipts: [mine] }), a = c.address.toBase58(), d = data([c]);
+    const { rerender } = render(<BufferTrancheList data={d} connected />);
+    fireEvent.click(screen.getByTestId(`bt-exit-max-${a}`));
+    const later = { ...c, quote: { ...c.quote!, books: books({ sv: 1_100_000n }) } }, d2 = data([later]);
+    rerender(<BufferTrancheList data={d2} connected />);
+    fireEvent.click(screen.getByTestId(`bt-exit-${mine.address.toBase58()}`));
+    expect(d2.requestExit).toHaveBeenCalledWith(later, mine, 500_000n);
+  });
+  it("a typed amount never takes out more than asked, and never more shares than are held", () => {
+    const b = books({ ss: 3_000_001n, sv: 7_777_777n });
+    for (const held of [1n, 999n, 1_234_567n, 3_000_001n]) {
+      const value = bt.seniorRedeem(held, b.seniorShares, b.L.sv);
+      for (const want of [1n, 2n, value / 3n, value - 1n, value]) {
+        if (want <= 0n || want > value) continue;
+        const n = sharesFor(bt.fmtUnits(want, 6), held, b, 6);
+        if (n === null) continue; // worth less than one share
+        expect(n <= held).toBe(true);
+        expect(bt.seniorRedeem(n, b.seniorShares, b.L.sv) <= want).toBe(true);
+      }
+      expect(sharesFor(bt.fmtUnits(value, 6), held, b, 6)).toBe(held); // the whole value = every share
+      expect(sharesFor(bt.fmtUnits(value + 1n, 6), held, b, 6)).toBeNull();
+      expect(sharesFor("max", held, b, 6)).toBe(held);
+    }
+    for (const bad of ["", "0", "-1", "abc", "1,5"]) expect(sharesFor(bad, 1_000n, b, 6)).toBeNull();
+    expect(sharesFor("max", 0n, b, 6)).toBeNull();
+    expect(sharesFor("max", 5n, books({ sv: 0n }), 6)).toBe(5n); // a wiped-out stake can still be closed
+  });
+  it("a stake that was taken out completely is not listed any more", () => {
+    const c = card(books(), { receipts: [rc({ shares: 0n })] }), a = c.address.toBase58();
+    render(<BufferTrancheList data={data([c])} connected />);
+    expect(screen.queryByTestId(`bt-receipts-${a}`)).toBeNull();
+    expect(screen.queryByTestId(`bt-exit-amount-${a}`)).toBeNull();
   });
   it("past the end of the exit window a withdrawal cannot be completed (cancel and ask again)", () => {
     const late = rc({ pending: 100n, unlock: 10n });
     const c = card(books(), { receipts: [late], view: { cfg: { minDeposit: 1n, exitWindow: 5n }, decimals: 6, imReceipt: {}, now: 1_000n } as never });
     render(<BufferTrancheList data={data([c])} connected />);
-    expect(screen.getByTestId(`bt-complete-${late.address.toBase58()}`)).toBeDisabled();
+    expect(screen.queryByTestId(`bt-complete-${late.address.toBase58()}`)).toBeNull();
     expect(screen.getByTestId(`bt-cancel-${late.address.toBase58()}`)).toBeEnabled();
-    expect(screen.getByTestId(`bt-receipt-${late.address.toBase58()}`).textContent).toMatch(/its time to finish has passed: cancel it and request again/);
+    expect(screen.getByTestId(`bt-receipt-${late.address.toBase58()}`).textContent).toMatch(/its time to finish has passed\. Cancel it and request again/);
     expect(screen.getByTestId(`bt-receipt-${late.address.toBase58()}`).textContent).not.toMatch(/ready in about/);
   });
   it("the wait and the window of a withdrawal are said in the open, before the deposit button", () => {
@@ -177,17 +214,17 @@ describe("receipts and withdrawals", () => {
     expect(screen.getByTestId(`bt-deposit-amount-${a}`)).toHaveValue("20");
     expect(screen.getByTestId(`bt-deposit-${a}`)).toBeEnabled();
   });
-  it("the typed withdrawal shares also survive, and one buffer's draft never shows in another", () => {
+  it("the typed withdrawal amount also survives, and one buffer's draft never shows in another", () => {
     const rcpt = { address: K(), receipt: { cfg: K(), owner: K(), shares: 500n, pending: 0n, unlock: 0n, capVal: 0n } };
     const c1 = card(books(), { receipts: [rcpt] }), c2 = card(books());
     const a1 = c1.address.toBase58(), a2 = c2.address.toBase58();
     const unread1: BtCard = { address: c1.address, problems: ["could not be read: 429"], view: null, quote: null, receipts: [] };
     const { rerender } = render(<BufferTrancheList data={data([c1, c2])} connected />);
-    type(`bt-exit-shares-${a1}`, "123");
+    type(`bt-exit-amount-${a1}`, "123");
     type(`bt-deposit-amount-${a1}`, "7");
     rerender(<BufferTrancheList data={data([unread1, c2])} connected />);
     rerender(<BufferTrancheList data={data([c1, c2])} connected />);
-    expect(screen.getByTestId(`bt-exit-shares-${a1}`)).toHaveValue("123");
+    expect(screen.getByTestId(`bt-exit-amount-${a1}`)).toHaveValue("123");
     expect(screen.getByTestId(`bt-deposit-amount-${a1}`)).toHaveValue("7");
     expect(screen.getByTestId(`bt-deposit-amount-${a2}`)).toHaveValue("");
   });

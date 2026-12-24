@@ -256,16 +256,16 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     const rec0 = page.locator(`[data-testid="bt-receipts-${a}"] li[data-testid^="bt-receipt-"]`).first();
     await rec0.waitFor({ timeout: 120_000 });
     const k = ((await rec0.getAttribute("data-testid")) ?? "").replace(/^bt-receipt-/, "");
-    const shares = ((await rec0.innerText()).match(/^(\d+) shares/) ?? [])[1];
+    const shares = await rec0.getAttribute("data-shares");
     if (!shares || shares === "0") throw new Error(`no shares after deposit: "${await rec0.innerText()}"`);
-    await page.getByTestId(`bt-exit-shares-${a}`).fill(shares);
+    await page.getByTestId(`bt-exit-max-${a}`).click();
     await pressUntil(page, `bt-exit-${k}`, "bt-status", /withdrawal request: done/);
     // the exit delay of this buffer (about 4 min), then a short window to complete it
     await expect(page.getByTestId(`bt-receipt-${k}`)).toHaveAttribute("data-state", "ready", { timeout: 600_000 });
     await pressUntil(page, `bt-complete-${k}`, "bt-status", /complete withdrawal: done/, 50_000); // the window to complete is about a minute
-    // the next read shows the payout: nothing left set aside on this deposit
-    await expect(page.getByTestId(`bt-receipt-${k}`)).not.toContainText("set aside", { timeout: 120_000 }).catch(() => {});
-    return `buffer ${a.slice(0, 6)}: deposited 20 USDC (${shares} shares), requested and completed the withdrawal; receipt now "${await text(page, `bt-receipt-${k}`)}"`;
+    // the next read shows the payout: this stake is gone from the list
+    await expect(page.getByTestId(`bt-receipt-${k}`)).toHaveCount(0, { timeout: 120_000 });
+    return `buffer ${a.slice(0, 6)}: deposited 20 USDC (${shares} shares), requested and completed the withdrawal; the stake is gone`;
   });
 
   // ui-lp-exit-min-1222: the money the creator put into the new market comes back out through the app. Nobody holds a position there any more, so nothing holds it back.
@@ -308,8 +308,18 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
   if (!TOKEN && !NO_INDEXER) await step(page, "liquidations are visible", async () => {
     await go("/analytics");
     await page.getByTestId("lean-liquidations").first().waitFor({ timeout: 120_000 });
-    await page.getByTestId("lean-liquidations-row").first().waitFor({ timeout: 60_000 });
-    return `${await page.getByTestId("lean-liquidations-row").count()} liquidation row(s) listed`;
+    const rows = page.getByTestId("lean-liquidations-row"), empty = page.getByTestId("lean-liquidations-empty");
+    await rows.first().or(empty).waitFor({ timeout: 60_000 });
+    // a stack without a liquidation yet: the page may only say "none" when the indexer it reads says so too
+    if (await rows.count() === 0) {
+      const base = process.env.LEAN_E2E_INDEXER;
+      if (!base) throw new Error("no liquidation listed and LEAN_E2E_INDEXER is not set, so 'none' cannot be checked");
+      const get = async (q: string, k: string) => { const r = await page.request.get(`${base}/lean/${q}`); if (!r.ok()) throw new Error(`indexer HTTP ${r.status()}`); return ((await r.json()) as Record<string, { kind?: string; is_liquidation?: boolean; detail?: { op?: string } }[]>)[k]; };
+      const known = [...await get("events?kind=liquidation&limit=500", "events"), ...(await get("events?kind=unresolved_fill&limit=500", "events")).filter((e) => e.detail?.op === "Liquidate"), ...(await get("trades?limit=200", "trades")).filter((t) => t.is_liquidation)];
+      if (known.length) throw new Error(`the page lists none, the indexer has ${known.length}`);
+      return "none yet; the indexer has none either";
+    }
+    return `${await rows.count()} liquidation row(s) listed`;
   });
 
   if (!TOKEN && !NO_INDEXER) await step(page, "portfolio: positions + history", async () => {

@@ -48,6 +48,7 @@ vi.mock("@/components/lean/app/shared", async (orig) => {
   return { ...real, HistoryTable: Stub("stub-history"), LiquidationsTable: Stub("stub-liq"), PositionsTable: Stub("stub-positions"), AccountPanel: Stub("stub-account") };
 });
 
+import { statusOf } from "@/components/lean/app/shared";
 import { withStaleMarkets } from "@/components/lean/app/LeanAppProvider";
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
 import LeanHomeMarkets from "@/components/lean/app/pages/LeanHomeMarkets";
@@ -146,5 +147,10 @@ describe("status badge words", () => {
     state.items[0] = { ...state.items[0], halted: true };
     render(<LeanHomeMarkets />);
     expect(screen.getByTestId("market-status").textContent).toBe("Closes only");
+  });
+  it("a market whose liquidity was all taken out reads No liquidity, not Setting up", () => {
+    const base = mk(1, FRESH);
+    const words = (stage: "no-risk" | "no-liquidity") => statusOf({ ...base, trading: { stage, lpEquity: 0n, lpAuth: null } }).text;
+    expect([words("no-liquidity"), words("no-risk")]).toEqual(["No liquidity", "Setting up"]);
   });
 });
