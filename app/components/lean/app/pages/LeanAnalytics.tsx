@@ -136,7 +136,7 @@ function Overview() {
                     const a = it.address.toBase58(), s = stats.get(a);
                     return (
                       <tr key={a} data-testid="lean-analytics-row" data-market={a} className="border-t border-[var(--border)]">
-                        <td className={tdCls}><Link className="hover:text-[var(--accent)]" href={`/analytics/${a}`}>{m.nameOf(it)}</Link><MarketNotes it={it} /></td>
+                        <td className={tdCls}><Link className="hover:text-[var(--accent-text)]" href={`/analytics/${a}`}>{m.nameOf(it)}</Link><MarketNotes it={it} /></td>
                         <td className={`${tdCls} text-right`} style={mono}>{price(it.markPrice)}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{(() => { const o = openInterestNotional(it); return o === null ? "–" : usd(o, 0); })()}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{!t.rows ? "–" : money(s?.vol ?? 0)}</td>

@@ -1,9 +1,9 @@
 // @vitest-environment node
-/** ux-speed-1223: a plan (open / close / withdraw / deposit) reads the accounts its builder needs in ONE batch first. The instructions must be exactly those of the plain path. */
+/** ux-speed-1223: a plan (close / withdraw / deposit) reads the accounts its builder needs in ONE batch first. The instructions must be exactly those of the plain path. */
+import { createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-token";
 import { describe, it, expect } from "vitest";
 import { parseMarket } from "@percolator/lean";
 import { LeanAdapter } from "@/lib/engine/lean";
-import { openLimitPrice } from "@/lib/engine/flows";
 import { prefetchedConnection } from "@/lib/engine/addons/views/batch";
 import { Keypair, type Connection, type PublicKey } from "@solana/web3.js";
 import { FixtureConnection } from "./helpers/fixture-connection";
@@ -25,18 +25,18 @@ const ser = (ixs: { programId: PublicKey; keys: { pubkey: PublicKey; isSigner: b
 
 describe("plans read their accounts in one batch", () => {
   const plain = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment);
-  it("open: same instructions as the plain client, far fewer single reads, the batch comes first", async () => {
-    const rows = await plain.client.findPortfolios();
-    const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && plain.client.symbolOf(l.market) === "ETH"))!;
-    const args = { owner: holder.data.owner, account: holder.address, marketId: "ETH", side: "long" as const, size: 1_000_000n };
-    const want = await plain.client.openPosition({ portfolio: args.account, taker: args.owner, symbol: "ETH", side: "long", qty: 1_000_000n, maxSlippageBps: undefined });
-    const base = counted(); const plainCalls = new LeanAdapter(base.conn, deployment);
-    await plainCalls.client.openPosition({ portfolio: args.account, taker: args.owner, symbol: "ETH", side: "long", qty: 1_000_000n, maxSlippageBps: undefined });
+  const ethLong = async () => (await plain.client.findPortfolios()).find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && plain.client.symbolOf(l.market) === "ETH"))!;
+  const closeArgs = async (a: LeanAdapter) => { const holder = await ethLong(); const size = (await a.findAccount(holder.data.owner))!.positions.find((p) => p.symbol === "ETH")!.closeSize!; return { owner: holder.data.owner, account: holder.address, marketId: "ETH", size }; };
+  const plainClose = (a: LeanAdapter, x: { owner: PublicKey; account: PublicKey; size: bigint }) => a.client.closePosition({ portfolio: x.account, taker: x.owner, symbol: "ETH", qty: x.size, maxSlippageBps: undefined });
+  it("close: same instructions as the plain client, far fewer single reads, the batch comes first", async () => {
+    const args = await closeArgs(plain);
+    const want = await plainClose(plain, args);
+    const base = counted(); await plainClose(new LeanAdapter(base.conn, deployment), args);
     const { conn, calls } = counted();
     const a = new LeanAdapter(conn, deployment);
-    await a.planOpen(args);                       // first plan: learns the AMM's LP portfolio
+    await a.planClose(args);                       // first plan: learns the AMM's LP portfolio
     calls.length = 0;
-    const p2 = await a.planOpen(args);             // later plans: one batched read, then the builder's own reads are answered from it
+    const p2 = await a.planClose(args);             // later plans: one batched read, then the builder's own reads are answered from it
     expect(ser(p2.instructions)).toEqual(ser(want));
     expect(calls[0]).toBe("getMultipleAccountsInfo");
     const singles = calls.filter((c) => c === "getAccountInfo").length;
@@ -46,7 +46,7 @@ describe("plans read their accounts in one batch", () => {
     const seenKeys: string[] = [];
     const spy = new Proxy(new FixtureConnection(fx), { get: (t, pr, r) => (pr === "getAccountInfo" ? async (k: PublicKey) => { seenKeys.push(k.toBase58()); return t.getAccountInfo(k); } : Reflect.get(t, pr, r)) });
     const b = new LeanAdapter(spy as unknown as Connection, deployment);
-    await b.planOpen(args); seenKeys.length = 0; await b.planOpen(args);
+    await b.planClose(args); seenKeys.length = 0; await b.planClose(args);
     for (const k of [deployment.dex, args.account, deployment.markets.ETH.market, deployment.maker!.ctx, deployment.maker!.portfolio]) expect(seenKeys).not.toContain(k.toBase58());
   });
   it("deposit and withdraw read the dex and the portfolio from the batch, not one by one", async () => {
@@ -62,20 +62,18 @@ describe("plans read their accounts in one batch", () => {
     expect(seenKeys).not.toContain(holder.address.toBase58());
     expect(seenKeys).not.toContain(deployment.dex.toBase58());
   });
-  it("every plan reads the chain afresh: a market whose mark moved between two plans gives the new limit price, a changed portfolio the new close size", async () => {
+  it("every plan reads the chain afresh: a market whose mark moved between two plans gives a new limit price", async () => {
     const fxm = rewriteFixture();
-    const holder = (await plain.client.findPortfolios()).find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && plain.client.symbolOf(l.market) === "ETH"))!;
     const a = new LeanAdapter(new FixtureConnection(fxm).asConnection(), deployment);
-    const args = { owner: holder.data.owner, account: holder.address, marketId: "ETH", side: "long" as const, size: 1_000_000n, maxSlippageBps: 50n };
-    const p1 = await a.planOpen(args);
+    const args = { ...(await closeArgs(plain)), maxSlippageBps: 50n };
+    const p1 = await a.planClose(args);
     // the chain moves: the ETH market's mark price goes up 10% (same slab, new bytes); a plan made afterwards must see it
     const mk = fxm.accounts.find((x) => x.address === deployment.markets.ETH.market.toBase58())!;
     const m0 = parseMarket(Buffer.from(mk.b64, "base64")), buf = Buffer.from(mk.b64, "base64");
     const off = findU64(buf, m0.markPrice); expect(off).toBeGreaterThanOrEqual(0);
     buf.writeBigUInt64LE((m0.markPrice * 110n) / 100n, off); mk.b64 = buf.toString("base64");
-    const p2 = await a.planOpen(args);
-    expect(p2.limitPrice!).toBeGreaterThan(p1.limitPrice!);
-    expect(p2.limitPrice).toBe(openLimitPrice((m0.markPrice * 110n) / 100n, "long", 50n)); // no spread in the fixture: the quote is the mark
+    const p2 = await a.planClose(args);
+    expect(ser(p2.instructions)).not.toEqual(ser(p1.instructions));
   });
   it("close, withdraw and deposit: identical instructions to the plain client", async () => {
     const rows = await plain.client.findPortfolios();
@@ -87,7 +85,8 @@ describe("plans read their accounts in one batch", () => {
     expect(ser((await a.planClose({ owner: holder.data.owner, account: holder.address, marketId: "ETH", size })).instructions)).toEqual(ser(wantClose));
     const dest = await a.quoteTokenAccount(holder.data.owner);
     const wantW = await plain.client.withdraw({ portfolio: holder.address, owner: holder.data.owner, destToken: dest, amount: 1n });
-    expect(ser((await a.planWithdraw({ owner: holder.data.owner, account: holder.address, destToken: dest, amount: 1n })).instructions)).toEqual(ser(wantW));
+    const [usdc, ...rest] = (await a.planWithdraw({ owner: holder.data.owner, account: holder.address, destToken: dest, amount: 1n })).instructions;
+    expect(ser(rest)).toEqual(ser(wantW)); expect(ser([usdc])).toEqual(ser([createAssociatedTokenAccountIdempotentInstruction(holder.data.owner, dest, holder.data.owner, deployment.quoteMint)])); // the wallet may have closed its USDC account
     const wantD = await plain.client.deposit({ portfolio: holder.address, depositor: holder.data.owner, sourceToken: dest, amount: 5n });
     expect(ser((await a.planDeposit({ owner: holder.data.owner, account: holder.address, sourceToken: dest, amount: 5n })).instructions)).toEqual(ser(wantD));
   });

@@ -6,6 +6,7 @@
  */
 import { useEffect, useState, type FC, type ReactNode } from "react";
 import Link from "next/link";
+import { formatMarkPrice } from "@/lib/format";
 import { formatUnits } from "@/lib/engine/units";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
@@ -19,7 +20,7 @@ export const PageShell: FC<{ eyebrow: string; title: ReactNode; subtitle?: React
     <div className={`relative mx-auto ${wide ? "max-w-[1280px]" : "max-w-[1100px]"} px-4 pb-12 pt-4 sm:px-6`}>
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.25em] text-[var(--accent)]/60">{`// ${eyebrow}`}</div>
+          <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.25em] text-[var(--accent-text)]/60">{`// ${eyebrow}`}</div>
           <h1 className="text-2xl font-medium tracking-[-0.01em] text-[var(--text)]" style={display}>{title}</h1>
           {subtitle ? <p className="mt-2 max-w-2xl text-[13px] text-[var(--text-secondary)]">{subtitle}</p> : null}
         </div>
@@ -63,11 +64,11 @@ export const StatGrid: FC<{ children: ReactNode; cols?: 2 | 3 | 4 | 5 | 6 }> = (
 );
 
 /** one line under an action: what is happening now, what landed, or a plain-words refusal */
-export const ActionStatus: FC<{ status: string | null; error: string | null; testid?: string }> = ({ status, error, testid = "lean-action-status" }) =>
+export const ActionStatus: FC<{ status: string | null; error: string | null; /** the transaction behind `status` */ tx?: string | null; testid?: string }> = ({ status, error, tx, testid = "lean-action-status" }) =>
   error || status ? (
     <div data-testid={testid} data-kind={error ? "error" : "ok"} role="status" className="rounded-sm border px-3 py-2 text-[12px]"
       style={{ borderColor: error ? "color-mix(in srgb, var(--short) 40%, transparent)" : "var(--border)", color: error ? "var(--short)" : "var(--text-secondary)" }}>
-      {error ?? status}
+      {error ?? status}{!error && tx ? <> · <a className="underline" href={explorerTx(tx)} target="_blank" rel="noreferrer">View</a></> : null}
     </div>
   ) : null;
 
@@ -107,7 +108,8 @@ export function usd(v: bigint | null | undefined, dp = 2, dec = 6): string {
   return `${neg ? "-" : ""}$${grouped}${frac ? `.${frac}` : ""}`;
 }
 /** a price in quote atoms per base unit (6 dp) */
-export const price = (v: bigint | null | undefined, dp = 2): string => (v == null ? "–" : usd(v, dp));
+/** a market price: as many digits as it takes to tell two of them apart (a token can cost $0.000004) */
+export const price = (v: bigint | null | undefined): string => formatMarkPrice(v == null ? null : Number(v) / 1e6, "–");
 /** base-asset quantity in POS_SCALE (6 dp) */
 export const qty = (v: bigint | null | undefined, dp = 4): string => (v == null ? "–" : formatUnits(v < 0n ? -v : v, 6, dp));
 export const shortKey = (k: string | { toBase58(): string }, n = 4): string => { const s = typeof k === "string" ? k : k.toBase58(); return `${s.slice(0, n)}…${s.slice(-n)}`; };
@@ -133,5 +135,6 @@ const LoadingBox: FC = () => {
 };
 
 /** shown by every Lean page while the deployment manifest loads or when it fails */
-export const DeploymentGate: FC<{ error: string | null; ready: boolean; children: ReactNode }> = ({ error, ready, children }) =>
-  error ? <Notice tone="error" testid="lean-unavailable">{friendlyRpcError(error)} It retries on its own.</Notice> : !ready ? <LoadingBox /> : <>{children}</>;
+/** `loading`: the page's own skeleton. It stays under the error too: the page is being tried again, not gone */
+export const DeploymentGate: FC<{ error: string | null; ready: boolean; loading?: ReactNode; children: ReactNode }> = ({ error, ready, loading = <LoadingBox />, children }) =>
+  error ? <><Notice tone="error" testid="lean-unavailable">{friendlyRpcError(error)} It retries on its own.</Notice>{loading}</> : !ready ? <>{loading}</> : <>{children}</>;

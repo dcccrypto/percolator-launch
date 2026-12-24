@@ -43,6 +43,7 @@
   --text-dim: #7A809E; /* the faintest text still passes 4.5:1 on every surface */
 
   --long: #14F195;
+  --on-long: #04130D; /* text on a --long button */
   --short: #FF3B5C;
   --warning: #E5A100;
   --good: #14F195;
@@ -206,8 +207,9 @@
      black text (black on #059669 ≈ 5.9:1), Short fills with white text
      (white on #DC2626 ≈ 4.6:1). Chart candles use the same values via
      useChartTheme's LIGHT_THEME — keep the two in sync. */
-  --long:     #059669;
-  --short:    #DC2626;
+  --long:     #046A4C; /* 4.5:1 or more as text, also on its own 16 % tint */
+  --on-long:  #FFFFFF;
+  --short:    #B91C1C;
   --good:     #059669;
   --critical: #DC2626;
   --warning:  #B45309;

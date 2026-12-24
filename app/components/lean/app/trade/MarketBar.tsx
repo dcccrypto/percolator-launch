@@ -67,7 +67,7 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
           })}
           {rows.length === 0 && <li className="px-3 py-3 text-[12px] text-[var(--text-secondary)]">No market matches.</li>}
         </ul>
-        <Link href="/markets" className="block border-t border-[var(--border)] px-3 py-2 text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)] hover:text-[var(--accent)]">All markets</Link>
+        <Link href="/markets" className="block border-t border-[var(--border)] px-3 py-2 text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)] hover:text-[var(--accent-text)]">All markets</Link>
       </div>
     </div>
   );

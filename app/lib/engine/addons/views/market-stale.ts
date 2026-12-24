@@ -5,9 +5,8 @@
  * Unknown age or unknown limit (no FeedRelay funding view and no user-market oracle age, limit 0) is not stale: nothing is claimed.
  */
 import type { MarketItem } from "./read";
+import { slotsToSecs } from "@/lib/engine/slot-time";
 
-import { SLOT_SECONDS } from "./slots";
-export { SLOT_SECONDS };
 
 export function isMarketStale(it: Pick<MarketItem, "funding" | "status" | "oracle">): boolean {
   if (it.status !== undefined && it.status !== 0) return false; // ended markets have their own status
@@ -17,7 +16,7 @@ export function isMarketStale(it: Pick<MarketItem, "funding" | "status" | "oracl
 
 /** "27 h", "12 min", "45 s": an age in slots as a person reads it */
 export function slotsAge(slots: bigint): string {
-  const s = Math.round(Number(slots) * SLOT_SECONDS);
+  const s = slotsToSecs(slots);
   return s < 120 ? `${s} s` : s < 7200 ? `${Math.round(s / 60)} min` : s < 172_800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86_400)} days`;
 }
 

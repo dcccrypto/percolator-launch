@@ -6,7 +6,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 import { readFeedAccount } from "@/lib/feeds/client";
 import { formatUnits } from "../../units";
-import { SLOT_SECONDS } from "./slots";
+import { slotsToSecs } from "../../slot-time";
 
 const { riskController: RC } = companions;
 export type PriceCheck = "halted" | "no-price" | "old" | "far" | "cap";
@@ -40,7 +40,7 @@ export function tokenPrice(m: MarkNow, account: { owner: PublicKey; data: Uint8A
 /** "4 s ago" */
 export function priceAgeText(p: Pick<TokenPrice, "ageSlots">): string {
   if (p.ageSlots === null) return "no price yet";
-  const s = Math.round(Number(p.ageSlots) * SLOT_SECONDS);
+  const s = slotsToSecs(p.ageSlots);
   return s < 2 ? "just now" : s < 120 ? `${s} s ago` : s < 7_200 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3_600)} h ago`;
 }
 

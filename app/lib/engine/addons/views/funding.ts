@@ -8,6 +8,7 @@
  * Core's fundCap = min(maxFundDelta, maxAllowed - diff) (SimpleOps SO:217-229). Verified against the companions' own
  * e2e `expectFund()` (see __tests__/engine/addons/views-funding.test.ts) and against the chain (views.it.test.ts).
  */
+import { perEightHours } from "@/lib/engine/slot-time";
 import { companions } from "@percolator/lean";
 import type { RelayCfg } from "./types";
 
@@ -184,7 +185,7 @@ const usdStr = (atoms: bigint) => { const a = abs(atoms); return `$${a / 1_000_0
 /** what the user pays (> 0) or receives (< 0) per 8 h on a position (side + notional in quote atoms) at the CURRENT rate; null when no premium rate */
 export function fundingForPosition(v: FundingView, p: { side: "long" | "short"; notional: bigint }): bigint | null {
   if (v.kind !== "relay") return null;
-  const pay = (p.notional * abs(v.rateE6)) / 1_000_000n;
+  const pay = (p.notional * abs(perEightHours(v.rateE6))) / 1_000_000n;
   if (v.rateE6 === 0n) return 0n;
   const longsPay = v.rateE6 > 0n;
   return (p.side === "long") === longsPay ? pay : -pay;
@@ -201,9 +202,9 @@ export function fundingLandedLine(v: FundingView): string | null {
 /** plain one-line wording for the panel */
 export function fundingLine(v: FundingView, pos?: { side: "long" | "short"; notional: bigint } | null): string {
   if (v.kind === "none") return v.rule;
-  if (v.kind === "flat") return `${v.rule} Cap ${pctOfE6(v.capBps * 100n)} per 8h.`;
+  if (v.kind === "flat") return `${v.rule} Cap ${pctOfE6(perEightHours(v.capBps * 100n))} per 8h.`;
   if (v.kind === "unsupported") return v.rule;
-  const who = v.payer === "nobody" ? "No funding right now" : `${v.payer === "longs" ? "Longs pay shorts" : "Shorts pay longs"} ${pctOfE6(v.rateE6)} per 8h`;
+  const who = v.payer === "nobody" ? "No funding right now" : `${v.payer === "longs" ? "Longs pay shorts" : "Shorts pay longs"} ${pctOfE6(perEightHours(v.rateE6))} per 8h`;
   let s = who + (v.halted ? " (price feed halted)" : "");
   const note = regimeNote(v.regime); if (note) s += `. ${note}`;
   if (pos && pos.notional > 0n) {

@@ -285,14 +285,16 @@ describe("openTradingFlow is chain-driven", () => {
       await expect(h.run({ refill: true })).rejects.toThrow(/last deposit is not confirmed yet, so nothing more was sent/);
       expect(h.sent).toHaveLength(1);
       vi.setSystemTime(Date.now() + REFILL_HOLD_MS);
-      h.sender.mockImplementationOnce(async (a: Send) => { await a.wallet.signTransaction({}); throw new Error("User rejected the request."); });
-      await expect(h.run({ refill: true })).rejects.toThrow(/rejected/);
+      const sign = h.d.wallet.signTransaction, refuse = (m: string) => { h.d.wallet.signTransaction = async () => { h.d.wallet.signTransaction = sign; throw new Error(m); }; };
+      for (const m of ["User rejected the request.", "User exited the modal before submitting the transaction", "Popup closed"]) { refuse(m); await expect(h.run({ refill: true })).rejects.toThrow(m); } // the wallet signed nothing
       h.sender.mockRejectedValueOnce(new Error("429 Too Many Requests")); // before the wallet was asked: nothing was sent, nothing is held
       await expect(h.run({ refill: true })).rejects.toThrow(/429/);
-      h.sender.mockImplementationOnce(async (a: Send) => { await a.wallet.signTransaction({}); throw new Error("Confirmation timeout (90s) — tx may still land."); });
-      await expect(h.run({ refill: true })).rejects.toThrow(/may still land/);
-      await expect(h.run({ refill: true })).rejects.toThrow(/not confirmed yet/);
-      vi.setSystemTime(Date.now() + REFILL_HOLD_MS); // leave nothing behind for the next test
+      for (const m of ["Confirmation timeout (90s) — tx may still land.", "Transaction confirmation cancelled by user. Note: transaction may still land on-chain."]) {
+        h.sender.mockImplementationOnce(async (a: Send) => { await a.wallet.signTransaction({}); throw new Error(m); });
+        await expect(h.run({ refill: true })).rejects.toThrow(/may still land/);
+        await expect(h.run({ refill: true })).rejects.toThrow(/not confirmed yet/);
+        vi.setSystemTime(Date.now() + REFILL_HOLD_MS); // it can no longer land (and nothing is left behind for the next test)
+      }
     } finally { vi.useRealTimers(); }
   });
   it("a market whose price step has not landed is not opened: no money goes into a market without a price", async () => {

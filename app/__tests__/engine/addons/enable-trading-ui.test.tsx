@@ -1,13 +1,20 @@
 // @vitest-environment happy-dom
-/** Market limits panel x "Enable trading": state line, Buy / Sell off with the reason until trading is on, the creator's form, named refusals before a prompt. */
+/** /trade x "Enable trading": state line, Long / Short off with the reason until trading is on, the creator's form, named refusals before a prompt. */
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 
-vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
+vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../helpers/trade-page")).provider());
+vi.mock("@/hooks/useWalletCompat", async () => (await import("../helpers/trade-page")).walletCompat());
+vi.mock("@/components/lean/app/trade/LeanChart", async () => (await import("../helpers/trade-page")).chart());
+vi.mock("@/hooks/lean/useIndexStats", async (orig) => (await import("../helpers/trade-page")).indexStats(orig));
+vi.mock("next/navigation", async () => (await import("../helpers/trade-page")).navigation());
+vi.mock("@/components/lean/app/shared", async (orig) => (await import("../helpers/trade-page")).shared(orig));
 
-import { MarketLimitsList } from "@/components/lean/addons/MarketLimitsPanel";
+import LeanTrade from "@/components/lean/app/pages/LeanTrade";
+import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
+import { renderTrade, byId, side, typeSize } from "../helpers/trade-page";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
@@ -27,52 +34,51 @@ const item = (s: Parameters<typeof stage>[0], o: Partial<MarketItem> = {}): Mark
   riskCfg: s === "no-risk" ? null : k, position: null, nowSlot: 300n, creator, trading: stage(s), margins, ...o,
 });
 import { fixtureLimits } from "./limits-fixture";
-const noop = async () => {};
-const data = (items: MarketItem[], extra: Record<string, unknown> = {}) => ({ items, error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade: noop, closePosition: noop, ...extra });
+const show = (it: MarketItem, wallet: PublicKey | null, data: Record<string, unknown> = {}) => renderTrade(it, { wallet, data, LeanTrade });
+const done = () => { cleanup(); __forgetTypedForTest(); };
+const off = () => { for (const buys of [true, false]) { side(buys); expect(byId("lean-open-submit")).toBeDisabled(); } };
 
-afterEach(() => __forgetTypedForTest());
+afterEach(() => done());
 
-describe("Enable trading in the Market limits panel", () => {
-  it("not set up: the state line, Buy and Sell off with the reason, Close position off, no wallet needed to read it", () => {
-    render(<MarketLimitsList connected={false} wallet={null} data={data([item("no-risk")])} />);
-    expect(screen.getByTestId(`enable-state-${id}`).textContent).toBe("Not open yet");
-    expect(screen.getByTestId(`enable-${id}`).getAttribute("data-stage")).toBe("no-risk");
-    expect(screen.getByTestId(`trade-buy-${id}`)).toBeDisabled();
-    expect(screen.getByTestId(`trade-sell-${id}`)).toBeDisabled();
-    expect(screen.getByTestId(`trade-blocked-${id}`).textContent).toMatch(/This market is not open for trading yet/);
-    cleanup();
+describe("Enable trading on /trade", () => {
+  it("not set up: the state line, the order button off with the reason, no Close without a position, no wallet needed to read it", async () => {
+    await show(item("no-risk"), null);
+    expect(byId(`enable-state-${id}`).textContent).toBe("Not open yet");
+    expect(byId(`enable-${id}`).getAttribute("data-stage")).toBe("no-risk");
+    expect(screen.queryByTestId("lean-open-submit")).toBeNull();
+    expect(screen.queryByTestId("lean-close-position")).toBeNull();
+    expect(byId("lean-ticket-blocked").textContent).toMatch(/This market is not open for trading yet/);
   });
-  it.each(["no-risk", "no-liquidity"] as const)("stage %s: Buy / Sell stay off even with a wallet connected", (s) => {
-    render(<MarketLimitsList connected wallet={creator} data={data([item(s)])} />);
-    expect(screen.getByTestId(`trade-buy-${id}`)).toBeDisabled();
-    expect(screen.getByTestId(`trade-sell-${id}`)).toBeDisabled();
-    expect(screen.getByTestId(`enable-${id}`).getAttribute("data-stage")).toBe(s);
-    cleanup();
+  it.each(["no-risk", "no-liquidity"] as const)("stage %s: Long / Short stay off even with a wallet connected", async (s) => {
+    await show(item(s), creator); typeSize("1");
+    off();
+    expect(byId(`enable-${id}`).getAttribute("data-stage")).toBe(s);
   });
-  it("ready: LP provided shown, Buy / Sell on, no blocked line, no form", () => {
-    render(<MarketLimitsList connected wallet={creator} data={data([item("ready")])} />);
-    expect(screen.getByTestId(`enable-state-${id}`).textContent).toBe("Open. Liquidity 1000 USDC");
-    expect(screen.getByTestId(`trade-buy-${id}`)).toBeEnabled();
-    expect(screen.queryByTestId(`trade-blocked-${id}`)).toBeNull();
-    expect(screen.queryByTestId(`enable-submit-${id}`)).toBeNull();
-    cleanup();
-  });
-  it("a market without a setup state (base deployment market) is not blocked", () => {
-    render(<MarketLimitsList connected wallet={creator} data={data([{ ...item("ready"), trading: undefined, creator: null }])} />);
-    expect(screen.getByTestId(`trade-buy-${id}`)).toBeEnabled();
+  it("ready: Long / Short on, no blocked line, no form", async () => {
+    await show(item("ready"), creator); typeSize("1");
+    expect(byId("lean-open-submit")).toBeEnabled();
+    expect(screen.queryByTestId("lean-ticket-blocked")).toBeNull();
     expect(screen.queryByTestId(`enable-${id}`)).toBeNull();
-    cleanup();
   });
-  it("another wallet sees who can enable it, and no form", () => {
-    render(<MarketLimitsList connected wallet={other} data={data([item("no-risk")])} />);
-    expect(screen.getByTestId(`enable-creator-only-${id}`).textContent).toMatch(/its creator can open it/i);
+  it("the box itself on an open market says the liquidity and offers no form", () => {
+    render(<EnableTradingBox item={item("ready")} id={id} busy={false} connected wallet={creator} onEnable={() => {}} />);
+    expect(byId(`enable-state-${id}`).textContent).toBe("Open. Liquidity 1000 USDC");
     expect(screen.queryByTestId(`enable-submit-${id}`)).toBeNull();
-    cleanup();
   });
-  it("the creator's form: defaults from the market, authorities and exit-window text said, one click sends the choices", () => {
+  it("a market without a setup state (base deployment market) is not blocked", async () => {
+    await show({ ...item("ready"), trading: undefined, creator: null }, creator); typeSize("1");
+    expect(byId("lean-open-submit")).toBeEnabled();
+    expect(screen.queryByTestId(`enable-${id}`)).toBeNull();
+  });
+  it("another wallet sees who can enable it, and no form", async () => {
+    await show(item("no-risk"), other);
+    expect(byId(`enable-creator-only-${id}`).textContent).toMatch(/its creator can open it/i);
+    expect(screen.queryByTestId(`enable-submit-${id}`)).toBeNull();
+  });
+  it("the creator's form: defaults from the market, authorities and exit-window text said, one click sends the choices", async () => {
     const enableTrading = vi.fn(async () => {});
     const record = PublicKey.unique(); // the market's Launcher MarketRecord: RC v8c InitRisk needs it
-    render(<MarketLimitsList connected wallet={creator} data={data([item("no-risk", { record })], { enableTrading })} />);
+    await show(item("no-risk", { record }), creator, { enableTrading });
     expect((screen.getByTestId(`enable-lp-${id}`) as HTMLInputElement).value).toBe("1000");
     expect((screen.getByTestId(`enable-spread-${id}`) as HTMLInputElement).value).toBe("0.2");
     expect((screen.getByTestId(`enable-lev-${id}`) as HTMLInputElement).value).toBe("10");
@@ -88,11 +94,10 @@ describe("Enable trading in the Market limits panel", () => {
     fireEvent.change(screen.getByTestId(`enable-lp-${id}`), { target: { value: "2500" } });
     fireEvent.click(screen.getByTestId(`enable-submit-${id}`));
     expect(enableTrading).toHaveBeenCalledWith({ market: addr, creator, record, lpAmount: 2500n * U, spreadBps: 20n, maxLevX100: 1000n, refill: false }, expect.any(Function));
-    cleanup();
   });
-  it("a choice the program would refuse is named and nothing can be sent: leverage above the market's limit, zero liquidity", () => {
+  it("a choice the program would refuse is named and nothing can be sent: leverage above the market's limit, zero liquidity", async () => {
     const enableTrading = vi.fn(async () => {});
-    render(<MarketLimitsList connected wallet={creator} data={data([item("no-risk")], { enableTrading })} />);
+    await show(item("no-risk"), creator, { enableTrading });
     fireEvent.change(screen.getByTestId(`enable-lev-${id}`), { target: { value: "11" } });
     expect(screen.getByTestId(`enable-refusals-${id}`).textContent).toMatch(/top leverage \(11x\) is above what this market's margin allows \(10x\)/i);
     expect(screen.getByTestId(`enable-submit-${id}`)).toBeDisabled();
@@ -102,21 +107,21 @@ describe("Enable trading in the Market limits panel", () => {
     expect(screen.getByTestId(`enable-submit-${id}`)).toBeDisabled();
     fireEvent.click(screen.getByTestId(`enable-submit-${id}`));
     expect(enableTrading).not.toHaveBeenCalled();
-    cleanup();
   });
-  it("busy or not connected: the button is off; on a half-set-up market it says it continues", () => {
-    render(<MarketLimitsList connected={false} wallet={null} data={data([item("no-liquidity")])} />);
+  it("busy or not connected: the button is off; on a half-set-up market it says it continues", async () => {
+    await show(item("no-liquidity"), null);
     expect(screen.queryByTestId(`enable-submit-${id}`)).toBeNull();
-    cleanup();
-    render(<MarketLimitsList connected wallet={creator} data={data([item("no-liquidity")], { busy: "enable trading" })} />);
+    done();
+    await show(item("no-liquidity"), creator, { busy: "enable trading" });
     expect(screen.getByTestId(`enable-submit-${id}`)).toBeDisabled();
     expect(screen.getByTestId(`enable-submit-${id}`).textContent).toBe("Add liquidity");
-    cleanup();
+    done();
     // only this button, on a market shown as emptied, may send a plain deposit
     const enableTrading = vi.fn(async () => {});
-    render(<MarketLimitsList connected wallet={creator} data={data([item("no-liquidity")], { enableTrading })} />);
+    await show(item("no-liquidity"), creator, { enableTrading });
+    expect(screen.getByTestId(`enable-submit-${id}`)).toBeDisabled(); // no start amount: right after a deposit landed the same press must not offer it again
+    fireEvent.change(screen.getByTestId(`enable-lp-${id}`), { target: { value: "1000" } });
     fireEvent.click(screen.getByTestId(`enable-submit-${id}`));
     expect(enableTrading).toHaveBeenCalledWith(expect.objectContaining({ market: addr, refill: true }), expect.any(Function));
-    cleanup();
   });
 });

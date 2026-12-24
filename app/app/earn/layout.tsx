@@ -4,9 +4,9 @@ import { pageMetadata } from "@/lib/seo";
 import { isLeanEngine } from "@/lib/engine/config";
 
 export const metadata: Metadata = isLeanEngine() ? pageMetadata({
-  title: "Earn: market buffers",
-  description: "Stake test USDC in the buffer that covers a market's losses. You can lose what you put in.",
-  path: "/earn",
+  title: "My markets",
+  description: "The markets you launched and your liquidity in them.",
+  path: "/my-markets",
 }) : pageMetadata({
   title: "Earn Yield as a Liquidity Provider",
   description:

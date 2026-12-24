@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 /** council ui-typed-kept-r3 F1 and F2: the wallet is changed after a declined press, or a side is chosen while no market trades. What is on screen is what the next press sends. */
-import { __forgetTypedForTest, useTypedWallet } from "@/hooks/lean/useTypedAmount";
+import { __forgetTypedForTest, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
@@ -46,7 +46,6 @@ vi.mock("@/components/lean/app/shared", async (orig) => {
 });
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 import { AccountPanel } from "@/components/lean/app/shared";
-import { BufferTrancheList } from "@/components/lean/addons/BufferTranchePanel";
 
 const box = (id: string) => screen.getAllByTestId(id)[0] as HTMLInputElement;
 beforeEach(() => { h.flow.mockReset(); h.refresh = async () => {}; h.read = async () => []; h.items = [item]; });
@@ -56,8 +55,7 @@ const one = me, two = Keypair.generate().publicKey, other = Keypair.generate().p
 const type = (id: string, v: string) => fireEvent.change(box(id), { target: { value: v } }), pause = (ms = 30) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 const click = async (id: string, times: number) => { await waitFor(() => expect(box(id)).toBeEnabled()); fireEvent.click(box(id)); await waitFor(() => expect(h.flow).toHaveBeenCalledTimes(times)); await pause(); };
 const sent = () => h.flow.mock.calls.map((c) => { const x = c[1] as { buys: boolean; qty: bigint } | bigint | undefined; return c[0] === "trade" ? `${(x as { buys: boolean }).buys ? "Long" : "Short"} ${(x as { qty: bigint }).qty}` : `${c[0]} ${x === undefined ? "everything" : x}`; });
-/** what LeanAppProvider does with the wallet */
-const Root = ({ children }: { children: React.ReactNode }) => { useTypedWallet((h.me as PublicKey | null)?.toBase58() ?? null); return <>{children}</>; };
+const Root = ({ children }: { children: React.ReactNode }) => <>{children}</>;
 const withOi = (x: MarketItem, oi: bigint): MarketItem => ({ ...x, limitsInput: x.limitsInput ? { ...x.limitsInput, market: { ...x.limitsInput.market, oiLong: oi, oiShort: oi } } : x.limitsInput });
 const A = withOi(item, 10n * U), B = withOi({ ...item, address: other, label: "B", asset: "BTC" }, 5n * U);
 const quiet = (x: MarketItem) => ({ ...x, halted: true, funding: { ...x.funding, dtSlots: 100_000n, maxStalenessSlots: 600n } as MarketItem["funding"] });
@@ -82,13 +80,10 @@ describe("another wallet after a declined press", () => {
     fireEvent.click(box("lean-side-short")); type("lean-size-input", "0.001"); h.me = two; await act(async () => { r.rerender(Ui.trade()); }); await pause(); await click("lean-open-submit", 1); expect(sent()).toEqual(["Short 1000"]);
   });
 });
-it("a buffer deposit of 50 is declined; the wallet is disconnected or changed, and comes back: 50", async () => {
-  const books = { L: { sv: 100n * U, claim: 100n * U, jv: 100n * U, jclaim: 100n * U }, seniorShares: 100n * U, decimals: 6 }, id = addr.toBase58();
-  const card = { address: addr, problems: [], view: { cfg: { minDeposit: U, exitDelay: 600n, exitWindow: 150n, market: addr }, decimals: 6, imReceipt: {}, now: 100n }, quote: { disclosure: ["t"], books, depositsBlocked: false, problems: [] }, receipts: [] };
-  const data = { cards: [card], error: null, status: null, actionError: null, busy: null, refresh: async () => {}, deposit: async (_: unknown, __: bigint, s?: (o: string) => void) => s?.("failed") } as never;
-  const Ui = () => <Root><BufferTrancheList key={(h.me as PublicKey | null)?.toBase58() ?? "none"} connected={!!h.me} data={data} /></Root>, r = render(<Ui />), go = async (w: PublicKey | null) => { h.me = w as never; await act(async () => { r.rerender(<Ui />); }); };
-  type(`bt-deposit-amount-${id}`, "50"); fireEvent.click(box(`bt-deposit-${id}`));
-  for (const away of [null, two]) { await go(away); await go(one); expect(box(`bt-deposit-amount-${id}`).value).toBe("50"); }
+it("a deposit of 50 is declined; the wallet is disconnected or changed, and comes back: 50", async () => {
+  const r = render(<AccountPanel />), go = async (w: PublicKey | null) => { h.me = w as never; await act(async () => { r.rerender(<AccountPanel />); }); await pause(); };
+  await pause(); type("lean-deposit-input", "50"); await click("lean-deposit-submit", 1);
+  for (const away of [null, two]) { await go(away); await go(one); expect(box("lean-deposit-input").value).toBe("50"); }
 });
 describe("/trade while no market has a price", () => {
   const Ui = () => <Root><LeanTrade /></Root>;
@@ -99,4 +94,32 @@ describe("/trade while no market has a price", () => {
   it("untouched: it goes to the market that trades first", async () => {
     h.items = [quiet(A), quiet(B)]; const r = render(Ui()); await pause(); h.items = [quiet(A), B]; await act(async () => { r.rerender(Ui()); }); await pause(); expect(box("lean-open-submit").textContent).toMatch(/^Long .* BTC/);
   });
+});
+/** the answer to a press comes while another wallet, or none, is connected */
+describe("the wallet is changed while a press is out", () => {
+  const ui = { acct: () => <AccountPanel />, trade: () => <LeanTrade market={addr.toBase58()} /> };
+  const later = () => { let ok!: () => void, no!: (e: Error) => void; const p = new Promise<void>((a, b) => { ok = a; no = b; }); h.flow.mockImplementationOnce(() => p); const end = async (f: () => void) => { await act(async () => f()); await pause(); }; return { land: () => end(ok), unclear: () => end(() => no(new Error("Confirmation timeout (60s), tx may still land"))) }; };
+  const mount = async (u: () => React.ReactElement) => { h.flow.mockImplementation(async () => {}); const r = render(u()), a = later(); await pause(); return { ...a, go: async (w: PublicKey | null) => { h.me = w as never; await act(async () => { r.rerender(u()); }); await pause(); } }; };
+  const press = async (id: string) => { await pause(); fireEvent.click(box(id)); await pause(); };
+  const short = async () => { fireEvent.click(box("lean-side-short")); type("lean-size-input", "0.001"); await press("lean-open-submit"); };
+  for (const away of [null, two]) {
+    const how = away ? "another wallet is connected" : "the wallet is disconnected";
+    it(`withdraw 10, ${how}, it lands, the first wallet comes back: the box is empty`, async () => {
+      const p = await mount(ui.acct); type("lean-withdraw-input", "10"); await press("lean-withdraw-submit"); await p.go(away); if (away) expect([box("lean-withdraw-input").value, box("lean-withdraw-input").readOnly]).toEqual(["10", true]);
+      await p.land(); await p.go(one); expect([box("lean-withdraw-input").value, box("lean-withdraw-input").readOnly]).toEqual(["", false]); expect(sent()).toEqual(["withdraw 10000000"]);
+    });
+    it(`Short 0.001, ${how}, it lands, the first wallet comes back: it is not offered again`, async () => {
+      const p = await mount(ui.trade); await short(); await p.go(away); if (away) await press("lean-open-submit"); await p.land(); await p.go(one); expect(box("lean-size-input").value).not.toBe("0.001"); expect(sent()).toEqual(["Short 1000"]);
+    });
+    it(`Short 0.001, ${how}, Short is tapped again, the answer is unclear: the box is empty and its button off for every wallet`, async () => {
+      const p = await mount(ui.trade); await short(); await p.go(away); fireEvent.click(box("lean-side-short")); await p.unclear(); for (const w of [one, two]) { await p.go(w); expect(box("lean-size-input").value).toBe(""); await press("lean-open-submit"); } expect(sent()).toEqual(["Short 1000"]);
+    });
+  }
+  it("Short 0.001 is declined, Long 0.0005 is typed with another wallet, back to the first: the screen stays Long 0.0005", async () => {
+    const p = await mount(ui.trade); h.flow.mockReset(); h.flow.mockImplementation(DECLINED); await short(); await p.go(two); fireEvent.click(box("lean-side-long")); type("lean-size-input", "0.0005"); await p.go(one); await press("lean-open-submit"); expect(sent()).toEqual(["Short 1000", "Long 500"]);
+  });
+});
+it("a declined order keeps its market on screen, one that went through does not", () => {
+  const r = renderHook(() => ({ box: useTypedAmount("order", "M1"), owner: useTypedOwner("order") })), press = (o: "failed" | "landed") => { const pressed = r.result.current.box.sending; act(() => { pressed()(o); }); };
+  act(() => r.result.current.box.type("0.001")); press("failed"); expect(r.result.current.owner).toBe("M1"); press("landed"); expect(r.result.current.owner).toBeNull();
 });

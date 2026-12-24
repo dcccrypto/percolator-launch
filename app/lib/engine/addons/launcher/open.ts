@@ -9,7 +9,7 @@
 import { PublicKey, type Transaction } from "@solana/web3.js";
 import { broadcastSignedTx, buildBatchTx, getFreshBlockhash, getPriorityFee, isBlockhashExpiredError, presimulateOrThrow, signAllCompat, LIGHTHOUSE_PROGRAM_ID } from "@/lib/tx";
 import { isRefusedAfterSigning } from "@/lib/error-text";
-import { ENGINE_TX_COMPUTE_UNITS } from "../../send";
+import { BATCH_TX_COMPUTE_UNITS } from "../../send";
 import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
 import { readAgain, runPlan, type AddonFlowDeps } from "../context";
@@ -41,7 +41,7 @@ export interface SignedBatch { send(i: number): Promise<string>; plans: EnginePl
 /** one approval for all of `plans`. The first is simulated before the wallet opens (the others need it on chain first); each is preflighted again when it is sent. */
 export async function signTogether(d: OpenDeps, plans: EnginePlan[]): Promise<SignedBatch> {
   const conn = d.ctx.conn, feePayer = d.wallet.publicKey;
-  const build = (blockhash: string, fee: number) => plans.map((p) => buildBatchTx({ instructions: p.instructions, computeUnits: ENGINE_TX_COMPUTE_UNITS, priorityFeeMicroLamports: fee, blockhash, feePayer }));
+  const build = (blockhash: string, fee: number) => plans.map((p) => buildBatchTx({ instructions: p.instructions, computeUnits: BATCH_TX_COMPUTE_UNITS, priorityFeeMicroLamports: fee, blockhash, feePayer }));
   const [txs, ours] = await readAgain(d, async () => {
     const fee = await getPriorityFee(conn);
     await presimulateOrThrow(conn, build("11111111111111111111111111111111", fee)[0]);
@@ -74,7 +74,7 @@ export async function sendStep(d: OpenDeps, b: SignedBatch, i: number, label: st
       }
     }
   };
-  return (await runPlan({ ...d, sender }, label, async () => b.plans[i])).signature;
+  return (await runPlan({ ...d, sender }, label, async () => b.plans[i], 1)).signature;
 }
 
 /** margins of a market that does not exist yet, from the launch inputs (what Core stores) */
@@ -124,7 +124,7 @@ export async function launchAndOpenFlow(d: OpenDeps, inputs: LaunchInputs, open:
   // the money check comes before the first approval: a market nobody can open is worse than none
   const [usdc, sol] = await readAgain(d, () => Promise.all([readWalletQuote(d.ctx, creator), d.ctx.conn.getBalance(creator, "confirmed")]));
   const bad = openRefusals({ margins, creator, open, walletBalance: usdc });
-  if (bad.length) throw refusalError(bad);
+  if (bad.length) throw Object.assign(refusalError(bad), { beforeWallet: true });
   if (!o.resume && sol < LAUNCH_SOL_LAMPORTS) throw new Error(`Launching takes about ${LAUNCH_SOL_LAMPORTS / 1e9} SOL for the new accounts; this wallet holds ${(sol / 1e9).toFixed(3)}.`);
   let batch: SignedBatch | undefined;
   const second = (s: LaunchSession): AddonFlowDeps["sender"] => {

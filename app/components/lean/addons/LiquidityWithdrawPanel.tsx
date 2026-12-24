@@ -13,6 +13,7 @@ import { readLiquidity, lockLine, exactUsdc, type LiquidityState } from "@/lib/e
 import type { LpResult } from "@/hooks/lean/addons/useMarketLimits";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
+import { BoxNote } from "@/components/lean/BoxNote";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
 
@@ -77,6 +78,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                 <button data-testid={`lpw-submit-${id}`} className={btn} disabled={amountBox.resting || busy || !amount || amount <= 0n} onClick={() => void onWithdraw({ cfgAddress, amount: amount! }, amountBox.sending())}>Withdraw</button>
               </div>
               {text.trim() !== "" && amount === null ? <p className="text-[12px] text-[var(--danger,#c0392b)]">Amount must be a number of USDC (up to 6 decimals).</p> : null}
+              <BoxNote boxes={[amountBox]} busy={busy} testid={`lpw-wait-${id}`} />
             </div>
           ) : <p data-testid={`lpw-none-${id}`} className="text-[12px] text-[var(--text-muted)]">The liquidity account was not found on the network.</p>}
           {busy && status ? <p data-testid={`lpw-status-${id}`} className="text-[12px] text-[var(--text-muted)]">{status}</p> : null}

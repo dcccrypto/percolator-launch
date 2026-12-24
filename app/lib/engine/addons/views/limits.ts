@@ -5,6 +5,7 @@
  * `previewOrder` calls a covered reduction "exit" because the program's own gate never refuses it. Core can still refuse one (106 old price, 107 / 108 when the
  * liquidity cannot take the position over): the panel says so.
  */
+import { slotsToText } from "@/lib/engine/slot-time";
 import { companions } from "@percolator/lean";
 
 const { riskController: RC, riskExit: RX } = companions;
@@ -190,12 +191,6 @@ export function maxOrderQty(i: LimitsInput, o: { buys: boolean; equity: bigint }
 
 const usd = (atoms: bigint) => `$${(atoms / 1_000_000n).toLocaleString("en-US")}`;
 export const xs = (x100: bigint) => `${x100 / 100n}${x100 % 100n ? `.${(x100 % 100n).toString().padStart(2, "0").replace(/0$/, "")}` : ""}x`;
-export const slotsToText = (s: bigint): string => {
-  const secs = Number(s) * 0.4;
-  if (secs < 90) return `${Math.round(secs)} s`;
-  if (secs < 5400) return `${Math.round(secs / 60)} min`;
-  return `${(secs / 3600).toFixed(1)} h`;
-};
 
 /** a position size in units: 2 decimals from one unit up, the real size (up to 6 decimals) below, so 0.0333 BTC is not shown as 0.03 */
 export const unitsText = (atoms: bigint): string => (atoms >= 1_000_000n ? (Number(atoms) / 1e6).toFixed(2) : (Number(atoms) / 1e6).toFixed(6).replace(/\.?0+$/, ""));

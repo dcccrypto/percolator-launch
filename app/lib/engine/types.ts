@@ -72,6 +72,8 @@ export interface EnginePosition {
   pnl: bigint;
   /** maintenance margin cached by the program at the leg's last refresh */
   maintenanceMargin: bigint;
+  /** the deployment has no matcher program: this position cannot be closed with a trade from here */
+  noMatcher?: boolean;
   /** a market outside the deployment's list (made through the launcher): shown and counted, but closed from its market card, not by symbol */
   foreign?: boolean;
   /** this position's OWN health by the program's per-position rule, with its liquidation price (Lean only; see lib/engine/leg-health.ts) */
@@ -105,8 +107,6 @@ export interface EnginePlan {
   signers: Keypair[];
   /** address of the account the plan creates, if any */
   created?: PublicKey;
-  /** the worst price (quote atoms per whole base unit) a trade plan accepts; absent for plans that are not a priced trade */
-  limitPrice?: bigint;
 }
 
 export interface EngineInfo {
@@ -124,17 +124,6 @@ export class EngineUnsupportedError extends Error {
   }
 }
 
-export interface OpenArgs {
-  owner: PublicKey;
-  account: PublicKey;
-  marketId: string;
-  side: Side;
-  /** POS_SCALE units to add in THIS fill (the flow loops until the wanted size is reached) */
-  size: bigint;
-  maxSlippageBps?: bigint;
-  /** worst price this fill accepts; absent = the adapter's mark +/- maxSlippageBps. openFlow pins it to the FIRST fill's limit (audit M-3) */
-  limitPrice?: bigint;
-}
 export interface CloseArgs {
   owner: PublicKey;
   account: PublicKey;
@@ -168,7 +157,6 @@ export interface EngineAdapter {
   /** amount omitted = everything withdrawable */
   planWithdraw(a: { owner: PublicKey; account: PublicKey; destToken: PublicKey; amount?: bigint }): Promise<EnginePlan>;
   /** ONE fill; the matcher may clamp it, so the flow reads the account back and repeats */
-  planOpen(a: OpenArgs): Promise<EnginePlan>;
   planClose(a: CloseArgs): Promise<EnginePlan>;
   /** bookings of flat legs so the capital is withdrawable; [] when nothing to do */
   planRealizeFlat(a: { owner: PublicKey; account: PublicKey }): Promise<EnginePlan | null>;

@@ -50,8 +50,6 @@ vi.mock("@/components/lean/app/LeanAppProvider", async () => {
 });
 vi.mock("@/components/lean/app/shared", async (orig) => { const Stub = (id: string) => () => <div data-testid={id} />; return { ...(await orig<object>()), HistoryTable: Stub("a"), LiquidationsTable: Stub("b"), PositionsTable: Stub("c") }; });
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
-import { MarketLimitsCard } from "@/components/lean/addons/MarketLimitsPanel";
-import { useLeanMarkets } from "@/components/lean/app/LeanAppProvider";
 import { NOTHING_TO_REDUCE } from "@/lib/engine/addons/views/rc";
 
 afterEach(() => { cleanup(); __forgetTypedForTest(); h.sent = []; });
@@ -78,8 +76,8 @@ describe("/trade: an order that opens shows its limit and is not reduce-only", (
     expect(await press(held, held, size)).toBe(true); const [o] = h.sent as Sent[]; expect(h.sent).toHaveLength(1); expect([o.reduceOnly, o.limitPx! > 0n]).toEqual([false, true]);
   });
 });
-it("the market card: Sell 1 pressed while it shows Long 1, the position is gone: nothing is sent", async () => {
-  const Card = () => { const m = useLeanMarkets(); return <MarketLimitsCard item={h.item as MarketItem} busy={m.busy !== null} connected onTrade={(...x) => void m.trade(...x)} onClose={() => {}} />; };
-  h.item = shown(U); h.chain = 0n; render(<Card />); const id = addr.toBase58().slice(0, 6); fireEvent.change(box(`trade-size-${id}`), { target: { value: "1" } }); fireEvent.click(box(`trade-sell-${id}`)); await settled(); expect(h.sent).toEqual([]);
-  cleanup(); h.chain = U; render(<Card />); fireEvent.click(box(`trade-sell-${id}`)); await settled(); expect(h.sent).toEqual([{ buys: false, qty: U, limitPx: undefined, reduceOnly: true }]);
+describe("/trade: a part of the position is closed", () => {
+  const close = async (page: bigint, chain: bigint, p: number) => { h.item = shown(page); h.chain = chain; render(<LeanTrade market={addr.toBase58()} />); await settled(); fireEvent.click(box(`lean-close-${p}`)); await settled(); };
+  it.each([[U, 25, false, U / 4n], [-U, 50, true, U / 2n], [1n, 25, false, 1n]] as const)("position %s, %i %%: an order of that part on the other side, which can only reduce", async (held, p, buys, qty) => { await close(held, held, p); expect(h.sent).toEqual([{ buys, qty, limitPx: undefined, reduceOnly: true }]); });
+  it("the position is a short by now: nothing is sent", async () => { await close(U, -U, 50); expect(h.sent).toEqual([]); expect(said()).toBe(NOTHING_TO_REDUCE); });
 });

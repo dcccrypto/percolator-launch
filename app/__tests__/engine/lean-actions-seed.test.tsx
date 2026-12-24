@@ -8,9 +8,9 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 const { account } = vi.hoisted(() => ({ account: { owner: null as unknown, address: { toBase58: () => "acct" }, positions: [{ marketId: "SOL" }], capital: 1n } }));
 vi.mock("@/lib/engine/flows", async (orig) => ({
   ...(await orig<typeof import("@/lib/engine/flows")>()),
-  openFlow: vi.fn(async () => ({ signatures: ["s"], account })),
+  closeFlow: vi.fn(async () => ({ signatures: ["s"], account })),
   depositFlow: vi.fn(async () => ({ signature: "s", account: new PublicKey("11111111111111111111111111111111"), created: false })),
-  closeFlow: vi.fn(async () => { throw new Error("boom"); }),
+  withdrawFlow: vi.fn(async () => { throw new Error("boom"); }),
 }));
 
 (account as { owner: unknown }).owner = owner;
@@ -18,25 +18,25 @@ import { useLeanActions } from "@/hooks/lean/useLeanEngine";
 
 const adapter = { describeError: () => "" } as never;
 describe("useLeanActions seeds the account from a flow's own read", () => {
-  it("open: the account is seeded BEFORE the refresh finishes, then the refresh runs", async () => {
+  it("close: the account is seeded BEFORE the refresh finishes, then the refresh runs", async () => {
     const order: string[] = [];
     let release!: () => void;
     const refresh = vi.fn(() => new Promise<void>((r) => { order.push("refresh-start"); release = () => { order.push("refresh-end"); r(); }; }));
     const seed = vi.fn(() => { order.push("seed"); });
     const { result } = renderHook(() => useLeanActions(adapter, {} as never, refresh, seed));
     let p!: Promise<void>;
-    await act(async () => { p = result.current.open({ marketId: "SOL", side: "long", notional: 100_000_000n, markPrice: 100_000_000n }); await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { p = result.current.close("SOL"); await Promise.resolve(); await Promise.resolve(); });
     await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
     expect(order.slice(0, 2)).toEqual(["seed", "refresh-start"]);
     expect(seed).toHaveBeenCalledWith(account);
-    expect(result.current.status).toBe("open: done");
+    expect(result.current.status).toBe("close: done");
     await act(async () => { release(); await p; });
   });
   it("a flow with no account in its result (deposit) seeds nothing; a failed flow seeds nothing and still refreshes", async () => {
     const refresh = vi.fn(async () => {}), seed = vi.fn();
     const { result } = renderHook(() => useLeanActions(adapter, {} as never, refresh, seed));
     await act(async () => { await result.current.deposit(5n); });
-    await act(async () => { await result.current.close("SOL"); });
+    await act(async () => { await result.current.withdraw(); });
     expect(seed).not.toHaveBeenCalled();
     expect(refresh).toHaveBeenCalledTimes(2);
   });

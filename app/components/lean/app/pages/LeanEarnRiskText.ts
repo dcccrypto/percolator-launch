@@ -21,14 +21,6 @@ export const RISK_SECTIONS: { title: string; items: string[] }[] = [
     "The creator cannot take the liquidity back while anyone has an open position there. There is no time limit.",
     "A market's margins and trading fee are set at launch. Its creator can change the leverage limit, the market's size and the extra fee charged when the market is busy, within program limits.",
   ] },
-  { title: "Earn", items: [
-    "A market buffer pays what losing traders cannot. The creator's share goes first, then yours. You can lose all of it.",
-    "A withdrawal takes a request, a delay, and then a short window to finish it. Miss the window and you ask again.",
-    "Losses during the delay still count against you.",
-  ] },
-  { title: "Position NFTs", items: [
-    "Whoever holds the NFT controls the position and its money. It is frozen in your wallet: a wallet cannot send it, and this app has no way to sell it yet.",
-  ] },
   { title: "Who can change things", items: [
     "The programs can still be upgraded. The project holds the upgrade keys, so it could change the rules or move the money inside them.",
     "The protocol can halt a market's price. New positions then stop.",
