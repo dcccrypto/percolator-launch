@@ -8,7 +8,7 @@
  */
 export type IndexerFeedEvent =
   | { kind: "trade" | "market"; row: Record<string, unknown> }
-  | { kind: "marks"; asOf: number; marks: { market: string; markE6: number; ageMs: number }[] }
+  | { kind: "marks"; asOf: number; marks: { market: string; markE6: string; ageMs: number | null }[] }
   | { kind: "reset" };
 
 export interface FeedSource { addEventListener(type: string, fn: (e: { data?: string; lastEventId?: string }) => void): void; close(): void; onopen: (() => void) | null; onerror: (() => void) | null }
@@ -54,7 +54,7 @@ function connect(f: Feed): void {
   });
   src.addEventListener("marks", (e) => {
     const j = parse(e.data); if (!j || !Array.isArray(j.m)) return;
-    const marks = (j.m as unknown[]).filter((x): x is [string, number, number] => Array.isArray(x) && typeof x[0] === "string" && Number.isFinite(x[1]) && Number.isFinite(x[2])).map((x) => ({ market: x[0], markE6: x[1], ageMs: x[2] }));
+    const marks = (j.m as unknown[]).filter((x): x is [string, string, number | null] => Array.isArray(x) && typeof x[0] === "string" && typeof x[1] === "string" && /^\d+$/.test(x[1])).map((x) => ({ market: x[0], markE6: x[1], ageMs: Number.isFinite(x[2]) ? (x[2] as number) : null }));
     emit({ kind: "marks", asOf: Number(j.asOf) || 0, marks });
   });
   src.addEventListener("hello", (e) => { if (e.lastEventId) f.lastId = e.lastEventId; const j = parse(e.data); if (j?.reset) emit({ kind: "reset" }); });

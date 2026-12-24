@@ -23,8 +23,8 @@ describe("indexer feed", () => {
   it("delivers trades, marks, reset; drops garbage", () => {
     const got: IndexerFeedEvent[] = []; subscribeIndexerFeed("http://i", (e) => got.push(e));
     const s = Fake.all[0];
-    s.send("trade", { signature: "x" }, "5.1"); s.handlers.get("trade")!({ data: "{nope" }); s.send("marks", { asOf: 7, m: [["M", 123, 40], ["bad"]] }); s.send("reset", { why: "far" }, "9.9");
-    expect(got).toEqual([{ kind: "trade", row: { signature: "x" } }, { kind: "marks", asOf: 7, marks: [{ market: "M", markE6: 123, ageMs: 40 }] }, { kind: "reset" }]);
+    s.send("trade", { signature: "x" }, "5.1"); s.handlers.get("trade")!({ data: "{nope" }); s.send("marks", { asOf: 7, m: [["M", "123", 40], ["N", "9", null], ["bad"], ["X", 5, 1]] }); s.send("reset", { why: "far" }, "9.9");
+    expect(got).toEqual([{ kind: "trade", row: { signature: "x" } }, { kind: "marks", asOf: 7, marks: [{ market: "M", markE6: "123", ageMs: 40 }, { market: "N", markE6: "9", ageMs: null }] }, { kind: "reset" }]);
   });
   it("reconnects with the last id and backoff; connected follows open/error", () => {
     const st: boolean[] = []; subscribeIndexerFeed("http://i", () => undefined, (c) => st.push(c));
