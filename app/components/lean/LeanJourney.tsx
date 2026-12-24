@@ -6,7 +6,7 @@
  * Lean account layout and builds no instruction. `data-testid`s are the contract with the journey tests.
  */
 import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL } from "@/lib/engine/leg-health-copy";
-import { FC, useMemo, useState } from "react";
+import { FC, useEffect, useMemo, useState } from "react";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { useLeanAdapter, useLeanData, useLeanActions } from "@/hooks/lean/useLeanEngine";
@@ -22,7 +22,7 @@ import { pointerState, POINTER_TEXT } from "@/lib/engine/addons/views/market-ord
 import { LeanHistory } from "@/components/lean/HistoryPanel";
 import { isMarketPaused, PAUSED_HINT, PAUSED_LABEL } from "@/lib/engine/market-paused";
 import { vaultDepositBlocked, VAULT_DEPOSIT_QUEUED } from "@/lib/engine/core-rules";
-import { useChoice, useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { useChoice, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 import { BoxNote } from "@/components/lean/BoxNote";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
@@ -41,9 +41,13 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
 
   const [marketId, setMarketId] = useState("");
 
-  const market = useMemo(() => data.markets?.find((m) => m.id === (marketId || data.markets?.[0]?.id)), [data.markets, marketId]);
-  const depBox = useTypedAmount("deposit"), wdBox = useTypedAmount("withdraw", "", true), sizeBox = useTypedAmount("core-order", market?.id ?? ""), lpBox = useTypedAmount("lp");
-  const [side, setSide] = useChoice<Side>("core-order", market?.id ?? "", "long");
+  // the market on screen stays the one of this ticket, picked or not: a read of the list without it changes neither market, side nor amount, and what is typed meanwhile is for that market.
+  // typedFor: an amount was typed, the page was left and opened again
+  const typedFor = useTypedOwner("core-order"), of = marketId || typedFor || data.markets?.[0]?.id || "";
+  useEffect(() => { if (!marketId && of) setMarketId(of); }, [marketId, of]);
+  const market = useMemo(() => data.markets?.find((m) => m.id === of), [data.markets, of]);
+  const depBox = useTypedAmount("deposit"), wdBox = useTypedAmount("withdraw", "", true), sizeBox = useTypedAmount("core-order", of), lpBox = useTypedAmount("lp");
+  const [side, setSide] = useChoice<Side>("core-order", of, "long");
   const depositText = depBox.text ?? "", withdrawText = wdBox.text ?? "", notionalText = sizeBox.text ?? "", lpText = lpBox.text ?? "";
   const notional = parseUnits(notionalText, dec);
   const deposit = parseUnits(depositText, dec);
@@ -136,6 +140,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
             <h2 className="mb-2 font-medium">Trade</h2>
             <div className="flex flex-wrap items-center gap-2">
               <select data-testid="lean-market-select" className={`${input} max-w-32`} value={market?.id ?? ""} onChange={(e) => setMarketId(e.target.value)}>
+                {!market && <option value="" disabled>Loading</option>}
                 {data.markets?.map((m) => <option key={m.id} value={m.id}>{isMarketPaused(m) ? `${m.symbol} (paused)` : m.symbol}</option>)}
               </select>
               <button data-testid="lean-side-long" aria-pressed={side === "long"} className={btn} disabled={sizeBox.locked} onClick={() => setSide("long")}>Long</button>

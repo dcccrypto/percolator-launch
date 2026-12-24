@@ -39,7 +39,7 @@ beforeEach(() => { w0.me = me; });
 afterEach(() => { cleanup(); __forgetTypedForTest(); vi.useRealTimers(); });
 
 type Press = { amount: bigint | undefined; settle: Settle; /** the argument before the amount: the share class of an earn vault */ before?: unknown };
-type Box = { name: string; input: string; submit: string; typed: string; sends: bigint; /** what the box shows when nothing is typed */ start?: string; /** an empty box does something: withdraw all, mint without funds */ emptyActs?: boolean; /** its action runs in the app's shared provider, which shows it on every page */ shared?: boolean; ui: () => Promise<{ node: React.ReactElement; presses: Press[] }> };
+type Box = { name: string; input: string; submit: string; typed: string; sends: bigint; /** what the box shows when nothing is typed */ start?: string; /** an empty box does something: withdraw all, mint without funds */ emptyActs?: boolean; ui: () => Promise<{ node: React.ReactElement; presses: Press[] }> };
 const spy = () => { const presses: Press[] = []; return { presses, act: (at: number) => async (...a: unknown[]) => { presses.push({ amount: a[at] as bigint | undefined, settle: a[at + 1] as Settle, before: a[at - 1] }); } }; };
 
 const E = earnWorld({}), earn = E.cfg.toBase58();
@@ -90,9 +90,9 @@ const BOXES: Box[] = [
   { name: "position NFT: add funds", input: `nft-add-amount-${nft}`, submit: `nft-add-${nft}`, typed: "3", sends: 3n * U, ui: nftUi("deposit") },
   { name: "position NFT: withdraw (blank = all)", input: `nft-withdraw-amount-${nft}`, submit: `nft-withdraw-${nft}`, typed: "3", sends: 3n * U, emptyActs: true, ui: nftUi("withdraw") },
   { name: "position NFT: mint (blank = no funds)", input: "nft-mint-amount", submit: "nft-mint", typed: "3", sends: 3n * U, emptyActs: true, ui: nftUi("mint") },
-  ...[0, 1, 2].map((src): Box => ({ name: `creator's liquidity out, account ${src}`, input: `lpw-amount-${src}-${lpw}`, submit: `lpw-submit-${src}-${lpw}`, shared: true, typed: "10", sends: 10n * U, ui: lpwUi })),
-  { name: "order box of the /lean card (buy)", input: `trade-size-${mk}`, submit: `trade-buy-${mk}`, shared: true, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
-  { name: "order box of the /lean card (sell)", input: `trade-size-${mk}`, submit: `trade-sell-${mk}`, shared: true, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
+  ...[0, 1, 2].map((src): Box => ({ name: `creator's liquidity out, account ${src}`, input: `lpw-amount-${src}-${lpw}`, submit: `lpw-submit-${src}-${lpw}`, typed: "10", sends: 10n * U, ui: lpwUi })),
+  { name: "order box of the /lean card (buy)", input: `trade-size-${mk}`, submit: `trade-buy-${mk}`, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
+  { name: "order box of the /lean card (sell)", input: `trade-size-${mk}`, submit: `trade-sell-${mk}`, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
   { name: "liquidity that opens a market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, start: "1000", emptyActs: true, ui: cardUi("new") },
 ];
 const inp = (id: string) => screen.getByTestId(id) as HTMLInputElement, btn = (id: string) => screen.getByTestId(id) as HTMLButtonElement;
@@ -135,7 +135,7 @@ describe.each(BOXES)("$name", (b) => {
     const x = await open(); expect(inp(b.input).readOnly).toBe(false);
     fireEvent.click(btn(b.submit)); expect([inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([true, true]);
     x.r.unmount(); render(x.node); await flush();
-    expect([inp(b.input).value, inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([b.typed, true, true]); if (!b.shared) expect(screen.getAllByText(STILL_OUT_TEXT)).toHaveLength(1);
+    expect([inp(b.input).value, inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([b.typed, true, true]); expect(screen.getAllByText(STILL_OUT_TEXT)).toHaveLength(1);
     fireEvent.click(btn(b.submit)); expect(x.presses).toHaveLength(1);
     await end(x.presses[0], "failed"); expect([inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([false, false]); expect(screen.queryByText(STILL_OUT_TEXT)).toBeNull();
   });
