@@ -273,7 +273,7 @@ describe("today's Earn on the upgraded Core: exit-only", () => {
     expect((await readTranches(mkCtx(w), user))[0].view!.deposit.open).toBe(true); // today's Core
     vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
     const v = (await readTranches(mkCtx(w), user))[0].view!;
-    expect(v.deposit).toEqual({ open: false, reason: "New deposits are closed. Withdrawals work as before." });
+    expect(v.deposit).toEqual({ open: false, reason: "New deposits are closed. You can still withdraw, but collect as soon as it is ready: a known weakness lets someone else take money that is left waiting." });
     expect([v.exits.open, v.coreRules]).toEqual([open.exits.open, "leg-v1"]);
     await expect(earnDepositFlow(deps(mkCtx(w), sent), open, { cls: EarnClass.senior, amount: 100_000n })).rejects.toThrow(/deposits are closed/);
     expect(sent).toHaveLength(0);

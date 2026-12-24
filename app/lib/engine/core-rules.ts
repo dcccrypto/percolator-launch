@@ -29,7 +29,7 @@ export const isPortfolioRules = (rules: CoreRules = coreRules()): boolean => rul
  * that batch for a few seconds only.
  */
 export const earnRules = (): CoreRules => parseAppCoreRules(process.env.NEXT_PUBLIC_LEAN_EARN_RULES, "NEXT_PUBLIC_LEAN_EARN_RULES");
-export const EARN_EXIT_ONLY = "New deposits are closed. Withdrawals work as before.";
+export const EARN_EXIT_ONLY = "New deposits are closed. You can still withdraw, but collect as soon as it is ready: a known weakness lets someone else take money that is left waiting.";
 export const earnExitOnly = (core: CoreRules = coreRules(), earn: CoreRules = earnRules()): boolean => core === "portfolio-v1" && earn === "leg-v1";
 
 /** portfolio-v1: the Core refuses a deposit on a vault receipt that has a queued exit (error 515); these are said before anything is signed */
