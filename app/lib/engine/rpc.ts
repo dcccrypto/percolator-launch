@@ -12,16 +12,22 @@ export function rateLimitRetryFetch(opts: { sendsOnce?: boolean; retries?: numbe
     const f = opts.fetchImpl ?? fetch;
     if (opts.sendsOnce && typeof init?.body === "string" && init.body.includes('"sendTransaction"')) return f(input, init);
     let res: Response | undefined, thrown: unknown;
+    // A send whose earlier try got no clear answer (5xx, dropped socket) may be out. If the last try then says 429, that first answer is the one to report: 429 reads as "nothing was sent".
+    const isSend = typeof init?.body === "string" && init.body.includes('"sendTransaction"');
+    let unclear: { res?: Response; thrown?: unknown } | null = null;
     for (let i = 0; i <= retries; i++) {
       try {
         res = await f(input, init);
         thrown = undefined;
         if (res.status !== 429 && res.status < 500) return res;
+        if (isSend && res.status !== 429) unclear ??= { res };
       } catch (e) {
         thrown = e; // a dropped socket ("fetch failed") is as transient as a 429 on a public endpoint
+        if (isSend) unclear ??= { thrown: e };
       }
       if (i < retries) await sleep(Math.min(cap, base * 2 ** i) * (0.75 + Math.random() * 0.5));
     }
+    if (unclear && thrown === undefined) { if (unclear.res) return unclear.res; throw unclear.thrown; }
     if (thrown !== undefined) throw thrown;
     return res!;
   }) as typeof fetch;

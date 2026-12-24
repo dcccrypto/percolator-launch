@@ -175,8 +175,8 @@ describe("Position NFT panel", () => {
     const d = await dataOf(null);
     render(<PositionNftList data={d as never} connected />);
     expect(screen.getByTestId("nft-empty")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("nft-mint")); expect(d.mint).toHaveBeenLastCalledWith(undefined);
-    fireEvent.change(screen.getByTestId("nft-mint-amount"), { target: { value: "12.5" } }); fireEvent.click(screen.getByTestId("nft-mint")); expect(d.mint).toHaveBeenLastCalledWith(12_500_000n);
+    fireEvent.click(screen.getByTestId("nft-mint")); expect(d.mint).toHaveBeenLastCalledWith(undefined, expect.any(Function));
+    fireEvent.change(screen.getByTestId("nft-mint-amount"), { target: { value: "12.5" } }); fireEvent.click(screen.getByTestId("nft-mint")); expect(d.mint).toHaveBeenLastCalledWith(12_500_000n, expect.any(Function));
     fireEvent.change(screen.getByTestId("nft-mint-amount"), { target: { value: "abc" } }); expect(screen.getByTestId("nft-mint")).toBeDisabled();
   });
   it("a held NFT shows funds / margin / trades; add, withdraw (blank = all) and redeem call the hook; redeem is off while trades are open, with the reason", async () => {
@@ -186,9 +186,9 @@ describe("Position NFT panel", () => {
     expect(screen.getByTestId(`nft-redeem-${rec}`)).toBeDisabled();
     expect(screen.getByTestId(`nft-redeem-reason-${rec}`)).toBeInTheDocument();
     fireEvent.change(screen.getByTestId(`nft-add-amount-${rec}`), { target: { value: "3" } }); fireEvent.click(screen.getByTestId(`nft-add-${rec}`));
-    expect(d.deposit).toHaveBeenCalledWith(expect.objectContaining({ rec: w.rec }), 3_000_000n);
-    fireEvent.click(screen.getByTestId(`nft-withdraw-${rec}`)); expect(d.withdraw).toHaveBeenLastCalledWith(expect.anything(), undefined);
-    fireEvent.change(screen.getByTestId(`nft-withdraw-amount-${rec}`), { target: { value: "1.5" } }); fireEvent.click(screen.getByTestId(`nft-withdraw-${rec}`)); expect(d.withdraw).toHaveBeenLastCalledWith(expect.anything(), 1_500_000n);
+    expect(d.deposit).toHaveBeenCalledWith(expect.objectContaining({ rec: w.rec }), 3_000_000n, expect.any(Function));
+    fireEvent.click(screen.getByTestId(`nft-withdraw-${rec}`)); expect(d.withdraw).toHaveBeenLastCalledWith(expect.anything(), undefined, expect.any(Function));
+    fireEvent.change(screen.getByTestId(`nft-withdraw-amount-${rec}`), { target: { value: "1.5" } }); fireEvent.click(screen.getByTestId(`nft-withdraw-${rec}`)); expect(d.withdraw).toHaveBeenLastCalledWith(expect.anything(), 1_500_000n, expect.any(Function));
     expect(screen.queryByTestId(`nft-sell-${rec}`)).toBeNull();
   });
   it("a flat NFT can be redeemed", async () => {

@@ -241,8 +241,63 @@ describe("the page's own reads never change what was typed", () => {
     await show(r, [A, B], <LeanTrade />);
     expect([box("lean-size-input").value, box("lean-open-submit").textContent]).toEqual(["0.001", expect.stringContaining("SOL")]);
   });
+  it("/trade without an address, nothing typed, the order declined, another market passes it in open interest: the next press is still on the same market", async () => {
+    h.items = [A, B]; const r = render(<LeanTrade />); await pause(); const start = box("lean-open-submit").textContent;
+    DECLINE(); await click("lean-open-submit", 1); await pause(); await show(r, [A, withOi(B, 50n * U)], <LeanTrade />);
+    expect(start).toMatch(/SOL/); expect(box("lean-open-submit").textContent).toBe(start);
+  });
   it("/trade without an address opens on a market that trades now, also when the first one is quiet", async () => {
     h.items = [stale, B]; render(<LeanTrade />); await pause();
     expect(box("lean-open-submit").textContent).toContain("BTC");
+  });
+});
+
+/** council ui-typed-kept-r2 */
+describe("showing the size in the other unit while the wallet is open is not typing: the press still owns the amount", () => {
+  const UNKNOWN_END = () => Promise.reject(new Error("Confirmation timeout (90s) \u2014 tx may still land. Check explorer: abc"));
+  it.each([1, 2].flatMap((flips) => (["landed", "unknown", "declined"] as const).map((end) => [flips, end] as const)))("unit switched %i x, then %s", async (flips, end) => {
+    render(<LeanTrade market={addr.toBase58()} />); await pause(); const start = box("lean-size-input").value;
+    const g = gate(); h.flow.mockImplementation(() => g.p.then(() => (end === "landed" ? { signature: "s" } : end === "unknown" ? UNKNOWN_END() : DECLINED())));
+    type("lean-size-input", "2"); await click("lean-open-submit", 1);
+    for (let i = 0; i < flips; i++) fireEvent.click(box("lean-size-unit"));
+    await act(async () => { g.open(); await g.p; }); await pause();
+    const shown = flips === 1 ? "200" : "2"; // SOL is at $100
+    if (end === "unknown") { expect(box("lean-size-input").value).toBe(""); expect(box("lean-open-submit")).toBeDisabled(); return; }
+    if (end === "declined") { expect(box("lean-size-input").value).toBe(shown); SENT(); await click("lean-open-submit", 2); expect(sent()).toEqual([2_000_000n, 2_000_000n]); return; }
+    expect(box("lean-open-submit")).toBeDisabled(); // it rests
+    if (flips === 2) expect(box("lean-size-input").value).toBe(start); else expect(box("lean-size-unit").textContent).toMatch(/^USD/);
+    expect(box("lean-size-input").value).not.toBe(shown);
+  });
+  it("a size really typed in the other unit meanwhile survives", async () => {
+    render(<LeanTrade market={addr.toBase58()} />); await pause();
+    const g = gate(); h.flow.mockImplementation(() => g.p.then(() => ({ signature: "s" })));
+    type("lean-size-input", "2"); await click("lean-open-submit", 1);
+    fireEvent.click(box("lean-size-unit")); type("lean-size-input", "50"); await act(async () => { g.open(); await g.p; }); await pause();
+    expect(box("lean-size-input").value).toBe("50"); expect(box("lean-size-unit").textContent).toMatch(/^USD/);
+  });
+});
+
+describe("the page is left and opened again after a declined order", () => {
+  const other = Keypair.generate().publicKey;
+  const withOi = (x: MarketItem, oi: bigint): MarketItem => ({ ...x, limitsInput: x.limitsInput ? { ...x.limitsInput, market: { ...x.limitsInput.market, oiLong: oi, oiShort: oi } } : x.limitsInput });
+  const A = withOi(item, 10n * U), B = withOi({ ...item, address: other, label: "B", asset: "BTC" }, 5n * U);
+  it("/trade: the same market, side and size, although another market is first now", async () => {
+    h.items = [A, B]; const r = render(<LeanTrade />); await pause();
+    fireEvent.click(box("lean-side-short")); type("lean-size-input", "0.001"); DECLINE(); await click("lean-open-submit", 1); await pause();
+    r.unmount(); h.items = [A, withOi(B, 50n * U)]; render(<LeanTrade />); await pause();
+    expect(box("lean-open-submit").textContent).toMatch(/Short 0\.001 SOL/);
+    SENT(); await click("lean-open-submit", 2);
+    const legs = h.flow.mock.calls.map((c) => { const x = c[1] as { buys: boolean; qty: bigint }; return [x.buys, x.qty]; });
+    expect(legs).toEqual([[false, 1_000n], [false, 1_000n]]);
+  });
+  it("/trade/<address>: the same side and size; another market starts Long at its start size, and /trade with nothing typed opens the first live market", async () => {
+    h.items = [A, B]; const r = render(<LeanTrade market={addr.toBase58()} />); await pause();
+    fireEvent.click(box("lean-side-short")); type("lean-size-input", "0.001"); DECLINE(); await click("lean-open-submit", 1); await pause();
+    r.unmount(); const r2 = render(<LeanTrade market={addr.toBase58()} />); await pause();
+    expect(box("lean-open-submit").textContent).toMatch(/Short 0\.001 SOL/);
+    r2.unmount(); const r3 = render(<LeanTrade market={other.toBase58()} />); await pause();
+    expect(box("lean-open-submit").textContent).toMatch(/^Long .* BTC/); expect(box("lean-size-input").value).not.toBe("0.001");
+    r3.unmount(); render(<LeanTrade />); await pause();
+    expect(box("lean-open-submit").textContent).toMatch(/^Long .* SOL/);
   });
 });

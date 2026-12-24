@@ -1,0 +1,145 @@
+// @vitest-environment happy-dom
+/**
+ * Every amount box of the Lean pages follows the ONE rule of hooks/lean/useTypedAmount.ts: a press sends what was typed, and only its outcome changes the box.
+ * The order, deposit and withdrawal boxes of the trade page are in lean-typed-amount-kept.test.tsx; here are all the others, and a scan that finds a box nobody listed.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { act, render, screen, fireEvent, cleanup, renderHook } from "@testing-library/react";
+import { Keypair, PublicKey } from "@solana/web3.js";
+const w0 = vi.hoisted(() => ({ me: null as unknown }));
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: w0.me, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }));
+vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: async () => LIQ }));
+import { __forgetTypedForTest, outcomeOf, REST_MS, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
+import { useEarnRunner } from "@/hooks/lean/addons/useEarnRunner";
+import { rateLimitRetryFetch } from "@/lib/engine/rpc";
+import { BufferTrancheList } from "@/components/lean/addons/BufferTranchePanel";
+import { PositionNftList } from "@/components/lean/addons/PositionNftPanel";
+import { LiquidityWithdrawPanel } from "@/components/lean/addons/LiquidityWithdrawPanel";
+import { MarketLimitsList } from "@/components/lean/addons/MarketLimitsPanel";
+import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { fixtureLimits } from "./addons/limits-fixture";
+const k = () => Keypair.generate().publicKey;
+
+const LIQ = { status: 2, statusName: "Resolved", recordsOpen: 0n, locked: false, destExists: true, book: { capital: 100_000_000n, lockedMm: 0n, pendingPnl: 0n, positions: 0 } };
+const me = Keypair.generate().publicKey, U = 1_000_000n, noop = async () => {};
+beforeEach(() => { w0.me = me; });
+afterEach(() => { cleanup(); __forgetTypedForTest(); vi.useRealTimers(); });
+
+type Press = { amount: bigint | undefined; settle: Settle };
+type Box = { name: string; input: string; submit: string; typed: string; sends: bigint; /** what the box shows when nothing is typed */ start?: string; /** an empty box does something: withdraw all, mint without funds */ emptyActs?: boolean; ui: () => Promise<{ node: React.ReactElement; presses: Press[] }> };
+const spy = () => { const presses: Press[] = []; return { presses, act: (at: number) => async (...a: unknown[]) => { presses.push({ amount: a[at] as bigint | undefined, settle: a[at + 1] as Settle }); } }; };
+
+const BT = k(), REC = k(), bt = BT.toBase58();
+const bufferUi = (which: "deposit" | "requestExit") => async () => {
+  const s = spy(), books = { L: { sv: U, claim: U, jv: U, jclaim: U }, seniorShares: U, decimals: 6 };
+  const card = { address: BT, problems: [], view: { cfg: { minDeposit: 1n, exitWindow: 1000n }, decimals: 6, imReceipt: {}, now: 100n }, quote: { disclosure: ["terms"], books, depositsBlocked: false, problems: [] }, receipts: [{ address: REC, receipt: { cfg: BT, owner: me, shares: 500_000n, pending: 0n, unlock: 0n, capVal: 0n } }] };
+  return { presses: s.presses, node: <BufferTrancheList connected wallet="me" data={{ cards: [card], error: null, status: null, actionError: null, busy: null, refresh: noop, deposit: noop, requestExit: noop, [which]: s.act(which === "deposit" ? 1 : 2) } as never} /> };
+};
+const NFT = k(), nft = NFT.toBase58();
+const nftUi = (which: "mint" | "deposit" | "withdraw") => async () => {
+  const s = spy(), held = [{ pos: { rec: NFT }, capital: 400n * U, lockedMargin: 0n, openTrades: 0, markets: [] }];
+  return { presses: s.presses, node: <PositionNftList connected data={{ held, error: null, status: null, actionError: null, busy: null, offer: null, inspected: null, refresh: noop, mint: noop, deposit: noop, withdraw: noop, [which]: s.act(which === "mint" ? 0 : 1) } as never} /> };
+};
+const CFG = k(), lpw = CFG.toBase58().slice(0, 6);
+const lpwUi = async () => {
+  const presses: Press[] = [];
+  return { presses, node: <LiquidityWithdrawPanel ctx={{} as never} cfgAddress={CFG} wallet={me} busy={false} status={null} pressCount={0} results={[]} onDismiss={() => {}} onWithdraw={async (a, settle) => { presses.push({ amount: a.amount, settle: settle! }); }} /> };
+};
+const M = new PublicKey("11111111111111111111111111111112"), mk = "111111";
+const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: PREM_ZERO };
+const cardUi = (stage: "ready" | "new" | "emptied") => async () => {
+  const s = spy(), presses: Press[] = [];
+  const trading = stage === "new" ? { stage: "no-risk", lpEquity: 0n, lpAuth: null } : stage === "emptied" ? { stage: "no-liquidity", lpEquity: 0n, lpAuth: me } : { stage: "ready", lpEquity: 5_000n * U, rx: { long: U, short: U }, lpAuth: k() };
+  const item = { address: M, label: "M", markPrice: 100n * U, funding: fundingView(null as never, fm as never, 1040n), relayCfg: null, limits: null, limitsInput: fixtureLimits, riskCfg: stage === "new" ? null : k(), position: null, nowSlot: 300n, creator: me, trading, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: 1000n, markPrice: 100n * U } } as unknown as MarketItem;
+  const trade = async (_c: PublicKey, _b: boolean, q: bigint, _l?: bigint, settle?: Settle) => { s.presses.push({ amount: q, settle: settle! }); };
+  const enableTrading = async (a: { lpAmount: bigint }, settle?: Settle) => { presses.push({ amount: a.lpAmount, settle: settle! }); };
+  return { presses: stage === "ready" ? s.presses : presses, node: <MarketLimitsList connected wallet={me} data={{ items: [item], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, closePosition: noop, trade, enableTrading } as never} /> };
+};
+
+const BOXES: Box[] = [
+  { name: "buffer deposit", input: `bt-deposit-amount-${bt}`, submit: `bt-deposit-${bt}`, typed: "10", sends: 10n * U, ui: bufferUi("deposit") },
+  { name: "buffer withdrawal", input: `bt-exit-amount-${bt}`, submit: `bt-exit-${REC.toBase58()}`, typed: "0.2", sends: 200_000n, ui: bufferUi("requestExit") },
+  { name: "position NFT: add funds", input: `nft-add-amount-${nft}`, submit: `nft-add-${nft}`, typed: "3", sends: 3n * U, ui: nftUi("deposit") },
+  { name: "position NFT: withdraw (blank = all)", input: `nft-withdraw-amount-${nft}`, submit: `nft-withdraw-${nft}`, typed: "3", sends: 3n * U, emptyActs: true, ui: nftUi("withdraw") },
+  { name: "position NFT: mint (blank = no funds)", input: "nft-mint-amount", submit: "nft-mint", typed: "3", sends: 3n * U, emptyActs: true, ui: nftUi("mint") },
+  { name: "creator's liquidity out", input: `lpw-amount-${lpw}`, submit: `lpw-submit-${lpw}`, typed: "10", sends: 10n * U, ui: lpwUi },
+  { name: "order box of the /lean card (buy)", input: `trade-size-${mk}`, submit: `trade-buy-${mk}`, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
+  { name: "order box of the /lean card (sell)", input: `trade-size-${mk}`, submit: `trade-sell-${mk}`, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
+  { name: "liquidity that opens a market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, start: "1000", emptyActs: true, ui: cardUi("new") },
+  { name: "more liquidity for an emptied market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, start: "1000", ui: cardUi("emptied") },
+];
+const inp = (id: string) => screen.getByTestId(id) as HTMLInputElement, btn = (id: string) => screen.getByTestId(id) as HTMLButtonElement;
+const flush = (ms = 5) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+const end = async (p: Press, o: Outcome) => { act(() => p.settle(o)); await flush(); };
+
+describe.each(BOXES)("$name", (b) => {
+  const open = async () => { const x = await b.ui(); const r = render(x.node); await flush(); const start = inp(b.input).value; fireEvent.change(inp(b.input), { target: { value: b.typed } }); return { ...x, r, start }; };
+  it("declined: the amount stays, also when the page is left and opened again, and the next press sends it", async () => {
+    const x = await open();
+    fireEvent.click(btn(b.submit)); await end(x.presses[0], "failed");
+    expect(inp(b.input).value).toBe(b.typed);
+    x.r.unmount(); render(x.node); await flush();
+    expect(inp(b.input).value).toBe(b.typed);
+    fireEvent.click(btn(b.submit));
+    expect(x.presses.map((p) => p.amount)).toEqual([b.sends, b.sends]);
+  });
+  it("went through: back to the start at once, and a second press at that moment sends nothing", async () => {
+    const x = await open();
+    fireEvent.click(btn(b.submit)); await end(x.presses[0], "landed");
+    expect(inp(b.input).value).toBe(x.start); expect(x.start === "").toBe(!b.start);
+    fireEvent.click(btn(b.submit));
+    expect(x.presses).toHaveLength(1);
+    await flush(REST_MS + 60);
+    expect(btn(b.submit).disabled).toBe(!b.start && !b.emptyActs);
+  });
+  it(b.emptyActs ? "unclear answer: the amount stays, because an empty box does something else here" : "unclear answer: empty, and the button is off", async () => {
+    const x = await open();
+    fireEvent.click(btn(b.submit)); await end(x.presses[0], "unknown");
+    expect(inp(b.input).value).toBe(b.emptyActs ? b.typed : ""); expect(btn(b.submit).disabled).toBe(!b.emptyActs);
+  });
+  it("typed again while the first press is out: the new amount stays", async () => {
+    const x = await open(), next = `${b.typed}1`;
+    fireEvent.click(btn(b.submit)); fireEvent.change(inp(b.input), { target: { value: next } }); await end(x.presses[0], "landed");
+    expect(inp(b.input).value).toBe(next);
+  });
+});
+
+it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx) and follow the rule", () => {
+  const root = path.join(process.cwd(), "components/lean"), found: string[] = [], outside: string[] = [];
+  const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith(".tsx")) scan(p); } };
+  const scan = (p: string) => { for (const m of fs.readFileSync(p, "utf8").matchAll(/<input\b[^\n]*inputMode=\{?"(?:decimal|numeric)"[^\n]*/g)) {
+    const id = /data-testid=(?:"([^"]+)"|\{`([^`$]+))/.exec(m[0]), name = `${path.basename(p, ".tsx")}:${(id?.[1] ?? id?.[2] ?? "?").replace(/-$/, "")}`;
+    (/onChange=\{\(e\) => \w*[bB]ox\.type\(e\.target\.value\)\}/.test(m[0]) ? found : outside).push(name);
+  } };
+  walk(root);
+  expect(found.sort()).toEqual(FOLLOW.sort());
+  expect(outside.sort()).toEqual(OTHER.sort());
+});
+const FOLLOW = ["LeanJourney:lean-deposit-input", "LeanJourney:lean-size-input", "LeanJourney:lean-withdraw-input", "shared:lean-deposit-input", "shared:lean-withdraw-input", "LeanTrade:lean-size-input", 
+  "BufferTranchePanel:bt-deposit-amount", "BufferTranchePanel:bt-exit-amount", "LiquidityWithdrawPanel:lpw-amount",
+  "MarketLimitsPanel:enable-lp", "MarketLimitsPanel:enable-spread", "MarketLimitsPanel:enable-lev", "MarketLimitsPanel:trade-size", "PositionNftPanel:nft-add-amount", "PositionNftPanel:nft-mint-amount", "PositionNftPanel:nft-withdraw-amount"];
+/** the settings of a market that does not exist yet: each launch is a new market, and its opening works once */
+const OTHER = ["oi", "im", "mm", "liq", "fee", "move", "age"].map((x) => `CreateMarketPanel:launcher-${x}`);
+
+describe("the runner of the add-on pages tells the box how its press ended, before the page is read again", () => {
+  it.each([["landed", null], ["failed", "User rejected the request."], ["failed", "429 Too Many Requests"], ["unknown", "Confirmation timeout (90s) — tx may still land. Check explorer: abc"]] as [Outcome, string | null][])("%s (%s)", async (want, message) => {
+    const heard: string[] = [], refresh = vi.fn(async () => { heard.push("refresh"); });
+    const { result } = renderHook(() => useEarnRunner({} as never, refresh));
+    await act(async () => { await result.current.run("x", async () => { if (message) throw new Error(message); }, (o) => heard.push(o)); });
+    expect(heard).toEqual([want, "refresh"]);
+  });
+});
+
+describe("a send whose first try got no clear answer is never reported as 'busy, nothing was sent'", () => {
+  const call = async (method: string, answers: (number | "drop")[]) => {
+    let i = 0;
+    const f = rateLimitRetryFetch({ retries: answers.length - 1, sleep: noop, fetchImpl: (async () => { const a = answers[i++]; if (a === "drop") throw new Error("fetch failed"); return new Response("x", { status: a }); }) as never });
+    return f("http://localhost:1", { method: "POST", body: JSON.stringify({ method }) }).then((r) => r.status as number | string, (e: Error) => e.message);
+  };
+  it.each([[[502, 429, 429], 502], [["drop", 429, 429], "fetch failed"], [[429, 502, 429], 502], [[429, 429, 429], 429], [[502, 200], 200], [[429, 502], 502]] as [(number | "drop")[], number | string][])("sendTransaction answered %j is reported as %s", async (a, want) => { expect(await call("sendTransaction", a)).toBe(want); });
+  it("a read is as before", async () => { expect(await call("getAccountInfo", [502, 429])).toBe(429); });
+  it("and the box is told: it may still land", () => { expect(outcomeOf(new Error("Confirmation timeout: tx may still land"))).toBe("unknown"); expect(outcomeOf(new Error("429 Too Many Requests"))).toBe("failed"); });
+});

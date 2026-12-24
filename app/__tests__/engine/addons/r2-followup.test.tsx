@@ -57,9 +57,9 @@ describe("V1: Buy / Sell carry the shown quote as a price limit", () => {
     expect(screen.getByTestId(`trade-quote-buy-${id}`).textContent).toContain(fmt(b.limitPx));
     expect(screen.getByTestId(`trade-quote-sell-${id}`).textContent).toContain(fmt(s.limitPx));
     fireEvent.click(screen.getByTestId(`trade-buy-${id}`));
-    expect(trade).toHaveBeenLastCalledWith(expect.anything(), true, U, b.limitPx);
+    expect(trade).toHaveBeenLastCalledWith(expect.anything(), true, U, b.limitPx, expect.any(Function));
     fireEvent.click(screen.getByTestId(`trade-sell-${id}`));
-    expect(trade).toHaveBeenLastCalledWith(expect.anything(), false, U, s.limitPx);
+    expect(trade).toHaveBeenLastCalledWith(expect.anything(), false, U, s.limitPx, expect.any(Function));
     cleanup();
   });
   it("the limit reaches the instruction data (offset 16)", async () => {

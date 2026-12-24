@@ -67,9 +67,9 @@ describe("MarketLimitsPanel (fixture data)", () => {
     expect(screen.getByTestId(`exit-window-${id}`).textContent).toContain("close your whole position");
     fireEvent.change(screen.getByTestId(`trade-size-${id}`), { target: { value: "2.5" } });
     fireEvent.click(screen.getByTestId(`trade-buy-${id}`));
-    expect(trade).toHaveBeenCalledWith(k, true, 2_500_000n, quoteFor(open, true, 2_500_000n)!.limitPx);
+    expect(trade).toHaveBeenCalledWith(k, true, 2_500_000n, quoteFor(open, true, 2_500_000n)!.limitPx, expect.any(Function));
     fireEvent.click(screen.getByTestId(`trade-sell-${id}`));
-    expect(trade).toHaveBeenLastCalledWith(k, false, 2_500_000n, quoteFor(open, false, 2_500_000n)!.limitPx);
+    expect(trade).toHaveBeenLastCalledWith(k, false, 2_500_000n, quoteFor(open, false, 2_500_000n)!.limitPx, expect.any(Function));
     fireEvent.click(screen.getByTestId(`trade-close-${id}`));
     expect(closePosition).toHaveBeenCalledWith(k);
     cleanup();

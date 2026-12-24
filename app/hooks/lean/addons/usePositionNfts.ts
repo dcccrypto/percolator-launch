@@ -9,13 +9,14 @@ import { readHeldPositions, type PositionSummary } from "@/lib/engine/addons/cus
 import { mintPositionFlow, depositToPositionFlow, withdrawFromPositionFlow, redeemPositionFlow } from "@/lib/engine/addons/custody/flows";
 import type { HeldPosition } from "@/lib/engine/addons/custody/plans";
 import { useEarnRunner } from "./useEarnRunner";
+import { type Settle } from "@/hooks/lean/useTypedAmount";
 
 export interface PositionNftData {
   held: PositionSummary[] | undefined; error: string | null; refresh: () => Promise<void>;
   busy: string | null; status: string | null; actionError: string | null;
-  mint: (deposit?: bigint) => Promise<void>;
-  deposit: (pos: HeldPosition, amount: bigint) => Promise<void>;
-  withdraw: (pos: HeldPosition, amount?: bigint) => Promise<void>;
+  mint: (deposit?: bigint, settle?: Settle) => Promise<void>;
+  deposit: (pos: HeldPosition, amount: bigint, settle?: Settle) => Promise<void>;
+  withdraw: (pos: HeldPosition, amount?: bigint, settle?: Settle) => Promise<void>;
   redeem: (pos: HeldPosition) => Promise<void>;
 }
 
@@ -25,9 +26,9 @@ export function usePositionNfts(ctx: AddonsContext | null, owner: PublicKey | nu
   const { busy, status, error, run } = useEarnRunner(ctx, refresh);
   return {
     held: swr.data, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError: error,
-    mint: (deposit) => run("mint", (d) => mintPositionFlow(d, { deposit })),
-    deposit: (p, amount) => run("add funds", (d) => depositToPositionFlow(d, p, amount)),
-    withdraw: (p, amount) => run("withdraw", (d) => withdrawFromPositionFlow(d, p, amount)),
+    mint: (deposit, settle) => run("mint", (d) => mintPositionFlow(d, { deposit }), settle),
+    deposit: (p, amount, settle) => run("add funds", (d) => depositToPositionFlow(d, p, amount), settle),
+    withdraw: (p, amount, settle) => run("withdraw", (d) => withdrawFromPositionFlow(d, p, amount), settle),
     redeem: (p) => run("redeem", (d) => redeemPositionFlow(d, p)),
   };
 }

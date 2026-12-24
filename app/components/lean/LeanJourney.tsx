@@ -42,7 +42,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
   const [lpText, setLpText] = useState("");
 
   const market = useMemo(() => data.markets?.find((m) => m.id === (marketId || data.markets?.[0]?.id)), [data.markets, marketId]);
-  const depBox = useTypedAmount("deposit"), wdBox = useTypedAmount("withdraw"), sizeBox = useTypedAmount("order", market?.id ?? "");
+  const depBox = useTypedAmount("deposit"), wdBox = useTypedAmount("withdraw", "", true), sizeBox = useTypedAmount("core-order", market?.id ?? "");
   const depositText = depBox.text ?? "", withdrawText = wdBox.text ?? "", notionalText = sizeBox.text ?? "";
   const notional = parseUnits(notionalText, dec);
   const deposit = parseUnits(depositText, dec), short = deposit !== null && data.tokenBalance != null && deposit > data.tokenBalance;

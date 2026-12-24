@@ -132,7 +132,7 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
   const a = useLeanAccount();
   const marketsBusy = useLeanMarkets().busy !== null;
   const faucet = useLeanAppFaucet();
-  const depBox = useTypedAmount("deposit"), wdBox = useTypedAmount("withdraw"), dep = depBox.text ?? "", wd = wdBox.text ?? "";
+  const depBox = useTypedAmount("deposit"), wdBox = useTypedAmount("withdraw", "", true), dep = depBox.text ?? "", wd = wdBox.text ?? "";
   if (!a.wallet) return <Panel title="Trading account" testid="lean-account"><ConnectPrompt what="deposit and trade" /></Panel>;
   const deposit = parseUnits(dep, a.quoteDecimals), withdraw = parseUnits(wd, a.quoteDecimals);
   const short = deposit !== null && a.tokenBalance != null && deposit > a.tokenBalance;

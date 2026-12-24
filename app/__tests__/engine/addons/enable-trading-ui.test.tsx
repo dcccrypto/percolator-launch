@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 /** Market limits panel x "Enable trading": state line, Buy / Sell off with the reason until trading is on, the creator's form, named refusals before a prompt. */
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 
@@ -28,6 +29,8 @@ const item = (s: Parameters<typeof stage>[0], o: Partial<MarketItem> = {}): Mark
 import { fixtureLimits } from "./limits-fixture";
 const noop = async () => {};
 const data = (items: MarketItem[], extra: Record<string, unknown> = {}) => ({ items, error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade: noop, closePosition: noop, ...extra });
+
+afterEach(() => __forgetTypedForTest());
 
 describe("Enable trading in the Market limits panel", () => {
   it("not set up: the state line, Buy and Sell off with the reason, Close position off, no wallet needed to read it", () => {
@@ -84,7 +87,7 @@ describe("Enable trading in the Market limits panel", () => {
     expect(text).not.toMatch(/settlement/);
     fireEvent.change(screen.getByTestId(`enable-lp-${id}`), { target: { value: "2500" } });
     fireEvent.click(screen.getByTestId(`enable-submit-${id}`));
-    expect(enableTrading).toHaveBeenCalledWith({ market: addr, creator, record, lpAmount: 2500n * U, spreadBps: 20n, maxLevX100: 1000n, refill: false });
+    expect(enableTrading).toHaveBeenCalledWith({ market: addr, creator, record, lpAmount: 2500n * U, spreadBps: 20n, maxLevX100: 1000n, refill: false }, expect.any(Function));
     cleanup();
   });
   it("a choice the program would refuse is named and nothing can be sent: leverage above the market's limit, zero liquidity", () => {
@@ -113,7 +116,7 @@ describe("Enable trading in the Market limits panel", () => {
     const enableTrading = vi.fn(async () => {});
     render(<MarketLimitsList connected wallet={creator} data={data([item("no-liquidity")], { enableTrading })} />);
     fireEvent.click(screen.getByTestId(`enable-submit-${id}`));
-    expect(enableTrading).toHaveBeenCalledWith(expect.objectContaining({ market: addr, refill: true }));
+    expect(enableTrading).toHaveBeenCalledWith(expect.objectContaining({ market: addr, refill: true }), expect.any(Function));
     cleanup();
   });
 });

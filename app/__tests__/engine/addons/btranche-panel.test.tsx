@@ -45,7 +45,7 @@ describe("BufferTrancheList", () => {
     expect(screen.getByTestId(`bt-worth-${a}`)).toHaveTextContent("You get a stake worth about 100.500000 USDC."); // in the open; the share lines are folded
     expect(screen.getByTestId(`bt-worth-${a}`).closest("details details")).toBeNull();
     fireEvent.click(screen.getByTestId(`bt-deposit-${a}`));
-    expect(d.deposit).toHaveBeenCalledWith(d.cards![0], 100_500_000n);
+    expect(d.deposit).toHaveBeenCalledWith(d.cards![0], 100_500_000n, expect.any(Function));
   });
   it("below the tranche's minimum deposit the button stays off and the minimum is said", () => {
     const c = card(books()), a = c.address.toBase58();
@@ -105,7 +105,7 @@ describe("a buffer that is not one of ours", () => {
     expect(screen.getByTestId(`bt-refusal-${id(held)}`)).toHaveTextContent(CLOSED_TEXT);
     fireEvent.click(screen.getByTestId(`bt-exit-max-${id(held)}`));
     fireEvent.click(screen.getByTestId(`bt-exit-${mine.address.toBase58()}`));
-    expect(d.requestExit).toHaveBeenCalledWith(held, mine, 500_000n);
+    expect(d.requestExit).toHaveBeenCalledWith(held, mine, 500_000n, expect.any(Function));
     fireEvent.click(screen.getByTestId("bt-others-toggle"));
     type(`bt-deposit-amount-${id(foreign)}`, "20");
     expect(screen.getByTestId(`bt-deposit-${id(foreign)}`)).toBeDisabled();
@@ -159,13 +159,13 @@ describe("receipts and withdrawals", () => {
     expect(screen.getByTestId(`bt-exit-${k(idle)}`)).toBeDisabled();
     type(`bt-exit-amount-${a}`, "0.4");
     fireEvent.click(screen.getByTestId(`bt-exit-${k(idle)}`));
-    expect(d.requestExit).toHaveBeenLastCalledWith(c, idle, 200_000n);
+    expect(d.requestExit).toHaveBeenLastCalledWith(c, idle, 200_000n, expect.any(Function));
     type(`bt-exit-amount-${a}`, "1.000001"); // more than the stake is worth
     expect(screen.getByTestId(`bt-exit-${k(idle)}`)).toBeDisabled();
     fireEvent.click(screen.getByTestId(`bt-exit-max-${a}`));
     expect(screen.getByTestId(`bt-exit-amount-${a}`)).toHaveValue("1.000000"); // only the stake that is free to go
     fireEvent.click(screen.getByTestId(`bt-exit-${k(idle)}`));
-    expect(d.requestExit).toHaveBeenLastCalledWith(c, idle, 500_000n);
+    expect(d.requestExit).toHaveBeenLastCalledWith(c, idle, 500_000n, expect.any(Function));
     for (const gone of [`bt-cancel-${k(idle)}`, `bt-complete-${k(idle)}`, `bt-exit-${k(waitingSoon)}`, `bt-complete-${k(waitingSoon)}`, `bt-exit-${k(ready)}`]) expect(screen.queryByTestId(gone)).toBeNull();
     expect(screen.getByTestId(`bt-cancel-${k(waitingSoon)}`)).toBeEnabled();
     expect(screen.getByTestId(`bt-receipt-${k(ready)}`)).toHaveAttribute("data-state", "ready");
@@ -192,7 +192,7 @@ describe("receipts and withdrawals", () => {
     const later = { ...c, quote: { ...c.quote!, books: books({ sv: 1_100_000n }) } }, d2 = data([later]);
     rerender(<BufferTrancheList data={d2} connected />);
     fireEvent.click(screen.getByTestId(`bt-exit-${mine.address.toBase58()}`));
-    expect(d2.requestExit).toHaveBeenCalledWith(later, mine, 500_000n);
+    expect(d2.requestExit).toHaveBeenCalledWith(later, mine, 500_000n, expect.any(Function));
   });
   it("a typed amount never takes out more than asked, and never more shares than are held", () => {
     const b = books({ ss: 3_000_001n, sv: 7_777_777n });

@@ -14,6 +14,7 @@ import type { LpResult } from "@/hooks/lean/addons/useMarketLimits";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
+import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
 
 const box = "mt-3 rounded-sm border border-[var(--border)] p-3";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -26,7 +27,7 @@ export interface LiquidityPanelProps {
   busy: boolean;
   /** what the page says while a press runs ("Checking the withdrawal…", "Approve it in your wallet…") */
   status: string | null;
-  onWithdraw: (a: { cfgAddress: PublicKey; amount: bigint }) => Promise<void>;
+  onWithdraw: (a: { cfgAddress: PublicKey; amount: bigint }, settle?: Settle) => Promise<void>;
   /** finished presses so far: a new one makes the panel read its balances again */
   pressCount: number;
   results: readonly LpResult[];
@@ -49,7 +50,7 @@ export const LpResultLine: FC<{ r: LpResult; onDismiss: (id: number) => void; la
 
 export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddress, wallet, busy, status, onWithdraw, pressCount, results, onDismiss }) => {
   const id = cfgAddress.toBase58().slice(0, 6);
-  const [text, setText] = useState("");
+  const amountBox = useTypedAmount(`lpw:${cfgAddress.toBase58()}`), text = amountBox.text ?? "";
   const amount = parseUnits(text, 6);
   const swr = useSWR(["lp-liquidity", cfgAddress.toBase58(), wallet.toBase58(), pressCount], () => readLiquidity(ctx, { cfgAddress, wallet }), { revalidateOnFocus: false, refreshInterval: LEAN_SLOW_POLL_MS });
   const st: LiquidityState | undefined = swr.data, b = st?.book;
@@ -70,10 +71,10 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
               <p data-testid={`lpw-lock-${id}`} data-locked={st.locked ? "1" : "0"} className="text-[12px] text-[var(--text-secondary)]">{lockLine(st)}</p>
               <div className="flex flex-wrap items-end gap-2">
                 <label className="text-[12px]">Amount (USDC)
-                  <input data-testid={`lpw-amount-${id}`} className={field} inputMode="decimal" disabled={busy} value={text} placeholder="0.00" onChange={(e) => setText(e.target.value)} />
+                  <input data-testid={`lpw-amount-${id}`} className={field} inputMode="decimal" disabled={busy} value={text} placeholder="0.00" onChange={(e) => amountBox.type(e.target.value)} />
                 </label>
-                <button data-testid={`lpw-full-${id}`} className={btn} disabled={busy || b.capital === 0n} onClick={() => setText(exactUsdc(b.capital))}>Full balance</button>
-                <button data-testid={`lpw-submit-${id}`} className={btn} disabled={busy || !amount || amount <= 0n} onClick={() => void onWithdraw({ cfgAddress, amount: amount! })}>Withdraw</button>
+                <button data-testid={`lpw-full-${id}`} className={btn} disabled={busy || b.capital === 0n} onClick={() => amountBox.type(exactUsdc(b.capital))}>Full balance</button>
+                <button data-testid={`lpw-submit-${id}`} className={btn} disabled={busy || !amount || amount <= 0n} onClick={() => void onWithdraw({ cfgAddress, amount: amount! }, amountBox.sending())}>Withdraw</button>
               </div>
               {text.trim() !== "" && amount === null ? <p className="text-[12px] text-[var(--danger,#c0392b)]">Amount must be a number of USDC (up to 6 decimals).</p> : null}
             </div>

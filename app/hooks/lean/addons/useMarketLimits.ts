@@ -36,9 +36,9 @@ export interface MarketLimitsData {
   /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
   closePosition: (riskCfg: PublicKey) => Promise<void>;
   /** finish opening a launched market: risk controller and liquidity (one wallet prompt; what is missing is read from the chain) */
-  enableTrading: (a: EnableArgs) => Promise<void>;
+  enableTrading: (a: EnableArgs, settle?: Settle) => Promise<void>;
   /** one press of Withdraw (market liquidity): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
-  lpWithdraw: (a: { cfgAddress: PublicKey; amount: bigint }) => Promise<void>;
+  lpWithdraw: (a: { cfgAddress: PublicKey; amount: bigint }, settle?: Settle) => Promise<void>;
   lpResults: readonly LpResult[];
   dismissLpResult: (id: number) => void;
   /** counts finished presses: a panel that reads its own balances adds it to its read key */
@@ -102,15 +102,15 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
     trade: (cfgAddress, buys, qty, limitPx, settle) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) }), settle),
-    enableTrading: (a) => run("enable trading", (d) => openTradingFlow(d, a)),
+    enableTrading: (a, settle) => run("enable trading", (d) => openTradingFlow(d, a), settle),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
-    lpWithdraw: async (a) => {
+    lpWithdraw: async (a, settle) => {
       if (inflight.current) return;
       const push = (outcome: PressOutcome, market = "") => setLpResults((r) => [{ id: ++seq.current, cfg: a.cfgAddress.toBase58(), market, amount: a.amount, outcome, at: Date.now() }, ...r].slice(0, 20));
       if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { push({ kind: "refused", code: null, text: "Connect a wallet first." }); return; }
       inflight.current = true; setBusy("withdraw liquidity"); setActionError(null);
-      try { const out = await withdrawPress({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus }, a); push(out, out.kind === "sent" ? out.market.toBase58() : ""); }
-      catch (e) { push({ kind: "failed", text: `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`, maybeSent: true }); }
+      try { const out = await withdrawPress({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus }, a); push(out, out.kind === "sent" ? out.market.toBase58() : ""); settle?.(out.kind === "sent" ? "landed" : out.kind === "failed" && out.maybeSent ? "unknown" : "failed"); }
+      catch (e) { push({ kind: "failed", text: `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`, maybeSent: true }); settle?.("unknown"); }
       finally { inflight.current = false; setBusy(null); setStatus(null); invalidateReads(); setPressCount((n) => n + 1); await swr.mutate().catch(() => {}); }
     },
     closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress })),
