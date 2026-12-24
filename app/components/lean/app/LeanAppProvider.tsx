@@ -5,9 +5,10 @@
  * them across client navigation, plus one shared account and one shared markets instance (useLeanAccount / useLeanMarkets) so the action guards
  * span every panel.
  */
-import { createContext, useContext, useMemo, useSyncExternalStore, type FC, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type FC, type ReactNode } from "react";
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { warmPages } from "./pages";
 import { useLeanAdapter, useLeanData, useLeanActions, type LeanData, type LeanActions } from "@/hooks/lean/useLeanEngine";
 import { useAddons } from "@/hooks/lean/addons/useAddons";
 import { useMarketLimits, type MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
@@ -71,6 +72,9 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
     return read && add.length ? sameRead(read, [...add, ...read]) : read;
   }, [m.items, mine, wallet]);
   const markets: LeanMarkets = { ...m, items, loaded: addons.loaded, addonsError: addons.error };
+  // the next pages' code, once this page has its data (never competing with it)
+  const shown = items !== undefined;
+  useEffect(() => (shown ? warmPages() : undefined), [shown]);
   return (
     <Ctx.Provider value={value}>
       <AccountCtx.Provider value={account}>
