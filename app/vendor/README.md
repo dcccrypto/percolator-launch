@@ -1,9 +1,11 @@
 # app/vendor
 
-`percolator-lean-0.1.0-alpha.0-f74ca7a.tgz` (the package inside says version 0.1.0-beta.0; the file keeps the alpha.0 name used by the pack script) = `@percolator/lean` packed from the `lean/` directory of dcccrypto/percolator-sdk branch `devnet-track/sdk` @ `f74ca7a` (percolator-sdk#956). Built with `tsc -p tsconfig.build.json` of a `git archive f74ca7a lean` tree, then `pnpm pack`.
-sha256 `6052c2b903c5daf5bec534f7869670f85e2768029d95a4e19ef76f75d0a963f9`.
+`percolator-lean-0.1.0-alpha.0-55f7e22.tgz` (the package inside says version 0.1.0-beta.0; the file keeps the alpha.0 name used by the pack script) = `@percolator/lean` packed from the `lean/` directory of dcccrypto/percolator-sdk branch `lean/earn-v10` @ `55f7e22` (percolator-sdk#958). Built with `tsc -p tsconfig.build.json` of a `git archive 55f7e22 lean` tree, then `pnpm pack`.
+sha256 `75758bf83b165452793733353ffac9a306ce54797a8fc8ce8f47a91b38c5db12`.
 
-Changes against 97809b3: a batch settled by someone else (vault op 9) shows what has arrived and what is owed, and is collected with a minimum (`planCollectSettled`, `planSweep`); `TicketRow.cancelable` / `returning`; a withdrawal is closable for nothing only where the program allows it.
+Changes against f74ca7a: EarnTranche v10 (`portfolio-v1`, vault without a withdraw delay): no batches (`TrancheView.direct`, status `set-aside`, `TicketRow.direct`), deposits only at the start of a round, a short settled batch final after a week, error 1117.
+
+Earlier, f74ca7a against 97809b3: a batch settled by someone else (vault op 9) shows what has arrived and what is owed, and is collected with a minimum (`planCollectSettled`, `planSweep`); `TicketRow.cancelable` / `returning`; a withdrawal is closable for nothing only where the program allows it.
 
 Earlier, 97809b3 against 4de9f5f: EarnTranche v8 (error 1116; under `portfolio-v1` a vault with a withdraw delay takes no deposit; `planCompleteExit` takes a minimum payout and a part; uncollected withdrawals: status `next-batch`, `planMaterialize`).
 

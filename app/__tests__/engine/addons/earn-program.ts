@@ -1,5 +1,5 @@
 /**
- * The Earn program's own accept / refuse rules on the in-memory chain (EarnTranche v8, companions/earn-tranche EarnTranche.lean: handleCompleteExit, handleClaimSettled, handleSweep,
+ * The Earn program's own accept / refuse rules on the in-memory chain (EarnTranche v10, companions/earn-tranche EarnTranche.lean: handleCompleteExit, directExit, handleClaimSettled, handleSweep,
  * handleMaterialize, handleCancelExit, CloseBatch / checkPvState, creditCash), so that a flow which the real program would refuse fails in the tests too. Money moves between the fake token accounts.
  */
 import { PublicKey, SystemProgram } from "@solana/web3.js";
@@ -52,7 +52,7 @@ function step(chain: Chain, program: PublicKey, ix: Ix) {
     const bal = u(cash, 64), cap = g(C.extCap), top = bal > cap ? cap : bal;
     if (top > g(C.extCashRem)) set(C.extCashRem, top);
     const short = g(C.extSlot) + g(C.delay) + g(C.exitWindow), rem = g(C.extCashRem);
-    if (g(C.extActive) === 1n && (rem >= cap - cap / 10_000n || (chain.slot > short && chain.slot > g(C.extSlot) && chain.slot - g(C.extSlot) > 216_000n))) set(C.extActive, 2n);
+    if (g(C.extActive) === 1n && (rem >= cap - cap / 10_000n || (chain.slot > short && chain.slot > g(C.extSlot) && chain.slot - g(C.extSlot) > 1_512_000n))) set(C.extActive, 2n);
   };
   const mat = (x: bigint, sh: bigint, rem: bigint) => (x === sh ? rem : (x * rem) / sh);
   const launched = (t: Buffer) => t[5] === 1 || u(t, 112) <= g(t[4] === 0 ? C.grpSeqS : C.grpSeqJ);
@@ -70,6 +70,27 @@ function step(chain: Chain, program: PublicKey, ix: Ix) {
       const tk = t!.data, vault = acct(5)!.data, receipt = acct(6)!.data, dest = acct(8); need(!!dest, 1013);
       const pfl = [...chain.accts.values()].find((a) => a.data.length === 976)!.data, before = ix.data.length >= 17 ? u(ix.data, 9) : 0n;
       if (settle(receipt)) return;                                                           // success, and nothing was paid
+      if (u(vault, 264) === 0n && process.env.NEXT_PUBLIC_LEAN_CORE_RULES === "portfolio-v1") { // directExit: one ticket by itself, in tranche shares
+        need(g(C.extActive) === 0n, 1110); need(signer, 6); need(tk[5] === 0, 1101); need(chain.slot >= u(tk, 96) + g(C.delay), 1012);
+        const b = u(tk, 72), max = ix.data.length >= 9 ? u(ix.data, 1) : 0n, x = max > 0n && max < b ? max : b, junior = tk[4] === 1;
+        const [shOff, deadOff, pendOff, mintOff] = junior ? [328, 344, 504, 264] : [320, 336, 496, 232];
+        const supply = u(chain.accts.get(new PublicKey(cfg.subarray(mintOff, mintOff + 32)).toBase58())!.data, 36), sh = supply + g(deadOff) + g(pendOff) + (junior ? g(736) : 0n);
+        const R = u(receipt, 72), T = u(vault, 152), cap = u(pfl, 88) + u(pfl, 16), B = g(C.tktPv), nav = ((R - B) * cap) / T, hw = g(360);
+        let claim = g(352);
+        if (nav > hw && g(320) > g(336) && hw > 0n) claim += ((((nav - hw) * claim) / hw) * g(296)) / 10_000n;
+        const vs = nav < claim ? nav : claim; need(x < sh, 1005);
+        const value = (x * (junior ? nav - vs : vs)) / sh; need(cap > 0n && T > 0n, 1017);
+        const q = (value * T) / cap; need(q < R, 1017);
+        const due = (q * cap) / T; need(due > 0n || x === b, 1016); need(due >= before, 1009);
+        if (due > 0n && chain.slot < u(receipt, 80) + u(vault, 136)) throw refusal(new PublicKey(cfg.subarray(104, 136)), 501); // the vault's lockup
+        const claimPost = junior ? claim : claim - (x * claim) / sh, navPost = ((R - q - B) * (cap - due)) / (T - q);
+        if (junior) need(navPost - (navPost < claimPost ? navPost : claimPost) >= (claimPost * g(304) + 9_999n) / 10_000n, 1007);
+        need(g(pendOff) >= x, 1005);
+        pay(null, dest!.data, due); u64(vault, 152, T - q); u64(pfl, 88, u(pfl, 88) - due); u64(receipt, 72, R - q); set(C.recExp, R - q);
+        set(shOff, sh - x); set(pendOff, g(pendOff) - x); set(352, claimPost); u64(tk, 72, b - x);
+        if (x === b) close(1);
+        return;
+      }
       need(g(C.extActive) === 0n, 1110); need(launched(tk), 1101);
       if (tk[5] === 0) materialize(tk);
       need(u(tk, 120) === 0n, 1111);
@@ -121,7 +142,7 @@ function step(chain: Chain, program: PublicKey, ix: Ix) {
   }
 }
 
-export const DELAY = 6n, SEEN = 990n, DAY = 216_000n;
+export const DELAY = 6n, SEEN = 990n, WEEK = 1_512_000n;
 /** a batch of one withdrawal (60,000 lower-risk shares = 120 vault shares, owed 120,000 atoms) that the vault settled into `strays` / the cash account */
 export const settledWorld = (user: PublicKey, o: { recorded?: boolean; cash?: bigint; strays?: bigint[]; slot?: bigint; earn?: EarnOpts } = {}) => {
   const recorded = o.recorded ?? true;

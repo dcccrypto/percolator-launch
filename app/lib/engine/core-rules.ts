@@ -25,7 +25,5 @@ export const isPortfolioRules = (rules: CoreRules = coreRules()): boolean => rul
 
 /** portfolio-v1: the Core refuses a deposit on a vault receipt that has a queued exit (error 515); these are said before anything is signed */
 export const VAULT_DEPOSIT_QUEUED = "You have a withdrawal queued. Deposits reopen once you have completed it.";
-/** Earn holds ONE receipt in the liquidity vault for everyone, so any open exit batch closes every Earn deposit */
-export const EARN_DEPOSIT_QUEUED = "Deposits reopen when the current exit batch closes";
 export const vaultDepositBlocked = (pendingWithdrawShares: bigint | undefined, rules: CoreRules = coreRules()): boolean =>
   rules === "portfolio-v1" && (pendingWithdrawShares ?? 0n) > 0n;

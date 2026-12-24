@@ -1,7 +1,7 @@
 /**
  * Companion program error ranges (specs/README.md bands plus later non-contiguous additions): launcher 900-919 + 1090-1099 +
  * 1130-1135, beta-gate 920-939 (+ 141-153 app copy), stake-buffer 940-959, feed-relay 960-979 + 980-981, nft-custody 980-999,
- * earn-tranche 1000-1019 + 1100-1115, risk-controller 1020-1039. Names come from the vendored clients' tables.
+ * earn-tranche 1000-1019 + 1100-1117, risk-controller 1020-1039. Names come from the vendored clients' tables.
  *
  * FeedRelay (notUpgradeAuth 980, notPinnable 981) and PositionCustody (progMismatch 980, dexMismatch 981) share codes, so a code
  * alone is ambiguous there: pass the failing program (`programId`, from the tx logs "Program <id> failed: custom program error:
@@ -9,6 +9,28 @@
  */
 import { COMPANION_ERROR_BANDS, describeCompanionError, type CompanionName } from "@percolator/lean";
 import type { AddonDeployment } from "./deployment";
+
+/**
+ * The upgraded stack (`portfolio-v1`, EarnTranche v10): what a press can still be refused with after the app's own checks, in plain words, by press.
+ * `vault` = codes of the liquidity vault behind the Earn vault (its lockup, 501, restarts with every deposit), the others are the Earn program's.
+ */
+export const EARN_REFUSALS: Readonly<Record<"deposit" | "collect" | "launch", { earn: Readonly<Record<number, string>>; vault: Readonly<Record<number, string>> }>> = {
+  deposit: { earn: { 1100: "Deposits are taken only for a short time at the start of each round, and this one came too late. Nothing was deposited. Try again when they open." }, vault: {} },
+  collect: {
+    earn: {
+      1007: "The higher-risk shares have to protect the lower-risk shares, and this is more than may leave now. Nothing was paid. Press Collect again to see what can be collected.",
+      1012: "This withdrawal is not ready yet. Nothing was paid. Try again shortly.",
+    },
+    vault: { 501: "Somebody has just deposited, so the vault behind this one pays nothing for a moment. Nothing was paid. Try again shortly." },
+  },
+  launch: {
+    earn: {
+      1114: "The vault behind this one has a gain that is not paid yet. A batch can start once it is paid, or a day after it was first seen.",
+      1117: "This vault pays every withdrawal by itself: there is no batch to start.",
+    },
+    vault: {},
+  },
+};
 
 export type AddonProgram = "launcher" | "relay" | "custody" | "tranche" | "risk" | "gate" | "btranche" | "ltv";
 export type AddonErrorBands = Readonly<Partial<Record<AddonProgram, { ranges: readonly (readonly [number, number])[]; names: Readonly<Record<string, number>> }>>>;

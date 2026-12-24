@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * Earn: deposit USDC into an Earn vault and get shares in one of two classes; withdraw in batches. Words on screen follow the app's plain-language rule
+ * Earn: deposit USDC into an Earn vault and get shares in one of two classes. A vault without a withdraw delay on the upgraded programs (`view.direct`) pays each
+ * withdrawal by itself (ask, wait, collect); the others pay in batches. Words on screen follow the app's plain-language rule
  * (lower-risk / higher-risk shares, "set aside", "batch"). The numbers are the program's own pricing (SDK `earn-flow`), read from one batched request.
  * A vault that does not match this deployment's pinned programs is listed as "Not verified" and offers no action.
  */
@@ -28,10 +29,21 @@ const price = (e6: bigint) => `${formatUnits(e6, 6, 6)} USDC per share`;
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 const className = (cls: number) => (cls === EarnClass.senior ? "lower-risk" : "higher-risk");
 
+/** what a press on Collect pays now: on a direct vault possibly a part of the withdrawal */
+const paysNow = (t: TicketRow) => (t.direct ? t.direct.collectEstimate : t.estimate);
+/** a direct withdrawal of which only a part (or nothing) may leave now */
+const isPart = (t: TicketRow) => !!t.direct && t.direct.collectShares < t.ticket.shares;
+
 const ticketLine = (t: TicketRow, slot: bigint) => {
   const s = t.status;
   const what = `${sh(t.ticket.shares)} ${className(t.ticket.cls)} shares`;
   const worth = t.estimate === 0n ? "worth $0.00 now" : t.estimate < 10_000n ? pay(t.estimate) : `about ${usd(t.estimate)}`;
+  if (s.kind === "set-aside") return `${what}: set aside, ready in about ${slotsToText(s.slotsLeft)} (${t.estimate === 0n ? worth : `worth ${worth}`})`;
+  if (t.direct && !t.blocked) {
+    const d = t.direct;
+    if (d.collectShares === 0n) return `${what}: set aside (${t.estimate === 0n ? worth : `worth ${worth}`}). ${d.held}`;
+    if (d.collectShares < t.ticket.shares) return `${what}: ${sh(d.collectShares)} of these shares can be collected now (${d.collectEstimate < 10_000n ? pay(d.collectEstimate) : `about ${usd(d.collectEstimate)}`}). The rest stays set aside because higher-risk shares have to protect the lower-risk ones.`;
+  }
   if (s.kind === "waiting") return `${what}: set aside, waiting for the next batch (${t.estimate === 0n ? worth : `worth ${worth}`})`;
   const back = t.returning > 0n ? ` ${sh(t.returning)} of these shares did not fit into the batch: they come back to you when you collect.` : "";
   if (s.kind === "next-batch") return `${what}: not collected in time, waiting for the next batch (${worth}). Start a withdrawal batch to move it on.${back}`;
@@ -51,16 +63,16 @@ const ticketLine = (t: TicketRow, slot: bigint) => {
 };
 /** the wallet's usual account takes no payment for it any more: said before the press, with where the payment goes */
 const paidElsewhere = (t: TicketRow, u: UserEarn): string | null => {
-  const usdc = t.launched && u.into.quote.make !== "ata", shares = t.launched ? t.ticket.state === 0 && t.returning > 0n && u.into.junior.make !== "ata" : u.into[t.ticket.cls === EarnClass.senior ? "senior" : "junior"].make !== "ata";
+  const direct = !!t.direct, usdc = (t.launched || direct) && u.into.quote.make !== "ata", shares = t.launched ? t.ticket.state === 0 && t.returning > 0n && u.into.junior.make !== "ata" : u.into[t.ticket.cls === EarnClass.senior ? "senior" : "junior"].make !== "ata";
   if (!usdc && !shares) return null;
-  return `Your ${usdc && shares ? "USDC and share accounts belong" : `${usdc ? "USDC" : "share"} account belongs`} to another wallet now, or ${usdc && shares ? "are" : "is"} frozen. ${t.launched ? "Collect pays" : "Cancel pays the shares back"} into another account of your wallet. If you did not change that yourself, somebody else may have access to your wallet.`;
+  return `Your ${usdc && shares ? "USDC and share accounts belong" : `${usdc ? "USDC" : "share"} account belongs`} to another wallet now, or ${usdc && shares ? "are" : "is"} frozen. ${t.launched || (direct && !shares) ? "Collect pays" : direct && usdc ? "Collect and Cancel pay" : "Cancel pays the shares back"} into another account of your wallet. If you did not change that yourself, somebody else may have access to your wallet.`;
 };
 /** settled, and less is there than is owed: collecting gives up the rest, so it has its own button */
 const isShort = (t: TicketRow) => t.status.kind === "settled" && t.status.payable && !t.status.full && t.estimate > 0n && t.blocked === null;
-const canCollect = (t: TicketRow) => t.estimate > 0n && t.blocked === null && (t.status.kind === "ready" || (t.status.kind === "settled" && t.status.full && t.status.payable));
+const canCollect = (t: TicketRow) => paysNow(t) > 0n && t.blocked === null && (t.status.kind === "ready" || (t.status.kind === "settled" && t.status.full && t.status.payable));
 
 /** worth something, but less than the screen can show */
-const isTiny = (t: TicketRow) => canCollect(t) && t.estimate < 10_000n;
+const isTiny = (t: TicketRow) => canCollect(t) && paysNow(t) < 10_000n;
 
 /** the time to collect is over and somebody has not: what Close batch does then */
 const OVERDUE = {
@@ -94,9 +106,13 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
       <h3 className="text-[15px] font-semibold">Earn vault {short(a)}</h3>
       <p className="mb-2 text-[12px] text-[var(--text-muted)]">
         Higher-risk shares take losses first. Lower-risk shares lose value only after the higher-risk shares are used up, and any recovery restores them first. When an update records the vault&apos;s value above its previous recorded best (deposits and withdrawals do not count), lower-risk shares gain {Number(v.cfg.seniorTargetBps) / 100}% of their proportional share of the amount above it and higher-risk shares keep the rest.
-        Withdrawals are set aside when you ask, paid in batches, and can be collected about {slotsToText(v.cfg.withdrawDelay)} after a batch starts.
-        {v.withdrawDelay > 0n ? ` While another batch is open yours has to wait for it: up to about ${slotsToText(v.cfg.withdrawDelay + v.cfg.exitWindow)} more.` : ""}
-        {v.withdrawDelay > 0n ? " You get the lower of the value when you collect and the value when the batch started." : " You get the value at the time you collect, which can be lower than shown."}
+        {v.direct ? `Ask to withdraw, wait about ${slotsToText(v.cfg.withdrawDelay)}, then collect. You get the value at the time you collect, which can be lower than shown.` : (
+          <>
+            Withdrawals are set aside when you ask, paid in batches, and can be collected about {slotsToText(v.cfg.withdrawDelay)} after a batch starts.
+            {v.withdrawDelay > 0n ? ` While another batch is open yours has to wait for it: up to about ${slotsToText(v.cfg.withdrawDelay + v.cfg.exitWindow)} more.` : ""}
+            {v.withdrawDelay > 0n ? " You get the lower of the value when you collect and the value when the batch started." : " You get the value at the time you collect, which can be lower than shown."}
+          </>
+        )}
         {" While the vault behind it holds open trades, withdrawals cannot be requested, started or collected here."}
       </p>
       <dl className="mb-3 grid grid-cols-2 gap-1 text-[13px]">
@@ -148,16 +164,16 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
                     <span data-testid={`earn-take-warning-${k}`} className="w-full text-[12px] text-[var(--warning)]">Taking it now gives up the other {pay(t.status.owed - t.estimate)} for good, even if it arrives later.</span>
                   </>
                 ) : (
-                  <button data-testid={`earn-collect-${k}`} className={btn} disabled={busy || !canCollect(t)} onClick={() => void s.collect(v, t)}>{isTiny(t) ? "Collect less than $0.01" : "Collect"}</button>
+                  <button data-testid={`earn-collect-${k}`} className={btn} disabled={busy || !canCollect(t)} onClick={() => void s.collect(v, t)}>{isTiny(t) ? "Collect less than $0.01" : canCollect(t) && isPart(t) ? `Collect ${sh(t.direct!.collectShares)} now` : "Collect"}</button>
                 )}
                 {isTiny(t) && (
                   <span data-testid={`earn-tiny-warning-${k}`} className="w-full text-[12px] text-[var(--warning)]">
-                    This pays less than $0.01, closes the withdrawal and cannot be undone.{t.status.kind !== "settled" && v.withdrawDelay === 0n ? " The value could come back, so you may want to wait." : ""}
+                    This pays less than $0.01{isPart(t) ? "" : ", closes the withdrawal"} and cannot be undone.{t.status.kind !== "settled" && v.withdrawDelay === 0n ? " The value could come back, so you may want to wait." : ""}
                   </span>
                 )}
                 {t.blocked && t.blocked !== v.exits.reason && <span data-testid={`earn-blocked-${k}`} className="w-full text-[12px] text-[var(--warning)]">{t.blocked}</span>}
                 {elsewhere && <span data-testid={`earn-elsewhere-${k}`} className="w-full text-[12px] text-[var(--warning)]">{elsewhere}</span>}
-                {!t.launched && !t.cancelable && !t.blocked && t.ticket.cls === EarnClass.junior && (
+                {!v.direct && !t.launched && !t.cancelable && !t.blocked && t.ticket.cls === EarnClass.junior && (
                   <span data-testid={`earn-cancel-later-${k}`} className="w-full text-[12px] text-[var(--text-muted)]">{CANCEL_LATER}</span>
                 )}
               </li>
@@ -165,12 +181,14 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
           })}
         </ul>
       )}
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button data-testid={`earn-launch-${a}`} className={btn} disabled={!connected || busy || !v.exits.open || !v.launch.ticketsWaiting || mine} onClick={() => void s.launchBatch(v)}>
-          Start withdrawal batch{v.launch.ticketsWaiting && !v.launch.windowOpen ? ` (may have to wait up to ${slotsToText(v.launch.opensInSlots)})` : ""}
-        </button>
-        <button data-testid={`earn-close-${a}`} className={btn} disabled={!connected || busy || !(v.closable || v.overdue) || mine} onClick={() => void s.closeBatch(v)}>Close batch</button>
-      </div>
+      {!v.direct && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button data-testid={`earn-launch-${a}`} className={btn} disabled={!connected || busy || !v.exits.open || !v.launch.ticketsWaiting || mine} onClick={() => void s.launchBatch(v)}>
+            Start withdrawal batch{v.launch.ticketsWaiting && !v.launch.windowOpen ? ` (may have to wait up to ${slotsToText(v.launch.opensInSlots)})` : ""}
+          </button>
+          <button data-testid={`earn-close-${a}`} className={btn} disabled={!connected || busy || !(v.closable || v.overdue) || mine} onClick={() => void s.closeBatch(v)}>Close batch</button>
+        </div>
+      )}
       {v.launch.ticketsWaiting && v.exits.open && <p data-testid={`earn-launch-cost-${a}`} className="mt-1 text-[12px] text-[var(--text-muted)]">Whoever starts a batch pays the network fees. If somebody who gets shares or money has no account for them, that includes about 0.002 SOL for a new account, which then belongs to them.</p>}
       {v.launch.payFirst && <p data-testid={`earn-pay-first-${a}`} className="mt-1 text-[12px]">Some owners have not collected their withdrawals from the last batch. {mine ? OWN_FIRST : "Starting the next one pays them first. That can take more than one press."}</p>}
       {v.launch.reason && <p data-testid={`earn-launch-reason-${a}`} className="mt-1 text-[12px]">{v.launch.reason}</p>}

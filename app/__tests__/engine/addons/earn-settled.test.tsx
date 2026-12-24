@@ -16,7 +16,7 @@ import { earnPins, readTranches } from "@/lib/engine/addons/earn/tranche";
 import { CANCEL_LATER, earnCancelExitFlow, earnCloseBatchFlow, earnCollectFlow, earnDepositFlow, earnLaunchBatchFlow, earnRequestExitFlow, OWN_FIRST, PAID_FIRST, PLACED, SWEPT_FOR_OWNERS, LESS_ARRIVED, NOT_ARRIVED, NOT_SEEN_PAID, SWEPT_FIRST, VALUE_MOVED } from "@/lib/engine/addons/earn/tranche-flows";
 import { EarnTrancheList } from "@/components/lean/addons/EarnTranchePanel";
 import { ata, type Chain, earnWorld, k, ticketAcct, tokenAcct, u64, type Earn, type EarnOpts } from "./m5c-chain";
-import { C, cloneChain, DAY, earnExec, refusal, SEEN, settledWorld } from "./earn-program";
+import { C, cloneChain, earnExec, refusal, SEEN, settledWorld, WEEK } from "./earn-program";
 
 const user = Keypair.generate().publicKey;
 type Plan = { instructions: { programId: PublicKey; data: Buffer; keys: { pubkey: PublicKey; isSigner: boolean; isWritable: boolean }[] }[] };
@@ -48,7 +48,7 @@ beforeEach(() => vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1"));
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
 describe("a batch that someone else settled", () => {
-  it.each([1000n, SEEN + DAY + 1n])("the money went to another account (slot %s): one press brings it in and pays all of it", async (slot) => {
+  it.each([1000n, SEEN + WEEK + 1n])("the money went to another account (slot %s): one press brings it in and pays all of it", async (slot) => {
     const { w, ticket, id } = settledWorld(user, { strays: [120_000n], slot }), { v, row } = await look(w), { d, sent } = wallet(w);
     await show(w);
     expect(screen.getByTestId(`earn-ticket-${id}`)).toHaveTextContent("ready to collect (about $0.12)");
@@ -87,9 +87,9 @@ describe("a batch that someone else settled", () => {
     for (const a of [{}, { takeLess: true }]) await expect(earnCollectFlow(d, v, row, a)).rejects.toThrow(NOT_ARRIVED);
     expect(sent).toHaveLength(0);
   });
-  it("still nothing after a day: only the warned Close; a screen from before that cannot close it", async () => {
+  it("still nothing after a week: only the warned Close; a screen from before that cannot close it", async () => {
     const { w, ticket, id } = settledWorld(user), before = await look(w), { d, sent } = wallet(w);
-    w.chain.slot = SEEN + DAY + 1n;
+    w.chain.slot = SEEN + WEEK + 1n;
     await expect(earnCollectFlow(d, before.v, before.row)).rejects.toThrow(NOT_ARRIVED);
     expect(sent).toHaveLength(0);
     await show(w);
@@ -99,7 +99,7 @@ describe("a batch that someone else settled", () => {
     expect(has(w, ticket)).toBe(false);
   });
   it("money that arrived after the screen was read is not lost by a press on Close: it is swept and paid", async () => {
-    const { w, cash } = settledWorld(user, { slot: SEEN + DAY + 1n }), { v, row } = await look(w), { d } = wallet(w);
+    const { w, cash } = settledWorld(user, { slot: SEEN + WEEK + 1n }), { v, row } = await look(w), { d } = wallet(w);
     expect(row.closableEmpty).toBe(true);
     w.chain.patch(cash, (b) => u64(b, 64, 120_000n));
     await earnCollectFlow(d, v, row);
@@ -171,7 +171,9 @@ describe("the same on the program that runs today (leg-v1): nobody can collect b
 describe("an open batch", () => {
   /** 120 vault shares worth 120,000 atoms */
   const openWorld = (o: EarnOpts = {}) => {
-    const w = earnWorld({ slot: 1000n, delay: 0n, batchActive: 1n, batchEligible: 1n, batchUnlock: 990n, grpSeqS: 1n, grpS: { sh: 60_000n, pv: 120n, val: 60_000n }, tktPv: 120n, ...o }), ticket = k();
+    // a vault with a delay: on the upgraded programs the only ones that still pay in batches
+    const w = earnWorld({ slot: 1000n, delay: 6n, batchActive: 1n, batchEligible: 1n, batchUnlock: 990n, grpSeqS: 1n, grpS: { sh: 60_000n, pv: 120n, val: 60_000n }, tktPv: 120n, ...o }), ticket = k();
+    w.chain.patch(w.receipt, (b) => { u64(b, 88, 120n); u64(b, 120, 120_000n); });
     w.chain.put(ata(w.quote, user), TOKEN_PROGRAM_ID, tokenAcct(w.quote, user, 0n));
     w.chain.put(ticket, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: user, shares: 60_000n, no: 1n }));
     return { w, ticket, id: ticket.toBase58() };
@@ -285,7 +287,7 @@ describe("other owners who never come back", () => {
 
 describe("tokens in another account of the wallet", () => {
   it("are shown, and a withdrawal and a deposit can use them", async () => {
-    const w = earnWorld({ delay: 0n }), a = w.cfg.toBase58(), { d, sent } = wallet(w), v = async () => (await look(w)).v; w.chain.put(k(), TOKEN_PROGRAM_ID, tokenAcct(w.sMint, user, 90_000n)); w.chain.put(ata(w.sMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.sMint, user, 10_000n)); w.chain.put(k(), TOKEN_PROGRAM_ID, tokenAcct(w.quote, user, 5_000_000n));
+    const w = earnWorld({ delay: 0n, slot: 1008n /* inside the deposit window */ }), a = w.cfg.toBase58(), { d, sent } = wallet(w), v = async () => (await look(w)).v; w.chain.put(k(), TOKEN_PROGRAM_ID, tokenAcct(w.sMint, user, 90_000n)); w.chain.put(ata(w.sMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.sMint, user, 10_000n)); w.chain.put(k(), TOKEN_PROGRAM_ID, tokenAcct(w.quote, user, 5_000_000n));
     await show(w); expect(screen.getByTestId(`earn-mine-senior-${a}`)).toHaveTextContent("0.1 ($0.1)"); expect(screen.getByTestId(`earn-mine-usdc-${a}`)).toHaveTextContent("$5 ($5 of it in another account of this wallet; you can use it here)");
     await earnRequestExitFlow(d, await v(), { cls: 0, shares: 95_000n }); expect(sent[0]!.instructions.map((i) => i.programId.equals(TOKEN_PROGRAM_ID) && i.data[0] === 3)).toEqual([true, false, false]);
     await earnDepositFlow(d, await v(), { cls: 0, amount: 1_000_000n }); expect(sent).toHaveLength(2);

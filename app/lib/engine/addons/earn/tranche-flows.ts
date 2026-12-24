@@ -4,17 +4,17 @@
  */
 import { Keypair, Transaction, type PublicKey } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createTransferInstruction } from "@solana/spl-token";
-import { companions, depositRefusal, exitRefusal, minSharesNow, type EarnPlan } from "@percolator/lean";
+import { companions, depositRefusal, directPayout, exitRefusal, minSharesNow, type EarnPlan } from "@percolator/lean";
 
 /** an exit ticket account (128 B, owned by the earn program) */
 const TICKET_BYTES = 128;
 import type { AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
-import { failingProgramOf } from "../errors";
+import { EARN_REFUSALS, failingProgramOf } from "../errors";
 import { depositAccountRefusal, payUntilClosable, readOwnAccounts, readTrancheView, readUserEarn, type PayInto } from "@percolator/lean";
 import {
   EarnClass, earnCtx, earnPins, earnProgram, asPlan, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planCollectSettled, planSweep, planCloseBatch, planMaterialize, readUnplacedTickets, planPayOwners, planSettleQueue, readOpenTickets, slotsToText,
-  gateDeposits, type TicketRow, type TrancheView,
+  type TicketRow, type TrancheView,
 } from "./tranche";
 import { coreRules } from "../../core-rules";
 import { rentFor } from "../../rent";
@@ -31,22 +31,34 @@ async function freshRow(d: AddonFlowDeps, v: TrancheView, row: TicketRow): Promi
   return { row: r, into: u.into, ...(Object.values(u.into).some((x) => x.make === "fresh") ? { shareRent: await rentFor(d.ctx.conn, 165) } : {}) };
 }
 
+/** a refusal of the upgraded programs in the words of this press (`EARN_REFUSALS`); anything else as it came */
+function inWords(d: AddonFlowDeps, press: keyof typeof EARN_REFUSALS, e: unknown): unknown {
+  if (!(e instanceof EngineRefusal) || e.code === null || coreRules() !== "portfolio-v1") return e;
+  const by = failingProgramOf(e), t = EARN_REFUSALS[press];
+  const said = (by === null || by === earnProgram(d.ctx).toBase58() ? t.earn[e.code] : undefined) ?? (by === d.ctx.lean.deployment.programs.percolatorVault.toBase58() ? t.vault[e.code] : undefined);
+  return said ? new Error(said) : e;
+}
+
 const clsName = (cls: number) => (cls === EarnClass.senior ? "lower-risk" : "higher-risk");
 
 export async function earnDepositFlow(d: AddonFlowDeps, v: TrancheView, a: { cls: number; amount: bigint; slippageBps?: bigint }) {
   if (a.amount <= 0n) throw new Error("The amount must be more than 0.");
-  const closed = depositRefusal(v, a.cls, a.amount) ?? depositRefusal(gateDeposits(await fresh(d, v)), a.cls, a.amount);
+  const closed = depositRefusal(v, a.cls, a.amount) ?? depositRefusal(await fresh(d, v), a.cls, a.amount);
   if (closed) throw new Error(closed);
   const user = d.wallet.publicKey;
   const own = await readOwnAccounts(d.ctx.conn, v, user, d.ctx.lean.deployment.quoteMint), given = depositAccountRefusal(own.given, a.cls);
   if (given) throw new Error(given);
   if (own.quote < a.amount) throw new Error("You do not have enough USDC for this deposit.");
   const min = minSharesNow(v, a.cls, a.amount, a.slippageBps);
-  const { signature } = await runPlan(d, `Depositing into the ${clsName(a.cls)} shares…`, async () => asPlan("earn deposit", planEarnDeposit(earnCtx(d.ctx, v), { user, cls: a.cls, amount: a.amount, minSharesOut: min, from: own.accounts.quote })));
-  return { signature, minSharesOut: min };
+  try {
+    const { signature } = await runPlan(d, `Depositing into the ${clsName(a.cls)} shares…`, async () => asPlan("earn deposit", planEarnDeposit(earnCtx(d.ctx, v), { user, cls: a.cls, amount: a.amount, minSharesOut: min, from: own.accounts.quote })));
+    return { signature, minSharesOut: min };
+  } catch (e) {
+    throw inWords(d, "deposit", e);
+  }
 }
 
-/** Ask to withdraw `shares` (share atoms): this sets them aside at once, nothing is paid yet; the payout follows the next withdrawal batch. */
+/** Ask to withdraw `shares` (share atoms): this sets them aside at once, nothing is paid yet; the owner collects after the wait (direct vaults) or after the next withdrawal batch. */
 export async function earnRequestExitFlow(d: AddonFlowDeps, v: TrancheView, a: { cls: number; shares: bigint }) {
   if (a.shares <= 0n) throw new Error("The number of shares must be more than 0.");
   const closed = exitRefusal(v, a.cls, a.shares) ?? exitRefusal(await fresh(d, v), a.cls, a.shares);
@@ -64,7 +76,7 @@ export async function earnCancelExitFlow(d: AddonFlowDeps, v0: TrancheView, row0
   const v = await fresh(d, v0), { row, ...to } = await freshRow(d, v, row0);
   if (row.launched) throw new Error("This withdrawal is already in a batch and cannot be cancelled.");
   if (row.blocked) throw new Error(row.blocked);
-  if (!row.cancelable) throw new Error(row.ticket.cls === EarnClass.junior && row.ticket.requestSlot < v.slot ? CANCEL_LATER : "This withdrawal was only just requested. Try again in a few seconds.");
+  if (!row.cancelable) throw new Error(!v.direct && row.ticket.cls === EarnClass.junior && row.ticket.requestSlot < v.slot ? CANCEL_LATER : "This withdrawal was only just requested. Try again in a few seconds.");
   const { signature } = await runPlan(d, "Cancelling your withdrawal…", async () => asPlan("earn cancel exit", planCancelExit(earnCtx(d.ctx, v), { user: d.wallet.publicKey, ticket: row.address, cls: row.ticket.cls, ...to })));
   return { signature };
 }
@@ -125,11 +137,15 @@ export async function earnLaunchBatchFlow(d: AddonFlowDeps, v0: TrancheView) {
     throw new Error("Earlier withdrawals were moved on. Press Start withdrawal batch again.");
   }
   if (!v.launch.windowOpen) throw new Error(`The next batch can start in about ${slotsToText(v.launch.opensInSlots)}.`);
-  const { signature } = await runPlan(d, "Starting the withdrawal batch…", async () => {
-    const start = planLaunchBatch(c), move = planMaterialize(c, { payer, tickets: left });
-    return asPlan("earn launch batch", { instructions: [...move.instructions, ...start.instructions], signers: start.signers });
-  });
-  return { signature };
+  try {
+    const { signature } = await runPlan(d, "Starting the withdrawal batch…", async () => {
+      const start = planLaunchBatch(c), move = planMaterialize(c, { payer, tickets: left });
+      return asPlan("earn launch batch", { instructions: [...move.instructions, ...start.instructions], signers: start.signers });
+    });
+    return { signature };
+  } catch (e) {
+    throw inWords(d, "launch", e);
+  }
 }
 
 export const VALUE_MOVED = "The value moved while you were collecting, so nothing was paid. Try again.";
@@ -167,7 +183,8 @@ async function seenPaid(d: AddonFlowDeps, row: TicketRow): Promise<boolean> {
     const info = await d.ctx.conn.getAccountInfo(row.address, "confirmed").catch(() => undefined);
     if (info === undefined) continue;                                                       // could not be read: ask again
     const t = info && companions.earnTranche.parseTicket(Buffer.from(info.data));
-    if (!t || (t.state === 1 && t.pvShares < row.pvShares)) return true;
+    // a part collected on a direct vault leaves the ticket with fewer of its shares
+    if (!t || (t.state === 1 && t.pvShares < row.pvShares) || (row.direct && t.shares < row.ticket.shares)) return true;
   }
   return false;
 }
@@ -180,6 +197,7 @@ export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: T
   const v = await fresh(d, v0), { row, ...to } = await freshRow(d, v, row0);
   const s = row.status;
   if (s.kind === "waiting") throw new Error("This withdrawal has not been started yet.");
+  if (s.kind === "set-aside") throw new Error(`This withdrawal can be collected in about ${slotsToText(s.slotsLeft)}.`);
   if (s.kind === "queued") throw new Error(`This withdrawal can be collected in about ${slotsToText(s.slotsLeft)}.`);
   if (row.blocked) throw new Error(row.blocked);
   if (s.kind === "next-batch") throw new Error("This withdrawal was not collected in time. It waits for the next batch.");
@@ -207,6 +225,25 @@ export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: T
       throw e;
     }
   }
+  if (row.direct && !(row.closableEmpty && row0.closableEmpty)) {
+    // the part on screen, and never more than may leave now; `maxShares` counts the vault's own shares here
+    const held = row.direct.held, shown = row0.direct?.collectShares ?? 0n, fits = row.direct.collectShares;
+    if (held) throw new Error(held);
+    const n = fits < shown ? fits : shown, whole = n === row.ticket.shares;
+    if (n === 0n || n * 100n < shown * 99n) throw new Error(VALUE_MOVED);
+    const was = directPayout(v0, row.ticket.cls, n, whole, false), is = directPayout(v, row.ticket.cls, n, whole);
+    if (!was || !is) throw new Error(VALUE_MOVED);
+    if (is.paid === 0n) throw new Error(row.closableEmpty ? VALUE_MOVED : "This is worth $0.00 now and cannot be closed yet.");
+    const minOut = atLeast(was.paid);
+    if (is.paid < minOut) throw new Error(VALUE_MOVED);
+    try {
+      const { signature } = await runPlan(d, label, async () => asPlan("earn collect", planCompleteExit(c, { owner: user, ticket: row, minOut: minOut > 0n ? minOut : undefined, maxShares: whole ? undefined : n, ...to })));
+      return await paid(signature);
+    } catch (e) {
+      if (tooLittle(d, e)) throw new Error(VALUE_MOVED);
+      throw inWords(d, "collect", e);
+    }
+  }
   if (row.estimate === 0n && !row.closableEmpty) throw new Error("This is worth $0.00 now and cannot be closed yet.");
   // said before signing too
   if (row.estimate < atLeast(row0.estimate) || (row.closableEmpty && !row0.closableEmpty)) throw new Error(VALUE_MOVED);
@@ -216,7 +253,7 @@ export async function earnCollectFlow(d: AddonFlowDeps, v0: TrancheView, row0: T
     return await paid(signature);
   } catch (e) {
     if (tooLittle(d, e)) throw new Error(VALUE_MOVED);
-    throw e;
+    throw inWords(d, "collect", e);
   }
 }
 export async function earnCloseBatchFlow(d: AddonFlowDeps, v0: TrancheView) {
