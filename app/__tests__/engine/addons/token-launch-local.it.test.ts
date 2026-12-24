@@ -55,12 +55,12 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
       say(`  servers: ${JSON.stringify(lane.state(cfg), (_, v) => (typeof v === "bigint" ? `${v}` : v))}`);
       await sendIt("first trade's approval", () => planEnter({ ...base, key: key.publicKey, amount: 500n * U }));
       expect(t.approvals).toEqual([1]); expect(await t.bal()).toBe(500n * U);
-      /** what the page shows from the fill alone is what the chain then says, to the atom while the mark stands still; and the entry price can be found again from the chain alone */
+      /** what the page shows from the fill alone is what the chain then says, to the atom while price and funding stand still; and the entry price can be found again from the chain alone */
       const sameAsChain = async (v: SeatView, buys: boolean, f: { px: bigint; qty: bigint }) => {
         const t1 = performance.now(), mine = afterFill(ctx, v, buys, f)!, took = performance.now() - t1; expect(mine).not.toBeNull(); noteFill(v, { ...f, buys });
-        const real = await view(), still = real.core!.market.markPrice === v.core!.market.markPrice, a = mine.account, b = real.account;
+        const real = await view(), ks = (x: SeatView) => { const m = x.core!.market; return `${m.markPrice}/${m.kLong}/${m.kShort}`; }, still = ks(real) === ks(v), a = mine.account, b = real.account;
         expect([mine.seat.seq, a.positions[0]?.side, a.positions[0]?.size]).toEqual([real.seat.seq, b.positions[0]?.side, b.positions[0]?.size]);
-        say(`    from the fill in ${took.toFixed(1)} ms: worth ${a.equity} / chain ${b.equity}, free ${a.capital} / ${b.capital}, liquidation ${a.positions[0]?.health?.liqPrice} / ${b.positions[0]?.health?.liqPrice}, mark ${still ? "the same" : "moved"}`);
+        say(`    from the fill in ${took.toFixed(1)} ms: worth ${a.equity} / chain ${b.equity}, free ${a.capital} / ${b.capital}, liquidation ${a.positions[0]?.health?.liqPrice} / ${b.positions[0]?.health?.liqPrice}, ${still ? "price and funding stood still" : "price or funding moved in between"}`);
         if (still) expect([a.equity, a.capital, a.lockedMargin, a.totalMaintenanceMargin, a.positions[0]?.health?.liqPrice]).toEqual([b.equity, b.capital, b.lockedMargin, b.totalMaintenanceMargin, b.positions[0]?.health?.liqPrice]);
         const entry = seatEntry(real); if (b.positions[0]) expect(entry).not.toBeNull();
         __forgetEntriesForTest(); let found = false; const t2 = Date.now(); while (!(found = await lookBack(conn, pool.program, real)) && Date.now() - t2 < 8_000) await later(300); expect(found).toBe(true); expect(seatEntry(real)).toBe(entry); say(`    entry ${entry}, found again on the chain after ${Date.now() - t2} ms`);

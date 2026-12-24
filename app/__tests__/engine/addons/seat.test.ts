@@ -109,7 +109,7 @@ describe("the price a trader is shown", () => {
   });
   it("says before the press when no pair of servers could sign an opening: the program's 30 bps, or the pool's smaller spread", () => {
     // measured on a quiet Token-2022 token: pool 303,210, the last trade with its fee 305,917, the chain's price their middle
-    expect(tooFarApart([303_210n, 303_210n, 303_210n], 304_563n, 100n)).toBe(true); expect(tooFarApart([303_210n, 303_210n], 303_900n, 100n)).toBe(false);
+    expect(tooFarApart([303_210n, 303_210n, 303_210n], 304_563n, 100n)).toBe(false); expect(tooFarApart([303_210n, 303_210n], 306_500n, 100n)).toBe(true); // a quiet token with a 1 % pool fee trades now
     expect(tooFarApart([10_000n, 10_000n, 99n], 10_030n, 100n)).toBe(false); expect(tooFarApart([10_000n, 99n, 99n], 10_000n, 100n)).toBe(true);
     expect(tooFarApart([10_000n, 10_000n], 10_020n, 10n)).toBe(true); expect(tooFarApart([99n], 10_000n, 100n)).toBe(false); expect(tooFarApart([], 10_000n, 100n)).toBe(false);
   });

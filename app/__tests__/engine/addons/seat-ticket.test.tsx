@@ -67,11 +67,11 @@ describe("said before the press, for openings only", () => {
   const stops = (d: SeatDesk, it0 = item()) => { show(d, it0); type("seat-size-input", "50"); const t = screen.queryByTestId("seat-stop")?.textContent ?? null; expect(btn("seat-submit").disabled).toBe(t !== null); cleanup(); __forgetTypedForTest(); return t; };
   const lane = (o: object) => ({ alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U, ...o });
   it("the servers' price too far from the chain's, no limit yet, too small, too large", () => {
-    expect(stops(desk())).toBeNull(); const off = (P * 10_045n) / 10_000n; expect(stops(desk({ lane: lane({ prices: [off, off, off] }) }))).toBe(APART); expect(stops(desk({ lane: lane({ capUsd: 0n }) }))).toBe(NO_CAP);
+    expect(stops(desk())).toBeNull(); const off = (P * 10_145n) / 10_000n; expect(stops(desk({ lane: lane({ prices: [off, off, off] }) }))).toBe(APART); expect(stops(desk({ lane: lane({ capUsd: 0n }) }))).toBe(NO_CAP);
     expect(stops(desk({ lane: lane({ minUsd: 60n * U }) }))).toMatch(/smallest order/); expect(stops(desk({ view: { ...seat(), account: { ...seat().account, equity: 10n * U, capital: 10n * U } } }))).toMatch(/most you can open/);
   });
   it("an order that makes the position smaller goes out in both of the first two cases, marked so that it can only reduce", () => {
-    const off = (P * 10_045n) / 10_000n;
+    const off = (P * 10_145n) / 10_000n;
     for (const l of [lane({ prices: [off, off, off] }), lane({ capUsd: 0n })]) { show(desk({ view: seat({ side: "long", size: 100n * U }), lane: l }), item(), false); type("seat-size-input", "10"); expect(screen.queryByTestId("seat-stop")).toBeNull(); fireEvent.click(btn("seat-submit")); expect(sent.at(-1)!.w).toMatchObject({ buys: false, reduceOnly: true }); cleanup(); __forgetTypedForTest(); }
     expect(sent).toHaveLength(2);
   });

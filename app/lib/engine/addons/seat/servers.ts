@@ -3,7 +3,7 @@
  * decided by the chain (flow.ts reads the seat). No single server can move the price shown, stop an order or call one dead.
  */
 import type { PublicKey } from "@solana/web3.js";
-import { orderMessage, type Order } from "./orders";
+import { ORDER_GAP, orderMessage, type Order } from "./orders";
 import type { TradeKey } from "./keys";
 import { codeText, noText } from "./words";
 
@@ -130,8 +130,8 @@ export function basePrice(prices: readonly bigint[], mark: bigint, buys: boolean
   return buys ? (px > mark ? px : mark) : px < mark ? px : mark;
 }
 
-/** the program's own bound (RiskController gapBps): an opening needs the chain's price within the pool's spread, at most 30 bps, of both signed prices */
-export const GAP_MAX_BPS = 30n;
+/** the program's own bound (RiskController gapBps): an opening needs the chain's price within the pool's spread, at most 1 %, of both signed prices */
+export const GAP_MAX_BPS = ORDER_GAP;
 /** true = no two servers could sign an opening the program takes now. Not a fast market: the chain's price also follows the token's last trade, which carries the pool's fee */
 export function tooFarApart(prices: readonly bigint[], mark: bigint, spreadBps: bigint): boolean {
   if (prices.length < NEED || mark <= 0n) return false;

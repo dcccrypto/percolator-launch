@@ -1,5 +1,5 @@
 import { formatMarkPrice } from "@/lib/format";
-/** What a trader is told when an order against a pool does not fill: the program's codes 1040 to 1053 and the price servers' own (pool-order IFACE v1). */
+/** What a trader is told when an order against a pool does not fill: the program's codes 1040 to 1054 and the price servers' own (pool-order IFACE v1). */
 export const WRONG = "Something is wrong with this order. Nothing happened.";
 const BY_CODE: Record<number, string> = {
   1040: WRONG, 1041: WRONG, 1043: WRONG, 1047: WRONG, 1053: WRONG,
@@ -27,6 +27,7 @@ const BY_WORD: Record<string, string> = {
   form: WRONG, pool: WRONG, seat: WRONG,
   old: "The price servers have just started. Press again.",
   over: BY_CODE[1046], long: WRONG, number: BY_CODE[1045], key: BY_CODE[1044], asked: BY_CODE[1042],
+  far: BY_CODE[1050], worst: BY_CODE[1049],
   busy: "The price servers are busy. Press again in a moment.",
   small: "This order is too small for the price servers. Try a larger size.",
   price: "There is no live price right now. Try again in a moment.",

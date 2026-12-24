@@ -25,7 +25,7 @@ const watch = (page: Page) => page.evaluate(() => {
     const row = document.querySelector('[data-testid="lean-position-row"]'), s = document.querySelector('[data-testid="seat-status"]') as HTMLElement | null;
     const cells = row ? ["lean-position-entry", "lean-position-mark", "lean-position-pnl", "lean-position-liq", "lean-position-health"].map((x) => t(x, row)) : [];
     const box = (document.querySelector('[data-testid="seat-size-input"]') as HTMLInputElement | null)?.value;
-    if (row && t("lean-position-row") !== was && cells.every((c) => c !== "" && !c.startsWith("–")) && t("seat-free") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "") && t("seat-status") !== line) { g.__seen = { at: Date.now(), row: t("lean-position-row"), money: t("seat-free"), line: t("seat-status"), box }; return; }
+    if (row && t("lean-position-row") !== was && cells.every((c) => c !== "" && !c.startsWith("–")) && t("seat-free") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "") && t("seat-status") !== line) { g.__seen = { at: Date.now(), row: t("lean-position-row"), money: t("seat-free"), line: t("seat-status"), box, tx: (s?.querySelector("a") as HTMLAnchorElement | null)?.href ?? "" }; return; }
     requestAnimationFrame(look);
   };
   requestAnimationFrame(look);
@@ -33,8 +33,8 @@ const watch = (page: Page) => page.evaluate(() => {
 
 test("the row is complete when the fill lands", async ({ page, context }) => {
   test.setTimeout(4 * 60_000);
-  const signer = new Signer(Keypair.generate()), conn = new Connection(RPC, "processed"), landed: { at: number; line: string }[] = [], out: Record<string, unknown>[] = [];
-  const sub = conn.onLogs("all", (l) => { const e = l.logs.find((x) => x.startsWith("Program log: 0xaa, ")); if (e && !l.err) landed.push({ at: Date.now(), line: e }); }, "processed");
+  const signer = new Signer(Keypair.generate()), conn = new Connection(RPC, "processed"), landed = new Map<string, number>(), out: Record<string, unknown>[] = [];
+  const sub = conn.onLogs("all", (l) => { const e = l.logs.find((x) => x.startsWith("Program log: 0xaa, ")); if (e && !l.err) landed.set(l.signature, Date.now()); }, "processed");
   // the servers' answers can be held back, or be put in their place
   let mode: "through" | "hold sent" | "hold done" | "refuse" = "through"; const held: (() => void)[] = [];
   await page.routeWebSocket(/:247\d\d\/?$/, (ws: WebSocketRoute) => {
@@ -53,11 +53,11 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
 
   const ready = async (usd: string) => { await id(page, "seat-size-input").fill(usd); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); };
   const timed = async (what: string, press: () => Promise<void>) => {
-    const n = landed.length; await watch(page); const t = Date.now(); await press();
+    await watch(page); const t = Date.now(); await press();
     await expect.poll(() => page.evaluate(() => !!(window as unknown as { __seen: unknown }).__seen), { timeout: 45_000, intervals: [50] }).toBe(true);
-    const s = (await page.evaluate(() => (window as unknown as { __seen: { at: number; row: string; money: string; line: string; box: string } }).__seen));
-    await expect.poll(() => landed.length, { timeout: 10_000 }).toBeGreaterThan(n);
-    const r = { what, pressToRowMs: s.at - t, landingToRowMs: s.at - landed[n]!.at, ...s }; out.push(r); console.log(`OK   ${what}: press to row ${r.pressToRowMs} ms, landing to row ${r.landingToRowMs} ms | ${s.line} | ${s.row} | free ${s.money} | box "${s.box}"`);
+    const s = (await page.evaluate(() => (window as unknown as { __seen: { at: number; row: string; money: string; line: string; box: string; tx: string } }).__seen)), sig = /tx\/(\w+)/.exec(s.tx)?.[1] ?? "";
+    await expect.poll(() => landed.has(sig), { timeout: 10_000 }).toBe(true); // this very order: others may trade at the same time
+    const r = { what, pressToRowMs: s.at - t, landingToRowMs: s.at - landed.get(sig)!, ...s }; out.push(r); console.log(`OK   ${what}: press to row ${r.pressToRowMs} ms, landing to row ${r.landingToRowMs} ms | ${s.line} | ${s.row} | free ${s.money} | box "${s.box}"`);
     expect(s.box).toBe(""); expect(r.landingToRowMs, "from landing to a complete row").toBeLessThan(300); return r;
   };
     await id(page, "seat-money").fill("500"); await ready("100");
