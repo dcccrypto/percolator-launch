@@ -1,13 +1,14 @@
 // @vitest-environment node
 /** Launcher add-on unit tests (no validator): plan shape, transaction size, client-side validation, fee split. */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { MARKET_SIZE, companions } from "@percolator/lean";
-import { buildLaunchPlans, newLaunchSession, validateLaunch, feeSplit, gateRefusal, feedIndexes, DEFAULT_LAUNCH, LAUNCH_STEPS, type LaunchEnv, type LaunchInputs, type GateEnv } from "@/lib/engine/addons/launcher/plans";
+import { buildLaunchPlans, newLaunchSession, validateLaunch, feeSplit, feedIndexes, DEFAULT_LAUNCH, LAUNCH_STEPS, INVITE_REFUSAL, type LaunchEnv, type LaunchInputs } from "@/lib/engine/addons/launcher/plans";
 import { launchEnv } from "@/lib/engine/addons/launcher/plans";
+import { launchMarketFlow } from "@/lib/engine/addons/launcher/flows";
 import { memoryLaunchStore, saveLaunch, loadLaunches, clearLaunch, reconcileLaunch } from "@/lib/engine/addons/launcher/store";
 
-const { launcher: L, feedRelay: F, betaGate: G } = companions;
+const { launcher: L, feedRelay: F } = companions;
 const RELAY_CFG_SIZE = F.RELAY_CFG_SIZE, MARKET_RECORD_SIZE = L.MARKET_RECORD_SIZE;
 
 const k = () => Keypair.generate().publicKey;
@@ -19,7 +20,7 @@ const registryData = (() => { const b = Buffer.alloc(L.FEED_REGISTRY_SIZE); b.wr
 const rootData = (() => { const b = Buffer.alloc(F.ROOT_SIZE); b.writeUInt32LE(0x54525246, 0); b.writeBigUInt64LE(2n, 8); k().toBuffer().copy(b, 192); feedKey.toBuffer().copy(b, 192 + 176); return b; })();
 const relayProg = k();
 const cfg = { protocolBps: 2000n, bufferBps: 1200n, minTradeFeeBps: 5n, bufCooldown: 0n, bufDelay: 300n, protocolOwner: k() } as LaunchEnv["cfg"];
-const env: LaunchEnv = { launcher: k(), cfgKey: k(), cfg, percolator: k(), dex: k(), quoteMint: k(), insuranceModule: k(), feedRelay: relayProg, registry: k(), registryData, relayRoot: k(), relayRootData: rootData, gate: null, rent: { record: 1, market: 2, relay: 4 } };
+const env: LaunchEnv = { launcher: k(), cfgKey: k(), cfg, percolator: k(), dex: k(), quoteMint: k(), insuranceModule: k(), feedRelay: relayProg, registry: k(), registryData, relayRoot: k(), relayRootData: rootData, rent: { record: 1, market: 2, relay: 4 } };
 
 const size = (p: { instructions: import("@solana/web3.js").TransactionInstruction[]; signers: unknown[] }) =>
   new Transaction({ feePayer: creator, recentBlockhash: PublicKey.default.toBase58() }).add(...p.instructions).serialize({ requireAllSignatures: false, verifySignatures: false }).length + 64 * (p.signers.length + 1);
@@ -57,7 +58,7 @@ describe("launch plans (the price feed is always the relay, FeedRelay v3)", () =
     expect(ci[0]).toEqual({ space: MARKET_RECORD_SIZE, owner: env.launcher });
     expect(MARKET_RECORD_SIZE).toBe(272);
     expect(ci[1]).toEqual({ space: MARKET_SIZE, owner: env.percolator });
-    expect(launch.instructions[2].keys).toHaveLength(9); // no gate: no gate accounts
+    expect(launch.instructions[2].keys).toHaveLength(9); // no gate accounts
   });
   it("a feed the launcher registry does not know is refused before any wallet prompt", () => {
     expect(() => buildLaunchPlans(newLaunchSession({ ...inputs, feed: { ...inputs.feed, feed: k() } }, creator), env)).toThrow(/not registered with the launcher/);
@@ -68,32 +69,15 @@ describe("launch plans (the price feed is always the relay, FeedRelay v3)", () =
   });
 });
 
-describe("BetaGate", () => {
-  const gcfg = { version: 1, open: 0, authority: k(), launcher: k(), percolator: k(), permitsGranted: 1n,
-    caps: { maxOiCap: 50_000_000_000n, minImBps: 500n, maxMoveBpsCap: 100n, maxStalenessCap: 1500n, maxMarketsPerCreator: 2n, maxTradeFeeBps: 100n } };
-  const permit = { bump: 1, revoked: 0, cfg: k(), creator, marketsLaunched: 0n, grantSlot: 1n, lastLaunchSlot: 0n };
-  const gate = (o: Partial<GateEnv> = {}): GateEnv => ({ prog: k(), cfg: k(), permit: k(), gateCfg: gcfg, permitData: permit, ...o });
-  it("no gate: nothing to check; a gate without a permit, with a revoked one, or over its caps says why", () => {
-    expect(gateRefusal(null)).toBeNull();
-    expect(gateRefusal(gate())).toBeNull();
-    expect(gateRefusal(gate({ permitData: null }))).toMatch(/no permit/);
-    expect(gateRefusal(gate({ permitData: { ...permit, revoked: 1 } }))).toMatch(/revoked/);
-    expect(gateRefusal(gate({ permitData: { ...permit, marketsLaunched: 2n } }))).toMatch(/per creator/);
-    expect(gateRefusal(gate({ prog: null }))).toMatch(/does not name the BetaGate program/);
-    expect(gateRefusal(gate(), { maxOi: 60_000_000_000n })).toMatch(/open interest/);
-    expect(gateRefusal(gate(), { imBps: 400n })).toMatch(/initial margin/);
-    expect(validateLaunch(inputs, cfg, gate({ permitData: null }))[0]).toMatch(/no permit/);
-  });
-  it("with a gate pinned, LaunchMarket carries the 3 gate accounts (gate program, gate cfg, permit W); without a permit nothing is built", () => {
-    const g = gate();
-    const [launch] = buildLaunchPlans(newLaunchSession(inputs, creator), { ...env, gate: g });
-    const keys = launch.instructions[2].keys;
-    expect(keys).toHaveLength(12);
-    expect(keys[9].pubkey.equals(g.prog!)).toBe(true);
-    expect(keys[10].pubkey.equals(g.cfg)).toBe(true);
-    expect(keys[11].pubkey.equals(g.permit!) && keys[11].isWritable).toBe(true);
-    expect(() => buildLaunchPlans(newLaunchSession(inputs, creator), { ...env, gate: gate({ permitData: null }) })).toThrow(/no permit/);
-    expect(G.derivePermit(k(), k(), creator)[0]).toBeInstanceOf(PublicKey); // the client's PDA the hook reads the permit from
+describe("a launcher cfg that asks for an invitation", () => {
+  it("is refused with a plain line before anything is signed", async () => {
+    const program = k(), sender = vi.fn(), signTransaction = vi.fn();
+    // a LauncherCfg account: magic, the gate's cfg at 344, a feed registry at 472
+    const data = Buffer.alloc(L.LAUNCHER_CFG_SIZE); data.writeUInt32LE(0x46434c50, 0); k().toBuffer().copy(data, 344); k().toBuffer().copy(data, 472);
+    const ctx = { conn: { getAccountInfo: async () => ({ owner: program, data }) }, dep: { launcher: { program, cfg: k() } }, lean: {} } as never;
+    await expect(launchEnv(ctx)).rejects.toThrow(INVITE_REFUSAL);
+    await expect(launchMarketFlow({ ctx, wallet: { publicKey: creator, signTransaction } as never, sender: sender as never }, inputs, undefined, memoryLaunchStore())).rejects.toThrow(INVITE_REFUSAL);
+    expect(sender).not.toHaveBeenCalled(); expect(signTransaction).not.toHaveBeenCalled();
   });
 });
 

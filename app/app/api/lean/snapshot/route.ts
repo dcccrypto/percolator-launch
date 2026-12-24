@@ -1,6 +1,6 @@
 /**
  * GET /api/lean/snapshot -> the Lean app's first reads, recorded (lib/engine/snapshot.ts). Lean builds only.
- * Public. `?page=create|earn` adds what those pages read; anything else is the market list. The CDN keeps an answer for 10 s and serves a stale one for 20 s more while a
+ * Public. `?page=create` adds what that page reads; anything else is the market list. The CDN keeps an answer for 10 s and serves a stale one for 20 s more while a
  * new one is built, so any number of visitors cost about one set of RPC calls per 10 s and page. One build at a time per instance. A read the RPC refuses is asked again for a while; when
  * the build fails or is late, the last good file is served while a page still accepts it, then 503 (never cached; the page falls back to its own reads).
  */

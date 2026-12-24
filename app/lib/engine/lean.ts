@@ -7,8 +7,8 @@
 import { Keypair, PublicKey, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import {
-  LeanClient, IX, legCloseCapU64, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
-  type LeanProgramKind, type LeanDeployment, type Market, type Portfolio,
+  LeanClient, deploymentFromManifest, legCloseCapU64, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
+  type LeanProgramKind, type LeanDeployment, type LeanPrograms, type Market, type Portfolio,
 } from "@percolator/lean";
 import { sharedRead } from "./poll";
 import { makeUsdcAccount } from "./usdc-account";
@@ -17,7 +17,7 @@ import { portfolioHealth, type HealthInput } from "./leg-health";
 import {
   EngineUnsupportedError,
   type CloseArgs, type EngineAccount, type EngineAdapter, type EngineCapabilities, type EngineInfo, type EngineMarket,
-  type EnginePlan, type EnginePosition, type OpenArgs,
+  type EnginePlan, type EnginePosition,
 } from "./types";
 
 /** transaction logs carried by a thrown error (web3.js SendTransactionError, or an Error whose `cause` chain holds one) */
@@ -29,16 +29,23 @@ export function logsOf(e: unknown): string[] | null {
   return null;
 }
 
-/** one row per market of a TradeWithMatcher (Core op 23): [onlyReduce, buy, qty u64, limit u64], after the op byte */
-const ROW = 18;
-/** the limit price a built TradeWithMatcher carries in its one row with a quantity; undefined when the last instruction is not one */
-export function tradeLimitOf(ixs: TransactionInstruction[]): bigint | undefined {
-  const d = ixs.at(-1)?.data;
-  if (!d || d[0] !== IX.TradeWithMatcher) return undefined;
-  // DataView, not Buffer.readBigUInt64LE: the browser Buffer polyfill has no BigInt reads (see browser-buffer-bigint-guard)
-  const v = new DataView(d.buffer, d.byteOffset, d.byteLength);
-  for (let o = 1; o + ROW <= d.length; o += ROW) if (v.getBigUint64(o + 2, true) > 0n) return v.getBigUint64(o + 10, true);
-  return undefined;
+type Unused = "rewardModule" | "propAmm";
+/** the deployment as this app needs it: the programs it does not offer may be absent from the manifest */
+export type AppDeployment = Omit<LeanDeployment, "programs"> & { programs: Omit<LeanPrograms, Unused> & Partial<Pick<LeanPrograms, Unused>> };
+
+/** `deploymentFromManifest` of the SDK, for a manifest with or without prop_amm / reward_module (the vendored parser still asks for them) */
+export function leanDeploymentOf(manifest: unknown): AppDeployment {
+  const m = (manifest ?? {}) as Record<string, any>, none = PublicKey.default.toBase58();
+  const stack = typeof m.schema === "string" && m.schema.startsWith("percolator-lean-stack/");
+  const p = stack ? m.programs ?? {} : m;
+  const noReward = p[stack ? "reward_module" : "rewardModule"] == null, noMatcher = p.propAmm == null && (!stack || (p.propamm == null && p.prop_amm == null));
+  const fill: Record<string, unknown> = {};
+  if (noReward) fill[stack ? "reward_module" : "rewardModule"] = stack ? { id: none } : none;
+  if (noMatcher) fill[stack ? "propamm" : "propAmm"] = stack ? { id: none } : none;
+  const d: AppDeployment = deploymentFromManifest(!noReward && !noMatcher ? manifest : stack ? { ...m, programs: { ...p, ...fill } } : { ...m, ...fill });
+  if (noReward) delete d.programs.rewardModule;
+  if (noMatcher) delete d.programs.propAmm;
+  return d;
 }
 
 /** Core / adapter refusals a re-plan + re-send resolves: 126 oracleSameSlot, 106 oracleStale, 122 stalePortfolioLeg (a price came in between). */
@@ -73,8 +80,8 @@ export class LeanAdapter implements EngineAdapter {
   readonly client: LeanClient;
   private infoCache: EngineInfo | null = null;
 
-  constructor(readonly conn: Connection, readonly deployment: LeanDeployment, private readonly hints: AccountHints = browserHints()) {
-    this.client = new LeanClient(conn, deployment);
+  constructor(readonly conn: Connection, readonly deployment: AppDeployment, private readonly hints: AccountHints = browserHints()) {
+    this.client = new LeanClient(conn, deployment as LeanDeployment); // the client reads the optional ids only to trade against the matcher
   }
   private hintKey(owner: PublicKey) { return `percolator:lean:account:${this.deployment.dex.toBase58()}:${owner.toBase58()}`; }
   rememberAccount(owner: PublicKey, address: PublicKey): void { this.hints.set(this.hintKey(owner), address.toBase58()); }
@@ -90,7 +97,7 @@ export class LeanAdapter implements EngineAdapter {
     const mint = await getMint(this.conn, this.deployment.quoteMint, "confirmed");
     this.infoCache = {
       kind: "lean", quoteMint: this.deployment.quoteMint, quoteDecimals: mint.decimals, cluster: this.deployment.cluster,
-      programs: { ...this.deployment.programs },
+      programs: (({ percolator, oracleAdapter, insuranceModule }) => ({ percolator, oracleAdapter, insuranceModule }))(this.deployment.programs),
     };
     return this.infoCache;
   }
@@ -121,7 +128,7 @@ export class LeanAdapter implements EngineAdapter {
         marketId: label, symbol: label, side: long ? "long" : "short", size: legEffQty(m, l), rawSize: l.rawBasis,
         closeSize: legCloseCapU64(l.rawBasis, long ? m.oiLong : m.oiShort, long ? m.rawBasisLong : m.rawBasisShort),
         notional: legNotional(m, l), unsettledPnl: pnl, bookedPnl: l.posPnl, pnl: pnl + l.posPnl, maintenanceMargin: l.cachedMm, marketAddress: key,
-        health: health?.out.legs.find((h) => h.market === key), ...(sym ? {} : { foreign: true }),
+        health: health?.out.legs.find((h) => h.market === key), ...(sym ? {} : { foreign: true }), ...(this.deployment.programs.propAmm ? {} : { noMatcher: true }),
       });
     }
     const pnl = positions.reduce((s, x) => s + x.pnl, 0n) + bookedFlat;
@@ -167,7 +174,7 @@ export class LeanAdapter implements EngineAdapter {
   private async planClient(account: PublicKey, marketId?: string): Promise<LeanClient> {
     const d = this.deployment, ref = marketId ? d.markets[marketId] : undefined, maker = ref ? ref.maker ?? d.maker : null;
     const keys = [d.dex, account, ...(maker ? [maker.portfolio, maker.ctx] : []), ...Object.values(d.markets).map((m) => m.market)];
-    return new LeanClient(await prefetchedConnection(this.conn, keys), d);
+    return new LeanClient(await prefetchedConnection(this.conn, keys), d as LeanDeployment);
   }
   async planCreateAccount({ owner }: { owner: PublicKey }): Promise<EnginePlan> {
     const kp = Keypair.generate();
@@ -179,11 +186,8 @@ export class LeanAdapter implements EngineAdapter {
   async planWithdraw(a: { owner: PublicKey; account: PublicKey; destToken: PublicKey; amount?: bigint }): Promise<EnginePlan> {
     return { label: "withdraw", instructions: [...makeUsdcAccount(a.owner, a.destToken, this.deployment.quoteMint), ...await (await this.planClient(a.account)).withdraw({ portfolio: a.account, owner: a.owner, destToken: a.destToken, amount: a.amount })], signers: [] };
   }
-  async planOpen(a: OpenArgs): Promise<EnginePlan> {
-    const instructions = await (await this.planClient(a.account, a.marketId)).openPosition({ portfolio: a.account, taker: a.owner, symbol: a.marketId, side: a.side, qty: a.size, limitPrice: a.limitPrice, maxSlippageBps: a.maxSlippageBps });
-    return { label: `open ${a.side} ${a.marketId}`, signers: [], instructions, limitPrice: tradeLimitOf(instructions) };
-  }
   async planClose(a: CloseArgs): Promise<EnginePlan> {
+    if (!this.deployment.programs.propAmm) throw new EngineUnsupportedError("lean", "close", "this deployment has no matcher");
     return {
       label: `close ${a.marketId}`, signers: [],
       instructions: await (await this.planClient(a.account, a.marketId)).closePosition({ portfolio: a.account, taker: a.owner, symbol: a.marketId, qty: a.size, maxSlippageBps: a.maxSlippageBps }),
@@ -202,8 +206,8 @@ export class LeanAdapter implements EngineAdapter {
   explainError(e: unknown): string {
     const p = this.deployment.programs;
     const kinds: Record<string, LeanProgramKind> = {
-      [p.percolator.toBase58()]: "core", [p.oracleAdapter.toBase58()]: "adapter", [p.rewardModule.toBase58()]: "reward",
-      [p.insuranceModule.toBase58()]: "insurance", [p.propAmm.toBase58()]: "matcher",
+      [p.percolator.toBase58()]: "core", [p.oracleAdapter.toBase58()]: "adapter", [p.insuranceModule.toBase58()]: "insurance",
+      ...(p.rewardModule ? { [p.rewardModule.toBase58()]: "reward" as const } : {}), ...(p.propAmm ? { [p.propAmm.toBase58()]: "matcher" as const } : {}),
     };
     return explainLeanError(kinds, logsOf(e), e).line;
   }

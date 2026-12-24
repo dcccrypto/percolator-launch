@@ -65,10 +65,11 @@ export const HALTED_LINE = "This market's price feed is halted, so new positions
  * effect (a user market whose mark is far from its feed: user-price.ts), said in its own words.
  */
 export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, qty: bigint | null | undefined, walletUnknown = false, closeOn = false, halted = false, openBlock: string | null = null, unit = ""): TradeGate {
-  if (!qty || qty <= 0n) return { quote: null, block: null }; // the size box says what is wrong; the buttons are off anyway
   if (walletUnknown) return { quote: null, block: NO_POSITION_READ_LINE };
   if (!input) return { quote: null, block: noPricesLine(closeOn) };
   const held = input.taker?.signed ?? 0n;
+  // no size yet: what stops every size on this side is said before anybody types one; the rest is for the size box to say (the button is off anyway)
+  if (!qty || qty <= 0n) return { quote: null, block: opensPosition(held, buys, 1n) ? openBlock ?? (halted ? HALTED_LINE : null) : null };
   if (openBlock && opensPosition(held, buys, qty)) return { quote: null, block: openBlock };
   if (halted && opensPosition(held, buys, qty)) return { quote: null, block: HALTED_LINE };
   const q = quoteFor(input, buys, qty);
@@ -99,20 +100,3 @@ export function equityForOpening(equity: bigint, settled: bigint | null, otherMa
 }
 
 const BIG_EQUITY = 10n ** 30n;
-/** the size box's fallback when the market's room is not known (POS_SCALE text) */
-export const FALLBACK_ORDER_SIZE = "0.01";
-/**
- * The size the order box starts with: about 10 % of the most a flat wallet could open on the tighter side right now, rounded down to 2 significant
- * digits (so it does not jitter with every poll). Unknown or full room: a small fixed size.
- */
-export function defaultOrderSize(input: LimitsInput | null | undefined): string {
-  if (!input) return FALLBACK_ORDER_SIZE;
-  let max: bigint;
-  try { max = maxOrderQty(input, { buys: true, equity: BIG_EQUITY }); const s = maxOrderQty(input, { buys: false, equity: BIG_EQUITY }); if (s < max) max = s; } catch { return FALLBACK_ORDER_SIZE; }
-  if (max <= 0n) return FALLBACK_ORDER_SIZE;
-  let t = max / 10n;
-  if (t === 0n) t = max;
-  const digits = t.toString().length;
-  if (digits > 2) { const unit = 10n ** BigInt(digits - 2); t = (t / unit) * unit; }
-  return formatUnits(t, 6, 6);
-}

@@ -6,8 +6,8 @@ import useSWR from "swr";
 import { leanDeploymentUrl } from "@/lib/engine/config";
 import { useLeanApp } from "../LeanAppProvider";
 
-/** the v2.2 release set: 6 core programs + 6 companions; retired / superseded ids in the manifest (risk_controller_legacy, _v8c) are not listed */
-const RELEASE_SET = ["percolator", "oracle_adapter", "reward_module", "insurance_module", "oracle_amm_matcher", "percolator_vault", "launcher", "feed_relay", "risk_controller", "position_custody", "earn_tranche", "buffer_tranche"];
+/** the programs this launch uses; other ids in the manifest (risk_controller_legacy, _v8c) are not listed */
+const RELEASE_SET = ["percolator", "oracle_adapter", "insurance_module", "percolator_vault", "launcher", "feed_relay", "risk_controller"];
 import { DeploymentGate, PageShell, Panel, explorerAddr, mono, tdCls, thCls } from "../ui";
 
 const ENDPOINTS: { path: string; what: string }[] = [
@@ -19,7 +19,7 @@ const ENDPOINTS: { path: string; what: string }[] = [
 export default function LeanDevelopers() {
   const app = useLeanApp();
   const base = indexerUrl();
-  // the full program list lives in the public deployment manifest; the adapter's info only carries the core six
+  // the full program list lives in the public deployment manifest; the adapter's info only carries the core ones
   const man = useSWR(leanDeploymentUrl() ?? null, async (u: string) => ((await (await fetch(u)).json()) as { programs?: Record<string, { id?: string }> }).programs ?? {}, { revalidateOnFocus: false });
   const fromManifest = Object.entries(man.data ?? {}).filter(([n, p]) => RELEASE_SET.includes(n) && typeof p.id === "string").map(([n, p]) => [n, p.id!] as const);
   const programs = (fromManifest.length ? fromManifest : Object.entries(app.info?.programs ?? {}).map(([n, k]) => [n, k.toBase58()] as const)).sort(([a], [b]) => RELEASE_SET.indexOf(a) - RELEASE_SET.indexOf(b));

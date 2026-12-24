@@ -5,13 +5,20 @@ import { render, screen, cleanup, renderHook, waitFor } from "@testing-library/r
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 
-vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
+vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../helpers/trade-page")).provider());
+vi.mock("@/hooks/useWalletCompat", async () => (await import("../helpers/trade-page")).walletCompat());
+vi.mock("@/components/lean/app/trade/LeanChart", async () => (await import("../helpers/trade-page")).chart());
+vi.mock("@/hooks/lean/useIndexStats", async (orig) => (await import("../helpers/trade-page")).indexStats(orig));
+vi.mock("next/navigation", async () => (await import("../helpers/trade-page")).navigation());
+vi.mock("@/components/lean/app/shared", async (orig) => (await import("../helpers/trade-page")).shared(orig));
 vi.mock("@/lib/engine/addons/launcher/plans", async (orig) => {
   const m = await orig<typeof import("@/lib/engine/addons/launcher/plans")>();
   return { ...m, launchEnv: async () => ({ launcher: (globalThis as never as { __L: PublicKey }).__L, cfgKey: (globalThis as never as { __C: PublicKey }).__C }), buildLaunchPlans: () => [{ label: "create", instructions: [], signers: [] }, { label: "x", instructions: [], signers: [] }] };
 });
 
-import { MarketLimitsList } from "@/components/lean/addons/MarketLimitsPanel";
+import LeanTrade from "@/components/lean/app/pages/LeanTrade";
+import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
+import { renderTrade, byId, side, typeSize, someone } from "../helpers/trade-page";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { limitsView, type LimitsInput } from "@/lib/engine/addons/views/limits";
 import { quoteFor, tradeGate, opensPosition, STRESS_EQUITY_PCT, LIMIT_TOLERANCE_BPS, NO_PRICES_LINE, NO_PRICES_LINE_CLOSE_ON, NO_POSITION_READ_LINE } from "@/lib/engine/addons/views/quote";
@@ -29,12 +36,12 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); __forgetTypedForTest(); });
 const U = 1_000_000n;
 const k = () => Keypair.generate().publicKey;
 const rcBuf = (P: { percolator: PublicKey; dex: PublicKey; market: PublicKey; lp: PublicKey }) => rcCfgBytes({ percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp });
 
-describe("N1: the panel's own cfg path checks owner == RiskController program", () => {
+describe("N1: the own cfg path checks owner == RiskController program", () => {
   const P = { percolator: k(), dex: k(), market: k(), lp: k(), rc: k() }, good = k(), fake = k(), b = rcBuf(P);
   it("riskCfgs drops a listed account owned by another program and returns the real owner for the rest (cache seed)", async () => {
     const owners = new Map([[good.toBase58(), P.rc], [fake.toBase58(), k()]]);
@@ -80,17 +87,16 @@ describe("N2 / N3 / N7: Buy / Sell and the limit", () => {
     address: new PublicKey("11111111111111111111111111111112"), label: "Test", markPrice: 100n * U, funding: fundingView(null as unknown as RelayCfg, fm, 1040n), relayCfg: null,
     limits: limitsView(fixtureLimits), limitsInput: fixtureLimits, riskCfg: k(), position: null, nowSlot: 300n, ...o,
   });
-  const noop = async () => {};
-  const data = (items: MarketItem[]) => ({ items, error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade: noop, closePosition: noop });
-  it("the panel: limits read failed / wallet position unknown = Buy and Sell off with the line; Close stays available", () => {
-    render(<MarketLimitsList connected data={data([item({ limitsInput: null, limits: null, position: { side: "long", notional: 1n } })])} />);
-    expect(screen.getByTestId("trade-buy-111111")).toBeDisabled(); expect(screen.getByTestId("trade-sell-111111")).toBeDisabled();
-    expect(screen.getByTestId("trade-no-quote-111111").textContent).toBe(NO_PRICES_LINE_CLOSE_ON); // position known: Close is on and the line says so
-    expect(screen.getByTestId("trade-close-111111")).toBeEnabled();
-    cleanup();
-    render(<MarketLimitsList connected data={data([item({ walletUnknown: true })])} />);
-    expect(screen.getByTestId("trade-buy-111111")).toBeDisabled();
-    expect(screen.getByTestId("trade-no-quote-111111").textContent).toBe(NO_POSITION_READ_LINE);
+  it("the ticket: limits read failed / wallet position unknown = Long and Short off with the line; Close stays available", async () => {
+    await renderTrade(item({ limitsInput: null, limits: null, position: { side: "long", notional: 1n } }), { wallet: someone(), LeanTrade });
+    for (const buys of [true, false]) { side(buys); typeSize("1"); expect(byId("lean-open-submit")).toBeDisabled(); }
+    expect(byId("lean-ticket-block").textContent).toBe(NO_PRICES_LINE_CLOSE_ON); // position known: Close is on and the line says so
+    expect(byId("lean-close-position")).toBeEnabled();
+    cleanup(); __forgetTypedForTest();
+    await renderTrade(item({ walletUnknown: true }), { wallet: someone(), LeanTrade });
+    typeSize("1");
+    expect(byId("lean-open-submit")).toBeDisabled();
+    expect(byId("lean-ticket-block").textContent).toBe(NO_POSITION_READ_LINE);
   });
 });
 
@@ -134,15 +140,15 @@ describe("N4 / N5 / N6 are covered in flows.test.ts and below", () => {
     (lean as unknown as { deployment: unknown }).deployment = { markets: {} };
     let calls = 0;
     (lean as unknown as { info: () => Promise<unknown> }).info = async () => { if (++calls === 1) throw new Error("fetch failed"); return { quoteDecimals: 6 }; };
-    const manifest = { custody: { program: k().toBase58() } };
+    const manifest = { risk: { program: k().toBase58() } };
     await expect(createAddonsContext({} as never, lean, manifest)).rejects.toThrow(/still loading/);
     calls = 0;
     const { result } = renderHook(() => useAddons(lean, {} as never, manifest, 10));
-    await waitFor(() => expect(result.current.caps?.custody).toBe(true), { timeout: 2000 });
+    await waitFor(() => expect(result.current.caps?.leverageLimits).toBe(true), { timeout: 2000 });
     expect(result.current.error).toBeNull();
     expect(calls).toBeGreaterThanOrEqual(2);
     (lean as unknown as { info: () => Promise<unknown> }).info = async () => ({ quoteDecimals: 9 });
-    const r9 = renderHook(() => useAddons(lean, {} as never, { custody: { program: k().toBase58() } }, 10));
+    const r9 = renderHook(() => useAddons(lean, {} as never, { risk: { program: k().toBase58() } }, 10));
     await waitFor(() => expect(r9.result.current.error).toMatch(/6 decimals/));
   });
 });

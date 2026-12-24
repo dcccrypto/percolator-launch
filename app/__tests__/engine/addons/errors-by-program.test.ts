@@ -4,53 +4,49 @@ import { addonErrorName, addonErrorNameFor, failingProgramOf, addonForProgram, r
 import type { AddonDeployment } from "@/lib/engine/addons/deployment";
 
 const k = (n: number) => new PublicKey(new Uint8Array(32).fill(n));
-/** shaped like the head companion clients: FeedRelay and PositionCustody both use 980/981 */
+/** synthetic tables shaped like the head companion clients, with one band claimed twice (FeedRelay and RiskController here) */
 const BANDS = {
   launcher: { ranges: [[900, 919], [1090, 1099], [1130, 1135]] as [number, number][], names: { notAuthorized: 919, late: 1095, late2: 1131 } },
   relay: { ranges: [[960, 979], [980, 981]] as [number, number][], names: { progMismatch: 960, notUpgradeAuth: 980, notPinnable: 981 } },
-  custody: { ranges: [[980, 999]] as [number, number][], names: { progMismatch: 980, dexMismatch: 981, notHolder: 982 } },
-  btranche: { ranges: [[1060, 1090]] as [number, number][], names: { juniorBelowMin: 1085 } },
-  risk: { ranges: [[1020, 1039]] as [number, number][], names: { oiLock: 1029 } },
+  risk: { ranges: [[980, 999], [1020, 1039]] as [number, number][], names: { bandA: 980, bandB: 981, bandC: 982, oiLock: 1029 } },
 };
-const dep: AddonDeployment = { feedRelay: k(1), custody: { program: k(2) }, launcher: { program: k(3), cfg: k(4) }, bufferTranche: { program: k(5) }, risk: { program: k(7) } };
+const dep: AddonDeployment = { feedRelay: k(1), launcher: { program: k(3), cfg: k(4) }, risk: { program: k(7) } };
 
 describe("addon error decoder keyed by program", () => {
-  it("980/981 differ for relay and custody", () => {
+  it("980/981 differ for two programs that claim them", () => {
     expect(resolveAddonError(BANDS, 980, "relay")).toBe("relay.notUpgradeAuth (980)");
-    expect(resolveAddonError(BANDS, 980, "custody")).toBe("custody.progMismatch (980)");
+    expect(resolveAddonError(BANDS, 980, "risk")).toBe("risk.bandA (980)");
     expect(resolveAddonError(BANDS, 981, "relay")).toBe("relay.notPinnable (981)");
-    expect(resolveAddonError(BANDS, 981, "custody")).toBe("custody.dexMismatch (981)");
+    expect(resolveAddonError(BANDS, 981, "risk")).toBe("risk.bandB (981)");
   });
   it("without a program a shared code is explicitly ambiguous", () => {
-    expect(resolveAddonError(BANDS, 980)).toBe("ambiguous: relay.notUpgradeAuth | custody.progMismatch (980)");
+    expect(resolveAddonError(BANDS, 980)).toBe("ambiguous: relay.notUpgradeAuth | risk.bandA (980)");
   });
   it("single-owner codes and non-contiguous ranges resolve; unknown is null", () => {
-    expect(resolveAddonError(BANDS, 982)).toBe("custody.notHolder (982)");
+    expect(resolveAddonError(BANDS, 982)).toBe("risk.bandC (982)");
     expect(resolveAddonError(BANDS, 1095)).toBe("launcher.late (1095)");
     expect(resolveAddonError(BANDS, 1131)).toBe("launcher.late2 (1131)");
-    expect(resolveAddonError(BANDS, 1085)).toBe("btranche.juniorBelowMin (1085)");
-    expect(resolveAddonError(BANDS, 1085, "relay")).toBeNull();
+    expect(resolveAddonError(BANDS, 1029)).toBe("risk.oiLock (1029)");
+    expect(resolveAddonError(BANDS, 1029, "relay")).toBeNull();
     expect(resolveAddonError(BANDS, 104)).toBeNull();
     expect(resolveAddonError(BANDS, 1116)).toBeNull();
   });
-  it("shipped addonErrorName: program id given picks the program's own table; none stays ambiguous; old calls keep working", () => {
-    expect(addonErrorName(980, k(2).toBase58(), dep)).toBe("custody.progMismatch (980)");
-    expect(addonErrorName(980, k(1).toBase58(), dep)).toMatch(/^relay\./);
-    expect(addonErrorName(980)).toMatch(/^ambiguous: /);
-    expect(addonErrorName(982)).toBe("custody.notHolder (982)");
-    expect(addonErrorName(1085)).toBe("btranche.juniorBelowMin (1085)");
-    expect(addonErrorName(1077, k(5).toBase58(), dep)).toBe("btranche.dustExit (1077)");
+  it("shipped addonErrorName: program id given picks the program's own table; codes of programs the app does not use are not named", () => {
+    expect(addonErrorName(980, k(1).toBase58(), dep)).toBe("relay.notUpgradeAuth (980)");
+    expect(addonErrorName(980)).toBe("relay.notUpgradeAuth (980)");
+    expect(addonErrorName(982)).toBeNull();
+    expect(addonErrorName(1085)).toBeNull();
     expect(addonErrorName(1095)).toMatch(/^launcher\./);
     expect(addonErrorName(104)).toBeNull();
   });
   it("program id from the tx error logs", () => {
     const logs = [`Program ${k(1).toBase58()} invoke [1]`, `Program ${k(1).toBase58()} failed: custom program error: 0x3d4`];
     expect(failingProgramOf({ logs })).toBe(k(1).toBase58());
-    expect(addonForProgram(dep, k(5).toBase58())).toBe("btranche");
+    expect(addonForProgram(dep, k(7).toBase58())).toBe("risk");
     expect(addonForProgram(dep, k(9).toBase58())).toBeNull();
     expect(addonErrorNameFor({ logs, message: "failed" }, dep)).toMatch(/^relay\./);
-    expect(addonErrorNameFor({ logs: [`Program ${k(2).toBase58()} failed: custom program error: 0x3d4`] }, dep)).toBe("custody.progMismatch (980)");
-    expect(addonErrorNameFor(new Error("custom program error: 0x3d4"), dep)).toMatch(/^ambiguous: /);
+    expect(addonErrorNameFor({ logs: [`Program ${k(3).toBase58()} failed: custom program error: 0x384`] }, dep)).toMatch(/^launcher\./);
+    expect(addonErrorNameFor(new Error("custom program error: 0x3d4"), dep)).toBe("relay.notUpgradeAuth (980)");
     expect(addonErrorNameFor(new Error("boom"), dep)).toBeNull();
   });
 });
@@ -69,13 +65,10 @@ describe("a refusal line names the companion program, not its truncated id", () 
 
 
 describe("the shipped (re-vendored) name tables", () => {
-  it("relay+980 -> notUpgradeAuth, relay+981 -> notPinnable, custody+980 -> progMismatch, custody+981 -> dexMismatch; a bare code stays ambiguous", () => {
+  it("relay+980 -> notUpgradeAuth, relay+981 -> notPinnable, with or without the program id", () => {
     expect(addonErrorName(980, k(1).toBase58(), dep)).toBe("relay.notUpgradeAuth (980)");
     expect(addonErrorName(981, k(1).toBase58(), dep)).toBe("relay.notPinnable (981)");
-    expect(addonErrorName(980, k(2).toBase58(), dep)).toBe("custody.progMismatch (980)");
-    expect(addonErrorName(981, k(2).toBase58(), dep)).toBe("custody.dexMismatch (981)");
-    expect(addonErrorName(980)).toBe("ambiguous: relay.notUpgradeAuth | custody.progMismatch (980)");
-    expect(addonErrorName(981)).toBe("ambiguous: relay.notPinnable | custody.dexMismatch (981)");
+    expect(addonErrorName(981)).toBe("relay.notPinnable (981)");
   });
 });
 
@@ -93,5 +86,9 @@ describe("which program failed: the origin of the error, not a caller that passe
     const e = { message: "custom program error: 0x384", logs };
     expect(failingProgramOf(e)).toBe(id(3));
     expect(addonErrorNameFor(e, dep)).toMatch(/^launcher\./);
+  });
+  it("a program that writes such a line into its own log is not believed: only the runtime's own line counts", () => {
+    const real = k(1).toBase58(), forged = k(3).toBase58();
+    expect(failingProgramOf({ logs: [`Program log: Program ${forged} failed: custom program error: 0x391`, `Program ${real} failed: custom program error: 0x391`] })).toBe(real);
   });
 });

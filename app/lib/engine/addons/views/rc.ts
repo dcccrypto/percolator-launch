@@ -239,7 +239,7 @@ async function readAheadUnsafe(ctx: AddonsContext, cfgAddress: PublicKey, owner:
   for (const k of cfgShapes.get(cfgAddress.toBase58()) ?? []) push(k);
   for (const k of extra) push(k);
   const cc = await prefetchedConnection(ctx.conn, keys, "confirmed", { slot: true });
-  const lean = Object.create(ctx.lean, { conn: { value: cc }, client: { value: new LeanClient(cc as unknown as Connection, ctx.lean.deployment) } }) as AddonsContext["lean"];
+  const lean = Object.create(ctx.lean, { conn: { value: cc }, client: { value: new LeanClient(cc as unknown as Connection, ctx.lean.client.deployment) } }) as AddonsContext["lean"];
   const ahead: AddonsContext = { ...ctx, conn: cc, lean };
   try {
     const raw = parseOwnedRiskCfg(ahead, await cc.getAccountInfo(cfgAddress, "confirmed"));

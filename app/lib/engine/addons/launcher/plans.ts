@@ -15,7 +15,7 @@ import { rentFor } from "../../rent";
 import { maxTradeFeeFor } from "../views/enable";
 import type { Flag, Tier } from "@/lib/feeds/client";
 
-const { launcher: L, feedRelay: F, betaGate: G } = companions;
+const { launcher: L, feedRelay: F } = companions;
 export type LauncherCfg = ReturnType<typeof L.parseLauncherCfg>;
 
 /** A feed a creator can pick: one of the deployment's Pyth sponsored push feeds (shard 0), or (kind "pushfeed") a user token's PushFeed feed. */
@@ -71,32 +71,11 @@ export const relayMinFundDt = (maxStaleness: bigint): bigint => { const cap = F.
 /** The fee split the launcher applies to every trade fee of a launched market (cfg snapshot -> record). Remainder goes to the creator. */
 export const feeSplit = (cfg: Pick<LauncherCfg, "protocolBps" | "bufferBps">) => ({ protocolBps: cfg.protocolBps, bufferBps: cfg.bufferBps, creatorBps: 10_000n - cfg.protocolBps - cfg.bufferBps });
 
-/** the BetaGate side of a launch: present when the launcher cfg pins a gate */
-export interface GateEnv {
-  prog: PublicKey | null; cfg: PublicKey; permit: PublicKey | null;
-  gateCfg: ReturnType<typeof G.parseGateCfg> | null; permitData: ReturnType<typeof G.parsePermit> | null;
-}
-/** why this creator cannot launch under the gate (null = may try; the program stays the authority) */
-export function gateRefusal(g: GateEnv | null, i?: Partial<LaunchInputs>): string | null {
-  if (!g) return null;
-  if (!g.prog) return "This launcher is gated by BetaGate, but the deployment manifest does not name the BetaGate program.";
-  if (!g.gateCfg) return "This launcher is gated by BetaGate and its gate config could not be read.";
-  if (!g.permitData) return "Market creation is limited to permitted creators (BetaGate beta). This wallet has no permit; ask the gate authority for one.";
-  if (g.permitData.revoked) return "This wallet's BetaGate permit was revoked.";
-  const c = g.gateCfg.caps, p = g.permitData;
-  if (c.maxMarketsPerCreator > 0n && p.marketsLaunched >= c.maxMarketsPerCreator) return `BetaGate allows ${c.maxMarketsPerCreator} market(s) per creator and this wallet has launched ${p.marketsLaunched}.`;
-  if (i) {
-    if (i.maxOi !== undefined && c.maxOiCap > 0n && i.maxOi > c.maxOiCap) return `The open interest cap is above what BetaGate allows in this beta (${Number(c.maxOiCap) / 1e6} units of the asset at most; yours is ${Number(i.maxOi) / 1e6}).`;
-    if (i.imBps !== undefined && i.imBps < c.minImBps) return "The initial margin is below what BetaGate requires in this beta.";
-    if (i.maxMoveBps !== undefined && c.maxMoveBpsCap > 0n && i.maxMoveBps > c.maxMoveBpsCap) return "The max price move is above what BetaGate allows in this beta.";
-    if (i.maxStaleness !== undefined && c.maxStalenessCap > 0n && i.maxStaleness > c.maxStalenessCap) return "The price max age is above what BetaGate allows in this beta.";
-    if (i.tradeFeeBps !== undefined && c.maxTradeFeeBps > 0n && i.tradeFeeBps > c.maxTradeFeeBps) return "The trading fee is above what BetaGate allows in this beta.";
-  }
-  return null;
-}
+/** this app cannot launch under a launcher cfg that asks for an invitation */
+export const INVITE_REFUSAL = "This network needs an invitation we do not support.";
 
 /** Client-side checks for the form. The PROGRAM is the authority (flows send even when these would fail, so refusals surface decoded). */
-export function validateLaunch(i: Partial<LaunchInputs>, cfg: Pick<LauncherCfg, "minTradeFeeBps">, gate: GateEnv | null = null): string[] {
+export function validateLaunch(i: Partial<LaunchInputs>, cfg: Pick<LauncherCfg, "minTradeFeeBps">): string[] {
   const e: string[] = [];
   const pos = (v: bigint | undefined, n: string) => { if (v === undefined || v <= 0n) e.push(`${n} must be above zero`); };
   if (!i.feed) e.push("Pick a price feed");
@@ -128,7 +107,6 @@ export function validateLaunch(i: Partial<LaunchInputs>, cfg: Pick<LauncherCfg, 
     const mx = maxTradeFeeFor(i.imBps, i.mmBps);
     e.push(`Trading fee is too high for this margin gap: trading could never be enabled on the market, because the spread must be at least twice the fee and stay below the gap between initial and maintenance margin. Use a fee of at most ${Number(mx) / 100}% or widen the gap`);
   }
-  const g = gateRefusal(gate, i); if (g) e.push(g);
   return e;
 }
 
@@ -158,7 +136,6 @@ export interface LaunchEnv {
   registry: PublicKey; registryData: Buffer;
   /** FeedRelay root PDA + data (the source's rootIdx) */
   relayRoot: PublicKey; relayRootData?: Buffer;
-  gate: GateEnv | null;
   rent: { record: number; market: number; relay: number };
 }
 
@@ -186,12 +163,8 @@ export function buildLaunchPlans(s: LaunchSession, env: LaunchEnv): [EnginePlan,
   };
   const create = (k: PublicKey, space: number, lamports: number, owner: PublicKey) =>
     SystemProgram.createAccount({ fromPubkey: s.creator, newAccountPubkey: k, lamports, space, programId: owner });
-  let launchIx = L.launchMarket(env.launcher, { cfg: env.cfgKey, record: rec, creator: s.creator, percolator: env.percolator, dex: env.dex, market: mkt, mint: env.quoteMint,
+  const launchIx = L.launchMarket(env.launcher, { cfg: env.cfgKey, record: rec, creator: s.creator, percolator: env.percolator, dex: env.dex, market: mkt, mint: env.quoteMint,
     oracleAuth, splitPda: split, bump, bufBump, params, oracleCfg: relay, oracleBump, oracleClass: L.ORACLE_CLASS.feedRelay });
-  if (env.gate) {
-    const why = gateRefusal(env.gate, i); if (why) throw new Error(why);
-    launchIx = G.withGate(launchIx, { gateProg: env.gate.prog!, gateCfg: env.gate.cfg, permit: env.gate.permit! });
-  }
   const launch: TransactionInstruction[] = [create(rec, L.MARKET_RECORD_SIZE, env.rent.record, env.launcher), create(mkt, MARKET_SIZE, env.rent.market, env.percolator), launchIx];
   const price: TransactionInstruction[] = [
     create(relay, F.RELAY_CFG_SIZE, env.rent.relay, env.feedRelay),
@@ -216,23 +189,17 @@ export async function launchEnv(ctx: AddonsContext, creator?: PublicKey | null):
   const info = await ctx.conn.getAccountInfo(l.cfg, "confirmed");
   if (!info || !info.owner.equals(l.program)) throw new Error("the launcher config account is missing or not owned by the launcher program");
   const cfg = L.parseLauncherCfg(info.data as Buffer);
+  // refused here, before anything is built or signed (the field is the invitation gate's cfg)
+  if (!cfg.betaGate.equals(PublicKey.default)) throw new Error(INVITE_REFUSAL);
   if (cfg.feedRegistry.equals(PublicKey.default)) throw new Error("this launcher config has no feed registry (it predates Launcher v7)");
   const p = ctx.lean.deployment.programs, feedRelay = need(ctx.dep.feedRelay, "this deployment has no FeedRelay program");
   const rootKey = ctx.dep.relayRoot ?? F.deriveRelayRoot(feedRelay)[0];
   const [record, market, relay] = await Promise.all([L.MARKET_RECORD_SIZE, MARKET_SIZE, F.RELAY_CFG_SIZE].map((n) => rentFor(ctx.conn, n)));
   const [reg, root] = await ctx.conn.getMultipleAccountsInfo([cfg.feedRegistry, rootKey], "confirmed");
-  let gate: GateEnv | null = null;
-  if (!cfg.betaGate.equals(PublicKey.default)) {
-    const prog = ctx.dep.betaGate?.program ?? null;
-    const permit = prog && creator ? G.derivePermit(prog, cfg.betaGate, creator)[0] : null;
-    const [gi, pi] = await ctx.conn.getMultipleAccountsInfo([cfg.betaGate, ...(permit ? [permit] : [])], "confirmed");
-    const tryParse = <T,>(f: () => T): T | null => { try { return f(); } catch { return null; } };
-    gate = { prog, cfg: cfg.betaGate, permit, gateCfg: gi ? tryParse(() => G.parseGateCfg(gi.data as Buffer)) : null, permitData: pi ? tryParse(() => G.parsePermit(pi.data as Buffer)) : null };
-  }
   return {
     launcher: l.program, cfgKey: l.cfg, cfg, percolator: p.percolator, dex: ctx.lean.deployment.dex, quoteMint: ctx.lean.deployment.quoteMint, insuranceModule: p.insuranceModule,
     feedRelay, registry: cfg.feedRegistry, registryData: Buffer.from(need(reg, "the launcher's feed registry account is missing").data),
-    relayRoot: rootKey, relayRootData: root ? Buffer.from(root.data) : undefined, gate, rent: { record, market, relay },
+    relayRoot: rootKey, relayRootData: root ? Buffer.from(root.data) : undefined, rent: { record, market, relay },
   };
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * React bindings for the Lean engine adapter. Only used when `getEngineKind() === "lean"` (app/lean page): the rust
+ * React bindings for the Lean engine adapter. Only used when `getEngineKind() === "lean"`: the rust
  * path never mounts these, and `lib/engine/loader` is the only module that pulls @percolator/lean in.
  */
 import { LEAN_MARK_POLL_MS, LEAN_POLL_OPTS, LEAN_SLOW_POLL_OPTS, dedupeConnection, invalidateReads } from "@/lib/engine/poll";
@@ -13,10 +13,10 @@ import { useConnectionCompat, useWalletCompat } from "@/hooks/useWalletCompat";
 import { getEngineKind, leanRpcUrl } from "@/lib/engine/config";
 import { createEngineAdapter } from "@/lib/engine/loader";
 import {
-  closeAccountFlow, closeFlow, depositFlow, openFlow, sizeForNotional, withdrawFlow,
+  closeAccountFlow, closeFlow, depositFlow, withdrawFlow,
   type FlowDeps,
 } from "@/lib/engine/flows";
-import type { EngineAccount, EngineAdapter, EngineInfo, EngineMarket, Side } from "@/lib/engine/types";
+import type { EngineAccount, EngineAdapter, EngineInfo, EngineMarket } from "@/lib/engine/types";
 import { errorCodeOf } from "@/lib/engine/send";
 import { rateLimitRetryFetch } from "@/lib/engine/rpc";
 import { outcomeOf, type Settle } from "./useTypedAmount";
@@ -104,7 +104,6 @@ export interface LeanActions {
   error: string | null;
   deposit: (amount: bigint, settle?: Settle) => Promise<void>;
   withdraw: (amount?: bigint, settle?: Settle) => Promise<void>;
-  open: (a: { marketId: string; side: Side; notional: bigint; markPrice: bigint }, settle?: Settle) => Promise<void>;
   close: (marketId: string) => Promise<void>;
   closeAccount: () => Promise<void>;
 }
@@ -121,7 +120,7 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
     inflight.current = true; setBusy(name); setError(null); setStatus(null); // the last action's words never show under the next one
     try {
       const out = await fn({ adapter, connection, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
-      // open / close / withdraw end by reading the account back from the chain (their own check that the send landed): show that read now, not after the full refresh below
+      // close / withdraw end by reading the account back from the chain (their own check that the send landed): show that read now, not after the full refresh below
       const seen = (out as { account?: unknown } | null | undefined)?.account;
       if (seen && seedAccount && isEngineAccount(seen)) seedAccount(seen); // (seedAccount shows it only under its own owner)
       setStatus(`${name}: done`);
@@ -138,7 +137,6 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
     busy, status, error,
     deposit: (amount, settle) => run("deposit", (d) => depositFlow(d, amount), settle),
     withdraw: (amount, settle) => run("withdraw", (d) => withdrawFlow(d, amount), settle),
-    open: (a, settle) => run("open", (d) => openFlow(d, { marketId: a.marketId, side: a.side, size: sizeForNotional(a.notional, a.markPrice) }), settle),
     close: (marketId) => run("close", (d) => closeFlow(d, { marketId })),
     closeAccount: () => run("close account", (d) => closeAccountFlow(d)),
   };

@@ -11,9 +11,10 @@
  *   accounts roles (Toly v2 manifests only): markets.<sym>.{market,adapterCfg,rewardCfg,insPool,bufPool}, pythOracle.markets.<sym>.priceFeedAccount,
  *                                 ammVault.ctx, ammVault.vault.{state,portfolio,authority}. On mainnet-beta every such id the manifest lists must be pinned.
  *   addons roles: launcher.program, launcher.cfg, launcher.feedRegistry, feedRelay, relayRoot,
- *                                 betaGate.program, betaGate.cfg, pyth.pushProgram, pyth.receiver, earn.program, custody.program, risk.program, risk.cfgs.<i>,
- *                                 bufferTranche.program, bufferTranche.pins, tranches.<i>.program, tranches.<i>.cfg, longTailVault.program,
+ *                                 pyth.pushProgram, pyth.receiver, risk.program, risk.cfgs.<i>,
  *                                 pyth.feeds.<SYM>.pda (base58), pyth.feeds.<SYM>.feedId (64 hex chars)
+ *
+ * rewardModule and propAmm may be absent from a manifest; when it lists them they are pinned like the others.
  *
  * mainnet-beta: the pin is MANDATORY and must name the Dex and every Core-side program the manifest lists; every add-on id in the manifest
  * must be pinned and equal; the quote mint must be native USDC unless the pin names another one. devnet / local: the pin is optional; when it
@@ -91,17 +92,13 @@ export function addonRoles(d: Record<string, any>): Record<string, string> {
   const put = (role: string, v: unknown) => { if (v && typeof (v as PublicKey).toBase58 === "function") out[role] = (v as PublicKey).toBase58(); };
   put("launcher.program", d.launcher?.program); put("launcher.cfg", d.launcher?.cfg); put("launcher.feedRegistry", d.launcher?.feedRegistry);
   put("feedRelay", d.feedRelay); put("relayRoot", d.relayRoot);
-  put("betaGate.program", d.betaGate?.program); put("betaGate.cfg", d.betaGate?.cfg);
   put("pyth.pushProgram", d.pyth?.pushProgram); put("pyth.receiver", d.pyth?.receiver);
-  put("earn.program", d.earn?.program); put("custody.program", d.custody?.program); put("risk.program", d.risk?.program);
+  put("risk.program", d.risk?.program);
   (d.risk?.cfgs ?? []).forEach((c: PublicKey, i: number) => put(`risk.cfgs.${i}`, c));
-  put("bufferTranche.program", d.bufferTranche?.program); put("bufferTranche.pins", d.bufferTranche?.pins);
   for (const [sym, f] of Object.entries(d.pyth?.feeds ?? {}) as [string, { pda?: PublicKey; feedId?: string }][]) {
     put(`pyth.feeds.${sym}.pda`, f.pda);
     if (typeof f.feedId === "string") out[`pyth.feeds.${sym}.feedId`] = f.feedId.toLowerCase();
   }
-  (d.tranches ?? []).forEach((t: { program: PublicKey; cfg: PublicKey }, i: number) => { put(`tranches.${i}.program`, t.program); put(`tranches.${i}.cfg`, t.cfg); });
-  put("longTailVault.program", d.longTailVault?.program);
   return out;
 }
 

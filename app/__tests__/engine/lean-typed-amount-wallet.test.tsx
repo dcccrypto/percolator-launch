@@ -46,7 +46,6 @@ vi.mock("@/components/lean/app/shared", async (orig) => {
 });
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 import { AccountPanel } from "@/components/lean/app/shared";
-import { BufferTrancheList } from "@/components/lean/addons/BufferTranchePanel";
 
 const box = (id: string) => screen.getAllByTestId(id)[0] as HTMLInputElement;
 beforeEach(() => { h.flow.mockReset(); h.refresh = async () => {}; h.read = async () => []; h.items = [item]; });
@@ -81,13 +80,10 @@ describe("another wallet after a declined press", () => {
     fireEvent.click(box("lean-side-short")); type("lean-size-input", "0.001"); h.me = two; await act(async () => { r.rerender(Ui.trade()); }); await pause(); await click("lean-open-submit", 1); expect(sent()).toEqual(["Short 1000"]);
   });
 });
-it("a buffer deposit of 50 is declined; the wallet is disconnected or changed, and comes back: 50", async () => {
-  const books = { L: { sv: 100n * U, claim: 100n * U, jv: 100n * U, jclaim: 100n * U }, seniorShares: 100n * U, decimals: 6 }, id = addr.toBase58();
-  const card = { address: addr, problems: [], view: { cfg: { minDeposit: U, exitDelay: 600n, exitWindow: 150n, market: addr }, decimals: 6, imReceipt: {}, now: 100n }, quote: { disclosure: ["t"], books, depositsBlocked: false, problems: [] }, receipts: [] };
-  const data = { cards: [card], error: null, status: null, actionError: null, busy: null, refresh: async () => {}, deposit: async (_: unknown, __: bigint, s?: (o: string) => void) => s?.("failed") } as never;
-  const Ui = () => <Root><BufferTrancheList key={(h.me as PublicKey | null)?.toBase58() ?? "none"} connected={!!h.me} data={data} /></Root>, r = render(<Ui />), go = async (w: PublicKey | null) => { h.me = w as never; await act(async () => { r.rerender(<Ui />); }); };
-  type(`bt-deposit-amount-${id}`, "50"); fireEvent.click(box(`bt-deposit-${id}`));
-  for (const away of [null, two]) { await go(away); await go(one); expect(box(`bt-deposit-amount-${id}`).value).toBe("50"); }
+it("a deposit of 50 is declined; the wallet is disconnected or changed, and comes back: 50", async () => {
+  const r = render(<AccountPanel />), go = async (w: PublicKey | null) => { h.me = w as never; await act(async () => { r.rerender(<AccountPanel />); }); await pause(); };
+  await pause(); type("lean-deposit-input", "50"); await click("lean-deposit-submit", 1);
+  for (const away of [null, two]) { await go(away); await go(one); expect(box("lean-deposit-input").value).toBe("50"); }
 });
 describe("/trade while no market has a price", () => {
   const Ui = () => <Root><LeanTrade /></Root>;

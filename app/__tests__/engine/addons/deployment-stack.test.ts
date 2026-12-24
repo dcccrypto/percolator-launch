@@ -25,20 +25,18 @@ describe("stack manifest (percolator-lean-stack/1)", () => {
     expect(d.feedRelay?.toBase58()).toBe(journey.programs.feed_relay.id);
     expect(d.relayRoot?.toBase58()).toBe(journey.singletons.relayRoot);
     expect(d.risk?.program.toBase58()).toBe(journey.programs.risk_controller.id);
-    expect(d.custody).toBeUndefined();
-    expect(d.betaGate).toBeUndefined();
     expect(Object.keys(d.pyth?.feeds ?? {}).sort()).toEqual(["BTC", "ETH", "SOL"]);
     expect(d.pyth?.feeds.SOL).toMatchObject({ feedId: journey.pythFeeds.SOL.feedId, shard: 0, bump: journey.pythFeeds.SOL.bump });
     expect(d.pyth?.feeds.SOL.pda.toBase58()).toBe(journey.pythFeeds.SOL.pda);
     expect(d.pyth?.pushProgram.toBase58()).toBe(journey.pythPushProgram);
-    expect(addonCapabilities(d)).toMatchObject({ createMarket: true, funding: true, leverageLimits: true, custody: false });
+    expect(addonCapabilities(d)).toMatchObject({ createMarket: true, funding: true, leverageLimits: true });
   });
-  it("extras + betagate: custody, BetaGate program + cfg, buffer tranche / LTV / earn ids", () => {
+  it("extras: programs and keys the app does not offer are ignored", () => {
     const d = addonDeploymentFromManifest(extras);
-    expect(d.custody?.program.toBase58()).toBe(extras.programs.position_custody.id);
-    expect(d.betaGate?.cfg.toBase58()).toBe(extras.singletons.betaGateCfg);
-    expect(d.betaGate?.program?.toBase58()).toBe(extras.programs.betagate.id);
-    expect(addonCapabilities(d).custody).toBe(true);
+    expect(d.launcher?.program.toBase58()).toBe(extras.programs.launcher.id);
+    expect(JSON.stringify(d)).not.toContain(extras.programs.position_custody.id);
+    expect(JSON.stringify(d)).not.toContain(extras.programs.betagate.id);
+    expect(Object.keys(addonCapabilities(d)).sort()).toEqual(["createMarket", "funding", "leverageLimits"]);
   });
   it("the new stack's manifest gives the base deployment through the SDK as it is: programs from `programs`, never the legacy block", () => {
     const wrong = new PublicKey(new Uint8Array(32).fill(7)).toBase58();
@@ -51,30 +49,21 @@ describe("stack manifest (percolator-lean-stack/1)", () => {
     expect(() => deploymentFromManifest(leanManifestFromStack({ ...rewrite, programs: {} }))).toThrow(/percolator/);
   });
   const coreOnly = Object.fromEntries(Object.entries(rewrite.programs).filter(([k]) => k !== "launcher" && k !== "feed_relay")) as typeof rewrite.programs;
-  it("the new stack's example manifest: launcher and relay on, custody, buffer and limits off", () => {
-    expect(addonCapabilities(addonDeploymentFromManifest(rewrite))).toMatchObject({ createMarket: true, funding: true, custody: false, bufferTranche: false, leverageLimits: false });
+  it("the new stack's example manifest: launcher and relay on, limits off", () => {
+    expect(addonCapabilities(addonDeploymentFromManifest(rewrite))).toMatchObject({ createMarket: true, funding: true, leverageLimits: false });
   });
   it("a stack without add-on programs has every add-on capability off, with no error", () => {
     const d = addonDeploymentFromManifest({ ...rewrite, programs: coreOnly });
     expect(Object.values(addonCapabilities(d)).some(Boolean)).toBe(false);
   });
-  it("each add-on program that is present turns its capability on; a buffer tranche or launcher without its launcher cfg stays off", () => {
+  it("each add-on program that is present turns its capability on; a launcher without its launcher cfg stays off", () => {
     const id = (n: number) => new PublicKey(new Uint8Array(32).fill(n)).toBase58();
-    const programs = { ...coreOnly, position_custody: { id: id(1) }, buffer_tranche: { id: id(2) }, launcher: { id: id(3) } };
+    const programs = { ...coreOnly, risk_controller: { id: id(1) }, launcher: { id: id(3) } };
     const without = addonDeploymentFromManifest({ ...rewrite, programs, singletons: { ...rewrite.singletons, launcherCfg: null } });
-    expect(addonCapabilities(without)).toMatchObject({ custody: true, bufferTranche: false, createMarket: false });
+    expect(addonCapabilities(without)).toMatchObject({ leverageLimits: true, createMarket: false });
     const withCfg = addonDeploymentFromManifest({ ...rewrite, programs, singletons: { ...rewrite.singletons, launcherCfg: id(4) } });
-    expect(addonCapabilities(withCfg)).toMatchObject({ custody: true, bufferTranche: true, createMarket: true });
-    expect([withCfg.custody?.program.toBase58(), withCfg.bufferTranche?.program.toBase58()]).toEqual([id(1), id(2)]);
-  });
-  it("deposits go only into the buffers the manifest lists; a public stack without any takes none, a local one takes all", () => {
-    const id = (n: number) => new PublicKey(new Uint8Array(32).fill(n)).toBase58();
-    const of = (network: string, tranche?: string) => addonDeploymentFromManifest({ ...rewrite, network, programs: { ...rewrite.programs, buffer_tranche: { id: id(2) } }, markets: { ...rewrite.markets, BTC: { ...rewrite.markets.BTC, ...(tranche ? { tranche } : {}) } } }).bufferTranche?.deposits?.map(String);
-    expect(of("devnet", id(9))).toEqual([id(9)]);
-    expect(of("local", id(9))).toEqual([id(9)]);
-    expect(of("devnet")).toEqual([]);
-    expect(of("local")).toBeUndefined();
-    expect(() => of("devnet", "nonsense")).toThrow(/markets\.BTC\.tranche/);
+    expect(addonCapabilities(withCfg)).toMatchObject({ leverageLimits: true, createMarket: true });
+    expect([withCfg.risk?.program.toBase58(), withCfg.launcher?.program.toBase58()]).toEqual([id(1), id(3)]);
   });
   it("refuses a stack manifest of another schema, and a malformed key", () => {
     expect(() => addonDeploymentFromManifest({ ...journey, schema: "percolator-lean-stack/2" })).toThrow(/schema/);
@@ -104,6 +93,6 @@ describe("loadAddonDeployment from the stack manifest", () => {
     vi.stubEnv("NEXT_PUBLIC_LEAN_DEPLOYMENT_URL", "/lean.json");
     expect(await loadAddonDeployment(fetcher({ abi: "v2" }))).toBeNull();
     vi.stubEnv("NEXT_PUBLIC_LEAN_ADDONS_URL", "/addons.json");
-    expect((await loadAddonDeployment(fetcher(extras)))?.betaGate?.cfg.toBase58()).toBe(extras.singletons.betaGateCfg);
+    expect((await loadAddonDeployment(fetcher(extras)))?.launcher?.cfg.toBase58()).toBe(extras.singletons.launcherCfg);
   });
 });

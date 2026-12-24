@@ -83,7 +83,7 @@ describe("M-1: the build pins the program ids, Dex and quote mint (mainnet-beta)
 });
 
 describe("M-2: every add-on manifest shape gets the cluster check and the pin", () => {
-  const plain = (extra: Record<string, unknown> = {}) => ({ launcher: { program: rnd(), cfg: rnd() }, feedRelay: rnd(), custody: { program: rnd() }, risk: { program: rnd() }, bufferTranche: { program: rnd() }, ...extra });
+  const plain = (extra: Record<string, unknown> = {}) => ({ launcher: { program: rnd(), cfg: rnd() }, feedRelay: rnd(), risk: { program: rnd() }, ...extra });
   it("a plain add-ons JSON on a mainnet build needs network + genesisHash", async () => {
     setCluster("mainnet-beta");
     vi.stubEnv("NEXT_PUBLIC_LEAN_ADDONS", JSON.stringify(plain()));
@@ -100,12 +100,12 @@ describe("M-2: every add-on manifest shape gets the cluster check and the pin", 
     const m = plain({ network: "mainnet-beta", genesisHash: LEAN_GENESIS["mainnet-beta"] }) as any;
     vi.stubEnv("NEXT_PUBLIC_LEAN_ADDONS", JSON.stringify(m));
     await expect(loadAddonDeployment()).rejects.toThrow(/needs NEXT_PUBLIC_LEAN_PIN/);
-    const addons = { "launcher.program": m.launcher.program, "launcher.cfg": m.launcher.cfg, feedRelay: m.feedRelay, "custody.program": m.custody.program, "risk.program": m.risk.program, "bufferTranche.program": m.bufferTranche.program };
+    const addons = { "launcher.program": m.launcher.program, "launcher.cfg": m.launcher.cfg, feedRelay: m.feedRelay, "risk.program": m.risk.program };
     vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ addons }));
     expect((await loadAddonDeployment())?.launcher?.program.toBase58()).toBe(m.launcher.program);
-    const partial = { ...addons } as Record<string, string>; delete partial["custody.program"];
+    const partial = { ...addons } as Record<string, string>; delete partial.feedRelay;
     vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ addons: partial }));
-    await expect(loadAddonDeployment()).rejects.toThrow(/does not pin the add-on "custody.program"/);
+    await expect(loadAddonDeployment()).rejects.toThrow(/does not pin the add-on "feedRelay"/);
     vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ addons: { ...addons, "risk.program": rnd() } }));
     await expect(loadAddonDeployment()).rejects.toThrow(/risk\.program .* is not the pinned one/);
   });
@@ -199,18 +199,5 @@ describe("round 2: account-level ids (F1), pyth feeds (F2), pin.programs keys (F
       vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", `{"programs":{"${k}":"${rnd()}"}}`);
       await expect(createEngineAdapter(conn(LEAN_GENESIS.devnet), DEV())).rejects.toThrow(/is not a known program name/);
     }
-  });
-});
-
-describe("the page shows the ids it signs against", () => {
-  it("DeploymentIds lists the quote mint and every Core-side program id in full", async () => {
-    const { render, screen, cleanup } = await import("@testing-library/react");
-    const { DeploymentIds } = await import("@/components/lean/DeploymentIds");
-    const { Keypair } = await import("@solana/web3.js");
-    const q = Keypair.generate().publicKey, p = Keypair.generate().publicKey;
-    render(<DeploymentIds info={{ quoteMint: q, programs: { percolator: p } } as never} />);
-    expect(screen.getByTestId("lean-id-quote").textContent).toContain(q.toBase58());
-    expect(screen.getByTestId("lean-id-percolator").textContent).toContain(p.toBase58());
-    cleanup();
   });
 });

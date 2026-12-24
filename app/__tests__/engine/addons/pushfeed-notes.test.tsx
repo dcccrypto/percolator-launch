@@ -47,7 +47,6 @@ import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 import LeanMyMarkets from "@/components/lean/app/pages/LeanMyMarkets";
 import LeanPortfolio from "@/components/lean/app/pages/LeanPortfolio";
 import { LauncherMarketsTable } from "@/components/lean/addons/LauncherMarketsTable";
-import { MarketLimitsCard } from "@/components/lean/addons/MarketLimitsPanel";
 
 beforeEach(() => { state.items = [mk({ priceCheck: "far", oiCapAbove: true })]; });
 afterEach(() => { cleanup(); __forgetTypedForTest(); params.wallet = undefined; });
@@ -66,11 +65,6 @@ describe("lists", () => {
   });
   it("My markets card", () => { render(<LeanMyMarkets />); both(screen.getByTestId(`lean-my-market-${K(1).toBase58()}`)); });
   it("Portfolio, markets you launched", () => { render(<LeanPortfolio />); both(screen.getByTestId("lean-portfolio-market-row")); });
-  it("the market card of /lean, with Buy off and the reason", () => {
-    render(<MarketLimitsCard item={state.items[0]} busy={false} connected onTrade={() => {}} onClose={() => {}} />);
-    both(screen.getByTestId(`limits-${K(1).toBase58().slice(0, 6)}`));
-    expect((screen.getByTestId(`trade-buy-${K(1).toBase58().slice(0, 6)}`) as HTMLButtonElement).disabled).toBe(true);
-  });
   it("the launcher table", () => {
     const row = { market: K(1), record: K(2), creator: me, marketId: 1n, verifiedLevel: 0, verified: false, status: "active", markPrice: 100n * U, tradeFeeBps: 10n, protocolBps: 0n, bufferBps: 0n, lpBps: 0n, creatorBps: 0n,
       oracleClass: 0, feedLabel: "1MBONK price feed", launchSlot: 1n, oracleCfg: K(3), user: { feed: K(4).toBase58(), mint, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags: ["freezable"] }, priceCheck: "far", oiCapAbove: true } as LauncherMarketView;
