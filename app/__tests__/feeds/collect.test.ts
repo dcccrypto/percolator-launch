@@ -128,6 +128,12 @@ describe("token search", () => {
 
 describe("busy services", () => {
   afterEach(() => { vi.useRealTimers(); });
+  it("lookups that arrive while one is on its way go together in the next", async () => {
+    const mints = Array.from({ length: 6 }, () => w.add().mint), first = collectFacts([mints[0]!], w.fetch);
+    const facts = (await Promise.all([first, ...mints.slice(1).map((m) => collectFacts([m], w.fetch))])).map(([f]) => f!.mint);
+    expect(facts).toEqual(mints);
+    expect(w.requests.filter((r) => r.url.includes("/v2/search")).length).toBeLessThanOrEqual(2);
+  });
   it("a search asks Jupiter once, plus one verified list an hour, however many unverified tokens it finds", async () => {
     for (let i = 0; i < 8; i++) w.add({ symbol: `DOG${i}`, verified: false });
     w.add({ symbol: "DOG3" });

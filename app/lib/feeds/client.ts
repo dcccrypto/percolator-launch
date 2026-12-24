@@ -14,9 +14,16 @@ export interface TokenResult {
 /** one feed as GET /api/lean/feeds lists it */
 export interface FeedInfo { feed: string; mint: string; symbol: string; displaySymbol: string; unitExp: number; tier: Tier; flags: Flag[]; createdAt?: number | string }
 export interface FeedList { program: string; set: string; feeds: FeedInfo[]; /** the last read failed and this is an older copy: a feed that is not in it may exist */ stale?: boolean; /** feeds that exist and that the server cannot say anything about yet */ unread?: string[] }
+/** what the server proposes for a market on a feed: the cap in whole dollars, the spread, and the token's price now (null = could not be read) */
+export interface FeedTerms { oiCapUsd: number; spreadBps: number; priceUsd: number | null }
 export type FeedReply =
-  | ({ status: "created" | "ready" | "woken"; oiCapUsd: number; signature?: string } & Omit<FeedInfo, "createdAt">)
+  | ({ status: "created" | "ready" | "woken"; signature?: string } & FeedTerms & Omit<FeedInfo, "createdAt">)
+  /** the feed can be made once `lamports` more are at its address (the market's first transaction sends them) */
+  | ({ status: "unfunded"; lamports: number } & FeedTerms & Omit<FeedInfo, "createdAt">)
+  /** only to a quote: the feed exists and is started again when it is asked for */
+  | ({ status: "asleep" } & FeedTerms & Omit<FeedInfo, "createdAt">)
   | { status: "refused"; reasons: string[] };
+export type FeedOffer = Exclude<FeedReply, { status: "refused" }>;
 
 type Fetch = typeof fetch;
 const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -37,12 +44,12 @@ export async function searchTokens(q: string, f: Fetch = fetch): Promise<TokenRe
   return (j.results as TokenResult[]).filter((x) => B58.test(x.mint) && !!x.check).map((x) => ({ ...x, check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } }));
 }
 
-/** create (or wake) the feed of a mint; a refusal is an answer, not an error */
-export async function requestFeed(mint: string, f: Fetch = fetch): Promise<FeedReply> {
-  const r = await f("/api/lean/feeds", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mint }), signal: timeout(45_000) }).catch(() => { throw new BusyError("The token service did not answer."); });
+/** create (or wake) the feed of a mint, or (`quote`) only ask what it would take; a refusal is an answer, not an error */
+export async function requestFeed(mint: string, f: Fetch = fetch, quote = false): Promise<FeedReply> {
+  const r = await f("/api/lean/feeds", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(quote ? { mint, quote } : { mint }), signal: timeout(45_000) }).catch(() => { throw new BusyError("The token service did not answer."); });
   const j = await body(r);
   if (r.status === 422 && j.status === "refused") return { status: "refused", reasons: (j.reasons as string[] | undefined) ?? [] };
-  if (!r.ok || typeof j.feed !== "string" || !B58.test(j.feed)) throw failure(r.status, j);
+  if ((!r.ok && !(r.status === 402 && j.status === "unfunded")) || typeof j.feed !== "string" || !B58.test(j.feed)) throw failure(r.status, j);
   listCache = null; // the new feed must show in the next market list
   return { ...(j as unknown as Extract<FeedReply, { feed: string }>), flags: flagsOf(j.flags) };
 }
@@ -96,27 +103,27 @@ export function priceText(priceE6: bigint, symbol: string, unitExp: number): str
 }
 
 /* ------------------------------------------------------------------ the feed account */
-export const FEED_SIZE = 512;
+export const FEED_SIZE = 576;
 /** the terms a user market reads its feed with (DESIGN "Market terms"): the adapter refuses an older price (300) or a wider confidence (301) */
-export const FEED_MAX_AGE_SLOTS = 150n, FEED_MAX_CONF_BPS = 102n;
+export const FEED_MAX_AGE_SLOTS = 150n, FEED_MAX_CONF_BPS = 200n;
 export const PUSHERS = 3, QUORUM = 2;
 
-export interface FeedRead { price: bigint; conf: bigint; publishSlot: bigint; paused: boolean; /** pushers with a post younger than the market's max age */ reported: number }
+export interface FeedRead { /** what the pushers agreed on */ price: bigint; conf: bigint; publishSlot: bigint; paused: boolean; /** the price a market follows: at most 10 % a minute behind `price`; 0 = none yet */ limPrice: bigint; /** the most open interest in which new positions are taken, quote atoms */ capUsd: bigint; /** pushers with a post younger than the market's max age */ reported: number }
 /** null: not (yet) a PushFeed feed account */
 export function readFeedAccount(data: Uint8Array, nowSlot: bigint): FeedRead | null {
   if (data.length !== FEED_SIZE) return null;
   const b = Buffer.from(data);
-  if (b.toString("ascii", 0, 4) !== "FEED" || b.toString("ascii", 32, 36) !== "PFDA") return null;
+  if (b.toString("ascii", 0, 4) !== "PFR2" || b.toString("ascii", 32, 36) !== "PFDA") return null;
   let reported = 0;
   for (let o = 120; o + 40 <= 440; o += 40) {
     const price = readU64LE(b, o), slot = readU64LE(b, o + 24);
     if (price > 0n && nowSlot - slot <= FEED_MAX_AGE_SLOTS) reported++;
   }
-  return { price: readU64LE(b, 8), conf: readU64LE(b, 16), publishSlot: readU64LE(b, 24), paused: b[37] === 1, reported };
+  return { price: readU64LE(b, 8), conf: readU64LE(b, 16), publishSlot: readU64LE(b, 24), paused: b[37] === 1, limPrice: readU64LE(b, 512), capUsd: readU64LE(b, 528), reported };
 }
 /** a price a market could be launched on right now */
 export const feedIsLive = (r: FeedRead | null, nowSlot: bigint): boolean =>
-  !!r && !r.paused && r.price > 0n && nowSlot - r.publishSlot <= FEED_MAX_AGE_SLOTS && r.conf * 10_000n <= r.price * FEED_MAX_CONF_BPS;
+  !!r && !r.paused && r.price > 0n && r.limPrice > 0n && nowSlot - r.publishSlot <= FEED_MAX_AGE_SLOTS && r.conf * 10_000n <= r.price * FEED_MAX_CONF_BPS;
 
 /** a feed further than this from the token's market price is still on its way to it */
 export const CATCH_UP_BPS = 500;

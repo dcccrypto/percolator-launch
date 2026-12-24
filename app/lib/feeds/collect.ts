@@ -108,21 +108,36 @@ export const isMint = isKey;
 const finite = (v: unknown): number | null => { const n = typeof v === "string" ? Number(v) : v; return typeof n === "number" && Number.isFinite(n) ? n : null; };
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
-export function jupSearch(query: string, f: Fetch = fetch): Promise<JupToken[]> {
-  return cached(`jup:${query}`, async () => {
-    const raw = await getJson(`${jup().base}/tokens/v2/search?query=${encodeURIComponent(query)}`, f, jup().init);
-    if (!Array.isArray(raw)) throw new UpstreamError("jupiter: unexpected answer");
-    return raw.map(obj).filter((t) => isKey(t.id)).map((t) => {
-      const born = Date.parse(String(obj(t.firstPool).createdAt ?? ""));
-      const price = finite(t.usdPrice);
-      const icon = typeof t.icon === "string" && t.icon.startsWith("https://") && t.icon.length <= 512 ? t.icon : null;
-      return {
-        id: t.id as string, symbol: String(t.symbol ?? "").slice(0, 32), name: String(t.name ?? "").slice(0, 80), icon,
-        decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null, topHoldersPct: finite(obj(t.audit).topHoldersPercentage),
-      };
-    });
-  }, CACHE_MS, STALE_MS);
+export const jupSearch = (query: string, f: Fetch = fetch): Promise<JupToken[]> => cached(`jup:${query}`, () => jupAsk(query, f), CACHE_MS, STALE_MS);
+async function jupAsk(query: string, f: Fetch): Promise<JupToken[]> {
+  const raw = await getJson(`${jup().base}/tokens/v2/search?query=${encodeURIComponent(query)}`, f, jup().init);
+  if (!Array.isArray(raw)) throw new UpstreamError("jupiter: unexpected answer");
+  return raw.map(obj).filter((t) => isKey(t.id)).map((t) => {
+    const born = Date.parse(String(obj(t.firstPool).createdAt ?? ""));
+    const price = finite(t.usdPrice);
+    const icon = typeof t.icon === "string" && t.icon.startsWith("https://") && t.icon.length <= 512 ? t.icon : null;
+    return {
+      id: t.id as string, symbol: String(t.symbol ?? "").slice(0, 32), name: String(t.name ?? "").slice(0, 80), icon,
+      decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null, topHoldersPct: finite(obj(t.audit).topHoldersPercentage),
+    };
+  });
 }
+/**
+ * One token by its mint. Keyless Jupiter answers about a request a second for the whole server, and takes up to 100 mints in one: while a lookup is on its way, those that
+ * arrive wait and go together in the next one.
+ */
+const waiting = new Map<Fetch, { mints: Set<string>; rows: Promise<JupToken[]> }>(), flying = new Map<Fetch, Promise<unknown>>();
+const jupByMint = (mint: string, f: Fetch): Promise<JupToken[]> => cached(`jup:${mint}`, () => {
+  let w = waiting.get(f);
+  if (!w || w.mints.size >= 100) {
+    const mints = new Set<string>(), before = flying.get(f);
+    const rows = (async () => { await before?.catch(() => {}); if (waiting.get(f)?.mints === mints) waiting.delete(f); return jupAsk([...mints].join(","), f); })();
+    w = { mints, rows }; waiting.set(f, w); flying.set(f, rows);
+    rows.catch(() => {}).finally(() => { if (flying.get(f) === rows) flying.delete(f); });
+  }
+  w.mints.add(mint);
+  return w.rows.then((rows) => rows.filter((t) => t.id === mint));
+}, CACHE_MS, STALE_MS);
 
 /** a name a token shows (see `names`) -> the verified mints that show it */
 function verifiedSymbols(f: Fetch): Promise<Map<string, string[]>> {
@@ -262,7 +277,7 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
   const soft = <T>(mint: string, p: Promise<T>, fallback: T): Promise<T> => (partial ? p.catch((e) => { if (!(e instanceof UpstreamError)) throw e; unchecked.add(mint); return fallback; }) : p);
   const rows = await Promise.all(mints.map(async (mint) => ({
     mint,
-    jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupSearch(mint, f), [])).find((t) => t.id === mint),
+    jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupByMint(mint, f), [])).find((t) => t.id === mint),
     pairs: await soft(mint, dexPairs(mint, f), []),
   })));
   const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f);

@@ -63,7 +63,7 @@ export async function signTogether(d: OpenDeps, plans: EnginePlan[]): Promise<Si
 }
 
 /** send transaction `i` of a signed batch, with refusals named like every other step */
-async function sendStep(d: OpenDeps, b: SignedBatch, i: number, label: string): Promise<string> {
+export async function sendStep(d: OpenDeps, b: SignedBatch, i: number, label: string): Promise<string> {
   const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const sender = async () => {
     for (let n = 1; ; n++) {

@@ -3,10 +3,11 @@ import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
 import { companions, parseMarket, parsePortfolio, type Market } from "@percolator/lean";
 import { foreignMarketLabel } from "../../lean";
-import { userPriceCheck, oiCapAbove, type PriceCheck } from "./user-price";
+import { tokenPrice, type PriceCheck, type TokenPrice } from "./user-price";
 import { cycleConnection } from "./batch";
-import { launcherRecordRows, userMarketsOf } from "../launcher/reads";
+import { launcherRecordRows, mayBeUserMarket, userMarketsOf } from "../launcher/reads";
 import { listFeeds, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
+import { MIN_SPREAD_BPS } from "@/lib/feeds/rules";
 import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
@@ -53,7 +54,7 @@ export interface MarketItem {
   status?: number;
   /** the asset the market's price relay follows (the deployment's Pyth feed symbol, e.g. "BTC"); null = unknown feed or no relay */
   asset?: string | null;
-  /** the relay (EWMA on) or, on a user token's market, its adapter (a weight or a clamp under 100 %) smooths the price: the long-tail market class */
+  /** the relay (EWMA on) or, on a user token's market, its feed (at most 10 % a minute) smooths the price: the long-tail market class */
   smoothed?: boolean;
   /** a launcher market that is neither activated nor on a listed feed: shown only to a wallet with a position or liquidity in it (visibleItems) */
   unlisted?: boolean;
@@ -61,16 +62,16 @@ export interface MarketItem {
   held?: boolean;
   /** unlisted markets: the wallet has a trading account but this market's taker record could not be read */
   positionUnknown?: boolean;
-  /** user-token markets: the mark is far from its feed, or the feed has no current price. Opening is paused while set (openBlockLine) */
+  /** user-token markets: why a new position would be refused now (openBlockLine) */
   priceCheck?: PriceCheck;
-  /** user-token markets: the open interest cap is above what the create form allows for this token */
-  oiCapAbove?: boolean;
-  /** user-token markets only (class 0 on a listed PushFeed feed; never "verified"): what the token is, as the feed list says */
+  /** user-token markets: what the pushers agree on, its age and the token's cap */
+  tokenPrice?: TokenPrice;
+  /** user-token markets only (its relay reads a listed PushFeed feed; never "verified"): what the token is, as the feed list says */
   displaySymbol?: string; mint?: string; tier?: Tier; flags?: Flag[]; unitExp?: number; priceSource?: string;
-  /** a user market has no relay view, so its price age comes from the Core market itself (market-stale.ts) */
+  /** the price age of a market without a relay view, from the Core market itself (market-stale.ts) */
   oracle?: { dtSlots: bigint; maxStalenessSlots: bigint };
 }
-export const USER_PRICE_SOURCE = "this token's own PushFeed feed (at least 2 of 3 independent price pushers, reading on-chain pools and Jupiter)";
+export const USER_PRICE_SOURCE = "this token's own PushFeed feed (at least 2 of 3 price servers, each reading the token's pools itself)";
 
 /** a market's display name: the asset ticker as a perp ("BTC-PERP"), with a short address when several markets follow the same asset and this is not the official one; the raw label otherwise */
 export function marketName(it: Pick<MarketItem, "address" | "label" | "asset" | "official">, all?: readonly Pick<MarketItem, "asset">[]): string {
@@ -137,9 +138,9 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   ]);
   const noWord: string[] = []; // user markets on a feed the list of feeds cannot say anything about yet, and their creators
   const users = await userMarketsOf(ctx, [...records.values()], (r) => noWord.push(r.rec.market.toBase58(), r.creator.toBase58())).catch(() => { incomplete = true; return new Map<string, never>(); });
-  // class-0 records that are not activated: user markets only the list of feeds can name. When that list could not be read (or only an older copy, which may lack
+  // records on a relay that are not activated: user markets only the list of feeds can name. When that list could not be read (or only an older copy, which may lack
   // their feed), the markets it did not name and their creators are kept so a page can say "could not be checked" instead of "not found".
-  const maybe = [...records].filter(([m, r]) => r.rec.oracleClass === 0 && !r.verified && !users.has(m));
+  const maybe = [...records].filter(([m, r]) => (mayBeUserMarket(r.rec) || (r.rec.oracleClass === 0 && !r.verified)) && !users.has(m));
   const list = maybe.length ? await listFeeds() : null;
   // the same when the wallet's account could not be looked up: any of them may hold its position
   const unknown = maybe.length && (!list || list.stale) ? maybe.flatMap(([m, r]) => [m, r.creator.toBase58()]) : [...noWord, ...(walletUnknown ? maybe.map(([m]) => m) : [])];
@@ -198,9 +199,8 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr, acct?.address ?? null)).input; } catch { lim = null; } }
     const sym = labels.get(k);
     const pos = positionOf(sym, acct?.positions ?? [], lim?.taker, f.market.markPrice);
-    // any other class-0 record that is not activated is a stranger's market (or one whose feed is not listed), even with a risk controller on it: see visibleItems
-    const r = records.get(k), u = users.get(k), user = u?.feed, unlisted = !!r && !r.verified && r.rec.oracleClass === 0 && !user && !sym;
-    const priceCheck = u ? userPriceCheck(f.market.markPrice, await ctx.conn.getAccountInfo(new PublicKey(u.feed.feed), "confirmed"), u.program, f.nowSlot) : undefined;
+    // any other record that is not activated is a stranger's market (or one whose feed is not listed), even with a risk controller on it: see visibleItems
+    const r = records.get(k), u = users.get(k), user = u?.feed, unlisted = !!r && !r.verified && !user && !sym;
     // never a bare well-known name for a user token: flagged ones, and one that reads like another market's asset, carry the mint
     const name = user ? userLabel(user.displaySymbol, user.mint, user.flags) : null;
     const asset = sym ? sym.replace(/-?PERP$/i, "") || sym : name ?? assetOf(k);
@@ -209,13 +209,15 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     let margins: MarketMargins | undefined;
     let coreState: Market | undefined;
     try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm, markPrice: m.markPrice }; coreState = m; } catch { margins = undefined; coreState = undefined; }
+    const halted = relayCfgHalted(relayBy.get(k)?.cfg ?? null, address);
+    const priced = u && coreState ? tokenPrice({ markPrice: coreState.markPrice, maxMoveBps: coreState.maxMoveBps, lastOracleSlot: coreState.lastOracleSlot, oi: coreState.oiLong > coreState.oiShort ? coreState.oiLong : coreState.oiShort, spreadBps: lim?.cfg.spreadBps ?? BigInt(MIN_SPREAD_BPS), halted }, await ctx.conn.getAccountInfo(new PublicKey(u.feed.feed), "confirmed"), u.program, f.nowSlot) : undefined;
     out.push({
       address, label: sym ?? name ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
-      funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted: relayCfgHalted(relayBy.get(k)?.cfg ?? null, address),
+      funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted,
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: rcParsed.get(k)?.cfg.lpAuth ?? null,
       position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
       ...(unlisted ? { unlisted, held: held.has(k), positionUnknown: !!acct?.address && !!rcAddr && !lim } : {}),
-      ...(priceCheck ? { priceCheck } : {}), ...(u && oiCapAbove(u.maxOi, f.market.markPrice, u.feed.tier) ? { oiCapAbove: true } : {}),
+      ...(priced ? { tokenPrice: priced, ...(priced.check ? { priceCheck: priced.check } : {}) } : {}),
       asset, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
       ...(user ? {
         displaySymbol: user.displaySymbol, mint: user.mint, tier: user.tier, flags: user.flags, unitExp: user.unitExp, priceSource: USER_PRICE_SOURCE,

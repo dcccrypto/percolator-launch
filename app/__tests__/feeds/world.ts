@@ -62,7 +62,7 @@ export class World {
     const row = (t: Record<string, unknown>) => ({ ...t, usdPrice: this.prices[t.id as string]?.usdPrice });
     if (url.pathname === "/tokens/v2/search") {
       const q = url.searchParams.get("query")!.toLowerCase();
-      return json(this.tokens.filter((t) => t.id === url.searchParams.get("query") || String(t.symbol).toLowerCase().includes(q)).map(row));
+      return json(this.tokens.filter((t) => url.searchParams.get("query")!.split(",").includes(t.id as string) || String(t.symbol).toLowerCase().includes(q)).map(row));
     }
     if (url.pathname === "/tokens/v2/tag") return json([...this.tokens.filter((t) => t.isVerified).map(row), { id: SOL_MINT, symbol: "SOL", isVerified: true }]);
     if (url.pathname === "/price/v3") return json(Object.fromEntries(url.searchParams.get("ids")!.split(",").flatMap((m) => (this.prices[m] ? [[m, this.prices[m]]] : []))));

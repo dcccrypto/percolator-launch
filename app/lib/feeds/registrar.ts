@@ -14,6 +14,7 @@ import { Keypair, PublicKey, type Connection, type Signer, type Transaction } fr
 import { collectFacts, feedSymbol, type Fetch } from "./collect";
 import { judge, proposedSpreadBps, RULES, type RuleConfig } from "./rules";
 import { displaySymbol, type Flag, type FeedEvent, type Tier } from "./user-policy";
+import { rentFor } from "@/lib/engine/rent";
 import { createFeedTx, deriveHourMark, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, type FeedRecord, type Ticket } from "./pushfeed";
 import { feedAccounts, feedLogComplete, readFeedLog, rememberFeed, seenFeeds, unreadFeeds, type Ids, type LogFeed } from "./feed-log";
 
@@ -256,13 +257,13 @@ async function register(d: Deps, mint: string, ip: string, quote: boolean): Prom
   const [facts] = await collectFacts([mint], d.fetch);
   const v = judge(facts!, cfg, now);
   if (v.status !== "ok") return { status: "refused", reasons: v.reasons };
-  const terms: Terms = { oiCapUsd: v.oiCapUsd, spreadBps: v.spreadBps, priceUsd: facts!.jupPriceUsd };
+  const terms: Terms = { oiCapUsd: v.oiCapUsd, spreadBps: v.spreadBps, priceUsd: facts!.jupPriceUsd ?? v.pools[0]?.priceUsd ?? null };
   const event: FeedEvent = {
     pf: 1, op: "feed", f: key.publicKey.toBase58(), m: mint, s: feedSymbol(facts!.symbol, mint), d: facts!.spl!.decimals, u: v.unitExp!,
     p: v.pools.map((p) => [p.dex, p.pool, p.quote]), t: v.tier!, g: v.flags,
   };
   // the caller pays for the account: nothing is sent, or charged to anybody's limit, before the rent is there
-  const missing = (await conn.getMinimumBalanceForRentExemption(FEED_SIZE)) - (account?.lamports ?? 0);
+  const missing = (await rentFor(conn, FEED_SIZE)) - (account?.lamports ?? 0);
   if (quote || missing > 0) return { status: "unfunded", lamports: Math.max(0, missing), ...view(event), ...terms };
   // somebody already over a limit costs no further reads; the check that counts is the one at the charge
   const early = personal(cfg, ip, now);
@@ -294,14 +295,15 @@ async function register(d: Deps, mint: string, ip: string, quote: boolean): Prom
 async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number, ip: string, quote: boolean): Promise<RegisterResult> {
   const { publishSlot } = account;
   const e = rec.event, cfg = d.cfg ?? RULES.devnet, feed = new PublicKey(e.f);
-  const v = await collectFacts([e.m], d.fetch).then(([f]) => (f!.unchecked ? null : { ...judge(f!, { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2 }, now), priceUsd: f!.jupPriceUsd })).catch(() => null);
+  const v = await collectFacts([e.m], d.fetch).then(([f]) => (f!.unchecked ? null : { ...judge(f!, { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2 }, now), priceUsd: f!.jupPriceUsd ?? f!.pools[0]?.priceUsd ?? null })).catch(() => null);
   if (v?.status === "refused") return { status: "refused", reasons: v.reasons };
   // cap from today's liquidity; if that cannot be read, from the floor of the recorded tier. Never above the cap the feed itself was given: the programs hold every market to that one
   const depth = e.t === "standard" ? cfg.standardLiquidityUsd : cfg.minLiquidityUsd, own = Number(account.capUsd / 1_000_000n);
-  const terms: Terms = { oiCapUsd: Math.min(v ? v.oiCapUsd : Math.floor(Math.min(depth * cfg.oiFraction, cfg.oiMaxUsd)), own), spreadBps: v ? v.spreadBps : proposedSpreadBps(depth, null), priceUsd: v?.priceUsd ?? null };
+  // a feed that is pushed now has the price the programs will check the cap against; an outside price is only for one that is not
+  const slot = BigInt(await d.conn.getSlot("confirmed")), live = publishSlot !== 0n && slot - publishSlot <= STALE_SLOTS;
+  const terms: Terms = { oiCapUsd: Math.min(v ? v.oiCapUsd : Math.floor(Math.min(depth * cfg.oiFraction, cfg.oiMaxUsd)), own), spreadBps: v ? v.spreadBps : proposedSpreadBps(depth, null), priceUsd: live && account.limPrice > 0n ? Number(account.limPrice) * 10 ** e.u : v?.priceUsd ?? null };
   const ready: RegisterResult = { status: "ready", ...view(e), ...terms };
-  const slot = BigInt(await d.conn.getSlot("confirmed"));
-  if (publishSlot !== 0n && slot - publishSlot <= STALE_SLOTS) return ready;
+  if (live) return ready;
   // creation counts as a wake, and at most one wake per feed per 5 min
   const recent = (at: number) => { const m = mine.get(e.f); return at - Math.max(m && !m.failed ? m.at : 0, rec.createdAt * 1000) < WAKE_EVERY_MS; };
   if (recent(now)) return ready;

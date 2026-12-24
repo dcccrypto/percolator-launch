@@ -218,7 +218,12 @@ export const MARKET_NOT_SHOWN = "The network has not shown this market yet, so n
 async function withoutPrice(ctx: AddonsContext, record: PublicKey): Promise<boolean> {
   const info = await ctx.conn.getAccountInfo(record, "confirmed");
   if (!info) throw new Error(MARKET_NOT_SHOWN);
-  try { return companions.launcher.parseMarketRecord(Buffer.from(info.data)).verified === 0; } catch { return false; } // not a record this app can read: the program decides
+  let rec: ReturnType<typeof companions.launcher.parseMarketRecord>;
+  try { rec = companions.launcher.parseMarketRecord(Buffer.from(info.data)); } catch { return false; } // not a record this app can read: the program decides
+  if (rec.verified !== 0) return false;
+  // a token's market is never activated: it has its price as soon as its relay exists (both are made in one transaction)
+  const relay = rec.oracleClass === companions.launcher.ORACLE_CLASS.feedRelay && ctx.dep.feedRelay ? await ctx.conn.getAccountInfo(rec.adapterCfg, "confirmed") : null;
+  return !relay?.owner.equals(ctx.dep.feedRelay!);
 }
 
 /**

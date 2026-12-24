@@ -48,7 +48,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (!(await isDevnet(conn))) return fail(503, { error: NOT_HERE });
     const r = await registerFeed({ conn, admin, ids, send: (c, tx, s) => sendAndConfirmServerTx(c, tx, s, { skipPreflight: false }) }, mint, getClientIp(req), quote);
     if (r.status === "refused") return fail(422, r);
-    if (r.status === "unfunded" && !quote) return fail(402, r);
+    if (r.status === "unfunded" && !quote) return fail(402, { ...r });
     if (r.status === "limited") return fail(429, { error: r.error, retryAfterSec: r.retryAfterSec });
     if (r.status === "unavailable") return fail(503, { error: r.error });
     return NextResponse.json(r, { headers: { "Cache-Control": "no-store" } });

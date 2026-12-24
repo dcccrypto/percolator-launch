@@ -6,7 +6,8 @@
  */
 import type { MarketItem } from "./read";
 
-export const SLOT_SECONDS = 0.4;
+import { SLOT_SECONDS } from "./slots";
+export { SLOT_SECONDS };
 
 export function isMarketStale(it: Pick<MarketItem, "funding" | "status" | "oracle">): boolean {
   if (it.status !== undefined && it.status !== 0) return false; // ended markets have their own status

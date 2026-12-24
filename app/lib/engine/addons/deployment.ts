@@ -35,6 +35,8 @@ export interface AddonDeployment {
   /** BufferTranche program (stakers deposit into a market's buffer through it); its tranches are discovered on chain (gPA over the 480 B cfgs) and each is verified against this deployment. `pins` = the cluster pins singleton, when the manifest lists it (informational: the client derives it itself) */
   /** `deposits`: the tranches the app takes deposits into (the deployment's own, `markets.<SYM>.tranche`); absent = every verified one (a local stack without any). */
   bufferTranche?: { program: PublicKey; pins?: PublicKey; deposits?: PublicKey[] };
+  /** PushFeed: prices of tokens without a Pyth feed. `set` = its pusher set, `registrar` = who may halt such a market's relay (never its creator). Absent = only the deployment's own markets */
+  pushFeed?: { program: PublicKey; set: PublicKey; registrar?: PublicKey };
   /** LongTailVault program, when the stack deploys it. The Lean app has NO flow for it (its security review is not accepted): the manifest entry only makes the app say so. */
   longTailVault?: { program: PublicKey };
 }
@@ -45,6 +47,7 @@ export interface AddonCapabilities {
   funding: boolean; // FeedRelay funding display
   leverageLimits: boolean; // RiskController display
   bufferTranche: boolean; // BufferTranche staker panel: needs the launcher too (a tranche is verified against its program)
+  tokenMarkets: boolean; // anybody launches a market on a token: PushFeed + launcher + relay + risk controller
   longTailVaultListed: boolean; // the manifest lists LongTailVault: the app shows "not available" (never a flow)
 }
 
@@ -69,7 +72,7 @@ export function addonDeploymentFromStack(json: unknown): AddonDeployment {
   if (j.schema !== STACK_SCHEMA) throw new Error(`stack manifest: schema "${String(j.schema)}" is not "${STACK_SCHEMA}"`);
   const programs = rec(j.programs, "programs"), singletons = rec(j.singletons ?? {}, "singletons");
   const launcher = progId(programs, "launcher"), relay = progId(programs, "feed_relay"), risk = progId(programs, "risk_controller"), custody = progId(programs, "position_custody");
-  const btranche = progId(programs, "buffer_tranche"), ltv = progId(programs, "long_tail_vault");
+  const btranche = progId(programs, "buffer_tranche"), ltv = progId(programs, "long_tail_vault"), push = progId(programs, "push_feed"), pushSet = single(singletons, "pushSet");
   const ownTranches = Object.entries(rec(j.markets ?? {}, "markets")).flatMap(([sym, m]) => { const t = m && typeof m === "object" ? (m as Rec).tranche : undefined; return t == null ? [] : [pk(t, `markets.${sym}.tranche`)]; });
   const gateCfg = single(singletons, "betaGateCfg"), gateProg = progId(programs, "betagate");
   let pyth: AddonDeployment["pyth"];
@@ -92,6 +95,7 @@ export function addonDeploymentFromStack(json: unknown): AddonDeployment {
     risk: risk ? { program: risk } : undefined,
     bufferTranche: btranche ? { program: btranche, pins: single(singletons, "btranchePins"), deposits: j.network === "local" && !ownTranches.length ? undefined : ownTranches } : undefined,
     longTailVault: ltv ? { program: ltv } : undefined,
+    pushFeed: push && pushSet ? { program: push, set: pushSet, registrar: single(singletons, "relayRegistrar") } : undefined,
   };
 }
 
@@ -129,6 +133,7 @@ export function addonDeploymentFromManifest(json: unknown): AddonDeployment {
     custody: opt(j.custody, (x) => ({ program: pk(x.program, "custody.program") })),
     risk: opt(j.risk, (x) => ({ program: pk(x.program, "risk.program"), cfgs: Array.isArray(x.cfgs) ? x.cfgs.map((c, i) => pk(c, `risk.cfgs[${i}]`)) : undefined })),
     bufferTranche: opt(j.bufferTranche, (x) => ({ program: pk(x.program, "bufferTranche.program"), pins: x.pins == null ? undefined : pk(x.pins, "bufferTranche.pins") })),
+    pushFeed: opt(j.pushFeed, (x) => ({ program: pk(x.program, "pushFeed.program"), set: pk(x.set, "pushFeed.set"), registrar: x.registrar == null ? undefined : pk(x.registrar, "pushFeed.registrar") })),
     longTailVault: opt(j.longTailVault, (x) => ({ program: pk(x.program, "longTailVault.program") })),
   };
 }
@@ -140,6 +145,7 @@ export function addonCapabilities(d: AddonDeployment | null | undefined): AddonC
     funding: !!d?.feedRelay || !!d?.launcher,
     leverageLimits: !!d?.risk,
     bufferTranche: !!d?.bufferTranche && !!d?.launcher,
+    tokenMarkets: !!d?.pushFeed && !!d.launcher && !!d.feedRelay && !!d.risk,
     longTailVaultListed: !!d?.longTailVault,
   };
 }
