@@ -46,7 +46,7 @@ interface Event { signature?: unknown; kind?: unknown; detail?: { portfolios?: u
 const eventsOf = (j: unknown): Event[] | null => { const e = (j as { events?: unknown } | null)?.events; return Array.isArray(e) ? (e as Event[]) : null; };
 const last = new Map<string, { state: string; signature: string; waitUntil: number; fills: IndexerTrade[] | null; tries: number }>();
 /** ms until the next look: a proven answer once a minute; else soon at first (a new trade is indexed within seconds), then once a minute too */
-export const nextLook = (account: string, proven: boolean): number => (proven || (last.get(account)?.tries ?? 0) > 6 ? 60_000 : 8_000);
+export const nextLook = (account: string, state: string, proven: boolean): number => { const l = last.get(account); return proven || (l?.state === state && l.tries > 6) ? 60_000 : 8_000; };
 
 /** a list that may be cut, or with a row that cannot be read or is not this wallet's, proves nothing */
 function readRows(j: unknown, wallet: string): IndexerTrade[] | null {
@@ -89,10 +89,11 @@ const getJson = async (u: string): Promise<unknown> => { const r = await fetch(u
 export function useEntryPrices(connection: Connection | undefined, wallet: string | null, account: EngineAccount | null | undefined): (market: string) => bigint | null {
   const base = indexerUrl();
   const state = useMemo(() => (account?.positions.length ? accountState(account) : null), [account]);
-  // one function for one account: SWR starts its timer again whenever this changes, and calls it without an account too
-  const who = account?.address.toBase58(), next = useCallback((d: unknown) => (who ? nextLook(who, !!d) : 0), [who]);
+  const who = account && state ? account.address.toBase58() : null;
+  // one function for one state: SWR starts its timer again whenever this changes, and calls it without an account too
+  const next = useCallback((d: unknown) => (who && state ? nextLook(who, state, !!d) : 0), [who, state]);
   // the state is part of the key: after a write there is no answer until a new one is proven. A failed request later on does not take a proven answer away
-  const { data: fills } = useSWR(connection && base && wallet && account && state ? ["lean-entry-fills", wallet, account.address.toBase58(), state] : null, () => provenFills(wallet!, account!.address.toBase58(), state!, {
+  const { data: fills } = useSWR(connection && base && wallet && who && state ? ["lean-entry-fills", wallet, who, state] : null, () => provenFills(wallet!, who!, state!, {
     signatures: () => connection!.getSignaturesForAddress(account!.address, { limit: 10 }, "confirmed"),
     health: () => getJson(`${base}/health`),
     trades: () => getJson(`${base}/lean/trades?${new URLSearchParams({ trader: wallet!, limit: String(FILLS_LIMIT) })}`),

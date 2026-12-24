@@ -90,6 +90,10 @@ describe("useEntryPrices", () => {
     for (let i = 0; i < 6; i++) { await wait(5_000); read({ ...a }); }
     expect(shown()).toBe("200");
   });
+  it("a trade after a long wait is looked at soon again, not a minute later", async () => {
+    trade(-1, 150); trade(1, 200); const read = await open(); await wait(180_000); expect(shown()).toBe("–");
+    trade(1, 300); read(account()); await wait(1_000); indexed = 4; await wait(9_000); expect(shown()).toBe("250");
+  });
   it("a failed transaction is not a change", async () => { trade(5, 1, { InstructionError: [] }); await open(); expect(shown()).toBe("100"); });
   it("without a position nothing is asked; a proven price costs one small read a minute", async () => {
     trade(-1, 150); indexed = 2; await open(); await wait(70_000); expect(asked).toEqual([]);
