@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
  * It used to probe the retired percolator-api (`${API_URL}/health`) and the raw RPC endpoint
  * (getRpcEndpoint: the exhausted Helius key on devnet), so it reported `offline` / 503 while
  * the app worked. Now:
- *   rpc      getSlot through getServerConnection (DEVNET_RPC_URL + Origin, as every route uses);
+ *   rpc      getSlot through getServerConnection (lib/app-rpc-url.ts, as every route uses);
  *   indexer  `select 1` on INDEXER_DATABASE_URL, or null when the indexer DB isn't configured.
  * 200 when rpc is up and the indexer is up or not configured; otherwise 503.
  */

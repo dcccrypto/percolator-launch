@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
 
-const src = fs.readFileSync(path.resolve(__dirname, "../../app/markets/page.tsx"), "utf8");
+const src = fs.readFileSync(path.resolve(__dirname, "../../app/markets/RustPage.tsx"), "utf8");
 
 describe("/markets vault column", () => {
   it("is headed 'vault', with a tooltip saying what it holds", () => {

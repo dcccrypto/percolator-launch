@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanDashboard as __Lean } from "@/components/lean/app/pages";
 
 
 
@@ -207,7 +209,7 @@ const FundingRates = dynamic(
 // Mobile tab type
 type MobileTab = "overview" | "positions" | "history" | "watchlist";
 
-export default function DashboardPage() {
+function DashboardPage() {
   useEffect(() => { document.title = "Dashboard — Percolator"; }, []);
 
   const { connected: walletConnected } = useWalletCompat();
@@ -393,4 +395,10 @@ export default function DashboardPage() {
       </div>
     </div>
   );
+}
+
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <DashboardPage {...props} />;
 }

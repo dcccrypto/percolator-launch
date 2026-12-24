@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { isMockMode } from "@/lib/mock-mode";
+import { isLeanEngine } from "@/lib/engine/config";
 
 /**
  * The wallet-only global chrome: the open-positions bar, the liquidation alert and the
@@ -13,6 +14,8 @@ import { isMockMode } from "@/lib/mock-mode";
  * Their chunks are requested only once a wallet connects (or in mock mode, where the bar
  * shows mock positions). They appear after the portfolio scan finishes either way, and that
  * scan is far slower than one cached chunk, so the timing the trader sees does not change.
+ *
+ * Not on the Lean engine: these scan legacy slabs. Lean pages show positions and liquidations themselves.
  */
 const PositionsBar = dynamic(() => import("./PositionsBar").then((m) => m.PositionsBar), { ssr: false });
 const LiquidationAlert = dynamic(() => import("./LiquidationAlert").then((m) => m.LiquidationAlert), { ssr: false });
@@ -20,6 +23,7 @@ const ClosedPositionNotice = dynamic(() => import("./ClosedPositionNotice").then
 
 export function WalletChrome() {
   const { connected } = useWalletCompat();
+  if (isLeanEngine()) return null;
   if (!connected && !isMockMode()) return null;
   return (
     <>

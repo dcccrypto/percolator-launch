@@ -272,3 +272,39 @@ export const V22_COPY = {
     olderResume: "This launch was made with an older version of Percolator, so it can't be continued here. Nothing was changed.",
   },
 } as const;
+
+/**
+ * v22dev item 14: beta gate + open-staleness copy (out/dev-gate-abi.md §1). Every refusal says what still works:
+ * exits are never gated on chain.
+ */
+export const BETA_GATE_COPY = {
+  staleOpen: "Prices are delayed, so new positions are paused. You can still reduce, close and withdraw. Nothing was sent.",
+  /**
+   * Deposit refusals 141 / 142 / 143 / 145 (percolator-prog beta_gate_v22.rs): a margin top-up of at most the account's
+   * initial-margin shortfall (at the program's last-seen price) is never refused; a larger one is judged whole as new money
+   * and refused whole. So the line says the beta caps top-ups. `label` = the app's own on-screen shortfall, already
+   * formatted; nothing is computed here. Absent, the line stays unnumbered.
+   */
+  topUpCap: (label?: string) =>
+    label
+      ? `The beta caps top-ups: send at most about ${label}, what restores your margin.`
+      : "The beta caps top-ups: send at most what restores your margin.",
+  notAllowlisted: (label?: string) => `This wallet isn't on the beta list yet. Nothing was sent. ${BETA_GATE_COPY.topUpCap(label)}`,
+  walletCap: (cap?: string, label?: string) => `This wallet has reached its beta deposit limit${cap ? ` (${cap})` : ""}. Nothing was sent. ${BETA_GATE_COPY.topUpCap(label)}`,
+  marketTvlCap: (label?: string) => `This market's beta deposit cap is full right now. Nothing was sent. ${BETA_GATE_COPY.topUpCap(label)}`,
+  reduceOnly: "Trading is in reduce-only mode. You can still close, reduce and withdraw. Nothing was sent.",
+  gateInvalid: (label?: string) => `This transaction was built without the beta-gate accounts. Refresh the page and try again. Nothing was sent. ${BETA_GATE_COPY.topUpCap(label)}`,
+  adminOnly: "New markets can't be created on the beta. Nothing was sent.",
+  launchRule: "This market or its price feed doesn't fit the beta launch rules yet. Nothing was sent.",
+  marketLimit: "The beta has no room for another live market right now (your limit or the total). Resolve one of yours or try later. Nothing was sent.",
+  oiCap: "This market's open-interest limit is reached. Try a smaller size. You can still reduce, close and withdraw. Nothing was sent.",
+  feeRaise: "Fees can only be lowered once a market has traded. Nothing was sent.",
+  marketNotTerminal: "This market is still live or still has open positions. Nothing was sent.",
+  bondUnsettled: "Settle the creation bond first, then close. Nothing was sent.",
+  notEvictable: "This market can't be removed: it's in use, or not idle long enough. Nothing was sent.",
+  reduceOnlyBanner: "Reduce-only mode: new positions are paused. You can still close, reduce and withdraw.",
+  onList: "You're on the beta list.",
+  notOnList: "This wallet isn't on the beta list yet.",
+  room: (wallet: string, global: string) => `You can deposit up to ${wallet} more (beta room left: ${global}).`,
+} as const;
+

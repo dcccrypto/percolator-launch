@@ -54,7 +54,7 @@ describe("GH#2704: deployment network pins getNetwork()", () => {
 // Both deployments pin the network, so a button that writes the override and reloads only lands on
 // the same screen: "Switch to Mainnet" on devnet, and "Switch to Devnet & Retry" on mainnet.
 describe("GH#2704: the trade page offers no network switch the build would ignore", () => {
-  const src = fs.readFileSync(path.resolve(__dirname, "../../app/trade/[slab]/page.tsx"), "utf8");
+  const src = fs.readFileSync(path.resolve(__dirname, "../../app/trade/[slab]/RustPage.tsx"), "utf8");
 
   it("never writes the network override", () => {
     expect(src).not.toMatch(/localStorage\.setItem\(\s*"percolator-network"/);

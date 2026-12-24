@@ -36,6 +36,7 @@
  */
 
 import { ticketFillIn } from "@/lib/funding-memo";
+import { clearPendingFill, restartPendingFill, setPendingFill } from "@/lib/pendingFills";
 import { errorText } from "@/lib/error-text";
 import { FC, memo, useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { balanceKey, NO_BALANCE_KNOWN, resolveTokenBalance, type KnownBalance, type TokenRead } from "@/lib/token-balance";
@@ -50,7 +51,7 @@ import { FIRST_TRADE_COPY, FirstTradeDepositError, engineGateBps, engineOpenNeed
 import { useMarketFillCap } from "@/hooks/useMarketFillCap";
 import { UNLIMITED_CAPACITY } from "@/lib/marketCapacity";
 import { isBlockedSlab } from "@/lib/blocklist";
-import { humanizeError, isEngineLockError, UserFacingError, withTransientRetry } from "@/lib/errorMessages";
+import { humanizeError, isEngineLockError, UserFacingError, userFacingMessage, withTransientRetry } from "@/lib/errorMessages";
 import { useSingleMarketHealth } from "@/hooks/useMarketHealth";
 import { safeExplainMarketTxError } from "@/lib/market-error";
 import { PublicKey } from "@solana/web3.js";
@@ -100,7 +101,7 @@ import { depositAmountMessage } from "@/lib/deposit-guard";
 import { useWalletNetworkGuard } from "@/hooks/useWalletNetworkGuard";
 import { isOracleStaleBlocking, oracleAgeSecs, oracleCloseGate } from "@/lib/oracle-stale-gate";
 import { invalidatePortfolio } from "@/lib/portfolio-invalidation";
-import { checkSignatureLanded, timedOutSignature } from "@/lib/tx";
+import { checkSignatureLanded, prewarmTxLanding, timedOutSignature } from "@/lib/tx";
 import { watchPendingSignature } from "@/lib/pending-signature";
 import { FEE_LEGS, legPercent, splitFeeAtoms } from "@/lib/fee-breakdown";
 import { useMarketLimits } from "@/hooks/useMarketLimits";
@@ -158,6 +159,7 @@ import { FirstDepositCard } from "@/components/trade/FirstDepositCard";
 import { diagnoseV22TradeCustom9, positionCapBlocksOpen, positionCapCopy } from "@/lib/v22/trade-refusal-9";
 import { readMaxPortfolioAssets } from "@/lib/v22/market-cap";
 import { growthMaxLeverageForOrder, isReducingOrder } from "@/lib/v21/growth-market";
+import { isSpotPinKnown } from "@/lib/v22/spot-gate";
 import { getPortfolioRawSnapshot, makePortfolioScanKey } from "@/lib/userAccountScan";
 import { sanitizeDecimalInput } from "@/lib/decimal-input";
 import { useDecimalInput, useStrictDecimalInput } from "@/hooks/useDecimalInput";
@@ -397,6 +399,33 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   const [leverageFocused, setLeverageFocused] = useState(false);
   const [lastSig, setLastSig] = useState<string | null>(null);
   const [tradePhase, setTradePhase] = useState<"idle" | "submitting" | "waiting" | "confirming" | "pending" | "error">("idle");
+  // perf-1208: the dock's pending row lives exactly as long as the ticket's "pending" (Confirming…) phase.
+  // Council r1: the row is owned by this ticket instance (a second ticket on the same slab never clears it),
+  // and sentAt is written once per trade (onConfirming fires on every confirmation poll).
+  const pendingOwnerRef = useRef<object>({});
+  const ticketMountedRef = useRef(true);
+  const markOrderSent = (direction: "long" | "short") => {
+    setTradePhase("pending");
+    if (!ticketMountedRef.current) return; // unmounted mid-prompt: never leave a row nobody will clear
+    setPendingFill(slabAddress, { direction, sentAt: Date.now(), owner: pendingOwnerRef.current });
+  };
+  // Council r2 item 4: a re-sign (a new order tx after an earlier broadcast, e.g. on-chain 22 / 98) re-opens the
+  // wallet. Drop this ticket's row and go back to "Confirm in wallet…"; the row restarts when the new tx is broadcast.
+  // Fresh council 1: a refresh-only tx (multi-asset) is broadcast. No wallet is open while it confirms, so the button
+  // says "Confirming…"; it is not the order, so no row.
+  const markRefreshing = () => setTradePhase("pending");
+  const markResign = () => {
+    restartPendingFill(slabAddress, pendingOwnerRef.current);
+    setTradePhase("submitting");
+  };
+  useEffect(() => {
+    if (tradePhase !== "pending") clearPendingFill(slabAddress, pendingOwnerRef.current);
+  }, [tradePhase, slabAddress]);
+  useEffect(() => {
+    ticketMountedRef.current = true;
+    const owner = pendingOwnerRef.current;
+    return () => { ticketMountedRef.current = false; clearPendingFill(slabAddress, owner); };
+  }, [slabAddress]);
   // A trade whose confirmation timed out: its signature and what the watch found.
   const [pendingTx, setPendingTx] = useState<{ sig: string; state: "watching" | "landed" | "dropped" | "undetermined" } | null>(null);
   const pendingWatchRef = useRef<AbortController | null>(null);
@@ -928,6 +957,18 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
   }
   const lotQuantised = lotOrderQ(rawPositionSize, typedTokenQ, lotExp);
   const positionSize = lotQuantised.q;
+  // perf-1208 click-to-send: once a connected (non-mock) trader has a size, prefetch what the send needs
+  // (priority fee, clock-drift check; the blockhash too off v22, where it is cached) so the click does not wait
+  // on them. Read-only RPC calls, at most one per 10 s.
+  const prewarmAtRef = useRef(0);
+  useEffect(() => {
+    if (!(positionSize > 0n)) return;
+    if (mockMode || !walletConnected || !connectedWallet) return; // council r1 LOW: same guard as DepositWithdrawCard (+ a signing wallet)
+    const now = Date.now();
+    if (now - prewarmAtRef.current < 10_000) return;
+    prewarmAtRef.current = now;
+    prewarmTxLanding(connection);
+  }, [positionSize, connection, mockMode, walletConnected, connectedWallet]);
   // A reduce / close of the open position needs no room (opposite side, no larger than the position): never held on the room read.
   const roomUnknown = roomUnknownRaw && !isReducingOrder(existingPositionSize, direction, positionSize);
   const lotRemainderQ = lotQuantised.remainderQ;
@@ -1562,6 +1603,8 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
       ? bandWalkEstimate({ effectiveE6: bandView.price.markE6, targetE6: bandView.price.targetE6, capBpsPerSlot: bandView.price.capBpsPerSlot, bandBps: bandView.band.bandBps, slotMs: measuredSlotMs })
       : null;
     const waitBudgetMs = catchUpBudgetMs(submitEstimate ? submitEstimate.ms : null);
+    // Longtail LT-1: an order that only shrinks the open position (never a fund-and-first-trade) is a close for the spot proof and for copy.
+    const reducingOrder = !fundingMode && isReducingOrder(existingPositionSize, direction, effectiveSize);
     const lagRetry = <T,>(run: () => Promise<T>): Promise<T> =>
       isDevnetV22Enabled()
         ? retryOnceAfterShortLag(run, {
@@ -1592,7 +1635,9 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
               amountLabel: signedFundLabel,
               // The race re-opens the wallet, so the button goes back to "Confirm in wallet…".
               onRace: () => { setRaceNote(true); setTradePhase("submitting"); },
-              onConfirming: () => setTradePhase("pending"),
+              onConfirming: () => markOrderSent(direction),
+              onRefreshConfirming: markRefreshing,
+              onResign: markResign,
               onTwoTx: () => setTwoTxNote(true),
               // v2.2 QA RT5b: the same waiting as the plain trade below (was three re-checks in 4.5 s, then a failure).
               ...(isDevnetV22Enabled()
@@ -1620,6 +1665,8 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
                 // the protocol enabled the channel for this asset — else the base fee as before.
                 ...(feeCapToSign !== undefined ? { feeBps: feeCapToSign } : {}),
                 ...(confirmed ? { confirmedFeeCap: true, busyGuard } : {}),
+                // Longtail LT-1: an order that only reduces the position is a close. Fetch the close spot-proof tail like the close hooks.
+                ...(reducingOrder ? { exit: true } : {}),
                 // UX WP-2: the app waits for the market (no prompt) instead of failing.
                 // Only "waiting" steps back to "submitting": sendTxWaiting also calls onWaiting(false)
                 // after the send confirmed, which must not undo "Confirming…" (#49).
@@ -1634,7 +1681,9 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
                 onRefreshingPositions: setRefreshingPositions,
                 abortSignal: waitAbort.signal,
                 // #49: signed and sent. "pending" is the ticket's "Confirming…" label.
-                onConfirming: () => setTradePhase("pending"),
+                onConfirming: () => markOrderSent(direction),
+              onRefreshConfirming: markRefreshing,
+              onResign: markResign,
                 onTwoTx: () => setTwoTxNote(true),
               },
               snapshotLimitPriceE6,
@@ -1895,6 +1944,8 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
       const sideMaxQ = ticketLimits.sideLimits?.[direction]?.maxQ ?? null;
       const um = resolveUserMessage(e, {
         surface: "trade",
+        // Longtail LT-1: a refused reducing order reads as a close (162 / 104 close copy), not the trade copy.
+        ...(reducingOrder ? { kind: "close" as const, pinned: !!slabProgramId && isSpotPinKnown(slabProgramId, new PublicKey(slabAddress)) } : {}),
         side: direction,
         symbol: marketInfo?.symbol ?? undefined,
         maxNow: sideMaxQ !== null && sideMaxQ > 0n && sideMaxQ < UNLIMITED_CAPACITY ? fmtQ(sideMaxQ) : undefined,
@@ -1966,7 +2017,7 @@ const OrderTicketInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
         setTimeout(() => setTradePhase("idle"), 1200);
         return;
       }
-      const friendlyMsg = safeExplainMarketTxError(msg, "open", marketHealth) ?? humanizeError(msg, "trade");
+      const friendlyMsg = userFacingMessage(e) ?? safeExplainMarketTxError(msg, "open", marketHealth) ?? humanizeError(msg, "trade");
     if (isEngineLockError(msg)) {
       setEngineLockError(friendlyMsg);
     }

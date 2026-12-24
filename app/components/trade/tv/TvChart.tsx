@@ -50,6 +50,8 @@ import { DEFAULT_INTERVAL, buildWidgetOptions, chartTimezone, type TvLayoutMode 
 const INTERVAL_KEY = "perc:tv:interval";
 /** Mark line updates are coalesced to at most this often. */
 const MARK_LINE_MIN_INTERVAL_MS = 250;
+/** No raw DEX reading in a push for this long: remove the Live line rather than show a frozen "Live" price. */
+const LIVE_STALE_MS = 10_000;
 
 export interface TvChartHandle {
   setResolution(resolution: TvResolution): void;
@@ -154,6 +156,8 @@ export function TvChart({
   lineState.current = { liq, entry, entryIsEstimate, series, prefs: overlayPrefs, theme: chartTheme };
   const markRef = useRef<number | null>(null);
   const prevMarkRef = useRef<number | null>(null);
+  // Live DEX spot, drawn next to the smoothed Mark only while the Mark is the pushed on-chain mark.
+  const liveRef = useRef<number | null>(null);
   const appliedThemeRef = useRef<SiteThemeName | null>(null);
 
   // ── Widget lifecycle ──────────────────────────────────────────────────────
@@ -373,6 +377,7 @@ export function TvChart({
       desiredLines({
         markPrice: markRef.current,
         prevMarkPrice: prevMarkRef.current,
+        livePrice: s.series === "oracle" ? null : liveRef.current,
         liqPrice: s.liq,
         entryPrice: s.entry,
         entryIsEstimate: s.entryIsEstimate,
@@ -432,6 +437,11 @@ export function TvChart({
     if (!ready) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let lastRun = 0;
+    let liveStale: ReturnType<typeof setTimeout> | null = null;
+    const schedule = () => {
+      if (timer) return;
+      timer = setTimeout(flush, Math.max(0, MARK_LINE_MIN_INTERVAL_MS - (Date.now() - lastRun)));
+    };
     const flush = () => {
       timer = null;
       lastRun = Date.now();
@@ -458,19 +468,34 @@ export function TvChart({
           onTick: (m) => {
             const probe = probeSamples();
             if (probe) { probe.push({ slab: slabAddress, seq: m.seq, landedMs: m.landedMs, recvMs: m.recvMs, wsMs: Date.now(), paintMs: null }); if (probe.length > 2000) probe.shift(); }
+            // Live line: the raw DEX-pool price the keeper read for this same push (pre-smoothing), in the same
+            // units and orientation as m.mark (review #4030 B1/B2). A tick without it leaves the last value for a
+            // short while; after LIVE_STALE_MS with no raw reading the Live line is removed.
+            if (m.oracle != null && m.oracle > 0) {
+              if (liveStale) clearTimeout(liveStale);
+              liveStale = setTimeout(() => {
+                liveStale = null;
+                if (liveRef.current !== null) { liveRef.current = null; syncLines(); }
+              }, LIVE_STALE_MS);
+              if (m.oracle !== liveRef.current) {
+                liveRef.current = m.oracle;
+                schedule();
+              }
+            }
             if (m.mark == null || !(m.mark > 0)) return;
             if (m.mark !== markRef.current) {
               prevMarkRef.current = markRef.current;
               markRef.current = m.mark;
             }
-            if (timer) return;
-            timer = setTimeout(flush, Math.max(0, MARK_LINE_MIN_INTERVAL_MS - (Date.now() - lastRun)));
+            schedule();
           },
         })
       : null;
     const off = offPush ? () => {} : subscribeSlab(slabAddress, onTick);
     if (!offPush) onTick();
     return () => {
+      liveRef.current = null;
+      if (liveStale) clearTimeout(liveStale);
       off();
       offPush?.();
       if (timer) clearTimeout(timer);

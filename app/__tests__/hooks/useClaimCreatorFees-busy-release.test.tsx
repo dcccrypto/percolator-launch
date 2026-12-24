@@ -308,7 +308,7 @@ describe("useClaimCreatorFees releases `busy` on every exit path", () => {
       // "some non-empty string" would pass even if claimErrorText handed the
       // mapper a non-string and the outer guard swallowed the resulting throw --
       // which is exactly what dropping `?? String(err)` does.
-      expect(o.error).toBe("Something went wrong and nothing was sent.");
+      expect(o.error).toBe("Something went wrong. It may still have gone through, so check your positions and balances before you try again.");
       expect(o.error).not.toBe("Claim failed.");
     }
   });

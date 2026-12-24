@@ -98,7 +98,7 @@ describe("parseMarketCreationError", () => {
     const longMsg = "x".repeat(300);
     const msg = parseMarketCreationError(new Error(longMsg));
     expect(msg.length).toBeLessThan(250);
-    expect(msg).toBe("Something went wrong and nothing was sent."); // UX WP-1: raw text only in Details
+    expect(msg).toBe("Something went wrong. It may still have gone through, so check your positions and balances before you try again."); // UX WP-1: raw text only in Details
   });
 
   it("handles non-Error objects", () => {
@@ -110,7 +110,7 @@ describe("parseMarketCreationError", () => {
     const msg = parseMarketCreationError(
       new Error("custom program error: 0xFF")
     );
-    expect(msg).toBe("Something went wrong and nothing was sent.");
+    expect(msg).toBe("Something went wrong. It may still have gone through, so check your positions and balances before you try again.");
     expect(msg).not.toMatch(/code 255|0xFF/);
   });
 

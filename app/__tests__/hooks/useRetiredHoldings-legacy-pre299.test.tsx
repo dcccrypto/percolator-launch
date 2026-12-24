@@ -21,7 +21,7 @@ const le128 = (b: Uint8Array, o: number) => { let v = 0n; for (let i = 15; i >= 
 const CAPITAL = le128(LEGACY, 148);
 // The recorded market of that portfolio, with its engine mode set to Resolved (1) as R2-1's market was: group header @592, mode @+674.
 const mj = JSON.parse(readFileSync(path.join(__dirname, "../fixtures/v22-growth/chillhouse-t.market.json"), "utf8")) as { data: string };
-const RESOLVED_MARKET = (() => { const b = new Uint8Array(Buffer.from(mj.data, "base64")).slice(0, 1400); b[592 + 674] = 1; return b; })();
+const RESOLVED_MARKET = (() => { const b = new Uint8Array(Buffer.from(mj.data, "base64")); b[592 + 674] = 1; return b; })(); // full 4059 B capture; a 1400-byte prefix now fail-closes
 
 const m = vi.hoisted(() => {
   const gpa = vi.fn();

@@ -7,6 +7,7 @@
  * above `junior_floor_bps` of the senior claim (the panel shows `withdrawable now`). Builders
  * are lib/limits/p3-ix.ts (executed on real BPF in scripts/limits-parity/p3-sim).
  */
+import { assertOpensAllowed } from '@/lib/maintenance';
 import { isDevnetV21Enabled } from '@/lib/v21/flag';
 import { deriveVaultLpExt } from '@/lib/v21/sdk';
 import { useCallback, useState } from 'react';
@@ -119,6 +120,7 @@ export function useJuniorTranche(slabAddress: string | null) {
       setError(null);
       setRefused75(false);
       try {
+        if (kind === 'deposit') assertOpensAllowed(); // v22dev item 15: withdrawals are never paused
         if (amount <= 0n) throw new Error('Enter an amount greater than zero.');
         const c = await context();
         const ixs =

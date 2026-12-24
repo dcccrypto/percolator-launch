@@ -18,7 +18,7 @@ describe("mobile order sheet tap targets", () => {
   });
 
   it("the sheet's close button is a 40px box", () => {
-    const src = read("app/trade/[slab]/page.tsx");
+    const src = read("app/trade/[slab]/RustPage.tsx");
     const close = src.slice(0, src.indexOf('aria-label="Close"'));
     expect(close.slice(close.lastIndexOf("<button"))).toContain("flex h-10 w-10 items-center justify-center");
   });

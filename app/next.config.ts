@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { execSync } from "node:child_process";
 import { stripPublicRpcKeys } from "./lib/public-env-guard";
 
 // S3-C10: never inline an RPC API key into the browser bundle (see lib/public-env-guard.ts).
@@ -11,6 +12,17 @@ stripPublicRpcKeys();
 // Edge middleware bundle, which Vercel rejects at deploy ("referencing unsupported
 // modules"). See the export at the bottom of this file.
 // import { withSentryConfig } from "@sentry/nextjs";
+
+/** Commit SHA used as the Sentry release (scripts/sentry-sourcemaps.mjs uses the same rule). */
+function sentryRelease(): string {
+  const v = process.env.VERCEL_GIT_COMMIT_SHA?.trim() || process.env.SENTRY_RELEASE?.trim();
+  if (v) return v;
+  try {
+    return execSync("git rev-parse HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  } catch {
+    return "";
+  }
+}
 
 /**
  * TradingView Advanced Charts availability, decided at BUILD time.
@@ -63,13 +75,26 @@ const TV_FRAME_CSP = [
 
 // `eslint`/`typescript` are valid next.config runtime keys, but this @types/next
 // version omits them from the NextConfig type — hence the `as NextConfig` cast below.
+/** Lean engine build (NEXT_PUBLIC_PERCOLATOR_ENGINE=lean): only then is the browser Buffer polyfill routed to the `buffer` package (BigInt accessors). A default (rust) build keeps Next's own polyfill, exactly as before. */
+const LEAN_BUILD = process.env.NEXT_PUBLIC_PERCOLATOR_ENGINE?.trim().toLowerCase() === "lean";
+// a typo here would ship the wrong liquidation copy, so it fails the build (lib/engine/core-rules.ts reads the same value)
+const CORE_RULES = process.env.NEXT_PUBLIC_LEAN_CORE_RULES?.trim();
+if (CORE_RULES && CORE_RULES !== "leg-v1" && CORE_RULES !== "portfolio-v1") throw new Error(`NEXT_PUBLIC_LEAN_CORE_RULES must be "leg-v1" or "portfolio-v1", not "${CORE_RULES}"`);
+const EARN_RULES = process.env.NEXT_PUBLIC_LEAN_EARN_RULES?.trim();
+if (EARN_RULES && EARN_RULES !== "leg-v1" && EARN_RULES !== "portfolio-v1") throw new Error(`NEXT_PUBLIC_LEAN_EARN_RULES must be "leg-v1" or "portfolio-v1", not "${EARN_RULES}"`);
+
 const nextConfig = {
   env: {
     NEXT_PUBLIC_TV_LIBRARY_VERSION: tvLibraryVersion(),
     // v2.2 preview build tag (components/v22/BuildTag.tsx): public commit + deployment ids only, no secrets.
     NEXT_PUBLIC_BUILD_SHA: (process.env.VERCEL_GIT_COMMIT_SHA ?? "").slice(0, 9),
+    // Sentry release = full commit SHA (Vercel, else local git). Public, no secret.
+    NEXT_PUBLIC_SENTRY_RELEASE: sentryRelease(),
     NEXT_PUBLIC_BUILD_DEPLOYMENT: process.env.VERCEL_DEPLOYMENT_ID ?? "",
   },
+  // Browser source maps only when this build will upload them to Sentry (scripts/sentry-sourcemaps.mjs
+  // uploads then deletes them from .next/static, so they are never served).
+  productionBrowserSourceMaps: !!process.env.SENTRY_AUTH_TOKEN,
   // Playground is a fast-moving devnet contributor app: don't let a lint warning block
   // `next build` (Vercel already builds this way).
   eslint: { ignoreDuringBuilds: true },
@@ -172,7 +197,16 @@ const nextConfig = {
   },
   turbopack: {
     resolveAlias: {
+      // The test-only wallet adapter is bundled only when the build sets NEXT_PUBLIC_E2E_TEST_WALLET=1: dead-code elimination of
+      // the guarded require is not enough (the module is still emitted), so the import itself is pointed at a stub otherwise.
+      // Guarded on the built output by scripts/check-bundle-e2e-wallet.mjs.
+      ...(process.env.NEXT_PUBLIC_E2E_TEST_WALLET === "1" ? {} : { "@/lib/e2e/test-wallet": "./lib/e2e/test-wallet-off.ts" }),
       buffer: "buffer",
+      // Next's own browser Buffer polyfill (next/dist/compiled/buffer) has no BigInt accessors, and a free `Buffer` in client code is bound
+      // to it, not to the `buffer` alias above. The vendored companion clients in @percolator/lean call Buffer.readBigUInt64LE /
+      // writeBigUInt64LE (217 calls), so the polyfill is routed to the `buffer` package (>= 6, all BigInt methods).
+      // Guarded by __tests__/engine/browser-bundle.test.ts and, on the built output, scripts/check-bundle-buffer.mjs.
+      ...(LEAN_BUILD ? { "next/dist/compiled/buffer": "buffer" } : {}),
     },
   },
   async redirects() {
@@ -185,12 +219,16 @@ const nextConfig = {
         destination: "/trade/:slab",
         permanent: true,
       },
+      // Pages people type or link that this app answers elsewhere (were a 404): not permanent, so they can move later.
+      { source: "/docs", destination: "/developers", permanent: false },
+      { source: "/risk", destination: "/earn/risk", permanent: false },
+      { source: "/liquidations", destination: "/analytics", permanent: false },
     ];
   },
   // No rewrites: every /api/* route is served by this app (2026-10-01). The percolator-api proxy
   // rewrites pointed at a retired service ("Application not found") and, as afterFiles rewrites,
   // also SHADOWED the in-app dynamic routes (/api/funding/[slab]); see app/api/*/route.ts.
-  webpack: (config, { isServer }) => {
+  webpack: (config, { isServer, webpack }) => {
     if (!isServer) {
       config.resolve.fallback = {
         ...config.resolve.fallback,
@@ -200,6 +238,9 @@ const nextConfig = {
         path: false,
         os: false,
       };
+      // Webpack builds (`next build --webpack`): free `Buffer` is the `buffer` package (>= 6, BigInt accessors), see turbopack.resolveAlias.
+      if (LEAN_BUILD) config.plugins.push(new webpack.ProvidePlugin({ Buffer: ["buffer", "Buffer"] }));
+      if (process.env.NEXT_PUBLIC_E2E_TEST_WALLET !== "1") config.resolve.alias = { ...config.resolve.alias, "@/lib/e2e/test-wallet$": path.join(process.cwd(), "lib/e2e/test-wallet-off.ts") };
       // Next.js aliases browser `require('buffer')` to its own compiled
       // polyfill at node_modules/next/dist/compiled/buffer/index.js,
       // which is missing Node 12+ BigInt methods (writeBigUInt64LE etc.).

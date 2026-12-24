@@ -164,6 +164,28 @@ function abs(n: bigint): bigint {
 
 const PRESETS = [25, 50, 75, 100];
 
+/** ux-1209 F13: how long the close preview waits for a spread quote before showing the net "excl. spread". */
+export const SPREAD_WAIT_MS = 4_000;
+
+type NetExcl = { netExclSpread?: boolean; netExclBusy?: boolean; netExclHolding?: boolean; netExclFunding?: boolean };
+
+/** RC9 (council r2 #4): the word in front of the close net when anything was left out of it. Always "about": never "at least" / "up to". */
+export function closeNetQualifier(net: bigint, p: NetExcl): string {
+  if (!(p.netExclSpread || p.netExclBusy || p.netExclHolding || p.netExclFunding)) return "";
+  return "about ";
+}
+
+/** RC9: the honest direction after the number. A left-out cost makes a gain smaller and a loss bigger; funding alone can go either way. */
+export function closeNetCaveat(net: bigint, p: NetExcl): string {
+  const costLeftOut = !!(p.netExclSpread || p.netExclBusy || p.netExclHolding);
+  // RC17-3: spread/holding cost AND funding both left out: funding can move the result either way, so say so.
+  if (costLeftOut && p.netExclFunding) return "(could be more or less)";
+  // net 0.00 with a cost left out: the real figure can only be lower.
+  if (costLeftOut) return net > 0n ? "(could be less)" : net === 0n ? "(could be less)" : "(could be more)";
+  if (p.netExclFunding) return "(could change after funding)";
+  return "";
+}
+
 export const ClosePositionForm: FC<ClosePositionFormProps> = ({
   positionSize,
   entryPrice,
@@ -225,6 +247,18 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
   const currentPrice = useStored ? settleMarkE6 : liveCurrentPrice;
   const priceUsd = useStored ? Number(settleMarkE6) / 1e6 : livePriceUsd;
 
+  // ux-1209 F13: a spread quoter that answers null without flagging itself unavailable left "Est. result if closed now: --"
+  // up for the whole dialog, while the spread row already read "Not available before the trade". After a short wait the
+  // net is shown the way an unavailable quoter's is: from the base-fee close estimate, labelled "excl. spread", never green.
+  const [spreadGaveUp, setSpreadGaveUp] = useState(false);
+  const spreadPending = spreadEstimateFor != null && spreadEstimateFor.unavailable !== true && absPosition > 0n &&
+    spreadEstimateFor(percent >= 100 ? absPosition : (absPosition * BigInt(percent)) / 100n, !isLong, true) === null;
+  useEffect(() => {
+    if (!spreadPending) { setSpreadGaveUp(false); return; }
+    const t = setTimeout(() => setSpreadGaveUp(true), SPREAD_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [spreadPending]);
+
   const preview = useMemo(() => {
     const closeAbs = percent >= 100 ? absPosition : (absPosition * BigInt(percent)) / 100n;
     const remainingAbs = absPosition - closeAbs;
@@ -269,7 +303,7 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
     // A quoter that failed or is unavailable will never answer: show the net from the base-fee close estimate, labelled "excl. spread"
     // (never green: the spread could still turn it into a loss), instead of waiting forever.
     const spreadMissing = spreadEstimateFor != null && spread === null;
-    const spreadUnavailable = spreadMissing && spreadEstimateFor?.unavailable === true;
+    const spreadUnavailable = spreadMissing && (spreadEstimateFor?.unavailable === true || spreadGaveUp);
     const feeLoading = spreadMissing && !spreadUnavailable;
     // r9 live verification: the realised trade result (the post-close "Trade result" and the chain) also carries the BASE fee paid when the
     // closed part was opened (the fill Entry holds the spread, not the base fee). Leaving it out let a trade that loses overall read green
@@ -289,7 +323,7 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
     const netResult = entryPrice > 0n && !feeLoading && !fundingWait ? pnl - closeFee - openFee - busyOpenFee - fundingShare : null;
 
     return { closeAbs, remainingAbs, pnl, pnlUsd, closeFee, openFee, busyOpenFee, fundingShare, netExclFunding, netExclHolding, netExclBusy, netResult, feeLoading, fundingWait, netExclSpread: spreadUnavailable, feeEstimated, balanceAfter, spread };
-  }, [percent, absPosition, isLong, entryPrice, riskEntryPrice, currentPrice, capital, priceUsd, tradingFeeBps, closeFeeBpsFor, spreadEstimateFor, decimals, busyOpenFeeAtoms, busyFeeMayApply, fundingPaidAtoms, fundingLoading, holdingFeeExcluded]);
+  }, [percent, absPosition, isLong, entryPrice, riskEntryPrice, currentPrice, capital, priceUsd, tradingFeeBps, closeFeeBpsFor, spreadEstimateFor, decimals, busyOpenFeeAtoms, busyFeeMayApply, fundingPaidAtoms, fundingLoading, holdingFeeExcluded, spreadGaveUp]);
 
   // #2660: 0n = unknown entry (see the prop doc) — never a confident zero PnL.
   const entryKnown = entryPrice > 0n;
@@ -435,8 +469,16 @@ export const ClosePositionForm: FC<ClosePositionFormProps> = ({
             </span>
           ) : (
             <span className={`font-mono font-medium ${netColor}`} data-testid="close-net-result" data-sign={net > 0n ? "positive" : net < 0n ? "negative" : "zero"}>
+              {/* Council r3 R1-10: a gain that leaves out a cost (spread / busy-side / holding fee) is an upper bound; a bare grey "+3.97" read as a promise. */}
+              {/* RC8.5: funding counts too, and a loss that leaves out a cost can be bigger ("about ... could be more"); funding alone can go either way ("about"). */}
+              {closeNetQualifier(net, preview)}
               {net > 0n ? "+" : net < 0n ? "-" : ""}
               {netNearZero ? "0.00" : formatTokenAmount(abs(net), decimals)} {colSym}
+              {closeNetCaveat(net, preview) && (
+                <span className="ml-1 text-[10px] text-[var(--text-muted)]" data-testid="close-net-caveat">
+                  {closeNetCaveat(net, preview)}
+                </span>
+              )}
               {preview.netExclSpread && (
                 <span className="ml-1 text-[10px] text-[var(--text-muted)]" title="The spread estimate could not be read, so this result excludes it" data-testid="close-net-excl-spread">
                   excl. spread

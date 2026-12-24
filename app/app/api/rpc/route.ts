@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import bs58 from "bs58";
 import { getRpcEndpoint, getAllProgramIds, getConfig } from "@/lib/config";
+import { leanGpaPrograms, leanReadPolicy, isEmptyGpa } from "@/lib/engine/lean-gpa-programs";
 import { createHash, timingSafeEqual } from "crypto";
 import { getClientIp } from "@/lib/get-client-ip";
 import { createUpstashRateLimiter } from "@/lib/upstash-rate-limit";
@@ -8,8 +9,9 @@ import { rpcCallCost } from "@/lib/rpc-call-cost";
 import { RPC_MAX_BATCH_SIZE } from "@/lib/rpc-limits";
 import { checkAdminSecret } from "@/lib/admin-secret";
 import { createAccountInfoCoalescer, parseAccountInfoParams, type Sender, type JsonRpcResponse } from "@/lib/rpc-coalesce";
-import { buildUpstreams, redactJson, safeErrorText, sharedUpstreamPool, UpstreamRateLimitedError, type UpstreamSpec } from "@/lib/rpc-upstreams";
+import { appUpstreams, redactJson, safeErrorText, sharedUpstreamPool, UpstreamRateLimitedError, type UpstreamSpec } from "@/lib/rpc-upstreams";
 import { RATE_LIMITED_RPC_ERROR } from "@/lib/server-rpc";
+import { appRpcOverride } from "@/lib/app-rpc-url";
 
 /**
  * AUD-RAPP #3563: results that mean "every upstream refused for rate". A single request answers HTTP 429 with one; a batch answers 429
@@ -120,90 +122,33 @@ function validateNetworkOverride(
 }
 
 /**
- * Build the upstream Helius RPC URL for a specific network.
- * PERC-469: Supports optional ?network=mainnet|devnet query param so Privy can
- * configure both chains through the same proxy without exposing any API key.
- *
- * Priority for URL resolution:
- *   DEVNET_RPC_URL / MAINNET_RPC_URL (full-URL override — lets the operator point
- *     the devnet upstream at the padre RPC without a code change; the key never
- *     leaves the server) →
- *   HELIUS_MAINNET_API_KEY / HELIUS_DEVNET_API_KEY (network-specific) →
- *   HELIUS_API_KEY (generic fallback) → public Solana RPC (rate-limited, no key)
+ * The MAINNET primary when APP_MAINNET_RPC_URLS is not set (unchanged, PERC-469 / v22dev item 17):
+ *   APP_MAINNET_RPC_URL → MAINNET_RPC_URL → (explicit ?network=mainnet) HELIUS_MAINNET_API_KEY / HELIUS_API_KEY → public mainnet,
+ *   (default path) getRpcEndpoint().
+ * DEVNET never comes here: v22dev 10a, lib/rpc-upstreams.ts appDevnetRpcUrls (APP_DEVNET_RPC_URLS, else the keyless list
+ * api.devnet.solana.com → OnFinality public). The keeper's Helius key is never an app devnet upstream.
+ * No Origin or other impersonating header is sent upstream.
  */
-function buildHeliusUrl(network: "mainnet" | "devnet"): string {
-  if (network === "mainnet") {
-    const override = (process.env.MAINNET_RPC_URL ?? "").trim();
-    if (override) return override;
-    const key = (process.env.HELIUS_MAINNET_API_KEY ?? process.env.HELIUS_API_KEY ?? "").trim();
-    return key
-      ? `https://mainnet.helius-rpc.com/?api-key=${key}`
-      : "https://api.mainnet-beta.solana.com";
-  }
-  const override = (process.env.DEVNET_RPC_URL ?? "").trim();
+function mainnetPrimary(explicitOverride: boolean): string {
+  const override = appRpcOverride("mainnet");
   if (override) return override;
-  const key = (process.env.HELIUS_DEVNET_API_KEY ?? process.env.HELIUS_API_KEY ?? "").trim();
-  return key
-    ? `https://devnet.helius-rpc.com/?api-key=${key}`
-    : "https://api.devnet.solana.com";
+  if (!explicitOverride) return getRpcEndpoint();
+  const key = (process.env.HELIUS_MAINNET_API_KEY ?? process.env.HELIUS_API_KEY ?? "").trim();
+  return key ? `https://mainnet.helius-rpc.com/?api-key=${key}` : "https://api.mainnet-beta.solana.com";
 }
 
-/**
- * Extra headers to send to the UPSTREAM RPC (not to the client).
- *
- * The devnet RPC (padre) gates reads on `Origin: https://trade.padre.gg`, which a
- * browser cannot set on a cross-origin request — but this proxy runs server-side,
- * so it sets the Origin here. Harmless for upstreams that ignore Origin (Helius,
- * public Solana RPC). Override the value via RPC_UPSTREAM_ORIGIN if the devnet RPC
- * provider ever changes. Mainnet upstreams get no injected Origin.
- */
-function upstreamOriginHeaders(network: "mainnet" | "devnet"): Record<string, string> {
-  if (network !== "devnet") return {};
-  const origin = (process.env.RPC_UPSTREAM_ORIGIN ?? "").trim() || "https://trade.padre.gg";
-  return { Origin: origin };
-}
+/** Lazy per-network upstream list cache (server env does not change at runtime). Key: "mainnet" | "devnet" | "default". */
+const _upstreamCache: Partial<Record<string, UpstreamSpec[]>> = {};
 
-/**
- * Lazy per-network upstream cache — avoids rebuilding on every request.
- * One entry per key ("mainnet" | "devnet" | "default"). Each entry carries the
- * upstream URL AND the headers to send with it (the devnet Origin injection).
- */
-interface Upstream {
-  url: string;
-  headers: Record<string, string>;
-}
-const _upstreamCache: Partial<Record<string, Upstream>> = {};
-
-function resolveUpstream(networkOverride?: "mainnet" | "devnet"): Upstream {
+/** The ordered upstreams for a request's network. Same list, same allowlist, for every call. */
+function upstreamsFor(networkOverride?: "mainnet" | "devnet"): UpstreamSpec[] {
   const cacheKey = networkOverride ?? "default";
   const cached = _upstreamCache[cacheKey];
   if (cached) return cached;
-
   const network = networkOverride ?? getDeploymentNetwork();
-  let url: string;
-  if (networkOverride) {
-    url = buildHeliusUrl(networkOverride);
-  } else {
-    // Default path: honour a full-URL override (e.g. the padre DEVNET_RPC_URL)
-    // first, else fall back to the existing env-driven resolution.
-    const fullOverride = (
-      network === "devnet" ? process.env.DEVNET_RPC_URL : process.env.MAINNET_RPC_URL
-    )?.trim();
-    url = fullOverride || getRpcEndpoint();
-  }
-
-  const upstream: Upstream = {
-    url,
-    headers: { "Content-Type": "application/json", ...upstreamOriginHeaders(network) },
-  };
-  _upstreamCache[cacheKey] = upstream;
-  return upstream;
-}
-
-/** The ordered upstreams (primary, then the server-env fallbacks) for a request's network. Same list, same allowlist, for every call. */
-function upstreamsFor(networkOverride?: "mainnet" | "devnet"): UpstreamSpec[] {
-  const primary = resolveUpstream(networkOverride);
-  return buildUpstreams(networkOverride ?? getDeploymentNetwork(), primary);
+  const list = appUpstreams(network, () => mainnetPrimary(!!networkOverride));
+  _upstreamCache[cacheKey] = list;
+  return list;
 }
 
 /**
@@ -289,6 +234,16 @@ const CACHEABLE_METHODS: Record<string, number> = {
   getSupply: 10_000,
   getRecentPrioritizationFees: 5_000,
 };
+
+/** Lean only (see leanReadPolicy): the last good answer of an eligible read, served when the upstream fails */
+const staleStore = new Map<string, { data: unknown; at: number }>();
+function staleAnswer(req: JsonRpcRequest, key: string): unknown | null {
+  const pol = leanReadPolicy(req); if (!pol) return null;
+  const e = staleStore.get(key);
+  if (!e || Date.now() - e.at > pol.staleMs) return null;
+  console.warn(`[/api/rpc] upstream failed for ${req.method}: serving the last good answer (${Math.round((Date.now() - e.at) / 1000)} s old)`);
+  return { ...(e.data as Record<string, unknown>), id: req.id };
+}
 
 /** Simple in-memory cache with TTL */
 const cache = new Map<string, { data: unknown; expiresAt: number }>();
@@ -421,7 +376,7 @@ function validateRequest(req: Record<string, unknown>): { jsonrpc: string; error
     const extraIds = ["nftProgramId", "vaultProgramId", "matcherProgramId"]
       .map((k) => appConfig[k])
       .filter((v): v is string => typeof v === "string" && v.length > 0);
-    const gpaAllowed = new Set<string>([...getAllProgramIds(), ...extraIds]);
+    const gpaAllowed = new Set<string>([...getAllProgramIds(), ...extraIds, ...leanGpaPrograms()]);
     if (typeof target !== "string" || !gpaAllowed.has(target)) {
       console.warn("[/api/rpc] Blocked getProgramAccounts for a non-Percolator program");
       return {
@@ -593,7 +548,13 @@ async function processSingleRequest(
 
     // Cache successful responses
     if (ttl && !isMutating && !data.error) {
-      setCache(cacheKey, data, ttl);
+      const pol = leanReadPolicy(req);
+      const long = !!pol && !isEmptyGpa(data);
+      setCache(cacheKey, data, long ? pol!.ttlMs : ttl);
+      if (long) { if (staleStore.size >= 60) staleStore.delete(staleStore.keys().next().value as string); staleStore.set(cacheKey, { data, at: Date.now() }); }
+    } else if (data.error && !isMutating) {
+      const stale = staleAnswer(req, cacheKey);
+      if (stale) return stale;
     }
 
     return data;
@@ -606,6 +567,8 @@ async function processSingleRequest(
     // JSON-RPC error object carrying this item's id instead, so the rest of the
     // batch — and single-request callers — still get a well-formed response.
     console.error(`[/api/rpc] processSingleRequest failed for method ${method}:`, safeErrorText(err, upstreamsFor(networkOverride)));
+    const stale = !isMutating ? staleAnswer(req, cacheKey) : null;
+    if (stale) return stale;
     return upstreamFailureResult(err, req.id);
   } finally {
     inflightRequests.delete(cacheKey);
@@ -756,7 +719,7 @@ export async function POST(req: NextRequest) {
   if (await isRateLimited(req, rpcCallCost(body))) {
     return NextResponse.json(
       { jsonrpc: "2.0", error: { code: -32005, message: "Rate limit exceeded" }, id: null },
-      { status: 429 }
+      { status: 429, headers: { "Retry-After": "2" } }
     );
   }
 
@@ -818,7 +781,7 @@ export async function POST(req: NextRequest) {
       });
 
       const allRateLimited = results.length > 0 && results.every(isRateLimitedResult);
-      return NextResponse.json(results, { status: allRateLimited ? 429 : 200 });
+      return NextResponse.json(results, { status: allRateLimited ? 429 : 200, ...(allRateLimited ? { headers: { "Retry-After": "5" } } : {}) });
     }
 
     // --- Single request handling ---
@@ -832,7 +795,7 @@ export async function POST(req: NextRequest) {
     // JSON-RPC errors are application-level, not transport-level — always return HTTP 200.
     // Returning 400 for RPC errors breaks @solana/web3.js which treats non-2xx as network failures.
     // The one exception is a real rate limit from every upstream: HTTP 429, which web3.js handles as such (back-off).
-    return NextResponse.json(result, { status: isRateLimitedResult(result) ? 429 : 200 });
+    return NextResponse.json(result, { status: isRateLimitedResult(result) ? 429 : 200, ...(isRateLimitedResult(result) ? { headers: { "Retry-After": "5" } } : {}) });
   } catch (error) {
     console.error("[/api/rpc] Error:", safeErrorText(error));
     return NextResponse.json(

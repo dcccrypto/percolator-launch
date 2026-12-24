@@ -95,7 +95,7 @@ describe("Display menu", () => {
 describe("chart heights", () => {
   const minPx = (s: string, re: RegExp) => Number(s.match(re)?.[1]);
   it("desktop grid chart row is at least 560px (was 340px)", () => {
-    const s = src("app/trade/[slab]/page.tsx");
+    const s = src("app/trade/[slab]/RustPage.tsx");
     expect(minPx(s, /gridTemplateRows: "auto clamp\((\d+)px/)).toBeGreaterThanOrEqual(560);
     expect(s).not.toMatch(/clamp\(340px, 50dvh, 640px\)/);
   });

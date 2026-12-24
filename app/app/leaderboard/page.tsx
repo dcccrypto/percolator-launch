@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanLeaderboard as __Lean } from "@/components/lean/app/pages";
 
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
@@ -206,7 +208,7 @@ function MyRankCard({ entry, walletConnected }: MyRankCardProps) {
 }
 
 /* ── Main Component ───────────────────────────────────────── */
-export default function LeaderboardPage() {
+function LeaderboardPage() {
   const [period, setPeriod] = useState<Period>("24h");
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -542,4 +544,10 @@ export default function LeaderboardPage() {
       </div>
     </main>
   );
+}
+
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <LeaderboardPage {...props} />;
 }

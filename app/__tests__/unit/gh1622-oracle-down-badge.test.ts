@@ -14,7 +14,7 @@
 
 import type { HealthLevel } from "@/lib/health";
 
-// ── Helper: mirrors the oracle-down detection logic in app/app/markets/page.tsx ──
+// ── Helper: mirrors the oracle-down detection logic in app/app/markets/RustPage.tsx ──
 interface FakeSupabaseMarket {
   mark_price: number | null;
   index_price: number | null;

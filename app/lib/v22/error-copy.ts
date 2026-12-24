@@ -3,15 +3,30 @@
  * v2.2 flag is on. The structured twin (title, variant, retry flags) lives in `./error-message`. Calm, one line.
  */
 import { WRAPPER_ERR_V22 } from "./wrapper-errors";
-import { V22_COPY, V22_DEPTH_INPUT_COPY, V22_DEPTH_SOURCE_COPY, V22_TIER_CONFIG_COPY } from "./copy";
+import { BETA_GATE_COPY, V22_COPY, V22_DEPTH_INPUT_COPY, V22_DEPTH_SOURCE_COPY, V22_TIER_CONFIG_COPY } from "./copy";
 import { V22_COUNTERPARTY_CAP_COPY, V22_POSITION_CAP_REACHED_COPY, V22_SIDE_FULL_COPY } from "./trade-refusal-9-copy";
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { WRAPPER_ERR_V21 } from "@/lib/v21/wrapper-errors";
 import { STAKE_ERRORS_V5 } from "./sdk";
-import { LEV_GUARD_COPY, levGuardRefusedCopy } from "./lev-guard-copy";
+import { LEV_GUARD_COPY, SPOT_GATE_COPY, levGuardRefusedCopy } from "./lev-guard-copy";
+import { V22_CLOSE_AUX_RENT_REFUSED_COPY } from "./close-aux-copy";
 
 export const V22_ERROR_CODE_MAP: Record<number, string> = {
-  [WRAPPER_ERR_V22.PriceBandPinned]: V22_COPY.band.catchingUp,
+  [WRAPPER_ERR_V22.OracleStaleOpen]: BETA_GATE_COPY.staleOpen,
+  [WRAPPER_ERR_V22.BetaNotAllowlisted]: BETA_GATE_COPY.notAllowlisted(),
+  [WRAPPER_ERR_V22.BetaWalletDepositCap]: BETA_GATE_COPY.walletCap(),
+  [WRAPPER_ERR_V22.BetaMarketTvlCap]: BETA_GATE_COPY.marketTvlCap(),
+  [WRAPPER_ERR_V22.BetaReduceOnly]: BETA_GATE_COPY.reduceOnly,
+  [WRAPPER_ERR_V22.BetaGateInvalid]: BETA_GATE_COPY.gateInvalid(),
+  [WRAPPER_ERR_V22.BetaAdminOnly]: BETA_GATE_COPY.adminOnly,
+  [WRAPPER_ERR_V22.BetaLaunchRule]: BETA_GATE_COPY.launchRule,
+  [WRAPPER_ERR_V22.BetaMarketLimit]: BETA_GATE_COPY.marketLimit,
+  [WRAPPER_ERR_V22.BetaOiCap]: BETA_GATE_COPY.oiCap,
+  [WRAPPER_ERR_V22.BetaFeeRaise]: BETA_GATE_COPY.feeRaise,
+  [WRAPPER_ERR_V22.BetaMarketNotTerminal]: BETA_GATE_COPY.marketNotTerminal,
+  [WRAPPER_ERR_V22.BetaBondUnsettled]: BETA_GATE_COPY.bondUnsettled,
+  [WRAPPER_ERR_V22.BetaNotEvictable]: BETA_GATE_COPY.notEvictable,
+  [WRAPPER_ERR_V22.PriceBandPinned]: `${V22_COPY.band.catchingUp} ${SPOT_GATE_COPY.closeCatchingUpPool}`,
   [WRAPPER_ERR_V22.PriceBandConfigInvalid]: "These price-protection settings aren't valid for this market. Adjust them and try again.",
   [WRAPPER_ERR_V22.HoldingRentConfigInvalid]: "This holding-fee setting isn't valid. Adjust it and try again.",
   [WRAPPER_ERR_V22.BondTrancheImpaired]: V22_COPY.bond.impaired,
@@ -38,9 +53,12 @@ export const V22_ERROR_CODE_MAP: Record<number, string> = {
   // Leverage guard 131..135. 133 here is the general line; errorMessages.ts picks the reason line from the logs when it has them.
   [WRAPPER_ERR_V22.CreatorStakeBelowMinimum]: LEV_GUARD_COPY.creatorStake,
   [WRAPPER_ERR_V22.LevGuardRequired]: LEV_GUARD_COPY.required,
+  [WRAPPER_ERR_V22.SpotProofMissing]: SPOT_GATE_COPY.proofMissing,
+  [WRAPPER_ERR_V22.SpotProofDeviation]: SPOT_GATE_COPY.deviation,
   [WRAPPER_ERR_V22.LevGuardRefused]: levGuardRefusedCopy(null),
   [WRAPPER_ERR_V22.LevGuardInvalid]: LEV_GUARD_COPY.invalid,
   [WRAPPER_ERR_V22.LpStopNotTriggered]: LEV_GUARD_COPY.lpStopNotTriggered,
+  [WRAPPER_ERR_V22.CloseSlabAuxRentOpen]: V22_CLOSE_AUX_RENT_REFUSED_COPY, // a code lookup cannot tell before- from after-send
   // Plain lines for 28 / 29 (pre-v2.2 table speaks of confidence intervals and oracle accounts) and 93 (capacity full).
   [WRAPPER_ERR.OracleConfTooWide]: "The price feed is too uncertain right now, so the market is not accepting this action. Nothing was changed. Wait a moment and try again.",
   [WRAPPER_ERR.InvalidOracleKey]: "The price account sent with this transaction is not the one this market uses. Nothing was changed. Refresh the page and try again; if it keeps happening, the app is out of date.",

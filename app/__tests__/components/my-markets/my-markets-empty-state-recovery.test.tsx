@@ -44,7 +44,7 @@ vi.mock("@/components/my-markets/CreatorAttentionStrip", () => ({
   CreatorAttentionStrip: () => <div data-testid="attention-strip" />,
 }));
 
-import MyMarketsPage from "@/app/my-markets/page";
+import MyMarketsPage from "@/app/my-markets/RustPage";
 
 beforeEach(() => {
   state.myMarkets = [];

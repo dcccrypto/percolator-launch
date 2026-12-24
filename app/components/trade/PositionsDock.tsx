@@ -28,6 +28,7 @@
  */
 
 import { catchUpAvailableLine } from "@/lib/limits/catchup-estimate";
+import { PendingFillRow } from "./PendingFillRow";
 import { LastCloseTxLink } from "@/components/trade/LastCloseTxLink";
 import { computeMarginCushion, severityFromCushion } from "@/lib/liquidation-risk";
 import { FC, memo, useMemo, useState } from "react";
@@ -774,6 +775,8 @@ const PositionsDockInner: FC<{ slabAddress: string }> = ({ slabAddress }) => {
             // this market
           </span>
         </div>
+        {/* perf-1208: the order just sent, shown as pending from broadcast until it confirms. */}
+        <PendingFillRow slabAddress={slabAddress} />
         <RenderProfiler id="PositionRow">
           <PositionRow slabAddress={slabAddress} />
         </RenderProfiler>

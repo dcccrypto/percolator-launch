@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanWallet as __Lean } from "@/components/lean/app/pages";
 
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useCallback } from "react";
@@ -28,7 +30,7 @@ function isEmbeddedSolanaWallet(account: LinkedAccountWithMetadata): account is 
   );
 }
 
-export default function WalletPage() {
+function WalletPage() {
   useEffect(() => {
     document.title = "Wallet — Percolator";
   }, []);
@@ -336,4 +338,10 @@ function WalletLayout({ children }: { children: React.ReactNode }) {
       </div>
     </div>
   );
+}
+
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <WalletPage {...props} />;
 }

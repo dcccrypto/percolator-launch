@@ -40,6 +40,16 @@ describe("RotaryDial has no scroll-to-adjust", () => {
   });
 });
 
+describe("RotaryDial readout left as it was", () => {
+  it("focus and blur without typing never snaps a value that was set elsewhere", () => {
+    const { onChange } = mount({ value: 0.12, min: 0.1, max: 1, step: 0.05 }), box = screen.getByLabelText("Leverage value");
+    fireEvent.focus(box); fireEvent.blur(box);
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.focus(box); fireEvent.change(box, { target: { value: "0.2" } }); fireEvent.blur(box);
+    expect(onChange).toHaveBeenCalledWith(0.2);
+  });
+});
+
 describe("RotaryDial typed value (numbers only, within the dial's limits)", () => {
   const lev = { min: 2, max: 10, step: 0.5 };
   const lp = { min: 100, max: 10_000, step: 100 };

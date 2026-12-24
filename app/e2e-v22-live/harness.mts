@@ -223,7 +223,8 @@ export async function connectViaUi(s: Session): Promise<void> {
 const conn = new Connection(RPC, "confirmed");
 export async function sigStatus(sig: string): Promise<{ sig: string; landed: boolean; err: unknown; slot?: number }> {
   for (let i = 0; i < 20; i++) {
-    const st = (await conn.getSignatureStatuses([sig], { searchTransactionHistory: true })).value[0];
+    // A throttled RPC (429) must not kill the run: wait out the bucket and ask again.
+    const st = await conn.getSignatureStatuses([sig], { searchTransactionHistory: true }).then((r) => r.value[0]).catch(async () => { await new Promise((r) => setTimeout(r, 6000)); return null; });
     if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) return { sig, landed: st.err == null, err: st.err, slot: st.slot };
     await new Promise((r) => setTimeout(r, 1500));
   }

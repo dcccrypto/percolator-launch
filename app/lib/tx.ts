@@ -1,3 +1,4 @@
+import { isLeanEngine } from "./engine/config";
 import { errorText } from "@/lib/error-text";
 import { Connection, PublicKey as PublicKeyCtor, Transaction, TransactionInstruction, ComputeBudgetProgram, SendTransactionError, SystemProgram, TransactionExpiredBlockheightExceededError, VersionedTransaction } from "@solana/web3.js";
 import { assertDevnetConnection } from "@/lib/v22/devnet-guard";
@@ -25,7 +26,6 @@ import { resolveDevnetProgramIds } from "@/lib/program-ids";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { withMarketTailsV22 } from "@/lib/v22/market-tails";
 import type { SelfHealResult } from "@/lib/self-heal";
-import { getMaintenanceConfig, MaintenanceError } from "@/lib/maintenance";
 import { readU64LE } from "@/lib/u64le";
 import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-raw-signer";
 
@@ -398,25 +398,22 @@ function isLighthouseFailureMessage(msg: string): boolean {
 /**
  * Final thrown message for a failed sendRawTransaction: the filtered extract
  * of everything already on the error object, plus — for SendTransactionError,
- * whose logs sometimes only materialize via getLogs() — any failure-relevant
+ * whose logs the error object may carry — any failure-relevant
  * log lines the extract didn't already surface. Line-wise deduped so the
  * message carries ONE copy of each failing log line (previously the same
  * failing lines could appear up to three times: embedded in web3.js's own
  * message, again via the error's log array, and a third time via a manual
  * "relevant logs" append).
  */
-async function buildSendErrorMessage(connection: Connection, sendErr: unknown): Promise<string> {
+function buildSendErrorMessage(sendErr: unknown): string {
+  // No network call here: the outcome of a refused send is known, and an extra read (web3.js getLogs() = getTransaction) under a rate-limited RPC held the answer for 35-65 s (council lpe1222-r4 G2).
   const sendMsg = extractTxErrorMessage(sendErr);
   if (!(sendErr instanceof SendTransactionError)) return sendMsg;
-  try {
-    const logs = await sendErr.getLogs(connection);
-    if (logs && logs.length > 0) {
-      const seen = new Set(sendMsg.split("\n").map((l) => l.trim()));
-      const fresh = filterTxErrorLogLines(logs).filter((l) => !seen.has(l));
-      if (fresh.length > 0) return `${sendMsg}\n${fresh.join("\n")}`;
-    }
-  } catch {
-    // Best-effort log fetch — the extract alone is already informative.
+  const logs = (sendErr as { logs?: unknown }).logs; // whatever the error already carries
+  if (Array.isArray(logs) && logs.length > 0) {
+    const seen = new Set(sendMsg.split("\n").map((l) => l.trim()));
+    const fresh = filterTxErrorLogLines(logs.map(String)).filter((l) => !seen.has(l));
+    if (fresh.length > 0) return `${sendMsg}\n${fresh.join("\n")}`;
   }
   return sendMsg;
 }
@@ -547,6 +544,37 @@ export async function getFreshBlockhash(connection: Connection, forceFresh = fal
   return blockhash;
 }
 
+// Replay guard. A blockhash is reused for up to BLOCKHASH_FRESH_MS and a slot lasts ~400 ms, so a second send of the SAME instructions
+// (the default "Buy 1" pressed twice, a retried deposit of the same amount) can be byte-identical to a transaction that already landed.
+// The cluster then answers AlreadyProcessed, the send path read that as "may have broadcast", confirmed the FIRST signature and
+// reported success: the second order silently never happened. A message that already landed therefore takes a different blockhash.
+// Lean engine only (NEXT_PUBLIC_PERCOLATOR_ENGINE=lean): with the env unset the existing app's send path is byte-for-byte what it was.
+const LANDED_TTL_MS = 120_000;
+const landedMessages = new Map<string, number>();
+const messageKey = (tx: Transaction): string | null => { try { return Buffer.from(tx.serializeMessage()).toString("base64"); } catch { return null; } };
+export const __resetLandedForTest = (): void => landedMessages.clear();
+/** call once a transaction is confirmed */
+export function rememberLanded(tx: Transaction, now: number = Date.now()): void {
+  if (!isLeanEngine()) return;
+  const k = messageKey(tx); if (!k) return;
+  for (const [key, t] of landedMessages) if (now - t > LANDED_TTL_MS) landedMessages.delete(key);
+  landedMessages.set(k, now);
+}
+/** call before the wallet is asked to sign: when this exact message already landed, fetch blockhashes until one differs (bounded) */
+export async function freshenIfDuplicateOfLanded(
+  connection: Connection, tx: Transaction, o: { attempts?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<void> {
+  if (!isLeanEngine()) return;
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let i = 0; i < (o.attempts ?? 12); i++) {
+    const k = messageKey(tx);
+    if (!k || !landedMessages.has(k)) return;
+    const { blockhash } = await connection.getLatestBlockhash("confirmed");
+    if (blockhash !== tx.recentBlockhash) { tx.recentBlockhash = blockhash; noteBlockhash(blockhash, "replay guard", connection, Date.now()); return; }
+    await sleep(250);
+  }
+}
+
 /** NB-2 (round f): a blockhash fetched more than this long before the wallet opens is replaced right before the request. */
 export const HANDOFF_BLOCKHASH_MAX_AGE_MS = 5_000;
 /**
@@ -573,7 +601,9 @@ export async function refreshBlockhashBeforeHandoff(connection: Connection, tx: 
 export function prewarmTxLanding(connection: Connection): void {
   void checkClockDrift(connection).catch(() => {});
   void getPriorityFee(connection).catch(() => {});
-  void getFreshBlockhash(connection).catch(() => {});
+  // perf-1208 council r1 (LOW): on v22 getFreshBlockhash always fetches fresh (it ignores the cache), so a
+  // prewarmed blockhash would never be used; skip that extra getLatestBlockhash there.
+  if (!isDevnetV22Enabled()) void getFreshBlockhash(connection).catch(() => {});
 }
 
 // ============================================================================
@@ -661,9 +691,21 @@ async function checkSufficientBalance(
   }
 }
 
+/** Cap on the one last status read after the poll deadline (fresh council 1). */
+export const POST_DEADLINE_READ_MS = 4_000;
+
 /**
  * Poll getSignatureStatuses until confirmed or timeout.
  * More reliable than confirmTransaction which can falsely report expiry.
+ *
+ * perf-1208 council r1 (MED): the WebSocket push may come from a different provider than the HTTP reads
+ * (browser: /api/rpc for reads, a separate WS endpoint for subscriptions). A pushed "confirmed" WITHOUT an
+ * error therefore never declares success by itself: it wakes the loop, which immediately asks THIS
+ * connection's getSignatureStatuses (the read RPC the follow-up fill check uses) and returns only when that
+ * reports confirmed / finalized. Otherwise the poll continues as before. Council r2 + owner product call
+ * (8 Dec 22:03 London): a pushed on-chain ERROR is treated the same way, a hint only; "Transaction failed" is
+ * thrown only when THIS connection's getSignatureStatuses reports the error. A push that lands at the 90 s
+ * deadline gets one last status read after the loop.
  * 
  * @param onProgress - Optional callback for progress updates (elapsed time in ms)
  * @param abortSignal - Optional AbortSignal to cancel polling. Only confirmSignatureByPolling (the
@@ -679,13 +721,45 @@ export async function pollConfirmation(
   const start = Date.now();
   let pollCount = 0;
 
+  // perf-1208 click-to-send: the WebSocket push (signatureSubscribe, "confirmed") races the status poll
+  // below, so a landed tx is checked the moment the WS knows, not on the next 350 ms poll. The poll stays
+  // as the fallback (no WS, dropped socket) and is unchanged; both success and failure always come from the
+  // status read on this connection.
+  let pushed: { err: unknown } | null = null;
+  let wake: (() => void) | null = null;
+  let subId: number | null = null;
+  let pushSeenAtPoll = 0; // pollCount at which the push arrived (0 = no push yet)
+  try {
+    // Lean build without a dedicated WS key: the only socket is the public devnet one, which refuses with 429 and logs a console error per
+    // try. The status poll below is the source of truth anyway (the push is a hint only), so do not open it.
+    if (isLeanEngine() && !(process.env.NEXT_PUBLIC_HELIUS_WS_API_KEY ?? "").trim()) throw new Error("no ws");
+    subId = connection.onSignature(
+      signature,
+      (res) => {
+        subId = null; // a signature subscription ends itself after its one notification
+        if (pushed) return; // one notification per subscription; a flood from a hostile socket changes nothing
+        pushed = { err: res.err };
+        pushSeenAtPoll = pollCount || 1;
+        wake?.();
+      },
+      "confirmed",
+    );
+  } catch {
+    subId = null; // no WS on this connection: poll only
+  }
+  try {
   while (Date.now() - start < CONFIRMATION_POLL.maxMs) {
+    // Council r2 (LOW) + owner product call (8 Dec 22:03 London): a push of EITHER kind, success or on-chain
+    // error, is only a hint from a possibly different WS provider. It wakes the loop; the outcome (success or
+    // "Transaction failed") is decided only by this connection's getSignatureStatuses, the read RPC the
+    // follow-up fill check uses. If the read RPC never agrees, the poll continues to its normal timeout.
     // Check if aborted
     if (abortSignal?.aborted) {
       throw new Error("Transaction confirmation cancelled by user. Note: transaction may still land on-chain.");
     }
     
     pollCount++;
+    let statusUnknown = true; // false once this connection answered with a status for the signature
     const elapsed = Date.now() - start;
     
     // Report progress
@@ -700,6 +774,7 @@ export async function pollConfirmation(
       const status = resp.value[0];
 
       if (status) {
+        statusUnknown = false;
         if (status.err) {
           throw new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
         }
@@ -727,12 +802,53 @@ export async function pollConfirmation(
       elapsedNow < 5_000 ? 350 :
       elapsedNow < 15_000 ? 1_000 :
       POLL_INTERVAL_MS;
-    await new Promise((r) => setTimeout(r, interval));
+    // A push that landed during THIS poll's status read (the sleep's wake was not armed yet): read the status
+    // again now instead of waiting out the interval. Bounded: it only fires for a push seen in this same poll,
+    // and the next read moves pollCount on. A push the read RPC does not confirm yet falls back to the normal
+    // cadence (no early 100 ms recheck; council r2 item 5).
+    if (pushed && statusUnknown && pushSeenAtPoll === pollCount) {
+      continue;
+    }
+    await new Promise<void>((r) => {
+      const t = setTimeout(() => { wake = null; r(); }, interval);
+      wake = () => { clearTimeout(t); wake = null; r(); };
+    });
   }
 
+  // Deadline passed. A push that landed during the last poll / sleep is not lost (council r1 LOW): one last
+  // status read on this connection decides success or failure; a push alone decides nothing.
+  // Always one last status read on this connection (not only after a push): an outcome that landed during the
+  // last sleep is not turned into "timeout", and the read-RPC error check here is covered by a test.
+  {
+    try {
+      // Bounded: this read must not push the timeout past its deadline by more than POST_DEADLINE_READ_MS
+      // (fresh council 1; a 15 s read RPC made the timeout arrive 15 s late).
+      let readTimer: ReturnType<typeof setTimeout> | undefined;
+      const status = (
+        await Promise.race([
+          connection.getSignatureStatuses([signature], { searchTransactionHistory: true }),
+          new Promise<never>((_, rej) => { readTimer = setTimeout(() => rej(new Error("post-deadline status read timed out")), POST_DEADLINE_READ_MS); }),
+        ]).finally(() => clearTimeout(readTimer))
+      ).value[0];
+      if (status?.err) throw new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
+      if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) return;
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith("Transaction failed:")) throw e;
+    }
+  }
   throw new Error(
     `Confirmation timeout (${CONFIRMATION_POLL.maxMs / 1000}s) — tx may still land. Check explorer: ${signature}`
   );
+  } finally {
+    wake = null;
+    if (subId !== null) {
+      const id = subId;
+      subId = null;
+      void Promise.resolve()
+        .then(() => connection.removeSignatureListener(id))
+        .catch(() => {});
+    }
+  }
 }
 
 /**
@@ -824,10 +940,8 @@ export async function sendTx({
   if (abortSignal?.aborted) {
     throw new TxCancelledError();
   }
-  // Maintenance with writes blocked: refuse before any tx is built or signed.
-  if (getMaintenanceConfig().blockWrites) {
-    throw new MaintenanceError();
-  }
+  // v22dev item 15: no maintenance check here. sendTx cannot tell a close from an open, and the pause must never block
+  // an exit; risk-increasing hooks check the pause themselves (lib/maintenance.ts) before they get here.
 
   // Check clock drift — genuinely non-blocking now (it was awaited serially
   // here despite its own "non-blocking" comment, costing two RPC round-trips
@@ -1012,6 +1126,7 @@ export async function sendTx({
 
       tx.recentBlockhash = await blockhashPromise;
       tx.feePayer = wallet.publicKey;
+      await freshenIfDuplicateOfLanded(connection, tx);
 
       // Balance sufficiency must still resolve BEFORE the user is asked to
       // sign (its "add X SOL" error beats a cryptic on-chain failure) — but
@@ -1179,7 +1294,7 @@ export async function sendTx({
             // One source of log lines: the filtered extract (+ getLogs() lines
             // it couldn't see), deduped — see buildSendErrorMessage. Original
             // error preserved as `cause`.
-            throw new Error(await buildSendErrorMessage(connection, sendErr), { cause: sendErr });
+            throw new Error(buildSendErrorMessage(sendErr), { cause: sendErr });
           }
         }
       } else {
@@ -1191,6 +1306,7 @@ export async function sendTx({
       // No abortSignal here: the tx is already broadcast, so aborting the poll cannot stop it. It
       // only turned a trade that still fills into an error the ticket read as "nothing was sent".
       await pollConfirmation(connection, lastSignature, onProgress);
+      rememberLanded(tx);
 
       return lastSignature;
     } catch (e) {
@@ -1213,6 +1329,9 @@ export async function sendTx({
       }
 
       if (isBlockhashExpired) {
+        // The node's preflight refused the send (it never forwards such a tx) and no attempt is left to re-sign: the outcome is known, so answer
+        // at once. The status read below guards a RE-SIGN; with none left it could only delay the answer (council lpe1222-r5 G2b).
+        if (broadcast === "rejected-preflight" && attempt >= maxRetries) throw lastError;
         // R2-S7: Before retrying, check if the original tx actually landed
         const landedCheckSig = preSendSignature ?? lastSignature;
         if (landedCheckSig) {
@@ -1612,7 +1731,7 @@ export async function broadcastSignedTx(
     // attaches the signature to any failure); a definite refusal throws the filtered extracted message, original
     // error kept as `cause`.
     if (!(signedTx.signature && sendMayHaveBroadcast(sendErr))) {
-      throw new Error(await buildSendErrorMessage(connection, sendErr), { cause: sendErr });
+      throw new Error(buildSendErrorMessage(sendErr), { cause: sendErr });
     }
     signature = bs58.encode(signedTx.signature);
   }

@@ -1,5 +1,7 @@
 "use client";
 
+import { TrendingTokenPicks } from "@/components/create/TrendingTokenPicks";
+import type { TokenPoolStatus } from "@/lib/create-pool-status";
 import { FC, useState, useEffect, useMemo, useRef } from "react";
 import { ConnectWalletCta } from "@/components/wallet/ConnectWalletCta";
 import Link from "next/link";
@@ -34,6 +36,14 @@ interface StepTokenSelectProps {
    *  unmounts this step; `canContinue` above is already gated on it there).
    *  Non-empty renders the blocking card. */
   duplicateMarkets?: DuplicateMarket[];
+  /**
+   * ux-1209 F3: the devnet price-feed lookup for this token, owned by the wizard (useQuickLaunch). Step 1 used to print
+   * "✓ Priced off this token's mainnet DEX pool" before (and regardless of) the lookup, and step 2 then said
+   * "No supported pool". Absent = not known here (the line is not shown).
+   */
+  poolStatus?: TokenPoolStatus;
+  /** RC12: Retry for the "couldn't check" state. */
+  onRetryPoolStatus?: () => void;
 }
 
 /**
@@ -49,6 +59,8 @@ export const StepTokenSelect: FC<StepTokenSelectProps> = ({
   onContinue,
   canContinue,
   duplicateMarkets = [],
+  poolStatus,
+  onRetryPoolStatus,
 }) => {
   const { publicKey } = useWalletCompat();
   const { connection } = useConnectionCompat();
@@ -287,6 +299,7 @@ export const StepTokenSelect: FC<StepTokenSelectProps> = ({
               : "border-[var(--border)] bg-[var(--bg)] text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--accent)]/40"
           }`}
         />
+        {inputValue.trim() === "" && <TrendingTokenPicks onPick={(mint) => setInputValue(mint)} />}
         {showInvalid && (
           <p className="mt-1.5 text-[10px] text-[var(--short)]">
             {mintIsUrl
@@ -338,9 +351,29 @@ export const StepTokenSelect: FC<StepTokenSelectProps> = ({
               <p className="text-[10px] font-mono text-[var(--text-secondary)] truncate">
                 {debounced.slice(0, 6)}...{debounced.slice(-4)}
               </p>
-              {isDevnet && !collateralPasted && (
-                <p className="text-[9px] text-[var(--accent)]/60 mt-0.5">
+              {isDevnet && !collateralPasted && poolStatus?.state === "checking" && (
+                <p data-testid="token-pool-status" data-state="checking" className="text-[9px] text-[var(--text-secondary)] mt-0.5">
+                  Looking for this token&apos;s mainnet DEX pool…
+                </p>
+              )}
+              {isDevnet && !collateralPasted && poolStatus?.state === "found" && (
+                <p data-testid="token-pool-status" data-state="found" className="text-[9px] text-[var(--accent)]/60 mt-0.5">
                   ✓ Priced off this token&apos;s mainnet DEX pool — collateral is test USDC
+                </p>
+              )}
+              {isDevnet && !collateralPasted && poolStatus?.state === "error" && (
+                <p data-testid="token-pool-status" data-state="error" role="status" className="text-[10px] text-[var(--warning)] mt-0.5">
+                  {poolStatus.reason}
+                  {onRetryPoolStatus && (
+                    <button type="button" data-testid="token-pool-status-retry" onClick={onRetryPoolStatus} className="ml-2 underline text-[var(--text)]">
+                      Retry
+                    </button>
+                  )}
+                </p>
+              )}
+              {isDevnet && !collateralPasted && poolStatus?.state === "none" && (
+                <p data-testid="token-pool-status" data-state="none" role="status" className="text-[10px] text-[var(--warning)] mt-0.5">
+                  No price feed for this token yet, so it can&apos;t be launched on devnet.{poolStatus.reason ? ` ${poolStatus.reason}` : ""}
                 </p>
               )}
             </div>

@@ -33,60 +33,25 @@ export const WarmupExplainerModal: FC<WarmupExplainerModalProps> = ({
           </button>
         </div>
 
-        {/* Body */}
+        {/* Body. v22dev item 16: no fixed period or proof count; the market's own setting applies. */}
         <div className="px-4 py-3 space-y-3">
-          {/* Description */}
           <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-            When you close a profitable position, PnL is <strong className="text-[var(--text)]">locked</strong> and
-            vests evenly over about 7 minutes. This prevents oracle manipulation attacks
-            by ensuring fake profits cannot be instantly withdrawn.
+            New profit can be <strong className="text-[var(--text)]">locked</strong> for a while before you can
+            withdraw it. It unlocks gradually over a period set by this market. This stops a briefly wrong price
+            from being turned into a withdrawal straight away.
           </p>
-
-          {/* Params */}
           <div className="border border-[var(--border)]/30 divide-y divide-[var(--border)]/30">
             <div className="flex items-center justify-between px-3 py-1.5">
               <span className="text-[10px] text-[var(--text-dim)]">Period</span>
-              <span className="text-[10px] text-[var(--text)]" style={{ fontFamily: "var(--font-mono)" }}>about 7 min</span>
-            </div>
-            <div className="flex items-center justify-between px-3 py-1.5">
-              <span className="text-[10px] text-[var(--text-dim)]">Duration</span>
-              <span className="text-[10px] text-[var(--text)]" style={{ fontFamily: "var(--font-mono)" }}>~6.7 min</span>
-            </div>
-            <div className="flex items-center justify-between px-3 py-1.5">
-              <span className="text-[10px] text-[var(--text-dim)]">Vesting</span>
-              <span className="text-[10px] text-[var(--text)]" style={{ fontFamily: "var(--font-mono)" }}>Linear</span>
+              <span className="text-[10px] text-[var(--text)]" style={{ fontFamily: "var(--font-mono)" }}>Set per market</span>
             </div>
             <div className="flex items-center justify-between px-3 py-1.5">
               <span className="text-[10px] text-[var(--text-dim)]">Enforcement</span>
               <span className="text-[10px] text-[var(--text)]" style={{ fontFamily: "var(--font-mono)" }}>On-chain, automatic</span>
             </div>
           </div>
-
-          {/* How it works */}
-          <div>
-            <span className="text-[9px] font-medium uppercase tracking-[0.15em] text-[var(--text-dim)]">Lifecycle</span>
-            <div className="mt-1.5 flex items-center gap-0 text-[10px]" style={{ fontFamily: "var(--font-mono)" }}>
-              <span className="border border-[var(--border)]/50 bg-[var(--bg-elevated)] px-2 py-1 text-[var(--text-secondary)]">Close&nbsp;+PnL</span>
-              <span className="text-[var(--text-dim)] px-1">&rarr;</span>
-              <span className="border border-[var(--short)]/30 bg-[var(--short)]/5 px-2 py-1 text-[var(--short)]">Locked</span>
-              <span className="text-[var(--text-dim)] px-1">&rarr;</span>
-              <span className="border border-[var(--accent)]/30 bg-[var(--accent)]/5 px-2 py-1 text-[var(--accent)]">Vesting</span>
-              <span className="text-[var(--text-dim)] px-1">&rarr;</span>
-              <span className="border border-[var(--long)]/30 bg-[var(--long)]/5 px-2 py-1 text-[var(--long)]">Unlocked</span>
-            </div>
-          </div>
-
-          {/* Formula */}
-          <div className="bg-[var(--bg-elevated)] border border-[var(--border)]/30 px-3 py-2">
-            <code className="text-[10px] text-[var(--text-secondary)]" style={{ fontFamily: "var(--font-mono)" }}>
-              unlocked = (elapsed_slots / total_slots) * profit
-            </code>
-          </div>
-
-          {/* Note */}
           <p className="text-[9px] leading-relaxed text-[var(--text-dim)]">
-            Losses are applied immediately. Only positive PnL enters warmup.
-            Verified with 145 Kani formal proofs.
+            Losses apply at once. Only profit is locked.
           </p>
         </div>
 

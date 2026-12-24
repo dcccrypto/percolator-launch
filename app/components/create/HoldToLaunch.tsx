@@ -47,7 +47,10 @@ export const HoldToLaunch: FC<HoldToLaunchProps> = ({
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const skipHold = instant || reduced;
 
+  // ux-1209 F12: a plain click started the hold and mouse-up silently undid it; nothing said to keep holding.
+  const [releasedEarly, setReleasedEarly] = useState(false);
   const stop = useCallback(() => {
+    if (holding.current) setReleasedEarly(true);
     holding.current = false;
     cancelAnimationFrame(raf.current);
     setProgress(0);
@@ -74,6 +77,7 @@ export const HoldToLaunch: FC<HoldToLaunchProps> = ({
       return;
     }
     holding.current = true;
+    setReleasedEarly(false);
     startedAt.current = performance.now();
     raf.current = requestAnimationFrame(tick);
   }, [disabled, fired, skipHold, onLaunch, tick]);
@@ -171,7 +175,13 @@ export const HoldToLaunch: FC<HoldToLaunchProps> = ({
       </button>
 
       {!disabled && !fired && !skipHold ? (
-        <p className="mt-3 text-[10px] text-[var(--text-muted)]">Release to cancel</p>
+        releasedEarly && progress === 0 ? (
+          <p data-testid="hold-launch-hint" role="status" className="mt-3 text-[11px] text-[var(--accent-text)]">
+            Press and keep holding for about a second to launch.
+          </p>
+        ) : (
+          <p className="mt-3 text-[10px] text-[var(--text-muted)]">Release to cancel</p>
+        )
       ) : null}
     </div>
   );

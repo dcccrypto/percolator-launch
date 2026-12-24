@@ -77,6 +77,10 @@ async function TradeJsonLd({ slab }: { slab: string }) {
   );
 }
 
+/** no path is built ahead; each one is rendered on its first visit and then served from the cache (the page reads its market in the browser) */
+export function generateStaticParams(): { slab: string }[] { return []; }
+export const revalidate = 300;
+
 export default async function TradeSlabLayout({
   children,
   params,

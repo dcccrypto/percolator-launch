@@ -14,7 +14,7 @@ import { fetchTokenMeta, isPlaceholderTokenMeta } from "@/lib/tokenMeta";
 import { isLpPortfolio } from "@/lib/userAccountScan";
 import { readV17AssetSlotLast } from "@/lib/v17-engine-clock";
 import { activeLayout, parseMarketOI, isWrapperMarketAccount } from "@/lib/v22/layout";
-import { ACCOUNT_KIND } from "@/lib/v22/sdk/layout";
+import { ACCOUNT_KIND, LAYOUT_V22, LAYOUT_V22_VARIANT_B } from "@/lib/v22/sdk/layout";
 import { readLaunchFootprint, type LaunchFootprint } from "@/lib/unfinished-launch";
 import { HEADER_KIND_OFF, KIND_VAULT_LP_STATE, VAULT_LP_STATE_ACCOUNT_LEN, VS } from "@/lib/limits/constants";
 
@@ -238,10 +238,9 @@ export function useCreatedMarkets(wallet?: string | null) {
         // Every configured program scan is required for a verified result.
         // Promise.all intentionally rejects the scan if any RPC request fails,
         // preventing a partial result from being presented as confirmed empty.
-        const L = activeLayout();
-        const assetAdminOff =
-          L.marketGroupOff + L.marketGroupLen + L.wrapperSlot.oracleProfile + ASSET_ADMIN_REL; // asset 0
-        const [ownedByProgram, administeredByProgram, juniorByProgram] = await Promise.all([
+        const adminOffs = [...new Set([LAYOUT_V22, LAYOUT_V22_VARIANT_B].map((row) =>
+          row.marketGroupOff + row.marketGroupLen + row.wrapperSlot.oracleProfile + ASSET_ADMIN_REL))]; // 1750 D / 1766 live B
+        const [ownedByProgram, juniorByProgram, ...adminBatches] = await Promise.all([
           Promise.all(programIds.map((programId) =>
             connection.getProgramAccounts(new PublicKey(programId), {
               filters: [
@@ -261,16 +260,6 @@ export function useCreatedMarkets(wallet?: string | null) {
               ],
             }),
           )),
-          // Completed launches with no creator LP (every P3 launch, and markets with no LP at all): asset 0's asset_admin. Keys only.
-          Promise.all(programIds.map((programId) =>
-            connection.getProgramAccounts(new PublicKey(programId), {
-              dataSlice: { offset: 0, length: 0 },
-              filters: [
-                { memcmp: { offset: HEADER_KIND_OFF, bytes: bs58.encode(Uint8Array.of(ACCOUNT_KIND.Market)) } },
-                { memcmp: { offset: assetAdminOff, bytes: walletStr } },
-              ],
-            }),
-          )),
           // Completed P3 launches whose admin key was burned: VaultLpState.junior_owner, market id only.
           Promise.all(programIds.map((programId) =>
             connection.getProgramAccounts(new PublicKey(programId), {
@@ -282,7 +271,18 @@ export function useCreatedMarkets(wallet?: string | null) {
               ],
             }),
           )),
+          // Completed launches with no creator LP (every P3 launch, and markets with no LP at all): asset 0's asset_admin. Keys only. Both 1750 (D) and 1766 (live B).
+          ...adminOffs.map((assetAdminOff) => Promise.all(programIds.map((programId) =>
+            connection.getProgramAccounts(new PublicKey(programId), {
+              dataSlice: { offset: 0, length: 0 },
+              filters: [
+                { memcmp: { offset: HEADER_KIND_OFF, bytes: bs58.encode(Uint8Array.of(ACCOUNT_KIND.Market)) } },
+                { memcmp: { offset: assetAdminOff, bytes: walletStr } },
+              ],
+            }),
+          ))),
         ]);
+        const administeredByProgram = adminBatches.flat();
 
         if (cancelled) return;
 
