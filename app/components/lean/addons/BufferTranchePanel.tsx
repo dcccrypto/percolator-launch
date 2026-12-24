@@ -7,6 +7,7 @@
  * match this deployment is listed "Not verified" and offers no action. Wording of the surrounding text follows the app's plain-language rule.
  */
 import { FC, useState } from "react";
+import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useBufferTranches, type BufferTrancheData } from "@/hooks/lean/addons/useBufferTranches";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -19,11 +20,13 @@ const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] 
 const input = "min-h-10 w-full rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
+/** a market's display name by its address; null = not in the list (yet) */
+type NameOf = (market: PublicKey) => string | null;
 /** what the user has typed in one buffer's two boxes */
 type Draft = { dep: string; shares: string };
 type Drafts = { get: (a: string) => Draft; set: (a: string, d: Partial<Draft>) => void };
 
-const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; drafts: Drafts; only?: boolean; folds: FoldMemory }> = ({ card, s, connected, drafts, only, folds }) => {
+const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; drafts: Drafts; only?: boolean; folds: FoldMemory; /** the name of the market it protects ("BTC-PERP") */ market?: string | null }> = ({ card, s, connected, drafts, only, folds, market }) => {
   const a = card.address.toBase58(), v = card.view, q = card.quote;
   const { dep, shares } = drafts.get(a), setDep = (dep: string) => drafts.set(a, { dep }), setShares = (shares: string) => drafts.set(a, { shares });
   if (!v || !q) {
@@ -47,7 +50,7 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; draf
   return (
     <section data-testid={`bt-${a}`} data-state="verified" className="rounded-sm border border-[var(--border)]">
       <Fold id={a} memory={folds} start={!!(card.receipts.length > 0 || only)} summaryClass="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-[13px] hover:bg-[var(--bg-elevated)]" summary={<>
-        <h3 className="text-[14px] font-semibold">Buffer {short(a)}</h3>
+        <h3 data-testid={`bt-name-${a}`} className="text-[14px] font-semibold">{market ? <>{market} <span className="font-normal text-[12px] text-[var(--text-muted)]">buffer {short(a)}</span></> : <>Buffer {short(a)}</>}</h3>
         <span className="text-[12px] text-[var(--text-secondary)]">{q.depositsBlocked ? "Deposits closed" : first ? "Waiting for its creator" : "Deposits open"} <span aria-hidden className="ml-1 inline-block transition-transform group-open:rotate-90">›</span></span>
       </>}>
       <div className="border-t border-[var(--border)] p-4">
@@ -103,7 +106,7 @@ const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connect
 };
 
 /** the list + status line (separate from the hook so tests can feed it data) */
-export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean }> = ({ data, connected }) => {
+export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean; nameOf?: NameOf }> = ({ data, connected, nameOf }) => {
   const folds = useFoldMemory();
   const [showOthers, setShowOthers] = useState(false);
   // The typed amounts live here, not in the card: a card whose re-read fails on a busy RPC leaves the list for a moment and comes back,
@@ -117,12 +120,13 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
   if (!data.cards) return <div data-testid="bt-loading" className={box}>Loading buffers…</div>;
   // a read that failed (busy public RPC) is not "another deployment": say so, the hook reads again on its next poll
   const unread = isUnreadCard;
-  const verified = data.cards.filter((c) => c.view && c.quote), pending = data.cards.filter(unread), other = data.cards.filter((c) => !(c.view && c.quote) && !unread(c)); // "Not verified": other deployments, hidden behind one toggle
+  const market = (c: BtCard) => (c.view && nameOf?.(c.view.cfg.market)) || null;
+  const verified = data.cards.filter((c) => c.view && c.quote).sort((x, y) => (market(x) ?? "\uffff").localeCompare(market(y) ?? "\uffff")), pending = data.cards.filter(unread), other = data.cards.filter((c) => !(c.view && c.quote) && !unread(c)); // "Not verified": other deployments, hidden behind one toggle
   return (
     <div data-testid="bt-panel" className="flex flex-col gap-3">
       {(data.actionError || data.status) && <div data-testid="bt-status" data-kind={data.actionError ? "error" : "ok"} className={`${box} text-[13px]`} role="status">{data.actionError ?? data.status}</div>}
       {data.cards.length === 0 && <p data-testid="bt-empty" className="text-[13px]">No buffer has been created on this deployment yet.</p>}
-      {verified.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} drafts={drafts} only={verified.length === 1} />)}
+      {verified.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} drafts={drafts} only={verified.length === 1} market={market(c)} />)}
       {pending.length > 0 && <p data-testid="bt-unread" className="text-[12px] text-[var(--text-muted)]">{pending.length} {pending.length === 1 ? "buffer" : "buffers"} could not be read just now (the network is busy). {pending.length === 1 ? "It loads" : "They load"} again on their own.</p>}
       {other.length > 0 && (
         <div data-testid="bt-others">
@@ -136,9 +140,9 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
   );
 };
 
-export const BufferTranchePanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
+export const BufferTranchePanel: FC<{ ctx: AddonsContext; nameOf?: NameOf }> = ({ ctx, nameOf }) => {
   const wallet = useWalletCompat();
   const data = useBufferTranches(ctx, wallet.publicKey);
   // keyed by wallet: what was typed under one wallet is never carried to another
-  return <BufferTrancheList key={wallet.publicKey?.toBase58() ?? "none"} data={data} connected={!!wallet.publicKey} />;
+  return <BufferTrancheList key={wallet.publicKey?.toBase58() ?? "none"} data={data} connected={!!wallet.publicKey} nameOf={nameOf} />;
 };

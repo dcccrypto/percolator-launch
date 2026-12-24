@@ -78,7 +78,7 @@ export default function LeanEarn() {
             Losses use the creator&apos;s share first, then yours.<br />
             To exit: request, wait, complete in the window. Losses can still hit while you wait.<br />
             Others&apos; stake in the pool does not protect you.
-          </Risk>}><BufferTranchePanel ctx={ctx} /></Section>
+          </Risk>}><BufferTranchePanel ctx={ctx} nameOf={(k) => { const x = m.items?.find((i) => i.address.equals(k)); return x ? m.nameOf(x) : null; }} /></Section>
         ) : null}
 
         <Section id="liquidity" title="Market liquidity" addon="limits" short="Earns the spread. Loses when traders win." risk={<Risk testid="lean-earn-liquidity-risk">

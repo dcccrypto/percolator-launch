@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
-import { Keypair } from "@solana/web3.js";
+import { Keypair, type PublicKey } from "@solana/web3.js";
 import { bt, refusalText, type BtCard } from "@/lib/engine/addons/btranche/tranche";
 import type { BufferTrancheData } from "@/hooks/lean/addons/useBufferTranches";
 import { BufferTrancheList } from "@/components/lean/addons/BufferTranchePanel";
@@ -71,6 +71,15 @@ describe("BufferTrancheList", () => {
     type(`bt-deposit-amount-${a}`, "100");
     expect(screen.getByTestId(`bt-first-${a}`)).toBeInTheDocument();
     expect(screen.getByTestId(`bt-deposit-${a}`)).toBeDisabled();
+  });
+  it("each buffer is named after the market it protects, in that order; one whose market is not in the list keeps its address and comes last", () => {
+    const [btc, sol, other] = [K(), K(), K()];
+    const of = (market: PublicKey) => card(books(), { view: { cfg: { minDeposit: 1n, exitWindow: 1n, market }, decimals: 6, imReceipt: K(), now: 1n } as never });
+    const cards = [of(other), of(sol), of(btc)];
+    render(<BufferTrancheList data={data(cards)} connected nameOf={(k) => (k.equals(btc) ? "BTC-PERP" : k.equals(sol) ? "SOL-PERP" : null)} />);
+    const heads = screen.getAllByTestId(/^bt-name-/).map((h) => h.textContent);
+    const short = (c: BtCard) => { const a = c.address.toBase58(); return `${a.slice(0, 4)}…${a.slice(-4)}`; };
+    expect(heads).toEqual([`BTC-PERP buffer ${short(cards[2])}`, `SOL-PERP buffer ${short(cards[1])}`, `Buffer ${short(cards[0])}`]);
   });
   it("an empty program and a loading/failed read say so", () => {
     const { rerender } = render(<BufferTrancheList data={data([])} connected />);
