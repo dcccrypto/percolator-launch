@@ -10,7 +10,8 @@ import { useLeanAccount } from "../LeanAppProvider";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 
 const TradingChart = dynamic(() => import("@/components/trade/TradingChart").then((m) => m.TradingChart), {
-  ssr: false, loading: () => <div className="h-full min-h-[400px] animate-pulse border border-[var(--border)] bg-[var(--panel-bg)]" />,
+  // the chart's own height (its plot, clamp(400px,60svh,640px), and its header rows) so the order ticket under it does not jump on a phone
+  ssr: false, loading: () => <div className="h-full min-h-[calc(clamp(400px,60svh,640px)+168px)] animate-pulse border border-[var(--border)] bg-[var(--panel-bg)] sm:min-h-[calc(clamp(400px,60svh,640px)+96px)] lg:min-h-[400px]" />,
 });
 
 export const LeanChart: FC<{ it: MarketItem }> = ({ it }) => {

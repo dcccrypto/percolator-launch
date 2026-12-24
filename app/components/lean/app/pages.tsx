@@ -7,7 +7,8 @@
 import dynamic from "next/dynamic";
 import { isLeanEngine } from "@/lib/engine/config";
 
-const skeleton = () => <div className="mx-auto mt-6 h-[60vh] max-w-[1100px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" aria-busy="true" />;
+// the space above is padding of a wrapper, not a margin: a margin collapsed into the page wrapper and moved it 24 px when the page arrived
+const skeleton = () => <div className="pt-6"><div className="mx-auto h-[60vh] max-w-[1100px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" aria-busy="true" /></div>;
 /** `at` = the route's path. The page the visitor is on is fetched as soon as this file runs, not after the whole app has started (about half a second sooner). */
 const page = <P extends object>(at: string, load: () => Promise<{ default: React.ComponentType<P> }>) => {
   if (isLeanEngine() && typeof window !== "undefined" && `${window.location.pathname}/`.startsWith(`/${at}/`)) load().catch(() => {}); // a failed early fetch is asked again by the page itself
