@@ -14,7 +14,7 @@ import { Connection } from "@solana/web3.js";
 import { startLiveServer, parseSources } from "../lib/live/server";
 import { ADAPTERS, startExchange, type Sym } from "../lib/live/sources/exchange";
 import { startPyth } from "../lib/live/sources/pyth";
-import { PoolSource, pickPool } from "../lib/live/sources/pool";
+import { PoolSource, pickPool, type PoolDex } from "../lib/live/sources/pool";
 import { collectFacts } from "../lib/feeds/collect";
 
 const env = process.env, log = (s: string) => console.log(`${new Date().toISOString()} ${s}`);
@@ -23,7 +23,7 @@ const poolsOn = (env.LIVE_POOLS ?? "on") !== "off";
 const poolRpc = env.LIVE_POOL_RPC_URL || "https://api.mainnet-beta.solana.com";
 const poolWs = env.LIVE_POOL_WS_URL || undefined; // undefined: web3.js derives wss:// from the http URL
 const conn = poolsOn ? new Connection(poolRpc, { commitment: "confirmed", wsEndpoint: poolWs }) : null;
-const resolveCache = new Map<string, { at: number; v: { pool: string; dex: import("@percolatorct/sdk").DexType } | null }>();
+const resolveCache = new Map<string, { at: number; v: { pool: string; dex: PoolDex } | null }>();
 
 async function main(): Promise<void> {
 const server = await startLiveServer({

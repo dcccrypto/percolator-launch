@@ -14,13 +14,15 @@ import { counted } from "../../feeds/rules";
 import type { PoolFact } from "../../feeds/rules";
 import type { PriceHub } from "../hub";
 import { STALE_MS, parseMintKey } from "../protocol";
+import { MORE_PROGRAMS, isMoreDex, parseMore, priceBperA, priceOf, type MoreDex, type MoreParsed } from "./pools-more";
 
 export const POOL_SRC = "pool";
 /** the dex codes of lib/feeds the price reader can price */
-export const DEX_OF_CODE: Record<string, DexType> = { rl: "raydium-clmm", ps: "pumpswap", md: "meteora-dlmm" };
+export type PoolDex = DexType | MoreDex;
+export const DEX_OF_CODE: Record<string, PoolDex> = { rl: "raydium-clmm", ps: "pumpswap", md: "meteora-dlmm", rc: "raydium-cpmm", r4: "raydium-amm-v4", wp: "orca-whirlpool", m2: "meteora-damm-v2" };
 
 /** the best pool of a token that the price reader can price: the deepest counted pool among the supported ones */
-export function pickPool(pools: readonly PoolFact[]): { pool: string; dex: DexType; quote: string } | null {
+export function pickPool(pools: readonly PoolFact[]): { pool: string; dex: PoolDex; quote: string } | null {
   const ok = pools.filter((p) => DEX_OF_CODE[p.dex]).sort((a, b) => counted(b) - counted(a));
   return ok[0] ? { pool: ok[0].pool, dex: DEX_OF_CODE[ok[0].dex]!, quote: ok[0].quote } : null;
 }
@@ -30,7 +32,7 @@ export interface PoolSourceOptions {
   conn: Connection;
   /** SOL/USD (e6) for WSOL-quoted pools: the hub's own live SOL price */
   solUsdE6: () => bigint | undefined;
-  resolve: (mint: string) => Promise<{ pool: string; dex: DexType } | null>;
+  resolve: (mint: string) => Promise<{ pool: string; dex: PoolDex } | null>;
   maxPools?: number;
   idleMs?: number;
   coalesceMs?: number;
@@ -38,7 +40,7 @@ export interface PoolSourceOptions {
   retryMs?: number;
   log?: (s: string) => void;
 }
-interface Watch { key: string; scale: 0 | 3 | 6; pool: string; dex: DexType; cache: Map<string, AccountInfo<Buffer>>; subs: Map<string, number>; timer: ReturnType<typeof setTimeout> | null; touched: number; busy: boolean; again: boolean; dead: boolean; decimals: DecimalsCache }
+interface Watch { key: string; mint: string; scale: 0 | 3 | 6; pool: string; dex: PoolDex; more: MoreParsed | null; decs: { a: number; b: number } | null; cache: Map<string, AccountInfo<Buffer>>; subs: Map<string, number>; timer: ReturnType<typeof setTimeout> | null; touched: number; busy: boolean; again: boolean; dead: boolean; decimals: DecimalsCache }
 
 export class PoolSource {
   private watches = new Map<string, Watch>();
@@ -90,7 +92,7 @@ export class PoolSource {
     if (!mk) throw new Error("not a mint key");
     const found = await this.o.resolve(mk.mint);
     if (!found) throw new Error("no supported pool");
-    const w: Watch = { key, scale: mk.scale, pool: found.pool, dex: found.dex, cache: new Map(), subs: new Map(), timer: null, touched: Date.now(), busy: false, again: false, dead: false, decimals: new Map() };
+    const w: Watch = { key, mint: mk.mint, more: null, decs: null, scale: mk.scale, pool: found.pool, dex: found.dex, cache: new Map(), subs: new Map(), timer: null, touched: Date.now(), busy: false, again: false, dead: false, decimals: new Map() };
     this.watches.set(key, w);
     await this.reprice(w);
   }
@@ -122,6 +124,7 @@ export class PoolSource {
       do {
         w.again = false;
         const sol = this.o.solUsdE6();
+        if (isMoreDex(w.dex)) { await this.repriceMore(w, sol); continue; }
         await this.scaleDecimals(w);
         const r = await priceFromAccounts(this.o.conn, { poolAddress: w.pool, dexType: w.dex, label: w.key }, w.decimals, sol, (pk) => this.account(w, pk));
         if (w.dead) return;
@@ -132,12 +135,30 @@ export class PoolSource {
     } catch (e) { this.o.log(`[live] pool ${w.key.slice(0, 14)} read failed: ${e instanceof Error ? e.message : e}`); this.schedule(w, this.o.retryMs); }
     finally { w.busy = false; }
   }
+  /** the four extra programs (pools-more.ts): the pool account and the accounts its price needs (vaults, open orders) come through the same cache and subscriptions as the others */
+  private async repriceMore(w: Watch, sol: bigint | undefined): Promise<void> {
+    const dex = w.dex as MoreDex;
+    const pool = await this.account(w, new PublicKey(w.pool));
+    if (!pool || w.dead) return;
+    if (pool.owner.toBase58() !== MORE_PROGRAMS[dex]) throw new Error(`pool owner is not the ${dex} program`);
+    const d = new Uint8Array(pool.data), parsed = (w.more = parseMore(dex, d));
+    const deps = await Promise.all(parsed.deps.map((pk) => this.account(w, pk)));
+    if (!w.decs) {
+      w.decs = parsed.decimals;
+      if (!w.decs) { const [a, b] = await Promise.all([parsed.mintA, parsed.mintB].map((m) => this.o.conn.getAccountInfo(m, "confirmed"))); if (!a || !b || a.data.length < 45 || b.data.length < 45) throw new Error("mint not found"); w.decs = { a: a.data[44]!, b: b.data[44]! }; }
+    }
+    const b = priceBperA(dex, d, deps.map((x) => (x ? new Uint8Array(x.data) : null)), w.decs);
+    if (b === null || w.dead) return;
+    const r = priceOf(parsed, w.mint, b, sol === undefined ? undefined : Number(sol) / 1e6);
+    if (!r.ok) { this.o.log(`[live] pool ${w.key.slice(0, 14)} not priced: ${r.why}`); return; }
+    this.stats.updates++; this.o.hub.update(w.key, POOL_SRC, r.usd * 10 ** w.scale);
+  }
   /**
    * A micro-priced token's price in e6 per token has too few digits (BONK: 19 of 1,000,000). The reader's own trick (it already does it for SOL-quoted pools) is to price with the base
    * token's decimals raised: the answer is then e6 of a unit of 10^scale tokens, the unit the market itself trades in. DLMM and PumpSwap read decimals from this cache, so it is filled here.
    */
   private async scaleDecimals(w: Watch): Promise<void> {
-    if (!w.scale || w.dex === "raydium-clmm" || w.decimals.has(w.pool)) return;
+    if (!w.scale || w.dex === "raydium-clmm" || w.decimals.has(w.pool) || isMoreDex(w.dex)) return;
     const pool = await this.account(w, new PublicKey(w.pool));
     if (!pool) return;
     const parsed = parseDexPool(w.dex, new PublicKey(w.pool), new Uint8Array(pool.data));
