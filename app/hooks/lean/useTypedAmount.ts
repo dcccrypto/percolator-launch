@@ -22,10 +22,10 @@ export type Outcome = "landed" | "failed" | "unknown";
 export type Settle = (o: Outcome) => void;
 /** what a failed action means for the amount that was typed */
 export const outcomeOf = (e: unknown): Outcome =>
-  partlyFilled(e) ? "landed" : /may still land|did not say whether|confirmation timeout/i.test(e instanceof Error ? e.message : String(e)) ? "unknown" : "failed";
+  partlyFilled(e) ? "landed" : /may still land|did not say whether|confirmation timeout|has not shown it yet/i.test(e instanceof Error ? e.message : String(e)) ? "unknown" : "failed";
 
 /** one box of one market (or other owner). `n` changes with every edit; `press` = the press that is out; `wait` = the unclear press this box still waits for */
-interface Typed { box: string; of: string; text: string | null; usd: boolean; n: number; other?: { text: string; usd: boolean }; resting?: boolean; press?: number; wait?: number }
+interface Typed { box: string; of: string; text: string | null; usd: boolean; n: number; other?: { text: string; usd: boolean }; resting?: boolean; press?: number; wait?: number; choice?: string }
 const NOTHING: Typed = { box: "", of: "", text: null, usd: false, n: 0 };
 export const REST_MS = 700;
 /** a signed transaction can land for 150 blocks (about a minute) after its blockhash; the wait starts at the unclear answer, which comes later still */
@@ -36,7 +36,7 @@ let edits = 0, presses = 0;
 const tell = () => listeners.forEach((f) => f());
 const put = (t: Typed) => { slots.set(idOf(t.box, t.of), t); tell(); };
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
-export const __forgetTypedForTest = () => { slots.clear(); side = { of: "", buys: true }; tell(); };
+export const __forgetTypedForTest = () => { slots.clear(); tell(); };
 
 /** the market (or other owner) the amount typed last in this box belongs to; null = nothing typed */
 export const useTypedOwner = (box: string): string | null => useSyncExternalStore(subscribe, () => { let last: Typed | null = null; for (const t of slots.values()) if (t.box === box && t.text !== null && t.n > (last?.n ?? 0)) last = t; return last ? last.of : null; }, () => null);
@@ -68,7 +68,7 @@ export function useTypedAmount(box: string, of = "", emptyActs = false): TypedAm
   const sending = useCallback((shown?: string): Settle => {
     const t = now(), press = ++presses;
     if (t.press) return () => {}; // this box already has a press out: the new one is not going to be sent, and must not open the lock of the first
-    const held: Typed = t.text === null && shown !== undefined ? { ...t, text: shown, n: ++edits, press } : { ...t, press };
+    const held: Typed = { ...t, text: t.text ?? shown ?? null, n: ++edits, press };
     put(held);
     return (o) => {
       const cur = slots.get(id);
@@ -88,12 +88,12 @@ export function useTypedAmount(box: string, of = "", emptyActs = false): TypedAm
   return useMemo(() => ({ text: mine.text, usd: mine.usd, resting: !!(mine.resting || mine.press || mine.wait), locked: !!(mine.press || mine.wait), waiting: !!mine.wait, type, convert, sending }), [mine, type, convert, sending]);
 }
 
-/** Long or Short on the ticket of one market. It stays with the market like the size does: a "Short 0.001" that was declined must not come back as "Long 0.001". */
-let side = { of: "", buys: true };
-export function useOrderSide(of: string): [boolean, (buys: boolean) => void] {
-  const s = useSyncExternalStore(subscribe, () => side, () => side);
-  // another market is on screen ("" = none yet): the side of the one before is forgotten, like its size
-  useEffect(() => { if (of && side.of && side.of !== of) { side = { of: "", buys: true }; tell(); } }, [of]);
-  const set = useCallback((buys: boolean) => { side = { of, buys }; tell(); }, [of]);
-  return [s.of === of ? s.buys : true, set];
+/**
+ * The choice that goes with the amount of a box: Long or Short, the share class. It is kept and dropped together with that amount: a "Short 0.001" that was declined must not
+ * come back as "Long 0.001". `box` and `of` are those of the amount.
+ */
+export function useChoice<T extends string>(box: string, of: string, first: T): [T, (choice: T) => void] {
+  const id = idOf(box, of), slot = useSyncExternalStore(subscribe, () => slots.get(id) ?? NOTHING, () => NOTHING);
+  const set = useCallback((choice: T) => { const t = slots.get(id) ?? { ...NOTHING, box, of }; if (!t.press) put({ ...t, choice }); }, [id, box, of]);
+  return [(slot.choice as T | undefined) ?? first, set];
 }

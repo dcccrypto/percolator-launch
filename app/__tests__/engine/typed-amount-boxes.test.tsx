@@ -11,7 +11,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 const w0 = vi.hoisted(() => ({ me: null as unknown }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: w0.me, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: async () => LIQ }));
-import { __forgetTypedForTest, outcomeOf, REST_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
+import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, REST_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
 import { useEarnRunner } from "@/hooks/lean/addons/useEarnRunner";
 import { useLeanActions } from "@/hooks/lean/useLeanEngine";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
@@ -141,8 +141,31 @@ const FOLLOW = ["LeanJourney:lean-deposit-input", "LeanJourney:lean-size-input",
 /** the settings of a market that does not exist yet: each launch is a new market, and its opening works once */
 const OTHER = ["oi", "im", "mm", "liq", "fee", "move", "age"].map((x) => `CreateMarketPanel:launcher-${x}`);
 
+describe("the choice that goes with an amount (Long or Short, the share class)", () => {
+  const both = (of: string) => ({ box: useTypedAmount("x", of), side: useChoice<"long" | "short">("x", of, "long") });
+  it("is kept with the amount, cannot change while its press is out, and goes when the amount goes", () => {
+    const h = renderHook(({ of }) => both(of), { initialProps: { of: "A" } });
+    act(() => { h.result.current.side[1]("short"); h.result.current.box.type("5"); }); let end!: Settle; act(() => { end = h.result.current.box.sending(); });
+    act(() => h.result.current.side[1]("long")); expect(h.result.current.side[0]).toBe("short");
+    h.rerender({ of: "B" }); expect(h.result.current.side[0]).toBe("long"); h.rerender({ of: "A" }); expect([h.result.current.side[0], h.result.current.box.text]).toEqual(["short", "5"]);
+    act(() => end("failed")); act(() => h.result.current.side[1]("long")); expect(h.result.current.side[0]).toBe("long"); act(() => h.result.current.side[1]("short"));
+    h.rerender({ of: "B" }); h.rerender({ of: "A" }); expect([h.result.current.side[0], h.result.current.box.text]).toEqual(["long", null]);
+  });
+  it("showing the amount in another unit while its press is out leaves it that press's amount; an answer counts once", () => {
+    const h = renderHook(() => useTypedAmount("x", "A")), b = () => h.result.current;
+    act(() => b().type("5")); let first!: Settle, second!: Settle; act(() => { first = b().sending(); }); act(() => b().convert("500", true)); act(() => first("landed")); expect([b().text, b().usd]).toEqual([null, true]);
+    act(() => b().type("7")); act(() => { second = b().sending(); }); act(() => first("landed")); expect([b().text, b().locked]).toEqual(["7", true]);
+    act(() => second("failed")); act(() => second("landed")); expect([b().text, b().locked]).toEqual(["7", false]);
+  });
+  it("no page keeps such a choice in a component", () => {
+    const root = path.join(process.cwd(), "components/lean"), bad: string[] = [];
+    const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith(".tsx") && /\[(?:side|buys|cls|klass|isLong), \w+\] = useState/.test(fs.readFileSync(p, "utf8"))) bad.push(path.basename(p)); } };
+    walk(root); expect(bad.filter((x) => x !== "CreateMarketPanel.tsx")).toEqual([]);
+  });
+});
+
 describe("the runner of the add-on pages tells the box how its press ended, before the page is read again", () => {
-  it.each([["landed", null], ["failed", "User rejected the request."], ["failed", "429 Too Many Requests"], ["unknown", "Confirmation timeout (90s) — tx may still land. Check explorer: abc"]] as [Outcome, string | null][])("%s (%s)", async (want, message) => {
+  it.each([["landed", null], ["failed", "User rejected the request."], ["failed", "429 Too Many Requests"], ["unknown", "Confirmation timeout (90s) — tx may still land. Check explorer: abc"], ["unknown", "The step was sent but the network has not shown it yet. Press Finish opening again in a moment: it continues where it stopped."]] as [Outcome, string | null][])("%s (%s)", async (want, message) => {
     const heard: string[] = [], refresh = vi.fn(async () => { heard.push("refresh"); });
     const { result } = renderHook(() => useEarnRunner({} as never, refresh));
     await act(async () => { await result.current.run("x", async () => { if (message) throw new Error(message); }, (o) => heard.push(o)); });
@@ -167,5 +190,6 @@ describe("a send whose first try got no clear answer is never reported as 'busy,
   it.each([[[502, 429, 429], 502], [["drop", 429, 429], "fetch failed"], [[429, 502, 429], 502], [[429, 429, 429], 429], [[502, 200], 200], [[429, 502], 502], [[502, 403], 502], [["drop", 413], "fetch failed"], [[502, "Node is unhealthy"], 502], [["drop", "Blockhash not found"], "fetch failed"],
     [[502, "This transaction has already been processed"], 200], [[502, "custom program error: 0x1f5"], 200], [[403], 403], [["Node is unhealthy"], 200]] as [(number | string)[], number | string][])("sendTransaction answered %j is reported as %s", async (a, want) => { expect(await call("sendTransaction", a)).toBe(want); });
   it("a read is as before", async () => { expect(await call("getAccountInfo", [502, 429])).toBe(429); });
+  it("the words of the market opening are the ones the rule knows", () => { expect(fs.readFileSync(path.join(process.cwd(), "lib/engine/addons/views/enable.ts"), "utf8")).toMatch(/sent,? but the network has not shown it yet/i); });
   it("and the box is told: it may still land", () => { expect(outcomeOf(new Error("Confirmation timeout: tx may still land"))).toBe("unknown"); expect(outcomeOf(new Error("429 Too Many Requests"))).toBe("failed"); });
 });

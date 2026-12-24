@@ -246,6 +246,10 @@ describe("the page's own reads never change what was typed", () => {
     DECLINE(); await click("lean-open-submit", 1); await pause(); await show(r, [A, withOi(B, 50n * U)], <LeanTrade />);
     expect(start).toMatch(/SOL/); expect(box("lean-open-submit").textContent).toBe(start);
   });
+  it("/trade without an address, nothing touched, another market passes it in open interest: the page stays where it is", async () => {
+    h.items = [A, B]; const r = render(<LeanTrade />); await pause(); const start = box("lean-open-submit").textContent; expect(start).toMatch(/SOL/);
+    await show(r, [A, withOi(B, 50n * U)], <LeanTrade />); expect(box("lean-open-submit").textContent).toBe(start);
+  });
   it("/trade without an address opens on a market that trades now, also when the first one is quiet", async () => {
     h.items = [stale, B]; render(<LeanTrade />); await pause();
     expect(box("lean-open-submit").textContent).toContain("BTC");
@@ -256,7 +260,7 @@ describe("the page's own reads never change what was typed", () => {
 const UNKNOWN_END = () => Promise.reject(new Error("Confirmation timeout (90s) \u2014 tx may still land. Check explorer: abc"));
 const held = () => { const g = gate(); let how: "landed" | "unknown" | "declined" = "landed"; h.flow.mockImplementation(() => g.p.then(() => (how === "landed" ? { signature: "s" } : how === "unknown" ? UNKNOWN_END() : DECLINED()))); return async (o: typeof how) => { how = o; await act(async () => { g.open(); await g.p; }); await pause(); }; };
 describe("while a press is out its box is locked: field, unit, quick sizes and button", () => {
-  const LOCK = ["lean-size-unit", "lean-size-max", "lean-size-pct-50", "lean-leverage-slider", "lean-open-submit"];
+  const LOCK = ["lean-side-long", "lean-side-short", "lean-size-unit", "lean-size-max", "lean-size-pct-50", "lean-leverage-slider", "lean-open-submit"];
   it.each([1, 2].flatMap((flips) => (["landed", "unknown", "declined"] as const).map((end) => [flips, end] as const)))("order: the unit button pressed %i x meanwhile, then %s", async (flips, end) => {
     render(<LeanTrade market={addr.toBase58()} />); await pause(); const start = box("lean-size-input").value, finish = held();
     type("lean-size-input", "2"); LOCK.forEach((x) => expect(box(x)).toBeEnabled()); await click("lean-open-submit", 1);
@@ -309,6 +313,21 @@ describe("the page is left and opened again after a declined order", () => {
     h.items = [A, B]; const r = render(<LeanTrade />); await pause();
     fireEvent.click(box("lean-side-short")); const was = box("lean-open-submit").textContent; expect(was).toMatch(/^Short .* SOL/); DECLINE(); await click("lean-open-submit", 1); await pause();
     r.unmount(); h.items = [A, withOi(B, 50n * U)]; render(<LeanTrade />); await pause();
+    expect(box("lean-open-submit").textContent).toBe(was);
+  });
+  it.each(["back on its market when it is declined", "declined while the other market is on screen"])("a Short is out, another market is looked at, %s: it is still a Short of that size, and so is the next press", async (when) => {
+    h.items = [A, B]; const finish = held(), r = render(<LeanTrade market={addr.toBase58()} />); await pause();
+    fireEvent.click(box("lean-side-short")); type("lean-size-input", "0.001"); await click("lean-open-submit", 1);
+    await act(async () => { r.rerender(<LeanTrade market={other.toBase58()} />); }); await pause(); expect(box("lean-open-submit").textContent).toMatch(/^Long .* BTC/);
+    if (when.startsWith("declined")) await finish("declined");
+    await act(async () => { r.rerender(<LeanTrade market={addr.toBase58()} />); }); await pause();
+    if (!when.startsWith("declined")) await finish("declined");
+    expect(box("lean-open-submit").textContent).toMatch(/^Short 0\.001 SOL/); SENT(); await click("lean-open-submit", 2);
+    expect(h.flow.mock.calls.map((c) => { const x = c[1] as { buys: boolean; qty: bigint }; return [x.buys, x.qty]; })).toEqual([[false, 1_000n], [false, 1_000n]]);
+  });
+  it("/trade, only the unit switched, the order out, the page left, another market passes it, declined: the same market and size", async () => {
+    h.items = [A, B]; const finish = held(), r = render(<LeanTrade />); await pause(); fireEvent.click(box("lean-size-unit")); const was = box("lean-open-submit").textContent; expect(was).toMatch(/SOL/);
+    await click("lean-open-submit", 1); r.unmount(); h.items = [A, withOi(B, 50n * U)]; render(<LeanTrade />); await pause(); await finish("declined");
     expect(box("lean-open-submit").textContent).toBe(was);
   });
   it("another market is on screen when the order ends: its unit and size are left alone, and the first market shows how its order ended", async () => {

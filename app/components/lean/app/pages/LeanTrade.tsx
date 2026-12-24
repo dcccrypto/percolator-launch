@@ -31,7 +31,7 @@ import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, isCreato
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
 import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
-import { useOrderSide, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
+import { useChoice, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 
 type Markets = ReturnType<typeof useOrderedMarkets>;
 
@@ -107,7 +107,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
   const side = (long: boolean) => {
     const c = long ? "var(--long)" : "var(--short)", on = buys === long;
     return (
-      <button type="button" data-testid={long ? "lean-side-long" : "lean-side-short"} aria-pressed={on} onClick={() => setBuys(long)}
+      <button type="button" data-testid={long ? "lean-side-long" : "lean-side-short"} aria-pressed={on} disabled={box.locked} onClick={() => setBuys(long)}
         className="flex-1 border py-2.5 text-[12px] font-bold uppercase tracking-[0.1em] transition-colors duration-150 pointer-coarse:min-h-11"
         style={on ? { borderColor: c, background: `color-mix(in srgb, ${c} 16%, transparent)`, color: c } : { borderColor: "var(--border)", color: "var(--text-secondary)" }}>{long ? "Long" : "Short"}</button>
     );
@@ -298,7 +298,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   }, [m.items, m.ordered, want]);
   const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
-  const [buys, setBuys] = useOrderSide(seen ?? "");
+  const [side, setSide] = useChoice<"long" | "short">("order", seen ?? "", "long"), buys = side === "long", setBuys = (b: boolean) => setSide(b ? "long" : "short");
   const looking = useLookFor(want && it === null ? want : null, m.refresh);
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
   const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want));
