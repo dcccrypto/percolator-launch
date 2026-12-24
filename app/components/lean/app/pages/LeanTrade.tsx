@@ -307,7 +307,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
     <div data-testid="lean-trade-page" data-engine="lean" className="mx-auto min-h-[calc(100dvh-48px)] max-w-[1920px] pb-24 md:pb-6">
       {/* the market's name and price sit in the bar; the page still needs one heading for screen readers */}
       <h1 className="sr-only">{`${name} perpetual`}</h1>
-      <DeploymentGate error={app.error} ready={!!app.adapter}>
+      <DeploymentGate error={app.error} ready={!!app.adapter} loading={<TradeSkeleton />}>
         {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address."><Link className="underline" href="/markets">Browse markets</Link></Empty></Pad>
           : it === undefined ? <TradeSkeleton />
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>

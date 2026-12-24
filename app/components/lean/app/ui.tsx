@@ -135,5 +135,6 @@ const LoadingBox: FC = () => {
 };
 
 /** shown by every Lean page while the deployment manifest loads or when it fails */
-export const DeploymentGate: FC<{ error: string | null; ready: boolean; children: ReactNode }> = ({ error, ready, children }) =>
-  error ? <Notice tone="error" testid="lean-unavailable">{friendlyRpcError(error)} It retries on its own.</Notice> : !ready ? <LoadingBox /> : <>{children}</>;
+/** `loading`: the page's own skeleton. It stays under the error too: the page is being tried again, not gone */
+export const DeploymentGate: FC<{ error: string | null; ready: boolean; loading?: ReactNode; children: ReactNode }> = ({ error, ready, loading = <LoadingBox />, children }) =>
+  error ? <><Notice tone="error" testid="lean-unavailable">{friendlyRpcError(error)} It retries on its own.</Notice>{loading}</> : !ready ? <>{loading}</> : <>{children}</>;
