@@ -9,18 +9,9 @@ import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { formatMarkPrice } from "@/lib/format";
 import { markUsd, useIndexStats } from "@/hooks/lean/useIndexStats";
-import { StatusBadge, fundingText, maxLevText, openInterestNotional } from "../shared";
+import { StatusBadge, fundingText, maxLevText, openInterestNotional, openInterestSides, volumeText } from "../shared";
+import { Change } from "./Change";
 import { mono, price, shortKey, usd } from "../ui";
-
-export const Change: FC<{ pct: number | null | undefined; pill?: boolean }> = ({ pct, pill }) => {
-  const color = pct == null ? "var(--text-dim)" : pct >= 0 ? "var(--long)" : "var(--short)";
-  return (
-    <span className={`shrink-0 tabular-nums ${pill ? "rounded-sm border px-2 py-0.5 text-[11px] font-semibold" : "text-[11px]"}`}
-      style={{ ...mono, color, ...(pill ? { borderColor: `color-mix(in srgb, ${color} 25%, transparent)`, background: `color-mix(in srgb, ${color} 12%, transparent)` } : {}) }}>
-      {pct == null ? "–" : `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`}
-    </span>
-  );
-};
 
 const Fact: FC<{ label: string; hint?: string; testid?: string; color?: string; children: ReactNode }> = ({ label, hint, testid, color, children }) => (
   <div className="shrink-0" title={hint}>
@@ -83,8 +74,8 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
 };
 
 export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: MarketItem) => string }> = ({ it, list, nameOf }) => {
-  const s = useIndexStats().forMarket(it);
-  const oi = openInterestNotional(it), f = it.funding.kind === "relay" ? it.funding.rateE6 : 0n;
+  const { forMarket, volumeOf } = useIndexStats(), s = forMarket(it);
+  const oi = openInterestSides(it), f = it.funding.kind === "relay" ? it.funding.rateE6 : 0n;
   const index = "Index price on public exchanges";
   return (
     <div data-testid="lean-market-header" className="sticky top-0 z-30 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2 md:flex-row md:items-center md:gap-5 md:py-3 lg:px-6">
@@ -95,10 +86,12 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
         {marketGroup(it) !== "live" || it.halted || openBlockLine(it) ? <span className="ml-auto shrink-0 md:hidden"><StatusBadge it={it} /></span> : null}
       </div>
       <div className="flex min-w-0 items-center gap-5 overflow-x-auto whitespace-nowrap">
+        <Fact label="Index" testid="lean-index" hint={index}>{s ? formatMarkPrice(s.last) : "–"}</Fact>
         <Fact label="24h high" hint={index}>{s ? formatMarkPrice(s.high24h) : "–"}</Fact>
         <Fact label="24h low" hint={index}>{s ? formatMarkPrice(s.low24h) : "–"}</Fact>
-        <Fact label="Funding 8h" testid="lean-funding" hint="Positive: longs pay shorts" color={f > 0n ? "var(--short)" : f < 0n ? "var(--long)" : undefined}>{fundingText(it)}</Fact>
-        <Fact label="Open interest">{oi === null ? "–" : usd(oi, 0)}</Fact>
+        <Fact label="24h volume" testid="lean-volume" hint="Traded on this market in the last 24 hours">{volumeText(volumeOf(it))}</Fact>
+        <Fact label="Funding 1h / 8h" testid="lean-funding" hint="Paid continuously. Positive: longs pay shorts" color={f > 0n ? "var(--short)" : f < 0n ? "var(--long)" : undefined}>{fundingText(it, 1)} / {fundingText(it)}</Fact>
+        <Fact label="Open interest L / S" testid="lean-oi" hint="Open longs / open shorts, in USDC">{oi === null ? "–" : <><span className="text-[var(--long)]">{usd(oi.long, 0)}</span> / <span className="text-[var(--short)]">{usd(oi.short, 0)}</span></>}</Fact>
         <Fact label="Max leverage" hint="Grows with the liquidity behind this market">{maxLevText(it)}</Fact>
         <Fact label="Market" hint={it.address.toBase58()}>{shortKey(it.address)}</Fact>
       </div>

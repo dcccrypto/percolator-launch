@@ -4,9 +4,10 @@
 import { LEAN_ONCE_OPTS, LEAN_SLOW_POLL_MS, LEAN_SLOW_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import { requestFeed } from "@/lib/feeds/client";
+import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { launchRefusalLine } from "@/lib/engine/addons/launcher/flows";
@@ -125,7 +126,10 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     setPending((p) => (p && p.creator.equals(me) ? p : first ?? null));
   }, [cfgKey, wallet.publicKey, store]);
 
-  const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), feeds.mutate(), cfg.mutate(), states.mutate()]); }, [markets, feeds, cfg, states]);
+  const { mutate: mutateAll } = useSWRConfig();
+  // the Markets list (useMarketLimits) reads on its own 30 s clock: after a launch it is asked at once
+  const refreshList = useCallback(() => mutateAll((k) => Array.isArray(k) && k[0] === "market-limits"), [mutateAll]);
+  const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), feeds.mutate(), cfg.mutate(), states.mutate(), refreshList()]); }, [markets, feeds, cfg, states, refreshList]);
 
   const run = useCallback(async (inputs: LaunchInputs, resume?: LaunchSession, openWith?: OpenChoices): Promise<LaunchResult | null> => {
     if (inflight.current) return null;
@@ -137,6 +141,13 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     if (openWith) openingNow.busy = true;
     inflight.current = true; cancelled.current = false; setBusy(true); setError(null); setNote(null); setOpened(null);
     const session = resume;
+    const me = wallet.publicKey, launcherCfg = ctx.dep.launcher.cfg;
+    const onStage = (x: OpenStage) => {
+      setStage(x);
+      // step 1 is confirmed: the market exists, so it is in the list from now on
+      const s = x === "price" ? loadLaunches(store, launcherCfg, me).find((l) => l.done[0]) : undefined;
+      if (s) noteLaunched({ market: s.market.publicKey, record: s.record.publicKey, creator: me, label: inputs.feed.symbol, asset: inputs.feed.kind === "pushfeed" ? null : inputs.feed.symbol, initPrice: inputs.initPrice, margins: inputs });
+    };
     try {
       const deps = { ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus };
       // a user token's feed stops being pushed when nobody has used it for a while: ask for it again (wakes it) before finishing its launch
@@ -148,7 +159,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
         sleep: (ms) => new Promise<void>((res) => { const t = setTimeout(res, ms); wake.current = () => { clearTimeout(t); res(); }; }),
         onWait: (w) => { setWaiting(w); if (w) setStatus(null); },
       });
-      const r = openWith ? await launchAndOpenFlow(deps, inputs, openWith, { resume: session, store, retry, onStage: setStage }) : await retry((s) => launchMarketFlow(deps, inputs, s, store), session);
+      const r = openWith ? await launchAndOpenFlow(deps, inputs, openWith, { resume: session, store, retry, onStage }) : await retry((s) => launchMarketFlow(deps, inputs, s, store), session);
       setPending(null); setLast(r); if (openWith) { setUnopened(null); setOpened(r.market); }
       setStatus(openWith ? "Your market is open." : inputs.feed.kind === "pushfeed" ? "Market launched." : "Market launched and verified.");
       return r;
