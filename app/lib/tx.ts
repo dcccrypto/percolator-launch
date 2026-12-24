@@ -1266,7 +1266,7 @@ export async function sendTx({
         try {
           broadcast = "attempted";
           sentBlockhash = signed.recentBlockhash ?? undefined;
-          lastSignature = await sendSignedBytes(connection, wire, skipPreflight ?? false, maxRetries > 0);
+          lastSignature = await sendSignedBytes(connection, wire, skipPreflight ?? false, maxRetries > 0, abortSignal);
         } catch (sendErr) {
           // The RPC's preflight refused an expired / unknown blockhash: it never forwards such a tx, so a re-sign is safe.
           if (!skipPreflight && isBlockhashExpiredError(sendErr)) broadcast = "rejected-preflight";
@@ -1432,15 +1432,20 @@ const RATE_LIMIT_RESEND_MS = [1_000, 2_000, 4_000];
 /**
  * Sends signed bytes; an HTTP 429 (refused before it was forwarded, see sendMayHaveBroadcast) sends the SAME bytes again, so
  * a busy RPC does not cost the user a second signature. One signature lands at most once. Any other failure is thrown at once.
- * `resend` false: one send only, for a flow that promises that (sendTx with maxRetries 0, the liquidity withdrawal).
+ * One send only when `resend` is false (sendTx with maxRetries 0, the liquidity withdrawal), and without preflight: there an
+ * expired transaction would be taken in and read as "may still land". Stop pressed during a wait ends it: nothing was sent.
  */
-async function sendSignedBytes(connection: Connection, wire: Uint8Array, skipPreflight: boolean, resend = true): Promise<string> {
+async function sendSignedBytes(connection: Connection, wire: Uint8Array, skipPreflight: boolean, resend = true, abortSignal?: AbortSignal): Promise<string> {
   for (let i = 0; ; i++) {
     try {
       return await connection.sendRawTransaction(wire, { skipPreflight, maxRetries: 5 });
     } catch (e) {
-      if (!resend || i >= RATE_LIMIT_RESEND_MS.length || e instanceof SendTransactionError || !/^429\b/.test(errorText(e).trim())) throw e;
-      await new Promise<void>((r) => setTimeout(r, RATE_LIMIT_RESEND_MS[i]));
+      if (!resend || skipPreflight || abortSignal?.aborted || i >= RATE_LIMIT_RESEND_MS.length || e instanceof SendTransactionError || !/^429\b/.test(errorText(e).trim())) throw e;
+      await new Promise<void>((r) => {
+        const t = setTimeout(r, RATE_LIMIT_RESEND_MS[i]);
+        abortSignal?.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true });
+      });
+      if (abortSignal?.aborted) throw e;
     }
   }
 }

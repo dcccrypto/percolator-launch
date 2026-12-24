@@ -76,6 +76,25 @@ describe("a send refused with HTTP 429", () => {
     expect(t.sent).toHaveLength(1);
   });
 
+  it("Stop pressed while it waits ends it at once: nothing is sent any more", async () => {
+    const t = setup([BUSY]), stop = new AbortController();
+    const p = sendTx({ connection: t.connection, wallet: t.wallet, instructions: [ix()], abortSignal: stop.signal });
+    const done = settle(p);
+    while (t.sent.length < 1) await vi.advanceTimersByTimeAsync(1);
+    stop.abort();
+    expect((await done).error?.message).toMatch(/429/);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it("without preflight there is one send: an expired transaction would be taken in and never land", async () => {
+    const t = setup([BUSY]);
+    const tx = new Transaction({ feePayer: t.kp.publicKey, recentBlockhash: Keypair.generate().publicKey.toBase58() }).add(ix());
+    tx.sign(t.kp);
+    expect((await settle(broadcastSignedTx(t.connection, tx, { skipPreflight: true }))).error?.message).toMatch(/429/);
+    expect(t.sent).toHaveLength(1);
+  });
+
   it("a send that may have gone out after a 429 is followed to its result, never sent again", async () => {
     const t = setup([BUSY, () => new Error("502 Bad Gateway: ")]);
     const r = await settle(sendTx({ connection: t.connection, wallet: t.wallet, instructions: [ix()] }));
