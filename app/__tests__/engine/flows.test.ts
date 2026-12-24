@@ -216,3 +216,15 @@ describe("sendWithRetry", () => {
     expect(errorCodeOf(new Error("blockhash expired"))).toBeNull();
   });
 });
+
+describe("a withdrawal that landed is done, whatever the read after it says", () => {
+  it.each([["always busy", 99, null], ["busy once, then the account", 1, 0n]])("%s: no error (an error keeps the typed amount, and the next press takes it out again)", async (_n, busy, capital) => {
+    const f = new FakeAdapter(); f.land("create"); f.acct!.capital = 50_000_000n;
+    let left = busy;
+    f.getAccount = async () => { if (left-- > 0) throw new Error("429 Too Many Requests"); return f.acct; };
+    const x = deps(f);
+    const r = await withdrawFlow({ ...x.d, sleep: async () => {} }, 10_000_000n);
+    expect(x.prompts).toEqual(["withdraw:10000000"]);
+    expect(r.account?.capital ?? null).toBe(capital);
+  });
+});

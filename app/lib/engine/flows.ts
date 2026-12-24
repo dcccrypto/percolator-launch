@@ -169,8 +169,17 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
   return { signatures, account: (await d.adapter.getAccount(acct.address))! };
 }
 
+/** The account after a CONFIRMED transaction. The action is done whatever this read says, so a busy RPC here is null (not known), never an error that reads as "try again". */
+async function readAfter(d: FlowDeps, address: PublicKey): Promise<EngineAccount | null> {
+  for (let i = 0; i < 4; i++) {
+    if (i > 0) await (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(500);
+    try { const a = await d.adapter.getAccount(address); if (a) return a; } catch { /* busy or late */ }
+  }
+  return null;
+}
+
 /** Withdraw `amount` (default: everything free) to the wallet's quote token account. */
-export async function withdrawFlow(d: FlowDeps, amount?: bigint): Promise<{ signature: string; account: EngineAccount }> {
+export async function withdrawFlow(d: FlowDeps, amount?: bigint): Promise<{ signature: string; account: EngineAccount | null }> {
   const owner = d.wallet.publicKey;
   const acct = await d.adapter.findAccount(owner);
   if (!acct) throw new Error("no trading account");
@@ -178,7 +187,7 @@ export async function withdrawFlow(d: FlowDeps, amount?: bigint): Promise<{ sign
   const settle = await d.adapter.planRealizeFlat({ owner, account: acct.address });
   if (settle) await run(d, "Settling closed position…", async () => (await d.adapter.planRealizeFlat({ owner, account: acct.address })) ?? settle);
   const { signature } = await run(d, "Withdrawing…", () => d.adapter.planWithdraw({ owner, account: acct.address, destToken: dest, amount }));
-  return { signature, account: (await d.adapter.getAccount(acct.address))! };
+  return { signature, account: await readAfter(d, acct.address) };
 }
 
 export async function closeAccountFlow(d: FlowDeps): Promise<{ signature: string }> {
