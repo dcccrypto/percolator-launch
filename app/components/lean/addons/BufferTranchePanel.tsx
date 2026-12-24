@@ -16,6 +16,7 @@ import { CLOSED_TEXT, bt, isUnreadCard, refusalText, slotsToText, type BtCard, t
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { Fold, useFoldMemory, type FoldMemory } from "./Fold";
 import { useTypedAmount, type TypedAmount } from "@/hooks/lean/useTypedAmount";
+import { BoxNote } from "@/components/lean/BoxNote";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -37,10 +38,9 @@ export function sharesFor(out: string, held: bigint, b: bt.MintBooks, dec: numbe
   return n > 0n ? n : null;
 }
 
-const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; wallet?: string; only?: boolean; folds: FoldMemory; /** the name of the market it protects ("BTC-PERP") */ market?: string | null }> = ({ card, s, connected, wallet, only, folds, market }) => {
+const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; only?: boolean; folds: FoldMemory; /** the name of the market it protects ("BTC-PERP") */ market?: string | null }> = ({ card, s, connected, only, folds, market }) => {
   const a = card.address.toBase58(), v = card.view, q = card.quote;
-  // what was typed under one wallet is never carried to another
-  const depBox = useTypedAmount(`bt-dep:${a}`, wallet), outBox = useTypedAmount(`bt-out:${a}`, wallet), dep = depBox.text ?? "", out = outBox.text ?? "";
+  const depBox = useTypedAmount(`bt-dep:${a}`), outBox = useTypedAmount(`bt-out:${a}`), dep = depBox.text ?? "", out = outBox.text ?? "";
   if (!v || !q) {
     return (
       <section data-testid={`bt-${a}`} data-state="unverified" className={box}>
@@ -84,6 +84,7 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; wall
           <label className="text-[12px]">Deposit (USDC)<input data-testid={`bt-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} readOnly={depBox.locked} onChange={(e) => depBox.type(e.target.value)} /></label>
           <button data-testid={`bt-deposit-${a}`} className={btn} disabled={depBox.resting || !canDeposit} onClick={() => atoms && void s.deposit(card, atoms, depBox.sending())}>Deposit</button>
         </div>
+        <BoxNote boxes={[depBox, outBox]} busy={s.busy !== null} testid={`bt-wait-box-${a}`} />
         {first && <p data-testid={`bt-first-${a}`} className="text-[12px]">No deposits yet. The creator goes first.</p>}
         {tooSmall && <p data-testid={`bt-small-${a}`} className="text-[12px]">The smallest deposit here is {U(v.cfg.minDeposit)}.</p>}
         {mq && !refusal && <p data-testid={`bt-worth-${a}`} className="text-[12px]">You get a stake worth about {U(mq.value)}.</p>}
@@ -131,7 +132,7 @@ const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connect
 };
 
 /** the list + status line (separate from the hook so tests can feed it data) */
-export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean; wallet?: string; nameOf?: NameOf }> = ({ data, connected, wallet, nameOf }) => {
+export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean; nameOf?: NameOf }> = ({ data, connected, nameOf }) => {
   const folds = useFoldMemory();
   const [showOthers, setShowOthers] = useState(false);
   if (data.error && !data.cards) return <div data-testid="bt-unavailable" className={box}>{data.error}</div>;
@@ -145,14 +146,14 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
     <div data-testid="bt-panel" className="flex flex-col gap-3">
       {(data.actionError || data.status) && <div data-testid="bt-status" data-kind={data.actionError ? "error" : "ok"} className={`${box} text-[13px]`} role="status">{data.actionError ?? data.status}</div>}
       {data.cards.length === 0 && <p data-testid="bt-empty" className="text-[13px]">No buffer has been created on this deployment yet.</p>}
-      {verified.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} wallet={wallet} only={verified.length === 1} market={market(c)} />)}
+      {verified.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} only={verified.length === 1} market={market(c)} />)}
       {pending.length > 0 && <p data-testid="bt-unread" className="text-[12px] text-[var(--text-muted)]">{pending.length} {pending.length === 1 ? "buffer" : "buffers"} could not be read just now (the network is busy). {pending.length === 1 ? "It loads" : "They load"} again on their own.</p>}
       {other.length > 0 && (
         <div data-testid="bt-others">
           <button data-testid="bt-others-toggle" aria-expanded={showOthers} className={btn} onClick={() => setShowOthers((v) => !v)}>
             {showOthers ? "Hide" : "Show"} {other.length} other {other.length === 1 ? "buffer" : "buffers"}
           </button>
-          {showOthers && <div className="mt-3 flex flex-col gap-3">{other.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} wallet={wallet} />)}</div>}
+          {showOthers && <div className="mt-3 flex flex-col gap-3">{other.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} />)}</div>}
         </div>
       )}
     </div>
@@ -162,6 +163,6 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
 export const BufferTranchePanel: FC<{ ctx: AddonsContext; nameOf?: NameOf }> = ({ ctx, nameOf }) => {
   const wallet = useWalletCompat();
   const data = useBufferTranches(ctx, wallet.publicKey);
-  // keyed by wallet: what was typed under one wallet is never carried to another
-  return <BufferTrancheList key={wallet.publicKey?.toBase58() ?? "none"} wallet={wallet.publicKey?.toBase58()} data={data} connected={!!wallet.publicKey} nameOf={nameOf} />;
+  // keyed by wallet: what is folded open starts fresh for another one (the amounts follow useTypedAmount)
+  return <BufferTrancheList key={wallet.publicKey?.toBase58() ?? "none"} data={data} connected={!!wallet.publicKey} nameOf={nameOf} />;
 };

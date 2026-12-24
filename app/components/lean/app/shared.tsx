@@ -26,7 +26,8 @@ import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/l
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { Change } from "./trade/Change";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
-import { UNCLEAR_TEXT, useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { BoxNote } from "@/components/lean/BoxNote";
 
 /* ------------------------------------------------------------------ markets */
 
@@ -141,7 +142,7 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
   const acct = a.account;
   const free = acct ? acct.capital : null;
   // equity counts too: a gain of a closed position is settled first and can then be taken out
-  const over = withdraw !== null && !!acct && withdraw > (acct.equity > acct.capital ? acct.equity : acct.capital);
+  const most = !acct ? 0n : acct.equity > acct.capital ? acct.equity : acct.capital, over = withdraw !== null && !!acct && withdraw > most;
   return (
     <Panel title="Trading account" testid="lean-account">
       <StatGrid cols={compact ? 2 : 4}>
@@ -170,9 +171,9 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
             onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined, wdBox.sending())}>{wd.trim() ? "Withdraw" : "Withdraw all"}</Button>
         </div>
       </div>
-      {over && <p data-testid="lean-withdraw-over" role="status" className="mt-2 text-[12px] text-[var(--warning)]">You can withdraw up to {usd(acct?.capital ?? 0n)}.</p>}
+      {over && <p data-testid="lean-withdraw-over" role="status" className="mt-2 text-[12px] text-[var(--warning)]">You can withdraw up to {usd(most)}.</p>}
       {short && <p data-testid="lean-deposit-short" role="status" className="mt-2 text-[12px] text-[var(--warning)]">You only have {usd(a.tokenBalance ?? 0n)} in your wallet.</p>}
-      {wdBox.waiting && <p data-testid="lean-withdraw-wait" role="status" className="mt-2 text-[12px] text-[var(--warning)]">{UNCLEAR_TEXT}</p>}
+      <BoxNote boxes={[depBox, wdBox]} busy={busy} testid="lean-withdraw-wait" />
       <div className="mt-3"><ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-status" /></div>
     </Panel>
   );

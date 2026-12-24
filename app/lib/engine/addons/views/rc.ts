@@ -300,6 +300,7 @@ export async function retryReduceOnStale<T>(reducing: boolean, attempt: () => Pr
   }
 }
 
+export const NOTHING_TO_REDUCE = "Your position on this market has changed, so this order would not reduce it. Nothing was sent: look at your position and order again.";
 /**
  * Trade on an RC market with the wallet's existing trading account (create + fund it with the base depositFlow first). One wallet prompt (a reducing order refused 106 gets one price crank and one retry).
  * `relayCfg`: the market's FeedRelay cfg as the market list found it (null = none; omitted = scan). An order that opens or grows a position on a halted relay is
@@ -320,14 +321,16 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   // the fresh read here decides what the order is: an order that opens ANY part (flat, same side, or a flip) always carries a price limit (the one shown, or one derived
   // from this read); an order that only reduces or closes carries none. No limit to be had for an opening order: nothing is sent.
   const opens = opensPosition(held, a.buys, a.qty);
+  // pressed as a reduction, and there is nothing left to reduce (liquidated, ADL, closed in another tab): say so, no wallet prompt
+  if (a.reduceOnly && !reducing) throw new Error(NOTHING_TO_REDUCE);
   // FeedRelay halt: Core would still take this open at the frozen mark until maxStaleness (Kernels.lean:956), so it is refused here. A failed relay read
   // refuses the open too (fails closed); a reduction, a close or a reduce-only order (the program clamps it to the close cap) never reaches this check.
   if (opens && !a.reduceOnly) {
     const halted = relayCfg === undefined ? await relayHalted(d.ctx, input.cfg.market) : relayP ? relayCfgHalted(await relayP, input.cfg.market) : false;
     if (halted) throw new Error(HALTED_LINE);
   }
-  const limitPx = opens ? (a.limitPx !== undefined && a.limitPx > 0n ? a.limitPx : quoteFor(input, a.buys, a.qty)?.limitPx) : undefined;
-  if (opens && limitPx === undefined) throw new Error("This order could not be priced just now, so it was not sent. Try again after the next price update, or try a smaller size.");
+  const limitPx = opens && !a.reduceOnly ? (a.limitPx !== undefined && a.limitPx > 0n ? a.limitPx : quoteFor(input, a.buys, a.qty)?.limitPx) : undefined;
+  if (opens && !a.reduceOnly && limitPx === undefined) throw new Error("This order could not be priced just now, so it was not sent. Try again after the next price update, or try a smaller size.");
   // An order that only reduces carries no price limit (by design) but IS reduce-only: if the position vanishes before the transaction lands (liquidation, ADL, another
   // tab), the program refuses it (1023) instead of opening a fresh position of the same size at no limit (audit M-4).
   const reduceOnly = a.reduceOnly || !opens;

@@ -16,7 +16,8 @@ import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { MarketNotes } from "./UserTokenNotes";
-import { UNCLEAR_TEXT, useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
+import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
+import { BoxNote } from "@/components/lean/BoxNote";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const field = "min-h-10 w-28 rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
@@ -54,7 +55,7 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
             <button data-testid={`enable-submit-${id}`} className={btn} disabled={!canSend} title={t.stage === "no-liquidity" ? "Adds your liquidity to this market." : "Adds your liquidity and opens the market."}
               onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100!, refill: t.stage === "no-liquidity" }, lpBox.sending(lp))}>{t.stage === "no-liquidity" ? "Add liquidity" : "Finish opening"}</button>
           </div>
-          {lpBox.waiting && <p data-testid={`enable-wait-${id}`} role="status" className="mt-2 text-[12px] text-[var(--warning)]">{UNCLEAR_TEXT}</p>}
+          <BoxNote boxes={[lpBox]} busy={busy} testid={`enable-wait-${id}`} />
           <p data-testid={`enable-lock-${id}`} className="text-[12px]">You cannot take liquidity out while anyone has an open position here. There is no time limit.</p>
           <details className="text-[12px] text-[var(--text-muted)]">
             <summary className="cursor-pointer select-none">Options and withdrawal rules</summary>
