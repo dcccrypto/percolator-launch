@@ -17,10 +17,19 @@ const errors: string[] = [];
 let n = 0;
 const shot = (page: Page, name: string) => page.screenshot({ path: path.join(OUT, "shots", `resume-${++n}-${name}.png`), fullPage: true });
 let ata: PublicKey | null = null;
-/** the wallet's test USDC: one cheap account read, asked again when the shared RPC is busy; 0 before the account exists */
+let reader: Page | null = null;
+/** the wallet's test USDC: one cheap account read through the app's own RPC route, as the page reads it; asked again when the network is busy; 0 before the account exists */
 const usdc = async (): Promise<number> => {
   for (let i = 0; ; i++) {
-    try { const a = await conn.getAccountInfo(ata!, "confirmed"); return a ? Number(a.data.readBigUInt64LE(64)) / 1e6 : 0; } catch (e) { if (i >= 8) throw e; await new Promise((r) => setTimeout(r, 3000)); }
+    try {
+      const data = await reader!.evaluate(async (a) => {
+        const r = await fetch("/api/rpc", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getAccountInfo", params: [a, { encoding: "base64", commitment: "confirmed" }] }) });
+        const j = (await r.json()) as { result?: { value: { data: [string, string] } | null }; error?: unknown };
+        if (!r.ok || !j.result) throw new Error(`rpc ${r.status} ${JSON.stringify(j.error)}`);
+        return j.result.value ? j.result.value.data[0] : null;
+      }, ata!.toBase58());
+      return data ? Number(Buffer.from(data, "base64").readBigUInt64LE(64)) / 1e6 : 0;
+    } catch (e) { if (i >= 8) throw e; await new Promise((r) => setTimeout(r, 3000)); }
   }
 };
 /** instructions of the raw transaction in a sendTransaction call */
@@ -30,7 +39,7 @@ test("an interrupted launch is finished from the create page, once", async ({ br
   const ctx = await browser.newContext();
   await installWallet(ctx, signer);
   const page = await ctx.newPage();
-  page.setDefaultTimeout(60_000);
+  page.setDefaultTimeout(60_000); reader = page;
   page.on("pageerror", (e) => errors.push(String(e).slice(0, 200)));
   let first = true;
   const connect = async () => {

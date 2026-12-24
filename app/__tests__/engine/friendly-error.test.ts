@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { friendlyRpcError, RATE_LIMITED_TEXT } from "@/lib/engine/friendly-error";
+import { mayStillLand } from "@/lib/engine/addons/launcher/flows";
+import { friendlyRpcError, RATE_LIMITED_TEXT, UNCONFIRMED_TEXT } from "@/lib/engine/friendly-error";
 describe("friendlyRpcError", () => {
   it("turns every rate-limit text the public RPC / proxy produces into one plain sentence", () => {
     for (const m of [
@@ -15,5 +16,11 @@ describe("friendlyRpcError", () => {
     expect(friendlyRpcError("custom program error: 0x12")).toBe("custom program error: 0x12");
     // a bare 429 (an amount, a decimal, a code) or the words "rate limit" about a market parameter are not a network error
     for (const m of ["Insufficient funds: need 1.429 USDC", "Deposit of 429 USDC exceeds the cap", "custom program error: 429", "The funding rate limit for this market is 0.5%", "Order 4290 too large"]) expect(friendlyRpcError(new Error(m))).toBe(m);
+  });
+  it("a sent transaction that is not confirmed in time: plain words, no signature, and still recognised as one that may land", () => {
+    const t = friendlyRpcError(new Error("Confirmation timeout (90s) \u2014 tx may still land. Check explorer: 5abc"));
+    expect(t).toBe(UNCONFIRMED_TEXT);
+    expect(t).not.toMatch(/5abc|explorer/);
+    expect(mayStillLand(t)).toBe(true);
   });
 });
