@@ -120,6 +120,20 @@ describe("funding view = the e2e reference formula", () => {
     const vs = fundingView(relay({ minFundDt: 400n }), mkt({ premiumRaw: PREM_ZERO + 400n }), 1005n);
     if (vs.kind !== "relay") throw new Error(); expect(vs.next.hold).toBe(true); expect(vs.next.fundE6).toBe(0n);
   });
+  it("the upgraded Core counts funding in 1/10,000 of a price unit: amount, carry and regime follow, the rate does not change", () => {
+    const m = mkt({ premiumRaw: PREM_ZERO + 400n }), old = fundingView(relay(), m, 1040n, "leg-v1"), now = fundingView(relay({ fundCarry: 7_200_001n }), m, 1040n, "portfolio-v1");
+    if (old.kind !== "relay" || now.kind !== "relay") throw new Error();
+    expect(now.rateE6).toBe(old.rateE6);
+    const due = m.markPrice * 300n * (1040n - m.lastOracleSlot);
+    expect([old.scale, old.next.fundE6]).toEqual([1n, due / 72_000_000_000n]);
+    expect([now.scale, now.next.fundE6]).toEqual([10_000n, (due + 7_200_001n) / 7_200_000n]);
+    expect(now.carry).toMatchObject({ wholeUnits: 1n, fraction: 1n });
+    // $0.10 at 5 bps per 8 h: one whole unit takes 1,440 slots, one of the finer units a single slot
+    const cheap = mkt({ markPrice: 100_000n, fundingCfg: packFund(0n, 0n, 5n), maxStaleness: 1_500n });
+    const r = (rules: "leg-v1" | "portfolio-v1") => { const v = fundingView(relay(), cheap, 1040n, rules); if (v.kind !== "relay") throw new Error(); return [v.regime, v.gapSlots]; };
+    expect(r("leg-v1")).toEqual(["residual", 1_440n]);
+    expect(r("portfolio-v1")).toEqual(["pays", 1n]);
+  });
   it("empty market: next crank sends 0 even with a premium", () => {
     const v = fundingView(relay(), mkt({ oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, premiumRaw: PREM_ZERO + 400n }), 1040n);
     if (v.kind !== "relay") throw new Error(); expect(v.next.fundE6).toBe(0n);
