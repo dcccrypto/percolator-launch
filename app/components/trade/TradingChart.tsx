@@ -1602,7 +1602,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
           >
             <span className="uppercase tracking-[0.1em] text-[var(--short)]">Liq</span>
             <span className="text-[var(--short)]">{liqEdge === "above" ? "↑" : "↓"}</span>
-            <span className="text-[var(--text)]">{formatMarkPrice(liqLinePrice)}</span>
+            <span className="text-[var(--text)]">{legendPrice(liqLinePrice)}</span>
           </div>
         )}
       </div>

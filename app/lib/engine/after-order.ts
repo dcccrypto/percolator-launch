@@ -4,7 +4,7 @@
  * market that test also depends on the other prices, so there is no estimate then. No funding, like the liquidation price in the positions table.
  */
 export interface AfterOrderInput {
-  /** signed contracts held now, 6 decimals */ held: bigint; buys: boolean; qty: bigint; /** expected fill */ px: bigint; mark: bigint; feeBps: bigint; mmBps: bigint; minMm: bigint;
+  /** signed contracts held now, 6 decimals */ held: bigint; buys: boolean; qty: bigint; /** expected fill */ px: bigint; mark: bigint; feeBps: bigint; mmBps: bigint; minMm: bigint; imBps: bigint;
   /** account equity now; null without an account */ equity: bigint | null; /** positions in other markets */ others: boolean;
 }
 export interface AfterOrder { /** spread against the mark plus the trading fee */ cost: bigint; /** null: cannot be told; "none": no price does it */ liq: bigint | "none" | null }
@@ -18,6 +18,9 @@ export function afterOrder(i: AfterOrderInput): AfterOrder {
   const pos = i.held + (i.buys ? i.qty : -i.qty), size = abs(pos);
   if (i.equity === null || i.others || size === 0n) return { cost, liq: null };
   const equity = i.equity - cost, long = pos > 0n;
+  // an order the account cannot carry is refused: no liquidation price for it
+  const need = (size * i.mark * i.imBps) / (E6 * BPS);
+  if (equity <= 0n || equity < (need > i.minMm ? need : i.minMm)) return { cost, liq: null };
   // size x mark -/+ equity over size x (1 -/+ maintenance rate); below the smallest margin of the market the fixed amount counts
   const rate = long ? BPS - i.mmBps : BPS + i.mmBps, worth = size * i.mark;
   let p = ((long ? worth - equity * E6 : worth + equity * E6) * BPS) / (size * rate);

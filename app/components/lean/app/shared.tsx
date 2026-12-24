@@ -24,7 +24,8 @@ import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
-import { FILLS_LIMIT, averageEntry, sinceEntry } from "@/lib/engine/entry";
+import { sinceEntry } from "@/lib/engine/entry";
+import { useEntryPrices } from "@/hooks/lean/useEntryPrices";
 import { Change } from "./trade/Change";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
 
@@ -191,15 +192,16 @@ export interface PositionRow { key: string; item: MarketItem | null; name: strin
 export function usePositions(): { rows: PositionRow[] | undefined; markets: ReturnType<typeof useOrderedMarkets>; account: ReturnType<typeof useLeanAccount> } {
   const markets = useOrderedMarkets();
   const account = useLeanAccount();
-  const holds = !!account.wallet && !!account.account?.positions.length;
-  const { rows: fills } = useIndexerTrades({ trader: holds ? account.wallet!.toBase58() : null, limit: FILLS_LIMIT });
+  const legs = account.account === undefined ? undefined : account.account?.positions;
+  const open = useMemo(() => (account.account === undefined ? undefined : new Map((legs ?? []).flatMap((l) => (l.marketAddress ? [[l.marketAddress, l.side === "long" ? l.size : -l.size] as const] : [])))), [account.account, legs]);
+  const entryPrice = useEntryPrices(account.wallet?.toBase58() ?? null, open);
   const rows = useMemo(() => {
     if (!markets.items || account.account === undefined) return undefined;
     const legs = account.account?.positions ?? [];
     const used = new Set<EnginePosition>();
     const out: PositionRow[] = [];
     const entryOf = (l: EnginePosition | null, mark: bigint | null): Pick<PositionRow, "entry" | "since"> => {
-      const held = !l ? 0n : l.side === "long" ? l.size : -l.size, entry = l?.marketAddress ? averageEntry(fills, l.marketAddress, held) : null;
+      const held = !l ? 0n : l.side === "long" ? l.size : -l.size, entry = l?.marketAddress ? entryPrice(l.marketAddress) : null;
       return { entry, since: entry !== null && mark !== null ? sinceEntry(held, entry, mark) : null };
     };
     for (const it of markets.items) {
@@ -210,11 +212,11 @@ export function usePositions(): { rows: PositionRow[] | undefined; markets: Retu
     }
     for (const l of legs) if (!used.has(l)) out.push({ key: l.marketId, item: null, name: l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null, ...entryOf(l, null) });
     return out;
-  }, [markets.items, account.account, markets, fills]);
+  }, [markets.items, account.account, markets, entryPrice]);
   return { rows, markets, account };
 }
 
-const ENTRY_HINT = "Average price of your fills. A dash until the trade history shows every fill of this position.";
+const ENTRY_HINT = "Average price of your fills, from the trade history. A dash while a fill may be missing there.";
 const PNL_HINT = "At the mark price against your entry. Fees and funding are not included.";
 const UNSETTLED_HINT = "Not yet moved into your collateral. Your entry price is not known yet, so this is not the whole result.";
 /** under a cent is zero: no "-$0.00" and no colour for it */
@@ -273,7 +275,7 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
                     {r.item ? <MarketNotes it={r.item} /> : null}
                   </td>
                   <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : qty(r.size)}<div className="text-[11px] text-[var(--text-dim)]">{usd(r.notional)}</div></td>
-                  <td role="cell" data-label="Entry" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-entry" title={ENTRY_HINT}>{r.entry === null ? "–" : price(r.entry)}</td>
+                  <td role="cell" data-label="Entry" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-entry" title={ENTRY_HINT}>{r.entry === null ? "–" : <>{price(r.entry)}<div className="text-[11px] text-[var(--text-dim)]">from trades</div></>}</td>
                   <td role="cell" data-label="Mark" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-mark">{r.item ? price(r.item.markPrice) : "–"}</td>
                   <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell}`} title={r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
                   <td role="cell" data-label={LIQ_PRICE_HEADER} className={`${tdCls} text-right ${mobCell}`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
