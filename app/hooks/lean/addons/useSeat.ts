@@ -1,0 +1,133 @@
+"use client";
+
+/** One wallet in one pool with price servers: its seat, the line to the servers, this browser's trading key, and every action. */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PublicKey } from "@solana/web3.js";
+import useSWR from "swr";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
+import { invalidateReads } from "@/lib/engine/poll";
+import type { EnginePlan } from "@/lib/engine/types";
+import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { browserKeys, type KeyStore, type TradeKey } from "@/lib/engine/addons/seat/keys";
+import { deriveSeat } from "@/lib/engine/addons/seat/orders";
+import { keyWorks, readPool, readSeatView, type SeatView } from "@/lib/engine/addons/seat/read";
+import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
+import { basePrice, laneFor, type LaneState } from "@/lib/engine/addons/seat/servers";
+import { closeAll, exitWorst, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
+import { SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
+
+let store: KeyStore | null = null;
+const keysOf = () => (store ??= browserKeys());
+const idle: LaneState = { alive: 0, away: false, slot: null, prices: [], capUsd: null, minUsd: null };
+
+export type SeatStatus = { tone: "busy" | "good" | "bad"; text: string; stage?: Stage["at"]; ms?: number };
+export interface SeatDesk {
+  /** undefined = loading; null = no seat yet */ view: SeatView | null | undefined;
+  readError: string | null;
+  lane: LaneState;
+  /** this browser may trade for the seat now */ mayTrade: boolean;
+  myKey: PublicKey | null;
+  busy: string | null;
+  status: SeatStatus | null;
+  enter: (amount: bigint, allow: boolean) => Promise<boolean>;
+  /** the order; `first`: what the wallet signs before it (money and this browser's key). True = filled */
+  trade: (w: Wish, first?: { amount: bigint }) => Promise<boolean>;
+  close: (mark: bigint) => Promise<boolean>;
+  leave: (amount?: bigint) => Promise<boolean>;
+  removeKey: (key: PublicKey) => Promise<boolean>;
+  askClose: () => Promise<boolean>;
+  settleClose: () => Promise<boolean>;
+  dropClose: () => Promise<boolean>;
+}
+
+export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> | null, after: () => Promise<unknown>): SeatDesk {
+  const wallet = useWalletCompat(), me = wallet.publicKey ?? null, cfg = it?.bySeat ? it.riskCfg : null, urls = ctx?.dep.orderServers;
+  const at = useMemo(() => (ctx && cfg && me ? deriveSeat(ctx.dep.risk!.program, cfg, me)[0] : null), [ctx, cfg?.toBase58(), me?.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const at58 = at?.toBase58() ?? null;
+  const pool = useSWR(ctx && cfg ? ["seat-pool", cfg.toBase58()] : null, async () => (await readPool(ctx!, cfg!)).pool, { revalidateOnFocus: false, revalidateIfStale: false });
+  const read = useSWR(pool.data && at58 ? ["seat", at58] : null, () => readSeatView(ctx!, pool.data!, me!), { refreshInterval: 5_000, dedupingInterval: 500, ...(it?.seat !== undefined ? { fallbackData: it.seat } : {}) });
+  const view = at ? read.data : undefined;
+
+  const lane = useMemo(() => (urls ? laneFor(urls) : null), [urls]);
+  const [state, setState] = useState<LaneState>(idle);
+  const portfolio58 = view?.seat.portfolio.toBase58();
+  // a wallet without a seat asks for the pool's price with its future seat's address; the servers load the seat with the first order
+  useEffect(() => {
+    if (!lane || !cfg || !at) { setState(idle); return; }
+    const look = () => setState((was) => { const now = lane.state(cfg); return same(was, now) ? was : now; });
+    const stop = lane.subscribe(look), shut = lane.open({ pool: cfg, seat: at, portfolio: view?.seat.portfolio ?? at });
+    look();
+    return () => { stop(); shut(); };
+  }, [lane, at58, portfolio58]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [key, setKey] = useState<TradeKey | null>(null);
+  useEffect(() => { let on = true; setKey(null); if (at58) void keysOf().get(at58).then((k) => { if (on) setKey(k); }); return () => { on = false; }; }, [at58]);
+  const mayTrade = !!view && keyWorks(view.seat, key?.publicKey, state.slot ?? 0n);
+
+  const [busy, setBusy] = useState<string | null>(null), [status, setStatus] = useState<SeatStatus | null>(null);
+  const inflight = useRef(false), presser = useRef<string | null>(null), me58 = me?.toBase58() ?? null;
+  useEffect(() => { presser.current = me58; setStatus(null); return () => { presser.current = null; }; }, [me58, at58]);
+
+  const act = useCallback(async (name: string, f: () => Promise<SeatStatus>): Promise<boolean> => {
+    if (inflight.current) return false;
+    if (!ctx || !pool.data || !me || !at || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setStatus({ tone: "bad", text: "Connect a wallet first." }); return false; }
+    inflight.current = true; setBusy(name); setStatus(null);
+    try { const s = await f(); setStatus(s); return s.tone === "good"; }
+    catch (e) { setStatus({ tone: "bad", text: friendlyRpcError(e) }); return false; }
+    finally { inflight.current = false; setBusy(null); invalidateReads(); await Promise.all([read.mutate(), after()]).catch(() => {}); }
+  }, [ctx, pool.data, me58, at58, wallet, read, after]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const send = async <P extends EnginePlan>(label: string, plan: () => Promise<P>) => (await runPlan({ ctx: ctx!, wallet: { ...wallet, publicKey: me! }, onStatus: (text) => setStatus({ tone: "busy", text }), stopped: () => presser.current !== me58 }, label, plan)).plan as P;
+  const base = () => ({ ctx: ctx!, pool: pool.data!, wallet: me! });
+  /** the wallet's one approval: seat, key and money. The key is kept before the wallet opens, so an answer that gets lost does not lose the key */
+  const pay = async (amount: bigint, allow: boolean) => {
+    let k = allow ? await keysOf().get(at58!) : null;
+    if (allow && !k) { k = await keysOf().make(); await keysOf().put(at58!, k); }
+    await send("Waiting for your wallet…", () => planEnter({ ...base(), amount, ...(k ? { key: k.publicKey } : {}) }));
+    if (k) setKey(k);
+    const v = await freshSeat();
+    await read.mutate(v, { revalidate: false });
+    return v;
+  };
+  const freshSeat = async (): Promise<SeatView> => {
+    for (let i = 0; i < 10; i++) { if (i) await new Promise((r) => setTimeout(r, 400)); const v = await readSeatView(ctx!, pool.data!, me!).catch(() => null); if (v) return v; }
+    throw new Error("Your account here was made, but the network does not show it yet. Wait a moment and press again.");
+  };
+  const fill = async (v: SeatView, w: Wish): Promise<SeatStatus> => {
+    const t = performance.now(); let ms: number | undefined;
+    const end = await seatOrder({ ...base(), lane: lane!, keys: keysOf() }, v, w, (s) => {
+      if (s.at === "filled") ms = Math.round(performance.now() - t);
+      setStatus({ tone: s.at === "filled" ? "good" : "busy", stage: s.at, text: s.at === "sent" ? "Sent to the price servers" : s.at === "filling" ? "Filling…" : filledText(s.fill), ...(ms !== undefined ? { ms } : {}) });
+    });
+    return end.kind === "filled" ? { tone: "good", stage: "filled", text: filledText(end.fill), ms } : { tone: "bad", text: end.text };
+  };
+
+  return {
+    view, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: state, mayTrade, myKey: key?.publicKey ?? null, busy, status,
+    enter: (amount, allow) => act("deposit", async () => { await pay(amount, allow); return { tone: "good", text: amount > 0n ? "Your money is in." : "This browser may trade now." }; }),
+    trade: (w, first) => act(w.reduceOnly ? "close" : w.buys ? "buy" : "sell", async () => {
+      if (!lane || lane.state(cfg!).away) return { tone: "bad", text: SERVERS_AWAY };
+      const v = first ? await pay(first.amount, true) : await freshSeat();
+      return fill(v, w);
+    }),
+    close: (mark) => act("close", async () => {
+      if (!lane || lane.state(cfg!).away) return { tone: "bad", text: SERVERS_AWAY };
+      let v = await freshSeat(); const p = v.account.positions[0];
+      if (!p) return { tone: "bad", text: "You have no position here." };
+      const k = await keysOf().get(at58!);
+      if (!keyWorks(v.seat, k?.publicKey, lane.slot() ?? 0n)) v = await pay(0n, true);
+      const buys = p.side === "short";
+      return fill(v, closeAll(p.side === "long", exitWorst(basePrice(lane.state(cfg!).prices, mark, buys), buys)));
+    }),
+    leave: (amount) => act("withdraw", async () => { const p = await send("Waiting for your wallet…", () => planLeave({ ...base(), amount })); if (p.closes) await keysOf().drop(at58!); return { tone: "good", text: "Withdrawn to your wallet." }; }),
+    removeKey: (k) => act("remove", async () => { await send("Waiting for your wallet…", () => planRemoveKey({ ...base(), key: k })); if (key?.publicKey.equals(k)) { await keysOf().drop(at58!); setKey(null); } return { tone: "good", text: "Removed. That device can no longer trade." }; }),
+    askClose: () => act("ask", async () => { await send("Waiting for your wallet…", () => planAskClose(base())); return { tone: "good", text: "Close asked. It fills at the next price that is agreed, usually within 15 seconds." }; }),
+    settleClose: () => act("settle", async () => { await send("Waiting for your wallet…", () => planSettleClose(base())); return { tone: "good", text: "Closed." }; }),
+    dropClose: () => act("drop", async () => { await send("Waiting for your wallet…", () => planDropClose(base())); return { tone: "good", text: "The close is cancelled. Your position is unchanged." }; }),
+  };
+}
+const n6 = (v: bigint, d: number) => (Number(v) / 1e6).toLocaleString("en-US", { maximumSignificantDigits: d });
+export const filledText = (f: { px: bigint; qty: bigint; exit: boolean }) => `${f.exit ? "Closed" : "Filled"} ${n6(f.qty, 6)} at $${n6(f.px, 5)}`;
+const same = (a: LaneState, b: LaneState) => a.alive === b.alive && a.away === b.away && a.capUsd === b.capUsd && a.minUsd === b.minUsd && a.prices.join() === b.prices.join() && a.slot === b.slot;

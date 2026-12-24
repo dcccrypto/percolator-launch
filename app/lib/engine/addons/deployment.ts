@@ -37,6 +37,8 @@ export interface AddonDeployment {
   bufferTranche?: { program: PublicKey; pins?: PublicKey; deposits?: PublicKey[] };
   /** PushFeed: prices of tokens without a Pyth feed. `set` = its pusher set, `registrar` = who may halt such a market's relay (never its creator). Absent = only the deployment's own markets */
   pushFeed?: { program: PublicKey; set: PublicKey; registrar?: PublicKey };
+  /** the three price servers that fill signed orders against the pools (lib/engine/addons/seat); absent = orders go through the wallet */
+  orderServers?: string[];
   /** LongTailVault program, when the stack deploys it. The Lean app has NO flow for it (its security review is not accepted): the manifest entry only makes the app say so. */
   longTailVault?: { program: PublicKey };
 }
@@ -65,6 +67,17 @@ type Rec = Record<string, unknown>;
 const rec = (v: unknown, what: string): Rec => { if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`stack manifest: ${what} must be an object`); return v as Rec; };
 const progId = (programs: Rec, name: string): PublicKey | undefined => (programs[name] == null ? undefined : pk(rec(programs[name], `programs.${name}`).id, `programs.${name}.id`));
 const single = (singletons: Rec, name: string): PublicKey | undefined => (singletons[name] == null ? undefined : pk(singletons[name], `singletons.${name}`));
+
+/** three different wss:// addresses (ws:// only on this machine), or none */
+export function orderServersOf(v: unknown): string[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || v.length !== 3 || new Set(v).size !== 3) throw new Error("manifest: orderServers must be three different addresses");
+  return v.map((u) => {
+    let x: URL; try { x = new URL(String(u)); } catch { throw new Error("manifest: orderServers must be addresses"); }
+    if (x.protocol !== "wss:" && !(x.protocol === "ws:" && ["127.0.0.1", "localhost"].includes(x.hostname))) throw new Error("manifest: orderServers must be wss:// addresses");
+    return x.href;
+  });
+}
 
 /** Our add-ons from a stack manifest (schema percolator-lean-stack/1): programs.<name>.id, singletons, pythFeeds. Only the schema major is checked; unknown keys are ignored. */
 export function addonDeploymentFromStack(json: unknown): AddonDeployment {
@@ -96,6 +109,7 @@ export function addonDeploymentFromStack(json: unknown): AddonDeployment {
     bufferTranche: btranche ? { program: btranche, pins: single(singletons, "btranchePins"), deposits: j.network === "local" && !ownTranches.length ? undefined : ownTranches } : undefined,
     longTailVault: ltv ? { program: ltv } : undefined,
     pushFeed: push && pushSet ? { program: push, set: pushSet, registrar: single(singletons, "relayRegistrar") } : undefined,
+    orderServers: orderServersOf(j.orderServers),
   };
 }
 
@@ -135,6 +149,7 @@ export function addonDeploymentFromManifest(json: unknown): AddonDeployment {
     bufferTranche: opt(j.bufferTranche, (x) => ({ program: pk(x.program, "bufferTranche.program"), pins: x.pins == null ? undefined : pk(x.pins, "bufferTranche.pins") })),
     pushFeed: opt(j.pushFeed, (x) => ({ program: pk(x.program, "pushFeed.program"), set: pk(x.set, "pushFeed.set"), registrar: x.registrar == null ? undefined : pk(x.registrar, "pushFeed.registrar") })),
     longTailVault: opt(j.longTailVault, (x) => ({ program: pk(x.program, "longTailVault.program") })),
+    orderServers: orderServersOf(j.orderServers),
   };
 }
 

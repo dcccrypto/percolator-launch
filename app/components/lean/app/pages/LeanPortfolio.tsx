@@ -12,6 +12,8 @@ import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBa
 import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, ConnectPrompt, mono, shortKey, usd } from "../ui";
 import { AccountStats, useHashTab } from "./LeanPortfolioParts";
 import { feedUnchecked, listIncomplete } from "@/lib/engine/addons/views/read";
+import { SeatsPanel } from "../../addons/SeatsPanel";
+import { seatsOn } from "@/lib/engine/addons/seat/read";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 
 const { bufferTranche: bt } = companions;
@@ -71,6 +73,7 @@ export default function LeanPortfolio() {
   const a = useLeanAccount();
   const names = useMarketNames();
   const [tab, setTab] = useHashTab<Tab>(KEYS, "overview");
+  const bySeat = seatsOn(app.addons.ctx);
   const wallet = a.wallet?.toBase58() ?? null;
   const acctAddr = a.account?.address.toBase58() ?? null;
   return (
@@ -85,7 +88,7 @@ export default function LeanPortfolio() {
               ))}
             </div>
             {a.error && !a.account ? <Notice tone="error" testid="lean-portfolio-error">{a.error} It retries on its own.</Notice> : null}
-            {tab === "overview" && (<><AccountStats /><AccountPanel /><PositionsTable /></>)}
+            {tab === "overview" && (<>{bySeat ? <SeatsPanel /> : null}{!bySeat || a.account ? <><AccountStats /><AccountPanel /></> : null}<PositionsTable /></>)}
             {tab === "positions" && <PositionsTable />}
             {tab === "history" && (
               <>

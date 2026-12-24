@@ -76,7 +76,7 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
 export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: MarketItem) => string }> = ({ it, list, nameOf }) => {
   const { forMarket, volumeOf } = useIndexStats(), s = forMarket(it);
   const oi = openInterestSides(it), f = it.funding.kind === "relay" ? it.funding.rateE6 : 0n;
-  const index = "Index price on public exchanges";
+  const index = it.mint ? "Price in the token's own pools" : "Index price on public exchanges";
   return (
     <div data-testid="lean-market-header" className="sticky top-0 z-30 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2 lg:px-6 xl:flex-row xl:items-center xl:gap-5 xl:py-3">
       <div className="flex min-w-0 items-center gap-3 md:gap-5 xl:shrink-0">

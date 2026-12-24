@@ -8,6 +8,7 @@ import { useMemo, useState, type FC } from "react";
 import Link from "next/link";
 import type { PublicKey } from "@solana/web3.js";
 import { Button } from "@/components/ui/Button";
+import { formatMarkPrice } from "@/lib/format";
 import { parseUnits } from "@/lib/engine/units";
 import { foreignMarketLabel } from "@/lib/engine/lean";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
@@ -105,7 +106,7 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
         <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.mint ? ` · mint ${shortMint(it.mint)}` : ""}{it.flags?.length ? ` · ${flagWords(it.flags).join(", ")}` : ""}{it.smoothed ? " · smoothed price" : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
         <MarketWarnings it={it} />
       </div>
-      <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}>{price(it.markPrice)}</div>
+      <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}>{it.mint ? formatMarkPrice(Number(it.markPrice) / 1e6) : price(it.markPrice)}</div>
       {!compact && <div className="hidden text-right md:block"><Change pct={forMarket(it)?.change24h} /></div>}
       {!compact && <div data-testid="lean-row-volume" className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{volumeText(volumeOf(it))}</div>}
       {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono} title="Funding per 8 hours; positive = longs pay shorts">{fundingText(it)}</div>}
@@ -198,7 +199,7 @@ export function usePositions(): { rows: PositionRow[] | undefined; markets: Retu
     const out: PositionRow[] = [];
     for (const it of markets.items) {
       if (!it.position) continue;
-      const leg = legs.find((l) => l.marketId === foreignMarketLabel(it.address) || l.marketId === it.label) ?? null;
+      const leg = it.bySeat ? it.seat?.account.positions[0] ?? null : legs.find((l) => l.marketId === foreignMarketLabel(it.address) || l.marketId === it.label) ?? null;
       if (leg) used.add(leg);
       out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null });
     }
@@ -258,7 +259,9 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
                     {cell ? (<><div style={mono}>{cell.main}</div>{cell.sub && <div className="text-[11px] text-[var(--text-dim)]">{cell.sub}</div>}</>) : "–"}
                   </td>
                   <td role="cell" className={`${tdCls} text-right ${mobCell} max-sm:col-span-1 max-sm:self-end max-sm:before:hidden`}>
-                    {r.item?.riskCfg ? (
+                    {r.item?.bySeat ? (
+                      <Link data-testid="lean-position-manage" className="text-[12px] underline hover:text-[var(--accent)]" href={`/trade/${r.key}`}>Close or change</Link>
+                    ) : r.item?.riskCfg ? (
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} loading={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</Button>
                     ) : r.core && !r.core.foreign ? (
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} onClick={() => void account.actions.close(r.core!.marketId)}>Close</Button>

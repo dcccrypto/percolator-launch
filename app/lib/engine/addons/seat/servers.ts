@@ -1,0 +1,130 @@
+/**
+ * The line to the three price servers (pool-order IFACE v1). Everything goes to all of them and the first good answer counts; what they say is shown, but whether an order filled is
+ * decided by the chain (flow.ts reads the seat). No single server can move the price shown, stop an order or call one dead.
+ */
+import type { PublicKey } from "@solana/web3.js";
+import { orderMessage, type Order } from "./orders";
+import type { TradeKey } from "./keys";
+import { codeText, noText } from "./words";
+
+export interface Socket { readyState: number; send(s: string): void; close(): void; onopen: (() => void) | null; onmessage: ((e: { data: unknown }) => void) | null; onclose: (() => void) | null; onerror: ((e: unknown) => void) | null }
+export interface Desk { pool: PublicKey; seat: PublicKey; portfolio: PublicKey }
+export interface Fill { sig: string; slot: bigint; px: bigint; qty: bigint; exit: boolean }
+export type Outcome = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "late" } | { kind: "away" };
+/** what the servers say now about one pool; null = fewer than two of them have said it */
+export interface LaneState { alive: number; away: boolean; slot: bigint | null; prices: bigint[]; capUsd: bigint | null; minUsd: bigint | null }
+
+export const AWAY_MS = 3_000, HELLO_MS = 2_000, PRICE_LIVES_MS = 10_000, NEED = 2;
+/** an order lives this many slots (about 6 s) */
+export const LIFE = 25n;
+/** an order without any answer is given up after this long when no server tells the slot either */
+const SILENT_MS = 20_000;
+
+interface Said { slot: bigint | null; price: bigint; capUsd: bigint; minUsd: bigint; at: number }
+interface Line { url: string; ws: Socket | null; up: boolean; downAt: number; tries: number; slot: bigint | null; slotAt: number; pools: Map<string, Said> }
+type Running = { no: Map<number, string>; last: bigint; stage?: (s: "sent" | "filling", sig?: string) => void; end: (o: Outcome) => void };
+
+const big = (v: unknown): bigint | null => { try { return typeof v === "string" && /^\d{1,20}$/.test(v) ? BigInt(v) : typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null; } catch { return null; } };
+const sorted = (v: bigint[]) => v.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+export class Lane {
+  private lines: Line[];
+  private desks = new Map<string, { d: Desk; users: number }>();
+  private running = new Map<string, Running>();
+  private hears = new Set<() => void>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private closed = true;
+  constructor(urls: readonly string[], private make: (url: string) => Socket = (u) => new WebSocket(u) as unknown as Socket, private now: () => number = () => Date.now()) {
+    this.lines = urls.map((url) => ({ url, ws: null, up: false, downAt: this.now(), tries: 0, slot: null, slotAt: 0, pools: new Map() }));
+  }
+
+  /** looks after one seat until the returned function is called; the sockets are open as long as anybody looks */
+  open(d: Desk): () => void {
+    const id = d.seat.toBase58(), had = this.desks.get(id);
+    if (had) { had.users++; had.d = d; } else this.desks.set(id, { d, users: 1 });
+    if (this.closed) { this.closed = false; this.lines.forEach((l) => { l.downAt = this.now(); this.dial(l); }); this.timer = setInterval(() => this.tick(), HELLO_MS); }
+    this.lines.forEach((l) => this.hello(l, d));
+    let done = false;
+    return () => {
+      if (done) return; done = true;
+      const x = this.desks.get(id); if (x && --x.users === 0) this.desks.delete(id);
+      if (!this.desks.size) { this.closed = true; if (this.timer) clearInterval(this.timer); this.timer = null; this.lines.forEach((l) => { l.up = false; l.ws?.close(); l.ws = null; }); }
+    };
+  }
+  subscribe(f: () => void): () => void { this.hears.add(f); return () => { this.hears.delete(f); }; }
+  private tell() { this.hears.forEach((f) => f()); }
+  private tick() { this.lines.forEach((l) => this.desks.forEach(({ d }) => this.hello(l, d))); this.tell(); }
+  private hello(l: Line, d: Desk) { this.say(l, { t: "hello", pool: d.pool.toBase58(), seat: d.seat.toBase58(), portfolio: d.portfolio.toBase58() }); }
+  private say(l: Line, x: unknown): boolean { if (!l.up || !l.ws) return false; try { l.ws.send(JSON.stringify(x)); return true; } catch { return false; } }
+
+  private dial(l: Line) {
+    if (this.closed || l.ws) return;
+    let ws: Socket; try { ws = this.make(l.url); } catch { return; }
+    l.ws = ws;
+    ws.onopen = () => { if (l.ws !== ws) return; l.up = true; l.tries = 0; this.desks.forEach(({ d }) => this.hello(l, d)); this.tell(); };
+    ws.onerror = () => {};
+    ws.onclose = () => {
+      if (l.ws !== ws) return;
+      l.ws = null; if (l.up) l.downAt = this.now(); l.up = false; this.tell();
+      setTimeout(() => this.dial(l), Math.min(5_000, 300 * 2 ** l.tries++));
+    };
+    ws.onmessage = (e) => { if (l.ws === ws) this.hear(this.lines.indexOf(l), String(e.data)); };
+  }
+
+  private hear(from: number, text: string) {
+    let x: Record<string, unknown>; try { x = JSON.parse(text) as Record<string, unknown>; } catch { return; } if (!x || typeof x !== "object") return;
+    const l = this.lines[from], slot = big(x.slot);
+    if ((x.t === "slot" || x.t === "ready") && slot !== null) { l.slot = slot; l.slotAt = this.now(); this.expire(); }
+    if (x.t === "ready" && typeof x.pool === "string") { const price = big(x.price) ?? 0n; l.pools.set(x.pool, { slot, price, capUsd: big(x.capUsd) ?? 0n, minUsd: big(x.minUsd) ?? 0n, at: this.now() }); }
+    const r = typeof x.id === "string" ? this.running.get(x.id) : undefined;
+    if (r) {
+      if (x.t === "sent") r.stage?.("filling", typeof x.sig === "string" ? x.sig : undefined);
+      else if (x.t === "done") { const px = big(x.px), qty = big(x.qty); if (typeof x.sig === "string" && px !== null && qty !== null) r.end({ kind: "filled", fill: { sig: x.sig, slot: slot ?? 0n, px, qty, exit: x.exit === true } }); }
+      else if (x.t === "failed") { const c = Number(x.error); r.end({ kind: "refused", why: String(x.error), text: codeText(c) }); }
+      else if (x.t === "no") { r.no.set(from, String(x.code)); if (r.no.size >= NEED) { const w = [...r.no.values()], most = w.find((v, i) => w.indexOf(v) !== i) ?? w[0]; r.end({ kind: "refused", why: most, text: noText(most) }); } }
+    }
+    this.tell();
+  }
+  private expire() { const s = this.slot(); if (s !== null) for (const r of [...this.running.values()]) if (s > r.last + 1n) r.end({ kind: "late" }); }
+
+  /** the slot that at least two servers have reached */
+  slot(): bigint | null { const v = sorted(this.lines.flatMap((l) => (l.up && l.slot !== null && this.now() - l.slotAt < PRICE_LIVES_MS ? [l.slot] : []))); return v.length >= NEED ? v[v.length - NEED] : null; }
+  state(pool: PublicKey): LaneState {
+    const alive = this.lines.filter((l) => l.up).length, k = pool.toBase58();
+    const said = this.lines.flatMap((l) => { const s = l.up ? l.pools.get(k) : undefined; return s && this.now() - s.at < PRICE_LIVES_MS ? [s] : []; });
+    const low = (f: (s: Said) => bigint) => (said.length >= NEED ? sorted(said.map(f))[0] : null), prices = sorted(said.map((s) => s.price).filter((p) => p > 0n));
+    const down = this.lines.filter((l) => !l.up && this.now() - l.downAt >= AWAY_MS).length;
+    // two of three gone for 3 s: with only one left nothing can be filled
+    return { alive, away: this.lines.length - down < NEED, slot: this.slot(), prices: prices.length >= NEED ? prices : [], capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };
+  }
+
+  /** Signs and sends one order; ends when it filled, was refused by the program or by two servers, or can no longer land. */
+  async send(d: Desk, o: Order, key: TradeKey, stage?: (s: "sent" | "filling", sig?: string) => void): Promise<Outcome> {
+    const id = `${o.seat.toBase58()}/${o.seq}`;
+    if (this.running.has(id)) return { kind: "refused", why: "number", text: noText("number") };
+    const bytes = orderMessage(o), msg = { t: "order", pool: d.pool.toBase58(), order: bytes.toString("base64"), sig: Buffer.from(await key.sign(bytes)).toString("base64"), key: key.publicKey.toBase58(), portfolio: d.portfolio.toBase58() };
+    return new Promise<Outcome>((ok) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const end = (x: Outcome) => { if (!this.running.delete(id)) return; clearTimeout(timer); ok(x); };
+      this.running.set(id, { no: new Map(), last: o.lastSlot, stage, end });
+      const heard = this.lines.filter((l) => this.say(l, msg)).length;
+      if (!heard) return end({ kind: "away" }); // one that got it may pass it on: from here on it counts as sent
+      stage?.("sent");
+      timer = setTimeout(() => end({ kind: "late" }), SILENT_MS);
+    });
+  }
+}
+
+const lanes = new Map<string, Lane>();
+/** one set of sockets for the whole app */
+export function laneFor(urls: readonly string[]): Lane { const k = urls.join(" "); let l = lanes.get(k); if (!l) lanes.set(k, (l = new Lane(urls))); return l; }
+
+/**
+ * What a fill of this side starts from: the worse of the mark and the servers' prices. Any two of three may sign, so it is the second worst of three: one server that says anything
+ * moves it no further than an honest one does.
+ */
+export function basePrice(prices: readonly bigint[], mark: bigint, buys: boolean): bigint {
+  if (prices.length < NEED) return mark;
+  const v = [...prices], px = buys ? v[Math.min(v.length - 1, v.length === 2 ? 1 : v.length - 2)] : v[v.length === 2 ? 0 : 1];
+  return buys ? (px > mark ? px : mark) : px < mark ? px : mark;
+}

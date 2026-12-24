@@ -1,6 +1,7 @@
 /** Everything the Market limits panel shows, read from chain: one item per market that has a funding or leverage story. */
 import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
+import { readSeats, seatsOn, type SeatView } from "../seat/read";
 import { companions, parseMarket, parsePortfolio, type Market } from "@percolator/lean";
 import { foreignMarketLabel } from "../../lean";
 import { tokenPrice, type PriceCheck, type TokenPrice } from "./user-price";
@@ -62,6 +63,10 @@ export interface MarketItem {
   held?: boolean;
   /** unlisted markets: the wallet has a trading account but this market's taker record could not be read */
   positionUnknown?: boolean;
+  /** orders here are signed in the browser and filled by the price servers (lib/engine/addons/seat); absent = they go through the wallet */
+  bySeat?: true;
+  /** with `bySeat`: the wallet's seat in this pool (its collateral and position here); null = none yet, undefined = could not be read */
+  seat?: SeatView | null;
   /** user-token markets: why a new position would be refused now (openBlockLine) */
   priceCheck?: PriceCheck;
   /** user-token markets: what the pushers agree on, its age and the token's cap */
@@ -173,6 +178,13 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     want.push(cfg.lpPortfolio);
     if (acct?.address && ctx.dep.risk) want.push(acct.address, RC.deriveTakerRec(ctx.dep.risk.program, address, acct.address)[0]);
   }
+  // with price servers every pool trades through seats: the wallet's position in a pool is the one of its seat there, never one of its trading account
+  let seats: Map<string, SeatView> | null = null, seatsUnknown = false;
+  if (seatsOn(ctx)) {
+    seats = new Map();
+    if (owner) { try { seats = await readSeats(ctx0, [...rcParsed.values()].map((x) => x.address), owner); } catch { seatsUnknown = true; } }
+    for (const [cfg, v] of seats) want.push(v.seat.portfolio, RC.deriveTakerRec(ctx.dep.risk!.program, new PublicKey(cfg), v.seat.portfolio)[0]);
+  }
   await cycle.prefetch(want); // a failed batch fails the read (retried with backoff), never one request per account
   const out: MarketItem[] = [];
   const closed: ClosedMarket[] = [];
@@ -196,9 +208,10 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     }
     const rcAddr = rcBy.get(k) ?? null;
     let lim: LimitsInput | null = null;
-    if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr, acct?.address ?? null)).input; } catch { lim = null; } }
+    const seat = seats && rcAddr ? seats.get(rcAddr.toBase58()) ?? null : undefined;
+    if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr, seat === undefined ? acct?.address ?? null : seat?.seat.portfolio ?? null)).input; } catch { lim = null; } }
     const sym = labels.get(k);
-    const pos = positionOf(sym, acct?.positions ?? [], lim?.taker, f.market.markPrice);
+    const pos = positionOf(seat === undefined ? sym : undefined, acct?.positions ?? [], lim?.taker, f.market.markPrice);
     // any other record that is not activated is a stranger's market (or one whose feed is not listed), even with a risk controller on it: see visibleItems
     const r = records.get(k), u = users.get(k), user = u?.feed, unlisted = !!r && !r.verified && !user && !sym;
     // never a bare well-known name for a user token: flagged ones, and one that reads like another market's asset, carry the mint
@@ -215,7 +228,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       address, label: sym ?? name ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted,
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: rcParsed.get(k)?.cfg.lpAuth ?? null,
-      position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
+      position: pos, walletUnknown: seat === undefined ? walletUnknown : seatsUnknown, ...(seat === undefined ? {} : { bySeat: true as const, ...(seatsUnknown ? {} : { seat }) }), nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
       ...(unlisted ? { unlisted, held: held.has(k), positionUnknown: !!acct?.address && !!rcAddr && !lim } : {}),
       ...(priced ? { tokenPrice: priced, ...(priced.check ? { priceCheck: priced.check } : {}) } : {}),
       asset, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,

@@ -1,0 +1,60 @@
+/**
+ * One order from the press to its end: signed in this browser, sent to the price servers, and checked on the chain. The seat's order number makes a double fill impossible: whatever
+ * is signed twice with one number fills at most once.
+ */
+import type { PublicKey } from "@solana/web3.js";
+import type { AddonsContext } from "../context";
+import type { KeyStore } from "./keys";
+import { ALL, mayTrade, parseSeat, type Order, type Pool, type Seat } from "./orders";
+import { LIFE, type Desk, type Fill, type Lane } from "./servers";
+import { LATE, SERVERS_AWAY, UNSURE, codeText, noText } from "./words";
+
+export interface TradeDeps { ctx: AddonsContext; pool: Pool; wallet: PublicKey; lane: Lane; keys: KeyStore; sleep?: (ms: number) => Promise<void> }
+export interface Wish { buys: boolean; /** contracts; ALL only with reduceOnly */ qty: bigint; worst: bigint; reduceOnly?: boolean }
+export type Stage = { at: "sent" } | { at: "filling"; sig?: string } | { at: "filled"; fill: Fill };
+export type End = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "unsure"; text: string };
+
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** the seat as the chain has it at or after `slot`; null when the network does not get that far in time */
+async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, enough: (s: Seat) => boolean, tries: number): Promise<Seat | null> {
+  for (let i = 0; i < tries; i++) {
+    if (i) await (d.sleep ?? wait)(400);
+    try {
+      const r = await d.ctx.conn.getAccountInfoAndContext(address, "confirmed");
+      if (!r.value) continue;
+      const s = parseSeat(d.pool, d.wallet, address, r.value);
+      if (enough(s) || BigInt(r.context.slot) >= slot) return s;
+    } catch { /* asked again */ }
+  }
+  return null;
+}
+
+/** `seat`: as last read. Its number must be the current one: a stale one is refused by the servers and by the program, never filled twice. */
+export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: Seat }, w: Wish, stage?: (s: Stage) => void): Promise<End> {
+  const desk: Desk = { pool: d.pool.cfg, seat: seat.address, portfolio: seat.seat.portfolio };
+  const key = await d.keys.get(seat.address.toBase58()), slot = d.lane.slot() ?? BigInt(await d.ctx.conn.getSlot("processed"));
+  if (seat.seat.asked) return { kind: "refused", why: "asked", text: noText("asked") };
+  if (!key || !mayTrade(seat.seat, key.publicKey, slot)) return { kind: "refused", why: "key", text: noText("key") };
+  const o: Order = { seat: seat.address, seq: seat.seat.seq, qty: w.qty, worst: w.worst, buys: w.buys, reduceOnly: !!w.reduceOnly, madeSlot: slot, lastSlot: slot + LIFE };
+  const out = await d.lane.send(desk, o, key, (s, sig) => stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}) }));
+  if (out.kind === "away") return { kind: "refused", why: "away", text: SERVERS_AWAY };
+  const used = (s: Seat) => s.seq > o.seq;
+  if (out.kind === "filled") {
+    stage?.({ at: "filled", fill: out.fill });
+    const s = await seatFrom(d, seat.address, o.lastSlot, used, 40);
+    return s && used(s) ? { kind: "filled", fill: out.fill } : { kind: "unsure", text: UNSURE };
+  }
+  // "nothing happened" is said only when the chain says so: an unanswered order when its last slot is over, a refused one as the chain stands
+  const s = await seatFrom(d, seat.address, out.kind === "late" ? o.lastSlot + 1n : 0n, used, out.kind === "late" ? 40 : 5);
+  if (!s) return { kind: "unsure", text: UNSURE };
+  if (used(s)) return out.kind === "refused" && (out.why === "number" || out.why === "1045") ? { kind: "refused", why: "number", text: codeText(1045) } : { kind: "unsure", text: UNSURE };
+  if (out.kind === "late") return { kind: "refused", why: "late", text: LATE };
+  return { kind: "refused", why: out.why, text: out.why === "number" ? "Your last order has not run out yet. Press again in a few seconds." : out.text };
+}
+
+export const closeAll = (long: boolean, worst: bigint): Wish => ({ buys: !long, qty: ALL, worst, reduceOnly: true });
+
+export const EXIT_TOLERANCE_BPS = 300n;
+/** the worst price of a close: 3 % past the price now. Never 0, which the servers refuse */
+export const exitWorst = (base: bigint, buys: boolean): bigint => { const p = buys ? (base * (10_000n + EXIT_TOLERANCE_BPS) + 9_999n) / 10_000n : (base * (10_000n - EXIT_TOLERANCE_BPS)) / 10_000n; return p > 0n ? p : 1n; };

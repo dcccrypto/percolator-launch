@@ -1,0 +1,158 @@
+// @vitest-environment node
+/** The order side of a pool with price servers: what counts as an answer, what is said when there is none, and that nothing is called "nothing happened" before the chain says so. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import nacl from "tweetnacl";
+import { AWAY_MS, Lane, basePrice, type Desk, type Socket } from "@/lib/engine/addons/seat/servers";
+import { ALL, ORDER_SIZE, deriveSeat, orderMessage, parseOrder, parseSeat, type Order, type Pool } from "@/lib/engine/addons/seat/orders";
+import { closeAll, exitWorst, seatOrder, type Stage } from "@/lib/engine/addons/seat/flow";
+import { placeFor } from "@/lib/engine/addons/seat/plans";
+import { orderServersOf } from "@/lib/engine/addons/deployment";
+import type { KeyStore, TradeKey } from "@/lib/engine/addons/seat/keys";
+import { codeText, noText, SERVERS_AWAY, UNSURE, LATE } from "@/lib/engine/addons/seat/words";
+
+const k = () => Keypair.generate().publicKey;
+class Fake implements Socket {
+  readyState = 1; sent: Record<string, unknown>[] = [];
+  onopen: Socket["onopen"] = null; onmessage: Socket["onmessage"] = null; onclose: Socket["onclose"] = null; onerror: Socket["onerror"] = null;
+  constructor(readonly url: string) {}
+  send(s: string) { this.sent.push(JSON.parse(s)); }
+  close() { this.onclose?.(); }
+  say(x: unknown) { this.onmessage?.({ data: typeof x === "string" ? x : JSON.stringify(x) }); }
+  orders() { return this.sent.filter((x) => x.t === "order"); }
+}
+const URLS = ["ws://a", "ws://b", "ws://c"];
+function world() {
+  const made: Fake[] = [], lane = new Lane(URLS, (u) => { const f = new Fake(u); made.push(f); return f; });
+  const last = (i: number) => made.filter((f) => f.url === URLS[i]).at(-1)!;
+  return { lane, made, last, up: (...i: number[]) => i.forEach((n) => last(n).onopen?.()) };
+}
+const program = k(), cfg = k(), wallet = Keypair.generate(), pool = { program, cfg, percolator: k(), dex: k(), market: k(), lpPortfolio: k(), rcPda: k() } as Pool;
+const seatAt = deriveSeat(program, cfg, wallet.publicKey)[0], portfolio = k(), trader = Keypair.generate(), desk: Desk = { pool: cfg, seat: seatAt, portfolio };
+const key: TradeKey = { publicKey: trader.publicKey, kept: true, sign: async (m) => nacl.sign.detached(m, trader.secretKey) };
+const keys = (x: TradeKey | null): KeyStore => ({ get: async () => x, make: async () => key, put: async () => {}, drop: async () => {} });
+function seatData(seq: bigint, o: { asked?: boolean; keyEnd?: bigint } = {}): Buffer {
+  const b = Buffer.alloc(320); b.writeUInt32LE(0x54534c50, 0); b[5] = 1; b[6] = o.asked ? 1 : 0; b.writeBigUInt64LE(seq, 8);
+  wallet.publicKey.toBuffer().copy(b, 16); cfg.toBuffer().copy(b, 48); portfolio.toBuffer().copy(b, 80); trader.publicKey.toBuffer().copy(b, 144); b.writeBigUInt64LE(o.keyEnd ?? 1n << 40n, 176);
+  return b;
+}
+const seat = (seq = 7n, o = {}) => ({ address: seatAt, seat: parseSeat(pool, wallet.publicKey, seatAt, { owner: program, data: seatData(seq, o) }) });
+const order = (seq = 7n): Order => ({ seat: seatAt, seq, qty: 5n, worst: 10n, buys: true, madeSlot: 100n, lastSlot: 125n });
+const idOf = (seq = 7n) => `${seatAt.toBase58()}/${seq}`;
+const ready = (price: string, extra = {}) => ({ t: "ready", pool: cfg.toBase58(), slot: "100", price, capUsd: "5000000000", minUsd: "1000000", ...extra });
+const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); });
+
+describe("the line to the price servers", () => {
+  it("says hello to all three and shows a price only when two servers have one", () => {
+    const w = world(); w.lane.open(desk); w.up(0, 1, 2);
+    for (const i of [0, 1, 2]) expect(w.last(i).sent[0]).toEqual({ t: "hello", pool: cfg.toBase58(), seat: seatAt.toBase58(), portfolio: portfolio.toBase58() });
+    w.last(0).say(ready("100")); expect(w.lane.state(cfg)).toMatchObject({ prices: [], capUsd: null, slot: null });
+    w.last(1).say(ready("104", { capUsd: "4000000000" })); expect(w.lane.state(cfg)).toMatchObject({ prices: [100n, 104n], capUsd: 4_000_000_000n, slot: 100n });
+  });
+  it("is away after 3 s with two servers gone, not with one, and comes back", async () => {
+    const w = world(); w.lane.open(desk); w.up(0, 1, 2);
+    w.last(0).onclose?.(); await vi.advanceTimersByTimeAsync(AWAY_MS + 1); expect(w.lane.state(cfg).away).toBe(false);
+    w.last(1).onclose?.(); expect(w.lane.state(cfg).away).toBe(false);
+    await vi.advanceTimersByTimeAsync(AWAY_MS + 1); expect(w.lane.state(cfg).away).toBe(true);
+    w.up(1); expect(w.lane.state(cfg).away).toBe(false);
+  });
+  it("closes the sockets when nobody looks any more", () => {
+    const w = world(), a = w.lane.open(desk), b = w.lane.open(desk); w.up(0, 1, 2); a(); a(); expect(w.lane.state(cfg).alive).toBe(3); b(); expect(w.lane.state(cfg).alive).toBe(0);
+  });
+  it("sends the signed 88 bytes to all three; `done` ends it", async () => {
+    const w = world(); w.lane.open(desk); w.up(0, 1, 2); const seen: string[] = [];
+    const p = w.lane.send(desk, order(), key, (s, sig) => seen.push(s + (sig ?? ""))); await settle();
+    const m = w.last(0).orders()[0] as Record<string, string>, bytes = Buffer.from(m.order, "base64");
+    expect([0, 1, 2].map((i) => w.last(i).orders().length)).toEqual([1, 1, 1]); expect(bytes.length).toBe(ORDER_SIZE); expect(parseOrder(bytes)).toMatchObject({ seq: 7n, qty: 5n, worst: 10n, buys: true });
+    expect(nacl.sign.detached.verify(bytes, Buffer.from(m.sig, "base64"), trader.publicKey.toBytes())).toBe(true);
+    w.last(1).say({ t: "sent", id: idOf(), sig: "S" }); w.last(1).say({ t: "done", id: idOf(), sig: "S", slot: "101", px: "9", qty: "5", exit: false });
+    await expect(p).resolves.toEqual({ kind: "filled", fill: { sig: "S", slot: 101n, px: 9n, qty: 5n, exit: false } }); expect(seen).toEqual(["sent", "fillingS"]);
+  });
+  it("one server's no is not enough, not even said three times; two make it dead", async () => {
+    const w = world(); w.lane.open(desk); w.up(0, 1, 2); let done = false;
+    const p = w.lane.send(desk, order(), key).then((x) => { done = true; return x; }); await settle();
+    for (let i = 0; i < 3; i++) w.last(0).say({ t: "no", id: idOf(), code: "price", why: "x" }); await settle(); expect(done).toBe(false);
+    w.last(2).say({ t: "no", id: idOf(), code: "price", why: "x" }); await expect(p).resolves.toEqual({ kind: "refused", why: "price", text: noText("price") });
+  });
+  it("without an answer it is late only when two servers have passed its last slot", async () => {
+    const w = world(); w.lane.open(desk); w.up(0, 1, 2); let done = false;
+    const p = w.lane.send(desk, order(), key).then((x) => { done = true; return x; }); await settle();
+    w.last(0).say({ t: "slot", slot: "999999" }); await settle(); expect(done).toBe(false);
+    w.last(1).say({ t: "slot", slot: "127" }); await expect(p).resolves.toEqual({ kind: "late" });
+  });
+  it("ignores what is not an answer to a running order", async () => {
+    const w = world(); w.lane.open(desk); w.up(0, 1, 2); let done = false;
+    void w.lane.send(desk, order(), key).then(() => { done = true; }); await settle();
+    for (const x of ["{", "null", "[]", { t: "done", id: idOf(8n), sig: "S", px: "1", qty: "1" }, { t: "done", id: idOf(), px: "1", qty: "1" }, { t: "done", id: idOf(), sig: "S", px: "-1", qty: "1" }, { t: "ready", pool: 5, slot: {} }]) w.last(0).say(x);
+    await settle(); expect(done).toBe(false);
+  });
+  it("nobody there: away at once, and the order is not kept for later", async () => {
+    const w = world(); w.lane.open(desk); await expect(w.lane.send(desk, order(), key)).resolves.toEqual({ kind: "away" }); w.up(0); expect(w.last(0).orders()).toEqual([]);
+  });
+});
+
+describe("the price a trader is shown", () => {
+  it("one lying server of three moves it no further than an honest one", () => {
+    for (const lie of [1n, 10n ** 12n]) { const v = [100n, 102n, lie].sort((a, b) => Number(a - b)); for (const buys of [true, false]) { const p = basePrice(v, 101n, buys); expect(p >= 100n && p <= 102n).toBe(true); } }
+  });
+  it("is the worse of the mark and the servers' price for that side", () => {
+    expect(basePrice([100n, 104n], 102n, true)).toBe(104n); expect(basePrice([100n, 104n], 102n, false)).toBe(100n); expect(basePrice([100n, 104n], 110n, true)).toBe(110n); expect(basePrice([100n], 102n, true)).toBe(102n);
+  });
+  it("a close always names a price, also for a token worth almost nothing", () => { expect(exitWorst(1n, false)).toBe(1n); expect(exitWorst(1000n, false)).toBe(970n); expect(exitWorst(1000n, true)).toBe(1030n); expect(closeAll(true, 1n)).toEqual({ buys: false, qty: ALL, worst: 1n, reduceOnly: true }); });
+});
+
+describe("one order from press to end", () => {
+  const chain = (seq: () => bigint, slot: () => number, fail = 0) => ({ getSlot: async () => 100, getAccountInfoAndContext: async () => { if (fail-- > 0) throw new Error("429"); return { context: { slot: slot() }, value: { owner: program, data: seatData(seq()) } }; } });
+  const run = (w: ReturnType<typeof world>, conn: unknown, s = seat(), store = keys(key), stage?: (x: Stage) => void) => seatOrder({ ctx: { conn } as never, pool, wallet: wallet.publicKey, lane: w.lane, keys: store, sleep: async () => {} }, s, { buys: true, qty: 5n, worst: 10n }, stage);
+  const open = () => { const w = world(); w.lane.open(desk); w.up(0, 1, 2); return w; };
+  const answer = async (w: ReturnType<typeof world>, ...x: [number, Record<string, unknown>][]) => { await settle(); for (const [i, m] of x) w.last(i).say({ id: idOf(), ...m }); };
+
+  it("filled: the servers say it and the chain has used the number", async () => {
+    const w = open(); let seq = 7n; const p = run(w, chain(() => seq, () => 101)); seq = 8n; await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }]); await expect(p).resolves.toMatchObject({ kind: "filled" });
+  });
+  it("a server that only claims a fill is not believed", async () => {
+    const w = open(), p = run(w, chain(() => 7n, () => 126)); await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
+  });
+  it("no answer, but the chain filled it: never 'nothing happened'", async () => {
+    const w = open(), p = run(w, chain(() => 8n, () => 130)); await answer(w, [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
+  });
+  it("no answer and the last slot is over: it says so; a network that lags behind is waited for", async () => {
+    const w = open(); let slot = 120; const p = run(w, chain(() => 7n, () => (slot += 2), 2)); await answer(w, [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "late", text: LATE }); expect(slot).toBeGreaterThanOrEqual(126);
+  });
+  it("the chain cannot be read: unsure", async () => {
+    const w = open(), p = run(w, chain(() => 7n, () => 130, 1000)); await answer(w, [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
+  });
+  it("another device took the number; or the last order still has it", async () => {
+    let w = open(), p = run(w, chain(() => 8n, () => 130)); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "number", text: codeText(1045) });
+    w = open(); p = run(w, chain(() => 7n, () => 130)); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toMatchObject({ kind: "refused", why: "number", text: expect.stringContaining("has not run out") });
+  });
+  it("the program's refusals in plain words", async () => {
+    for (const c of [1044, 1046, 1048, 1049, 1050, 1051]) { const w = open(), p = run(w, chain(() => 7n, () => 130)); await answer(w, [2, { t: "failed", sig: "S", error: c }]); await expect(p).resolves.toEqual({ kind: "refused", why: String(c), text: codeText(c) }); expect(codeText(c)).not.toMatch(/\d{4}/); }
+  });
+  it("signs nothing without a key, with an ended key, with another device's key, or while a close is asked", async () => {
+    const other: TradeKey = { ...key, publicKey: k() };
+    for (const [s, store, why] of [[seat(), keys(null), "key"], [seat(7n, { keyEnd: 99n }), keys(key), "key"], [seat(), keys(other), "key"], [seat(7n, { asked: true }), keys(key), "asked"]] as const) {
+      const w = open(); await expect(run(w, chain(() => 7n, () => 100), s, store)).resolves.toMatchObject({ kind: "refused", why }); expect([0, 1, 2].flatMap((i) => w.last(i).orders())).toEqual([]);
+    }
+  });
+  it("servers gone: says how to close", async () => { const w = world(); w.lane.open(desk); await expect(run(w, chain(() => 7n, () => 100))).resolves.toEqual({ kind: "refused", why: "away", text: SERVERS_AWAY }); });
+});
+
+describe("devices and manifest", () => {
+  it("a new device takes a free place; a fifth replaces the one that ends first, and says which", () => {
+    const s = seat().seat, mk = (n: number) => ({ ...s, keys: Array.from({ length: n }, (_, i) => ({ place: i, key: k(), end: BigInt(100 - i) })) }), me = k();
+    expect(placeFor(mk(2), me)).toEqual({ place: 2 }); const four = mk(4); expect(placeFor(four, me)).toEqual({ place: 3, replaces: four.keys[3].key }); expect(placeFor(four, four.keys[1].key)).toEqual({ place: 1 });
+    expect(placeFor({ ...four, keys: four.keys.filter((x) => x.place !== 1) }, me)).toEqual({ place: 1 });
+  });
+  it("only three different wss addresses, or this machine", () => {
+    expect(orderServersOf(undefined)).toBeUndefined(); expect(orderServersOf(["wss://a.x/", "wss://b.x/", "wss://c.x/"])).toHaveLength(3); expect(orderServersOf(["ws://127.0.0.1:1", "ws://127.0.0.1:2", "ws://127.0.0.1:3"])).toHaveLength(3);
+    for (const bad of [[], ["wss://a", "wss://b"], ["wss://a", "wss://a", "wss://b"], ["ws://a.x", "wss://b.x", "wss://c.x"], ["https://a.x", "wss://b.x", "wss://c.x"], "wss://a", [1, 2, 3]]) expect(() => orderServersOf(bad)).toThrow();
+  });
+  it("a seat of another wallet or pool is not taken", () => {
+    expect(() => parseSeat(pool, k(), seatAt, { owner: program, data: seatData(1n) })).toThrow(); expect(() => parseSeat(pool, wallet.publicKey, seatAt, { owner: k(), data: seatData(1n) })).toThrow();
+    expect(() => orderMessage({ ...order(), worst: 0n })).toThrow(); expect(new PublicKey(orderMessage(order()).subarray(8, 40)).equals(seatAt)).toBe(true);
+  });
+});
