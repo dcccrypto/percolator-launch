@@ -28,7 +28,7 @@ function world() {
   return { lane, made, last, up: (...i: number[]) => i.forEach((n) => last(n).onopen?.()) };
 }
 const program = k(), cfg = k(), wallet = Keypair.generate(), pool = { program, cfg, percolator: k(), dex: k(), market: k(), lpPortfolio: k(), rcPda: k() } as Pool;
-const seatAt = deriveSeat(program, cfg, wallet.publicKey)[0], portfolio = k(), trader = Keypair.generate(), desk: Desk = { pool: cfg, seat: seatAt, portfolio };
+const seatAt = deriveSeat(program, cfg, wallet.publicKey)[0], portfolio = k(), trader = Keypair.generate(), desk: Desk & { portfolio: PublicKey } = { pool: cfg, seat: seatAt, portfolio };
 const key: TradeKey = { publicKey: trader.publicKey, kept: true, sign: async (m) => nacl.sign.detached(m, trader.secretKey) };
 const keys = (x: TradeKey | null): KeyStore => ({ get: async () => x, make: async () => key, put: async () => {}, drop: async () => {} });
 function seatData(seq: bigint, o: { asked?: boolean; keyEnd?: bigint } = {}): Buffer {

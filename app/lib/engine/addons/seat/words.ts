@@ -23,6 +23,7 @@ const BY_WORD: Record<string, string> = {
   form: WRONG, pool: WRONG, seat: WRONG,
   old: "The price servers have just started. Press again.",
   over: BY_CODE[1046], long: WRONG, number: BY_CODE[1045], key: BY_CODE[1044], asked: BY_CODE[1042],
+  busy: "The price servers are busy. Press again in a moment.",
   small: "This order is too small for the price servers. Try a larger size.",
   price: "There is no live price right now. Try again in a moment.",
   spoil: "Several of your orders failed on their own terms. New positions are open to you again tomorrow; closing always works.",

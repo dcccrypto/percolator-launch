@@ -6,7 +6,7 @@ import type { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
 import type { KeyStore } from "./keys";
 import { ALL, mayTrade, parseSeat, type Order, type Pool, type Seat } from "./orders";
-import { LIFE, type Desk, type Fill, type Lane } from "./servers";
+import { LIFE, type Fill, type Lane } from "./servers";
 import { LATE, SERVERS_AWAY, UNSURE, codeText, noText } from "./words";
 
 export interface TradeDeps { ctx: AddonsContext; pool: Pool; wallet: PublicKey; lane: Lane; keys: KeyStore; sleep?: (ms: number) => Promise<void> }
@@ -32,7 +32,7 @@ async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, enough: 
 
 /** `seat`: as last read. Its number must be the current one: a stale one is refused by the servers and by the program, never filled twice. */
 export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: Seat }, w: Wish, stage?: (s: Stage) => void): Promise<End> {
-  const desk: Desk = { pool: d.pool.cfg, seat: seat.address, portfolio: seat.seat.portfolio };
+  const desk = { pool: d.pool.cfg, seat: seat.address, portfolio: seat.seat.portfolio };
   const key = await d.keys.get(seat.address.toBase58()), slot = d.lane.slot() ?? BigInt(await d.ctx.conn.getSlot("processed"));
   if (seat.seat.asked) return { kind: "refused", why: "asked", text: noText("asked") };
   if (!key || !mayTrade(seat.seat, key.publicKey, slot)) return { kind: "refused", why: "key", text: noText("key") };

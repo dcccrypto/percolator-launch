@@ -7,13 +7,12 @@ import type { PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 import { useBufferTranches } from "@/hooks/lean/addons/useBufferTranches";
 import { isUnreadCard } from "@/lib/engine/addons/btranche/tranche";
-import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
+import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBadge, isCreator, useMarketNames, useOrderedMarkets } from "../shared";
 import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, ConnectPrompt, mono, shortKey, usd } from "../ui";
 import { AccountStats, useHashTab } from "./LeanPortfolioParts";
 import { feedUnchecked, listIncomplete } from "@/lib/engine/addons/views/read";
 import { SeatsPanel } from "../../addons/SeatsPanel";
-import { seatsOn } from "@/lib/engine/addons/seat/read";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 
 const { bufferTranche: bt } = companions;
@@ -71,9 +70,9 @@ function MyMarketsTab() {
 export default function LeanPortfolio() {
   const app = useLeanApp();
   const a = useLeanAccount();
-  const names = useMarketNames();
+  const names = useMarketNames(), markets = useLeanMarkets();
   const [tab, setTab] = useHashTab<Tab>(KEYS, "overview");
-  const bySeat = seatsOn(app.addons.ctx);
+  const bySeat = !!markets.items?.some((x) => x.bySeat);
   const wallet = a.wallet?.toBase58() ?? null;
   const acctAddr = a.account?.address.toBase58() ?? null;
   return (

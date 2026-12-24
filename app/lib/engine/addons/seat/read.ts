@@ -9,8 +9,9 @@ const RC = companions.riskController;
 type RiskCfg = companions.riskController.RiskCfg;
 export interface SeatView { address: PublicKey; seat: Seat; account: EngineAccount }
 
-/** this deployment trades its pools through signed orders and price servers */
-export const seatsOn = (ctx: Pick<AddonsContext, "dep"> | null | undefined): boolean => !!ctx?.dep.orderServers && !!ctx.dep.risk;
+/** the version of a pool that trades only through signed orders; the program refuses any other way in (1040) */
+export const ORDERS_VERSION = 8;
+export const bySeat = (c: Pick<RiskCfg, "version">): boolean => c.version === ORDERS_VERSION;
 
 /** the pool behind a risk config that was read and checked */
 export function poolOf(ctx: AddonsContext, address: PublicKey, cfg: RiskCfg): Pool {

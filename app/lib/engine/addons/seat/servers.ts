@@ -8,7 +8,8 @@ import type { TradeKey } from "./keys";
 import { codeText, noText } from "./words";
 
 export interface Socket { readyState: number; send(s: string): void; close(): void; onopen: (() => void) | null; onmessage: ((e: { data: unknown }) => void) | null; onclose: (() => void) | null; onerror: ((e: unknown) => void) | null }
-export interface Desk { pool: PublicKey; seat: PublicKey; portfolio: PublicKey }
+/** `portfolio` null: the wallet has no seat here yet, only the pool's price is asked for */
+export interface Desk { pool: PublicKey; seat: PublicKey; portfolio: PublicKey | null }
 export interface Fill { sig: string; slot: bigint; px: bigint; qty: bigint; exit: boolean }
 export type Outcome = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "late" } | { kind: "away" };
 /** what the servers say now about one pool; null = fewer than two of them have said it */
@@ -54,7 +55,7 @@ export class Lane {
   subscribe(f: () => void): () => void { this.hears.add(f); return () => { this.hears.delete(f); }; }
   private tell() { this.hears.forEach((f) => f()); }
   private tick() { this.lines.forEach((l) => this.desks.forEach(({ d }) => this.hello(l, d))); this.tell(); }
-  private hello(l: Line, d: Desk) { this.say(l, { t: "hello", pool: d.pool.toBase58(), seat: d.seat.toBase58(), portfolio: d.portfolio.toBase58() }); }
+  private hello(l: Line, d: Desk) { this.say(l, { t: "hello", pool: d.pool.toBase58(), ...(d.portfolio ? { seat: d.seat.toBase58(), portfolio: d.portfolio.toBase58() } : {}) }); }
   private say(l: Line, x: unknown): boolean { if (!l.up || !l.ws) return false; try { l.ws.send(JSON.stringify(x)); return true; } catch { return false; } }
 
   private dial(l: Line) {
@@ -99,7 +100,7 @@ export class Lane {
   }
 
   /** Signs and sends one order; ends when it filled, was refused by the program or by two servers, or can no longer land. */
-  async send(d: Desk, o: Order, key: TradeKey, stage?: (s: "sent" | "filling", sig?: string) => void): Promise<Outcome> {
+  async send(d: Desk & { portfolio: PublicKey }, o: Order, key: TradeKey, stage?: (s: "sent" | "filling", sig?: string) => void): Promise<Outcome> {
     const id = `${o.seat.toBase58()}/${o.seq}`;
     if (this.running.has(id)) return { kind: "refused", why: "number", text: noText("number") };
     const bytes = orderMessage(o), msg = { t: "order", pool: d.pool.toBase58(), order: bytes.toString("base64"), sig: Buffer.from(await key.sign(bytes)).toString("base64"), key: key.publicKey.toBase58(), portfolio: d.portfolio.toBase58() };

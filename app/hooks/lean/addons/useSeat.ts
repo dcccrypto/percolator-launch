@@ -53,11 +53,11 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const lane = useMemo(() => (urls ? laneFor(urls) : null), [urls]);
   const [state, setState] = useState<LaneState>(idle);
   const portfolio58 = view?.seat.portfolio.toBase58();
-  // a wallet without a seat asks for the pool's price with its future seat's address; the servers load the seat with the first order
   useEffect(() => {
-    if (!lane || !cfg || !at) { setState(idle); return; }
+    if (!lane) { setState({ ...idle, away: true }); return; } // no servers in this deployment: the wallet can still close
+    if (!cfg || !at) { setState(idle); return; }
     const look = () => setState((was) => { const now = lane.state(cfg); return same(was, now) ? was : now; });
-    const stop = lane.subscribe(look), shut = lane.open({ pool: cfg, seat: at, portfolio: view?.seat.portfolio ?? at });
+    const stop = lane.subscribe(look), shut = lane.open({ pool: cfg, seat: at, portfolio: view?.seat.portfolio ?? null });
     look();
     return () => { stop(); shut(); };
   }, [lane, at58, portfolio58]); // eslint-disable-line react-hooks/exhaustive-deps

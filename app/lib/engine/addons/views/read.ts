@@ -1,7 +1,7 @@
 /** Everything the Market limits panel shows, read from chain: one item per market that has a funding or leverage story. */
 import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
-import { readSeats, seatsOn, type SeatView } from "../seat/read";
+import { bySeat, readSeats, type SeatView } from "../seat/read";
 import { companions, parseMarket, parsePortfolio, type Market } from "@percolator/lean";
 import { foreignMarketLabel } from "../../lean";
 import { tokenPrice, type PriceCheck, type TokenPrice } from "./user-price";
@@ -178,11 +178,11 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     want.push(cfg.lpPortfolio);
     if (acct?.address && ctx.dep.risk) want.push(acct.address, RC.deriveTakerRec(ctx.dep.risk.program, address, acct.address)[0]);
   }
-  // with price servers every pool trades through seats: the wallet's position in a pool is the one of its seat there, never one of its trading account
-  let seats: Map<string, SeatView> | null = null, seatsUnknown = false;
-  if (seatsOn(ctx)) {
-    seats = new Map();
-    if (owner) { try { seats = await readSeats(ctx0, [...rcParsed.values()].map((x) => x.address), owner); } catch { seatsUnknown = true; } }
+  // in a pool that takes signed orders the wallet's position is the one of its seat there, never one of its trading account
+  let seats = new Map<string, SeatView>(), seatsUnknown = false;
+  const seated = [...rcParsed.values()].filter((x) => bySeat(x.cfg)).map((x) => x.address);
+  if (seated.length) {
+    if (owner) { try { seats = await readSeats(ctx0, seated, owner); } catch { seatsUnknown = true; } }
     for (const [cfg, v] of seats) want.push(v.seat.portfolio, RC.deriveTakerRec(ctx.dep.risk!.program, new PublicKey(cfg), v.seat.portfolio)[0]);
   }
   await cycle.prefetch(want); // a failed batch fails the read (retried with backoff), never one request per account
@@ -208,7 +208,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     }
     const rcAddr = rcBy.get(k) ?? null;
     let lim: LimitsInput | null = null;
-    const seat = seats && rcAddr ? seats.get(rcAddr.toBase58()) ?? null : undefined;
+    const seat = rcAddr && bySeat(rcParsed.get(k)!.cfg) ? seats.get(rcAddr.toBase58()) ?? null : undefined;
     if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr, seat === undefined ? acct?.address ?? null : seat?.seat.portfolio ?? null)).input; } catch { lim = null; } }
     const sym = labels.get(k);
     const pos = positionOf(seat === undefined ? sym : undefined, acct?.positions ?? [], lim?.taker, f.market.markPrice);

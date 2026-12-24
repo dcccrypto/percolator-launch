@@ -19,12 +19,23 @@ import { diskFetch } from "./jup-disk";
 import { registerFeed } from "@/lib/feeds/registrar";
 import { depositFlow } from "@/lib/engine/flows";
 import { closeRcPositionFlow, rcTradeFlow } from "@/lib/engine/addons/views/rc";
+import { runPlan } from "@/lib/engine/addons/context";
+import type { EnginePlan } from "@/lib/engine/types";
+import { bySeat, readPool, readSeatView } from "@/lib/engine/addons/seat/read";
+import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
+import { closeAll, seatOrder, type Wish } from "@/lib/engine/addons/seat/flow";
+import { deriveSeat } from "@/lib/engine/addons/seat/orders";
+import { Lane } from "@/lib/engine/addons/seat/servers";
+import type { TradeKey } from "@/lib/engine/addons/seat/keys";
+import nacl from "tweetnacl";
+import WebSocket from "ws";
 import { parseMarket, readRiskCfg } from "@percolator/lean";
 import { invalidateReads } from "@/lib/engine/poll";
 
 const RPC = process.env.LEAN_LOCAL_RPC, MANIFEST = process.env.LEAN_LOCAL_MANIFEST, FUNDER = process.env.LEAN_LOCAL_FUNDER, ADMIN = process.env.LEAN_LOCAL_FEED_ADMIN;
 const NEET = "Ce2gx9KGXJ6C9Mp5b5x1sn9Mg87JwEbrQby4Zqo3pump";
 const TOKENS = (process.env.TOKENS ?? NEET).split(",");
+const ORDERS = (process.env.LEAN_LOCAL_ORDERS ?? "ws://127.0.0.1:24751,ws://127.0.0.1:24752,ws://127.0.0.1:24753").split(",");
 const keyFile = (f: string) => Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(f, "utf8")) as number[]));
 const disk = process.env.LT_DISK ? diskFetch(process.env.LT_DISK) : fetch;
 const say = (s: string) => { const line = `${new Date().toISOString().slice(11, 19)} ${s}`; if (process.env.LT_LOG) appendFileSync(process.env.LT_LOG, line + "\n"); else console.log(line); };
@@ -65,6 +76,41 @@ describe.skipIf(!RPC || !MANIFEST || !FUNDER || !ADMIN)("a market on any token, 
 
   const cost = async (what: string, sig: string) => { const t = await conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }); say(`    ${what}: ${t!.meta!.computeUnitsConsumed} units, ${t!.transaction.message.serialize().length + 1 + 64 * t!.transaction.signatures.length} bytes`); };
 
+  /** a trader in a pool with price servers: one approval, then orders without a wallet, the close without servers, and out with everything */
+  async function seatJourney(cfg: PublicKey, price: bigint, qty: bigint) {
+    const t = await user(1_000n * U), { pool } = await readPool(ctx, cfg), sol0 = await t.lamports(), tk = Keypair.generate();
+    const key: TradeKey = { publicKey: tk.publicKey, kept: false, sign: async (m) => nacl.sign.detached(m, tk.secretKey) }, base = { ctx, pool, wallet: t.kp.publicKey };
+    const lane = new Lane(ORDERS, (u) => new WebSocket(u) as never), td = { ...base, lane, keys: { get: async () => key, make: async () => key, put: async () => {}, drop: async () => {} } };
+    const view = async () => { invalidateReads(); return (await readSeatView(ctx, pool, t.kp.publicKey))!; }, held = async () => (await view()).account.positions[0]?.size ?? 0n;
+    const sendIt = async (what: string, plan: () => Promise<EnginePlan>) => { const r = await runPlan(t.d, what, plan); await cost(what, r.signature); };
+    const shut = lane.open({ pool: cfg, seat: deriveSeat(pool.program, cfg, t.kp.publicKey)[0], portfolio: null });
+    try {
+      for (let i = 0; lane.state(cfg).prices.length < 2 && i < 60; i++) await later(500);
+      say(`  servers: ${JSON.stringify(lane.state(cfg), (_, v) => (typeof v === "bigint" ? `${v}` : v))}`);
+      await sendIt("first trade's approval", () => planEnter({ ...base, key: key.publicKey, amount: 500n * U }));
+      expect(t.approvals).toEqual([1]); expect(await t.bal()).toBe(500n * U);
+      const trade = async (w: Wish) => { for (let i = 0; ; i++) { const v = await view(), t0 = performance.now(); let ms = 0; const e = await seatOrder(td, { address: v.address, seat: v.seat }, w, (x) => { if (x.at === "filled") ms = performance.now() - t0; });
+        if (e.kind === "filled") { say(`  ${w.buys ? "buy" : "sell"}${w.reduceOnly ? " (reduce)" : ""}: filled ${e.fill.qty} at ${e.fill.px} in ${Math.round(ms)} ms`); return e.fill; } say(`  ${e.kind}: ${e.text}`); if (i >= 6) throw new Error(e.text); await later(3_000); } };
+      const up = (price * 110n) / 100n, down = (price * 90n) / 100n;
+      const f = await trade({ buys: true, qty, worst: up }); expect(f).toMatchObject({ qty, exit: false }); expect(await held()).toBe(qty);
+      await trade({ buys: false, qty: qty / 4n, worst: down, reduceOnly: true }); expect(await held()).toBe(qty - qty / 4n);
+      const out = await trade(closeAll(true, down)); expect(out.exit).toBe(true); expect(await held()).toBe(0n);
+      await trade({ buys: false, qty, worst: down }); expect((await view()).account.positions[0].side).toBe("short");
+      expect(t.approvals).toEqual([1]); // no wallet window since the first
+      // the servers are not asked for this one
+      await sendIt("ask for a close", () => planAskClose(base)); expect((await view()).seat.asked).toBe(true);
+      const v = await view(); await expect(seatOrder(td, { address: v.address, seat: v.seat }, closeAll(false, up))).resolves.toMatchObject({ kind: "refused", why: "asked" });
+      for (let i = 0; i < 8 && (await view()).seat.asked; i++) { await later(3_000); await runPlan(t.d, "finish the close", () => planSettleClose(base)).then((r) => cost("finish the close", r.signature)).catch((e) => say(`  not yet: ${(e as Error).message.slice(0, 120)}`)); }
+      const settled = !(await view()).seat.asked; // looked at last, so that a close that never fills still shows whether the rest works
+      if (!settled) { await sendIt("cancel the close", () => planDropClose(base)); await trade(closeAll(false, up)); }
+      expect(await held()).toBe(0n);
+      await sendIt("remove this device", () => planRemoveKey({ ...base, key: key.publicKey })); const w = await view(); await expect(seatOrder(td, { address: w.address, seat: w.seat }, { buys: true, qty, worst: up })).resolves.toMatchObject({ kind: "refused", why: "key" });
+      await sendIt("withdraw all", () => planLeave(base)); expect(await readSeatView(ctx, pool, t.kp.publicKey)).toBeNull();
+      const end = await t.bal(); say(`  out with ${end} of ${1_000n * U}; ${sol0 - await t.lamports()} lamports of fees in all`); expect(end > 985n * U && end <= 1_005n * U).toBe(true);
+      expect(settled, "a close asked on the chain fills without the price servers").toBe(true);
+    } finally { shut(); }
+  }
+
   it.concurrent.each(TOKENS)("%s: launch in at most 2 approvals, trade, close, and nothing twice", async (mint) => {
     const u = await user(), sol0 = await u.lamports(), t0 = Date.now();
     const r = await launchTokenFlow(u.d, { mint, symbol: "T", choices });
@@ -82,9 +128,10 @@ describe.skipIf(!RPC || !MANIFEST || !FUNDER || !ADMIN)("a market on any token, 
 
     invalidateReads();
     const market = new PublicKey(r.market), D = ctx.lean.deployment, rc = (await readRiskCfg(conn, { riskProgram: ctx.dep.risk!.program, percolator: D.programs.percolator, dex: D.dex, market, creator: u.kp.publicKey }))!;
+    const price = parseMarket((await conn.getAccountInfo(market, "confirmed"))!.data).markPrice, qty = (100n * U * U) / price;
+    if (bySeat(rc.cfg)) return seatJourney(rc.address, price, qty);
     const t = await user(), fd = { adapter: ctx.lean, connection: conn, wallet: t.wallet } as unknown as Parameters<typeof depositFlow>[0];
     await depositFlow(fd, 500n * U);
-    const price = parseMarket((await conn.getAccountInfo(market, "confirmed"))!.data).markPrice, qty = (100n * U * U) / price;
     const s1 = await order(t.d, rc.address, true, qty); say(`  bought for $100: ${s1.signature.slice(0, 12)}`);
     const s2 = await closeRcPositionFlow(t.d, { cfgAddress: rc.address }); say(`  closed: ${s2.signature.slice(0, 12)}`);
     expect((await ctx.lean.findAccount(t.kp.publicKey))!.positions).toEqual([]);
