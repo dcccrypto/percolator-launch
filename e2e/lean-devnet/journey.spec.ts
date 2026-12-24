@@ -193,6 +193,8 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
       if (!created) throw new Error(`no launched market (last: "${done}")`);
       const used = signer.approvals - p0;
       expect(used, "wallet approvals for one launch").toBeLessThanOrEqual(2);
+      // the finished screen has the opening step itself: the next step presses it there
+      if (await page.getByTestId("launcher-open-step").count()) return `created ${created} with ${used} approvals${feedNote}; the page goes on to opening it`;
       // it is in the Markets list at once, without a reload
       const t1 = Date.now();
       await page.locator('a[href="/markets"]:visible').first().click();
@@ -205,8 +207,8 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     });
 
     await step(page, "enable trading on the new market (2 prompts) - or its pause line while the app cannot withdraw liquidity", async () => {
-      await go(`/trade/${created}`);
-      const id = created.slice(0, 6);
+      const id = created.slice(0, 6), here = (await page.getByTestId("launcher-open-step").count()) > 0;
+      if (!here) await go(`/trade/${created}`);
       // ui-lp-withdraw-1222: while adding liquidity is paused the page offers no deposit, only the pause line; the later steps trade on an existing market (tradeMarket), not on this one
       await page.locator(`[data-testid="enable-submit-${id}"], [data-testid="enable-paused-${id}"]`).first().waitFor({ timeout: 180_000 });
       if (await page.getByTestId(`enable-paused-${id}`).isVisible().catch(() => false)) {
@@ -219,6 +221,18 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
       for (let attempt = 0; attempt < 4; attempt++) {
         await expect(page.getByTestId(`enable-submit-${id}`)).toBeEnabled({ timeout: 90_000 });
         await page.getByTestId(`enable-submit-${id}`).click();
+        if (here) {
+          const open = await page.getByTestId("launcher-open-step").waitFor({ state: "detached", timeout: 300_000 }).then(() => true, () => false);
+          if (!open) { console.log(`opening attempt ${attempt + 1}: ${await text(page, "launcher-open-error")}`); continue; }
+          await page.locator(`[data-testid="launcher-done"][data-market="${created}"]`).waitFor();
+          await page.screenshot({ path: path.join(OUT, "shots", "opened-on-create.png") });
+          const t1 = Date.now();
+          await page.locator('a[href="/markets"]:visible').first().click();
+          await page.locator(`[data-testid="lean-market-row"][data-market="${created}"]`).waitFor({ timeout: 60_000 });
+          expect(Date.now() - t1, "ms until the new market is in the Markets list").toBeLessThan(5_000);
+          if (TRADE_CREATED) tradeMarket = created;
+          return `opened on the create page after ${signer.approvals - p0} prompts (${attempt + 1} press(es)); next trades run on ${tradeMarket}`;
+        }
         try { await waitStatus(page, "lean-trade-status", /enable trading: done/, 300_000); } catch (e) { console.log(`enable attempt ${attempt + 1}: ${(e as Error).message}`); await sleep(5000); continue; }
         await expect(page.locator('[data-testid="market-status"]').first()).toHaveAttribute("data-group", "live", { timeout: 120_000 });
         if (TRADE_CREATED) tradeMarket = created; // the new market is live: the next steps trade on it
@@ -320,7 +334,14 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
         await dismiss();
         const stays = BigInt(Math.round(Number(said[1]) * 1_000_000));
         await page.getByTestId(`lpw-amount-${src}-${id}`).fill(((before - stays) / 1_000_000n).toString() + "." + ((before - stays) % 1_000_000n).toString().padStart(6, "0"));
-        await page.getByTestId(`lpw-submit-${src}-${id}`).click();
+        // the free RPC may not answer a read before the send: "Nothing was sent. Try again in a moment." - press again, as the text says
+        for (let attempt = 1; ; attempt++) {
+          await page.getByTestId(`lpw-submit-${src}-${id}`).click();
+          await expect(result).toHaveAttribute("data-kind", /sent|refused/, { timeout: 240_000 });
+          if (!/Nothing was sent.*\(ref (PLAN|TEST-NOANSWER)\)/.test(await result.innerText()) || attempt >= 5) break;
+          console.log(`settlement ${src}: a read had no answer (public RPC), pressing again (${attempt})`);
+          await dismiss(); await sleep(8000);
+        }
         await expect(result).toHaveAttribute("data-kind", "sent", { timeout: 240_000 });
         await expect.poll(async () => cap(src), { timeout: 120_000 }).toBe(stays);
         await dismiss();

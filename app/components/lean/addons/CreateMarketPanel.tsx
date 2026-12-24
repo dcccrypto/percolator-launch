@@ -2,7 +2,7 @@
 
 /**
  * Launch a market: pick a token, turn the dials, press. The launcher creates the market and sets its price feed (2 wallet approvals, resumable); its creator
- * then adds liquidity on the market's own page. Everything else has a default under Advanced. Look and controls: the app's original launch wizard
+ * then adds liquidity on the finished screen. Everything else has a default under Advanced. Look and controls: the app's original launch wizard
  * (components/create). `{ ctx }` is all it needs.
  */
 import { FC, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -65,7 +65,10 @@ const FeedSteps: FC<{ s: UserFeedState; onRetry: () => void }> = ({ s, onRetry }
   );
 };
 
-export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
+/** what the finished screen shows for the new market: its opening step, or that it is open */
+export interface Opening { open: boolean; step: ReactNode }
+
+export const CreateMarketPanel: FC<{ ctx: AddonsContext; opening?: (market: string) => Opening }> = ({ ctx, opening }) => {
   const wallet = useWalletCompat();
   const L = useLauncher(ctx, wallet.publicKey);
   const [feedKey, setFeedKey] = useState("");
@@ -112,13 +115,15 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
   const launchLev = im > mm ? Number(defaultDials({ imBps: im, mmBps: mm, tradeFeeBps: feeBps }, wallet.publicKey ?? PublicKey.default).lLaunch) / 100 : null;
   const done = L.last && L.last.market !== seen && !L.busy ? L.last.market : null;
 
+  const next = done ? opening?.(done) : undefined;
   if (done) return (
     <div data-testid="launcher-panel" className={`${box} flex flex-col items-start gap-3`}>
       <div className="flex h-10 w-10 items-center justify-center border border-[var(--long)]/40 bg-[var(--long)]/[0.08] text-[18px] text-[var(--long)]" aria-hidden="true">✓</div>
-      <h2 className="text-[18px] font-medium text-[var(--text)]" style={{ fontFamily: "var(--font-display)" }}>{userDone ? "Market created" : "Market created and verified"}</h2>
+      <h2 className="text-[18px] font-medium text-[var(--text)]" style={{ fontFamily: "var(--font-display)" }}>{next ? (next.open ? "Your market is open" : "Market created. Add liquidity to open it") : userDone ? "Market created" : "Market created and verified"}</h2>
       <p data-testid="launcher-done" data-market={done} className="break-all text-[12px] text-[var(--text-secondary)]" style={{ fontFamily: "var(--font-mono)" }}>{done}</p>
+      {next && !next.open && <div data-testid="launcher-open-step" className="w-full">{next.step}</div>}
       <div className="flex flex-wrap gap-2">
-        <ButtonLink href={`/trade/${done}`} variant="primary"><span data-testid="launcher-trade">Add liquidity and open it</span></ButtonLink>
+        <ButtonLink href={`/trade/${done}`} variant={next && !next.open ? "secondary" : "primary"}><span data-testid="launcher-trade">{next ? (next.open ? "Trade it" : "Market page") : "Add liquidity and open it"}</span></ButtonLink>
         <ButtonLink href="/my-markets" variant="secondary">My markets</ButtonLink>
         <Button variant="secondary" data-testid="launcher-again" onClick={() => setSeen(done)}>Launch another</Button>
       </div>
