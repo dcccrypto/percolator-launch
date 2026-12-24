@@ -1,6 +1,6 @@
 /**
  * Lean devnet journey: a FRESH wallet (0 SOL, 0 USDC) walks the public app the way a user does.
- *   home -> markets -> connect -> faucet -> launch a market (create, price feed, liquidity: one press) -> deposit -> open -> close -> LP / earn deposit and withdraw
+ *   home -> markets -> connect -> faucet -> launch a market (create, price feed, liquidity: one press) -> deposit -> open -> close -> /earn leads to My markets -> market liquidity out
  *   -> liquidations visible -> portfolio + history -> leaderboard -> withdraw all.
  * Every page load is checked for console errors and 5xx answers (the free devnet RPC's 429 is counted separately and reported, not failed:
  * Khubair 10 Dec, free devnet RPC accepted). Results: LEAN_E2E_OUT/journey.json (+ screenshots).
@@ -245,27 +245,10 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     return `closed; equity ${await text(page, "lean-equity")}`;
   });
 
-  if (!TOKEN) await step(page, "earn: buffer deposit, request exit, complete exit", async () => {
+  await step(page, "earn is not offered: /earn leads to My markets", async () => {
     await go("/earn");
-    const sec = page.locator('section[data-testid^="bt-"][data-state="verified"]').filter({ hasText: "Deposits open" }).first();
-    await sec.waitFor({ timeout: 300_000 }); // buffer reads retry every 10 s while the free RPC rate-limits them
-    const a = ((await sec.getAttribute("data-testid")) ?? "").replace(/^bt-/, "");
-    if (!(await page.getByTestId(`bt-deposit-amount-${a}`).isVisible())) await sec.locator("summary").first().click(); // several buffers: each is a closed row
-    await page.getByTestId(`bt-deposit-amount-${a}`).fill("20");
-    await pressUntil(page, `bt-deposit-${a}`, "bt-status", /deposit: done/);
-    const rec0 = page.locator(`[data-testid="bt-receipts-${a}"] li[data-testid^="bt-receipt-"]`).first();
-    await rec0.waitFor({ timeout: 120_000 });
-    const k = ((await rec0.getAttribute("data-testid")) ?? "").replace(/^bt-receipt-/, "");
-    const shares = await rec0.getAttribute("data-shares");
-    if (!shares || shares === "0") throw new Error(`no shares after deposit: "${await rec0.innerText()}"`);
-    await page.getByTestId(`bt-exit-max-${a}`).click();
-    await pressUntil(page, `bt-exit-${k}`, "bt-status", /withdrawal request: done/);
-    // the exit delay of this buffer (about 4 min), then a short window to complete it
-    await expect(page.getByTestId(`bt-receipt-${k}`)).toHaveAttribute("data-state", "ready", { timeout: 600_000 });
-    await pressUntil(page, `bt-complete-${k}`, "bt-status", /complete withdrawal: done/, 50_000); // the window to complete is about a minute
-    // the next read shows the payout: this stake is gone from the list
-    await expect(page.getByTestId(`bt-receipt-${k}`)).toHaveCount(0, { timeout: 120_000 });
-    return `buffer ${a.slice(0, 6)}: deposited 20 USDC (${shares} shares), requested and completed the withdrawal; the stake is gone`;
+    await page.waitForURL(/\/my-markets/, { timeout: 60_000 });
+    return "redirected to /my-markets";
   });
 
   // ui-lp-exit-min-1222: the money the creator put into the new market comes back out through the app. Nobody holds a position there any more, so nothing holds it back.
