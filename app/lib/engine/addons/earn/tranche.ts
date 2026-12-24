@@ -12,7 +12,7 @@ import {
 } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
-import { coreRules, vaultDepositBlocked, EARN_DEPOSIT_QUEUED, type CoreRules } from "../../core-rules";
+import { earnExitOnly, earnRules, vaultDepositBlocked, EARN_DEPOSIT_QUEUED, EARN_EXIT_ONLY, type CoreRules } from "../../core-rules";
 
 export { EarnClass, slotsToText };
 export type { TicketRow, TrancheView, UserEarn, TrancheEntry };
@@ -22,7 +22,7 @@ export const earnProgram = (ctx: AddonsContext): PublicKey => {
   if (!p) throw new Error("Earn vaults are not available on this deployment");
   return p;
 };
-export const earnPins = (ctx: AddonsContext) => ({ percolator: ctx.lean.deployment.programs.percolator, pvProgram: ctx.lean.deployment.programs.percolatorVault, dex: ctx.lean.deployment.dex, coreRules: coreRules() });
+export const earnPins = (ctx: AddonsContext) => ({ percolator: ctx.lean.deployment.programs.percolator, pvProgram: ctx.lean.deployment.programs.percolatorVault, dex: ctx.lean.deployment.dex, coreRules: earnRules() });
 
 export interface TrancheCard {
   entry: TrancheEntry;
@@ -43,9 +43,10 @@ export async function readTranches(ctx: AddonsContext, owner: PublicKey | null):
   }));
 }
 
-/** portfolio-v1: an open exit batch leaves a queued exit on the shared vault receipt, and every deposit is then refused */
+/** today's Earn on the upgraded Core takes no deposits; a new Earn there: an open exit batch leaves a queued exit on the shared vault receipt, and every deposit is then refused */
 export const gateDeposits = <V extends TrancheView>(v: V, rules?: CoreRules): V =>
-  v.deposit.open && vaultDepositBlocked(v.receipt?.pendingWithdrawShares, rules) ? { ...v, deposit: { open: false, reason: EARN_DEPOSIT_QUEUED } } : v;
+  earnExitOnly(rules) ? { ...v, deposit: { open: false, reason: EARN_EXIT_ONLY } }
+    : v.deposit.open && vaultDepositBlocked(v.receipt?.pendingWithdrawShares, rules) ? { ...v, deposit: { open: false, reason: EARN_DEPOSIT_QUEUED } } : v;
 
 export const earnCtx = (ctx: AddonsContext, v: TrancheView): EarnCtx => earnCtxOf(earnProgram(ctx), v, ctx.lean.deployment.quoteMint);
 const asPlan = (label: string, p: EarnPlan): EnginePlan => ({ label, instructions: p.instructions, signers: p.signers });

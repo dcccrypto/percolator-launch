@@ -18,6 +18,9 @@ import { EarnTrancheList } from "@/components/lean/addons/EarnTranchePanel";
 import { ata, type Chain, earnWorld, k, ticketAcct, tokenAcct, u64, type Earn, type EarnOpts } from "./m5c-chain";
 import { C, cloneChain, DAY, earnExec, refusal, SEEN, settledWorld } from "./earn-program";
 
+/** the Core and the Earn program that go together (a new Earn on the upgraded Core, today's on today's) */
+const setRules = (r: string) => { vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", r); vi.stubEnv("NEXT_PUBLIC_LEAN_EARN_RULES", r); };
+
 const user = Keypair.generate().publicKey;
 type Plan = { instructions: { programId: PublicKey; data: Buffer; keys: { pubkey: PublicKey; isSigner: boolean; isWritable: boolean }[] }[] };
 const ctxOf = (w: Earn) => ({
@@ -44,7 +47,7 @@ const show = async (w: Earn, over: Record<string, unknown> = {}) => {
   render(<EarnTrancheList data={d as never} connected />); return d;
 };
 
-beforeEach(() => vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1"));
+beforeEach(() => setRules("portfolio-v1"));
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
 describe("a batch that someone else settled", () => {
@@ -115,7 +118,7 @@ describe("a batch that someone else settled", () => {
   });
   it("today's programs ignore the minimum: the transaction itself fails when less comes in, also into a missing or a new account; with the upgraded ones nothing is added", async () => {
     for (const rules of ["leg-v1", "portfolio-v1"] as const) for (const acct of ["there", "missing", "given away"] as const) {
-      vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", rules);
+      setRules(rules);
       const { w, cash } = settledWorld(user, { cash: 120_000n }), mine = ata(w.quote, user), { v, row } = await look(w), { d, sent } = wallet(w), own = acct === "there" ? 777n : 0n;
       if (acct === "there") w.chain.patch(mine, (b) => u64(b, 64, own)); else if (acct === "missing") w.chain.accts.delete(mine.toBase58()); else w.chain.put(mine, TOKEN_PROGRAM_ID, tokenAcct(w.quote, k(), 0n));
       const send = (d as unknown as { sender: (a: { plan: Plan }) => Promise<string> }).sender, last = (p: Plan) => { const i = p.instructions[p.instructions.length - 1]!; return i.programId.equals(TOKEN_PROGRAM_ID) && i.data[0] === 3 ? i : null; };
@@ -158,7 +161,7 @@ describe("a batch that someone else settled", () => {
 });
 
 describe("the same on the program that runs today (leg-v1): nobody can collect before all of it is in or its short wait is over", () => {
-  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "leg-v1"));
+  beforeEach(() => setRules("leg-v1"));
   it("a short batch: no button that must fail (1112), the right time, nothing sent; after the wait it can be taken as it is", async () => {
     const { w, id } = settledWorld(user, { cash: 114_000n }), { v, row } = await look(w), { d, sent } = wallet(w); await show(w); // slot 1000, seen 990, delay 6, window 6
     expect(screen.queryByTestId(`earn-take-${id}`)).toBeNull(); expect(screen.getByTestId(`earn-collect-${id}`)).toBeDisabled();
@@ -251,7 +254,7 @@ describe("other owners who never come back", () => {
     await earnCloseBatchFlow(d, (await look(w)).v); expect([ops(w, sent[0]), (await look(w)).v.settled!.recorded]).toEqual([[7], true]); cleanup(); await show(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeDisabled();
   });
   it("the vault pays the price fixed at the start and the value has risen: Close batch pays the big withdrawal and closes; the tiny one, which nobody else could be paid for after it, goes with the next batch", async () => {
-    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "leg-v1");
+    setRules("leg-v1");
     const w = earnWorld({ slot: 1000n, delay: 6n, capital: 2_000_850n, grpSeqS: 2n, grpS: { sh: 60_000n, pv: 120n, val: 60_000n }, batchActive: 1n, batchUnlock: 900n, batchEligible: 1n, tktPv: 120n }), a = w.cfg.toBase58(), big = k(), tiny = k(), other = k();
     w.chain.patch(w.receipt, (b) => { u64(b, 72, 2_000n); u64(b, 88, 120n); u64(b, 120, 120_050n); });
     w.chain.patch(w.cfg, (b) => { u64(b, 448, 2n); u64(b, C.recExp, 2_000n); u64(b, C.launchedOpen, 2n); u64(b, C.pvQueued, 120n); u64(b, C.exitCapExp, 120_050n); });
@@ -261,7 +264,7 @@ describe("other owners who never come back", () => {
     expect([ops(w, sent[0]), sent.length, has(w, big), has(w, tiny), cash(w, absent), cash(w, other), w.chain.accts.get(a)!.data.readBigUInt64LE(C.batchActive)]).toEqual([[4, 7], 1, false, true, 119_049n, 0n, 0n]);
   });
   it("a group of three: the last one gets the rest of the group, one share more than it looks like; Close batch pays all three and closes. When the program says no, the withdrawals are placed first and the next press closes", async () => {
-    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "leg-v1");
+    setRules("leg-v1");
     const make = () => {
       const w = earnWorld({ slot: 1000n, delay: 6n, capital: 2_000_000n, grpSeqS: 3n, grpS: { sh: 100n, pv: 7n, val: 100n }, batchActive: 1n, batchUnlock: 900n, batchEligible: 1n, tktPv: 7n }), at = [60n, 20n, 20n].map((shares, n) => { const t = k(); w.chain.put(t, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: k(), shares, no: BigInt(n + 1) })); return t; });
       w.chain.patch(w.receipt, (b) => { u64(b, 72, 2_000n); u64(b, 88, 7n); u64(b, 120, 6_993n); });
