@@ -65,7 +65,7 @@ describe("V1: Buy / Sell carry the shown quote as a price limit", () => {
   it("the limit reaches the instruction data (offset 16)", async () => {
     const cfgAddr = k(), owner = k(), account = k(), P = { percolator: k(), dex: k(), market: k(), lp: k(), rc: k() };
     const cfgData = rcCfgBytes({ percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp });
-    const conn = { getAccountInfo: async (a: PublicKey) => (a.equals(cfgAddr) ? { data: cfgData, owner: P.rc } : { data: portfolioBytes({ dex: P.dex, owner }), owner: P.dex }) };
+    const conn = { getAccountInfo: async (a: PublicKey) => (a.equals(cfgAddr) ? { data: cfgData, owner: P.rc } : a.equals(account) ? { data: portfolioBytes({ dex: P.dex, owner }), owner: P.dex } : null) };
     const ctx = { conn, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex } }, dep: { risk: { program: P.rc } } } as never;
     const ix = (await planRcTrade(ctx, { owner, account, cfgAddress: cfgAddr, buys: true, qty: 5n, limitPx: 123_456_789n })).instructions.at(-1)!;
     expect(ix.programId.equals(P.rc)).toBe(true);

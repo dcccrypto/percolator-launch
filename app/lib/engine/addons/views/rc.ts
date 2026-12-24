@@ -185,14 +185,14 @@ async function poolKeys(ctx: AddonsContext, cfgAddress: PublicKey): Promise<{ ke
 export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean }): Promise<EnginePlan> {
   if (a.qty <= 0n) throw new Error("size must be > 0");
   const { keys, cfg } = await poolKeys(ctx, a.cfgAddress);
-  const info = await ctx.conn.getAccountInfo(a.account, "confirmed");
+  const [info, rec] = await Promise.all([ctx.conn.getAccountInfo(a.account, "confirmed"), ctx.conn.getAccountInfo(RC.deriveTakerRec(keys.program, a.cfgAddress, a.account)[0], "confirmed")]);
   if (!info) throw new Error("trading account not found");
   const taker = parsePortfolio(Buffer.from(info.data));
   const others = taker.legs.filter((l) => !l.market.equals(cfg.market)).length;
   if (others > MAX_OTHER_MARKETS) throw new Error(`You have positions on ${others} other markets. Trading here works with at most ${MAX_OTHER_MARKETS} other open markets: close one first.`);
   return {
     label: `${a.reduceOnly ? "reduce: " : ""}${a.buys ? "buy" : "sell"} on a risk-controlled market`, signers: [],
-    instructions: RX.orderIxs({ ...keys, marketId: cfg.marketId, taker, takerPortfolio: a.account, takerOwner: a.owner, buys: a.buys, qty: a.qty, limitPx: a.limitPx, reduceOnly: a.reduceOnly }),
+    instructions: RX.orderIxs({ ...keys, rec, marketId: cfg.marketId, taker, takerPortfolio: a.account, takerOwner: a.owner, buys: a.buys, qty: a.qty, limitPx: a.limitPx, reduceOnly: a.reduceOnly }),
   };
 }
 

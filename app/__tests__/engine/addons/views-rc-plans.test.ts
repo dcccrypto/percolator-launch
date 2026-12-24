@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** RiskController + FeedRelay v3 plans: account counts / flags against the client, crank read-back, exit through risk-exit. No validator. */
 import { describe, it, expect, vi } from "vitest";
-import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 import { rcCfgBytes, portfolioBytes } from "./rc-bytes";
 
@@ -62,6 +62,19 @@ describe("RC trade", () => {
   const owner = k(), account = k(), m1 = k(), m2 = k();
   const places = [{ market: m1, marketId: 3n }, { market: m2, marketId: 12n }, { market: P.market, marketId: 10n }];
   const world = (held = places) => mkCtx(new Map([[cfgAddr.toBase58(), rcCfgBuf()], [account.toBase58(), portfolioBytes({ dex: P.dex, owner, places: held })]]));
+  it("a stranger's lamports at the trader's record address: the record is made first, so the order is not refused (1032); nothing extra for a free address or a record of ours", async () => {
+    const [rec] = RC.deriveTakerRec(P.rcProg, cfgAddr, account), base = world([]), read = base.conn.getAccountInfo;
+    const plan = async (info: object | null) => {
+      const ctx = { ...base, conn: { getAccountInfo: async (a: PublicKey) => (a.equals(rec) ? info : read(a)) } } as unknown as AddonsContext;
+      return (await planRcTrade(ctx, { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx: 99n })).instructions;
+    };
+    const plain = await plan(null), dusted = await plan({ data: Buffer.alloc(0), owner: SystemProgram.programId, lamports: 1 });
+    expect(await plan({ data: Buffer.alloc(RC.REC_SIZE), owner: P.rcProg, lamports: 1_447_680 })).toHaveLength(plain.length);
+    expect(dusted).toHaveLength(plain.length + 3);
+    expect(dusted[0].programId.equals(SystemProgram.programId) && dusted[0].keys[1].pubkey.equals(rec)).toBe(true);
+    expect(dusted.slice(1, 3).every((i) => i.programId.equals(P.rcProg) && i.data[0] === 7)).toBe(true);
+    expect(dusted.at(-1)!.data.equals(plain.at(-1)!.data)).toBe(true);
+  });
   it("is 10 + m accounts (cfg, percolator, dex, market, LP, RC PDA, taker, owner, record, system + m other markets), reduce-only sets flag bit 0, the data carries qty and limit", async () => {
     const openPlan = (await planRcTrade(world(), { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx: 99n })).instructions;
     expect(openPlan).toHaveLength(1 + 1); // Core RefreshPortfolio (ui-second-market-1222), then the RC trade
