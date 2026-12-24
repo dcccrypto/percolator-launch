@@ -6,7 +6,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { Keypair, type PublicKey } from "@solana/web3.js";
-import { bt, refusalText, type BtCard } from "@/lib/engine/addons/btranche/tranche";
+import { CLOSED_TEXT, bt, refusalText, type BtCard } from "@/lib/engine/addons/btranche/tranche";
 import type { BufferTrancheData } from "@/hooks/lean/addons/useBufferTranches";
 import { BufferTrancheList, sharesFor } from "@/components/lean/addons/BufferTranchePanel";
 
@@ -90,6 +90,27 @@ describe("BufferTrancheList", () => {
     expect(screen.getByTestId("bt-loading")).toBeInTheDocument();
     rerender(<BufferTrancheList data={{ ...data([]), cards: undefined, error: "rpc down" }} connected />);
     expect(screen.getByTestId("bt-unavailable")).toHaveTextContent("rpc down");
+  });
+});
+
+describe("a buffer that is not one of ours", () => {
+  it("takes no deposit and sits behind the toggle; somebody who is in it sees it and can withdraw", () => {
+    const mine = { address: K(), receipt: { cfg: K(), owner: K(), shares: 500_000n, pending: 0n, unlock: 0n, capVal: 0n } };
+    const own = card(books()), foreign = card(books(), { closed: true }), held = card(books(), { closed: true, receipts: [mine] }), d = data([own, foreign, held]);
+    const id = (c: BtCard) => c.address.toBase58();
+    render(<BufferTrancheList data={d} connected />);
+    expect(screen.queryByTestId(`bt-${id(foreign)}`)).toBeNull();
+    type(`bt-deposit-amount-${id(held)}`, "20");
+    expect(screen.getByTestId(`bt-deposit-${id(held)}`)).toBeDisabled();
+    expect(screen.getByTestId(`bt-refusal-${id(held)}`)).toHaveTextContent(CLOSED_TEXT);
+    fireEvent.click(screen.getByTestId(`bt-exit-max-${id(held)}`));
+    fireEvent.click(screen.getByTestId(`bt-exit-${mine.address.toBase58()}`));
+    expect(d.requestExit).toHaveBeenCalledWith(held, mine, 500_000n);
+    fireEvent.click(screen.getByTestId("bt-others-toggle"));
+    type(`bt-deposit-amount-${id(foreign)}`, "20");
+    expect(screen.getByTestId(`bt-deposit-${id(foreign)}`)).toBeDisabled();
+    type(`bt-deposit-amount-${id(own)}`, "20");
+    expect(screen.getByTestId(`bt-deposit-${id(own)}`)).toBeEnabled();
   });
 });
 

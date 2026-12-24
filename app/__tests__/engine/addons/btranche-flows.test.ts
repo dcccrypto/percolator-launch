@@ -7,7 +7,7 @@
 import { describe, it, expect } from "vitest";
 import { Keypair, PublicKey, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, AccountLayout, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { bt, readCard, type BtReads, type BtView, type BtQuote } from "@/lib/engine/addons/btranche/tranche";
+import { CLOSED_TEXT, bt, readCard, type BtReads, type BtView, type BtQuote } from "@/lib/engine/addons/btranche/tranche";
 import { MAGIC, MktOff, MARKET_SIZE, INS_POOL_SIZE, MODULE_INS_RECEIPT_SIZE } from "@percolator/lean";
 import { btDepositFlow, btRequestExitFlow, btCancelExitFlow, btCompleteExitFlow } from "@/lib/engine/addons/btranche/flows";
 import type { AddonFlowDeps } from "@/lib/engine/addons/context";
@@ -31,7 +31,7 @@ function rcData(o: { shares?: bigint; pending?: bigint; unlock?: bigint; cap?: b
 }
 const rcRow = (o: Parameters<typeof rcData>[0] = {}) => ({ pubkey: K(), account: { data: rcData(o) } });
 
-function setup(o: { balance?: bigint; b?: bt.MintBooks; rows?: ReturnType<typeof rcRow>[]; blocked?: boolean; problems?: string[]; noDest?: boolean; now?: bigint; dexMismatch?: boolean; freshMinJunior?: bigint; buffer?: bigint } = {}) {
+function setup(o: { balance?: bigint; b?: bt.MintBooks; rows?: ReturnType<typeof rcRow>[]; blocked?: boolean; problems?: string[]; noDest?: boolean; now?: bigint; dexMismatch?: boolean; freshMinJunior?: bigint; buffer?: bigint; own?: PublicKey[] } = {}) {
   const sent: { label: string; instructions: TransactionInstruction[]; signers: Keypair[]; created?: PublicKey }[] = [];
   // the chain state CompleteExit works its payout from: ledger 1,000,000 senior + 100,000 junior against `buffer` of the pool's one receipt
   const u = (d: Buffer, at: number, v: bigint) => d.writeBigUInt64LE(v, at);
@@ -50,7 +50,7 @@ function setup(o: { balance?: bigint; b?: bt.MintBooks; rows?: ReturnType<typeof
   };
   const reads: BtReads = { verify: async () => o.problems ?? [], read: async () => view(o.now), quote: () => quote(o.b ?? books(), o.blocked, o.freshMinJunior) };
   const ctx = {
-    conn, dep: { bufferTranche: { program: prog }, launcher: { program: launcher } },
+    conn, dep: { bufferTranche: { program: prog, deposits: o.own }, launcher: { program: launcher } },
     lean: { deployment: { dex, quoteMint: mint, programs: { percolator: perc, insuranceModule: im } }, client: { vaultAccounts: async () => ({ dex: o.dexMismatch ? K() : dex, mint, vault: dexVault }) }, isTransientError: () => false, explainError: () => "" },
   };
   const d = { ctx, wallet: { publicKey: user }, reads, sleep: async () => {}, sender: async ({ plan }: { plan: never }) => { sent.push(plan); return "SIG"; } } as unknown as AddonFlowDeps;
@@ -106,6 +106,19 @@ describe("btDepositFlow", () => {
     const other = setup();
     await expect(btDepositFlow(other.d, cfgAddr, { amount: 100_000_000n, shown: { ...quote(books()), cfgKey: K() } })).rejects.toThrow(/not for this buffer/);
     expect(other.sent).toHaveLength(0);
+  });
+  it("only the deployment's own buffers take deposits: another verified one sends nothing, and its withdrawals still work", async () => {
+    const ours = setup({ own: [K(), cfgAddr] });
+    await btDepositFlow(ours.d, cfgAddr, { amount: 100_000_000n, shown: quote(books()) });
+    expect(ours.sent).toHaveLength(1);
+    const row = rcRow();
+    for (const own of [[K()], []]) {
+      const t = setup({ own, rows: [row] });
+      await expect(btDepositFlow(t.d, cfgAddr, { amount: 100_000_000n, shown: quote(books()) })).rejects.toThrow(CLOSED_TEXT);
+      expect(t.sent).toHaveLength(0);
+      await btRequestExitFlow(t.d, cfgAddr, { address: row.pubkey, receipt: bt.parseTrReceipt(row.account.data) }, 200_000n);
+      expect(t.sent).toHaveLength(1);
+    }
   });
   it("sends nothing when the quote refuses (price guard), the amount is below the minimum, the balance is short, or the tranche is not verified", async () => {
     const gb = books(1_100n, 2_999_999n);

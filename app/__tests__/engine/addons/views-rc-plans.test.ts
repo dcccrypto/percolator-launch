@@ -77,9 +77,12 @@ describe("RC trade", () => {
     expect(open.data.readBigUInt64LE(16)).toBe(99n);
     const red = (await planRcTrade(world(), { owner, account, cfgAddress: cfgAddr, buys: false, qty: 7n, reduceOnly: true })).instructions.at(-1)!;
     expect(red.data[3]).toBe(1); expect(red.data[1]).toBe(0);
-    const flat = (await planRcTrade(world([]), { owner, account, cfgAddress: cfgAddr, buys: true, qty: 1n })).instructions;
+    const flat = (await planRcTrade(world([]), { owner, account, cfgAddress: cfgAddr, buys: true, qty: 1n, limitPx: 99n })).instructions;
     expect(flat).toHaveLength(1);
     expect(flat[0].keys).toHaveLength(10);
+  });
+  it("an order that is not reduce-only has to name its price limit: without one nothing is built", async () => {
+    for (const limitPx of [undefined, 0n]) await expect(planRcTrade(world(), { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx })).rejects.toThrow(/limitPx/);
   });
   it("refuses before any wallet prompt when the size is zero or the trading account does not exist", async () => {
     await expect(planRcTrade(world(), { owner, account, cfgAddress: cfgAddr, buys: true, qty: 0n })).rejects.toThrow(/> 0/);

@@ -179,7 +179,7 @@ async function poolKeys(ctx: AddonsContext, cfgAddress: PublicKey): Promise<{ ke
 
 /**
  * One order against the market's liquidity, with the refresh of the trader's whole account in front when it holds other markets. `qty` in contracts (1e6 = one unit);
- * `limitPx` 0 = no limit; `reduceOnly`: the program cuts the order to what the position is worth and refuses one that would not reduce (1023).
+ * `limitPx`: needed on every order that is not `reduceOnly` (the SDK throws without one); `reduceOnly`: the program cuts the order to what the position is worth and refuses one that would not reduce (1023).
  */
 export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean }): Promise<EnginePlan> {
   if (a.qty <= 0n) throw new Error("size must be > 0");

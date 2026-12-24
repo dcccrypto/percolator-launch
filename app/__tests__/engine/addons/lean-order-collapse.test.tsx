@@ -60,14 +60,14 @@ describe("market order and collapse (F6, F7)", () => {
     expect(startsOpen(a, 0, me)).toBe(true);
     expect(startsOpen(a, 1, me)).toBe(false);
   });
-  it("buffers of other deployments sit behind one toggle; verified ones stay", () => {
+  it("other buffers sit behind one toggle; verified ones stay", () => {
     const bad = (): BtCard => ({ address: key(), problems: ["x"], view: null, quote: null, receipts: [] });
     const good = { address: key(), problems: [], view: { cfg: { minDeposit: 1n, exitWindow: 1n }, decimals: 6, imReceipt: {}, now: 1n }, quote: { disclosure: ["t"], books: { L: { sv: 1n, claim: 1n, jv: 1n, jclaim: 1n }, seniorShares: 1n, decimals: 6 }, depositsBlocked: false, problems: [] }, receipts: [] } as unknown as BtCard;
     const cards = [bad(), good, bad(), bad()];
     render(<BufferTrancheList connected data={{ cards, error: null, refresh: noop, busy: null, status: null, actionError: null, deposit: noop, requestExit: noop, cancelExit: noop, completeExit: noop } as never} />);
     expect(screen.getByTestId(`bt-${good.address.toBase58()}`)).toBeTruthy();
     expect(document.querySelectorAll("[data-state='unverified']").length).toBe(0);
-    expect(screen.getByTestId("bt-others-toggle").textContent).toBe("Show 3 buffers of other deployments");
+    expect(screen.getByTestId("bt-others-toggle").textContent).toBe("Show 3 other buffers");
     fireEvent.click(screen.getByTestId("bt-others-toggle"));
     expect(document.querySelectorAll("[data-state='unverified']").length).toBe(3);
   });

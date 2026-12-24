@@ -39,7 +39,7 @@ function mkCtx(o: { places: Place[] }) {
   } as unknown as AddonsContext;
   return { ctx };
 }
-const open = { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n };
+const open = { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx: 99n };
 const rcTrade = (ix: TransactionInstruction) => ix.programId.equals(P.rcProg) && ix.data[0] === 1;
 /** the RC trade's trailing accounts: what follows the 10 fixed ones */
 const trailing = (ix: TransactionInstruction) => ix.keys.slice(10).map((x) => x.pubkey.toBase58());
@@ -91,7 +91,7 @@ describe("an order in market B while holding a leg in market A", () => {
   it("the limit on other markets is the program's", () => expect(MAX_OTHER_MARKETS).toBe(RC.MAX_OTHERS));
   it("a reduction carries the refresh too, with the reduce-only flag", async () => {
     const { ctx } = mkCtx({ places: [place(A, 2n), place(B, 3n), place(P.market, OWN)] });
-    const ixs = (await planRcTrade(ctx, { ...open, buys: false, reduceOnly: true })).instructions;
+    const ixs = (await planRcTrade(ctx, { ...open, buys: false, limitPx: undefined, reduceOnly: true })).instructions;
     expect(ixs).toHaveLength(2);
     expect(rcTrade(ixs[1])).toBe(true);
     expect(ixs[1].data[3]).toBe(1);

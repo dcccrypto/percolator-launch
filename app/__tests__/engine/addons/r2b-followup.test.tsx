@@ -47,9 +47,9 @@ describe("N1: the panel's own cfg path checks owner == RiskController program", 
   const mk = (owner: PublicKey) => ({ conn: { getAccountInfo: async (a: PublicKey) => (a.equals(account) ? { data: pf, owner: P.dex } : { data: b, owner }) }, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex } }, dep: { risk: { program: P.rc } } }) as unknown as AddonsContext;
   it("planRcTrade and planRcExit refuse a cfg that the RiskController program does not own", async () => {
     const o = { owner: k(), account, cfgAddress: k() };
-    await expect(planRcTrade(mk(k()), { ...o, buys: true, qty: 1n })).rejects.toThrow(/not owned by the RiskController program/);
+    await expect(planRcTrade(mk(k()), { ...o, buys: true, qty: 1n, limitPx: 99n })).rejects.toThrow(/not owned by the RiskController program/);
     await expect(planRcExit(mk(k()), o)).rejects.toThrow(/not owned by the RiskController program/);
-    expect((await planRcTrade(mk(P.rc), { ...o, buys: true, qty: 1n })).instructions).toHaveLength(1); // the same bytes, owned by it: planned
+    expect((await planRcTrade(mk(P.rc), { ...o, buys: true, qty: 1n, limitPx: 99n })).instructions).toHaveLength(1); // the same bytes, owned by it: planned
   });
 });
 

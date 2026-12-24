@@ -33,7 +33,14 @@ export interface BtCard {
   quote: BtQuote | null;
   /** the connected wallet's receipts in this tranche */
   receipts: ReceiptRow[];
+  /** verified, but not one of the deployment's own: no deposits here, withdrawals as always */
+  closed?: boolean;
 }
+/**
+ * The program of 24 Dec 2026 (21b235e8) lets a tranche's creator prepare it before the first deposit so that depositors earn nothing (their
+ * principal is not at risk). It cannot be told from an honest loss afterwards, so until the program is upgraded only our own tranches take deposits.
+ */
+export const CLOSED_TEXT = "Only Percolator's own buffers take deposits for now.";
 
 export const btProgram = (ctx: AddonsContext): PublicKey => {
   const p = ctx.dep.bufferTranche?.program;
@@ -82,7 +89,8 @@ export async function readCard(ctx: AddonsContext, address: PublicKey, owner: Pu
   if (owner) try { receipts = await listReceipts(ctx.conn, prog, address, owner); } catch (e) {
     return { address, problems: [`could not be read: your deposits in this buffer (${e instanceof Error ? e.message : String(e)})`], view: null, quote: null, receipts: [] };
   }
-  return { address, problems: [], view, quote: reads.quote(address, view), receipts };
+  const own = ctx.dep.bufferTranche?.deposits;
+  return { address, problems: [], view, quote: reads.quote(address, view), receipts, ...(own && !own.some((k) => k.equals(address)) ? { closed: true } : {}) };
 }
 
 /** Every tranche of the program, each verified; a tranche that fails is returned as not verified. */

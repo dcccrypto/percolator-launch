@@ -12,7 +12,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useBufferTranches, type BufferTrancheData } from "@/hooks/lean/addons/useBufferTranches";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { bt, isUnreadCard, refusalText, slotsToText, type BtCard, type ReceiptRow } from "@/lib/engine/addons/btranche/tranche";
+import { CLOSED_TEXT, bt, isUnreadCard, refusalText, slotsToText, type BtCard, type ReceiptRow } from "@/lib/engine/addons/btranche/tranche";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { Fold, useFoldMemory, type FoldMemory } from "./Fold";
 
@@ -53,7 +53,7 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; draf
   const dec = v.decimals ?? 6, busy = s.busy !== null;
   const atoms = parseUnits(dep, dec);
   const mq = atoms && atoms > 0n ? bt.mintQuote(q.books, atoms) : null;
-  const refusal = mq ? refusalText(mq.refusal, q.depositsBlocked) : q.depositsBlocked ? refusalText(null, true) : null;
+  const refusal = card.closed ? CLOSED_TEXT : mq ? refusalText(mq.refusal, q.depositsBlocked) : q.depositsBlocked ? refusalText(null, true) : null;
   const tooSmall = atoms !== null && atoms > 0n && atoms < v.cfg.minDeposit;
   const first = v.imReceipt === null;
   const canDeposit = connected && !busy && !!atoms && atoms > 0n && !refusal && !tooSmall && !first;
@@ -64,7 +64,7 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; draf
     <section data-testid={`bt-${a}`} data-state="verified" className="rounded-sm border border-[var(--border)]">
       <Fold id={a} memory={folds} start={!!(stakes.length > 0 || only)} summaryClass="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-[13px] hover:bg-[var(--bg-elevated)]" summary={<>
         <h3 data-testid={`bt-name-${a}`} className="text-[14px] font-semibold">{market ? <>{market} <span className="font-normal text-[12px] text-[var(--text-muted)]">buffer {short(a)}</span></> : <>Buffer {short(a)}</>}</h3>
-        <span className="text-[12px] text-[var(--text-secondary)]">{q.depositsBlocked ? "Deposits closed" : first ? "Waiting for its creator" : "Deposits open"} <span aria-hidden className="ml-1 inline-block transition-transform group-open:rotate-90">›</span></span>
+        <span className="text-[12px] text-[var(--text-secondary)]">{card.closed || q.depositsBlocked ? "Deposits closed" : first ? "Waiting for its creator" : "Deposits open"} <span aria-hidden className="ml-1 inline-block transition-transform group-open:rotate-90">›</span></span>
       </>}>
       <div className="border-t border-[var(--border)] p-4">
       <p className="mb-1 text-[12px]">Losses use the creator's share first, then yours. You can lose money.</p>
@@ -141,7 +141,8 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
   // a read that failed (busy public RPC) is not "another deployment": say so, the hook reads again on its next poll
   const unread = isUnreadCard;
   const market = (c: BtCard) => (c.view && nameOf?.(c.view.cfg.market)) || null;
-  const verified = data.cards.filter((c) => c.view && c.quote).sort((x, y) => (market(x) ?? "\uffff").localeCompare(market(y) ?? "\uffff")), pending = data.cards.filter(unread), other = data.cards.filter((c) => !(c.view && c.quote) && !unread(c)); // "Not verified": other deployments, hidden behind one toggle
+  const shown = (c: BtCard) => !!(c.view && c.quote) && (!c.closed || c.receipts.length > 0); // one that takes no deposits concerns only who is in it
+  const verified = data.cards.filter(shown).sort((x, y) => (market(x) ?? "\uffff").localeCompare(market(y) ?? "\uffff")), pending = data.cards.filter(unread), other = data.cards.filter((c) => !shown(c) && !unread(c)); // not verified (other deployments) or not ours: behind one toggle
   return (
     <div data-testid="bt-panel" className="flex flex-col gap-3">
       {(data.actionError || data.status) && <div data-testid="bt-status" data-kind={data.actionError ? "error" : "ok"} className={`${box} text-[13px]`} role="status">{data.actionError ?? data.status}</div>}
@@ -151,7 +152,7 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
       {other.length > 0 && (
         <div data-testid="bt-others">
           <button data-testid="bt-others-toggle" aria-expanded={showOthers} className={btn} onClick={() => setShowOthers((v) => !v)}>
-            {showOthers ? "Hide" : "Show"} {other.length} {other.length === 1 ? "buffer" : "buffers"} of other deployments
+            {showOthers ? "Hide" : "Show"} {other.length} other {other.length === 1 ? "buffer" : "buffers"}
           </button>
           {showOthers && <div className="mt-3 flex flex-col gap-3">{other.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} drafts={drafts} />)}</div>}
         </div>

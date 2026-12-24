@@ -10,7 +10,7 @@ import { TOKEN_PROGRAM_ID, getAccount, getAssociatedTokenAddressSync } from "@so
 import type { AddonFlowDeps } from "../context";
 import { runPlan } from "../context";
 import type { EnginePlan } from "../../types";
-import { bt, btExpect, btProgram, readCard, refusalText, sdkReads, slotsToText, type BtCard, type BtQuote, type BtReads, type ReceiptRow, type BtView } from "./tranche";
+import { CLOSED_TEXT, bt, btExpect, btProgram, readCard, refusalText, sdkReads, slotsToText, type BtCard, type BtQuote, type BtReads, type ReceiptRow, type BtView } from "./tranche";
 import { rentFor } from "../../rent";
 
 export { slotsToText };
@@ -46,6 +46,7 @@ export async function btDepositFlow(d: BtDeps, address: PublicKey, a: { amount: 
   if (shownWhy) throw new Error(shownWhy);
   if (shownMq.minShares <= 0n) throw new Error("This deposit would get no shares, so it was not sent.");
   const card = await fresh(d, address), v = card.view, q = card.quote!, user = d.wallet.publicKey;
+  if (card.closed) throw new Error(CLOSED_TEXT);
   if (a.amount < v.cfg.minDeposit) throw new Error(`The smallest deposit here is ${bt.fmtUnits(v.cfg.minDeposit, v.decimals)}.`);
   const mq = bt.mintQuote(q.books, a.amount, a.slippageBps);
   const why = refusalText(mq.refusal, q.depositsBlocked);

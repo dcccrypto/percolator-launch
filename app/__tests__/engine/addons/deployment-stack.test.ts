@@ -67,6 +67,15 @@ describe("stack manifest (percolator-lean-stack/1)", () => {
     expect(addonCapabilities(withCfg)).toMatchObject({ custody: true, bufferTranche: true, createMarket: true });
     expect([withCfg.custody?.program.toBase58(), withCfg.bufferTranche?.program.toBase58()]).toEqual([id(1), id(2)]);
   });
+  it("deposits go only into the buffers the manifest lists; a public stack without any takes none, a local one takes all", () => {
+    const id = (n: number) => new PublicKey(new Uint8Array(32).fill(n)).toBase58();
+    const of = (network: string, tranche?: string) => addonDeploymentFromManifest({ ...rewrite, network, programs: { ...rewrite.programs, buffer_tranche: { id: id(2) } }, markets: { ...rewrite.markets, BTC: { ...rewrite.markets.BTC, ...(tranche ? { tranche } : {}) } } }).bufferTranche?.deposits?.map(String);
+    expect(of("devnet", id(9))).toEqual([id(9)]);
+    expect(of("local", id(9))).toEqual([id(9)]);
+    expect(of("devnet")).toEqual([]);
+    expect(of("local")).toBeUndefined();
+    expect(() => of("devnet", "nonsense")).toThrow(/markets\.BTC\.tranche/);
+  });
   it("refuses a stack manifest of another schema, and a malformed key", () => {
     expect(() => addonDeploymentFromManifest({ ...journey, schema: "percolator-lean-stack/2" })).toThrow(/schema/);
     expect(() => addonDeploymentFromManifest({ ...journey, singletons: { ...journey.singletons, launcherCfg: "nope" } })).toThrow(/launcherCfg/);
