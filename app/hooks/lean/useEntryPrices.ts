@@ -89,13 +89,15 @@ const getJson = async (u: string): Promise<unknown> => { const r = await fetch(u
 export function useEntryPrices(connection: Connection | undefined, wallet: string | null, account: EngineAccount | null | undefined): (market: string) => bigint | null {
   const base = indexerUrl();
   const state = useMemo(() => (account?.positions.length ? accountState(account) : null), [account]);
+  // one function for one account: SWR starts its timer again whenever this changes, and calls it without an account too
+  const who = account?.address.toBase58(), next = useCallback((d: unknown) => (who ? nextLook(who, !!d) : 0), [who]);
   // the state is part of the key: after a write there is no answer until a new one is proven. A failed request later on does not take a proven answer away
   const { data: fills } = useSWR(connection && base && wallet && account && state ? ["lean-entry-fills", wallet, account.address.toBase58(), state] : null, () => provenFills(wallet!, account!.address.toBase58(), state!, {
     signatures: () => connection!.getSignaturesForAddress(account!.address, { limit: 10 }, "confirmed"),
     health: () => getJson(`${base}/health`),
     trades: () => getJson(`${base}/lean/trades?${new URLSearchParams({ trader: wallet!, limit: String(FILLS_LIMIT) })}`),
     events: (f) => getJson(`${base}/lean/events?${new URLSearchParams({ ...f, limit: String(EVENTS_LIMIT) })}`),
-  }), { refreshInterval: (d) => (account ? nextLook(account.address.toBase58(), !!d) : 0) /* also called without an account */, dedupingInterval: 4_000, revalidateOnFocus: false, onErrorRetry: (_e, _k, _c, again, o) => { setTimeout(() => void again(o), 15_000); } });
+  }), { refreshInterval: next, dedupingInterval: 4_000, revalidateOnFocus: false, onErrorRetry: (_e, _k, _c, again, o) => { setTimeout(() => void again(o), 15_000); } });
   const prices = useMemo(() => {
     const out = new Map<string, bigint>();
     for (const p of fills ? account?.positions ?? [] : []) {

@@ -85,6 +85,11 @@ describe("useEntryPrices", () => {
     const f = globalThis.fetch; vi.stubGlobal("fetch", async (u: string) => { if (u.includes("actor=")) indexed = 4; return f(u); });
     await open(); expect(shown()).toBe("200"); asked = []; await wait(61_000); expect(asked).toEqual(["chain"]);
   });
+  it("a page that draws itself again every few seconds still asks again", async () => {
+    trade(-1, 150); trade(1, 200); const a = account(), read = await open(a); expect(shown()).toBe("–"); indexed = 3;
+    for (let i = 0; i < 6; i++) { await wait(5_000); read({ ...a }); }
+    expect(shown()).toBe("200");
+  });
   it("a failed transaction is not a change", async () => { trade(5, 1, { InstructionError: [] }); await open(); expect(shown()).toBe("100"); });
   it("without a position nothing is asked; a proven price costs one small read a minute", async () => {
     trade(-1, 150); indexed = 2; await open(); await wait(70_000); expect(asked).toEqual([]);
