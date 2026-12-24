@@ -1,0 +1,41 @@
+/**
+ * A market this page just created, listed at once: the chain list is read every 30 s and its scan every 60 s, so without this the creator would not find their own market.
+ * Display only. The row says "Setting up" with nothing to trade; the first read that has the market replaces it. Kept in memory for five minutes.
+ */
+import type { PublicKey } from "@solana/web3.js";
+import type { MarketItem } from "../views/read";
+
+const KEEP_MS = 5 * 60_000;
+let fresh: { at: number; item: MarketItem }[] = [];
+let snapshot: readonly MarketItem[] = [];
+const listeners = new Set<() => void>();
+
+export interface Launched { market: PublicKey; record: PublicKey; creator: PublicKey; label: string; asset: string | null; initPrice: bigint; margins: { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint } }
+
+export function noteLaunched(a: Launched, now = Date.now()): void {
+  const item: MarketItem = {
+    address: a.market, label: a.label, asset: a.asset, markPrice: a.initPrice, margins: a.margins, creator: a.creator, record: a.record,
+    funding: { kind: "none", rule: "" }, relayCfg: null, limits: null, limitsInput: null, riskCfg: null, position: null, nowSlot: 0n,
+    trading: { stage: "no-risk", lpEquity: 0n, rx: { long: 0n, short: 0n }, lpAuth: null },
+  };
+  fresh = [...fresh.filter((x) => now - x.at < KEEP_MS && !x.item.address.equals(a.market)), { at: now, item }];
+  snapshot = fresh.map((x) => x.item);
+  listeners.forEach((f) => f());
+}
+export const justLaunched = (): readonly MarketItem[] => snapshot;
+export const onLaunched = (f: () => void): (() => void) => {
+  listeners.add(f);
+  return () => void listeners.delete(f);
+};
+
+/** this page's new markets that the read list does not have yet, for their creator only; `closed` = markets the read knows are gone */
+export function missingLaunched(items: readonly MarketItem[], mine: readonly MarketItem[], wallet: PublicKey | null, closed: readonly PublicKey[] = []): MarketItem[] {
+  if (!wallet) return [];
+  return mine.filter((x) => !!x.creator?.equals(wallet) && !items.some((i) => i.address.equals(x.address)) && !closed.some((c) => c.equals(x.address)));
+}
+
+/** the first tab of the Markets page: the markets of that tab, with the ones this wallet launched a moment ago in front, whatever their state, so the creator finds them at once */
+export function withOwnNew(items: readonly MarketItem[], tab: readonly MarketItem[], mine: readonly MarketItem[], wallet: PublicKey | null): MarketItem[] {
+  const own = wallet ? items.filter((i) => mine.some((x) => !!x.creator?.equals(wallet) && x.address.equals(i.address))) : [];
+  return [...own, ...tab.filter((i) => !own.includes(i))];
+}

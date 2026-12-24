@@ -14,6 +14,7 @@ import { depositAccountRefusal, depositRefusal, exitRefusal, reachOf, TOO_SPREAD
 import { EarnClass, slotsToText, type TicketRow, type TrancheCard } from "@/lib/engine/addons/earn/tranche";
 import { CANCEL_LATER, OWN_FIRST, ownFirst } from "@/lib/engine/addons/earn/tranche-flows";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
+import { Fold, useFoldMemory, type FoldMemory } from "./Fold";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -70,7 +71,7 @@ const OVERDUE = {
 
 const NOT_NOTED = "Somebody had this batch paid out. Close batch puts that on record, so that the time after which it can be collected as it is starts to count.";
 
-const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> = ({ card, s, connected }) => {
+const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean; only?: boolean; folds: FoldMemory }> = ({ card, s, connected, only, folds }) => {
   const a = card.entry.address.toBase58(), v = card.view, u = card.user;
   const [cls, setCls] = useState<number>(EarnClass.senior);
   const [dep, setDep] = useState(""), [shares, setShares] = useState("");
@@ -89,21 +90,20 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
   const elsewhere = u ? u.accounts.quote.reduce((x, y) => (y.main ? x : x + y.amount), 0n) : 0n;
   const mine = ownFirst(v, u), reason = v.overdue ? OVERDUE[v.overdue] : v.settled && !v.settled.recorded ? NOT_NOTED : v.closeReason;
   const ready = u?.tickets.filter((t) => canCollect(t) || isShort(t)) ?? [];
+  const own = !!u && (u.tickets.length > 0 || u.seniorShares > 0n || u.juniorShares > 0n);
   return (
-    <section data-testid={`earn-${a}`} data-state="verified" className={box}>
-      <h3 className="text-[15px] font-semibold">Earn vault {short(a)}</h3>
-      <p className="mb-2 text-[12px] text-[var(--text-muted)]">
-        Higher-risk shares take losses first. Lower-risk shares lose value only after the higher-risk shares are used up, and any recovery restores them first. When an update records the vault&apos;s value above its previous recorded best (deposits and withdrawals do not count), lower-risk shares gain {Number(v.cfg.seniorTargetBps) / 100}% of their proportional share of the amount above it and higher-risk shares keep the rest.
-        Withdrawals are set aside when you ask, paid in batches, and can be collected about {slotsToText(v.cfg.withdrawDelay)} after a batch starts.
-        {v.withdrawDelay > 0n ? ` While another batch is open yours has to wait for it: up to about ${slotsToText(v.cfg.withdrawDelay + v.cfg.exitWindow)} more.` : ""}
-        {v.withdrawDelay > 0n ? " You get the lower of the value when you collect and the value when the batch started." : " You get the value at the time you collect, which can be lower than shown."}
-        {" While the vault behind it holds open trades, withdrawals cannot be requested, started or collected here."}
-      </p>
-      <dl className="mb-3 grid grid-cols-2 gap-1 text-[13px]">
-        <dt>Vault value</dt><dd data-testid={`earn-nav-${a}`}>{usd(v.nav)}</dd>
+    <section data-testid={`earn-${a}`} data-state="verified" className="rounded-sm border border-[var(--border)]">
+      <Fold id={a} memory={folds} start={!!(only || own)} summaryClass="grid cursor-pointer list-none grid-cols-2 items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px] hover:bg-[var(--bg-elevated)] sm:grid-cols-[1.4fr_1fr_1fr_auto]" summary={<>
+        <h3 className="text-[14px] font-semibold">Earn vault {short(a)}</h3>
+        <span className="text-right sm:text-left"><span className="mr-2 text-[11px] text-[var(--text-dim)]">Value</span><span data-testid={`earn-nav-${a}`} className="tabular-nums">{usd(v.nav)}</span></span>
+        <span><span className="mr-2 text-[11px] text-[var(--text-dim)]">Yours</span><span className="tabular-nums">{u ? usd(u.seniorValue + u.juniorValue) : "-"}</span></span>
+        <span className="text-right text-[12px] text-[var(--text-secondary)]">{v.deposit.open ? "Deposits open" : "Deposits closed"} <span aria-hidden className="ml-1 inline-block transition-transform group-open:rotate-90">›</span></span>
+      </>}>
+      <div className="border-t border-[var(--border)] p-4">
+      <dl className="mb-3 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-[13px] sm:grid-cols-[auto_1fr_auto_1fr] [&>dt]:text-[var(--text-dim)] [&>dd]:tabular-nums">
         <dt>Lower-risk share price</dt><dd data-testid={`earn-price-senior-${a}`}>{price(v.senior.priceE6)}</dd>
-        <dt>Higher-risk share price</dt><dd data-testid={`earn-price-junior-${a}`}>{price(v.junior.priceE6)}</dd>
         <dt>Your lower-risk shares</dt><dd data-testid={`earn-mine-senior-${a}`}>{u ? `${sh(u.seniorShares)} (${usd(u.seniorValue)})` : "-"}</dd>
+        <dt>Higher-risk share price</dt><dd data-testid={`earn-price-junior-${a}`}>{price(v.junior.priceE6)}</dd>
         <dt>Your higher-risk shares</dt><dd data-testid={`earn-mine-junior-${a}`}>{u ? `${sh(u.juniorShares)} (${usd(u.juniorValue)})` : "-"}</dd>
         <dt>Your USDC</dt><dd data-testid={`earn-mine-usdc-${a}`}>{u ? `${pay(u.quoteBalance)}${elsewhere > 0n ? ` (${pay(elsewhere)} of it in another account of this wallet; you can use it here)` : ""}` : "-"}</dd>
       </dl>
@@ -118,6 +118,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
           <label className="text-[12px]">Deposit (USDC)<input data-testid={`earn-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} onChange={(e) => setDep(e.target.value)} /></label>
           <button data-testid={`earn-deposit-${a}`} className={btn} disabled={!connected || busy || !v.deposit.open || !amount || amount <= 0n || noDeposit !== null} onClick={() => amount && void s.deposit(v, cls, amount)}>Deposit</button>
         </div>
+        <p data-testid={`earn-exit-terms-${a}`} className="text-[12px]">Withdrawals take time{v.cfg.withdrawDelay > 0n ? ` (about ${slotsToText(v.cfg.withdrawDelay)} after a batch starts)` : ""} and are blocked while the vault behind has open trades.</p>
         {!v.deposit.open && <p data-testid={`earn-deposit-reason-${a}`} className="text-[12px]">{v.deposit.reason}</p>}
         {noDeposit && <p data-testid={`earn-deposit-refusal-${a}`} className="text-[12px]">{noDeposit}</p>}
         <div className="flex flex-wrap items-end gap-2">
@@ -176,27 +177,39 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean }> =
       {v.launch.reason && <p data-testid={`earn-launch-reason-${a}`} className="mt-1 text-[12px]">{v.launch.reason}</p>}
       {reason && <p data-testid={`earn-close-reason-${a}`} className="mt-1 text-[12px]">{reason}{v.overdue === "pay" && mine ? ` ${OWN_FIRST}` : ""}</p>}
       {ready.length > 0 && <p data-testid={`earn-ready-${a}`} className="mt-2 text-[12px]">{ready.length} withdrawal(s) ready to collect.</p>}
+      <details data-testid={`earn-rules-${a}`} className="mt-3 text-[12px] text-[var(--text-muted)]">
+        <summary className="cursor-pointer">How gains, losses and withdrawals work</summary>
+        <p className="mt-2 max-w-[75ch]">
+          Higher-risk shares take losses first. Lower-risk shares lose value only after the higher-risk shares are used up, and any recovery restores them first. When an update records the vault&apos;s value above its previous recorded best (deposits and withdrawals do not count), lower-risk shares gain {Number(v.cfg.seniorTargetBps) / 100}% of their proportional share of the amount above it and higher-risk shares keep the rest.
+          Withdrawals are set aside when you ask, paid in batches, and can be collected about {slotsToText(v.cfg.withdrawDelay)} after a batch starts.
+          {v.withdrawDelay > 0n ? ` While another batch is open yours has to wait for it: up to about ${slotsToText(v.cfg.withdrawDelay + v.cfg.exitWindow)} more.` : ""}
+          {v.withdrawDelay > 0n ? " You get the lower of the value when you collect and the value when the batch started." : " You get the value at the time you collect, which can be lower than shown."}
+          {" While the vault behind it holds open trades, withdrawals cannot be requested, started or collected here."}
+        </p>
+      </details>
+      </div>
+      </Fold>
     </section>
   );
 };
 
 /** the list + status line (separate from the hook so tests can feed it data) */
 export const EarnTrancheList: FC<{ data: EarnTrancheData; connected: boolean }> = ({ data, connected }) => {
+  const folds = useFoldMemory();
   if (data.error && !data.cards) return <div data-testid="earn-unavailable" className={`${box} text-[13px]`}>{friendlyRpcError(data.error)} It retries on its own.</div>;
   if (!data.cards) return <div data-testid="earn-loading" className={box}>Loading Earn…</div>;
   return (
     <div data-testid="earn-panel" className="flex flex-col gap-3">
-      <h2 className="text-[16px] font-semibold">Earn</h2>
-      {(data.actionError || data.status) && <div data-testid="earn-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}</div>}
+      {(data.actionError || data.status) && <div data-testid="earn-status" data-kind={data.actionError ? "error" : "ok"} className={`${box} text-[13px]`} role="status">{data.actionError ?? data.status}</div>}
       {data.cards.length === 0 && <p data-testid="earn-empty" className="text-[13px]">No Earn vault has been created on this deployment yet.</p>}
       {/* vaults that work first; the ones that do not match this deployment (nothing can be done with them) are one collapsed line, not a card each */}
-      {data.cards.filter((c) => c.view).map((c) => <Vault key={c.entry.address.toBase58()} card={c} s={data} connected={connected} />)}
+      {data.cards.filter((c) => c.view).map((c, _i, all) => <Vault folds={folds} key={c.entry.address.toBase58()} card={c} s={data} connected={connected} only={all.length === 1} />)}
       {(() => {
         const bad = data.cards.filter((c) => !c.view);
-        const cards = bad.map((c) => <Vault key={c.entry.address.toBase58()} card={c} s={data} connected={connected} />);
+        const cards = bad.map((c) => <Vault folds={folds} key={c.entry.address.toBase58()} card={c} s={data} connected={connected} />);
         return bad.length <= 1 ? cards : (
           <details data-testid="earn-unverified-group" className={box}>
-            <summary className="cursor-pointer text-[13px]">{bad.length} other vaults on chain do not match this deployment: nothing can be done with them here</summary>
+            <summary className="cursor-pointer text-[13px]">{bad.length} other vaults: not from this deployment</summary>
             <div className="mt-3 flex flex-col gap-3">{cards}</div>
           </details>
         );

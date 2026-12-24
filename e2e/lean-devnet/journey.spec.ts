@@ -1,6 +1,6 @@
 /**
  * Lean devnet journey: a FRESH wallet (0 SOL, 0 USDC) walks the public app the way a user does.
- *   home -> markets -> connect -> faucet -> create a market -> enable trading on it -> deposit -> open -> close -> LP / earn deposit and withdraw
+ *   home -> markets -> connect -> faucet -> create a market -> add liquidity and open it -> deposit -> open -> close -> LP / earn deposit and withdraw
  *   -> liquidations visible -> portfolio + history -> leaderboard -> withdraw all.
  * Every page load is checked for console errors and 5xx answers (the free devnet RPC's 429 is counted separately and reported, not failed:
  * Khubair 10 Dec, free devnet RPC accepted). Results: LEAN_E2E_OUT/journey.json (+ screenshots).
@@ -29,7 +29,7 @@ const conn = new Connection(RPC, "confirmed");
 interface StepRec { step: string; ok: boolean; secs: number; note: string; prompts: number }
 const rec = { wallet: me, startedAt: new Date().toISOString(), steps: [] as StepRec[], consoleErrors: [] as { url: string; text: string }[], http5xx: [] as string[], http404: [] as string[], rpc429: 0, rpcCalls: 0, pageErrors: [] as string[], solSpent: 0 };
 const t0 = Date.now();
-const save = () => fs.writeFileSync(path.join(OUT, "journey.json"), JSON.stringify({ ...rec, prompts: signer.txPrompts, signLog: signer.log }, null, 1));
+const save = () => fs.writeFileSync(path.join(OUT, "journey.json"), JSON.stringify({ ...rec, prompts: signer.approvals, txSigned: signer.txPrompts, signLog: signer.log }, null, 1));
 let shotN = 0;
 
 /** a console line that is the free RPC's rate limit (accepted), not an app error */
@@ -39,11 +39,11 @@ async function step(page: Page, name: string, fn: () => Promise<string>): Promis
   const s = Date.now();
   try {
     const note = await fn();
-    rec.steps.push({ step: name, ok: true, secs: Math.round((Date.now() - s) / 1000), note, prompts: signer.txPrompts });
+    rec.steps.push({ step: name, ok: true, secs: Math.round((Date.now() - s) / 1000), note, prompts: signer.approvals });
     console.log(`OK   ${name} (${Math.round((Date.now() - s) / 1000)} s): ${note}`);
   } catch (e) {
     const note = String((e as Error).message ?? e).split("\n")[0].slice(0, 400);
-    rec.steps.push({ step: name, ok: false, secs: Math.round((Date.now() - s) / 1000), note, prompts: signer.txPrompts });
+    rec.steps.push({ step: name, ok: false, secs: Math.round((Date.now() - s) / 1000), note, prompts: signer.approvals });
     console.log(`FAIL ${name}: ${note}`);
     await page.screenshot({ path: path.join(OUT, "shots", `${String(++shotN).padStart(2, "0")}-FAIL-${name.replace(/\W+/g, "-")}.png`), fullPage: true }).catch(() => {});
     save();
@@ -75,7 +75,7 @@ async function waitStatus(page: Page, id: string, okRe: RegExp, ms = 180_000): P
 const RETRYABLE = /network is busy|price too old|retry after the next price update/i;
 async function pressUntil(page: Page, button: string, status: string, okRe: RegExp, ms = 240_000, tries = 5): Promise<string> {
   for (let i = 1; ; i++) {
-    const p0 = signer.txPrompts;
+    const p0 = signer.approvals;
     await expect(page.getByTestId(button)).toBeEnabled({ timeout: 60_000 });
     await page.getByTestId(button).click();
     const end = Date.now() + ms;
@@ -85,7 +85,7 @@ async function pressUntil(page: Page, button: string, status: string, okRe: RegE
       const kind = await page.getByTestId(status).first().getAttribute("data-kind").catch(() => null);
       if (okRe.test(last) && kind !== "error") return last;
       if (kind === "error" && !RETRYABLE.test(last)) throw new Error(`${status}: ${last}`);
-      if (kind === "error" && signer.txPrompts === p0 && i < tries) break; // refused before any prompt: press again
+      if (kind === "error" && signer.approvals === p0 && i < tries) break; // refused before any prompt: press again
       await sleep(2000);
     }
     if (Date.now() >= end || i >= tries) throw new Error(`${status}: no result after ${i} press(es) (last: "${last}")`);
@@ -153,7 +153,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
   });
 
   if (!SKIP_CREATE) {
-    await step(page, "create a market (launcher, 2 prompts)", async () => {
+    await step(page, "create a market (2 approvals)", async () => {
       await go("/create");
       await page.getByTestId("launcher-submit").waitFor({ timeout: 120_000 });
       let feedNote = "";
@@ -176,8 +176,8 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
         const tick = page.getByTestId("launcher-mint-tick");
         if (await tick.count()) await tick.check();
         await page.screenshot({ path: path.join(OUT, "shots", "token-live.png"), fullPage: true });
-      } else await page.getByTestId("launcher-feed").selectOption({ label: "BTC price feed (Pyth)" }).catch(() => {});
-      const p0 = signer.txPrompts;
+      } else await page.getByTestId("launcher-feed-BTC").click();
+      const p0 = signer.approvals;
       await expect(page.getByTestId("launcher-submit")).toBeEnabled({ timeout: 240_000 }); // the launcher reads retry on their own under the free RPC's rate limit
       await page.getByTestId("launcher-submit").click();
       const end = Date.now() + 240_000;
@@ -186,14 +186,22 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
         if (await page.getByTestId("launcher-done").isVisible().catch(() => false)) { done = await text(page, "launcher-done"); break; }
         const er = await text(page, "launcher-error");
         if (er && !/network is busy/i.test(er)) throw new Error(`launcher: ${er}`);
-        if (er) { await sleep(5000); if (await page.getByTestId("launcher-submit").isEnabled().catch(() => false)) await page.getByTestId("launcher-submit").click(); }
+        if (er) { await sleep(5000); const b = page.getByTestId((await page.getByTestId("launcher-resume").count()) ? "launcher-resume" : "launcher-submit"); if (await b.isEnabled().catch(() => false)) await b.click(); }
         await sleep(2000);
       }
-      const m = done.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
-      if (!m) throw new Error(`no launched market (last: "${done || (await text(page, "launcher-progress"))}")`);
-      created = m[0];
+      created = (await page.getByTestId("launcher-done").getAttribute("data-market").catch(() => null)) ?? "";
+      if (!created) throw new Error(`no launched market (last: "${done}")`);
+      const used = signer.approvals - p0;
+      expect(used, "wallet approvals for one launch").toBeLessThanOrEqual(2);
+      // it is in the Markets list at once, without a reload
+      const t1 = Date.now();
+      await page.locator('a[href="/markets"]:visible').first().click();
+      await page.locator(`[data-testid="lean-market-row"][data-market="${created}"]`).waitFor({ timeout: 60_000 });
+      const listed = Date.now() - t1;
+      await page.screenshot({ path: path.join(OUT, "shots", "launched-in-list.png") });
+      expect(listed, "ms until the new market is in the Markets list").toBeLessThan(5_000);
       if (TOKEN) tradeMarket = created;
-      return `created ${created} with ${signer.txPrompts - p0} prompts${feedNote}`;
+      return `created ${created} with ${used} approvals${feedNote}; in the Markets list ${(listed / 1000).toFixed(1)} s after opening it`;
     });
 
     await step(page, "enable trading on the new market (2 prompts) - or its pause line while the app cannot withdraw liquidity", async () => {
@@ -207,14 +215,14 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
       }
       await page.getByTestId(`enable-submit-${id}`).waitFor({ timeout: 180_000 });
       await page.getByTestId(`enable-lp-${id}`).fill("1000");
-      const p0 = signer.txPrompts;
+      const p0 = signer.approvals;
       for (let attempt = 0; attempt < 4; attempt++) {
         await expect(page.getByTestId(`enable-submit-${id}`)).toBeEnabled({ timeout: 90_000 });
         await page.getByTestId(`enable-submit-${id}`).click();
         try { await waitStatus(page, "lean-trade-status", /enable trading: done/, 300_000); } catch (e) { console.log(`enable attempt ${attempt + 1}: ${(e as Error).message}`); await sleep(5000); continue; }
         await expect(page.locator('[data-testid="market-status"]').first()).toHaveAttribute("data-group", "live", { timeout: 120_000 });
         if (TRADE_CREATED) tradeMarket = created; // the new market is live: the next steps trade on it
-        return `trading on after ${signer.txPrompts - p0} prompts (${attempt + 1} press(es)); next trades run on ${tradeMarket}${tradeMarket === created ? " (the market created in this run)" : ""}`;
+        return `trading on after ${signer.approvals - p0} prompts (${attempt + 1} press(es)); next trades run on ${tradeMarket}${tradeMarket === created ? " (the market created in this run)" : ""}`;
       }
       throw new Error(`still not trading: ${await text(page, `enable-state-${id}`)} / ${await text(page, "lean-trade-status")}`);
     });
@@ -251,6 +259,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     const sec = page.locator('section[data-testid^="bt-"][data-state="verified"]').first();
     await sec.waitFor({ timeout: 300_000 }); // buffer reads retry every 10 s while the free RPC rate-limits them
     const a = ((await sec.getAttribute("data-testid")) ?? "").replace(/^bt-/, "");
+    if (!(await page.getByTestId(`bt-deposit-amount-${a}`).isVisible())) await sec.locator("summary").first().click(); // several buffers: each is a closed row
     await page.getByTestId(`bt-deposit-amount-${a}`).fill("20");
     await pressUntil(page, `bt-deposit-${a}`, "bt-status", /deposit: done/);
     const rec0 = page.locator(`[data-testid="bt-receipts-${a}"] li[data-testid^="bt-receipt-"]`).first();
@@ -282,7 +291,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
       const lp0 = await cap(0);
       if (lp0 < 1_000_000_000n) throw new Error(`LP capital shown ${lp0} < the 1000 USDC that was added`);
       if ((await page.getByTestId(`lpw-lock-0-${id}`).getAttribute("data-locked")) !== "0") throw new Error("shown as locked on a market nobody traded on");
-      const p0 = signer.txPrompts;
+      const p0 = signer.approvals;
       await page.getByTestId(`lpw-amount-0-${id}`).fill("100");
       await page.getByTestId(`lpw-submit-0-${id}`).click();
       await expect(result).toHaveAttribute("data-kind", "sent", { timeout: 240_000 });
@@ -317,7 +326,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
         await dismiss();
         rx += ` rx${src}: ${before} -> ${stays}`;
       }
-      return `LP ${lp0} -> 100 USDC out, then ${lp0 - 100_000_000n} out, now 0; ${signer.txPrompts - p0} wallet prompt(s);${rx}`;
+      return `LP ${lp0} -> 100 USDC out, then ${lp0 - 100_000_000n} out, now 0; ${signer.approvals - p0} wallet prompt(s);${rx}`;
     });
   }
 
@@ -358,7 +367,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
 
   rec.solSpent = 0.06 - (await solBalance().catch(() => 0.06));
   save();
-  console.log(`prompts ${signer.txPrompts}; console errors ${rec.consoleErrors.length}; 5xx ${rec.http5xx.length}; rpc 429 ${rec.rpc429} of ${rec.rpcCalls}; page errors ${rec.pageErrors.length}`);
+  console.log(`prompts ${signer.approvals}; console errors ${rec.consoleErrors.length}; 5xx ${rec.http5xx.length}; rpc 429 ${rec.rpc429} of ${rec.rpcCalls}; page errors ${rec.pageErrors.length}`);
   expect.soft(rec.http5xx, "5xx answers").toEqual([]);
   expect.soft(rec.pageErrors, "uncaught page errors").toEqual([]);
   expect.soft(rec.consoleErrors, "console errors (429 excluded)").toEqual([]);

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-/** ui-polish-1223: on a phone the order ticket is the first block of /trade (it used to come after market info, positions, trades and liquidations); from lg it stays the right-hand column. */
+/** /trade in the trading layout (ui-relaunch-1224): on a phone the chart, then the ticket, then the dock (positions, trades, info); from lg the ticket is the right-hand column. */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
@@ -33,15 +33,20 @@ vi.mock("@/components/lean/app/shared", async (orig) => {
   return { ...real, HistoryTable: Stub("stub-history"), LiquidationsTable: Stub("stub-liq"), PositionsTable: Stub("stub-positions"), AccountPanel: Stub("stub-account") };
 });
 
+vi.mock("@/components/lean/app/trade/LeanChart", () => ({ LeanChart: () => <div data-testid="stub-chart" /> }));
+
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 afterEach(cleanup);
 
 describe("/trade layout order", () => {
-  it("the ticket column is first on a phone (order-first) and reset from lg (lg:order-none)", () => {
+  it("a phone gets the chart, then the ticket, then the dock; from lg the ticket is the right-hand column", () => {
     render(<LeanTrade market={addr.toBase58()} />);
     const side = screen.getByTestId("lean-trade-side");
-    expect(side.className).toContain("order-first");
-    expect(side.className).toContain("lg:order-none");
+    const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(screen.getByTestId("stub-chart"), side)).toBe(true);
+    expect(before(side, screen.getByTestId("lean-dock"))).toBe(true); // never behind the market's history
+    expect(side.className).not.toMatch(/(^|\s)order-/);
+    expect(side.className).toContain("lg:col-start-2");
     expect(side.querySelector('[data-testid="lean-ticket"]')).not.toBeNull();
     expect(screen.getByTestId("lean-market-info")).toBeTruthy();
   });

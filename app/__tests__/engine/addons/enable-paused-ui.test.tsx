@@ -57,12 +57,12 @@ describe("adding liquidity is paused until the app can withdraw it", () => {
 });
 
 describe("trade block reason while paused", () => {
-  it("says enabling is paused for every unfinished stage; the old per-step reasons return when the flag is off; ready is never blocked", async () => {
+  it("says opening is paused for every unfinished stage; with the flag off it says the market is not open yet; ready is never blocked", async () => {
     const { tradeBlockReason } = await import("@/lib/engine/addons/views/enable");
     const t = tradingStateOf({ cfg: null, lpEquity: 0n, rx: null });
-    expect(tradeBlockReason(t, true)).toMatch(/enabling is paused for now/);
-    expect(tradeBlockReason(t)).toMatch(/still has to set up the risk controller and add liquidity/);
-    const ready = tradingStateOf({ cfg: { rxLong: Keypair.generate().publicKey, rxShort: Keypair.generate().publicKey, lpAuth: creator }, lpEquity: 1n, rx: { long: 1n, short: 1n } });
+    expect(tradeBlockReason(t, true)).toMatch(/opening new markets is paused for now/);
+    expect(tradeBlockReason(t)).toMatch(/not open for trading yet/);
+    const ready = tradingStateOf({ cfg: { rxLong: Keypair.generate().publicKey, rxShort: Keypair.generate().publicKey, lpAuth: creator }, lpEquity: 1_000_000n, rx: { long: 1_000_000n, short: 1_000_000n } });
     expect(tradeBlockReason(ready, true)).toBeNull();
   });
 });

@@ -38,11 +38,11 @@ const data = (items: MarketItem[], extra: Record<string, unknown> = {}) => ({ it
 describe("Enable trading in the Market limits panel", () => {
   it("not set up: the state line, Buy and Sell off with the reason, Close position off, no wallet needed to read it", () => {
     render(<MarketLimitsList connected={false} wallet={null} data={data([item("no-risk")])} />);
-    expect(screen.getByTestId(`enable-state-${id}`).textContent).toBe("Trading: not set up");
+    expect(screen.getByTestId(`enable-state-${id}`).textContent).toBe("Not open yet");
     expect(screen.getByTestId(`enable-${id}`).getAttribute("data-stage")).toBe("no-risk");
     expect(screen.getByTestId(`trade-buy-${id}`)).toBeDisabled();
     expect(screen.getByTestId(`trade-sell-${id}`)).toBeDisabled();
-    expect(screen.getByTestId(`trade-blocked-${id}`).textContent).toMatch(/Trading is not enabled on this market yet/);
+    expect(screen.getByTestId(`trade-blocked-${id}`).textContent).toMatch(/This market is not open for trading yet/);
     cleanup();
   });
   it.each(["no-risk", "no-receivers", "no-liquidity"] as const)("stage %s: Buy / Sell stay off even with a wallet connected", (s) => {
@@ -54,7 +54,7 @@ describe("Enable trading in the Market limits panel", () => {
   });
   it("ready: LP provided shown, Buy / Sell on, no blocked line, no form", () => {
     render(<MarketLimitsList connected wallet={creator} data={data([item("ready")])} />);
-    expect(screen.getByTestId(`enable-state-${id}`).textContent).toBe("Trading: on. Liquidity provided: 1000 USDC");
+    expect(screen.getByTestId(`enable-state-${id}`).textContent).toBe("Open. Liquidity 1000 USDC");
     expect(screen.getByTestId(`trade-buy-${id}`)).toBeEnabled();
     expect(screen.queryByTestId(`trade-blocked-${id}`)).toBeNull();
     expect(screen.queryByTestId(`enable-submit-${id}`)).toBeNull();
@@ -68,7 +68,7 @@ describe("Enable trading in the Market limits panel", () => {
   });
   it("another wallet sees who can enable it, and no form", () => {
     render(<MarketLimitsList connected wallet={other} data={data([item("no-risk")])} />);
-    expect(screen.getByTestId(`enable-creator-only-${id}`).textContent).toMatch(/only the creator/i);
+    expect(screen.getByTestId(`enable-creator-only-${id}`).textContent).toMatch(/its creator can open it/i);
     expect(screen.queryByTestId(`enable-submit-${id}`)).toBeNull();
     cleanup();
   });
@@ -80,9 +80,12 @@ describe("Enable trading in the Market limits panel", () => {
     expect((screen.getByTestId(`enable-spread-${id}`) as HTMLInputElement).value).toBe("0.2");
     expect((screen.getByTestId(`enable-lev-${id}`) as HTMLInputElement).value).toBe("10");
     const text = screen.getByTestId(`enable-form-${id}`).textContent!;
-    expect(text).toContain("your wallet"); // risk, LP withdrawal and report authorities
+    expect(text).toContain("with the wallet that adds it"); // who can take the liquidity back
     expect(text).toContain("close your whole position"); // PROD-022 exit-window text
-    expect(text).toMatch(/2 wallet approvals/);
+    expect(screen.getByTestId(`enable-cost-${id}`).textContent).toMatch(/10 USDC/); // on the page, not only in a tooltip
+    const lock = screen.getByTestId(`enable-lock-${id}`);
+    expect(lock.textContent).toMatch(/cannot take liquidity out while anyone has an open position/); expect(lock.closest("details")).toBeNull(); // in view next to the button
+    expect(screen.getByTestId(`enable-submit-${id}`).title).toContain("10 USDC for the market's settlement accounts"); // what it takes on top of the liquidity
     // what can be taken out, said BEFORE the deposit: the lock (any position, however small, no time limit, records of finished ones) and what always stays, from the market's minMm
     expect(text).toMatch(/anyone holds an open position on the market, however small, all of it is held back, with no time limit/);
     expect(text).toMatch(/Records left behind by finished positions hold it too until someone clears them/);
@@ -113,7 +116,7 @@ describe("Enable trading in the Market limits panel", () => {
     cleanup();
     render(<MarketLimitsList connected wallet={creator} data={data([item("no-liquidity")], { busy: "enable trading" })} />);
     expect(screen.getByTestId(`enable-submit-${id}`)).toBeDisabled();
-    expect(screen.getByTestId(`enable-submit-${id}`).textContent).toBe("Continue enabling trading");
+    expect(screen.getByTestId(`enable-submit-${id}`).textContent).toBe("Finish opening");
     cleanup();
   });
 });

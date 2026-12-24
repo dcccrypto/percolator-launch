@@ -122,20 +122,15 @@ export function tradingStateOf(a: { cfg: Pick<RiskCfg, "rxLong" | "rxShort" | "l
 /** why Buy / Sell are off (null = on). `undefined` = a market that has no setup of ours to wait for (base deployment markets). */
 export function tradeBlockReason(t: TradingState | null | undefined, paused: boolean = LP_DEPOSIT_PAUSED): string | null {
   if (!t) return null;
-  if (t.stage !== "ready" && paused) return "Trading is not enabled on this market yet, and enabling is paused for now (the app cannot take liquidity back out yet).";
-  switch (t.stage) {
-    case "no-risk": return "Trading is not enabled on this market yet: its creator still has to set up the risk controller and add liquidity.";
-    case "no-receivers": return "Trading is not enabled on this market yet: the risk controller exists but its settlement accounts are not set up (step 2 of 2).";
-    case "no-liquidity": return "Trading is not enabled on this market yet: it has no liquidity, so there is nobody to trade against (step 2 of 2).";
-    case "ready": return null;
-  }
+  if (t.stage === "ready") return null;
+  return paused ? "This market is not open yet, and opening new markets is paused for now." : "This market is not open for trading yet.";
 }
 export const stageLine = (t: TradingState): string => {
   switch (t.stage) {
-    case "no-risk": return "Trading: not set up";
-    case "no-receivers": return "Trading: risk controller set up, settlement accounts pending";
-    case "no-liquidity": return "Trading: set up, no liquidity yet";
-    case "ready": return `Trading: on. Liquidity provided: ${usdc(t.lpEquity)}`;
+    case "no-risk": return "Not open yet";
+    case "no-receivers": return "Not open yet: liquidity still to add";
+    case "no-liquidity": return "Not open yet: liquidity still to add";
+    case "ready": return `Open. Liquidity ${usdc(t.lpEquity)}`;
   }
 };
 
@@ -294,7 +289,7 @@ export async function enableTradingFlow(
     // The step is ALREADY sent here: a read that fails (a rate-limited public RPC answers 429) is a late answer, not an error to show. It is tried again; only if no read ever shows the step
     // does the press end with the message below (measured on the hosted devnet: both sends landed and the market was live, yet the page showed "network is busy").
     do { try { st = await read(d.ctx, a.market, a.creator); if (settled(st)) break; } catch { /* try again */ } await sleep(500); } while (++tries < ENABLE_WAIT_TRIES);
-    if (!settled(st)) throw new Error("The step was sent but the network has not shown it yet. Press Enable trading again in a moment: it continues where it stopped.");
+    if (!settled(st)) throw new Error("The step was sent but the network has not shown it yet. Press Finish opening again in a moment: it continues where it stopped.");
   }
   return { signatures, state: st };
 }

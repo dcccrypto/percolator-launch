@@ -151,6 +151,8 @@ describe("Earn panel", () => {
     expect(screen.getByTestId(`earn-mine-junior-${a}`)).toHaveTextContent("0.7 ($0.7)");
     expect(screen.getByTestId(`earn-nav-${a}`)).toHaveTextContent("$2");
     fireEvent.change(screen.getByTestId(`earn-class-${a}`), { target: { value: String(EarnClass.junior) } });
+    const terms = screen.getByTestId(`earn-exit-terms-${a}`); // beside the deposit button, not only in the folded rules
+    expect(terms.textContent).toMatch(/blocked while the vault behind has open trades/); expect(terms.parentElement).toBe(screen.getByTestId(`earn-deposit-${a}`).parentElement!.parentElement);
     fireEvent.change(screen.getByTestId(`earn-deposit-amount-${a}`), { target: { value: "2.5" } });
     fireEvent.click(screen.getByTestId(`earn-deposit-${a}`));
     expect(d.deposit).toHaveBeenCalledWith(expect.objectContaining({ address: w.cfg }), EarnClass.junior, 2_500_000n);

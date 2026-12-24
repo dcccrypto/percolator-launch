@@ -13,6 +13,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { slotsToText } from "@percolator/lean";
 import { bt, isUnreadCard, refusalText, type BtCard, type ReceiptRow } from "@/lib/engine/addons/btranche/tranche";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
+import { Fold, useFoldMemory, type FoldMemory } from "./Fold";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -23,7 +24,7 @@ const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 type Draft = { dep: string; shares: string };
 type Drafts = { get: (a: string) => Draft; set: (a: string, d: Partial<Draft>) => void };
 
-const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; drafts: Drafts }> = ({ card, s, connected, drafts }) => {
+const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; drafts: Drafts; only?: boolean; folds: FoldMemory }> = ({ card, s, connected, drafts, only, folds }) => {
   const a = card.address.toBase58(), v = card.view, q = card.quote;
   const { dep, shares } = drafts.get(a), setDep = (dep: string) => drafts.set(a, { dep }), setShares = (shares: string) => drafts.set(a, { shares });
   if (!v || !q) {
@@ -45,11 +46,12 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; draf
   const U = (n: bigint) => `${bt.fmtUnits(n, v.decimals)} USDC`;
   const want = parseUnits(shares, 0);
   return (
-    <section data-testid={`bt-${a}`} data-state="verified" className={box}>
-      <h3 className="text-[15px] font-semibold">Buffer {short(a)}</h3>
-      <p className="mb-2 text-[12px] text-[var(--text-muted)]">
-        Your deposit joins this market&apos;s loss buffer. When Core charges a loss to the buffer, the creator&apos;s share is used first, then yours. That is the order only: you can still lose money. Read the terms below before you deposit.
-      </p>
+    <section data-testid={`bt-${a}`} data-state="verified" className="rounded-sm border border-[var(--border)]">
+      <Fold id={a} memory={folds} start={!!(card.receipts.length > 0 || only)} summaryClass="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-[13px] hover:bg-[var(--bg-elevated)]" summary={<>
+        <h3 className="text-[14px] font-semibold">Buffer {short(a)}</h3>
+        <span className="text-[12px] text-[var(--text-secondary)]">{q.depositsBlocked ? "Deposits closed" : first ? "Waiting for its creator" : "Deposits open"} <span aria-hidden className="ml-1 inline-block transition-transform group-open:rotate-90">›</span></span>
+      </>}>
+      <div className="border-t border-[var(--border)] p-4">
       <h4 className="text-[13px] font-semibold">Terms of this buffer</h4>
       <ul data-testid={`bt-disclosure-${a}`} tabIndex={0} aria-label="Terms of this buffer" className="mb-3 max-h-56 list-disc overflow-y-auto rounded-sm border border-[var(--border)] py-2 pl-7 pr-3 text-[12px]">
         {q.disclosure.map((line, i) => <li key={i} data-testid={`bt-disclosure-line-${a}-${i}`}>{line}</li>)}
@@ -74,6 +76,8 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; draf
           <input data-testid={`bt-exit-shares-${a}`} className={input} inputMode="numeric" placeholder="Number of shares" value={shares} onChange={(e) => setShares(e.target.value)} />
         </label>
       )}
+      </div>
+      </Fold>
     </section>
   );
 };
@@ -97,6 +101,7 @@ const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connect
 
 /** the list + status line (separate from the hook so tests can feed it data) */
 export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean }> = ({ data, connected }) => {
+  const folds = useFoldMemory();
   const [showOthers, setShowOthers] = useState(false);
   // The typed amounts live here, not in the card: a card whose re-read fails on a busy RPC leaves the list for a moment and comes back,
   // and what the user had typed must survive that (it used to come back empty, with the button off).
@@ -112,17 +117,16 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
   const verified = data.cards.filter((c) => c.view && c.quote), pending = data.cards.filter(unread), other = data.cards.filter((c) => !(c.view && c.quote) && !unread(c)); // "Not verified": other deployments, hidden behind one toggle
   return (
     <div data-testid="bt-panel" className="flex flex-col gap-3">
-      <h2 className="text-[16px] font-semibold">Buffer deposits</h2>
-      {(data.actionError || data.status) && <div data-testid="bt-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}</div>}
+      {(data.actionError || data.status) && <div data-testid="bt-status" data-kind={data.actionError ? "error" : "ok"} className={`${box} text-[13px]`} role="status">{data.actionError ?? data.status}</div>}
       {data.cards.length === 0 && <p data-testid="bt-empty" className="text-[13px]">No buffer has been created on this deployment yet.</p>}
-      {verified.map((c) => <Tranche key={c.address.toBase58()} card={c} s={data} connected={connected} drafts={drafts} />)}
+      {verified.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} drafts={drafts} only={verified.length === 1} />)}
       {pending.length > 0 && <p data-testid="bt-unread" className="text-[12px] text-[var(--text-muted)]">{pending.length} {pending.length === 1 ? "buffer" : "buffers"} could not be read just now (the network is busy). {pending.length === 1 ? "It loads" : "They load"} again on their own.</p>}
       {other.length > 0 && (
         <div data-testid="bt-others">
           <button data-testid="bt-others-toggle" aria-expanded={showOthers} className={btn} onClick={() => setShowOthers((v) => !v)}>
             {showOthers ? "Hide" : "Show"} {other.length} {other.length === 1 ? "buffer" : "buffers"} of other deployments
           </button>
-          {showOthers && <div className="mt-3 flex flex-col gap-3">{other.map((c) => <Tranche key={c.address.toBase58()} card={c} s={data} connected={connected} drafts={drafts} />)}</div>}
+          {showOthers && <div className="mt-3 flex flex-col gap-3">{other.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} drafts={drafts} />)}</div>}
         </div>
       )}
     </div>

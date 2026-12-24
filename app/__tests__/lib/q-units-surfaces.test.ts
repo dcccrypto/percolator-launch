@@ -42,7 +42,7 @@ describe("rowVolumeUsd", () => {
 /** Static guards: each surface must not reintroduce a decimals-based Q conversion. */
 describe("Q-unit conversions are not decimals-based", () => {
   it("markets list page: OI/volume/sort use qToUsd, no tokenDivisor", () => {
-    const s = src("app/markets/page.tsx");
+    const s = src("app/markets/RustPage.tsx");
     expect(s).not.toMatch(/tokenDivisor/);
     expect(s).not.toMatch(/Number\(getOI\(m\)\) \/ 10 \*\* mintDecimals/);
     expect(s).toMatch(/qToUsd\(Number\(oiTokensRaw\)/);
@@ -67,7 +67,7 @@ describe("Q-unit conversions are not decimals-based", () => {
     expect(pp).toMatch(/Number\(absPosition\) \/ Q_SCALE/);
     expect(pp).not.toMatch(/Number\(absPosition\) \/ \(?10 \*\* decimals/);
     expect(src("components/trade/SystemCapitalCard.tsx")).toMatch(/engine \? divisor : Q_SCALE/);
-    expect(src("app/my-markets/page.tsx")).toMatch(/totalShortOiQ\) \/ Q_SCALE/);
+    expect(src("app/my-markets/RustPage.tsx")).toMatch(/totalShortOiQ\) \/ Q_SCALE/);
     expect(src("components/my-markets/CreatorMarketRow.tsx")).toMatch(/isV17 \? Q_SCALE/);
   });
   it("/api/stats fallback paths use qToUsd / Q_SCALE, not row decimals", () => {
@@ -82,7 +82,7 @@ describe("/markets volume sort is USD-normalised", () => {
   // Raw volume_24h is base-token Q: COLLECT's 85.4B Q (~$1,657) would outrank SOL's
   // 3.4M Q (~$398) by 25,000x on raw Q, and a sub-cent memecoin always tops the list.
   it("sorts on rowVolumeUsd (with the sentinel guard), falling back to USD OI", () => {
-    const page = src("app/markets/page.tsx");
+    const page = src("app/markets/RustPage.tsx");
     const sortBlock = page.slice(page.indexOf("const volumeUsdSortKey"), page.indexOf('case "oi"'));
     expect(sortBlock).toMatch(/isSupabaseSentinel\(m\.supabase\?\.volume_24h\)/);
     expect(sortBlock).toMatch(/rowVolumeUsd\(m\.supabase/);

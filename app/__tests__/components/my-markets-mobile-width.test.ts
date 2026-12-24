@@ -19,7 +19,7 @@ describe("/my-markets fits a phone", () => {
   });
 
   it("stat cells can shrink in the two-column phone grid", () => {
-    const page = read("app/my-markets/page.tsx");
+    const page = read("app/my-markets/RustPage.tsx");
     expect(page).toContain('<div key={stat.label} className="min-w-0 bg-[var(--panel-bg)] p-5');
     expect(page).toContain('className="text-base font-bold tabular-nums text-[var(--text)] sm:text-xl"');
   });

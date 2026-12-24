@@ -13,15 +13,13 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { EarnTranchePanel } from "@/components/lean/addons/EarnTranchePanel";
 import { BufferTranchePanel } from "@/components/lean/addons/BufferTranchePanel";
 import { LP_DEPOSIT_PAUSED, LP_DEPOSIT_PAUSED_LINE } from "@/lib/engine/addons/views/enable";
-import { reviewFor } from "@/lib/engine/addons/review-status";
+import { reviewFor, STATE_TEXT } from "@/lib/engine/addons/review-status";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { useOrderedMarkets } from "../shared";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 import { ActionStatus, ConnectPrompt, DeploymentGate, Notice, PageShell, Panel, Stat, StatGrid, inputCls, price, shortKey, usd } from "../ui";
 import { vaultDepositBlocked, VAULT_DEPOSIT_QUEUED } from "@/lib/engine/core-rules";
-
-const STATE_TEXT = { "not-passed": "security review not passed", "passed-with-notes": "reviewed, fixes pending recheck", "beta-accepted": "reviewed, not a plain pass, accepted for the beta", passed: "security review passed", "no-custom-program": "no program of ours" } as const;
 
 /** the review line of one add-on (same text as the old add-ons page) */
 export const ReviewLine: FC<{ addon: string }> = ({ addon }) => {
@@ -33,11 +31,14 @@ const Risk: FC<{ testid: string; children: ReactNode }> = ({ testid, children })
   <p data-testid={testid} className="text-[12px] text-[var(--text-secondary)]">{children}</p>
 );
 
-const Section: FC<{ id: string; title: string; addon?: string; risk: ReactNode; children: ReactNode }> = ({ id, title, addon, risk, children }) => (
+/** one short risk line in view; the full wording and the review status one click away */
+const Section: FC<{ id: string; title: string; addon?: string; short: string; risk: ReactNode; children: ReactNode }> = ({ id, title, addon, short, risk, children }) => (
   <Panel testid={`lean-earn-${id}`} title={title}>
     <div className="flex flex-col gap-3">
-      {addon ? <ReviewLine addon={addon} /> : null}
-      <div className="rounded-sm border border-[var(--border)] px-3 py-2">{risk}</div>
+      <details className="text-[12px] text-[var(--text-secondary)]">
+        <summary className="cursor-pointer">{short}</summary>
+        <div className="mt-2 flex max-w-[75ch] flex-col gap-2 border-l border-[var(--border)] pl-3">{risk}{addon ? <ReviewLine addon={addon} /> : null}</div>
+      </details>
       {children}
     </div>
   </Panel>
@@ -58,7 +59,7 @@ const LpVault: FC = () => {
   const depositBlocked = vaultDepositBlocked(r?.pendingWithdrawShares);
   if (!v) return null;
   return (
-    <Section id="vault" title="Liquidity vault" risk={<>
+    <Section id="vault" title="Liquidity vault" short={`Backs trades. Its value falls when traders win. Withdrawals take about ${waitText(v.withdrawDelaySlots)}.`} risk={<>
       <Risk testid="lean-earn-vault-risk">The liquidity vault backs trades on this deployment, so its value can go down when traders win. Withdrawals are queued first and can be completed after about {waitText(v.withdrawDelaySlots)}. You can lose money.</Risk>
     </>}>
       <StatGrid>
@@ -97,10 +98,10 @@ export default function LeanEarn() {
 
   return (
     <PageShell testid="lean-earn-page" eyebrow="EARN" title="Earn"
-      subtitle="Put test USDC where it backs trades, and earn fees and spread for the risk. Your money can go down.">
+      subtitle="Back trades with test USDC and earn for the risk.">
       <Notice testid="lean-earn-notice">
-        Reviewed by us, not by an outside auditor. Accepted for the beta, not a formal pass. Nothing here is on mainnet.{" "}
-        <Link href="/earn/risk" data-testid="lean-earn-risk-link" className="underline">Read the risk disclosures</Link>
+        You can lose what you put in. Reviewed by us, not by an outside auditor.{" "}
+        <Link href="/earn/risk" data-testid="lean-earn-risk-link" className="underline">Risk disclosures</Link>
       </Notice>
       {raw ? (
         <Panel testid="lean-earn-market" title="Market">
@@ -120,14 +121,14 @@ export default function LeanEarn() {
         {!app.addons.loaded && !app.addons.error ? <div data-testid="lean-earn-loading" className="h-32 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" /> : null}
 
         {ctx && caps?.earnTranches ? (
-          <Section id="tranches" title="Earn vault" addon="earn" risk={<Risk testid="lean-earn-classes-risk">
+          <Section id="tranches" title="Earn vault" addon="earn" short="Higher-risk shares take losses first. Both can lose money." risk={<Risk testid="lean-earn-classes-risk">
             Lower-risk shares lose value only after the higher-risk shares are used up. They can still lose. Higher-risk shares take losses first and get what is left.
             Withdrawals are set aside when you ask, paid in batches, and can be collected after a batch delay. What you get is worked out when you collect and can be less than the amount shown.
           </Risk>}><EarnTranchePanel ctx={ctx} /></Section>
         ) : null}
 
         {ctx && caps?.bufferTranche ? (
-          <Section id="buffer" title="Buffer deposits" addon="bufferTranche" risk={<Risk testid="lean-earn-buffer-risk">
+          <Section id="buffer" title="Buffer deposits" addon="bufferTranche" short="Covers a market's losses after its creator's share. You can lose money." risk={<Risk testid="lean-earn-buffer-risk">
             Your deposit joins this market&apos;s loss buffer. When Core charges a loss to the buffer, the creator&apos;s share is used first, then yours. That is the order only: you can still lose money, including to token-issuer actions.
             To exit, request an exit, wait the delay, then complete it within the window or start again. You stay exposed to charged losses while you wait, and you get the lower of your current value and the value your shares had when the batch was set up.
             Others may stake in the same pool and leave at any time; their stake is not counted as protection for you. The creator&apos;s share stays in while stakers are in and a position is open.
@@ -136,11 +137,11 @@ export default function LeanEarn() {
 
         <LpVault />
 
-        <Section id="liquidity" title="Market liquidity" addon="limits" risk={<Risk testid="lean-earn-liquidity-risk">
+        <Section id="liquidity" title="Market liquidity" addon="limits" short="Earns the spread. Loses when traders win." risk={<Risk testid="lean-earn-liquidity-risk">
           Liquidity can lose money when traders win. You earn the spread; the trade fee goes to the market&apos;s fee account.
         </Risk>}>
           <p data-testid="lean-earn-liquidity-line" className="text-[13px] text-[var(--text-secondary)]">
-            A market&apos;s liquidity is added by its creator when they enable trading. It is locked while anyone holds an open position there, and a stress limit can keep part of it in even after that. {LP_DEPOSIT_PAUSED ? <span data-testid="lean-earn-liquidity-paused">{LP_DEPOSIT_PAUSED_LINE}</span> : null}{" "}
+            Added by a market&apos;s creator at launch. It is locked while anyone holds an open position there, and a stress limit can keep part of it in even after that. {LP_DEPOSIT_PAUSED ? <span data-testid="lean-earn-liquidity-paused">{LP_DEPOSIT_PAUSED_LINE}</span> : null}{" "}
             <Link href="/my-markets" data-testid="lean-earn-my-markets" className="underline">Go to My markets</Link>
           </p>
         </Section>

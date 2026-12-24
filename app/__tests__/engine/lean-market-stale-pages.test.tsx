@@ -109,7 +109,7 @@ describe("pages", () => {
     expect(screen.getByTestId("lean-paused").textContent).toContain("No live price");
     expect(screen.queryByTestId("lean-halted")).toBeNull();
     expect(screen.queryByTestId("lean-stale")).toBeNull();
-    const opts = Array.from(screen.getByTestId("lean-market-select").querySelectorAll("option")).map((o) => o.getAttribute("value"));
+    const opts = Array.from(screen.getByTestId("lean-market-select").querySelectorAll("[data-testid=lean-market-option]")).map((o) => o.getAttribute("data-value"));
     expect(new Set(opts)).toEqual(new Set([K(1).toBase58(), K(2).toBase58()]));
   });
   it("/trade picker also keeps a paused market the wallet holds a position in and a setting-up market the wallet created", () => {
@@ -119,7 +119,7 @@ describe("pages", () => {
     const theirs = { ...mk(5, FRESH, unset), creator: Keypair.generate().publicKey };
     state.items = [mk(1, STALE), mk(2, FRESH), mine, held, theirs];
     render(<LeanTrade market={K(2).toBase58()} />);
-    const opts = Array.from(screen.getByTestId("lean-market-select").querySelectorAll("option")).map((o) => o.getAttribute("value"));
+    const opts = Array.from(screen.getByTestId("lean-market-select").querySelectorAll("[data-testid=lean-market-option]")).map((o) => o.getAttribute("data-value"));
     expect(new Set(opts)).toEqual(new Set([K(2).toBase58(), K(3).toBase58(), K(4).toBase58()]));
   });
   it("a paused market the wallet holds a position in stays under Trading on /markets and on home", () => {
@@ -136,7 +136,7 @@ describe("pages", () => {
     state.items = [mk(1, STALE), mk(2, FRESH)];
     render(<LeanTrade />);
     expect(screen.queryByTestId("lean-paused")).toBeNull();
-    expect((screen.getByTestId("lean-market-select") as HTMLSelectElement).value).toBe(K(2).toBase58());
+    expect(screen.getByTestId("lean-market-select").getAttribute("data-value")).toBe(K(2).toBase58());
   });
 });
 

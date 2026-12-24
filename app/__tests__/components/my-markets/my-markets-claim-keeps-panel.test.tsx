@@ -56,7 +56,7 @@ vi.mock("@/components/my-markets/CreatorMarketRow", () => ({
   },
 }));
 
-import MyMarketsPage from "@/app/my-markets/page";
+import MyMarketsPage from "@/app/my-markets/RustPage";
 
 beforeEach(() => {
   h.loading = false;

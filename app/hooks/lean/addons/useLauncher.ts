@@ -4,9 +4,10 @@
 import { LEAN_ONCE_OPTS, LEAN_SLOW_POLL_MS, LEAN_SLOW_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import { requestFeed } from "@/lib/feeds/client";
+import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { launchRefusalLine } from "@/lib/engine/addons/launcher/flows";
@@ -70,7 +71,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const near = useSWR(key && watched ? ["launcher-mark", key, watched] : null, async () => {
     const f = listKnownFeeds(ctx!).find((x) => x.symbol === watched);
     return f ? { symbol: f.symbol, ...(await readFeedState(ctx!, f.feed)) } : null;
-  }, { ...opts, refreshInterval: WATCH_POLL_MS });
+  }, { ...opts, refreshInterval: wallet.publicKey ? WATCH_POLL_MS : 30_000 });
   const all = useSWR(key ? ["launcher-marks", key] : null, async () => {
     const out: Record<string, { price: bigint | null; publishTime: number | null }> = {};
     for (const f of listKnownFeeds(ctx!)) out[f.symbol] = await readFeedState(ctx!, f.feed).catch(() => ({ price: null, publishTime: null }));
@@ -112,7 +113,10 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     setPending((p) => (p && p.creator.equals(me) ? p : first ?? null));
   }, [cfgKey, wallet.publicKey, store]);
 
-  const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), feeds.mutate(), cfg.mutate(), states.mutate()]); }, [markets, feeds, cfg, states]);
+  const { mutate: mutateAll } = useSWRConfig();
+  // the Markets list (useMarketLimits) reads on its own 30 s clock: after a launch it is asked at once
+  const refreshList = useCallback(() => mutateAll((k) => Array.isArray(k) && k[0] === "market-limits"), [mutateAll]);
+  const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), feeds.mutate(), cfg.mutate(), states.mutate(), refreshList()]); }, [markets, feeds, cfg, states, refreshList]);
 
   const run = useCallback(async (inputs: LaunchInputs, resume?: LaunchSession): Promise<LaunchResult | null> => {
     if (inflight.current) return null;
@@ -121,9 +125,18 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     const open = resume ? undefined : loadLaunches(store, ctx.dep.launcher.cfg, wallet.publicKey).find((s) => s.unsettled);
     if (open) { setPending(open); setError(UNSETTLED_LINE); return null; }
     inflight.current = true; cancelled.current = false; setBusy(true); setError(null); setNote(null);
-    const session = resume;
+    const session = resume, me = wallet.publicKey, launcherCfg = ctx.dep.launcher.cfg;
+    // launches left over from earlier are not this one
+    const older = new Set(resume ? [] : loadLaunches(store, launcherCfg, me).map((l) => l.record.publicKey.toBase58()));
+    let listed = false;
+    // step 1 is confirmed: the market exists, so it is in the list from now on
+    const onStatus = (m: string) => {
+      setStatus(m);
+      const s = listed ? undefined : loadLaunches(store, launcherCfg, me).find((l) => l.done[0] && !older.has(l.record.publicKey.toBase58()) && (!resume || l.record.publicKey.equals(resume.record.publicKey)));
+      if (s) { listed = true; noteLaunched({ market: s.market.publicKey, record: s.record.publicKey, creator: me, label: inputs.feed.symbol, asset: inputs.feed.kind === "pushfeed" ? null : inputs.feed.symbol, initPrice: inputs.initPrice, margins: inputs }); }
+    };
     try {
-      const deps = { ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus };
+      const deps = { ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus };
       // a user token's feed stops being pushed when nobody has used it for a while: ask for it again (wakes it) before finishing its launch
       if (resume && inputs.feed.kind === "pushfeed") await requestFeed(inputs.feed.token!.mint).catch(() => {});
       // keep the session across failures: the first step that lands makes it resumable

@@ -59,7 +59,7 @@ describe("creatorAdminBurned (#3463)", () => {
 
 describe("no burn-admin overclaim on the surfaces #3463 / the review named", () => {
   it("market page: chip from creatorAdminBurned, not the header's market authority", () => {
-    const p = src("app/trade/[slab]/page.tsx");
+    const p = src("app/trade/[slab]/RustPage.tsx");
     expect(p).toContain("creatorAdminBurned(slabRaw, header?.admin)");
     expect(p).not.toMatch(/Admin Renounced|Admin Active/);
     expect(p).not.toMatch(/header\.admin\.toBase58\(\) === "1{32}"/);

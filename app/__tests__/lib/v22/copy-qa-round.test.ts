@@ -285,11 +285,11 @@ describe("wiring (source-level, as the U-2 test does for the hooks)", () => {
     expect(t).toContain("positionCapCopy(maxPositions)");
     expect(t).toContain("growthMaxLeverageForOrder(");
     expect(t).not.toContain("V22_POSITION_CAP_COPY");
-    expect(src("app/trade/[slab]/page.tsx")).toContain("<MultiAssetNotice show={isMultiAssetMarket(slabRaw)}");
+    expect(src("app/trade/[slab]/RustPage.tsx")).toContain("<MultiAssetNotice show={isMultiAssetMarket(slabRaw)}");
   });
   it("item 3: the landing page and the market page take the burn copy from one module", () => {
     expect(src("app/page.tsx")).toContain("ADMIN_BURN_COPY.landing");
-    const p = src("app/trade/[slab]/page.tsx");
+    const p = src("app/trade/[slab]/RustPage.tsx");
     expect(p).toContain("ADMIN_BURN_COPY.burned");
     expect(p).not.toMatch(/no one can change/i);
     expect(src("app/page.tsx")).not.toMatch(/no one can change/i);

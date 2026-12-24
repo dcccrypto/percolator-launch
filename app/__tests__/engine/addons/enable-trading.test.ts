@@ -84,7 +84,7 @@ describe("validateEnable names every refusal the program would give (no wallet p
 
 describe("trading state and the reason Buy / Sell are off", () => {
   const cfg = (o: Record<string, unknown> = {}) => ({ rxLong: k(), rxShort: k(), lpAuth: creator, ...o }) as never;
-  it("no cfg -> not initialised", () => { const s = tradingStateOf({ cfg: null, lpEquity: 0n, rx: null }); expect(s.stage).toBe("no-risk"); expect(tradeBlockReason(s)).toMatch(/not enabled/i); });
+  it("no cfg -> not initialised", () => { const s = tradingStateOf({ cfg: null, lpEquity: 0n, rx: null }); expect(s.stage).toBe("no-risk"); expect(tradeBlockReason(s)).toMatch(/not open for trading yet/i); });
   it("cfg with receivers unset -> receivers pending", () => expect(tradingStateOf({ cfg: cfg({ rxLong: PublicKey.default, rxShort: PublicKey.default }), lpEquity: 0n, rx: null }).stage).toBe("no-receivers"));
   it("receivers set, no LP money or no receiver money -> no liquidity", () => {
     expect(tradingStateOf({ cfg: cfg(), lpEquity: 0n, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } }).stage).toBe("no-liquidity");

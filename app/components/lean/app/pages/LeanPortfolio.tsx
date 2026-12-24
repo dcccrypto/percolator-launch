@@ -70,7 +70,7 @@ export default function LeanPortfolio() {
   const wallet = a.wallet?.toBase58() ?? null;
   const acctAddr = a.account?.address.toBase58() ?? null;
   return (
-    <PageShell testid="lean-portfolio-page" eyebrow="ACCOUNT" title="Portfolio" subtitle="Your trading account, positions, history, liquidity and markets in one place.">
+    <PageShell testid="lean-portfolio-page" eyebrow="ACCOUNT" title="Portfolio" subtitle="Your account, positions and markets.">
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {!wallet ? <ConnectPrompt what="see your portfolio" testid="lean-portfolio-connect" /> : (
           <>

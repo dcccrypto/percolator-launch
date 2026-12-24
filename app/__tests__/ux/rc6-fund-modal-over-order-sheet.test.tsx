@@ -27,7 +27,7 @@ describe("fund modal vs mobile order sheet", () => {
     render(<DevnetFaucetModal />);
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     const root = screen.getByTestId("fund-modal-root");
-    const page = readFileSync("app/trade/[slab]/page.tsx", "utf8");
+    const page = readFileSync("app/trade/[slab]/RustPage.tsx", "utf8");
     const sheetZ = [...page.matchAll(/fixed (?:inset-0|inset-x-0 bottom-0) (z-\[\d+\])/g)].map((m) => z(m[1]));
     expect(sheetZ.length).toBeGreaterThanOrEqual(2);
     expect(z(root.className)).toBeGreaterThan(Math.max(...sheetZ));

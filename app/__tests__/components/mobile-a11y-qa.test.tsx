@@ -36,7 +36,7 @@ describe("Mob-3: touch targets >= 32 px on coarse pointers", () => {
     ["components/trade/TokenCopyMenu.tsx", /pointer-coarse:min-h-8 pointer-coarse:min-w-8/],
     ["components/trade/TradingChart.tsx", /pointer-coarse:min-h-8 pointer-coarse:min-w-8/],
     ["components/layout/Footer.tsx", /h-7 w-7 pointer-coarse:h-8 pointer-coarse:w-8/],
-    ["app/trade/[slab]/page.tsx", /data-testid="market-analytics-link"\s+className="[^"]*pointer-coarse:min-h-8/],
+    ["app/trade/[slab]/RustPage.tsx", /data-testid="market-analytics-link"\s+className="[^"]*pointer-coarse:min-h-8/],
   ])("%s", (f, re) => expect(src(f)).toMatch(re));
 });
 

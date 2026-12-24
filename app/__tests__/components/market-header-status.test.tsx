@@ -63,7 +63,7 @@ describe("marketHeaderStatus priority", () => {
     expect(screen.getAllByTestId("market-health-badge").map((e) => e.getAttribute("data-badge"))).toEqual(["resolved", "lp-halted"]);
   });
   it("the trade page renders the header status and keeps the strip + health lines inside Market details", () => {
-    const page = readFileSync(resolve(process.cwd(), "app/trade/[slab]/page.tsx"), "utf8");
+    const page = readFileSync(resolve(process.cwd(), "app/trade/[slab]/RustPage.tsx"), "utf8");
     const details = page.slice(page.indexOf('data-testid="market-details"'), page.indexOf("</details>"));
     expect(page).toContain("<MarketHeaderStatus slab={slab} />");
     expect(details).toContain("<TradeMarketHealthBanner slab={slab} />");

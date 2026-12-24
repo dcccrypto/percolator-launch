@@ -23,6 +23,8 @@ import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
+import { useIndexStats } from "@/hooks/lean/useIndexStats";
+import { Change } from "./trade/Change";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
 
 /* ------------------------------------------------------------------ markets */
@@ -48,10 +50,10 @@ export const StatusBadge: FC<{ it: MarketItem }> = ({ it }) => {
 };
 
 /** funding per 8 h as a signed percent (positive: longs pay shorts); "–" when the market has no live funding */
-export function fundingText(it: MarketItem): string {
+export function fundingText(it: MarketItem, hours: 1 | 8 = 8): string {
   if (it.funding.kind !== "relay") return "–";
-  const r = it.funding.rateE6;
-  return `${r > 0n ? "+" : r < 0n ? "-" : ""}${pctOfE6(r < 0n ? -r : r)}`;
+  const r = it.funding.rateE6, a = (r < 0n ? -r : r) / (hours === 1 ? 8n : 1n);
+  return `${a === 0n ? "" : r > 0n ? "+" : "-"}${pctOfE6(a, hours === 1 ? 4 : 3)}`;
 }
 
 export const maxLevText = (it: MarketItem): string => {
@@ -59,6 +61,10 @@ export const maxLevText = (it: MarketItem): string => {
   if (it.margins && it.margins.imBps > 0n) return `${Math.floor(10_000 / Number(it.margins.imBps))}x`;
   return "–";
 };
+export const openInterestSides = (it: MarketItem): { long: bigint; short: bigint } | null =>
+  it.limitsInput ? { long: (it.limitsInput.market.oiLong * it.markPrice) / 1_000_000n, short: (it.limitsInput.market.oiShort * it.markPrice) / 1_000_000n } : null;
+/** traded in the last 24 h; "–" when the history could not be read */
+export const volumeText = (v: number | null): string => (v === null ? "–" : `$${Math.round(v).toLocaleString("en-US")}`);
 export const openInterestNotional = (it: MarketItem): bigint | null =>
   it.limitsInput ? ((it.limitsInput.market.oiLong + it.limitsInput.market.oiShort) * it.markPrice) / 1_000_000n : null;
 
@@ -79,16 +85,18 @@ export function useOrderedMarkets() {
 }
 
 export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> = ({ it, name, compact }) => {
-  const oi = openInterestNotional(it);
+  const oi = openInterestNotional(it), { forMarket, volumeOf } = useIndexStats();
   return (
     <Link href={`/trade/${it.address.toBase58()}`} data-testid="lean-market-row" data-market={it.address.toBase58()} data-group={marketGroup(it)}
-      className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 border-t border-[var(--border)] px-4 py-3 transition-colors hover:bg-[var(--accent)]/[0.04] ${compact ? "" : "md:grid-cols-[minmax(180px,2.4fr)_1fr_1fr_1fr_0.8fr_1.1fr]"}`}>
+      className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 border-t border-[var(--border)] px-4 py-3 transition-colors hover:bg-[var(--accent)]/[0.04] ${compact ? "" : "md:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]"}`}>
       <div className="min-w-0">
         <div className="truncate text-[14px] font-semibold text-[var(--text)]">{name}</div>
         <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.mint ? ` · mint ${shortMint(it.mint)}` : ""}{it.flags?.length ? ` · ${flagWords(it.flags).join(", ")}` : ""}{it.smoothed ? " · smoothed price" : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
         <MarketWarnings it={it} />
       </div>
       <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}>{price(it.markPrice)}</div>
+      {!compact && <div className="hidden text-right md:block"><Change pct={forMarket(it)?.change24h} /></div>}
+      {!compact && <div data-testid="lean-row-volume" className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{volumeText(volumeOf(it))}</div>}
       {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono} title="Funding per 8 hours; positive = longs pay shorts">{fundingText(it)}</div>}
       {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{oi === null ? "–" : usd(oi, 0)}</div>}
       {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{maxLevText(it)}</div>}
@@ -98,8 +106,10 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
 };
 
 export const MarketHeaderRow: FC<{ compact?: boolean }> = ({ compact }) => (
-  <div className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] gap-2 px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-dim)] ${compact ? "" : "md:grid-cols-[minmax(180px,2.4fr)_1fr_1fr_1fr_0.8fr_1.1fr]"}`}>
+  <div className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] gap-2 px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-dim)] ${compact ? "" : "md:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]"}`}>
     <div>Market</div><div className="text-right">Mark</div>
+    {!compact && <div className="hidden text-right md:block">24h</div>}
+    {!compact && <div className="hidden text-right md:block">Volume 24h</div>}
     {!compact && <div className="hidden text-right md:block">Funding 8h</div>}
     {!compact && <div className="hidden text-right md:block">Open interest</div>}
     {!compact && <div className="hidden text-right md:block">Max lev</div>}
@@ -110,6 +120,8 @@ export const MarketHeaderRow: FC<{ compact?: boolean }> = ({ compact }) => (
 /* ------------------------------------------------------------------ account */
 
 /** wallet balance, collateral, equity; faucet; deposit and withdraw. `compact` = the trade page's side panel */
+/** 1,250 USDC = half the test grant (LEAN_FAUCET_USDC_UNITS 2500) */
+const FAUCET_OFFER_BELOW = 1_250_000_000n;
 export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
   const a = useLeanAccount();
   const marketsBusy = useLeanMarkets().busy !== null;
@@ -130,7 +142,8 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
         <Stat label={ACCOUNT_EQUITY_LABEL} testid="lean-equity" value={acct ? usd(acct.equity) : "–"} hint={ACCOUNT_EQUITY_HINT} />
         <Stat label={ACCOUNT_MM_LABEL} testid="lean-mm" value={acct ? usd(acct.totalMaintenanceMargin) : "–"} hint={ACCOUNT_MM_HINT} />
       </StatGrid>
-      {faucet.enabled && (
+      {/* the faucet refuses a wallet that already holds half a grant: no button for it then */}
+      {faucet.enabled && (!!faucet.msg || a.tokenBalance == null || a.tokenBalance < FAUCET_OFFER_BELOW) && (
         <div className="mt-4 flex flex-wrap items-center gap-2 rounded-sm border border-dashed border-[var(--border)] px-3 py-2">
           <span className="text-[12px] text-[var(--text-secondary)]">Devnet test funds:</span>
           <Button size="sm" variant="glow" data-testid="lean-faucet" loading={faucet.busy} disabled={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>
@@ -139,17 +152,16 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
       )}
       <div className={`mt-4 grid gap-3 ${compact ? "" : "md:grid-cols-2"}`}>
         <div className="flex gap-2">
-          <input data-testid="lean-deposit-input" className={inputCls} inputMode="decimal" placeholder="Deposit USDC" value={dep} onChange={(e) => setDep(e.target.value)} />
+          <input data-testid="lean-deposit-input" className={inputCls} inputMode="decimal" aria-label="Deposit (USDC)" placeholder="USDC" value={dep} onChange={(e) => setDep(e.target.value)} />
           <Button size="md" variant="primary" data-testid="lean-deposit-submit" disabled={busy || acct === undefined || !deposit || deposit <= 0n} loading={a.actions.busy === "deposit"}
-            onClick={() => deposit && void a.actions.deposit(deposit).then(() => setDep(""))}>{acct ? "Deposit" : "Open account & deposit"}</Button>
+            onClick={() => deposit && void a.actions.deposit(deposit).then(() => setDep(""))}>Deposit</Button>
         </div>
         <div className="flex gap-2">
-          <input data-testid="lean-withdraw-input" className={inputCls} inputMode="decimal" placeholder={free != null ? `Withdraw (max ${usd(free)})` : "Withdraw USDC"} value={wd} onChange={(e) => setWd(e.target.value)} />
+          <input data-testid="lean-withdraw-input" className={inputCls} inputMode="decimal" aria-label="Withdraw (USDC)" title="Any amount that leaves your account above initial margin. Leave empty to withdraw everything free." placeholder={free != null && free > 0n ? `max ${usd(free)}` : "USDC"} value={wd} onChange={(e) => setWd(e.target.value)} />
           <Button size="md" variant="secondary" data-testid="lean-withdraw-submit" disabled={busy || !acct || (wd.trim() !== "" && !withdraw)} loading={a.actions.busy === "withdraw"}
             onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined).then(() => setWd(""))}>{wd.trim() ? "Withdraw" : "Withdraw all"}</Button>
         </div>
       </div>
-      <p className="mt-2 text-[11px] text-[var(--text-dim)]">You can take out any amount that leaves your account above initial margin. Leave the field empty to withdraw everything free.</p>
       <div className="mt-3"><ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-status" /></div>
     </Panel>
   );

@@ -1,6 +1,6 @@
 /** The page side of the cold-start snapshot (jsdom): the <head> script's promise is picked up, a first gesture / a send / the clock end the replay, a late file is waited for. */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { armSnapshot, pageSnapshotFetch, __resetSnapshotForTest, takeBootManifest, snapshotHits, setReplayEndHandler, WAIT_MS, MAX_AGE_MS, MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
+import { armSnapshot, bootScript, pageSnapshotFetch, ROLL_MS, setVisitorReads, snapshotUrl, __resetSnapshotForTest, takeBootManifest, snapshotHits, setReplayEndHandler, WAIT_MS, MAX_AGE_MS, MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
 import { invalidateReads, readEpoch } from "@/lib/engine/poll";
 
 const call = (f: typeof fetch) => f("/api/rpc", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getSlot", params: [] }) });
@@ -110,5 +110,47 @@ describe("what the page already holds from the file is refreshed when the replay
   it("a file whose reads are already old (late-loading page) is not used, whatever its arrival time", async () => {
     await arm(Promise.resolve({ ...snapJson, at: Date.now() - MAX_TOTAL_AGE_MS - 1000 }));
     expect((await (await call(page)).json()).result).toBe("net");
+  });
+});
+
+describe("a visitor with no wallet", () => {
+  const file = (result: unknown) => new Response(JSON.stringify({ v: 1, at: Date.now(), entries: { "getSlot:[]": result } }));
+  let asked: string[];
+  const serve = (f: () => Response) => vi.stubGlobal("fetch", vi.fn(async (u: string) => { asked.push(String(u)); return f(); }));
+  beforeEach(() => { asked = []; window.history.replaceState(null, "", "/markets"); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps reading from the shared file after the first load is over: one file for all reads of a cycle, no RPC", async () => {
+    serve(() => file(7)); await arm(Promise.resolve(null)); setVisitorReads(true); await Promise.resolve();
+    const all = await Promise.all([call(page), call(page), call(page)]);
+    expect(await Promise.all(all.map(async (r) => (await r.json()).result))).toEqual([7, 7, 7]);
+    expect(asked).toEqual(["/api/lean/snapshot"]); expect(net).not.toHaveBeenCalled();
+  });
+  it("asks for the file again when its copy is old or the page asked for a refresh", async () => {
+    vi.useFakeTimers(); serve(() => file(7)); await arm(Promise.resolve(null)); setVisitorReads(true);
+    await call(page); vi.setSystemTime(Date.now() + ROLL_MS + 1); await call(page); expect(asked).toHaveLength(2);
+    invalidateReads(); await call(page); expect(asked).toHaveLength(3); expect(net).not.toHaveBeenCalled();
+  });
+  it("with a wallet connected every read is live, also one whose file was on its way when it connected", async () => {
+    let give!: (r: Response) => void; vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((r) => { give = r; })));
+    await arm(Promise.resolve(null)); setVisitorReads(true); await new Promise((r) => setTimeout(r));
+    const p = call(page); await new Promise((r) => setTimeout(r));
+    expect(setVisitorReads(false)).toBe(true); give(file(7));
+    expect((await (await p).json()).result).toBe("net");
+    expect((await (await call(page)).json()).result).toBe("net");
+    expect(setVisitorReads(false)).toBe(false);
+  });
+  it("a file that cannot be had, or lacks the read, never holds the page: the network answers, and the file is left alone for a while", async () => {
+    serve(() => new Response("", { status: 503 })); await arm(Promise.resolve(null)); setVisitorReads(true); await new Promise((r) => setTimeout(r));
+    expect((await (await call(page)).json()).result).toBe("net"); await call(page);
+    expect(asked).toHaveLength(1); expect(net).toHaveBeenCalledTimes(2);
+  });
+  it("Create and Earn have their own file, asked for by the head script and by the page alike", () => {
+    expect([snapshotUrl("/markets"), snapshotUrl("/create"), snapshotUrl("/earn/risk"), snapshotUrl("/earnings")]).toEqual(["/api/lean/snapshot", "/api/lean/snapshot?page=create", "/api/lean/snapshot?page=earn", "/api/lean/snapshot"]);
+    for (const at of ["/", "/create", "/earn/risk", "/earnings"]) {
+      const f = vi.fn(() => Promise.resolve(new Response("null"))), w = {} as Record<string, unknown>;
+      new Function("window", "location", "fetch", bootScript(undefined))(w, { pathname: at }, f);
+      expect(f).toHaveBeenCalledWith(snapshotUrl(at));
+    }
   });
 });

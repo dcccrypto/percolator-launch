@@ -22,7 +22,7 @@ describe("CN-1", () => {
   it("the connect path reports the error (no empty catch) and the trade page has no Switch to Mainnet", () => {
     const btn = readFileSync(resolve(process.cwd(), "components/wallet/ConnectButton.tsx"), "utf8");
     expect(btn).toMatch(/catch \(e\) \{[\s\S]*setConnectError\(connectErrorLine\(e, walletName\)\)/);
-    const page = readFileSync(resolve(process.cwd(), "app/trade/[slab]/page.tsx"), "utf8");
+    const page = readFileSync(resolve(process.cwd(), "app/trade/[slab]/RustPage.tsx"), "utf8");
     expect(page).not.toContain("Switch to Mainnet");
   });
 });

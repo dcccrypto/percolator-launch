@@ -5,7 +5,7 @@
  * them across client navigation, plus one shared account and one shared markets instance (useLeanAccount / useLeanMarkets) so the action guards
  * span every panel.
  */
-import { createContext, useContext, useMemo, type FC, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useSyncExternalStore, type FC, type ReactNode } from "react";
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useLeanAdapter, useLeanData, useLeanActions, type LeanData, type LeanActions } from "@/hooks/lean/useLeanEngine";
@@ -15,7 +15,10 @@ import { useLeanFaucet } from "@/hooks/lean/useLeanFaucet";
 import type { EngineAdapter, EngineInfo } from "@/lib/engine/types";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { AddonCapabilities } from "@/lib/engine/addons/deployment";
-import { sameRead, type MarketItem } from "@/lib/engine/addons/views/read";
+import { setVisitorReads } from "@/lib/engine/snapshot";
+import { invalidateReads } from "@/lib/engine/poll";
+import { justLaunched, missingLaunched, onLaunched } from "@/lib/engine/addons/launcher/just-launched";
+import { closedMarketsOf, sameRead, type MarketItem } from "@/lib/engine/addons/views/read";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 
 export interface LeanApp {
@@ -48,17 +51,25 @@ export function withStaleMarkets(items: MarketItem[] | undefined): MarketItem[] 
   return sameRead(items, [...marked.filter((it) => !isMarketStale(it)), ...marked.filter((it) => isMarketStale(it))]);
 }
 
+const NONE: readonly MarketItem[] = [];
 export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const { adapter, info, error, connection } = useLeanAdapter();
   const addons = useAddons(adapter, connection);
   const value = useMemo(() => ({ adapter, info, error, connection, addons }), [adapter, info, error, connection, addons]);
   const w = useWalletCompat();
   const wallet = w.publicKey ?? null;
+  // set while rendering, so it holds before any read of this render starts: with a wallet every read is live, and nothing a visitor's file gave is kept
+  if (typeof window !== "undefined" && setVisitorReads(!wallet)) invalidateReads();
   const data = useLeanData(adapter, connection, wallet);
   const actions = useLeanActions(adapter, connection, data.refresh, data.seedAccount);
   const account: LeanAccount = { ...data, actions, wallet, quoteDecimals: info?.quoteDecimals ?? 6 };
   const m = useMarketLimits(addons.ctx, wallet);
-  const items = useMemo(() => withStaleMarkets(m.items), [m.items]);
+  const mine = useSyncExternalStore(onLaunched, justLaunched, () => NONE);
+  const items = useMemo(() => {
+    const read = withStaleMarkets(m.items);
+    const add = read ? missingLaunched(read, mine, wallet, closedMarketsOf(read).map((c) => c.market)) : [];
+    return read && add.length ? sameRead(read, [...add, ...read]) : read;
+  }, [m.items, mine, wallet]);
   const markets: LeanMarkets = { ...m, items, loaded: addons.loaded, addonsError: addons.error };
   return (
     <Ctx.Provider value={value}>

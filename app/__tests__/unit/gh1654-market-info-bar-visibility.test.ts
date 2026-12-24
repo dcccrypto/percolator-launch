@@ -16,7 +16,7 @@ const barSource = readFileSync(
 );
 
 const pageSource = readFileSync(
-  join(__dirname, "../../app/trade/[slab]/page.tsx"),
+  join(__dirname, "../../app/trade/[slab]/RustPage.tsx"),
   "utf-8"
 );
 

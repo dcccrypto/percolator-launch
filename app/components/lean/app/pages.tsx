@@ -5,24 +5,29 @@
  * and its existing (rust) page otherwise. Client-only chunks: the rust build never loads them; the Lean build never mounts the slab hooks.
  */
 import dynamic from "next/dynamic";
+import { isLeanEngine } from "@/lib/engine/config";
 
 const skeleton = () => <div className="mx-auto mt-6 h-[60vh] max-w-[1100px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" aria-busy="true" />;
-const page = <P extends object>(load: () => Promise<{ default: React.ComponentType<P> }>) => dynamic(load, { ssr: false, loading: skeleton });
+/** `at` = the route's path. The page the visitor is on is fetched as soon as this file runs, not after the whole app has started (about half a second sooner). */
+const page = <P extends object>(at: string, load: () => Promise<{ default: React.ComponentType<P> }>) => {
+  if (isLeanEngine() && typeof window !== "undefined" && `${window.location.pathname}/`.startsWith(`/${at}/`)) load().catch(() => {}); // a failed early fetch is asked again by the page itself
+  return dynamic(load, { ssr: false, loading: skeleton });
+};
 
 export const LeanHomeMarkets = dynamic(() => import("./pages/LeanHomeMarkets"), { ssr: false });
-export const LeanMarkets = page(() => import("./pages/LeanMarkets"));
-export const LeanTrade = page<{ market?: string }>(() => import("./pages/LeanTrade"));
-export const LeanPortfolio = page(() => import("./pages/LeanPortfolio"));
-export const LeanDashboard = page(() => import("./pages/LeanDashboard"));
-export const LeanWallet = page(() => import("./pages/LeanWallet"));
-export const LeanTrader = page<{ wallet?: string }>(() => import("./pages/LeanTrader"));
-export const LeanCreate = page(() => import("./pages/LeanCreate"));
-export const LeanMyMarkets = page(() => import("./pages/LeanMyMarkets"));
-export const LeanEarn = page<{ market?: string }>(() => import("./pages/LeanEarn"));
-export const LeanEarnRisk = page(() => import("./pages/LeanEarnRisk"));
-export const LeanStake = page(() => import("./pages/LeanStake"));
-export const LeanLeaderboard = page(() => import("./pages/LeanLeaderboard"));
-export const LeanAnalytics = page<{ market?: string }>(() => import("./pages/LeanAnalytics"));
-export const LeanFaucet = page(() => import("./pages/LeanFaucet"));
-export const LeanTry = page(() => import("./pages/LeanTry"));
-export const LeanDevelopers = page(() => import("./pages/LeanDevelopers"));
+export const LeanMarkets = page("markets", () => import("./pages/LeanMarkets"));
+export const LeanTrade = page<{ market?: string }>("trade", () => import("./pages/LeanTrade"));
+export const LeanPortfolio = page("portfolio", () => import("./pages/LeanPortfolio"));
+export const LeanDashboard = page("dashboard", () => import("./pages/LeanDashboard"));
+export const LeanWallet = page("wallet", () => import("./pages/LeanWallet"));
+export const LeanTrader = page<{ wallet?: string }>("trader", () => import("./pages/LeanTrader"));
+export const LeanCreate = page("create", () => import("./pages/LeanCreate"));
+export const LeanMyMarkets = page("my-markets", () => import("./pages/LeanMyMarkets"));
+export const LeanEarn = page<{ market?: string }>("earn", () => import("./pages/LeanEarn"));
+export const LeanEarnRisk = page("earn/risk", () => import("./pages/LeanEarnRisk"));
+export const LeanStake = page("stake", () => import("./pages/LeanStake"));
+export const LeanLeaderboard = page("leaderboard", () => import("./pages/LeanLeaderboard"));
+export const LeanAnalytics = page<{ market?: string }>("analytics", () => import("./pages/LeanAnalytics"));
+export const LeanFaucet = page("faucet", () => import("./pages/LeanFaucet"));
+export const LeanTry = page("try", () => import("./pages/LeanTry"));
+export const LeanDevelopers = page("developers", () => import("./pages/LeanDevelopers"));

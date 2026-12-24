@@ -9,7 +9,7 @@ import path from "path";
 import { describe, expect, it } from "vitest";
 
 const source = fs.readFileSync(
-  path.resolve(__dirname, "../../app/markets/page.tsx"),
+  path.resolve(__dirname, "../../app/markets/RustPage.tsx"),
   "utf8",
 );
 
