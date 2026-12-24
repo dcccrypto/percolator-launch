@@ -31,6 +31,7 @@ import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, isCreato
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
 import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
+import { useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 
 type Markets = ReturnType<typeof useOrderedMarkets>;
 
@@ -59,10 +60,7 @@ function useLookFor(address: string | null, refresh: () => Promise<void>): boole
 
 const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boolean) => void }> = ({ it, m, buys, setBuys }) => {
   const a = useLeanAccount();
-  const [typed, setTyped] = useState<string | null>(null);
-  const [inUsd, setInUsd] = useState(false);
-  const key = it.address.toBase58();
-  useEffect(() => { setTyped(null); setInUsd(false); }, [key]);
+  const box = useTypedAmount("order", it.address.toBase58()), typed = box.text, inUsd = box.usd, setTyped = box.type;
   // what an opening order here can use: the settled equity less the margin the wallet's positions in other markets already hold (equityForOpening)
   const fullEquity = a.account?.equity ?? 0n;
   const otherIm = it.position ? 0n : (a.account?.totalInitialMargin ?? 0n);
@@ -95,17 +93,17 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
   const notional = q ? (q * it.markPrice) / 1_000_000n : null;
   const asset = it.asset ?? "units";
   const feeBps = it.margins?.tradeFeeBps, spreadBps = it.limits?.spreadBps;
-  const canSend = connected && hasAccount && !busy && !blocked && !gate.block && !!it.riskCfg && !!q && q > 0n;
+  const canSend = connected && hasAccount && !busy && !box.resting && !blocked && !gate.block && !!it.riskCfg && !!q && q > 0n;
   const m1 = it.markPrice;
   // USD entry is a way to type the size: the order itself is always the asset quantity
-  const flip = () => { setTyped(q && q > 0n ? (inUsd ? formatUnits(q, 6, 6) : formatUnits((q * m1) / 1_000_000n, 6, 2)) : ""); setInUsd(!inUsd); };
+  const flip = () => setTyped(q && q > 0n ? (inUsd ? formatUnits(q, 6, 6) : formatUnits((q * m1) / 1_000_000n, 6, 2)) : "", !inUsd);
   const setQty = (v: bigint) => setTyped(inUsd ? formatUnits((v * m1) / 1_000_000n, 6, 2) : formatUnits(v, 6, 6));
   // leverage = order value / the equity this order can use; the slider sets the size and stops where the market (or the collateral) does
   const maxNotional = max !== null ? (max * m1) / 1_000_000n : 0n;
   const levOf = (n: bigint) => (equity > 0n ? Number((n * 100n) / equity) / 100 : 0);
   const maxLev = Math.floor(levOf(maxNotional) * 10) / 10, lev = notional !== null ? levOf(notional) : 0;
   const setLev = (x: number) => { const v = m1 > 0n ? (equity * BigInt(Math.round(x * 100)) * 10_000n) / m1 : 0n; setQty(max !== null && (v > max || x >= maxLev) ? max : v); };
-  const send = () => { if (!canSend) return; void (gate.quote ? m.trade(it.riskCfg!, buys, q!, gate.quote.limitPx) : m.trade(it.riskCfg!, buys, q!)).then((ok) => { if (ok) setTyped(null); }); };
+  const send = () => { if (!canSend) return; void m.trade(it.riskCfg!, buys, q!, gate.quote?.limitPx, box.sending()); };
   const side = (long: boolean) => {
     const c = long ? "var(--long)" : "var(--short)", on = buys === long;
     return (
@@ -278,6 +276,8 @@ const TradeSkeleton: FC = () => (
   </div>
 );
 
+const tradesNow = (x: MarketItem): boolean => marketGroup(x) === "live" && !isMarketStale(x) && !openBlockLine(x);
+
 export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const params = useParams<{ slab?: string }>();
   const market = marketProp ?? (params?.slab ? decodeURIComponent(params.slab) : undefined);
@@ -287,15 +287,22 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const names = useMarketNames();
   const w = useWalletCompat();
   const valid = useMemo(() => { try { return market ? new PublicKey(market).toBase58() : null; } catch { return undefined; } }, [market]);
+  // /trade without an address opens on the first market that trades now and STAYS there: the list changes its order with every trade, and a price can go quiet, but the
+  // person has typed a size for the market they see
+  const typedFor = useTypedOwner("order");
+  const [opened, setOpened] = useState<string | null>(null);
+  const want = valid ?? opened;
   const it = useMemo(() => {
     if (!m.items) return undefined;
-    if (valid) return m.items.find((x) => x.address.toBase58() === valid) ?? null;
-    return m.ordered.find((x) => marketGroup(x) === "live" && !isMarketStale(x) && !openBlockLine(x)) ?? m.ordered.find((x) => marketGroup(x) === "live") ?? m.ordered[0] ?? null;
-  }, [m.items, m.ordered, valid]);
-  const looking = useLookFor(valid && it === null ? valid : null, m.refresh);
+    if (want) return m.items.find((x) => x.address.toBase58() === want) ?? null;
+    return m.ordered.find(tradesNow) ?? m.ordered.find((x) => marketGroup(x) === "live") ?? m.ordered[0] ?? null;
+  }, [m.items, m.ordered, want]);
+  const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
+  useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
+  const looking = useLookFor(want && it === null ? want : null, m.refresh);
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
-  const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? valid));
-  const name = it ? m.nameOf(it) : valid ? shortKey(valid) : "Trade";
+  const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want));
+  const name = it ? m.nameOf(it) : want ? shortKey(want) : "Trade";
   useEffect(() => { if (it) document.title = `${m.nameOf(it)} ${price(it.markPrice)} | Percolator`; }, [it, m]);
 
 
@@ -306,9 +313,9 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address."><Link className="underline" href="/markets">Browse markets</Link></Empty></Pad>
           : it === undefined ? <TradeSkeleton />
-          : it === null && valid && (listIncomplete(m.items) || feedUnchecked(m.items, valid)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
+          : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
           : it === null && looking ? <Pad><Empty testid="lean-trade-looking" title="Looking for this market. A new one shows up within a few seconds." /></Pad>
-          : it === null ? <Pad><Empty testid="lean-trade-not-found" title={valid ? "Market not found." : listPartial(m.items) ? "Markets could not be loaded right now. Retrying." : "No markets yet."}><Link className="underline" href={valid ? "/markets" : "/create"}>{valid ? "Browse markets" : "Launch the first one"}</Link></Empty></Pad>
+          : it === null ? <Pad><Empty testid="lean-trade-not-found" title={want ? "Market not found." : listPartial(m.items) ? "Markets could not be loaded right now. Retrying." : "No markets yet."}><Link className="underline" href={want ? "/markets" : "/create"}>{want ? "Browse markets" : "Launch the first one"}</Link></Empty></Pad>
           : (
             <>
               <MarketBar it={it} list={live} nameOf={m.nameOf} />

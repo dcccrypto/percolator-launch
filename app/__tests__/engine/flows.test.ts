@@ -1,9 +1,9 @@
 // @vitest-environment node
 /** Flow logic against an in-memory adapter: fill loops, one-prompt first deposit, transient retry, refusal decoding, stall guards. */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import type { EngineAccount, EngineAdapter, EnginePlan, EnginePosition, Side } from "@/lib/engine/types";
-import { CLOSE_NOT_SHOWN, closeAccountFlow, closeFlow, partlyFilled, depositFlow, openFlow, sizeForNotional, withdrawFlow } from "@/lib/engine/flows";
+import { type FlowDeps, CLOSE_NOT_SHOWN, closeAccountFlow, closeFlow, partlyFilled, depositFlow, openFlow, sizeForNotional, withdrawFlow } from "@/lib/engine/flows";
 import { EngineRefusal, errorCodeOf, sendWithRetry } from "@/lib/engine/send";
 import { sharedRead } from "@/lib/engine/poll";
 
@@ -242,5 +242,19 @@ describe("an action that landed is done, whatever the read after it says (an err
     const f = start(), { d, prompts } = deps(f); f.land("open:3000000:long"); busy(f, 99);
     await expect(closeFlow(d, { marketId: "M" })).rejects.toThrow(CLOSE_NOT_SHOWN);
     expect(prompts).toEqual(["close"]);
+  });
+  it("a read that never answers holds the page for seconds, not minutes, after a withdrawal and after a fill", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const run of [(d: FlowDeps) => withdrawFlow(d, 10_000_000n), (d: FlowDeps) => openFlow(d, { marketId: "M", side: "long", size: 3_000_000n })]) {
+        const f = start(), { d, prompts } = deps(f), first = { ...f.acct!, positions: [] };
+        f.findAccount = async () => first; f.getAccount = () => new Promise<never>(() => {});
+        const t0 = Date.now(); let end = 0;
+        const p = run(d).then(() => { end = Date.now(); }, () => { end = Date.now(); });
+        for (let i = 0; i < 120 && !end; i++) await vi.advanceTimersByTimeAsync(1_000);
+        expect(end).toBeGreaterThan(0); expect(end - t0).toBeLessThanOrEqual(36_000); await p;
+        expect(prompts).toHaveLength(1);
+      }
+    } finally { vi.useRealTimers(); }
   });
 });

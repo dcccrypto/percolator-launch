@@ -48,6 +48,12 @@ export const signedSize = (acct: EngineAccount | null, marketId: string): bigint
   return !p ? 0n : p.side === "long" ? p.size : -p.size;
 };
 
+/** one read of the account that takes 2.5 s at most: on a busy RPC a single read can wait for minutes, and the page would stay locked on an action that is done */
+const LOOK_MS = 2_500;
+async function look(d: FlowDeps, address: PublicKey): Promise<EngineAccount | null> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  try { return await Promise.race([d.adapter.getAccount(address).catch(() => null), new Promise<null>((r) => { t = setTimeout(() => r(null), LOOK_MS); })]); } finally { clearTimeout(t); }
+}
 /**
  * The account as it stands after a transaction that is CONFIRMED. The action is done whatever this read says: a busy RPC here must never read as "try again" (the
  * next press would do it twice). null = not known; the page's own poll shows it.
@@ -55,7 +61,7 @@ export const signedSize = (acct: EngineAccount | null, marketId: string): bigint
 async function readAfter(d: FlowDeps, address: PublicKey): Promise<EngineAccount | null> {
   for (let i = 0; i < 4; i++) {
     if (i > 0) await (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(500);
-    try { const a = await d.adapter.getAccount(address); if (a) return a; } catch { /* busy or late */ }
+    const a = await look(d, address); if (a) return a;
   }
   return null;
 }
@@ -141,7 +147,7 @@ export async function openFlow(d: FlowDeps, a: { marketId: string; side: Side; s
     let moved = false;
     for (let r = 0; r < 12 && !moved; r++) {
       if (r > 0) await (d.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms))))(500);
-      acct = (await d.adapter.getAccount(acct.address).catch(() => null)) ?? acct; // a failed read is a late one
+      acct = (await look(d, acct.address)) ?? acct; // a failed read is a late one
       moved = signedSize(acct, a.marketId) !== have;
     }
     if (!moved) {
