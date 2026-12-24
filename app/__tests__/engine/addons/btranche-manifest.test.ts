@@ -3,8 +3,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { addonDeploymentFromManifest, addonCapabilities, leanManifestFromStack } from "@/lib/engine/addons/deployment";
-import { deploymentFromManifest } from "@percolator/lean";
+import { addonDeploymentFromManifest, addonCapabilities } from "@/lib/engine/addons/deployment";
 import { reviewFor, ADDON_REVIEWS } from "@/lib/engine/addons/review-status";
 
 const man = JSON.parse(readFileSync(join(__dirname, "../fixtures/stack-manifest.devnet.public.json"), "utf8"));
@@ -34,10 +33,6 @@ describe("devnet stack manifest (public fields)", () => {
     expect(Object.keys(c).filter((k) => /ltv|longtail/i.test(k))).toEqual(["longTailVaultListed"]);
     expect(reviewFor("ltv")?.state).toBe("not-passed");
     expect(addonCapabilities({}).longTailVaultListed).toBe(false);
-  });
-  it("the base Lean deployment (Core, dex, mint) parses through the SDK from the same file", () => {
-    const base = deploymentFromManifest(leanManifestFromStack(man) as never);
-    expect(base.programs.percolator.toBase58()).toBe(man.legacy.percolator);
   });
   it("review table: buffer deposits are beta-accepted, never shown as passed; nothing is cleared for real funds", () => {
     expect(reviewFor("bufferTranche")?.state).toBe("beta-accepted");

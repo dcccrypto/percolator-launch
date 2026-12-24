@@ -6,10 +6,6 @@ export const RISK_SECTIONS: { title: string; items: [number, string][] }[] = [
   "title": "Status of the add-ons",
   "items": [
    [
-    1,
-    "EarnTranche: formal PASS (8.0), low notes only. Others are not formal passes."
-   ],
-   [
     2,
     "PositionCustody: beta accepted (not a formal pass); the prose lock is lexical and the test-network precompile fee is ASSUMED. [custody README](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/e2e/out/custody-v7-evidence-README.md)"
    ],
@@ -272,23 +268,6 @@ export const RISK_SECTIONS: { title: string; items: [number, string][] }[] = [
    [
     62,
     "CI does not run any BufferTranche end-to-end test itself; those runs are by the builders and reviewers. [BT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md#L376)"
-   ]
-  ]
- },
- {
-  "title": "EarnTranche, Stake",
-  "items": [
-   [
-    63,
-    "Settlement of a matured batch by others is ASSUMED from upstream source; the vault's own exit gate can still refuse a payment and is not covered by the proofs. (EarnTranche.lean header)"
-   ],
-   [
-    64,
-    "EarnTranche has no companion spec page of its own; its limits are in the code header and the acceptance record."
-   ],
-   [
-    65,
-    "Stake is Toly's InsuranceModule pool, unmodified and not re-proved here; staked funds can be lost if the market's losses use up the creator's stake, bonds and Earn deposits. [STK](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/stake-buffer/README.md)"
    ]
   ]
  },

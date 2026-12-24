@@ -12,7 +12,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { EngineUnsupportedError, type EngineAdapter, type EngineCapabilities, type EngineInfo } from "./types";
 
 export const RUST_CAPABILITIES: EngineCapabilities = {
-  listMarkets: false, account: false, depositWithdraw: false, trade: false, lpVault: false, createMarket: false, legacyHooks: true,
+  listMarkets: false, account: false, depositWithdraw: false, trade: false, createMarket: false, legacyHooks: true,
 };
 
 const no = (flow: string) => (): never => { throw new EngineUnsupportedError("rust", flow, "the rust engine runs through the legacy slab hooks"); };
@@ -32,11 +32,6 @@ export class RustLegacyAdapter implements EngineAdapter {
   planClose = no("planClose") as EngineAdapter["planClose"];
   planRealizeFlat = no("planRealizeFlat") as EngineAdapter["planRealizeFlat"];
   planCloseAccount = no("planCloseAccount") as EngineAdapter["planCloseAccount"];
-  getVault = no("getVault") as EngineAdapter["getVault"];
-  planVaultDeposit = no("planVaultDeposit") as EngineAdapter["planVaultDeposit"];
-  planVaultRequestWithdraw = no("planVaultRequestWithdraw") as EngineAdapter["planVaultRequestWithdraw"];
-  planVaultWithdraw = no("planVaultWithdraw") as EngineAdapter["planVaultWithdraw"];
-  planVaultCancelWithdraw = no("planVaultCancelWithdraw") as EngineAdapter["planVaultCancelWithdraw"];
   isTransientError(): boolean { return false; }
   describeError(code: number): string { return `custom:${code}`; }
   explainError(e: unknown): string { return e instanceof Error ? e.message : String(e); }

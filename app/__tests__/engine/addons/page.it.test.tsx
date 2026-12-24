@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 /**
- * The integrated Lean page with the add-on manifest of a deployment that has EVERY add-on: all five add-on sections mount,
+ * The integrated Lean page with the add-on manifest of a deployment that has EVERY add-on: the add-on sections mount,
  * the base journey is untouched, and a deployment with only some add-ons shows only those (never a faked panel).
  * Run: IT_LABEL=page IT_PORT=19970 ~/leanmig/work/lean-app-it/addons-stack.sh npx vitest run __tests__/engine/addons/page.it.test.tsx
  */
@@ -39,18 +39,18 @@ describe.skipIf(!enabled || !STACK)("Lean page with add-ons (integration)", () =
   }, 240_000);
   afterAll(() => cleanup());
 
-  it("P1 a deployment with every add-on: limits, create market, earn (deferred) and stake sections mount next to the base journey", async () => {
+  it("P1 a deployment with every add-on: limits and create market sections mount next to the base journey", async () => {
     await mount(full);
     await waitFor(() => expect(screen.getByTestId("lean-addons")).toBeInTheDocument(), { timeout: 60_000 });
-    for (const id of ["limits", "create-market", "earn", "stake"]) expect(screen.getByTestId(`lean-addon-${id}`), id).toBeInTheDocument();
+    for (const id of ["limits", "create-market"]) expect(screen.getByTestId(`lean-addon-${id}`), id).toBeInTheDocument();
     expect(screen.queryByTestId("lean-create-market-note")).toBeNull();
     expect(screen.getByTestId("lean-journey")).toBeInTheDocument(); // base journey still there
   }, 120_000);
 
-  it("P2 a deployment with only the launcher: create-market + stake (Toly's own pools) + the funding view; no earn / NFT panels", async () => {
+  it("P2 a deployment with only the launcher: create-market + the funding view; no NFT / buffer panels", async () => {
     await mount({ launcher: (addonDeploymentFromManifest(full).launcher && { program: addonDeploymentFromManifest(full).launcher!.program.toBase58(), cfg: addonDeploymentFromManifest(full).launcher!.cfg.toBase58() }) });
     await waitFor(() => expect(screen.getByTestId("lean-addon-create-market")).toBeInTheDocument(), { timeout: 60_000 });
-    expect(screen.queryByTestId("lean-addon-earn")).toBeNull();
+    expect(screen.queryByTestId("lean-addon-buffer")).toBeNull();
     expect(screen.queryByTestId("lean-addon-custody")).toBeNull();
     expect(screen.getByTestId("lean-addon-limits")).toBeInTheDocument(); // funding view serves any market: flat / none where there is no relay
   }, 120_000);

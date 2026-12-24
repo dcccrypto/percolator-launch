@@ -1,7 +1,7 @@
 /**
  * Buffer deposit flows: each is ONE wallet prompt through `runPlan` (plan -> sign -> send, transient retry, named refusals). The checks the program
  * would also make are made first, on a FRESH read (the screen's numbers are up to a minute old), in plain words, so a refused press sends nothing.
- * Instructions come only from the SDK (`stakerDeposit`, `requestExit`, `cancelExit`, `completeExit`); the one thing built here is the system
+ * Instructions come only from the SDK (`stakerDeposit`, `requestExit`, `cancelExit`, `completeExit`, which reads the chain and refuses a payout of 0); the one thing built here is the system
  * instruction that creates the 104 B receipt account the SDK's deposit expects as a fresh signer (the SDK has no builder for it; the SDK's own
  * e2e creates it the same way). Amounts are atoms (bigint) at this boundary; decimals are the ones read from the dex.
  */
@@ -9,9 +9,8 @@ import { Keypair, SystemProgram, type PublicKey } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, getAccount, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import type { AddonFlowDeps } from "../context";
 import { runPlan } from "../context";
-import { slotsToText } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
-import { bt, btExpect, btProgram, readCard, refusalText, sdkReads, type BtCard, type BtQuote, type BtReads, type ReceiptRow, type BtView } from "./tranche";
+import { bt, btExpect, btProgram, readCard, refusalText, sdkReads, slotsToText, type BtCard, type BtQuote, type BtReads, type ReceiptRow, type BtView } from "./tranche";
 import { rentFor } from "../../rent";
 
 export { slotsToText };
@@ -45,6 +44,7 @@ export async function btDepositFlow(d: BtDeps, address: PublicKey, a: { amount: 
   const shownMq = bt.mintQuote(a.shown.books, a.amount, a.slippageBps);
   const shownWhy = refusalText(shownMq.refusal, a.shown.depositsBlocked);
   if (shownWhy) throw new Error(shownWhy);
+  if (shownMq.minShares <= 0n) throw new Error("This deposit would get no shares, so it was not sent.");
   const card = await fresh(d, address), v = card.view, q = card.quote!, user = d.wallet.publicKey;
   if (a.amount < v.cfg.minDeposit) throw new Error(`The smallest deposit here is ${bt.fmtUnits(v.cfg.minDeposit, v.decimals)}.`);
   const mq = bt.mintQuote(q.books, a.amount, a.slippageBps);
@@ -101,5 +101,5 @@ export async function btCompleteExitFlow(d: BtDeps, address: PublicKey, row0: Re
   const dest = sourceAta(v, user);
   if (!(await d.ctx.conn.getAccountInfo(dest, "confirmed"))) throw new Error("You need a USDC account in this wallet to receive the payout.");
   const env = await envOf(d, address, v);
-  return runPlan(d, "Completing your withdrawal…", async () => ({ label: "buffer complete exit", instructions: [bt.completeExit(env, { receipt: row.address, owner: user, destToken: dest })], signers: [] }));
+  return runPlan(d, "Completing your withdrawal…", async () => ({ label: "buffer complete exit", instructions: [await bt.completeExit(d.ctx.conn, env, { receipt: row.address, owner: user, destToken: dest })], signers: [] }));
 }

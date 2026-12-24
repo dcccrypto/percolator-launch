@@ -4,10 +4,10 @@
  * self-declared network strings. The pin is the second, independent root: a value compiled into the build (NEXT_PUBLIC_LEAN_PIN, inlined by
  * Next at build time), so serving a different manifest cannot swap the programs the wallet signs against.
  *
- *   NEXT_PUBLIC_LEAN_PIN = JSON { "programs": { "percolator", "oracleAdapter", "rewardModule", "insuranceModule", "oracleAmmMatcher", "percolatorVault": "<base58>" },
+ *   NEXT_PUBLIC_LEAN_PIN = JSON { "programs": { "percolator", "oracleAdapter", "rewardModule", "insuranceModule", "propAmm": "<base58>" },
  *                                 "dex": "<base58>", "quoteMint": "<base58>" (optional; mainnet default is native USDC),
  *                                 "addons": { "<role>": "<base58>" },
- *                                 "accounts": { "<role>": "<base58>" } }   (programs keys must be one of the six names above)
+ *                                 "accounts": { "<role>": "<base58>" } }   (programs keys must be one of the five names above)
  *   accounts roles (Toly v2 manifests only): markets.<sym>.{market,adapterCfg,rewardCfg,insPool,bufPool}, pythOracle.markets.<sym>.priceFeedAccount,
  *                                 ammVault.ctx, ammVault.vault.{state,portfolio,authority}. On mainnet-beta every such id the manifest lists must be pinned.
  *   addons roles: launcher.program, launcher.cfg, launcher.feedRegistry, feedRelay, relayRoot,
@@ -31,7 +31,7 @@ const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const HEX64 = /^[0-9a-f]{64}$/i;
 /** the pyth feed id roles carry a 32-byte hex feed id, not a base58 key */
 const isFeedIdRole = (k: string) => /^pyth\.feeds\..+\.feedId$/.test(k);
-export const CORE_PROGRAM_NAMES = ["percolator", "oracleAdapter", "rewardModule", "insuranceModule", "oracleAmmMatcher", "percolatorVault"];
+export const CORE_PROGRAM_NAMES = ["percolator", "oracleAdapter", "rewardModule", "insuranceModule", "propAmm"];
 const strMap = (v: unknown, what: string, allowed?: string[]): Record<string, string> | undefined => {
   if (v === undefined) return undefined;
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new ClusterMismatchError(`NEXT_PUBLIC_LEAN_PIN: ${what} must be an object`);

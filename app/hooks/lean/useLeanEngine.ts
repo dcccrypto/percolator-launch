@@ -13,10 +13,10 @@ import { useConnectionCompat, useWalletCompat } from "@/hooks/useWalletCompat";
 import { getEngineKind, leanRpcUrl } from "@/lib/engine/config";
 import { createEngineAdapter } from "@/lib/engine/loader";
 import {
-  closeAccountFlow, closeFlow, depositFlow, openFlow, sizeForNotional, vaultDepositFlow, vaultRequestWithdrawFlow, vaultWithdrawFlow, withdrawFlow,
+  closeAccountFlow, closeFlow, depositFlow, openFlow, sizeForNotional, withdrawFlow,
   type FlowDeps,
 } from "@/lib/engine/flows";
-import type { EngineAccount, EngineAdapter, EngineInfo, EngineMarket, EngineVault, Side } from "@/lib/engine/types";
+import type { EngineAccount, EngineAdapter, EngineInfo, EngineMarket, Side } from "@/lib/engine/types";
 import { errorCodeOf } from "@/lib/engine/send";
 import { rateLimitRetryFetch } from "@/lib/engine/rpc";
 
@@ -60,7 +60,6 @@ export function useLeanAdapter(manifest?: unknown): { adapter: EngineAdapter | n
 export interface LeanData {
   markets: EngineMarket[] | undefined;
   account: EngineAccount | null | undefined;
-  vault: EngineVault | null | undefined;
   tokenBalance: bigint | null | undefined;
   refresh: () => Promise<void>;
   /** show an account the flow itself just read from the chain (after a confirmed send), without waiting for the full refresh */
@@ -82,20 +81,19 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
   // A visitor without a wallet only looks at the list: 30 s. With a wallet connected the marks matter for a trade, so the caller's refreshMs (10 s) applies.
   const markets = useSWR(adapter ? ["lean-markets", owner ? "wallet" : "visitor"] : null, () => adapter!.getMarkets(), { ...opts, refreshInterval: owner ? opts.refreshInterval : Math.max(opts.refreshInterval, 30_000) });
   const account = useSWR(k("lean-account"), () => (owner ? adapter!.findAccount(owner) : null), opts);
-  const vault = useSWR(k("lean-vault"), () => adapter!.getVault(owner ?? undefined), { ...LEAN_SLOW_POLL_OPTS });
   const bal = useSWR(k("lean-balance"), async () => {
     if (!owner) return null;
     const ata = await adapter!.quoteTokenAccount(owner);
     return readTokenBalance(connection, ata);
   }, { ...opts, refreshInterval: refreshMs === LEAN_MARK_POLL_MS ? 30_000 : refreshMs }); // the wallet's token balance only moves with its own actions (which refresh at once)
-  const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), account.mutate(), vault.mutate(), bal.mutate()]); }, [markets, account, vault, bal]);
+  const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), account.mutate(), bal.mutate()]); }, [markets, account, bal]);
   // the account a confirmed open/close/withdraw read back from the chain is shown at once; the refresh that follows revalidates everything, as before
   const accountMutate = account.mutate;
   // shown only under its own owner, judged by the wallet connected NOW (a wallet switched while the send confirmed must not be shown the old wallet's account; council r2 F1)
   const ownerRef = useRef(owner); ownerRef.current = owner;
   const seedAccount = useCallback((a: EngineAccount) => { if (ownerRef.current && a.owner.equals(ownerRef.current)) void accountMutate(a, { revalidate: false }); }, [accountMutate]);
-  const err = markets.error ?? account.error ?? vault.error;
-  return { markets: markets.data, account: account.data, vault: vault.data, tokenBalance: bal.data, refresh, seedAccount, error: err ? (err instanceof Error ? err.message : String(err)) : null };
+  const err = markets.error ?? account.error;
+  return { markets: markets.data, account: account.data, tokenBalance: bal.data, refresh, seedAccount, error: err ? (err instanceof Error ? err.message : String(err)) : null };
 }
 
 export interface LeanActions {
@@ -107,9 +105,6 @@ export interface LeanActions {
   open: (a: { marketId: string; side: Side; notional: bigint; markPrice: bigint }) => Promise<void>;
   close: (marketId: string) => Promise<void>;
   closeAccount: () => Promise<void>;
-  vaultDeposit: (amount: bigint) => Promise<void>;
-  vaultRequestWithdraw: () => Promise<void>;
-  vaultWithdraw: () => Promise<void>;
 }
 
 export function useLeanActions(adapter: EngineAdapter | null, connection: Connection, refresh: () => Promise<void>, seedAccount?: (a: EngineAccount) => void): LeanActions {
@@ -142,8 +137,5 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
     open: (a) => run("open", (d) => openFlow(d, { marketId: a.marketId, side: a.side, size: sizeForNotional(a.notional, a.markPrice) })),
     close: (marketId) => run("close", (d) => closeFlow(d, { marketId })),
     closeAccount: () => run("close account", (d) => closeAccountFlow(d)),
-    vaultDeposit: (amount) => run("LP deposit", (d) => vaultDepositFlow(d, amount)),
-    vaultRequestWithdraw: () => run("LP withdraw request", (d) => vaultRequestWithdrawFlow(d)),
-    vaultWithdraw: () => run("LP withdraw", (d) => vaultWithdrawFlow(d)),
   };
 }

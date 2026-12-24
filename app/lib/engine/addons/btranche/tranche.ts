@@ -1,6 +1,6 @@
 /**
- * Buffer deposits (BufferTranche v7) as a staker sees them: reads, verification and the SDK's own staker path.
- * Everything that builds an instruction or decodes an account comes from the SDK's vendored client (`bufferTranche`): this file only lists the
+ * Buffer deposits (BufferTranche, cfg version 8) as a staker sees them: reads, verification and the SDK's own staker path.
+ * Everything that builds an instruction or decodes an account comes from the SDK's client (`bufferTranche`): this file only lists the
  * program's accounts, asks the SDK to verify and quote each one, and adds the two checks the SDK cannot make for this app (the tranche is on
  * THIS deployment's dex and quote mint). A tranche with any problem is returned with `view = null`: it is listed "Not verified", no action.
  */
@@ -116,6 +116,14 @@ export function refusalText(r: MintRefusal, depositsBlocked = false): string | n
     case "deficit-open": return "Depositors are owed a shortfall from an earlier loss, so the program refuses new deposits until gains cover it.";
     case "zero-shares": return "This deposit is too small: it would get no shares.";
     case "below-dead-shares": return "This deposit is too small to open the buffer: the first deposit must be larger.";
+    case "junior-cushion": return "The creator's first-loss share is too small for more deposits right now. Try a smaller amount.";
+    default: return "The program would refuse this deposit now.";
   }
 }
 export { bt };
+
+/** slots (about 0.4 s each) in plain words */
+export const slotsToText = (slots: bigint): string => {
+  const s = Number(slots > 0n ? slots : 0n) * 0.4;
+  return s < 90 ? `${Math.ceil(s)} s` : s < 5400 ? `${Math.ceil(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
+};

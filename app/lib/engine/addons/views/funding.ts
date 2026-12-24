@@ -9,8 +9,6 @@
  * e2e `expectFund()` (see __tests__/engine/addons/views-funding.test.ts) and against the chain (views.it.test.ts).
  */
 import { companions } from "@percolator/lean";
-import { readU64LE } from "../u64";
-import { coreRules, isPortfolioRules, type CoreRules } from "../../core-rules";
 import type { RelayCfg } from "./types";
 
 const F = companions.feedRelay;
@@ -19,8 +17,6 @@ export type FundingRegime = ReturnType<typeof F.fundingRegime>;
 export const PREM_ZERO = 1n << 62n;
 export const SLOTS_PER_8H = 72_000n;
 export const FUND_DT_CAP = 720_000n; // Core counts at most 10 x 8 h of elapsed slots per update
-/** Core Market.premiumEwma byte offset (Layout.lean:168; the companions' e2e reads the same word) */
-export const PREMIUM_OFFSET = 352;
 
 export interface FundingMarket {
   markPrice: bigint;
@@ -33,13 +29,11 @@ export interface FundingMarket {
   rawBasisShort: bigint;
   /** Core maxStaleness (slots): the regime of a market's funding depends on it (FeedRelay `fundingRegime`) */
   maxStaleness: bigint;
-  /** raw word at Market@352 (0 = never written = neutral) */
+  /** Core Market.premiumEwma (0 = never written = neutral) */
   premiumRaw: bigint;
   /** Core market status word (0 = active); absent = unknown, treated as active */
   status?: number;
 }
-
-export const readPremiumRaw = (marketData: Buffer): bigint => readU64LE(marketData, PREMIUM_OFFSET);
 
 export function fundingCfgFields(cfg: bigint) {
   return { baseIntE6: cfg & 0xffffn, deadbandE6: (cfg >> 16n) & 0xffffn, maxFund8hBps: (cfg >> 32n) & 0xffffn, decaySlots: (cfg >> 48n) & 0xffffn };
@@ -70,8 +64,8 @@ export function relayRateE6(a: { premium: bigint; deadbandE6: bigint; baseIntE6:
 }
 
 export const FUND_DEN = 1_000_000n * SLOTS_PER_8H;
-/** the upgraded Core and its FeedRelay ("portfolio-v1") count funding in 1/10,000 of a price unit, today's in whole price units */
-export const fundScale = (rules: CoreRules = coreRules()): bigint => (isPortfolioRules(rules) ? 10_000n : 1n);
+/** Core and the FeedRelay count funding in 1/10,000 of a price unit */
+export const FUND_SCALE = 10_000n;
 
 /**
  * What ONE relay crank sends to Core for `dt` elapsed slots with the price moving by `priceDiff` (default: unchanged), including the
@@ -80,7 +74,7 @@ export const fundScale = (rules: CoreRules = coreRules()): bigint => (isPortfoli
  */
 export function relayCrankAmount(a: {
   oldP: bigint; rate: bigint; fundingCfg: bigint; maxFund8hBps: bigint; maxMoveBps: bigint; dt: bigint; priceDiff?: bigint; empty: boolean; carry?: bigint; carrySign?: number;
-  /** counting units per price unit (`fundScale`); every amount returned is in that unit */
+  /** counting units per price unit (`FUND_SCALE`); every amount returned is in that unit */
   scale?: bigint;
 }) {
   const den = FUND_DEN / (a.scale ?? 1n);
@@ -129,8 +123,8 @@ export type FundingView =
       maxStalenessSlots?: bigint;
       /** the relay's price smoothing (long-tail class): each update the feed price is first held within maxDevBps of the current mark, then the mark moves alphaBps of the way to it; null = no smoothing */
       smoothing?: { alphaBps: bigint; maxDevBps: bigint } | null;
-      /** cumulative funding the relay has sent (atoms per unit, magnitudes) and cranks done: diff two reads for "last applied" */
-      cumFundE6: bigint; crankCount: bigint; lastPushSlot: bigint;
+      /** price updates that landed */
+      crankCount: bigint; lastPushSlot: bigint;
     }
   | { kind: "flat"; capBps: bigint; rule: string }
   | { kind: "unsupported"; rule: string }
@@ -154,10 +148,10 @@ export function regimeNote(r: FundingRegime): string | null {
   }
 }
 
-export function fundingView(relay: RelayCfg | null, m: FundingMarket, nowSlot: bigint, rules: CoreRules = coreRules()): FundingView {
+export function fundingView(relay: RelayCfg | null, m: FundingMarket, nowSlot: bigint): FundingView {
   const f = fundingCfgFields(m.fundingCfg);
   if (m.fundingCfg === 0n) return { kind: "none", rule: NONE_RULE };
-  const scale = fundScale(rules);
+  const scale = FUND_SCALE;
   if (!relay || relay.mode !== 1) return { kind: "flat", capBps: f.maxFund8hBps, rule: FLAT_RULE };
   if (relay.version !== F.RELAY_VERSION) return { kind: "unsupported", rule: UNSUPPORTED_RULE };
   const prem = premiumE6(m.premiumRaw);
@@ -177,7 +171,7 @@ export function fundingView(relay: RelayCfg | null, m: FundingMarket, nowSlot: b
     carry: { wholeUnits: relay.fundCarry / (FUND_DEN / scale), fraction: relay.fundCarry % (FUND_DEN / scale), sign: relay.carrySign },
     gapSlots: F.fundingGapSlots(m.markPrice * scale, capE6), holdSlots: F.holdSlots(m.maxStaleness), maxStalenessSlots: m.maxStaleness,
     smoothing: (relay.ewmaAlphaBps ?? 0n) > 0n ? { alphaBps: relay.ewmaAlphaBps ?? 0n, maxDevBps: relay.ewmaMaxDevBps ?? 0n } : null,
-    cumFundE6: relay.cumFundE6, crankCount: relay.crankCount, lastPushSlot: relay.lastPushSlot,
+    crankCount: relay.crankCount, lastPushSlot: relay.lastPushSlot,
   };
 }
 
@@ -197,15 +191,12 @@ export function fundingForPosition(v: FundingView, p: { side: "long" | "short"; 
   return (p.side === "long") === longsPay ? pay : -pay;
 }
 
-/** what the relay has already sent: updates landed and funding per 1.0 of position (null for a market without a relay) */
+/** what the relay has already sent (null for a market without a relay) */
 export function fundingLandedLine(v: FundingView): string | null {
   if (v.kind !== "relay") return null;
   if (v.crankCount === 0n) return "No funding update has landed on this market yet.";
   const last = v.lastPushSlot > 0n ? ` (last at slot ${v.lastPushSlot})` : "";
-  // the relay's running total holds price units from before the upgrade and finer units after it: no amount can be read from it
-  if (v.scale !== 1n) return `Funding updates landed: ${v.crankCount}${last}.`;
-  const a = v.cumFundE6;
-  return `Funding updates landed: ${v.crankCount}. Sent so far: $${a / 1_000_000n}.${(a % 1_000_000n).toString().padStart(6, "0")} per 1.0 of position${last}.`;
+  return `Funding updates landed: ${v.crankCount}${last}.`;
 }
 
 /** plain one-line wording for the panel */

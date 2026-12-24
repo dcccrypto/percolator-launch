@@ -1,7 +1,7 @@
 /**
  * Companion program error ranges (specs/README.md bands plus later non-contiguous additions): launcher 900-919 + 1090-1099 +
- * 1130-1135, beta-gate 920-939 (+ 141-153 app copy), stake-buffer 940-959, feed-relay 960-979 + 980-981, nft-custody 980-999,
- * earn-tranche 1000-1019 + 1100-1115, risk-controller 1020-1039. Names come from the vendored clients' tables.
+ * 1130-1135, beta-gate 920-939, feed-relay 960-981, nft-custody 980-999, risk-controller 1020-1039,
+ * buffer tranche 1060-1090. Names come from the SDK's tables.
  *
  * FeedRelay (notUpgradeAuth 980, notPinnable 981) and PositionCustody (progMismatch 980, dexMismatch 981) share codes, so a code
  * alone is ambiguous there: pass the failing program (`programId`, from the tx logs "Program <id> failed: custom program error:
@@ -10,12 +10,12 @@
 import { COMPANION_ERROR_BANDS, describeCompanionError, type CompanionName } from "@percolator/lean";
 import type { AddonDeployment } from "./deployment";
 
-export type AddonProgram = "launcher" | "relay" | "custody" | "tranche" | "risk" | "gate" | "btranche" | "ltv";
+export type AddonProgram = "launcher" | "relay" | "custody" | "risk" | "gate" | "btranche";
 export type AddonErrorBands = Readonly<Partial<Record<AddonProgram, { ranges: readonly (readonly [number, number])[]; names: Readonly<Record<string, number>> }>>>;
 
 /** this app's short program names <-> the SDK's companion names */
 const COMPANION_OF: Record<AddonProgram, CompanionName> = {
-  launcher: "launcher", relay: "feedRelay", custody: "positionCustody", tranche: "earnTranche", risk: "riskController", gate: "betaGate", btranche: "bufferTranche", ltv: "longTailVault",
+  launcher: "launcher", relay: "feedRelay", custody: "positionCustody", risk: "riskController", gate: "betaGate", btranche: "bufferTranche",
 };
 const ALIAS_OF = Object.fromEntries(Object.entries(COMPANION_OF).map(([k, v]) => [v, k])) as Record<CompanionName, AddonProgram>;
 
@@ -52,8 +52,8 @@ export function addonForProgram(dep: AddonDeployment | null | undefined, program
   if (dep.feedRelay?.toBase58() === programId) return "relay";
   if (dep.custody?.program.toBase58() === programId) return "custody";
   if (dep.risk?.program.toBase58() === programId) return "risk";
-  if (dep.tranches?.some((t) => t.program.toBase58() === programId) || dep.earn?.program.toBase58() === programId) return "tranche";
   if (dep.betaGate?.program?.toBase58() === programId) return "gate";
+  if (dep.bufferTranche?.program.toBase58() === programId) return "btranche";
   return null;
 }
 
@@ -77,7 +77,7 @@ export function failingProgramOf(e: unknown, code: number | null = codeOf(e)): s
 }
 
 const COMPANION_LABEL: Record<AddonProgram, string> = {
-  launcher: "Launcher", relay: "FeedRelay", custody: "PositionCustody", tranche: "EarnTranche", risk: "RiskController", gate: "BetaGate", btranche: "BufferTranche", ltv: "LongTailVault",
+  launcher: "Launcher", relay: "FeedRelay", custody: "PositionCustody", risk: "RiskController", gate: "BetaGate", btranche: "BufferTranche",
 };
 /** The base adapter's line prints a program it does not know as its first 8 characters ("BAxYmTYc… refused: ..."): when that program is a companion of this deployment, say its name. */
 export function nameCompanionInLine(line: string, programId: string | undefined, dep: AddonDeployment | null | undefined): string {
@@ -85,7 +85,7 @@ export function nameCompanionInLine(line: string, programId: string | undefined,
   return prog && programId ? line.replace(`${programId.slice(0, 8)}…`, COMPANION_LABEL[prog]) : line;
 }
 
-/** "tranche.impaired (1006)" for a companion code, null for anything else. `programId` (+ the deployment) picks that program's own table (the SDK's `describeCompanionError(code, companion)`). */
+/** "custody.notHolder (982)" for a companion code, null for anything else. `programId` (+ the deployment) picks that program's own table (the SDK's `describeCompanionError(code, companion)`). */
 export function addonErrorName(code: number, programId?: string, dep?: AddonDeployment | null): string | null {
   const program = programId ? addonForProgram(dep, programId) : null;
   const c = describeCompanionError(code, program ? COMPANION_OF[program] : undefined);

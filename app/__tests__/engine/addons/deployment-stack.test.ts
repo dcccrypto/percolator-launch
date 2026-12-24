@@ -8,6 +8,7 @@ import { PublicKey } from "@solana/web3.js";
 import { deploymentFromManifest } from "@percolator/lean";
 import { addonDeploymentFromManifest, addonCapabilities, isStackManifest, leanManifestFromStack } from "@/lib/engine/addons/deployment";
 import journey from "../fixtures/stack-manifest.local.json";
+import rewrite from "../fixtures/stack-manifest.rewrite-local.json";
 import extras from "../fixtures/stack-manifest.local-extras-betagate.json";
 
 describe("stack manifest (percolator-lean-stack/1)", () => {
@@ -30,7 +31,7 @@ describe("stack manifest (percolator-lean-stack/1)", () => {
     expect(d.pyth?.feeds.SOL).toMatchObject({ feedId: journey.pythFeeds.SOL.feedId, shard: 0, bump: journey.pythFeeds.SOL.bump });
     expect(d.pyth?.feeds.SOL.pda.toBase58()).toBe(journey.pythFeeds.SOL.pda);
     expect(d.pyth?.pushProgram.toBase58()).toBe(journey.pythPushProgram);
-    expect(addonCapabilities(d)).toMatchObject({ createMarket: true, funding: true, leverageLimits: true, custody: false, earnTranches: false });
+    expect(addonCapabilities(d)).toMatchObject({ createMarket: true, funding: true, leverageLimits: true, custody: false });
   });
   it("extras + betagate: custody, BetaGate program + cfg, buffer tranche / LTV / earn ids", () => {
     const d = addonDeploymentFromManifest(extras);
@@ -39,19 +40,37 @@ describe("stack manifest (percolator-lean-stack/1)", () => {
     expect(d.betaGate?.program?.toBase58()).toBe(extras.programs.betagate.id);
     expect(addonCapabilities(d).custody).toBe(true);
   });
-  it("the same file gives the base Lean deployment (programs, dex, mint) through the SDK's own parser", () => {
-    const lean = deploymentFromManifest(leanManifestFromStack(journey));
-    expect(lean.programs.percolator.toBase58()).toBe(journey.programs.percolator.id);
-    expect(lean.programs.percolatorVault.toBase58()).toBe(journey.programs.percolator_vault.id);
-    expect(lean.dex.toBase58()).toBe(journey.singletons.dex);
-    expect(lean.quoteMint.toBase58()).toBe(journey.singletons.quoteMint);
-    expect(lean.quoteMint.toBase58()).toBe(journey.mint);
-    expect(Object.keys(lean.markets)).toEqual([]); // markets are created through the launcher
+  it("the new stack's manifest gives the base deployment through the SDK as it is: programs from `programs`, never the legacy block", () => {
+    const wrong = new PublicKey(new Uint8Array(32).fill(7)).toBase58();
+    const lean = deploymentFromManifest(leanManifestFromStack({ ...rewrite, legacy: { ...rewrite.legacy, percolator: wrong, dex: wrong } }));
+    expect(lean.programs.percolator.toBase58()).toBe(rewrite.programs.percolator.id);
+    expect(lean.programs.propAmm.toBase58()).toBe(rewrite.programs.propamm.id);
+    expect(lean.dex.toBase58()).toBe(rewrite.dex);
+    expect(lean.quoteMint.toBase58()).toBe(rewrite.mint);
+    expect(Object.keys(lean.markets).sort()).toEqual(["BTC", "ETH", "SOL"]);
+    expect(() => deploymentFromManifest(leanManifestFromStack({ ...rewrite, programs: {} }))).toThrow(/percolator/);
   });
-  it("refuses a stack manifest of another schema / without the launcher singletons, and a malformed key", () => {
+  const coreOnly = Object.fromEntries(Object.entries(rewrite.programs).filter(([k]) => k !== "launcher" && k !== "feed_relay")) as typeof rewrite.programs;
+  it("the new stack's example manifest: launcher and relay on, custody, buffer and limits off", () => {
+    expect(addonCapabilities(addonDeploymentFromManifest(rewrite))).toMatchObject({ createMarket: true, funding: true, custody: false, bufferTranche: false, leverageLimits: false });
+  });
+  it("a stack without add-on programs has every add-on capability off, with no error", () => {
+    const d = addonDeploymentFromManifest({ ...rewrite, programs: coreOnly });
+    expect(Object.values(addonCapabilities(d)).some(Boolean)).toBe(false);
+  });
+  it("each add-on program that is present turns its capability on; a buffer tranche or launcher without its launcher cfg stays off", () => {
+    const id = (n: number) => new PublicKey(new Uint8Array(32).fill(n)).toBase58();
+    const programs = { ...coreOnly, position_custody: { id: id(1) }, buffer_tranche: { id: id(2) }, launcher: { id: id(3) } };
+    const without = addonDeploymentFromManifest({ ...rewrite, programs, singletons: { ...rewrite.singletons, launcherCfg: null } });
+    expect(addonCapabilities(without)).toMatchObject({ custody: true, bufferTranche: false, createMarket: false });
+    const withCfg = addonDeploymentFromManifest({ ...rewrite, programs, singletons: { ...rewrite.singletons, launcherCfg: id(4) } });
+    expect(addonCapabilities(withCfg)).toMatchObject({ custody: true, bufferTranche: true, createMarket: true });
+    expect([withCfg.custody?.program.toBase58(), withCfg.bufferTranche?.program.toBase58()]).toEqual([id(1), id(2)]);
+  });
+  it("refuses a stack manifest of another schema, and a malformed key", () => {
     expect(() => addonDeploymentFromManifest({ ...journey, schema: "percolator-lean-stack/2" })).toThrow(/schema/);
     expect(() => addonDeploymentFromManifest({ ...journey, singletons: { ...journey.singletons, launcherCfg: "nope" } })).toThrow(/launcherCfg/);
-    expect(() => leanManifestFromStack({ ...journey, legacy: undefined })).toThrow(/legacy/);
+    expect(() => leanManifestFromStack({ ...journey, programs: undefined })).toThrow(/programs/);
   });
   it("the older add-on manifest shape still loads (relay root absent)", () => {
     const k = new PublicKey(new Uint8Array(32).fill(3)).toBase58();

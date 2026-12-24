@@ -2,7 +2,7 @@
 
 /**
  * The core user journey on the Lean engine, in one screen: connect -> markets -> deposit -> open / close -> position +
- * PnL -> withdraw -> LP vault. Everything goes through lib/engine (EngineAdapter + flows); this component knows no
+ * PnL -> withdraw. Everything goes through lib/engine (EngineAdapter + flows); this component knows no
  * Lean account layout and builds no instruction. `data-testid`s are the contract with the journey tests.
  */
 import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL } from "@/lib/engine/leg-health-copy";
@@ -21,7 +21,6 @@ import { AddonsSection, LimitsSection, hasLimits } from "@/components/lean/addon
 import { pointerState, POINTER_TEXT } from "@/lib/engine/addons/views/market-order";
 import { LeanHistory } from "@/components/lean/HistoryPanel";
 import { isMarketPaused, PAUSED_HINT, PAUSED_LABEL } from "@/lib/engine/market-paused";
-import { vaultDepositBlocked, VAULT_DEPOSIT_QUEUED } from "@/lib/engine/core-rules";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -172,25 +171,6 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
 
           <LeanHistory trader={wallet.publicKey?.toBase58() ?? null} />
 
-          {adapter.capabilities.lpVault && data.vault && (
-            <section data-testid="lean-vault" className={box}>
-              <h2 className="mb-2 font-medium">Earn vault</h2>
-              <dl className="grid grid-cols-2 gap-1 text-[13px] md:grid-cols-4">
-                <div><dt className="text-[var(--text-muted)]">Vault size</dt><dd data-testid="lean-vault-nav">${usd(data.vault.nav)}</dd></div>
-                <div><dt className="text-[var(--text-muted)]">Share price</dt><dd>${formatUnits(data.vault.sharePriceE6, 6, 6)}</dd></div>
-                <div><dt className="text-[var(--text-muted)]">Your value</dt><dd data-testid="lean-vault-value">{data.vault.receipt ? `$${usd(data.vault.receipt.value, 4)}` : "-"}</dd></div>
-                <div><dt className="text-[var(--text-muted)]">Queued withdrawal</dt><dd data-testid="lean-vault-pending">{data.vault.receipt ? data.vault.receipt.pendingWithdrawShares.toString() : "-"}</dd></div>
-              </dl>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <input data-testid="lean-lp-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="USDC" value={lpText} onChange={(e) => setLpText(e.target.value)} />
-                <button data-testid="lean-lp-deposit" className={btn} disabled={busy || vaultDepositBlocked(data.vault.receipt?.pendingWithdrawShares) || !lp || lp <= 0n} onClick={() => lp && act.vaultDeposit(lp).then(() => setLpText(""))}>Deposit</button>
-                <button data-testid="lean-lp-request" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.shares === 0n || data.vault.receipt.pendingWithdrawShares > 0n} onClick={() => act.vaultRequestWithdraw()}>Request withdrawal</button>
-                <button data-testid="lean-lp-withdraw" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.pendingWithdrawShares === 0n} onClick={() => act.vaultWithdraw()}>Withdraw</button>
-              </div>
-              {vaultDepositBlocked(data.vault.receipt?.pendingWithdrawShares) && <p data-testid="lean-lp-blocked" className="mt-2 text-[12px] text-[var(--warning)]">{VAULT_DEPOSIT_QUEUED}</p>}
-              <p className="mt-2 text-[12px] text-[var(--text-muted)]">Withdrawals are queued first and can be completed after about {Math.max(1, Math.ceil(Number(data.vault.withdrawDelaySlots) * 0.4 / 60))} min. A withdrawal request you leave open does not expire: you can complete it any time after the wait.</p>
-            </section>
-          )}
 
         </>
       )}

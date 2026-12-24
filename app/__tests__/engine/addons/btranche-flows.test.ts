@@ -7,7 +7,8 @@
 import { describe, it, expect } from "vitest";
 import { Keypair, PublicKey, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, AccountLayout, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { bt, type BtReads, type BtView, type BtQuote } from "@/lib/engine/addons/btranche/tranche";
+import { bt, readCard, type BtReads, type BtView, type BtQuote } from "@/lib/engine/addons/btranche/tranche";
+import { MAGIC, MktOff, MARKET_SIZE, INS_POOL_SIZE, MODULE_INS_RECEIPT_SIZE } from "@percolator/lean";
 import { btDepositFlow, btRequestExitFlow, btCancelExitFlow, btCompleteExitFlow } from "@/lib/engine/addons/btranche/flows";
 import type { AddonFlowDeps } from "@/lib/engine/addons/context";
 
@@ -16,7 +17,7 @@ const prog = K(), launcher = K(), perc = K(), im = K(), dex = K(), mint = K(), d
 const cfg = { dex, mint, pool: K(), market: K(), staging: K(), imReceipt: K(), minDeposit: 10_000n, exitWindow: 1_000n };
 const view = (now = 100n) => ({ cfg: { ...cfg }, decimals: 6, imReceipt: {}, now }) as unknown as BtView;
 const books = (ss = 1_000_000n, sv = 1_000_000n, claim = sv): bt.MintBooks => ({ L: { sv, claim, jv: 100_000n, jclaim: 100_000n }, seniorShares: ss, decimals: 6 });
-const quote = (b: bt.MintBooks, blocked = false, minJunior = 100_000n): BtQuote => ({ cfgKey: cfgAddr, version: 7, slot: 100n, problems: [], disclosure: ["terms"], jv: 100_000n, jPending: 0n, sv: b.L.sv, minJunior, gate: 0, depositsBlocked: blocked, books: b });
+const quote = (b: bt.MintBooks, blocked = false, minJunior = 100_000n): BtQuote => ({ cfgKey: cfgAddr, version: 8, slot: 100n, problems: [], disclosure: ["terms"], jv: 100_000n, jPending: 0n, sv: b.L.sv, minJunior, gate: 0, depositsBlocked: blocked, books: b });
 const ata = getAssociatedTokenAddressSync(mint, user);
 
 function tokenAcct(amount: bigint) {
@@ -24,16 +25,26 @@ function tokenAcct(amount: bigint) {
   AccountLayout.encode({ mint, owner: user, amount, delegateOption: 0, delegate: PublicKey.default, state: 1, isNativeOption: 0, isNative: 0n, delegatedAmount: 0n, closeAuthorityOption: 0, closeAuthority: PublicKey.default } as never, b);
   return b;
 }
-function rcData(o: { shares?: bigint; pending?: bigint; unlock?: bigint }) {
+function rcData(o: { shares?: bigint; pending?: bigint; unlock?: bigint; cap?: bigint }) {
   const b = Buffer.alloc(bt.BT_REC_SIZE); b.writeUInt32LE(0x52525442, 0); cfgAddr.toBuffer().copy(b, 8); user.toBuffer().copy(b, 40);
-  b.writeBigUInt64LE(o.shares ?? 500_000n, 72); b.writeBigUInt64LE(o.pending ?? 0n, 80); b.writeBigUInt64LE(o.unlock ?? 0n, 88); return b;
+  b.writeBigUInt64LE(o.shares ?? 500_000n, 72); b.writeBigUInt64LE(o.pending ?? 0n, 80); b.writeBigUInt64LE(o.unlock ?? 0n, 88); b.writeBigUInt64LE(o.cap ?? 1_000_000n, 96); return b;
 }
 const rcRow = (o: Parameters<typeof rcData>[0] = {}) => ({ pubkey: K(), account: { data: rcData(o) } });
 
-function setup(o: { balance?: bigint; b?: bt.MintBooks; rows?: ReturnType<typeof rcRow>[]; blocked?: boolean; problems?: string[]; noDest?: boolean; now?: bigint; dexMismatch?: boolean; freshMinJunior?: bigint } = {}) {
+function setup(o: { balance?: bigint; b?: bt.MintBooks; rows?: ReturnType<typeof rcRow>[]; blocked?: boolean; problems?: string[]; noDest?: boolean; now?: bigint; dexMismatch?: boolean; freshMinJunior?: bigint; buffer?: bigint } = {}) {
   const sent: { label: string; instructions: TransactionInstruction[]; signers: Keypair[]; created?: PublicKey }[] = [];
+  // the chain state CompleteExit works its payout from: ledger 1,000,000 senior + 100,000 junior against `buffer` of the pool's one receipt
+  const u = (d: Buffer, at: number, v: bigint) => d.writeBigUInt64LE(v, at);
+  const tc = Buffer.alloc(bt.BT_CFG_SIZE); tc.writeUInt32LE(0x46435442, 0); tc[5] = 8; cfg.pool.toBuffer().copy(tc, 72); cfg.market.toBuffer().copy(tc, 104); cfg.imReceipt.toBuffer().copy(tc, 328);
+  u(tc, 400, 1_000_000n); u(tc, 408, 1_000_000n); u(tc, 416, 100_000n); u(tc, 424, 1_000_000n); u(tc, 464, 100_000n);
+  const pool = Buffer.alloc(INS_POOL_SIZE); pool.writeUInt32LE(MAGIC.INS_POOL, 0); u(pool, 16, 1_100_000n); perc.toBuffer().copy(pool, 24); u(pool, 160, 1n);
+  const mkt = Buffer.alloc(MARKET_SIZE); mkt.writeUInt32LE(MAGIC.MARKET, 0); u(mkt, MktOff.marketId, 1n); u(mkt, MktOff.buffer, o.buffer ?? 1_100_000n);
+  const imr = Buffer.alloc(MODULE_INS_RECEIPT_SIZE); imr.writeUInt32LE(MAGIC.INS_RECEIPT, 0); u(imr, 8, 1_100_000n);
+  const chain = (a: PublicKey) => a.equals(cfgAddr) ? { owner: prog, data: tc } : a.equals(cfg.pool) ? { owner: im, data: pool } : a.equals(cfg.market) ? { owner: perc, data: mkt }
+    : a.equals(cfg.imReceipt) ? { owner: im, data: imr } : o.rows?.find((r) => r.pubkey.equals(a))?.account ?? null;
   const conn = {
     getAccountInfo: async (a: PublicKey) => (a.equals(mint) ? { owner: TOKEN_PROGRAM_ID, data: Buffer.alloc(82), lamports: 1 } : a.equals(ata) && !o.noDest ? { owner: TOKEN_PROGRAM_ID, data: tokenAcct(o.balance ?? 1_000_000_000n), lamports: 1 } : null),
+    getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(chain),
     getMinimumBalanceForRentExemption: async () => 1_650_000,
     getProgramAccounts: async () => o.rows ?? [],
   };
@@ -46,6 +57,13 @@ function setup(o: { balance?: bigint; b?: bt.MintBooks; rows?: ReturnType<typeof
   return { d: d as never, sent };
 }
 const meta = (ix: TransactionInstruction, k: PublicKey) => ix.keys.find((m) => m.pubkey.equals(k))!;
+
+/** [pubkey, "ws"] per account, as IFACE writes them */
+const metas = (ix: TransactionInstruction) => ix.keys.map((m) => [m.pubkey.toBase58(), `${m.isWritable ? "w" : ""}${m.isSigner ? "s" : ""}`]);
+const want = (...rows: [PublicKey, string][]) => rows.map(([p, f]) => [p.toBase58(), f]);
+const pda = bt.deriveTranchePda(prog, cfgAddr)[0];
+/** the accounts every IM-touching op shares, after its own (IFACE op 1) */
+const trailer = (dexFlag: string) => [[cfg.staging, "w"], [pda, ""], [cfg.imReceipt, "w"], [cfg.pool, "w"], [dex, dexFlag], [cfg.market, "w"], [mint, ""], [dexVault, "w"], [TOKEN_PROGRAM_ID, ""], [im, ""], [perc, ""]] as [PublicKey, string][];
 
 describe("btDepositFlow", () => {
   it("one prompt: create the 104 B receipt (program-owned, rent paid by the wallet) then DepositSenior with the owner signing and minShares from the quote", async () => {
@@ -68,6 +86,8 @@ describe("btDepositFlow", () => {
     expect(meta(dep, ata).isWritable).toBe(true); expect(meta(dep, ata).isSigner).toBe(false);
     expect(sent[0].signers.map((s) => s.publicKey.toBase58())).toEqual([r.receipt.toBase58()]);
     expect(sent[0].instructions).toHaveLength(2);                          // no other transfer
+    expect(dep.data).toHaveLength(25);
+    expect(metas(dep)).toEqual(want([cfgAddr, "w"], [r.receipt, "ws"], [user, "s"], [ata, "w"], ...trailer("w")));
   });
   it("is bound to the terms on screen: minJunior is the SHOWN one; if the terms got worse since (junior share smaller) nothing is sent; minShares comes from the shown books", async () => {
     const worse = setup({ freshMinJunior: 90_000n });
@@ -110,6 +130,8 @@ describe("exit flows", () => {
     expect(sent).toHaveLength(1); const ix = sent[0].instructions[0];
     expect(sent[0].instructions).toHaveLength(1); expect(ix.data[0]).toBe(bt.BIX.RequestExit); expect(ix.data.readBigUInt64LE(1)).toBe(200_000n);
     expect(meta(ix, user).isSigner).toBe(true); expect(meta(ix, row.pubkey).isWritable).toBe(true);
+    expect(ix.data).toHaveLength(9);
+    expect(metas(ix)).toEqual(want([cfgAddr, "w"], [row.pubkey, "w"], [user, "s"], [cfg.imReceipt, ""], [cfg.pool, ""], [cfg.market, ""]));
     await expect(btRequestExitFlow(d, cfgAddr, r0, 500_001n)).rejects.toThrow(/more shares/);
     await expect(btRequestExitFlow(d, cfgAddr, r0, 0n)).rejects.toThrow(/more than 0/);
     const waiting = rcRow({ pending: 10n, unlock: 500n }), w = setup({ rows: [waiting] });
@@ -124,16 +146,38 @@ describe("exit flows", () => {
     expect(ok.sent).toHaveLength(1); const ix = ok.sent[0].instructions[0];
     expect(ix.data[0]).toBe(bt.BIX.CompleteExit); expect(meta(ix, ata).isWritable).toBe(true); expect(meta(ix, user).isSigner).toBe(true);
     expect([early.sent.length, late.sent.length]).toEqual([0, 0]);
+    expect([...ix.data]).toEqual([5]);
+    expect(metas(ix)).toEqual(want([cfgAddr, "w"], [ok.row.pubkey, "w"], [user, "s"], [ata, "w"], ...trailer("")));
     const row = rcRow({ pending: 100n, unlock: 1n }), noDest = setup({ rows: [row], noDest: true });
     await expect(btCompleteExitFlow(noDest.d, cfgAddr, { address: row.pubkey, receipt: bt.parseTrReceipt(row.account.data) })).rejects.toThrow(/USDC account/);
     expect(noDest.sent).toHaveLength(0);
   });
+  it("complete: refused when the payout would be 0 (the shares would burn for nothing)", async () => {
+    const row = rcRow({ pending: 100n, unlock: 150n }), z = setup({ rows: [row], now: 200n, buffer: 0n });
+    await expect(btCompleteExitFlow(z.d, cfgAddr, { address: row.pubkey, receipt: bt.parseTrReceipt(row.account.data) })).rejects.toThrow(/payout would be 0/);
+    expect(z.sent).toHaveLength(0);
+  });
   it("cancel: only with a withdrawal waiting", async () => {
     const waiting = rcRow({ pending: 10n, unlock: 500n }), a = setup({ rows: [waiting] });
     await btCancelExitFlow(a.d, cfgAddr, { address: waiting.pubkey, receipt: bt.parseTrReceipt(waiting.account.data) });
-    expect(a.sent[0].instructions[0].data[0]).toBe(bt.BIX.CancelExit);
+    expect([...a.sent[0].instructions[0].data]).toEqual([6]);
+    expect(metas(a.sent[0].instructions[0])).toEqual(want([cfgAddr, ""], [waiting.pubkey, "w"], [user, "s"]));
     const idle = rcRow(), b = setup({ rows: [idle] });
     await expect(btCancelExitFlow(b.d, cfgAddr, { address: idle.pubkey, receipt: bt.parseTrReceipt(idle.account.data) })).rejects.toThrow(/no withdrawal waiting/);
     expect(b.sent).toHaveLength(0);
+  });
+});
+
+describe("only a version 8 tranche is accepted", () => {
+  const read = async (version: number) => {
+    const tc = Buffer.alloc(bt.BT_CFG_SIZE); tc.writeUInt32LE(0x46435442, 0); tc[5] = version;
+    const ctx = { conn: { getAccountInfo: async (a: PublicKey) => (a.equals(cfgAddr) ? { owner: prog, data: tc } : null) }, dep: { bufferTranche: { program: prog }, launcher: { program: launcher } }, lean: { deployment: { programs: { percolator: perc, insuranceModule: im } } } };
+    return readCard(ctx as never, cfgAddr, user);
+  };
+  it("version 7 is listed with the reason and offers nothing", async () => {
+    const c = await read(7);
+    expect([c.view, c.quote, c.receipts]).toEqual([null, null, []]);
+    expect(c.problems.join(" ")).toMatch(/cfg version 7 != 8/);
+    expect((await read(8)).problems.join(" ")).not.toMatch(/cfg version/);
   });
 });

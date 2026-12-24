@@ -1,21 +1,12 @@
 /**
- * Position NFT flows over AddonFlowDeps. Mint = 2 wallet prompts (the fresh accounts do not fit in one transaction with Open); add funds, withdraw,
- * redeem = 1 each; selling = (1 refresh prompt when the position has open trades +) 1 prompt to sign the offer; buying = 1 prompt.
- * Selling and buying a position never touches an order book: the seller hands the buyer a signed offer (text), the buyer's app checks it
- * against the chain (`inspectSaleOffer`) and only then co-signs and sends.
+ * Position NFT flows over AddonFlowDeps. Mint = 2 wallet prompts (the fresh accounts do not fit in one transaction with Open);
+ * add funds, withdraw, redeem = 1 each (+ 1 to settle closed trades first). Selling is not in this build.
  */
 import { PublicKey } from "@solana/web3.js";
+import { parsePortfolio, type Portfolio } from "@percolator/lean";
 import { isConfirmationTimeoutError } from "@/lib/tx";
-import { buildSaleOffer, encodeSaleOffer, decodeSaleOffer, inspectSaleOffer, refreshLeg, companions, parsePortfolio, type SaleOfferView, type MintNftAccounts, type HeldPosition } from "@percolator/lean";
-import { EngineRefusal, errorCodeOf } from "../../send";
-import { addonErrorName, failingProgramOf } from "../errors";
-import { runPlan, type AddonFlowDeps, type AddonsContext } from "../context";
-import { asEnginePlan, custodyProgram, freshMintNftAccounts, planCustodyClose, planCustodyWithdraw, planMint } from "./plans";
-
-const { positionCustody: custody } = companions;
-export type { SaleOfferView };
-
-const quoteInfo = async (ctx: AddonsContext) => ({ quoteMint: ctx.lean.deployment.quoteMint, quoteDecimals: (await ctx.lean.info()).quoteDecimals });
+import { runPlan, type AddonFlowDeps } from "../context";
+import { asEnginePlan, freshMintNftAccounts, holderOf, planCustodyClose, planCustodyWithdraw, planMint, type HeldPosition, type MintNftAccounts } from "./plans";
 
 /** Mint a position NFT: a NEW trading account owned by the custody program + the NFT in your wallet; `deposit` (quote atoms) is funded in the same transaction as the mint. */
 export async function mintPositionFlow(d: AddonFlowDeps, a: { deposit?: bigint } = {}): Promise<{ rec: PublicKey; portfolio: PublicKey; nftMint: PublicKey; signatures: string[] }> {
@@ -46,82 +37,46 @@ export async function depositToPositionFlow(d: AddonFlowDeps, pos: HeldPosition,
   return runPlan(d, "Adding funds to the position…", () => d.ctx.lean.planDeposit({ owner, account: pos.record.portfolio, sourceToken: src, amount }));
 }
 
-/** Withdraw (default: all capital) to the holder's own USDC account. */
+/** the account behind the NFT, read now; refused unless it is this deployment's and held by this position's custody key */
+async function positionAccount(d: AddonFlowDeps, pos: HeldPosition): Promise<Portfolio> {
+  const info = await d.ctx.conn.getAccountInfo(pos.record.portfolio, "confirmed");
+  if (!info) throw new Error("The position's account was not found.");
+  const p = parsePortfolio(info.data);
+  if (!info.owner.equals(d.ctx.lean.deployment.programs.percolator) || !p.owner.equals(holderOf(d.ctx, pos, d.wallet.publicKey).custodyPda)) throw new Error("The account behind this position does not match it, so nothing was sent.");
+  return p;
+}
+/** book the gain of closed trades into the free money first, when there is one */
+async function settleClosed(d: AddonFlowDeps, pos: HeldPosition): Promise<void> {
+  const a = { owner: d.wallet.publicKey, account: pos.record.portfolio };
+  if (await d.ctx.lean.planRealizeFlat(a)) await runPlan(d, "Settling the closed trades…", async () => (await d.ctx.lean.planRealizeFlat(a))!);
+}
+
+/** Withdraw (default: all Core lets out now) to the holder's own USDC account. */
 export async function withdrawFromPositionFlow(d: AddonFlowDeps, pos: HeldPosition, amount?: bigint): Promise<{ signature: string }> {
+  if (amount !== undefined && amount <= 0n) throw new Error("There is nothing to withdraw.");
   const holder = d.wallet.publicKey, dest = await d.ctx.lean.quoteTokenAccount(holder);
-  const settle = await d.ctx.lean.planRealizeFlat({ owner: holder, account: pos.record.portfolio });
-  if (settle) await runPlan(d, "Settling the closed trades…", async () => (await d.ctx.lean.planRealizeFlat({ owner: holder, account: pos.record.portfolio }))!);
+  await settleClosed(d, pos);
   return runPlan(d, "Withdrawing from the position…", async () => {
-    const info = await d.ctx.conn.getAccountInfo(pos.record.portfolio, "confirmed");
-    if (!info) throw new Error("The position's account was not found.");
-    const cap = parsePortfolio(Buffer.from(info.data)).capital;
-    if ((amount ?? cap) <= 0n) throw new Error("There is nothing to withdraw.");
-    return planCustodyWithdraw(d.ctx, pos, { holder, destToken: dest, amount: amount ?? cap });
+    const p = await positionAccount(d, pos);
+    if (p.capital <= 0n) throw new Error("There is nothing to withdraw.");
+    return planCustodyWithdraw(d.ctx, pos, { holder, destToken: dest, amount });
   });
 }
 
-/** Redeem = withdraw everything and burn the NFT, in ONE transaction (the order the program documents; the account must have no open trades). */
+/** Redeem = withdraw everything and burn the NFT, in ONE transaction (the account must have no open trades and no unpaid profit). */
 export async function redeemPositionFlow(d: AddonFlowDeps, pos: HeldPosition): Promise<{ signature: string }> {
   const holder = d.wallet.publicKey, dest = await d.ctx.lean.quoteTokenAccount(holder);
+  const open = (p: Portfolio) => p.legs.some((l) => l.side !== 0);
+  if (open(await positionAccount(d, pos))) throw new Error("This position has open trades: close them before redeeming.");
+  await settleClosed(d, pos);
   return runPlan(d, "Redeeming your position NFT…", async () => {
-    const info = await d.ctx.conn.getAccountInfo(pos.record.portfolio, "confirmed");
-    if (!info) throw new Error("The position's account was not found.");
-    const p = parsePortfolio(Buffer.from(info.data));
-    if (p.legs.some((l) => l.sideName !== "flat" && l.rawBasis > 0n)) throw new Error("This position has open trades: they must be closed (or the position sold) before it can be redeemed.");
-    const w = p.capital > 0n ? await planCustodyWithdraw(d.ctx, pos, { holder, destToken: dest, amount: p.capital }) : { instructions: [], signers: [], label: "" };
-    const close = planCustodyClose(d.ctx, pos, holder);
-    return { label: "redeem position NFT", signers: [], instructions: [...w.instructions, ...close.instructions] };
+    const p = await positionAccount(d, pos);
+    if (open(p)) throw new Error("This position has open trades: close them before redeeming.");
+    if (p.legs.some((l) => l.posPnl > 0n)) throw new Error("This position has profit the market has not paid yet. Try again later.");
+    // everything out: the exact capital (Close needs an empty account). With no money, closed places are still cleared by a refresh.
+    const before = p.capital > 0n
+      ? (await planCustodyWithdraw(d.ctx, pos, { holder, destToken: dest, amount: p.capital })).instructions
+      : p.legs.length ? await d.ctx.lean.client.refresh({ portfolio: pos.record.portfolio }) : [];
+    return { label: "redeem position NFT", signers: [], instructions: [...before, ...planCustodyClose(d.ctx, pos, holder).instructions] };
   });
-}
-
-export interface CreatedOffer { offer: string; price: bigint; gift: boolean; value: bigint; buyer: PublicKey; lastValidBlockHeight: number }
-/** SELLER: refresh the open legs (the claim must be in capital before the snapshot), build the transaction, sign it (ONE prompt) and encode it for `to`. `price` in quote atoms; 0 = a gift. */
-export async function createSaleOfferFlow(d: AddonFlowDeps, pos: HeldPosition, a: { to: PublicKey; price: bigint; slippageBps?: bigint }): Promise<CreatedOffer> {
-  const { ctx, wallet } = d, seller = wallet.publicKey, program = custodyProgram(ctx);
-  if (a.price < 0n) throw new Error("The price must not be negative.");
-  if (a.to.equals(seller)) throw new Error("Choose another wallet: the buyer must differ from you.");
-  d.onStatus?.("Preparing the offer…");
-  const sn = await custody.snapshotPosition(ctx.conn, program, pos.rec);
-  if (sn.legs.length) {
-    const core = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
-    await runPlan(d, "Updating the position's open trades…", async () => ({
-      label: "refresh position legs", signers: [], instructions: sn.legs.map((l) => refreshLeg(core, { dex, market: l.market, portfolio: pos.record.portfolio })),
-    }));
-  }
-  const info = await quoteInfo(ctx);
-  const b = await buildSaleOffer(ctx.conn, program, { rec: pos.rec, seller, sellerTok: pos.holderTok, buyer: a.to, price: a.price, slippageBps: a.slippageBps, ...info });
-  if (!wallet.signTransaction) throw new Error("This wallet cannot sign an offer without sending it: use another wallet to sell.");
-  d.onStatus?.("Sign the offer…");
-  const signed = await wallet.signTransaction(b.tx);
-  return { offer: encodeSaleOffer(signed, b.lastValidBlockHeight), price: b.price, gift: b.gift, value: b.value, buyer: a.to, lastValidBlockHeight: b.lastValidBlockHeight };
-}
-
-/** BUYER: everything the offer says is checked against the chain. */
-export async function inspectOffer(ctx: AddonsContext, text: string, buyer: PublicKey, o: { maxPrice?: bigint; slippageBps?: bigint } = {}): Promise<SaleOfferView> {
-  const d = ctx.lean.deployment;
-  return inspectSaleOffer(ctx.conn, custodyProgram(ctx), text, buyer, { percolator: d.programs.percolator, dex: d.dex, ...(await quoteInfo(ctx)), maxPrice: o.maxPrice, slippageBps: o.slippageBps });
-}
-
-/** BUYER: inspect, then co-sign (ONE prompt) and send. Nothing is signed while the inspection has problems. */
-export async function acceptOfferFlow(d: AddonFlowDeps, text: string, o: { maxPrice?: bigint; slippageBps?: bigint } = {}): Promise<{ signature: string; view: SaleOfferView }> {
-  const { ctx, wallet } = d, buyer = wallet.publicKey;
-  d.onStatus?.("Checking the offer…");
-  const view = await inspectOffer(ctx, text, buyer, o);
-  if (!view.ok) throw new Error(`Not signing this offer: ${view.problems.join("; ")}`);
-  const { tx, lastValidBlockHeight } = decodeSaleOffer(text);
-  if (!wallet.signTransaction) throw new Error("This wallet cannot co-sign an offer without sending it: use another wallet to buy.");
-  d.onStatus?.("Confirm the purchase…");
-  const signed = await wallet.signTransaction(tx);
-  if (!signed.verifySignatures()) throw new Error("The offer is missing a signature: ask the seller to create it again.");
-  d.onStatus?.("Buying the position NFT…");
-  try {
-    const signature = await ctx.conn.sendRawTransaction(signed.serialize(), { skipPreflight: false, maxRetries: 3 });
-    const r = await ctx.conn.confirmTransaction({ signature, blockhash: tx.recentBlockhash!, lastValidBlockHeight }, "confirmed");
-    if (r.value.err) throw new Error(`transaction failed: ${JSON.stringify(r.value.err)}`);
-    return { signature, view };
-  } catch (e) {
-    const code = errorCodeOf(e);
-    if (code === null) throw e;
-    throw new EngineRefusal(code, addonErrorName(code, failingProgramOf(e) ?? undefined, ctx.dep) ?? ctx.lean.explainError(e), "accept offer", e);
-  }
 }

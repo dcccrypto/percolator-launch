@@ -111,7 +111,7 @@ describe("each way the quote refuses is named and blocks the button", () => {
     expect(screen.getByTestId(`bt-deposit-${a}`)).toBeDisabled();
   });
   it("refusalText covers every MintRefusal of the client", () => {
-    for (const r of ["zero-shares", "wiped-out", "deficit-open", "price-guard", "below-dead-shares"] as const) expect(refusalText(r)).toBeTruthy();
+    for (const r of ["zero-shares", "wiped-out", "deficit-open", "price-guard", "below-dead-shares", "junior-cushion"] as const) expect(refusalText(r)).toBeTruthy();
     expect(refusalText(null)).toBeNull();
   });
 });

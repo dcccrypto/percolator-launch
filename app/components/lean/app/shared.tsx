@@ -204,7 +204,7 @@ export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typ
     <div data-testid="lean-hidden-risk" data-level={worst ? "now" : "near"} className="px-4 pb-3">
       <Notice tone={worst ? "error" : "warn"}>
         <strong>{worst ? "A position can be liquidated even though your account looks fine." : "One position is closer to liquidation than your account total shows."}</strong>
-        <ul className="mt-1 list-disc space-y-1 pl-5">{hidden.map((h) => <li key={h.legIndex} data-testid="lean-hidden-risk-line">{hiddenRiskText(h, nameOf(h), account.health!.account)}</li>)}</ul>
+        <ul className="mt-1 list-disc space-y-1 pl-5">{hidden.map((h) => <li key={h.legIndex} data-testid="lean-hidden-risk-line">{hiddenRiskText(h, nameOf(h))}</li>)}</ul>
       </Notice>
     </div>
   );
@@ -239,7 +239,7 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
                     {h ? (<><div className="text-[12px] font-semibold" style={{ color: STATUS_COLOR[h.status] }}>{statusLabel(h)}</div><div className="text-[11px] text-[var(--text-dim)]" style={mono}>{healthFigures(h)}</div></>) : r.mm === null ? "–" : <span className="text-[11px] text-[var(--text-dim)]">needs {usd(r.mm)}</span>}
                   </td>
                   <td role="cell" data-label={LIQ_PRICE_HEADER} className={`${tdCls} text-right ${mobCell} max-sm:col-span-2`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
-                    {cell ? (<><div style={mono}>{cell.main}</div>{cell.sub && <div className="text-[11px] text-[var(--text-dim)]">{cell.sub}</div>}{cell.together && <div className="text-[11px] text-[var(--text-dim)]">{cell.together}</div>}</>) : "–"}
+                    {cell ? (<><div style={mono}>{cell.main}</div>{cell.sub && <div className="text-[11px] text-[var(--text-dim)]">{cell.sub}</div>}</>) : "–"}
                   </td>
                   <td role="cell" className={`${tdCls} text-right ${mobCell} max-sm:col-span-1 max-sm:self-end max-sm:before:hidden`}>
                     {r.item?.riskCfg ? (

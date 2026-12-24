@@ -189,22 +189,3 @@ export async function closeAccountFlow(d: FlowDeps): Promise<{ signature: string
   const { signature } = await run(d, "Closing account…", () => d.adapter.planCloseAccount({ owner, account: acct.address }));
   return { signature };
 }
-
-// ---------------------------------------------------------------- LP vault
-export async function vaultDepositFlow(d: FlowDeps, amount: bigint): Promise<{ signature: string }> {
-  const owner = d.wallet.publicKey;
-  const source = await d.adapter.quoteTokenAccount(owner);
-  const { signature } = await run(d, "Depositing to the LP vault…", () => d.adapter.planVaultDeposit({ owner, sourceToken: source, amount }));
-  return { signature };
-}
-export async function vaultRequestWithdrawFlow(d: FlowDeps, shares?: bigint): Promise<{ signature: string }> {
-  const owner = d.wallet.publicKey;
-  const { signature } = await run(d, "Requesting LP withdrawal…", () => d.adapter.planVaultRequestWithdraw({ owner, shares }));
-  return { signature };
-}
-export async function vaultWithdrawFlow(d: FlowDeps, shares?: bigint): Promise<{ signature: string }> {
-  const owner = d.wallet.publicKey;
-  const dest = await d.adapter.quoteTokenAccount(owner);
-  const { signature } = await run(d, "Withdrawing from the LP vault…", () => d.adapter.planVaultWithdraw({ owner, destToken: dest, shares }));
-  return { signature };
-}

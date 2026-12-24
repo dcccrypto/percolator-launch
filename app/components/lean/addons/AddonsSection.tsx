@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The add-on flows on the Lean page: create a market through our launcher, Earn tranches, buffer-pool stake, position NFTs,
+ * The add-on flows on the Lean page: create a market through our launcher, position NFTs,
  * buffer deposits, funding + leverage limits. The long-tail vault has no flow in this app (its security review is not accepted): when the manifest lists it, a "not available" note. Each panel needs only the add-on context; a panel whose add-on is not in this deployment's
  * manifest is not rendered (never faked). `data-testid`s: lean-addons, lean-addon-<name>.
  */
@@ -9,8 +9,6 @@ import type { FC } from "react";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { AddonCapabilities } from "@/lib/engine/addons/deployment";
 import { CreateMarketPanel } from "./CreateMarketPanel";
-import { EarnTranchePanel } from "./EarnTranchePanel";
-import { StakePanel } from "./StakePanel";
 import { PositionNftPanel } from "./PositionNftPanel";
 import { BufferTranchePanel } from "./BufferTranchePanel";
 import { DeferredPanel } from "./DeferredPanel";
@@ -40,8 +38,6 @@ export const AddonsSection: FC<{ ctx: AddonsContext; caps: AddonCapabilities; sk
     ) : null}
     {!skipLimits && hasLimits(caps) ? <LimitsSection ctx={ctx} /> : null}
     {caps.createMarket ? <section data-testid="lean-addon-create-market" className={box}><Review addon="launcher" /><CreateMarketPanel ctx={ctx} /></section> : null}
-    {caps.earnTranches ? <section data-testid="lean-addon-earn" className={box}><Review addon="earn" /><EarnTranchePanel ctx={ctx} /></section> : null}
-    {caps.stake ? <section data-testid="lean-addon-stake" className={box}><Review addon="stake" /><StakePanel ctx={ctx} /></section> : null}
     {caps.bufferTranche ? <section data-testid="lean-addon-buffer" className={box}><Review addon="bufferTranche" /><BufferTranchePanel ctx={ctx} /></section> : null}
     {caps.custody ? <section data-testid="lean-addon-custody" className={box}><Review addon="custody" /><PositionNftPanel ctx={ctx} /></section> : null}
     {caps.longTailVaultListed ? (

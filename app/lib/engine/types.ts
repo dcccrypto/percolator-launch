@@ -27,7 +27,6 @@ export interface EngineCapabilities {
   account: boolean; // create / read the trading account (Lean: Portfolio)
   depositWithdraw: boolean;
   trade: boolean; // open / close a position
-  lpVault: boolean; // PercolatorVault deposit / withdraw
   createMarket: boolean; // waits on the launcher companion on Lean
   /** the rust adapter sets this: flows run through the legacy slab hooks, not through this interface */
   legacyHooks: boolean;
@@ -97,26 +96,6 @@ export interface EngineAccount {
   health?: { account: AccountFigure; hidden: LegHealth[] };
   /** raw state the health was computed from, kept so the order preview can project an order onto it (Lean only) */
   healthState?: HealthInput;
-}
-
-export interface EngineVault {
-  address: PublicKey;
-  /** total vault NAV, quote atoms */
-  nav: bigint;
-  totalShares: bigint;
-  /** NAV per share, scaled 1e6 (0 when there are no shares) */
-  sharePriceE6: bigint;
-  /** withdraw delay the vault enforces, slots (0 if none) */
-  withdrawDelaySlots: bigint;
-  /** the wallet's receipt, if any */
-  receipt: null | {
-    address: PublicKey;
-    shares: bigint;
-    pendingWithdrawShares: bigint;
-    withdrawUnlockSlot: bigint;
-    /** shares * share price, quote atoms */
-    value: bigint;
-  };
 }
 
 /** An unsigned transaction body. `signers` are fresh keypairs created for this plan (their keys sign too). */
@@ -196,11 +175,6 @@ export interface EngineAdapter {
   planCloseAccount(a: { owner: PublicKey; account: PublicKey }): Promise<EnginePlan>;
 
   // ---- LP vault
-  getVault(owner?: PublicKey): Promise<EngineVault | null>;
-  planVaultDeposit(a: { owner: PublicKey; sourceToken: PublicKey; amount: bigint; minSharesOut?: bigint }): Promise<EnginePlan>;
-  planVaultRequestWithdraw(a: { owner: PublicKey; shares?: bigint }): Promise<EnginePlan>;
-  planVaultWithdraw(a: { owner: PublicKey; destToken: PublicKey; shares?: bigint }): Promise<EnginePlan>;
-  planVaultCancelWithdraw(a: { owner: PublicKey }): Promise<EnginePlan>;
 
   /** transient refusals worth re-planning and re-sending (oracle same-slot / stale / stale leg) */
   isTransientError(code: number | null): boolean;
