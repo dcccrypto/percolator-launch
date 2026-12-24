@@ -14,8 +14,8 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 vi.mock("@/hooks/lean/addons/useStake", () => ({ useStake: () => w0.stake }));
 vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), LP_DEPOSIT_PAUSED: false }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: async () => LIQ }));
-import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, useTypedOwner, useTypedWallet, REST_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
-import { NO_ANSWER_TEXT } from "@/components/lean/BoxNote";
+import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, useTypedOwner, REST_MS, STUCK_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
+import { NO_ANSWER_TEXT, STILL_OUT_TEXT } from "@/components/lean/BoxNote";
 import { useEarnRunner } from "@/hooks/lean/addons/useEarnRunner";
 import { useLeanActions } from "@/hooks/lean/useLeanEngine";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
@@ -135,9 +135,14 @@ describe.each(BOXES)("$name", (b) => {
     const x = await open(); expect(inp(b.input).readOnly).toBe(false);
     fireEvent.click(btn(b.submit)); expect([inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([true, true]);
     x.r.unmount(); render(x.node); await flush();
-    expect([inp(b.input).value, inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([b.typed, true, true]); if (!b.shared) expect(screen.getAllByText(NO_ANSWER_TEXT)).toHaveLength(1);
+    expect([inp(b.input).value, inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([b.typed, true, true]); if (!b.shared) expect(screen.getAllByText(STILL_OUT_TEXT)).toHaveLength(1);
     fireEvent.click(btn(b.submit)); expect(x.presses).toHaveLength(1);
-    await end(x.presses[0], "failed"); expect([inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([false, false]); expect(screen.queryByText(NO_ANSWER_TEXT)).toBeNull();
+    await end(x.presses[0], "failed"); expect([inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([false, false]); expect(screen.queryByText(STILL_OUT_TEXT)).toBeNull();
+  });
+  if (!b.shared) it("the page is left and opened again while a press is out: a reload, which forgets the lock, is advised only when that press can no longer land", async () => {
+    const x = await open(); vi.useFakeTimers(); fireEvent.click(btn(b.submit)); x.r.unmount(); render(x.node); act(() => { vi.advanceTimersByTime(STUCK_MS - 1); }); expect(screen.queryByText(NO_ANSWER_TEXT)).toBeNull();
+    act(() => { vi.advanceTimersByTime(1); }); expect(screen.getAllByText(NO_ANSWER_TEXT)).toHaveLength(1); act(() => x.presses[0].settle("failed")); expect(screen.queryByText(NO_ANSWER_TEXT)).toBeNull(); expect(inp(b.input).readOnly).toBe(false);
+    fireEvent.click(btn(b.submit)); expect([inp(b.input).readOnly, screen.queryByText(NO_ANSWER_TEXT)]).toEqual([true, null]);
   });
   it("typed again while the first press is out: the new amount stays", async () => {
     const x = await open(), next = `${b.typed}1`;
@@ -199,27 +204,6 @@ describe("the choice that goes with an amount (Long or Short, the share class)",
     vi.useFakeTimers(); const h = renderHook(() => both("A")), b = () => h.result.current;
     act(() => b().box.type("5")); let end!: Settle; act(() => { end = b().box.sending(); }); act(() => end("landed")); act(() => b().side[1]("short")); expect(b().box.resting).toBe(true);
     act(() => { vi.advanceTimersByTime(REST_MS); }); expect([b().box.resting, b().side[0]]).toEqual([false, "short"]);
-  });
-  it("another wallet: what is on screen stays (amount, unit, side), a lock or an unclear answer of the first wallet does not reach it, and the first wallet finds its own box again", () => {
-    vi.useFakeTimers(); const h = renderHook(({ w }) => { useTypedWallet(w); return { ...both("A"), wd: useTypedAmount("wd", "", true) }; }, { initialProps: { w: null as string | null } }), b = () => h.result.current;
-    act(() => { b().box.type("5"); b().side[1]("short"); }); h.rerender({ w: "one" }); expect([b().box.text, b().side[0]]).toEqual(["5", "short"]);
-    act(() => b().wd.type("10")); let end!: Settle; act(() => { end = b().wd.sending(); });
-    h.rerender({ w: null }); expect([b().wd.text, b().wd.locked]).toEqual(["10", false]); h.rerender({ w: "one" }); expect([b().wd.text, b().wd.locked]).toEqual(["10", true]); h.rerender({ w: null }); h.rerender({ w: "two" }); expect([b().box.text, b().side[0], b().wd.text, b().wd.locked]).toEqual(["5", "short", "10", false]);
-    act(() => b().wd.type("3")); act(() => end("unknown")); expect([b().wd.text, b().wd.locked, b().wd.waiting]).toEqual(["3", false, false]);
-    h.rerender({ w: "one" }); expect([b().box.text, b().wd.text, b().wd.waiting]).toEqual(["5", "10", true]); act(() => { vi.advanceTimersByTime(UNCLEAR_MS); }); expect(b().wd.locked).toBe(false);
-  });
-  it("another wallet: a box that an unclear answer emptied starts fresh; one that a person emptied stays empty; an amount the next wallet has there itself is not replaced", () => {
-    const h = renderHook(({ w }) => { useTypedWallet(w); return both("A"); }, { initialProps: { w: "one" as string | null } }), b = () => h.result.current;
-    act(() => { b().box.type("5"); b().side[1]("short"); }); let end!: Settle; act(() => { end = b().box.sending(); }); act(() => end("unknown")); expect(b().box.text).toBe("");
-    h.rerender({ w: "two" }); expect([b().box.text, b().side[0]]).toEqual([null, "short"]); act(() => b().box.type("7")); act(() => b().box.type(""));
-    h.rerender({ w: "three" }); expect(b().box.text).toBe(""); act(() => b().box.type("8")); h.rerender({ w: "two" }); act(() => b().box.type("9")); h.rerender({ w: "three" }); expect(b().box.text).toBe("8");
-  });
-  it("no wallet: what is typed or chosen there goes to the wallet that connects next, never into a box with a press out, and the boxes of the wallet that left stay as they were", () => {
-    const h = renderHook(({ w }) => { useTypedWallet(w); return both("A"); }, { initialProps: { w: "one" as string | null } }), b = () => h.result.current, to = (w: string | null) => h.rerender({ w }), now = () => [b().box.text, b().side[0]];
-    act(() => { b().box.type("5"); b().side[1]("short"); }); to(null); expect(now()).toEqual(["5", "short"]); to("one"); expect(now()).toEqual(["5", "short"]);
-    to("two"); act(() => b().box.type("8")); to(null); to("one"); expect(now()).toEqual(["5", "short"]); // only looked at without a wallet: each wallet keeps its own
-    to(null); act(() => b().side[1]("long")); to("one"); expect(now()).toEqual(["5", "long"]); to(null); act(() => b().box.type("6")); to("one"); expect(now()).toEqual(["6", "long"]);
-    act(() => { b().box.sending(); }); to(null); act(() => b().box.type("7")); to("one"); expect([...now(), b().box.locked]).toEqual(["6", "long", true]); to("two"); expect(now()).toEqual(["8", "short"]);
   });
   it("the market /trade comes back to is the one pressed last, also when its start size was pressed and nothing typed", () => {
     const h = renderHook(({ of }) => ({ ...both(of), last: useTypedOwner("x") }), { initialProps: { of: "A" } }); act(() => h.result.current.box.type("5")); act(() => { h.result.current.box.sending(); });

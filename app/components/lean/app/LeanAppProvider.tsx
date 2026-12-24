@@ -12,7 +12,6 @@ import { useLeanAdapter, useLeanData, useLeanActions, type LeanData, type LeanAc
 import { useAddons } from "@/hooks/lean/addons/useAddons";
 import { useMarketLimits, type MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import { useLeanFaucet } from "@/hooks/lean/useLeanFaucet";
-import { useTypedWallet } from "@/hooks/lean/useTypedAmount";
 import type { EngineAdapter, EngineInfo } from "@/lib/engine/types";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { AddonCapabilities } from "@/lib/engine/addons/deployment";
@@ -59,7 +58,6 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const value = useMemo(() => ({ adapter, info, error, connection, addons }), [adapter, info, error, connection, addons]);
   const w = useWalletCompat();
   const wallet = w.publicKey ?? null;
-  useTypedWallet(wallet?.toBase58() ?? null);
   // set while rendering, so it holds before any read of this render starts: with a wallet every read is live, and nothing a visitor's file gave is kept
   if (typeof window !== "undefined" && setVisitorReads(!wallet)) invalidateReads();
   const data = useLeanData(adapter, connection, wallet);

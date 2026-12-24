@@ -29,10 +29,9 @@ describe("LeanAppProvider shared instances", () => {
     expect(seen[0]).toBe(seen[2]);
     expect(seen[2]).toBe(seen[4]);
   });
-  it("tells the amount boxes which wallet is connected: what is on screen stays, and each wallet keeps its own", () => {
-    const Box = () => { const b = useTypedAmount("deposit"); return <input data-testid="b" value={b.text ?? ""} onChange={(e) => b.type(e.target.value)} />; }, ui = <LeanAppProvider><Box /></LeanAppProvider>, key = (k: string) => ({ toBase58: () => k });
-    const r = render(<LeanAppProvider><Box /></LeanAppProvider>), v = () => (screen.getByTestId("b") as HTMLInputElement).value;
-    fireEvent.change(screen.getByTestId("b"), { target: { value: "25" } }); w.key = key("one"); r.rerender(ui); expect(v()).toBe("25");
-    w.key = key("two"); r.rerender(<LeanAppProvider><Box /></LeanAppProvider>); expect(v()).toBe("25"); fireEvent.change(screen.getByTestId("b"), { target: { value: "7" } }); w.key = key("one"); r.rerender(<LeanAppProvider><Box /></LeanAppProvider>); expect(v()).toBe("25");
+  it("an amount box is the same whichever wallet is connected: only typing changes it", () => {
+    const Box = () => { const b = useTypedAmount("deposit"); return <input data-testid="b" value={b.text ?? ""} onChange={(e) => b.type(e.target.value)} />; }, key = (k: string) => ({ toBase58: () => k });
+    const ui = () => <LeanAppProvider><Box /></LeanAppProvider>, r = render(ui()), v = () => (screen.getByTestId("b") as HTMLInputElement).value;
+    fireEvent.change(screen.getByTestId("b"), { target: { value: "25" } }); for (const k of ["one", "two", "one"]) { w.key = key(k); r.rerender(ui()); expect(v()).toBe("25"); }
   });
 });
