@@ -63,7 +63,7 @@ describe("the status line", () => {
     const { result } = renderHook(() => useMarketLimits(ctx, me));
     opening.mockResolvedValueOnce(undefined);
     await act(async () => { await result.current.enableTrading({} as never); });
-    expect(result.current.status).toBe("enable trading: done");
+    expect(result.current.status).toBe("Trading is open");
     let stop = () => {};
     opening.mockImplementationOnce(() => new Promise<void>((res) => { stop = res; }));
     let run!: Promise<unknown>;

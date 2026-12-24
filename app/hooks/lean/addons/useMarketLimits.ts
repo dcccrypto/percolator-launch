@@ -104,13 +104,13 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   }, [ctx, wallet, swr, after]);
   return {
     items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, statusTx, actionError,
-    updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
+    updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg), undefined, "Funding updated"),
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
     // every order that opens anything shows its price limit first (tradeGate); one pressed without a limit was shown as a reduction, and must never open, whatever became of the position since
     trade: (cfgAddress, buys, qty, limitPx, settle) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, reduceOnly: !limitPx, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) }), settle,
       // an order without a limit only reduces, and the program takes what is left of the position: its size is not known here
       limitPx ? `${buys ? "Bought" : "Sold"} ${formatUnits(qty, 6, 6)} ${itemOf(swr.data?.items, cfgAddress)?.asset ?? ""}`.trim() : "Position reduced"),
-    enableTrading: (a, settle) => run("enable trading", (d) => openTradingFlow(d, a), settle),
+    enableTrading: (a, settle) => run("enable trading", (d) => openTradingFlow(d, a), settle, "Trading is open"),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a, settle) => {
       if (inflight.current) { settle?.("failed"); return; }

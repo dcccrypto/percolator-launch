@@ -168,7 +168,7 @@ test("ux measure: one fresh wallet", async ({ browser, baseURL }) => {
       for (let attempt = 0; attempt < 4; attempt++) {
         await expect(page.getByTestId(`enable-submit-${id}`)).toBeEnabled({ timeout: 90_000 }); m.at("enable button enabled");
         await page.getByTestId(`enable-submit-${id}`).click(); m.clicked();
-        try { await waitText(page, "lean-trade-status", /enable trading: done/, 300_000); } catch { await sleep(3000); continue; }
+        try { await waitText(page, "lean-trade-status", /^Trading is open/, 300_000); } catch { await sleep(3000); continue; }
         await expect(page.locator('[data-testid="market-status"]').first()).toHaveAttribute("data-group", "live", { timeout: 120_000 });
         return `trading on (${attempt + 1} press(es))`;
       }
@@ -212,19 +212,19 @@ test("ux measure: one fresh wallet", async ({ browser, baseURL }) => {
     await page.getByTestId("lean-side-long").click();
     await page.getByTestId("lean-size-pct-10").click({ timeout: 60_000 }).catch(async () => { await page.getByTestId("lean-size-input").fill("0.002"); });
     await expect(page.getByTestId("lean-open-submit")).toBeEnabled({ timeout: 60_000 });
-    await press("lean-open-submit", "lean-trade-status", /buy: done/, m);
+    await press("lean-open-submit", "lean-trade-status", /^Bought /, m);
     await expect(page.getByTestId("lean-my-position")).toHaveText(/long/, { timeout: 120_000 });
     return `position ${await textOf(page, "lean-my-position")}`;
   });
   await act(page, "10 close the position", async (m) => {
-    await press("lean-close-position", "lean-trade-status", /close position: done/, m);
+    await press("lean-close-position", "lean-trade-status", /^Position closed/, m);
     await expect(page.getByTestId("lean-my-position")).toHaveText("–", { timeout: 120_000 });
     return `closed`;
   });
   await act(page, "11 withdraw everything", async (m) => {
     await expect(page.getByTestId("lean-capital")).not.toHaveText("…", { timeout: 60_000 });
     await page.getByTestId("lean-withdraw-input").fill("");
-    await press("lean-withdraw-submit", "lean-status", /withdraw: done/, m);
+    await press("lean-withdraw-submit", "lean-status", /^Withdrawn/, m);
     await expect(page.getByTestId("lean-capital")).toHaveText(/\$0\.00/, { timeout: 120_000 });
     return `collateral ${await textOf(page, "lean-capital")}`;
   });

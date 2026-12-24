@@ -234,13 +234,13 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     await page.getByTestId("lean-size-pct-10").click({ timeout: 60_000 }).catch(async () => { await page.getByTestId("lean-size-input").fill("0.002"); });
     await expect(page.getByTestId("lean-open-submit")).toBeEnabled({ timeout: 60_000 });
     const size = await page.getByTestId("lean-size-input").inputValue();
-    await pressUntil(page, "lean-open-submit", "lean-trade-status", /buy: done/, 180_000, 8);
+    await pressUntil(page, "lean-open-submit", "lean-trade-status", /^Bought /, 180_000, 8);
     await expect(page.getByTestId("lean-my-position")).toHaveText(/long/, { timeout: 120_000 });
     return `long ${size}; position ${await text(page, "lean-my-position")}; equity ${await text(page, "lean-equity")}`;
   });
 
   await step(page, "close the position", async () => {
-    await pressUntil(page, "lean-close-position", "lean-trade-status", /close position: done/, 180_000, 8);
+    await pressUntil(page, "lean-close-position", "lean-trade-status", /^Position closed/, 180_000, 8);
     await expect(page.getByTestId("lean-my-position")).toHaveText("–", { timeout: 120_000 });
     return `closed; equity ${await text(page, "lean-equity")}`;
   });
@@ -328,7 +328,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     await page.getByTestId("lean-withdraw-submit").waitFor({ timeout: 120_000 });
     await expect(page.getByTestId("lean-capital")).not.toHaveText("…", { timeout: 60_000 });
     await page.getByTestId("lean-withdraw-input").fill("");
-    await pressUntil(page, "lean-withdraw-submit", "lean-status", /withdraw: done/, 180_000);
+    await pressUntil(page, "lean-withdraw-submit", "lean-status", /^Withdrawn/, 180_000);
     await expect(page.getByTestId("lean-capital")).toHaveText(/\$0\.00/, { timeout: 120_000 });
     return `collateral ${await text(page, "lean-capital")}; wallet ${await text(page, "lean-wallet-balance")}`;
   });
