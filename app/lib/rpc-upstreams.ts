@@ -343,7 +343,12 @@ export class UpstreamPool {
   }
 
   private coolUntil(u: UpstreamSpec): number {
-    return this.health.get(u.id)?.coolUntil ?? 0;
+    const h = this.health.get(u.id);
+    if (!h) return 0;
+    // #3895: a wall clock stepped back must not stretch a cooldown past the configured maximum: re-anchor it to the new time.
+    const cap = this.now() + this.max;
+    if (h.coolUntil > cap) h.coolUntil = cap;
+    return h.coolUntil;
   }
 
   /**
@@ -355,7 +360,9 @@ export class UpstreamPool {
     if (how.ambiguous) {
       if (how.heavy) return;
       const now = this.now();
-      if (h.strikeAt === 0 || now - h.strikeAt > STRIKE_WINDOW_MS) {
+      const gap = now - h.strikeAt;
+      // #3895: a negative gap (clock stepped back) is not "within the window": it is a fresh first strike.
+      if (h.strikeAt === 0 || gap < 0 || gap > STRIKE_WINDOW_MS) {
         h.strikeAt = now;
         this.health.set(u.id, h);
         return;
