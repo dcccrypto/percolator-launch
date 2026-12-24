@@ -11,7 +11,7 @@ const U = 1_000_000n, M = "market";
 type Mod = typeof import("@/hooks/lean/useEntryPrices");
 let hook: Mod, wallet = "", addr = Keypair.generate().publicKey;
 /** what the chain holds, how much of it the indexer has, and what it says of itself */
-let chain: { signature: string; slot: number; err: unknown; q: number; px: number }[] = [], indexed = 0, listed: number | null = null, health: Record<string, unknown> | null = {}, asked: string[] = [];
+let chain: { signature: string; slot: number; err: unknown; q: number; px: number }[] = [], indexed = 0, listed: number | null = null, health: Record<string, unknown> | null = {}, asked: string[] = [], events: object[] = [];
 const trade = (q: number, px: number, err: unknown = null) => chain.push({ signature: `s${chain.length}`, slot: 100 + chain.length, err, q, px });
 const row = (t: (typeof chain)[number], trader = wallet) => ({ slab_address: M, trader, side: t.q > 0 ? "long" : "short", size: String(Math.abs(t.q) * 1e6), price: t.px, tx_signature: t.signature, leg_index: 0, kind: "trade", is_liquidation: false, created_at: new Date(Date.UTC(2026, 11, 24) + t.slot * 1000).toISOString() });
 const rows = () => chain.slice(0, indexed).filter((t) => !t.err && t.q).map((t) => row(t)).reverse();
@@ -31,15 +31,15 @@ const open = async (a = account()) => { cleanup(); vi.resetModules(); hook = awa
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
-  chain = []; indexed = 0; listed = null; asked = []; wallet = Keypair.generate().publicKey.toBase58(); addr = Keypair.generate().publicKey;
+  chain = []; indexed = 0; listed = null; asked = []; events = []; wallet = Keypair.generate().publicKey.toBase58(); addr = Keypair.generate().publicKey;
   health = { status: "ok", behind: false, skippedSignatures: 0, lastPassAgeSec: 5, websocket: "up", newestSlot: 0 };
-  vi.stubGlobal("fetch", async (u: string) => { asked.push(u.includes("/health") ? "health" : "trades"); if (u.includes("/health") && !health) return { ok: false, status: 503, json: async () => ({}) }; return { ok: true, status: 200, json: async () => (u.includes("/health") ? health : { trades: rows() }) }; });
+  vi.stubGlobal("fetch", async (u: string) => { const q = new URL(u); asked.push(q.pathname.split("/").at(-1)! + (q.searchParams.get("kind") ? ":unread" : "")); if (u.includes("/health") && !health) return { ok: false, status: 503, json: async () => ({}) }; return { ok: true, status: 200, json: async () => (u.includes("/health") ? health : u.includes("/events") ? { events: events.filter((e) => (e as { kind: string }).kind === "unresolved_fill" === !!q.searchParams.get("kind")) } : { trades: rows() }) }; });
   trade(1, 100); indexed = 1;
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("useEntryPrices", () => {
-  it("chain first, then the indexer's state, then the fills", async () => { await open(); expect(shown()).toBe("100"); expect(asked.slice(0, 3)).toEqual(["chain", "health", "trades"]); });
+  it("chain first, then the indexer's state, then the fills", async () => { await open(); expect(shown()).toBe("100"); expect(asked).toEqual(["chain", "health", "trades", "events:unread"]); });
   it("closed and opened again at the same size between two reads of the account: never the old price", async () => {
     const read = await open(); trade(-1, 150); trade(1, 200);
     read(account()); expect(shown()).toBe("–"); await wait(9_000); expect(shown()).toBe("–");
@@ -64,6 +64,18 @@ describe("useEntryPrices", () => {
     health!.newestSlot = 102; health!.websocket = "down"; await wait(9_000); expect(shown()).toBe("–");
     health!.websocket = "up"; await wait(9_000); expect(shown()).toBe("100");
   });
+  it("newest transaction is a deposit the indexer has recorded: good at once, on a quiet chain too", async () => {
+    trade(0, 0); indexed = 1; await open(); expect(shown()).toBe("–");
+    events = [{ signature: chain[1].signature, kind: "collateral_deposit" }]; await wait(9_000); expect(shown()).toBe("100");
+  });
+  it("a close and a reopen that the indexer saw but could not read: no price", async () => {
+    trade(-1, 150); trade(1, 200); indexed = 1; health!.newestSlot = 900;
+    events = [chain[1], chain[2]].map((t) => ({ signature: t.signature, kind: "unresolved_fill", detail: { portfolios: [addr.toBase58(), "maker"] } }));
+    await open(); expect(shown()).toBe("–"); await wait(130_000); expect(shown()).toBe("–");
+  });
+  it("what cannot be proven is asked for less and less", async () => {
+    trade(0, 0); await open(); await wait(60_000); asked = []; await wait(600_000); expect(asked.filter((a) => a === "chain").length).toBeLessThanOrEqual(11);
+  });
   it("a failed transaction is not a change", async () => { trade(5, 1, { InstructionError: [] }); await open(); expect(shown()).toBe("100"); });
   it("without a position nothing is asked; a proven price costs one small read a minute", async () => {
     trade(-1, 150); indexed = 2; await open(); await wait(70_000); expect(asked).toEqual([]);
@@ -72,7 +84,7 @@ describe("useEntryPrices", () => {
 });
 
 describe("provenFills", () => {
-  const reads = (o: { trades?: unknown; health?: unknown } = {}) => ({ signatures: async () => list(), health: async () => o.health ?? health, trades: async () => o.trades ?? { trades: rows() } });
+  const reads = (o: { trades?: unknown; health?: unknown; events?: unknown } = {}) => ({ signatures: async () => list(), health: async () => o.health ?? health, trades: async () => o.trades ?? { trades: rows() }, events: async () => o.events ?? { events: [] } });
   const ask = async (o = {}) => { vi.resetModules(); return (await import("@/hooks/lean/useEntryPrices")).provenFills(wallet, "acct", "state", reads(o)); };
   it("a row of another wallet, a row that cannot be read, a full list, an odd answer: not proven", async () => {
     expect(await ask()).toHaveLength(1);
@@ -80,5 +92,10 @@ describe("provenFills", () => {
   });
   it("an indexer that is behind, skipped something or stopped is not trusted", async () => {
     for (const bad of [{}, { ...health, status: "degraded" }, { ...health, behind: true }, { ...health, skippedSignatures: 1 }, { ...health, lastPassAgeSec: 900 }]) expect(await ask({ health: bad })).toBeNull();
+  });
+  it("unread fills: another account's do not matter; one without names, a full list or no answer does", async () => {
+    const e = (portfolios?: string[]) => ({ kind: "unresolved_fill", signature: "x", detail: { op: "Trade", portfolios } });
+    expect(await ask({ events: { events: [e(["other", "maker"])] } })).toHaveLength(1);
+    for (const events of [{ events: [e(["other", "acct"])] }, { events: [e()] }, { events: Array.from({ length: 1000 }, () => e(["other"])) }, {}]) expect(await ask({ events })).toBeNull();
   });
 });

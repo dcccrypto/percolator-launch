@@ -3,7 +3,8 @@
 /**
  * Entry prices of the wallet's open positions, from its fills in the indexer. One rule for every place that shows one: rather a dash than a wrong price.
  * Fills that add up to the size on chain are not enough: closing and opening the same size again adds up with the old fills too. So the fills count only when the
- * indexer has them up to the newest transaction of the trading account ON CHAIN, read in this order: that transaction, the indexer's state, the fills.
+ * indexer has them up to the newest transaction of the trading account ON CHAIN, read in this order: that transaction, the indexer's state, the fills. A fill it saw but
+ * could not read (it says which accounts) means the fills cannot be trusted.
  * Any write to the account (every trade is one) starts the check again, and until it is through there is no price. This holds after a reload and for trades made elsewhere.
  */
 import { useCallback, useMemo } from "react";
@@ -36,8 +37,16 @@ export interface FillReads {
   signatures: () => Promise<readonly { signature: string; slot: number; err: unknown }[]>;
   health: () => Promise<unknown>;
   trades: () => Promise<unknown>;
+  /** the indexer's events of one kind, or of this wallet; newest first */
+  events: (f: { kind: string } | { actor: string }) => Promise<unknown>;
 }
-const last = new Map<string, { state: string; signature: string; waitUntil: number; fills: IndexerTrade[] | null }>();
+/** events asked for; a list this long may be cut */
+export const EVENTS_LIMIT = 1000;
+interface Event { signature?: unknown; kind?: unknown; detail?: { portfolios?: unknown } | null }
+const eventsOf = (j: unknown): Event[] | null => { const e = (j as { events?: unknown } | null)?.events; return Array.isArray(e) ? (e as Event[]) : null; };
+const last = new Map<string, { state: string; signature: string; waitUntil: number; fills: IndexerTrade[] | null; tries: number }>();
+/** ms until the next look: a proven answer once a minute; else soon at first (a new trade is indexed within seconds), then once a minute too */
+export const nextLook = (account: string, proven: boolean): number => (proven || (last.get(account)?.tries ?? 0) > 6 ? 60_000 : 8_000);
 
 /** the wallet's fills, newest first, when they are proven to reach the account's newest transaction; null = not (yet) */
 export async function provenFills(wallet: string, account: string, state: string, r: FillReads, now: number = Date.now()): Promise<IndexerTrade[] | null> {
@@ -47,7 +56,7 @@ export async function provenFills(wallet: string, account: string, state: string
   if (was && same && was.state === state && was.fills) return was.fills;
   // the account changed but its list of transactions did not: the list is late
   const waitUntil = !was || !same ? 0 : was.state !== state ? now + LIST_LAG_MS : was.waitUntil;
-  const is = { state, signature: newest.signature, waitUntil, fills: null as IndexerTrade[] | null };
+  const is = { state, signature: newest.signature, waitUntil, fills: null as IndexerTrade[] | null, tries: same && was?.state === state ? was!.tries + 1 : 1 };
   last.set(account, is);
   if (now < waitUntil) return null;
   const h = (await r.health()) as Health;
@@ -55,10 +64,14 @@ export async function provenFills(wallet: string, account: string, state: string
   const j = (await r.trades()) as { trades?: { trader?: unknown }[] }, raw = j?.trades, rows = cleanRows(j) as IndexerTrade[];
   // a list that may be cut, or with a row that cannot be read or is not this wallet's, proves nothing
   if (!Array.isArray(raw) || rows.length !== raw.length || rows.length >= FILLS_LIMIT || raw.some((t) => t.trader !== wallet)) return null;
-  // the indexer records oldest first and stops at what it cannot read, so everything before a recorded transaction is there
+  // a fill of this account that the indexer saw but could not read has no row
+  const unread = eventsOf(await r.events({ kind: "unresolved_fill" }));
+  if (!unread || unread.length >= EVENTS_LIMIT || unread.some((e) => { const p = e.detail?.portfolios; return !Array.isArray(p) || p.includes(account); })) return null;
+  // the indexer records oldest first and stops at what it cannot fetch, so everything before a recorded transaction has been seen
   if (rows.some((t) => t.tx_signature === newest.signature)) return (is.fills = rows);
-  // the newest one is not a fill (a deposit): the indexer must be past it. Without its live feed it may note a new market ahead of older fills.
-  return h.websocket !== "down" && typeof h.newestSlot === "number" && h.newestSlot > newest.slot ? rows : null;
+  // the newest one is not a fill: a deposit or a withdrawal the indexer has recorded, or something it is past. Without its live feed it may note a new market ahead of older fills
+  const past = h.websocket === "up" && typeof h.newestSlot === "number" && h.newestSlot > newest.slot;
+  return past || eventsOf(await r.events({ actor: wallet }))?.some((e) => e.signature === newest.signature && e.kind !== "fill") ? rows : null;
 }
 
 const getJson = async (u: string): Promise<unknown> => { const r = await fetch(u, { cache: "no-store" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
@@ -71,7 +84,8 @@ export function useEntryPrices(connection: Connection | undefined, wallet: strin
     signatures: () => connection!.getSignaturesForAddress(account!.address, { limit: 10 }, "confirmed"),
     health: () => getJson(`${base}/health`),
     trades: () => getJson(`${base}/lean/trades?${new URLSearchParams({ trader: wallet!, limit: String(FILLS_LIMIT) })}`),
-  }), { refreshInterval: (d) => (d ? 60_000 : 8_000), dedupingInterval: 4_000, revalidateOnFocus: false, onErrorRetry: (_e, _k, _c, again, o) => { setTimeout(() => void again(o), 15_000); } });
+    events: (f) => getJson(`${base}/lean/events?${new URLSearchParams({ ...f, limit: String(EVENTS_LIMIT) })}`),
+  }), { refreshInterval: (d) => nextLook(account!.address.toBase58(), !!d), dedupingInterval: 4_000, revalidateOnFocus: false, onErrorRetry: (_e, _k, _c, again, o) => { setTimeout(() => void again(o), 15_000); } });
   const prices = useMemo(() => {
     const out = new Map<string, bigint>();
     for (const p of fills ? account?.positions ?? [] : []) {
