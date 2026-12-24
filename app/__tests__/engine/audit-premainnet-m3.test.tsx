@@ -63,6 +63,17 @@ describe("openFlow: a refusal after some fills says how much is open", () => {
     expect(first.name).toBe("EngineRefusal");
     expect(first.message).not.toMatch(/stopped after/);
   });
+  it("fill 2 without a clear answer: the text does not say that the rest was not opened", async () => {
+    let size = 0n, n = 0;
+    const acct = (): EngineAccount => ({ address: ADDR, owner: OWNER, capital: 1n, lockedMargin: 0n, equity: 1n, totalMaintenanceMargin: 0n, totalInitialMargin: 0n,
+      positions: size === 0n ? [] : [{ marketId: "M", symbol: "M", side: "long", size, rawSize: size, notional: 0n, unsettledPnl: 0n, bookedPnl: 0n, pnl: 0n, maintenanceMargin: 0n }] });
+    const f = { kind: "lean", capabilities: {}, explainError: () => "price outside the limit", findAccount: async () => acct(), getAccount: async () => acct(), isTransientError: () => false,
+      planOpen: async (): Promise<EnginePlan> => ({ label: "open", instructions: [ix()], signers: [], limitPrice: 1n }) };
+    const refusal = new Error("Confirmation timeout (90s) — tx may still land. Check explorer: abc");
+    const sender = async () => { if (++n === 2) throw refusal; size += 400_000n; return "sig"; };
+    const err = await openFlow({ adapter: f as unknown as EngineAdapter, connection: {} as never, wallet: { publicKey: OWNER }, sender: sender as never, sleep: async () => {} }, { marketId: "M", side: "long", size: 1_000_000n }).catch((e) => e);
+    expect(String(err.message)).toMatch(/0\.4 of 1 is open, the rest may still open: look at your position before you order again/); expect(String(err.message)).not.toMatch(/was not opened/);
+  });
 });
 
 describe("LeanAdapter.planOpen reports and honours the limit", () => {
