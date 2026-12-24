@@ -1,0 +1,245 @@
+"use client";
+
+/**
+ * Launch a market: pick a token, turn the dials, press. The launcher creates the market and sets its price feed (2 wallet approvals, resumable); its creator
+ * then adds liquidity on the finished screen. Everything else has a default under Advanced. Look and controls: the app's original launch wizard
+ * (components/create). `{ ctx }` is all it needs.
+ */
+import { FC, useEffect, useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { PublicKey } from "@solana/web3.js";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { useLauncher } from "@/hooks/lean/addons/useLauncher";
+import { useUserFeed, type UserFeedState } from "@/hooks/lean/addons/useUserFeed";
+import type { AddonsContext } from "@/lib/engine/addons/context";
+import { DEFAULT_LAUNCH, maxOiFromNotional, feeSplit, validateLaunch, feedHealth, formatAge, freshestFeedSymbol, RELAY_MAX_FEED_AGE_SECS, USER_LAUNCH, userLaunchFeed, type LaunchInputs } from "@/lib/engine/addons/launcher";
+import { defaultDials, maxTradeFeeFor } from "@/lib/engine/addons/views/enable";
+import { beforeDepositLines } from "@/lib/engine/addons/views/lp-withdraw";
+import { needsMintCheck, priceText as perUnit, unitText, PUSHERS, QUORUM } from "@/lib/feeds/client";
+import { liqMovePctAtFullLeverage } from "@/lib/liquidation-risk";
+import { RotaryDial } from "@/components/create/RotaryDial";
+import { Button, ButtonLink } from "@/components/ui/Button";
+import { ConnectButton } from "@/components/wallet/ConnectButton";
+import { LauncherMarketsTable } from "./LauncherMarketsTable";
+import { TokenPicker, MintChip } from "./TokenPicker";
+import { formatUnits, parseUnits } from "@/lib/engine/units";
+
+const box = "rounded-[4px] border border-[var(--border)] bg-[var(--panel-bg)] p-4 sm:p-5";
+const btn = "min-h-9 border border-[var(--border)] px-3 text-[12px] font-medium disabled:opacity-50";
+const input = "mt-1 min-h-10 w-full rounded-[2px] border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)]/50 focus:outline-none";
+const cap = "text-[10px] uppercase tracking-[0.16em] text-[var(--text-secondary)]";
+const pct = (bps: bigint) => `${Number(bps) / 100}%`;
+const num = (bps: number) => String(bps / 100);
+const USER_FORM = {
+  im: String(Number(USER_LAUNCH.imBps) / 100), mm: String(Number(USER_LAUNCH.mmBps) / 100), liq: String(Number(USER_LAUNCH.liqFeeBps) / 100), fee: String(Number(USER_LAUNCH.tradeFeeBps) / 100),
+  move: String(Number(USER_LAUNCH.maxMoveBps) / 100), oi: "10000", age: String((Number(USER_LAUNCH.maxStaleness) * 2) / 5), minMm: "0.001",
+};
+const parseBps = (t: string): bigint | null => { const v = parseUnits(t, 2); return v === null ? null : v; }; // "0.10" (percent) -> 10 bps
+
+/** the leverage dial writes the three rules that go together: initial margin, half of it as maintenance margin, and a price step that fits inside it */
+export function rulesForLeverage(x: number, user: boolean): { im: string; mm: string; move: string } {
+  const im = Math.floor(10_000 / x), mm = Math.floor(im / 2);
+  return { im: num(im), mm: num(mm), move: num(user && mm >= 600 ? Number(USER_LAUNCH.maxMoveBps) : Number(DEFAULT_LAUNCH.maxMoveBps)) };
+}
+
+const Row: FC<{ k: string; tip?: string; testid?: string; warn?: boolean; children: ReactNode }> = ({ k, tip, testid, warn, children }) => (
+  <div data-testid={testid} className="flex items-baseline justify-between gap-3 border-b border-[var(--border-subtle)] py-[7px] last:border-b-0">
+    <span title={tip} className={`text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)] ${tip ? "cursor-help underline decoration-dotted underline-offset-2" : ""}`}>{k}</span>
+    <span className={`text-right text-[12px] tabular-nums ${warn ? "text-[var(--warning)]" : "text-[var(--text)]"}`}>{children}</span>
+  </div>
+);
+
+/** the four steps between picking a token and having a price; never a bare spinner: a failure says why and offers Retry */
+const FeedSteps: FC<{ s: UserFeedState; onRetry: () => void }> = ({ s, onRetry }) => {
+  if (s.phase === "refused") return <ul data-testid="launcher-token-refused" role="alert" className="mt-2 text-[13px]">{s.reasons.map((r) => <li key={r}>{r}</li>)}</ul>;
+  const at = s.phase === "checking" ? 0 : s.phase === "creating" || (s.phase === "failed" && !s.read) ? (s.info ? 1 : 0) : s.phase === "live" || s.phase === "catching-up" ? 3 : 2;
+  const live = s.phase === "live" && s.read && s.info;
+  const steps = ["Checking the token", "Creating its price feed", `Waiting for the first price (${s.read?.reported ?? 0} of ${PUSHERS} price sources have reported, needs ${QUORUM})`,
+    s.phase === "catching-up" && s.catchUp && s.read && s.info ? `The price is catching up with the market: ${perUnit(s.read.price, s.info.symbol, s.info.unitExp)} now, about ${perUnit(s.catchUp.market, s.info.symbol, s.info.unitExp)} on the market. It moves at most 10% a minute, so about ${s.catchUp.minutes} more minute${s.catchUp.minutes === 1 ? "" : "s"}` :
+      live ? `Price is live: ${perUnit(s.read!.price, s.info!.symbol, s.info!.unitExp)}` : "Price is live"];
+  return (
+    <div data-testid="launcher-token-steps" data-phase={s.phase} className="mt-2 text-[13px]">
+      <ol>{steps.map((t, i) => <li key={i} data-step={i} data-state={i < at || live ? "done" : i === at ? "now" : "todo"} className={i <= at ? "" : "text-[var(--text-muted)]"}>{i < at || live ? "✓ " : i === at ? "• " : ""}{t}</li>)}</ol>
+      {s.phase === "failed" && <p data-testid="launcher-token-problem" role="alert" className="mt-1">{s.problem} <button data-testid="launcher-token-retry" className={btn} onClick={onRetry}>Retry</button></p>}
+    </div>
+  );
+};
+
+/** what the finished screen shows for the new market: its opening step, or that it is open */
+export interface Opening { open: boolean; step: ReactNode }
+
+export const CreateMarketPanel: FC<{ ctx: AddonsContext; opening?: (market: string) => Opening }> = ({ ctx, opening }) => {
+  const wallet = useWalletCompat();
+  const L = useLauncher(ctx, wallet.publicKey);
+  const [feedKey, setFeedKey] = useState("");
+  const [price, setPrice] = useState<string | null>(null); // null = follow the picked feed's live market price
+  const [klass, setKlass] = useState<0 | 1>(ctx.dep.feedRelay ? 1 : 0); // real funding by default when the deployment has the relay
+  const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => { const t = setInterval(() => setNowSecs(Math.floor(Date.now() / 1000)), 1000); return () => clearInterval(t); }, []);
+  const [seen, setSeen] = useState<string | null>(null); // the finished launch the creator has moved on from
+  const [f, setF] = useState({ im: "10", mm: "5", liq: "0.5", fee: "0.1", move: "0.5", oi: "10000", age: "600", minMm: "0.001" });
+  const picked = useUserFeed(ctx.conn), token = picked.state, info = token?.info ?? null;
+  const [uf, setUf] = useState(USER_FORM);
+  const [ticked, setTicked] = useState(false);
+  useEffect(() => setTicked(false), [token?.token.mint]);
+  // the open interest the token's pools can carry bounds the default: never above the offered cap
+  useEffect(() => { if (info) setUf({ ...USER_FORM, oi: String(Math.min(Math.floor(info.oiCapUsd * 100) / 100, Number(USER_FORM.oi))) }); }, [info?.feed, info?.oiCapUsd]); // eslint-disable-line react-hooks/exhaustive-deps
+  const form = token ? uf : f;
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => (token ? setUf : setF)((o) => ({ ...o, [k]: e.target.value }));
+  const defaultSym = useMemo(() => (L.feeds ? freshestFeedSymbol(L.feeds, L.publishTimes, nowSecs) : undefined), [L.feeds, L.publishTimes, nowSecs]);
+  const major = useMemo(() => L.feeds?.find((x) => x.symbol === (feedKey || defaultSym)), [L.feeds, feedKey, defaultSym]);
+  const userFeed = useMemo(() => (info ? userLaunchFeed(info) : undefined), [info]);
+  const feed = token ? userFeed : major;
+  const watched = token ? null : major?.symbol ?? null, { watchFeed } = L;
+  useEffect(() => { watchFeed(watched); }, [watched, watchFeed]);
+  const health = (sym: string) => feedHealth(L.publishTimes?.[sym], nowSecs);
+
+  const mark = feed && !token ? L.marks?.[feed.symbol] : undefined;
+  // a user token starts on its feed's price: nothing to type
+  const priceText = token ? (token.phase === "live" && token.read ? formatUnits(token.read.price, 6, 6) : "") : price ?? (mark !== undefined ? formatUnits(mark, 6, 2) : "");
+  const inputs: Partial<LaunchInputs> = {
+    feed, oracleClass: token ? 0 : klass, initPrice: parseUnits(priceText, 6) ?? undefined, imBps: parseBps(form.im) ?? undefined, mmBps: parseBps(form.mm) ?? undefined, liqFeeBps: parseBps(form.liq) ?? undefined,
+    tradeFeeBps: parseBps(form.fee) ?? undefined, maxMoveBps: parseBps(form.move) ?? undefined, maxOi: maxOiFromNotional(parseUnits(form.oi, 6), parseUnits(priceText, 6)), // the field is USDC notional; Core wants base units at the starting price
+    maxStaleness: /^\d+$/.test(form.age) ? (BigInt(form.age) * 5n) / 2n : 0n, minMm: parseUnits(form.minMm, 6) ?? undefined, // max age: about 2.5 slots per second
+  };
+  const problems = !L.cfg ? ["Loading the launcher…"] : token && token.phase !== "live" ? [token.phase === "catching-up" ? "Waiting for the price to catch up with the market: a market started now would start on an old price." : "Waiting for the token's price."] : validateLaunch(inputs, L.cfg, L.gate ?? null);
+  const mustTick = !!info && needsMintCheck(info.flags);
+  const split = L.cfg ? feeSplit(L.cfg) : null;
+  const im = inputs.imBps ?? 0n, mm = inputs.mmBps ?? 0n, feeBps = inputs.tradeFeeBps ?? 0n;
+  const ready = problems.length === 0 && !!wallet.publicKey && !L.busy && !L.unsettled && (!mustTick || ticked);
+  const userDone = L.last?.session?.inputs.feed.kind === "pushfeed", userPending = L.pending?.inputs.feed.kind === "pushfeed";
+  const lev = im > 0n ? Math.round((10_000 / Number(im)) * 2) / 2 : 1;
+  const liqMove = im > 0n ? liqMovePctAtFullLeverage(Number(im), Number(mm)) : null;
+  const patch = (o: Partial<typeof f>) => (token ? setUf : setF)((v) => ({ ...v, ...o }));
+  const feeMax = Math.max(0.1, Math.min(1, Number(im > mm ? maxTradeFeeFor(im, mm) : 100n) / 100));
+  const launchLev = im > mm ? Number(defaultDials({ imBps: im, mmBps: mm, tradeFeeBps: feeBps }, wallet.publicKey ?? PublicKey.default).lLaunch) / 100 : null;
+  // the finished screen is for the wallet that launched, not for the next one that connects
+  const own = !!L.last && !!wallet.publicKey && L.last.session.creator.equals(wallet.publicKey);
+  const done = L.last && own && L.last.market !== seen && !L.busy ? L.last.market : null;
+
+  const next = done ? opening?.(done) : undefined;
+  if (done) return (
+    <div data-testid="launcher-panel" className={`${box} flex flex-col items-start gap-3`}>
+      <div className="flex h-10 w-10 items-center justify-center border border-[var(--long)]/40 bg-[var(--long)]/[0.08] text-[18px] text-[var(--long)]" aria-hidden="true">✓</div>
+      <h2 className="text-[18px] font-medium text-[var(--text)]" style={{ fontFamily: "var(--font-display)" }}>{next ? (next.open ? "Your market is open" : "Market created. Add liquidity to open it") : userDone ? "Market created" : "Market created and verified"}</h2>
+      <p data-testid="launcher-done" data-market={done} className="break-all text-[12px] text-[var(--text-secondary)]" style={{ fontFamily: "var(--font-mono)" }}>{done}</p>
+      {next && !next.open && <div data-testid="launcher-open-step" className="w-full">{next.step}</div>}
+      <div className="flex flex-wrap gap-2">
+        <ButtonLink href={`/trade/${done}`} variant={next && !next.open ? "secondary" : "primary"}><span data-testid="launcher-trade">{next ? (next.open ? "Trade it" : "Market page") : "Add liquidity and open it"}</span></ButtonLink>
+        <ButtonLink href="/my-markets" variant="secondary">My markets</ButtonLink>
+        <Button variant="secondary" data-testid="launcher-again" onClick={() => setSeen(done)}>Launch another</Button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div data-testid="launcher-panel" className="flex flex-col gap-4">
+      <section data-testid="launcher-create" className={box}>
+        <h2 className={cap}>1 · Token</h2>
+        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Majors" data-testid="launcher-feeds">
+          {L.feeds?.map((x) => {
+            const h = health(x.symbol), on = !token && x.symbol === feed?.symbol;
+            return (
+              <button key={x.symbol} type="button" data-testid={`launcher-feed-${x.symbol}`} data-health={h.health} aria-pressed={on} disabled={h.health === "stale" && !on} title={h.ageSecs === null ? undefined : `Price updated ${formatAge(h.ageSecs)} ago`}
+                onClick={() => { picked.clear(); setFeedKey(x.symbol); setPrice(null); }}
+                className={`min-w-[92px] border px-3 py-2 text-left transition-colors disabled:opacity-40 ${on ? "border-[var(--accent)] bg-[var(--accent)]/[0.08]" : "border-[var(--border)] hover:border-[var(--accent)]/40"}`}>
+                <span className="block text-[13px] font-semibold text-[var(--text)]">{x.symbol}</span>
+                <span className="block text-[11px] tabular-nums text-[var(--text-secondary)]">{L.marks?.[x.symbol] !== undefined ? `$${formatUnits(L.marks[x.symbol], 6, 2)}` : h.health === "stale" ? "no price" : "…"}</span>
+              </button>
+            );
+          })}
+        </div>
+        {feed && !token && health(feed.symbol).health === "stale" && <p data-testid="launcher-stale-feed" className="mt-2 text-[12px] text-[var(--warning)]">This price feed is stale on this network: pick a fresher one.</p>}
+        <div className="mt-3"><TokenPicker onPick={picked.pick} /></div>
+        {token && (
+          <div data-testid="launcher-token" className="text-[13px]">
+            <p>{token.token.name} ({token.token.symbol}) <MintChip mint={token.token.mint} /></p>
+            <FeedSteps s={token} onRetry={picked.retry} />
+            {info && unitText(info.symbol, info.unitExp) && <p data-testid="launcher-unit" className="mt-1 text-[12px] text-[var(--text-secondary)]">{unitText(info.symbol, info.unitExp)}. Prices and sizes are per unit.</p>}
+            {mustTick && (
+              <label className="mt-2 block"><input data-testid="launcher-mint-tick" type="checkbox" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />{" "}
+                This token is flagged. The mint I mean is exactly <span className="break-all">{info!.mint}</span></label>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className={box}>
+        <h2 className={cap}>2 · Market</h2>
+        <div data-testid="launcher-dials" className="mt-4 grid grid-cols-1 justify-items-center gap-x-4 gap-y-6 sm:grid-cols-2">
+          <RotaryDial label="Leverage" value={lev} min={2} max={10} step={0.5} format={(v) => `${v}×`} caption={liqMove === null ? undefined : `liq at ${(Math.floor(liqMove * 10) / 10).toFixed(1)}% move`} disabled={L.busy} onChange={(v) => patch(rulesForLeverage(v, !!token))} />
+          <RotaryDial label="Trading fee" value={Number(form.fee) || 0} min={0.1} max={feeMax} step={0.05} format={(v) => `${v.toFixed(2)}%`} caption={split ? `you earn ${pct(split.creatorBps)} of it` : undefined} disabled={L.busy} onChange={(v) => patch({ fee: String(Math.round(v * 100) / 100) })} />
+        </div>
+        <details key={token ? "token" : "major"} data-testid="launcher-advanced" className="mt-5 border-t border-[var(--border)]/50 pt-3">
+          <summary className="cursor-pointer select-none text-[12px] text-[var(--text-secondary)] hover:text-[var(--text)]">Advanced</summary>
+          <div className="mt-3 grid gap-3 text-[11px] text-[var(--text-secondary)] sm:grid-cols-3">
+            <label>Starting price (USDC)<input data-testid="launcher-price" className={input} inputMode="decimal" value={priceText} readOnly={!!token} onChange={(e) => setPrice(e.target.value)} /></label>
+            <label>Open interest cap (USDC)<input data-testid="launcher-oi" className={input} inputMode="decimal" value={form.oi} onChange={set("oi")} />
+              {inputs.maxOi !== undefined && feed && <span data-testid="launcher-oi-base" className="mt-1 block text-[10px] text-[var(--text-muted)]">= {formatUnits(inputs.maxOi, 6, 6)} {feed.symbol}</span>}
+            </label>
+            {ctx.dep.feedRelay && !token && (
+              <label>Funding
+                <select data-testid="launcher-class" className={input} value={klass} onChange={(e) => setKlass(e.target.value === "1" ? 1 : 0)}>
+                  <option value={1}>On (longs and shorts pay each other)</option>
+                  <option value={0}>Off</option>
+                </select>
+              </label>
+            )}
+            <label>Initial margin (%)<input data-testid="launcher-im" className={input} inputMode="decimal" value={form.im} onChange={set("im")} /></label>
+            <label>Maintenance margin (%)<input data-testid="launcher-mm" className={input} inputMode="decimal" value={form.mm} onChange={set("mm")} /></label>
+            <label>Liquidation fee (%)<input data-testid="launcher-liq" className={input} inputMode="decimal" value={form.liq} onChange={set("liq")} /></label>
+            <label>Trading fee (%)<input data-testid="launcher-fee" className={input} inputMode="decimal" value={form.fee} onChange={set("fee")} /></label>
+            <label>Max price move per update (%)<input data-testid="launcher-move" className={input} inputMode="decimal" value={form.move} onChange={set("move")} /></label>
+            <label>Price max age (seconds)<input data-testid="launcher-age" className={input} inputMode="numeric" value={form.age} onChange={set("age")} /></label>
+          </div>
+          <p data-testid="launcher-age-note" className="mt-2 text-[11px] text-[var(--text-muted)]">A price counts only if its feed updated less than {RELAY_MAX_FEED_AGE_SECS} seconds ago. If the market&apos;s price gets older than the max age ({form.age} seconds, about {Math.round(Number(form.age) / 60) || "?"} minutes), anyone can start a wind-down.</p>
+        </details>
+      </section>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <section className={box}>
+          <h2 className={`${cap} mb-2`}>Pre-flight</h2>
+          <Row k="Market">{feed ? `${feed.symbol} perpetual` : "–"}</Row>
+          <Row k="Start price" warn={!priceText}>{priceText ? `$${priceText}` : "waiting for a price"}</Row>
+          <Row k="Leverage at launch" tip="The limit starts here and rises towards your setting as liquidity grows.">{launchLev === null ? "–" : `${launchLev}× → ${lev}×`}</Row>
+          {split && <Row k="Fee split" testid="launcher-split" tip="Split automatically from every trading fee">you {pct(split.creatorBps)} · Earn {pct(split.lpBps)} · protocol {pct(split.protocolBps)} · stakers {pct(split.bufferBps)}</Row>}
+          <Row k="Wallet approvals">2</Row>
+          <Row k="After launch" testid="launcher-next">add liquidity to open it</Row>
+          <details data-testid="launcher-know" className="mt-2 text-[11px] text-[var(--text-muted)]">
+            <summary className="cursor-pointer select-none text-[var(--text-secondary)] hover:text-[var(--text)]">Good to know</summary>
+            <ul className="mt-2 list-disc space-y-1.5 pl-4">
+              <li>Your liquidity backs every trade: it earns fees and it can lose.</li>
+              <li>Leverage, fees and rules cannot be changed after launch.</li>
+              <li>You cannot pause or halt this market. Only the protocol can halt its price.</li>
+              {beforeDepositLines(null).map((l) => <li key={l}>{l}</li>)}
+              <li><Link className="underline" href="/earn/risk">Risk disclosures</Link></li>
+            </ul>
+          </details>
+        </section>
+
+        <section className={`${box} flex flex-col justify-center gap-3`}>
+          {L.gate !== undefined && L.gate !== null && <p data-testid="launcher-gate" className="text-[12px] text-[var(--text-secondary)]">{L.gate.permitData && !L.gate.permitData.revoked ? "This wallet may launch markets." : "Launching needs a permit for now."}</p>}
+          {L.busy && !L.waiting && <p data-testid="launcher-progress" role="status" aria-live="polite" className="text-[12px] text-[var(--text-secondary)]">{L.status ?? "Working…"}</p>}
+          {L.waiting && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span data-testid="launcher-waiting" className="text-[12px]">Waiting for a fresh price… retrying in {Math.max(0, Math.ceil(L.waiting.nextAt / 1000) - nowSecs)} s</span>
+              <button data-testid="launcher-cancel-wait" className={btn} onClick={() => L.cancelWait()}>Cancel</button>
+            </div>
+          )}
+          {problems.length > 0 && <ul data-testid="launcher-problems" className="space-y-1 text-[12px] text-[var(--text-secondary)]">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+          {!wallet.publicKey ? <div className="[&_button]:w-full"><ConnectButton /></div> : null}
+          {/* an unfinished launch comes first: a second market is not what the next press should make */}
+          {L.pending && <Button data-testid="launcher-resume" size="lg" fullWidth variant="primary" disabled={L.busy} onClick={() => void L.resume()}>Finish launch</Button>}
+          <Button data-testid="launcher-submit" size={L.pending ? "sm" : "lg"} fullWidth variant={L.pending ? "secondary" : "primary"} className={wallet.publicKey ? "" : "hidden!"} disabled={!ready} loading={L.busy} onClick={() => void L.launch(inputs as LaunchInputs)}>{L.pending ? "Launch a different market instead" : "Launch market"}</Button>
+          {!L.busy && L.error && <p data-testid="launcher-error" role="alert" className="text-[12px] text-[var(--short)]">{L.error}{L.pending && !L.unsettled ? ` The market exists but ${userPending ? "its price is not set up" : "is not verified"} yet: press Finish launch.` : ""}</p>}
+          {!L.busy && L.unsettled && <p data-testid="launcher-unsettled" role="alert" className="text-[12px] text-[var(--warning)]">It is not known yet whether your last launch reached the network. Press Finish launch, or wait a minute.</p>}
+          {!L.busy && L.note && <p data-testid="launcher-note" role="status" className="text-[12px] text-[var(--text-secondary)]">{L.note}</p>}
+        </section>
+      </div>
+      <details data-testid="launcher-all" className="text-[12px] text-[var(--text-secondary)]">
+        <summary className="cursor-pointer">Launched markets</summary>
+        <div className="mt-3"><LauncherMarketsTable markets={L.markets} unchecked={L.marketsUnchecked} /></div>
+      </details>
+    </div>
+  );
+};

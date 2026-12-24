@@ -118,6 +118,8 @@ export function useTokenChart(
   timeframe: Timeframe = "1d",
   /** The market whose chart this is: its REGISTERED pool is used, never a re-resolved "best" pool. */
   slabAddress?: string | null,
+  /** The route that serves the bars (same answer shape); the Lean markets read the index route. */
+  basePath: string = "/api/chart",
 ): UseTokenChartResult {
   const slab = slabAddress ?? "";
   const slabRef = useRef(slab);
@@ -192,7 +194,7 @@ export function useTokenChart(
       }
 
       const { timeframe: apiTf, aggregate, limit } = TIMEFRAME_TO_API[tf];
-      const url = `/api/chart/${mint}?timeframe=${apiTf}&aggregate=${aggregate}&limit=${limit}${venueQs()}`;
+      const url = `${basePath}/${mint}?timeframe=${apiTf}&aggregate=${aggregate}&limit=${limit}${venueQs()}`;
 
       try {
         const res = await fetch(url);
@@ -238,7 +240,7 @@ export function useTokenChart(
         applyEmptyOrError(key, err instanceof Error ? err.message : "Unknown error");
       }
     },
-    [applyEmptyOrError]
+    [applyEmptyOrError, basePath]
   );
 
   /** #2581: page one batch OLDER than the earliest bar currently held for
@@ -273,7 +275,7 @@ export function useTokenChart(
     // GeckoTerminal's before_timestamp is unix SECONDS; our candle timestamps
     // are unix ms (see CandleData).
     const beforeSeconds = Math.floor(oldest / 1000);
-    const url = `/api/chart/${mint}?timeframe=${apiTf}&aggregate=${aggregate}&limit=${limit}&before=${beforeSeconds}${venueQs()}`;
+    const url = `${basePath}/${mint}?timeframe=${apiTf}&aggregate=${aggregate}&limit=${limit}&before=${beforeSeconds}${venueQs()}`;
 
     fetch(url)
       .then(async (res) => {
@@ -321,7 +323,7 @@ export function useTokenChart(
         isLoadingOlderRef.current = false;
         setIsLoadingOlder(false);
       });
-  }, [mintAddress, timeframe, poolAddress, slab]);
+  }, [mintAddress, timeframe, poolAddress, slab, basePath]);
 
   // Initial fetch + timeframe changes
   useEffect(() => {

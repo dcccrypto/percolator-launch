@@ -184,7 +184,7 @@ describe("Market Creation — Failure Scenarios", () => {
         new Error("custom program error: 0xDEAD")
       );
       // UX WP-1: no raw codes in user copy (they live in the StatusLine's Details).
-      expect(msg).toBe("Something went wrong and nothing was sent.");
+      expect(msg).toBe("Something went wrong. It may still have gone through, so check your positions and balances before you try again.");
       expect(msg).not.toMatch(/57005|0xDEAD|code/i);
     });
 
@@ -243,7 +243,7 @@ describe("Market Creation — Failure Scenarios", () => {
 
     it("handles empty string error", () => {
       const msg = parseMarketCreationError("");
-      expect(msg).toBe("Something went wrong and nothing was sent.");
+      expect(msg).toBe("Something went wrong. It may still have gone through, so check your positions and balances before you try again.");
     });
 
     it("handles error with no message", () => {

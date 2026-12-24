@@ -1,7 +1,7 @@
 /** Read-only: decode v18 market health (LP capital, payout haircut, lock reasons) on devnet. */
 import { DEVNET_PROGRAM_IDS } from "../../lib/program-ids";
 import { Connection, PublicKey } from "@solana/web3.js";
-import { decodeMarketHealth, healthBadges, MARKET_HEALTH_SLICE_LEN } from "../../lib/market-health";
+import { decodeMarketHealth, healthBadges } from "../../lib/market-health";
 import { scanEnabledMarketLpCapitals } from "../../lib/lp-portfolio";
 
 const RPC = process.env.DEVNET_RPC ?? "https://api.devnet.solana.com";
@@ -16,7 +16,7 @@ async function main() {
   const conn = new Connection(RPC, "confirmed");
   const lp = await scanEnabledMarketLpCapitals(conn, PROGRAM);
   const keys = Object.values(MARKETS).map((a) => new PublicKey(a));
-  const res = await conn.getMultipleAccountsInfoAndContext(keys, { dataSlice: { offset: 0, length: MARKET_HEALTH_SLICE_LEN } });
+  const res = await conn.getMultipleAccountsInfoAndContext(keys, {}); // full account; 4107-byte prefixes of n-slot B tile as D
   Object.keys(MARKETS).forEach((sym, i) => {
     const info = res.value[i];
     if (!info) return console.log(sym, "missing");

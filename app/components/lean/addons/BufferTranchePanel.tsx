@@ -1,0 +1,141 @@
+"use client";
+
+/**
+ * Buffer deposits (BufferTranche v7): deposit USDC into a market's buffer next to its creator's first-loss share, and withdraw later.
+ * The terms come from the program's own client: every line of `trancheDisclosure` is shown, verbatim and in full, BEFORE the deposit button, and
+ * the share price / shares you would get for the typed amount come from `mintLines` (the quote the deposit is bound to). A tranche that does not
+ * match this deployment is listed "Not verified" and offers no action. Wording of the surrounding text follows the app's plain-language rule.
+ */
+import { FC, useState } from "react";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { useBufferTranches, type BufferTrancheData } from "@/hooks/lean/addons/useBufferTranches";
+import type { AddonsContext } from "@/lib/engine/addons/context";
+import { slotsToText } from "@percolator/lean";
+import { bt, isUnreadCard, refusalText, type BtCard, type ReceiptRow } from "@/lib/engine/addons/btranche/tranche";
+import { formatUnits, parseUnits } from "@/lib/engine/units";
+import { Fold, useFoldMemory, type FoldMemory } from "./Fold";
+
+const box = "rounded-sm border border-[var(--border)] p-4";
+const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
+const input = "min-h-10 w-full rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
+const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+
+/** what the user has typed in one buffer's two boxes */
+type Draft = { dep: string; shares: string };
+type Drafts = { get: (a: string) => Draft; set: (a: string, d: Partial<Draft>) => void };
+
+const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; drafts: Drafts; only?: boolean; folds: FoldMemory }> = ({ card, s, connected, drafts, only, folds }) => {
+  const a = card.address.toBase58(), v = card.view, q = card.quote;
+  const { dep, shares } = drafts.get(a), setDep = (dep: string) => drafts.set(a, { dep }), setShares = (shares: string) => drafts.set(a, { shares });
+  if (!v || !q) {
+    return (
+      <section data-testid={`bt-${a}`} data-state="unverified" className={box}>
+        <h3 className="text-[15px] font-semibold">Buffer {short(a)}</h3>
+        <p data-testid={`bt-unverified-${a}`} className="text-[13px]">Not verified: this buffer does not match this deployment, so nothing can be done with it here.</p>
+        <details className="text-[12px] text-[var(--text-muted)]"><summary>Details</summary><ul>{card.problems.map((p) => <li key={p}>{p}</li>)}</ul></details>
+      </section>
+    );
+  }
+  const dec = v.decimals ?? 6, busy = s.busy !== null;
+  const atoms = parseUnits(dep, dec);
+  const mq = atoms && atoms > 0n ? bt.mintQuote(q.books, atoms) : null;
+  const refusal = mq ? refusalText(mq.refusal, q.depositsBlocked) : q.depositsBlocked ? refusalText(null, true) : null;
+  const tooSmall = atoms !== null && atoms > 0n && atoms < v.cfg.minDeposit;
+  const first = v.imReceipt === null;
+  const canDeposit = connected && !busy && !!atoms && atoms > 0n && !refusal && !tooSmall && !first;
+  const U = (n: bigint) => `${bt.fmtUnits(n, v.decimals)} USDC`;
+  const want = parseUnits(shares, 0);
+  return (
+    <section data-testid={`bt-${a}`} data-state="verified" className="rounded-sm border border-[var(--border)]">
+      <Fold id={a} memory={folds} start={!!(card.receipts.length > 0 || only)} summaryClass="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-[13px] hover:bg-[var(--bg-elevated)]" summary={<>
+        <h3 className="text-[14px] font-semibold">Buffer {short(a)}</h3>
+        <span className="text-[12px] text-[var(--text-secondary)]">{q.depositsBlocked ? "Deposits closed" : first ? "Waiting for its creator" : "Deposits open"} <span aria-hidden className="ml-1 inline-block transition-transform group-open:rotate-90">›</span></span>
+      </>}>
+      <div className="border-t border-[var(--border)] p-4">
+      <h4 className="text-[13px] font-semibold">Terms of this buffer</h4>
+      <ul data-testid={`bt-disclosure-${a}`} tabIndex={0} aria-label="Terms of this buffer" className="mb-3 max-h-56 list-disc overflow-y-auto rounded-sm border border-[var(--border)] py-2 pl-7 pr-3 text-[12px]">
+        {q.disclosure.map((line, i) => <li key={i} data-testid={`bt-disclosure-line-${a}-${i}`}>{line}</li>)}
+      </ul>
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-[12px]">Deposit (USDC)<input data-testid={`bt-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} onChange={(e) => setDep(e.target.value)} /></label>
+          <button data-testid={`bt-deposit-${a}`} className={btn} disabled={!canDeposit} onClick={() => atoms && void s.deposit(card, atoms)}>Deposit</button>
+        </div>
+        {first && <p data-testid={`bt-first-${a}`} className="text-[12px]">This buffer has no deposits yet: its creator makes the first one.</p>}
+        {tooSmall && <p data-testid={`bt-small-${a}`} className="text-[12px]">The smallest deposit here is {U(v.cfg.minDeposit)}.</p>}
+        {mq && <ul data-testid={`bt-quote-${a}`} className="list-disc pl-5 text-[12px]">{bt.mintLines(mq, atoms!).map((l, i) => <li key={i}>{l}</li>)}</ul>}
+        {refusal && <p data-testid={`bt-refusal-${a}`} className="text-[12px]">{refusal}</p>}
+      </div>
+      {card.receipts.length > 0 && (
+        <ul data-testid={`bt-receipts-${a}`} className="mt-3 flex flex-col gap-2 text-[13px]">
+          {card.receipts.map((r) => <Receipt key={r.address.toBase58()} card={card} row={r} s={s} connected={connected} shares={shares} want={want} />)}
+        </ul>
+      )}
+      {card.receipts.length > 0 && (
+        <label className="mt-2 block text-[12px]">Withdraw (shares)
+          <input data-testid={`bt-exit-shares-${a}`} className={input} inputMode="numeric" placeholder="Number of shares" value={shares} onChange={(e) => setShares(e.target.value)} />
+        </label>
+      )}
+      </div>
+      </Fold>
+    </section>
+  );
+};
+
+const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connected: boolean; shares: string; want: bigint | null }> = ({ card, row, s, connected, want }) => {
+  const k = row.address.toBase58(), a = card.address.toBase58(), v = card.view!, q = card.quote!, r = row.receipt, busy = s.busy !== null;
+  const value = q.books.seniorShares > 0n ? bt.seniorRedeem(r.shares, q.books.seniorShares, q.books.L.sv) : 0n;
+  const waiting = r.pending > 0n;
+  const left = waiting ? r.unlock - v.now : 0n;
+  const ready = waiting && left <= 0n && v.now <= r.unlock + v.cfg.exitWindow;
+  return (
+    <li data-testid={`bt-receipt-${k}`} data-state={waiting ? (ready ? "ready" : "waiting") : "idle"} className="flex flex-wrap items-center gap-2">
+      <span>{`${r.shares} shares (about ${bt.fmtUnits(value, v.decimals)} USDC)`}{waiting ? `; ${r.pending} set aside for withdrawal${ready ? ", ready to complete" : `, ready in about ${slotsToText(left > 0n ? left : 0n)}`}` : ""}</span>
+      <button data-testid={`bt-exit-${k}`} className={btn} disabled={!connected || busy || waiting || !want || want <= 0n || want > r.shares} onClick={() => want && void s.requestExit(card, row, want)}>Request withdrawal</button>
+      <button data-testid={`bt-cancel-${k}`} className={btn} disabled={!connected || busy || !waiting} onClick={() => void s.cancelExit(card, row)}>Cancel</button>
+      <button data-testid={`bt-complete-${k}`} className={btn} disabled={!connected || busy || !ready} onClick={() => void s.completeExit(card, row)}>Complete withdrawal</button>
+      <span className="sr-only" data-testid={`bt-receipt-tranche-${k}`}>{a}</span>
+    </li>
+  );
+};
+
+/** the list + status line (separate from the hook so tests can feed it data) */
+export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean }> = ({ data, connected }) => {
+  const folds = useFoldMemory();
+  const [showOthers, setShowOthers] = useState(false);
+  // The typed amounts live here, not in the card: a card whose re-read fails on a busy RPC leaves the list for a moment and comes back,
+  // and what the user had typed must survive that (it used to come back empty, with the button off).
+  const [typed, setTyped] = useState<Record<string, Draft>>({});
+  const drafts: Drafts = {
+    get: (a) => typed[a] ?? { dep: "", shares: "" },
+    set: (a, d) => setTyped((t) => ({ ...t, [a]: { ...(t[a] ?? { dep: "", shares: "" }), ...d } })),
+  };
+  if (data.error && !data.cards) return <div data-testid="bt-unavailable" className={box}>{data.error}</div>;
+  if (!data.cards) return <div data-testid="bt-loading" className={box}>Loading buffers…</div>;
+  // a read that failed (busy public RPC) is not "another deployment": say so, the hook reads again on its next poll
+  const unread = isUnreadCard;
+  const verified = data.cards.filter((c) => c.view && c.quote), pending = data.cards.filter(unread), other = data.cards.filter((c) => !(c.view && c.quote) && !unread(c)); // "Not verified": other deployments, hidden behind one toggle
+  return (
+    <div data-testid="bt-panel" className="flex flex-col gap-3">
+      {(data.actionError || data.status) && <div data-testid="bt-status" data-kind={data.actionError ? "error" : "ok"} className={`${box} text-[13px]`} role="status">{data.actionError ?? data.status}</div>}
+      {data.cards.length === 0 && <p data-testid="bt-empty" className="text-[13px]">No buffer has been created on this deployment yet.</p>}
+      {verified.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} drafts={drafts} only={verified.length === 1} />)}
+      {pending.length > 0 && <p data-testid="bt-unread" className="text-[12px] text-[var(--text-muted)]">{pending.length} {pending.length === 1 ? "buffer" : "buffers"} could not be read just now (the network is busy). {pending.length === 1 ? "It loads" : "They load"} again on their own.</p>}
+      {other.length > 0 && (
+        <div data-testid="bt-others">
+          <button data-testid="bt-others-toggle" aria-expanded={showOthers} className={btn} onClick={() => setShowOthers((v) => !v)}>
+            {showOthers ? "Hide" : "Show"} {other.length} {other.length === 1 ? "buffer" : "buffers"} of other deployments
+          </button>
+          {showOthers && <div className="mt-3 flex flex-col gap-3">{other.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} drafts={drafts} />)}</div>}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const BufferTranchePanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
+  const wallet = useWalletCompat();
+  const data = useBufferTranches(ctx, wallet.publicKey);
+  // keyed by wallet: what was typed under one wallet is never carried to another
+  return <BufferTrancheList key={wallet.publicKey?.toBase58() ?? "none"} data={data} connected={!!wallet.publicKey} />;
+};

@@ -25,7 +25,6 @@ const h = vi.hoisted(async () => {
   const keeper = Keypair.generate();
   process.env.PLAYGROUND_KEEPER_KEYPAIR = JSON.stringify(Array.from(keeper.secretKey));
   if (process.env.LAUNCH_SIM_RPC_URL) process.env.DEVNET_RPC_URL = process.env.LAUNCH_SIM_RPC_URL;
-  if (process.env.LAUNCH_SIM_RPC_ORIGIN) process.env.RPC_UPSTREAM_ORIGIN = process.env.LAUNCH_SIM_RPC_ORIGIN;
   return { factory: null as null | ((a: { cosign: import("@/lib/launch-single-tx/deps").KeeperCosignRequestBase }) => import("@/lib/launch-single-tx/run").SingleTxLaunchDeps) };
 });
 

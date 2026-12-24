@@ -43,6 +43,11 @@ export function recordSimUsdcClaimInMemory(wallet: string, now: number = Date.no
   return new Date(now + SIM_USDC_CLAIM_WINDOW_MS).toISOString();
 }
 
+/** Give back a retained claim in the fallback (the mint FAILED on chain). */
+export function clearSimUsdcClaimInMemory(wallet: string): void {
+  store().delete(wallet);
+}
+
 /** The next claim time for a claim made now (what a success response reports). */
 export function nextSimUsdcClaimAt(now: number = Date.now()): string {
   return new Date(now + SIM_USDC_CLAIM_WINDOW_MS).toISOString();

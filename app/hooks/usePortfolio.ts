@@ -44,6 +44,7 @@ import { computeLiquidationDistancePct } from "@/lib/liquidation-distance";
 import { computeMarginCushion, severityFromCushion } from "@/lib/liquidation-risk";
 import { classifyLiquidation, type LiquidationState } from "@/lib/liquidation-state";
 import { discoverMarketsViaProgramDirectory } from "@/lib/market-directory-discovery";
+import { isLeanEngine } from "@/lib/engine/config";
 import { PERCOLATOR_NFT_PROGRAM_ID } from "@/lib/nft-program";
 import { PLAYGROUND_SLAB_META } from "@/lib/playground-slab-meta";
 import {
@@ -146,9 +147,10 @@ async function discoverPortfolioMarkets(
  * `PLAYGROUND_SLAB_META` or `null` (existing "collateral/USD" / truncated
  * address rendering) when this returns an empty map.
  */
-async function fetchSymbolBySlab(apiBaseUrl: string | undefined): Promise<Map<string, string>> {
+export async function fetchSymbolBySlab(apiBaseUrl: string | undefined): Promise<Map<string, string>> {
   const map = new Map<string, string>();
   if (!apiBaseUrl) return map;
+  if (isLeanEngine()) return map; // the legacy Supabase list answers 503 on a Lean deployment: no request
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8_000);

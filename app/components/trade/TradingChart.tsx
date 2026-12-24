@@ -21,6 +21,7 @@ import { useLivePrice } from "@/hooks/useLivePrice";
 import { subscribeSlab, getSnapshot } from "@/lib/priceStore/priceStore";
 import { startPerfSpan } from "@/lib/perf/perfTiming";
 import { selectChartSource } from "@/lib/chart-source-select";
+import { indexMatchesMark } from "@/lib/engine/index/candles";
 import { useTokenChart } from "@/hooks/useTokenChart";
 import { usePercolatorCandles } from "@/hooks/usePercolatorCandles";
 import { useUserAccount } from "@/hooks/useUserAccount";
@@ -149,10 +150,22 @@ function LiveMarkPriceLabel() {
 // doesn't change except on an actual market switch) — the default shallow
 // (Object.is-per-prop) comparison React.memo uses is exactly correct here,
 // no custom comparator needed.
-const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
+/** A market of the Lean engine: there is no slab state, so its page hands the chart what it needs. The live mark comes through the price store as usual. */
+export interface LeanChartSource {
+  /** the major whose index history is this market's background (BTC, SOL, ETH); null = none, the chart grows from the live mark */
+  symbol: string | null;
+  /** the market's mark in USD: a history that does not agree with it is not drawn */
+  markUsd: number;
+  liqUsd: number | null;
+}
+
+const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: LeanChartSource }> = ({
   slabAddress,
-  mintAddress,
+  mintAddress: mintProp,
+  lean,
 }) => {
+  const isLean = lean !== undefined;
+  const mintAddress = isLean ? lean.symbol ?? undefined : mintProp;
   const { config, adlFactors, wrapperConfigV17 } = useSlabState();
   // Phase 2 (chart decoupling): TradingChart no longer calls useLivePrice()
   // reactively — it owns the ~1000-line indicator/drawing/series lifecycle,
@@ -191,7 +204,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
     deleteDrawing,
     clearAll: clearAllDrawings,
   } = useChartDrawings(slabAddress);
-  const [timeframe, setTimeframe] = useState<Timeframe>("1d");
+  const [timeframe, setTimeframe] = useState<Timeframe>(isLean ? "15m" : "1d");
   const [oraclePrices, setOraclePrices] = useState<PricePoint[]>([]);
 
   // Phase 2: liq price overlay
@@ -311,7 +324,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
     // supports `before_timestamp` paging today — see the range-change
     // effect below for why the other sources are excluded.
     loadOlder: loadOlderExternal,
-  } = useTokenChart(mintAddress ?? null, timeframe, slabAddress);
+  } = useTokenChart(mintAddress ?? null, timeframe, isLean ? null : slabAddress, isLean ? "/api/lean/candles" : undefined);
   // Read through a ref inside the chart-level range-change handler below —
   // that subscription is registered once per chart lifetime (keyed off
   // chartReady, not timeframe/mint), so it must not close over a stale
@@ -325,7 +338,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
   const {
     candles: percolatorCandlesRaw,
     status: percolatorStatus,
-  } = usePercolatorCandles(slabAddress ?? null, timeframe);
+  } = usePercolatorCandles(isLean ? null : slabAddress ?? null, timeframe);
 
   // Convert from {time: unix-seconds} to {timestamp: ms} shape used by the chart.
   // Memoed so identity is stable between renders that don't change the source
@@ -393,6 +406,10 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
     [externalFinite],
   );
 
+  // Lean: the index history stands in for this market only while it agrees with the market's own mark
+  const lastExternal = externalPriced[externalPriced.length - 1]?.close;
+  const indexOff = isLean && lastExternal !== undefined && !indexMatchesMark(lastExternal, lean.markUsd);
+
   const activeDataSource = selectChartSource({
     percolator: { status: percolatorStatus, pricedBars: percPriced.length },
     // `applicable` marks a source that can never answer for this market:
@@ -402,7 +419,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
     dex: {
       status: externalStatus,
       pricedBars: externalPriced.length,
-      applicable: mintAddress != null,
+      applicable: mintAddress != null && !indexOff,
     },
   });
 
@@ -421,7 +438,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
   // underneath it (ticks can arrive every ~300ms-2s; this preserves the
   // exact same 5s-gated behaviour, just sourced non-reactively).
   useEffect(() => {
-    if (!config || !slabAddress) return;
+    if ((!config && !isLean) || !slabAddress) return;
     // Only feed this fallback when it's actually the active source — same
     // gate as the 10s fallback poll effect below. Previously ungated: on
     // EVERY market (even ones with a real Percolator/DEX source) this
@@ -442,7 +459,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
         return [...prev, { timestamp: now, price: usd }].slice(-1000);
       });
     });
-  }, [config, slabAddress, hasPercolatorData, hasExternalData]);
+  }, [config, isLean, slabAddress, hasPercolatorData, hasExternalData]);
 
   // Fallback poll: when no Percolator/DEX candle source has data, the two
   // effects above are the ONLY way `oraclePrices` ever grows — a one-shot
@@ -461,7 +478,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
   // keeps building over time even when nothing else is available. No-ops the
   // moment a real candle source has data.
   useEffect(() => {
-    if (!slabAddress) return;
+    if (!slabAddress || isLean) return; // Lean: the page feeds the store with every read of the market
     if (hasPercolatorData || hasExternalData) return;
     // Wait for the real sources to SETTLE (not just "not successful yet")
     // before engaging — otherwise this adds the first oraclePrices point
@@ -497,7 +514,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
       cancelled = true;
       disposePoll();
     };
-  }, [slabAddress, hasPercolatorData, hasExternalData, percolatorStatus, externalStatus]);
+  }, [slabAddress, isLean, hasPercolatorData, hasExternalData, percolatorStatus, externalStatus]);
 
   // Derive data. Memoed because oraclePrices only changes on the 5s-gated
   // live-price effect (line ~287), so the filtered slice is reference-stable
@@ -1145,7 +1162,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
   // they can therefore differ from PositionPanel/PositionsDock (which prefer
   // the live price) by (live − on-chain mark).
   const liqLinePrice = (() => {
-    const n = liqPriceE6 != null && liqPriceE6 > 0n ? tokenUsdOfLotUsd(Number(liqPriceE6) / 1e6, lotExpOf(slabRaw)) : null;
+    const n = isLean ? lean.liqUsd : liqPriceE6 != null && liqPriceE6 > 0n ? tokenUsdOfLotUsd(Number(liqPriceE6) / 1e6, lotExpOf(slabRaw)) : null;
     return overlayPrefs.liq && n != null && Number.isFinite(n) && n > 0 ? n : null;
   })();
   const entryLinePrice =
@@ -1300,9 +1317,9 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
               <span
                 className="text-[9px] font-medium uppercase tracking-[0.08em] px-1.5 py-0.5 rounded-sm"
                 style={{ background: "color-mix(in srgb, var(--accent) 10%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 30%, transparent)" }}
-                title={poolAddress ? `GeckoTerminal pool: ${poolAddress}` : "Source: GeckoTerminal"}
+                title={isLean ? `${lean.symbol}/USD index from public exchanges. The Mark line is this market's own price.` : poolAddress ? `GeckoTerminal pool: ${poolAddress}` : "Source: GeckoTerminal"}
               >
-                DEX
+                {isLean ? "Index" : "DEX"}
               </span>
             ) : (
               mintAddress && externalStatus !== "idle" && (
@@ -1542,7 +1559,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
           </div>
         )}
 
-        {(overlayPrefs.position || overlayPrefs.pnl) && (
+        {!isLean && (overlayPrefs.position || overlayPrefs.pnl) && (
           <DraggableChartBadges>
             {overlayPrefs.position && <PositionSummary slabAddress={slabAddress} />}
             {overlayPrefs.pnl && <ChartPnlBadge slabAddress={slabAddress} />}

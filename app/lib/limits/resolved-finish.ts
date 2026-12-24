@@ -129,6 +129,14 @@ export function pruneRefusedItems(items: readonly FinishItem[], refused: readonl
   return items.filter((it) => !chains.has(chain(it)) && !singles.has(one(it)));
 }
 
+/**
+ * D1: whether "Finish now" appends the user's Earn request (tag 76). Its exit-cap quote accounts need the
+ * registry domain; with an unreadable registry (domain null) the request is left out rather than guessed.
+ */
+export function finishWithEarnRequest(earnShares: bigint | undefined, domain: number | null): boolean {
+  return earnShares !== undefined && earnShares > 0n && domain !== null;
+}
+
 /** The portfolios a plan touches now (for `only` during the owners' window). */
 export function planPortfolios(plan: ResolvedExitPlan): Set<string> {
   const out = new Set<string>();

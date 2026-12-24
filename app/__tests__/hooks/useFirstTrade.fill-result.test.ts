@@ -169,7 +169,13 @@ describe("useFirstTrade records the MEASURED fill for the ticket", () => {
     findV17Portfolio.mockResolvedValue(Keypair.generate().publicKey);
     await run(); // returning user: [deposit, trade]
     expect(sendTx).toHaveBeenCalledTimes(2);
-    for (const [arg] of sendTx.mock.calls) expect(arg).toEqual(expect.objectContaining({ onProgress: onConfirming }));
+    // The send's onProgress goes through the re-sign tracker, which forwards to the caller's onConfirming.
+    for (const [arg] of sendTx.mock.calls) {
+      expect(typeof arg.onProgress).toBe("function");
+      arg.onProgress(77);
+    }
+    expect(onConfirming).toHaveBeenCalledTimes(2);
+    expect(onConfirming).toHaveBeenCalledWith(77);
   });
 
   it("a full fill is still reported as full", async () => {

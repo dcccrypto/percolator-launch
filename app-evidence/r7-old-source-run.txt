@@ -1,0 +1,8 @@
+     × a confirmation timeout in step 2 is worded as 'may not have gone through', never 'not minted' (R7-1) 6ms
+     × the wallet-never-said timeout is worded the same way (R7-1) 4ms
+     × a failure reading the quote token account after step 1 says step 1 already landed (R7-2) 3ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  __tests__/engine/addons/r4-followup.test.tsx > custody mint: a failed transaction 2 says which step failed (no resume) > a confirmation timeout in step 2 is worded as 'may not have gone through', never 'not minted' (R7-1)
+ FAIL  __tests__/engine/addons/r4-followup.test.tsx > custody mint: a failed transaction 2 says which step failed (no resume) > the wallet-never-said timeout is worded the same way (R7-1)
+ FAIL  __tests__/engine/addons/r4-followup.test.tsx > custody mint: a failed transaction 2 says which step failed (no resume) > a failure reading the quote token account after step 1 says step 1 already landed (R7-2)
+      Tests  3 failed | 6 passed (9)

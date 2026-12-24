@@ -1,0 +1,17 @@
+      Tests  7 failed | 33 passed (40)
+     × a listed account owned by someone else is not used 2ms
+     × after a landed fill that never showed, a retry is refused while the read still shows the old position, and goes through once it moved 2ms
+     × closeFlow pins the close to the size it read (raw basis), so a second, staler SDK read cannot size it 4ms
+     × createAddonsContext throws for 9 decimals and carries on for 6 1ms
+     × reconcile ignores an account at the record address that is not a launcher record for this market and creator (a dust transfer must not read as step 1) 75ms
+     × the panel shows the expected price and the limit, and Buy / Sell hand the SAME limit to the trade call 87ms
+     × throws a readable line instead of building a 21-account instruction 5ms
+ FAIL  __tests__/engine/addons/launcher.test.ts > launch session persistence > reconcile ignores an account at the record address that is not a launcher record for this market and creator (a dust transfer must not read as step 1)
+ FAIL  __tests__/engine/addons/r2-followup.test.tsx > F-A: the add-ons are refused when the quote mint is not 6 decimals > createAddonsContext throws for 9 decimals and carries on for 6
+ FAIL  __tests__/engine/addons/r2-followup.test.tsx > V1: Buy / Sell carry the shown quote as a price limit > the panel shows the expected price and the limit, and Buy / Sell hand the SAME limit to the trade call
+ FAIL  __tests__/engine/addons/r2-followup.test.tsx > V3: a cfg listed in the manifest must be owned by the RiskController program > a listed account owned by someone else is not used
+ FAIL  __tests__/engine/addons/r2-followup.test.tsx > V7: more than 8 other open markets is refused in plain words before any prompt > throws a readable line instead of building a 21-account instruction
+ FAIL  __tests__/engine/flows.test.ts > openFlow / closeFlow > after a landed fill that never showed, a retry is refused while the read still shows the old position, and goes through once it moved
+ FAIL  __tests__/engine/flows.test.ts > openFlow / closeFlow > closeFlow pins the close to the size it read (raw basis), so a second, staler SDK read cannot size it
+ Test Files  3 failed (3)
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 7 ⎯⎯⎯⎯⎯⎯⎯

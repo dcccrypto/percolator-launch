@@ -24,7 +24,7 @@ import {
   type ClaimViewer,
 } from "@/lib/v22/resolved-claims";
 import { marketOffsetsOrNull } from "@/lib/v22/market-offsets";
-import { classifyRetiredHolding, portfolioMarket, portfolioOwner, readMarketForHoldings } from "@/lib/v22/retired-holdings";
+import { classifyRetiredHolding, MARKET_MODE_SLICE_LEN, portfolioMarket, portfolioOwner, readMarketForHoldings } from "@/lib/v22/retired-holdings";
 import { buildRecoverTerminalInsuranceIx } from "@/lib/v22/sdk/records/stake-wind-down";
 import { SLOT_BACKING_LONG as C_SLOT_BACKING_LONG, SLOT_BACKING_SHORT as C_SLOT_BACKING_SHORT } from "@/lib/limits/constants";
 import { buildRecoverIxs, recoverRefusalCopy } from "@/hooks/useRecoverToStakers";
@@ -217,11 +217,15 @@ describe("settled-market holdings on the v2.2 portfolio layout", () => {
     const empty = new Uint8Array(f.data);
     expect(classifyRetiredHolding({ portfolio: empty.slice(0, 40), slabAddress: f.market, market: view(), blocked: false })).toBeNull();
   });
-  it("reads a market header prefix for its mode (what the hook slices), and refuses a short one", () => {
+  it("reads a cap-1 prefix for its mode (what the hook slices), and refuses a short one", () => {
     const d = chill();
-    expect(readMarketForHoldings(d.slice(0, 1400))?.mode).toBe(0);
+    expect(MARKET_MODE_SLICE_LEN).toBe(4107);
+    const hookSlice = d.slice(0, Math.min(MARKET_MODE_SLICE_LEN, d.length));
+    expect(hookSlice.length).toBe(4059); // live B: RPC returns the full account
+    expect(readMarketForHoldings(hookSlice)?.mode).toBe(0);
+    expect(readMarketForHoldings(d.slice(0, 1400))).toBeNull();
     expect(readMarketForHoldings(d.slice(0, 1000))).toBeNull();
-    expect(decodeResolvedMarket(d.slice(0, 1400))?.forceCloseDelaySlots).toBe(216_000n);
+    expect(decodeResolvedMarket(hookSlice)?.forceCloseDelaySlots).toBe(216_000n);
   });
 });
 

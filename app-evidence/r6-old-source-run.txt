@@ -1,0 +1,146 @@
+
+ RUN  v4.1.10 /private/tmp/old6/app
+
+ ❯ __tests__/engine/addons/r6-runner.test.tsx (2 tests | 1 failed) 10ms
+     × alreadyMinted -> the 'already minted' line, otherwise '<name>: done' 8ms
+ ❯ __tests__/engine/addons/r4-followup.test.tsx (16 tests | 5 failed) 81ms
+     × R6-N1: null at processed but present at confirmed -> resumes (sends only tx 2), no new prepare 9ms
+     × R6-N1: null on every read -> plain 'press Mint again', entry KEPT, nothing sent (no new prepare); one wait 6ms
+     × R6-N1: transient replan error (rent lookup) -> entry KEPT, 'try again', next press continues the same mint 4ms
+     × R6-N3: alreadyMinted returns the portfolio and NFT mint read from the record (the one that landed) 4ms
+     × R6-N2: the tx 2 failure text only promises what holds 3ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/engine/addons/r4-followup.test.tsx > N3/F6: a failed custody mint transaction 2 is resumed, not re-prepared > R6-N1: null at processed but present at confirmed -> resumes (sends only tx 2), no new prepare
+AssertionError: expected [ 'prepare position NFT', …(2) ] to deeply equal [ 'prepare position NFT', …(1) ]
+
+- Expected
++ Received
+
+  [
+    "prepare position NFT",
++   "prepare position NFT",
+    "mint position NFT",
+  ]
+
+ ❯ __tests__/engine/addons/r4-followup.test.tsx:185:38
+    183|     st.fail = false;
+    184|     const r = await mintPositionFlow(d);
+    185|     expect(sent.map((p) => p.label)).toEqual(["prepare position NFT", …
+       |                                      ^
+    186|     expect(r.rec.equals(sent[0].created!)).toBe(true);
+    187|     expect(_pendingMintCount()).toBe(0);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯
+
+ FAIL  __tests__/engine/addons/r4-followup.test.tsx > N3/F6: a failed custody mint transaction 2 is resumed, not re-prepared > R6-N1: null on every read -> plain 'press Mint again', entry KEPT, nothing sent (no new prepare); one wait
+AssertionError: promise resolved "{ …(4) }" instead of rejecting
+
+- Expected
++ Received
+
+- Error {
+-   "message": "rejected promise",
++ {
++   "nftMint": "7NfR262UsvWv11rq9s67u274GciVonz8nCa2qC5rFZ4m",
++   "portfolio": "3gZSbJSgBWcHSPHqbwNqsASp4MXZGYx9cM6rTyFvEZRm",
++   "rec": "DmsGrxM2gEajNUJRR3xQYwMWoErR6WtiQ6mobygjPSmS",
++   "signatures": [
++     "SIG",
++     "SIG",
++   ],
+  }
+
+ ❯ __tests__/engine/addons/r4-followup.test.tsx:197:38
+    195|     c.getAccountInfo = async (_k, cm) => { seen.push(String(cm)); retu…
+    196|     st.fail = false;
+    197|     await expect(mintPositionFlow(d)).rejects.toThrow(/Wait a moment a…
+       |                                      ^
+    198|     expect(sent.map((p) => p.label)).toEqual(["prepare position NFT"]);
+    199|     expect(_pendingMintCount()).toBe(1); expect(waits).toEqual([1500])…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯
+
+ FAIL  __tests__/engine/addons/r4-followup.test.tsx > N3/F6: a failed custody mint transaction 2 is resumed, not re-prepared > R6-N1: transient replan error (rent lookup) -> entry KEPT, 'try again', next press continues the same mint
+AssertionError: expected [Function] to throw error matching /rpc down.*kept: try again/s but got 'The earlier, unfinished mint could no…'
+
+- Expected:
+/rpc down.*kept: try again/s
+
++ Received:
+"The earlier, unfinished mint could not be continued (rpc down). It was dropped: press Mint again to start a new one."
+
+ ❯ __tests__/engine/addons/r4-followup.test.tsx:214:38
+    212|     const orig = w.chain.getMinimumBalanceForRentExemption;
+    213|     (w.chain as unknown as { getMinimumBalanceForRentExemption: () => …
+    214|     await expect(mintPositionFlow(d)).rejects.toThrow(/rpc down.*kept:…
+       |                                      ^
+    215|     expect(_pendingMintCount()).toBe(1);
+    216|     (w.chain as unknown as { getMinimumBalanceForRentExemption: unknow…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯
+
+ FAIL  __tests__/engine/addons/r4-followup.test.tsx > N3/F6: a failed custody mint transaction 2 is resumed, not re-prepared > R6-N3: alreadyMinted returns the portfolio and NFT mint read from the record (the one that landed)
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ __tests__/engine/addons/r4-followup.test.tsx:245:42
+    243|     expect(r.alreadyMinted).toBe(true);
+    244|     expect(r.portfolio.equals(landedPortfolio)).toBe(true);
+    245|     expect(r.nftMint.equals(landedMint)).toBe(true);
+       |                                          ^
+    246|   });
+    247|   it("R6-N2: the tx 2 failure text only promises what holds", async ()…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯
+
+ FAIL  __tests__/engine/addons/r4-followup.test.tsx > N3/F6: a failed custody mint transaction 2 is resumed, not re-prepared > R6-N2: the tx 2 failure text only promises what holds
+AssertionError: expected [Function] to throw error not matching /minted twice|prepared or minted/
+
+- Expected:
+/minted twice|prepared or minted/
+
++ Received:
+"Your position NFT was prepared (step 1 of 2 is done), but the minting step did not go through: x Press Mint again before you leave this page to continue; nothing is prepared or minted twice."
+
+ ❯ __tests__/engine/addons/r4-followup.test.tsx:250:74
+    248|     _clearPendingMints();
+    249|     const w = nftWorld(), sent: Plan[] = [];
+    250|     await expect(mintPositionFlow(failFirstTx2(w, sent, { fail: true }…
+       |                                                                          ^
+    251|     _clearPendingMints();
+    252|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/6]⎯
+
+ FAIL  __tests__/engine/addons/r6-runner.test.tsx > useEarnRunner > alreadyMinted -> the 'already minted' line, otherwise '<name>: done'
+AssertionError: expected 'mint: done' to be undefined // Object.is equality
+
+- Expected:
+undefined
+
++ Received:
+"mint: done"
+
+ ❯ __tests__/engine/addons/r6-runner.test.tsx:16:35
+     14|     const { result } = renderHook(() => useEarnRunner(ctx, async () =>…
+     15|     await act(async () => { await result.current.run("mint", async () …
+     16|     expect(result.current.status).toBe(ALREADY_MINTED_LINE);
+       |                                   ^
+     17|     expect(ALREADY_MINTED_LINE).toMatch(/already minted.*earlier attem…
+     18|     await act(async () => { await result.current.run("mint", async () …
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/6]⎯
+
+
+ Test Files  2 failed (2)
+      Tests  6 failed | 12 passed (18)
+   Start at  22:53:46
+   Duration  1.20s (transform 476ms, setup 169ms, import 883ms, tests 92ms, environment 262ms)
+

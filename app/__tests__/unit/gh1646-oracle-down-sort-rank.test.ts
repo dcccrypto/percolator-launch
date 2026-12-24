@@ -20,7 +20,7 @@ import * as path from "path";
 
 describe("GH#1646: oracle-down sort rank cross-check (stale authorityPriceE6)", () => {
   const marketsPageSource = fs.readFileSync(
-    path.resolve(__dirname, "../../app/markets/page.tsx"),
+    path.resolve(__dirname, "../../app/markets/RustPage.tsx"),
     "utf-8"
   );
 

@@ -118,12 +118,17 @@ export function encodeClosePortfolio(portfolioId: bigint, expectedSequence: bigi
 export const encodeCloseResolved = (feeRatePerSlot = 0n): Uint8Array => tagU128(TAG_CLOSE_RESOLVED, "fee_rate_per_slot", feeRatePerSlot);
 /** 46 ClaimResolvedPayoutTopup: [46] (no payload). */
 export const encodeClaimResolvedPayoutTopup = (): Uint8Array => Uint8Array.of(TAG_CLAIM_RESOLVED_PAYOUT_TOPUP);
-/** 78 LpVaultCrankFees: [78, domain u16]. */
-export function encodeLpVaultCrankFees(domain: number): Uint8Array {
+/**
+ * 78 LpVaultCrankFees: [78, domain u16]. `bundled` appends the trailer byte 1 (percolator-prog#859
+ * round 2): "nothing to crank" (38) is then a success, so a 78 bundled in front of 75 / 77 cannot
+ * fail the user's tx when someone else cranked first. Keepers send the plain form (38 = skip).
+ */
+export function encodeLpVaultCrankFees(domain: number, bundled = false): Uint8Array {
   u16("domain", domain);
-  const out = new Uint8Array(3);
+  const out = new Uint8Array(bundled ? 4 : 3);
   out[0] = TAG_LP_VAULT_CRANK_FEES;
   new DataView(out.buffer).setUint16(1, domain, true);
+  if (bundled) out[3] = 1;
   return out;
 }
 
@@ -185,9 +190,11 @@ export function buildLpVaultCrankFeesIx(p: {
   domain: number;
   /**
    * `ext` + `lpPortfolio` (Devnet v2.1): with the P2b ext present, a bound 78 takes [7] vault_lp_ext (w)
-   * and [8] the vault LP portfolio (the G6 fee waterfall). Absent => today's list.
+   * and [8] the vault LP portfolio, WRITABLE (the G6 fee waterfall re-certifies it). Absent => today's list.
    */
   bound: { vaultLpState: PublicKey; ext?: PublicKey; lpPortfolio?: PublicKey } | null;
+  /** The bundled form (see {@link encodeLpVaultCrankFees}); for a 78 in front of a user's 75 / 77. */
+  bundled?: boolean;
 }): TransactionInstruction {
   const base = [
     meta(p.cranker, true, true),
@@ -200,9 +207,11 @@ export function buildLpVaultCrankFeesIx(p: {
   let keys = p.bound ? withBoundVaultLpTail(TAG_LP_VAULT_CRANK_FEES, base, p.bound.vaultLpState) : base;
   if (p.bound?.ext) {
     if (!p.bound.lpPortfolio) throw new Error("tag 78 with a vault_lp_ext needs the vault LP portfolio at [8]");
-    keys = [...keys, meta(p.bound.ext, false, true), meta(p.bound.lpPortfolio, false, false)];
+    // [8] is WRITABLE (5cfddd13, p2b_certify_vault_lp_if_stale): with the cushion on and an open vault LP, 78 re-certifies the LP before the
+    // waterfall; a read-only [8] fails closed (VaultLpValuationStale) on every crank. Same flag as the bond path (withBondTailV22 requires it).
+    keys = [...keys, meta(p.bound.ext, false, true), meta(p.bound.lpPortfolio, false, true)];
   }
-  return new TransactionInstruction({ programId: p.programId, keys, data: Buffer.from(encodeLpVaultCrankFees(p.domain)) });
+  return new TransactionInstruction({ programId: p.programId, keys, data: Buffer.from(encodeLpVaultCrankFees(p.domain, p.bundled === true)) });
 }
 
 /** Delegate PDA `["matcher", market, lp_portfolio, registry (the LP's owner), matcher_program, ctx]`. */

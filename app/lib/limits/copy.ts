@@ -5,7 +5,7 @@
  */
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { P2_ERR, P3_ERR } from "./constants";
-import { PRICE_CATCHING_UP } from "./price-stall";
+import { PRICE_CATCHING_UP, PRICE_UNKNOWN } from "./price-stall";
 
 /** C1: EngineStale (19) on a trade or close: the market moved on between the check and the send. Not the withdraw advice. */
 export const TRADE_PRICES_MOVED_MESSAGE = "Prices moved on while sending; nothing was sent. Try again.";
@@ -73,6 +73,8 @@ export const COPY = {
   withdrawIlliquid: (max: string) =>
     `Part of this vault's money is in use by open trades right now. You can withdraw up to ${max} now, or the rest once those trades close.`,
   depositsPausedImpaired: "Deposits are paused while this vault is covering a loss. Withdrawals still work.",
+  depositsPausedFeesUnrealised:
+    "Deposits are paused until this vault's earned fees can be paid in from the market's insurance. Withdrawals still work, except one that would leave only a tiny amount in the vault: that waits too.",
   /** Never shown (audit §3.7); kept for the deposit-gate fallback only. */
   valuationStale: "Updating the vault's value; we'll retry automatically.",
   excludesUncrankedFees: "excludes uncranked fees",
@@ -112,6 +114,8 @@ export const COPY = {
   closeNotLoaded: "We couldn't load your position on this market yet. Nothing was sent. Try again in a moment.",
   adlExitTrapped:
     "The other side of this market has fully closed, and your position can settle once the market catches up. Nothing was sent. Try again in a moment.",
+  /** useClosePosition: a partial close (under 100%) the engine refused with Custom(22). The full close of the same position fills. */
+  closePartialFullOnly: "This position can only be closed in full right now. Close 100% instead.",
   closePartial: (filled: string, requested: string) => `Partially closed: ${filled} of ${requested}. The rest of your position is still open.`,
   /** useClosePosition success toast: a full close, and a partial close the user asked for (not a clipped fill). */
   closeDone: "Position closed.",
@@ -178,6 +182,7 @@ export const COPY = {
   earnPlanBlocked: {
     "registry-invalid": "This Earn vault isn't set up correctly, so Earn deposits and withdrawals can't go through. Report this market.",
     "vault-lp-unreadable": "This Earn vault's details couldn't be read. Retry in a moment.",
+    "market-layout-retired": "This Earn vault's market uses an old account layout the current program can't read, so Earn deposits and withdrawals can't go through until the market is migrated. Nothing was sent.",
   } as const,
 } as const;
 
@@ -276,6 +281,7 @@ export const TICKET_COPY = {
   // C2 (feature check 2026-10-18): both "behind" rows and the header status line read the ONE catching-up copy (lib/limits/price-stall.ts).
   catchingUp: { ...PRICE_CATCHING_UP },
   waitingPrice: { ...PRICE_CATCHING_UP },
+  priceUnknown: { ...PRICE_UNKNOWN },
   sidePaused: {
     title: (sides: string) => `New ${sides} paused`,
     body: (sides: string, side: string, others: string) =>

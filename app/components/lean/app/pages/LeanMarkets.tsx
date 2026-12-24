@@ -1,0 +1,77 @@
+"use client";
+
+/** /markets on the Lean engine: every market of this deployment (launcher markets), tradable ones first; search; one row = one link to /trade/<market>. */
+import { useMemo, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
+import { Button, ButtonLink } from "@/components/ui/Button";
+import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
+import { justLaunched, onLaunched, withOwnNew } from "@/lib/engine/addons/launcher/just-launched";
+import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
+import { listPartial } from "@/lib/engine/addons/views/read";
+import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
+import { MarketHeaderRow, MarketRow, isCreator, useOrderedMarkets } from "../shared";
+import { DeploymentGate, Empty, Notice, PageShell, inputCls } from "../ui";
+
+/** the page's own grouping: "Trading" = open for new positions now; "Paused" = listed as trading but no live price, so opens are refused (closes work); one you hold a position in stays under Trading */
+type PageGroup = MarketGroup | "paused";
+export const pageGroup = (it: Parameters<typeof marketGroup>[0]): PageGroup => { const g = marketGroup(it); return g === "live" && isMarketStale(it) && !it.position ? "paused" : g; };
+const FILTERS: { key: PageGroup | "all"; label: string }[] = [
+  { key: "live", label: "Trading" }, { key: "paused", label: "Paused" }, { key: "pending", label: "Setting up" }, { key: "ended", label: "Ended" }, { key: "all", label: "All" },
+];
+
+const NONE: ReturnType<typeof justLaunched> = [];
+
+export default function LeanMarkets() {
+  const app = useLeanApp();
+  const m = useOrderedMarkets();
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState<PageGroup | "all">("live");
+  const counts = useMemo(() => {
+    const c: Record<PageGroup, number> = { live: 0, paused: 0, pending: 0, ended: 0 };
+    for (const it of m.ordered) c[pageGroup(it)]++;
+    return c;
+  }, [m.ordered]);
+  const { wallet } = useLeanAccount();
+  const mine = useSyncExternalStore(onLaunched, justLaunched, () => NONE);
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase(), tab = m.ordered.filter((it) => filter === "all" || pageGroup(it) === filter);
+    return (filter === "live" ? withOwnNew(m.ordered, tab, mine, wallet) : tab).filter((it) => (!s || m.nameOf(it).toLowerCase().includes(s) || it.address.toBase58().toLowerCase().includes(s) || !!it.mint?.toLowerCase().includes(s)));
+  }, [m, q, filter, mine, wallet]);
+  // a market still being opened concerns its creator only; everybody else finds it under All
+  const filters = FILTERS.filter((f) => f.key !== "pending" || m.ordered.some((it) => pageGroup(it) === "pending" && isCreator(it, wallet)));
+  const loading = !m.items && !m.error && !m.addonsError;
+
+  return (
+    <PageShell testid="lean-markets-page" eyebrow="BROWSE" title={<><span className="font-normal">All </span>Markets</>} subtitle="Pick a market, or launch your own."
+      actions={<ButtonLink href="/create" variant="glow" size="sm">+ Launch market</ButtonLink>}>
+      <DeploymentGate error={app.error} ready={!!app.adapter}>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <input data-testid="lean-markets-search" className={`${inputCls} sm:flex-1`} placeholder="Search a market or address…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="flex gap-1 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] p-1" role="group" aria-label="Market state">
+            {filters.map((f) => (
+              <button key={f.key} data-testid={`lean-markets-filter-${f.key}`} aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}
+                className={`rounded-sm px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] ${filter === f.key ? "bg-[var(--accent)]/15 text-[var(--accent)]" : "text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>
+                {f.label}{f.key !== "all" ? ` ${counts[f.key]}` : ""}
+              </button>
+            ))}
+          </div>
+        </div>
+        {(m.error || m.addonsError) && !m.items ? <Notice tone="error" testid="lean-markets-error">{m.error ?? m.addonsError} It retries on its own.</Notice> : null}
+        {loading ? (
+          <div data-testid="lean-markets-loading" className="space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="h-[52px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
+        ) : m.items && shown.length === 0 ? (
+          <Empty testid="lean-markets-empty" title={m.items.length > 0 ? "Nothing here." : listPartial(m.items) ? "Markets could not be loaded right now. The page keeps trying." : "No markets yet — launch the first one"}>
+            {m.items.length === 0 ? <Link className="underline" href="/create">Launch a market</Link> : "Try a different search or filter."}
+          </Empty>
+        ) : m.items ? (
+          <div data-testid="lean-markets-table" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]">
+            <MarketHeaderRow />
+            {shown.map((it) => <MarketRow key={it.address.toBase58()} it={it} name={m.nameOf(it)} />)}
+          </div>
+        ) : null}
+        {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These have no live price right now. You can still close; trading resumes when a price lands.</p> : null}
+        {m.ordered.some((it) => it.mint) ? <p className="text-[11px] text-[var(--text-dim)]">Anyone can launch a market on any token. Check the mint address, not the name.</p> : null}
+      </DeploymentGate>
+    </PageShell>
+  );
+}

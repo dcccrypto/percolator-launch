@@ -1,17 +1,30 @@
 /**
- * Next.js Instrumentation — runs once on server startup.
+ * Next.js Instrumentation. Sentry runs ONLY in the Node runtime.
  *
- * Sentry instrumentation was REMOVED here. Its edge imports — `sentry.edge.config`
- * (register(), NEXT_RUNTIME === "edge") and the dynamic `import("@sentry/nextjs")`
- * in onRequestError — got co-bundled into the Edge middleware's shared chunk, and
- * Vercel's deploy-time Edge validator rejected the Node-referencing code
- * ("The Edge Function 'middleware' is referencing unsupported modules: @/lib/blocklist").
- * Sentry is also disabled at the build level (withSentryConfig removed from
- * next.config.ts). Re-introduce Sentry only via a strictly nodejs-runtime-guarded
- * path that the Edge bundle cannot reach.
- *
- * @see https://nextjs.org/docs/app/building-your-application/optimizing/instrumentation
+ * History: an earlier version imported @sentry/nextjs's edge build here and it got
+ * co-bundled into the Edge middleware chunk; Vercel's deploy-time Edge validator rejected it
+ * ("The Edge Function 'middleware' is referencing unsupported modules"). So:
+ *  - nothing from @sentry is imported statically in this file;
+ *  - the only path to it is `import("./lib/obs/sentry-server")` behind a literal
+ *    `process.env.NEXT_RUNTIME === "nodejs"` check, which Next replaces at compile time so the
+ *    Edge build drops the branch;
+ *  - no sentry.edge.config, no withSentryConfig (next.config.ts).
+ * Browser errors are handled by instrumentation-client.ts. With no SENTRY_DSN this is inert.
  */
-export function register(): void {
-  // no-op — Sentry disabled (see note above)
+export async function register(): Promise<void> {
+  if (process.env.NEXT_RUNTIME === "nodejs" && process.env.SENTRY_DSN) {
+    const { initServerSentry } = await import("./lib/obs/sentry-server");
+    initServerSentry();
+  }
+}
+
+export async function onRequestError(
+  err: unknown,
+  request: { path: string; method: string; headers: Record<string, string | string[] | undefined> },
+  context: { routerKind: string; routePath: string; routeType: string; renderSource?: string; revalidateReason?: string; renderType?: string },
+): Promise<void> {
+  if (process.env.NEXT_RUNTIME === "nodejs" && process.env.SENTRY_DSN) {
+    const { captureRequestError } = await import("./lib/obs/sentry-server");
+    captureRequestError(err, request as never, context as never);
+  }
 }

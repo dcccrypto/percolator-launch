@@ -105,15 +105,22 @@ describe("useCreatedMarkets: a completed P3 (vault-LP) launch", () => {
     expect(await listed()).toEqual([P3_SLAB.toBase58()]);
   });
 
-  it("the asset_admin scan is keys only, market kind, asset 0 at +1766, for the viewed wallet", async () => {
+  it("the asset_admin scan is keys only, market kind, asset 0 at +1750 (D) and +1766 (live B), for the viewed wallet", async () => {
     await listed();
     const calls = conn.getProgramAccounts.mock.calls as unknown as Array<[PublicKey, Cfg]>;
-    expect(calls).toHaveLength(3);
-    const admin = calls.find(([, c]) => c.dataSlice?.length === 0)!;
-    expect(admin[0].equals(PROGRAM)).toBe(true);
-    expect(admin[1].filters).toEqual([
-      { memcmp: { offset: 10, bytes: bs58.encode(Uint8Array.of(1)) } },
-      { memcmp: { offset: 1766, bytes: CREATOR.toBase58() } },
+    expect(calls).toHaveLength(4); // owned + junior + admin D 1750 + admin B 1766
+    const admins = calls.filter(([, c]) => c.dataSlice?.length === 0);
+    expect(admins).toHaveLength(2);
+    expect(admins.every(([p]) => p.equals(PROGRAM))).toBe(true);
+    expect(admins.map(([, c]) => c.filters).sort((a, b) => (a![1].memcmp!.offset) - (b![1].memcmp!.offset))).toEqual([
+      [
+        { memcmp: { offset: 10, bytes: bs58.encode(Uint8Array.of(1)) } },
+        { memcmp: { offset: 1750, bytes: CREATOR.toBase58() } },
+      ],
+      [
+        { memcmp: { offset: 10, bytes: bs58.encode(Uint8Array.of(1)) } },
+        { memcmp: { offset: 1766, bytes: CREATOR.toBase58() } },
+      ],
     ]);
   });
 

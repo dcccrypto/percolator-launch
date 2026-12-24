@@ -53,7 +53,7 @@ vi.mock("@/components/market/WatchButton", () => ({ WatchButton: () => null }));
 vi.mock("@/components/market/MarketHealthBadges", () => ({ MarketHealthBadges: () => null }));
 vi.mock("@/components/ui/ScrollReveal", () => ({ ScrollReveal: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 
-import MarketsPage from "@/app/markets/page";
+import MarketsPage from "@/app/markets/RustPage";
 
 const row = (badge: string) => ({
   badges: [{ id: badge, label: badge, tone: "danger", detail: "" }],

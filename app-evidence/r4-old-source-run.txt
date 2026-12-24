@@ -1,0 +1,15 @@
+    121|   });
+    122|   it("the retry's tx 2 uses a different portfolio than the failed one"…
+    123|     _clearPendingMints();
+       |     ^
+    124|     const w = nftWorld(), tx2: Plan[] = [];
+    125|     let n = 0;
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/8]⎯
+
+
+ Test Files  2 failed (2)
+      Tests  8 failed | 10 passed (18)
+   Start at  22:13:36
+   Duration  1.13s (transform 728ms, setup 154ms, import 1.41s, tests 145ms, environment 233ms)
+

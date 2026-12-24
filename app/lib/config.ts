@@ -94,7 +94,7 @@ export function getRpcEndpoint(): string {
  */
 export function getWsEndpoint(): string {
   // Local fork / E2E: an explicit ws(s) URL wins (devnet builds only). Pairs with
-  // the server-side DEVNET_RPC_URL that /api/rpc and getServerConnection use.
+  // the server-side APP_DEVNET_RPC_URL / DEVNET_RPC_URL that /api/rpc and getServerConnection use.
   const wsOverride = process.env.NEXT_PUBLIC_SOLANA_WS_URL?.trim();
   if (wsOverride && /^wss?:\/\//.test(wsOverride) && getNetwork() === "devnet") return wsOverride;
 

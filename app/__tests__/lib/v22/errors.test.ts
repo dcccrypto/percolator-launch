@@ -37,8 +37,8 @@ afterEach(() => {
 
 describe("every new code has a calm one-line message", () => {
   const wrapperCodes = Object.values(WRAPPER_ERR_V22);
-  it("covers wrapper 104..119, 123..135", () => {
-    expect([...wrapperCodes].sort((a, b) => a - b)).toEqual([104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135]);
+  it("covers wrapper 104..119, 123..135, 137, 140..153, 162, 163", () => {
+    expect([...wrapperCodes].sort((a, b) => a - b)).toEqual([104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 137, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 162, 163]);
   });
   it.each(wrapperCodes)("wrapper %i: structured message and plain string, one line, no jargon", (code) => {
     const m = resolveUserMessage(fail(code), { surface: "any", minPositionLabel: "100 USDC" });
@@ -125,7 +125,7 @@ describe("special handling", () => {
     const m = resolveUserMessage(fail(WRAPPER_ERR_V22.PriceBandPinned), { surface: "close" });
     expect(m.variant).toBe("wait");
     expect(m.variant).not.toBe("error");
-    expect(m.body).toBe("The price is still catching up after a big move. Closing reopens when it has; this usually takes a few minutes.");
+    expect(m.body).toBe("The price is still catching up, so this close was not sent. Retry in a few seconds; closing at the other side's price is allowed, and liquidation protection still applies.");
     expect(m.kind).toBe("band-catching-up");
   });
   it("117 re-quotes (and does not stop the user)", () => {
@@ -245,7 +245,7 @@ describe("F10 honest copy", () => {
   });
   it("104 says which close is refused (QA P-4), keeps 'up to about an hour' only in Details (why), and does not auto-retry", () => {
     const m = resolveUserMessage(fail(104), { surface: "close" });
-    expect(m.body).toBe(V22_COPY.band.catchingUp);
+    expect(m.body).toBe("The price is still catching up, so this close was not sent. Retry in a few seconds; closing at the other side's price is allowed, and liquidation protection still applies.");
     expect(m.why).toMatch(/up to about an hour/);
     expect(m.autoRetry).toBeFalsy();
   });

@@ -1,0 +1,28 @@
+{
+  "source": "dcccrypto/percolator-prog feat/v22-rc23-2026-10-22 @ 2862faf6 (pre-RC; re-point after the 16 Dec freeze)",
+  "generatedBy": "app/scripts/v22-layout-snapshot/snapshot.mjs",
+  "consts": {
+    "HEADER_LEN": 16,
+    "WRAPPER_CONFIG_LEN": 576,
+    "MARKET_GROUP_OFF": 592,
+    "ASSET_ORACLE_PROFILE_LEN": 512,
+    "ASSET_ORACLE_WRAPPER_LEN": 1024,
+    "PORTFOLIO_ACCOUNT_LEN": 10607
+  },
+  "constSource": {
+    "HEADER_LEN": "computed",
+    "WRAPPER_CONFIG_LEN": "computed",
+    "MARKET_GROUP_OFF": "computed",
+    "ASSET_ORACLE_PROFILE_LEN": "computed",
+    "ASSET_ORACLE_WRAPPER_LEN": "computed",
+    "PORTFOLIO_ACCOUNT_LEN": "asserted"
+  },
+  "fields": {
+    "AssetOracleProfileV16.next_portfolio_id": 480,
+    "AssetOracleProfileV16._padding0": 19
+  },
+  "sizes": {
+    "AssetOracleProfileV16": 512
+  },
+  "selfChecksPassed": 69
+}

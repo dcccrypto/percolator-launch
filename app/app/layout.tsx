@@ -5,6 +5,8 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import Script from "next/script";
 import { RUNTIME_CONFIG_PATH } from "@/lib/price-ws-url";
+import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/engine/config";
+import { bootScript } from "@/lib/engine/snapshot";
 import "./globals.css";
 import { Providers } from "./providers";
 import { Header } from "@/components/layout/Header";
@@ -15,6 +17,7 @@ import { WalletChrome } from "@/components/layout/WalletChrome";
 import { MusicPlayer } from "@/components/ui/MusicPlayer";
 import { MainnetBetaBanner } from "@/components/layout/MainnetBetaBanner";
 import { MaintenanceBanner } from "@/components/layout/MaintenanceBanner";
+import { BetaGateBanner } from "@/components/beta/BetaGateBanner";
 import { ChromeGate } from "@/components/layout/ChromeGate";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { organizationSchema, websiteSchema } from "@/lib/structured-data";
@@ -117,7 +120,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {/* The price-WS URL resolved at request time (lib/price-ws-url.ts): runs before hydration so the price store
             and charts connect to the CURRENT feed, not the URL inlined at build time. If it fails to load (e.g. the
             playground gate answers 401 on /locked), the client falls back to NEXT_PUBLIC_WS_URL. */}
-        <Script id="percolator-runtime-config" src={RUNTIME_CONFIG_PATH} strategy="beforeInteractive" />
+        {isLeanEngine() ? (
+          // Lean builds (ux-speed-1223): no price feed, so the blocking request to /api/runtime-config (a serverless call before hydration, 0.3-1.2 s) is not made; the
+          // client reads the build-time NEXT_PUBLIC_WS_URL (unset on Lean = feed off), the value the route answered with. The same head script starts the two
+          // fetches the first reads need (deployment manifest, first-read snapshot) before the JS is parsed (lib/engine/snapshot.ts).
+          <script id="lean-boot" dangerouslySetInnerHTML={{ __html: bootScript(leanDeploymentInline() ? undefined : leanDeploymentUrl()) }} />
+        ) : (
+          <Script id="percolator-runtime-config" src={RUNTIME_CONFIG_PATH} strategy="beforeInteractive" />
+        )}
         {/* Network hints: token logos are fetched cross-origin (next/image
             unoptimized), so resolve/warm the logo CDN's connection early.
             Cheap and safe — a no-op when unused. */}
@@ -133,6 +143,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <AutoSignIn />
           <div className="relative z-[1] flex min-h-screen flex-col">
             <MaintenanceBanner />
+            <BetaGateBanner />
             <ChromeGate>
               <TickerBanner />
               <MainnetBetaBanner />

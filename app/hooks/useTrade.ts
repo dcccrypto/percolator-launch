@@ -1,5 +1,6 @@
 "use client";
 
+import { createResignTracker, orderSentProgress } from "@/lib/pendingFills";
 import { errorText } from "@/lib/error-text";
 import { tradeCuCap } from "@/lib/compute-budget";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -34,7 +35,7 @@ import { planTakerCrank } from "@/lib/taker-crank";
 import { isAllocateRefusal, planAllocatePrefix } from "@/lib/v21/allocate-prefix";
 import { isDevnetV21Enabled } from "@/lib/v21/flag";
 import { isLossStaleError, lossStaleHandlingEnabled, withLossStaleRetry } from "@/lib/v21/loss-stale-retry";
-import { getMaintenanceConfig, MaintenanceError } from "@/lib/maintenance";
+import { assertOpensAllowed } from "@/lib/maintenance";
 import { PartialLegSendError, SINGLE_TX_MAX_LEGS, sendLegGroups } from "@/lib/trade-leg-groups";
 import { PLAYGROUND_SLAB_META } from "@/lib/playground-slab-meta";
 import { resolveMarketLp } from "@/lib/market-lp";
@@ -50,6 +51,7 @@ import { fetchTradeFeeBps, sendWithConfirmedFeeCap } from "@/lib/limits/trade-fe
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { BusyFeeRoseError, assertBusyFeeNotRisen, readFreshBusyFeeBps, type BusyGuard } from "@/lib/v22/fresh-busy-fee";
 import { levGuardExists } from "@/lib/v22/lev-guard";
+import { fetchSpotProofTail } from "@/lib/v22/spot-gate";
 import { marketAssetSlots } from "@/lib/v22/trade-refresh";
 import { planTradeRefresh, sendMultiAssetOrder, sendWithRefreshRetry } from "@/lib/v22/trade-refresh-wire";
 import { MAX_TX_COMPUTE_UNITS } from "@/lib/compute-budget";
@@ -307,6 +309,11 @@ export function useTrade(slabAddress: string) {
       /** Signed TOTAL size — slippage limit, store patch, and the single-leg path all use this. */
       size: bigint;
       /**
+       * v22dev item 15: the caller is closing (useClosePosition). Never paused by maintenance. An order that only shrinks the
+       * taker's position is treated the same even without the flag (isPositionReducing).
+       */
+      exit?: boolean;
+      /**
        * Optional leg split for sizes over the matcher's per-fill cap
        * (lib/closeChunks.ts). Legs must sum to `size`; >1 leg builds one
        * single-leg TradeCpi per leg in ONE transaction (lib/trade-ix.ts buildTradeIxs; a
@@ -364,6 +371,10 @@ export function useTrade(slabAddress: string) {
        * prompt is open any more). May be called repeatedly while it waits.
        */
       onConfirming?: () => void;
+      /** Council r2 item 4: a new order tx is about to be signed after an earlier broadcast (a re-sign). */
+      onResign?: () => void;
+      /** A refresh-only tx (multi-asset) was broadcast: no wallet is open, but it is not "order sent" either. */
+      onRefreshConfirming?: () => void;
     }) => {
       if (inflightRef.current) throw new Error("Trade already in progress");
       inflightRef.current = true;
@@ -583,9 +594,14 @@ export function useTrade(slabAddress: string) {
         // sequence + the asset marketId (lib/trade-ix.ts; shared with the first-trade flow).
         // v2.2 leverage guard (tag 124): when the market has its guard account every TradeCpi carries it as the last account
         // (the program strips it). Opening trades on a guarded market fail Custom(132) without it. One cached getAccountInfo.
-        const levGuard = isDevnetV22Enabled() && isV17Market ? await levGuardExists(connection, programId, slabPk) : false;
+        // v2.2 OPEN gate: the spot proof of an ACTIVE depth-source pin, fetched in PARALLEL with the guard check (no extra round trip).
+        const [levGuard, spotProofTail] =
+          isDevnetV22Enabled() && isV17Market
+            ? await Promise.all([levGuardExists(connection, programId, slabPk), fetchSpotProofTail(connection, programId, slabPk, Date.now, { forClose: !!params.exit })])
+            : [false, null];
         const tradeIxParams = {
           levGuard,
+          spotProofTail,
           programId,
           signer: wallet.publicKey,
           market: slabPk,
@@ -643,6 +659,10 @@ export function useTrade(slabAddress: string) {
             hasActiveLegs = false;
           }
         }
+
+        // v22dev item 15: maintenance pauses opens only. A close (exit flag) or an order that only shrinks the position is
+        // never paused; this runs before anything (the crank included) is signed.
+        if (!params.exit && !isPositionReducing(takerBeforeQ, params.size)) assertOpensAllowed();
 
         if (hasActiveLegs) {
           const crankKeys = buildAccountMetas(ACCOUNTS_PERMISSIONLESS_CRANK_BASE, [
@@ -714,7 +734,6 @@ export function useTrade(slabAddress: string) {
           // with fewer legs per tx on compute exhaustion), sign ALL with one approval, then
           // broadcast in order (lib/trade-leg-groups.ts). `instructions` holds nothing on v17
           // (the taker crank never shares the trade's tx, lib/taker-crank.ts); kept generic.
-          if (getMaintenanceConfig().blockWrites) throw new MaintenanceError();
           const owner = wallet.publicKey;
           const prepend = [...instructions];
           const [{ blockhash }, priorityFee] = await Promise.all([
@@ -756,7 +775,11 @@ export function useTrade(slabAddress: string) {
           // Explicit limit sized from a simulation of THIS tx (P1: CPI trades cost ~13k more CU;
           // a single-leg batch on asset 1 is 216k > the 200k default), capped at 400k per leg
           // (lib/compute-budget.ts). Also used by closes (useClosePosition calls trade()).
-          const sendTrade = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") => sendTxWaiting({
+          const resign = createResignTracker(params.onResign);
+          const sendTrade = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") => {
+            // A new send after an earlier tx of this trade was broadcast (re-sign, or a refresh tx after an on-chain 22).
+            resign.beforeSend();
+            return sendTxWaiting({
             connection, wallet, instructions: ixs,
             ...(params.busyGuard ? { preSignCheck: () => assertBusyFeeNotRisen(params.busyGuard, () => readFreshBusyFeeBps(connection, programId, slabPk, params.busyGuard as BusyGuard)) } : {}),
             onWaiting: params.onWaiting,
@@ -765,7 +788,7 @@ export function useTrade(slabAddress: string) {
             onWaitingLong: params.onWaitingLong,
             shouldWait: params.shouldWait,
             maxWaitMs: params.maxWaitMs,
-            onProgress: params.onConfirming,
+            onProgress: resign.progress(orderSentProgress(kind, params.onConfirming, params.onRefreshConfirming)),
             computeUnitsFromSim: { cap: tradeCuCap(legs.length) },
             // A refresh tx / an order carrying cranks (multi-asset market) can need up to the 1.4M transaction maximum.
             ...(kind !== "order" ? { computeUnitsFromSim: { cap: MAX_TX_COMPUTE_UNITS } } : {}),
@@ -783,7 +806,8 @@ export function useTrade(slabAddress: string) {
                   },
                 }
               : undefined,
-          });
+            });
+          };
           // v2.2 QA Q-7b / U-1 / R-1 (lib/v22/trade-refresh.ts): on a multi-asset market at >= 3 legs the trade carries
           // the SDK's [LP observe, taker, LP] refresh shape; a 121 gets the stale peers' refresh cranks in the SAME tx.
           const v22Refresh = isV17Market && isDevnetV22Enabled() && raw
@@ -953,6 +977,16 @@ export function useTrade(slabAddress: string) {
   );
 
   return { trade, loading, error };
+}
+
+/**
+ * v22dev item 15: the order only shrinks the taker's asset-0 position (opposite sign, no larger than it), whatever the leg
+ * split. Used ONLY to let it through a maintenance pause; unknown (null) or flat is not reducing.
+ */
+export function isPositionReducing(beforeQ: bigint | null, size: bigint): boolean {
+  if (beforeQ === null || beforeQ === 0n || size === 0n) return false;
+  if ((beforeQ > 0n) === (size > 0n)) return false;
+  return (size < 0n ? -size : size) <= (beforeQ < 0n ? -beforeQ : beforeQ);
 }
 
 /**

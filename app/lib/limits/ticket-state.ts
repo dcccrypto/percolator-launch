@@ -16,6 +16,7 @@ export type TicketRow =
   | "close-only"
   | "catching-up"
   | "waiting-price"
+  | "price-unknown"
   | "price-stalled"
   | "side-paused"
   | "both-paused"
@@ -105,6 +106,7 @@ export function deriveTicketState(i: TicketStateInput): TicketState {
     return paused("price-stalled", "price-stalled", PRICE_STALLED.title, PRICE_STALLED.ticketBody(i.priceAgeSecs as number), PRICE_STALLED.button);
   }
   if (i.engineStale) return paused("catching-up", "engine-catching-up", T.catchingUp.title, T.catchingUp.body, T.catchingUp.button, "wait");
+  if (i.waitingForPrice && i.priceAgeSecs == null) return paused("price-unknown", "price-unknown", T.priceUnknown.title, T.priceUnknown.body, T.priceUnknown.button, "wait");
   if (i.waitingForPrice) return paused("waiting-price", "waiting-price", T.waitingPrice.title, T.waitingPrice.body, T.waitingPrice.button, "wait");
   // A depleted market gets its own reason; the generic "Opening paused" stays neutral because it
   // also fires for an empty vault, an underfunded counterparty and the risk gate.

@@ -5,6 +5,11 @@ import { Connection } from "@solana/web3.js";
 import { getConfig, getWsEndpoint } from "@/lib/config";
 import { WalletApiContext } from "@/hooks/walletApiContext";
 import { getBatchRpc } from "@/lib/batchRpc";
+import { isLeanEngine } from "@/lib/engine/config";
+import { mutate as swrMutate } from "swr";
+import { armSnapshot, pageSnapshotFetch, setReplayEndHandler } from "@/lib/engine/snapshot";
+import { readEpoch } from "@/lib/engine/poll";
+import { guardWsReconnect } from "@/lib/ws-backoff";
 
 /**
  * Compatibility hook that provides the same interface as
@@ -36,6 +41,22 @@ export function useWalletCompat() {
 let _sharedConnection: Connection | null = null;
 let _sharedConnectionKey = "";
 
+/** True when the deployment configures its own WS endpoint (a WS key or an explicit ws URL), i.e. not the shared public one. */
+function hasDedicatedWs(): boolean {
+  return !!(process.env.NEXT_PUBLIC_SOLANA_WS_URL?.trim() || process.env.NEXT_PUBLIC_HELIUS_WS_API_KEY?.trim());
+}
+
+/**
+ * Lean engine on the shared public RPC: its WebSocket handshake is refused (429) on every page load, and nothing
+ * needs it. web3.js opens the socket lazily on the first subscription, so make the subscribe calls throw; the callers
+ * (lib/accountPush.ts pushThenPoll / retainWsHeartbeat, lib/tx.ts pollConfirmation) already catch that and poll.
+ */
+function disableWsSubscriptions(conn: Connection): void {
+  const refuse = () => { throw new Error("WebSocket subscriptions are disabled on the Lean engine (polling only)"); };
+  const c = conn as unknown as Record<string, unknown>;
+  for (const m of ["onAccountChange", "onSlotChange", "onSignature", "onLogs", "onProgramAccountChange", "onRootChange", "onSignatureWithOptions", "onSlotUpdate"]) c[m] = refuse;
+}
+
 function getSharedConnection(): Connection {
   const url = getConfig().rpcUrl;
   const wsEndpoint = getWsEndpoint();
@@ -43,7 +64,10 @@ function getSharedConnection(): Connection {
   if (_sharedConnection && _sharedConnectionKey === key) return _sharedConnection;
 
   const isClient = typeof window !== "undefined";
-  const fetchOption = isClient ? getBatchRpc().batchFetch : undefined;
+  const batchFetch = isClient ? getBatchRpc().batchFetch : undefined;
+  // Lean: the page's first reads are answered from the cold-start snapshot (lib/engine/snapshot.ts), in front of the batching transport; it ends at the first gesture / send
+  if (isClient && isLeanEngine()) { setReplayEndHandler(() => { void swrMutate(() => true); }); armSnapshot(readEpoch); }
+  const fetchOption = batchFetch && isClient && isLeanEngine() ? pageSnapshotFetch(batchFetch as unknown as typeof fetch) : batchFetch;
 
   _sharedConnection = new Connection(url, {
     commitment: "confirmed",
@@ -57,6 +81,9 @@ function getSharedConnection(): Connection {
     ...(fetchOption ? { fetch: fetchOption as any } : {}),
   });
   _sharedConnectionKey = key;
+  if (isClient && isLeanEngine() && !hasDedicatedWs()) disableWsSubscriptions(_sharedConnection);
+  // RC6: a refused (429) websocket handshake backs off instead of retrying every second.
+  if (isClient) guardWsReconnect(_sharedConnection);
   return _sharedConnection;
 }
 

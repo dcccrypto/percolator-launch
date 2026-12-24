@@ -11,9 +11,10 @@
 import type { MessageContext, StatusVariant, UserMessage } from "@/lib/limits/user-message";
 import { STAKE_ERRORS_V5 } from "./sdk";
 import { STAKE_ERR_DEPOSIT_BELOW_MIN_LIQUIDITY, STAKE_ERR_V5, WRAPPER_ERR_V22 } from "./wrapper-errors";
-import { LEV_GUARD_COPY, LEV_GUARD_REFUSED_TITLE, levGuardRefusedCopy, parseLevGuardRefusal } from "./lev-guard-copy";
+import { LEV_GUARD_COPY, SPOT_GATE_COPY, LEV_GUARD_REFUSED_TITLE, levGuardRefusedCopy, parseLevGuardRefusal } from "./lev-guard-copy";
+import { V22_CLOSE_AUX_RENT_REFUSED_COPY } from "./close-aux-copy";
 import { catchUpAvailableLine } from "@/lib/limits/catchup-estimate";
-import { V22_COPY, V22_DEPTH_INPUT_COPY, V22_DEPTH_SOURCE_COPY, V22_TIER_CONFIG_COPY } from "./copy";
+import { BETA_GATE_COPY, V22_COPY, V22_DEPTH_INPUT_COPY, V22_DEPTH_SOURCE_COPY, V22_TIER_CONFIG_COPY } from "./copy";
 import { V22_COUNTERPARTY_CAP_COPY, V22_CUSTOM9_OFF_TICKET, V22_SIDE_FULL_COPY, positionCapCopy } from "./trade-refusal-9-copy";
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { WRAPPER_ERR_V21 } from "@/lib/v21/wrapper-errors";
@@ -36,16 +37,56 @@ type Build = (kind: string, variant: StatusVariant, title: string, body: string,
 
 export function v22WrapperMessage(code: number, ctx: MessageContext & { minPositionLabel?: string; levGuardLogs?: readonly string[] }, m: Build): UserMessage | null {
   const V = WRAPPER_ERR_V22;
+  const topUp = ctx.marginShortfallLabel;
   // A bare 9 off the trade ticket. ON the ticket it stays unmapped on purpose: the ticket then reads chain state to name the cause.
   if (code === WRAPPER_ERR.InvalidInstruction && ctx.surface !== "trade") {
     return m("request-refused", "error", "Not done", V22_CUSTOM9_OFF_TICKET);
   }
   switch (code) {
+    // v22dev item 14 (out/dev-gate-abi.md §1): exits are never gated, so every line says what still works.
+    case V.OracleStaleOpen:
+      return m("stale-open", "paused", "New positions paused", BETA_GATE_COPY.staleOpen);
+    case V.SpotProofMissing:
+      // LT-1: a user close on a pinned market needs the proof too, so a close never reads "closing still works".
+      if (ctx.surface === "close" || ctx.kind === "close") return m("spot-proof-missing", "wait", "Checking this close", SPOT_GATE_COPY.proofMissingClose);
+      return m("spot-proof-missing", "paused", "New positions paused", SPOT_GATE_COPY.proofMissing);
+    case V.SpotProofDeviation:
+      return m("spot-proof-deviation", "paused", "New positions paused", SPOT_GATE_COPY.deviation);
+    case V.BetaNotAllowlisted:
+      return m("beta-not-listed", "paused", "Not on the beta list", BETA_GATE_COPY.notAllowlisted(topUp));
+    case V.BetaWalletDepositCap:
+      return m("beta-wallet-cap", "paused", "Deposit limit reached", BETA_GATE_COPY.walletCap(undefined, topUp));
+    case V.BetaMarketTvlCap:
+      return m("beta-market-tvl-cap", "paused", "Market deposit cap full", BETA_GATE_COPY.marketTvlCap(topUp));
+    case V.BetaReduceOnly:
+      return m("beta-reduce-only", "paused", "Reduce-only mode", BETA_GATE_COPY.reduceOnly);
+    case V.BetaGateInvalid:
+      return m("beta-gate-invalid", "error", "Couldn't send", BETA_GATE_COPY.gateInvalid(topUp));
+    case V.BetaLaunchRule:
+      return m("beta-launch-rule", "error", "Not allowed on the beta", BETA_GATE_COPY.launchRule);
+    case V.BetaMarketLimit:
+      return m("beta-market-limit", "paused", "No room for another market", BETA_GATE_COPY.marketLimit);
+    case V.BetaOiCap:
+      return m("beta-oi-cap", "paused", "Market limit reached", BETA_GATE_COPY.oiCap);
+    case V.BetaFeeRaise:
+      return m("beta-fee-raise", "error", "Fees can only go down", BETA_GATE_COPY.feeRaise);
+    case V.BetaMarketNotTerminal:
+      return m("beta-market-not-terminal", "error", "Market still live", BETA_GATE_COPY.marketNotTerminal);
+    case V.BetaBondUnsettled:
+      return m("beta-bond-unsettled", "error", "Settle the bond first", BETA_GATE_COPY.bondUnsettled);
+    case V.BetaNotEvictable:
+      return m("beta-not-evictable", "error", "Can't be removed", BETA_GATE_COPY.notEvictable);
+    case V.BetaAdminOnly:
+      return m("beta-admin-only", "error", "Not available on the beta", BETA_GATE_COPY.adminOnly);
     case V.PriceBandPinned:
       // No autoRetry: nothing consumes it for a close, and a pin can last about an hour (band_max_pin_slots), so the line stays
       // calm and short and the honest part sits in Details.
       // QA P-4: 104 refuses only the close the stale pinned price would favour (the other direction is allowed).
-      return m("band-catching-up", "wait", "Close on hold", catchUpAvailableLine(ctx.catchUpMs, "close"), { why: V22_COPY.band.catchingUpWhy });
+      if (ctx.surface === "close" || ctx.kind === "close") {
+        // The close was refused, not queued (no 104 retry in useClosePosition): never "waiting" / "resumes shortly".
+        return m("band-catching-up", "wait", "Close on hold", ctx.pinned ? SPOT_GATE_COPY.closeNotSentPool : SPOT_GATE_COPY.closeNotSent, { why: V22_COPY.band.catchingUpWhy });
+      }
+      return m("band-catching-up", "wait", "Close on hold", `${catchUpAvailableLine(ctx.catchUpMs, "close")} ${SPOT_GATE_COPY.closeCatchingUpPool}`, { why: V22_COPY.band.catchingUpWhy });
     case V.PriceBandConfigInvalid:
       return m("band-config", "error", "Price protection not valid", "These price-protection settings aren't valid for this market. Adjust them and try again. Nothing was sent.");
     case V.HoldingRentConfigInvalid:
@@ -115,6 +156,8 @@ export function v22WrapperMessage(code: number, ctx: MessageContext & { minPosit
       return m("lev-guard-invalid", "error", "Page out of date", LEV_GUARD_COPY.invalid, { action: { id: "refresh", label: "Refresh" } });
     case V.LpStopNotTriggered:
       return m("lp-stop-not-triggered", "info", "Nothing to do", LEV_GUARD_COPY.lpStopNotTriggered);
+    case V.CloseSlabAuxRentOpen:
+      return m("close-aux-rent-open", "error", "Refresh and try again", V22_CLOSE_AUX_RENT_REFUSED_COPY, { action: { id: "refresh", label: "Refresh" } });
     // Plain lines for three wrapper codes that used to fall to "Something went wrong" (28, 29) or the engine-speak of the
     // pre-v2.2 table (93).
     case WRAPPER_ERR.OracleConfTooWide:

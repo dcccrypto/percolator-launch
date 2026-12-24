@@ -3,10 +3,11 @@
  * first-trade flow (UX WP-6: [Deposit, Trade] against a portfolio that does not exist yet when
  * the tx is signed) builds the byte-identical instruction with a PREDICTED taker identity.
  */
-import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import { PublicKey, type AccountMeta, type TransactionInstruction } from "@solana/web3.js";
 import { encodeTradeCpi, ACCOUNTS_TRADE_CPI, buildAccountMetas, buildIx } from "@percolatorct/sdk";
 import { tradeFeeBpsToSign } from "@/lib/limits/fee-channel";
 import { withLevGuardTail } from "@/lib/v22/lev-guard";
+import { withSpotProofTail } from "@/lib/v22/spot-gate";
 
 export interface TradeIdentity {
   portfolioId: bigint;
@@ -39,6 +40,11 @@ export interface TradeCpiIxParams {
    * instruction is byte-identical to before.
    */
   levGuard?: boolean;
+  /**
+   * v2.2 OPEN gate: the spot proof (lib/v22/spot-gate.ts fetchSpotProofTail) of a market with an ACTIVE depth-source pin, appended BEFORE
+   * the guard so the guard stays last. Absent / null = the instruction is byte-identical to before.
+   */
+  spotProofTail?: AccountMeta[] | null;
 }
 
 /**
@@ -101,7 +107,7 @@ function tradeCpiIx(p: TradeCpiIxParams, sizeQ: bigint, fee: bigint): Transactio
       backingFeeCapBps: 0,
     }),
   });
-  return withLevGuardTail(ix, p.market, p.levGuard === true);
+  return withLevGuardTail(withSpotProofTail(ix, p.spotProofTail), p.market, p.levGuard === true);
 }
 
 /**

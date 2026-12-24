@@ -12,7 +12,7 @@ import { __setDevnetV22ForTest } from "@/lib/v22/flag";
 import { V22_SLAB, v22MarketBytes } from "@/__tests__/helpers/v22-fixtures";
 import { V22_COPY } from "@/lib/v22/copy";
 import { unsupportedLayoutMessage } from "@/lib/v22/layout";
-import { LAYOUT_V22 } from "@/lib/v22/sdk";
+import { resolveMarketGeometry } from "@/lib/v22/sdk/layout";
 
 // Only for the card render below: the wallet and the one chain read. classifyResumeSlab is pure.
 const io = vi.hoisted(() => ({ data: null as Uint8Array | null, wallet: null as unknown, fail: false }));
@@ -41,8 +41,9 @@ describe("#3603: resuming a v2.2 launch from another browser", () => {
     const creator = parseWrapperConfigV17(bytes, V17_HEADER_LEN).marketauth;
     const r = classifyResumeSlab(bytes, V22_SLAB, creator, notFinished);
     expect(r.kind).toBe("ready");
-    // The insurance balance is read at the v2.2 offset, not v2.1's (the u128 at group + insurance in LAYOUT_V22).
-    const at = LAYOUT_V22.marketGroupOff + LAYOUT_V22.group.insurance;
+    // The insurance balance is read at the length-tiled v2.2 offset (this capture is 4059 B / variant B, not default D).
+    const geo = resolveMarketGeometry(bytes, { parser: "create-resume-v22-bytes", strictLength: false });
+    const at = geo.groupOff + geo.layout.group.insurance;
     const dv = new DataView(bytes.buffer, bytes.byteOffset);
     const insurance = dv.getBigUint64(at, true) | (dv.getBigUint64(at + 8, true) << 64n);
     if (r.kind === "ready") expect(r.insuranceAtoms).toBe(insurance);

@@ -41,6 +41,10 @@ export type MessageSurface =
 
 export interface MessageContext {
   surface: MessageSurface;
+  /** The failed instruction was a user close/reduce ("close") or an open. Lets a code that reads differently on a close (162) say so from a surface that is not "close". */
+  kind?: "open" | "close";
+  /** The market has an active spot-gate pin (reference pool). Only then does the close 104 line name the pool. */
+  pinned?: boolean;
   /** Selected side, for side-specific lines ("New longs paused"). */
   side?: "long" | "short";
   /** Token symbol of the market ("SOL"), never "SOL-PERP". */
@@ -71,6 +75,11 @@ export interface MessageContext {
    * "lower the size" is the wrong advice: a smaller order is refused the same way.
    */
   imFloorLabel?: string;
+  /**
+   * Beta gate deposit refusals (141 / 142 / 143 / 145): the account's margin shortfall the app already shows, already
+   * formatted ("$12.50"). Optional; absent, the copy says "send at most what restores your margin" with no number.
+   */
+  marginShortfallLabel?: string;
   /** v2.2 band market: the minimum position size, already formatted ("100 TOKEN"), for the 113 line. */
   minPositionLabel?: string;
   /** v2.2 QA Q-3: seconds since the market's last on-chain price. Past LONG_STALE_SECS a stale refusal is not "a few seconds". */
@@ -292,6 +301,10 @@ function resolveUserMessageInner(err: unknown, ctx: MessageContext): UserMessage
   // ── Wallet / network conditions (no program code) ──────────────────────────
   if (/user rejected|transaction cancell?ed|signing cancell?ed by user|rejected the request|user declined|transaction rejected|request rejected|\b4001\b/i.test(p.raw)) {
     return m("cancelled", "info", "Cancelled", "Cancelled.", { quiet: true });
+  }
+  // v22dev item 15: the app's maintenance pause refused a risk-increasing action before the wallet opened (lib/maintenance.ts).
+  if ((err as { name?: string } | null)?.name === "MaintenanceError" && err instanceof Error) {
+    return m("maintenance", "paused", "Paused for maintenance", err.message);
   }
   // Earn deposit refused BEFORE the wallet opened (earn-split-pot planEarnDeposit): a pot is
   // over-impaired or the share price collapsed. Same line the program's Custom 91 gets.
@@ -629,7 +642,7 @@ function resolveUserMessageInner(err: unknown, ctx: MessageContext): UserMessage
     }
   }
 
-  return m("unmapped", "error", "Something went wrong", "Something went wrong and nothing was sent.");
+  return m("unmapped", "error", "Something went wrong", "Something went wrong. It may still have gone through, so check your positions and balances before you try again.");
 }
 
 /**
@@ -650,6 +663,6 @@ const RAW_CHAIN_TEXT = /custom program error|InstructionError|Program [1-9A-HJ-N
  * greater than zero."): keep those verbatim, but never pass raw chain text to the user.
  */
 export function keepAppMessage(raw: string): string {
-  return raw && !RAW_CHAIN_TEXT.test(raw) ? raw : "Something went wrong and nothing was sent.";
+  return raw && !RAW_CHAIN_TEXT.test(raw) ? raw : "Something went wrong. It may still have gone through, so check your positions and balances before you try again.";
 }
 

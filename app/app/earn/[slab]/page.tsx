@@ -1,4 +1,6 @@
 'use client';
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanEarn as __Lean } from "@/components/lean/app/pages";
 
 import { LoadingValue, loadingText } from '@/components/ui/LoadingValue';
 import { baseSymbol } from '@/lib/symbol-utils';
@@ -103,7 +105,7 @@ const LpPositionDashboard = dynamic(
   },
 );
 /** Wrapper that provides SlabProvider context for the vault detail inner component. */
-export default function VaultDetailPage() {
+function VaultDetailPage() {
   const params = useParams();
   const slabAddress = params?.slab as string;
 
@@ -626,4 +628,10 @@ function InfoRow({
       </span>
     </div>
   );
+}
+
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <VaultDetailPage {...props} />;
 }
