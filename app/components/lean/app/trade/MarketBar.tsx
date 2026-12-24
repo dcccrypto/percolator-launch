@@ -13,8 +13,8 @@ import { OfficialMark, StatusBadge, fundingText, maxLevText, openInterestNotiona
 import { Change } from "./Change";
 import { mono, price, shortKey, usd } from "../ui";
 
-const Fact: FC<{ label: string; hint?: string; testid?: string; color?: string; /** among the first on a phone, where the strip scrolls sideways */ first?: boolean; children: ReactNode }> = ({ label, hint, testid, color, first, children }) => (
-  <div className={`shrink-0 ${first ? "order-first md:order-none" : ""}`} title={hint}>
+const Fact: FC<{ label: string; hint?: string; testid?: string; color?: string; /** among the first on a phone, where the strip scrolls sideways */ first?: boolean; /** left out between phone and wide screens, where it would start a second row */ wide?: boolean; children: ReactNode }> = ({ label, hint, testid, color, first, wide, children }) => (
+  <div className={`shrink-0 ${first ? "order-first md:order-none" : ""} ${wide ? "md:max-xl:hidden" : ""}`} title={hint}>
     <div className="text-[9px] uppercase tracking-[0.12em] text-[var(--text-dim)]">{label}</div>
     <div data-testid={testid} className="mt-0.5 text-[12px] tabular-nums text-[var(--text)]" style={{ ...mono, ...(color ? { color } : {}) }}>{children}</div>
   </div>
@@ -78,15 +78,15 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
   const oi = openInterestSides(it), f = it.funding.kind === "relay" ? it.funding.rateE6 : 0n;
   const index = "Index price on public exchanges";
   return (
-    <div data-testid="lean-market-header" className="sticky top-0 z-30 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2 lg:flex-row lg:items-center lg:gap-5 lg:px-6 lg:py-3">
-      <div className="flex min-w-0 items-center gap-3 md:gap-5 lg:shrink-0">
+    <div data-testid="lean-market-header" className="sticky top-0 z-30 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2 lg:px-6 xl:flex-row xl:items-center xl:gap-5 xl:py-3">
+      <div className="flex min-w-0 items-center gap-3 md:gap-5 xl:shrink-0">
         <MarketSelect it={it} list={list} nameOf={nameOf} />
         <span data-testid="lean-mark" title="Mark price: what positions are valued at" className="text-base font-bold tabular-nums text-[var(--text)] md:text-2xl" style={mono}>{formatMarkPrice(markUsd(it))}</span>
         <span title={index}><Change pill pct={s?.change24h} /></span>
-        {marketGroup(it) !== "live" || it.halted || openBlockLine(it) ? <span className="ml-auto shrink-0 lg:hidden"><StatusBadge it={it} /></span> : null}
+        {marketGroup(it) !== "live" || it.halted || openBlockLine(it) ? <span className="ml-auto shrink-0 xl:hidden"><StatusBadge it={it} /></span> : null}
       </div>
-      {/* phone and desktop: one line that scrolls (also by keyboard); tablet: it wraps, so nothing is cut */}
-      <div tabIndex={0} role="group" aria-label="Market figures" className="flex min-w-0 items-center gap-x-5 gap-y-2 overflow-x-auto whitespace-nowrap md:flex-wrap lg:flex-nowrap">
+      {/* phone and wide screens: one line that scrolls (also by keyboard); between them it wraps, so nothing is cut */}
+      <div tabIndex={0} role="group" aria-label="Market figures" className="flex min-w-0 items-center gap-x-5 gap-y-2 overflow-x-auto whitespace-nowrap md:flex-wrap xl:flex-nowrap">
         <Fact label="Index" testid="lean-index" hint={index}>{s ? formatMarkPrice(s.last) : "–"}</Fact>
         <Fact label="24h high" hint={index}>{s ? formatMarkPrice(s.high24h) : "–"}</Fact>
         <Fact label="24h low" hint={index}>{s ? formatMarkPrice(s.low24h) : "–"}</Fact>
@@ -94,9 +94,9 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
         <Fact first label="Funding 1h / 8h" testid="lean-funding" hint="Paid continuously. Positive: longs pay shorts" color={f > 0n ? "var(--short)" : f < 0n ? "var(--long)" : undefined}>{fundingText(it, 1)} / {fundingText(it)}</Fact>
         <Fact first label="Open interest L / S" testid="lean-oi" hint="Open longs / open shorts, in USDC">{oi === null ? "–" : <><span className="text-[var(--long)]">{usd(oi.long, 0)}</span> / <span className="text-[var(--short)]">{usd(oi.short, 0)}</span></>}</Fact>
         <Fact label="Max leverage" hint="Grows with the liquidity behind this market">{maxLevText(it)}</Fact>
-        <Fact label="Market" hint={it.address.toBase58()}>{shortKey(it.address)}</Fact>
+        <Fact wide label="Market" hint={it.address.toBase58()}>{shortKey(it.address)}</Fact>
       </div>
-      <span className="ml-auto hidden shrink-0 lg:block"><StatusBadge it={it} /></span>
+      <span className="ml-auto hidden shrink-0 xl:block"><StatusBadge it={it} /></span>
     </div>
   );
 };
