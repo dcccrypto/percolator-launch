@@ -16,7 +16,7 @@ import {
   EarnClass, earnCtx, earnPins, earnProgram, asPlan, planEarnDeposit, planRequestExit, planCancelExit, planLaunchBatch, planCompleteExit, planCollectSettled, planSweep, planCloseBatch, planMaterialize, readUnplacedTickets, planPayOwners, planSettleQueue, readOpenTickets, slotsToText,
   gateDeposits, type TicketRow, type TrancheView,
 } from "./tranche";
-import { coreRules } from "../../core-rules";
+import { earnRules } from "../../core-rules";
 import { rentFor } from "../../rent";
 import { readU64LE } from "@/lib/u64le";
 import { MAX_TX_BYTES } from "../views/enable";
@@ -143,7 +143,7 @@ const BELOW_MINIMUM = 1009, NOT_ENOUGH_TOKENS = 1;
  * minimum: it moves nothing, and the token program refuses it, and with it everything before, when less came in.
  */
 async function holdMinimum(d: AddonFlowDeps, plan: EarnPlan, to: PayInto["quote"], minOut: bigint): Promise<EarnPlan> {
-  if (minOut <= 0n || coreRules() !== "leg-v1") return plan;
+  if (minOut <= 0n || earnRules() !== "leg-v1") return plan;
   const made = to.make === "fresh", key = made ? plan.signers[plan.signers.length - 1]!.publicKey : to.ata;
   const a = made ? null : await d.ctx.conn.getAccountInfo(key, "confirmed"), had = a?.data.length === 165 ? readU64LE(a.data, 64) : 0n;
   return { ...plan, instructions: [...plan.instructions, createTransferInstruction(key, key, d.wallet.publicKey, had + minOut)] };
@@ -152,7 +152,7 @@ async function holdMinimum(d: AddonFlowDeps, plan: EarnPlan, to: PayInto["quote"
 const tooLittle = (d: AddonFlowDeps, e: unknown): boolean => {
   if (!(e instanceof EngineRefusal)) return false;
   const by = failingProgramOf(e);
-  return (e.code === BELOW_MINIMUM && (by === null || by === earnProgram(d.ctx).toBase58())) || (e.code === NOT_ENOUGH_TOKENS && by === TOKEN_PROGRAM_ID.toBase58() && coreRules() === "leg-v1");
+  return (e.code === BELOW_MINIMUM && (by === null || by === earnProgram(d.ctx).toBase58())) || (e.code === NOT_ENOUGH_TOKENS && by === TOKEN_PROGRAM_ID.toBase58() && earnRules() === "leg-v1");
 };
 /** the least a collect accepts: 1 % under what the screen showed, and never nothing when it showed something */
 const atLeast = (shown: bigint) => (shown > 0n && shown < 100n ? 1n : (shown * 99n) / 100n);

@@ -18,6 +18,9 @@ import { EarnTrancheList, groupThousands } from "@/components/lean/addons/EarnTr
 import { Chain, earnWorld, ata, k, tokenAcct, ticketAcct, type Earn, type EarnOpts } from "./m5c-chain";
 import { earnExec } from "./earn-program";
 
+/** the Core and the Earn program that go together (a new Earn on the upgraded Core, today's on today's) */
+const setRules = (r: string) => { vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", r); vi.stubEnv("NEXT_PUBLIC_LEAN_EARN_RULES", r); };
+
 const { earnTranche: earn } = companions;
 const mkCtx = (w: Earn) => ({
   conn: w.chain, dep: { earn: { program: w.program } },
@@ -253,7 +256,7 @@ describe("core rules: an open exit batch closes Earn deposits (portfolio-v1)", (
     expect((await readTranches(mkCtx(w), user))[0].view!.deposit.open).toBe(true);
   });
   it("portfolio-v1: the card is closed with the reason, and a view from before the batch opened sends nothing", async () => {
-    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
+    setRules("portfolio-v1");
     const w = world({ delay: 0n }), stale = await view(w), sent: never[] = [];
     queued(w);
     expect((await readTranches(mkCtx(w), user))[0].view!.deposit).toEqual({ open: false, reason: "Deposits reopen when the current exit batch closes" });
@@ -263,6 +266,22 @@ describe("core rules: an open exit batch closes Earn deposits (portfolio-v1)", (
 });
 
 // ------------------------------------------------------------------------------------------------------------- program v8: vaults with and without a delay
+describe("today's Earn on the upgraded Core: exit-only", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it.each([6n, 0n])("vault delay %s: no deposits, in plain words, also from an old view; withdrawing stays open and uses the rules of today's program", async (delay) => {
+    const w = world({ delay }), open = await view(w), sent: never[] = [];
+    expect((await readTranches(mkCtx(w), user))[0].view!.deposit.open).toBe(true); // today's Core
+    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
+    const v = (await readTranches(mkCtx(w), user))[0].view!;
+    expect(v.deposit).toEqual({ open: false, reason: "New deposits are closed. You can still withdraw, but collect as soon as it is ready: a known weakness lets someone else take money that is left waiting." });
+    expect([v.exits.open, v.coreRules]).toEqual([open.exits.open, "leg-v1"]);
+    await expect(earnDepositFlow(deps(mkCtx(w), sent), open, { cls: EarnClass.senior, amount: 100_000n })).rejects.toThrow(/deposits are closed/);
+    expect(sent).toHaveLength(0);
+    vi.stubEnv("NEXT_PUBLIC_LEAN_EARN_RULES", "portfolio-v1"); // a new Earn program there
+    expect((await readTranches(mkCtx(w), user))[0].view!.deposit.open).toBe(delay === 0n);
+  });
+});
+
 describe("Earn after the upgrade (program v8)", () => {
   afterEach(() => vi.unstubAllEnvs());
   // vault: 2000 shares, 2,000,000 atoms -> the ticket's 120 vault shares are worth 120,000 atoms
@@ -280,7 +299,7 @@ describe("Earn after the upgrade (program v8)", () => {
   const panel = async (w: Earn, over: Record<string, unknown> = {}) => { const d = await data(w, over); render(<EarnTrancheList data={d as never} connected />); return d; };
 
   it("portfolio-v1, vault with a delay: closed for deposits in plain words, nothing sent, withdrawing still offered (also while a batch is queued)", async () => {
-    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
+    setRules("portfolio-v1");
     const w = world(), a = w.cfg.toBase58(), sent: never[] = [], reason = "This vault no longer takes deposits. You can still withdraw what you hold.";
     w.chain.accts.get(w.receipt.toBase58())!.data.writeBigUInt64LE(5n, 88); w.chain.put(ata(w.sMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.sMint, user, 250_000n));
     const card = (await readTranches(mkCtx(w), user))[0];
@@ -340,7 +359,7 @@ describe("Earn after the upgrade (program v8)", () => {
     expect(sent).toHaveLength(0);
   });
   it("close batch past its time while the vault keeps the batch's request (515): the whole batch is paid out at the vault first, on the upgraded programs; on today's there is no such press", async () => {
-    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
+    setRules("portfolio-v1");
     const { w, v, ctx } = await launched({ batchUnlock: 900n }), a = w.cfg.toBase58(), sent: never[] = [], why = "another withdrawal from the vault behind it has to be paid first.";
     expect(v.closable).toBe(true); // the screen from before
     // the upgraded vault (320 B): its exit armed once (304), 121 shares asked for before that (312), 120 of them this batch's (receipt 88, asked for at epoch 0)
@@ -348,11 +367,11 @@ describe("Earn after the upgrade (program v8)", () => {
     w.chain.patch(w.receipt, (b) => { b.writeBigUInt64LE(120n, 88); b.writeBigUInt64LE(1_000_000_000n, 120); });
     await panel(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeEnabled(); expect(screen.getByTestId(`earn-close-reason-${a}`)).toHaveTextContent(/The time to collect is over.*has all of them paid out at today's value/);
     await earnCloseBatchFlow(deps(ctx, sent, { sender: (async ({ plan }: { plan: never }) => { sent.push(plan); return "SIG"; }) as never }), v); expect((sent as Sent[]).map((p) => p.instructions.map((i) => [i.programId.equals(w.pv) ? "vault" : "earn", i.data[0]]))).toEqual([[["vault", 9], ["earn", 7]]]);
-    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "leg-v1"); cleanup(); sent.length = 0; await panel(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeDisabled(); expect(screen.getByTestId(`earn-close-reason-${a}`)).toHaveTextContent(why);
+    setRules("leg-v1"); cleanup(); sent.length = 0; await panel(w); expect(screen.getByTestId(`earn-close-${a}`)).toBeDisabled(); expect(screen.getByTestId(`earn-close-reason-${a}`)).toHaveTextContent(why);
     await expect(earnCloseBatchFlow(deps(ctx, sent), v)).rejects.toThrow(why); expect(sent).toHaveLength(0);
   });
   it("the vault holds open trades: collect, request and start are off with the reason, and nothing is sent; cancel still works", async () => {
-    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
+    setRules("portfolio-v1");
     const { w, v, row, id, ctx } = await launched({ legs: 1, pendS: 2_000n }), a = w.cfg.toBase58(), sent: never[] = [], waiting = k(), why = "holds open trades. Withdrawals cannot be requested, started or collected here until those trades are closed.";
     w.chain.put(waiting, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: user, shares: 2_000n, no: 2n })); w.chain.put(ata(w.sMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.sMint, user, 250_000n));
     await panel(w);
@@ -364,7 +383,7 @@ describe("Earn after the upgrade (program v8)", () => {
     w.chain.patch(w.cfg, (b) => { b.writeBigUInt64LE(0n, 384); }); await expect(earnLaunchBatchFlow(deps(ctx, sent), v)).rejects.toThrow(why); expect(sent).toHaveLength(0);
   });
   it("a vault worth less than the lower-risk claim: Deposit is off and says so (1006 on the real program); higher-risk shares cannot be withdrawn (1007), lower-risk ones can", async () => {
-    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
+    setRules("portfolio-v1");
     const w = world({ delay: 0n, capital: 599_999n }), a = w.cfg.toBase58(), sent: never[] = [];
     for (const m of [w.sMint, w.jMint, w.quote]) w.chain.put(ata(m, user), TOKEN_PROGRAM_ID, tokenAcct(m, user, 500_000n));
     await panel(w);
@@ -377,7 +396,7 @@ describe("Earn after the upgrade (program v8)", () => {
   });
   it("a withdrawal worth 0: says so, warns, and Close collects it for nothing", async () => {
     const old = await launched({ capital: 10n }); expect(old.row.closableEmpty).toBe(false); // the program that runs today refuses it
-    vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
+    setRules("portfolio-v1");
     const gone = await launched({ capital: 0n }); expect(gone.row.closableEmpty).toBe(false); // no money in the vault at all: refused (1003)
     const { w, v, row, id, ctx } = await launched({ capital: 10n });
     const d = await panel(w);
