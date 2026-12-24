@@ -112,12 +112,21 @@ async function waitFor(d: OpenDeps, market: PublicKey, want: (s: EnableChain) =>
 export type OpenStage = "create" | "price" | "risk" | "liquidity" | "ready";
 type OnStage = (s: OpenStage, signature?: string) => void;
 
-/** send what is left of a signed batch (from the risk controller on) and wait until the market reads ready. Nothing is prompted, and nothing more is sent after a failure. */
-async function finishBatch(d: OpenDeps, b: SignedBatch, from: number, market: PublicKey, read: Read, on?: OnStage): Promise<EnableResult> {
-  const signatures: string[] = [];
+/**
+ * Send what is left of a signed batch (from the risk controller on) and wait until the market reads ready. Nothing is prompted, and nothing more is sent after a failure.
+ * The signed liquidity is for the risk controller of this batch. The market can have an older one that no claim refused (made by an earlier version of the app, in another tab):
+ * so it goes out only once a read names ours as the market's own. Otherwise it is dropped and the market's own controller is used (`a`, step by step).
+ */
+async function finishBatch(d: OpenDeps, b: SignedBatch, from: number, a: EnableArgs, read: Read, on?: OnStage): Promise<EnableResult> {
+  const signatures: string[] = [], market = a.market, ours = b.plans[b.plans.length - 2].created!;
   for (let i = from; i < b.plans.length; i++) {
     const liquidity = i === b.plans.length - 1;
     on?.(liquidity ? "liquidity" : "risk");
+    if (liquidity) {
+      const seen = await waitFor(d, market, (s) => s.stage !== "no-risk", read);
+      if (!seen) throw new Error(OPEN_NOT_SHOWN_YET);
+      if (!seen.cfgAddress?.equals(ours)) { const r = await enableTradingFlow(d, a, { read }); return { signatures: [...signatures, ...r.signatures], state: r.state }; }
+    }
     signatures.push(await sendStep(d, b, i, liquidity ? "Adding your liquidity…" : "Setting the risk rules…").catch(plainSetupRefusal(liquidity ? "other" : "init-risk")));
   }
   on?.("ready");
@@ -153,12 +162,7 @@ export async function openTradingFlow(d: OpenDeps, a: EnableArgs, deps: { read?:
         let batch: SignedBatch | undefined;
         deps.onStage?.("risk");
         const { signature } = await runPlan({ ...d, sender: signAndSendFirst(d, [plans[1]], (b) => { batch = b; }) }, "Setting the risk rules…", async () => plans[0]).catch(plainSetupRefusal("init-risk"));
-        // A market that existed before this press can have an older risk controller that the first read missed (made by an earlier version of the app, so without a claim).
-        // The signed liquidity is for OUR controller: it goes out only once a read names ours as the market's own. Otherwise it is dropped and the market's own one is used.
-        const seen = await waitFor(d, a.market, (s) => s.stage !== "no-risk", read);
-        if (!seen) throw new Error(OPEN_NOT_SHOWN_YET);
-        if (!seen.cfgAddress?.equals(plans[0].created!)) return enableTradingFlow(d, a, deps);
-        const r = await finishBatch(d, batch!, 1, a.market, read, deps.onStage);
+        const r = await finishBatch(d, batch!, 1, a, read, deps.onStage);
         return { signatures: [signature, ...r.signatures], state: r.state };
       }
     }
@@ -193,7 +197,7 @@ export async function launchAndOpenFlow(d: OpenDeps, inputs: LaunchInputs, open:
   const at: Unopened = { market: new PublicKey(r.market), record: new PublicKey(r.record), open };
   try {
     const args: EnableArgs = { ...open, market: at.market, record: at.record, creator: d.wallet.publicKey };
-    const opened = batch ? await finishBatch(d, batch, 1, at.market, read, on) : await openTradingFlow(d, args, { read, onStage: on });
+    const opened = batch ? await finishBatch(d, batch, 1, args, read, on) : await openTradingFlow(d, args, { read, onStage: on });
     return { ...r, signatures: [...r.signatures, ...opened.signatures], opened };
   } catch (e) {
     if (e && typeof e === "object") (e as { unopened?: Unopened }).unopened = at;
