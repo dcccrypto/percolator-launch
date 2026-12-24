@@ -120,11 +120,11 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
             )}
             <div className="mt-3 flex flex-wrap gap-2">
               <input data-testid="lean-deposit-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="USDC" value={depositText} onChange={(e) => setDepositText(e.target.value)} />
-              <button data-testid="lean-deposit-submit" className={btn} disabled={busy || data.account === undefined || !deposit || deposit <= 0n} onClick={() => deposit && act.deposit(deposit).then(() => setDepositText(""))}>
+              <button data-testid="lean-deposit-submit" className={btn} disabled={busy || data.account === undefined || !deposit || deposit <= 0n} onClick={() => deposit && act.deposit(deposit).then((ok) => { if (ok) setDepositText(""); })}>
                 {data.account ? "Deposit" : "Create account & deposit"}
               </button>
               <input data-testid="lean-withdraw-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="all" value={withdrawText} onChange={(e) => setWithdrawText(e.target.value)} />
-              <button data-testid="lean-withdraw-submit" className={btn} disabled={busy || !data.account || (withdrawText.trim() !== "" && !withdrawAmount)} onClick={() => act.withdraw(withdrawText.trim() ? (withdrawAmount ?? undefined) : undefined).then(() => setWithdrawText(""))}>
+              <button data-testid="lean-withdraw-submit" className={btn} disabled={busy || !data.account || (withdrawText.trim() !== "" && !withdrawAmount)} onClick={() => act.withdraw(withdrawText.trim() ? (withdrawAmount ?? undefined) : undefined).then((ok) => { if (ok) setWithdrawText(""); })}>
                 Withdraw
               </button>
               <button data-testid="lean-close-account" className={btn} disabled={busy || !data.account || data.account.capital > 0n || data.account.positions.length > 0} onClick={() => act.closeAccount()}>Close account</button>
@@ -141,7 +141,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
               <button data-testid="lean-side-short" aria-pressed={side === "short"} className={btn} onClick={() => setSide("short")}>Short</button>
               <input data-testid="lean-size-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="Size in USDC" value={notionalText} onChange={(e) => setNotionalText(e.target.value)} />
               <button data-testid="lean-open-submit" className={btn} disabled={busy || !data.account || !market || isMarketPaused(market) || !notional || notional <= 0n}
-                onClick={() => market && notional && act.open({ marketId: market.id, side, notional, markPrice: market.markPrice }).then(() => setNotionalText(""))}>
+                onClick={() => market && notional && act.open({ marketId: market.id, side, notional, markPrice: market.markPrice }).then((ok) => { if (ok) setNotionalText(""); })}>
                 Open {side} {market?.symbol}
               </button>
             </div>
@@ -183,7 +183,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
               </dl>
               <div className="mt-3 flex flex-wrap gap-2">
                 <input data-testid="lean-lp-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="USDC" value={lpText} onChange={(e) => setLpText(e.target.value)} />
-                <button data-testid="lean-lp-deposit" className={btn} disabled={busy || vaultDepositBlocked(data.vault.receipt?.pendingWithdrawShares) || !lp || lp <= 0n} onClick={() => lp && act.vaultDeposit(lp).then(() => setLpText(""))}>Deposit</button>
+                <button data-testid="lean-lp-deposit" className={btn} disabled={busy || vaultDepositBlocked(data.vault.receipt?.pendingWithdrawShares) || !lp || lp <= 0n} onClick={() => lp && act.vaultDeposit(lp).then((ok) => { if (ok) setLpText(""); })}>Deposit</button>
                 <button data-testid="lean-lp-request" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.shares === 0n || data.vault.receipt.pendingWithdrawShares > 0n} onClick={() => act.vaultRequestWithdraw()}>Request withdrawal</button>
                 <button data-testid="lean-lp-withdraw" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.pendingWithdrawShares === 0n} onClick={() => act.vaultWithdraw()}>Withdraw</button>
               </div>

@@ -27,15 +27,15 @@ export interface MarketLimitsData {
   status: string | null;
   actionError: string | null;
   /** update the price and funding of a relay market (anyone may) */
-  updateFunding: (relayCfg: PublicKey) => Promise<void>;
+  updateFunding: (relayCfg: PublicKey) => Promise<boolean>;
   /** refresh the leverage limit of a risk-controlled market (anyone may) */
-  updateLimits: (riskCfg: PublicKey) => Promise<void>;
-  /** buy / sell `qty` (POS_SCALE units) on a risk-controlled market with the wallet's trading account (one wallet prompt) */
-  trade: (riskCfg: PublicKey, buys: boolean, qty: bigint, limitPx?: bigint) => Promise<void>;
+  updateLimits: (riskCfg: PublicKey) => Promise<boolean>;
+  /** buy / sell `qty` (POS_SCALE units) on a risk-controlled market with the wallet's trading account (one wallet prompt). Answers true when it went through, false when it did not: the ticket keeps the typed size unless the answer is true. */
+  trade: (riskCfg: PublicKey, buys: boolean, qty: bigint, limitPx?: bigint) => Promise<boolean>;
   /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
-  closePosition: (riskCfg: PublicKey) => Promise<void>;
+  closePosition: (riskCfg: PublicKey) => Promise<boolean>;
   /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 2 wallet prompts, 3 for a market an older version left half-way; resumes from the chain's state) */
-  enableTrading: (a: EnableArgs) => Promise<void>;
+  enableTrading: (a: EnableArgs) => Promise<boolean>;
   /** one press of Withdraw (market liquidity or a settlement account): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
   lpWithdraw: (a: { cfgAddress: PublicKey; src: LpSource; amount: bigint }) => Promise<void>;
   lpResults: readonly LpResult[];
@@ -78,15 +78,17 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const [pressCount, setPressCount] = useState(0);
   const seq = useRef(0);
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
-  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>) => {
-    if (inflight.current) return;
-    if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); return; }
+  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>): Promise<boolean> => {
+    if (inflight.current) return false;
+    if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); return false; }
     inflight.current = true; setBusy(name); setActionError(null);
     try {
       await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
       setStatus(`${name}: done`);
+      return true;
     } catch (e) {
       setActionError(friendlyRpcError(e));
+      return false;
     } finally { inflight.current = false; setBusy(null); await swr.mutate().catch(() => {}); }
   }, [ctx, wallet, swr]);
   return {

@@ -163,6 +163,20 @@ describe("sale: seller builds and signs, buyer checks and signs", () => {
     expect((d2.wallet.signTransaction as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(0);
     await expect(acceptOfferFlow(deps(mkCtx(w2), b2, []), "not an offer")).rejects.toThrow(/Not signing this offer: This is not a position offer/);
   });
+  it("a rate limit after the buyer signed sends the same bytes again: one approval, one purchase", async () => {
+    const { w, buyer } = setup(), pos = (await held(w)).pos, raw: Buffer[] = [];
+    const o = await createSaleOfferFlow(deps(mkCtx(w), w.holder, []), pos, { to: buyer.publicKey, price: 400_000_000n });
+    const ctx = mkCtx(w), d = deps(ctx, buyer, []);
+    (ctx.conn as unknown as { sendRawTransaction: unknown }).sendRawTransaction = async (b: Buffer) => { raw.push(Buffer.from(b)); if (raw.length < 3) throw new Error("429 Too Many Requests: rate limited"); return "BUYSIG"; };
+    vi.useFakeTimers();
+    try {
+      const done = acceptOfferFlow(d, o.offer);
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect((await done).signature).toBe("BUYSIG");
+    } finally { vi.useRealTimers(); }
+    expect([raw.length, new Set(raw.map((b) => b.toString("hex"))).size]).toEqual([3, 1]);
+    expect((d.wallet.signTransaction as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1);
+  });
   it("a chain refusal of the sale is named by the failing program: custody 980 = progMismatch, FeedRelay 980 = notUpgradeAuth (same code, different program)", async () => {
     const { w, buyer } = setup(), pos = (await held(w)).pos;
     const o = await createSaleOfferFlow(deps(mkCtx(w), w.holder, []), pos, { to: buyer.publicKey, price: 400_000_000n });

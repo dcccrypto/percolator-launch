@@ -72,7 +72,7 @@ const LpVault: FC = () => {
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
             <input data-testid="lean-lp-input" aria-label="Amount to deposit (USDC)" className={`${inputCls} max-w-[180px]`} inputMode="decimal" placeholder="USDC" value={text} onChange={(e) => setText(e.target.value)} />
-            <Button data-testid="lean-lp-deposit" variant="glow" size="sm" disabled={busy || depositBlocked || !amount || amount <= 0n} onClick={() => amount && void a.actions.vaultDeposit(amount).then(() => setText(""))}>Deposit</Button>
+            <Button data-testid="lean-lp-deposit" variant="glow" size="sm" disabled={busy || depositBlocked || !amount || amount <= 0n} onClick={() => amount && void a.actions.vaultDeposit(amount).then((ok) => { if (ok) setText(""); })}>Deposit</Button>
             <Button data-testid="lean-lp-request" size="sm" disabled={busy || !r || r.shares === 0n || r.pendingWithdrawShares > 0n} onClick={() => void a.actions.vaultRequestWithdraw()}>Request withdrawal</Button>
             <Button data-testid="lean-lp-withdraw" size="sm" disabled={busy || !r || r.pendingWithdrawShares === 0n} onClick={() => void a.actions.vaultWithdraw()}>Withdraw</Button>
           </div>

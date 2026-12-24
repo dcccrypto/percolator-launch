@@ -1360,10 +1360,9 @@ export async function sendTx({
         // else is confirmed like a sent tx (below).
         if (broadcast === "attempted") {
           const sig = preSendSignature ?? lastSignature;
-          const outcome = sig && sentBlockhash ? await awaitAmbiguousOutcome(connection, sig, sentBlockhash, resent) : "unknown";
-          // Every answer so far was a refusal (rate limits, then a node that does not know the blockhash yet), nobody has seen the transaction, and
-          // proof that it never lands would take up to a minute of silence: the busy error now, and the user decides (council r2 F1).
-          if (outcome === "not-seen") throw markRefusedAfterSigning(new Error("429 Too Many Requests: the network did not take this transaction", { cause: lastError }));
+          // After a re-send every answer was a refusal: one look, then the busy error, and the user decides (council r2 F1, r3 F2 + F3).
+          const outcome = !sig || !sentBlockhash ? "unknown" : resent ? await outcomeAfterRefusals(connection, sig, sentBlockhash) : await awaitAmbiguousOutcome(connection, sig, sentBlockhash);
+          if (outcome === "not-taken") throw notTaken(lastError);
           if (outcome === "landed" && sig) return sig;
           // Not proven gone: confirm it like any sent tx. Thrown straight away, the blockhash text read "nothing was
           // sent" and was retried as transient, and a fast "unknown" (one failed status read) reached the 30 s
@@ -1437,6 +1436,8 @@ export function sendMayHaveBroadcast(err: unknown): boolean {
 
 /** Waits before the same signed bytes are sent again after a rate limit: 12 s in all, longer than the proxy's own 10 s window and well inside the blockhash's life. */
 const RATE_LIMIT_RESEND_MS = [1_000, 2_000, 4_000, 5_000];
+/** no re-send starts later than this after the first send, however slowly the refusals come */
+const RATE_LIMIT_RESEND_WITHIN_MS = 15_000;
 /**
  * Sends signed bytes; an HTTP 429 (refused before it was forwarded, see sendMayHaveBroadcast) sends the SAME bytes again, so
  * a busy RPC does not cost the user a second signature. One signature lands at most once. Any other failure is thrown at once.
@@ -1445,16 +1446,18 @@ const RATE_LIMIT_RESEND_MS = [1_000, 2_000, 4_000, 5_000];
  * transaction would be taken in and read as "may still land". Stop pressed during a wait ends it: nothing was sent.
  * The 429 that is thrown in the end is marked, so that no retry helper opens the wallet again by itself (isRefusedAfterSigning).
  */
-async function sendSignedBytes(
+export async function sendSignedBytes(
   connection: Connection, wire: Uint8Array,
   o: { skipPreflight: boolean; once?: boolean; abortSignal?: AbortSignal; onResend?: () => void },
 ): Promise<string> {
+  const start = Date.now();
   for (let i = 0; ; i++) {
     try {
       return await connection.sendRawTransaction(wire, { skipPreflight: o.skipPreflight, maxRetries: 5 });
     } catch (e) {
       if (e instanceof SendTransactionError || !/^429\b/.test(errorText(e).trim())) throw e;
-      const ms = o.once || o.skipPreflight || o.abortSignal?.aborted ? undefined : RATE_LIMIT_RESEND_MS[i];
+      const wait = o.once || o.skipPreflight || o.abortSignal?.aborted ? undefined : RATE_LIMIT_RESEND_MS[i];
+      const ms = wait !== undefined && Date.now() - start + wait <= RATE_LIMIT_RESEND_WITHIN_MS ? wait : undefined;
       if (ms !== undefined) await new Promise<void>((r) => {
         const t = setTimeout(r, ms);
         o.abortSignal?.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true });
@@ -1516,7 +1519,6 @@ export const AMBIGUOUS_OUTCOME_WAIT = { intervalMs: 2_000, maxMs: 100_000 };
  *  - "landed": confirmed / finalized without error;
  *  - "failed": it landed and failed on chain (a re-sign would not be a retry of a lost tx);
  *  - "not-landed": no status, and its blockhash is no longer valid (re-checked once after), so it can never land;
- *  - "not-seen" (only with `once`: one look, no wait): no status, and its blockhash is still valid;
  *  - "unknown": an RPC error, a missing capability, or still pending when the wait ends.
  * Only "not-landed" makes a re-sign safe.
  */
@@ -1524,8 +1526,7 @@ export async function awaitAmbiguousOutcome(
   connection: Connection,
   signature: string,
   blockhash: string,
-  once = false,
-): Promise<"landed" | "failed" | "not-landed" | "not-seen" | "unknown"> {
+): Promise<"landed" | "failed" | "not-landed" | "unknown"> {
   const status = async () => (await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })).value[0] ?? null;
   const start = Date.now();
   try {
@@ -1541,15 +1542,39 @@ export async function awaitAmbiguousOutcome(
           if (!again) return "not-landed";
           if (again.err) return "failed";
           if (again.confirmationStatus === "confirmed" || again.confirmationStatus === "finalized") return "landed";
-        } else if (once) return "not-seen";
+        }
       }
-      if (once) return "unknown";
       await new Promise((r) => setTimeout(r, AMBIGUOUS_OUTCOME_WAIT.intervalMs));
     }
   } catch {
     return "unknown";
   }
   return "unknown";
+}
+
+const notTaken = (cause: unknown): Error => markRefusedAfterSigning(new Error("429 Too Many Requests: the network did not take this transaction", { cause }));
+
+/**
+ * Rate limits, then "Blockhash not found": every node that answered refused the transaction, so nobody took it. That text is no proof that it
+ * expired: a node that lags does not know a new blockhash either, and its isBlockhashValid says false for the same reason. One look, no wait:
+ *  - "landed" / "unknown" (a node has seen it: follow it) / "failed";
+ *  - "not-landed": the chain is past the last block that could take it, and it has no status. Only this makes a new signature safe;
+ *  - "not-taken": anything else, also when nothing can be read.
+ */
+async function outcomeAfterRefusals(connection: Connection, signature: string, blockhash: string): Promise<"landed" | "failed" | "not-landed" | "unknown" | "not-taken"> {
+  const look = async () => {
+    const st = (await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })).value[0];
+    return !st ? null : st.err ? "failed" as const : st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized" ? "landed" as const : "unknown" as const;
+  };
+  try {
+    const seen = await look();
+    if (seen) return seen;
+    const last = cachedBlockhash?.blockhash === blockhash ? cachedBlockhash.lastValidBlockHeight : undefined;
+    if (last === undefined || (await connection.getBlockHeight("confirmed")) <= last) return "not-taken"; // a node that lags answers a smaller height: never a false proof
+    return (await look()) ?? "not-landed";
+  } catch {
+    return "not-taken";
+  }
 }
 
 /**
@@ -1757,11 +1782,14 @@ export async function broadcastSignedTx(
   signedTx: Transaction,
   opts: { skipPreflight?: boolean; onProgress?: (elapsedMs: number) => void } = {},
 ): Promise<string> {
-  let signature: string;
+  let signature: string, resent = false;
   const wire = signedTx.serialize(); // a serialize error never left the browser
   try {
-    signature = await sendSignedBytes(connection, wire, { skipPreflight: opts.skipPreflight ?? false });
+    signature = await sendSignedBytes(connection, wire, { skipPreflight: opts.skipPreflight ?? false, onResend: () => { resent = true; } });
   } catch (sendErr) {
+    // The callers rebuild an expired transaction and open the wallet again. After a rate limit that text is no proof (outcomeAfterRefusals): the busy
+    // error, which none of them retries by itself (council r3 F1).
+    if (resent && isBlockhashExpiredError(sendErr)) throw notTaken(sendErr);
     // Same semantics as sendTx's legacy send path: a send that may be on the wire is confirmed (the poll below
     // attaches the signature to any failure); a definite refusal throws the filtered extracted message, original
     // error kept as `cause`.

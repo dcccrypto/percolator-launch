@@ -494,6 +494,21 @@ describe("wizard -> v2.2 wrapper: with LIMITS_P3 unset (the claim)", () => {
   });
 });
 
+describe("the batched launch when the RPC is busy", () => {
+  it("a rate limit, then 'Blockhash not found' from a node that lags: the wallet opens once", async () => {
+    const real = await vi.importActual<typeof import("@/lib/tx")>("@/lib/tx");
+    __setLimitsFlagsForTest(null);
+    const answers = ["429 Too Many Requests: rate limited", "Transaction simulation failed: Blockhash not found"];
+    let sends = 0, opens = 0;
+    const conn = { sendRawTransaction: async () => { const f = answers[sends++]; if (f) throw new Error(f); return "sig"; }, getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] }) } as never;
+    S.signAllCompat.mockImplementation(async (_w: unknown, txs: Transaction[]) => { if (++opens > 1) throw new Error("the wallet was opened again"); for (const t of txs) t.partialSign(WALLET); return txs; });
+    S.broadcastSignedTx.mockImplementation(async (_c: unknown, tx: Transaction) => { if (sends > answers.length) throw new Error("the first step landed"); return real.broadcastSignedTx(conn, tx); });
+    await launch(wizardParams({ p3: false, tokenPriceE6: TOKEN_PRICE_E6 }));
+    expect([opens, sends]).toEqual([1, 2]);
+    expect(stateBox.error).toBeTruthy();
+  }, 20_000);
+});
+
 // ---------------------------------------------------------------- simulation (network, opt-in)
 describe.skipIf(!SIM || !KEY_FILE)("DEVNET SIMULATION of the wizard's launch transaction against the v2.2 wrapper (never sent)", () => {
   it("P3 on + V22 on: simulateTransaction of the whole single launch tx", async () => {

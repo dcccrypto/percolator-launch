@@ -5,7 +5,7 @@
  * against the chain (`inspectSaleOffer`) and only then co-signs and sends.
  */
 import { PublicKey } from "@solana/web3.js";
-import { isConfirmationTimeoutError } from "@/lib/tx";
+import { isConfirmationTimeoutError, sendSignedBytes } from "@/lib/tx";
 import { buildSaleOffer, encodeSaleOffer, decodeSaleOffer, inspectSaleOffer, refreshLeg, companions, parsePortfolio, type SaleOfferView, type MintNftAccounts, type HeldPosition } from "@percolator/lean";
 import { EngineRefusal, errorCodeOf } from "../../send";
 import { addonErrorName, failingProgramOf } from "../errors";
@@ -115,7 +115,7 @@ export async function acceptOfferFlow(d: AddonFlowDeps, text: string, o: { maxPr
   if (!signed.verifySignatures()) throw new Error("The offer is missing a signature: ask the seller to create it again.");
   d.onStatus?.("Buying the position NFT…");
   try {
-    const signature = await ctx.conn.sendRawTransaction(signed.serialize(), { skipPreflight: false, maxRetries: 3 });
+    const signature = await sendSignedBytes(ctx.conn, signed.serialize(), { skipPreflight: false }); // a rate limit sends the same bytes again
     const r = await ctx.conn.confirmTransaction({ signature, blockhash: tx.recentBlockhash!, lastValidBlockHeight }, "confirmed");
     if (r.value.err) throw new Error(`transaction failed: ${JSON.stringify(r.value.err)}`);
     return { signature, view };
