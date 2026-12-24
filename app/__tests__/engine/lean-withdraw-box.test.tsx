@@ -6,24 +6,19 @@ import { Keypair } from "@solana/web3.js";
 
 const withdraw = ended();
 const owner = Keypair.generate().publicKey;
-vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: owner }) }));
+const account = { address: owner, owner, capital: 100_000_000n, lockedMargin: 0n, equity: 100_000_000n, totalMaintenanceMargin: 0n, totalInitialMargin: 0n, positions: [] };
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => null }));
-vi.mock("@/hooks/lean/addons/useAddons", () => ({ useAddons: () => ({}) }));
-vi.mock("@/components/lean/addons/AddonsSection", () => ({ AddonsSection: () => null }));
-vi.mock("@/hooks/lean/useLeanEngine", () => ({
-  useLeanAdapter: () => ({ adapter: { capabilities: {} }, info: { quoteDecimals: 6, quoteMint: Keypair.generate().publicKey, cluster: "devnet" }, error: null, connection: {} }),
-  useLeanData: () => ({
-    markets: [], tokenBalance: 5_000_000n, refresh: async () => {}, lp: null,
-    account: { address: owner, owner, capital: 100_000_000n, lockedMargin: 0n, equity: 100_000_000n, totalMaintenanceMargin: 0n, totalInitialMargin: 0n, positions: [] },
-  }),
-  useLeanActions: () => ({ busy: null, status: null, error: null, withdraw, deposit: vi.fn(), open: vi.fn(), close: vi.fn(), closeAccount: vi.fn() }),
+vi.mock("@/components/lean/app/LeanAppProvider", () => ({
+  useLeanApp: () => ({}), useLeanMarkets: () => ({ items: [], busy: null }),
+  useLeanAccount: () => ({ actions: { busy: null, status: null, error: null, withdraw, deposit: vi.fn() }, wallet: owner, quoteDecimals: 6, tokenBalance: 5_000_000n, refresh: async () => {}, account }),
+  useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }),
 }));
-import { LeanJourney } from "@/components/lean/LeanJourney";
+import { AccountPanel } from "@/components/lean/app/shared";
 import { ended } from "./ended";
 
-describe("LeanJourney withdraw", () => {
+describe("account panel withdraw", () => {
   it("empty text withdraws all; '1.5' withdraws 1.5; 'abc', '1.2.3', '0' and a 7-decimal amount disable the button", () => {
-    render(<LeanJourney />);
+    render(<AccountPanel />);
     const input = screen.getByTestId("lean-withdraw-input"), btn = screen.getByTestId("lean-withdraw-submit") as HTMLButtonElement;
     expect(btn.disabled).toBe(false);
     fireEvent.click(btn); expect(withdraw).toHaveBeenLastCalledWith(undefined, expect.any(Function));

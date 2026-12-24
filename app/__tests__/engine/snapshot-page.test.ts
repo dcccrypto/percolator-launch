@@ -153,8 +153,8 @@ describe("a visitor with no wallet", () => {
     expect((await (await call(page)).json()).result).toBe("net"); await call(page);
     expect(asked).toHaveLength(1); expect(net).toHaveBeenCalledTimes(2);
   });
-  it("Create and Earn have their own file, asked for by the head script and by the page alike", () => {
-    expect([snapshotUrl("/markets"), snapshotUrl("/create"), snapshotUrl("/earn/risk"), snapshotUrl("/earnings")]).toEqual(["/api/lean/snapshot", "/api/lean/snapshot?page=create", "/api/lean/snapshot?page=earn", "/api/lean/snapshot"]);
+  it("Create has its own file, asked for by the head script and by the page alike", () => {
+    expect([snapshotUrl("/markets"), snapshotUrl("/create"), snapshotUrl("/earn/risk"), snapshotUrl("/earnings")]).toEqual(["/api/lean/snapshot", "/api/lean/snapshot?page=create", "/api/lean/snapshot", "/api/lean/snapshot"]);
     for (const at of ["/", "/create", "/earn/risk", "/earnings"]) {
       const f = vi.fn(() => Promise.resolve(new Response("null"))), w = {} as Record<string, unknown>;
       new Function("window", "location", "fetch", bootScript(undefined))(w, { pathname: at }, f);

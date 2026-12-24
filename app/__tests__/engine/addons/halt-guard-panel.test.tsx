@@ -1,12 +1,19 @@
 // @vitest-environment happy-dom
-/** FeedRelay halt guard on the market card: a halted market turns Buy / Sell off for opens with the halt line; a reduction and Close stay on. No validator. */
+/** FeedRelay halt guard on the order ticket: a halted market turns Buy / Sell off for opens with the halt line; a reduction and Close stay on. No validator. */
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { render, screen, cleanup } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 
-vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
+vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../helpers/trade-page")).provider());
+vi.mock("@/hooks/useWalletCompat", async () => (await import("../helpers/trade-page")).walletCompat());
+vi.mock("@/components/lean/app/trade/LeanChart", async () => (await import("../helpers/trade-page")).chart());
+vi.mock("@/hooks/lean/useIndexStats", async (orig) => (await import("../helpers/trade-page")).indexStats(orig));
+vi.mock("next/navigation", async () => (await import("../helpers/trade-page")).navigation());
+vi.mock("@/components/lean/app/shared", async (orig) => (await import("../helpers/trade-page")).shared(orig));
 
-import { MarketLimitsList } from "@/components/lean/addons/MarketLimitsPanel";
+import LeanTrade from "@/components/lean/app/pages/LeanTrade";
+import { renderTrade, byId, side, typeSize, someone } from "../helpers/trade-page";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { limitsView } from "@/lib/engine/addons/views/limits";
 import { HALTED_LINE } from "@/lib/engine/addons/views/quote";
@@ -15,7 +22,7 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import { fixtureLimits } from "./limits-fixture";
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); __forgetTypedForTest(); });
 const U = 1_000_000n;
 const k = () => Keypair.generate().publicKey;
 const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: PREM_ZERO };
@@ -23,31 +30,33 @@ const item = (o: Partial<MarketItem>): MarketItem => ({
   address: new PublicKey("11111111111111111111111111111112"), label: "Test", markPrice: 100n * U, funding: fundingView(null as unknown as RelayCfg, fm, 1040n), relayCfg: k(),
   limits: limitsView(fixtureLimits), limitsInput: fixtureLimits, riskCfg: k(), position: null, nowSlot: 300n, ...o,
 });
-const noop = async () => {};
-const data = (items: MarketItem[]) => ({ items, error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade: noop, closePosition: noop });
+const show = (it: MarketItem) => renderTrade(it, { wallet: someone(), LeanTrade });
 
-describe("market card on a halted feed", () => {
-  it("flat wallet: Buy and Sell off with the halt line", () => {
-    render(<MarketLimitsList connected data={data([item({ halted: true })])} />);
-    expect(screen.getByTestId("trade-buy-111111")).toBeDisabled();
-    expect(screen.getByTestId("trade-sell-111111")).toBeDisabled();
-    expect(screen.getByTestId("trade-no-quote-111111").textContent).toBe(HALTED_LINE);
+describe("order ticket on a halted feed", () => {
+  it("flat wallet: Long and Short off with the halt line", async () => {
+    await show(item({ halted: true }));
+    for (const buys of [true, false]) {
+      side(buys);
+      expect(byId("lean-open-submit")).toBeDisabled();
+      expect(byId("lean-ticket-block").textContent).toBe(HALTED_LINE);
+    }
   });
-  it("long holder: Sell (a reduction) and Close stay on, Buy (an increase) is off", () => {
-    const lim = { ...fixtureLimits, taker: { signed: 20n * U, recSigned: 20n * U } }; // the default order size here is 10: a Sell reduces, a Buy grows
+  it("long holder: Short (a reduction) and Close stay on, Long (an increase) is off", async () => {
+    const lim = { ...fixtureLimits, taker: { signed: 20n * U, recSigned: 20n * U } }; // a size of 10: a Short reduces, a Long grows
     const held = (halted: boolean) => item({ halted, limitsInput: lim, limits: limitsView(lim), position: { side: "long", notional: 1n } });
-    render(<MarketLimitsList connected data={data([held(false)])} />);
-    expect(screen.getByTestId("trade-buy-111111")).toBeEnabled(); // unhalted, the increase is on
-    cleanup();
-    render(<MarketLimitsList connected data={data([held(true)])} />);
-    expect(screen.getByTestId("trade-buy-111111")).toBeDisabled();
-    expect(screen.getByTestId("trade-sell-111111")).toBeEnabled();
-    expect(screen.getByTestId("trade-close-111111")).toBeEnabled();
+    await show(held(false)); typeSize("10");
+    expect(byId("lean-open-submit")).toBeEnabled(); // unhalted, the increase is on
+    cleanup(); __forgetTypedForTest();
+    await show(held(true)); typeSize("10");
+    expect(byId("lean-open-submit")).toBeDisabled();
+    side(false);
+    expect(byId("lean-open-submit")).toBeEnabled();
+    expect(byId("lean-close-position")).toBeEnabled();
   });
-  it("not halted: Buy and Sell on", () => {
-    render(<MarketLimitsList connected data={data([item({ halted: false })])} />);
-    expect(screen.getByTestId("trade-buy-111111")).toBeEnabled();
-    expect(screen.queryByTestId("trade-no-quote-111111")).toBeNull();
+  it("not halted: Long and Short on", async () => {
+    await show(item({ halted: false }));
+    expect(byId("lean-open-submit")).toBeEnabled();
+    expect(screen.queryByTestId("lean-ticket-block")).toBeNull();
   });
 });
 

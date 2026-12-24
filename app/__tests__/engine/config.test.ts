@@ -29,7 +29,7 @@ describe("engine switch (rollback = rust by default)", () => {
     const a = new RustLegacyAdapter(), k = PublicKey.default;
     expect(() => a.getMarkets()).toThrow(EngineUnsupportedError);
     expect(() => a.planDeposit({ owner: k, account: k, sourceToken: k, amount: 1n })).toThrow(/rust engine runs through the legacy slab hooks/);
-    expect(() => a.planOpen({ owner: k, account: k, marketId: "x", side: "long", size: 1n })).toThrow(EngineUnsupportedError);
+    expect(() => a.planClose({ owner: k, account: k, marketId: "x" })).toThrow(EngineUnsupportedError);
     expect(a.isTransientError()).toBe(false);
   });
   it("lean selected without any deployment configured is a clear error, not a crash", async () => {

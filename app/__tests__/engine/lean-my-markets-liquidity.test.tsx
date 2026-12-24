@@ -28,7 +28,7 @@ vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({
   readLiquidity: async () => ({ ...stState, recordsOpen: stState.locked ? 1n : 0n, cfg: {}, book: { address: PublicKey.default, positions: 0, markets: [], ...book }, destExists: true, destBalance: 0n }),
 }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
-  useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: { earnTranches: false, bufferTranche: false, longTailVaultListed: false }, ctx: {}, error: null } }),
+  useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: {}, error: null } }),
   useLeanMarkets: () => ({ items: state.items, lpWithdraw: withdraw, lpResults: state.results, pressCount: 0, dismissLpResult: dismiss, busy: state.busy, status: state.busy ? "Checking the withdrawal with the network…" : null, actionError: null, loaded: true, addonsError: null, error: null }),
   useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null }),
 }));

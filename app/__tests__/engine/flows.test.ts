@@ -1,19 +1,20 @@
 // @vitest-environment node
-/** Flow logic against an in-memory adapter: fill loops, one-prompt first deposit, transient retry, refusal decoding, stall guards. */
+/** Flow logic against an in-memory adapter: close loop, one-prompt first deposit, transient retry, refusal decoding, stall guards. */
 import { describe, it, expect, vi } from "vitest";
 import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
-import type { EngineAccount, EngineAdapter, EnginePlan, EnginePosition, Side } from "@/lib/engine/types";
-import { type FlowDeps, CLOSE_NOT_SHOWN, closeAccountFlow, closeFlow, partlyFilled, depositFlow, openFlow, sizeForNotional, withdrawFlow } from "@/lib/engine/flows";
+import type { EngineAccount, EngineAdapter, EnginePlan, EnginePosition } from "@/lib/engine/types";
+import { type FlowDeps, CLOSE_NOT_SHOWN, closeAccountFlow, closeFlow, partlyFilled, depositFlow, withdrawFlow } from "@/lib/engine/flows";
 import { EngineRefusal, errorCodeOf, sendWithRetry } from "@/lib/engine/send";
 import { sharedRead } from "@/lib/engine/poll";
 
 const OWNER = Keypair.generate().publicKey, TOKEN = Keypair.generate().publicKey;
 const ix = (tag: string) => new TransactionInstruction({ programId: PublicKey.default, keys: [], data: Buffer.from(tag) });
 
-/** a minimal exchange: one market "M" (mark $100), fills clamped to `maxFill` per tx, positions in POS_SCALE units */
+/** a minimal exchange: one market "M" (mark $100), positions in POS_SCALE units */
+type Side = "long" | "short";
 class FakeAdapter implements Partial<EngineAdapter> {
   kind = "lean" as const; capabilities = {} as never;
-  acct: EngineAccount | null = null; maxFill = 4_000_000n; stall = false; flatPnl = false;
+  acct: EngineAccount | null = null; flatPnl = false;
   plans: string[] = [];
   private pos(side: Side, size: bigint): EnginePosition { return { marketId: "M", symbol: "M", side, size, rawSize: size, closeSize: size, notional: size * 100n, unsettledPnl: 0n, bookedPnl: 0n, pnl: 0n, maintenanceMargin: 0n }; }
   async findAccount() { return this.acct; }
@@ -23,11 +24,6 @@ class FakeAdapter implements Partial<EngineAdapter> {
   async planDeposit(a: { account: PublicKey; amount: bigint }): Promise<EnginePlan> { this.deposit = a.amount; this.depositTarget = a.account; return { label: "deposit", instructions: [ix("deposit")], signers: [] }; }
   deposit = 0n; depositTarget: PublicKey | null = null; remembered: [PublicKey, PublicKey][] = [];
   rememberAccount(o: PublicKey, a: PublicKey) { this.remembered.push([o, a]); }
-  async planOpen(a: { side: Side; size: bigint }): Promise<EnginePlan> {
-    this.plans.push(`open ${a.side} ${a.size}`);
-    const fill = this.stall ? 0n : a.size > this.maxFill ? this.maxFill : a.size;
-    return { label: "open", instructions: [ix(`open:${fill}:${a.side}`)], signers: [] };
-  }
   closeSizes: (bigint | undefined)[] = [];
   async planClose(a?: { size?: bigint }): Promise<EnginePlan> { this.closeSizes.push(a?.size); this.plans.push("close"); return { label: "close", instructions: [ix("close")], signers: [] }; }
   async planRealizeFlat(): Promise<EnginePlan | null> { return this.flatPnl ? { label: "settle", instructions: [ix("settle")], signers: [] } : null; }
@@ -63,9 +59,6 @@ const deps = (f: FakeAdapter, failures: { code: number; times: number }[] = []) 
   return { prompts, d: { adapter: f as unknown as EngineAdapter, connection: {} as never, wallet: { publicKey: OWNER }, sender: sender as never, sleep: async () => {} } };
 };
 
-describe("sizeForNotional", () => {
-  it("is exact integer math in POS_SCALE units", () => { expect(sizeForNotional(20_000_000n, 1_500_000_000n)).toBe(13_333n); expect(sizeForNotional(1n, 0n)).toBe(0n); });
-});
 describe("depositFlow", () => {
   it("forgets shared reads first, so a cached 'no account' answer is looked at again before an account is created", async () => {
     let scans = 0;
@@ -96,48 +89,11 @@ describe("depositFlow", () => {
     await expect(depositFlow(d, 0n)).rejects.toThrow(/> 0/);
   });
 });
-describe("openFlow / closeFlow", () => {
+describe("closeFlow", () => {
   const funded = async () => { const f = new FakeAdapter(), x = deps(f); await depositFlow(x.d, 1_000n); x.prompts.length = 0; return { f, ...x }; };
-  it("loops fills when the matcher clamps: 10 units at 4 per fill = 3 txs, filled in full", async () => {
-    const { f, d, prompts } = await funded();
-    const r = await openFlow(d, { marketId: "M", side: "long", size: 10_000_000n });
-    expect(prompts).toHaveLength(3);
-    expect(r.filled).toBe(10_000_000n);
-    expect(f.acct!.positions[0]).toMatchObject({ side: "long", size: 10_000_000n });
-  });
-  it("accepts a fill of >= 97% of the wanted size and stops (no dust loop)", async () => {
-    const { f, d, prompts } = await funded(); f.maxFill = 9_800_000n;
-    const r = await openFlow(d, { marketId: "M", side: "short", size: 10_000_000n });
-    expect(prompts).toHaveLength(1);
-    expect(r.filled).toBe(9_800_000n);
-  });
-  it("a landed fill that does not move the position stops after ONE send instead of re-planning on a stale read", async () => {
-    const { f, d, prompts } = await funded(); f.stall = true;
-    await expect(openFlow(d, { marketId: "M", side: "long", size: 1_000_000n })).rejects.toThrow(/did not move/);
-    expect(prompts).toHaveLength(1);
-  });
-  it("a lagging read (account shown from before the fill for 3 reads) does not cause a second, overfilling fill", async () => {
-    const { f, d, prompts } = await funded();
-    const real = f.getAccount.bind(f); let lag = 0, snap: EngineAccount | null = null;
-    f.getAccount = async () => { if (lag > 0) { lag--; return snap; } return real(); };
-    const send = (d as { sender: (x: { plan: EnginePlan }) => Promise<string> }).sender;
-    (d as { sender: unknown }).sender = async (x: { plan: EnginePlan }) => {
-      if (x.plan.label === "open") { snap = JSON.parse(JSON.stringify(f.acct, (_k, v) => (typeof v === "bigint" ? `${v}n` : v)), (_k, v) => (typeof v === "string" && /^-?\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v)); snap!.address = f.acct!.address; snap!.owner = OWNER; lag = 3; }
-      return send(x);
-    };
-    f.maxFill = 10_000_000n;
-    const r = await openFlow(d, { marketId: "M", side: "long", size: 10_000_000n });
-    expect(prompts).toHaveLength(1);
-    expect(r.filled).toBe(10_000_000n);
-  });
-  it("refuses with no account / zero size", async () => {
-    const f = new FakeAdapter(), { d } = deps(f);
-    await expect(openFlow(d, { marketId: "M", side: "long", size: 1n })).rejects.toThrow(/deposit first/);
-    await expect(openFlow(d, { marketId: "M", side: "long", size: 0n })).rejects.toThrow(/> 0/);
-  });
   it("closeFlow closes, settles flat-leg PnL (only when there is some) and leaves no position", async () => {
     const { f, d, prompts } = await funded();
-    await openFlow(d, { marketId: "M", side: "long", size: 1_000_000n }); prompts.length = 0;
+    f.land("open:1000000:long");
     f.flatPnl = true;
     const r = await closeFlow(d, { marketId: "M" });
     expect(prompts).toEqual(["close", "settle"]);
@@ -145,32 +101,9 @@ describe("openFlow / closeFlow", () => {
   });
   it("closeFlow pins the close to the size it read (raw basis), so a second, staler SDK read cannot size it", async () => {
     const { f, d } = await funded();
-    await openFlow(d, { marketId: "M", side: "long", size: 3_000_000n });
+    f.land("open:3000000:long");
     await closeFlow(d, { marketId: "M" });
     expect(f.closeSizes).toEqual([3_000_000n]);
-  });
-  it("after a landed fill that never showed, a retry is refused while the read still shows the old position, and goes through once it moved", async () => {
-    const { f, d, prompts } = await funded();
-    f.stall = true;
-    await expect(openFlow(d, { marketId: "M", side: "long", size: 1_000_000n })).rejects.toThrow(/did not move/);
-    f.stall = false;
-    await expect(openFlow(d, { marketId: "M", side: "long", size: 1_000_000n })).rejects.toThrow(/does not show it yet/);
-    expect(prompts).toHaveLength(1);
-    f.land("open:1000000:long"); // the lagging RPC catches up: the earlier fill is visible
-    const r = await openFlow(d, { marketId: "M", side: "long", size: 1_000_000n });
-    expect(prompts).toHaveLength(2);
-    expect(r.filled).toBe(1_000_000n);
-  });
-  it("N4: closing the position clears the stalled-open guard, so a later open back at the same size is not refused", async () => {
-    const { f, d, prompts } = await funded();
-    f.stall = true;
-    await expect(openFlow(d, { marketId: "M", side: "long", size: 1_000_000n })).rejects.toThrow(/did not move/);
-    f.stall = false;
-    f.land("open:1000000:long"); // the RPC catches up ...
-    await closeFlow(d, { marketId: "M" }); // ... and the user closes: the position is back at the size the stalled open started from (flat)
-    const r = await openFlow(d, { marketId: "M", side: "long", size: 1_000_000n });
-    expect(r.filled).toBe(1_000_000n);
-    expect(prompts.length).toBeGreaterThanOrEqual(3);
   });
   it("withdraw settles first when needed, then withdraws; closing the account needs it empty", async () => {
     const { f, d, prompts } = await funded();
@@ -226,28 +159,17 @@ describe("an action that landed is done, whatever the read after it says (an err
     expect(prompts).toEqual(["withdraw:10000000"]);
     expect(r.account?.capital ?? null).toBe(capital);
   });
-  it("open, busy once after the fill: the order is filled once", async () => {
-    const f = start(), { d, prompts } = deps(f); busy(f, 1);
-    expect((await openFlow(d, { marketId: "M", side: "long", size: 3_000_000n })).filled).toBe(3_000_000n);
-    expect(prompts).toHaveLength(1);
-  });
-  it("open, never readable: the box is cleared (partlyFilled), and nothing more is sent", async () => {
-    const f = start(), { d, prompts } = deps(f); busy(f, 99);
-    const e = await openFlow(d, { marketId: "M", side: "long", size: 3_000_000n }).catch((x: unknown) => x);
-    expect((e as Error).message).toMatch(/did not move after a landed fill/);
-    expect(partlyFilled(e)).toBe(true);
-    expect(prompts).toHaveLength(1);
-  });
   it("close, never readable: says it went through, and closes once", async () => {
     const f = start(), { d, prompts } = deps(f); f.land("open:3000000:long"); busy(f, 99);
     await expect(closeFlow(d, { marketId: "M" })).rejects.toThrow(CLOSE_NOT_SHOWN);
     expect(prompts).toEqual(["close"]);
   });
-  it("a read that never answers holds the page for seconds, not minutes, after a withdrawal and after a fill", async () => {
+  it("a read that never answers holds the page for seconds, not minutes, after a withdrawal and after a close", async () => {
     vi.useFakeTimers();
     try {
-      for (const run of [(d: FlowDeps) => withdrawFlow(d, 10_000_000n), (d: FlowDeps) => openFlow(d, { marketId: "M", side: "long", size: 3_000_000n })]) {
-        const f = start(), { d, prompts } = deps(f), first = { ...f.acct!, positions: [] };
+      for (const run of [(d: FlowDeps) => withdrawFlow(d, 10_000_000n), (d: FlowDeps) => closeFlow(d, { marketId: "M" })]) {
+        const f = start(); f.land("open:3000000:long");
+        const { d, prompts } = deps(f), first = { ...f.acct!, positions: [...f.acct!.positions] };
         f.findAccount = async () => first; f.getAccount = () => new Promise<never>(() => {});
         const t0 = Date.now(); let end = 0;
         const p = run(d).then(() => { end = Date.now(); }, () => { end = Date.now(); });

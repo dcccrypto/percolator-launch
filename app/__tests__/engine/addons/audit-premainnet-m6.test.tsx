@@ -13,7 +13,7 @@ const launch = vi.fn(async () => null);
 const feedKey = Keypair.generate().publicKey;
 const L = {
   markets: [], feeds: [{ label: "BTC / USD", symbol: "BTC", feed: feedKey, feedType: 0, feedId: Buffer.alloc(32, 1), shard: 0 }],
-  cfg: { minTradeFeeBps: 0n, protocolBps: 1000n, bufferBps: 1000n, lpBps: 1000n }, gate: null,
+  cfg: { minTradeFeeBps: 0n, protocolBps: 1000n, bufferBps: 1000n, lpBps: 1000n },
   marks: { BTC: 100_000_000_000n }, publishTimes: { BTC: Math.floor(Date.now() / 1000) },
   refresh: async () => {}, error: null, busy: false, status: null, pending: null, last: null, waiting: null, cancelWait: () => {}, watchFeed: () => {}, launch, resume: async () => null,
 };

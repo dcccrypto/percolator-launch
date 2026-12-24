@@ -6,9 +6,16 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 import { rcCfgBytes, portfolioBytes } from "./rc-bytes";
 
-vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
+vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../helpers/trade-page")).provider());
+vi.mock("@/hooks/useWalletCompat", async () => (await import("../helpers/trade-page")).walletCompat());
+vi.mock("@/components/lean/app/trade/LeanChart", async () => (await import("../helpers/trade-page")).chart());
+vi.mock("@/hooks/lean/useIndexStats", async (orig) => (await import("../helpers/trade-page")).indexStats(orig));
+vi.mock("next/navigation", async () => (await import("../helpers/trade-page")).navigation());
+vi.mock("@/components/lean/app/shared", async (orig) => (await import("../helpers/trade-page")).shared(orig));
 
-import { MarketLimitsList } from "@/components/lean/addons/MarketLimitsPanel";
+import LeanTrade from "@/components/lean/app/pages/LeanTrade";
+import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
+import { renderTrade, byId, side, typeSize, someone } from "../helpers/trade-page";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { limitsView, previewOrder, type LimitsInput, type RiskCfg } from "@/lib/engine/addons/views/limits";
 import { quoteFor, LIMIT_TOLERANCE_BPS } from "@/lib/engine/addons/views/quote";
@@ -49,19 +56,18 @@ describe("V1: Buy / Sell carry the shown quote as a price limit", () => {
     expect(quoteFor({ ...input, nowSlot: 0n, cfg: { ...cfg, minAgeSlots: 500n } }, true, U)).toBeNull();
     expect(quoteFor(input, true, 0n)).toBeNull(); expect(quoteFor(input, true, null)).toBeNull(); expect(quoteFor(null, true, U)).toBeNull();
   });
-  it("the panel shows the expected price and the limit, and Buy / Sell hand the SAME limit to the trade call", () => {
+  it("the ticket shows the expected price and the limit, and Long / Short hand the SAME limit to the trade call", async () => {
     const trade = ended();
-    render(<MarketLimitsList connected data={{ items: [item({})], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade, closePosition: noop }} />);
-    const id = "111111", b = quoteFor(input, true, U)!, s = quoteFor(input, false, U)!;
-    fireEvent.change(screen.getByTestId(`trade-size-${id}`), { target: { value: "1" } }); // the box now starts at a size that fits the market
+    await renderTrade(item({}), { wallet: someone(), data: { trade }, LeanTrade });
     const fmt = (v: bigint) => (Number(v) / 1e6).toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
-    expect(screen.getByTestId(`trade-quote-buy-${id}`).textContent).toContain(fmt(b.limitPx));
-    expect(screen.getByTestId(`trade-quote-sell-${id}`).textContent).toContain(fmt(s.limitPx));
-    fireEvent.click(screen.getByTestId(`trade-buy-${id}`));
-    expect(trade).toHaveBeenLastCalledWith(expect.anything(), true, U, b.limitPx, expect.any(Function));
-    fireEvent.click(screen.getByTestId(`trade-sell-${id}`));
-    expect(trade).toHaveBeenLastCalledWith(expect.anything(), false, U, s.limitPx, expect.any(Function));
-    cleanup();
+    for (const buys of [true, false]) {
+      const q = quoteFor(input, buys, U)!;
+      side(buys); typeSize("1");
+      expect(byId("lean-quote").textContent).toContain(fmt(q.limitPx));
+      fireEvent.click(byId("lean-open-submit"));
+      expect(trade).toHaveBeenLastCalledWith(expect.anything(), buys, U, q.limitPx, expect.any(Function));
+    }
+    cleanup(); __forgetTypedForTest();
   });
   it("the limit reaches the instruction data (offset 16)", async () => {
     const cfgAddr = k(), owner = k(), account = k(), P = { percolator: k(), dex: k(), market: k(), lp: k(), rc: k() };
@@ -89,12 +95,12 @@ describe("V3: the market's cfg account must be owned by the RiskController progr
 describe("F-A: the add-ons are refused when the quote mint is not 6 decimals", () => {
   it("createAddonsContext throws for 9 decimals and carries on for 6", async () => {
     const lean = Object.create(LeanAdapter.prototype) as LeanAdapter;
-    const manifest = { custody: { program: k().toBase58() } };
+    const manifest = { risk: { program: k().toBase58() } };
     (lean as unknown as { deployment: unknown }).deployment = { markets: {} };
     (lean as unknown as { info: () => Promise<unknown> }).info = async () => ({ quoteDecimals: 9 });
     await expect(createAddonsContext({} as never, lean, manifest)).rejects.toThrow(/6 decimals.*has 9/);
     (lean as unknown as { info: () => Promise<unknown> }).info = async () => ({ quoteDecimals: 6 });
     const r = await createAddonsContext({} as never, lean, manifest);
-    expect(r?.caps.custody).toBe(true);
+    expect(r?.caps.leverageLimits).toBe(true);
   });
 });
