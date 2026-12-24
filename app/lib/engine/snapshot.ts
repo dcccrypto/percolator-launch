@@ -26,7 +26,7 @@ export const snapshotUrl = (pathname: string): string => { const p = snapshotPag
 /** the page's first reads happen within a few seconds of load; after this the snapshot is not used any more */
 export const MAX_AGE_MS = 10_000;
 /** only plain reads whose answer is the same JSON for everyone are recorded */
-export const RECORDED_METHODS: ReadonlySet<string> = new Set(["getAccountInfo", "getMultipleAccounts", "getProgramAccounts", "getSlot", "getGenesisHash"]);
+export const RECORDED_METHODS: ReadonlySet<string> = new Set(["getAccountInfo", "getMultipleAccounts", "getProgramAccounts", "getSlot", "getGenesisHash", "getMinimumBalanceForRentExemption"]);
 /** a hard cap on what one snapshot may hold (a runaway builder must not make a multi-MB file) */
 export const MAX_SNAPSHOT_BYTES = 4_000_000;
 

@@ -16,6 +16,7 @@ export const maxDuration = 20;
 const inflight = new Map<string, Promise<Snapshot>>();
 const last = new Map<string, { at: number; snap: Snapshot }>();
 let queue: Promise<unknown> = Promise.resolve(); // one build at a time: two at once would share reads, and each file must hold all of its own
+const KEEP_MS = 60_000;
 const MEMO_MS = 3_000; // the same instance answering twice within 3 s builds once
 
 // The manifest comes from the build's own config, never from a request-supplied host: inline JSON first, then the configured URL. A relative URL
@@ -48,13 +49,13 @@ async function manifestOf(origin: string): Promise<unknown> {
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   if (!isLeanEngine()) return NextResponse.json({ error: "not a Lean build" }, { status: 404 });
-  const now = Date.now();
+  const now = Date.now(), page = snapshotPage(`/${req.nextUrl.searchParams.get("page") ?? ""}`), key = page ?? "", had = last.get(key);
   try {
-    const page = snapshotPage(`/${req.nextUrl.searchParams.get("page") ?? ""}`), key = page ?? "", had = last.get(key);
     if (had && now - had.at < MEMO_MS) return reply(had.snap);
     let p = inflight.get(key);
     if (!p) {
-      p = queue.catch(() => {}).then(async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page }));
+      const build = async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page });
+      p = queue.catch(() => {}).then(() => build().catch(async () => { await new Promise((r) => setTimeout(r, 800)); return build(); })); // a rate-limited RPC often answers a moment later
       queue = p;
       inflight.set(key, p);
       p.finally(() => inflight.delete(key)).catch(() => {});
@@ -63,6 +64,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     last.set(key, { at: Date.now(), snap });
     return reply(snap);
   } catch {
+    if (had && now - had.at < KEEP_MS) return reply(had.snap); // the last good one, still younger than a market list the page would have kept itself
     return NextResponse.json({ error: "snapshot unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }
