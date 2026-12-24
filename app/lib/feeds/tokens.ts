@@ -1,6 +1,9 @@
 /** Token search with the verdict for each result (GET /api/lean/tokens). */
 import { collectFacts, isMint, jupSearch, type Fetch, type JupToken } from "./collect";
 import { judge, type RuleConfig } from "./rules";
+import type { DexCode } from "./user-policy";
+
+const POOL_NAMES: Record<DexCode, string> = { wp: "Orca", rc: "Raydium", r4: "Raydium", rl: "Raydium", ps: "PumpSwap", md: "Meteora", m2: "Meteora" };
 
 export const MAX_RESULTS = 10;
 export const MAX_QUERY = 64;
@@ -18,8 +21,8 @@ export async function searchTokens(q: string, cfg: RuleConfig, f: Fetch = fetch,
     const v = judge(t, cfg, now);
     return {
       mint: t.mint, symbol: t.symbol, name: t.name, icon: t.icon, decimals: t.spl?.decimals ?? null, priceUsd: t.jupPriceUsd,
-      liquidityUsd: Math.floor(v.liquidityUsd), holders: t.holders, ageHours: v.ageHours === null ? null : Math.floor(v.ageHours),
-      check: { status: v.status, tier: v.tier, flags: v.flags, reasons: v.reasons },
+      liquidityUsd: Math.floor(v.liquidityUsd), holders: t.holders, topHoldersPct: t.topHoldersPct ?? null, pools: (v.pools ?? []).map((p) => `${POOL_NAMES[p.dex]} ${p.quote}`), ageHours: v.ageHours === null ? null : Math.floor(v.ageHours),
+      check: { status: v.status, tier: v.tier, oiCapUsd: v.oiCapUsd, spreadBps: v.spreadBps, flags: v.flags, reasons: v.reasons },
     };
   });
 }

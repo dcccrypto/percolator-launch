@@ -21,7 +21,8 @@ import type { EnginePosition } from "@/lib/engine/types";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
 import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, LIQ_PRICE_HEADER, LIQ_PRICE_HINT, POSITION_HEALTH_HEADER, POSITION_HEALTH_HINT, healthFigures, hiddenRiskText, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
-import { useLeanAccount, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
+import { useLeanAccount, useLeanApp, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
+import { isOffered } from "@/lib/engine/offer";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { Change } from "./trade/Change";
@@ -70,21 +71,24 @@ export const volumeText = (v: number | null): string => (v === null ? "–" : `$
 export const openInterestNotional = (it: MarketItem): bigint | null =>
   it.limitsInput ? ((it.limitsInput.market.oiLong + it.limitsInput.market.oiShort) * it.markPrice) / 1_000_000n : null;
 
-/** the market list in the order a trader wants it: the deployment's own first, then users' markets; in each: tradable (largest open interest first), setting up, ended */
+/**
+ * The market list in the order a trader wants it: tradable, setting up, ended; in each the most active first (traded in 24 h plus what is open now). Test markets of a deployment with
+ * token markets are left out (lib/engine/offer.ts); `items` still has them, so a direct link works. Without token markets the deployment's own come first.
+ */
 export function useOrderedMarkets() {
-  const m = useLeanMarkets();
+  const m = useLeanMarkets(), app = useLeanApp(), { wallet } = useLeanAccount(), { volumeOf } = useIndexStats(), tokenMarkets = !!app.addons.caps?.tokenMarkets;
   const ordered = useMemo(() => {
-    const items = m.items ?? [];
+    const items = (m.items ?? []).filter((it) => isOffered(it, { tokenMarkets, own: !!wallet && (!!it.creator?.equals(wallet) || !!it.lpAuth?.equals(wallet)) }));
     const rank = { live: 0, pending: 1, ended: 2 } as const;
-    return [...items].sort((a, b) => {
+    const active = new Map(items.map((it) => [it, Number(openInterestNotional(it) ?? 0n) / 1e6 + (volumeOf(it) ?? 0)]));
+    return items.sort((a, b) => {
       const ga = rank[marketGroup(a)], gb = rank[marketGroup(b)];
-      if (!!a.official !== !!b.official) return a.official ? -1 : 1; // also one that does not trade right now: it never stands under Launched by users
+      if (!tokenMarkets && !!a.official !== !!b.official) return a.official ? -1 : 1; // also one that does not trade right now: it never stands under Launched by users
       if (ga !== gb) return ga - gb;
-      if (a.official) return 0; // the deployment's own order (BTC, SOL, ETH)
-      const oa = openInterestNotional(a) ?? 0n, ob = openInterestNotional(b) ?? 0n;
-      return oa === ob ? 0 : oa > ob ? -1 : 1;
+      if (!tokenMarkets && a.official) return 0; // the deployment's own order (BTC, SOL, ETH)
+      return active.get(b)! - active.get(a)!;
     });
-  }, [m.items]);
+  }, [m.items, tokenMarkets, wallet, volumeOf]);
   return { ...m, ordered, nameOf: (it: MarketItem) => marketName(it, m.items) };
 }
 

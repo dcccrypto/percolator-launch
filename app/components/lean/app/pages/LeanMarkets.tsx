@@ -2,7 +2,6 @@
 
 /** /markets on the Lean engine: every market of this deployment (launcher markets), tradable ones first; search; one row = one link to /trade/<market>. */
 import { Fragment, useMemo, useState, useSyncExternalStore } from "react";
-import Link from "next/link";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
 import { justLaunched, onLaunched, withOwnNew } from "@/lib/engine/addons/launcher/just-launched";
@@ -60,15 +59,15 @@ export default function LeanMarkets() {
         {loading ? (
           <div data-testid="lean-markets-loading" className="space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="h-[52px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
         ) : m.items && shown.length === 0 ? (
-          <Empty testid="lean-markets-empty" title={m.items.length > 0 ? "Nothing here." : listPartial(m.items) ? "Markets could not be loaded right now. The page keeps trying." : "No markets yet — launch the first one"}>
-            {m.items.length === 0 ? <Link className="underline" href="/create">Launch a market</Link> : "Try a different search or filter."}
+          <Empty testid="lean-markets-empty" title={m.ordered.length > 0 ? "Nothing here." : listPartial(m.items) ? "Markets could not be loaded right now. The page keeps trying." : "No markets yet. Launch the first one."}>
+            {m.ordered.length > 0 ? "Try a different search or filter." : listPartial(m.items) ? null : <span className="flex flex-col items-center gap-3"><span>Pick any token with a deep enough pool. It takes about a minute, and you earn from every trade.</span><ButtonLink href="/create" variant="primary" size="sm">Launch a market</ButtonLink></span>}
           </Empty>
         ) : m.items ? (
           <div data-testid="lean-markets-table" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]">
             <MarketHeaderRow />
             {shown.map((it, i) => (
               <Fragment key={it.address.toBase58()}>
-                {!it.official && shown[i - 1]?.official && <div data-testid="lean-markets-users" className="border-t border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">Launched by users</div>}
+                {!it.official && !!shown[i - 1]?.official && <div data-testid="lean-markets-users" className="border-t border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">Launched by users</div>}
                 <MarketRow it={it} name={m.nameOf(it)} />
               </Fragment>
             ))}

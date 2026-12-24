@@ -1,0 +1,92 @@
+"use client";
+
+/** Launching a market on a token: the offer for the picked token, the one press, and the launches of this wallet that stopped half way (lib/engine/addons/token-launch). */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSWRConfig } from "swr";
+import { PublicKey } from "@solana/web3.js";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
+import { invalidateReads } from "@/lib/engine/poll";
+import type { AddonsContext } from "@/lib/engine/addons/context";
+import { browserLaunchStore } from "@/lib/engine/addons/launcher";
+import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
+import { launchTokenFlow, LaunchPaused, TOKEN_TERMS, TokenRefused, unfinishedHere, type PendingStore, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { BusyError, requestFeed, type FeedOffer, type FeedRead, type TokenResult } from "@/lib/feeds/client";
+
+/** a question the server could not answer is asked again by itself after these waits */
+export const OFFER_AGAIN_MS = [2_000, 5_000, 10_000, 20_000];
+export interface Offer { phase: "asking" | "ready" | "refused" | "failed"; terms: FeedOffer | null; reasons: string[]; problem: string | null }
+export interface Unfinished { record: string; market: string; mint: string; symbol: string; /** it is not known yet whether its first transaction landed */ unsure: boolean }
+export interface TokenLaunch {
+  offer: Offer | null; askAgain: () => void;
+  busy: boolean; stage: TokenStage | null; feed: FeedRead | null; status: string | null;
+  /** what stopped the last press; `paused` = nothing is lost and the same button goes on */ error: string | null; paused: boolean;
+  /** the market that the last press opened */ opened: string | null; reset: () => void;
+  unfinished: Unfinished[];
+  launch: (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string }) => Promise<void>;
+}
+
+let shared: PendingStore | null = null;
+const defaultStore = (): PendingStore => (shared ??= browserLaunchStore());
+
+/** what the server offers for this token now; asked again when the wallet comes back to a token, never while a launch runs */
+function useOffer(token: TokenResult | null): { offer: Offer | null; askAgain: () => void } {
+  const [n, setN] = useState(0), [offer, setOffer] = useState<{ mint: string; o: Offer } | null>(null), mint = token?.mint;
+  useEffect(() => {
+    if (!mint) { setOffer(null); return; }
+    let alive = true, timer: ReturnType<typeof setTimeout> | undefined;
+    const put = (o: Partial<Offer> & Pick<Offer, "phase">) => { if (alive) setOffer({ mint, o: { terms: null, reasons: [], problem: null, ...o } }); };
+    const ask = (i: number): void => void requestFeed(mint, fetch, true).then((r) => put(r.status === "refused" ? { phase: "refused", reasons: r.reasons } : { phase: "ready", terms: r }), (e) => {
+      const wait = e instanceof BusyError ? OFFER_AGAIN_MS[i] : undefined;
+      if (wait === undefined) put({ phase: "failed", problem: e instanceof Error ? e.message : String(e) }); else if (alive) timer = setTimeout(() => ask(i + 1), wait);
+    });
+    put({ phase: "asking" }); ask(0);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [mint, n]);
+  return { offer: offer && offer.mint === mint ? offer.o : null, askAgain: useCallback(() => setN((x) => x + 1), []) };
+}
+
+export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | null, onOpened?: () => void, store: PendingStore = defaultStore()): TokenLaunch {
+  const wallet = useWalletCompat(), me = wallet.publicKey?.toBase58() ?? null;
+  const { offer, askAgain } = useOffer(token);
+  const [run, setRun] = useState<{ who: string; busy: boolean; stage: TokenStage | null; feed: FeedRead | null; status: string | null; error: string | null; paused: boolean; opened: string | null } | null>(null);
+  const [unfinished, setUnfinished] = useState<{ who: string; list: Unfinished[] } | null>(null);
+  const inflight = useRef(false), stop = useRef(false), here = useRef(me);
+  here.current = me;
+  // leaving the page, or another wallet: a launch that is still waiting for its price stops; no wallet prompt opens on a page nobody looks at
+  useEffect(() => { stop.current = false; return () => { stop.current = true; }; }, [me]);
+
+  const look = useCallback(async () => {
+    if (!ctx?.dep.launcher || !ctx.dep.pushFeed || !me) return;
+    const list = await unfinishedHere({ ctx, store, creator: new PublicKey(me) }).catch(() => null);
+    if (list && here.current === me) setUnfinished({ who: me, list: list.map((x) => ({ record: x.launch.record, market: x.launch.market, mint: x.launch.mint, symbol: x.launch.symbol, unsure: x.unsure })) });
+  }, [ctx, me, store]);
+  useEffect(() => { void look(); }, [look]);
+
+  const { mutate } = useSWRConfig();
+  const launch = useCallback(async (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string }) => {
+    if (inflight.current || !ctx || !me || !wallet.publicKey) return;
+    inflight.current = true; stop.current = false;
+    const put = (p: Partial<NonNullable<typeof run>>) => setRun((r) => ({ who: me, busy: true, stage: null, feed: null, status: null, error: null, paused: false, opened: null, ...(r?.who === me ? r : {}), ...p }));
+    put({ busy: true, stage: "check", feed: null, status: null, error: null, paused: false, opened: null });
+    try {
+      const r = await launchTokenFlow({
+        ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, store, stopped: () => stop.current || here.current !== me, feed: (mint, quote) => requestFeed(mint, fetch, quote),
+        onStatus: (status) => put({ status }), onStage: (stage) => put({ stage, status: null }), onFeed: (feed) => put({ feed }),
+      }, { mint: of.mint, symbol: of.symbol, choices, ...(of.resume ? { resume: new PublicKey(of.resume) } : {}) });
+      noteLaunched({ market: new PublicKey(r.market), record: new PublicKey(r.record), creator: new PublicKey(me), label: of.symbol, asset: null, price: 0n, margins: TOKEN_TERMS });
+      put({ busy: false, stage: null, opened: r.market }); onOpened?.();
+    } catch (e) {
+      put({ busy: false, stage: null, error: e instanceof LaunchPaused || e instanceof TokenRefused ? e.message : friendlyRpcError(e), paused: e instanceof LaunchPaused });
+    } finally {
+      inflight.current = false; invalidateReads();
+      void look(); void mutate((k) => Array.isArray(k) && k[0] === "market-limits");
+    }
+  }, [ctx, me, wallet, store, look, mutate, onOpened]);
+
+  const mine = run?.who === me ? run : null;
+  return {
+    offer, askAgain, busy: !!mine?.busy, stage: mine?.stage ?? null, feed: mine?.feed ?? null, status: mine?.status ?? null, error: mine?.error ?? null, paused: !!mine?.paused, opened: mine?.opened ?? null,
+    reset: useCallback(() => { if (!inflight.current) setRun(null); }, []), unfinished: unfinished?.who === me ? unfinished.list : [], launch,
+  };
+}
