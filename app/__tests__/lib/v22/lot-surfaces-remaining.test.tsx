@@ -114,7 +114,7 @@ describe("source guards (components that need providers to render)", () => {
     ["components/trade/MarketStatsCard.tsx", /lotPriceToTokenE6\(indexPriceE6, lotExp\)/],
     ["components/trade/MarketStatsCard.tsx", /lotPriceToTokenE6\(markPriceE6 - indexPriceE6, lotExp\)/],
     ["components/market/MarketBrowser.tsx", /<LotOpenInterest slab=\{slab\} oiQ=\{m\.engine\.totalOpenInterest\}/],
-    ["app/markets/page.tsx", /resolveDiscoveredPriceE6\(m\.onChain, lotOf\(m\.onChain\)\)/],
+    ["app/markets/RustPage.tsx", /resolveDiscoveredPriceE6\(m\.onChain, lotOf\(m\.onChain\)\)/],
   ];
   it.each(sites)("%s %#", (file, re) => expect(src(file)).toMatch(re));
 });

@@ -2,23 +2,27 @@
  * PERC-376: Drift-style in-UI devnet faucet modal
  *
  * Shows a stepped modal when a new devnet user connects:
- *   1. Airdrop SOL (2 SOL via Solana devnet faucet)
+ *   1. Get SOL (server faucet wallet, else the public devnet airdrop, now closed: then faucet.solana.com)
  *   2. Airdrop USDC (10,000 test USDC via /api/faucet)
  *   3. Account setup — the order ticket's "Start Trading" CTA creates and
  *      funds the account with a user-editable starter deposit (the silent
  *      AutoDepositProvider flow was removed: the user picks the amount)
  *
- * Target: wallet connect → trading in <60 seconds.
+ * Goal: wallet connect -> funded and trading with as few steps as possible.
  * Modeled after Drift Protocol's devnet deposit modal UX.
  */
 
 "use client";
 
-import { FC, useCallback, useEffect, useRef } from "react";
+import { FC, useCallback, useEffect, useRef, useState } from "react";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useDevnetFaucet } from "@/hooks/useDevnetFaucet";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { firstTradeMinSolLamports } from "@/lib/first-trade-sol";
+import { LAMPORTS_PER_SOL } from "@solana/web3.js";
+import { SOL_WEB_FAUCET_URL, faucetModalAutoOpenRoute } from "@/lib/devnet-faucet-ux";
 import { SIM_USDC_LIMIT_LABEL } from "@/lib/sim-usdc-claim";
 
 /* ── Step indicator ──────────────────────────────────── */
@@ -85,19 +89,38 @@ export const DevnetFaucetModal: FC = () => {
   const router = useRouter();
   const pathname = usePathname();
   const modalRef = useRef<HTMLDivElement>(null);
+  const { publicKey } = useWalletCompat();
+  const walletAddress = publicKey?.toBase58() ?? null;
+  const [copied, setCopied] = useState(false);
+  // "Address copied" belongs to the wallet it copied (council r1 #7).
+  useEffect(() => setCopied(false), [walletAddress]);
+  // ux-1209 F4: open on its own only where a first trade starts (never over the create wizard, Earn, or /faucet).
+  const show = faucet.shouldShow && faucetModalAutoOpenRoute(pathname);
 
   // It covers the whole page, so keep keyboard focus inside it while it shows.
-  useDialogFocus(modalRef, faucet.shouldShow);
+  useDialogFocus(modalRef, show);
 
   // Close on Escape
   useEffect(() => {
-    if (!faucet.shouldShow) return;
+    if (!show) return;
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") faucet.dismiss();
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [faucet.shouldShow, faucet.dismiss]);
+  }, [show, faucet.dismiss]);
+
+  // Counted like every other dialog: the mobile order sheet's own Escape handler stands down while this is up.
+  useEffect(() => {
+    if (!show) return;
+    const current = Number(document.body.dataset.percOpenDialogs ?? "0");
+    document.body.dataset.percOpenDialogs = String(current + 1);
+    return () => {
+      const remaining = Number(document.body.dataset.percOpenDialogs ?? "1") - 1;
+      if (remaining <= 0) delete document.body.dataset.percOpenDialogs;
+      else document.body.dataset.percOpenDialogs = String(remaining);
+    };
+  }, [show]);
 
   // Close on outside click
   const handleBackdropClick = useCallback(
@@ -109,9 +132,11 @@ export const DevnetFaucetModal: FC = () => {
     [faucet],
   );
 
-  if (!faucet.shouldShow) return null;
+  if (!show) return null;
 
-  const solSufficient = faucet.solBalance !== null && faucet.solBalance >= 0.05;
+  // Council r2 NOTE: the same threshold the hook uses (a first trade's rent + fees), not a flat 0.05 SOL that ticked
+  // "Ready" for a wallet the hook still counts as short.
+  const solSufficient = faucet.solBalance !== null && faucet.solBalance * LAMPORTS_PER_SOL >= firstTradeMinSolLamports();
   const usdcSufficient =
     faucet.usdcBalance !== null && faucet.usdcBalance >= 1000;
 
@@ -133,10 +158,13 @@ export const DevnetFaucetModal: FC = () => {
 
   const allDone =
     (faucet.solDone || solSufficient) && (faucet.usdcDone || usdcSufficient);
+  // The SOL step failed and USDC is in: only SOL from elsewhere (the web faucet) unblocks the wallet now.
+  const solStuck = solStepStatus === "error" && (faucet.usdcDone || usdcSufficient) && !faucet.loading;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-center overflow-y-auto overscroll-contain bg-black/80 py-4 backdrop-blur-sm"
+      data-testid="fund-modal-root"
+      className="fixed inset-0 z-[70] flex justify-center overflow-y-auto overscroll-contain bg-black/80 py-4 backdrop-blur-sm"
       onClick={handleBackdropClick}
     >
       <div
@@ -172,8 +200,7 @@ export const DevnetFaucetModal: FC = () => {
         <div className="space-y-4 px-5 py-4">
           {/* Description */}
           <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-            Get free devnet tokens to start trading. This takes about 15
-            seconds.
+            Get free devnet tokens to start trading: a little SOL for network fees and test USDC to trade with.
           </p>
 
           {/* Balances */}
@@ -198,6 +225,20 @@ export const DevnetFaucetModal: FC = () => {
             />
           </div>
 
+          {faucet.balancesUnknown && (
+            <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-secondary)]">
+              <span>Can&apos;t read your balances right now.</span>
+              <button
+                type="button"
+                data-testid="faucet-check-again"
+                onClick={() => void faucet.refreshBalances()}
+                className="border border-[var(--border)] px-2 py-0.5 text-[var(--text)] hover:border-[var(--accent)]/40"
+              >
+                Check again
+              </button>
+            </div>
+          )}
+
           {/* Steps */}
           <div className="space-y-3">
             {/* Step 1: SOL */}
@@ -214,7 +255,7 @@ export const DevnetFaucetModal: FC = () => {
                       <Spinner /> Airdropping…
                     </span>
                   ) : (
-                    "Airdrop 2 SOL"
+                    "Get SOL"
                   )}
                 </button>
               )}
@@ -284,26 +325,41 @@ export const DevnetFaucetModal: FC = () => {
             <div className="rounded-none border border-[var(--short)]/20 bg-[var(--short)]/[0.04] px-3 py-2">
               <p className="text-[10px] text-[var(--short)]">{faucet.error}</p>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                {faucet.step === "sol" && (
-                  <a
-                    href="https://faucet.solana.com"
-                    target="_blank"
-                    rel="noopener noreferrer"
+                {faucet.step === "sol" ? (
+                  <>
+                    {/* ux-1209 F1: the web faucet asks for the address; hand it over in one tap. */}
+                    {walletAddress && (
+                      <button
+                        type="button"
+                        data-testid="faucet-copy-address"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(walletAddress).then(() => setCopied(true), () => setCopied(false));
+                        }}
+                        className="inline-block text-[10px] font-semibold text-[var(--accent)] underline hover:text-[var(--text)]"
+                      >
+                        {copied ? "Address copied ✓" : `Copy my address (${walletAddress.slice(0, 4)}…${walletAddress.slice(-4)})`}
+                      </button>
+                    )}
+                    <a
+                      href={SOL_WEB_FAUCET_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="faucet-web-sol"
+                      className="inline-block text-[10px] text-[var(--accent)] underline hover:text-[var(--text)]"
+                    >
+                      Open faucet.solana.com →
+                    </a>
+                  </>
+                ) : (
+                  // The /faucet page tops SOL up through the same server wallet as this modal, so it does not help once that
+                  // has failed here; it is offered for the USDC step.
+                  <Link
+                    href="/faucet"
                     className="inline-block text-[10px] text-[var(--accent)] underline hover:text-[var(--text)]"
                   >
-                    Try Solana Web Faucet →
-                  </a>
+                    Try our own faucet page →
+                  </Link>
                 )}
-                {/* This app's own /faucet page mints BOTH sim-USDC and SOL
-                    under a separate rate limit (1/wallet/hour) from this
-                    modal's own gate — a real fallback for either step, not
-                    just SOL (faucet.solana.com is SOL-only). */}
-                <Link
-                  href="/faucet"
-                  className="inline-block text-[10px] text-[var(--accent)] underline hover:text-[var(--text)]"
-                >
-                  Try our own faucet page →
-                </Link>
               </div>
             </div>
           )}
@@ -331,7 +387,10 @@ export const DevnetFaucetModal: FC = () => {
             {/* One-click fund all */}
             {!allDone && (
               <button
-                onClick={faucet.fundAll}
+                // Council ux1209-4038 r1 #7: once the SOL faucet has failed and USDC is in, "Fund my account" would just
+                // fail again; the primary action re-reads the balance after the user got SOL elsewhere.
+                onClick={solStuck ? () => void faucet.refreshBalances() : faucet.fundAll}
+                data-testid="faucet-primary"
                 disabled={faucet.loading}
                 className="flex-1 rounded-none bg-[var(--accent)] py-2.5 text-[11px] font-medium uppercase tracking-[0.1em] text-white transition-all hover:brightness-110 active:scale-[0.99] disabled:opacity-50"
               >
@@ -344,6 +403,8 @@ export const DevnetFaucetModal: FC = () => {
                         ? "Minting USDC…"
                         : "Processing…"}
                   </span>
+                ) : solStuck ? (
+                  "I've added SOL: check again"
                 ) : (
                   "Fund My Account"
                 )}

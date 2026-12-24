@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
 
-const src = fs.readFileSync(path.resolve(__dirname, "../../app/markets/page.tsx"), "utf8").replace(/\r\n/g, "\n");
+const src = fs.readFileSync(path.resolve(__dirname, "../../app/markets/RustPage.tsx"), "utf8").replace(/\r\n/g, "\n");
 
 describe("/markets rows keep their top-border colour across a re-sort", () => {
   it("every row carries the top-border colour; only the width depends on the index", () => {

@@ -111,7 +111,7 @@ describe("relaunch: abandoned-wrapper markets are never listed", () => {
   });
 
   it("the empty markets list invites the first market", () => {
-    const src = readFileSync(join(__dirname, "..", "..", "app", "markets", "page.tsx"), "utf8");
+    const src = readFileSync(join(__dirname, "..", "..", "app", "markets", "RustPage.tsx"), "utf8");
     expect(src).toContain("No markets yet — create the first one");
     expect(src).toMatch(/href="\/create" data-testid="markets-empty-create"/);
   });

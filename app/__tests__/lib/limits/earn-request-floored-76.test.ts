@@ -26,6 +26,7 @@ function ix(shares: bigint, minPayoutAtoms: bigint) {
   return buildRequestRedeemIx({
     programId: pk(), redeemer: pk(), registry: pk(), lpMint: pk(), redeemerLpAta: pk(), escrow: pk(), redemption: pk(),
     shares, minPayoutAtoms,
+    quote: { market: pk(), ledger: pk(), siblingLedger: pk() },
   });
 }
 
@@ -45,9 +46,9 @@ describe("AUD-S1-18: floored tag 76", () => {
     expect(() => ix(5n, 0n)).toThrow(/non-zero payout floor/);
   });
 
-  it("keeps the 8-account list (redeemer signs)", () => {
+  it("keeps the 8 handler accounts first, redeemer signs, plus the 3 quote accounts (D1)", () => {
     const k = ix(5n, 1n).keys;
-    expect(k).toHaveLength(8);
+    expect(k).toHaveLength(11);
     expect(k[0]!.isSigner && k[0]!.isWritable).toBe(true);
   });
 

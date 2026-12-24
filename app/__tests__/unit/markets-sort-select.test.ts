@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const src = readFileSync(resolve(process.cwd(), "app/markets/page.tsx"), "utf8");
+const src = readFileSync(resolve(process.cwd(), "app/markets/RustPage.tsx"), "utf8");
 
 describe("/markets sort", () => {
   it("a select below md bound to the same sort state; the tab group is md+ only", () => {

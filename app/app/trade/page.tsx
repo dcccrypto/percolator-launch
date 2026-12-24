@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanTrade as __Lean } from "@/components/lean/app/pages";
 
 import { isBrowsableMarketRow } from "@/lib/listed-markets";
 import { useEffect, useState } from "react";
@@ -29,7 +31,7 @@ interface MarketRow {
   last_price: number | null;
 }
 
-export default function TradeRedirectPage() {
+function TradeRedirectPage() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [noMarkets, setNoMarkets] = useState(false);
@@ -223,4 +225,10 @@ export default function TradeRedirectPage() {
       </div>
     </div>
   );
+}
+
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <TradeRedirectPage {...props} />;
 }

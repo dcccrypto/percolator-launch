@@ -36,3 +36,4 @@ export * from "./lev-guard-decode-v22";
 export * from "./lev-guard-limits-v22";
 export * as v22Slab from "./slab";
 export * from "./nft-v3";
+export * from "./close-slab-aux-v22";

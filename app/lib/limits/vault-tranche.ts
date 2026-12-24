@@ -260,6 +260,8 @@ export interface EarnTrancheInput {
   backingNavAtoms: bigint;
   /** `harvestableFeeAtoms(...)`; null = unreadable (then counted as 0 and labelled). */
   harvestableAtoms: bigint | null;
+  /** The RAW LP fee claim `lp_fee_accrued - lp_fee_withdrawn` (unclamped); omitted/null = unknown. */
+  feeClaimAtoms?: bigint | null;
   /** `vaultLpValueAtoms(...)` — certified equity, flat conservative equity, or stale. */
   lpValue: VaultLpValue;
   totalShares: bigint;
@@ -272,6 +274,11 @@ export interface EarnTrancheView {
   /** True when the pending (uncranked) LP fee leg could not be read and is excluded. */
   excludesUncrankedFees: boolean;
   harvestable: bigint;
+  /**
+   * Raw claim minus harvestable: fees accrued that the insurance surplus cannot pay in yet (dry
+   * surplus). While > 0 a bound 75 refuses 84 even with tag 78 bundled (percolator-prog#859 r3).
+   */
+  unrealisedFees?: bigint;
   seniorClaimEff: bigint;
   /** Backing + harvestable: what covers the senior without touching the LP. */
   backingCover: bigint;
@@ -293,6 +300,7 @@ export interface EarnTrancheView {
 export function earnTrancheView(i: EarnTrancheInput): EarnTrancheView | null {
   const excludes = i.harvestableAtoms === null;
   const h = i.harvestableAtoms ?? 0n;
+  const unrealised = i.feeClaimAtoms != null && i.feeClaimAtoms > h ? i.feeClaimAtoms - h : 0n;
   const cEff = effectiveSeniorClaim(i.seniorClaimAtoms, h, i.seniorFeeShareBps);
   if (cEff === null) return null;
   const cover = i.backingNavAtoms + h;
@@ -305,6 +313,7 @@ export function earnTrancheView(i: EarnTrancheInput): EarnTrancheView | null {
       valuation: "stale",
       excludesUncrankedFees: excludes,
       harvestable: h,
+      unrealisedFees: unrealised,
       seniorClaimEff: cEff,
       backingCover: cover,
       vaultValue: null,
@@ -326,6 +335,7 @@ export function earnTrancheView(i: EarnTrancheInput): EarnTrancheView | null {
     valuation: i.lpValue.kind,
     excludesUncrankedFees: excludes,
     harvestable: h,
+    unrealisedFees: unrealised,
     seniorClaimEff: cEff,
     backingCover: cover,
     vaultValue: v,
@@ -341,11 +351,38 @@ export function earnTrancheView(i: EarnTrancheInput): EarnTrancheView | null {
   };
 }
 
-export type EarnDepositBlock = "harvest-pending" | "valuation-stale" | "senior-impaired";
+export type EarnDepositBlock = "harvest-pending" | "fees-unrealised" | "valuation-stale" | "senior-impaired";
+
+/** Wrapper `vault_lp_v18::SENIOR_DEAD_SHARES` (never minted; part of the registry's share count). */
+export const SENIOR_DEAD_SHARES = 1_000n;
+/** Wrapper `vault_lp_v18::MIN_REAL_SENIOR_SHARES`: below this many real shares tag 78 pays the junior. */
+export const MIN_REAL_SENIOR_SHARES = 1_000_000n;
+
+/**
+ * Port of wrapper `vault_lp_v18::exit_flips_to_no_real_seniors` (percolator-prog#859 r4): while a
+ * fee claim stays unpaid after the bundled 78 (`unrealisedFees > 0`), a Live bound 77 refuses 84
+ * when it would take real shares from >= 1M to below 1M with holders left. `registryShares` is
+ * the registry's count (dead floor included), as the program reads it.
+ */
+export function exitFlipRefused(registryShares: bigint, withdrawShares: bigint): boolean {
+  const real = registryShares > SENIOR_DEAD_SHARES ? registryShares - SENIOR_DEAD_SHARES : 0n;
+  const after = real > withdrawShares ? real - withdrawShares : 0n;
+  return real >= MIN_REAL_SENIOR_SHARES && after < MIN_REAL_SENIOR_SHARES && after > 0n;
+}
+
+/** The most of `heldShares` that can exit now under `exitFlipRefused` (all of them for the last holder). */
+export function exitFlipMaxShares(registryShares: bigint, heldShares: bigint): bigint {
+  const real = registryShares > SENIOR_DEAD_SHARES ? registryShares - SENIOR_DEAD_SHARES : 0n;
+  if (!exitFlipRefused(registryShares, heldShares)) return heldShares;
+  const room = real > MIN_REAL_SENIOR_SHARES ? real - MIN_REAL_SENIOR_SHARES : 0n;
+  return room < heldShares ? room : heldShares;
+}
 
 /**
  * Port of the bound-vault gate in wrapper `handle_deposit_to_lp_vault` (tag 75, P3):
  *   1. genesis (no senior shares) while fees are harvestable -> VaultLpHarvestPending;
+ *   1b. percolator-prog#859 r3: a raw fee claim the surplus cannot pay in yet ("fees-unrealised")
+ *       -> VaultLpHarvestPending, which the bundled tag 78 cannot clear (it harvests only H);
  *   2. only when backing + harvestable < C_eff is the LP valued: stale -> VaultLpValuationStale,
  *      impaired -> VaultLpSeniorImpaired.
  * `totalShares` is the registry's outstanding shares (the app reads the LP mint supply).
@@ -353,6 +390,7 @@ export type EarnDepositBlock = "harvest-pending" | "valuation-stale" | "senior-i
 export function earnDepositBlock(view: EarnTrancheView | null, totalShares: bigint): EarnDepositBlock | null {
   if (!view) return null;
   if (totalShares === 0n && view.harvestable !== 0n) return "harvest-pending";
+  if ((view.unrealisedFees ?? 0n) > 0n) return "fees-unrealised";
   if (view.backingCover < view.seniorClaimEff) {
     if (view.valuation === "stale") return "valuation-stale";
     if (view.impaired) return "senior-impaired";

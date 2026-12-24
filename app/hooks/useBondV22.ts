@@ -1,5 +1,6 @@
 'use client';
 
+import { assertOpensAllowed } from '@/lib/maintenance';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { useConnectionCompat, useWalletCompat } from '@/hooks/useWalletCompat';
@@ -92,6 +93,7 @@ export function useBondV22(ctx: EarnV22Context | null) {
   const deposit = useCallback(
     (amount: bigint) =>
       run('earn-deposit', () => {
+        assertOpensAllowed(); // v22dev item 15: maintenance pauses opens/deposits only
         if (!bond || !readings || !wallet.publicKey || !ctx) throw new Error('Not ready');
         const q = bondDepositQuote(bond.tranche, amount, readings, SLIPPAGE_BPS);
         if (!q || q.refusal || q.minShares === null) throw wrapperRefusal(q?.refusal?.code ?? 107);

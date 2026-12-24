@@ -1,6 +1,6 @@
 /**
  * Review F1: the market account (slab) is sized from the ACTIVE layout everywhere. v2.2 one-slot market =
- * 592 + 806 + 2661 = 4,059 B (the wrapper derives capacity from the exact length); v2.1 stays 3,675 B.
+ * 592 + 790 + 2725 = 4,107 B (engine 514e416d variant D; the wrapper derives capacity from the exact length); v2.1 stays 3,675 B. Live pre-migrate markets are still 4,059 B (variant B).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +18,7 @@ import { launchCreatePins } from "@/lib/launch-single-tx/shape";
 import { computeCreateMarketSolCost } from "@/components/create/CostEstimate";
 
 afterEach(() => __setDevnetV22ForTest(null));
-const V22_ONE = 592 + 806 + 2661;
+const V22_ONE = 592 + 790 + 2725;
 const pins = () => launchCreatePins({ wrapper: "W", matcher: "M", tokenProgram: "T" }).slab.space;
 
 describe("flag off: byte-identical to the SDK (v2.1)", () => {
@@ -45,16 +45,16 @@ describe("flag off: byte-identical to the SDK (v2.1)", () => {
 describe("flag on: v2.2 geometry", () => {
   it("a launch is ONE slot, 4,059 B; the cap is 4 slots = 12,042 B (final: percolator-prog#546)", () => {
     __setDevnetV22ForTest(true);
-    expect(V22_ONE).toBe(4059);
+    expect(V22_ONE).toBe(4107);
     expect(LAUNCH_ASSET_SLOTS).toBe(1);
-    expect(slabSizeFor({ p3: true })).toBe(4059);
-    expect(wizardSlabBytes(true)).toBe(4059);
-    expect(wizardSlabBytes(false)).toBe(4059);
-    expect(defaultSlabSize()).toBe(4059);
-    expect(slabSizeFor({})).toBe(4059);
-    expect(marketAccountLen(V22_MAX_PORTFOLIO_ASSETS)).toBe(592 + 806 + 4 * 2661);
-    expect(marketAccountLen(4)).toBe(12_042);
-    expect(slabSizeFor({ assetSlots: 4 })).toBe(12_042); // a resumed 4-slot market keeps its capacity
+    expect(slabSizeFor({ p3: true })).toBe(4107);
+    expect(wizardSlabBytes(true)).toBe(4107);
+    expect(wizardSlabBytes(false)).toBe(4107);
+    expect(defaultSlabSize()).toBe(4107);
+    expect(slabSizeFor({})).toBe(4107);
+    expect(marketAccountLen(V22_MAX_PORTFOLIO_ASSETS)).toBe(592 + 790 + 4 * 2725);
+    expect(marketAccountLen(4)).toBe(12_282);
+    expect(slabSizeFor({ assetSlots: 4 })).toBe(12_282); // a resumed 4-slot market keeps its capacity
   });
   it("InitMarket never asks for more than the program's cap of 4 (error 14 above it); slot lookup is the v2.2 stride", () => {
     __setDevnetV22ForTest(true);
@@ -64,7 +64,7 @@ describe("flag on: v2.2 geometry", () => {
     expect(args.maxPortfolioAssets).toBe(1);
     expect(args.maxPortfolioAssets).toBeLessThanOrEqual(V22_MAX_PORTFOLIO_ASSETS);
     expect(marketAssetSlotsFor({ p3: true })).toBe(1);
-    for (const [n, len] of [[1, 4_059], [2, 6_720], [3, 9_381], [4, 12_042]] as const) {
+    for (const [n, len] of [[1, 4_107], [2, 6_832], [3, 9_557], [4, 12_282]] as const) {
       expect(marketAccountLen(n)).toBe(len);
       expect(assetSlotsForSlabLen(len)).toBe(n);
     }
@@ -89,7 +89,7 @@ describe("flag on: v2.2 geometry", () => {
   });
   it("the keeper-cosign pin equals the wizard's slab", () => {
     __setDevnetV22ForTest(true);
-    expect(pins()).toBe(4059);
+    expect(pins()).toBe(4107);
     expect(pins()).toBe(slabSizeFor({ p3: true }));
   });
   it("CostEstimate rent follows the layout (flag on > flag off)", () => {

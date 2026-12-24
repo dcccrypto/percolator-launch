@@ -2,7 +2,7 @@
 
 **Pump.fun for Perps** — Launch perpetual futures markets for any Solana token in one click.
 
-Built on [Percolator](https://github.com/aeyakovenko/percolator) by Anatoly Yakovenko. Permissionless, coin-margined, fully on-chain.
+Built on [Percolator](https://github.com/aeyakovenko/percolator) by Anatoly Yakovenko. Permissionless and fully on-chain.
 
 [![Live on Devnet](https://img.shields.io/badge/Devnet-Live-14F195?style=flat&logo=solana)](https://percolatorlaunch.com)
 [![Tests](https://img.shields.io/badge/Tests-381%20passing-14F195?style=flat)]()
@@ -16,13 +16,13 @@ Percolator is a **permissionless perpetual futures protocol** on Solana. Anyone 
 
 **How it works in 30 seconds:**
 1. Pick any Solana token (if it has a DEX pool, it works)
-2. Set leverage (up to 20x) and trading fees
+2. Set the market's maximum leverage and trading fees (the v2.2 beta runs at a much lower cap; see below)
 3. Click deploy — market goes live on-chain in ~30 seconds
 4. Share the link — anyone with a wallet can trade long/short
 5. vAMM provides automatic initial liquidity
 6. Insurance fund collects fees and protects against bad debt
 
-**Coin-margined** — Traders deposit the same token they're trading. Trading a BONK perp? You deposit BONK as collateral. PnL is in BONK.
+**Collateral** — Each market has one deposit token, and PnL is paid in it. The v2.2 devnet beta uses Sim-USDC (a devnet test token, no value) and the mainnet beta is planned to be USDC-margined. Leverage on the beta is capped well below what the protocol allows, and the beta is invite-only with deposit caps.
 
 ---
 
@@ -133,7 +133,7 @@ cargo build-sbf
 
 **Key design decisions:**
 - **Slab architecture** — Each market is a single large Solana account ("slab") containing config, engine state, and all user accounts. No account fan-out.
-- **Coin-margined** — Collateral = the traded token. No USDC dependency.
+- **One collateral token per market** — set at market creation (USDC on the v2.2 beta).
 - **3-service backend** — API (read-only), Keeper (has keypair), Indexer (writes to DB). Clear separation of concerns.
 - **Variable slab sizes** — 3 tiers with different rent costs and capacity.
 
@@ -479,8 +479,12 @@ All backend services share a single `.env` file (root or per-package). Copy `.en
 | `SUPABASE_SERVICE_ROLE_KEY` | Yes | Service role key (server-side only) |
 | `NEXT_PUBLIC_API_URL` | No | Backend API base URL |
 | `NEXT_PUBLIC_WS_URL` | No | WebSocket URL for live prices |
-| `NEXT_PUBLIC_RPC_URL` | No | Solana RPC endpoint |
+| `NEXT_PUBLIC_RPC_URL` | No | Solana RPC endpoint (never with a key in it) |
 | `NEXT_PUBLIC_NETWORK` | No | `devnet` or `mainnet-beta` |
+| `APP_DEVNET_RPC_URLS` | No | Server-only, ordered, comma-separated devnet RPC URLs for `/api/rpc` and server routes. Unset = keyless (`api.devnet.solana.com`, then OnFinality public). See [DEVNET-V2.md](./DEVNET-V2.md#app-rpc-devnet) |
+| `APP_MAINNET_RPC_URLS` | No | Server-only, ordered mainnet RPC URLs (an app-only key, never the keeper's) |
+
+No RPC key ever goes in a `NEXT_PUBLIC_*` variable. The build removes such variables, and `scripts/check-bundle-rpc-keys.mjs` fails the build if a key ends up in the browser bundle.
 
 ---
 

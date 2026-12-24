@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanAnalytics as __Lean } from "@/components/lean/app/pages";
 
 /**
  * Phase 3 (trade-terminal rebuild): deep-analytics route.
@@ -180,7 +182,7 @@ function isValidPublicKey(address: string): boolean {
   }
 }
 
-export default function AnalyticsPage({ params }: { params: Promise<{ slab: string }> }) {
+function AnalyticsPage({ params }: { params: Promise<{ slab: string }> }) {
   const { slab } = use(params);
   if (!isValidPublicKey(slab)) {
     return (
@@ -196,4 +198,10 @@ export default function AnalyticsPage({ params }: { params: Promise<{ slab: stri
       </UsdToggleProvider>
     </SlabProvider>
   );
+}
+
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <AnalyticsPage {...props} />;
 }

@@ -130,7 +130,10 @@ function VaultDepositRailInner({ slab, vault, onTxSuccess, onPositionResolved }:
   // UX WP-5 (§3.6): "valuation-stale" is not a block either — the deposit tx self-repairs 85
   // (vault-LP crank bundled by sendTx). Only "covering a loss" pauses deposits.
   const depositBlock = earnDepositPause(rawDepositBlock);
-  const depositBlockedReason = depositBlock === 'senior-impaired' ? COPY.depositsPausedImpaired : null;
+  const depositBlockedReason =
+    depositBlock === 'senior-impaired' ? COPY.depositsPausedImpaired
+    : depositBlock === 'fees-unrealised' ? COPY.depositsPausedFeesUnrealised
+    : null;
 
   // Devnet v2.2 (flag-gated): the bond card and the rescue action read what the rail already has.
   const v22Ctx: EarnV22Context | null =

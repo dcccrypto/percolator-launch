@@ -30,8 +30,8 @@ export function staleAgeLabel(secs: number): string {
 
 export const PRICE_STALLED = {
   title: "No recent price",
-  body: (secs: number) => `This market has had no new price for ${staleAgeLabel(secs)}. Trading reopens when its price updates. Nothing was sent.`,
-  ticketBody: (secs: number) => `This market has had no new price for ${staleAgeLabel(secs)}. Trading reopens when its price updates.`,
+  body: (secs: number) => `This market has had no new price for ${staleAgeLabel(secs)}. Trading reopens when its price updates, or the market may be settled instead if it stays stalled, and then it does not reopen. Nothing was sent.`,
+  ticketBody: (secs: number) => `This market has had no new price for ${staleAgeLabel(secs)}. Trading reopens when its price updates, or the market may be settled instead if it stays stalled, and then it does not reopen.`,
   button: "No recent price",
 } as const;
 
@@ -60,8 +60,19 @@ export function derivePriceState(behind: boolean, priceAgeSecs: number | null | 
 }
 
 /** The catching-up line, shared by the header status and the ticket so the two never differ. */
+/** RC8.3: the price could not be read (no age to show, engine not behind). Says so; never "no need to refresh". */
+export const PRICE_UNKNOWN = {
+  title: "Price unavailable",
+  body: "We can't read this market's price right now, so new positions are on hold. This page keeps checking by itself and opens up as soon as a price arrives; if nothing ever updates this market's price, it stays on hold. Nothing was sent.",
+  button: "Price unavailable",
+} as const;
+
 export const PRICE_CATCHING_UP = {
   title: "Catching up",
-  body: "The market is catching up with the latest prices. New positions wait until it has.",
+  // ux-1209 F9: what is happening and that nothing is needed from the user. No duration (market-health-p0-honesty: no
+  // time promise for locks) and not "closing works": the close form waits for the same catch-up (close-catching-up).
+  // Council ux1209-4038 r1 #10: no cause named (it also covers the loss-stale lock while the price is fresh).
+  // r2 I (upstream): the unlock needs the market's crank to run, so no "by themselves"; only that no refresh is needed.
+  body: "This market is catching up with the latest prices. New positions unlock once it has.",
   button: "Waiting for prices\u2026",
 } as const;

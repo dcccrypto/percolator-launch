@@ -1,0 +1,40 @@
+     × B5: a vault deposit carries a share-price floor from the vault's current state (expected shares - 1%), never 1; a vault with shares but no value is refused 3ms
+     × minSharesForStake = shares the pool's CURRENT state mints less 1%; the stake instruction carries it (not 0 / not unbounded) 26ms
+     × a pool that cannot price a stake (wiped out) refuses it instead of sending it unbounded 8ms
+     × readStakeView lists every receipt (richest first), 'your stake' is their sum 3ms
+     × a request-unstake names one receipt: that receipt is the one in the instruction (not the richest) 3ms
+     × the panel shows each receipt with its own actions; the action carries that receipt 13ms
+     × N4: closing the position clears the stalled-open guard, so a later open back at the same size is not refused 2ms
+     × riskCfgs drops a listed account owned by another program and returns the real owner for the rest (cache seed) 2ms
+     × planRcTrade and planRcExit refuse a cfg that the RiskController program does not own 3ms
+     × opensPosition: flat, same side, flip open; a partial or full reduction does not 0ms
+     × N7: a reduction gets no quote (no limit) and is not blocked 1ms
+     × N2: an order that opens with no preview input, or with a refusing preview, is blocked with a plain line (never sent without a limit) 0ms
+     × N3: an unknown wallet position blocks Buy / Sell instead of classing a reduction as an open 0ms
+     × the panel: limits read failed / wallet position unknown = Buy and Sell off with the line; Close stays available 10ms
+     × with users near the kink the limit is set from the stressed price, wider than plain price + tolerance, and still tighter than nothing 0ms
+     × N5: a dusted record address ends in a plain line and the stored session is dropped, so the next launch starts over with new keys 3ms
+     × N6: a failed mint read is 'not loaded yet' and is retried; the add-ons come on once it succeeds; a real 9-decimals mint stays an error 1ms
+⎯⎯⎯⎯⎯⎯ Failed Tests 17 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  __tests__/engine/flows.test.ts > openFlow / closeFlow > N4: closing the position clears the stalled-open guard, so a later open back at the same size is not refused
+Error: your last open on M landed (sig1) but the position does not show it yet; wait a moment and refresh before opening again
+ FAIL  __tests__/engine/lean-adapter.test.ts > LeanAdapter (fixture-backed) > B5: a vault deposit carries a share-price floor from the vault's current state (expected shares - 1%), never 1; a vault with shares but no value is refused
+TypeError: adapter.vaultMinSharesOut is not a function
+ FAIL  __tests__/engine/addons/r2b-followup.test.tsx > N1: the panel's own cfg path checks owner == RiskController program > riskCfgs drops a listed account owned by another program and returns the real owner for the rest (cache seed)
+TypeError: riskCfgs is not a function
+ FAIL  __tests__/engine/addons/r2b-followup.test.tsx > N1: the panel's own cfg path checks owner == RiskController program > planRcTrade and planRcExit refuse a cfg that the RiskController program does not own
+AssertionError: expected [Function] to throw error matching /not owned by the RiskController progr…/ but got 'this market\'s receivers are not set …'
+ FAIL  __tests__/engine/addons/r2b-followup.test.tsx > N2 / N3 / N7: Buy / Sell and the limit > opensPosition: flat, same side, flip open; a partial or full reduction does not
+TypeError: opensPosition is not a function
+ FAIL  __tests__/engine/addons/r2b-followup.test.tsx > N2 / N3 / N7: Buy / Sell and the limit > N7: a reduction gets no quote (no limit) and is not blocked
+TypeError: tradeGate is not a function
+ FAIL  __tests__/engine/addons/r2b-followup.test.tsx > N2 / N3 / N7: Buy / Sell and the limit > N2: an order that opens with no preview input, or with a refusing preview, is blocked with a plain line (never sent without a limit)
+TypeError: tradeGate is not a function
+ FAIL  __tests__/engine/addons/r2b-followup.test.tsx > N2 / N3 / N7: Buy / Sell and the limit > N3: an unknown wallet position blocks Buy / Sell instead of classing a reduction as an open
+TypeError: tradeGate is not a function
+ FAIL  __tests__/engine/addons/r2b-followup.test.tsx > N2 / N3 / N7: Buy / Sell and the limit > the panel: limits read failed / wallet position unknown = Buy and Sell off with the line; Close stays available
+Error: expect(element).toBeDisabled()
+ FAIL  __tests__/engine/addons/r2b-followup.test.tsx > N8: the limit leaves room for a smaller program-side capacity near the kink > with users near the kink the limit is set from the stressed price, wider than plain price + tolerance, and still tighter than nothing
+AssertionError: expected 101484800 to be greater than 101484800
+ FAIL  __tests__/engine/addons/r2b-followup.test.tsx > N4 / N5 / N6 are covered in flows.test.ts and below > N5: a dusted record address ends in a plain line and the stored session is dropped, so the next launch starts over with new keys
+AssertionError: expected [ { inputs: { …(11) }, …(6) } ] to have a length of +0 but got 1

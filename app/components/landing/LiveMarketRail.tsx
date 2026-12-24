@@ -11,6 +11,7 @@ import { rowVolumeUsd, qToUsd } from "@/lib/q-usd";
 import { subscribeSlab, getSnapshot } from "@/lib/priceStore/priceStore";
 import { usePriceFlash } from "@/hooks/usePriceFlash";
 import { useAllMarketStats, type MarketWithStats } from "@/hooks/useAllMarketStats";
+import { MarketListStaleNote } from "@/components/layout/MarketListStaleNote";
 import { isListedMarketRow } from "@/lib/listed-markets";
 import {
   SegmentedControl,
@@ -229,6 +230,7 @@ export function LiveMarketRail() {
           <SegmentedControl value={count} onChange={setCount} options={COUNT_OPTIONS} ariaLabel="Rows to show" />
         </RailControl>
       </div>
+      <div className="px-4 empty:hidden"><MarketListStaleNote /></div>
       <RailHeader />
       {rows.map((m, i) => {
         const slab = m.slab_address as string;

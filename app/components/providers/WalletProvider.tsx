@@ -89,7 +89,7 @@ export const WalletProvider: FC<{ children: ReactNode }> = ({ children }) => {
           <AutoFundProvider>
             {children}
             {/* PERC-808: Global devnet faucet modal — shown on any page when wallet
-                has < 0.05 SOL or < 1,000 USDC. Decoupled from SlabProvider. */}
+                has less SOL than a first trade needs (lib/first-trade-sol.ts) or < 1,000 USDC. Decoupled from SlabProvider. */}
             <DevnetFaucetModal />
           </AutoFundProvider>
         </PrivyBridgeHost>

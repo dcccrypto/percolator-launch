@@ -1,0 +1,234 @@
+/**
+ * Cold-start snapshot of the Lean app's first reads (ux-speed-1223).
+ *
+ * A cold page makes ~6 JSON-RPC calls one after the other (genesis hash -> mint -> slot -> three program scans -> two account batches), each a round trip
+ * through /api/rpc: 3-4 s before the first market row. The SERVER runs the same reads once (`buildSnapshot`, cached by the CDN for a few seconds, shared by
+ * every visitor) and records every JSON-RPC answer under the key `method:params`. The page asks for that one file from an inline <head> script, in parallel
+ * with the JS, and `replayFetch` answers the page's first reads from it: the same code runs on the same bytes, only the round trips are gone.
+ *
+ * What it must never do: serve a read that something is about to SIGN on. Three switches end the replay for good (until a reload):
+ *   1. the first pointer / key / touch event of the page (every wallet action starts with one; programmatic sends do not exist),
+ *   2. `invalidateReads()` (every send, manual refresh and action calls it, see poll.ts),
+ *   3. age: a snapshot is used for at most MAX_AGE_MS after the page received it.
+ * Anything the snapshot does not hold (wallet-specific reads, other params) goes to the network as before.
+ *
+ * VISITORS (no wallet connected): nothing can be signed, so the page's repeated reads keep coming from this file too (`setVisitorReads`), asked for again when the copy
+ * it has is older than ROLL_MS. An idle visitor costs one cached file per poll instead of 15 to 40 RPC calls a minute. It ends the moment a wallet is connected.
+ */
+
+/** the file the page asks for */
+export const SNAPSHOT_PATH = "/api/lean/snapshot";
+/** pages that read more than the market list have a file of their own, which also holds the market list */
+export const SNAPSHOT_PAGES = ["create", "earn"] as const;
+export type SnapshotPage = (typeof SNAPSHOT_PAGES)[number];
+export const snapshotPage = (pathname: string): SnapshotPage | null => SNAPSHOT_PAGES.find((p) => `${pathname}/`.startsWith(`/${p}/`)) ?? null;
+export const snapshotUrl = (pathname: string): string => { const p = snapshotPage(pathname); return p ? `${SNAPSHOT_PATH}?page=${p}` : SNAPSHOT_PATH; };
+/** the page's first reads happen within a few seconds of load; after this the snapshot is not used any more */
+export const MAX_AGE_MS = 10_000;
+/** only plain reads whose answer is the same JSON for everyone are recorded */
+export const RECORDED_METHODS: ReadonlySet<string> = new Set(["getAccountInfo", "getMultipleAccounts", "getProgramAccounts", "getSlot", "getGenesisHash", "getMinimumBalanceForRentExemption"]);
+/** a hard cap on what one snapshot may hold (a runaway builder must not make a multi-MB file) */
+export const MAX_SNAPSHOT_BYTES = 4_000_000;
+
+export interface Snapshot {
+  v: 1;
+  /** server time the reads were made (ms) */
+  at: number;
+  /** `method:params` -> the JSON-RPC `result` of that call */
+  entries: Record<string, unknown>;
+  /** the RPC refused some of the page's own reads: the page asks for those itself, and a complete file is better while it is fresh enough */
+  partial?: true;
+}
+
+const sortKeys = (v: unknown): unknown => {
+  if (Array.isArray(v)) return v.map(sortKeys);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => [k, sortKeys(x)]));
+  return v;
+};
+/** the same call gives the same key on the server and in the page: method + params with object keys sorted */
+export const rpcKey = (method: string, params: unknown): string => `${method}:${JSON.stringify(sortKeys(params ?? []))}`;
+
+type RpcItem = { jsonrpc?: string; id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: unknown };
+const parseBody = (init?: RequestInit): unknown => { if (typeof init?.body !== "string") return undefined; try { return JSON.parse(init.body); } catch { return undefined; } };
+
+/** Wrap a fetch so every successful recorded-method answer is stored in `into` (server side: the builder's connection). The answer is passed on unchanged. */
+export function recordingFetch(inner: typeof fetch, into: Record<string, unknown>): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const res = await inner(input, init);
+    const body = parseBody(init);
+    if (body === undefined || !res.ok) return res;
+    try {
+      const reqs = (Array.isArray(body) ? body : [body]) as RpcItem[];
+      const json = (await res.clone().json()) as RpcItem | RpcItem[];
+      const outs = Array.isArray(json) ? json : [json];
+      for (const q of reqs) {
+        if (typeof q.method !== "string" || !RECORDED_METHODS.has(q.method)) continue;
+        const o = outs.find((x) => x && x.id === q.id);
+        if (o && o.error === undefined && o.result !== undefined) into[rpcKey(q.method, q.params)] = o.result;
+      }
+    } catch { /* an answer that is not JSON-RPC is not recorded */ }
+    return res;
+  }) as typeof fetch;
+}
+
+/**
+ * The page side: answers a JSON-RPC call from the snapshot while `usable()` says so, else (and for every call it does not hold) calls `inner`.
+ * A batch is served only when EVERY item is held; otherwise the whole batch goes on unchanged (never a partial answer to merge).
+ */
+export function replayFetch(inner: typeof fetch, snapshot: () => Snapshot | null | Promise<Snapshot | null>, usable: () => boolean, onHit?: (n: number) => void): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const snap = await snapshot();
+    const body = snap && usable() ? parseBody(init) : undefined;
+    if (snap && body !== undefined) {
+      const reqs = (Array.isArray(body) ? body : [body]) as RpcItem[];
+      const outs: RpcItem[] = [];
+      for (const q of reqs) {
+        const hit = q && typeof q.method === "string" && RECORDED_METHODS.has(q.method) ? snap.entries[rpcKey(q.method, q.params)] : undefined;
+        if (hit === undefined) break;
+        outs.push({ jsonrpc: "2.0", id: q.id, result: hit });
+      }
+      if (outs.length === reqs.length && reqs.length > 0) {
+        onHit?.(outs.length);
+        return new Response(JSON.stringify(Array.isArray(body) ? outs : outs[0]), { status: 200, headers: { "content-type": "application/json", "x-lean-snapshot": "1" } });
+      }
+    }
+    return inner(input, init);
+  }) as typeof fetch;
+}
+
+/** a snapshot answer shape check: anything else is dropped, never replayed */
+export function parseSnapshot(j: unknown): Snapshot | null {
+  const s = j as Partial<Snapshot> | null;
+  if (!s || s.v !== 1 || typeof s.at !== "number" || !s.entries || typeof s.entries !== "object" || Array.isArray(s.entries)) return null;
+  return s as Snapshot;
+}
+
+// ------------------------------------------------------------------------------------------------ page state
+interface BootGlobal { snap?: Promise<unknown>; manifest?: Promise<unknown> }
+const BOOT = "__LEAN_BOOT__";
+const boot = (): BootGlobal | undefined => (typeof window === "undefined" ? undefined : (window as unknown as Record<string, BootGlobal | undefined>)[BOOT]);
+
+let current: Snapshot | null = null;
+let receivedAt = 0;
+let disarmed = false;
+let armedFor: object | null = null;
+let hits = 0;
+/** the file is still on its way (the <head> script started it): a first read waits for it, at most WAIT_MS, instead of starting the slow chain */
+let pending: Promise<void> | null = null;
+export const WAIT_MS = 2_000;
+
+/** the replay ends for the rest of this page load (an action started, or a read was refreshed on purpose) */
+export function disarmSnapshot(refresh = false): void {
+  const had = !disarmed && hits > 0;
+  disarmed = true; current = null;
+  // data the page already holds came from the file (up to ~MAX_AGE + the CDN's age old): one live refresh of what is on screen, so a gesture or the
+  // timeout never leaves it waiting for the next poll (10-60 s). Not on an epoch end: that is a send or refresh, which refreshes its own reads.
+  if (refresh && had) { try { onEnd?.(); } catch { /* a refresh hook must never break a click */ } }
+}
+let onEnd: (() => void) | null = null;
+/** the page's "refresh everything on screen" (SWR mutate); set once by the shared connection */
+export function setReplayEndHandler(fn: (() => void) | null): void { onEnd = fn; }
+export const snapshotHits = (): number => hits;
+/** also capped by the server time of the reads: a late-loading page does not extend the file's life past MAX_TOTAL_AGE_MS */
+export const MAX_TOTAL_AGE_MS = 40_000;
+export const snapshotUsable = (now: number = Date.now()): boolean => !disarmed && !!current && now - receivedAt < MAX_AGE_MS && now - current.at < MAX_TOTAL_AGE_MS;
+
+// ------------------------------------------------------------------------------------------------ visitors (no wallet)
+/** reads made within this time of the last file use that file */
+export const ROLL_MS = 15_000;
+/** a read waits this long for the file, then asks the network */
+const ROLL_WAIT_MS = 4_000;
+/** after a failed request for the file the page uses the network for this long */
+const ROLL_RETRY_MS = 30_000;
+let visitor = false;
+let rollEpoch: () => number = () => 0;
+let roll: { snap: Snapshot; got: number; url: string; epoch: number } | null = null;
+let rollBusy: { url: string; p: Promise<Snapshot | null> } | null = null;
+let rollFailedAt = -Infinity;
+
+/** no wallet is connected (true) or one is (false). Returns true when this call ended the visitor mode: the caller then drops its shared reads, so nothing older than the connection is left. */
+export function setVisitorReads(on: boolean): boolean {
+  const ended = visitor && !on;
+  visitor = on;
+  if (!on) roll = null;
+  return ended;
+}
+
+/** how old the reads in a file are, by the servers' clocks (Date + Age): a wrong clock on this device neither hides old prices nor refuses every file */
+const fileAge = (r: Response, snap: Snapshot): number => { const date = Date.parse(r.headers.get("date") ?? ""); return Number.isFinite(date) ? date + Number(r.headers.get("age") ?? 0) * 1_000 - snap.at : 0; };
+
+async function visitorSnapshot(): Promise<Snapshot | null> {
+  if (!visitor || typeof window === "undefined") return null;
+  const url = snapshotUrl(window.location.pathname), now = Date.now();
+  if (roll && roll.url === url && roll.epoch === rollEpoch() && now - roll.got < ROLL_MS) return roll.snap;
+  if (now - rollFailedAt < ROLL_RETRY_MS) return null;
+  if (rollBusy?.url !== url) {
+    const p = (async () => {
+      const epoch = rollEpoch();
+      try {
+        const r = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+        const snap = r.ok ? parseSnapshot(await r.json()) : null;
+        if (!snap || fileAge(r, snap) >= MAX_TOTAL_AGE_MS) { rollFailedAt = Date.now(); return null; }
+        if (visitor) roll = { snap, got: Date.now(), url, epoch };
+        return snap;
+      } catch { rollFailedAt = Date.now(); return null; } finally { rollBusy = null; }
+    })();
+    rollBusy = { url, p };
+  }
+  return Promise.race([rollBusy!.p, new Promise<null>((r) => setTimeout(() => r(null), ROLL_WAIT_MS))]);
+}
+
+/** test seam */
+export function __resetSnapshotForTest(): void { visitor = false; roll = null; rollBusy = null; rollFailedAt = -Infinity; current = null; receivedAt = 0; disarmed = false; armedFor = null; hits = 0; pending = null; checkers.length = 0; }
+export function __setSnapshotForTest(s: Snapshot | null, at: number): void { current = s; receivedAt = at; disarmed = false; }
+
+/**
+ * Browser: start listening for the first user gesture (disarms the replay) and pick up the file the <head> script began fetching. Idempotent per page.
+ * `epoch` reads poll.ts's counter: any `invalidateReads()` after arming ends the replay.
+ */
+export function armSnapshot(epoch: () => number): void {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function" || armedFor === window) return; // no real window (a test stub): never armed
+  armedFor = window; rollEpoch = epoch;
+  const e0 = epoch();
+  const check = () => { if (epoch() !== e0) disarmSnapshot(); };
+  const events = ["pointerdown", "pointerup", "click", "focusin", "keydown", "touchstart", "wheel"] as const;
+  const off = () => { disarmSnapshot(true); for (const ev of events) window.removeEventListener(ev, off, true); };
+  for (const ev of events) window.addEventListener(ev, off, { capture: true, passive: true });
+  // the epoch is checked on every use as well (usable below), so a send that began with no gesture still ends it
+  checkers.push(check);
+  const p = boot()?.snap;
+  if (p) pending = p.then((j) => { const s = parseSnapshot(j); if (s && !disarmed) { current = s; receivedAt = Date.now(); setTimeout(() => { if (current === s) disarmSnapshot(true); }, MAX_AGE_MS + 50); } }).catch(() => {}).finally(() => { pending = null; });
+}
+const checkers: (() => void)[] = [];
+
+/** the fetch for the page's shared Connection: replay in front of `inner` (the batching transport) */
+export function pageSnapshotFetch(inner: typeof fetch): typeof fetch {
+  const cold = async (): Promise<Snapshot | null> => {
+    if (!current && pending && !disarmed) await Promise.race([pending, new Promise<void>((r) => setTimeout(r, WAIT_MS))]);
+    return current;
+  };
+  const first = replayFetch(inner, cold, () => { for (const c of checkers) c(); return snapshotUsable(); }, (n) => { hits += n; });
+  // `visitor` is asked again after the file arrived: a wallet connected in between gets a live answer
+  const rolling = replayFetch(inner, visitorSnapshot, () => visitor);
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    for (const c of checkers) c();
+    if (visitor) await cold(); // the head script's file first; which of the two answers is decided once it is here (or late)
+    return visitor && !pending && !snapshotUsable() ? rolling(input, init) : first(input, init);
+  }) as typeof fetch;
+}
+
+/** the manifest the <head> script began fetching (consumed once); null = none, fetch it as usual */
+export async function takeBootManifest(): Promise<unknown | null> {
+  const p = boot()?.manifest; if (!p) return null;
+  const b = boot()!; b.manifest = undefined; // once: a retry after a failed load must fetch again
+  try { return (await p) ?? null; } catch { return null; }
+}
+
+/** a JS string literal that is also safe inside an inline <script> (no "</script>", no "<!--") */
+const js = (v: string): string => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+
+/** the inline <head> script: starts both fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies. */
+export function bootScript(manifestUrl: string | undefined): string {
+  const m = manifestUrl ? `,manifest:fetch(${js(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
+  return `try{window.${BOOT}={snap:fetch(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:"")).then(function(r){return r.ok?r.json():null}).catch(function(){return null})${m}}}catch(e){}`;
+}

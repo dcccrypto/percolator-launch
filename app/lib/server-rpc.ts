@@ -1,6 +1,7 @@
 import { Connection, Transaction, type Commitment, type Signer } from "@solana/web3.js";
 import { getNetwork, getRpcEndpoint } from "./config";
-import { buildUpstreams, redactJson, sharedUpstreamPool, UpstreamRateLimitedError, type RpcNetwork, type UpstreamSpec } from "./rpc-upstreams";
+import { appRpcOverride } from "./app-rpc-url";
+import { appUpstreams, PUBLIC_DEVNET_WS, redactJson, sharedUpstreamPool, UpstreamRateLimitedError, type RpcNetwork, type UpstreamSpec } from "./rpc-upstreams";
 
 /** The JSON-RPC code and calm text for "every upstream is rate-limiting us" (matched by lib/limits/user-message.ts as network-busy). */
 export const RATE_LIMITED_RPC_ERROR = Object.freeze({ code: -32429, message: "Too many requests: the RPC is rate limited. Try again shortly." });
@@ -22,15 +23,13 @@ export function rateLimitedResponse(body: unknown): Response {
  * (faucet) and "Keeper co-sign failed (500): Failed to build co-sign tx"
  * (market-create step 2).
  *
- * The working devnet endpoint is `DEVNET_RPC_URL` — the SAME full-URL override
- * the `/api/rpc` proxy uses (route.ts). It is Origin-restricted: it returns 401
- * "Unauthorized" without the `Origin: <RPC_UPSTREAM_ORIGIN>` header
- * (default `https://trade.padre.gg`). A raw `new Connection(url)` never sends
- * that header. This helper adds it — harmless for public/unrestricted endpoints —
- * and prefers the full-URL override, mirroring `/api/rpc` exactly, then falls
- * back to `getRpcEndpoint()` / public devnet.
+ * The upstreams are the same ordered list `/api/rpc` uses (lib/rpc-upstreams.ts appUpstreams): on devnet
+ * APP_DEVNET_RPC_URLS, else the keyless api.devnet.solana.com → OnFinality public (v22dev 10a); on mainnet
+ * APP_MAINNET_RPC_URLS, else APP_MAINNET_RPC_URL / MAINNET_RPC_URL, then `getRpcEndpoint()`.
+ * v22dev item 17: no Origin header is sent (the devnet proxy used to impersonate
+ * `https://trade.padre.gg` to pass a third party's origin gate).
  *
- * SERVER-ONLY: reads `process.env.DEVNET_RPC_URL` / `RPC_UPSTREAM_ORIGIN`, which
+ * SERVER-ONLY: reads the server-only RPC env (APP_*_RPC_URL / *_RPC_URL), which
  * are undefined in the browser. Client code must keep using the `/api/rpc` proxy.
  */
 /**
@@ -57,28 +56,24 @@ export function makeRotatingFetch(upstreams: readonly UpstreamSpec[], cluster: R
 
 export function getServerConnection(
   commitment: Commitment = "confirmed",
-  opts: { disableRetryOnRateLimit?: boolean } = {},
+  opts: { disableRetryOnRateLimit?: boolean; /** wraps the transport (the snapshot builder records the answers); default: none */ wrapFetch?: (f: typeof fetch) => typeof fetch } = {},
 ): Connection {
-  const net = getNetwork();
-  const override = (
-    net === "mainnet" ? process.env.MAINNET_RPC_URL : process.env.DEVNET_RPC_URL
-  )?.trim();
-  const url = override && /^https?:\/\//.test(override) ? override : getRpcEndpoint();
-  const origin =
-    (process.env.RPC_UPSTREAM_ORIGIN ?? "").trim() ||
-    (net === "devnet" ? "https://trade.padre.gg" : "");
-  // Ordered fallback (lib/rpc-upstreams.ts): when the primary is dead (quota, 429, 5xx, network) the next upstream answers. Only when a
-  // fallback is configured (devnet: the public RPC unless DEVNET_RPC_FALLBACK_URLS says otherwise); otherwise the plain Connection.
-  const cluster = net === "mainnet" ? "mainnet" : "devnet";
-  const upstreams = buildUpstreams(cluster, { url, headers: { "Content-Type": "application/json", ...(origin ? { Origin: origin } : {}) } });
+  const cluster: RpcNetwork = getNetwork() === "mainnet" ? "mainnet" : "devnet";
+  // Ordered failover (lib/rpc-upstreams.ts appUpstreams): devnet = APP_DEVNET_RPC_URLS, else the keyless list (api.devnet.solana.com →
+  // api.devnet.solana.com), public last; mainnet unchanged unless APP_MAINNET_RPC_URLS is set. When the first upstream is dead (quota,
+  // 429, 5xx, network) the next answers. With a single upstream, the plain Connection.
+  const upstreams = appUpstreams(cluster, () => appRpcOverride("mainnet") ?? getRpcEndpoint());
+  const url = upstreams[0]!.url;
   const rotating = upstreams.length > 1 ? makeRotatingFetch(upstreams, cluster) : undefined;
   return new Connection(url, {
     commitment,
-    ...(rotating ? { fetch: rotating } : {}),
+    // web3.js derives the subscription socket from the URL; for a built-in keyless endpoint whose WS path differs (OnFinality) that guess is wrong (its WS
+    // path differs), so server-side subscriptions (confirmTransaction) use the keyless public devnet WS instead.
+    ...(upstreams[0]!.builtin ? { wsEndpoint: PUBLIC_DEVNET_WS } : {}),
+    ...(opts.wrapFetch ? { fetch: opts.wrapFetch(rotating ?? ((...a: Parameters<typeof fetch>) => fetch(...a))) } : rotating ? { fetch: rotating } : {}),
     // Opt-in per call (default unchanged): web3.js otherwise retries HTTP 429 with backoff, which a
     // latency-sensitive probe must not do.
     ...(opts.disableRetryOnRateLimit ? { disableRetryOnRateLimit: true } : {}),
-    ...(origin ? { httpHeaders: { Origin: origin } } : {}),
   });
 }
 

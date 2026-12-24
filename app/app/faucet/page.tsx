@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanFaucet as __Lean } from "@/components/lean/app/pages";
 
 /**
  * Playground Faucet Page — /faucet
@@ -303,4 +305,8 @@ const FaucetPage: FC = () => {
   );
 };
 
-export default FaucetPage;
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <FaucetPage {...props} />;
+}

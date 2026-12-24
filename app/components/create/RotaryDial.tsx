@@ -287,7 +287,7 @@ export const RotaryDial: FC<RotaryDialProps> = ({
   const fillPct = max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 0;
 
   const commitDraft = () => {
-    if (draft !== null) {
+    if (draft !== null && draft !== String(value)) { // left as it was: a value set elsewhere is not snapped to this dial's steps
       const v = parseDialInput(draft, { min, max, step });
       if (v !== null) commit(v);
     }

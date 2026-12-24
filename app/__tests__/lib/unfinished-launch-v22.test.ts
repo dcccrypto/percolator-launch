@@ -26,8 +26,9 @@ function v22Offsets(d: Uint8Array) {
   const geo = marketGeometry(d);
   const g = geo.groupOff;
   const buckets: number[] = [];
-  for (let i = 0; i < geo.slotCount; i++) buckets.push(geo.engineOff(i) + LAYOUT_V22.engineSlot.backingLong, geo.engineOff(i) + LAYOUT_V22.engineSlot.backingShort);
-  return { cTot: g + LAYOUT_V22.group.cTot, portfolios: g + LAYOUT_V22.group.materializedPortfolioCount, buckets };
+  const L = geo.layout;
+  for (let i = 0; i < geo.slotCount; i++) buckets.push(geo.engineOff(i) + L.engineSlot.backingLong, geo.engineOff(i) + L.engineSlot.backingShort);
+  return { cTot: g + L.group.cTot, portfolios: g + L.group.materializedPortfolioCount, buckets };
 }
 
 /** The captured market with c_tot, the portfolio count and every backing bucket zeroed: a launch stopped before its LP step. */

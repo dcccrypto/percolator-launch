@@ -15,6 +15,8 @@ export interface ChartTheme {
   neutralLine: string;
   /** Entry price overlay line — cyan family, per-theme so it stays legible. */
   entryLine: string;
+  /** The live (unsmoothed) DEX price line drawn next to the smoothed Mark. */
+  liveLine: string;
 }
 
 export const DARK_THEME: ChartTheme = {
@@ -45,6 +47,7 @@ export const DARK_THEME: ChartTheme = {
   volDownColor: "rgba(255,59,92,0.6)",
   neutralLine: "rgba(255,255,255,0.6)",
   entryLine: "#22d3ee",
+  liveLine: "#c084fc",
 };
 
 export const LIGHT_THEME: ChartTheme = {
@@ -60,6 +63,7 @@ export const LIGHT_THEME: ChartTheme = {
   volDownColor: "rgba(220,38,38,0.5)",
   neutralLine: "rgba(13,14,21,0.55)",
   entryLine: "#0F766E",
+  liveLine: "#7C3AED",
 };
 
 function getThemeFromDOM(): "dark" | "light" {

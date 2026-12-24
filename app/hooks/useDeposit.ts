@@ -1,5 +1,6 @@
 "use client";
 
+import { assertOpensAllowed } from "@/lib/maintenance";
 import { errorText } from "@/lib/error-text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Keypair, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
@@ -67,6 +68,7 @@ export function useDeposit(slabAddress: string) {
       setLoading(true);
       setError(null);
       try {
+        assertOpensAllowed(); // v22dev item 15: maintenance pauses opens/deposits only
         // Two errors, not one: the message resolver maps "Wallet not connected" to "Wallet locked", so the old
         // combined string told a connected user to unlock their wallet while the market was still loading.
         if (!wallet.publicKey) throw new Error("Wallet not connected");

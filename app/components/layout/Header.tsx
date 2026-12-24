@@ -1,5 +1,6 @@
 "use client";
 
+import { isBetaGateBlockedPath, isBetaGateEnabled } from "@/lib/v22/beta-gate-flag";
 import { FC, useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -20,8 +21,10 @@ const MAINNET_HIDDEN_PATHS = new Set([
 ]);
 
 function filterForNetwork(items: NavItem[], network: string): NavItem[] {
-  if (network !== "mainnet") return items;
-  return items.filter((item) => !MAINNET_HIDDEN_PATHS.has(item.href));
+  // v22dev item 14: a beta-gate deployment hides the create flows (InitMarket is admin-only on chain).
+  const gated = items.filter((item) => !isBetaGateBlockedPath(item.href, isBetaGateEnabled()));
+  if (network !== "mainnet") return gated;
+  return gated.filter((item) => !MAINNET_HIDDEN_PATHS.has(item.href));
 }
 
 /**

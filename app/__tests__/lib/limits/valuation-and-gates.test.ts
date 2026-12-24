@@ -8,6 +8,8 @@ import { describe, it, expect } from "vitest";
 import {
   earnDepositBlock,
   earnTrancheView,
+  exitFlipMaxShares,
+  exitFlipRefused,
   harvestableFeeAtoms,
   vaultLpCapQ,
   vaultLpExposureAllowed,
@@ -24,7 +26,7 @@ import {
   requestedFeePermitted,
   signedFeeForQuote,
 } from "@/lib/limits/fee-channel";
-import { earnViewFromLimits } from "@/lib/limits/earn";
+import { earnDepositPause, earnPanelPricing, earnViewFromLimits } from "@/lib/limits/earn";
 import { marketLimits, vaultBoundLp, OWNER_A, OWNER_LP } from "./fixtures";
 
 const epochs = { oracleEpoch: 900n, fundingEpoch: 900n, riskEpoch: 7n, assetSetEpoch: 1n };
@@ -106,6 +108,11 @@ describe("earnDepositBlock (tag 75 gate)", () => {
     expect(earnDepositBlock(earnTrancheView({ ...base, backingNavAtoms: 900n, lpValue: { kind: "stale" } }), 1_000n)).toBe("valuation-stale");
     expect(earnDepositBlock(earnTrancheView({ ...base, lpValue: { kind: "stale" } }), 1_000n)).toBeNull();
   });
+  it("prog#859 r3: raw claim above harvestable => fees-unrealised; claim == harvestable => open", () => {
+    expect(earnDepositBlock(earnTrancheView({ ...base, harvestableAtoms: 0n, feeClaimAtoms: 5n }), 1_000n)).toBe("fees-unrealised");
+    expect(earnDepositBlock(earnTrancheView({ ...base, harvestableAtoms: 5n, feeClaimAtoms: 5n }), 1_000n)).toBeNull();
+    expect(earnDepositBlock(earnTrancheView({ ...base, harvestableAtoms: 0n, feeClaimAtoms: null }), 1_000n)).toBeNull();
+  });
   it("genesis with fees pending => harvest-pending (P3-L1)", () => {
     expect(earnDepositBlock(earnTrancheView({ ...base, harvestableAtoms: 5n }), 0n)).toBe("harvest-pending");
     expect(earnDepositBlock(earnTrancheView({ ...base, harvestableAtoms: 0n }), 0n)).toBeNull();
@@ -121,6 +128,48 @@ describe("earnViewFromLimits (fixture market, certified vault LP + real fee leg)
     expect(v.seniorClaimEff).toBe(1_002_000_000n);
     expect(v.vaultValue).toBe(1_122_000_000n);
     expect(v.junior).toBe(120_000_000n);
+  });
+  it("prog#859 r3: a fee claim the insurance surplus cannot pay in yet pauses deposits (fees-unrealised)", () => {
+    const L = marketLimits();
+    // claim 2e6 (3e6 accrued - 1e6 withdrawn), surplus 0.5e6 => H 0.5e6, 1.5e6 unrealised
+    const dry = { ...L, engine: { ...L.engine!, insuranceAtoms: 500_000n } };
+    const v = earnViewFromLimits(dry, 1_000_000_000n, 0n)!;
+    expect(v.harvestable).toBe(500_000n);
+    expect(v.unrealisedFees).toBe(1_500_000n);
+    expect(earnDepositBlock(v, 1_000n)).toBe("fees-unrealised");
+    expect(earnDepositPause(earnDepositBlock(v, 1_000n))).toBe("fees-unrealised");
+    // fully payable claim: no pause (the bundled 78 clears it)
+    const ok = earnViewFromLimits(L, 1_000_000_000n, 0n)!;
+    expect(ok.unrealisedFees).toBe(0n);
+    expect(earnDepositBlock(ok, 1_000n)).toBeNull();
+  });
+});
+
+describe("prog#859 r4: a bound exit that leaves under 1M real shares waits while fees are unpaid", () => {
+  const D = 1_000n;
+  const M = 1_000_000n;
+  it("exitFlipRefused mirrors vault_lp_v18::exit_flips_to_no_real_seniors (same edges as the program's unit test)", () => {
+    expect(exitFlipRefused(D + 1_100_000n, 600_000n)).toBe(true); // 1.1M -> 500k, holders left
+    expect(exitFlipRefused(D + M, 1n)).toBe(true); // dust exit at exactly 1M
+    expect(exitFlipRefused(D + 1_100_000n, 100_000n)).toBe(false); // down to exactly 1M
+    expect(exitFlipRefused(D + 1_100_000n, 1_100_000n)).toBe(false); // last holder leaves
+    expect(exitFlipRefused(D + M - 1n, 1n)).toBe(false); // already below 1M
+    expect(exitFlipRefused(D, 0n)).toBe(false);
+    expect(exitFlipRefused(D + M, 10n ** 30n)).toBe(false); // over-ask: nobody left
+  });
+  it("exitFlipMaxShares: what can exit now (all of it for the last holder)", () => {
+    expect(exitFlipMaxShares(D + 1_100_000n, 600_000n)).toBe(100_000n);
+    expect(exitFlipMaxShares(D + 1_100_000n, 50_000n)).toBe(50_000n);
+    expect(exitFlipMaxShares(D + M, 500_000n)).toBe(0n);
+    expect(exitFlipMaxShares(D + 1_100_000n, 1_100_000n)).toBe(1_100_000n);
+  });
+  it("earnPanelPricing sets exitFlipShares only while a fee claim stays unpaid (Live)", () => {
+    const L = marketLimits();
+    const dry = { ...L, engine: { ...L.engine!, insuranceAtoms: 500_000n } };
+    expect(earnPanelPricing(dry, 1_000_000_000n)!.exitFlipShares).toBe(L.registryShares);
+    expect(earnPanelPricing(L, 1_000_000_000n)!.exitFlipShares).toBeNull();
+    const resolved = { ...dry, engine: { ...dry.engine!, mode: 1 } };
+    expect(earnPanelPricing(resolved as never, 1_000_000_000n)?.exitFlipShares ?? null).toBeNull();
   });
 });
 

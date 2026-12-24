@@ -25,7 +25,7 @@ const base = { canWrap: false, isWrapped: false, collateralLabel: "120 USDC", bu
 
 describe("ticket rail", () => {
   it("no PositionNftPanel in the trade page, and the component is gone", () => {
-    const page = readFileSync(resolve(process.cwd(), "app/trade/[slab]/page.tsx"), "utf8");
+    const page = readFileSync(resolve(process.cwd(), "app/trade/[slab]/RustPage.tsx"), "utf8");
     expect(page).not.toMatch(/<PositionNftPanel|import \{ PositionNftPanel \}/);
     expect(existsSync(resolve(process.cwd(), "components/trade/PositionNftPanel.tsx"))).toBe(false);
   });

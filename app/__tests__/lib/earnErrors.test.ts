@@ -45,6 +45,6 @@ describe("earnErrorMessage", () => {
 
   it("small deposits and non-errors get plain copy", () => {
     expect(earnErrorMessage(json(50), "deposit")).toMatch(/too small/i);
-    expect(earnErrorMessage(undefined, "deposit")).toBe("Something went wrong and nothing was sent.");
+    expect(earnErrorMessage(undefined, "deposit")).toBe("Something went wrong. It may still have gone through, so check your positions and balances before you try again.");
   });
 });

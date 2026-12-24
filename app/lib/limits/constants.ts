@@ -310,7 +310,7 @@ export const P3_ERR = {
 export const REG_VAULT_LP_BOUND_FLAG = HEADER_LEN + 144;
 /** Tail indices on a BOUND vault (handler `load_bound_vault_lp_tail(.., idx, need_lp)`):
  *  75 DepositToLpVault [11] vault_lp_state(w) + [12] lp; 77 ExecuteRedemption [13] + [14];
- *  78 LpVaultCrankFees [6] vault_lp_state(w) only; 76 RequestRedeem has none. */
+ *  78 LpVaultCrankFees [6] vault_lp_state(w) only; 76 RequestRedeem takes read-only [8..10] (earn-ixs requestRedeemQuoteAccounts). */
 export const BOUND_TAIL_INDEX = { 75: 11, 77: 13, 78: 6 } as const;
 export const TAG_CLOSE_PORTFOLIO = 8;
 export const TAG_CLOSE_RESOLVED = 30;

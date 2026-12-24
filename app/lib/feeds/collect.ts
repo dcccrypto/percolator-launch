@@ -1,0 +1,252 @@
+/**
+ * Facts about a token, READ ONLY: Jupiter (search, price), DexScreener (pool list, liquidity) and the MAINNET RPC. The web APIs never decide what a pool is:
+ * a pool counts only if its account is owned by a supported dex program and holds both mints at that program's offsets. Outside services receive the mint or
+ * the search text and nothing about the user. Every fetch has a timeout and a size bound; answers are cached 30 s; when a service then fails, its last answer is
+ * used for up to 2 min. One Jupiter call per search: its rows carry the price, and copied names are found in one list of all verified tokens, read once an hour.
+ */
+import { PublicKey } from "@solana/web3.js";
+import { displaySymbol, pickUnitExp, QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
+import { counted, type PoolFact, type TokenFacts } from "./rules";
+
+export const FETCH_TIMEOUT_MS = 5_000;
+export const MAX_BYTES = 3_000_000;
+const RETRY_429_MS = [1_200, 2_500];
+export const CACHE_MS = 30_000;
+/** a failed refresh answers with the last good value up to this age */
+export const STALE_MS = 120_000;
+/** the verified list: about 5 MB for 4,000 tokens, of which only mint and the names it shows are kept */
+export const VERIFIED_MS = 3_600_000;
+const VERIFIED_STALE_MS = 24 * 3_600_000, VERIFIED_BYTES = 20_000_000, VERIFIED_TIMEOUT_MS = 10_000;
+const CACHE_MAX = 500;
+let jupKeyRead: { raw: string | undefined; key?: string } | undefined;
+/** JUPITER_API_KEY, checked once per value. One that cannot be a header is not used: fetch would quote it in its error */
+function jupKey(): string | undefined {
+  const raw = process.env.JUPITER_API_KEY;
+  if (!jupKeyRead || jupKeyRead.raw !== raw) {
+    const k = raw?.trim(), ok = !!k && /^[\x20-\x7e]+$/.test(k);
+    if (k && !ok) console.error("[lean-feeds] JUPITER_API_KEY is not a usable header value; it is ignored");
+    jupKeyRead = { raw, key: ok ? k : undefined };
+  }
+  return jupKeyRead.key;
+}
+/** keyless Jupiter allows about a request a second for the whole server; with JUPITER_API_KEY (server only) the keyed host is used */
+const jup = (): { base: string; init?: RequestInit } => { const k = jupKey(); return k ? { base: "https://api.jup.ag", init: { headers: { "x-api-key": k } } } : { base: "https://lite-api.jup.ag" }; };
+const DEXSCREENER = "https://api.dexscreener.com/token-pairs/v1/solana/";
+const DEFAULT_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
+/** pools per token checked on chain: every one DexScreener lists (it stops at 30), those with the most real money first. What is no pool of ours is thrown out AFTER the check */
+const POOLS_CHECKED = 30;
+
+const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+/** pool program -> offsets of its two mints in the pool account (and the exact account size where the program has one pool size) */
+export const POOL_PROGRAMS: Record<string, { dex: DexCode; mints: [number, number]; size?: number }> = {
+  whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { dex: "wp", mints: [101, 181], size: 653 },
+  CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C: { dex: "rc", mints: [168, 200], size: 637 },
+  "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8": { dex: "r4", mints: [400, 432], size: 752 },
+  CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: { dex: "rl", mints: [73, 105], size: 1544 },
+  pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA: { dex: "ps", mints: [43, 75] },
+  LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: { dex: "md", mints: [88, 120], size: 904 },
+  cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG: { dex: "m2", mints: [168, 200], size: 1112 },
+};
+/** enough of any pool or mint account to reach the last offset read above */
+const SLICE = 464;
+
+export type Fetch = typeof fetch;
+/** an outside service did not answer usefully: "cannot check now", never a refusal */
+export class UpstreamError extends Error { override name = "UpstreamError"; }
+
+interface Entry { at: number; value: Promise<unknown>; good?: { at: number; value: unknown } }
+const cache = new Map<string, Entry>();
+export function resetCollectCache(): void { cache.clear(); }
+function cached<T>(key: string, load: () => Promise<T>, ttl = CACHE_MS, stale = 0): Promise<T> {
+  const hit = cache.get(key), now = Date.now();
+  if (hit && now - hit.at < ttl) return hit.value as Promise<T>;
+  const good = hit?.good, entry: Entry = { at: now, value: Promise.resolve(), good };
+  const value = load().then(
+    (v) => { entry.good = { at: now, value: v }; return v; },
+    (e) => {
+      if (cache.get(key) === entry) { if (good && now - good.at < stale) entry.at = 0; else cache.delete(key); } // ask again next time
+      if (good && now - good.at < stale && e instanceof UpstreamError) return good.value as T;
+      throw e;
+    });
+  entry.value = value;
+  value.catch(() => {});
+  cache.delete(key);
+  cache.set(key, entry);
+  if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
+  return value;
+}
+
+/** bounded JSON over fetch. The thrown message names only the host: an RPC url may carry a key. */
+async function getJson(url: string, f: Fetch, init?: RequestInit, maxBytes = MAX_BYTES, timeoutMs = FETCH_TIMEOUT_MS): Promise<unknown> {
+  const host = new URL(url).host;
+  try {
+    const once = () => f(url, { ...init, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
+    let res = await once();
+    for (const ms of RETRY_429_MS) { if (res.status !== 429) break; await new Promise((r) => setTimeout(r, ms)); res = await once(); } // the keyless services allow about a request a second
+    if (!res.ok) throw new Error(`status ${res.status}`);
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error("no body");
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > maxBytes) { void reader.cancel(); throw new Error("answer too large"); }
+      parts.push(value);
+    }
+    return JSON.parse(Buffer.concat(parts).toString("utf8"));
+  } catch (e) {
+    throw new UpstreamError(`${host}: ${e instanceof Error ? e.message.slice(0, 80) : "failed"}`);
+  }
+}
+
+export interface JupToken { id: string; symbol: string; name: string; icon: string | null; decimals: number; holderCount: number | null; isVerified: boolean; firstPoolMs: number | null; usdPrice: number | null }
+const isKey = (s: unknown): s is string => { try { return typeof s === "string" && new PublicKey(s).toBase58() === s; } catch { return false; } };
+export const isMint = isKey;
+const finite = (v: unknown): number | null => { const n = typeof v === "string" ? Number(v) : v; return typeof n === "number" && Number.isFinite(n) ? n : null; };
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+
+export function jupSearch(query: string, f: Fetch = fetch): Promise<JupToken[]> {
+  return cached(`jup:${query}`, async () => {
+    const raw = await getJson(`${jup().base}/tokens/v2/search?query=${encodeURIComponent(query)}`, f, jup().init);
+    if (!Array.isArray(raw)) throw new UpstreamError("jupiter: unexpected answer");
+    return raw.map(obj).filter((t) => isKey(t.id)).map((t) => {
+      const born = Date.parse(String(obj(t.firstPool).createdAt ?? ""));
+      const price = finite(t.usdPrice);
+      const icon = typeof t.icon === "string" && t.icon.startsWith("https://") && t.icon.length <= 512 ? t.icon : null;
+      return {
+        id: t.id as string, symbol: String(t.symbol ?? "").slice(0, 32), name: String(t.name ?? "").slice(0, 80), icon,
+        decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null,
+      };
+    });
+  }, CACHE_MS, STALE_MS);
+}
+
+/** a name a token shows (see `names`) -> the verified mints that show it */
+function verifiedSymbols(f: Fetch): Promise<Map<string, string[]>> {
+  return cached("verified", async () => {
+    const raw = await getJson(`${jup().base}/tokens/v2/tag?query=verified`, f, jup().init, VERIFIED_BYTES, VERIFIED_TIMEOUT_MS);
+    if (!Array.isArray(raw) || !raw.length) throw new UpstreamError("jupiter: unexpected answer");
+    const out = new Map<string, string[]>();
+    for (const t of raw.map(obj)) if (isKey(t.id)) for (const k of names(String(t.symbol ?? ""), t.id, finite(t.usdPrice))) out.set(k, [...(out.get(k) ?? []), t.id]);
+    return out;
+  }, VERIFIED_MS, VERIFIED_STALE_MS);
+}
+
+interface Candidate { pool: string; quote: QuoteCode; liquidityUsd: number; priceUsd: number; quoteSideUsd: number; createdAtMs: number | null }
+const quoteOf = (mint: string): QuoteCode | undefined => (Object.keys(QUOTES) as QuoteCode[]).find((q) => QUOTES[q].mint === mint);
+
+function dexPairs(mint: string, f: Fetch): Promise<Candidate[]> {
+  return cached(`ds:${mint}`, async () => {
+    const raw = await getJson(DEXSCREENER + mint, f);
+    if (!Array.isArray(raw)) throw new UpstreamError("api.dexscreener.com: unexpected answer");
+    return raw.map(obj).flatMap((p): Candidate[] => {
+      const base = obj(p.baseToken).address, quoteAddr = obj(p.quoteToken).address, liq = obj(p.liquidity);
+      // the token may be either side of the pair; prices and amounts are turned so they are always about `mint`
+      const flipped = quoteAddr === mint;
+      const quote = quoteOf(String(flipped ? base : quoteAddr));
+      if (!quote || (!flipped && base !== mint) || !isKey(p.pairAddress) || p.pairAddress === SOL_USD_LEG.pool) return [];
+      const liquidityUsd = finite(liq.usd), priceBase = finite(p.priceUsd), native = finite(p.priceNative);
+      // USD of one SOL / USDC / USDT, from the pair's own two prices
+      const quoteUsd = flipped ? priceBase : priceBase && native ? priceBase / native : null;
+      const priceUsd = flipped ? (priceBase && native ? priceBase / native : null) : priceBase;
+      if (!liquidityUsd || liquidityUsd <= 0 || !priceUsd || !quoteUsd) return [];
+      return [{ pool: p.pairAddress as string, quote, liquidityUsd, priceUsd, quoteSideUsd: (finite(flipped ? liq.base : liq.quote) ?? 0) * quoteUsd, createdAtMs: finite(p.pairCreatedAt) }];
+    }).sort((a, b) => counted(b) - counted(a)).slice(0, POOLS_CHECKED);
+  }, CACHE_MS, STALE_MS);
+}
+
+export interface Account { owner: string; data: Buffer }
+/** getMultipleAccounts on the mainnet read RPC (100 keys a call); no web3 Connection so the same bound and timeout apply */
+function mainnetAccounts(keys: string[], f: Fetch): Promise<Map<string, Account | null>> {
+  const rpc = process.env.LEAN_MAINNET_READ_RPC?.trim() || DEFAULT_MAINNET_RPC;
+  const sorted = [...new Set(keys)].sort();
+  return cached(`acc:${sorted.join(",")}`, async () => {
+    const out = new Map<string, Account | null>();
+    for (let i = 0; i < sorted.length; i += 100) {
+      const chunk = sorted.slice(i, i + 100);
+      const res = obj(await getJson(rpc, f, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getMultipleAccounts", params: [chunk, { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 0, length: SLICE } }] }) }));
+      const value = obj(res.result).value;
+      if (!Array.isArray(value) || value.length !== chunk.length) throw new UpstreamError("mainnet RPC: unexpected answer");
+      chunk.forEach((k, j) => { const a = value[j] ? obj(value[j]) : null; out.set(k, a ? { owner: String(a.owner), data: Buffer.from(String((a.data as unknown[] | undefined)?.[0] ?? ""), "base64") } : null); });
+    }
+    return out;
+  });
+}
+
+export function decodeMint(a: Account | null): TokenFacts["spl"] {
+  if (!a) return null;
+  const d = a.data;
+  // a classic mint is exactly 82 bytes; a Token-2022 mint with extensions says "mint" (1) at byte 165
+  const isMintAccount = a.owner === TOKEN_PROGRAM ? d.length === 82 : a.owner === TOKEN_2022 && (d.length === 82 || (d.length > 165 && d[165] === 1));
+  if (!isMintAccount || d[45] !== 1) return null;
+  return { decimals: d[44]!, mintable: d.readUInt32LE(0) !== 0, freezable: d.readUInt32LE(46) !== 0 };
+}
+
+/** the dex of a pool account that really is a pool of `mint` against `quoteMint`; null otherwise */
+export function poolDex(a: Account | null, mint: string, quoteMint: string): DexCode | null {
+  const p = a ? POOL_PROGRAMS[a.owner] : undefined;
+  if (!a || !p) return null;
+  // `data` is a slice: an exact size can be checked only when the pool is smaller than the slice
+  if (a.data.length < p.mints[1] + 32 || (p.size && a.data.length !== Math.min(p.size, SLICE))) return null;
+  const [x, y] = p.mints.map((o) => new PublicKey(a.data.subarray(o, o + 32)).toBase58());
+  return (x === mint && y === quoteMint) || (y === mint && x === quoteMint) ? p.dex : null;
+}
+
+/** the symbol as a feed event may carry it */
+export const feedSymbol = (symbol: string, mint: string): string => symbol.normalize("NFKC").replace(/[^A-Za-z0-9]/g, "").slice(0, 12) || mint.slice(0, 4);
+/** letters that read like Latin ones: Cyrillic, Greek, small capitals and strokes (NFKC leaves those), Cherokee, Lisu. Capitals only where the script has both cases */
+const LOOKALIKE = new Map<string, string>(Object.entries({
+  A: "\u0410\u0391\u1d00\u13aa\ua4ee", B: "\u0412\u0392\u0299\u13f4\ua4d0", C: "\u0421\u03f9\u1d04\u13df\ua4da", D: "\u0500\u1d05\u0110\u13a0\ua4d3", E: "\u0415\u0395\u1d07\u13ac\ua4f0", F: "\ua730\ua4dd", G: "\u0262\u13c0\ua4d6",
+  H: "\u041d\u0397\u029c\u0126\u13bb\ua4e7", I: "\u0406\u04c0\u0399\u026a\u0131\ua4f2", J: "\u0408\u1d0a\u13ab\ua4d9", K: "\u041a\u039a\u1d0b\u13e6\ua4d7", L: "\u029f\u0141\u13de\ua4e1", M: "\u041c\u039c\u1d0d\u13b7\ua4df",
+  N: "\u039d\u0274\ua4e0", O: "\u041e\u039f\u1d0f\u00d8\ua4f3", P: "\u0420\u03a1\u1d18\u13e2\ua4d1", Q: "\u051a", R: "\u0280\u13a1\ua4e3", S: "\u0405\ua731\u13da\ua4e2", T: "\u0422\u03a4\u1d1b\u0166\u13a2\ua4d4", U: "\u03c5\u1d1c\ua4f4",
+  V: "\u03bd\u0474\u1d20\u13d9\ua4e6", W: "\u051c\u1d21\u13b3\ua4ea", X: "\u0425\u03a7\ua4eb", Y: "\u0423\u03a5\u04ae\u028f\u13a9\ua4ec", Z: "\u0396\u1d22\u13c3\ua4dc",
+}).flatMap(([latin, like]) => [...like].map((c): [string, string] => [c, latin])));
+/** by the letter itself first: the capital of a small Greek nu or upsilon reads like another letter than the small one */
+const latin = (c: string): string | undefined => LOOKALIKE.get(c) ?? LOOKALIKE.get(c.toUpperCase());
+/** a symbol as it reads: compatibility forms and accents folded, look-alike letters turned Latin */
+const reads = (symbol: string): string => [...symbol.normalize("NFKC")].map((c) => latin(c) ?? latin(c.normalize("NFD")[0]!) ?? c.normalize("NFD").replace(/\p{M}/gu, "")).join("");
+/** digits written for letters, and the small L that looks like a capital i */
+const DIGITS: Record<string, string> = { 0: "O", 1: "I", l: "I", 3: "E", 5: "S" };
+/** what a token is seen as: its symbol and the name of one unit of its market ("1MBONK"), each also with its digits read as letters ("B0NK") */
+const names = (symbol: string, mint: string, price: number | null): string[] => {
+  const key = feedSymbol(reads(symbol), mint), unit = price && price > 0 ? pickUnitExp(price) : null;
+  return [...new Set((unit === null ? [key] : [key, displaySymbol(key, unit)]).flatMap((k) => [k, k.replace(/[01l35]/g, (c) => DIGITS[c]!)]).map((k) => k.toUpperCase()))];
+};
+
+/** an UNVERIFIED token wearing a verified token's name (a verified one is the original) */
+async function isCopycat(t: JupToken, f: Fetch): Promise<boolean> {
+  if (t.isVerified) return false;
+  const verified = await verifiedSymbols(f);
+  return names(t.symbol, t.id, t.usdPrice).some((k) => verified.get(k)?.some((m) => m !== t.id));
+}
+
+/**
+ * Facts for several mints at once (one RPC batch). `known` = the Jupiter rows already searched for; a mint missing from them is looked
+ * up by itself. Throws UpstreamError when a service fails: a token is never judged on half the facts.
+ */
+export async function collectFacts(mints: string[], f: Fetch = fetch, known: JupToken[] = [], partial = false): Promise<TokenFacts[]> {
+  // `partial` (search only): one token whose own lookups fail is reported "could not be checked" instead of failing the whole list
+  const unchecked = new Set<string>();
+  const soft = <T>(mint: string, p: Promise<T>, fallback: T): Promise<T> => (partial ? p.catch((e) => { if (!(e instanceof UpstreamError)) throw e; unchecked.add(mint); return fallback; }) : p);
+  const rows = await Promise.all(mints.map(async (mint) => ({
+    mint,
+    jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupSearch(mint, f), [])).find((t) => t.id === mint),
+    pairs: await soft(mint, dexPairs(mint, f), []),
+  })));
+  const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f);
+  return Promise.all(rows.map(async ({ mint, jup, pairs }): Promise<TokenFacts> => {
+    const pools = pairs.flatMap((c): PoolFact[] => {
+      const dex = poolDex(accounts.get(c.pool) ?? null, mint, QUOTES[c.quote].mint);
+      return dex ? [{ dex, pool: c.pool, quote: c.quote, liquidityUsd: c.liquidityUsd, quoteSideUsd: c.quoteSideUsd, priceUsd: c.priceUsd, createdAtMs: c.createdAtMs }] : [];
+    });
+    return {
+      mint, symbol: jup?.symbol ?? "", name: jup?.name ?? "", icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
+      spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: jup?.usdPrice ?? null, firstPoolMs: jup?.firstPoolMs ?? null,
+      verified: jup?.isVerified ?? false, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
+      unchecked: unchecked.has(mint), // after the lookups above: properties are evaluated in order
+    };
+  }));
+}

@@ -33,6 +33,7 @@ export function earnViewFromLimits(
     seniorFeeShareBps: vs.seniorFeeShareBps,
     backingNavAtoms,
     harvestableAtoms: harvestableFeeAtoms(e),
+    feeClaimAtoms: e.lpFeeAccruedAtoms >= e.lpFeeWithdrawnAtoms ? e.lpFeeAccruedAtoms - e.lpFeeWithdrawnAtoms : null,
     lpValue,
     totalShares: shares,
     withdrawShares,
@@ -77,7 +78,14 @@ export function earnPanelPricing(
   limits: MarketLimits,
   backingNavAtoms: bigint,
   simulated?: SimulatedEarnState | VaultLpValue | null,
-): { totalShares: bigint; depositSeniorValue: bigint | null; withdrawSeniorValue: bigint | null; maxNowAtoms: bigint | null } | null {
+): {
+  totalShares: bigint;
+  depositSeniorValue: bigint | null;
+  withdrawSeniorValue: bigint | null;
+  maxNowAtoms: bigint | null;
+  /** prog#859 r4: registry shares while a Live bound exit may hit `exitFlipRefused` (fee claim unpaid); else null. */
+  exitFlipShares?: bigint | null;
+} | null {
   if (!earnP3Enabled(limits.flags) || !limits.vaultLp?.bound || limits.registryShares === null || !limits.engine || !limits.vaultState) return null;
   const sim: SimulatedEarnState | null = simulated ? ("kind" in simulated ? { value: simulated } : simulated) : null;
   const view = earnViewFromLimits(limits, backingNavAtoms, 0n, undefined, sim?.value ?? null);
@@ -102,16 +110,18 @@ export function earnPanelPricing(
     depositSeniorValue: pr.depositClaim,
     withdrawSeniorValue: pr.withdrawSeniorValue,
     maxNowAtoms: maxNowAtoms(view, lpAtoms, drawPending),
+    exitFlipShares: e.mode === 0 && (view.unrealisedFees ?? 0n) > 0n ? limits.registryShares : null,
   };
 }
 
 /**
- * UX WP-5 (audit §3.6): the only real deposit pause is "covering a loss" (74). A pending-fee
- * genesis (84) and a stale valuation (85) are repaired inside the deposit tx (78 / crank bundled),
- * so they never disable the button.
+ * UX WP-5 (audit §3.6): the real deposit pauses are "covering a loss" (74) and, since
+ * percolator-prog#859 r3, fees the insurance surplus cannot pay in yet (84 that no bundled 78 can
+ * clear). A pending-fee genesis (84) and a stale valuation (85) are repaired inside the deposit tx
+ * (78 / crank bundled), so they never disable the button.
  */
-export function earnDepositPause(block: EarnDepositBlock | null): "senior-impaired" | null {
-  return block === "senior-impaired" ? block : null;
+export function earnDepositPause(block: EarnDepositBlock | null): "senior-impaired" | "fees-unrealised" | null {
+  return block === "senior-impaired" || block === "fees-unrealised" ? block : null;
 }
 
 /**
@@ -130,5 +140,6 @@ export function withSplitPotPricing(
     depositSeniorValue: splitPot.navAtoms,
     withdrawSeniorValue: splitPot.navAtoms,
     maxNowAtoms: splitPot.maxNowAtoms,
+    exitFlipShares: null,
   };
 }

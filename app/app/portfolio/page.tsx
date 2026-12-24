@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanPortfolio as __Lean } from "@/components/lean/app/pages";
 
 import { useEffect } from "react";
 import dynamic from "next/dynamic";
@@ -45,7 +47,7 @@ function isTabKey(value: string): value is TabKey {
   return TABS.some((t) => t.key === value);
 }
 
-export default function PortfolioHubPage() {
+function PortfolioHubPage() {
   const [tab, selectTab] = useHashTab(isTabKey, "overview");
 
   useEffect(() => {
@@ -103,4 +105,10 @@ export default function PortfolioHubPage() {
       {tab === "referrals" && <ReferralsTab />}
     </div>
   );
+}
+
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <PortfolioHubPage {...props} />;
 }

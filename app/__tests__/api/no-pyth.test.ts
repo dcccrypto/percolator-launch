@@ -69,16 +69,28 @@ describe("/api/oracle/resolve without Pyth", () => {
     expect(calls.some((u) => /pyth/i.test(u))).toBe(false);
   });
 
-  it("Jupiter fallback works: DexScreener down -> Jupiter v3 price, admin (no pool)", async () => {
-    stubFetch({ dexStatus: 500, jup: { [SOL]: { usdPrice: 117.5 } } });
+  it("Jupiter fallback works: DexScreener ANSWERED with no pairs -> Jupiter v3 price, admin (no pool)", async () => {
+    stubFetch({ dex: { pairs: [] }, jup: { [SOL]: { usdPrice: 117.5 } } });
     const res = await resolve(SOL);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ feedId: null, source: "jupiter", price: 117.5, oracleMode: "admin" });
     expect(calls.some((u) => u.startsWith(`${JUPITER_PRICE_URL}?ids=`))).toBe(true);
   });
 
-  it("NEGATIVE CONTROL: neither source -> 404, never a Pyth guess", async () => {
+  it("RC12: DexScreener DOWN + Jupiter prices it -> 503 couldn't check (never a cached 'no pool')", async () => {
+    stubFetch({ dexStatus: 500, jup: { [SOL]: { usdPrice: 117.5 } } });
+    expect((await resolve(SOL)).status).toBe(503);
+  });
+
+  it("NEGATIVE CONTROL: neither source -> no result, never a Pyth guess", async () => {
     stubFetch({ dexStatus: 500, jupStatus: 500 });
+    const r = await resolve(SOL);
+    // ux-1209 (council r3 #2): a FAILED pool source is 503 "couldn't check", not 404 "no feed"; still no guess.
+    expect(r.status).toBe(503);
+    expect(JSON.stringify(await r.json())).not.toMatch(/pyth/i);
+  });
+  it("NEGATIVE CONTROL: both sources answer with nothing -> 404", async () => {
+    stubFetch({ dex: { pairs: [] } });
     expect((await resolve(SOL)).status).toBe(404);
   });
 });

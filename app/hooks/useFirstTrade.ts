@@ -17,6 +17,8 @@
  *    K/F cohort stale and its follow-up refresh lands ~1-4 s later) is re-checked a few times
  *    before the wallet opens, never signed into a transaction that would fail on chain.
  */
+import { createResignTracker, orderSentProgress } from "@/lib/pendingFills";
+import { assertOpensAllowed } from "@/lib/maintenance";
 import { useCallback, useState } from "react";
 import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { deriveVaultAuthority, getAta } from "@percolatorct/sdk";
@@ -50,6 +52,7 @@ import { fetchTradeFeeBps, sendWithConfirmedFeeCap } from "@/lib/limits/trade-fe
 import { BusyFeeRoseError, assertBusyFeeNotRisen, readFreshBusyFeeBps, type BusyGuard } from "@/lib/v22/fresh-busy-fee";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { levGuardExists } from "@/lib/v22/lev-guard";
+import { fetchSpotProofTail } from "@/lib/v22/spot-gate";
 import { marketAssetSlots } from "@/lib/v22/trade-refresh";
 import { planTradeRefresh, sendMultiAssetOrder, sendWithRefreshRetry } from "@/lib/v22/trade-refresh-wire";
 import type { MultiAssetSendKind } from "@/lib/v22/trade-refresh";
@@ -110,6 +113,10 @@ export interface FundAndTradeParams {
    * prompt is open any more). May be called repeatedly while it waits.
    */
   onConfirming?: () => void;
+  /** Council r2 item 4: a new order tx is about to be signed after an earlier broadcast (a re-sign). */
+  onResign?: () => void;
+  /** A refresh-only tx (multi-asset) was broadcast: no wallet is open, but it is not "order sent" either. */
+  onRefreshConfirming?: () => void;
   /**
    * v2.2 QA RT5b: wait through a pre-sign 19 / 21 like the plain trade path (lib/first-trade-wait.ts). Without
    * `maxWaitMs` nothing changes (three quick re-checks).
@@ -136,6 +143,7 @@ export function useFirstTrade(slabAddress: string) {
 
   const fundAndTrade = useCallback(
     async (p: FundAndTradeParams): Promise<FundAndTradeResult> => {
+      assertOpensAllowed(); // v22dev item 15: maintenance pauses opens/deposits only
       // Two errors, not one: the message resolver maps "Wallet not connected" to "Wallet locked", so the old
       // combined string told a connected user to unlock their wallet while the market was still loading.
       if (!wallet.publicKey) throw new Error("Wallet not connected");
@@ -210,10 +218,13 @@ export function useFirstTrade(slabAddress: string) {
           catchUp: { portfolio: lp.accountB, oracleTail: crankOracleTail(pythCrankAccount(mktConfig, wrapperConfigV17?.oracleMode)) },
         };
         // v2.2 leverage guard (tag 124): appended to the TradeCpi when the market has its guard account (else the open fails 132).
-        const levGuard = isDevnetV22Enabled() ? await levGuardExists(connection, programId, market) : false;
+        // v2.2 OPEN gate spot proof, fetched in PARALLEL with the guard check (no extra round trip).
+        const [levGuard, spotProofTail] = isDevnetV22Enabled()
+          ? await Promise.all([levGuardExists(connection, programId, market), fetchSpotProofTail(connection, programId, market)])
+          : [false, null];
         const ixp = (portfolio: PublicKey): FirstTradeIxParams => ({
           programId, owner, market, portfolio, userAta, vaultTokenAta, depositAtoms: p.depositAtoms,
-          lp, lpId, marketId, size: p.size, limitPriceE6: p.limitPriceE6, feeBps, marketTradeFeeBps: wrapperConfigV17?.tradeFeeBps, levGuard,
+          lp, lpId, marketId, size: p.size, limitPriceE6: p.limitPriceE6, feeBps, marketTradeFeeBps: wrapperConfigV17?.tradeFeeBps, levGuard, spotProofTail,
         });
         // A confirmed TradeCpi is not proof the requested size filled: the matcher clips an
         // order to the LP's inventory room and the trade still returns Ok (a $100 order into a
@@ -226,19 +237,23 @@ export function useFirstTrade(slabAddress: string) {
 
         // v2.2 QA U-1 / R-1 / Q-7b (lib/v22/trade-refresh.ts): the multi-asset refresh shape when the LP or the taker
         // holds >= 3 legs, and the stale peers' refresh cranks in the SAME tx when the order is refused 121.
+        const resign = createResignTracker(p.onResign);
         const sendRefreshedBody = async (body: TransactionInstruction[], takerPortfolio: PublicKey | null, o: { signers?: Keypair[]; cap: number }): Promise<string> => {
           // `kind` (multi-asset markets): a refresh tx or an order carrying cranks may need up to the 1.4M maximum and
           // never gets the self-heal catch-up crank in front; the order alone keeps today's cap and self-heal. Only the
           // order carries the new portfolio's keypair signer (a refresh tx has no account to create).
-          const send = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") =>
-            sendTx({
+          const send = (ixs: TransactionInstruction[], kind: MultiAssetSendKind = "order") => {
+            // A new send after an earlier tx of this trade was broadcast (re-sign, or a refresh tx after an on-chain 22).
+            resign.beforeSend();
+            return sendTx({
               connection, wallet, instructions: ixs,
               ...(o.signers && kind !== "refresh" ? { signers: o.signers } : {}),
               computeUnitsFromSim: { cap: kind === "order" ? o.cap : MAX_TX_COMPUTE_UNITS },
-              onProgress: p.onConfirming,
+              onProgress: resign.progress(orderSentProgress(kind, p.onConfirming, p.onRefreshConfirming)),
               ...(kind === "order" ? { selfHeal } : {}),
               ...(p.busyGuard ? { preSignCheck: () => assertBusyFeeNotRisen(p.busyGuard, () => readFreshBusyFeeBps(connection, programId, market, p.busyGuard as BusyGuard)) } : {}),
             });
+          };
           if (!isDevnetV22Enabled() || !slabRaw) return send(body);
           const multiAsset = (marketAssetSlots(slabRaw) ?? 1) > 1;
           const input = { programId, market, marketData: slabRaw, cranker: owner, takerPortfolio, lpPortfolio: lp.accountB, body };
@@ -363,6 +378,7 @@ export function useFirstTrade(slabAddress: string) {
    */
   const createAndDeposit = useCallback(
     async (depositAtoms: bigint): Promise<{ signature: string; portfolio: PublicKey; created: boolean }> => {
+      assertOpensAllowed(); // v22dev item 15: maintenance pauses opens/deposits only
       // Same split as fundAndTrade above (#3366).
       if (!wallet.publicKey) throw new Error("Wallet not connected");
       if (!mktConfig || !slabProgramId) throw new Error("Market not loaded");

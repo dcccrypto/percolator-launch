@@ -1,22 +1,18 @@
 "use client";
-import { useState } from "react";
 import { getNetwork } from "@/lib/config";
 
+/** v22dev item 16: the plan's beta is invite-only and capped, and the risk line must stay on screen (no dismiss). */
+export const MAINNET_BETA_BANNER_COPY =
+  "BETA: invite-only, with deposit and position caps. This is new software: only deposit what you can afford to lose.";
+
 export function MainnetBetaBanner() {
-  const [dismissed, setDismissed] = useState(false);
-  if (getNetwork() !== "mainnet" || dismissed) return null;
+  if (getNetwork() !== "mainnet") return null;
   return (
-    <div className="w-full bg-[var(--accent)]/10 border-b border-[var(--accent)]/20 px-4 py-2 flex items-center justify-between text-[11px]">
-      <span className="text-[var(--accent)] font-medium">
-        BETA — $1K seed vault. Open to anyone. Trade at your own risk.
-      </span>
-      <button
-        onClick={() => setDismissed(true)}
-        className="ml-4 text-[var(--text-dim)] hover:text-[var(--text)] transition-colors"
-        aria-label="Dismiss beta banner"
-      >
-        ✕
-      </button>
+    <div
+      role="note"
+      className="w-full bg-[var(--accent)]/10 border-b border-[var(--accent)]/20 px-4 py-2 text-[11px]"
+    >
+      <span className="text-[var(--accent)] font-medium">{MAINNET_BETA_BANNER_COPY}</span>
     </div>
   );
 }

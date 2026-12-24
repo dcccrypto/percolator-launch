@@ -1,0 +1,12 @@
+== head 73f7451 limit logic (rc.ts only reverted), r3 tests
+     × flip (larger than the position): a limit, the card's or derived 2ms
+     × the fresh read refuses a quote for an opening order: a plain line, nothing sent 2ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  2 failed | 8 passed (10)
+== F3/F4/F5 sources reverted
+     × both lines say Close is off too and what to do 2ms
+     × our own record (landed, earlier read lagged): step 2 is sent and the session finishes 2ms
+     × T = 0: (amount - 1000) less 1%, not 1 1ms
+     × T = 0 and an amount the program refuses (<= the dead shares, below minDeposit): refused, not sent 1ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  4 failed | 6 passed (10)

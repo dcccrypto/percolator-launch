@@ -1,5 +1,6 @@
 'use client';
 
+import { assertOpensAllowed } from "@/lib/maintenance";
 import { firstLossStakeErrorMessage } from "@/lib/earnErrors";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PublicKey, type TransactionInstruction } from '@solana/web3.js';
@@ -98,6 +99,7 @@ export function useStakeFirstLoss(slabAddress: string, collateralMint: string) {
       setLoading(true);
       setError(null);
       try {
+        assertOpensAllowed(); // v22dev item 15: maintenance pauses opens/deposits only
         if (!wallet.publicKey || !wallet.signTransaction) throw new Error('Wallet not connected');
         if (amount <= 0n) throw new Error('Deposit amount must be greater than zero');
         const fresh = await read();

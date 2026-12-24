@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanStake as __Lean } from "@/components/lean/app/pages";
 
 import { RecoverToStakers } from "@/components/stake/RecoverToStakers";
 import { stakePoolsUrl, markStakeTx } from "@/lib/stake-pools-url";
@@ -1721,7 +1723,7 @@ function StakeInfoRow({
 
 /* ── Main Page ── */
 
-export default function StakePage() {
+function StakePage() {
   const [pools, setPools] = useState<StakePool[]>([]);
   const [poolsLoading, setPoolsLoading] = useState(true);
   // #2706: a failed pools fetch is a failure, not "no pools". Cleared by the
@@ -1972,4 +1974,10 @@ export default function StakePage() {
       </div>
     </div>
   );
+}
+
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <StakePage {...props} />;
 }

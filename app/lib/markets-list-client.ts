@@ -15,6 +15,8 @@
  * the per-slab `/api/markets/[slab]` detail.
  */
 
+import { isLeanEngine } from "@/lib/engine/config";
+
 export const MARKETS_LIST_URL = "/api/markets?include_zombie=true&limit=500";
 
 export interface MarketsListBody {
@@ -22,6 +24,29 @@ export interface MarketsListBody {
   total?: number;
   activeTotal?: number;
   error?: string;
+  /** ms epoch of the last good copy when the server answered from it (RC8.4); absent for a live read. */
+  listAsOf?: number;
+}
+
+/** RC8.4: when the list on screen is a last-good copy, its time (ms); null for a live list. */
+let listAsOf: number | null = null;
+const asOfListeners = new Set<() => void>();
+function setListAsOf(next: number | null): void {
+  if (next === listAsOf) return;
+  listAsOf = next;
+  for (const l of asOfListeners) l();
+}
+export const marketListAsOf = {
+  subscribe(l: () => void): () => void {
+    asOfListeners.add(l);
+    return () => asOfListeners.delete(l);
+  },
+  getSnapshot: (): number | null => listAsOf,
+  getServerSnapshot: (): number | null => null,
+};
+/** Test hook. */
+export function resetMarketListAsOf(): void {
+  setListAsOf(null);
 }
 
 export class MarketsListHttpError extends Error {
@@ -54,6 +79,12 @@ export function resetMarketsListClient(): void {
  * is never shared with ordinary callers.
  */
 export function fetchMarketsList(opts: { fresh?: boolean } = {}): Promise<MarketsListBody> {
+  // Lean engine: markets come from the indexer, and this legacy Supabase/static list answers 503 on a Lean deployment
+  // (a failed request on every load). Answer with the empty list a 200 would carry; no request is made.
+  if (isLeanEngine()) {
+    setListAsOf(null);
+    return Promise.resolve({ markets: [], total: 0, activeTotal: 0 });
+  }
   if (opts.fresh) return request(`${MARKETS_LIST_URL}&fresh=${Date.now()}`, true);
   const now = Date.now();
   if (inflight) {
@@ -76,7 +107,9 @@ async function request(url: string, fresh: boolean): Promise<MarketsListBody> {
     ...(fresh ? { cache: "no-store" as const } : {}),
   });
   if (!res.ok) throw new MarketsListHttpError(res.status);
-  return (await res.json()) as MarketsListBody;
+  const body = (await res.json()) as MarketsListBody;
+  setListAsOf(typeof body.listAsOf === "number" && Number.isFinite(body.listAsOf) ? body.listAsOf : null);
+  return body;
 }
 
 /** Resolve within `ms` or reject (the shared request itself keeps running for other callers). */

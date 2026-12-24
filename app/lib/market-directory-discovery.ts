@@ -78,6 +78,8 @@ function connectionServingReads(connection: Connection, infos: Map<string, Accou
   });
 }
 
+import { isLeanEngine } from "@/lib/engine/config";
+
 export async function discoverMarketsViaProgramDirectory(
   connection: Connection,
   programId: PublicKey,
@@ -85,6 +87,8 @@ export async function discoverMarketsViaProgramDirectory(
   options: DirectoryDiscoveryOptions = {},
 ): Promise<DiscoveredMarket[]> {
   const { timeoutMs = 8_000, onChainOptions } = options;
+  // Lean engine: the legacy directory answers 503 on a Lean deployment; throw as that 503 would, without the request (callers already fall back)
+  if (isLeanEngine()) throw new Error("Market directory is not used on the Lean engine");
   const programIdString = programId.toBase58();
   const base = apiBaseUrl.replace(/\/+$/, "");
   const url = new URL(`${base}/markets`);

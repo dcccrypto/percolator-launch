@@ -158,10 +158,10 @@ describe("items 5 + 9: plain messages for 28, 29, 93, stake 29, a bare 9 and 104
   it("104 is ONE string, titled 'Close on hold', in the structured and plain paths", () => {
     const m = resolveUserMessage(fail(104), { surface: "close" });
     expect(m.title).toBe("Close on hold");
-    expect(m.body).toBe(V22_COPY.band.catchingUp);
-    expect(V22_ERROR_CODE_MAP[104]).toBe(V22_COPY.band.catchingUp);
-    expect(humanizeError(raw(104))).toBe(m.body);
-    expect(m.body).toMatch(/^The price is still catching up after a big move/);
+    expect(m.body).toBe("The price is still catching up, so this close was not sent. Retry in a few seconds; closing at the other side's price is allowed, and liquidation protection still applies.");
+    expect(humanizeError(raw(104), "close")).toBe(m.body);
+    expect(V22_ERROR_CODE_MAP[104]).toBe(humanizeError(raw(104)));
+    expect(m.body).toMatch(/^The price is still catching up/);
     expect(PERCOLATOR_ERRORS_V22[104].hint).not.toMatch(/seconds/); // the vendored SDK table (upstream wording, details only) promises no seconds
     expect(JSON.stringify(V22_COPY)).not.toContain("pinned at the band edge");
   });
@@ -285,11 +285,11 @@ describe("wiring (source-level, as the U-2 test does for the hooks)", () => {
     expect(t).toContain("positionCapCopy(maxPositions)");
     expect(t).toContain("growthMaxLeverageForOrder(");
     expect(t).not.toContain("V22_POSITION_CAP_COPY");
-    expect(src("app/trade/[slab]/page.tsx")).toContain("<MultiAssetNotice show={isMultiAssetMarket(slabRaw)}");
+    expect(src("app/trade/[slab]/RustPage.tsx")).toContain("<MultiAssetNotice show={isMultiAssetMarket(slabRaw)}");
   });
   it("item 3: the landing page and the market page take the burn copy from one module", () => {
     expect(src("app/page.tsx")).toContain("ADMIN_BURN_COPY.landing");
-    const p = src("app/trade/[slab]/page.tsx");
+    const p = src("app/trade/[slab]/RustPage.tsx");
     expect(p).toContain("ADMIN_BURN_COPY.burned");
     expect(p).not.toMatch(/no one can change/i);
     expect(src("app/page.tsx")).not.toMatch(/no one can change/i);

@@ -1,4 +1,6 @@
 "use client";
+import { isLeanEngine as __isLean } from "@/lib/engine/config";
+import { LeanTrader as __Lean } from "@/components/lean/app/pages";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
@@ -42,7 +44,7 @@ function Quiet({ children }: { children: React.ReactNode }) {
  * Public trader profile: what any wallet has done on Percolator. Read-only, and built from public
  * data only (on-chain accounts and the indexer's trade log), reusing the portfolio page's loaders.
  */
-export default function TraderProfilePage() {
+function TraderProfilePage() {
   const params = useParams<{ wallet: string }>();
   const wallet = parseTraderWallet(params?.wallet);
   const { publicKey } = useWalletCompat();
@@ -288,4 +290,10 @@ function PositionCard({
       </div>
     </div>
   );
+}
+
+/** Lean build: the Lean version of this route (components/lean/app); every other build: the page above, unchanged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function Route(props: any) {
+  return __isLean() ? <__Lean /> : <TraderProfilePage {...props} />;
 }

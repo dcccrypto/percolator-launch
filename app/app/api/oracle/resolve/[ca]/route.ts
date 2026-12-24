@@ -4,7 +4,7 @@ import { PublicKey } from "@solana/web3.js";
 import { registeredPoolForMint } from "@/lib/registered-pool";
 import { SUPPORTED_DEX_IDS } from "@/lib/dex-constants";
 import { classifyPoolsByOwner, isOfferable, MAX_CLASSIFY_POOLS } from "@/lib/dex-pool-owner";
-import type { KeeperDexType } from "@/lib/dex-type";
+import { KEEPER_DEX_TYPES, type KeeperDexType } from "@/lib/dex-type";
 import { BoundedTtlCache } from "@/lib/bounded-ttl-cache";
 import { fetchJupiterUsdPrice } from "@/lib/jupiter-price";
 import { belowLiquidityFloorReason } from "@/lib/pool-liquidity";
@@ -83,21 +83,37 @@ function isUrl(s: string): boolean {
 
 async function fetchJupiterPrice(
   ca: string,
+  onFail: () => void = () => {},
 ): Promise<{ price: number; symbol: string | null } | null> {
   // Jupiter Price API v3 (lib/jupiter-price.ts). v3 carries no symbol; DexScreener supplies it.
-  const price = await fetchJupiterUsdPrice(ca);
+  // RC8.5: an HTTP error or a throw is a failed source (503 below); a clean answer without this mint is just "no price".
+  const tracked: typeof fetch = async (input, init) => {
+    try {
+      const r = await fetch(input, init);
+      // A 404 is the host saying "nothing for this mint", not a failed source (as an empty DexScreener answer).
+      if (!r.ok && r.status !== 404) onFail();
+      // RC9 (council r2 #8): a 200 whose body is not JSON is a failed source too (503), not "no price" (404).
+      else if (r.ok) { try { await r.clone().json(); } catch { onFail(); } }
+      return r;
+    } catch (e) {
+      onFail();
+      throw e;
+    }
+  };
+  const price = await fetchJupiterUsdPrice(ca, tracked);
   return price === null ? null : { price, symbol: null };
 }
 
 async function fetchDexScreenerInfo(
   ca: string,
+  onFail: () => void = () => {},
 ): Promise<{ price: number; symbol: string | null; candidates: string[]; priceByPair: Record<string, number> } | null> {
   try {
     const resp = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${ca}`, {
       signal: AbortSignal.timeout(6000),
       headers: { "User-Agent": "percolator/1.0" },
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) { onFail(); return null; }
     const json = await resp.json();
     const pairs = json.pairs as Array<{
       priceUsd?: string;
@@ -139,15 +155,18 @@ async function fetchDexScreenerInfo(
     }
     return { price, symbol: best.baseToken?.symbol ?? null, candidates, priceByPair };
   } catch {
+    onFail();
     return null;
   }
 }
 
 function fetchOracleSources(ca: string) {
+  // ux-1209 (council r3 #2) + RC8.5: the third element says whether ANY price source request itself failed.
+  let sourceFailed = false;
   return Promise.all([
-    fetchJupiterPrice(ca),
-    fetchDexScreenerInfo(ca),
-  ] as const);
+    fetchJupiterPrice(ca, () => { sourceFailed = true; }),
+    fetchDexScreenerInfo(ca, () => { sourceFailed = true; }),
+  ] as const).then(([jup, dex]) => [jup, dex, sourceFailed] as const);
 }
 
 // ---------------------------------------------------------------------------
@@ -176,8 +195,35 @@ export async function GET(
     );
   }
 
+  // A token that already has a live market resolves to THAT market's registered pool (the venue
+  // the keeper prices it from), never a re-ranked "best" pair (lib/registered-pool.ts).
+  // A failed registry lookup must not reuse an unverified cached price.
+  let registered: Awaited<ReturnType<typeof registeredPoolForMint>> = null;
+  let cacheable = true;
+  try {
+    registered = await registeredPoolForMint(ca);
+  } catch {
+    return NextResponse.json(
+      { error: "Could not verify the registered price source" },
+      {
+        status: 503,
+        headers: {
+          "Cache-Control": "no-store",
+          "Retry-After": "5",
+        },
+      },
+    );
+  }
+
+
+  // Scope cached prices to the registered market identity.
+  // Unregistered mints retain their existing cache key.
+  const cacheKey = registered
+    ? [ca, registered.slabAddress, registered.pool, registered.dexType ?? ""].join(":")
+    : ca;
+
   // Return a fresh value from the bounded TTL/LRU cache.
-  const cached = cache.get(ca);
+  const cached = cache.get(cacheKey);
 
   if (cached) {
     return NextResponse.json({
@@ -199,7 +245,7 @@ export async function GET(
         { error: "Oracle resolver is busy. Retry shortly." },
         {
           status: 503,
-          headers: { "Retry-After": "1" },
+          headers: { "Cache-Control": "no-store", "Retry-After": "1" },
         },
       );
     }
@@ -211,21 +257,27 @@ export async function GET(
     inFlight.set(ca, sourceLookup);
   }
 
-  const [jupResult, dexResult] = await sourceLookup;
-  // A token that already has a live market resolves to THAT market's registered pool (the venue
-  // the keeper prices it from), never a re-ranked "best" pair (lib/registered-pool.ts).
-  // A failed lookup is not "unregistered": answer from the pairs for THIS request, uncached.
-  let registered: Awaited<ReturnType<typeof registeredPoolForMint>> = null;
-  let cacheable = true;
-  try {
-    registered = await registeredPoolForMint(ca);
-  } catch {
-    cacheable = false;
-  }
-
+  const [jupResult, dexResult, dexLookupFailed] = await sourceLookup;
   // Best price: prefer DexScreener for memecoins, Jupiter as fallback
   const priceSource = dexResult ?? jupResult;
   const registeredPrice = registered ? dexResult?.priceByPair[registered.pool] : undefined;
+  if (registered && (
+    registeredPrice === undefined ||
+    !Number.isFinite(registeredPrice) ||
+    registeredPrice <= 0
+  )) {
+    return NextResponse.json(
+      { error: "Registered pool price temporarily unavailable" },
+      {
+        status: 503,
+        headers: {
+          "Cache-Control": "no-store",
+          "Retry-After": "5",
+        },
+      },
+    );
+  }
+
   const price = registeredPrice ?? priceSource?.price ?? 0;
   const symbolFromPrice = priceSource?.symbol ?? null;
 
@@ -251,7 +303,7 @@ export async function GET(
       // Not cached: a transient RPC failure must not pin "no pool" for the TTL.
       return NextResponse.json(
         { error: "Couldn't verify this token's DEX pools right now. Try again in a moment." },
-        { status: 503, headers: { "Retry-After": "5" } },
+        { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } },
       );
     }
     const pick = candidates.find((c) => isOfferable(classes[c]));
@@ -261,6 +313,33 @@ export async function GET(
     } else if (candidates.some((c) => classes[c] === "below-liquidity-floor")) {
       poolBlockedReason = belowLiquidityFloorReason();
     }
+  }
+
+  // A registered pool must have a keeper-supported DEX type.
+  // An address alone is not sufficient to recommend Hyperp.
+  if (
+    registered &&
+    !(KEEPER_DEX_TYPES as readonly string[]).includes(bestDexType ?? "")
+  ) {
+    return NextResponse.json(
+      { error: "Registered pool DEX type could not be verified" },
+      {
+        status: 503,
+        headers: {
+          "Cache-Control": "no-store",
+          "Retry-After": "5",
+        },
+      },
+    );
+  }
+
+  // ux-1209 (council r3 #2): Jupiter priced the token but the pool source errored, so "no pool / admin" is not known.
+  // Never answer (or cache) it: 503, no-store, so the wizard says "couldn't check" and the next call re-asks.
+  if (!registered && !bestPool && dexLookupFailed) {
+    return NextResponse.json(
+      { error: "Couldn't reach the price sources right now" },
+      { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } },
+    );
   }
 
   if (jupResult || dexResult) {
@@ -277,6 +356,13 @@ export async function GET(
       ...(poolBlockedReason ? { poolBlockedReason } : {}),
       oracleMode: hasPool ? "hyperp" : "admin",
     };
+  } else if (dexLookupFailed) {
+    // ux-1209 (council r3 #2): the pool source itself failed (HTTP error / timeout), so "no price feed" is not known.
+    // 503 = "couldn't check, retry" in the wizard; a 404 below means DexScreener answered and there is nothing.
+    return NextResponse.json(
+      { error: "Couldn't reach the price sources right now" },
+      { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } },
+    );
   } else {
     // No price found anywhere
     return NextResponse.json(
@@ -286,6 +372,6 @@ export async function GET(
   }
 
   // Cache and return (never a result built on a failed lookup)
-  if (cacheable) cache.set(ca, result);
+  if (cacheable) cache.set(cacheKey, result);
   return NextResponse.json({ ...result, cached: false });
 }

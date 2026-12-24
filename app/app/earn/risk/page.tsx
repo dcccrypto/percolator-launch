@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { EARN_RISK_PAGE as P } from "@/lib/v22/earn-risk-page";
+import { RiskSwitch } from "./RiskSwitch";
 
 export const metadata: Metadata = { title: P.title };
 
 /** D3: the backtest lives here and only here. The deposit flow never quotes it. */
 export default function EarnRiskPage() {
   return (
+    <RiskSwitch>
     <main data-testid="earn-risk-page" className="mx-auto max-w-[72ch] px-4 py-10 text-[13px] leading-relaxed text-[var(--text-secondary)]">
       <h1 className="mb-4 text-xl font-bold text-[var(--text)]">{P.title}</h1>
       <section data-testid="earn-risk-mechanism" className="space-y-3">
@@ -31,5 +33,6 @@ export default function EarnRiskPage() {
         <Link href="/earn" className="text-[var(--accent-text)] underline underline-offset-4">{P.back}</Link>
       </p>
     </main>
+    </RiskSwitch>
   );
 }

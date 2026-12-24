@@ -223,9 +223,11 @@ We take security seriously and appreciate the work of security researchers who h
 
 ### Reporting Vulnerabilities
 
-If you discover a security vulnerability, please report it to us responsibly:
+If you discover a security vulnerability, report it **privately** through GitHub's private vulnerability reporting:
 
-**📧 Email**: security@percolatorlaunch.com
+**Report here**: https://github.com/dcccrypto/percolator-launch/security/advisories/new (the repo's **Security** tab, then **Report a vulnerability**)
+
+**Do not open a public GitHub issue, PR or discussion for a security finding**, and do not post it on social media. This covers the app, the backend services and the on-chain programs: report program findings here too.
 
 **What to include**:
 - Description of the vulnerability
@@ -244,12 +246,11 @@ We commit to:
 
 ### Bug Bounty Program
 
-**Current status**: No formal bug bounty program at this time.
+**Current status**: No bounty is live yet. A bounty for the v2.2 beta is planned; its terms, scope and payouts will be published in this file before it starts.
 
-We recognize and appreciate security research contributions. While we don't currently offer monetary rewards, we will:
+Until then we will:
 - Publicly credit researchers in our security advisories (with permission)
 - Provide recognition in our documentation
-- Consider future bounty programs as the platform matures
 
 **Scope**:
 - ✅ Percolator Launch web application (frontend)

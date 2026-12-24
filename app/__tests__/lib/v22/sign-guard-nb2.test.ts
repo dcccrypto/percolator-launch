@@ -225,8 +225,8 @@ describe("RT5-2: an expired / closed wallet popup gets one friendly line", () =>
   });
 
   it("NEGATIVE CONTROL: the same raw wallet text without the guard is the generic line", () => {
-    expect(resolveUserMessage(new Error("Popup closed"), {}).body).toBe("Something went wrong and nothing was sent.");
-    expect(humanizeError("Popup closed")).toBe("Something went wrong and nothing was sent.");
+    expect(resolveUserMessage(new Error("Popup closed"), {}).body).toBe("Something went wrong. It may still have gone through, so check your positions and balances before you try again.");
+    expect(humanizeError("Popup closed")).toBe("Something went wrong. It may still have gone through, so check your positions and balances before you try again.");
   });
 
   it("a decline, a locked wallet and an explained app error keep their own meaning", () => {
