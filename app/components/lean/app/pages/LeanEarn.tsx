@@ -141,7 +141,7 @@ export default function LeanEarn() {
           Liquidity can lose money when traders win. You earn the spread; the trade fee goes to the market&apos;s fee account.
         </Risk>}>
           <p data-testid="lean-earn-liquidity-line" className="text-[13px] text-[var(--text-secondary)]">
-            A market&apos;s liquidity is added by its creator when they enable trading. It is locked while anyone holds an open position there, and a stress limit can keep part of it in even after that. {LP_DEPOSIT_PAUSED ? <span data-testid="lean-earn-liquidity-paused">{LP_DEPOSIT_PAUSED_LINE}</span> : null}{" "}
+            Added by a market&apos;s creator at launch. It is locked while anyone holds an open position there, and a stress limit can keep part of it in even after that. {LP_DEPOSIT_PAUSED ? <span data-testid="lean-earn-liquidity-paused">{LP_DEPOSIT_PAUSED_LINE}</span> : null}{" "}
             <Link href="/my-markets" data-testid="lean-earn-my-markets" className="underline">Go to My markets</Link>
           </p>
         </Section>

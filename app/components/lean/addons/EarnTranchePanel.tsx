@@ -14,7 +14,7 @@ import { depositAccountRefusal, depositRefusal, exitRefusal, reachOf, TOO_SPREAD
 import { EarnClass, slotsToText, type TicketRow, type TrancheCard } from "@/lib/engine/addons/earn/tranche";
 import { CANCEL_LATER, OWN_FIRST, ownFirst } from "@/lib/engine/addons/earn/tranche-flows";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
-import { Fold } from "./Fold";
+import { Fold, useFoldMemory, type FoldMemory } from "./Fold";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -71,7 +71,7 @@ const OVERDUE = {
 
 const NOT_NOTED = "Somebody had this batch paid out. Close batch puts that on record, so that the time after which it can be collected as it is starts to count.";
 
-const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean; only?: boolean }> = ({ card, s, connected, only }) => {
+const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean; only?: boolean; folds: FoldMemory }> = ({ card, s, connected, only, folds }) => {
   const a = card.entry.address.toBase58(), v = card.view, u = card.user;
   const [cls, setCls] = useState<number>(EarnClass.senior);
   const [dep, setDep] = useState(""), [shares, setShares] = useState("");
@@ -93,7 +93,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean; onl
   const own = !!u && (u.tickets.length > 0 || u.seniorShares > 0n || u.juniorShares > 0n);
   return (
     <section data-testid={`earn-${a}`} data-state="verified" className="rounded-sm border border-[var(--border)]">
-      <Fold start={!!(only || own)} summaryClass="grid cursor-pointer list-none grid-cols-2 items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px] hover:bg-[var(--bg-elevated)] sm:grid-cols-[1.4fr_1fr_1fr_auto]" summary={<>
+      <Fold id={a} memory={folds} start={!!(only || own)} summaryClass="grid cursor-pointer list-none grid-cols-2 items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px] hover:bg-[var(--bg-elevated)] sm:grid-cols-[1.4fr_1fr_1fr_auto]" summary={<>
         <h3 className="text-[14px] font-semibold">Earn vault {short(a)}</h3>
         <span className="text-right sm:text-left"><span className="mr-2 text-[11px] text-[var(--text-dim)]">Value</span><span data-testid={`earn-nav-${a}`} className="tabular-nums">{usd(v.nav)}</span></span>
         <span><span className="mr-2 text-[11px] text-[var(--text-dim)]">Yours</span><span className="tabular-nums">{u ? usd(u.seniorValue + u.juniorValue) : "-"}</span></span>
@@ -194,17 +194,18 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean; onl
 
 /** the list + status line (separate from the hook so tests can feed it data) */
 export const EarnTrancheList: FC<{ data: EarnTrancheData; connected: boolean }> = ({ data, connected }) => {
+  const folds = useFoldMemory();
   if (data.error && !data.cards) return <div data-testid="earn-unavailable" className={`${box} text-[13px]`}>{friendlyRpcError(data.error)} It retries on its own.</div>;
   if (!data.cards) return <div data-testid="earn-loading" className={box}>Loading Earn…</div>;
   return (
     <div data-testid="earn-panel" className="flex flex-col gap-3">
-      {(data.actionError || data.status) && <div data-testid="earn-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}</div>}
+      {(data.actionError || data.status) && <div data-testid="earn-status" data-kind={data.actionError ? "error" : "ok"} className={`${box} text-[13px]`} role="status">{data.actionError ?? data.status}</div>}
       {data.cards.length === 0 && <p data-testid="earn-empty" className="text-[13px]">No Earn vault has been created on this deployment yet.</p>}
       {/* vaults that work first; the ones that do not match this deployment (nothing can be done with them) are one collapsed line, not a card each */}
-      {data.cards.filter((c) => c.view).map((c, _i, all) => <Vault key={c.entry.address.toBase58()} card={c} s={data} connected={connected} only={all.length === 1} />)}
+      {data.cards.filter((c) => c.view).map((c, _i, all) => <Vault folds={folds} key={c.entry.address.toBase58()} card={c} s={data} connected={connected} only={all.length === 1} />)}
       {(() => {
         const bad = data.cards.filter((c) => !c.view);
-        const cards = bad.map((c) => <Vault key={c.entry.address.toBase58()} card={c} s={data} connected={connected} />);
+        const cards = bad.map((c) => <Vault folds={folds} key={c.entry.address.toBase58()} card={c} s={data} connected={connected} />);
         return bad.length <= 1 ? cards : (
           <details data-testid="earn-unverified-group" className={box}>
             <summary className="cursor-pointer text-[13px]">{bad.length} other vaults: not from this deployment</summary>
