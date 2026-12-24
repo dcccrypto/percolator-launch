@@ -11,8 +11,10 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 const w0 = vi.hoisted(() => ({ me: null as unknown }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: w0.me, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: async () => LIQ }));
-import { __forgetTypedForTest, outcomeOf, REST_MS, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
+import { __forgetTypedForTest, outcomeOf, REST_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
 import { useEarnRunner } from "@/hooks/lean/addons/useEarnRunner";
+import { useLeanActions } from "@/hooks/lean/useLeanEngine";
+import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
 import { rateLimitRetryFetch } from "@/lib/engine/rpc";
 import { BufferTrancheList } from "@/components/lean/addons/BufferTranchePanel";
 import { PositionNftList } from "@/components/lean/addons/PositionNftPanel";
@@ -98,7 +100,22 @@ describe.each(BOXES)("$name", (b) => {
   it(b.emptyActs ? "unclear answer: the amount stays, because an empty box does something else here" : "unclear answer: empty, and the button is off", async () => {
     const x = await open();
     fireEvent.click(btn(b.submit)); await end(x.presses[0], "unknown");
-    expect(inp(b.input).value).toBe(b.emptyActs ? b.typed : ""); expect(btn(b.submit).disabled).toBe(!b.emptyActs);
+    expect(inp(b.input).value).toBe(b.emptyActs ? b.typed : ""); expect(btn(b.submit).disabled).toBe(true);
+    fireEvent.click(btn(b.submit)); expect(x.presses).toHaveLength(1);
+  });
+  if (b.emptyActs) it("and stays locked until the first one can no longer land; the box says so", async () => {
+    const x = await open(); fireEvent.click(btn(b.submit)); vi.useFakeTimers(); act(() => x.presses[0].settle("unknown"));
+    act(() => { vi.advanceTimersByTime(UNCLEAR_MS - 1); }); expect([inp(b.input).readOnly, btn(b.submit).disabled, screen.queryAllByText(UNCLEAR_TEXT).length]).toEqual([true, true, 1]);
+    act(() => { vi.advanceTimersByTime(1); }); expect([inp(b.input).readOnly, btn(b.submit).disabled, screen.queryAllByText(UNCLEAR_TEXT).length]).toEqual([false, false, 0]);
+    fireEvent.click(btn(b.submit)); expect(x.presses.map((p) => p.amount)).toEqual([b.sends, b.sends]);
+  });
+  it("a press is out: field and button are locked, also when the page is left and opened again; its answer opens them", async () => {
+    const x = await open(); expect(inp(b.input).readOnly).toBe(false);
+    fireEvent.click(btn(b.submit)); expect([inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([true, true]);
+    x.r.unmount(); render(x.node); await flush();
+    expect([inp(b.input).value, inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([b.typed, true, true]);
+    fireEvent.click(btn(b.submit)); expect(x.presses).toHaveLength(1);
+    await end(x.presses[0], "failed"); expect([inp(b.input).readOnly, btn(b.submit).disabled]).toEqual([false, false]);
   });
   it("typed again while the first press is out: the new amount stays", async () => {
     const x = await open(), next = `${b.typed}1`;
@@ -112,7 +129,7 @@ it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx
   const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith(".tsx")) scan(p); } };
   const scan = (p: string) => { for (const m of fs.readFileSync(p, "utf8").matchAll(/<input\b[^\n]*inputMode=\{?"(?:decimal|numeric)"[^\n]*/g)) {
     const id = /data-testid=(?:"([^"]+)"|\{`([^`$]+))/.exec(m[0]), name = `${path.basename(p, ".tsx")}:${(id?.[1] ?? id?.[2] ?? "?").replace(/-$/, "")}`;
-    (/onChange=\{\(e\) => \w*[bB]ox\.type\(e\.target\.value\)\}/.test(m[0]) ? found : outside).push(name);
+    (/readOnly=\{\w*[bB]ox\.locked\} onChange=\{\(e\) => \w*[bB]ox\.type\(e\.target\.value\)\}/.test(m[0]) ? found : outside).push(name);
   } };
   walk(root);
   expect(found.sort()).toEqual(FOLLOW.sort());
@@ -131,15 +148,24 @@ describe("the runner of the add-on pages tells the box how its press ended, befo
     await act(async () => { await result.current.run("x", async () => { if (message) throw new Error(message); }, (o) => heard.push(o)); });
     expect(heard).toEqual([want, "refresh"]);
   });
+  it.each(["a second action while one is running", "no wallet"])("%s: not started, and the box hears 'failed' (else its lock would stay shut)", async (why) => {
+    const heard: string[] = [], fn = vi.fn(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    if (why === "no wallet") w0.me = null;
+    const { result } = renderHook(() => ({ a: useEarnRunner({} as never, noop), b: useLeanActions({} as never, {} as never, noop), c: useMarketLimits(null, me) }));
+    await act(async () => { const { a, b, c } = result.current; if (why !== "no wallet") void a.run("x", fn); await a.run("y", fn, (o) => heard.push(o));
+      if (why === "no wallet") { await b.deposit(1n, (o) => heard.push(o)); await c.trade(k(), true, 1n, undefined, (o) => heard.push(o)); await c.lpWithdraw({ cfgAddress: k(), amount: 1n } as never, (o) => heard.push(o)); } await flush(30); });
+    expect(heard).toEqual(why === "no wallet" ? ["failed", "failed", "failed", "failed"] : ["failed"]); expect(fn).toHaveBeenCalledTimes(why === "no wallet" ? 0 : 1);
+  });
 });
 
 describe("a send whose first try got no clear answer is never reported as 'busy, nothing was sent'", () => {
-  const call = async (method: string, answers: (number | "drop")[]) => {
+  const call = async (method: string, answers: (number | string)[]) => {
     let i = 0;
-    const f = rateLimitRetryFetch({ retries: answers.length - 1, sleep: noop, fetchImpl: (async () => { const a = answers[i++]; if (a === "drop") throw new Error("fetch failed"); return new Response("x", { status: a }); }) as never });
+    const f = rateLimitRetryFetch({ retries: answers.length - 1, sleep: noop, fetchImpl: (async () => { const a = answers[i++]; if (a === "drop") throw new Error("fetch failed"); return typeof a === "string" ? new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32005, message: a } })) : new Response("x", { status: a }); }) as never });
     return f("http://localhost:1", { method: "POST", body: JSON.stringify({ method }) }).then((r) => r.status as number | string, (e: Error) => e.message);
   };
-  it.each([[[502, 429, 429], 502], [["drop", 429, 429], "fetch failed"], [[429, 502, 429], 502], [[429, 429, 429], 429], [[502, 200], 200], [[429, 502], 502]] as [(number | "drop")[], number | string][])("sendTransaction answered %j is reported as %s", async (a, want) => { expect(await call("sendTransaction", a)).toBe(want); });
+  it.each([[[502, 429, 429], 502], [["drop", 429, 429], "fetch failed"], [[429, 502, 429], 502], [[429, 429, 429], 429], [[502, 200], 200], [[429, 502], 502], [[502, 403], 502], [["drop", 413], "fetch failed"], [[502, "Node is unhealthy"], 502], [["drop", "Blockhash not found"], "fetch failed"],
+    [[502, "This transaction has already been processed"], 200], [[502, "custom program error: 0x1f5"], 200], [[403], 403], [["Node is unhealthy"], 200]] as [(number | string)[], number | string][])("sendTransaction answered %j is reported as %s", async (a, want) => { expect(await call("sendTransaction", a)).toBe(want); });
   it("a read is as before", async () => { expect(await call("getAccountInfo", [502, 429])).toBe(429); });
   it("and the box is told: it may still land", () => { expect(outcomeOf(new Error("Confirmation timeout: tx may still land"))).toBe("unknown"); expect(outcomeOf(new Error("429 Too Many Requests"))).toBe("failed"); });
 });

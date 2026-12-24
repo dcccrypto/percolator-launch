@@ -16,6 +16,7 @@ const k = () => Keypair.generate().publicKey;
 const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: PREM_ZERO };
 import { fixtureLimits } from "./limits-fixture";
 import { quoteFor } from "@/lib/engine/addons/views/quote";
+import { ended } from "../ended";
 const noop = async () => {};
 const canonical = k();
 const item = (o: Partial<MarketItem>): MarketItem => ({
@@ -26,7 +27,7 @@ const data = (items: MarketItem[], trade = vi.fn(async () => {}), closePosition 
   ({ items, error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade, closePosition });
 describe("MarketLimitsPanel: orders go to the item's risk controller", () => {
   it("Buy / Sell / Close name the creator's cfg", () => {
-    const trade = vi.fn(async () => {}), closePosition = vi.fn(async () => {});
+    const trade = ended(), closePosition = vi.fn(async () => {});
     render(<MarketLimitsList connected data={data([item({})], trade, closePosition)} />);
     const id = "111111";
     fireEvent.change(screen.getByTestId(`trade-size-${id}`), { target: { value: "1" } }); // the box now starts at a size that fits the market

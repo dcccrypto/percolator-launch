@@ -15,7 +15,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { CLOSED_TEXT, bt, isUnreadCard, refusalText, slotsToText, type BtCard, type ReceiptRow } from "@/lib/engine/addons/btranche/tranche";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { Fold, useFoldMemory, type FoldMemory } from "./Fold";
-import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
+import { useTypedAmount, type TypedAmount } from "@/hooks/lean/useTypedAmount";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -81,8 +81,8 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; wall
       </details>
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-end gap-2">
-          <label className="text-[12px]">Deposit (USDC)<input data-testid={`bt-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} onChange={(e) => depBox.type(e.target.value)} /></label>
-          <button data-testid={`bt-deposit-${a}`} className={btn} disabled={!canDeposit} onClick={() => atoms && void s.deposit(card, atoms, depBox.sending())}>Deposit</button>
+          <label className="text-[12px]">Deposit (USDC)<input data-testid={`bt-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} readOnly={depBox.locked} onChange={(e) => depBox.type(e.target.value)} /></label>
+          <button data-testid={`bt-deposit-${a}`} className={btn} disabled={depBox.resting || !canDeposit} onClick={() => atoms && void s.deposit(card, atoms, depBox.sending())}>Deposit</button>
         </div>
         {first && <p data-testid={`bt-first-${a}`} className="text-[12px]">No deposits yet. The creator goes first.</p>}
         {tooSmall && <p data-testid={`bt-small-${a}`} className="text-[12px]">The smallest deposit here is {U(v.cfg.minDeposit)}.</p>}
@@ -93,15 +93,15 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; wall
       {free.length > 0 && (
         <div className="mt-3 flex flex-wrap items-end gap-2">
           <label className="text-[12px]">Withdraw (USDC)
-            <input data-testid={`bt-exit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={out === MAX ? bt.fmtUnits(free.reduce((n, r) => n + valueOf(r, q.books), 0n), v.decimals) : out} onChange={(e) => outBox.type(e.target.value)} />
+            <input data-testid={`bt-exit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={out === MAX ? bt.fmtUnits(free.reduce((n, r) => n + valueOf(r, q.books), 0n), v.decimals) : out} readOnly={outBox.locked} onChange={(e) => outBox.type(e.target.value)} />
           </label>
-          <button data-testid={`bt-exit-max-${a}`} className={btn} onClick={() => outBox.type(MAX)}>Max</button>
+          <button data-testid={`bt-exit-max-${a}`} className={btn} disabled={outBox.locked} onClick={() => outBox.type(MAX)}>Max</button>
           {exitNote && <p data-testid={`bt-exit-note-${a}`} className="w-full text-[12px]">{exitNote}</p>}
         </div>
       )}
       {stakes.length > 0 && (
         <ul data-testid={`bt-receipts-${a}`} className="mt-3 flex flex-col gap-2 text-[13px]">
-          {stakes.map((r) => <Receipt key={r.address.toBase58()} card={card} row={r} s={s} connected={connected} want={sharesFor(out, r.receipt.shares, q.books, dec)} sending={outBox.sending} />)}
+          {stakes.map((r) => <Receipt key={r.address.toBase58()} card={card} row={r} s={s} connected={connected} want={sharesFor(out, r.receipt.shares, q.books, dec)} box={outBox} />)}
         </ul>
       )}
       </div>
@@ -113,7 +113,7 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; wall
 const valueOf = (r: ReceiptRow, b: bt.MintBooks): bigint => (b.seniorShares > 0n ? bt.seniorRedeem(r.receipt.shares, b.seniorShares, b.L.sv) : 0n);
 
 /** one stake: what it is worth, and only the buttons that do something in its state */
-const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connected: boolean; want: bigint | null; sending: () => Settle }> = ({ card, row, s, connected, want, sending }) => {
+const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connected: boolean; want: bigint | null; box: TypedAmount }> = ({ card, row, s, connected, want, box }) => {
   const k = row.address.toBase58(), a = card.address.toBase58(), v = card.view!, q = card.quote!, r = row.receipt, off = !connected || s.busy !== null;
   const waiting = r.pending > 0n;
   const left = waiting ? r.unlock - v.now : 0n;
@@ -122,7 +122,7 @@ const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connect
   return (
     <li data-testid={`bt-receipt-${k}`} data-state={waiting ? (ready ? "ready" : missed ? "missed" : "waiting") : "idle"} data-shares={r.shares.toString()} className="flex flex-wrap items-center gap-2">
       <span>Your stake: about {bt.fmtUnits(valueOf(row, q.books), v.decimals)} USDC{waiting ? `. Withdrawing about ${bt.fmtUnits(setAside, v.decimals)}: ${ready ? "ready to complete" : missed ? "its time to finish has passed. Cancel it and request again" : `ready in about ${slotsToText(left)}`}` : ""}</span>
-      {!waiting && <button data-testid={`bt-exit-${k}`} className={btn} disabled={off || !want} onClick={() => want && void s.requestExit(card, row, want, sending())}>Request withdrawal</button>}
+      {!waiting && <button data-testid={`bt-exit-${k}`} className={btn} disabled={off || box.resting || !want} onClick={() => want && void s.requestExit(card, row, want, box.sending())}>Request withdrawal</button>}
       {ready && <button data-testid={`bt-complete-${k}`} className={btn} disabled={off} onClick={() => void s.completeExit(card, row)}>Complete withdrawal</button>}
       {waiting && <button data-testid={`bt-cancel-${k}`} className={btn} disabled={off} onClick={() => void s.cancelExit(card, row)}>Cancel</button>}
       <span className="sr-only" data-testid={`bt-receipt-tranche-${k}`}>{a}</span>

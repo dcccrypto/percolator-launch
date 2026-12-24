@@ -10,7 +10,7 @@ import { usePositionNfts, type PositionNftData } from "@/hooks/lean/addons/usePo
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { PositionSummary } from "@/lib/engine/addons/custody/reads";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
-import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { UNCLEAR_TEXT, useTypedAmount } from "@/hooks/lean/useTypedAmount";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -33,13 +33,14 @@ const Held: FC<{ p: PositionSummary; s: PositionNftData; connected: boolean }> =
       </dl>
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-end gap-2">
-          <label className="text-[12px]">Add funds (USDC)<input data-testid={`nft-add-amount-${rec}`} className={input} inputMode="decimal" value={add} onChange={(e) => addBox.type(e.target.value)} /></label>
-          <button data-testid={`nft-add-${rec}`} className={btn} disabled={!connected || busy || unread || !addAmt || addAmt <= 0n} onClick={() => addAmt && void s.deposit(p.pos, addAmt, addBox.sending())}>Add funds</button>
+          <label className="text-[12px]">Add funds (USDC)<input data-testid={`nft-add-amount-${rec}`} className={input} inputMode="decimal" value={add} readOnly={addBox.locked} onChange={(e) => addBox.type(e.target.value)} /></label>
+          <button data-testid={`nft-add-${rec}`} className={btn} disabled={addBox.resting || !connected || busy || unread || !addAmt || addAmt <= 0n} onClick={() => addAmt && void s.deposit(p.pos, addAmt, addBox.sending())}>Add funds</button>
         </div>
         <div className="flex flex-wrap items-end gap-2">
-          <label className="text-[12px]">Withdraw (USDC, blank = all)<input data-testid={`nft-withdraw-amount-${rec}`} className={input} inputMode="decimal" value={take} onChange={(e) => takeBox.type(e.target.value)} /></label>
+          <label className="text-[12px]">Withdraw (USDC, blank = all)<input data-testid={`nft-withdraw-amount-${rec}`} className={input} inputMode="decimal" value={take} readOnly={takeBox.locked} onChange={(e) => takeBox.type(e.target.value)} /></label>
           <button data-testid={`nft-withdraw-${rec}`} className={btn} disabled={!connected || busy || unread || takeBox.resting || (take.trim() !== "" && !takeAmt)} onClick={() => void s.withdraw(p.pos, takeAmt ?? undefined, takeBox.sending())}>Withdraw</button>
         </div>
+        {takeBox.waiting && <p data-testid={`nft-withdraw-wait-${rec}`} role="status" className="mt-2 text-[12px] text-[var(--warning)]">{UNCLEAR_TEXT}</p>}
         <div className="flex flex-wrap items-center gap-2">
           <button data-testid={`nft-redeem-${rec}`} className={btn} disabled={!connected || busy || !flat} onClick={() => void s.redeem(p.pos)}>Redeem (all out, burn the NFT)</button>
           {!flat && <span data-testid={`nft-redeem-reason-${rec}`} className="text-[12px]">{unread ? "Could not read this position." : "Close the open trades first."}</span>}
@@ -60,9 +61,10 @@ export const PositionNftList: FC<{ data: PositionNftData; connected: boolean }> 
       <div className={box}>
         <h3 className="text-[15px] font-semibold">Mint</h3>
         <div className="mt-2 flex flex-wrap items-end gap-2">
-          <label className="text-[12px]">Funds to put in (USDC)<input data-testid="nft-mint-amount" className={input} inputMode="decimal" placeholder="Optional" value={dep} onChange={(e) => depBox.type(e.target.value)} /></label>
+          <label className="text-[12px]">Funds to put in (USDC)<input data-testid="nft-mint-amount" className={input} inputMode="decimal" placeholder="Optional" value={dep} readOnly={depBox.locked} onChange={(e) => depBox.type(e.target.value)} /></label>
           <button data-testid="nft-mint" className={btn} disabled={!connected || busy || depBox.resting || (dep.trim() !== "" && !amount)} onClick={() => void data.mint(amount ?? undefined, depBox.sending())}>Mint a position NFT</button>
         </div>
+        {depBox.waiting && <p data-testid="nft-mint-wait" role="status" className="mt-2 text-[12px] text-[var(--warning)]">{UNCLEAR_TEXT}</p>}
         <p className="mt-1 text-[12px]">Minting takes 2 wallet approvals.</p>
       </div>
       {data.error && !data.held && <div data-testid="nft-unavailable" className={box}>{data.error}</div>}

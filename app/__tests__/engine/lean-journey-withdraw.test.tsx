@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 
-const withdraw = vi.fn(async () => {});
+const withdraw = ended();
 const owner = Keypair.generate().publicKey;
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: owner }) }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => null }));
@@ -19,6 +19,7 @@ vi.mock("@/hooks/lean/useLeanEngine", () => ({
   useLeanActions: () => ({ busy: null, status: null, error: null, withdraw, deposit: vi.fn(), open: vi.fn(), close: vi.fn(), closeAccount: vi.fn() }),
 }));
 import { LeanJourney } from "@/components/lean/LeanJourney";
+import { ended } from "./ended";
 
 describe("LeanJourney withdraw", () => {
   it("empty text withdraws all; '1.5' withdraws 1.5; 'abc', '1.2.3', '0' and a 7-decimal amount disable the button", () => {

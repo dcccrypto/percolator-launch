@@ -18,6 +18,7 @@ import { mintPositionFlow, depositToPositionFlow, withdrawFromPositionFlow, rede
 import { wrapCoreWithdraw } from "@/lib/engine/addons/custody/nft";
 import { PositionNftList } from "@/components/lean/addons/PositionNftPanel";
 import { ata, k, nftWorld, type Nft } from "./m5c-chain";
+import { ended } from "../ended";
 
 type Plan = { label: string; instructions: TransactionInstruction[]; signers: Keypair[] };
 const vaults = new WeakMap<Nft, PublicKey>();
@@ -168,7 +169,7 @@ describe("flows", () => {
 // ------------------------------------------------------------------------------------------------------------- the panel
 const dataOf = async (w: Nft | null, over: Record<string, unknown> = {}) => ({
   held: w ? await readHeldPositions(mkCtx(w), w.holder.publicKey) : [], error: null, refresh: async () => {}, busy: null, status: null, actionError: null, 
-  mint: vi.fn(async () => {}), deposit: vi.fn(async () => {}), withdraw: vi.fn(async () => {}), redeem: vi.fn(async () => {}), ...over,
+  mint: ended(), deposit: ended(), withdraw: ended(), redeem: vi.fn(async () => {}), ...over,
 });
 describe("Position NFT panel", () => {
   it("empty wallet: says so; Mint works with and without funds (blank = none) and is off for garbage", async () => {

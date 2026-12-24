@@ -71,10 +71,10 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
               <p data-testid={`lpw-lock-${id}`} data-locked={st.locked ? "1" : "0"} className="text-[12px] text-[var(--text-secondary)]">{lockLine(st)}</p>
               <div className="flex flex-wrap items-end gap-2">
                 <label className="text-[12px]">Amount (USDC)
-                  <input data-testid={`lpw-amount-${id}`} className={field} inputMode="decimal" disabled={busy} value={text} placeholder="0.00" onChange={(e) => amountBox.type(e.target.value)} />
+                  <input data-testid={`lpw-amount-${id}`} className={field} inputMode="decimal" disabled={busy} value={text} placeholder="0.00" readOnly={amountBox.locked} onChange={(e) => amountBox.type(e.target.value)} />
                 </label>
-                <button data-testid={`lpw-full-${id}`} className={btn} disabled={busy || b.capital === 0n} onClick={() => amountBox.type(exactUsdc(b.capital))}>Full balance</button>
-                <button data-testid={`lpw-submit-${id}`} className={btn} disabled={busy || !amount || amount <= 0n} onClick={() => void onWithdraw({ cfgAddress, amount: amount! }, amountBox.sending())}>Withdraw</button>
+                <button data-testid={`lpw-full-${id}`} className={btn} disabled={busy || amountBox.locked || b.capital === 0n} onClick={() => amountBox.type(exactUsdc(b.capital))}>Full balance</button>
+                <button data-testid={`lpw-submit-${id}`} className={btn} disabled={amountBox.resting || busy || !amount || amount <= 0n} onClick={() => void onWithdraw({ cfgAddress, amount: amount! }, amountBox.sending())}>Withdraw</button>
               </div>
               {text.trim() !== "" && amount === null ? <p className="text-[12px] text-[var(--danger,#c0392b)]">Amount must be a number of USDC (up to 6 decimals).</p> : null}
             </div>
