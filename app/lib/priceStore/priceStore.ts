@@ -499,6 +499,9 @@ export function applyLiveTick(slab: string, e6: bigint): void {
   scheduleFlush(entry);
 }
 
+/** the entry's newest price came from the live stream (and the stream has not been released): the chart may paint it into the forming candle */
+export function isLiveSource(slab: string): boolean { return entries.get(slab)?.source === "live"; }
+
 /** The live stream is not live any more: the chain's price owns the entry again at once (the next poll applies without waiting out LIVE_TICK_STALE_MS). */
 export function releaseLiveTicks(slab: string): void {
   const entry = entries.get(slab);
