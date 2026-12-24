@@ -62,7 +62,7 @@ describe("trade block reason while paused", () => {
     const t = tradingStateOf({ cfg: null, lpEquity: 0n, rx: null });
     expect(tradeBlockReason(t, true)).toMatch(/opening new markets is paused for now/);
     expect(tradeBlockReason(t)).toMatch(/not open for trading yet/);
-    const ready = tradingStateOf({ cfg: { rxLong: Keypair.generate().publicKey, rxShort: Keypair.generate().publicKey, lpAuth: creator }, lpEquity: 1n, rx: { long: 1n, short: 1n } });
+    const ready = tradingStateOf({ cfg: { rxLong: Keypair.generate().publicKey, rxShort: Keypair.generate().publicKey, lpAuth: creator }, lpEquity: 1_000_000n, rx: { long: 1_000_000n, short: 1_000_000n } });
     expect(tradeBlockReason(ready, true)).toBeNull();
   });
 });

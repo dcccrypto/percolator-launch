@@ -86,9 +86,9 @@ describe("launchAndOpenFlow", () => {
     expect(r.signatures).toEqual(["create-sig", "price-sig", "risk-sig", "money-sig"]);
     expect(stages).toEqual(["create", "price", "risk", "liquidity", "ready"]);
   });
-  it("every transaction fits a packet", async () => {
+  it("every transaction fits a packet, with room for a wallet's guard", async () => {
     const h = world(); await go(h);
-    for (const x of h.wire) expect(Buffer.from(x.bytes, "base64").length, x.kind).toBeLessThanOrEqual(1232);
+    for (const x of h.wire) expect(Buffer.from(x.bytes, "base64").length, x.kind).toBeLessThanOrEqual(1232 - 90); // room for a wallet's own guard instruction
   });
   it("the risk rules are refused on chain: the signed liquidity transaction is never sent, nobody is asked again, and the error says which market to finish", async () => {
     const h = world({ failOnChain: "risk" });
