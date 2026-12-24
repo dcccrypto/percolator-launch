@@ -9,6 +9,7 @@ import { createAddonsContext } from "./addons/loader";
 import { readMarketItems, listIncomplete } from "./addons/views/read";
 import { recordingFetch, MAX_SNAPSHOT_BYTES, type Snapshot, type SnapshotPage } from "./snapshot";
 import { invalidateReads } from "./poll";
+import { resetRentCache } from "./rent";
 import type { AddonsContext } from "./addons/context";
 
 /** what a page reads on top of the market list, with no wallet: the page's own functions, so the keys match. A read that fails is left out (the page asks for it itself). */
@@ -26,6 +27,7 @@ export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => ty
   const entries: Record<string, unknown> = {};
   // the scans are shared in memory for a minute (sharedRead): on a server that built a file before, they would not be asked again, so they would be missing from this one
   invalidateReads();
+  resetRentCache(); // the same for rent sizes: only the first file had them, and every visitor of /create then asked for them
   const conn = a.connect((f) => recordingFetch(f, entries));
   const adapter = await createEngineAdapter(conn, a.manifest);
   await adapter.info(); // the mint read the page makes first
