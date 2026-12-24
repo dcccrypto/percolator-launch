@@ -14,7 +14,8 @@ import { capLine, openBlockLine, priceAgeText } from "@/lib/engine/addons/views/
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
-import { useTypedAmount, UNCLEAR_TEXT } from "@/hooks/lean/useTypedAmount";
+import { BoxNote } from "@/components/lean/BoxNote";
+import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { basePrice, tooFarApart } from "@/lib/engine/addons/seat/servers";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { APART, NO_CAP, CONSENT, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
@@ -37,7 +38,7 @@ const FIRST_DEPOSIT = 100_000_000n;
 
 export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void }> = ({ it, d, buys, setBuys }) => {
   const a = useLeanAccount(), faucet = useLeanAppFaucet(), connected = !!a.wallet;
-  const box = useTypedAmount("order", it.address.toBase58()), cash = useTypedAmount("seat-first", it.address.toBase58()), inUsd = box.usd, money = cash.text;
+  const box = useTypedAmount("order", it.address.toBase58()), cashBox = useTypedAmount("seat-first", it.address.toBase58()), inUsd = box.usd, money = cashBox.text;
   // a token's own unit says little (1000NEET), so the box starts in dollars; whoever changes that keeps their choice
   useEffect(() => { if (box.text === null && !box.usd) box.convert("", true); }, [it.address.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
   const asset = it.asset ?? "units", view = d.view, noSeat = view === null, pos = view?.account.positions[0];
@@ -58,6 +59,9 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
 
   const opens = !!q && opensPosition(held, buys, q), gate = tradeGate(input, buys, q, connected && view === undefined, held !== 0n, !!it.halted, openBlockLine(it), it.asset ?? "");
   const sideOi = it.limitsInput ? (buys ? it.limitsInput.market.oiLong : it.limitsInput.market.oiShort) : 0n;
+  // the smaller of what the pool can take and what the token's own pools allow
+  const free = it.limits ? ((buys ? it.limits.roomBuy : it.limits.roomSell) * base) / 1_000_000n : null, usedUsd = (sideOi * base) / 1_000_000n, under = capUsd == null ? null : capUsd > usedUsd ? capUsd - usedUsd : 0n;
+  const room = free === null ? under : under === null || free < under ? free : under;
   const cap = opens && q ? capLine(capUsd ? { capUsd } : undefined, base, sideOi, q) : null;
   const small = opens && notional !== null && !!d.lane.minUsd && notional < d.lane.minUsd ? `The smallest order here is ${usd(d.lane.minUsd)}.` : null;
   const tooBig = !!q && opens && max !== null && max > 0n && q * 100n > max * 101n ? `The most you can open now is about ${inUsd ? usd((max * base) / 1_000_000n) : `${qty(max)} ${asset}`}.` : null;
@@ -68,8 +72,8 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   // an order that only makes the position smaller goes with a wider limit: getting out matters more than the last tenth
   const worst = gate.quote?.limitPx ?? exitWorst(base, buys);
   const busy = d.busy !== null || a.actions.busy !== null, asked = !!view?.seat.asked, away = d.lane.away;
-  const canSend = connected && view !== undefined && !(view && !d.knows) && !busy && !box.resting && !(noSeat && cash.resting) && !stop && !away && !asked && !!q && q > 0n && (noSeat ? !!paying && paying > 0n && !short : equity > 0n || !opens);
-  const send = () => { if (canSend && q) void d.trade({ buys, qty: q, worst, reduceOnly: !opens }, d.mayTrade ? undefined : noSeat ? { amount: paying ?? 0n, done: cash.sending(formatUnits(start, 6, 2)) } : { amount: 0n }, box.sending()); };
+  const canSend = connected && view !== undefined && !(view && !d.knows) && !busy && !box.resting && !(noSeat && cashBox.resting) && !stop && !away && !asked && !!q && q > 0n && (noSeat ? !!paying && paying > 0n && !short : equity > 0n || !opens);
+  const send = () => { if (canSend && q) void d.trade({ buys, qty: q, worst, reduceOnly: !opens }, d.mayTrade ? undefined : noSeat ? { amount: paying ?? 0n, done: cashBox.sending(formatUnits(start, 6, 2)) } : { amount: 0n }, box.sending()); };
   const setQty = (v: bigint) => box.type(inUsd ? formatUnits((v * base) / 1_000_000n, 6, 2) : formatUnits(v, 6, 6));
   const verb = buys ? "Buy" : "Sell", amount = notional ? usd(notional) : "";
 
@@ -92,7 +96,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
             <label htmlFor="seat-money" className={label}>Your money for this market</label>
             <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">wallet {a.tokenBalance == null ? "…" : usd(a.tokenBalance)}</span>
           </div>
-          <input id="seat-money" data-testid="seat-money" className={`${inputCls} text-right text-[14px]`} style={mono} inputMode="decimal" autoComplete="off" readOnly={cash.locked} value={money ?? formatUnits(start, 6, 2)} onChange={(e) => cash.type(e.target.value)} />
+          <input id="seat-money" data-testid="seat-money" className={`${inputCls} text-right text-[14px]`} style={mono} inputMode="decimal" autoComplete="off" value={money ?? formatUnits(start, 6, 2)} readOnly={cashBox.locked} onChange={(e) => cashBox.type(e.target.value)} />
           {short && <p data-testid="seat-money-short" className="mt-1 text-[12px] text-[var(--warning)]">You only have {usd(walletMoney)} in your wallet.</p>}
           {faucet.enabled && (walletMoney === 0n || !!faucet.msg) && a.tokenBalance != null && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)]">
@@ -107,7 +111,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
         {max !== null && max > 0n && <button type="button" data-testid="seat-size-max" disabled={box.locked} className="text-[11px] tabular-nums text-[var(--text-secondary)] hover:text-[var(--text)]" onClick={() => setQty(max)}>max ≈ {inUsd ? usd((max * base) / 1_000_000n) : `${qty(max)} ${asset}`}</button>}
       </div>
       <div className="flex gap-1.5">
-        <input id="seat-size" data-testid="seat-size-input" className={`${inputCls} flex-1 text-right text-[14px]`} style={mono} inputMode="decimal" autoComplete="off" readOnly={box.locked} value={size} onChange={(e) => box.type(e.target.value)} />
+        <input id="seat-size" data-testid="seat-size-input" className={`${inputCls} flex-1 text-right text-[14px]`} style={mono} inputMode="decimal" autoComplete="off" value={size} readOnly={box.locked} onChange={(e) => box.type(e.target.value)} />
         <button type="button" data-testid="seat-size-unit" aria-label={`Size in ${inUsd ? "USD" : asset}. Switch to ${inUsd ? asset : "USD"}`} disabled={box.locked}
           onClick={() => box.convert(q && q > 0n ? (inUsd ? formatUnits(q, 6, 6) : formatUnits((q * base) / 1_000_000n, 6, 2)) : "", !inUsd)}
           className="w-20 shrink-0 truncate border border-[var(--border)] bg-[var(--bg-elevated)] px-1 text-[10px] font-medium uppercase tracking-[0.1em] text-[var(--text-secondary)] transition-colors hover:text-[var(--text)]">{inUsd ? "USD" : asset} <span aria-hidden="true">⇄</span></button>
@@ -123,7 +127,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
         <div className="flex justify-between"><dt>Price now</dt><dd data-testid="seat-price" className="tabular-nums" style={mono}>{px(base)}{it.tokenPrice && d.lane.prices.length === 0 ? ` · ${priceAgeText(it.tokenPrice)}` : ""}</dd></div>
         {!!q && !gate.block && <div className="flex justify-between" title="A worse price than this is refused, and nothing happens"><dt>{buys ? "You pay at most" : "You get at least"}</dt><dd data-testid="seat-worst" className="tabular-nums text-[var(--text)]" style={mono}>{px(worst)}</dd></div>}
         {it.margins && it.limits && <div className="flex justify-between" title="The spread pays whoever gives this market its money. It is charged when you open, not when you close."><dt>Spread / fee</dt><dd className="tabular-nums" style={mono}>{(Number(it.limits.spreadBps) / 100).toFixed(2)}% / {(Number(it.margins.tradeFeeBps) / 100).toFixed(2)}%</dd></div>}
-        {capUsd ? <div className="flex justify-between" title="Follows how deep the token's own pools are"><dt>Limit per side</dt><dd data-testid="seat-cap" className="tabular-nums" style={mono}>{usd((sideOi * base) / 1_000_000n, 0)} of {usd(capUsd, 0)} used</dd></div> : null}
+        {room !== null ? <div className="flex justify-between" title="How much more this side can take now: it follows the market's liquidity and how deep the token's own pools are"><dt>{buys ? "Room to buy" : "Room to sell"}</dt><dd data-testid="seat-room" className="tabular-nums" style={mono}>{usd(room, 0)}</dd></div> : null}
       </dl>
 
       {stop && <p data-testid="seat-stop" className="mt-3 text-[12px] text-[var(--warning)]">{stop}</p>}
@@ -136,6 +140,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
           </Button>
         </>
       )}
+      <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
       <SeatClose it={it} d={d} />
       {d.status && <SeatStatusLine d={d} />}
     </section>
@@ -202,7 +207,7 @@ export const SeatMoney: FC<{ d: SeatDesk }> = ({ d }) => {
         <Button variant="secondary" data-testid="seat-deposit" disabled={still || !amount || over} loading={d.busy === "deposit"} onClick={() => amount && void d.enter(amount, d.knows && !d.mayTrade, box.sending())}>Deposit</Button>
         <Button variant="secondary" data-testid="seat-withdraw" disabled={still || (text.trim() !== "" && (!amount || tooMuch))} loading={d.busy === "withdraw"} onClick={() => void d.leave(text.trim() ? amount ?? undefined : undefined, box.sending())}>{text.trim() ? "Withdraw" : "Withdraw all"}</Button>
       </div>
-      {box.waiting && <p data-testid="seat-money-waiting" className="mt-1 text-[12px] text-[var(--warning)]">{UNCLEAR_TEXT}</p>}
+      <BoxNote boxes={[box]} busy={off} testid="seat-money-wait" />
       {over && <p className="mt-1 text-[12px] text-[var(--warning)]">Your wallet has {usd(a.tokenBalance ?? 0n)}.</p>}
       <details className="mt-3 text-[12px] text-[var(--text-secondary)]" data-testid="seat-devices">
         <summary className="cursor-pointer select-none">Devices that may trade ({v.seat.keys.length})</summary>

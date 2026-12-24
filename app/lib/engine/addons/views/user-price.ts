@@ -19,11 +19,11 @@ export interface TokenPrice {
 export interface MarkNow { markPrice: bigint; maxMoveBps: bigint; lastOracleSlot: bigint; /** the larger side, contracts */ oi: bigint; spreadBps: bigint; halted: boolean }
 
 /**
- * Every opening order of this app carries a price update in front of it, so the mark that counts is the one after that update: it goes to the price the market follows, by at most
- * maxMoveBps a slot.
+ * Every opening order of this app carries ONE price update in front of it, so the mark that counts is the one after that update: it goes to the price the market follows, by at most
+ * maxMoveBps, however long ago the last one was; half of that in the very next slot, nothing in the same slot (FeedRelay stepBps, Core priceBounds).
  */
 export function markAfterUpdate(m: Pick<MarkNow, "markPrice" | "maxMoveBps" | "lastOracleSlot">, target: bigint, nowSlot: bigint): bigint {
-  const dt = nowSlot > m.lastOracleSlot ? nowSlot - m.lastOracleSlot : 0n, step = (m.markPrice * m.maxMoveBps * dt) / 10_000n;
+  const dt = nowSlot > m.lastOracleSlot ? nowSlot - m.lastOracleSlot : 0n, bps = dt === 0n ? 0n : dt === 1n && m.maxMoveBps > 1n ? m.maxMoveBps / 2n : m.maxMoveBps, step = (m.markPrice * bps) / 10_000n;
   if (target <= 0n) return m.markPrice;
   return target > m.markPrice ? (target - m.markPrice > step ? m.markPrice + step : target) : m.markPrice - target > step ? m.markPrice - step : target;
 }

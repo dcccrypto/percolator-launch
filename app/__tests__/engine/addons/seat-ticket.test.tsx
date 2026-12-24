@@ -1,0 +1,94 @@
+// @vitest-environment happy-dom
+/**
+ * The order box of a market with price servers: what one press sends, what the page says before the press, and that the boxes keep what was typed (the ONE rule of useTypedAmount.ts).
+ * The desk (hooks/lean/addons/useSeat) is a stand-in here; the desk itself is tested against real programs in token-launch-local.it.test.ts and in the browser run.
+ */
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { act, render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { Keypair, PublicKey } from "@solana/web3.js";
+const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000_000n as bigint | null }));
+vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({ ...acc, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
+vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
+import { __forgetTypedForTest, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
+import { SeatClose, SeatMoney, SeatTicket } from "@/components/lean/addons/SeatTicket";
+import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { APART, NO_CAP, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
+import { fixtureLimits } from "./limits-fixture";
+
+const U = 1_000_000n, k = () => Keypair.generate().publicKey, me = k(), at = k(), P = fixtureLimits.market.markPrice;
+const item = (o: object = {}) => ({ address: at, label: "NEET", asset: "NEET", markPrice: P, limitsInput: fixtureLimits, limits: { spreadBps: 100n, roomBuy: 1_000n * U, roomSell: 1_000n * U }, margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n }, riskCfg: k(), position: null, status: 0,
+  funding: { kind: "none" }, trading: { stage: "ready" }, ...o }) as unknown as MarketItem;
+type Sent = { w: Parameters<SeatDesk["trade"]>[0]; first?: Parameters<SeatDesk["trade"]>[1]; done?: Settle };
+let sent: Sent[], money: { what: string; amount?: bigint; done?: Settle }[], closed: unknown[][];
+const seat = (o: { side?: "long" | "short"; size?: bigint; asked?: boolean } = {}) => ({ address: at, seat: { asked: !!o.asked, askTime: BigInt(Math.floor(Date.now() / 1000)), keys: [], portfolio: at }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: o.size ? [{ side: o.side ?? "long", size: o.size, notional: (o.size * P) / U, pnl: 0n }] : [] } });
+const desk = (o: object = {}) => ({ view: seat(), readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null,
+  trade: async (w: Sent["w"], first: Sent["first"], done: Settle) => { sent.push({ w, first, done }); return true; }, enter: async (amount: bigint, _: boolean, done: Settle) => { money.push({ what: "in", amount, done }); return true; }, leave: async (amount: bigint | undefined, done: Settle) => { money.push({ what: "out", amount, done }); return true; },
+  close: async (...a: unknown[]) => { closed.push(a); return true; }, askClose: async () => { closed.push(["ask"]); return true; }, removeKey: async () => true, settleClose: async () => true, dropClose: async () => true, ...o }) as unknown as SeatDesk;
+const show = (d: SeatDesk, it0 = item(), buys = true) => render(<SeatTicket it={it0} d={d} buys={buys} setBuys={() => {}} />);
+const box = (id: string) => screen.getByTestId(id) as HTMLInputElement, btn = (id: string) => screen.getByTestId(id) as HTMLButtonElement, type = (id: string, value: string) => fireEvent.change(box(id), { target: { value } });
+const end = async (s: Settle | undefined, o: Outcome) => { await act(async () => { s!(o); }); };
+beforeEach(() => { sent = []; money = []; closed = []; acc.wallet = me; acc.tokenBalance = 5_000n * U; });
+afterEach(() => { cleanup(); __forgetTypedForTest(); });
+
+describe("one press", () => {
+  it("nothing is chosen for you: the size starts empty and the button is off; dollars go out as contracts with a price limit", () => {
+    show(desk()); expect(box("seat-size-input").value).toBe(""); expect(btn("seat-submit").disabled).toBe(true); expect(screen.queryByTestId("seat-consent")).toBeNull();
+    type("seat-size-input", "100"); expect(btn("seat-submit").disabled).toBe(false); fireEvent.click(btn("seat-submit"));
+    expect(sent[0]!.w).toMatchObject({ buys: true, qty: (100n * U * U) / P, reduceOnly: false }); expect(sent[0]!.w.worst).toBeGreaterThan(P); expect(sent[0]!.w.worst).toBeLessThan((P * 105n) / 100n); expect(sent[0]!.first).toBeUndefined();
+  });
+  it("the first trade brings its money and says what is allowed; not more than the wallet has", () => {
+    show(desk({ view: null, mayTrade: false })); expect(box("seat-money").value).toBe("100"); type("seat-money", "200"); type("seat-size-input", "50"); expect(btn("seat-submit").textContent).toMatch(/^Deposit \$200.* and buy/); expect(screen.getByTestId("seat-consent").textContent).toMatch(/never withdraw/);
+    type("seat-money", "6000"); expect(btn("seat-submit").disabled).toBe(true); expect(screen.getByTestId("seat-money-short")).toBeTruthy(); type("seat-money", "200"); fireEvent.click(btn("seat-submit")); expect(sent[0]!.first!.amount).toBe(200n * U);
+  });
+  it("until this browser has looked for its key nobody is asked to allow anything, and nothing is sent", () => {
+    show(desk({ mayTrade: false, knows: false })); type("seat-size-input", "50"); expect(screen.queryByTestId("seat-consent")).toBeNull(); expect(btn("seat-submit").textContent).toMatch(/^Buy/); expect(btn("seat-submit").disabled).toBe(true);
+    cleanup(); show(desk({ mayTrade: false })); expect(screen.getByTestId("seat-consent")).toBeTruthy(); expect(btn("seat-submit").textContent).toMatch(/^Allow and buy/); fireEvent.click(btn("seat-submit")); expect(sent[0]!.first).toEqual({ amount: 0n });
+  });
+});
+
+describe("the size box keeps what was typed", () => {
+  it("refused: it stays, also after leaving the page; filled: empty; unclear: empty; out: locked", async () => {
+    const r = show(desk()); type("seat-size-input", "100"); fireEvent.click(btn("seat-submit"));
+    expect([box("seat-size-input").readOnly, btn("seat-submit").disabled]).toEqual([true, true]); fireEvent.click(btn("seat-submit")); expect(sent).toHaveLength(1);
+    await end(sent[0]!.done, "failed"); expect(box("seat-size-input").value).toBe("100"); r.unmount(); show(desk()); expect(box("seat-size-input").value).toBe("100"); expect(screen.getByTestId("seat-size-unit").textContent).toMatch(/USD/);
+    fireEvent.click(btn("seat-submit")); expect(sent[1]!.w.qty).toBe(sent[0]!.w.qty); await end(sent[1]!.done, "landed"); expect(box("seat-size-input").value).toBe(""); expect(screen.getByTestId("seat-size-unit").textContent).toMatch(/USD/);
+    await act(async () => { await new Promise((x) => setTimeout(x, 750)); }); type("seat-size-input", "70"); fireEvent.click(btn("seat-submit")); await end(sent[2]!.done, "unknown"); expect(box("seat-size-input").value).toBe(""); expect(btn("seat-submit").disabled).toBe(true);
+  });
+  it("a partial withdrawal that was declined does not turn into Withdraw all; unclear: locked with a reason", async () => {
+    render(<SeatMoney d={desk()} />); expect(btn("seat-withdraw").textContent).toBe("Withdraw all"); type("seat-amount", "25"); fireEvent.click(btn("seat-withdraw")); expect(money[0]).toMatchObject({ what: "out", amount: 25n * U });
+    await end(money[0]!.done, "failed"); expect(box("seat-amount").value).toBe("25"); expect(btn("seat-withdraw").textContent).toBe("Withdraw"); fireEvent.click(btn("seat-withdraw")); await end(money[1]!.done, "unknown");
+    expect([box("seat-amount").value, box("seat-amount").readOnly, btn("seat-withdraw").disabled, btn("seat-deposit").disabled]).toEqual(["25", true, true, true]); expect(screen.getByTestId("seat-money-wait")).toBeTruthy();
+  });
+  it("more than is free, or more than the wallet has, cannot be pressed", () => { render(<SeatMoney d={desk()} />); type("seat-amount", "501"); expect(btn("seat-withdraw").disabled).toBe(true); expect(btn("seat-deposit").disabled).toBe(false); type("seat-amount", "5001"); expect(btn("seat-deposit").disabled).toBe(true); });
+});
+
+describe("said before the press, for openings only", () => {
+  const stops = (d: SeatDesk, it0 = item()) => { show(d, it0); type("seat-size-input", "50"); const t = screen.queryByTestId("seat-stop")?.textContent ?? null; expect(btn("seat-submit").disabled).toBe(t !== null); cleanup(); __forgetTypedForTest(); return t; };
+  const lane = (o: object) => ({ alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U, ...o });
+  it("the servers' price too far from the chain's, no limit yet, too small, too large", () => {
+    expect(stops(desk())).toBeNull(); const off = (P * 10_045n) / 10_000n; expect(stops(desk({ lane: lane({ prices: [off, off, off] }) }))).toBe(APART); expect(stops(desk({ lane: lane({ capUsd: 0n }) }))).toBe(NO_CAP);
+    expect(stops(desk({ lane: lane({ minUsd: 60n * U }) }))).toMatch(/smallest order/); expect(stops(desk({ view: { ...seat(), account: { ...seat().account, equity: 10n * U, capital: 10n * U } } }))).toMatch(/most you can open/);
+  });
+  it("an order that makes the position smaller goes out in both of the first two cases, marked so that it can only reduce", () => {
+    const off = (P * 10_045n) / 10_000n;
+    for (const l of [lane({ prices: [off, off, off] }), lane({ capUsd: 0n })]) { show(desk({ view: seat({ side: "long", size: 100n * U }), lane: l }), item(), false); type("seat-size-input", "10"); expect(screen.queryByTestId("seat-stop")).toBeNull(); fireEvent.click(btn("seat-submit")); expect(sent.at(-1)!.w).toMatchObject({ buys: false, reduceOnly: true }); cleanup(); __forgetTypedForTest(); }
+    expect(sent).toHaveLength(2);
+  });
+  it("the room is the smaller of the pool's and what the token's pools allow", () => {
+    show(desk()); const a = screen.getByTestId("seat-room").textContent; cleanup(); show(desk({ lane: lane({ capUsd: 40n * U }) })); expect(screen.getByTestId("seat-room").textContent).toBe("$40"); expect(a).not.toBe("$40");
+  });
+});
+
+describe("close", () => {
+  const long = seat({ side: "long", size: 10n * U });
+  it("all of it, or a part, without the wallet; with the servers away the wallet closes on the chain", () => {
+    render(<SeatClose it={item()} d={desk({ view: long })} />); fireEvent.click(btn("seat-close")); fireEvent.click(btn("seat-close-25")); expect(closed).toEqual([[P], [P, 25]]); cleanup();
+    render(<SeatClose it={item()} d={desk({ view: long, lane: { alive: 1, away: true, slot: null, prices: [], capUsd: null, minUsd: null } })} />); expect(screen.getByTestId("seat-away").textContent).toBe(SERVERS_AWAY); expect(screen.queryByTestId("seat-close-25")).toBeNull(); fireEvent.click(btn("seat-ask-close")); expect(closed.at(-1)).toEqual(["ask"]);
+  });
+  it("asked: it says so and offers no second close; no position: nothing", () => {
+    render(<SeatClose it={item()} d={desk({ view: seat({ side: "long", size: U, asked: true }) })} />); expect(screen.getByTestId("seat-asked").textContent).toMatch(/usually in 10 to 20 seconds/); expect(screen.queryByTestId("seat-close")).toBeNull(); expect(screen.queryByTestId("seat-drop")).toBeNull(); cleanup();
+    const { container } = render(<SeatClose it={item()} d={desk()} />); expect(container.innerHTML).toBe("");
+  });
+});
+void PublicKey;

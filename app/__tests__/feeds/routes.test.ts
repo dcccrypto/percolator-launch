@@ -76,7 +76,7 @@ describe("routes", () => {
   it("token search answers { results }", async () => {
     w.add({ symbol: "ABC" });
     const body = await (await TOKENS(new NextRequest("http://app.test/api/lean/tokens?q=abc"))).json();
-    expect(Object.keys(body.results[0]).sort()).toEqual(["ageHours", "check", "decimals", "holders", "icon", "liquidityUsd", "mint", "name", "priceUsd", "symbol"]);
+    expect(Object.keys(body.results[0]).sort()).toEqual(["ageHours", "check", "decimals", "holders", "icon", "liquidityUsd", "mint", "name", "pools", "priceUsd", "symbol", "topHoldersPct"]);
   });
 });
 

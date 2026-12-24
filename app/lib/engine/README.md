@@ -52,7 +52,8 @@ Add-ons are NOT part of the engine-neutral `EngineAdapter` (the Rust adapter has
 
 | add-on flow | module | on-chain program | panel |
 |---|---|---|---|
-| create a market and open it for trading: ONE press, 2 approvals (3 with a wallet that cannot sign several at once): market, then price feed + first price, then controller + liquidity (one transaction; its address comes from market and creator, so the chain refuses a second one). Resumes from chain state (`launchAndOpenFlow`) + list of launcher markets (strictly `findMarketRecord(...).verdict.listable`) | `addons/launcher/*` | Launcher v11, FeedRelay v3, RiskController v9 | `CreateMarketPanel`, `LauncherMarketsTable` |
+| a market on any token: the server starts its price feed (`lib/feeds/registrar.ts`), then market, price + loss buffer and controller + liquidity in one approval; each lands once, resumes from chain state and the browser's note (`launchTokenFlow`) | `addons/token-launch/*`, list `addons/launcher/reads.ts` | PushFeed, Launcher, FeedRelay, RiskController | `LaunchTokenPanel`, `TokenPicker` |
+| trade against a pool by signed orders: account, key and money in one approval, orders without the wallet, close without servers | `addons/seat/*` (`pool-order` IFACE v1) | RiskController risk config 8 | `SeatTicket`, `SeatsPanel` |
 | funding view (rate, regime, carry, hold) + keeper crank with read-back | `addons/views/funding.ts, rc.ts` | FeedRelay v3 | `MarketLimitsPanel` |
 | leverage limits + Buy / Sell / Close through the RiskController (one fill, reduce-only flag, record sync) | `addons/views/limits.ts, rc.ts` | RiskController v9 | `MarketLimitsPanel` |
 

@@ -11,6 +11,8 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
+import { PublicKey } from "@solana/web3.js";
+import { defaultDials } from "@/lib/engine/addons/views/enable";
 import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
 import { CAP_SHARE_BPS, choiceProblems, DEFAULT_BUFFER, DEFAULT_LIQUIDITY, SPREAD, TOKEN_TERMS, TOKEN_LAUNCH_SOL, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
@@ -63,6 +65,9 @@ export interface LaunchTokenPanelProps {
   /** markets of this wallet that have their price and were never opened (also from another device) */ unopened?: { record: string; market: string; mint: string; symbol: string }[];
   onOpened?: () => void;
 }
+
+/** what every new market on a token starts with (the launch sends the same dials) */
+const DIALS = defaultDials(TOKEN_TERMS, PublicKey.default);
 
 export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, faucet, mint, marketsOn, unopened = [], onOpened }) => {
   const wallet = useWalletCompat();
@@ -139,13 +144,13 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
             <h2 className={cap}>Market</h2>
             <dl data-testid="launch-terms" className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
               <Fact k="Size limit" testid="launch-cap" tip="Most positions on each side. It follows how deep the token's own pools are.">{terms ? `${dollars((terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000)} a side` : "…"}</Fact>
-              <Fact k="Leverage" tip="The same for every market on a token">up to {Number(10_000n / TOKEN_TERMS.imBps)}×</Fact>
+              <Fact k="Leverage" testid="launch-leverage" tip={`It rises to ${Number(DIALS.lev[2]) / 100}× as the market's liquidity grows`}>{Number(DIALS.lLaunch) / 100}× at first</Fact>
               <Fact k="Trading fee" tip="Fixed at launch">{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Fact>
             </dl>
             <div className="mt-4 grid gap-3 text-[12px] text-[var(--text-secondary)] sm:grid-cols-3">
               <label>Spread (%)
                 <select data-testid="launch-spread" className={input} value={spreadBps} disabled={T.busy} onChange={(e) => setSpread(Number(e.target.value))}>
-                  {[100, 150, 200, 250, 300].map((b) => <option key={b} value={b}>{(b / 100).toFixed(1)}{b === terms?.spreadBps ? " (suggested)" : ""}</option>)}
+                  {[100, 150, 200, 250, 300].map((b) => <option key={b} value={b}>{(b / 100).toFixed(1)}</option>)}
                 </select>
               </label>
               <label>Liquidity (USDC)<input data-testid="launch-lp" className={input} inputMode="decimal" autoComplete="off" value={lp} disabled={T.busy} onChange={(e) => setLp(e.target.value)} /></label>
