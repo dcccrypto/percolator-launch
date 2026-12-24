@@ -1,5 +1,5 @@
 import { isLeanEngine } from "./engine/config";
-import { errorText } from "@/lib/error-text";
+import { errorText, markRefusedAfterSigning } from "@/lib/error-text";
 import { Connection, PublicKey as PublicKeyCtor, Transaction, TransactionInstruction, ComputeBudgetProgram, SendTransactionError, SystemProgram, TransactionExpiredBlockheightExceededError, VersionedTransaction } from "@solana/web3.js";
 import { assertDevnetConnection } from "@/lib/v22/devnet-guard";
 import { noteBlockhash } from "@/lib/v22/sign-guard";
@@ -1263,13 +1263,15 @@ export async function sendTx({
         }
         // Serialized before "attempted": a size or missing-signature error never left the browser.
         const wire = signed.serialize();
+        let resent = false;
         try {
           broadcast = "attempted";
           sentBlockhash = signed.recentBlockhash ?? undefined;
-          lastSignature = await sendSignedBytes(connection, wire, skipPreflight ?? false, maxRetries > 0, abortSignal);
+          lastSignature = await sendSignedBytes(connection, wire, { skipPreflight: skipPreflight ?? false, once: maxRetries === 0, abortSignal, onResend: () => { resent = true; } });
         } catch (sendErr) {
           // The RPC's preflight refused an expired / unknown blockhash: it never forwards such a tx, so a re-sign is safe.
-          if (!skipPreflight && isBlockhashExpiredError(sendErr)) broadcast = "rejected-preflight";
+          // Not after a re-send: only the last answer says so then, and a new signature waits for proof that the earlier one did not land (below).
+          if (!skipPreflight && !resent && isBlockhashExpiredError(sendErr)) broadcast = "rejected-preflight";
           // The bytes may be on the wire (the proxy forwarded them and then failed, a dropped fetch, a 5xx): confirm the
           // tx like any sent one. The poll below returns it landed, reports its on-chain failure, or times out "may still
           // land" with its signature. Never "nothing was sent", never a re-sign (#3570).
@@ -1427,25 +1429,32 @@ export function sendMayHaveBroadcast(err: unknown): boolean {
   return !/^4(?!08)\d\d\b/.test(msg); // web3.js's non-2xx text is "<status> <statusText>: <body>"
 }
 
-/** Waits before the same signed bytes are sent again after a rate limit; about 7 s in all, well inside the blockhash's life. */
-const RATE_LIMIT_RESEND_MS = [1_000, 2_000, 4_000];
+/** Waits before the same signed bytes are sent again after a rate limit: 12 s in all, longer than the proxy's own 10 s window and well inside the blockhash's life. */
+const RATE_LIMIT_RESEND_MS = [1_000, 2_000, 4_000, 5_000];
 /**
  * Sends signed bytes; an HTTP 429 (refused before it was forwarded, see sendMayHaveBroadcast) sends the SAME bytes again, so
  * a busy RPC does not cost the user a second signature. One signature lands at most once. Any other failure is thrown at once.
- * One send only when `resend` is false (sendTx with maxRetries 0, the liquidity withdrawal), and without preflight: there an
- * expired transaction would be taken in and read as "may still land". Stop pressed during a wait ends it: nothing was sent.
+ * One send only for a flow that promises that (`once`: sendTx with maxRetries 0, as the liquidity withdrawal and the market
+ * creation of a sequential launch do), and without preflight (wallets that add Lighthouse checks): there an expired
+ * transaction would be taken in and read as "may still land". Stop pressed during a wait ends it: nothing was sent.
+ * The 429 that is thrown in the end is marked, so that no retry helper opens the wallet again by itself (isRefusedAfterSigning).
  */
-async function sendSignedBytes(connection: Connection, wire: Uint8Array, skipPreflight: boolean, resend = true, abortSignal?: AbortSignal): Promise<string> {
+async function sendSignedBytes(
+  connection: Connection, wire: Uint8Array,
+  o: { skipPreflight: boolean; once?: boolean; abortSignal?: AbortSignal; onResend?: () => void },
+): Promise<string> {
   for (let i = 0; ; i++) {
     try {
-      return await connection.sendRawTransaction(wire, { skipPreflight, maxRetries: 5 });
+      return await connection.sendRawTransaction(wire, { skipPreflight: o.skipPreflight, maxRetries: 5 });
     } catch (e) {
-      if (!resend || skipPreflight || abortSignal?.aborted || i >= RATE_LIMIT_RESEND_MS.length || e instanceof SendTransactionError || !/^429\b/.test(errorText(e).trim())) throw e;
-      await new Promise<void>((r) => {
-        const t = setTimeout(r, RATE_LIMIT_RESEND_MS[i]);
-        abortSignal?.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true });
+      if (e instanceof SendTransactionError || !/^429\b/.test(errorText(e).trim())) throw e;
+      const ms = o.once || o.skipPreflight || o.abortSignal?.aborted ? undefined : RATE_LIMIT_RESEND_MS[i];
+      if (ms !== undefined) await new Promise<void>((r) => {
+        const t = setTimeout(r, ms);
+        o.abortSignal?.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true });
       });
-      if (abortSignal?.aborted) throw e;
+      if (ms === undefined || o.abortSignal?.aborted) throw markRefusedAfterSigning(e);
+      o.onResend?.();
     }
   }
 }
@@ -1742,7 +1751,7 @@ export async function broadcastSignedTx(
   let signature: string;
   const wire = signedTx.serialize(); // a serialize error never left the browser
   try {
-    signature = await sendSignedBytes(connection, wire, opts.skipPreflight ?? false);
+    signature = await sendSignedBytes(connection, wire, { skipPreflight: opts.skipPreflight ?? false });
   } catch (sendErr) {
     // Same semantics as sendTx's legacy send path: a send that may be on the wire is confirmed (the poll below
     // attaches the signature to any failure); a definite refusal throws the filtered extracted message, original

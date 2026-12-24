@@ -11,6 +11,7 @@ vi.mock("@/lib/config", () => ({
   getNetwork: () => "devnet",
 }));
 
+import { withTransientRetry } from "@/lib/errorMessages";
 import { broadcastSignedTx, sendTx } from "@/lib/tx";
 
 const BUSY = () => new Error('429 Too Many Requests:  {"jsonrpc":"2.0","error":{"code":429,"message":"rate limited"}}');
@@ -43,7 +44,7 @@ function setup(answers: (() => Error)[]) {
 async function settle<T>(p: Promise<T>): Promise<{ value?: T; error?: Error }> {
   let out: { value?: T; error?: Error } | undefined;
   p.then((value) => { out = { value }; }, (error) => { out = { error }; });
-  for (let i = 0; i < 200 && !out; i++) await vi.advanceTimersByTimeAsync(500);
+  for (let i = 0; i < 600 && !out; i++) await vi.advanceTimersByTimeAsync(500);
   if (!out) throw new Error("did not settle");
   return out;
 }
@@ -61,12 +62,12 @@ describe("a send refused with HTTP 429", () => {
     expect(new Set(t.sent).size).toBe(1);
   });
 
-  it("gives up after 4 sends with the busy error, still one signature", async () => {
+  it("gives up after 5 sends in 12 s with the busy error, still one signature", async () => {
     const t = setup(Array(10).fill(BUSY));
     const r = await settle(sendTx({ connection: t.connection, wallet: t.wallet, instructions: [ix()] }));
     expect(r.error?.message).toMatch(/429/);
     expect(t.sign).toHaveBeenCalledTimes(1);
-    expect(t.sent).toHaveLength(4);
+    expect(t.sent).toHaveLength(5);
   });
 
   it("maxRetries 0 (the liquidity withdrawal) still sends once", async () => {
@@ -101,6 +102,50 @@ describe("a send refused with HTTP 429", () => {
     expect(r.error).toBeUndefined();
     expect(t.sent).toHaveLength(2);
     expect(t.sign).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([1, 3, 4, 8, 40])("inside the ticket's retry helper: %i refusals never open the wallet a second time", async (refusals) => {
+    const t = setup(Array(refusals).fill(BUSY));
+    const r = await settle(withTransientRetry(() => sendTx({ connection: t.connection, wallet: t.wallet, instructions: [ix()] }), { maxRetries: 2, delayMs: 3_000 }));
+    expect(t.sign).toHaveBeenCalledTimes(1);
+    expect(r.value ?? r.error?.message).toMatch(refusals <= 4 ? /^sent$/ : /429/);
+  });
+
+  it("a rate limit before the wallet opened is still retried by that helper", async () => {
+    let n = 0;
+    const r = await settle(withTransientRetry(async () => { if (++n === 1) throw BUSY(); return "ok"; }, { maxRetries: 2, delayMs: 3_000 }));
+    expect([r.value, n]).toEqual(["ok", 2]);
+  });
+
+  describe("the transaction expired by the time it was sent again", () => {
+    const EXPIRED = () => new SendTransactionError({ action: "send", signature: "", transactionMessage: "Transaction simulation failed: Blockhash not found", logs: [] });
+    const status = (t: ReturnType<typeof setup>, f: () => Promise<unknown>, valid = false) => {
+      const c = t.connection as unknown as { getSignatureStatuses: unknown; isBlockhashValid: unknown };
+      c.getSignatureStatuses = vi.fn(f); c.isBlockhashValid = vi.fn(async () => ({ value: valid }));
+    };
+    const send = (t: ReturnType<typeof setup>) => settle(sendTx({ connection: t.connection, wallet: t.wallet, instructions: [ix()] }).then((sig) => ({ sig }), (e: Error) => ({ failed: e.message })));
+
+    it("it landed after all: its signature is the answer, no second one is asked for", async () => {
+      const t = setup([BUSY, EXPIRED]);
+      status(t, async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] }));
+      expect((await send(t)).value).toHaveProperty("sig");
+      expect(t.sign).toHaveBeenCalledTimes(1);
+    });
+    it("its status cannot be read: no second signature", async () => {
+      const t = setup([BUSY, EXPIRED]);
+      status(t, async () => { throw new Error("503 Service Unavailable: "); });
+      expect((await send(t)).value).toHaveProperty("failed");
+      expect(t.sign).toHaveBeenCalledTimes(1);
+      expect(t.sent).toHaveLength(2);
+    });
+    it("it provably did not land: a new signature, as before", async () => {
+      const t = setup([BUSY, EXPIRED]);
+      const landed = () => t.sent.length >= 3;
+      status(t, async () => ({ value: [landed() ? { confirmationStatus: "confirmed", err: null } : null] }));
+      expect((await send(t)).value).toHaveProperty("sig");
+      expect(t.sign).toHaveBeenCalledTimes(2);
+      expect(new Set(t.sent).size).toBe(2);
+    });
   });
 
   it("a refusal by the program is not sent again, whatever numbers it carries", async () => {
