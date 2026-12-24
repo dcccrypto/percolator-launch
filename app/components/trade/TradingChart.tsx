@@ -1309,7 +1309,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
           The DEX pool's last-close price used to live here too (e.g. "$84.20 DEX")
           but that contradicted the mark price shown in the market info bar above,
           and the only price on the chart should be the mark. */}
-      <div className="mb-3 flex shrink-0 flex-wrap items-start justify-between gap-y-2">
+      <div className={`mb-3 flex shrink-0 flex-wrap items-start justify-between gap-y-2 ${isLean ? "max-sm:items-center max-sm:justify-start max-sm:gap-x-2" : ""}`}>
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             {/* no history loaded: a dash, not "+0.00%" */}
@@ -1348,7 +1348,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
         </div>
 
         {/* Controls */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={`flex flex-wrap items-center gap-2 ${isLean ? "max-sm:contents" : ""}`}>
           <ChartStyleMenu value={chartStyle} onChange={setChartStyle} />
           <ChartDisplayMenu prefs={overlayPrefs} onToggle={setOverlayPref} />
           <ChartIndicatorMenu
@@ -1567,7 +1567,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
                 <span className="text-[var(--text-dim)]">Price <span className="text-[var(--text)]">{legendPrice(legendBar.close).slice(1)}</span></span>
               )}
               {legendBar.volume > 0 && (
-                <span className="text-[var(--text-dim)]">V <span className="text-[var(--text)]">{legendBar.volume.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span></span>
+                <span className="text-[var(--text-dim)] max-sm:hidden">V <span className="text-[var(--text)]">{legendBar.volume.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span></span>
               )}
             </div>
           </div>
