@@ -23,7 +23,7 @@ import { MintChip } from "../../addons/TokenPicker";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { SeatMoney, SeatTicket } from "../../addons/SeatTicket";
-import { useSeat } from "@/hooks/lean/addons/useSeat";
+import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
@@ -210,7 +210,7 @@ const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
 const TABS = [["positions", "Positions"], ["trades", "Trades"], ["mine", "Your trades"], ["liquidations", "Liquidations"], ["info", "Market info"]] as const;
 type Tab = (typeof TABS)[number][0];
 /** the panel under the chart. Every tab stays mounted (hidden) so switching is instant and nothing refetches */
-const Dock: FC<{ it: MarketItem; m: Markets; names: ReturnType<typeof useMarketNames>; wallet: string | null }> = ({ it, m, names, wallet }) => {
+const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<typeof useMarketNames>; wallet: string | null }> = ({ it, d, m, names, wallet }) => {
   const key = it.address.toBase58();
   const settingUp = !!it.trading && it.trading.stage !== "ready";
   const [tab, setTab] = useState<Tab>(settingUp ? "info" : "positions");
@@ -224,7 +224,8 @@ const Dock: FC<{ it: MarketItem; m: Markets; names: ReturnType<typeof useMarketN
     setTab(next); document.getElementById(`lean-tab-${next}`)?.focus();
   };
   const body: Record<Tab, ReactNode> = {
-    positions: <PositionsTable quiet />,
+    // without the price servers a close is asked with the wallet: the ticket explains that, so the row does not offer it
+    positions: <PositionsTable quiet {...(it.bySeat && !d.lane.away && !d.view?.seat.asked ? { closer: { key, off: d.busy !== null, busy: d.busy === "close", run: () => void d.close(it.markPrice) } } : {})} />,
     trades: <HistoryTable market={key} title="Recent trades" testid="lean-market-trades" limit={12} />,
     mine: wallet ? <HistoryTable trader={wallet} title="Your trades" testid="lean-history" limit={25} names={names} /> : null,
     liquidations: <LiquidationsTable market={key} names={names} />,
@@ -346,7 +347,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                     ? <><SeatTicket key={it.address.toBase58()} it={it} d={seat} buys={buys} setBuys={setBuys} /><SeatMoney d={seat} /></>
                     : <><Ticket it={it} m={m} buys={buys} setBuys={setBuys} />{w.publicKey && <AccountPanel compact />}</>}
                 </div>
-                <div className="min-w-0 lg:col-start-1 lg:row-start-2"><Dock it={it} m={m} names={names} wallet={w.publicKey?.toBase58() ?? null} /></div>
+                <div className="min-w-0 lg:col-start-1 lg:row-start-2"><Dock it={it} d={seat} m={m} names={names} wallet={w.publicKey?.toBase58() ?? null} /></div>
               </div>
               <div className="px-4 lg:px-6"><BetaFootnote /></div>
               <OrderBar onPick={setBuys} market={it.address.toBase58()} />

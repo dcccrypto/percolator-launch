@@ -43,8 +43,10 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
     server.onMessage((m) => { const x = JSON.parse(String(m)); if ((mode === "hold sent" && (x.t === "sent" || x.t === "done")) || (mode === "hold done" && x.t === "done")) held.push(() => ws.send(m)); else ws.send(m); });
   });
   await installWallet(context, signer);
+  page.setDefaultTimeout(15_000);
+  try {
   const market = process.env.LONGTAIL_MARKET;
-  if (market) await page.goto(`/trade/${market}`); else { await page.goto("/markets"); await id(page, "lean-market-row").getByRole("link").first().click(); }
+  if (market) await page.goto(`/trade/${market}`); else { await page.goto("/markets"); await id(page, "lean-market-row").click(); }
   await expect(id(page, "seat-ticket")).toBeVisible({ timeout: 90_000 });
   await page.getByRole("button", { name: /connect/i }).last().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
   await id(page, "seat-faucet").click({ timeout: 60_000 }); await expect(id(page, "seat-money")).not.toHaveValue("0", { timeout: 60_000 });
@@ -58,8 +60,7 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
     const r = { what, pressToRowMs: s.at - t, landingToRowMs: s.at - landed[n]!.at, ...s }; out.push(r); console.log(`OK   ${what}: press to row ${r.pressToRowMs} ms, landing to row ${r.landingToRowMs} ms | ${s.line} | ${s.row} | free ${s.money} | box "${s.box}"`);
     expect(s.box).toBe(""); expect(r.landingToRowMs, "from landing to a complete row").toBeLessThan(300); return r;
   };
-  try {
-    await id(page, "seat-money").fill("200"); await ready("100");
+    await id(page, "seat-money").fill("500"); await ready("100");
     await timed("first trade, with its deposit", async () => { await id(page, "seat-submit").click(); });
     await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 20_000 });
     for (const usd of ["60", "40", "30"]) { await ready(usd); await timed(`${usd} more`, async () => { await id(page, "seat-submit").click(); }); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 20_000 }); }
