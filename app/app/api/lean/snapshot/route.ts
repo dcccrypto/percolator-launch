@@ -1,13 +1,13 @@
 /**
  * GET /api/lean/snapshot -> the Lean app's first reads, recorded (lib/engine/snapshot.ts). Lean builds only.
  * Public. `?page=create|earn` adds what those pages read; anything else is the market list. The CDN keeps an answer for 10 s and serves a stale one for 20 s more while a
- * new one is built, so any number of visitors cost about one set of RPC calls per 10 s and page. One build at a time per instance; a failed build is never cached (503, the page falls back
- * to its own reads).
+ * new one is built, so any number of visitors cost about one set of RPC calls per 10 s and page. One build at a time per instance. A read the RPC refuses is asked again for a while; when
+ * the build fails or is late, the last good file is served while a page still accepts it, then 503 (never cached; the page falls back to its own reads).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/engine/config";
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
-import { snapshotPage, type Snapshot } from "@/lib/engine/snapshot";
+import { MAX_TOTAL_AGE_MS, snapshotPage, type Snapshot } from "@/lib/engine/snapshot";
 import { getServerConnection } from "@/lib/server-rpc";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +16,8 @@ export const maxDuration = 20;
 const inflight = new Map<string, Promise<Snapshot>>();
 const last = new Map<string, { at: number; snap: Snapshot }>();
 let queue: Promise<unknown> = Promise.resolve(); // one build at a time: two at once would share reads, and each file must hold all of its own
-const KEEP_MS = 60_000;
+/** a busy RPC is waited for until this long after the request came in, and the request is answered after ANSWER_MS at the latest (a build may be queued behind two others) */
+const WAIT_RPC_MS = 6_000, ANSWER_MS = 9_000;
 const MEMO_MS = 3_000; // the same instance answering twice within 3 s builds once
 
 // The manifest comes from the build's own config, never from a request-supplied host: inline JSON first, then the configured URL. A relative URL
@@ -54,20 +55,20 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     if (had && now - had.at < MEMO_MS) return reply(had.snap);
     let p = inflight.get(key);
     if (!p) {
-      const build = async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page });
-      p = queue.catch(() => {}).then(() => build().catch(async () => { await new Promise((r) => setTimeout(r, 800)); return build(); })); // a rate-limited RPC often answers a moment later
+      p = queue.catch(() => {}).then(async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page, deadline: now + WAIT_RPC_MS }));
       queue = p;
       inflight.set(key, p);
-      p.finally(() => inflight.delete(key)).catch(() => {});
+      p.then((snap) => { last.set(key, { at: Date.now(), snap }); }).catch(() => {}).finally(() => inflight.delete(key)); // also when its request was answered before it was done
     }
-    const snap = await p;
-    last.set(key, { at: Date.now(), snap });
-    return reply(snap);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("late")), ANSWER_MS); });
+    return reply(await Promise.race([p, late]).finally(() => clearTimeout(timer)));
   } catch {
-    if (had && now - had.at < KEEP_MS) return reply(had.snap); // the last good one, still younger than a market list the page would have kept itself
+    const old = last.get(key);
+    if (old && Date.now() - old.snap.at < MAX_TOTAL_AGE_MS) return reply(old.snap, "public, s-maxage=3"); // the last good one, only while a page still accepts it
     return NextResponse.json({ error: "snapshot unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }
 
-// stale-if-error: when a new file cannot be built the CDN keeps serving the last one until it is 40 s old, the oldest a page accepts (MAX_TOTAL_AGE_MS)
-const reply = (snap: Snapshot) => NextResponse.json(snap, { headers: { "Cache-Control": "public, s-maxage=10, stale-while-revalidate=20, stale-if-error=30" } });
+// stale-if-error: when a new file cannot be built the CDN keeps serving the last one; a page refuses it once its reads are MAX_TOTAL_AGE_MS old
+const reply = (snap: Snapshot, cache = "public, s-maxage=10, stale-while-revalidate=20, stale-if-error=30") => NextResponse.json(snap, { headers: { "Cache-Control": cache } });

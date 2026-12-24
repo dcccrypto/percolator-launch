@@ -152,6 +152,9 @@ export function setVisitorReads(on: boolean): boolean {
   return ended;
 }
 
+/** how old the reads in a file are, by the servers' clocks (Date + Age): a wrong clock on this device neither hides old prices nor refuses every file */
+const fileAge = (r: Response, snap: Snapshot): number => { const date = Date.parse(r.headers.get("date") ?? ""); return Number.isFinite(date) ? date + Number(r.headers.get("age") ?? 0) * 1_000 - snap.at : 0; };
+
 async function visitorSnapshot(): Promise<Snapshot | null> {
   if (!visitor || typeof window === "undefined") return null;
   const url = snapshotUrl(window.location.pathname), now = Date.now();
@@ -163,7 +166,7 @@ async function visitorSnapshot(): Promise<Snapshot | null> {
       try {
         const r = await fetch(url, { signal: AbortSignal.timeout(8_000) });
         const snap = r.ok ? parseSnapshot(await r.json()) : null;
-        if (!snap) { rollFailedAt = Date.now(); return null; }
+        if (!snap || fileAge(r, snap) >= MAX_TOTAL_AGE_MS) { rollFailedAt = Date.now(); return null; }
         if (visitor) roll = { snap, got: Date.now(), url, epoch };
         return snap;
       } catch { rollFailedAt = Date.now(); return null; } finally { rollBusy = null; }

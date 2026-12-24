@@ -1,0 +1,41 @@
+// @vitest-environment node
+/** GET /api/lean/snapshot when the RPC is busy or silent: every request is answered in time, with the last good file while a page still accepts it */
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+const s = vi.hoisted(() => ({ build: null as null | ((a: { page: string | null; deadline: number }) => Promise<unknown>) }));
+vi.mock("@/lib/engine/snapshot-build", () => ({ buildSnapshot: (a: { page: string | null; deadline: number }) => s.build!(a) }));
+vi.mock("@/lib/engine/config", () => ({ isLeanEngine: () => true, leanDeploymentInline: () => "{}", leanDeploymentUrl: () => undefined }));
+
+let GET: typeof import("@/app/api/lean/snapshot/route").GET;
+const ask = async (page = "") => { const t0 = Date.now(), r = await GET(new NextRequest(`https://devnet.percolator.trade/api/lean/snapshot${page && `?page=${page}`}`)); return { status: r.status, cache: r.headers.get("cache-control"), at: ((await r.json()) as { at?: number }).at, ms: Date.now() - t0 }; };
+const run = async <T,>(p: Promise<T>, ms = 60_000): Promise<T> => { await vi.advanceTimersByTimeAsync(ms); return p; };
+beforeEach(async () => { vi.useFakeTimers(); vi.resetModules(); ({ GET } = await import("@/app/api/lean/snapshot/route")); });
+afterEach(() => { vi.useRealTimers(); });
+
+it("three pages asked at once from an RPC that does not answer: each request ends within 10 s with 503, never cached", async () => {
+  s.build = () => new Promise(() => {});
+  const all = await run(Promise.all([ask(), ask("create"), ask("earn")]));
+  for (const r of all) { expect(r).toMatchObject({ status: 503, cache: "no-store" }); expect(r.ms).toBeLessThanOrEqual(10_000); }
+});
+it("a failed build is not started over within the request", async () => {
+  let n = 0; s.build = async () => { n++; throw new Error("429"); };
+  expect((await run(ask())).status).toBe(503);
+  expect(n).toBe(1);
+});
+it("a failed build serves the last good file, for a short time only, and not once its reads are 40 s old", async () => {
+  s.build = async () => ({ v: 1, at: Date.now(), entries: {} });
+  const good = await run(ask(), 1);
+  expect(good.cache).toMatch(/stale-if-error/);
+  s.build = async () => { throw new Error("429"); };
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(await run(ask(), 1)).toMatchObject({ status: 200, at: good.at, cache: "public, s-maxage=3" });
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect((await run(ask(), 1)).status).toBe(503);
+});
+it("the wait for a busy RPC counts from the request, also for a build that had to queue", async () => {
+  const t0 = Date.now(), deadlines: number[] = [];
+  s.build = async (a) => { deadlines.push(a.deadline - t0); await new Promise((r) => setTimeout(r, 2_000)); return { v: 1, at: Date.now(), entries: {} }; };
+  await run(Promise.all([ask(), ask("create"), ask("earn")]));
+  expect(deadlines).toEqual([6_000, 6_000, 6_000]);
+});
