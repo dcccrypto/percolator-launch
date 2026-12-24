@@ -113,7 +113,9 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; opening?: (market: stri
   const patch = (o: Partial<typeof f>) => (token ? setUf : setF)((v) => ({ ...v, ...o }));
   const feeMax = Math.max(0.1, Math.min(1, Number(im > mm ? maxTradeFeeFor(im, mm) : 100n) / 100));
   const launchLev = im > mm ? Number(defaultDials({ imBps: im, mmBps: mm, tradeFeeBps: feeBps }, wallet.publicKey ?? PublicKey.default).lLaunch) / 100 : null;
-  const done = L.last && L.last.market !== seen && !L.busy ? L.last.market : null;
+  // the finished screen is for the wallet that launched, not for the next one that connects
+  const own = !!L.last && !!wallet.publicKey && L.last.session.creator.equals(wallet.publicKey);
+  const done = L.last && own && L.last.market !== seen && !L.busy ? L.last.market : null;
 
   const next = done ? opening?.(done) : undefined;
   if (done) return (

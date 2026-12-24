@@ -1,6 +1,7 @@
 "use client";
 
 /** /create on the Lean engine: the launch panel (2 approvals, resumable). */
+import { useState } from "react";
 import { reviewFor, STATE_TEXT } from "@/lib/engine/addons/review-status";
 import { CreateMarketPanel, type Opening } from "../../addons/CreateMarketPanel";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
@@ -13,15 +14,17 @@ export default function LeanCreate() {
   const review = reviewFor("launcher");
   const { ctx, caps } = app.addons;
   const m = useLeanMarkets(), accountBusy = useLeanAccount().actions.busy !== null, w = useWalletCompat();
+  // whose press the shared status and error lines are about: an older action's error is not this market's
+  const [pressed, setPressed] = useState<string | null>(null);
   // the opening step of the market just created, on the same screen: the same box and the same two approvals as on its market page
   const opening = (market: string): Opening => {
-    const it = m.items?.find((x) => x.address.toBase58() === market);
+    const it = m.items?.find((x) => x.address.toBase58() === market), key = `${market}:${w.publicKey?.toBase58()}`, mine = pressed === key;
     if (it?.trading?.stage === "ready") return { open: true, step: null };
     return { open: false, step: (
       <>
-        {it?.trading ? <EnableTradingBox item={it} id={market.slice(0, 6)} busy={m.busy !== null || accountBusy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(a) => void m.enableTrading(a)} /> : <p data-testid="launcher-open-wait" role="status" className="text-[12px] text-[var(--text-secondary)]">Reading your new market…</p>}
-        {m.busy !== null && m.status && <p data-testid="launcher-open-status" role="status" aria-live="polite" className="mt-2 text-[12px] text-[var(--text-secondary)]">{m.status}</p>}
-        {m.busy === null && m.actionError && <p data-testid="launcher-open-error" role="alert" className="mt-2 text-[12px] text-[var(--short)]">{m.actionError}</p>}
+        {it?.trading ? <EnableTradingBox item={it} id={market.slice(0, 6)} busy={m.busy !== null || accountBusy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(a) => { setPressed(key); void m.enableTrading(a); }} /> : <p data-testid="launcher-open-wait" role="status" className="text-[12px] text-[var(--text-secondary)]">{m.error ? `Your new market could not be read just now: ${m.error} It retries on its own.` : "Reading your new market…"}</p>}
+        {mine && m.busy !== null && m.status && <p data-testid="launcher-open-status" role="status" aria-live="polite" className="mt-2 text-[12px] text-[var(--text-secondary)]">{m.status}</p>}
+        {mine && m.busy === null && m.actionError && <p data-testid="launcher-open-error" role="alert" className="mt-2 text-[12px] text-[var(--short)]">{m.actionError}</p>}
       </>
     ) };
   };

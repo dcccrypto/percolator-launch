@@ -235,7 +235,9 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
           const t1 = Date.now();
           await page.locator('a[href="/markets"]:visible').first().click();
           await page.locator(`[data-testid="lean-market-row"][data-market="${created}"]`).waitFor({ timeout: 60_000 });
-          expect(Date.now() - t1, "ms until the new market is in the Markets list").toBeLessThan(5_000);
+          const listed = Date.now() - t1;
+          await expect(page.locator(`[data-testid="lean-market-row"][data-market="${created}"]`)).toHaveAttribute("data-group", "live", { timeout: 60_000 });
+          expect(listed, "ms until the new market is in the Markets list").toBeLessThan(5_000);
           if (TRADE_CREATED) tradeMarket = created;
           return `opened on the create page after ${signer.approvals - p0} prompts (${attempt + 1} press(es)); next trades run on ${tradeMarket}`;
         }
