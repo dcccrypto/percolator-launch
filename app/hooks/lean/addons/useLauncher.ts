@@ -13,7 +13,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { launchRefusalLine } from "@/lib/engine/addons/launcher/flows";
 import { launchEnv, browserLaunchStore, loadLaunches, saveLaunch, clearLaunch, settleLaunch, type LaunchStore, listKnownFeeds, listLauncherMarkets, launcherUnchecked, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv, launchAndOpenFlow, type OpenChoices, type OpenStage, type Unopened } from "@/lib/engine/addons/launcher";
 import { openTradingFlow, NO_PRICE_YET, OPENED_BEFORE } from "@/lib/engine/addons/views/enable";
-import { errorCodeOf, EngineRefusal } from "@/lib/engine/send";
+import { errorCodeOf } from "@/lib/engine/send";
 
 /** the feed the launch form is on is read this often: a launch waits for its price, and the slow read of all feeds would leave the button off for up to a minute after the price is there */
 export const WATCH_POLL_MS = 4_000;
@@ -49,7 +49,7 @@ const firstStored = (store: LaunchStore, cfg: PublicKey, me: PublicKey): LaunchS
   return found.find((s) => s.unsettled) ?? found.find((s) => s.done[0]) ?? null;
 };
 const SAVED = " Your market is saved: press Finish opening.", NO_PRICE = " The market exists but has no price yet: press Finish launch.";
-const textOf = (e: unknown): string => (e instanceof EngineRefusal ? e.message : friendlyRpcError(e));
+const textOf = (e: unknown): string => friendlyRpcError(e);
 /** what an opening that failed says: the two refusals that name another way on keep only that one */
 const openingFailed = (e: unknown): string => { const t = e instanceof Error ? e.message : ""; return t === OPENED_BEFORE || t === NO_PRICE_YET ? t : `${textOf(e)}${SAVED}`; };
 

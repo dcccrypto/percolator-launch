@@ -45,7 +45,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
 
   const market = useMemo(() => data.markets?.find((m) => m.id === (marketId || data.markets?.[0]?.id)), [data.markets, marketId]);
   const notional = parseUnits(notionalText, dec);
-  const deposit = parseUnits(depositText, dec);
+  const deposit = parseUnits(depositText, dec), short = deposit !== null && data.tokenBalance != null && deposit > data.tokenBalance;
   /** empty text = withdraw everything; text that does not parse (or is <= 0) must NOT fall through to "everything" */
   const withdrawAmount = parseUnits(withdrawText, dec);
   const lp = parseUnits(lpText, dec);
@@ -119,7 +119,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
             )}
             <div className="mt-3 flex flex-wrap gap-2">
               <input data-testid="lean-deposit-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="USDC" value={depositText} onChange={(e) => setDepositText(e.target.value)} />
-              <button data-testid="lean-deposit-submit" className={btn} disabled={busy || data.account === undefined || !deposit || deposit <= 0n} onClick={() => deposit && act.deposit(deposit).then((ok) => { if (ok) setDepositText(""); })}>
+              <button data-testid="lean-deposit-submit" className={btn} disabled={busy || data.account === undefined || !deposit || deposit <= 0n || short} onClick={() => deposit && act.deposit(deposit).then((ok) => { if (ok) setDepositText(""); })}>
                 {data.account ? "Deposit" : "Create account & deposit"}
               </button>
               <input data-testid="lean-withdraw-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="all" value={withdrawText} onChange={(e) => setWithdrawText(e.target.value)} />
@@ -128,6 +128,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
               </button>
               <button data-testid="lean-close-account" className={btn} disabled={busy || !data.account || data.account.capital > 0n || data.account.positions.length > 0} onClick={() => act.closeAccount()}>Close account</button>
             </div>
+            {short && <p data-testid="lean-deposit-short" role="status" className="mt-2 text-[13px]">You only have ${usd(data.tokenBalance ?? 0n)} in your wallet.</p>}
           </section>
 
           {!coreEmpty && <section data-testid="lean-ticket" className={box}>

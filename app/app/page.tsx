@@ -61,7 +61,7 @@ const HOW_IT_WORKS = [
   {
     step: "02",
     title: "Pick a market",
-    body: "Trade any live market, launch your own for a Solana token that already trades on a Solana exchange, or deposit into a market's Earn vault for a share of its trading fees.",
+    body: isLeanEngine() ? "Trade BTC, SOL or ETH, launch your own market on one of them, or deposit into a market's loss buffer for a share of its fees." : "Trade any live market, launch your own for a Solana token that already trades on a Solana exchange, or deposit into a market's Earn vault for a share of its trading fees.",
   },
   {
     step: "03",
@@ -260,7 +260,7 @@ export default function Home() {
         <ScrollReveal delay={0.15}>
           <div className="mt-14 flex flex-col items-start gap-4 border-t border-[var(--border)] pt-8 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-[13px] text-[var(--text-secondary)]">
-              Browse every live market, or launch one for a token that doesn&apos;t have one yet.
+              {lean ? "Browse every live market, or launch your own." : <>Browse every live market, or launch one for a token that doesn&apos;t have one yet.</>}
             </p>
             <div className="flex shrink-0 items-center gap-4">
               <ButtonLink href="/markets" variant="secondary" size="md">

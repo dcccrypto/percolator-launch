@@ -15,6 +15,7 @@ import { createEngineAdapter } from "@/lib/engine/loader";
 import {
   closeAccountFlow, closeFlow, depositFlow, openFlow, sizeForNotional, withdrawFlow,
   type FlowDeps,
+  partlyFilled,
 } from "@/lib/engine/flows";
 import type { EngineAccount, EngineAdapter, EngineInfo, EngineMarket, Side } from "@/lib/engine/types";
 import { errorCodeOf } from "@/lib/engine/send";
@@ -129,7 +130,7 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
       const code = errorCodeOf(e);
       setError(friendlyRpcError(e));
       if (code !== null) setStatus(`${name}: refused (${adapter.describeError(code)})`);
-      return false;
+      return partlyFilled(e); // true = clear the typed amount
     } finally { inflight.current = false; setBusy(null); await refresh().catch(() => {}); }
   }, [adapter, connection, wallet, refresh, seedAccount]);
 

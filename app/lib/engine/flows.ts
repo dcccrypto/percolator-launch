@@ -77,6 +77,8 @@ export async function depositFlow(d: FlowDeps, amount: bigint): Promise<DepositR
 const UNSTALE_MS = 120_000;
 const stalled = new WeakMap<object, Map<string, { before: bigint; at: number; signature: string }>>();
 
+/** part of the order is open although the action failed: a second press with the same typed size would add all of it again */
+export const partlyFilled = (e: unknown): boolean => /The order stopped after \d+ fill|did not move after a landed fill/.test(e instanceof Error ? e.message : String(e));
 export interface OpenResult { signatures: string[]; filled: bigint; wanted: bigint; account: EngineAccount }
 
 /**

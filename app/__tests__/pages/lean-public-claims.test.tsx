@@ -22,7 +22,8 @@ describe("public claims on the Lean engine", () => {
     h.lean = false;
     expect(render(<TickerBanner />).container.textContent).toContain("insurance fund on every market.");
   });
-  it("the home page gives no leverage number", async () => {
+  it("the home page gives no leverage number and does not offer a market for any token", async () => {
+    expect(await home()).not.toMatch(/token that/);
     expect(await home()).toMatch(/with leverage/);
     expect(await home()).not.toMatch(/\d+x leverage/);
   });
