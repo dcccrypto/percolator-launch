@@ -34,8 +34,8 @@ describe("devnet stack manifest (public fields)", () => {
     expect(reviewFor("ltv")?.state).toBe("not-passed");
     expect(addonCapabilities({}).longTailVaultListed).toBe(false);
   });
-  it("review table: buffer deposits are beta-accepted, never shown as passed; nothing is cleared for real funds", () => {
-    expect(reviewFor("bufferTranche")?.state).toBe("beta-accepted");
+  it("review table: buffer deposits have no review of the rewritten program, and are never shown as passed; nothing is cleared for real funds", () => {
+    expect(reviewFor("bufferTranche")?.state).toBe("not-passed");
     expect(ADDON_REVIEWS.some((r) => r.state === "passed" && r.addon === "bufferTranche")).toBe(false);
   });
 });

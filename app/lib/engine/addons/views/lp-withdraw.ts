@@ -291,9 +291,9 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
 /** one plain line on whether the liquidity is held back right now, and when that ends */
 export function lockLine(st: Pick<LiquidityState, "locked" | "status">): string {
   if (st.status === null) return "This market is closed. A press tests the withdrawal first and says what the network answers.";
-  if (st.locked) return "Held back while anyone has an open position here, however small. There is no time limit: it frees when they close.";
+  if (st.locked) return "Held back while anyone has an open position here, however small. There is no time limit: it frees within minutes of the last one closing.";
   if (st.status !== STATUS.ACTIVE) return "This market is ending. Part of the liquidity can stay as cover until its positions are settled.";
   return "Free to withdraw now. As soon as someone opens a position here, it is held back until they close.";
 }
 /** what the opening form tells the creator BEFORE any deposit */
-export const beforeDepositLine = "You can take your liquidity back whenever nobody has an open position on the market. While someone does, all of it stays in, with no time limit.";
+export const beforeDepositLine = "You can take your liquidity back whenever nobody has an open position on the market. While someone does, all of it stays in, with no time limit. Records left behind by finished positions can hold it a few minutes longer.";

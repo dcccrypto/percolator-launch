@@ -28,10 +28,12 @@ describe("/create layout on a phone", () => {
 
 describe("/create says what a creator must know before paying", () => {
   const panel = () => <CreateMarketPanel ctx={{ dep: { feedRelay: null } } as never} />;
-  it("the page says that liquidity is still to add, and that the creator cannot halt the market", () => {
+  it("the page says that launching puts the creator's liquidity in, when it can come back, and that the creator cannot halt the market", () => {
     render(panel());
-    expect(screen.getByTestId("launcher-next").textContent).toMatch(/add liquidity/);
+    expect(screen.getByTestId("launcher-cost").textContent).toMatch(/You put in\s*1,000 USDC/);
+    expect(screen.getByTestId("launcher-lock").textContent).toMatch(/take your liquidity back whenever nobody has an open position.*all of it stays in, with no time limit/);
     expect(screen.getByTestId("launcher-know").textContent).toMatch(/cannot pause or halt/);
+    expect(screen.queryByTestId("launcher-next")).toBeNull(); // nothing is left to add after the launch
   });
   it("a stale price feed is said in words", () => {
     const at = L.publishTimes.BTC; render(panel()); expect(screen.queryByTestId("launcher-stale-feed")).toBeNull(); cleanup();

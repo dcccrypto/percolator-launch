@@ -166,10 +166,9 @@ export function fundingView(relay: RelayCfg | null, m: FundingMarket, nowSlot: b
     premiumE6: prem, deadbandE6: f.deadbandE6, baseIntE6: f.baseIntE6, multBps: relay.multBps, halted: relay.halt !== 0, dtSlots: dt,
     scale,
     next: { fundE6: hold ? 0n : amt.fundE6, payer: hold || amt.fundE6 === 0n ? "nobody" : amt.fundSign === 0 ? "longs" : "shorts", hold },
-    // a finer counting unit works like a price that is higher by the same factor
-    regime: F.fundingRegime(m.markPrice * scale, capE6, m.maxStaleness),
+    regime: F.fundingRegime(m.markPrice, capE6, m.maxStaleness),
     carry: { wholeUnits: relay.fundCarry / (FUND_DEN / scale), fraction: relay.fundCarry % (FUND_DEN / scale), sign: relay.carrySign },
-    gapSlots: F.fundingGapSlots(m.markPrice * scale, capE6), holdSlots: F.holdSlots(m.maxStaleness), maxStalenessSlots: m.maxStaleness,
+    gapSlots: F.fundingGapSlots(m.markPrice, capE6), holdSlots: F.holdSlots(m.maxStaleness), maxStalenessSlots: m.maxStaleness,
     smoothing: (relay.ewmaAlphaBps ?? 0n) > 0n ? { alphaBps: relay.ewmaAlphaBps ?? 0n, maxDevBps: relay.ewmaMaxDevBps ?? 0n } : null,
     crankCount: relay.crankCount, lastPushSlot: relay.lastPushSlot,
   };

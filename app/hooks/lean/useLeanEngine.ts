@@ -70,7 +70,7 @@ export interface LeanData {
 /** token balance in atoms; only "the token account does not exist yet" is a real 0, any other failure is thrown (the UI keeps showing "…" instead of $0) */
 export async function readTokenBalance(connection: Connection, ata: PublicKey): Promise<bigint> {
   try { return BigInt((await connection.getTokenAccountBalance(ata, "confirmed")).value.amount); } catch (e) {
-    if (/could not find account|account not found/i.test(e instanceof Error ? e.message : String(e))) return 0n;
+    if (/could not find account|account \w+ not found/i.test(e instanceof Error ? e.message : String(e))) return 0n;
     throw e;
   }
 }

@@ -97,8 +97,8 @@ const signAndSendFirst = (d: OpenDeps, rest: EnginePlan[], keep: (b: SignedBatch
 /** the market of a launch whose opening did not finish: it exists, and Finish opening (openTradingFlow) continues it */
 export interface Unopened { market: PublicKey; record: PublicKey; open: OpenChoices }
 
-/** rent of the seven new accounts and the fees of three transactions, rounded up */
-export const LAUNCH_SOL_LAMPORTS = 40_000_000;
+/** rent of the six new accounts and the fees of three transactions: 0.009 SOL measured, with room for a busy network */
+export const LAUNCH_SOL_LAMPORTS = 15_000_000;
 const walletUsdc = (d: OpenDeps): Promise<bigint> =>
   d.ctx.conn.getTokenAccountBalance(getAssociatedTokenAddressSync(d.ctx.lean.deployment.quoteMint, d.wallet.publicKey), "confirmed").then((b) => BigInt(b.value.amount), () => 0n);
 

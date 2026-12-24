@@ -7,16 +7,16 @@ import type { AddonFlowDeps } from "@/lib/engine/addons/context";
 
 vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/context")>()), runPlan: vi.fn(async () => { throw new EngineRefusal(1023, "badParams", "step"); }) }));
 
-import { enableTradingFlow } from "@/lib/engine/addons/views/enable";
+import { openTradingFlow } from "@/lib/engine/addons/views/enable";
 import { RC_REFUSAL_TEXT, plainRcSetupRefusal } from "@/lib/engine/addons/views/rc";
 
 const k = () => Keypair.generate().publicKey;
 const creator = k(), U = 1_000_000n;
 const M = { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n };
 const run = (stage: string) => {
-  const read = async () => ({ stage, cfg: stage === "no-risk" ? null : { lpAuth: creator }, cfgAddress: k(), rc: { lpPortfolio: k(), rxLong: k(), rxShort: k() }, market: M, lpEquity: 0n, rx: { long: 0n, short: 0n }, walletBalance: 5000n * U });
+  const read = async () => ({ stage, cfg: stage === "no-risk" ? null : { lpAuth: creator, lpPortfolio: k() }, cfgAddress: k(), market: M, lpEquity: 0n, walletBalance: 5000n * U });
   const d = { ctx: {}, wallet: { publicKey: creator } } as unknown as AddonFlowDeps;
-  return enableTradingFlow(d, { market: k(), creator, lpAmount: 1000n * U }, { read: read as never, paused: false }).catch((e) => e as EngineRefusal);
+  return openTradingFlow(d, { market: k(), creator, lpAmount: 1000n * U }, { read: read as never }).catch((e) => e as EngineRefusal);
 };
 
 describe("set-up refusal wording", () => {

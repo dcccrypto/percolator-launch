@@ -111,7 +111,11 @@ export function manifestAccountRoles(m: unknown): Record<string, string> {
   const obj = (v: unknown): Record<string, any> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {});
   const put = (role: string, v: unknown) => { if (v !== undefined && v !== null && v !== "") out[role] = String(v); };
   const j = obj(m);
-  for (const [sym, mk] of Object.entries(obj(j.markets))) for (const f of ["market", "adapterCfg", "rewardCfg", "insPool", "bufPool"]) put(`markets.${sym}.${f}`, obj(mk)[f]);
+  for (const [sym, mk] of Object.entries(obj(j.markets))) for (const f of ["market", "feed", "adapterCfg", "relayCfg", "rewardCfg", "insPool", "bufPool", "riskCfg", "riskLp"]) put(`markets.${sym}.${f}`, obj(mk)[f]);
+  // every matcher trade goes against the maker's portfolio at the maker's settings: a swapped one is a swapped counterparty
+  const maker = (role: string, v: unknown) => { for (const f of ["portfolio", "ctx"]) put(`${role}.${f}`, obj(v)[f]); };
+  maker("maker", j.maker);
+  for (const [sym, mk] of Object.entries(obj(j.markets))) maker(`markets.${sym}.maker`, obj(mk).maker);
   for (const [sym, mk] of Object.entries(obj(obj(j.pythOracle).markets))) put(`pythOracle.markets.${sym}.priceFeedAccount`, obj(mk).priceFeedAccount);
   const amm = obj(j.ammVault);
   put("ammVault.ctx", amm.ctx);

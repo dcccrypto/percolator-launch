@@ -1,26 +1,30 @@
 // @vitest-environment happy-dom
-/** A launch whose first step was sent and not confirmed: Finish launch at once, no second launch until the chain shows the first did not land. Real hook, flow and store. */
+/** A launch whose first step was sent and not confirmed: Finish launch at once, no second launch until the chain shows the first did not land. Real hook, flow and store; opening the market afterwards is stubbed. */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { Keypair, PublicKey, type Signer, type TransactionInstruction } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 import { useLauncher, SETTLE_POLL_MS } from "@/hooks/lean/addons/useLauncher";
-import { userLaunchFeed, USER_LAUNCH, type LaunchEnv, type LaunchInputs } from "@/lib/engine/addons/launcher/plans";
+import { DEFAULT_LAUNCH, type LaunchEnv, type LaunchInputs } from "@/lib/engine/addons/launcher/plans";
 import { memoryLaunchStore, loadLaunches, type LaunchStore } from "@/lib/engine/addons/launcher/store";
 import { ADDRESS_IN_USE_LINE } from "@/lib/engine/addons/launcher/flows";
 
 const holder = vi.hoisted(() => ({ env: null as unknown, me: null as unknown, send: null as unknown as (a: { instructions: unknown[]; signers: unknown[] }) => Promise<string> }));
 vi.mock("@/lib/engine/addons/launcher/plans", async (o) => ({ ...(await o<typeof import("@/lib/engine/addons/launcher/plans")>()), launchEnv: async () => holder.env }));
 vi.mock("@/lib/tx", async (o) => ({ ...(await o<typeof import("@/lib/tx")>()), sendTx: (a: { instructions: unknown[]; signers: unknown[] }) => holder.send(a) }));
+vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<typeof import("@/lib/engine/addons/views/enable")>()), openTradingFlow: async () => ({ signatures: [], state: { stage: "ready", lpEquity: 1n, lpAuth: null } }) }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: holder.me, signTransaction: async (t: unknown) => t }) }));
 
-const { launcher: L } = companions;
+const { launcher: L, feedRelay: F } = companions;
 const k = () => Keypair.generate().publicKey;
 const creator = k(); holder.me = creator;
-const feed = userLaunchFeed({ feed: k().toBase58(), mint: k().toBase58(), symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags: [], oiCapUsd: 5_000 });
-const inputs: LaunchInputs = { feed, initPrice: 23_000_000n, ...USER_LAUNCH, maxOi: 100_000_000n };
-const cfg = { protocolBps: 2000n, bufferBps: 1200n, lpBps: 3200n, minTradeFeeBps: 5n, bufCooldown: 0n, bufDelay: 300n, protocolOwner: k() } as LaunchEnv["cfg"];
-const env: LaunchEnv = { launcher: k(), cfgKey: k(), cfg, percolator: k(), dex: k(), quoteMint: k(), oracleAdapter: k(), insuranceModule: k(), registry: k(), registryData: Buffer.alloc(L.FEED_REGISTRY_SIZE), gate: null, rent: { record: 1, market: 2, adapter: 3, relay: 4 } };
+const feedKey = k();
+const inputs: LaunchInputs = { feed: { label: "BTC", symbol: "BTC", feed: feedKey, feedType: 1, feedId: Buffer.alloc(32, 7), shard: 0 }, feedPrice: 100_000_000n, ...DEFAULT_LAUNCH };
+const open = { lpAmount: 1_000_000_000n };
+const cfg = { protocolBps: 2000n, bufferBps: 1200n, minTradeFeeBps: 5n, bufCooldown: 0n, bufDelay: 300n, protocolOwner: k() } as LaunchEnv["cfg"];
+const registryData = (() => { const b = Buffer.alloc(L.FEED_REGISTRY_SIZE); b.writeUInt32LE(0x52464c50, 0); b.writeBigUInt64LE(1n, 8); feedKey.toBuffer().copy(b, 64); return b; })();
+const relayRootData = (() => { const b = Buffer.alloc(F.ROOT_SIZE); b.writeUInt32LE(0x54525246, 0); b.writeBigUInt64LE(1n, 8); feedKey.toBuffer().copy(b, 192); return b; })();
+const env: LaunchEnv = { launcher: k(), cfgKey: k(), cfg, percolator: k(), dex: k(), quoteMint: k(), insuranceModule: k(), feedRelay: k(), registry: k(), registryData, relayRoot: k(), relayRootData, gate: null, rent: { record: 1, market: 2, relay: 4 } };
 holder.env = env;
 
 /** the chain: what the record read answers, and the finalized block height (the blockhash of this launch dies after 1000) */
@@ -28,9 +32,10 @@ let records = new Map<string, Buffer>(), height = 900, sends: { step: 1 | 2; rec
 const get = (a: PublicKey) => { const d = records.get(a.toBase58()); return d ? { data: d, owner: env.launcher, executable: false, lamports: 1 } : null; };
 const conn = {
   getAccountInfo: async (a: PublicKey) => get(a), getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(get), getProgramAccounts: async () => [], getSlot: async () => 1,
+  getBalance: async () => 1_000_000_000, getTokenAccountBalance: async () => ({ value: { amount: "5000000000" } }),
   getLatestBlockhash: async () => ({ blockhash: PublicKey.default.toBase58(), lastValidBlockHeight: 1000 }), getBlockHeight: async () => height,
 };
-const ctx = { conn, lean: { isTransientError: () => false, explainError: (e: unknown) => String(e), deployment: { programs: { oracleAdapter: env.oracleAdapter } } }, dep: { launcher: { cfg: env.cfgKey, program: env.launcher } } } as never;
+const ctx = { conn, lean: { isTransientError: () => false, explainError: (e: unknown) => String(e), deployment: { programs: {}, quoteMint: env.quoteMint } }, dep: { launcher: { cfg: env.cfgKey, program: env.launcher } } } as never;
 
 const MAY_LAND = "Confirmation timeout (90s) — tx may still land. Check explorer: abc";
 /** put the record of the step-1 transaction on chain */
@@ -50,9 +55,9 @@ let store: LaunchStore;
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const mount = async () => { const h = renderHook(() => useLauncher(ctx, null, 1_000_000, store)); await tick(100); return h; };
 type H = Awaited<ReturnType<typeof mount>>;
-const launch = async (h: H) => { await act(async () => { await h.result.current.launch(inputs); }); };
+const launch = async (h: H) => { await act(async () => { await h.result.current.launch(inputs, open); }); };
 // the timers run too: the flow waits before it looks again for an address in use
-const resume = async (h: H) => { await act(async () => { const p = h.result.current.resume(); await vi.advanceTimersByTimeAsync(2_000); await p; }); };
+const resume = async (h: H) => { await act(async () => { const p = h.result.current.resume(open); await vi.advanceTimersByTimeAsync(2_000); await p; }); };
 beforeEach(() => {
   vi.useFakeTimers(); store = memoryLaunchStore(); records = new Map(); height = 900; sends = []; next = []; last = null;
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
@@ -111,7 +116,7 @@ describe("a first step that may still land", () => {
     const real = holder.send;
     holder.send = () => new Promise<string>(() => {});
     const first = await mount();
-    act(() => { void first.result.current.launch(inputs); });
+    act(() => { void first.result.current.launch(inputs, open); });
     await tick(100);
     first.unmount();
     holder.send = real;

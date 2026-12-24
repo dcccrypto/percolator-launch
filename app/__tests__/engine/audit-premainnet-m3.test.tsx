@@ -7,14 +7,13 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
 import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { deploymentFromManifest } from "@percolator/lean";
 import type { EngineAccount, EngineAdapter, EnginePlan } from "@/lib/engine/types";
-import { openFlow, openLimitPrice, sizeForNotional } from "@/lib/engine/flows";
-import { LeanAdapter } from "@/lib/engine/lean";
+import { DEFAULT_MAX_SLIPPAGE_BPS } from "@percolator/lean";
+import { DEFAULT_OPEN_SLIPPAGE_BPS, openFlow, openLimitPrice, sizeForNotional } from "@/lib/engine/flows";
+import { LeanAdapter, tradeLimitOf } from "@/lib/engine/lean";
 import { OpenPreview } from "@/components/lean/OpenPreview";
-import { FixtureConnection, loadFixture } from "./helpers/fixture-connection";
+import { FixtureConnection } from "./helpers/fixture-connection";
+import { rewriteDeployment, rewriteFixture } from "./helpers/rewrite-chain";
 
 afterEach(cleanup);
 const OWNER = Keypair.generate().publicKey, ADDR = Keypair.generate().publicKey;
@@ -67,36 +66,38 @@ describe("openFlow: a refusal after some fills says how much is open", () => {
 });
 
 describe("LeanAdapter.planOpen reports and honours the limit", () => {
-  const deployment = deploymentFromManifest(JSON.parse(readFileSync(join(__dirname, "fixtures", "manifest.public.json"), "utf8")));
-  const fx = loadFixture("opened");
-  const adapter = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment);
+  const deployment = rewriteDeployment();
+  const adapter = new LeanAdapter(new FixtureConnection(rewriteFixture()).asConnection(), deployment);
   it("plan.limitPrice is the price inside the TradeWithMatcher instruction; an explicit limitPrice is used as given", async () => {
     const rows = await adapter.client.findPortfolios();
     const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n))!;
     const mark = (await adapter.getMarkets()).find((m) => m.symbol === "BTC")!.markPrice;
     const auto = await adapter.planOpen({ owner: holder.data.owner, account: holder.address, marketId: "BTC", side: "long", size: 1_000n });
-    expect(auto.limitPrice).toBe(openLimitPrice(mark, "long"));
-    expect(auto.instructions.at(-1)!.data.readBigUInt64LE(12)).toBe(auto.limitPrice);
+    expect(auto.instructions.at(-1)!.data.readBigUInt64LE(11)).toBe(auto.limitPrice); // market 1 is the first row: [op][onlyReduce, buy, qty u64, limit u64]
+    expect(tradeLimitOf(auto.instructions)).toBe(auto.limitPrice);
     const pinned = await adapter.planOpen({ owner: holder.data.owner, account: holder.address, marketId: "BTC", side: "long", size: 1_000n, limitPrice: mark + 7n });
     expect(pinned.limitPrice).toBe(mark + 7n);
+    // the figure the ticket shows before the click (OpenPreview uses openLimitPrice) is the one the wallet is asked to sign
+    expect(auto.limitPrice).toBe(openLimitPrice(mark, "long"));
   });
 });
 
 describe("OpenPreview", () => {
+  it("the ticket's allowance is the SDK's own, which the wallet signs", () => expect(DEFAULT_OPEN_SLIPPAGE_BPS).toBe(DEFAULT_MAX_SLIPPAGE_BPS));
   it("shows the size, the price and the worst price the order accepts, from the same formulas as the flow", () => {
     render(<OpenPreview symbol="BTC" side="long" notional={1_000_000_000n} mark={100_000_000_000n} />); // $1,000 at $100,000
     expect(screen.getByTestId("lean-preview-size").textContent).toContain("0.01 BTC");
-    expect(screen.getByTestId("lean-preview-limit").textContent).toBe("$100500");
+    expect(screen.getByTestId("lean-preview-limit").textContent).toBe("$101000");
     expect(sizeForNotional(1_000_000_000n, 100_000_000_000n)).toBe(10_000n);
     cleanup();
     render(<OpenPreview symbol="BTC" side="short" notional={1_000_000_000n} mark={100_000_000_000n} />);
-    expect(screen.getByTestId("lean-preview-limit").textContent).toBe("$99500");
+    expect(screen.getByTestId("lean-preview-limit").textContent).toBe("$99000");
     expect(screen.getByTestId("lean-open-preview").textContent).toMatch(/sell about/);
   });
   it("a cheap asset shows enough digits for the limit to differ from the price", () => {
     render(<OpenPreview symbol="MEME" side="long" notional={1_000_000n} mark={12_300n} />); // $0.0123
     expect(screen.getByTestId("lean-preview-limit").textContent).not.toBe("$0.01");
-    expect(screen.getByTestId("lean-preview-limit").textContent).toMatch(/\$0\.0123\d*/);
+    expect(screen.getByTestId("lean-preview-limit").textContent).toMatch(/^\$0\.0124\d*$/);
   });
   it("an amount too small for one unit of size says so instead of promising a position", () => {
     render(<OpenPreview symbol="BTC" side="long" notional={1n} mark={100_000_000_000n} />);

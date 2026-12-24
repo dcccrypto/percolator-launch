@@ -1,19 +1,18 @@
 // @vitest-environment node
 /** LeanAdapter reads over a real captured chain state (GREEN local e2e snapshot "opened"): maps Lean accounts to the engine-neutral views. */
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { deploymentFromManifest } from "@percolator/lean";
-import { LeanAdapter, legCloseCapU64 } from "@/lib/engine/lean";
-import { FixtureConnection, loadFixture } from "./helpers/fixture-connection";
+import { MktOff, explainLeanError, legCloseCapU64 } from "@percolator/lean";
+import { LeanAdapter } from "@/lib/engine/lean";
+import { FixtureConnection } from "./helpers/fixture-connection";
+import { rewriteDeployment, rewriteFixture } from "./helpers/rewrite-chain";
 
-const deployment = deploymentFromManifest(JSON.parse(readFileSync(join(__dirname, "fixtures", "manifest.public.json"), "utf8")));
-const fx = loadFixture("opened");
+const deployment = rewriteDeployment();
+const fx = rewriteFixture();
 const adapter = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment);
 
 describe("LeanAdapter (fixture-backed)", () => {
   it("declares what Lean supports today and what waits on the launcher companion", () => {
-    expect(adapter.capabilities).toEqual({ listMarkets: true, account: true, depositWithdraw: true, trade: true, lpVault: true, createMarket: false, legacyHooks: false });
+    expect(adapter.capabilities).toEqual({ listMarkets: true, account: true, depositWithdraw: true, trade: true, createMarket: false, legacyHooks: false });
   });
   it("getMarkets: BTC + ETH, active, positive mark, oracle age relative to the fixture slot", async () => {
     const ms = await adapter.getMarkets();
@@ -41,12 +40,12 @@ describe("LeanAdapter (fixture-backed)", () => {
     const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && adapter.client.symbolOf(l.market) === "ETH"))!;
     const plain = (await adapter.findAccount(holder.data.owner))!.positions.find((p) => p.symbol === "ETH")!;
     expect(plain.closeSize).toBe(plain.rawSize);
-    // same chain state with the ETH long side ADL-reduced to 3/5 of its raw basis (MarketOff.oiLong 208, rawBasisLong 224)
-    const fx2 = loadFixture("opened");
+    // same chain state with the ETH long side ADL-reduced to 3/5 of its raw basis (MktOff.oiLong, MktOff.rawBasisLong)
+    const fx2 = rewriteFixture();
     const acct = fx2.accounts.find((x) => x.address === deployment.markets.ETH.market.toBase58())!;
     const buf = Buffer.from(acct.b64, "base64");
-    const rawSide = buf.readBigUInt64LE(224), oi = (rawSide * 3n) / 5n;
-    buf.writeBigUInt64LE(oi, 208);
+    const rawSide = buf.readBigUInt64LE(MktOff.rawBasisLong), oi = (rawSide * 3n) / 5n;
+    buf.writeBigUInt64LE(oi, MktOff.oiLong);
     acct.b64 = buf.toString("base64");
     const reduced = new LeanAdapter(new FixtureConnection(fx2).asConnection(), deployment);
     const eth = (await reduced.findAccount(holder.data.owner))!.positions.find((p) => p.symbol === "ETH")!;
@@ -55,7 +54,7 @@ describe("LeanAdapter (fixture-backed)", () => {
     expect(eth.closeSize!).toBeLessThan(eth.rawSize);
     expect(eth.closeSize!).toBeLessThanOrEqual(eth.size); // size is the ceil of the same quantity
   });
-  it("legCloseCapU64 mirrors Kernels.lean (0 on an empty side, min(raw, oi) at oi == raw, floor otherwise, never above oi)", () => {
+  it("legCloseCapU64 (the SDK's, which the adapter reports as closeSize) mirrors the Core (0 on an empty side, min(raw, oi) at oi == raw, floor otherwise, never above oi)", () => {
     expect(legCloseCapU64(0n, 5n, 5n)).toBe(0n); expect(legCloseCapU64(5n, 0n, 5n)).toBe(0n); expect(legCloseCapU64(5n, 5n, 0n)).toBe(0n);
     expect(legCloseCapU64(40n, 100n, 100n)).toBe(40n);
     expect(legCloseCapU64(100_000_000n, 60_000_000n, 100_000_000n)).toBe(60_000_000n);
@@ -80,7 +79,7 @@ describe("LeanAdapter (fixture-backed)", () => {
     const { Keypair } = await import("@solana/web3.js");
     expect(await adapter.getAccount(Keypair.generate().publicKey)).toBeNull();
     expect(await adapter.findAccount(Keypair.generate().publicKey)).toBeNull();
-    await expect(adapter.getAccount(deployment.dex)).rejects.toThrow(/Portfolio: bad size/);
+    await expect(adapter.getAccount(deployment.dex)).rejects.toThrow(/Portfolio: account has 80 bytes, expected 904/);
   });
   it("findAccount: a wallet with no account is scanned for once in 30 s, and again after invalidateReads (a send)", async () => {
     const { LeanAdapter, memoryHints } = await import("@/lib/engine/lean");
@@ -117,28 +116,6 @@ describe("LeanAdapter (fixture-backed)", () => {
     expect((await a.findAccount(holder.data.owner))!.address.toBase58()).toBe(holder.address.toBase58());   // re-learned: no third scan
     expect(scans).toBe(2);
   });
-  it("getVault: NAV and share price from the vault's own portfolio; a stranger has no receipt", async () => {
-    const { Keypair } = await import("@solana/web3.js");
-    const v = (await adapter.getVault(Keypair.generate().publicKey))!;
-    expect(v.nav).toBeGreaterThan(0n);
-    expect(v.totalShares).toBeGreaterThan(0n);
-    expect(v.sharePriceE6).toBe((v.nav * 1_000_000n) / v.totalShares);
-    expect(v.receipt).toBeNull();
-  });
-  it("B5: a vault deposit carries a share-price floor from the vault's current state (expected shares - 1%), never 1; a vault with shares but no value is refused", async () => {
-    const { Keypair } = await import("@solana/web3.js");
-    const owner = Keypair.generate().publicKey, amount = 5_000_000n, v = (await adapter.getVault())!;
-    const exp = (amount * v.totalShares) / v.nav, want = exp - (exp * 100n) / 10_000n;
-    expect(want).toBeGreaterThan(1n);
-    expect(await adapter.vaultMinSharesOut(amount)).toBe(want);
-    const plan = await adapter.planVaultDeposit({ owner, sourceToken: await adapter.quoteTokenAccount(owner), amount });
-    const dix = plan.instructions.find((i) => i.programId.equals(deployment.programs.percolatorVault) && i.data[0] === 2)!;
-    expect(dix.data.readBigUInt64LE(1)).toBe(amount);
-    expect(dix.data.readBigUInt64LE(9)).toBe(want);
-    const broke = Object.create(adapter) as LeanAdapter;
-    (broke as unknown as { client: unknown }).client = { getVault: async () => ({ state: { totalShares: 10n }, nav: 0n }) };
-    await expect(broke.vaultMinSharesOut(amount)).rejects.toThrow(/no value left/);
-  });
   it("plans: a fresh account's key signs (create), deposit needs no extra signer, transient errors are exactly 106/122/126", async () => {
     const { Keypair } = await import("@solana/web3.js");
     const owner = Keypair.generate().publicKey;
@@ -149,11 +126,10 @@ describe("LeanAdapter (fixture-backed)", () => {
     expect(dep.signers).toHaveLength(0);
     expect([106, 122, 126, 107, 501, null].map((c) => adapter.isTransientError(c))).toEqual([true, true, true, false, false, false]);
   });
-  it("explainError decodes by the program that raised it: vault 501 is the lockup, not the insurance module's code", () => {
-    const vault = deployment.programs.percolatorVault.toBase58();
-    const logs = [`Program ${vault} invoke [1]`, `Program ${vault} failed: custom program error: 0x1f5`];
-    const line = adapter.explainError({ message: "tx failed", logs });
-    expect(line).toMatch(/vault/i);
-    expect(line).not.toMatch(/ins\.dexMismatch/);
+  it("explainError decodes by the program that raised it: the same number means different things in the Core and the maker", () => {
+    const line = (program: string) => adapter.explainError({ message: "tx failed", logs: [`Program ${program} invoke [1]`, `Program ${program} failed: custom program error: 0xc8`] });
+    const maker = line(deployment.programs.propAmm.toBase58());
+    expect(maker).toBe(explainLeanError({ [deployment.programs.propAmm.toBase58()]: "matcher" }, [`Program ${deployment.programs.propAmm.toBase58()} invoke [1]`, `Program ${deployment.programs.propAmm.toBase58()} failed: custom program error: 0xc8`]).line);
+    expect(line(deployment.programs.percolator.toBase58())).not.toBe(maker);
   });
 });

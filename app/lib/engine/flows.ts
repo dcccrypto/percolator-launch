@@ -35,8 +35,8 @@ const merge = (label: string, ...ps: EnginePlan[]): EnginePlan => ({
 /** base-asset size (POS_SCALE units) worth `quoteAtoms` of notional at `markPrice` (quote atoms per whole base unit) */
 export const sizeForNotional = (quoteAtoms: bigint, markPrice: bigint): bigint => (markPrice > 0n ? (quoteAtoms * POS_SCALE) / markPrice : 0n);
 
-/** the slippage allowance of an open when the caller gives none (the Lean client's own default: 50 bps) */
-export const DEFAULT_OPEN_SLIPPAGE_BPS = 50n;
+/** the slippage allowance of an open when the caller gives none (the Lean client's own default, so what the ticket shows is what the wallet signs) */
+export const DEFAULT_OPEN_SLIPPAGE_BPS = 100n; // = the SDK's DEFAULT_MAX_SLIPPAGE_BPS (a test compares them; not imported here, so the SDK stays out of the first load)
 /** the worst price an open accepts at `mark`: mark +/- bps, the same rule the client applies (a long pays up to it, a short sells down to it) */
 export const openLimitPrice = (mark: bigint, side: Side, bps: bigint = DEFAULT_OPEN_SLIPPAGE_BPS): bigint => {
   const slip = (mark * bps) / 10_000n;

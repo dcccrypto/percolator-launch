@@ -9,34 +9,39 @@ import { deploymentFromManifest } from "@percolator/lean";
 const exitSpy = vi.fn();
 vi.mock("@percolator/lean", async (orig) => {
   const o = await orig<typeof import("@percolator/lean")>();
-  return { ...o, companions: { ...o.companions, riskExit: { ...o.companions.riskExit, buildFullExit: (...a: unknown[]) => exitSpy("full", ...a), buildExit: (...a: unknown[]) => exitSpy("part", ...a) } } };
+  return { ...o, companions: { ...o.companions, riskExit: { ...o.companions.riskExit, buildExit: (...a: unknown[]) => exitSpy("exit", ...a) } } };
 });
 import { LeanAdapter } from "@/lib/engine/lean";
-import { closeRcPositionFlow, RC_CFG_SIZE, __clearCfgShapesForTest } from "@/lib/engine/addons/views/rc";
+import { closeRcPositionFlow, __clearCfgShapesForTest } from "@/lib/engine/addons/views/rc";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
-import { FixtureConnection, loadFixture } from "../helpers/fixture-connection";
+import { rcCfgBytes, portfolioBytes, marketBytes } from "./rc-bytes";
 
 const k = () => Keypair.generate().publicKey;
-const deployment = deploymentFromManifest(JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "manifest.public.json"), "utf8")));
-const fx = loadFixture("opened");
-const rcProg = k(), cfgAddr = k(), mkt = k(), lp = k(), rxL = k(), rxS = k();
-const cfg = () => { const b = Buffer.alloc(RC_CFG_SIZE); b.writeUInt32LE(0x43524c50, 0); b[7] = 6; deployment.programs.percolator.toBuffer().copy(b, 8); deployment.dex.toBuffer().copy(b, 40); mkt.toBuffer().copy(b, 72); lp.toBuffer().copy(b, 104); rxL.toBuffer().copy(b, 464); rxS.toBuffer().copy(b, 504); return b; };
+// the public manifest was written before the rewrite: this SDK only needs to be told the rule set
+const deployment = deploymentFromManifest({ ...JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "manifest.public.json"), "utf8")), coreRules: "rewrite-v1", propAmm: Keypair.generate().publicKey.toBase58() });
+const rcProg = k(), cfgAddr = k(), mkt = k(), lp = k(), owner = k(), account = k();
+const { percolator } = deployment.programs, dex = deployment.dex;
+const accts = new Map<string, { data: Buffer; owner: PublicKey }>([
+  [cfgAddr.toBase58(), { data: rcCfgBytes({ percolator, dex, market: mkt, lpPortfolio: lp }), owner: rcProg }],
+  [account.toBase58(), { data: portfolioBytes({ dex, owner, places: [{ market: mkt, marketId: 1n }] }), owner: percolator }],
+  [mkt.toBase58(), { data: marketBytes({ marketId: 1n }), owner: percolator }],
+  [lp.toBase58(), { data: portfolioBytes({ dex, owner: k() }), owner: percolator }],
+]);
 beforeEach(() => { __clearCfgShapesForTest(); exitSpy.mockReset(); });
 
 describe("closeRcPositionFlow", () => {
   it("the first plan builds over the press's batch (one batched request, the cfg and portfolio not read again); a re-plan after a transient refusal builds over the live connection", async () => {
-    const fc = new FixtureConnection(fx), calls: string[] = [];
-    const lookup = async (key: PublicKey) => key.equals(cfgAddr) ? { data: cfg(), lamports: 1, owner: rcProg, executable: false, rentEpoch: 0 } : fc.getAccountInfo(key);
+    const calls: string[] = [];
+    const lookup = async (key: PublicKey) => { const e = accts.get(key.toBase58()); return e ? { ...e, lamports: 1, executable: false, rentEpoch: 0 } : null; };
     const conn = { getAccountInfo: async (x: PublicKey) => { calls.push("gai"); return lookup(x); }, getMultipleAccountsInfo: async (ks: PublicKey[]) => { calls.push("gma"); return Promise.all(ks.map(lookup)); }, getSlot: async () => { calls.push("slot"); return 1; } } as unknown as Connection;
     const lean = new LeanAdapter(conn, deployment);
-    const row = (await new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment).client.findPortfolios())[0];
-    lean.rememberAccount(row.data.owner, row.address);
+    lean.rememberAccount(owner, account);
     const ctx = { conn, lean, dep: { risk: { program: rcProg }, feedRelay: null } } as unknown as AddonsContext;
     const ix = new TransactionInstruction({ programId: rcProg, keys: [], data: Buffer.from([1]) });
     exitSpy.mockResolvedValue({ steps: [{ op: "trade", buys: false, qty: 1n, closeAll: true, ec: 0 }], ixs: [ix], desc: ["x"], ec: 0 });
     let sends = 0;
     const sender = vi.fn(async () => { if (sends++ === 0) throw new Error("custom program error: 0x7e"); return "sig"; }); // 126: transient
-    const d = { ctx, wallet: { publicKey: row.data.owner }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
+    const d = { ctx, wallet: { publicKey: owner }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
     const r = await closeRcPositionFlow(d, { cfgAddress: cfgAddr });
     expect(r.signature).toBe("sig");
     expect(exitSpy).toHaveBeenCalledTimes(2);
@@ -44,7 +49,7 @@ describe("closeRcPositionFlow", () => {
     expect(c1).not.toBe(conn);  // first plan: the batch's connection
     expect(c2).toBe(conn);      // re-plan: live
     for (const c of sender.mock.calls as unknown as { connection: unknown }[][]) expect(c[0].connection).toBe(conn); // sending is over the original connection, never the batch's
-    // before the first plan: the cold press made 2 batched requests (cfg+account+record+slot, then market+LP+receivers) and nothing was read one by one
+    // before the first plan: the cold press made 2 batched requests (cfg+account+record+slot, then market+LP) and nothing was read one by one
     const beforeFirstPlan = calls.slice(0, calls.indexOf("gai") === -1 ? calls.length : calls.indexOf("gai"));
     expect(beforeFirstPlan.filter((x) => x === "gma").length).toBe(2);
   });

@@ -4,6 +4,7 @@ import { describe, it, expect } from "vitest";
 import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { MARKET_SIZE, companions } from "@percolator/lean";
 import { buildLaunchPlans, newLaunchSession, validateLaunch, feeSplit, gateRefusal, feedIndexes, DEFAULT_LAUNCH, LAUNCH_STEPS, type LaunchEnv, type LaunchInputs, type GateEnv } from "@/lib/engine/addons/launcher/plans";
+import { launchEnv } from "@/lib/engine/addons/launcher/plans";
 import { memoryLaunchStore, saveLaunch, loadLaunches, clearLaunch, reconcileLaunch } from "@/lib/engine/addons/launcher/store";
 
 const { launcher: L, feedRelay: F, betaGate: G } = companions;
@@ -12,29 +13,43 @@ const RELAY_CFG_SIZE = F.RELAY_CFG_SIZE, MARKET_RECORD_SIZE = L.MARKET_RECORD_SI
 const k = () => Keypair.generate().publicKey;
 const creator = k();
 const feedKey = k();
-const inputs: LaunchInputs = { feed: { label: "BTC price feed", symbol: "BTC", feed: feedKey, feedType: 1, feedId: Buffer.alloc(32, 7), shard: 0 }, initPrice: 100_000_000n, ...DEFAULT_LAUNCH };
+const inputs: LaunchInputs = { feed: { label: "BTC price feed", symbol: "BTC", feed: feedKey, feedType: 1, feedId: Buffer.alloc(32, 7), shard: 0 }, feedPrice: 100_000_000n, ...DEFAULT_LAUNCH };
 /** a FeedRegistry / relay root account with `feedKey` as entry 1 (entry 0 is another feed): the layouts the clients parse */
 const registryData = (() => { const b = Buffer.alloc(L.FEED_REGISTRY_SIZE); b.writeUInt32LE(0x52464c50, 0); b.writeBigUInt64LE(2n, 8); k().toBuffer().copy(b, 64); feedKey.toBuffer().copy(b, 64 + 176); return b; })();
 const rootData = (() => { const b = Buffer.alloc(F.ROOT_SIZE); b.writeUInt32LE(0x54525246, 0); b.writeBigUInt64LE(2n, 8); k().toBuffer().copy(b, 192); feedKey.toBuffer().copy(b, 192 + 176); return b; })();
 const relayProg = k();
-const cfg = { protocolBps: 2000n, bufferBps: 1200n, lpBps: 3200n, minTradeFeeBps: 5n, bufCooldown: 0n, bufDelay: 300n, protocolOwner: k() } as LaunchEnv["cfg"];
-const env: LaunchEnv = { launcher: k(), cfgKey: k(), cfg, percolator: k(), dex: k(), quoteMint: k(), oracleAdapter: k(), insuranceModule: k(), feedRelay: relayProg, registry: k(), registryData, relayRoot: k(), relayRootData: rootData, gate: null, rent: { record: 1, market: 2, adapter: 3, relay: 4 } };
+const cfg = { protocolBps: 2000n, bufferBps: 1200n, minTradeFeeBps: 5n, bufCooldown: 0n, bufDelay: 300n, protocolOwner: k() } as LaunchEnv["cfg"];
+const env: LaunchEnv = { launcher: k(), cfgKey: k(), cfg, percolator: k(), dex: k(), quoteMint: k(), insuranceModule: k(), feedRelay: relayProg, registry: k(), registryData, relayRoot: k(), relayRootData: rootData, gate: null, rent: { record: 1, market: 2, relay: 4 } };
 
 const size = (p: { instructions: import("@solana/web3.js").TransactionInstruction[]; signers: unknown[] }) =>
   new Transaction({ feePayer: creator, recentBlockhash: PublicKey.default.toBase58() }).add(...p.instructions).serialize({ requireAllSignatures: false, verifySignatures: false }).length + 64 * (p.signers.length + 1);
 
-describe("launcher v10 plans (class 0, OracleAdapter)", () => {
-  it("builds 2 plans: create+launch, then ONE atomic transaction with InitAdapter + pool + crank + activate; each fits 1232 B", () => {
-    const plans = buildLaunchPlans(newLaunchSession(inputs, creator), env);
+describe("launch plans (the price feed is always the relay, FeedRelay v3)", () => {
+  it("builds 2 plans: create+launch, then ONE atomic transaction with InitRelay + pool + crank + activate; each fits 1232 B", () => {
+    const s = newLaunchSession(inputs, creator), plans = buildLaunchPlans(s, env);
     expect(LAUNCH_STEPS).toBe(2);
     expect(plans).toHaveLength(2);
     expect(plans.map((p) => p.signers.length)).toEqual([2, 1]);
     for (const p of plans) expect(size(p), p.label).toBeLessThanOrEqual(1232 - 100); // headroom for the compute-budget instructions sendTx prepends
-    const act = plans[1].instructions.at(-1)!, crank = plans[1].instructions.at(-2)!;
+    expect(plans[1].instructions).toHaveLength(5);
+    const [create, init, , crank, act] = plans[1].instructions;
+    expect(Number(create.data.readBigUInt64LE(12))).toBe(RELAY_CFG_SIZE);
+    expect(RELAY_CFG_SIZE).toBe(352);
+    expect(new PublicKey(create.data.subarray(20, 52)).equals(relayProg)).toBe(true);
+    expect(init.programId.equals(relayProg)).toBe(true);
+    expect(init.keys).toHaveLength(6);
+    expect(init.keys[5].pubkey.equals(env.relayRoot)).toBe(true);
+    expect(init.data[88]).toBe(1); // rootIdx: the feed is entry 1 of the relay root
+    expect(crank.programId.equals(relayProg)).toBe(true); // the crank runs before Activate in the same tx (else 1130 markOffFeed)
+    expect(crank.keys).toHaveLength(6);
+    expect(crank.keys[5].pubkey.equals(env.relayRoot)).toBe(true);
     expect(act.programId.equals(env.launcher)).toBe(true);
     expect(act.data).toEqual(Buffer.from([3, 1, 0])); // legs: registry index of the feed = 1
     expect(act.keys).toHaveLength(7); // cfg, record, market, oracle cfg, buf pool, registry, 1 leg
-    expect(crank.programId.equals(env.oracleAdapter)).toBe(true); // the crank runs before Activate in the same tx (else 1130 markOffFeed)
+    const launch = plans[0].instructions[2];
+    expect(launch.data[3]).toBe(L.ORACLE_CLASS.feedRelay);
+    expect(launch.data.subarray(144, 176).equals(s.adapter.publicKey.toBuffer())).toBe(true); // pinned at birth
+    expect(launch.keys[7].pubkey.equals(F.deriveRelayPda(relayProg, s.adapter.publicKey)[0])).toBe(true); // the market's oracle authority
   });
   it("creates the record (272 B) and the market with the sizes the programs expect, owned by the launcher and Core", () => {
     const [launch] = buildLaunchPlans(newLaunchSession(inputs, creator), env);
@@ -86,46 +101,39 @@ describe("validateLaunch / feeSplit", () => {
   it("defaults pass; floor, zero, over-100% and mm >= im are flagged", () => {
     expect(validateLaunch(inputs, cfg)).toEqual([]);
     expect(validateLaunch({ ...inputs, tradeFeeBps: 4n }, cfg)[0]).toMatch(/at least 0.05%/);
-    expect(validateLaunch({ ...inputs, initPrice: 0n }, cfg)[0]).toMatch(/Starting price/);
+    expect(validateLaunch({ ...inputs, feedPrice: 0n }, cfg)[0]).toMatch(/Waiting for the price/);
     expect(validateLaunch({ ...inputs, liqFeeBps: 10_001n }, cfg)[0]).toMatch(/100%/);
     expect(validateLaunch({ ...inputs, mmBps: 1000n }, cfg)[0]).toMatch(/below initial/);
     expect(validateLaunch({}, cfg)).toContain("Pick a price feed");
   });
-  it("fee split: protocol 20% / stakers 12% / Earn vault 32% / creator 36%", () => {
-    expect(feeSplit(cfg)).toEqual({ protocolBps: 2000n, bufferBps: 1200n, lpBps: 3200n, creatorBps: 3600n });
+  it("fee split: protocol 20% / stakers 12% / creator takes the remainder 68%", () => {
+    expect(feeSplit(cfg)).toEqual({ protocolBps: 2000n, bufferBps: 1200n, creatorBps: 6800n });
   });
 });
 
-describe("class 1 (FeedRelay v3) plans", () => {
-  it("fit one transaction each; step 2 creates the relay cfg (RELAY_CFG_SIZE, relay program) and runs InitRelay (6 accts, root + rootIdx) + pool + Crank (6 accts) + Activate", () => {
-    const plans = buildLaunchPlans(newLaunchSession({ ...inputs, oracleClass: 1 }, creator), env);
-    expect(plans.map((p) => p.signers.length)).toEqual([2, 1]);
-    for (const p of plans) expect(size(p), p.label).toBeLessThanOrEqual(1232 - 100);
-    const [create, init, , crank, act] = plans[1].instructions;
-    expect(Number(create.data.readBigUInt64LE(12))).toBe(RELAY_CFG_SIZE);
-    expect(RELAY_CFG_SIZE).toBe(352);
-    expect(new PublicKey(create.data.subarray(20, 52)).equals(relayProg)).toBe(true);
-    expect(init.keys).toHaveLength(6);
-    expect(init.keys[5].pubkey.equals(env.relayRoot!)).toBe(true);
-    expect(init.data[88]).toBe(1); // rootIdx: the feed is entry 1 of the relay root
-    expect(crank.keys).toHaveLength(6);
-    expect(crank.keys[5].pubkey.equals(env.relayRoot!)).toBe(true);
-    expect(crank.programId.equals(relayProg)).toBe(true);
-    expect(act.data[0]).toBe(3);
-  });
+describe("relay terms and refusals before a prompt", () => {
   it("canonical InitRelay terms (source age <= 60 s, confidence 50 bps, no EWMA) and minFundDt = 10 never above maxStaleness / 2", () => {
-    const initOf = (maxStaleness: bigint) => buildLaunchPlans(newLaunchSession({ ...inputs, oracleClass: 1, maxStaleness }, creator), env)[1].instructions[1].data;
+    const initOf = (maxStaleness: bigint) => buildLaunchPlans(newLaunchSession({ ...inputs, maxStaleness }, creator), env)[1].instructions[1].data;
     expect(initOf(600n).readBigUInt64LE(80)).toBe(10n);
     expect(initOf(600n).readBigUInt64LE(8)).toBe(60n);
     expect(initOf(600n).readBigUInt64LE(16)).toBe(50n);
+    expect(initOf(600n).readBigUInt64LE(56)).toBe(0n);
     expect(initOf(6n).readBigUInt64LE(80)).toBe(3n);
   });
-  it("refuses to build without a FeedRelay program, without the relay root, or for a feed not in the root", () => {
-    const one = { ...inputs, oracleClass: 1 as const };
-    expect(() => buildLaunchPlans(newLaunchSession(one, creator), { ...env, feedRelay: undefined })).toThrow(/no FeedRelay/);
-    expect(() => buildLaunchPlans(newLaunchSession(one, creator), { ...env, relayRootData: undefined })).toThrow(/root is not available/);
+  it("refuses to build without the relay root, or for a feed not in the root", () => {
+    expect(() => buildLaunchPlans(newLaunchSession(inputs, creator), { ...env, relayRootData: undefined })).toThrow(/root is not available/);
     const noEntry = Buffer.from(rootData); noEntry.writeBigUInt64LE(1n, 8);
-    expect(() => feedIndexes({ registryData, relayRootData: noEntry }, feedKey, true)).toThrow(/not registered with the FeedRelay root/);
+    expect(() => feedIndexes({ registryData, relayRootData: noEntry }, feedKey)).toThrow(/not registered with the FeedRelay root/);
+  });
+  it("refuses a deployment without a FeedRelay program", async () => {
+    const lcfg = Buffer.alloc(L.LAUNCHER_CFG_SIZE); lcfg.writeUInt32LE(0x46434c50, 0); k().toBuffer().copy(lcfg, 472);
+    const program = k(), ctx = { dep: { launcher: { cfg: k(), program } }, conn: { getAccountInfo: async () => ({ owner: program, data: lcfg }) }, lean: { deployment: { programs: {} } } } as never;
+    await expect(launchEnv(ctx)).rejects.toThrow(/no FeedRelay/);
+  });
+  it("a user token's own feed is refused (form and plan): no keeper would serve it", () => {
+    const own: LaunchInputs = { ...inputs, feed: { ...inputs.feed, kind: "pushfeed" } };
+    expect(validateLaunch(own, cfg).join()).toMatch(/Other tokens are not open yet/);
+    expect(() => buildLaunchPlans(newLaunchSession(own, creator), env)).toThrow(/not available yet/);
   });
 });
 
@@ -138,7 +146,7 @@ describe("launch session persistence", () => {
     expect(a.done).toEqual([false, false]);
     expect(a.record.publicKey.equals(s.record.publicKey) && a.market.publicKey.equals(s.market.publicKey) && a.adapter.publicKey.equals(s.adapter.publicKey)).toBe(true);
     expect(Buffer.from(a.adapter.secretKey).equals(Buffer.from(s.adapter.secretKey))).toBe(true);
-    expect(a.inputs).toMatchObject({ initPrice: inputs.initPrice, tradeFeeBps: inputs.tradeFeeBps, maxOi: inputs.maxOi });
+    expect(a.inputs).toMatchObject({ feedPrice: inputs.feedPrice, tradeFeeBps: inputs.tradeFeeBps, maxOi: inputs.maxOi });
     expect(a.inputs.feed.feedId.equals(inputs.feed.feedId) && a.inputs.feed.feed.equals(inputs.feed.feed)).toBe(true);
     // step 1 lands: record / market secrets are dropped from the store
     s.done[0] = true; saveLaunch(store, cfgKey, s);
@@ -171,13 +179,13 @@ describe("launch session persistence", () => {
     const s = newLaunchSession(inputs, creator);
     const launcher = Keypair.generate().publicKey;
     const record = (verified: number) => { const d = Buffer.alloc(L.MARKET_RECORD_SIZE); d.writeUInt32LE(0x524d4c50, 0); d[5] = verified; s.market.publicKey.toBuffer().copy(d, 40); creator.toBuffer().copy(d, 72); return { owner: launcher, data: d }; };
-    const conn = (a: unknown) => ({ getMultipleAccountsInfo: async () => [a] }) as never;
+    const conn = (a: unknown) => ({ getAccountInfo: async () => a }) as never;
     await reconcileLaunch(conn(null), s, launcher); expect(s.done).toEqual([false, false]);
     await reconcileLaunch(conn(record(0)), s, launcher); expect(s.done).toEqual([true, false]);
     await reconcileLaunch(conn(record(2)), s, launcher); expect(s.done).toEqual([true, true]);
   });
   it("reconcile ignores an account at the record address that is not a launcher record for this market and creator (a dust transfer must not read as step 1)", async () => {
-    const launcher = Keypair.generate().publicKey, conn = (a: unknown) => ({ getMultipleAccountsInfo: async () => [a] }) as never;
+    const launcher = Keypair.generate().publicKey, conn = (a: unknown) => ({ getAccountInfo: async () => a }) as never;
     const fresh = () => newLaunchSession(inputs, creator);
     let s = fresh(); await reconcileLaunch(conn({ owner: SystemProgram.programId, data: Buffer.alloc(0) }), s, launcher); expect(s.done).toEqual([false, false]);
     s = fresh(); await reconcileLaunch(conn({ owner: Keypair.generate().publicKey, data: Buffer.alloc(L.MARKET_RECORD_SIZE) }), s, launcher); expect(s.done).toEqual([false, false]);
@@ -185,24 +193,24 @@ describe("launch session persistence", () => {
     s = fresh(); await reconcileLaunch(conn({ owner: launcher, data: other }), s, launcher); expect(s.done).toEqual([false, false]);
     s = fresh(); await reconcileLaunch(conn({ owner: launcher, data: Buffer.alloc(10) }), s, launcher); expect(s.done).toEqual([false, false]);
   });
-  it("a stored v1 entry (Launcher v5, 3 steps) is dropped, not resumed against the v10 program", () => {
+  it("a stored entry from the programs before this stack (v1, v2) is dropped, not resumed", () => {
     const store = memoryLaunchStore(), s = newLaunchSession(inputs, creator);
     saveLaunch(store, cfgKey, s);
-    const key = [...(store as never as { m?: Map<string, string> }).m?.keys() ?? []];
-    void key;
-    const raw = JSON.parse(store.get(`percolator:lean:launch:${cfgKey.toBase58()}:${creator.toBase58()}:${s.record.publicKey.toBase58()}`)!);
-    store.set(`percolator:lean:launch:${cfgKey.toBase58()}:${creator.toBase58()}:${s.record.publicKey.toBase58()}`, JSON.stringify({ ...raw, v: 1 }));
-    expect(loadLaunches(store, cfgKey, creator)).toHaveLength(0);
+    const key = `percolator:lean:launch:${cfgKey.toBase58()}:${creator.toBase58()}:${s.record.publicKey.toBase58()}`, raw = JSON.parse(store.get(key)!);
+    expect(loadLaunches(store, cfgKey, creator)).toHaveLength(1);
+    for (const v of [1, 2]) {
+      store.set(key, JSON.stringify({ ...raw, v }));
+      expect(loadLaunches(store, cfgKey, creator)).toHaveLength(0);
+    }
   });
 });
 
 describe("canonical terms (CANON_MARK)", () => {
-  it("flags a price max age outside 300-1500 slots and a max move outside 2-100 bps, and a start price with no headroom", () => {
+  it("flags a price max age outside 300-1500 slots and a max move outside 2-100 bps, and a feed price with no headroom", () => {
     expect(validateLaunch({ ...inputs, maxStaleness: 9000n }, cfg)[0]).toMatch(/300-1500 slots/);
     expect(validateLaunch({ ...inputs, maxStaleness: 100n }, cfg)[0]).toMatch(/300-1500 slots/);
     expect(validateLaunch({ ...inputs, maxMoveBps: 101n }, cfg)[0]).toMatch(/Max price move must be/);
     expect(validateLaunch({ ...inputs, maxMoveBps: 1n }, cfg)[0]).toMatch(/Max price move must be/);
-    expect(validateLaunch({ ...inputs, initPrice: 100n }, cfg).join()).toMatch(/too small/);
-    expect(validateLaunch({ ...inputs, initPrice: L.MAX_PRICE + 1n }, cfg).join()).toMatch(/maximum price/);
+    expect(validateLaunch({ ...inputs, feedPrice: 100n }, cfg).join()).toMatch(/too small/);
   });
 });

@@ -20,23 +20,21 @@ const full = { launcher: { program: pk(1), cfg: pk(2) }, feedRelay: pk(3), custo
 
 describe("AddonsSection review status", () => {
   it("every add-on the section can show has a review entry, and nothing is cleared for real funds", () => {
-    for (const a of ["launcher", "earn", "stake", "custody", "funding", "limits", "bufferTranche", "ltv"]) expect(reviewFor(a), a).toBeDefined();
+    for (const a of ["launcher", "custody", "funding", "limits", "bufferTranche", "ltv"]) expect(reviewFor(a), a).toBeDefined();
     expect(clearedForRealFunds()).toBe(false);
-    expect(ADDON_REVIEWS.filter((r) => r.state === "not-passed").map((r) => r.addon).sort()).toEqual(["funding", "launcher", "limits", "ltv"]);
-    // Earn: lean-earn-r8 plain PASS; Custody: lean-custody-r13 FAIL 7.2 / 3-of-3 would ship, accepted for the beta, never shown as passed
-    expect(reviewFor("earn")?.state).toBe("passed");
-    expect(reviewFor("custody")?.state).toBe("beta-accepted");
-    expect(reviewFor("bufferTranche")?.state).toBe("beta-accepted");
+    // every program was rewritten for the new engine: no earlier verdict (custody and buffer: accepted for the beta; earn: passed) carries over
+    expect(ADDON_REVIEWS.filter((r) => r.state !== "not-passed")).toEqual([]);
+    for (const gone of ["earn", "stake"]) expect(reviewFor(gone)).toBeUndefined();
     expect(notPlainlyPassed().map((r) => r.addon).sort()).toEqual(["bufferTranche", "custody", "funding", "launcher", "limits", "ltv"]);
   });
   it("shows the beta banner (count from the table) and a review line above every mounted panel", () => {
     render(<AddonsSection ctx={{} as AddonsContext} caps={addonCapabilities(full as never)} />);
-    expect(screen.getByTestId("lean-addons-beta")).toHaveTextContent("6 of 8 have not passed their security review yet");
+    expect(screen.getByTestId("lean-addons-beta")).toHaveTextContent("6 of 6 have not passed their security review yet");
     for (const id of ["limits", "launcher", "custody", "bufferTranche", "ltv"]) expect(screen.getByTestId(`lean-review-${id}`)).toBeInTheDocument();
     expect(screen.getByTestId("lean-review-launcher")).toHaveAttribute("data-state", "not-passed");
     for (const gone of ["earn", "stake"]) expect(screen.queryByTestId(`lean-addon-${gone}`)).toBeNull();
-    expect(screen.getByTestId("lean-review-custody")).toHaveAttribute("data-state", "beta-accepted");
-    expect(screen.getByTestId("lean-review-custody")).toHaveTextContent("accepted for the beta");
+    expect(screen.getByTestId("lean-review-custody")).toHaveAttribute("data-state", "not-passed");
+    expect(screen.getByTestId("lean-review-custody")).toHaveTextContent("security review not passed");
   });
   it("buffer deposits mount only when the manifest has the program; the long-tail vault is only ever a 'not available' note", () => {
     const { unmount } = render(<AddonsSection ctx={{} as AddonsContext} caps={addonCapabilities(full as never)} />);

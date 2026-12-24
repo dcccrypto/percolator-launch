@@ -39,7 +39,7 @@ export interface AccountFigure {
 export interface PortfolioHealth {
   account: AccountFigure;
   legs: LegHealth[];
-  /** legs that are liquidatable now or near it while `account.looksFine`: the hedged-user trap, in the order of risk */
+  /** legs that are liquidatable now, or near it, while the account figure reads fine there: the hedged-user trap, in the order of risk */
   hidden: LegHealth[];
 }
 

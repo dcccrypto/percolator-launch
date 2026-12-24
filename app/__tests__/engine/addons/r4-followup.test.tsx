@@ -56,13 +56,13 @@ describe("N1: the no-prices line says what is true about Close", () => {
 describe("N2: the launcher re-checks the record at processed and confirmed and once more after a wait", () => {
   const launcher = k(), cfgKey = k(), creator = k();
   (globalThis as never as { __L: PublicKey }).__L = launcher; (globalThis as never as { __C: PublicKey }).__C = cfgKey;
-  const inputs = { feed: { label: "BTC", symbol: "BTC", feed: k(), feedType: 1, feedId: Buffer.alloc(32, 7), shard: 0 }, initPrice: 100_000_000n, ...DEFAULT_LAUNCH };
+  const inputs = { feed: { label: "BTC", symbol: "BTC", feed: k(), feedType: 1, feedId: Buffer.alloc(32, 7), shard: 0 }, feedPrice: 100_000_000n, ...DEFAULT_LAUNCH };
   const mkRec = (market: PublicKey, c: PublicKey) => { const b = Buffer.alloc(companions.launcher.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); b[5] = 0; market.toBuffer().copy(b, 40); c.toBuffer().copy(b, 72); return { owner: launcher, data: b }; };
   const inUse = () => Object.assign(new Error("Transaction simulation failed"), { logs: ["Allocate: account Address { address: X, base: None } already in use"] });
   it("the first re-check (both commitments) misses, the read after the wait sees our record: step 2 goes out, one wait", async () => {
     const store = memoryLaunchStore(), s = newLaunchSession(inputs as never, creator);
     const seen: string[] = [], waits: number[] = []; let sends = 0, phase = 0;
-    const conn = { getMultipleAccountsInfo: async (_k: unknown, c: string) => { seen.push(c); return [phase === 1 ? mkRec(s.market.publicKey, creator) : null]; } };
+    const conn = { getAccountInfo: async (_k: unknown, c: string) => { seen.push(c); return phase === 1 ? mkRec(s.market.publicKey, creator) : null; } };
     const sender = async () => { if (++sends === 1) { phase = 0; throw inUse(); } return { signature: "s2" }; };
     const ctx = { conn, lean: { isTransientError: () => false, explainError: () => "x" }, dep: {} };
     const sleep = async (ms: number) => { waits.push(ms); phase = 1; };
@@ -74,7 +74,7 @@ describe("N2: the launcher re-checks the record at processed and confirmed and o
   });
   it("a record that is not ours after the wait too: the session is dropped (no extra wait forever)", async () => {
     const store = memoryLaunchStore(), waits: number[] = [];
-    const conn = { getMultipleAccountsInfo: async () => [{ owner: k(), data: Buffer.alloc(0) }] };
+    const conn = { getAccountInfo: async () => ({ owner: k(), data: Buffer.alloc(0) }) };
     const ctx = { conn, lean: { isTransientError: () => false, explainError: () => "x" }, dep: {} };
     await expect(launchMarketFlow({ ctx: ctx as never, wallet: { publicKey: creator } as never, sender: (async () => { throw inUse(); }) as never, sleep: async (ms: number) => { waits.push(ms); } }, inputs as never, undefined, store)).rejects.toThrow(/already|in use|start/i);
     expect(waits).toEqual([1500]);

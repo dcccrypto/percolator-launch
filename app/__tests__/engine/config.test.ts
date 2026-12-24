@@ -23,7 +23,7 @@ describe("engine switch (rollback = rust by default)", () => {
     const a = await createEngineAdapter(new Connection("http://127.0.0.1:1"));
     expect(a).toBeInstanceOf(RustLegacyAdapter);
     expect(a.kind).toBe("rust");
-    expect(a.capabilities).toMatchObject({ legacyHooks: true, trade: false, depositWithdraw: false, lpVault: false });
+    expect(a.capabilities).toMatchObject({ legacyHooks: true, trade: false, depositWithdraw: false });
   });
   it("every flow on the legacy adapter fails loudly instead of silently doing nothing", () => {
     const a = new RustLegacyAdapter(), k = PublicKey.default;

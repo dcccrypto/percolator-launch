@@ -11,13 +11,13 @@ process.env.NEXT_PUBLIC_PERCOLATOR_ENGINE = "lean";
 vi.mock("@/lib/config", () => ({ getConfig: () => ({ network: "devnet", rpcUrl: "http://x/api/rpc" }), getNetwork: () => "devnet" }));
 const k = () => Keypair.generate().publicKey;
 const me = Keypair.generate(), owner = me.publicKey;
-const P = k(), DEX = k(), MKT = k(), RC_PROG = k(), CFG = k(), MINT = k(), VAULT = k(), LPP = k(), RXL = k(), RXS = k();
-const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rxLong: RXL, rxShort: RXS, rcLong: 0n, rcShort: 0n, padBps: 0n, rxHeldL: 0n, rxHeldS: 0n };
+const P = k(), DEX = k(), MKT = k(), RC_PROG = k(), CFG = k(), MINT = k(), VAULT = k(), LPP = k();
+const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rcLong: 0n, rcShort: 0n, padBps: 0n };
 vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()), parseOwnedRiskCfg: () => cfg }));
 vi.mock("@percolator/lean", async (o) => ({ ...(await o<object>()),
   parseMarket: (b: Buffer) => { if (b[0] !== 1) throw new Error("bad magic"); return { status: 0, statusName: "Active", markPrice: 150_000_000n, imBps: 1000n, tradeFeeBps: 10n, minMm: 1000n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n }; },
   parsePortfolio: (b: Buffer) => ({ capital: b.readBigUInt64LE(8), totalLockedMm: 0n, legs: [] }) }));
-import { withdrawPress, settlementLine, REFUSALS, refusalText, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
+import { withdrawPress, REFUSALS, refusalText, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { dedupeConnection } from "@/lib/engine/poll";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 const ATA = getAssociatedTokenAddressSync(MINT, owner);
@@ -29,7 +29,6 @@ const acct = (key: string) => {
   if (key === owner.toBase58()) return S.lamports > 0 ? e(Buffer.alloc(0), new PublicKey("11111111111111111111111111111111"), S.lamports) : null; // the wallet's own SOL account, in the press's batched read
   if (key === MKT.toBase58()) return S.marketGone ? null : e(Buffer.concat([Buffer.from([1]), Buffer.alloc(63)]), P);
   if (key === LPP.toBase58()) return e(pf(1_000_000_000n), P);
-  if (key === RXL.toBase58() || key === RXS.toBase58()) return e(pf(7_000_000n), P);
   if (key === ATA.toBase58()) return S.noAta ? null : e(tok(100n), TOKEN_PROGRAM_ID);
   if (key === CFG.toBase58()) return e(Buffer.alloc(8), RC_PROG);
   return null;
@@ -50,16 +49,16 @@ const http = async (_u: unknown, init: { body: string }) => {
   if (m === "getSignatureStatuses") return ok({ context: ctx, value: q.params[0].map(() => (S.sendBhnf ? null : { slot: 1, confirmations: 1, err: S.statusErr.shift() ?? null, confirmationStatus: "confirmed" })) });
   return ok(null);
 };
-const press = async (src: 0 | 1 | 2 = 0) => {
+const press = async () => {
   const conn = dedupeConnection(new Connection("http://x/api/rpc", { fetch: http as never, disableRetryOnRateLimit: true, commitment: "confirmed" })); // as hooks/useWalletCompat.ts:73
   const ctx = { conn, lean: { isTransientError: (c: number) => [126, 106, 122].includes(c), explainError: () => "named", deployment: { programs: { percolator: P }, dex: DEX, quoteMint: MINT }, client: { vaultAccounts: async () => ({ vault: VAULT }) } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
-  return withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async (t: Transaction) => { S.prompts++; t.partialSign(me); return t; } } as never }, { cfgAddress: CFG, src, amount: AMT });
+  return withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async (t: Transaction) => { S.prompts++; t.partialSign(me); return t; } } as never }, { cfgAddress: CFG, amount: AMT });
 };
 
 const text = (r: PressOutcome) => (r.kind === "sent" ? "" : r.text);
 /** the one neutral sentence: what is certain, then a short ref for support (no cause is named) */
 const NEUTRAL = (step: string) => new RegExp(`\\(ref ${step}(-\\d+)?\\)$`);
-beforeEach(() => { Object.assign(S, { sims: 0, prompts: 0, sends: 0, sendHttp429: false, blockhashHttp429: false, noAta: false, sendBhnf: false, lamports: 1e9, prio: [], simErr: [], marketGone: false, calls: [], statusErr: [] }); Object.assign(cfg, { rxHeldL: 0n }); });
+beforeEach(() => { Object.assign(S, { sims: 0, prompts: 0, sends: 0, sendHttp429: false, blockhashHttp429: false, noAta: false, sendBhnf: false, lamports: 1e9, prio: [], simErr: [], marketGone: false, calls: [], statusErr: [] }); });
 const oneOutcomeOnePrompt = () => { expect(S.prompts).toBeLessThanOrEqual(1); expect(S.sends).toBeLessThanOrEqual(1); };
 
 describe("withdrawPress through the real sendTx and Connection: one press, one prompt, one outcome", () => {
@@ -75,7 +74,7 @@ describe("withdrawPress through the real sendTx and Connection: one press, one p
     const b = createBatchRpc({ endpoint: "http://x/api/rpc", batchWindowMs: 5 });
     const conn = dedupeConnection(new Connection("http://x/api/rpc", { fetch: b.batchFetch as never, disableRetryOnRateLimit: true, commitment: "confirmed" }));
     const ctx = { conn, lean: { isTransientError: (c: number) => [126, 106, 122].includes(c), explainError: () => "named", deployment: { programs: { percolator: P }, dex: DEX, quoteMint: MINT }, client: { vaultAccounts: async () => ({ vault: VAULT }) } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
-    const r = await withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async (t: Transaction) => { S.prompts++; t.partialSign(me); return t; } } as never }, { cfgAddress: CFG, src: 0, amount: AMT });
+    const r = await withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async (t: Transaction) => { S.prompts++; t.partialSign(me); return t; } } as never }, { cfgAddress: CFG, amount: AMT });
     vi.unstubAllGlobals();
     expect(text(r)).not.toMatch(/did not approve|busy|rate limit/i); expect(text(r)).toMatch(NEUTRAL("SEND-NODE")); oneOutcomeOnePrompt();
   }, 60000);
@@ -140,28 +139,24 @@ describe("withdrawPress through the real sendTx and Connection: one press, one p
   }, 60000);
   it("P12: 1036 on chain: the table's words with the code, and no promise that it frees when the market winds down", async () => {
     S.statusErr = [{ InstructionError: [4, { Custom: 1036 }] }]; const r = await press();
-    expect(r).toMatchObject({ kind: "refused", code: 1036 }); expect(text(r)).toBe(refusalText(1036, { closed: false, stays: null, held: 0n }));
+    expect(r).toMatchObject({ kind: "refused", code: 1036 }); expect(text(r)).toBe(refusalText(1036));
     expect(text(r)).not.toMatch(/winds down|wind-down/i); expect(S.prompts).toBe(1); expect(S.sends).toBe(1);
   }, 60000);
   it("the wallet declines to sign: 'did not approve', nothing withdrawn, nothing broadcast", async () => {
     const conn = dedupeConnection(new Connection("http://x/api/rpc", { fetch: http as never, disableRetryOnRateLimit: true, commitment: "confirmed" }));
     const ctx = { conn, lean: { isTransientError: () => true, explainError: () => "named", deployment: { programs: { percolator: P }, dex: DEX, quoteMint: MINT }, client: { vaultAccounts: async () => ({ vault: VAULT }) } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
-    const r = await withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async () => { S.prompts++; throw Object.assign(new Error("User rejected the request."), { code: 4001 }); } } as never }, { cfgAddress: CFG, src: 0, amount: AMT });
+    const r = await withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async () => { S.prompts++; throw Object.assign(new Error("User rejected the request."), { code: 4001 }); } } as never }, { cfgAddress: CFG, amount: AMT });
     expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(text(r)).toMatch(/did not approve/); expect(S.prompts).toBe(1); expect(S.sends).toBe(0);
   });
   it("a wallet that throws the same words WITHOUT its decline code is not blamed: nothing sent, neutral with its ref", async () => {
     const conn = dedupeConnection(new Connection("http://x/api/rpc", { fetch: http as never, disableRetryOnRateLimit: true, commitment: "confirmed" }));
     const ctx = { conn, lean: { isTransientError: () => true, explainError: () => "named", deployment: { programs: { percolator: P }, dex: DEX, quoteMint: MINT }, client: { vaultAccounts: async () => ({ vault: VAULT }) } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
-    const r = await withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async () => { S.prompts++; throw new Error("User rejected the request."); } } as never }, { cfgAddress: CFG, src: 0, amount: AMT });
+    const r = await withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async () => { S.prompts++; throw new Error("User rejected the request."); } } as never }, { cfgAddress: CFG, amount: AMT });
     expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(text(r)).not.toMatch(/did not approve/); expect(text(r)).toMatch(NEUTRAL("SEND-WALLET")); expect(S.prompts).toBe(1); expect(S.sends).toBe(0);
   });
-  it("P7: closed market with holder top-ups held: the 1037 text names the held amount, and the row does not say 'nothing here depends on it'", async () => {
-    S.marketGone = true; cfg.rxHeldL = 2_000_000n; S.simErr = [{ InstructionError: [3, { Custom: 1037 }] }]; const r = await press(1);
-    expect(r).toMatchObject({ kind: "refused", code: 1037 }); expect(text(r)).toMatch(/2 USDC/); expect(text(r)).toMatch(/holding|hold/i);
-    expect(settlementLine({ stays: null, capital: 7_000_000n, flat: true, closed: true, held: 2_000_000n })).not.toMatch(/nothing here depends on it/);
-  });
   it("the table has no sentence that promises more than the chain does (wind-down frees only part while positions are open)", () => {
-    for (const f of [{ closed: false, stays: null, held: 0n }, { closed: true, stays: null, held: 0n }]) for (const c of Object.keys(REFUSALS)) expect(REFUSALS[+c](f)).not.toMatch(/winds down|wind-down/i);
+    expect(Object.keys(REFUSALS).length).toBeGreaterThan(5);
+    for (const c of Object.keys(REFUSALS)) expect(REFUSALS[+c]).not.toMatch(/winds down|wind-down/i);
   });
 });
 import { createBatchRpc } from "@/lib/batchRpc";

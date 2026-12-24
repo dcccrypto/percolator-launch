@@ -6,7 +6,7 @@
  * An account that owes more than it has free is broke: any of its positions can be closed.
  * Assumed (said in the UI): no funding, the other markets stay where they are.
  */
-import { SIDE, STATUS, liquidationPrice, portfolioHealth as sdkHealth, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
+import { SIDE, STATUS, liquidationPrice, moveCounters, portfolioHealth as sdkHealth, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
 import type { AccountFigure, LegHealth, LegStatus, PortfolioHealth } from "./leg-health-types";
 
 export type { LegStatus, LegHealth, AccountFigure, PortfolioHealth } from "./leg-health-types";
@@ -40,6 +40,20 @@ export function portfolioHealth(i: HealthInput): PortfolioHealth {
     return [{ ...base, equity, maintenance, surplus: equity - maintenance, liquidatable, bankrupt: h.broke, liqPrice, liqDistanceBps, status, basis: byOwn ? "position" : "account" }];
   });
   const risk = (x: LegHealth) => (x.liquidatable ? -1n : x.liqDistanceBps ?? 10n ** 9n);
-  const hidden = account.looksFine ? legs.filter((x) => x.status === "liquidatable" || x.status === "near").sort((a, b) => (risk(a) < risk(b) ? -1 : 1)) : [];
+  // at risk while the account figure still reads fine: the hedged-user trap. Either this market alone goes to the liquidation price, or all of them move
+  // together by NEAR_LIQUIDATION_BPS against this position (the other side of a hedge gains what this one loses, and the total hides it). A plain leveraged
+  // position drags the account down with it; its own row already says so.
+  const at = (price: (key: string, m: Market) => bigint) => sdkHealth(p, new Map([...i.markets].map(([key, m]): [string, Market] => {
+    const to = m.status === STATUS.ACTIVE ? price(key, m) : m.markPrice;
+    return [key, to === m.markPrice ? m : { ...m, ...moveCounters(m, to, false, 0n), markPrice: to, lastOracleSlot: i.slot }];
+  })), i.slot);
+  const fineAt = (x: LegHealth): boolean => {
+    if (x.liqPrice === null) return false;
+    const alone = at((key, m) => (key === x.market ? x.liqPrice! : m.markPrice));
+    if (alone.equity >= alone.maintenanceMargin) return true;
+    const bps = x.side === "long" ? 10_000n - NEAR_LIQUIDATION_BPS : 10_000n + NEAR_LIQUIDATION_BPS, all = at((_, m) => (m.markPrice * bps) / 10_000n);
+    return all.equity >= all.maintenanceMargin && (all.broke || all.legs.some((l) => l.takeoverAllowed && l.market.toBase58() === x.market));
+  };
+  const hidden = account.looksFine ? legs.filter((x) => x.status === "liquidatable" || (x.status === "near" && fineAt(x))).sort((a, b) => (risk(a) < risk(b) ? -1 : 1)) : [];
   return { account, legs, hidden };
 }

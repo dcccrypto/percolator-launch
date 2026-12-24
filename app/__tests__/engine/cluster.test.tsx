@@ -7,7 +7,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
 import { Connection, Keypair, type Connection as Conn } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import devnetStack from "./fixtures/stack-manifest.devnet.public.json";
+import { devnetStackManifest } from "./helpers/rewrite-stack";
 import { ClusterMismatchError, LEAN_GENESIS, assertConnectionCluster, assertManifestCluster, leanCluster, normalizeLeanCluster } from "@/lib/engine/cluster";
 import { __setEngineForTest } from "@/lib/engine/config";
 import { createEngineAdapter } from "@/lib/engine/loader";
@@ -20,9 +20,9 @@ import { claim, clusterAllowsFaucet, faucetEnabled, resetFaucetLimiter, resetGlo
 
 afterEach(() => { cleanup(); __setEngineForTest(null); vi.unstubAllEnvs(); vi.unstubAllGlobals(); resetFaucetLimiter(); resetGlobalCap(); });
 
-const DEV = () => structuredClone(devnetStack) as Record<string, any>;
+const DEV = devnetStackManifest;
 /** a complete mainnet-beta manifest: the devnet stack with the mainnet cluster constants */
-const MAIN = (o: Record<string, unknown> = {}) => ({ ...DEV(), network: "mainnet-beta", genesisHash: LEAN_GENESIS["mainnet-beta"], pythFeeds: Object.fromEntries(Object.entries(DEV().pythFeeds).map(([k, v]: [string, any]) => [k, { ...v, mode: "mainnet-sponsored" }])), ...o });
+const MAIN = (o: Record<string, unknown> = {}): Record<string, any> =>({ ...DEV(), network: "mainnet-beta", genesisHash: LEAN_GENESIS["mainnet-beta"], pythFeeds: Object.fromEntries(Object.entries(DEV().pythFeeds).map(([k, v]: [string, any]) => [k, { ...v, mode: "mainnet-sponsored" }])), ...o });
 /** the test environment sets NEXT_PUBLIC_DEFAULT_NETWORK=devnet (vitest.config.ts): a build is configured by both names, and they must agree */
 const setCluster = (c: "devnet" | "mainnet-beta" | "local" | ""): void => { vi.stubEnv("NEXT_PUBLIC_LEAN_CLUSTER", c); vi.stubEnv("NEXT_PUBLIC_DEFAULT_NETWORK", c === "mainnet-beta" ? "mainnet" : c === "local" ? "" : c); };
 const conn = (g: string) => ({ getGenesisHash: async () => g }) as unknown as Conn;

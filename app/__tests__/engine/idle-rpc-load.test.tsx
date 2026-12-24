@@ -1,19 +1,19 @@
 // @vitest-environment happy-dom
 /**
  * RPC load of an idle /lean page (whole LeanJourney, base journey + every add-on hook the stack manifest enables) with a connected wallet that holds a position
- * (fixture "opened"), counted per Connection method over a 60 s fake-timer window. One Connection call = one HTTP request to /api/rpc.
+ * (helpers/rewrite-chain), counted per Connection method over a 60 s fake-timer window. One Connection call = one HTTP request to /api/rpc.
  * Fixture reads of add-on accounts return null (the fixture only has Core), so the add-on cycles are the cheap kind: a lower bound for those.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { render, cleanup, screen, waitFor } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import React from "react";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { PublicKey } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { deploymentFromManifest } from "@percolator/lean";
-import { FixtureConnection, loadFixture } from "./helpers/fixture-connection";
+import { FixtureConnection } from "./helpers/fixture-connection";
+import { rewriteFixture, rewriteManifest } from "./helpers/rewrite-chain";
+import { devnetStackManifest } from "./helpers/rewrite-stack";
 
 const st = vi.hoisted(() => ({ owner: null as null | import("@solana/web3.js").PublicKey, conn: null as unknown, hits: {} as Record<string, number> }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: st.owner }), useConnectionCompat: () => ({ connection: st.conn }) }));
@@ -21,7 +21,7 @@ vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => null 
 import { __setEngineForTest } from "@/lib/engine/config";
 import { LeanJourney } from "@/components/lean/LeanJourney";
 
-const fx = loadFixture("opened");
+const fx = rewriteFixture();
 /** the fixture has no mint account: serve a 6-decimals SPL mint for the quote mint */
 class MintFixture extends FixtureConnection {
   async getAccountInfo(k: PublicKey) {
@@ -30,8 +30,8 @@ class MintFixture extends FixtureConnection {
     return { data: d, lamports: 1, owner: TOKEN_PROGRAM_ID, executable: false, rentEpoch: 0 };
   }
 }
-const manifest = JSON.parse(readFileSync(join(__dirname, "fixtures", "manifest.public.json"), "utf8"));
-const stack = JSON.parse(readFileSync(join(__dirname, "fixtures", "stack-manifest.local.json"), "utf8"));
+const manifest = rewriteManifest();
+const stack = devnetStackManifest();
 const total = () => Object.entries(st.hits).filter(([k]) => !k.startsWith("gPA ")).reduce((a, [, b]) => a + b, 0);
 const setHidden = (h: boolean) => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (h ? "hidden" : "visible") }); Object.defineProperty(document, "hidden", { configurable: true, get: () => h }); document.dispatchEvent(new Event("visibilitychange")); };
 const swr = ({ children }: { children: React.ReactNode }) => React.createElement(SWRConfig, { value: { provider: () => new Map() } }, children);
@@ -55,7 +55,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); setHidden(false); });
 
 const mount = (addons?: unknown) => render(<SWRConfig value={{ provider: () => new Map() }}><LeanJourney manifest={manifest} addonsManifest={addons} /></SWRConfig>);
 const settle = async () => { for (let i = 0; i < 20 && !screen.queryByTestId("lean-journey"); i++) { await new Promise<void>((r) => queueMicrotask(r)); await vi.advanceTimersByTimeAsync(500); } };
-const window60 = async () => { await vi.advanceTimersByTimeAsync(5_000); st.hits = {}; await vi.advanceTimersByTimeAsync(60_000); return { ...st.hits, TOTAL: total() }; };
+const window60 = async () => { await vi.advanceTimersByTimeAsync(5_000); st.hits = {}; await vi.advanceTimersByTimeAsync(60_000); return { ...st.hits, TOTAL: total() } as Record<string, number>; };
 
 describe("idle /lean page: RPC requests in 60 s, wallet with a position", () => {
   it("base journey only", async () => {

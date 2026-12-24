@@ -15,9 +15,10 @@ import { MarketLimitsList } from "@/components/lean/addons/MarketLimitsPanel";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { limitsView, type LimitsInput } from "@/lib/engine/addons/views/limits";
 import { quoteFor, tradeGate, opensPosition, STRESS_EQUITY_PCT, LIMIT_TOLERANCE_BPS, NO_PRICES_LINE, NO_PRICES_LINE_CLOSE_ON, NO_POSITION_READ_LINE } from "@/lib/engine/addons/views/quote";
-import { planRcTrade, planRcExit, RC_CFG_SIZE } from "@/lib/engine/addons/views/rc";
+import { planRcTrade, planRcExit } from "@/lib/engine/addons/views/rc";
 import { riskCfgs } from "@/lib/engine/addons/views/read";
 import { fixtureLimits, fixtureCfg } from "./limits-fixture";
+import { rcCfgBytes, portfolioBytes } from "./rc-bytes";
 import { launchMarketFlow, isAddressInUse, ADDRESS_IN_USE_LINE } from "@/lib/engine/addons/launcher/flows";
 import { newLaunchSession, DEFAULT_LAUNCH } from "@/lib/engine/addons/launcher/plans";
 import { memoryLaunchStore, saveLaunch, loadLaunches, reconcileLaunch } from "@/lib/engine/addons/launcher/store";
@@ -31,12 +32,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 afterEach(() => cleanup());
 const U = 1_000_000n;
 const k = () => Keypair.generate().publicKey;
-const rcBuf = (P: { percolator: PublicKey; dex: PublicKey; market: PublicKey; lp: PublicKey; rxL?: PublicKey; rxS?: PublicKey }) => {
-  const b = Buffer.alloc(RC_CFG_SIZE); b.writeUInt32LE(0x43524c50, 0); b[7] = 6;
-  P.percolator.toBuffer().copy(b, 8); P.dex.toBuffer().copy(b, 40); P.market.toBuffer().copy(b, 72); P.lp.toBuffer().copy(b, 104);
-  if (P.rxL && P.rxS) { P.rxL.toBuffer().copy(b, 464); P.rxS.toBuffer().copy(b, 504); }
-  return b;
-};
+const rcBuf = (P: { percolator: PublicKey; dex: PublicKey; market: PublicKey; lp: PublicKey }) => rcCfgBytes({ percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp });
 
 describe("N1: the panel's own cfg path checks owner == RiskController program", () => {
   const P = { percolator: k(), dex: k(), market: k(), lp: k(), rc: k() }, good = k(), fake = k(), b = rcBuf(P);
@@ -47,12 +43,13 @@ describe("N1: the panel's own cfg path checks owner == RiskController program", 
     expect(r.map((x) => x.address.toBase58())).toEqual([good.toBase58()]);
     expect(r[0].owner.equals(P.rc)).toBe(true);
   });
-  const mk = (owner: PublicKey) => ({ conn: { getAccountInfo: async () => ({ data: b, owner }) }, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex }, client: { getPortfolio: async () => ({ legs: [] }), vaultAccounts: async () => ({}) } }, dep: { risk: { program: P.rc } } }) as unknown as AddonsContext;
+  const account = k(), pf = portfolioBytes({ dex: P.dex, owner: k() });
+  const mk = (owner: PublicKey) => ({ conn: { getAccountInfo: async (a: PublicKey) => (a.equals(account) ? { data: pf, owner: P.dex } : { data: b, owner }) }, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex } }, dep: { risk: { program: P.rc } } }) as unknown as AddonsContext;
   it("planRcTrade and planRcExit refuse a cfg that the RiskController program does not own", async () => {
-    const o = { owner: k(), account: k(), cfgAddress: k() };
+    const o = { owner: k(), account, cfgAddress: k() };
     await expect(planRcTrade(mk(k()), { ...o, buys: true, qty: 1n })).rejects.toThrow(/not owned by the RiskController program/);
     await expect(planRcExit(mk(k()), o)).rejects.toThrow(/not owned by the RiskController program/);
-    await expect(planRcTrade(mk(P.rc), { ...o, buys: true, qty: 1n })).rejects.toThrow(/receivers are not set up/); // owned: passes the owner check, stops at the next one
+    expect((await planRcTrade(mk(P.rc), { ...o, buys: true, qty: 1n })).instructions).toHaveLength(1); // the same bytes, owned by it: planned
   });
 });
 
@@ -112,12 +109,12 @@ describe("N8: the limit leaves room for a smaller program-side capacity near the
 describe("N4 / N5 / N6 are covered in flows.test.ts and below", () => {
   const launcher = k(), cfgKey = k(), creator = k();
   (globalThis as never as { __L: PublicKey }).__L = launcher; (globalThis as never as { __C: PublicKey }).__C = cfgKey;
-  const inputs = { feed: { label: "BTC", symbol: "BTC", feed: k(), feedType: 1, feedId: Buffer.alloc(32, 7), shard: 0 }, initPrice: 100_000_000n, ...DEFAULT_LAUNCH };
+  const inputs = { feed: { label: "BTC", symbol: "BTC", feed: k(), feedType: 1, feedId: Buffer.alloc(32, 7), shard: 0 }, feedPrice: 100_000_000n, ...DEFAULT_LAUNCH };
   it("N5: a dusted record address ends in a plain line and the stored session is dropped, so the next launch starts over with new keys", async () => {
     const store = memoryLaunchStore(), s = newLaunchSession(inputs as never, creator);
     const sender = async () => { throw Object.assign(new Error("Transaction simulation failed"), { logs: ["Allocate: account Address { address: X, base: None } already in use"] }); };
     const d = { ctx: {} as never, wallet: { publicKey: creator }, sender: sender as never, sleep: async () => {} };
-    const ctxStub = { conn: { getMultipleAccountsInfo: async () => [null] }, lean: { isTransientError: () => false, explainError: () => "x" }, dep: {} };
+    const ctxStub = { conn: { getAccountInfo: async () => null }, lean: { isTransientError: () => false, explainError: () => "x" }, dep: {} };
     await expect(launchMarketFlow({ ...d, ctx: ctxStub as never }, inputs as never, s, store)).rejects.toThrow(ADDRESS_IN_USE_LINE);
     expect(loadLaunches(store, cfgKey, creator)).toHaveLength(0);
     expect(isAddressInUse(new Error("boom"))).toBe(false);
@@ -125,7 +122,7 @@ describe("N4 / N5 / N6 are covered in flows.test.ts and below", () => {
   });
   it("N7: reconcile needs BOTH the market and the creator to match (each varied alone)", async () => {
     const mkRec = (market: PublicKey, c: PublicKey) => { const b = Buffer.alloc(companions.launcher.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); b[5] = 2; market.toBuffer().copy(b, 40); c.toBuffer().copy(b, 72); return { owner: launcher, data: b }; };
-    const conn = (a: unknown) => ({ getMultipleAccountsInfo: async () => [a] }) as never;
+    const conn = (a: unknown) => ({ getAccountInfo: async () => a }) as never;
     const s = () => newLaunchSession(inputs as never, creator);
     let x = s(); await reconcileLaunch(conn(mkRec(x.market.publicKey, k())), x, launcher); expect(x.done).toEqual([false, false]); // right market, wrong creator
     x = s(); await reconcileLaunch(conn(mkRec(k(), creator)), x, launcher); expect(x.done).toEqual([false, false]); // right creator, wrong market

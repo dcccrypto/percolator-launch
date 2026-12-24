@@ -4,15 +4,13 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 
-// the form is hidden while adding liquidity is paused (enable-paused-ui.test.tsx covers that); these tests cover the form itself
-vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), LP_DEPOSIT_PAUSED: false }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
 
 import { MarketLimitsList } from "@/components/lean/addons/MarketLimitsPanel";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
-import { tradingStateOf, RX_DEPOSIT, type TradingState } from "@/lib/engine/addons/views/enable";
+import { tradingStateOf, type TradingState } from "@/lib/engine/addons/views/enable";
 
 const U = 1_000_000n;
 const creator = Keypair.generate().publicKey, other = Keypair.generate().publicKey, k = PublicKey.default;
@@ -21,12 +19,8 @@ const relay = { mode: 1, version: 3, fundCarry: 0n, carrySign: 0, halt: 0, multB
 const addr = new PublicKey("11111111111111111111111111111112");
 const id = "111111";
 const margins = { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: 1000n, markPrice: 150_000_000n };
-const cfgOf = (rx: boolean) => ({ rxLong: rx ? Keypair.generate().publicKey : k, rxShort: rx ? Keypair.generate().publicKey : k, lpAuth: creator });
-const stage = (s: "no-risk" | "no-receivers" | "no-liquidity" | "ready"): TradingState =>
-  s === "no-risk" ? tradingStateOf({ cfg: null, lpEquity: 0n, rx: null })
-    : s === "no-receivers" ? tradingStateOf({ cfg: cfgOf(false), lpEquity: 0n, rx: null })
-      : s === "no-liquidity" ? tradingStateOf({ cfg: cfgOf(true), lpEquity: 0n, rx: { long: 0n, short: 0n } })
-        : tradingStateOf({ cfg: cfgOf(true), lpEquity: 1000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } });
+const stage = (s: "no-risk" | "no-liquidity" | "ready"): TradingState =>
+  tradingStateOf({ cfg: s === "no-risk" ? null : { lpAuth: creator }, lpEquity: s === "ready" ? 1000n * U : 0n });
 const item = (s: Parameters<typeof stage>[0], o: Partial<MarketItem> = {}): MarketItem => ({
   address: addr, label: "Market 1111…1112", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: k, limits: null, limitsInput: fixtureLimits,
   riskCfg: s === "no-risk" ? null : k, position: null, nowSlot: 300n, creator, trading: stage(s), margins, ...o,
@@ -45,7 +39,7 @@ describe("Enable trading in the Market limits panel", () => {
     expect(screen.getByTestId(`trade-blocked-${id}`).textContent).toMatch(/This market is not open for trading yet/);
     cleanup();
   });
-  it.each(["no-risk", "no-receivers", "no-liquidity"] as const)("stage %s: Buy / Sell stay off even with a wallet connected", (s) => {
+  it.each(["no-risk", "no-liquidity"] as const)("stage %s: Buy / Sell stay off even with a wallet connected", (s) => {
     render(<MarketLimitsList connected wallet={creator} data={data([item(s)])} />);
     expect(screen.getByTestId(`trade-buy-${id}`)).toBeDisabled();
     expect(screen.getByTestId(`trade-sell-${id}`)).toBeDisabled();
@@ -80,17 +74,14 @@ describe("Enable trading in the Market limits panel", () => {
     expect((screen.getByTestId(`enable-spread-${id}`) as HTMLInputElement).value).toBe("0.2");
     expect((screen.getByTestId(`enable-lev-${id}`) as HTMLInputElement).value).toBe("10");
     const text = screen.getByTestId(`enable-form-${id}`).textContent!;
-    expect(text).toContain("with the wallet that adds it"); // who can take the liquidity back
     expect(text).toContain("close your whole position"); // PROD-022 exit-window text
-    expect(screen.getByTestId(`enable-cost-${id}`).textContent).toMatch(/10 USDC/); // on the page, not only in a tooltip
     const lock = screen.getByTestId(`enable-lock-${id}`);
-    expect(lock.textContent).toMatch(/cannot take liquidity out while anyone has an open position/); expect(lock.closest("details")).toBeNull(); // in view next to the button
-    expect(screen.getByTestId(`enable-submit-${id}`).title).toContain("10 USDC for the market's settlement accounts"); // what it takes on top of the liquidity
-    // what can be taken out, said BEFORE the deposit: the lock (any position, however small, no time limit, records of finished ones) and what always stays, from the market's minMm
-    expect(text).toMatch(/anyone holds an open position on the market, however small, all of it is held back, with no time limit/);
-    expect(text).toMatch(/Records left behind by finished positions hold it too until someone clears them/);
-    expect(text).toMatch(/each of the two settlement accounts keeps at least 0\.001001 USDC/);
-    expect(text).not.toMatch(/yours to take back/);
+    expect(lock.textContent).toMatch(/cannot take liquidity out while anyone has an open position/); expect(lock.textContent).toMatch(/no time limit/);
+    expect(lock.closest("details")).toBeNull(); // in view next to the button
+    // what can be taken out, said BEFORE the deposit
+    expect(text).toMatch(/take your liquidity back whenever nobody has an open position on the market/);
+    expect(text).toMatch(/While someone does, all of it stays in, with no time limit/);
+    expect(text).not.toMatch(/settlement/);
     fireEvent.change(screen.getByTestId(`enable-lp-${id}`), { target: { value: "2500" } });
     fireEvent.click(screen.getByTestId(`enable-submit-${id}`));
     expect(enableTrading).toHaveBeenCalledWith({ market: addr, creator, record, lpAmount: 2500n * U, spreadBps: 20n, maxLevX100: 1000n });
@@ -111,7 +102,7 @@ describe("Enable trading in the Market limits panel", () => {
     cleanup();
   });
   it("busy or not connected: the button is off; on a half-set-up market it says it continues", () => {
-    render(<MarketLimitsList connected={false} wallet={null} data={data([item("no-receivers")])} />);
+    render(<MarketLimitsList connected={false} wallet={null} data={data([item("no-liquidity")])} />);
     expect(screen.queryByTestId(`enable-submit-${id}`)).toBeNull();
     cleanup();
     render(<MarketLimitsList connected wallet={creator} data={data([item("no-liquidity")], { busy: "enable trading" })} />);

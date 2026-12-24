@@ -33,8 +33,8 @@ describe("CreateMarketPanel: the OI cap in USDC", () => {
     expect(r.queryByTestId("launcher-problems")?.textContent ?? "").toBe("");
     fireEvent.click(btn);
     expect(launch).toHaveBeenCalledTimes(1);
-    const inp = (launch.mock.calls[0] as unknown as [{ maxOi: bigint; initPrice: bigint }])[0];
-    const notionalUsdcAtoms = (inp.maxOi * inp.initPrice) / 1_000_000n; // Core: initNot = ceil(maxOi * initPrice / POS_SCALE)
+    const inp = (launch.mock.calls[0] as unknown as [{ maxOi: bigint; feedPrice: bigint }])[0];
+    const notionalUsdcAtoms = (inp.maxOi * inp.feedPrice) / 1_000_000n; // Core: initNot = ceil(maxOi * feedPrice / POS_SCALE)
     expect(notionalUsdcAtoms).toBe(10_000n * 1_000_000n);               // FAILS: 1e15 atoms = 1,000,000,000 USDC
   });
 });
@@ -55,7 +55,7 @@ describe("review notes: Core MAX_OI and the BetaGate figure", () => {
     const { validateLaunch, maxOiFromNotional } = await import("@/lib/engine/addons/launcher/plans");
     const maxOi = maxOiFromNotional(10_000_000_000n, 100n); // $10,000 at $0.0001
     expect(maxOi! > 10_000_000_000_000n).toBe(true);
-    const errs = validateLaunch({ feed: {} as never, initPrice: 100n, maxOi, maxStaleness: 600n, imBps: 1000n, mmBps: 500n, maxMoveBps: 50n, tradeFeeBps: 10n, liqFeeBps: 50n }, { minTradeFeeBps: 0n });
+    const errs = validateLaunch({ feed: {} as never, feedPrice: 100n, maxOi, maxStaleness: 600n, imBps: 1000n, mmBps: 500n, maxMoveBps: 50n, tradeFeeBps: 10n, liqFeeBps: 50n }, { minTradeFeeBps: 0n });
     expect(errs.join(" ")).toMatch(/above what the market can hold/);
   });
 });
