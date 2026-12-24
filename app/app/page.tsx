@@ -4,15 +4,18 @@ import Link from "next/link";
 import Image from "next/image";
 import { ButtonLink } from "@/components/ui/Button";
 import { ScrollReveal } from "@/components/ui/ScrollReveal";
-import { LiveMarketRail } from "@/components/landing/LiveMarketRail";
+import dynamic from "next/dynamic";
 import { MAX_LEVERAGE_X } from "@/lib/market-params";
 import { ADMIN_BURN_COPY } from "@/lib/admin-burn-text";
-import { TrendingTokensRail } from "@/components/landing/TrendingTokensRail";
 import { InfoTabs } from "@/components/waitlist/InfoTabs";
 import { GradientText } from "@/components/ui/GradientText";
 import { getNetwork } from "@/lib/config";
 import { isLeanEngine } from "@/lib/engine/config";
 import { LeanHomeMarkets } from "@/components/lean/app/pages";
+
+// Rust build only (a Lean build renders neither): in chunks of their own, so their price store and SDK are not part of the Lean home page.
+const LiveMarketRail = dynamic(() => import("@/components/landing/LiveMarketRail").then((m) => m.LiveMarketRail));
+const TrendingTokensRail = dynamic(() => import("@/components/landing/TrendingTokensRail").then((m) => m.TrendingTokensRail));
 
 const ARROW = (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
