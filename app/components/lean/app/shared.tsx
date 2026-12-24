@@ -26,7 +26,7 @@ import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/l
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { Change } from "./trade/Change";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
-import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { UNCLEAR_TEXT, useTypedAmount } from "@/hooks/lean/useTypedAmount";
 
 /* ------------------------------------------------------------------ markets */
 
@@ -152,16 +152,17 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
       )}
       <div className={`mt-4 grid gap-3 ${compact ? "" : "md:grid-cols-2"}`}>
         <div className="flex gap-2">
-          <input data-testid="lean-deposit-input" className={inputCls} inputMode="decimal" aria-label="Deposit (USDC)" placeholder="USDC" value={dep} onChange={(e) => depBox.type(e.target.value)} />
-          <Button size="md" variant="primary" data-testid="lean-deposit-submit" disabled={busy || acct === undefined || !deposit || deposit <= 0n} loading={a.actions.busy === "deposit"}
+          <input data-testid="lean-deposit-input" className={inputCls} inputMode="decimal" aria-label="Deposit (USDC)" placeholder="USDC" value={dep} readOnly={depBox.locked} onChange={(e) => depBox.type(e.target.value)} />
+          <Button size="md" variant="primary" data-testid="lean-deposit-submit" disabled={depBox.resting || busy || acct === undefined || !deposit || deposit <= 0n} loading={a.actions.busy === "deposit"}
             onClick={() => deposit && void a.actions.deposit(deposit, depBox.sending())}>Deposit</Button>
         </div>
         <div className="flex gap-2">
-          <input data-testid="lean-withdraw-input" className={inputCls} inputMode="decimal" aria-label="Withdraw (USDC)" title="Any amount that leaves your account above initial margin. Leave empty to withdraw everything free." placeholder={free != null && free > 0n ? `max ${usd(free)}` : "USDC"} value={wd} onChange={(e) => wdBox.type(e.target.value)} />
+          <input data-testid="lean-withdraw-input" className={inputCls} inputMode="decimal" aria-label="Withdraw (USDC)" title="Any amount that leaves your account above initial margin. Leave empty to withdraw everything free." placeholder={free != null && free > 0n ? `max ${usd(free)}` : "USDC"} value={wd} readOnly={wdBox.locked} onChange={(e) => wdBox.type(e.target.value)} />
           <Button size="md" variant="secondary" data-testid="lean-withdraw-submit" disabled={busy || wdBox.resting || !acct || (wd.trim() !== "" && !withdraw)} loading={a.actions.busy === "withdraw"}
             onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined, wdBox.sending())}>{wd.trim() ? "Withdraw" : "Withdraw all"}</Button>
         </div>
       </div>
+      {wdBox.waiting && <p data-testid="lean-withdraw-wait" role="status" className="mt-2 text-[12px] text-[var(--warning)]">{UNCLEAR_TEXT}</p>}
       <div className="mt-3"><ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-status" /></div>
     </Panel>
   );

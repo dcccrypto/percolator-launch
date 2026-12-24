@@ -9,6 +9,7 @@ import { Keypair } from "@solana/web3.js";
 import { bt, refusalText, type BtCard } from "@/lib/engine/addons/btranche/tranche";
 import type { BufferTrancheData } from "@/hooks/lean/addons/useBufferTranches";
 import { BufferTrancheList } from "@/components/lean/addons/BufferTranchePanel";
+import { ended } from "../ended";
 
 const K = () => Keypair.generate().publicKey;
 const DISC = ["Terms line one: the creator's share takes losses first.", "REQUIRED: a donation to the buffer raises the share price (1 bp rule).", "Terms line three: withdrawals wait for the exit delay <b>not html</b>."];
@@ -20,7 +21,7 @@ function card(b: bt.MintBooks, extra: Partial<BtCard> = {}, blocked = false): Bt
 }
 const data = (cards: BtCard[], o: Partial<BufferTrancheData> = {}): BufferTrancheData => ({
   cards, error: null, refresh: async () => {}, busy: null, status: null, actionError: null,
-  deposit: vi.fn(async () => {}), requestExit: vi.fn(async () => {}), cancelExit: vi.fn(async () => {}), completeExit: vi.fn(async () => {}), ...o,
+  deposit: ended(), requestExit: ended(), cancelExit: vi.fn(async () => {}), completeExit: vi.fn(async () => {}), ...o,
 });
 const type = (id: string, v: string) => fireEvent.change(screen.getByTestId(id), { target: { value: v } });
 

@@ -80,8 +80,8 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const seq = useRef(0);
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
   const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>, settle?: Settle): Promise<void> => {
-    if (inflight.current) return;
-    if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); return; }
+    if (inflight.current) { settle?.("failed"); return; }
+    if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); settle?.("failed"); return; }
     inflight.current = true; setBusy(name); setActionError(null);
     try {
       await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
@@ -100,9 +100,9 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     enableTrading: (a, settle) => run("enable trading", (d) => enableTradingFlow(d, a), settle),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a, settle) => {
-      if (inflight.current) return;
+      if (inflight.current) { settle?.("failed"); return; }
       const push = (outcome: PressOutcome, market = "") => setLpResults((r) => [{ id: ++seq.current, cfg: a.cfgAddress.toBase58(), market, src: a.src, amount: a.amount, outcome, at: Date.now() }, ...r].slice(0, 20));
-      if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { push({ kind: "refused", code: null, text: "Connect a wallet first." }); return; }
+      if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { push({ kind: "refused", code: null, text: "Connect a wallet first." }); settle?.("failed"); return; }
       inflight.current = true; setBusy("withdraw liquidity"); setActionError(null);
       try { const out = await withdrawPress({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus }, a); push(out, out.kind === "sent" ? out.market.toBase58() : ""); settle?.(out.kind === "sent" ? "landed" : out.kind === "failed" && out.maybeSent ? "unknown" : "failed"); }
       catch (e) { push({ kind: "failed", text: `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`, maybeSent: true }); settle?.("unknown"); }

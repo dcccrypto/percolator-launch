@@ -14,7 +14,7 @@ import { slotsToText } from "@percolator/lean";
 import { bt, isUnreadCard, refusalText, type BtCard, type ReceiptRow } from "@/lib/engine/addons/btranche/tranche";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { Fold, useFoldMemory, type FoldMemory } from "./Fold";
-import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
+import { useTypedAmount, type TypedAmount } from "@/hooks/lean/useTypedAmount";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -56,8 +56,8 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; wall
       </ul>
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-end gap-2">
-          <label className="text-[12px]">Deposit (USDC)<input data-testid={`bt-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} onChange={(e) => depBox.type(e.target.value)} /></label>
-          <button data-testid={`bt-deposit-${a}`} className={btn} disabled={!canDeposit} onClick={() => atoms && void s.deposit(card, atoms, depBox.sending())}>Deposit</button>
+          <label className="text-[12px]">Deposit (USDC)<input data-testid={`bt-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} readOnly={depBox.locked} onChange={(e) => depBox.type(e.target.value)} /></label>
+          <button data-testid={`bt-deposit-${a}`} className={btn} disabled={depBox.resting || !canDeposit} onClick={() => atoms && void s.deposit(card, atoms, depBox.sending())}>Deposit</button>
         </div>
         {first && <p data-testid={`bt-first-${a}`} className="text-[12px]">This buffer has no deposits yet: its creator makes the first one.</p>}
         {tooSmall && <p data-testid={`bt-small-${a}`} className="text-[12px]">The smallest deposit here is {U(v.cfg.minDeposit)}.</p>}
@@ -66,12 +66,12 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; wall
       </div>
       {card.receipts.length > 0 && (
         <ul data-testid={`bt-receipts-${a}`} className="mt-3 flex flex-col gap-2 text-[13px]">
-          {card.receipts.map((r) => <Receipt key={r.address.toBase58()} card={card} row={r} s={s} connected={connected} want={want} sending={outBox.sending} />)}
+          {card.receipts.map((r) => <Receipt key={r.address.toBase58()} card={card} row={r} s={s} connected={connected} want={want} box={outBox} />)}
         </ul>
       )}
       {card.receipts.length > 0 && (
         <label className="mt-2 block text-[12px]">Withdraw (shares)
-          <input data-testid={`bt-exit-shares-${a}`} className={input} inputMode="numeric" placeholder="Number of shares" value={shares} onChange={(e) => outBox.type(e.target.value)} />
+          <input data-testid={`bt-exit-shares-${a}`} className={input} inputMode="numeric" placeholder="Number of shares" value={shares} readOnly={outBox.locked} onChange={(e) => outBox.type(e.target.value)} />
         </label>
       )}
       </div>
@@ -80,7 +80,7 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; wall
   );
 };
 
-const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connected: boolean; want: bigint | null; sending: () => Settle }> = ({ card, row, s, connected, want, sending }) => {
+const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connected: boolean; want: bigint | null; box: TypedAmount }> = ({ card, row, s, connected, want, box }) => {
   const k = row.address.toBase58(), a = card.address.toBase58(), v = card.view!, q = card.quote!, r = row.receipt, busy = s.busy !== null;
   const value = q.books.seniorShares > 0n ? bt.seniorRedeem(r.shares, q.books.seniorShares, q.books.L.sv) : 0n;
   const waiting = r.pending > 0n;
@@ -89,7 +89,7 @@ const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connect
   return (
     <li data-testid={`bt-receipt-${k}`} data-state={waiting ? (ready ? "ready" : "waiting") : "idle"} className="flex flex-wrap items-center gap-2">
       <span>{`${r.shares} shares (about ${bt.fmtUnits(value, v.decimals)} USDC)`}{waiting ? `; ${r.pending} set aside for withdrawal${ready ? ", ready to complete" : `, ready in about ${slotsToText(left > 0n ? left : 0n)}`}` : ""}</span>
-      <button data-testid={`bt-exit-${k}`} className={btn} disabled={!connected || busy || waiting || !want || want <= 0n || want > r.shares} onClick={() => want && void s.requestExit(card, row, want, sending())}>Request withdrawal</button>
+      <button data-testid={`bt-exit-${k}`} className={btn} disabled={box.resting || !connected || busy || waiting || !want || want <= 0n || want > r.shares} onClick={() => want && void s.requestExit(card, row, want, box.sending())}>Request withdrawal</button>
       <button data-testid={`bt-cancel-${k}`} className={btn} disabled={!connected || busy || !waiting} onClick={() => void s.cancelExit(card, row)}>Cancel</button>
       <button data-testid={`bt-complete-${k}`} className={btn} disabled={!connected || busy || !ready} onClick={() => void s.completeExit(card, row)}>Complete withdrawal</button>
       <span className="sr-only" data-testid={`bt-receipt-tranche-${k}`}>{a}</span>

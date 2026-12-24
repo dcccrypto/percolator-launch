@@ -28,6 +28,7 @@ const item = (o: Partial<MarketItem>): MarketItem => ({
   limits: limitsView(input), limitsInput: input, riskCfg: k, position: { side: "long", notional: 1_000n * U }, nowSlot: 300n, ...o,
 });
 import { quoteFor } from "@/lib/engine/addons/views/quote";
+import { ended } from "../ended";
 const noop = async () => {};
 
 describe("MarketLimitsPanel (fixture data)", () => {
@@ -59,7 +60,7 @@ describe("MarketLimitsPanel (fixture data)", () => {
     cleanup();
   });
   it("wires an actual RC trade and a close-position action to buttons; the exit-window text is shown; Close is disabled without a position", () => {
-    const trade = vi.fn(async () => {}), closePosition = vi.fn(async () => {});
+    const trade = ended(), closePosition = vi.fn(async () => {});
     const open = { ...input, cfg: { ...cfg, minAgeSlots: 0n } }; // the shared fixture is inside the age gate (opens refused): Buy / Sell are then blocked, see r2-followup
     const data = { items: [item({ limitsInput: open })], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade, closePosition };
     render(<MarketLimitsList connected data={data} />);

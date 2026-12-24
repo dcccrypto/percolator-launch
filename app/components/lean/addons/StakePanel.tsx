@@ -39,9 +39,9 @@ const Row: FC<{ v: StakeView; busy: boolean; connected: boolean; s: ReturnType<t
           ))}
         </ul>
       )}
-      <input data-testid={`stake-input-${sym}`} aria-label={`Amount to stake (${sym})`} className={input} inputMode="decimal" placeholder="Amount in USD" value={text} onChange={(e) => amountBox.type(e.target.value)} />
+      <input data-testid={`stake-input-${sym}`} aria-label={`Amount to stake (${sym})`} className={input} inputMode="decimal" placeholder="Amount in USD" value={text} readOnly={amountBox.locked} onChange={(e) => amountBox.type(e.target.value)} />
       <div className="mt-2 flex flex-wrap gap-2">
-        <button data-testid={`stake-submit-${sym}`} className={btn} disabled={!connected || busy || !amount || amount <= 0n} onClick={() => amount && void s.stake(sym, amount, amountBox.sending())}>Stake</button>
+        <button data-testid={`stake-submit-${sym}`} className={btn} disabled={amountBox.resting || !connected || busy || !amount || amount <= 0n} onClick={() => amount && void s.stake(sym, amount, amountBox.sending())}>Stake</button>
         {(!u || u.receipts.length <= 1) && <><button data-testid={`stake-request-${sym}`} className={btn} disabled={!connected || busy || !u || u.shares <= 0n || u.pendingShares > 0n} onClick={() => void s.requestUnstake(sym)}>Request unstake</button>
         <button data-testid={`stake-unstake-${sym}`} className={btn} disabled={!connected || busy || !u || u.pendingShares <= 0n} onClick={() => void s.unstake(sym)}>Unstake</button>
         <button data-testid={`stake-cancel-${sym}`} className={btn} disabled={!connected || busy || !u || u.pendingShares <= 0n} onClick={() => void s.cancelUnstake(sym)}>Cancel request</button></>}

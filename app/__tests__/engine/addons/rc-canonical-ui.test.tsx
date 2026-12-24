@@ -16,6 +16,7 @@ const k = () => Keypair.generate().publicKey;
 const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: PREM_ZERO };
 import { fixtureLimits } from "./limits-fixture";
 import { quoteFor } from "@/lib/engine/addons/views/quote";
+import { ended } from "../ended";
 const noop = async () => {};
 const canonical = k(), hostile = k();
 const item = (o: Partial<MarketItem>): MarketItem => ({
@@ -28,7 +29,7 @@ const WARN = "Another party also created a risk controller for this market. Trad
 
 describe("MarketLimitsPanel: more than one risk controller on a market", () => {
   it("shows the plain warning and names the other controller; Buy / Sell / Close go to the creator's cfg only", () => {
-    const trade = vi.fn(async () => {}), closePosition = vi.fn(async () => {});
+    const trade = ended(), closePosition = vi.fn(async () => {});
     const it0 = item({ riskCfgWarning: WARN, riskCfgOthers: [{ address: hostile, lpAuth: k(), reason: "its LP authority is not the market creator" }] });
     render(<MarketLimitsList connected data={data([it0], trade, closePosition)} />);
     const id = "111111";

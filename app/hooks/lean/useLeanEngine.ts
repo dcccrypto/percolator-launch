@@ -121,8 +121,8 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
   const [error, setError] = useState<string | null>(null);
   const inflight = useRef(false);
   const run = useCallback(async (name: string, fn: (d: FlowDeps) => Promise<unknown>, settle?: Settle): Promise<void> => {
-    if (inflight.current) return;
-    if (!adapter || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return; }
+    if (inflight.current) { settle?.("failed"); return; }
+    if (!adapter || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); settle?.("failed"); return; }
     inflight.current = true; setBusy(name); setError(null);
     try {
       const out = await fn({ adapter, connection, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });

@@ -13,8 +13,8 @@ export function useEarnRunner(ctx: AddonsContext | null, refresh: () => Promise<
   const [error, setError] = useState<string | null>(null);
   const inflight = useRef(false);
   const run = useCallback(async (name: string, fn: (d: AddonFlowDeps) => Promise<unknown>, settle?: Settle) => {
-    if (inflight.current) return;
-    if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return; }
+    if (inflight.current) { settle?.("failed"); return; }
+    if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); settle?.("failed"); return; }
     inflight.current = true; setBusy(name); setError(null);
     try {
       await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
