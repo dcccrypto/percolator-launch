@@ -22,12 +22,12 @@ const account = (n = chain.length): EngineAccount => {
   const held = BigInt(chain.slice(0, n).reduce((s, t) => s + (t.err ? 0 : t.q), 0));
   return { address: addr, capital: 500n * U - BigInt(n), positions: held === 0n ? [] : [{ marketAddress: M, side: held > 0n ? "long" : "short", size: (held > 0n ? held : -held) * U, rawSize: held * U, bookedPnl: 0n }] } as unknown as EngineAccount;
 };
-const Entry = ({ a }: { a: EngineAccount }) => { const e = hook.useEntryPrices(conn, wallet, a)(M); return <i data-testid="e">{e === null ? "–" : String(e / U)}</i>; };
-const page = (a: EngineAccount, cache: Map<string, never>) => <SWRConfig value={{ provider: () => cache }}><Entry a={a} /></SWRConfig>;
+const Entry = ({ a }: { a: EngineAccount | null | undefined }) => { const e = hook.useEntryPrices(conn, wallet, a)(M); return <i data-testid="e">{e === null ? "–" : String(e / U)}</i>; };
+const page = (a: EngineAccount | null | undefined, cache: Map<string, never>) => <SWRConfig value={{ provider: () => cache }}><Entry a={a} /></SWRConfig>;
 const shown = () => screen.getByTestId("e").textContent;
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 /** a fresh tab: nothing remembered */
-const open = async (a = account()) => { cleanup(); vi.resetModules(); hook = await import("@/hooks/lean/useEntryPrices"); const cache = new Map<string, never>(), r = render(page(a, cache)); await wait(50); return (next: EngineAccount) => r.rerender(page(next, cache)); };
+const open = async (a: EngineAccount | null = account()) => { cleanup(); vi.resetModules(); hook = await import("@/hooks/lean/useEntryPrices"); const cache = new Map<string, never>(), r = render(page(a, cache)); await wait(50); return (next: EngineAccount | null | undefined) => r.rerender(page(next, cache)); };
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -75,6 +75,15 @@ describe("useEntryPrices", () => {
   });
   it("what cannot be proven is asked for less and less", async () => {
     trade(0, 0); await open(); await wait(60_000); asked = []; await wait(600_000); expect(asked.filter((a) => a === "chain").length).toBeLessThanOrEqual(11);
+  });
+  it("no account yet, none at all, one that comes and goes: a dash and no crash", async () => {
+    const read = await open(null); expect(shown()).toBe("–"); await wait(70_000); read(undefined); await wait(70_000); expect(shown()).toBe("–");
+    read(account()); await wait(50); expect(shown()).toBe("100"); read(null); await wait(70_000); expect(shown()).toBe("–"); read(account()); await wait(50); expect(shown()).toBe("100");
+  });
+  it("older fills and the deposit are recorded between two reads: the fills are read again", async () => {
+    trade(-1, 150); trade(1, 200); trade(0, 0); events = [{ signature: chain[3].signature, kind: "collateral_deposit" }];
+    const f = globalThis.fetch; vi.stubGlobal("fetch", async (u: string) => { if (u.includes("actor=")) indexed = 4; return f(u); });
+    await open(); expect(shown()).toBe("200"); asked = []; await wait(61_000); expect(asked).toEqual(["chain"]);
   });
   it("a failed transaction is not a change", async () => { trade(5, 1, { InstructionError: [] }); await open(); expect(shown()).toBe("100"); });
   it("without a position nothing is asked; a proven price costs one small read a minute", async () => {

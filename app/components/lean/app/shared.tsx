@@ -20,12 +20,12 @@ import { stageLine } from "@/lib/engine/addons/views/enable";
 import type { EnginePosition } from "@/lib/engine/types";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
 import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, LIQ_PRICE_HEADER, LIQ_PRICE_HINT, POSITION_HEALTH_HEADER, POSITION_HEALTH_HINT, healthFigures, hiddenRiskText, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
+import { sinceEntry } from "@/lib/engine/entry";
+import { useEntryPrices } from "@/hooks/lean/useEntryPrices";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanApp, useLeanAccount, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
-import { sinceEntry } from "@/lib/engine/entry";
-import { useEntryPrices } from "@/hooks/lean/useEntryPrices";
 import { Change } from "./trade/Change";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
 

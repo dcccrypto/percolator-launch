@@ -48,6 +48,12 @@ const last = new Map<string, { state: string; signature: string; waitUntil: numb
 /** ms until the next look: a proven answer once a minute; else soon at first (a new trade is indexed within seconds), then once a minute too */
 export const nextLook = (account: string, proven: boolean): number => (proven || (last.get(account)?.tries ?? 0) > 6 ? 60_000 : 8_000);
 
+/** a list that may be cut, or with a row that cannot be read or is not this wallet's, proves nothing */
+function readRows(j: unknown, wallet: string): IndexerTrade[] | null {
+  const raw = (j as { trades?: { trader?: unknown }[] } | null)?.trades, rows = cleanRows(j) as IndexerTrade[];
+  return !Array.isArray(raw) || rows.length !== raw.length || rows.length >= FILLS_LIMIT || raw.some((t) => t.trader !== wallet) ? null : rows;
+}
+
 /** the wallet's fills, newest first, when they are proven to reach the account's newest transaction; null = not (yet) */
 export async function provenFills(wallet: string, account: string, state: string, r: FillReads, now: number = Date.now()): Promise<IndexerTrade[] | null> {
   const newest = (await r.signatures()).find((s) => s.err === null);
@@ -61,17 +67,21 @@ export async function provenFills(wallet: string, account: string, state: string
   if (now < waitUntil) return null;
   const h = (await r.health()) as Health;
   if (!indexerComplete(h)) return null;
-  const j = (await r.trades()) as { trades?: { trader?: unknown }[] }, raw = j?.trades, rows = cleanRows(j) as IndexerTrade[];
-  // a list that may be cut, or with a row that cannot be read or is not this wallet's, proves nothing
-  if (!Array.isArray(raw) || rows.length !== raw.length || rows.length >= FILLS_LIMIT || raw.some((t) => t.trader !== wallet)) return null;
-  // a fill of this account that the indexer saw but could not read has no row
+  let rows = readRows(await r.trades(), wallet);
+  if (!rows) return null;
+  // the indexer records oldest first and stops at what it cannot fetch, so everything before a recorded transaction has been seen
+  let keep = rows.some((t) => t.tx_signature === newest.signature);
+  // else the newest one is not a fill: the indexer is past it (without its live feed it may note a new market ahead of older fills) ...
+  if (!keep && !(h.websocket === "up" && typeof h.newestSlot === "number" && h.newestSlot > newest.slot)) {
+    // ... or it is a deposit or a withdrawal the indexer has recorded: then the fills are read again, after that record
+    if (!eventsOf(await r.events({ actor: wallet }))?.some((e) => e.signature === newest.signature && e.kind !== "fill" && e.kind !== "unresolved_fill")) return null;
+    rows = readRows(await r.trades(), wallet); keep = true;
+  }
+  // last, so that it is no older than the fills: a fill of this account that the indexer saw but could not read has no row
   const unread = eventsOf(await r.events({ kind: "unresolved_fill" }));
   if (!unread || unread.length >= EVENTS_LIMIT || unread.some((e) => { const p = e.detail?.portfolios; return !Array.isArray(p) || p.includes(account); })) return null;
-  // the indexer records oldest first and stops at what it cannot fetch, so everything before a recorded transaction has been seen
-  if (rows.some((t) => t.tx_signature === newest.signature)) return (is.fills = rows);
-  // the newest one is not a fill: a deposit or a withdrawal the indexer has recorded, or something it is past. Without its live feed it may note a new market ahead of older fills
-  const past = h.websocket === "up" && typeof h.newestSlot === "number" && h.newestSlot > newest.slot;
-  return past || eventsOf(await r.events({ actor: wallet }))?.some((e) => e.signature === newest.signature && e.kind !== "fill") ? rows : null;
+  if (keep) is.fills = rows;
+  return rows;
 }
 
 const getJson = async (u: string): Promise<unknown> => { const r = await fetch(u, { cache: "no-store" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
@@ -79,13 +89,13 @@ const getJson = async (u: string): Promise<unknown> => { const r = await fetch(u
 export function useEntryPrices(connection: Connection | undefined, wallet: string | null, account: EngineAccount | null | undefined): (market: string) => bigint | null {
   const base = indexerUrl();
   const state = useMemo(() => (account?.positions.length ? accountState(account) : null), [account]);
-  // the state is part of the key: after a write there is no answer until a new one is proven. An answer stays good while the state does, so an error later on changes nothing
+  // the state is part of the key: after a write there is no answer until a new one is proven. A failed request later on does not take a proven answer away
   const { data: fills } = useSWR(connection && base && wallet && account && state ? ["lean-entry-fills", wallet, account.address.toBase58(), state] : null, () => provenFills(wallet!, account!.address.toBase58(), state!, {
     signatures: () => connection!.getSignaturesForAddress(account!.address, { limit: 10 }, "confirmed"),
     health: () => getJson(`${base}/health`),
     trades: () => getJson(`${base}/lean/trades?${new URLSearchParams({ trader: wallet!, limit: String(FILLS_LIMIT) })}`),
     events: (f) => getJson(`${base}/lean/events?${new URLSearchParams({ ...f, limit: String(EVENTS_LIMIT) })}`),
-  }), { refreshInterval: (d) => nextLook(account!.address.toBase58(), !!d), dedupingInterval: 4_000, revalidateOnFocus: false, onErrorRetry: (_e, _k, _c, again, o) => { setTimeout(() => void again(o), 15_000); } });
+  }), { refreshInterval: (d) => (account ? nextLook(account.address.toBase58(), !!d) : 0) /* also called without an account */, dedupingInterval: 4_000, revalidateOnFocus: false, onErrorRetry: (_e, _k, _c, again, o) => { setTimeout(() => void again(o), 15_000); } });
   const prices = useMemo(() => {
     const out = new Map<string, bigint>();
     for (const p of fills ? account?.positions ?? [] : []) {
