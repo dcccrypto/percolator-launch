@@ -4,7 +4,7 @@
  * each add-on lives in its own files and the engine adapter stays the single entry point.
  */
 import type { Connection } from "@solana/web3.js";
-import type { WalletLike } from "@/lib/tx";
+import { markNotBroadcast, type WalletLike } from "@/lib/tx";
 import type { PublicKey } from "@solana/web3.js";
 import type { LeanAdapter } from "../lean";
 import type { EnginePlan } from "../types";
@@ -48,11 +48,20 @@ const adapterFor = (ctx: AddonsContext) => ({
   },
 });
 
+export const STOPPED = "Stopped. Nothing more was sent.";
+/** the wallet, which does not open once the user has left the page, switched wallets or pressed stop: checked at the moment it would open, for every step of every flow */
+function untilStopped(d: AddonFlowDeps): AddonFlowDeps["wallet"] {
+  const w = d.wallet, stopped = d.stopped;
+  if (!stopped) return w;
+  const guard = <A, T>(f: ((x: A) => Promise<T>) | undefined) => f && (async (x: A): Promise<T> => { if (stopped()) throw markNotBroadcast(new Error(STOPPED)); return f.call(w, x); });
+  return { ...w, publicKey: w.publicKey, signTransaction: guard(w.signTransaction), signAndSendTransaction: guard(w.signAndSendTransaction) };
+}
+
 /** plan -> send (one wallet prompt per call), re-planning on the base adapter's transient refusals; refusals become EngineRefusal(code, name) */
 export function runPlan(d: AddonFlowDeps, label: string, plan: () => Promise<EnginePlan>) {
   d.onStatus?.(label);
   return sendWithRetry({
-    adapter: adapterFor(d.ctx) as never, connection: d.ctx.conn, wallet: d.wallet, plan, sender: d.sender, sleep: d.sleep,
+    adapter: adapterFor(d.ctx) as never, connection: d.ctx.conn, wallet: untilStopped(d), plan, sender: d.sender, sleep: d.sleep,
   });
 }
 export const mergePlans = (label: string, ...ps: EnginePlan[]): EnginePlan => ({

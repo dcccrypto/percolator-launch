@@ -16,6 +16,7 @@ import { withTransientRetry } from "@/lib/errorMessages";
 import { sendWithRetry } from "@/lib/engine/send";
 import { signAndSendFirst } from "@/lib/engine/addons/launcher/open";
 import { retryOnStaleFeed } from "@/lib/engine/addons/launcher/flows";
+import { retryReduceOnStale } from "@/lib/engine/addons/views/rc";
 import { withLossStaleRetry } from "@/lib/v21/loss-stale-retry";
 import { sendWithRefreshRetry } from "@/lib/v22/trade-refresh-wire";
 import { sendLegGroups } from "@/lib/trade-leg-groups";
@@ -29,7 +30,7 @@ const UNCLEAR = () => new Error("502 Bad Gateway: ");
 /** codes the loops repeat when they are the FIRST answer: stale price (26, 27), same slot (22), loss stale (121) */
 const program = (code: number) => refused(`Error processing Instruction 0: custom program error: 0x${code.toString(16)}`);
 
-type Status = "never seen" | "unreadable" | "landed";
+type Status = "never seen" | "unreadable" | "landed" | { failed: number };
 interface Net { posts: number; opened: number; kp: Keypair; conn: Connection; wallet: { publicKey: Keypair["publicKey"]; signTransaction: (t: Transaction) => Promise<Transaction>; signAllTransactions: (t: Transaction[]) => Promise<Transaction[]> } }
 function network(answers: (() => Error)[], status: Status, blockhashValid: boolean): Net {
   const kp = Keypair.generate(), n = { posts: 0, opened: 0, kp } as Net;
@@ -44,6 +45,7 @@ function network(answers: (() => Error)[], status: Status, blockhashValid: boole
     sendRawTransaction: async () => { const f = answers[n.posts++]; if (f) throw f(); return SIG_OK; },
     // what is refused is never seen; a post that was answered with a signature is confirmed
     getSignatureStatuses: async ([s]: string[]) => {
+      if (typeof status === "object") return { value: [{ confirmationStatus: "confirmed", err: { InstructionError: [0, { Custom: status.failed }] } }] };
       if (s === SIG_OK || status === "landed") return { value: [{ confirmationStatus: "confirmed", err: null }] };
       if (status === "unreadable") throw new Error("503 Service Unavailable: ");
       return { value: [null] };
@@ -66,6 +68,7 @@ const SENDERS: Record<string, (n: Net) => Promise<unknown>> = {
   "ticket, stale positions (withLossStaleRetry)": (n) => withLossStaleRetry(plain(n), {}),
   "ticket, refresh race (sendWithRefreshRetry)": (n) => sendWithRefreshRetry(async () => [ix()], (ixs) => sendTx({ connection: n.conn, wallet: n.wallet, instructions: ixs }), sleep),
   "Lean trade, deposit, withdraw, earn (sendWithRetry)": (n) => sendWithRetry({ adapter: engine, connection: n.conn, wallet: n.wallet, plan, sleep }),
+  "Lean close and reduce (retryReduceOnStale)": (n) => retryReduceOnStale(true, () => sendWithRetry({ adapter: { ...(engine as object), isTransientError: () => false } as never, connection: n.conn, wallet: n.wallet, plan, sleep }), async () => {}),
   "Lean launch, two approvals (signAndSendFirst in retryOnStaleFeed)": (n) =>
     retryOnStaleFeed(() => signAndSendFirst(launchDeps(n), [{ label: "open", instructions: [ix()], signers: [] }], () => {})({ connection: n.conn, wallet: n.wallet, plan: { label: "price", instructions: [ix()], signers: [] } } as never), undefined, { sleep, cancelled: () => false }),
   "orders of 3+ legs (sendLegGroups in the ticket's loop)": (n) => withTransientRetry(() => sendLegGroups({ legs: [1, 2, 3], buildGroupIxs: () => [ix()] }, {
@@ -110,6 +113,15 @@ describe.each(Object.entries(SENDERS))("%s", (_name, send) => {
       expect(n.opened).toBe(1);
       expect(n.posts).toBe(answers.length); // never posted again after an unclear answer
       expect(r.error?.message).toMatch(/may still land/);
+    });
+  }
+  // the codes the loops repeat when they are a refusal BEFORE anything went out: here the transaction went out (again, or unclear) and then failed on chain
+  for (const code of [22, 26, 27, 106, 121, 126, 300]) for (const [answer, answers] of [["a rate limit, then taken", [BUSY]], ["a rate limit, then Blockhash not found", [BUSY, EXPIRED]], ["no clear answer", [UNCLEAR]]] as [string, (() => Error)[]][]) {
+    it(`${answer}, and it failed on chain with ${code}: one approval, and the reason is shown`, async () => {
+      const n = network(answers, { failed: code }, true);
+      const r = await run(send, n);
+      expect(n.opened).toBe(1);
+      expect(JSON.stringify([r.error?.message, String((r.error as { cause?: unknown } | undefined)?.cause)])).toMatch(new RegExp(`Custom[^0-9]*${code}\\b`));
     });
   }
   it("a rate limit, then taken: one approval, done", async () => {

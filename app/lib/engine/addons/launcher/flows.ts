@@ -4,10 +4,11 @@
  * the decoded name). If the second one is refused the market exists without a price: the session keeps the key so it can resume.
  */
 import { readAgain, runPlan, type AddonFlowDeps } from "../context";
-import { reconcileLaunch, saveLaunch, clearLaunch, type LaunchStore } from "./store";
+import { launchClosed, reconcileLaunch, saveLaunch, clearLaunch, type LaunchStore } from "./store";
 import { buildLaunchPlans, launchEnv, newLaunchSession, LAUNCH_STEPS, type LaunchInputs, type LaunchSession } from "./plans";
 export { LAUNCH_STEPS };
 import { EngineRefusal } from "../../send";
+import { isRefusedAfterSigning } from "@/lib/error-text";
 
 /** Core / OracleAdapter 300 (feedStale): the Pyth feed is older than the 60 s freshness clause. Devnet's sponsored feeds go quiet for minutes; nothing is lost and the step can simply be repeated. */
 export const staleFeedLaunchLine = (e: unknown): string | null =>
@@ -48,7 +49,7 @@ export async function retryOnStaleFeed<T>(run: (s: LaunchSession | undefined) =>
   let s = first, n = 0;
   for (;;) {
     try { const r = await run(s); o.onWait?.(null); return r; } catch (e) {
-      if (staleFeedLaunchLine(e) === null || o.cancelled() || now() - start + interval > max) { o.onWait?.(null); throw e; }
+      if (staleFeedLaunchLine(e) === null || isRefusedAfterSigning(e) || o.cancelled() || now() - start + interval > max) { o.onWait?.(null); throw e; }
       s = (e as { session?: LaunchSession }).session ?? s; n++;
       const t = now(); o.onWait?.({ attempt: n, nextAt: t + interval, giveUpAt: start + max });
       await o.sleep(interval);
@@ -72,6 +73,7 @@ export const ADDRESS_IN_USE_LINE = "One of the new market's addresses already ho
 const RECHECK_WAIT_MS = 1500;
 /** after such an error the transaction may still be on its way (lib/tx.ts says so in these words); any other error means step 1 was refused or never sent */
 export const mayStillLand = (e: unknown): boolean => /may still land|did not say whether|confirmation timeout/i.test(e instanceof Error ? e.message : String(e));
+export const LAUNCH_CLOSED = "This market was closed before it opened (anyone can do that when it has no price for about 10 minutes). None of your USDC went in. You can launch a new one.";
 export interface LaunchResult { market: string; record: string; adapterCfg: string; signatures: string[]; session: LaunchSession }
 
 /** `second`: how step 2 is signed and sent (the one-press launch signs the opening together with it) */
@@ -80,6 +82,10 @@ export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, r
   if (!s.creator.equals(d.wallet.publicKey)) throw new Error("this launch was started by another wallet");
   const env = await readAgain(d, () => launchEnv(d.ctx, d.wallet.publicKey)), cfgKey = env.cfgKey;
   if (resume) await readAgain(d, () => reconcileLaunch(d.ctx.conn, s, env.launcher)); // the chain decides what already landed
+  if (resume && !s.done[1] && await readAgain(d, () => launchClosed(d.ctx.conn, s))) {
+    if (store) clearLaunch(store, cfgKey, s); // it can never be finished: stop offering it
+    throw new Error(LAUNCH_CLOSED);
+  }
   if (store) saveLaunch(store, cfgKey, s); // before step 1: the keys it needs survive a reload
   const runSteps = async () => {
     for (let k = 0; k < LAUNCH_STEPS; k++) {

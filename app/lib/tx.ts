@@ -777,7 +777,8 @@ export async function pollConfirmation(
       if (status) {
         statusUnknown = false;
         if (status.err) {
-          throw new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
+          const failed = new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
+          throw resentOrUnclear.has(signature) ? markRefusedAfterSigning(failed) : failed; // THE RULE (notTaken): keeps its reason, but no loop repeats it
         }
         if (
           status.confirmationStatus === "confirmed" ||
@@ -1429,6 +1430,9 @@ export function sendMayHaveBroadcast(err: unknown): boolean {
   return !/^4(?!08)\d\d\b/.test(msg); // web3.js's non-2xx text is "<status> <statusText>: <body>"
 }
 
+/** signatures of transactions that were sent again, or whose sending ended unclear: see THE RULE at notTaken */
+const resentOrUnclear = new Set<string>();
+
 /** Waits before the same signed bytes are sent again after a rate limit: 12 s in all, longer than the proxy's own 10 s window and well inside the blockhash's life. */
 const RATE_LIMIT_RESEND_MS = [1_000, 2_000, 4_000, 5_000];
 /** no re-send starts later than this after the first send, however slowly the refusals come */
@@ -1437,7 +1441,8 @@ const RATE_LIMIT_RESEND_WITHIN_MS = 15_000;
  * THE RULE (council send-429 r1-r3): once signed bytes went out again, or it is unclear what became of them, the app never opens the wallet again
  * by itself. The user presses again. It is kept here, at the exit of every send, and not in the retry loops: each loop repeats only errors it
  * recognises by code or text (stale price, expired blockhash, ...), so after a re-send every refusal leaves as this ONE error, whose text and causes
- * carry none of those. Unclear outcomes leave as "may still land" (pollConfirmation), which no loop repeats either.
+ * carry none of those. Unclear outcomes leave as "may still land" (pollConfirmation), which no loop repeats either. One that was taken after all and
+ * then FAILED on chain keeps its reason for the user and carries the mark every loop looks for first (isRefusedAfterSigning).
  * __tests__/lib/wallet-rule.test.ts runs every sender against every answer and fails when a new one appears that is not in its table.
  */
 export function notTaken(refusal: unknown): Error {
@@ -1461,13 +1466,16 @@ export async function sendSignedBytes(
   const start = Date.now();
   for (let i = 0; ; i++) {
     try {
-      return await connection.sendRawTransaction(wire, { skipPreflight: o.skipPreflight, maxRetries: 5 });
+      const sent = await connection.sendRawTransaction(wire, { skipPreflight: o.skipPreflight, maxRetries: 5 });
+      if (i > 0) resentOrUnclear.add(sent);
+      return sent;
     } catch (e) {
       const limited = !(e instanceof SendTransactionError) && /^429\b/.test(errorText(e).trim());
       if (!limited) {
+        const signature = bs58.encode(wire.subarray(1, 65)); // the fee payer's, first in the wire
+        if (i > 0 || sendMayHaveBroadcast(e)) resentOrUnclear.add(signature);
         if (i === 0 || sendMayHaveBroadcast(e)) throw e;
         // Refused after a re-send. "Blockhash not found" is no proof that it expired: a node that lags does not know a new blockhash either.
-        const signature = bs58.encode(wire.subarray(1, 65)); // the fee payer's, first in the wire
         const seen = await connection.getSignatureStatuses([signature], { searchTransactionHistory: true }).then((r) => r.value[0], () => null);
         if (seen) return signature; // a node has it after all: the caller confirms it, or reports its failure on chain
         throw notTaken(e);

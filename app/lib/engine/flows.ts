@@ -48,6 +48,19 @@ export const signedSize = (acct: EngineAccount | null, marketId: string): bigint
   return !p ? 0n : p.side === "long" ? p.size : -p.size;
 };
 
+/**
+ * The account as it stands after a transaction that is CONFIRMED. The action is done whatever this read says: a busy RPC here must never read as "try again" (the
+ * next press would do it twice). null = not known; the page's own poll shows it.
+ */
+async function readAfter(d: FlowDeps, address: PublicKey): Promise<EngineAccount | null> {
+  for (let i = 0; i < 4; i++) {
+    if (i > 0) await (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(500);
+    try { const a = await d.adapter.getAccount(address); if (a) return a; } catch { /* busy or late */ }
+  }
+  return null;
+}
+export const CLOSE_NOT_SHOWN = "Your close went through, but the network has not shown your account yet. Check your positions before you press again.";
+
 export interface DepositResult { account: PublicKey; signature: string; created: boolean }
 
 /** Deposit into the wallet's trading account; creates the account in the SAME transaction when it has none (one wallet prompt). */
@@ -128,7 +141,7 @@ export async function openFlow(d: FlowDeps, a: { marketId: string; side: Side; s
     let moved = false;
     for (let r = 0; r < 12 && !moved; r++) {
       if (r > 0) await (d.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms))))(500);
-      acct = (await d.adapter.getAccount(acct.address))!;
+      acct = (await d.adapter.getAccount(acct.address).catch(() => null)) ?? acct; // a failed read is a late one
       moved = signedSize(acct, a.marketId) !== have;
     }
     if (!moved) {
@@ -141,7 +154,7 @@ export async function openFlow(d: FlowDeps, a: { marketId: string; side: Side; s
 }
 
 /** Close the whole position on a market (several fills if the matcher clamps), then settle any flat-leg PnL so the capital is withdrawable. */
-export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageBps?: bigint; maxFills?: number }): Promise<{ signatures: string[]; account: EngineAccount }> {
+export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageBps?: bigint; maxFills?: number }): Promise<{ signatures: string[]; account: EngineAccount | null }> {
   const owner = d.wallet.publicKey;
   let acct = await d.adapter.findAccount(owner);
   if (!acct) throw new Error("no trading account");
@@ -159,7 +172,9 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
     if (closeSize <= 0n) throw new Error(`the ${a.marketId} position cannot be closed with a trade: after auto-deleveraging its effective size rounds to 0`);
     const { signature } = await run(d, `Closing ${a.marketId} (fill ${i + 1})…`, () => d.adapter.planClose({ owner, account: acct!.address, marketId: a.marketId, size: closeSize, maxSlippageBps: a.maxSlippageBps }));
     signatures.push(signature);
-    acct = (await d.adapter.getAccount(acct.address))!;
+    const now = await readAfter(d, acct.address);
+    if (!now) throw new Error(CLOSE_NOT_SHOWN);
+    acct = now;
     if (acct.positions.find((p) => p.marketId === a.marketId && p.rawSize >= held.rawSize)) throw new Error(`close on ${a.marketId} did not reduce the position`);
   }
   if (acct.positions.some((p) => p.marketId === a.marketId)) throw new Error(`${a.marketId} is still open after ${a.maxFills ?? 16} fills`);
@@ -168,11 +183,11 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
     const { signature } = await run(d, "Settling closed position…", async () => (await d.adapter.planRealizeFlat({ owner, account: acct!.address })) ?? settle);
     signatures.push(signature);
   }
-  return { signatures, account: (await d.adapter.getAccount(acct.address))! };
+  return { signatures, account: await readAfter(d, acct.address) };
 }
 
 /** Withdraw `amount` (default: everything free) to the wallet's quote token account. */
-export async function withdrawFlow(d: FlowDeps, amount?: bigint): Promise<{ signature: string; account: EngineAccount }> {
+export async function withdrawFlow(d: FlowDeps, amount?: bigint): Promise<{ signature: string; account: EngineAccount | null }> {
   const owner = d.wallet.publicKey;
   const acct = await d.adapter.findAccount(owner);
   if (!acct) throw new Error("no trading account");
@@ -180,7 +195,7 @@ export async function withdrawFlow(d: FlowDeps, amount?: bigint): Promise<{ sign
   const settle = await d.adapter.planRealizeFlat({ owner, account: acct.address });
   if (settle) await run(d, "Settling closed position…", async () => (await d.adapter.planRealizeFlat({ owner, account: acct.address })) ?? settle);
   const { signature } = await run(d, "Withdrawing…", () => d.adapter.planWithdraw({ owner, account: acct.address, destToken: dest, amount }));
-  return { signature, account: (await d.adapter.getAccount(acct.address))! };
+  return { signature, account: await readAfter(d, acct.address) };
 }
 
 export async function closeAccountFlow(d: FlowDeps): Promise<{ signature: string }> {

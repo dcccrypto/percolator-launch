@@ -10,7 +10,7 @@
  * Default store: localStorage in the browser, in memory elsewhere (private mode / quota fall back to memory).
  */
 import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
-import { companions } from "@percolator/lean";
+import { STATUS, companions, parseMarket } from "@percolator/lean";
 import { newLaunchSession, type LaunchFeed, type LaunchInputs, type LaunchSession } from "./plans";
 
 export interface LaunchStore { get(key: string): string | null; set(key: string, value: string): void; remove(key: string): void }
@@ -100,6 +100,18 @@ export async function reconcileLaunch(conn: Connection, s: LaunchSession, launch
   s.done[0] = s.done[0] || ok;
   if (s.done[0]) delete s.unsettled;
   s.done[1] = s.done[1] || (ok && rec!.verified !== 0);
+}
+
+/**
+ * The market of a stopped launch can no longer be opened: without a first price anyone may wind it down after its max price age (about 10 minutes). Record and market
+ * were made in ONE transaction and are read in one call, so "record there, market not" is no late answer: the market is gone. Never true while step 1 is unsettled.
+ */
+export async function launchClosed(conn: Connection, s: LaunchSession): Promise<boolean> {
+  if (!s.done[0] || s.unsettled) return false;
+  const [rec, market] = await conn.getMultipleAccountsInfo([s.record.publicKey, s.market.publicKey], "confirmed");
+  if (!rec || rec.data.length === 0) return false;
+  if (!market) return true;
+  try { return parseMarket(Buffer.from(market.data)).status !== STATUS.ACTIVE; } catch { return false; }
 }
 
 /**

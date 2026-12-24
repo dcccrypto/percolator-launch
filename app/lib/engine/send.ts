@@ -5,6 +5,7 @@
  */
 import type { Connection } from "@solana/web3.js";
 import { sendTx, type WalletLike } from "@/lib/tx";
+import { isRefusedAfterSigning } from "@/lib/error-text";
 import type { EngineAdapter, EnginePlan } from "./types";
 import { invalidateReads } from "./poll";
 
@@ -61,7 +62,7 @@ export async function sendWithRetry(a: {
     } catch (e) {
       last = e;
       const code = errorCodeOf(e);
-      if (a.adapter.isTransientError(code)) { await sleep(a.delayMs ?? 1500); continue; }
+      if (a.adapter.isTransientError(code) && !isRefusedAfterSigning(e)) { await sleep(a.delayMs ?? 1500); continue; }
       throw code === null ? e : new EngineRefusal(code, a.adapter.explainError(e), flow, e);
     }
   }

@@ -3,6 +3,7 @@
  * (the one controller of a market, read, crank, trade, close through the SDK's exit planner).
  * Plans return EnginePlan; flows go through runPlan (one wallet prompt per call).
  */
+import { isRefusedAfterSigning } from "@/lib/error-text";
 import { PublicKey, type Connection } from "@solana/web3.js";
 import { LeanClient, parseMarket, parsePortfolio, companions, readMarketCreator, readRiskCfg, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
@@ -293,7 +294,7 @@ export const plainRcRefusal = (code: number | null): string | null => (code !== 
  */
 export async function retryReduceOnStale<T>(reducing: boolean, attempt: () => Promise<T>, refresh: () => Promise<void>): Promise<T> {
   try { return await attempt(); } catch (e) {
-    if (!reducing || !(e instanceof EngineRefusal) || e.code !== 106) throw e;
+    if (!reducing || !(e instanceof EngineRefusal) || e.code !== 106 || isRefusedAfterSigning(e)) throw e;
     await refresh();
     return attempt();
   }
@@ -373,14 +374,14 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
   try {
     if (a.qty !== undefined) return { signature: (await once(a.qty)).signature };
     try { return { signature: (await once()).signature }; } catch (e) {
-      if (!(e instanceof EngineRefusal) || !RXF.isHandOffRefusal(e.code)) throw e;
+      if (!(e instanceof EngineRefusal) || !RXF.isHandOffRefusal(e.code) || isRefusedAfterSigning(e)) throw e;
       // the pieces: each is tested before its prompt, so only one that will go through asks the wallet
       let last = "", refused: unknown = e;
       const out = await RXF.exitWithSplitFallback({
         build: async (qty) => ({ ixs: (await planRcExit(d.ctx, { owner, account: acct.address, cfgAddress: a.cfgAddress, ...(qty === RX.MAXQ ? {} : { qty }) })).instructions }),
         send: async (instructions) => {
           try { last = (await runPlan(d, "Closing in parts…", async () => ({ label: "close position", signers: [], instructions }))).signature; return { landed: true, code: null }; } catch (x) {
-            if (!(x instanceof EngineRefusal)) throw x;
+            if (!(x instanceof EngineRefusal) || isRefusedAfterSigning(x)) throw x;
             refused = x; return { landed: false, code: x.code };
           }
         },

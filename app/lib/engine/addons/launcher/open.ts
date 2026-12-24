@@ -115,7 +115,7 @@ export async function launchAndOpenFlow(d: OpenDeps, inputs: LaunchInputs, open:
   // finished in another tab or on another device meanwhile: say so, before any check on the wallet (its money has moved by then)
   if (o.resume) {
     const s = o.resume, now = await read(d.ctx, s.market.publicKey, creator).catch(() => null);
-    if (now?.stage === "ready") {
+    if (now?.stage === "ready" && !now.closed) {
       if (o.store && d.ctx.dep.launcher) clearLaunch(o.store, d.ctx.dep.launcher.cfg, s);
       on?.("ready");
       return { market: s.market.publicKey.toBase58(), record: s.record.publicKey.toBase58(), adapterCfg: s.adapter.publicKey.toBase58(), signatures: s.signatures, session: s, opened: { signatures: [], state: now } };

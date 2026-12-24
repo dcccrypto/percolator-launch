@@ -10,9 +10,10 @@ import { requestFeed } from "@/lib/feeds/client";
 import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { launchRefusalLine } from "@/lib/engine/addons/launcher/flows";
+import { LAUNCH_CLOSED, launchRefusalLine, mayStillLand } from "@/lib/engine/addons/launcher/flows";
 import { launchEnv, browserLaunchStore, loadLaunches, saveLaunch, clearLaunch, settleLaunch, type LaunchStore, listKnownFeeds, listLauncherMarkets, launcherUnchecked, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv, launchAndOpenFlow, type OpenChoices, type OpenStage, type Unopened } from "@/lib/engine/addons/launcher";
-import { openTradingFlow, NO_PRICE_YET, OPENED_BEFORE } from "@/lib/engine/addons/views/enable";
+import { openTradingFlow, MARKET_CLOSED, NO_PRICE_YET, OPENED_BEFORE } from "@/lib/engine/addons/views/enable";
+import { launchClosed } from "@/lib/engine/addons/launcher/store";
 import { errorCodeOf } from "@/lib/engine/send";
 
 /** the feed the launch form is on is read this often: a launch waits for its price, and the slow read of all feeds would leave the button off for up to a minute after the price is there */
@@ -48,10 +49,10 @@ const firstStored = (store: LaunchStore, cfg: PublicKey, me: PublicKey): LaunchS
   const found = loadLaunches(store, cfg, me);
   return found.find((s) => s.unsettled) ?? found.find((s) => s.done[0]) ?? null;
 };
-const SAVED = " Your market is saved: press Finish opening.", NO_PRICE = " The market exists but has no price yet: press Finish launch.";
+const SAVED = " Your market is saved: press Finish opening.", NO_PRICE = " The market exists but has no price yet: press Finish launch.", CHECK = " Press Finish launch to see how far it got.";
 const textOf = (e: unknown): string => friendlyRpcError(e);
 /** what an opening that failed says: the two refusals that name another way on keep only that one */
-const openingFailed = (e: unknown): string => { const t = e instanceof Error ? e.message : ""; return t === OPENED_BEFORE || t === NO_PRICE_YET ? t : `${textOf(e)}${SAVED}`; };
+const openingFailed = (e: unknown): string => { const t = e instanceof Error ? e.message : ""; return t === OPENED_BEFORE || t === NO_PRICE_YET || t === MARKET_CLOSED ? t : `${textOf(e)}${SAVED}`; };
 
 export interface LauncherActions {
   busy: boolean;
@@ -191,12 +192,12 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
       return r;
     } catch (e) {
       const at = (e as { unopened?: Unopened }).unopened;
-      if (at) { endPending(launcherCfg, me, firstStored(store, launcherCfg, me)); setUnopened(at); setError(openingFailed(e)); setStatus(null); return null; }
-      const s = (e as { session?: LaunchSession }).session ?? session ?? null;
+      if (at) { endPending(launcherCfg, me, firstStored(store, launcherCfg, me)); setUnopened((e as Error).message === MARKET_CLOSED ? null : at); setError(openingFailed(e)); setStatus(null); return null; }
+      const dead = e instanceof Error && e.message === LAUNCH_CLOSED, s = dead ? null : (e as { session?: LaunchSession }).session ?? session ?? null;
       // a copy: the session is changed in place, and the page must see it
       endPending(launcherCfg, me, s && (s.done.some(Boolean) || s.unsettled) ? { ...s } : firstStored(store, launcherCfg, me)); // an earlier unfinished launch stays on offer
       const code = errorCodeOf(e);
-      setError(`${launchRefusalLine(e) ?? textOf(e)}${s?.done[0] && !s.unsettled ? NO_PRICE : ""}`);
+      setError(`${launchRefusalLine(e) ?? textOf(e)}${!s?.done[0] || s.unsettled ? "" : mayStillLand(e) ? CHECK : NO_PRICE}`);
       if (code !== null) setStatus(null);
       return null;
     } finally { inflight.current = false; setBusy(false); setStage(null); await refresh().catch(() => {}); }
@@ -213,7 +214,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
       setUnopened(null); setOpened(a.market.toBase58()); setStatus("Your market is open.");
       return true;
     } catch (e) {
-      setUnopened(e instanceof Error && e.message === OPENED_BEFORE ? null : a); setError(openingFailed(e)); setStatus(null);
+      setUnopened(e instanceof Error && (e.message === OPENED_BEFORE || e.message === MARKET_CLOSED) ? null : a); setError(openingFailed(e)); setStatus(null);
       return false;
     } finally { inflight.current = false; setBusy(false); setStage(null); await refresh().catch(() => {}); }
   }, [ctx, wallet, me58, claim, refresh]);
@@ -242,6 +243,19 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     void look();
     return () => { alive = false; clearTimeout(timer); };
   }, [open, busy, ctx, store, claim]);
+
+  // a launch stopped after step 1 whose market was closed meanwhile can never be finished: it is not offered (looked at when the page opens and after each press)
+  const half = pending?.done[0] && !pending.unsettled && !pending.done[1] && wallet.publicKey && pending.creator.equals(wallet.publicKey) ? pending : null;
+  useEffect(() => {
+    const l = ctx?.dep.launcher;
+    if (!half || busy || !l) return;
+    let alive = true;
+    void launchClosed(ctx!.conn, half).then((closed) => {
+      if (!alive || !closed) return;
+      clearLaunch(store, l.cfg, half); claim(half.creator.toBase58()); setPending(firstStored(store, l.cfg, half.creator)); setError(null); setNote(LAUNCH_CLOSED);
+    }, () => { /* not read: Finish launch looks again */ });
+    return () => { alive = false; };
+  }, [half, busy, ctx, store, claim]);
 
   const own = who === null || who === me58, mine = pending && wallet.publicKey && pending.creator.equals(wallet.publicKey) ? pending : null;
   return {

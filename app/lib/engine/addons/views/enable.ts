@@ -9,13 +9,14 @@
  */
 import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { PORTFOLIO_SIZE, parseMarket, parsePortfolio, companions } from "@percolator/lean";
+import { PORTFOLIO_SIZE, STATUS, parseMarket, parsePortfolio, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { readAgain, runPlan, EngineRefusal } from "../context";
 import { plainRcSetupRefusal } from "./rc";
 import type { EnginePlan } from "../../types";
 import { discoverRiskCfg, RC_CFG_SIZE } from "./rc";
 import { rentFor } from "../../rent";
+import { isRefusedAfterSigning } from "@/lib/error-text";
 import { formatUnits } from "../../units";
 
 const { riskController: RC } = companions;
@@ -80,6 +81,7 @@ export function validateEnable(a: { market: MarketMargins; dials: Dials; lpAmoun
   if (d.padBps !== undefined && d.padBps !== 0n && (d.padBps < RC.PAD_MIN || d.padBps > RC.PAD_MAX)) r("padRange", `The stress pad must be between ${RC.PAD_MIN} and ${RC.PAD_MAX} bps.`);
   if (d.lpAuth.equals(PublicKey.default)) r("lpAuthZero", "The LP authority must be a real wallet: with none, the liquidity could never be withdrawn.");
   if (a.lpAmount <= 0n) r("lpAmountZero", "Choose how much liquidity to provide: it must be above zero.");
+  else if (a.lpAmount < MIN_LIQUIDITY) r("lpAmountLow", `Add at least ${usdc(MIN_LIQUIDITY)} of liquidity.`);
   else if (a.walletBalance < a.lpAmount) r("walletBalanceLow", `Providing ${usdc(a.lpAmount)} needs that much in this wallet; it holds ${usdc(a.walletBalance)}.`);
   return out;
 }
@@ -93,8 +95,10 @@ export interface TradingState {
   /** who may withdraw the LP's money (the cfg's lpAuth); null before InitRisk */
   lpAuth: PublicKey | null;
 }
+/** less than this is no liquidity: anybody can send dust to a market's liquidity account, and dust must not make an emptied market read as open */
+export const MIN_LIQUIDITY = 1_000_000n; // 1 USDC
 export const tradingStateOf = (a: { cfg: Pick<RiskCfg, "lpAuth"> | null; lpEquity: bigint }): TradingState =>
-  !a.cfg ? { stage: "no-risk", lpEquity: 0n, lpAuth: null } : { stage: a.lpEquity > 0n ? "ready" : "no-liquidity", lpEquity: a.lpEquity, lpAuth: a.cfg.lpAuth };
+  !a.cfg ? { stage: "no-risk", lpEquity: 0n, lpAuth: null } : { stage: a.lpEquity >= MIN_LIQUIDITY ? "ready" : "no-liquidity", lpEquity: a.lpEquity, lpAuth: a.cfg.lpAuth };
 /** why Buy / Sell are off (null = on). `undefined` = a market that has no setup of ours to wait for (base deployment markets). */
 export const tradeBlockReason = (t: TradingState | null | undefined): string | null => (!t || t.stage === "ready" ? null : t.stage === "no-risk" ? "This market is not open for trading yet." : "This market has no liquidity right now.");
 export const stageLine = (t: TradingState): string => {
@@ -147,6 +151,8 @@ export function planWireSize(plan: EnginePlan, feePayer: PublicKey): number {
 
 // ------------------------------------------------------------------ chain read + flow
 export interface EnableChain extends TradingState {
+  /** the market is winding down, resolved or closed: nobody can trade on it again */
+  closed?: boolean;
   cfg: RiskCfg | null; cfgAddress: PublicKey | null;
   market: MarketMargins;
   /** the wallet's quote tokens (its associated token account), atoms */
@@ -169,7 +175,7 @@ export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wal
   const li = found ? await ctx.conn.getAccountInfo(found.cfg.lpPortfolio, "confirmed") : null, lp = li ? parsePortfolio(Buffer.from(li.data)) : null;
   // the controller and its funded LP account appear in one transaction: one without the other is a late answer, not an empty market
   if (found && !lp) throw new Error(LP_NOT_SHOWN);
-  return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };
+  return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), closed: m.status !== STATUS.ACTIVE, cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };
 }
 
 /** `record`: the market's Launcher MarketRecord (MarketItem.record); InitRisk of a launched market is refused without it (notAuthority 1039) */
@@ -202,8 +208,10 @@ export async function waitOpen(d: AddonFlowDeps, market: PublicKey, read: Read =
 /** longer than a signed transaction can live */
 export const REFILL_HOLD_MS = 150_000;
 export const REFILL_PENDING = "Your last deposit is not confirmed yet, so nothing more was sent. Wait a few minutes and look at the market again.";
+export const REFILL_BUSY = "The network is busy and did not take your deposit. Wait 3 minutes, then press again.";
 const refills = new Map<string, number>();
 export const OPENED_BEFORE = "This market was opened before and has no liquidity now. Nothing was sent. You can add liquidity on My markets.";
+export const MARKET_CLOSED = "This market has closed, so nothing was sent. You can launch a new one.";
 export const NO_PRICE_YET = "This market has no price yet, so nothing was sent. Press Finish launch on the Create page first.";
 export const MARKET_NOT_SHOWN = "The network has not shown this market yet, so nothing was sent. Try again in a moment.";
 /** a launched market whose second step (price feed, first price, activation) has not landed */
@@ -220,12 +228,13 @@ async function withoutPrice(ctx: AddonsContext, record: PublicKey): Promise<bool
 export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { read?: Read; priced?: boolean } = {}): Promise<EnableResult> {
   if (!d.wallet.publicKey.equals(a.creator)) throw new Error("Only the market's creator can open it: this wallet did not create the market.");
   const read = deps.read ?? readEnableChain, st = await readAgain(d, () => read(d.ctx, a.market, a.creator));
+  if (st.closed) throw new Error(MARKET_CLOSED);
   if (st.stage === "ready") return { signatures: [], state: st };
   if (st.cfg && !st.cfg.lpAuth.equals(a.creator)) throw new Error(`This market's liquidity belongs to another wallet (${st.cfg.lpAuth.toBase58().slice(0, 6)}…), so this app will not add any.`);
   if (st.cfg && !a.refill) throw new Error(OPENED_BEFORE);
   if (!st.cfg && a.record && !deps.priced && await readAgain(d, () => withoutPrice(d.ctx, a.record!))) throw new Error(NO_PRICE_YET);
   const dials = defaultDials(st.market, a.creator, a), bad = validateEnable({ market: st.market, dials, lpAmount: a.lpAmount, walletBalance: st.walletBalance });
-  const relevant = st.stage === "no-risk" ? bad : bad.filter((r) => r.name === "walletBalanceLow" || r.name === "lpAmountZero");
+  const relevant = st.stage === "no-risk" ? bad : bad.filter((r) => r.name === "walletBalanceLow" || r.name === "lpAmountZero" || r.name === "lpAmountLow");
   if (relevant.length) throw refusalError(relevant);
   const plan = () => readAgain(d, () => st.cfg ? planProvide(d.ctx, { creator: a.creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.lpAmount }) : planOpen(d.ctx, { creator: a.creator, market: a.market, dials, lpAmount: a.lpAmount, record: a.record }));
   if (!st.cfg) {
@@ -240,6 +249,8 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
   const wallet = { ...w, publicKey: w.publicKey, signTransaction: held(w.signTransaction), signAndSendTransaction: held(w.signAndSendTransaction) };
   const { signature } = await runPlan({ ...d, wallet }, "Adding your liquidity…", plan).catch((e) => {
     if (e instanceof EngineRefusal || /reject|declin|denied|cancel/i.test(e instanceof Error ? e.message : String(e))) refills.delete(key); // nothing went in
+    // the hold stays (a deposit could land twice, a first opening cannot), so the text says how long
+    else if (isRefusedAfterSigning(e)) throw new Error(REFILL_BUSY, { cause: e });
     return plainSetupRefusal("other")(e);
   });
   const state = await waitOpen(d, a.market, read);
