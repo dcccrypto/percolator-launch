@@ -86,10 +86,10 @@ export async function readCard(ctx: AddonsContext, address: PublicKey, owner: Pu
 }
 
 /** Every tranche of the program, each verified; a tranche that fails is returned as not verified. */
-export async function readCards(ctx: AddonsContext, owner: PublicKey | null, reads: BtReads = sdkReads): Promise<BtCard[]> {
+export async function readCards(ctx: AddonsContext, owner: PublicKey | null, reads: BtReads = sdkReads, /** cards read at a time */ atOnce = READ_CONCURRENCY): Promise<BtCard[]> {
   const cfgs = await listCfgs(ctx.conn, btProgram(ctx));
   // at most READ_CONCURRENCY cards at a time: all of them at once is a burst the free RPC answers with 429 for every card
-  return mapLimit(cfgs, READ_CONCURRENCY, (a) => readCard(ctx, a, owner, reads));
+  return mapLimit(cfgs, atOnce, (a) => readCard(ctx, a, owner, reads));
 }
 
 /** fn over items with at most `limit` calls in flight; results in input order */
