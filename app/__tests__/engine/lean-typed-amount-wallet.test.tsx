@@ -90,6 +90,12 @@ it("a buffer deposit of 50 is declined; the wallet is disconnected or changed, a
   type(`bt-deposit-amount-${id}`, "50"); fireEvent.click(box(`bt-deposit-${id}`));
   for (const away of [null, two]) { await go(away); await go(one); expect(box(`bt-deposit-amount-${id}`).value).toBe("50"); }
 });
+it("the start size is pressed and declined, then the market's room changes: the next press sends the size that was pressed", async () => {
+  const room = (x: MarketItem, by: bigint) => ({ ...x, limitsInput: x.limitsInput ? { ...x.limitsInput, lpEquity: x.limitsInput.lpEquity / by } : x.limitsInput }), Ui = () => <Root><LeanTrade market={addr.toBase58()} /></Root>;
+  h.items = [room(item, 20n)]; const r = render(<Ui />); await pause(); const start = box("lean-size-input").value; await click("lean-open-submit", 1);
+  h.items = [item]; await act(async () => { r.rerender(<Ui />); }); await pause(); expect(box("lean-size-input").value).toBe(start); await click("lean-open-submit", 2); expect(sent()[1]).toBe(sent()[0]);
+  cleanup(); __forgetTypedForTest(); render(<Ui />); await pause(); expect(box("lean-size-input").value).not.toBe(start); // the start size did move
+});
 describe("/trade while no market has a price", () => {
   const Ui = () => <Root><LeanTrade /></Root>;
   it("a side is chosen, nothing typed, another market trades first: the page stays on the market the side was chosen for", async () => {

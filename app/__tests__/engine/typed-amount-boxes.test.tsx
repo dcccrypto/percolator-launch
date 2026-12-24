@@ -11,7 +11,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 const w0 = vi.hoisted(() => ({ me: null as unknown }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: w0.me, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: async () => LIQ }));
-import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, useTypedWallet, REST_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
+import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, useTypedOwner, useTypedWallet, REST_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
 import { NO_ANSWER_TEXT } from "@/components/lean/BoxNote";
 import { useEarnRunner } from "@/hooks/lean/addons/useEarnRunner";
 import { useLeanActions } from "@/hooks/lean/useLeanEngine";
@@ -192,6 +192,10 @@ describe("the choice that goes with an amount (Long or Short, the share class)",
     to("two"); act(() => b().box.type("8")); to(null); to("one"); expect(now()).toEqual(["5", "short"]); // only looked at without a wallet: each wallet keeps its own
     to(null); act(() => b().side[1]("long")); to("one"); expect(now()).toEqual(["5", "long"]); to(null); act(() => b().box.type("6")); to("one"); expect(now()).toEqual(["6", "long"]);
     act(() => { b().box.sending(); }); to(null); act(() => b().box.type("7")); to("one"); expect([...now(), b().box.locked]).toEqual(["6", "long", true]); to("two"); expect(now()).toEqual(["8", "short"]);
+  });
+  it("the market /trade comes back to is the one pressed last, also when its start size was pressed and nothing typed", () => {
+    const h = renderHook(({ of }) => ({ ...both(of), last: useTypedOwner("x") }), { initialProps: { of: "A" } }); act(() => h.result.current.box.type("5")); act(() => { h.result.current.box.sending(); });
+    h.rerender({ of: "B" }); expect(h.result.current.last).toBe("A"); act(() => { h.result.current.box.sending("9"); }); expect(h.result.current.last).toBe("B");
   });
   it("one read without the market (no owner) drops nothing; a real change does", () => {
     const h = renderHook(({ of }) => both(of), { initialProps: { of: "A" } }); act(() => { h.result.current.side[1]("short"); h.result.current.box.type("100"); });
