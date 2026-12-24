@@ -2,7 +2,7 @@
 
 import { timeframeLabel } from "@/lib/chart-timeframe-label";
 import { lotExpOf, tokenUsdOfLotUsd } from "@/lib/v22/lot";
-import { FC, memo, useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { FC, memo, useState, useRef, useEffect, useCallback, useContext, useMemo } from "react";
 import {
   createChart,
   IChartApi,
@@ -49,7 +49,8 @@ import { useChartDrawingTool } from "@/hooks/useChartDrawingTool";
 import { useChartDrawings } from "@/hooks/useChartDrawings";
 import { pollWhenVisible } from "@/lib/pollWhenVisible";
 import { useChartZoomControls } from "@/hooks/useChartZoomControls";
-import { shouldFitViewport } from "@/lib/chart-fit";
+import { openingRange, shouldFitViewport } from "@/lib/chart-fit";
+import { ChartEntry } from "./chart-entry";
 import { ChartZoomControls } from "./ChartZoomControls";
 import { ChartZoomOverlay } from "./ChartZoomOverlay";
 import {
@@ -69,7 +70,7 @@ import {
 import { assertNever } from "@/lib/exhaustive";
 import { syncOverlayPriceLine } from "@/lib/chart-overlay-price-line";
 import { liqEdgeFromCoordinate } from "@/lib/chart-liq-edge";
-import { formatUsdFromNumber, chartPricePrecision } from "@/lib/format";
+import { formatMarkPrice, formatUsdFromNumber, chartPricePrecision } from "@/lib/format";
 
 // Phase 2: added 15m timeframe
 type Timeframe = "1m" | "5m" | "15m" | "1h" | "4h" | "1d" | "7d" | "30d";
@@ -1122,7 +1123,9 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
         nextFitData: activeSeriesData,
       })
     ) {
-      chart.timeScale().fitContent();
+      const range = isLean ? openingRange(activeSeriesData.length, chart.timeScale().width()) : null;
+      if (range) chart.timeScale().setVisibleLogicalRange(range);
+      else chart.timeScale().fitContent();
       fitKeyRef.current = fitKey;
     }
     fitDataRef.current = activeSeriesData;
@@ -1167,7 +1170,8 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
     const n = isLean ? lean.liqUsd : liqPriceE6 != null && liqPriceE6 > 0n ? tokenUsdOfLotUsd(Number(liqPriceE6) / 1e6, lotExpOf(slabRaw)) : null;
     return overlayPrefs.liq && n != null && Number.isFinite(n) && n > 0 ? n : null;
   })();
-  const entryLinePrice =
+  const leanEntry = useContext(ChartEntry);
+  const entryLinePrice = isLean ? (overlayPrefs.entry ? leanEntry : null) :
     overlayPrefs.entry && entryPriceNum != null && Number.isFinite(entryPriceNum) && entryPriceNum > 0
       ? tokenUsdOfLotUsd(entryPriceNum, lotExpOf(slabRaw))
       : null;
@@ -1294,6 +1298,10 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
   // broken on a fresh page load even though a request is in flight.
   const anySourceLoading = externalStatus === "loading" || percolatorStatus === "loading";
   const showLoadingOverlay = totalDataPoints === 0 && anySourceLoading;
+  // a Lean market's chart always says what its newest candle is, like every trading terminal; the crosshair shows any other one
+  const newest = isLean && isCandleStyle(chartStyle) ? candleData[candleData.length - 1] : undefined;
+  const legendBar = hoverBar ?? (newest ? { time: newest.timestamp, open: newest.open, high: newest.high, low: newest.low, close: newest.close, volume: newest.volume ?? 0, isCandle: true } : null);
+  const legendPrice = isLean ? formatMarkPrice : formatUsdFromNumber;
 
   return (
     <div className="flex h-full flex-col rounded-none border border-[var(--border)] bg-[var(--panel-bg)] p-3">
@@ -1301,13 +1309,14 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
           The DEX pool's last-close price used to live here too (e.g. "$84.20 DEX")
           but that contradicted the mark price shown in the market info bar above,
           and the only price on the chart should be the mark. */}
-      <div className="mb-3 flex shrink-0 flex-wrap items-start justify-between gap-y-2">
+      <div className={`mb-3 flex shrink-0 flex-wrap items-start justify-between gap-y-2 ${isLean ? "max-sm:items-center max-sm:justify-start max-sm:gap-x-2" : ""}`}>
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             {/* no history loaded: a dash, not "+0.00%" */}
-            <span data-testid="chart-change" className="text-xs" style={{ color: activeData.length < 2 ? "var(--text-muted)" : isUp ? "var(--long)" : "var(--short)" }}>
+            {/* a Lean market has its 24 h change in the bar above, from the same index: a second one here said something slightly different */}
+            {!isLean && <span data-testid="chart-change" className="text-xs" style={{ color: activeData.length < 2 ? "var(--text-muted)" : isUp ? "var(--long)" : "var(--short)" }}>
               {activeData.length < 2 ? "–" : <>{isUp ? "+" : ""}{formatPriceChange(priceChange, currentPrice)} ({isUp ? "+" : ""}{priceChangePercent.toFixed(2)}%)</>}
-            </span>
+            </span>}
             {hasPercolatorData ? (
               <span
                 className="text-[9px] font-medium uppercase tracking-[0.08em] px-1.5 py-0.5 rounded-sm"
@@ -1339,7 +1348,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
         </div>
 
         {/* Controls */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={`flex flex-wrap items-center gap-2 ${isLean ? "max-sm:contents" : ""}`}>
           <ChartStyleMenu value={chartStyle} onChange={setChartStyle} />
           <ChartDisplayMenu prefs={overlayPrefs} onToggle={setOverlayPref} />
           <ChartIndicatorMenu
@@ -1353,13 +1362,15 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
               row (not overlaid on the canvas) so it can never collide with
               the price/time scale or the canvas-overlaid drawing toolbar,
               and wraps for free at mobile widths via this row's flex-wrap. */}
-          <ChartZoomControls
-            onZoomIn={handleZoomIn}
-            onZoomOut={handleZoomOut}
-            onReset={handleZoomReset}
-            dragToZoom={dragToZoom}
-            onToggleDragToZoom={() => setDragToZoom(!dragToZoom)}
-          />
+          <div className={isLean ? "max-sm:hidden" : "contents"}>{/* a phone zooms with two fingers */}
+            <ChartZoomControls
+              onZoomIn={handleZoomIn}
+              onZoomOut={handleZoomOut}
+              onReset={handleZoomReset}
+              dragToZoom={dragToZoom}
+              onToggleDragToZoom={() => setDragToZoom(!dragToZoom)}
+            />
+          </div>
 
           {/* PERC-8090: 1m/5m/15m/1h/4h/1d only — 7d/30d collapsed */}
           <div className="flex gap-1 rounded-none border border-[var(--border)] bg-[var(--bg-elevated)] p-0.5">
@@ -1539,24 +1550,24 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
             breathing room past the toolbar's outer edge (8px left + 38px
             wide = 46px right edge; left-12 = 48px would have been only
             2px of clearance). Hidden entirely when not hovering. */}
-        {hoverBar && !showEmptyOverlay && (
+        {legendBar && !showEmptyOverlay && (
           <div
             className="pointer-events-none absolute top-2 left-2 md:left-14 z-10 rounded-none border border-[var(--border)]/60 bg-[var(--bg)]/90 px-2 py-1 font-mono text-[10px] shadow-sm backdrop-blur-sm"
             aria-hidden="true"
           >
             <div className="flex items-center gap-3 whitespace-nowrap">
-              {hoverBar.isCandle ? (
+              {legendBar.isCandle ? (
                 <>
-                  <span className="text-[var(--text-dim)]">O <span className="text-[var(--text)]">{formatUsdFromNumber(hoverBar.open).slice(1)}</span></span>
-                  <span className="text-[var(--text-dim)]">H <span className="text-[var(--text)]">{formatUsdFromNumber(hoverBar.high).slice(1)}</span></span>
-                  <span className="text-[var(--text-dim)]">L <span className="text-[var(--text)]">{formatUsdFromNumber(hoverBar.low).slice(1)}</span></span>
-                  <span className="text-[var(--text-dim)]">C <span className="text-[var(--text)]" style={{ color: hoverBar.close >= hoverBar.open ? "var(--long)" : "var(--short)" }}>{formatUsdFromNumber(hoverBar.close).slice(1)}</span></span>
+                  <span className="text-[var(--text-dim)]">O <span className="text-[var(--text)]">{legendPrice(legendBar.open).slice(1)}</span></span>
+                  <span className="text-[var(--text-dim)]">H <span className="text-[var(--text)]">{legendPrice(legendBar.high).slice(1)}</span></span>
+                  <span className="text-[var(--text-dim)]">L <span className="text-[var(--text)]">{legendPrice(legendBar.low).slice(1)}</span></span>
+                  <span className="text-[var(--text-dim)]">C <span className="text-[var(--text)]" style={{ color: legendBar.close >= legendBar.open ? "var(--long)" : "var(--short)" }}>{legendPrice(legendBar.close).slice(1)}</span></span>
                 </>
               ) : (
-                <span className="text-[var(--text-dim)]">Price <span className="text-[var(--text)]">{formatUsdFromNumber(hoverBar.close).slice(1)}</span></span>
+                <span className="text-[var(--text-dim)]">Price <span className="text-[var(--text)]">{legendPrice(legendBar.close).slice(1)}</span></span>
               )}
-              {hoverBar.volume > 0 && (
-                <span className="text-[var(--text-dim)]">V <span className="text-[var(--text)]">{hoverBar.volume.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span></span>
+              {legendBar.volume > 0 && (
+                <span className="text-[var(--text-dim)] max-sm:hidden">V <span className="text-[var(--text)]">{legendBar.volume.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span></span>
               )}
             </div>
           </div>
@@ -1591,7 +1602,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
           >
             <span className="uppercase tracking-[0.1em] text-[var(--short)]">Liq</span>
             <span className="text-[var(--short)]">{liqEdge === "above" ? "↑" : "↓"}</span>
-            <span className="text-[var(--text)]">{formatUsdFromNumber(liqLinePrice)}</span>
+            <span className="text-[var(--text)]">{legendPrice(liqLinePrice)}</span>
           </div>
         )}
       </div>

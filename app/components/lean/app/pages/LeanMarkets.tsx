@@ -9,7 +9,9 @@ import { justLaunched, onLaunched, withOwnNew } from "@/lib/engine/addons/launch
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { listPartial } from "@/lib/engine/addons/views/read";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
-import { MarketHeaderRow, MarketRow, isCreator, useOrderedMarkets } from "../shared";
+import { MarketRow, isCreator, useOrderedMarkets } from "../shared";
+import { useIndexStats } from "@/hooks/lean/useIndexStats";
+import { SortHeader, sortMarkets, type Sort } from "../markets/SortHeader";
 import { DeploymentGate, Empty, Notice, PageShell, inputCls } from "../ui";
 
 /** the page's own grouping: "Trading" = open for new positions now; "Paused" = listed as trading but no live price, so opens are refused (closes work); one you hold a position in stays under Trading */
@@ -39,6 +41,9 @@ export default function LeanMarkets() {
   }, [m, q, filter, mine, wallet]);
   // a market still being opened concerns its creator only; everybody else finds it under All
   const filters = FILTERS.filter((f) => f.key !== "pending" || m.ordered.some((it) => pageGroup(it) === "pending" && isCreator(it, wallet)));
+  const [sort, setSort] = useState<Sort | null>(null);
+  const { forMarket, volumeOf } = useIndexStats();
+  const rows = useMemo(() => sortMarkets(shown, sort, { change: (it) => forMarket(it)?.change24h ?? null, volume: volumeOf }), [shown, sort, forMarket, volumeOf]);
   const loading = !m.items && !m.error && !m.addonsError;
 
   return (
@@ -46,7 +51,7 @@ export default function LeanMarkets() {
       actions={<ButtonLink href="/create" variant="glow" size="sm">+ Launch market</ButtonLink>}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <input data-testid="lean-markets-search" className={`${inputCls} sm:flex-1`} placeholder="Search a market or address…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input data-testid="lean-markets-search" className={`${inputCls} sm:flex-1`} aria-label="Search a market or address" placeholder="Search a market or address…" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="flex gap-1 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] p-1" role="group" aria-label="Market state">
             {filters.map((f) => (
               <button key={f.key} data-testid={`lean-markets-filter-${f.key}`} aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}
@@ -65,10 +70,10 @@ export default function LeanMarkets() {
           </Empty>
         ) : m.items ? (
           <div data-testid="lean-markets-table" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]">
-            <MarketHeaderRow />
-            {shown.map((it, i) => (
+            <SortHeader sort={sort} onSort={setSort} />
+            {rows.map((it, i) => (
               <Fragment key={it.address.toBase58()}>
-                {!it.official && shown[i - 1]?.official && <div data-testid="lean-markets-users" className="border-t border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">Launched by users</div>}
+                {!sort && !it.official && rows[i - 1]?.official && <div data-testid="lean-markets-users" className="border-t border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">Launched by users</div>}
                 <MarketRow it={it} name={m.nameOf(it)} />
               </Fragment>
             ))}
