@@ -4,14 +4,17 @@
  * again; the user is not asked to sign a second time. Anything that may have been broadcast is sent once, as before.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Keypair, SendTransactionError, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { Connection, Keypair, SendTransactionError, Transaction, TransactionInstruction } from "@solana/web3.js";
 
+const net = vi.hoisted(() => ({ name: "devnet" }));
 vi.mock("@/lib/config", () => ({
-  getConfig: () => ({ network: "devnet", rpcUrl: "https://api.devnet.solana.com" }),
-  getNetwork: () => "devnet",
+  getConfig: () => ({ network: net.name, rpcUrl: "https://api.devnet.solana.com" }),
+  getNetwork: () => net.name,
 }));
 
-import { withTransientRetry } from "@/lib/errorMessages";
+import { rateLimitRetryFetch } from "@/lib/engine/rpc";
+import { humanizeError, withTransientRetry } from "@/lib/errorMessages";
+import { NETWORK_BUSY_MESSAGE } from "@/lib/limits/copy";
 import { broadcastSignedTx, sendTx } from "@/lib/tx";
 
 const BUSY = () => new Error('429 Too Many Requests:  {"jsonrpc":"2.0","error":{"code":429,"message":"rate limited"}}');
@@ -138,6 +141,32 @@ describe("a send refused with HTTP 429", () => {
       expect(t.sign).toHaveBeenCalledTimes(1);
       expect(t.sent).toHaveLength(2);
     });
+    it.each([[1], [3]])("a node that does not know the blockhash yet, after %i rate limits: the busy error at once, no second signature even inside the retry helper", async (limits) => {
+      const t = setup([...Array(limits).fill(BUSY), EXPIRED]);
+      status(t, async () => ({ value: [null] }), true); // nobody has seen it, and its blockhash is still good for a minute
+      const t0 = Date.now();
+      const r = await settle(withTransientRetry(() => sendTx({ connection: t.connection, wallet: t.wallet, instructions: [ix()] }), { maxRetries: 2, delayMs: 3_000 }));
+      expect(r.error?.message).toMatch(/^429 Too Many Requests/);
+      expect(humanizeError(r.error!.message)).toBe(NETWORK_BUSY_MESSAGE);
+      expect(Date.now() - t0).toBeLessThan(13_000);
+      expect(t.sign).toHaveBeenCalledTimes(1);
+      expect(t.sent).toHaveLength(limits + 1);
+    });
+    it("a node has seen it (processed): it is followed to its result, not called busy", async () => {
+      const t = setup([BUSY, EXPIRED]);
+      let n = 0;
+      status(t, async () => ({ value: [{ confirmationStatus: ++n < 4 ? "processed" : "confirmed", err: null }] }), true);
+      expect((await send(t)).value).toHaveProperty("sig");
+      expect(t.sign).toHaveBeenCalledTimes(1);
+    });
+    it("without a rate limit before it, a plain expiry is signed again within seconds, as before", async () => {
+      const t = setup([EXPIRED]);
+      status(t, async () => ({ value: [t.sent.length >= 2 ? { confirmationStatus: "confirmed", err: null } : null] }), true);
+      const t0 = Date.now();
+      expect((await send(t)).value).toHaveProperty("sig");
+      expect(t.sign).toHaveBeenCalledTimes(2);
+      expect(Date.now() - t0).toBeLessThan(10_000);
+    });
     it("it provably did not land: a new signature, as before", async () => {
       const t = setup([BUSY, EXPIRED]);
       const landed = () => t.sent.length >= 3;
@@ -146,6 +175,40 @@ describe("a send refused with HTTP 429", () => {
       expect(t.sign).toHaveBeenCalledTimes(2);
       expect(new Set(t.sent).size).toBe(2);
     });
+  });
+
+  it("a wallet that signs and sends itself: a rate limit never opens it again; an unclear failure still reads may still land", async () => {
+    net.name = "mainnet";
+    try {
+      const t = setup([]);
+      for (const [fail, says] of [[BUSY(), /429/], [new Error("socket hang up"), /may still land/]] as const) {
+        const open = vi.fn(async () => { throw fail; });
+        const wallet = { publicKey: t.kp.publicKey, signTransaction: t.sign, signAndSendTransaction: open } as never;
+        const r = await settle(withTransientRetry(() => sendTx({ connection: t.connection, wallet, instructions: [ix()] }), { maxRetries: 2, delayMs: 3_000 }));
+        expect(r.error?.message).toMatch(says);
+        expect(open).toHaveBeenCalledTimes(1);
+      }
+    } finally { net.name = "devnet"; }
+  });
+
+  it("a build with its own RPC url: 5 sends in 12 s, reads still ride out a rate limit", async () => {
+    let sends = 0, reads = 0;
+    const fetchImpl = (async (_u: unknown, init: { body: string }) => {
+      const { method, id } = JSON.parse(init.body) as { method: string; id: string };
+      if (method === "sendTransaction") { sends++; return new Response("rate limited", { status: 429, statusText: "Too Many Requests" }); }
+      if (++reads < 4) return new Response("rate limited", { status: 429, statusText: "Too Many Requests" });
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id, result: 7 }), { status: 200 });
+    }) as unknown as typeof fetch;
+    // the options useLeanConnection passes (hooks/lean/useLeanEngine.ts)
+    const c = new Connection("http://rpc.test", { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: rateLimitRetryFetch({ sendsOnce: true, fetchImpl }) });
+    const t = setup([]), tx = new Transaction({ feePayer: t.kp.publicKey, recentBlockhash: Keypair.generate().publicKey.toBase58() }).add(ix());
+    tx.sign(t.kp);
+    const t0 = Date.now();
+    expect((await settle(broadcastSignedTx(c, tx))).error?.message).toMatch(/^429/);
+    expect(sends).toBe(5);
+    expect(Date.now() - t0).toBeLessThan(13_000);
+    expect((await settle(c.getBlockHeight())).value).toBe(7);
+    expect(reads).toBe(4);
   });
 
   it("a refusal by the program is not sent again, whatever numbers it carries", async () => {

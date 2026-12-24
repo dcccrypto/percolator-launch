@@ -25,7 +25,7 @@ export function useLeanConnection(): Connection {
   return useMemo(() => {
     const u = leanRpcUrl();
     // identical reads of the page's hooks (same markets, same slot, same scan) are one request (poll.ts)
-    return dedupeConnection(u ? new Connection(u, { commitment: "confirmed", fetch: rateLimitRetryFetch() }) : shared);
+    return dedupeConnection(u ? new Connection(u, { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: rateLimitRetryFetch({ sendsOnce: true }) }) : shared);
   }, [shared]);
 }
 
