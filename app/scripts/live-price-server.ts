@@ -2,7 +2,7 @@
 /**
  * live-price-server.ts: the one server-side stream of live prices (lib/live). Browsers connect here (LIVE_PRICE_WS_URL on the app); nobody else holds a provider key.
  *
- *   majors   BTC ETH SOL   exchange websockets (public, no key): LIVE_SOURCES="coinbase,kraken"  or "BTC=coinbase,okx;SOL=kraken". Pyth: add `pyth` + LIVE_HERMES_URL/LIVE_HERMES_KEY.
+ *   majors   BTC ETH SOL   exchange websockets (public, no key): LIVE_SOURCES (default in lib/live/server.ts DEFAULT_SOURCES): "coinbase,kraken" for all, or "BTC=coinbase,okx;SOL=kraken". Pyth: add `pyth` + LIVE_HERMES_URL/LIVE_HERMES_KEY.
  *   tokens   mint:<mint>   the token's own pool, by account notifications on LIVE_POOL_WS_URL (LIVE_POOLS=off turns it off)
  *
  *   LIVE_PORT (8837)  LIVE_BIND (127.0.0.1)  LIVE_FLUSH_MS (100)  LIVE_ORIGINS (comma list of allowed Origins, empty = any)
