@@ -79,6 +79,28 @@ describe("a typed amount stays until its action went through", () => {
     expect(h.flow.mock.calls).toEqual([["withdraw", 10n * U], ["withdraw", 10n * U]]);
     await waitFor(() => expect(box("lean-withdraw-input").value).toBe(""));
   });
+  it("an order above what the collateral can open: said before the press; the button stays on (an order that closes a position the page has not seen yet must go through)", () => {
+    render(<LeanTrade market={addr.toBase58()} />);
+    fireEvent.click(box("lean-size-max"));
+    expect(screen.queryByTestId("lean-ticket-too-big")).toBeNull(); // the max itself is fine
+    const max = Number(box("lean-size-input").value);
+    fireEvent.change(box("lean-size-input"), { target: { value: (max * 1.005).toFixed(6) } });
+    expect(screen.queryByTestId("lean-ticket-too-big")).toBeNull(); // within the slack
+    fireEvent.change(box("lean-size-input"), { target: { value: (max * 1.5).toFixed(6) } });
+    expect(screen.getByTestId("lean-ticket-too-big").textContent).toMatch(/^The most you can open now is about [\d.]+ SOL\.$/);
+    expect(box("lean-open-submit")).toBeEnabled();
+  });
+  it("withdrawal above what the account holds: said before the press; Withdraw all stays", () => {
+    render(<AccountPanel />);
+    fireEvent.change(box("lean-withdraw-input"), { target: { value: "999999" } });
+    expect(screen.getByTestId("lean-withdraw-over").textContent).toBe("You can withdraw up to $500.00.");
+    expect(box("lean-withdraw-submit")).toBeDisabled();
+    fireEvent.change(box("lean-withdraw-input"), { target: { value: "500" } });
+    expect(box("lean-withdraw-submit")).toBeEnabled();
+    fireEvent.change(box("lean-withdraw-input"), { target: { value: "" } });
+    expect(box("lean-withdraw-submit")).toHaveTextContent("Withdraw all");
+    expect(box("lean-withdraw-submit")).toBeEnabled();
+  });
   it("deposit above the wallet's balance: said before the press, and the button is off", () => {
     render(<AccountPanel />);
     fireEvent.change(box("lean-deposit-input"), { target: { value: "999999999" } });

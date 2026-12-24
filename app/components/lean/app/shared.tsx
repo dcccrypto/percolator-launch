@@ -140,6 +140,8 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
   const busy = a.actions.busy !== null || marketsBusy;
   const acct = a.account;
   const free = acct ? acct.capital : null;
+  // equity counts too: a gain of a closed position is settled first and can then be taken out
+  const over = withdraw !== null && !!acct && withdraw > (acct.equity > acct.capital ? acct.equity : acct.capital);
   return (
     <Panel title="Trading account" testid="lean-account">
       <StatGrid cols={compact ? 2 : 4}>
@@ -164,10 +166,11 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
         </div>
         <div className="flex gap-2">
           <input data-testid="lean-withdraw-input" className={inputCls} inputMode="decimal" aria-label="Withdraw (USDC)" title="Any amount that leaves your account above initial margin. Leave empty to withdraw everything free." placeholder={free != null && free > 0n ? `max ${usd(free)}` : "USDC"} value={wd} onChange={(e) => setWd(e.target.value)} />
-          <Button size="md" variant="secondary" data-testid="lean-withdraw-submit" disabled={busy || !acct || (wd.trim() !== "" && !withdraw)} loading={a.actions.busy === "withdraw"}
+          <Button size="md" variant="secondary" data-testid="lean-withdraw-submit" disabled={busy || !acct || over || (wd.trim() !== "" && !withdraw)} loading={a.actions.busy === "withdraw"}
             onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined).then((ok) => { if (ok) setWd(""); })}>{wd.trim() ? "Withdraw" : "Withdraw all"}</Button>
         </div>
       </div>
+      {over && <p data-testid="lean-withdraw-over" role="status" className="mt-2 text-[12px] text-[var(--warning)]">You can withdraw up to {usd(acct?.capital ?? 0n)}.</p>}
       {short && <p data-testid="lean-deposit-short" role="status" className="mt-2 text-[12px] text-[var(--warning)]">You only have {usd(a.tokenBalance ?? 0n)} in your wallet.</p>}
       <div className="mt-3"><ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-status" /></div>
     </Panel>

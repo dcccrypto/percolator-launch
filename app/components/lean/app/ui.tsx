@@ -4,7 +4,7 @@
  * Small layout pieces for the Lean pages, in the app's existing design language (dark terminal look: `// EYEBROW`, display-font title,
  * hairline borders, mono numbers, `--long` / `--short` colours, the shared Button). No new tokens: everything reads globals.css.
  */
-import type { FC, ReactNode } from "react";
+import { useEffect, useState, type FC, type ReactNode } from "react";
 import Link from "next/link";
 import { formatUnits } from "@/lib/engine/units";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
@@ -119,6 +119,19 @@ export function ago(iso: string | undefined | null): string {
   return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`;
 }
 
+/** the first read of a page normally takes about a second; on a busy RPC its own retries run for half a minute before there is an error to show */
+const SLOW_AFTER_MS = 5_000;
+const LoadingBox: FC = () => {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setSlow(true), SLOW_AFTER_MS); return () => clearTimeout(t); }, []);
+  return (
+    <>
+      {slow && <Notice tone="warn" testid="lean-loading-slow">The network is busy. Still trying.</Notice>}
+      <div data-testid="lean-loading" className={`${slow ? "mt-3 " : ""}h-40 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]`} />
+    </>
+  );
+};
+
 /** shown by every Lean page while the deployment manifest loads or when it fails */
 export const DeploymentGate: FC<{ error: string | null; ready: boolean; children: ReactNode }> = ({ error, ready, children }) =>
-  error ? <Notice tone="error" testid="lean-unavailable">{friendlyRpcError(error)} It retries on its own.</Notice> : !ready ? <div data-testid="lean-loading" className="h-40 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" /> : <>{children}</>;
+  error ? <Notice tone="error" testid="lean-unavailable">{friendlyRpcError(error)} It retries on its own.</Notice> : !ready ? <LoadingBox /> : <>{children}</>;
