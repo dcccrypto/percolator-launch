@@ -72,7 +72,7 @@ const readAll = async (ctx: AddonsContext, owner: PublicKey | null): Promise<Mar
   return { items, incomplete: listIncomplete(items), unchecked: !!owner && feedUnchecked(items, owner.toBase58()), uncheckedKey: uncheckedKey(items), closedKey: closedMarketsOf(items).map((c) => `${c.market.toBase58()}:${c.holds ? 1 : 0}`).join(",") };
 };
 
-export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS): MarketLimitsData {
+export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS, /** reads the wallet's account again after an action, so the panel beside the ticket is not 10 s behind it */ after?: () => Promise<void>): MarketLimitsData {
   const wallet = useWalletCompat();
   const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readAll(ctx!, owner), { ...LEAN_POLL_OPTS, refreshInterval: refreshMs });
   const [busy, setBusy] = useState<string | null>(null);
@@ -100,8 +100,8 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     } catch (e) {
       setActionError(friendlyRpcError(e));
       settle?.(outcomeOf(e));
-    } finally { inflight.current = false; setBusy(null); await swr.mutate().catch(() => {}); }
-  }, [ctx, wallet, swr]);
+    } finally { inflight.current = false; setBusy(null); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
+  }, [ctx, wallet, swr, after]);
   return {
     items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, statusTx, actionError,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
@@ -119,7 +119,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       inflight.current = true; setBusy("withdraw liquidity"); setActionError(null);
       try { const out = await withdrawPress({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus }, a); push(out, out.kind === "sent" ? out.market.toBase58() : ""); settle?.(out.kind === "sent" ? "landed" : out.kind === "failed" && out.maybeSent ? "unknown" : "failed"); }
       catch (e) { push({ kind: "failed", text: `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`, maybeSent: true }); settle?.("unknown"); }
-      finally { inflight.current = false; setBusy(null); setStatus(null); invalidateReads(); setPressCount((n) => n + 1); await swr.mutate().catch(() => {}); }
+      finally { inflight.current = false; setBusy(null); setStatus(null); invalidateReads(); setPressCount((n) => n + 1); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
     },
     closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress }), undefined, "Position closed"),
     updateLimits: (cfgAddress) => run("update limits", async (d) => {

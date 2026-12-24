@@ -65,7 +65,7 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const data = useLeanData(adapter, connection, wallet);
   const actions = useLeanActions(adapter, connection, data.refresh, data.seedAccount);
   const account: LeanAccount = { ...data, actions, wallet, quoteDecimals: info?.quoteDecimals ?? 6 };
-  const m = useMarketLimits(addons.ctx, wallet);
+  const m = useMarketLimits(addons.ctx, wallet, undefined, data.refresh);
   const mine = useSyncExternalStore(onLaunched, justLaunched, () => NONE);
   const items = useMemo(() => {
     const read = withStaleMarkets(m.items);

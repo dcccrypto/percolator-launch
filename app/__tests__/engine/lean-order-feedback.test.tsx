@@ -25,6 +25,10 @@ describe("after an order", () => {
     const { result: r } = await hook(); await act(() => r.current.closePosition(cfg)); expect([r.current.status, r.current.statusTx]).toEqual(["Position closed", "SIG"]);
     h.flow = async () => { throw new Error("User rejected the request."); }; await act(() => r.current.trade(cfg, true, 1n, 5n)); expect([r.current.status, r.current.statusTx, r.current.actionError]).toEqual([null, null, "You declined in your wallet."]);
   });
+  it("the wallet's account is read again after an order, also after a refused one", async () => {
+    const after = vi.fn(async () => {}), { result: r } = renderHook(() => useMarketLimits({} as never, me, undefined, after)); await act(async () => { await new Promise((f) => setTimeout(f, 20)); });
+    await act(() => r.current.trade(cfg, true, 1n, 5n)); expect(after).toHaveBeenCalledTimes(1); h.flow = async () => { throw new Error("no"); }; await act(() => r.current.closePosition(cfg)); expect(after).toHaveBeenCalledTimes(2);
+  });
   it("the line carries the link only for something that went through", () => {
     const r = render(<ActionStatus status="Bought 1 SOL" error={null} tx="SIG" />); expect(screen.getByRole("link").getAttribute("href")).toContain("/tx/SIG?cluster=devnet"); r.rerender(<ActionStatus status={null} error="No" tx="SIG" />); expect(screen.queryByRole("link")).toBeNull();
   });
