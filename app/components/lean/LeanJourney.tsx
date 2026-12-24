@@ -125,7 +125,7 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
               </button>
               <input data-testid="lean-withdraw-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="all" value={withdrawText} readOnly={wdBox.locked} onChange={(e) => wdBox.type(e.target.value)} />
               <button data-testid="lean-withdraw-submit" className={btn} disabled={busy || wdBox.resting || !data.account || (withdrawText.trim() !== "" && !withdrawAmount)} onClick={() => act.withdraw(withdrawText.trim() ? (withdrawAmount ?? undefined) : undefined, wdBox.sending())}>
-                Withdraw
+                {withdrawText.trim() ? "Withdraw" : "Withdraw all"}
               </button>
               <button data-testid="lean-close-account" className={btn} disabled={busy || !data.account || data.account.capital > 0n || data.account.positions.length > 0} onClick={() => act.closeAccount()}>Close account</button>
               <BoxNote boxes={[depBox, wdBox, sizeBox]} busy={busy} testid="lean-withdraw-wait" />

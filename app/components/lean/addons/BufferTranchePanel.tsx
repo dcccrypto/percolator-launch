@@ -17,6 +17,7 @@ import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { Fold, useFoldMemory, type FoldMemory } from "./Fold";
 import { useTypedAmount, type TypedAmount } from "@/hooks/lean/useTypedAmount";
 import { BoxNote } from "@/components/lean/BoxNote";
+import { useSlotNow, useSlotSeconds } from "@/hooks/lean/useSlotSeconds";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -116,13 +117,13 @@ const valueOf = (r: ReceiptRow, b: bt.MintBooks): bigint => (b.seniorShares > 0n
 /** one stake: what it is worth, and only the buttons that do something in its state */
 const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connected: boolean; want: bigint | null; box: TypedAmount }> = ({ card, row, s, connected, want, box }) => {
   const k = row.address.toBase58(), a = card.address.toBase58(), v = card.view!, q = card.quote!, r = row.receipt, off = !connected || s.busy !== null;
-  const waiting = r.pending > 0n;
-  const left = waiting ? r.unlock - v.now : 0n;
-  const ready = waiting && left <= 0n && v.now <= r.unlock + v.cfg.exitWindow, missed = waiting && left <= 0n && !ready;
+  const waiting = r.pending > 0n, now = useSlotNow(v.now, waiting);
+  const left = waiting ? r.unlock - now : 0n, last = r.unlock + v.cfg.exitWindow;
+  const ready = waiting && left <= 0n && now <= last, missed = waiting && left <= 0n && !ready;
   const setAside = q.books.seniorShares > 0n ? bt.seniorRedeem(r.pending, q.books.seniorShares, q.books.L.sv) : 0n;
   return (
     <li data-testid={`bt-receipt-${k}`} data-state={waiting ? (ready ? "ready" : missed ? "missed" : "waiting") : "idle"} data-shares={r.shares.toString()} className="flex flex-wrap items-center gap-2">
-      <span>Your stake: about {bt.fmtUnits(valueOf(row, q.books), v.decimals)} USDC{waiting ? `. Withdrawing about ${bt.fmtUnits(setAside, v.decimals)}: ${ready ? "ready to complete" : missed ? "its time to finish has passed. Cancel it and request again" : `ready in about ${slotsToText(left)}`}` : ""}</span>
+      <span>Your stake: about {bt.fmtUnits(valueOf(row, q.books), v.decimals)} USDC{waiting ? `. Withdrawing about ${bt.fmtUnits(setAside, v.decimals)}: ${ready ? `ready. Complete it now, about ${slotsToText(last - now)} left` : missed ? "its time to finish has passed. Cancel it and request again" : `ready in about ${slotsToText(left)}`}` : ""}</span>
       {!waiting && <button data-testid={`bt-exit-${k}`} className={btn} disabled={off || box.resting || !want} onClick={() => want && void s.requestExit(card, row, want, box.sending())}>Request withdrawal</button>}
       {ready && <button data-testid={`bt-complete-${k}`} className={btn} disabled={off} onClick={() => void s.completeExit(card, row)}>Complete withdrawal</button>}
       {waiting && <button data-testid={`bt-cancel-${k}`} className={btn} disabled={off} onClick={() => void s.cancelExit(card, row)}>Cancel</button>}
@@ -163,6 +164,7 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
 export const BufferTranchePanel: FC<{ ctx: AddonsContext; nameOf?: NameOf }> = ({ ctx, nameOf }) => {
   const wallet = useWalletCompat();
   const data = useBufferTranches(ctx, wallet.publicKey);
+  useSlotSeconds(ctx.conn);
   // keyed by wallet: what is folded open starts fresh for another one (the amounts follow useTypedAmount)
   return <BufferTrancheList key={wallet.publicKey?.toBase58() ?? "none"} data={data} connected={!!wallet.publicKey} nameOf={nameOf} />;
 };

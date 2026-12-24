@@ -103,7 +103,7 @@ export async function reconcileLaunch(conn: Connection, s: LaunchSession, launch
 }
 
 /**
- * The market of a stopped launch can no longer be opened: without a first price anyone may wind it down after its max price age (about 10 minutes). Record and market
+ * The market of a stopped launch can no longer be opened: without a first price anyone may wind it down after its max price age. Record and market
  * were made in ONE transaction and are read in one call, so "record there, market not" is no late answer: the market is gone. Never true while step 1 is unsettled.
  */
 export async function launchClosed(conn: Connection, s: LaunchSession): Promise<boolean> {

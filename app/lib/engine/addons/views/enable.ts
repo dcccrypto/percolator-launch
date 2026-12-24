@@ -17,6 +17,7 @@ import type { EnginePlan } from "../../types";
 import { discoverRiskCfg, RC_CFG_SIZE } from "./rc";
 import { rentFor } from "../../rent";
 import { isRefusedAfterSigning } from "@/lib/error-text";
+import { atomicSendMayHaveBroadcast, isNotBroadcast } from "@/lib/tx";
 import { formatUnits } from "../../units";
 
 const { riskController: RC } = companions;
@@ -244,11 +245,13 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
   // a plain deposit can land again and again: until the chain shows the last one, or it can no longer land, this page sends no other
   const key = a.market.toBase58(), now = Date.now();
   if (now - (refills.get(key) ?? -Infinity) < REFILL_HOLD_MS) throw new Error(REFILL_PENDING);
-  // the hold starts when the wallet signs: whatever failed before that sent nothing
-  const w = d.wallet, held = <T,>(f: ((tx: Transaction) => Promise<T>) | undefined) => f && (async (tx: Transaction) => { refills.set(key, Date.now()); return f.call(w, tx); });
-  const wallet = { ...w, publicKey: w.publicKey, signTransaction: held(w.signTransaction), signAndSendTransaction: held(w.signAndSendTransaction) };
+  // the hold starts when the wallet has signed: whatever fails before that (declined, its window closed) sent nothing. A wallet that sends by itself may have sent when it fails
+  const w = d.wallet, held = <T,>(f: ((tx: Transaction) => Promise<T>) | undefined, sends: boolean) => f && (async (tx: Transaction) => {
+    try { const r = await f.call(w, tx); refills.set(key, Date.now()); return r; } catch (e) { if (sends && !isNotBroadcast(e) && atomicSendMayHaveBroadcast(e)) refills.set(key, Date.now()); throw e; }
+  });
+  const wallet = { ...w, publicKey: w.publicKey, signTransaction: held(w.signTransaction, false), signAndSendTransaction: held(w.signAndSendTransaction, true) };
   const { signature } = await runPlan({ ...d, wallet }, "Adding your liquidity…", plan).catch((e) => {
-    if (e instanceof EngineRefusal || /reject|declin|denied|cancel/i.test(e instanceof Error ? e.message : String(e))) refills.delete(key); // nothing went in
+    if (e instanceof EngineRefusal) refills.delete(key); // the program refused it: nothing went in
     // the hold stays (a deposit could land twice, a first opening cannot), so the text says how long
     else if (isRefusedAfterSigning(e)) throw new Error(REFILL_BUSY, { cause: e });
     return plainSetupRefusal("other")(e);

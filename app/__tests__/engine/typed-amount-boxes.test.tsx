@@ -72,7 +72,7 @@ const BOXES: Box[] = [
   { name: "order box of the /lean card (buy)", input: `trade-size-${mk}`, submit: `trade-buy-${mk}`, shared: true, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
   { name: "order box of the /lean card (sell)", input: `trade-size-${mk}`, submit: `trade-sell-${mk}`, shared: true, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
   { name: "liquidity that opens a market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, start: "1000", emptyActs: true, ui: cardUi("new") },
-  { name: "more liquidity for an emptied market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, start: "1000", ui: cardUi("emptied") },
+  { name: "more liquidity for an emptied market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, ui: cardUi("emptied") },
 ];
 const inp = (id: string) => screen.getByTestId(id) as HTMLInputElement, btn = (id: string) => screen.getByTestId(id) as HTMLButtonElement;
 const flush = (ms = 5) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });

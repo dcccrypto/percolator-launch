@@ -1,5 +1,6 @@
 // @vitest-environment node
 /** ux-speed-1223: a plan (open / close / withdraw / deposit) reads the accounts its builder needs in ONE batch first. The instructions must be exactly those of the plain path. */
+import { createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-token";
 import { describe, it, expect } from "vitest";
 import { parseMarket } from "@percolator/lean";
 import { LeanAdapter } from "@/lib/engine/lean";
@@ -87,7 +88,8 @@ describe("plans read their accounts in one batch", () => {
     expect(ser((await a.planClose({ owner: holder.data.owner, account: holder.address, marketId: "ETH", size })).instructions)).toEqual(ser(wantClose));
     const dest = await a.quoteTokenAccount(holder.data.owner);
     const wantW = await plain.client.withdraw({ portfolio: holder.address, owner: holder.data.owner, destToken: dest, amount: 1n });
-    expect(ser((await a.planWithdraw({ owner: holder.data.owner, account: holder.address, destToken: dest, amount: 1n })).instructions)).toEqual(ser(wantW));
+    const [usdc, ...rest] = (await a.planWithdraw({ owner: holder.data.owner, account: holder.address, destToken: dest, amount: 1n })).instructions;
+    expect(ser(rest)).toEqual(ser(wantW)); expect(ser([usdc])).toEqual(ser([createAssociatedTokenAccountIdempotentInstruction(holder.data.owner, dest, holder.data.owner, deployment.quoteMint)])); // the wallet may have closed its USDC account
     const wantD = await plain.client.deposit({ portfolio: holder.address, depositor: holder.data.owner, sourceToken: dest, amount: 5n });
     expect(ser((await a.planDeposit({ owner: holder.data.owner, account: holder.address, sourceToken: dest, amount: 5n })).instructions)).toEqual(ser(wantD));
   });

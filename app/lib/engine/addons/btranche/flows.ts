@@ -5,6 +5,7 @@
  * instruction that creates the 104 B receipt account the SDK's deposit expects as a fresh signer (the SDK has no builder for it; the SDK's own
  * e2e creates it the same way). Amounts are atoms (bigint) at this boundary; decimals are the ones read from the dex.
  */
+import { makeUsdcAccount } from "@/lib/engine/usdc-account";
 import { Keypair, SystemProgram, type PublicKey } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, getAccount, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import type { AddonFlowDeps } from "../context";
@@ -100,7 +101,6 @@ export async function btCompleteExitFlow(d: BtDeps, address: PublicKey, row0: Re
   if (now < row.receipt.unlock) throw new Error(`This withdrawal can be completed in about ${slotsToText(row.receipt.unlock - now)}.`);
   if (now > last) throw new Error("The time to complete this withdrawal has passed. Cancel it and ask again.");
   const dest = sourceAta(v, user);
-  if (!(await d.ctx.conn.getAccountInfo(dest, "confirmed"))) throw new Error("You need a USDC account in this wallet to receive the payout.");
   const env = await envOf(d, address, v);
-  return runPlan(d, "Completing your withdrawal…", async () => ({ label: "buffer complete exit", instructions: [await bt.completeExit(d.ctx.conn, env, { receipt: row.address, owner: user, destToken: dest })], signers: [] }));
+  return runPlan(d, "Completing your withdrawal…", async () => ({ label: "buffer complete exit", instructions: [...makeUsdcAccount(user, dest, v.cfg.mint), await bt.completeExit(d.ctx.conn, env, { receipt: row.address, owner: user, destToken: dest })], signers: [] }));
 }

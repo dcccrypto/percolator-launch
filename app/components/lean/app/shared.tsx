@@ -4,6 +4,7 @@
  * Building blocks shared by the Lean pages: market list rows, the trading-account panel (faucet, deposit, withdraw), the positions table and the
  * trade-history table. Every number comes from lib/engine (adapter reads, add-on views) or the indexer; nothing here builds an instruction.
  */
+import { perEightHours } from "@/lib/engine/slot-time";
 import { useMemo, useState, type FC } from "react";
 import Link from "next/link";
 import type { PublicKey } from "@solana/web3.js";
@@ -54,7 +55,7 @@ export const StatusBadge: FC<{ it: MarketItem }> = ({ it }) => {
 /** funding per 8 h as a signed percent (positive: longs pay shorts); "–" when the market has no live funding */
 export function fundingText(it: MarketItem, hours: 1 | 8 = 8): string {
   if (it.funding.kind !== "relay") return "–";
-  const r = it.funding.rateE6, a = (r < 0n ? -r : r) / (hours === 1 ? 8n : 1n);
+  const r = perEightHours(it.funding.rateE6), a = (r < 0n ? -r : r) / (hours === 1 ? 8n : 1n);
   return `${a === 0n ? "" : r > 0n ? "+" : "-"}${pctOfE6(a, hours === 1 ? 4 : 3)}`;
 }
 

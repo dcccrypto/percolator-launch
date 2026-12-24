@@ -115,6 +115,8 @@ describe("Enable trading in the Market limits panel", () => {
     // only this button, on a market shown as emptied, may send a plain deposit
     const enableTrading = vi.fn(async () => {});
     render(<MarketLimitsList connected wallet={creator} data={data([item("no-liquidity")], { enableTrading })} />);
+    expect(screen.getByTestId(`enable-submit-${id}`)).toBeDisabled(); // no start amount: right after a deposit landed the same press must not offer it again
+    fireEvent.change(screen.getByTestId(`enable-lp-${id}`), { target: { value: "1000" } });
     fireEvent.click(screen.getByTestId(`enable-submit-${id}`));
     expect(enableTrading).toHaveBeenCalledWith(expect.objectContaining({ market: addr, refill: true }), expect.any(Function));
     cleanup();

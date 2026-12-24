@@ -39,7 +39,7 @@ const Held: FC<{ p: PositionSummary; s: PositionNftData; connected: boolean }> =
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-[12px]">Withdraw (USDC, blank = all)<input data-testid={`nft-withdraw-amount-${rec}`} className={input} inputMode="decimal" value={take} readOnly={takeBox.locked} onChange={(e) => takeBox.type(e.target.value)} /></label>
-          <button data-testid={`nft-withdraw-${rec}`} className={btn} disabled={!connected || busy || unread || takeBox.resting || (take.trim() !== "" && !takeAmt)} onClick={() => void s.withdraw(p.pos, takeAmt ?? undefined, takeBox.sending())}>Withdraw</button>
+          <button data-testid={`nft-withdraw-${rec}`} className={btn} disabled={!connected || busy || unread || takeBox.resting || (take.trim() !== "" && !takeAmt)} onClick={() => void s.withdraw(p.pos, takeAmt ?? undefined, takeBox.sending())}>{take.trim() ? "Withdraw" : "Withdraw all"}</button>
         </div>
         <BoxNote boxes={[addBox, takeBox]} busy={busy} testid={`nft-withdraw-wait-${rec}`} />
         <div className="flex flex-wrap items-center gap-2">

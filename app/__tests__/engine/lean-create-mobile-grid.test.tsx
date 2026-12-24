@@ -52,15 +52,15 @@ describe("/create says what a creator must know before paying", () => {
     const l = L as { pending: unknown }, market = Keypair.generate().publicKey, row = { market, record: Keypair.generate().publicKey, name: "BTC-PERP" };
     const show = () => render(<CreateMarketPanel ctx={{ dep: { feedRelay: null } } as never} unfinished={[row]} />);
     show(); expect(screen.getByTestId("launcher-finish-opening")).toBeTruthy(); cleanup();
-    l.pending = { inputs: { feed: { kind: "pyth" } }, done: [true, false], market: { publicKey: market } };
+    l.pending = { inputs: { feed: { kind: "pyth", symbol: "SOL" }, imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, done: [true, false], market: { publicKey: market } };
     show(); l.pending = null;
     expect(screen.getByTestId("launcher-resume")).toBeTruthy(); expect(screen.queryByTestId("launcher-finish-opening")).toBeNull();
   });
   it("an unfinished launch: finishing it is the main button, a different market is the small one", () => {
-    const l = L as { pending: unknown }; l.pending = { inputs: { feed: { kind: "pyth" } }, done: [true, false] };
+    const l = L as { pending: unknown }; l.pending = { inputs: { feed: { kind: "pyth", symbol: "SOL" }, imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, done: [true, false] };
     render(panel()); l.pending = null;
     const [finish, other] = [screen.getByTestId("launcher-resume"), screen.getByTestId("launcher-submit")];
     expect(finish.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(finish.textContent).toBe("Finish launch"); expect(other.textContent).toBe("Launch a different market instead");
+    expect(finish.textContent).toBe("Finish launch: SOL"); expect(other.textContent).toBe("Launch a different market instead");
   });
 });

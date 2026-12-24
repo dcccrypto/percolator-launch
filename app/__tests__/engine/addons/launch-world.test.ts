@@ -209,6 +209,10 @@ describe("the second transaction of approval 2", () => {
     expect(x.w.sent).toHaveLength(6);
     expect(new Set(x.w.sent.slice(2)).size).toBe(1);
   });
+  it("the node never sees it: eight tries of the same bytes, then the error with the market to finish", async () => {
+    const x = setup(["ok", "ok", ...Array(60).fill("lag")] as Fault[], 0, true), r = await press(x);
+    expect([r.error?.unopened !== undefined, x.w.approvals, x.w.sent.length - 2]).toEqual([true, 2, 8]);
+  });
   it("refused, and the market is not open: the error is shown with the market to finish, never success", async () => {
     const x = setup(["ok", "ok", ...Array(12).fill("refused")] as Fault[], 0, true), r = await press(x);
     expect(r.ok).toBeUndefined();

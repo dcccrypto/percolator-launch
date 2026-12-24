@@ -130,8 +130,4 @@ export function refusalText(r: MintRefusal, depositsBlocked = false): string | n
 }
 export { bt };
 
-/** slots (about 0.4 s each) in plain words */
-export const slotsToText = (slots: bigint): string => {
-  const s = Number(slots > 0n ? slots : 0n) * 0.4;
-  return s < 90 ? `${Math.ceil(s)} s` : s < 5400 ? `${Math.ceil(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
-};
+export { slotsToText } from "@/lib/engine/slot-time";

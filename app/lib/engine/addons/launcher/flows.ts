@@ -73,7 +73,7 @@ export const ADDRESS_IN_USE_LINE = "One of the new market's addresses already ho
 const RECHECK_WAIT_MS = 1500;
 /** after such an error the transaction may still be on its way (lib/tx.ts says so in these words); any other error means step 1 was refused or never sent */
 export const mayStillLand = (e: unknown): boolean => /may still land|did not say whether|confirmation timeout/i.test(e instanceof Error ? e.message : String(e));
-export const LAUNCH_CLOSED = "This market was closed before it opened (anyone can do that when it has no price for about 10 minutes). None of your USDC went in. You can launch a new one.";
+export const LAUNCH_CLOSED = "This market was closed before it opened (anyone can do that when it has no price for some minutes). None of your USDC went in. You can launch a new one.";
 export interface LaunchResult { market: string; record: string; adapterCfg: string; signatures: string[]; session: LaunchSession }
 
 /** `second`: how step 2 is signed and sent (the one-press launch signs the opening together with it) */

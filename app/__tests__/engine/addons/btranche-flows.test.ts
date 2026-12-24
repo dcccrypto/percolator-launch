@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { Keypair, PublicKey, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
-import { TOKEN_PROGRAM_ID, AccountLayout, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, AccountLayout, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { CLOSED_TEXT, bt, readCard, type BtReads, type BtView, type BtQuote } from "@/lib/engine/addons/btranche/tranche";
 import { MAGIC, MktOff, MARKET_SIZE, INS_POOL_SIZE, MODULE_INS_RECEIPT_SIZE } from "@percolator/lean";
 import { btDepositFlow, btRequestExitFlow, btCancelExitFlow, btCompleteExitFlow } from "@/lib/engine/addons/btranche/flows";
@@ -31,6 +31,8 @@ function rcData(o: { shares?: bigint; pending?: bigint; unlock?: bigint; cap?: b
 }
 const rcRow = (o: Parameters<typeof rcData>[0] = {}) => ({ pubkey: K(), account: { data: rcData(o) } });
 
+/** "create the wallet's USDC account unless it exists" (associated token program, instruction 1) */
+const isMakeUsdc = (ix: { programId: PublicKey; data: Uint8Array; keys: { pubkey: PublicKey }[] }) => ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) && ix.data[0] === 1 && ix.keys[1].pubkey.equals(ata) && ix.keys[2].pubkey.equals(user);
 function setup(o: { balance?: bigint; b?: bt.MintBooks; rows?: ReturnType<typeof rcRow>[]; blocked?: boolean; problems?: string[]; noDest?: boolean; now?: bigint; dexMismatch?: boolean; freshMinJunior?: bigint; buffer?: bigint; own?: PublicKey[] } = {}) {
   const sent: { label: string; instructions: TransactionInstruction[]; signers: Keypair[]; created?: PublicKey }[] = [];
   // the chain state CompleteExit works its payout from: ledger 1,000,000 senior + 100,000 junior against `buffer` of the pool's one receipt
@@ -156,14 +158,15 @@ describe("exit flows", () => {
     const early = mk(100n); await expect(btCompleteExitFlow(early.d, cfgAddr, early.r)).rejects.toThrow(/can be completed in about/);
     const late = mk(150n + 1_001n); await expect(btCompleteExitFlow(late.d, cfgAddr, late.r)).rejects.toThrow(/has passed/);
     const ok = mk(200n); await btCompleteExitFlow(ok.d, cfgAddr, ok.r);
-    expect(ok.sent).toHaveLength(1); const ix = ok.sent[0].instructions[0];
+    expect(ok.sent).toHaveLength(1); const [usdc, ix] = ok.sent[0].instructions; expect(isMakeUsdc(usdc)).toBe(true);
     expect(ix.data[0]).toBe(bt.BIX.CompleteExit); expect(meta(ix, ata).isWritable).toBe(true); expect(meta(ix, user).isSigner).toBe(true);
     expect([early.sent.length, late.sent.length]).toEqual([0, 0]);
     expect([...ix.data]).toEqual([5]);
     expect(metas(ix)).toEqual(want([cfgAddr, "w"], [ok.row.pubkey, "w"], [user, "s"], [ata, "w"], ...trailer("")));
     const row = rcRow({ pending: 100n, unlock: 1n }), noDest = setup({ rows: [row], noDest: true });
-    await expect(btCompleteExitFlow(noDest.d, cfgAddr, { address: row.pubkey, receipt: bt.parseTrReceipt(row.account.data) })).rejects.toThrow(/USDC account/);
-    expect(noDest.sent).toHaveLength(0);
+    // the wallet closed its USDC account meanwhile: it is made again in the same transaction, so the money can leave inside its short window
+    await btCompleteExitFlow(noDest.d, cfgAddr, { address: row.pubkey, receipt: bt.parseTrReceipt(row.account.data) });
+    expect(noDest.sent).toHaveLength(1); expect(isMakeUsdc(noDest.sent[0].instructions[0])).toBe(true);
   });
   it("complete: refused when the payout would be 0 (the shares would burn for nothing)", async () => {
     const row = rcRow({ pending: 100n, unlock: 150n }), z = setup({ rows: [row], now: 200n, buffer: 0n });

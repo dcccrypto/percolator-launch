@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, ComputeBudgetProgram } from "@solana/web3.js";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { companions, LeanClient } from "@percolator/lean";
 
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
@@ -71,6 +71,8 @@ describe("reads", () => {
   });
 });
 
+/** the holder's own USDC account is made in the same transaction unless it exists: a holder who received the NFT may never have had one */
+const isMakeUsdc = (ix: TransactionInstruction, w: ReturnType<typeof nftWorld>) => ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) && ix.data[0] === 1 && ix.keys[1].pubkey.equals(ata(w.quote, w.holder.publicKey)) && ix.keys[2].pubkey.equals(w.holder.publicKey);
 describe("flows", () => {
   it("mint = 2 prompts: prepare the accounts, then Open + the first deposit in one transaction; Open's accounts and data are IFACE op 0; it fits", async () => {
     const w = nftWorld(), sent: Plan[] = [];
@@ -107,7 +109,7 @@ describe("flows", () => {
     expect(sent[0].instructions[0].data[0]).toBe(6);
     await withdrawFromPositionFlow(d, pos);
     const ix = sent[1].instructions.at(-1)!, dest = ata(w.quote, w.holder.publicKey);
-    expect(sent[1].instructions).toHaveLength(1); // no places: nothing to refresh
+    expect(sent[1].instructions).toHaveLength(2); expect(isMakeUsdc(sent[1].instructions[0], w)).toBe(true); // no places: nothing to refresh
     expect([ix.programId.equals(w.program), ix.data.length, ix.data[0], u64At(ix.data, 1)]).toEqual([true, 9, 1, 400_000_000n]);
     expect(metas(ix)).toEqual(want([w.rec, ""], [w.holder.publicKey, "s"], [w.holderTok, ""], [w.core, ""], [w.pda, ""], [w.dex, ""], [w.portfolio, "w"], [dest, "w"], [w.quote, ""], [vaultOf(w), "w"], [TOKEN_PROGRAM_ID, ""]));
     const e = nftWorld({ capital: 0n }), s2: Plan[] = [];
@@ -119,7 +121,7 @@ describe("flows", () => {
   it("with open trades a withdraw refreshes first and passes the open markets after the fixed accounts", async () => {
     const w = nftWorld({ legs: true }), sent: Plan[] = [];
     await withdrawFromPositionFlow(deps(mkCtx(w), w.holder, sent), (await held(w)).pos, 1_000_000n);
-    const [refresh, ix] = sent[0].instructions;
+    const [usdc, refresh, ix] = sent[0].instructions; expect(isMakeUsdc(usdc, w)).toBe(true);
     expect([refresh.programId.equals(w.core), ix.programId.equals(w.program), u64At(ix.data, 1), ix.keys.length]).toEqual([true, true, 1_000_000n, 12]);
     expect(metas(ix)[11]).toEqual([w.market.toBase58(), ""]);
   });
@@ -136,8 +138,8 @@ describe("flows", () => {
     const w = nftWorld(), sent: Plan[] = [];
     await redeemPositionFlow(deps(mkCtx(w), w.holder, sent), (await held(w)).pos);
     expect(sent).toHaveLength(1);
-    expect(sent[0].instructions.map((i) => [i.programId.equals(w.program), i.data[0]])).toEqual([[true, 1], [true, 5]]);
-    const close = sent[0].instructions[1];
+    expect(isMakeUsdc(sent[0].instructions[0], w)).toBe(true); expect(sent[0].instructions.slice(1).map((i) => [i.programId.equals(w.program), i.data[0]])).toEqual([[true, 1], [true, 5]]);
+    const close = sent[0].instructions[2];
     expect([...close.data]).toEqual([5]);
     expect(metas(close)).toEqual(want([w.rec, "w"], [w.holder.publicKey, "ws"], [w.holderTok, "w"], [w.core, ""], [w.pda, "w"], [w.portfolio, "w"], [w.nft, "w"], [TOKEN_PROGRAM_ID, ""], [SystemProgram.programId, ""]));
     const t = nftWorld({ legs: true }), s2: Plan[] = [];

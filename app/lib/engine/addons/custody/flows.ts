@@ -6,6 +6,7 @@ import { PublicKey } from "@solana/web3.js";
 import { parsePortfolio, type Portfolio } from "@percolator/lean";
 import { isConfirmationTimeoutError } from "@/lib/tx";
 import { runPlan, type AddonFlowDeps } from "../context";
+import { makeUsdcAccount } from "@/lib/engine/usdc-account";
 import { asEnginePlan, freshMintNftAccounts, holderOf, planCustodyClose, planCustodyWithdraw, planMint, type HeldPosition, type MintNftAccounts } from "./plans";
 
 /** Mint a position NFT: a NEW trading account owned by the custody program + the NFT in your wallet; `deposit` (quote atoms) is funded in the same transaction as the mint. */
@@ -59,7 +60,8 @@ export async function withdrawFromPositionFlow(d: AddonFlowDeps, pos: HeldPositi
   return runPlan(d, "Withdrawing from the position…", async () => {
     const p = await positionAccount(d, pos);
     if (p.capital <= 0n) throw new Error("There is nothing to withdraw.");
-    return planCustodyWithdraw(d.ctx, pos, { holder, destToken: dest, amount });
+    const plan = await planCustodyWithdraw(d.ctx, pos, { holder, destToken: dest, amount });
+    return { ...plan, instructions: [...makeUsdcAccount(holder, dest, d.ctx.lean.deployment.quoteMint), ...plan.instructions] };
   });
 }
 
@@ -75,7 +77,7 @@ export async function redeemPositionFlow(d: AddonFlowDeps, pos: HeldPosition): P
     if (p.legs.some((l) => l.posPnl > 0n)) throw new Error("This position has profit the market has not paid yet. Try again later.");
     // everything out: the exact capital (Close needs an empty account). With no money, closed places are still cleared by a refresh.
     const before = p.capital > 0n
-      ? (await planCustodyWithdraw(d.ctx, pos, { holder, destToken: dest, amount: p.capital })).instructions
+      ? [...makeUsdcAccount(holder, dest, d.ctx.lean.deployment.quoteMint), ...(await planCustodyWithdraw(d.ctx, pos, { holder, destToken: dest, amount: p.capital })).instructions]
       : p.legs.length ? await d.ctx.lean.client.refresh({ portfolio: pos.record.portfolio }) : [];
     return { label: "redeem position NFT", signers: [], instructions: [...before, ...planCustodyClose(d.ctx, pos, holder).instructions] };
   });

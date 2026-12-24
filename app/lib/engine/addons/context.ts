@@ -57,11 +57,11 @@ function untilStopped(d: AddonFlowDeps): AddonFlowDeps["wallet"] {
   return { ...w, publicKey: w.publicKey, signTransaction: guard(w.signTransaction), signAndSendTransaction: guard(w.signAndSendTransaction) };
 }
 
-/** plan -> send (one wallet prompt per call), re-planning on the base adapter's transient refusals; refusals become EngineRefusal(code, name) */
-export function runPlan(d: AddonFlowDeps, label: string, plan: () => Promise<EnginePlan>) {
+/** plan -> send (one wallet prompt per call), re-planning on the base adapter's transient refusals (`attempts` 1: the sender repeats by itself); refusals become EngineRefusal(code, name) */
+export function runPlan(d: AddonFlowDeps, label: string, plan: () => Promise<EnginePlan>, attempts?: number) {
   d.onStatus?.(label);
   return sendWithRetry({
-    adapter: adapterFor(d.ctx) as never, connection: d.ctx.conn, wallet: untilStopped(d), plan, sender: d.sender, sleep: d.sleep,
+    adapter: adapterFor(d.ctx) as never, connection: d.ctx.conn, wallet: untilStopped(d), plan, sender: d.sender, sleep: d.sleep, attempts,
   });
 }
 export const mergePlans = (label: string, ...ps: EnginePlan[]): EnginePlan => ({

@@ -5,6 +5,7 @@
  * A market has no price until its feed gives one, in a later slot than its creation: that is why the two cannot be one transaction.
  * Nothing else is needed for the keeper: it finds the market by its launch record. The program is the authority; the form only names a refusal before a prompt.
  */
+import { slotsToSecs } from "@/lib/engine/slot-time";
 import { Keypair, PublicKey, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
 import { MARKET_SIZE, FEED_TYPE, fundingCfg, insInitPool, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
@@ -110,7 +111,7 @@ export function validateLaunch(i: Partial<LaunchInputs>, cfg: Pick<LauncherCfg, 
   if (i.imBps !== undefined && i.mmBps !== undefined && i.mmBps >= i.imBps) e.push("Maintenance margin must be below initial margin");
   if (i.tradeFeeBps !== undefined && i.tradeFeeBps < cfg.minTradeFeeBps) e.push(`Trading fee must be at least ${Number(cfg.minTradeFeeBps) / 100}%`);
   const M = L.CANON_MARK;
-  if (i.maxStaleness !== undefined && i.maxStaleness > 0n && (i.maxStaleness < M.minStaleness || i.maxStaleness > M.maxStaleness)) e.push(`Price max age must be ${M.minStaleness}-${M.maxStaleness} slots (about ${Number(M.minStaleness) * 0.4}-${Number(M.maxStaleness) * 0.4} seconds)`);
+  if (i.maxStaleness !== undefined && i.maxStaleness > 0n && (i.maxStaleness < M.minStaleness || i.maxStaleness > M.maxStaleness)) e.push(`Price max age must be ${M.minStaleness}-${M.maxStaleness} slots (about ${slotsToSecs(M.minStaleness)}-${slotsToSecs(M.maxStaleness)} seconds)`);
   if (i.maxMoveBps !== undefined && i.maxMoveBps > 0n && (i.maxMoveBps < M.minMoveBps || i.maxMoveBps > M.maxMoveBps)) e.push(`Max price move must be ${Number(M.minMoveBps) / 100}%-${Number(M.maxMoveBps) / 100}% per update`);
   if (i.maxMoveBps !== undefined && i.maxMoveBps % 2n !== 0n) e.push("Max price move must be an even number of hundredths of a percent, such as 0.06%");
   if (i.feedPrice && i.maxMoveBps !== undefined && i.maxMoveBps > 0n && !L.markHeadroomOk(i.feedPrice, i.maxMoveBps)) e.push("This price is too small for this max price move: use a larger one");

@@ -11,6 +11,7 @@ import {
   type LeanProgramKind, type LeanDeployment, type Market, type Portfolio,
 } from "@percolator/lean";
 import { sharedRead } from "./poll";
+import { makeUsdcAccount } from "./usdc-account";
 import { prefetchedConnection } from "./addons/views/batch";
 import { portfolioHealth, type HealthInput } from "./leg-health";
 import {
@@ -176,7 +177,7 @@ export class LeanAdapter implements EngineAdapter {
     return { label: "deposit", instructions: await (await this.planClient(a.account)).deposit({ portfolio: a.account, depositor: a.owner, sourceToken: a.sourceToken, amount: a.amount }), signers: [] };
   }
   async planWithdraw(a: { owner: PublicKey; account: PublicKey; destToken: PublicKey; amount?: bigint }): Promise<EnginePlan> {
-    return { label: "withdraw", instructions: await (await this.planClient(a.account)).withdraw({ portfolio: a.account, owner: a.owner, destToken: a.destToken, amount: a.amount }), signers: [] };
+    return { label: "withdraw", instructions: [...makeUsdcAccount(a.owner, a.destToken, this.deployment.quoteMint), ...await (await this.planClient(a.account)).withdraw({ portfolio: a.account, owner: a.owner, destToken: a.destToken, amount: a.amount })], signers: [] };
   }
   async planOpen(a: OpenArgs): Promise<EnginePlan> {
     const instructions = await (await this.planClient(a.account, a.marketId)).openPosition({ portfolio: a.account, taker: a.owner, symbol: a.marketId, side: a.side, qty: a.size, limitPrice: a.limitPrice, maxSlippageBps: a.maxSlippageBps });

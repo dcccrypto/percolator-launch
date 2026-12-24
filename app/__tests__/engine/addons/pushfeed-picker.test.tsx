@@ -213,7 +213,7 @@ describe("a live price", () => {
 
 describe("a launch that may still land", () => {
   it("Launch is off and the page says what to do, without claiming the market exists", async () => {
-    Object.assign(L, { unsettled: true, pending: { inputs: { feed: { kind: "pushfeed" } } }, error: "Confirmation timeout: may still land." });
+    Object.assign(L, { unsettled: true, pending: { inputs: { feed: { kind: "pushfeed", symbol: "GOOD" }, imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n } }, error: "Confirmation timeout: may still land." });
     try {
       const r = await panel();
       chain = { price: 23_410_000n, posts: 2 };
