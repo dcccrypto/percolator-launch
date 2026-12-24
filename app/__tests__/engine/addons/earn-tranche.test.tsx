@@ -245,25 +245,27 @@ describe("Earn panel", () => {
   });
 });
 
-describe("core rules: an open exit batch closes Earn deposits (portfolio-v1)", () => {
+describe("core rules: when Earn takes deposits (leg-v1 and portfolio-v1)", () => {
   afterEach(() => vi.unstubAllEnvs());
   const queued = (w: Earn) => { w.chain.accts.get(w.receipt.toBase58())!.data.writeBigUInt64LE(5n, 88); return w; };
   it("leg-v1 is unchanged: a queued exit on the shared receipt does not close deposits", async () => {
     const w = queued(world());
     expect((await readTranches(mkCtx(w), user))[0].view!.deposit.open).toBe(true);
   });
-  it("portfolio-v1: the card is closed with the reason, and a view from before the batch opened sends nothing", async () => {
+  it("portfolio-v1: deposits at the start of a round only, batch or not; a view from inside the window sends nothing once it closed", async () => {
     vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
-    const w = world({ delay: 0n }), stale = await view(w), sent: never[] = [];
-    queued(w);
-    expect((await readTranches(mkCtx(w), user))[0].view!.deposit).toEqual({ open: false, reason: "Deposits reopen when the current exit batch closes" });
-    await expect(earnDepositFlow(deps(mkCtx(w), sent), stale, { cls: EarnClass.senior, amount: 100_000n })).rejects.toThrow(/exit batch closes/);
+    const w = world({ delay: 0n, slot: 1008n, batchActive: 1n, batchUnlock: 1008n }), stale = await view(w), sent: never[] = [];
+    expect((await readTranches(mkCtx(w), user))[0].view!.deposit).toEqual({ open: true, reason: null });
+    w.chain.slot = 1016n;
+    const reason = "Deposits are taken for a short time at the start of each round. They open again in about 4 s.";
+    expect((await readTranches(mkCtx(w), user))[0].view!.deposit).toEqual({ open: false, reason });
+    await expect(earnDepositFlow(deps(mkCtx(w), sent), stale, { cls: EarnClass.senior, amount: 100_000n })).rejects.toThrow(reason);
     expect(sent).toHaveLength(0);
   });
 });
 
 // ------------------------------------------------------------------------------------------------------------- program v8: vaults with and without a delay
-describe("Earn after the upgrade (program v8)", () => {
+describe("Earn after the upgrade: vaults that pay in batches", () => {
   afterEach(() => vi.unstubAllEnvs());
   // vault: 2000 shares, 2,000,000 atoms -> the ticket's 120 vault shares are worth 120,000 atoms
   const OPEN: EarnOpts = { delay: 0n, batchActive: 1n, batchEligible: 1n, batchUnlock: 990n, grpSeqS: 1n, grpS: { sh: 60_000n, pv: 120n, val: 60_000n }, tktPv: 120n };
@@ -341,7 +343,7 @@ describe("Earn after the upgrade (program v8)", () => {
   });
   it("close batch past its time while the vault keeps the batch's request (515): the whole batch is paid out at the vault first, on the upgraded programs; on today's there is no such press", async () => {
     vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
-    const { w, v, ctx } = await launched({ batchUnlock: 900n }), a = w.cfg.toBase58(), sent: never[] = [], why = "another withdrawal from the vault behind it has to be paid first.";
+    const { w, v, ctx } = await launched({ delay: 6n, batchUnlock: 900n }), a = w.cfg.toBase58(), sent: never[] = [], why = "another withdrawal from the vault behind it has to be paid first.";
     expect(v.closable).toBe(true); // the screen from before
     // the upgraded vault (320 B): its exit armed once (304), 121 shares asked for before that (312), 120 of them this batch's (receipt 88, asked for at epoch 0)
     const big = Buffer.alloc(320); w.chain.accts.get(w.vault.toBase58())!.data.copy(big); big.writeBigUInt64LE(1n, 304); big.writeBigUInt64LE(121n, 312); w.chain.put(w.vault, w.pv, big);
@@ -353,7 +355,7 @@ describe("Earn after the upgrade (program v8)", () => {
   });
   it("the vault holds open trades: collect, request and start are off with the reason, and nothing is sent; cancel still works", async () => {
     vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
-    const { w, v, row, id, ctx } = await launched({ legs: 1, pendS: 2_000n }), a = w.cfg.toBase58(), sent: never[] = [], waiting = k(), why = "holds open trades. Withdrawals cannot be requested, started or collected here until those trades are closed.";
+    const { w, v, row, id, ctx } = await launched({ delay: 6n, legs: 1, pendS: 2_000n }), a = w.cfg.toBase58(), sent: never[] = [], waiting = k(), why = "holds open trades. Withdrawals cannot be requested, started or collected here until those trades are closed.";
     w.chain.put(waiting, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: user, shares: 2_000n, no: 2n })); w.chain.put(ata(w.sMint, user), TOKEN_PROGRAM_ID, tokenAcct(w.sMint, user, 250_000n));
     await panel(w);
     fireEvent.change(screen.getByTestId(`earn-exit-shares-${a}`), { target: { value: "0.1" } });
@@ -371,15 +373,23 @@ describe("Earn after the upgrade (program v8)", () => {
     expect(screen.getByTestId(`earn-deposit-reason-${a}`)).toHaveTextContent("takes no deposits until it has recovered");
     fireEvent.change(screen.getByTestId(`earn-deposit-amount-${a}`), { target: { value: "0.1" } }); expect(screen.getByTestId(`earn-deposit-${a}`)).toBeDisabled();
     fireEvent.change(screen.getByTestId(`earn-exit-shares-${a}`), { target: { value: "0.1" } }); expect(screen.getByTestId(`earn-exit-${a}`)).toBeEnabled();
-    fireEvent.change(screen.getByTestId(`earn-class-${a}`), { target: { value: String(EarnClass.junior) } }); expect(screen.getByTestId(`earn-exit-${a}`)).toBeDisabled();
-    expect(screen.getByTestId(`earn-exit-refusal-${a}`)).toHaveTextContent("still have to protect the lower-risk shares");
-    await expect(earnRequestExitFlow(deps(mkCtx(w), sent), await view(w), { cls: 1, shares: 5n })).rejects.toThrow(/cannot be withdrawn now/); expect(sent).toHaveLength(0);
+    // without a delay the cover is looked at when the withdrawal is collected, so it can be asked for; with one, it is refused at the request
+    fireEvent.change(screen.getByTestId(`earn-class-${a}`), { target: { value: String(EarnClass.junior) } }); expect(screen.getByTestId(`earn-exit-${a}`)).toBeEnabled();
+    cleanup();
+    const q = world({ delay: 6n, capital: 599_999n }), b = q.cfg.toBase58(); q.chain.put(ata(q.jMint, user), TOKEN_PROGRAM_ID, tokenAcct(q.jMint, user, 500_000n));
+    await panel(q);
+    fireEvent.change(screen.getByTestId(`earn-class-${b}`), { target: { value: String(EarnClass.junior) } }); fireEvent.change(screen.getByTestId(`earn-exit-shares-${b}`), { target: { value: "0.1" } });
+    expect(screen.getByTestId(`earn-exit-${b}`)).toBeDisabled(); expect(screen.getByTestId(`earn-exit-refusal-${b}`)).toHaveTextContent("still have to protect the lower-risk shares");
+    await expect(earnRequestExitFlow(deps(mkCtx(q), sent), await view(q), { cls: 1, shares: 5n })).rejects.toThrow(/cannot be withdrawn now/); expect(sent).toHaveLength(0);
   });
   it("a withdrawal worth 0: says so, warns, and Close collects it for nothing", async () => {
     const old = await launched({ capital: 10n }); expect(old.row.closableEmpty).toBe(false); // the program that runs today refuses it
     vi.stubEnv("NEXT_PUBLIC_LEAN_CORE_RULES", "portfolio-v1");
     const gone = await launched({ capital: 0n }); expect(gone.row.closableEmpty).toBe(false); // no money in the vault at all: refused (1003)
-    const { w, v, row, id, ctx } = await launched({ capital: 10n });
+    // a withdrawal of a vault without a delay: never in a batch, worth less than one atom here
+    const w = world({ delay: 0n, capital: 1n, pendS: 60_000n }), t = k(), id = t.toBase58(), ctx = mkCtx(w);
+    w.chain.put(t, w.program, ticketAcct({ cls: 0, cfg: w.cfg, owner: user, shares: 60_000n, no: 1n }));
+    const v = await view(w), row = (await readUserEarn(w.chain as never, w.program, v, user, w.quote)).tickets[0];
     const d = await panel(w);
     expect(screen.getByTestId(`earn-ticket-${id}`)).toHaveTextContent("worth $0.00 now");
     expect(screen.getByTestId(`earn-empty-warning-${id}`)).toHaveTextContent("The value could come back");

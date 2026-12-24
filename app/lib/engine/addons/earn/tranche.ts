@@ -1,5 +1,5 @@
 /**
- * Earn vault reads and plans on the SDK's `earn-flow` (EarnTranche v6). One poll = 2 requests for the list (program accounts + pins)
+ * Earn vault reads and plans on the SDK's `earn-flow` (EarnTranche; on `portfolio-v1` v10). One poll = 2 requests for the list (program accounts + pins)
  * plus, per verified vault, 1 read for the cfg and 1 batched read for everything it is priced from, and 2 reads for the wallet; the wallet's token accounts are one read for all vaults.
  *
  * Words on screen: the two share classes are "lower-risk shares" (lose value only after the higher-risk shares are used up, and a recovery restores them first; when an update records the value above the previous recorded best they gain the configured percentage of their proportional share of the amount above it) and "higher-risk shares"
@@ -12,7 +12,7 @@ import {
 } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
-import { coreRules, vaultDepositBlocked, EARN_DEPOSIT_QUEUED, type CoreRules } from "../../core-rules";
+import { coreRules } from "../../core-rules";
 
 export { EarnClass, slotsToText };
 export type { TicketRow, TrancheView, UserEarn, TrancheEntry };
@@ -37,15 +37,11 @@ export async function readTranches(ctx: AddonsContext, owner: PublicKey | null):
   const [entries, tokens] = await Promise.all([listTranches(ctx.conn, program, pins), owner ? readWalletTokens(ctx.conn, owner) : undefined]);
   return Promise.all(entries.map(async (entry): Promise<TrancheCard> => {
     if (entry.problems.length) return { entry, view: null, user: null };
-    const view = gateDeposits(await readTrancheView(ctx.conn, program, entry.address, pins));
+    const view = await readTrancheView(ctx.conn, program, entry.address, pins);
     const user = owner ? await readUserEarn(ctx.conn, program, view, owner, ctx.lean.deployment.quoteMint, tokens) : null;
     return { entry, view, user };
   }));
 }
-
-/** portfolio-v1: an open exit batch leaves a queued exit on the shared vault receipt, and every deposit is then refused */
-export const gateDeposits = <V extends TrancheView>(v: V, rules?: CoreRules): V =>
-  v.deposit.open && vaultDepositBlocked(v.receipt?.pendingWithdrawShares, rules) ? { ...v, deposit: { open: false, reason: EARN_DEPOSIT_QUEUED } } : v;
 
 export const earnCtx = (ctx: AddonsContext, v: TrancheView): EarnCtx => earnCtxOf(earnProgram(ctx), v, ctx.lean.deployment.quoteMint);
 const asPlan = (label: string, p: EarnPlan): EnginePlan => ({ label, instructions: p.instructions, signers: p.signers });
