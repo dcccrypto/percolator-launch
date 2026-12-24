@@ -9,7 +9,7 @@
 import { PublicKey, type Transaction } from "@solana/web3.js";
 import { broadcastSignedTx, buildBatchTx, getFreshBlockhash, getPriorityFee, isBlockhashExpiredError, presimulateOrThrow, signAllCompat, LIGHTHOUSE_PROGRAM_ID } from "@/lib/tx";
 import { isRefusedAfterSigning } from "@/lib/error-text";
-import { ENGINE_TX_COMPUTE_UNITS } from "../../send";
+import { BATCH_TX_COMPUTE_UNITS } from "../../send";
 import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
 import { readAgain, runPlan, type AddonFlowDeps } from "../context";
@@ -41,7 +41,7 @@ export interface SignedBatch { send(i: number): Promise<string>; plans: EnginePl
 /** one approval for all of `plans`. The first is simulated before the wallet opens (the others need it on chain first); each is preflighted again when it is sent. */
 export async function signTogether(d: OpenDeps, plans: EnginePlan[]): Promise<SignedBatch> {
   const conn = d.ctx.conn, feePayer = d.wallet.publicKey;
-  const build = (blockhash: string, fee: number) => plans.map((p) => buildBatchTx({ instructions: p.instructions, computeUnits: ENGINE_TX_COMPUTE_UNITS, priorityFeeMicroLamports: fee, blockhash, feePayer }));
+  const build = (blockhash: string, fee: number) => plans.map((p) => buildBatchTx({ instructions: p.instructions, computeUnits: BATCH_TX_COMPUTE_UNITS, priorityFeeMicroLamports: fee, blockhash, feePayer }));
   const [txs, ours] = await readAgain(d, async () => {
     const fee = await getPriorityFee(conn);
     await presimulateOrThrow(conn, build("11111111111111111111111111111111", fee)[0]);
