@@ -13,7 +13,7 @@ const CopyRow: FC<{ label: string; value: string; testid: string }> = ({ label, 
     <div className="flex flex-col gap-1 border-t border-[var(--border)] pt-3 first:border-t-0 first:pt-0 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
         <div className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-dim)]">{label}</div>
-        <a data-testid={`${testid}-value`} className="block break-all text-[12px] text-[var(--text)] hover:text-[var(--accent)]" style={mono} href={explorerAddr(value)} target="_blank" rel="noreferrer">{value}</a>
+        <a data-testid={`${testid}-value`} className="block break-all text-[12px] text-[var(--text)] hover:text-[var(--accent-text)]" style={mono} href={explorerAddr(value)} target="_blank" rel="noreferrer">{value}</a>
       </div>
       <Button size="sm" variant="secondary" data-testid={`${testid}-copy`} onClick={() => { void navigator.clipboard?.writeText(value); setDone(true); setTimeout(() => setDone(false), 1500); }}>{done ? "Copied" : "Copy"}</Button>
     </div>

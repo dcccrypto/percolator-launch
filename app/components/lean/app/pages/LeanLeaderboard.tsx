@@ -36,7 +36,7 @@ export default function LeanLeaderboard() {
   const myRank = me && rows ? rows.findIndex((r) => r.trader === me) + 1 : 0;
   const sortBtn = (k: SortKey, label: string) => (
     <button data-testid={`lean-leaderboard-sort-${k}`} aria-pressed={sort === k} onClick={() => setSort(k)}
-      className={`rounded-sm px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] ${sort === k ? "bg-[var(--accent)]/15 text-[var(--accent)]" : "text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>{label}</button>
+      className={`rounded-sm px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] ${sort === k ? "bg-[var(--accent)]/15 text-[var(--accent-text)]" : "text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>{label}</button>
   );
 
   return (
@@ -60,7 +60,7 @@ export default function LeanLeaderboard() {
                       return (
                         <tr key={r.trader} data-testid="lean-leaderboard-row" data-trader={r.trader} data-me={mine ? "1" : "0"} className={`border-t border-[var(--border)] ${mine ? "bg-[var(--accent)]/[0.08]" : ""}`}>
                           <td className={`${tdCls} text-[var(--text-dim)]`} style={mono}>{i + 1}</td>
-                          <td className={tdCls} style={mono}><Link className="hover:text-[var(--accent)]" href={`/trader/${r.trader}`}>{shortKey(r.trader, 5)}</Link>{mine ? <span className="ml-2 text-[10px] uppercase tracking-[0.1em] text-[var(--accent)]">you</span> : null}</td>
+                          <td className={tdCls} style={mono}><Link className="hover:text-[var(--accent-text)]" href={`/trader/${r.trader}`}>{shortKey(r.trader, 5)}</Link>{mine ? <span className="ml-2 text-[10px] uppercase tracking-[0.1em] text-[var(--accent-text)]">you</span> : null}</td>
                           <td className={`${tdCls} text-right`} style={mono}>{money(r.volume)}</td>
                           <td className={`${tdCls} text-right`} style={mono}>{r.trades}</td>
                           <td className={`${tdCls} text-right`} style={mono}>{r.markets}</td>

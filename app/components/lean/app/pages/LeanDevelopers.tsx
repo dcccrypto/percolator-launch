@@ -35,7 +35,7 @@ export default function LeanDevelopers() {
                 {programs.map(([name, id]) => (
                   <tr key={name} data-testid="lean-dev-program" data-name={name} className="border-t border-[var(--border)]">
                     <td className={tdCls}>{name}</td>
-                    <td className={tdCls} style={mono}><a className="break-all hover:text-[var(--accent)]" href={explorerAddr(id)} target="_blank" rel="noreferrer">{id}</a></td>
+                    <td className={tdCls} style={mono}><a className="break-all hover:text-[var(--accent-text)]" href={explorerAddr(id)} target="_blank" rel="noreferrer">{id}</a></td>
                   </tr>
                 ))}
                 {programs.length === 0 && <tr><td className={tdCls} colSpan={2}>No program ids in this deployment.</td></tr>}
@@ -45,7 +45,7 @@ export default function LeanDevelopers() {
         </Panel>
         <Panel title="Quote token" testid="lean-dev-mint">
           <p className="text-[13px] text-[var(--text-secondary)]">Test USDC ({app.info?.quoteDecimals ?? 6} decimals), the collateral for every market.</p>
-          {mint ? <a data-testid="lean-dev-mint-link" className="mt-1 block break-all text-[13px] hover:text-[var(--accent)]" style={mono} href={explorerAddr(mint)} target="_blank" rel="noreferrer">{mint}</a> : null}
+          {mint ? <a data-testid="lean-dev-mint-link" className="mt-1 block break-all text-[13px] hover:text-[var(--accent-text)]" style={mono} href={explorerAddr(mint)} target="_blank" rel="noreferrer">{mint}</a> : null}
         </Panel>
         <Panel title="Public indexer" testid="lean-dev-indexer">
           {base ? <p className="text-[13px] text-[var(--text-secondary)]">Read-only JSON over HTTP at <span data-testid="lean-dev-indexer-url" style={mono}>{base}</span>.</p> : <p className="text-[13px] text-[var(--text-secondary)]">No indexer is configured for this build.</p>}

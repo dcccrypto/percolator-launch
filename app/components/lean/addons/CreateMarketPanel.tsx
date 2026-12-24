@@ -58,7 +58,7 @@ const LaunchSteps: FC<{ stage: OpenStage; note?: string | null }> = ({ stage, no
       <ol className="mt-3 space-y-1.5">
         {STAGES.map((s, i) => (
           <li key={s.key} data-state={i < at ? "done" : i === at ? "now" : "todo"} className="flex items-center gap-2 text-[12px]">
-            <span aria-hidden="true" className={`flex h-5 w-5 shrink-0 items-center justify-center border text-[10px] ${i < at ? "border-[var(--long)]/30 text-[var(--long)]" : i === at ? "border-[var(--accent)]/50 text-[var(--accent)]" : "border-[var(--border)] text-[var(--text-dim)]"}`}>{i < at ? "✓" : i === at ? "•" : ""}</span>
+            <span aria-hidden="true" className={`flex h-5 w-5 shrink-0 items-center justify-center border text-[10px] ${i < at ? "border-[var(--long)]/30 text-[var(--long)]" : i === at ? "border-[var(--accent)]/50 text-[var(--accent-text)]" : "border-[var(--border)] text-[var(--text-dim)]"}`}>{i < at ? "✓" : i === at ? "•" : ""}</span>
             <span className={i === at ? "font-medium text-[var(--text)]" : "text-[var(--text-secondary)]"}>{s.text}</span>
           </li>
         ))}

@@ -59,7 +59,7 @@ function MyMarketsTab() {
             <MarketNotes it={it} />
           </div>
           <StatusBadge it={it} />
-          <Link className="text-[12px] underline text-[var(--text-secondary)] hover:text-[var(--accent)]" href={`/trade/${it.address.toBase58()}`}>Trade</Link>
+          <Link className="text-[12px] underline text-[var(--text-secondary)] hover:text-[var(--accent-text)]" href={`/trade/${it.address.toBase58()}`}>Trade</Link>
         </div>
       ))}
     </Panel>
@@ -81,7 +81,7 @@ export default function LeanPortfolio() {
             <div className="flex flex-wrap gap-1 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] p-1 self-start" role="tablist" aria-label="Portfolio sections">
               {TABS.map(([k, label]) => (
                 <button key={k} role="tab" aria-selected={tab === k} data-testid={`lean-portfolio-tab-${k}`} onClick={() => setTab(k)}
-                  className={`rounded-sm px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] ${tab === k ? "bg-[var(--accent)]/15 text-[var(--accent)]" : "text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>{label}</button>
+                  className={`rounded-sm px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] ${tab === k ? "bg-[var(--accent)]/15 text-[var(--accent-text)]" : "text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>{label}</button>
               ))}
             </div>
             {a.error && !a.account ? <Notice tone="error" testid="lean-portfolio-error">{a.error} It retries on its own.</Notice> : null}

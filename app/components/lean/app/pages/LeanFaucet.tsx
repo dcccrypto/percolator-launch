@@ -19,7 +19,7 @@ export default function LeanFaucet() {
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         <Panel title="Your wallet" testid="lean-faucet-info">
           <StatGrid cols={2}>
-            <div><Stat label="Quote token (test USDC mint)" testid="lean-faucet-mint" value={mint ? <a className="hover:text-[var(--accent)]" href={explorerAddr(mint)} target="_blank" rel="noreferrer" style={mono}>{shortKey(mint, 6)}</a> : "–"} /></div>
+            <div><Stat label="Quote token (test USDC mint)" testid="lean-faucet-mint" value={mint ? <a className="hover:text-[var(--accent-text)]" href={explorerAddr(mint)} target="_blank" rel="noreferrer" style={mono}>{shortKey(mint, 6)}</a> : "–"} /></div>
             <div><Stat label="Your wallet USDC" testid="lean-faucet-balance" value={!a.wallet ? "–" : a.tokenBalance == null ? "…" : usd(a.tokenBalance)} /></div>
           </StatGrid>
         </Panel>

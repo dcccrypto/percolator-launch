@@ -90,7 +90,7 @@ export function useOrderedMarkets() {
 }
 
 /** marks the markets of the deployment itself; anybody can launch another one on the same asset */
-export const OfficialMark: FC = () => <span data-testid="market-official" title="Run by Percolator. Every other market was launched by a user" className="ml-2 inline-block rounded-sm border border-[var(--accent)]/40 px-1 align-middle text-[9px] font-medium uppercase tracking-[0.1em] text-[var(--accent)]">Official</span>;
+export const OfficialMark: FC = () => <span data-testid="market-official" title="Run by Percolator. Every other market was launched by a user" className="ml-2 inline-block rounded-sm border border-[var(--accent)]/40 px-1 align-middle text-[9px] font-medium uppercase tracking-[0.1em] text-[var(--accent-text)]">Official</span>;
 
 export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> = ({ it, name, compact }) => {
   const oi = openInterestNotional(it), { forMarket, volumeOf } = useIndexStats();
@@ -243,7 +243,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
                 const h = r.health, cell = h ? liqPriceCell(h) : null;
                 return (
                 <tr key={r.key} role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)] max-sm:grid max-sm:grid-cols-3 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-4 max-sm:py-3">
-                  <td role="cell" data-label="Market" className={`${tdCls} ${mobCell}`}>{r.item ? <Link className="hover:text-[var(--accent)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}{r.item ? <MarketNotes it={r.item} /> : null}</td>
+                  <td role="cell" data-label="Market" className={`${tdCls} ${mobCell}`}>{r.item ? <Link className="hover:text-[var(--accent-text)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}{r.item ? <MarketNotes it={r.item} /> : null}</td>
                   <td role="cell" data-label="Side" className={`${tdCls} ${mobCell}`} style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</td>
                   <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : qty(r.size)}</td>
                   <td role="cell" data-label="Notional" className={`${tdCls} text-right ${mobCell}`} style={mono}>{usd(r.notional)}</td>
@@ -320,14 +320,14 @@ export const HistoryTable: FC<{ trader?: string | null; market?: string | null; 
               {rows.map((t, i) => (
                 <tr key={`${t.tx_signature ?? i}-${t.leg_index}-${i}`} data-testid={`${testid}-row`} data-kind={t.kind} data-liq={t.is_liquidation ? "1" : "0"} className="border-t border-[var(--border)]">
                   <td className={`${tdCls} text-[var(--text-secondary)]`} title={t.created_at}>{ago(t.created_at)}</td>
-                  {!market && <td className={tdCls}><Link className="hover:text-[var(--accent)]" href={`/trade/${t.slab_address}`}>{names?.(t.slab_address) ?? shortKey(t.slab_address)}</Link></td>}
-                  {!trader && <td className={tdCls} style={mono}>{t.trader ? <Link className="hover:text-[var(--accent)]" href={`/trader/${t.trader}`}>{shortKey(t.trader)}</Link> : "–"}</td>}
+                  {!market && <td className={tdCls}><Link className="hover:text-[var(--accent-text)]" href={`/trade/${t.slab_address}`}>{names?.(t.slab_address) ?? shortKey(t.slab_address)}</Link></td>}
+                  {!trader && <td className={tdCls} style={mono}>{t.trader ? <Link className="hover:text-[var(--accent-text)]" href={`/trader/${t.trader}`}>{shortKey(t.trader)}</Link> : "–"}</td>}
                   <td className={tdCls} style={{ color: t.side === "long" ? "var(--long)" : t.side === "short" ? "var(--short)" : undefined }}>
                     {t.kind === "wind_down_close" ? "closed by wind-down" : t.is_liquidation ? `liquidated (${t.side ?? "?"})` : t.side ?? "–"}
                   </td>
                   <td className={`${tdCls} text-right`} style={mono}>{t.size === null ? "–" : qty(BigInt(t.size))}</td>
                   <td className={`${tdCls} text-right`} style={mono}>{t.price === null ? "–" : `$${t.price.toLocaleString(undefined, { maximumFractionDigits: 4 })}`}</td>
-                  <td className={`${tdCls} text-right`}>{t.tx_signature ? <a className="text-[var(--text-secondary)] hover:text-[var(--accent)]" href={explorerTx(t.tx_signature)} target="_blank" rel="noreferrer">{t.tx_signature.slice(0, 6)}…</a> : "–"}</td>
+                  <td className={`${tdCls} text-right`}>{t.tx_signature ? <a className="text-[var(--text-secondary)] hover:text-[var(--accent-text)]" href={explorerTx(t.tx_signature)} target="_blank" rel="noreferrer">{t.tx_signature.slice(0, 6)}…</a> : "–"}</td>
                 </tr>
               ))}
             </tbody>
@@ -349,9 +349,9 @@ export const LiquidationsTable: FC<{ market?: string | null; portfolio?: string 
             {l.rows.map((r) => (
               <tr key={r.signature} data-testid={`${testid}-row`} className="border-t border-[var(--border)]">
                 <td className={`${tdCls} text-[var(--text-secondary)]`}>{ago(r.at)}</td>
-                {!market && <td className={tdCls}>{r.market ? <Link className="hover:text-[var(--accent)]" href={`/trade/${r.market}`}>{names?.(r.market) ?? shortKey(r.market)}</Link> : "–"}</td>}
+                {!market && <td className={tdCls}>{r.market ? <Link className="hover:text-[var(--accent-text)]" href={`/trade/${r.market}`}>{names?.(r.market) ?? shortKey(r.market)}</Link> : "–"}</td>}
                 <td className={tdCls} style={mono}>{r.portfolios[0] ? shortKey(r.portfolios[0]) : "–"}</td>
-                <td className={`${tdCls} text-right`}><a className="text-[var(--text-secondary)] hover:text-[var(--accent)]" href={explorerTx(r.signature)} target="_blank" rel="noreferrer">{r.signature.slice(0, 6)}…</a></td>
+                <td className={`${tdCls} text-right`}><a className="text-[var(--text-secondary)] hover:text-[var(--accent-text)]" href={explorerTx(r.signature)} target="_blank" rel="noreferrer">{r.signature.slice(0, 6)}…</a></td>
               </tr>
             ))}
           </tbody>

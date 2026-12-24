@@ -20,7 +20,7 @@ export const PageShell: FC<{ eyebrow: string; title: ReactNode; subtitle?: React
     <div className={`relative mx-auto ${wide ? "max-w-[1280px]" : "max-w-[1100px]"} px-4 pb-12 pt-4 sm:px-6`}>
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.25em] text-[var(--accent)]/60">{`// ${eyebrow}`}</div>
+          <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.25em] text-[var(--accent-text)]/60">{`// ${eyebrow}`}</div>
           <h1 className="text-2xl font-medium tracking-[-0.01em] text-[var(--text)]" style={display}>{title}</h1>
           {subtitle ? <p className="mt-2 max-w-2xl text-[13px] text-[var(--text-secondary)]">{subtitle}</p> : null}
         </div>
