@@ -488,6 +488,24 @@ export function applyOnChainPoll(slab: string, onChainE6: bigint): boolean {
   return before !== onChainE6;
 }
 
+/**
+ * A price from the live stream (lib/live), for the chart: coalesced to one paint per frame like any tick, and it outranks the chain poll while it keeps coming
+ * (`applyOnChainPoll` yields to a live tick younger than LIVE_TICK_STALE_MS). Display only.
+ */
+export function applyLiveTick(slab: string, e6: bigint): void {
+  if (e6 <= 0n) return;
+  const entry = getOrCreateEntry(slab);
+  entry.pendingTick = { priceE6: e6, usd: Number(e6) / 1_000_000 };
+  scheduleFlush(entry);
+}
+
+/** The live stream is not live any more: the chain's price owns the entry again at once (the next poll applies without waiting out LIVE_TICK_STALE_MS). */
+export function releaseLiveTicks(slab: string): void {
+  const entry = entries.get(slab);
+  if (!entry || entry.source !== "live") return;
+  entry.pendingTick = null; entry.source = null; entry.lastLiveTickAt = 0;
+}
+
 /** On-chain oracle fallback — only-if-empty, same semantics as the pre-refactor hook. */
 export function seedFromOnChain(slab: string, onChainE6: bigint): void {
   if (onChainE6 <= 0n) return;
