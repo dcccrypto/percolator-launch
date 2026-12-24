@@ -1,3 +1,4 @@
+import { formatMarkPrice } from "@/lib/format";
 /** What a trader is told when an order against a pool does not fill: the program's codes 1040 to 1053 and the price servers' own (pool-order IFACE v1). */
 export const WRONG = "Something is wrong with this order. Nothing happened.";
 const BY_CODE: Record<number, string> = {
@@ -40,3 +41,7 @@ export const NO_CAP = "The limit of this market is still being measured from the
 export const SERVERS_AWAY = "Fast trading is down. You can close with your wallet.";
 export const UNSURE = "The answer got lost. Look at your position before you press again.";
 export const LATE = "Nothing happened: no price server filled the order in time. Try again.";
+
+const n6 = (v: bigint, d: number) => (Number(v) / 1e6).toLocaleString("en-US", { maximumSignificantDigits: d });
+/** "Long 0.02 BTC at 49,476.49"; an order that made the position smaller: "Closed 0.02 BTC at …" */
+export const filledText = (f: { px: bigint; qty: bigint; exit: boolean }, buys: boolean, asset: string) => `${f.exit ? "Closed" : buys ? "Long" : "Short"} ${n6(f.qty, 6)}${asset ? ` ${asset}` : ""} at ${formatMarkPrice(Number(f.px) / 1e6).replace(/^\$/, "")}`;

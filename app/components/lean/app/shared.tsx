@@ -24,6 +24,7 @@ import type { LegHealth } from "@/lib/engine/leg-health-types";
 import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, LIQ_PRICE_HEADER, LIQ_PRICE_HINT, POSITION_HEALTH_HEADER, POSITION_HEALTH_HINT, healthFigures, hiddenRiskText, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
 import { describeEntryPrice } from "@/lib/entry-price-display";
 import { sinceEntry } from "@/lib/engine/entry";
+import { seatEntry } from "@/lib/engine/addons/seat/entry";
 import { useEntryPrices } from "@/hooks/lean/useEntryPrices";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanApp, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
@@ -207,15 +208,15 @@ export function usePositions(): { rows: PositionRow[] | undefined; markets: Retu
     const legs = account.account?.positions ?? [];
     const used = new Set<EnginePosition>();
     const out: PositionRow[] = [];
-    const entryOf = (l: EnginePosition | null, mark: bigint | null): Pick<PositionRow, "entry" | "since"> => {
-      const held = !l ? 0n : l.side === "long" ? l.size : -l.size, entry = l?.marketAddress ? entryPrice(l.marketAddress) : null;
+    const entryOf = (l: EnginePosition | null, mark: bigint | null, it?: MarketItem): Pick<PositionRow, "entry" | "since"> => {
+      const held = !l ? 0n : l.side === "long" ? l.size : -l.size, entry = it?.seat ? seatEntry(it.seat) : l?.marketAddress ? entryPrice(l.marketAddress) : null;
       return { entry, since: entry !== null && mark !== null ? sinceEntry(held, entry, mark) : null };
     };
     for (const it of markets.items) {
       if (!it.position) continue;
       const leg = it.bySeat ? it.seat?.account.positions[0] ?? null : legs.find((l) => l.marketId === foreignMarketLabel(it.address) || l.marketId === it.label) ?? null;
       if (leg) used.add(leg);
-      out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null, ...entryOf(leg, it.markPrice) });
+      out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null, ...entryOf(leg, it.markPrice, it) });
     }
     for (const l of legs) if (!used.has(l)) out.push({ key: l.marketId, item: null, name: l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null, ...entryOf(l, null) });
     return out;

@@ -5,13 +5,14 @@
 import type { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
 import type { KeyStore } from "./keys";
+import { fillIn } from "./entry";
 import { ALL, mayTrade, parseSeat, type Order, type Pool, type Seat } from "./orders";
 import { LIFE, type Fill, type Lane } from "./servers";
 import { LATE, SERVERS_AWAY, UNSURE, codeText, noText } from "./words";
 
 export interface TradeDeps { ctx: AddonsContext; pool: Pool; wallet: PublicKey; lane: Lane; keys: KeyStore; sleep?: (ms: number) => Promise<void> }
 export interface Wish { buys: boolean; /** contracts; ALL only with reduceOnly */ qty: bigint; worst: bigint; reduceOnly?: boolean }
-export type Stage = { at: "sent" } | { at: "filling"; sig?: string } | { at: "filled"; fill: Fill };
+export type Stage = { at: "sent" } | { at: "filling"; sig?: string } | { at: "filled"; fill: Fill } | { at: "confirmed"; fill: Fill };
 export type End = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "unsure"; text: string };
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -43,7 +44,12 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   if (out.kind === "filled") {
     stage?.({ at: "filled", fill: out.fill });
     const s = await seatFrom(d, seat.address, o.lastSlot, used, 40);
-    return s && used(s) ? { kind: "filled", fill: out.fill } : { kind: "unsure", text: UNSURE };
+    if (!s || !used(s)) return { kind: "unsure", text: UNSURE };
+    // one server told the price: the transaction itself has the last word on it
+    const e = await fillIn(d.ctx.conn, out.fill.sig, seat.address).catch(() => null);
+    const fill = e && "px" in e && e.seq === o.seq ? { ...out.fill, px: e.px, qty: e.qty } : out.fill;
+    stage?.({ at: "confirmed", fill });
+    return { kind: "filled", fill };
   }
   // "nothing happened" is said only when the chain says so: an unanswered order when its last slot is over, a refused one as the chain stands
   const s = await seatFrom(d, seat.address, out.kind === "late" ? o.lastSlot + 1n : 0n, used, out.kind === "late" ? 40 : 5);

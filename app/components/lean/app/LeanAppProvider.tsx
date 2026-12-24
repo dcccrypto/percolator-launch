@@ -20,6 +20,8 @@ import { setVisitorReads } from "@/lib/engine/snapshot";
 import { invalidateReads } from "@/lib/engine/poll";
 import { justLaunched, missingLaunched, onLaunched } from "@/lib/engine/addons/launcher/just-launched";
 import { closedMarketsOf, sameRead, type MarketItem } from "@/lib/engine/addons/views/read";
+import { liveSeats, onLive, withLiveSeats } from "@/lib/engine/addons/seat/live";
+import { useSeatEntries } from "@/hooks/lean/addons/useSeatEntries";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 
 export interface LeanApp {
@@ -66,11 +68,13 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const account: LeanAccount = { ...data, actions, wallet, quoteDecimals: info?.quoteDecimals ?? 6 };
   const m = useMarketLimits(addons.ctx, wallet, undefined, data.refresh);
   const mine = useSyncExternalStore(onLaunched, justLaunched, () => NONE);
-  const items = useMemo(() => {
+  const listed = useMemo(() => {
     const read = withStaleMarkets(m.items);
     const add = read ? missingLaunched(read, mine, wallet, closedMarketsOf(read).map((c) => c.market)) : [];
     return read && add.length ? sameRead(read, [...add, ...read]) : read;
   }, [m.items, mine, wallet]);
+  const live = useSyncExternalStore(onLive, liveSeats, liveSeats), items = useMemo(() => withLiveSeats(listed, wallet, live), [listed, wallet, live]);
+  useSeatEntries(addons.ctx?.conn, addons.ctx?.dep.risk?.program, items);
   useSlotSeconds(addons.ctx?.conn);
   const markets: LeanMarkets = { ...m, items, loaded: addons.loaded, addonsError: addons.error };
   return (

@@ -1,0 +1,50 @@
+/**
+ * The newest known state of the wallet's seats, for every part of the page at once: the order box, the positions table, the tab counts and the portfolio all change in the same frame.
+ * The market list is read every few seconds; a fill, or a read of the one seat on screen, is newer than that.
+ */
+import type { PublicKey } from "@solana/web3.js";
+import { sameRead, type MarketItem } from "../views/read";
+import type { SeatView } from "./read";
+import { heldOf } from "./entry";
+
+type Known = Pick<SeatView, "seat" | "at" | "ahead">;
+/** the order number decides; with the same number the state that was read (not worked out) wins, then the later read */
+export function newer(a: Known, b: Known): boolean {
+  if (a.seat.seq !== b.seat.seq) return a.seat.seq > b.seat.seq;
+  if (!a.ahead !== !b.ahead) return !a.ahead;
+  return (a.at ?? 0) > (b.at ?? 0);
+}
+/** null = the seat was closed, at `gone` */
+interface Entry { view: SeatView | null; gone: number }
+let live: ReadonlyMap<string, Entry> = new Map();
+const hears = new Set<() => void>();
+const set = (k: string, e: Entry | undefined) => { const m = new Map(live); if (e) m.set(k, e); else m.delete(k); live = m; hears.forEach((f) => f()); };
+export const onLive = (f: () => void) => { hears.add(f); return () => { hears.delete(f); }; };
+export const liveSeats = () => live;
+export const seatKey = (cfg: PublicKey, wallet: PublicKey) => `${cfg.toBase58()}/${wallet.toBase58()}`;
+export const liveSeat = (k: string | null): SeatView | null | undefined => (k ? live.get(k)?.view : undefined);
+
+export function tellSeat(k: string, v: SeatView | null): void {
+  const had = live.get(k);
+  if (v && had?.view && !newer(v, had.view)) return;
+  if (v && had && !had.view && (v.at ?? 0) <= had.gone) return;
+  set(k, { view: v, gone: v ? 0 : Date.now() });
+}
+/** a fill that the chain does not show after all: back to what was read */
+export function dropAhead(k: string): void { if (live.get(k)?.view?.ahead) set(k, undefined); }
+/** any part of the page may have made it: the entry prices changed */
+export const tellAll = () => { live = new Map(live); hears.forEach((f) => f()); };
+
+/** the list with the newest state of each seat in it */
+export function withLiveSeats(items: MarketItem[] | undefined, wallet: PublicKey | null, now: ReadonlyMap<string, Entry>): MarketItem[] | undefined {
+  if (!items || !wallet || !now.size) return items;
+  let changed = false;
+  const out = items.map((it) => {
+    const e = it.bySeat && it.riskCfg ? now.get(seatKey(it.riskCfg, wallet)) : undefined;
+    if (!e || (it.seat && e.view ? !newer(e.view, it.seat) : (it.seat?.at ?? 0) > e.gone && !e.view)) return it;
+    changed = true;
+    const v = e.view, p = v?.account.positions[0], held = v ? heldOf(v) : 0n;
+    return { ...it, seat: v, walletUnknown: false, position: p ? { side: p.side, notional: p.notional } : null, ...(it.limitsInput ? { limitsInput: { ...it.limitsInput, taker: { signed: held, recSigned: held } } } : {}) };
+  });
+  return changed ? sameRead(items, out) : items;
+}

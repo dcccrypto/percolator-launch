@@ -21,7 +21,7 @@ import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { APART, NO_CAP, CONSENT, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
 import { formatMarkPrice } from "@/lib/format";
 import { useLeanAccount, useLeanAppFaucet } from "@/components/lean/app/LeanAppProvider";
-import { Notice, inputCls, mono, qty, shortKey, usd } from "@/components/lean/app/ui";
+import { Notice, explorerTx, inputCls, mono, qty, shortKey, usd } from "@/components/lean/app/ui";
 
 const BPS = 10_000n;
 const px = (v: bigint): string => formatMarkPrice(Number(v) / 1e6);
@@ -150,7 +150,8 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
 export const SeatStatusLine: FC<{ d: Pick<SeatDesk, "status"> }> = ({ d }) => d.status ? (
   <div data-testid="seat-status" data-kind={d.status.tone} data-stage={d.status.stage} role="status" aria-live="polite" className="mt-3 rounded-sm border px-3 py-2 text-[12px]"
     style={{ borderColor: d.status.tone === "bad" ? "color-mix(in srgb, var(--short) 40%, transparent)" : "var(--border)", color: d.status.tone === "bad" ? "var(--short)" : d.status.tone === "good" ? "var(--long)" : "var(--text-secondary)" }}>
-    {d.status.text}{d.status.ms !== undefined ? <span className="text-[var(--text-dim)]"> in {(d.status.ms / 1000).toFixed(1)} s</span> : null}
+    {d.status.text}{d.status.tx ? <> · <a data-testid="seat-status-tx" className="underline" href={explorerTx(d.status.tx)} target="_blank" rel="noreferrer">View</a></> : null}
+    {d.status.stage === "filled" || d.status.stage === "confirmed" ? <span data-testid="seat-status-sure" className="float-right text-[11px] text-[var(--text-secondary)]">{d.status.stage === "confirmed" ? "confirmed" : "filled"}{d.status.ms !== undefined ? ` in ${(d.status.ms / 1000).toFixed(1)} s` : ""}</span> : null}
   </div>
 ) : null;
 

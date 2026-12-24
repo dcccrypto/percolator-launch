@@ -1,0 +1,83 @@
+// @vitest-environment happy-dom
+/** Entry prices of seat positions and the newest-state rule: a price is shown only when every fill is accounted for, and a fill never waits for the list. */
+import { beforeEach, describe, expect, it } from "vitest";
+import { Ed25519Program, Keypair } from "@solana/web3.js";
+import { __forgetEntriesForTest, addFill, fillIn, lookBack, noteFill, seatEntry, type SideFill } from "@/lib/engine/addons/seat/entry";
+import { dropAhead, liveSeat, liveSeats, newer, seatKey, tellSeat, withLiveSeats } from "@/lib/engine/addons/seat/live";
+import { orderMessage } from "@/lib/engine/addons/seat/orders";
+import { filledText } from "@/lib/engine/addons/seat/words";
+import type { SeatView } from "@/lib/engine/addons/seat/read";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+
+const k = () => Keypair.generate().publicKey, program = k(), cfg = k(), me = k();
+let address = k();
+const view = (seq: bigint, held: bigint, o: Partial<SeatView> = {}) => ({ address, seat: { seq }, account: { positions: held ? [{ side: held > 0n ? "long" : "short", size: held < 0n ? -held : held, notional: 7n }] : [] }, at: 1, ...o }) as unknown as SeatView;
+const f = (buys: boolean, qty: bigint, px: bigint): SideFill => ({ buys, qty, px });
+beforeEach(() => { address = k(); });
+
+describe("adding up", () => {
+  it("adding averages, reducing keeps the average, turning round starts again", () => {
+    let b = [f(true, 10n, 100n), f(true, 10n, 200n)].reduce(addFill, { held: 0n, cost: 0n }); expect(b.cost / b.held).toBe(150n);
+    b = addFill(b, f(false, 5n, 900n)); expect([b.held, b.cost / b.held]).toEqual([15n, 150n]);
+    b = addFill(b, f(false, 20n, 300n)); expect(b).toEqual({ held: -5n, cost: 1500n }); expect(addFill(b, f(true, 5n, 1n))).toEqual({ held: 0n, cost: 0n });
+  });
+  it("this browser's fills give the price at once, also after a reload; a changed key does not lose it", () => {
+    noteFill(view(7n, 0n), f(true, 10n, 100n)); expect(seatEntry(view(8n, 10n))).toBe(100n);
+    __forgetEntriesForTest(); expect(seatEntry(view(8n, 10n))).toBe(100n); // from the browser's store
+    expect(seatEntry(view(9n, 10n))).toBe(100n); expect(seatEntry(view(10n, 10n))).toBe(100n); // one number at a time, same size
+    noteFill(view(10n, 10n), f(true, 30n, 200n)); expect(seatEntry(view(11n, 40n))).toBe(175n);
+  });
+  it("anything this browser did not see leaves no price rather than a wrong one", () => {
+    noteFill(view(7n, 0n), f(true, 10n, 100n));
+    expect(seatEntry(view(8n, 11n))).toBeNull(); expect(seatEntry(view(10n, 10n))).toBeNull(); // closed and opened again elsewhere: same size, two numbers on
+    noteFill(view(10n, 10n), f(true, 10n, 300n)); expect(seatEntry(view(11n, 20n))).toBeNull();
+  });
+});
+
+type Tx = { seq?: bigint; px?: bigint; qty?: bigint; buys?: boolean; op?: number; err?: boolean };
+const chain = (txs: Tx[]) => ({
+  getSignaturesForAddress: async () => txs.map((t, i) => ({ signature: String(i), err: t.err ? {} : null })),
+  getTransaction: async (s: string) => {
+    const t = txs[Number(s)], keys = [Ed25519Program.programId, program, address], hex = (x: bigint) => `0x${x.toString(16)}`;
+    const order = t.buys === undefined ? null : Buffer.concat([Buffer.alloc(112), orderMessage({ seat: address, seq: t.seq!, qty: t.qty!, worst: 1n, buys: t.buys, madeSlot: 1n, lastSlot: 2n })]);
+    return { meta: { err: null, logMessages: t.seq === undefined ? [] : [`Program log: 0xaa, ${hex(t.seq)}, ${hex(t.px!)}, ${hex(t.qty!)}, 0x${t.buys === undefined ? 1 : 0}`] },
+      transaction: { message: { staticAccountKeys: keys, compiledInstructions: [...(order ? [{ programIdIndex: 0, data: order, accountKeyIndexes: [] }] : []), { programIdIndex: 1, data: Buffer.from([t.op ?? 14]), accountKeyIndexes: [2] }] } } };
+  },
+}) as unknown as Parameters<typeof lookBack>[0];
+
+describe("from the chain alone", () => {
+  it("adds up back to where the position was opened, with a key change, a settled close and a deposit in between", async () => {
+    const c = chain([{ op: 13 }, { seq: 12n, px: 400n, qty: 5n }, { op: 15 }, { op: 12 }, { seq: 9n, px: 200n, qty: 10n, buys: true }, { seq: 8n, px: 100n, qty: 10n, buys: true }, { seq: 7n, px: 9n, qty: 99n, buys: false }]);
+    expect(await lookBack(c, program, view(13n, 15n))).toBe(true); expect(seatEntry(view(13n, 15n))).toBe(150n);
+  });
+  it("a node that lists the newest fill late gives no price, even when the older fills add up to the same size", async () => {
+    const old: Tx[] = [{ seq: 9n, px: 100n, qty: 10n, buys: false }];
+    expect(await lookBack(chain(old), program, view(12n, -10n))).toBe(false); expect(seatEntry(view(12n, -10n))).toBeNull();
+    expect(await lookBack(chain([{ seq: 11n, px: 300n, qty: 10n, buys: false }, { seq: 10n, px: 90n, qty: 10n, buys: true }, ...old]), program, view(12n, -10n))).toBe(true); expect(seatEntry(view(12n, -10n))).toBe(300n);
+  });
+  it("a history that is cut finds nothing; the fill of a transaction carries its side", async () => {
+    expect(await lookBack(chain([{ seq: 9n, px: 100n, qty: 4n, buys: true }]), program, view(10n, 10n))).toBe(false);
+    expect(await fillIn(chain([{ seq: 9n, px: 100n, qty: 4n, buys: true }]), "0", address)).toEqual({ seq: 9n, px: 100n, qty: 4n, exit: false, buys: true });
+  });
+});
+
+describe("the newest state", () => {
+  it("the order number decides, then what was read, then the later read", () => {
+    const a = view(8n, 1n, { ahead: true, at: 50 }); expect(newer(a, view(7n, 0n, { at: 99 }))).toBe(true); expect(newer(view(8n, 1n, { at: 2 }), a)).toBe(true); expect(newer(a, view(8n, 1n, { at: 2 }))).toBe(false); expect(newer(view(8n, 1n, { at: 3 }), view(8n, 1n, { at: 2 }))).toBe(true);
+  });
+  it("a fill is in the list at once; an older read does not take it back, a refusal by the chain does, and so does the closed seat", () => {
+    const key = seatKey(cfg, me), other = { address: k(), position: null } as unknown as MarketItem, it0 = { address: k(), bySeat: true, riskCfg: cfg, seat: view(7n, 0n), position: null, limitsInput: { taker: { signed: 0n, recSigned: 0n } } } as unknown as MarketItem, list = [it0, other];
+    const now = () => withLiveSeats(list, me, liveSeats())!;
+    expect(now()).toBe(list);
+    tellSeat(key, view(8n, 5n, { ahead: true, at: 10 })); expect(now()[0]).toMatchObject({ position: { side: "long" }, limitsInput: { taker: { signed: 5n } } }); expect(now()[1]).toBe(other);
+    tellSeat(key, view(7n, 0n, { at: 20 })); expect(liveSeat(key)!.seat.seq).toBe(8n);
+    dropAhead(key); expect(now()).toBe(list);
+    tellSeat(key, view(8n, -5n, { at: 30 })); dropAhead(key); expect(now()[0].position!.side).toBe("short");
+    tellSeat(key, null); expect(now()[0]).toMatchObject({ seat: null, position: null }); tellSeat(key, view(8n, -5n, { at: 31 })); expect(liveSeat(key)).toBeNull();
+  });
+});
+
+it("one line says what happened", () => {
+  expect(filledText({ px: 49_476_490_000n, qty: 20_000n, exit: false }, true, "BTC")).toBe("Long 0.02 BTC at 49,476.49");
+  expect(filledText({ px: 303_210n, qty: 1_234_000_000n, exit: true }, false, "PIE")).toBe("Closed 1,234 PIE at 0.3032");
+});

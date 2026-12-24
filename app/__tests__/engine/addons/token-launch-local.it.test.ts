@@ -12,7 +12,9 @@ import { depositFlow } from "@/lib/engine/flows";
 import { closeRcPositionFlow, rcTradeFlow } from "@/lib/engine/addons/views/rc";
 import { runPlan } from "@/lib/engine/addons/context";
 import type { EnginePlan } from "@/lib/engine/types";
-import { bySeat, readPool, readSeatView } from "@/lib/engine/addons/seat/read";
+import { bySeat, readPool, readSeatView, type SeatView } from "@/lib/engine/addons/seat/read";
+import { afterFill } from "@/lib/engine/addons/seat/after-fill";
+import { __forgetEntriesForTest, lookBack, noteFill, seatEntry } from "@/lib/engine/addons/seat/entry";
 import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { closeAll, seatOrder, type Wish } from "@/lib/engine/addons/seat/flow";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
@@ -53,8 +55,18 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
       say(`  servers: ${JSON.stringify(lane.state(cfg), (_, v) => (typeof v === "bigint" ? `${v}` : v))}`);
       await sendIt("first trade's approval", () => planEnter({ ...base, key: key.publicKey, amount: 500n * U }));
       expect(t.approvals).toEqual([1]); expect(await t.bal()).toBe(500n * U);
+      /** what the page shows from the fill alone is what the chain then says, to the atom while the mark stands still; and the entry price can be found again from the chain alone */
+      const sameAsChain = async (v: SeatView, buys: boolean, f: { px: bigint; qty: bigint }) => {
+        const t1 = performance.now(), mine = afterFill(ctx, v, buys, f)!, took = performance.now() - t1; expect(mine).not.toBeNull(); noteFill(v, { ...f, buys });
+        const real = await view(), still = real.core!.market.markPrice === v.core!.market.markPrice, a = mine.account, b = real.account;
+        expect([mine.seat.seq, a.positions[0]?.side, a.positions[0]?.size]).toEqual([real.seat.seq, b.positions[0]?.side, b.positions[0]?.size]);
+        say(`    from the fill in ${took.toFixed(1)} ms: worth ${a.equity} / chain ${b.equity}, free ${a.capital} / ${b.capital}, liquidation ${a.positions[0]?.health?.liqPrice} / ${b.positions[0]?.health?.liqPrice}, mark ${still ? "the same" : "moved"}`);
+        if (still) expect([a.equity, a.capital, a.lockedMargin, a.totalMaintenanceMargin, a.positions[0]?.health?.liqPrice]).toEqual([b.equity, b.capital, b.lockedMargin, b.totalMaintenanceMargin, b.positions[0]?.health?.liqPrice]);
+        const entry = seatEntry(real); if (b.positions[0]) expect(entry).not.toBeNull();
+        __forgetEntriesForTest(); let found = false; const t2 = Date.now(); while (!(found = await lookBack(conn, pool.program, real)) && Date.now() - t2 < 8_000) await later(300); expect(found).toBe(true); expect(seatEntry(real)).toBe(entry); say(`    entry ${entry}, found again on the chain after ${Date.now() - t2} ms`);
+      };
       const trade = async (w: Wish) => { for (let i = 0; ; i++) { const v = await view(), t0 = performance.now(); let ms = 0; const e = await seatOrder(td, { address: v.address, seat: v.seat }, w, (x) => { if (x.at === "filled") ms = performance.now() - t0; });
-        if (e.kind === "filled") { say(`  ${w.buys ? "buy" : "sell"}${w.reduceOnly ? " (reduce)" : ""}: filled ${e.fill.qty} at ${e.fill.px} in ${Math.round(ms)} ms`); return e.fill; } say(`  ${e.kind}: ${e.text}`); if (i >= 6) throw new Error(e.text); await later(3_000); } };
+        if (e.kind === "filled") { say(`  ${w.buys ? "buy" : "sell"}${w.reduceOnly ? " (reduce)" : ""}: filled ${e.fill.qty} at ${e.fill.px} in ${Math.round(ms)} ms`); await sameAsChain(v, w.buys, e.fill); return e.fill; } say(`  ${e.kind}: ${e.text}`); if (i >= 6) throw new Error(e.text); await later(3_000); } };
       const up = (price * 110n) / 100n, down = (price * 90n) / 100n;
       const f = await trade({ buys: true, qty, worst: up }); expect(f).toMatchObject({ qty, exit: false }); expect(await held()).toBe(qty);
       await trade({ buys: false, qty: qty / 4n, worst: down, reduceOnly: true }); expect(await held()).toBe(qty - qty / 4n);

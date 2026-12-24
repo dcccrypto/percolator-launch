@@ -115,6 +115,10 @@ export class LeanAdapter implements EngineAdapter {
   private async view(address: PublicKey, p: Portfolio): Promise<EngineAccount> {
     // every market the account has a place in, the deployment's and launched ones alike; the slot decides whether a price is still young
     const [markets, slot] = p.legs.length ? await Promise.all([this.client.marketsFor([p]), this.client.getSlot()]) : [new Map<string, Market>(), 0n];
+    return this.accountOf(address, p, markets, slot);
+  }
+  /** the account view of state that was read already (or worked out from a fill): no request */
+  accountOf(address: PublicKey, p: Portfolio, markets: ReadonlyMap<string, Market>, slot: bigint): EngineAccount {
     let health: { state: HealthInput; out: ReturnType<typeof portfolioHealth> } | null = null;
     // a failure leaves the positions without `health`: the table then shows no liquidation price rather than a wrong one
     if (p.legs.length) { try { const state: HealthInput = { slot, portfolio: p, markets }; health = { state, out: portfolioHealth(state) }; } catch { health = null; } }

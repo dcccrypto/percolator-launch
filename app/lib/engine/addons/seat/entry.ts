@@ -1,0 +1,91 @@
+/**
+ * Entry prices of the positions in seats. The chain keeps none, so this browser adds up the fills: each one it made itself, and for a position it did not see from the start (another
+ * device, an emptied browser) the fills in the seat's own transactions. A price is given only while the size that was added up is the size on chain and the seat's order number says
+ * that nothing happened in between; else there is none. Display only.
+ */
+import { Ed25519Program, type Connection, type PublicKey } from "@solana/web3.js";
+import { ORDER_SIZE, fillEvent, parseOrder } from "./orders";
+import type { SeatView } from "./read";
+
+/** `held`: signed contracts; `cost`: sum of size x price of what is open; `seq`: the seat's number after the last fill */
+export interface Book { seq: bigint; held: bigint; cost: bigint }
+export interface SideFill { buys: boolean; qty: bigint; px: bigint }
+const abs = (x: bigint) => (x < 0n ? -x : x);
+
+/** one fill on top: adding averages, reducing keeps the average, turning round starts again at this price */
+export function addFill(b: { held: bigint; cost: bigint }, f: SideFill): { held: bigint; cost: bigint } {
+  const d = f.buys ? f.qty : -f.qty, held = b.held + d;
+  if (held === 0n) return { held, cost: 0n };
+  if (b.held === 0n || b.held > 0n === d > 0n) return { held, cost: b.cost + f.qty * f.px };
+  return f.qty < abs(b.held) ? { held, cost: b.cost - (b.cost * f.qty) / abs(b.held) } : { held, cost: abs(held) * f.px };
+}
+
+const books = new Map<string, Book | null>(), keyOf = (seat: string) => `percolator:seat-entry:${seat}`;
+const store = (): Storage | null => { try { return typeof window !== "undefined" ? window.localStorage : null; } catch { return null; } };
+export function bookOf(seat: string): Book | null {
+  if (!books.has(seat)) { let b: Book | null = null; try { const j = JSON.parse(store()?.getItem(keyOf(seat)) ?? "null") as Record<string, string> | null; if (j) b = { seq: BigInt(j.seq), held: BigInt(j.held), cost: BigInt(j.cost) }; } catch { b = null; } books.set(seat, b); }
+  return books.get(seat)!;
+}
+export function put(seat: string, b: Book | null) { books.set(seat, b); try { if (!b) store()?.removeItem(keyOf(seat)); else store()?.setItem(keyOf(seat), JSON.stringify({ seq: `${b.seq}`, held: `${b.held}`, cost: `${b.cost}` })); } catch { /* private window: this page still knows */ } }
+export const __forgetEntriesForTest = () => books.clear();
+
+export const heldOf = (v: Pick<SeatView, "account">): bigint => { const p = v.account.positions[0]; return !p ? 0n : p.side === "long" ? p.size : -p.size; };
+/** does the book describe this very state? A number one further with the same size is a key that was changed or a close that was asked: every fill changes the size */
+function fits(b: Book | null, v: Pick<SeatView, "address" | "seat" | "account">): b is Book {
+  if (!b || b.held !== heldOf(v)) return false;
+  if (v.seat.seq === b.seq + 1n) put(v.address.toBase58(), { ...b, seq: v.seat.seq });
+  return v.seat.seq === b.seq || v.seat.seq === b.seq + 1n;
+}
+/** the average price of the open position, 6 decimals; null = not known */
+export function seatEntry(v: Pick<SeatView, "address" | "seat" | "account">): bigint | null {
+  const held = heldOf(v), b = bookOf(v.address.toBase58());
+  return held !== 0n && fits(b, v) ? b.cost / abs(held) : null;
+}
+/** a fill of this browser on top of the state `v` it was signed for; `b`: the book of that state */
+export function noteFill(v: Pick<SeatView, "address" | "seat" | "account">, f: SideFill, b: Book | null = bookOf(v.address.toBase58())): void {
+  const held = heldOf(v);
+  if (held !== 0n && !fits(b, v)) return; // what was open before is not known here: nor is the average after it
+  put(v.address.toBase58(), { seq: v.seat.seq + 1n, ...addFill(held === 0n ? { held, cost: 0n } : b!, f) });
+}
+
+/** transactions looked through for a position that this browser did not open */
+export const LOOK_BACK = 40;
+/** instructions besides a fill that take one number of the seat: a key, an asked close, a takeover */
+const TAKES_ONE = [12, 15, 18];
+/** The fill in a transaction of this seat, or how many of its numbers something else took. A fill's side comes from the order that was signed; a close settled on chain has none and always makes the position smaller */
+export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: string, seat: PublicKey, program?: PublicKey): Promise<{ seq: bigint; px: bigint; qty: bigint; buys: boolean | null } | { others: number }> {
+  const t = await conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+  if (!t) throw new Error("not there yet");
+  const e = t.meta?.err ? null : fillEvent(t.meta?.logMessages ?? []), keys = t.transaction.message.staticAccountKeys;
+  if (!e) return { others: t.meta?.err || !program ? 0 : t.transaction.message.compiledInstructions.filter((i) => keys[i.programIdIndex]?.equals(program) && TAKES_ONE.includes(i.data[0]) && i.accountKeyIndexes.some((k) => keys[k]?.equals(seat))).length };
+  for (const i of t.transaction.message.compiledInstructions) {
+    if (!keys[i.programIdIndex]?.equals(Ed25519Program.programId)) continue;
+    try { const d = Buffer.from(i.data), o = parseOrder(d.subarray(d.length - ORDER_SIZE)); if (o.seat.equals(seat) && o.seq === e.seq) return { ...e, buys: o.buys }; } catch { /* another signature */ }
+  }
+  return { ...e, buys: null };
+}
+/** 
+ * Adds up a position from the seat's own transactions, newest first, back to where it was opened. False = not found within LOOK_BACK, or something is missing: a node lists a new
+ * transaction late, and older fills could add up to the same size at another price. The seat's number tells: from the newest fill listed to now every number must be accounted for.
+ */
+export async function lookBack(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat" | "account">): Promise<boolean> {
+  const now = heldOf(v); let held = now, left = v.seat.seq; const fills: SideFill[] = [];
+  if (now === 0n || fits(bookOf(v.address.toBase58()), v)) return true;
+  const list = (await conn.getSignaturesForAddress(v.address, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err);
+  for (let i = 0; i < list.length && held !== 0n; i += 5) {
+    const part = await Promise.all(list.slice(i, i + 5).map((s) => fillIn(conn, s.signature, v.address, program)));
+    for (const f of part) {
+      if (held === 0n) continue;
+      if ("others" in f) { left -= BigInt(f.others); continue; }
+      if (f.seq + 1n !== left) return false;
+      left = f.seq;
+      const buys = f.buys ?? held < 0n; // a settled close was against the position, so before it there was more of it
+      fills.push({ buys, qty: f.qty, px: f.px }); held -= buys ? f.qty : -f.qty;
+    }
+  }
+  if (held !== 0n) return false;
+  const b = fills.reverse().reduce(addFill, { held: 0n, cost: 0n });
+  if (b.held !== now) return false;
+  put(v.address.toBase58(), { seq: v.seat.seq, ...b });
+  return true;
+}
