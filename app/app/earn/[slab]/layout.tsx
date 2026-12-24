@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { SITE_NAME, SITE_URL, TWITTER_HANDLE } from "@/lib/seo";
 import { fetchMarketMeta } from "@/lib/market-meta";
+import { isLeanEngine } from "@/lib/engine/config";
 
 export async function generateMetadata({
   params,
@@ -9,6 +10,7 @@ export async function generateMetadata({
   params: Promise<{ slab: string }>;
 }): Promise<Metadata> {
   const { slab } = await params;
+  if (isLeanEngine()) return { title: "Earn: market buffer", description: "Stake test USDC in the buffer that covers a market's losses. You can lose what you put in.", alternates: { canonical: `/earn/${slab}` } };
   const market = await fetchMarketMeta(slab);
 
   const canonicalSlab = market?.slabAddress ?? slab;

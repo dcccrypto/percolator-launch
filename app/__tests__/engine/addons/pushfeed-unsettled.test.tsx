@@ -9,10 +9,10 @@ import { DEFAULT_LAUNCH, type LaunchEnv, type LaunchInputs } from "@/lib/engine/
 import { memoryLaunchStore, loadLaunches, type LaunchStore } from "@/lib/engine/addons/launcher/store";
 import { ADDRESS_IN_USE_LINE } from "@/lib/engine/addons/launcher/flows";
 
-const holder = vi.hoisted(() => ({ env: null as unknown, me: null as unknown, send: null as unknown as (a: { instructions: unknown[]; signers: unknown[] }) => Promise<string> }));
+const holder = vi.hoisted(() => ({ env: null as unknown, me: null as unknown, openFails: false, usdcRead: null as Error | null, send: null as unknown as (a: { instructions: unknown[]; signers: unknown[] }) => Promise<string> }));
 vi.mock("@/lib/engine/addons/launcher/plans", async (o) => ({ ...(await o<typeof import("@/lib/engine/addons/launcher/plans")>()), launchEnv: async () => holder.env }));
 vi.mock("@/lib/tx", async (o) => ({ ...(await o<typeof import("@/lib/tx")>()), sendTx: (a: { instructions: unknown[]; signers: unknown[] }) => holder.send(a) }));
-vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<typeof import("@/lib/engine/addons/views/enable")>()), openTradingFlow: async () => ({ signatures: [], state: { stage: "ready", lpEquity: 1n, lpAuth: null } }) }));
+vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<typeof import("@/lib/engine/addons/views/enable")>()), openTradingFlow: async () => { if (holder.openFails) throw new Error("User rejected the request."); return { signatures: [], state: { stage: "ready", lpEquity: 1n, lpAuth: null } }; } }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: holder.me, signTransaction: async (t: unknown) => t }) }));
 
 const { launcher: L, feedRelay: F } = companions;
@@ -32,7 +32,7 @@ let records = new Map<string, Buffer>(), height = 900, sends: { step: 1 | 2; rec
 const get = (a: PublicKey) => { const d = records.get(a.toBase58()); return d ? { data: d, owner: env.launcher, executable: false, lamports: 1 } : null; };
 const conn = {
   getAccountInfo: async (a: PublicKey) => get(a), getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(get), getProgramAccounts: async () => [], getSlot: async () => 1,
-  getBalance: async () => 1_000_000_000, getTokenAccountBalance: async () => ({ value: { amount: "5000000000" } }),
+  getBalance: async () => 1_000_000_000, getTokenAccountBalance: async () => { if (holder.usdcRead) throw holder.usdcRead; return { value: { amount: "5000000000" } }; },
   getLatestBlockhash: async () => ({ blockhash: PublicKey.default.toBase58(), lastValidBlockHeight: 1000 }), getBlockHeight: async () => height,
 };
 const ctx = { conn, lean: { isTransientError: () => false, explainError: (e: unknown) => String(e), deployment: { programs: {}, quoteMint: env.quoteMint } }, dep: { launcher: { cfg: env.cfgKey, program: env.launcher } } } as never;
@@ -148,5 +148,44 @@ describe("a first step that may still land", () => {
     await launch(h);
     expect(sends.map((s) => s.step)).toEqual([1, 1, 2]);
     expect(sends[1].record).not.toBe(sends[0].record);
+  });
+});
+
+describe("a launch belongs to the wallet that made it", () => {
+  afterEach(() => { holder.me = creator; holder.openFails = false; holder.usdcRead = null; });
+  const as = async (h: H, who: PublicKey | null) => { holder.me = who; h.rerender(); await tick(100); };
+  const shown = (h: H) => { const { unopened, opened, error, note, last: l, pending, status } = h.result.current; return { unopened, opened, error, note, last: l, pending, status }; };
+  const nothing = { unopened: null, opened: null, error: null, note: null, last: null, pending: null, status: null };
+  it("a stopped opening is offered to its own wallet only, also after the other wallet pressed Launch", async () => {
+    holder.openFails = true;
+    const h = await mount();
+    await launch(h);
+    const mine = h.result.current.unopened!;
+    expect(mine.market.toBase58()).toBe(sends[0].market);
+    expect(h.result.current.error).toMatch(/Your market is saved: press Finish opening\.$/);
+    await as(h, null); expect(shown(h)).toEqual(nothing);
+    const other = k();
+    await as(h, other); expect(shown(h)).toEqual(nothing);
+    holder.usdcRead = new Error("could not find account"); // the other wallet has no USDC: its press fails before anything is sent
+    await launch(h);
+    expect(h.result.current.error).toMatch(/USDC/);
+    expect([h.result.current.unopened, h.result.current.opened]).toEqual([null, null]);
+    expect(h.result.current.error).not.toMatch(/press Finish opening/);
+  });
+  it("'Your market is open' is not shown to the next wallet, and is there again for the first one", async () => {
+    const h = await mount();
+    await launch(h);
+    const market = h.result.current.opened;
+    expect(market).toBe(sends[0].market);
+    await as(h, k()); expect(shown(h)).toEqual(nothing);
+    await as(h, creator); expect(h.result.current.opened).toBe(market);
+  });
+  it("a USDC balance that could not be read is not called 0: nothing is sent and the text says the network is the problem", async () => {
+    holder.usdcRead = new Error("429 Too Many Requests");
+    const h = await mount();
+    await launch(h);
+    expect(sends).toEqual([]);
+    expect(h.result.current.error).toBeTruthy();
+    expect(h.result.current.error).not.toMatch(/holds 0|0\.00 USDC/);
   });
 });

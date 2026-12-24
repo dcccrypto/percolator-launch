@@ -43,6 +43,15 @@ const PROOF_POINTS = [
   },
 ];
 
+/** the Lean engine: every line is true for its programs (no seeded insurance, no admin key on a market, three feeds) */
+const LEAN_PROOF_POINTS = [
+  { index: "01", title: "Each market pays for itself", body: "A market pays only from its own money. If its losing side cannot pay, winners there may get only part of their gain." },
+  { index: "02", title: "Rules fixed at launch", body: "Leverage, margins and fees of a market cannot be changed after launch, not even by its creator." },
+  { index: "03", title: "Launch a market yourself", body: "Open your own leveraged market on BTC, SOL or ETH. No listing committee, no gatekeeper." },
+  PROOF_POINTS[3],
+];
+const LEAN_PICK = "Trade any live market, launch your own on BTC, SOL or ETH, or stake in a market's loss buffer.";
+
 const HOW_IT_WORKS = [
   {
     step: "01",
@@ -218,7 +227,7 @@ export default function Home() {
                 label: "Why it's different",
                 content: (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    {PROOF_POINTS.map((p) => (
+                    {(lean ? LEAN_PROOF_POINTS : PROOF_POINTS).map((p) => (
                       <div key={p.index} className="rounded-md border border-[var(--border)] p-4">
                         <div className="mb-3 font-mono text-[11px] text-[var(--text-secondary)]">{p.index}</div>
                         <h3 className="mb-2 text-[13px] font-semibold leading-snug text-[var(--text)]">{p.title}</h3>
@@ -237,7 +246,7 @@ export default function Home() {
                       <div key={s.step} className="border-t border-[var(--border)] pt-4">
                         <div className="mb-2 font-mono text-[11px] text-[var(--accent-text)]">{s.step}</div>
                         <h3 className="mb-1.5 text-[14px] font-semibold text-[var(--text)]">{s.title}</h3>
-                        <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">{s.body}</p>
+                        <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">{lean && s.step === "02" ? LEAN_PICK : s.body}</p>
                       </div>
                     ))}
                   </div>

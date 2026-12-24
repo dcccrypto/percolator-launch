@@ -21,7 +21,7 @@ const KEYS = TABS.map((t) => t[0]);
 
 function EarnTab() {
   const a = useLeanAccount();
-  const ctx = useLeanApp().addons.ctx;
+  const { ctx, loaded, error: addonsError } = useLeanApp().addons;
   const m = useOrderedMarkets();
   const on = !!ctx?.dep.bufferTranche;
   const s = useBufferTranches(on ? ctx : null, a.wallet ?? null);
@@ -30,10 +30,10 @@ function EarnTab() {
   const nameOf = (k: PublicKey | undefined) => { const it = k && m.items?.find((x) => x.address.equals(k)); return it ? m.nameOf(it) : k ? shortKey(k) : "Market"; };
   return (
     <Panel title="Your stakes" testid="lean-portfolio-earn" right={<ButtonLink href="/earn" size="sm" variant="secondary" data-testid="lean-portfolio-earn-link">Open Earn</ButtonLink>}>
-      {on && !s.cards ? <p className="text-[13px] text-[var(--text-secondary)]">{s.error ?? "Loading…"}</p> : rows?.length ? rows.map(({ c, r }) => (
+      {!ctx && (!loaded || addonsError) ? <p data-testid="lean-portfolio-earn-loading" className="text-[13px] text-[var(--text-secondary)]">{addonsError ?? "Loading…"}</p> : on && !s.cards ? <p className="text-[13px] text-[var(--text-secondary)]">{s.error ?? "Loading…"}</p> : rows?.length ? rows.map(({ c, r }) => (
         <div key={r.address.toBase58()} data-testid="lean-portfolio-stake-row" className="flex items-center justify-between gap-3 border-t border-[var(--border)] py-2 text-[13px] first:border-t-0">
           <span className="text-[var(--text)]">{nameOf(c.view?.cfg.market)}</span>
-          <span className="tabular-nums" style={mono}>{c.quote && c.quote.books.seniorShares > 0n ? usd(bt.seniorRedeem(r.receipt.shares + r.receipt.pending, c.quote.books.seniorShares, c.quote.books.L.sv)) : "–"}{r.receipt.pending > 0n ? <span className="text-[var(--warning)]"> · withdrawal waiting</span> : null}</span>
+          <span className="tabular-nums" style={mono}>{c.quote && c.quote.books.seniorShares > 0n ? usd(bt.seniorRedeem(r.receipt.shares /* pending is a part of shares */, c.quote.books.seniorShares, c.quote.books.L.sv)) : "–"}{r.receipt.pending > 0n ? <span className="text-[var(--warning)]"> · withdrawal waiting</span> : null}</span>
         </div>
       )) : unread ? <p data-testid="lean-portfolio-earn-unread" className="text-[13px] text-[var(--text-secondary)]">Your stakes could not be loaded right now. It retries on its own.</p>
         : <p data-testid="lean-portfolio-earn-none" className="text-[13px] text-[var(--text-secondary)]">You have not staked. <Link className="underline" href="/earn">See market buffers</Link>.</p>}

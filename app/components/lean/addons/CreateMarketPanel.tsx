@@ -110,6 +110,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => (token ? setUf : setF)((o) => ({ ...o, [k]: e.target.value }));
   // without a wallet the prices are read once: how old a feed is counts from that read, or an idle page would call every feed stale
   const feedNow = wallet.publicKey ? nowSecs : L.readAt ?? nowSecs;
+  const readAgo = nowSecs - feedNow;
   const defaultSym = useMemo(() => (L.feeds ? freshestFeedSymbol(L.feeds, L.publishTimes, feedNow) : undefined), [L.feeds, L.publishTimes, feedNow]);
   const major = useMemo(() => L.feeds?.find((x) => x.symbol === (feedKey || defaultSym)), [L.feeds, feedKey, defaultSym]);
   const userFeed = useMemo(() => (info ? userLaunchFeed(info) : undefined), [info]);
@@ -173,7 +174,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
           {L.feeds?.map((x) => {
             const h = health(x.symbol), on = !token && x.symbol === feed?.symbol;
             return (
-              <button key={x.symbol} type="button" data-testid={`launcher-feed-${x.symbol}`} data-health={h.health} aria-pressed={on} disabled={h.health === "stale" && !on} title={h.ageSecs === null ? undefined : `Price updated ${formatAge(h.ageSecs)} ago`}
+              <button key={x.symbol} type="button" data-testid={`launcher-feed-${x.symbol}`} data-health={h.health} aria-pressed={on} disabled={h.health === "stale" && !on} title={h.ageSecs === null ? undefined : `Price updated ${formatAge(Math.max(0, nowSecs - L.publishTimes![x.symbol]!))} ago`}
                 onClick={() => { picked.clear(); setFeedKey(x.symbol); }}
                 className={`min-w-[92px] border px-3 py-2 text-left transition-colors disabled:opacity-40 ${on ? "border-[var(--accent)] bg-[var(--accent)]/[0.08]" : "border-[var(--border)] hover:border-[var(--accent)]/40"}`}>
                 <span className="block text-[13px] font-semibold text-[var(--text)]">{x.symbol}</span>
@@ -225,11 +226,11 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
         <section className={box}>
           <h2 className={`${cap} mb-2`}>Pre-flight</h2>
           <Row k="Market">{feed ? `${feed.symbol} perpetual` : "–"}</Row>
-          <Row k="Price now" testid="launcher-price" warn={!priceText} tip="The market starts on its price feed.">{priceText ? `$${priceText}` : "waiting for a price"}</Row>
+          <Row k={readAgo > 90 ? `Price, ${formatAge(readAgo)} ago` : "Price now"} testid="launcher-price" warn={!priceText} tip="The market starts on its price feed.">{priceText ? `$${priceText}` : "waiting for a price"}</Row>
           <Row k="Leverage at launch" tip="The limit starts here and rises towards your setting as liquidity grows.">{launchLev === null ? "–" : `${launchLev}× → ${lev}×`}</Row>
           <Row k="You put in" testid="launcher-cost" tip="Your liquidity. It backs every trade on this market.">{usdText(lpAmount)} USDC</Row>
           <Row k="Network cost" tip="Rent for the new accounts and transaction fees">≈ {LAUNCH_SOL_LAMPORTS / 1e9} SOL</Row>
-          {split && <Row k="Fee split" testid="launcher-split" tip="Split automatically from every trading fee">you {pct(split.creatorBps)} · protocol {pct(split.protocolBps)} · stakers {pct(split.bufferBps)}</Row>}
+          {split && <Row k="Fee split" testid="launcher-split" tip="Split automatically from every trading fee">you {pct(split.creatorBps)} · protocol {pct(split.protocolBps)} · loss buffer {pct(split.bufferBps)}</Row>}
           <Row k="Wallet approvals">{wallet.publicKey && !wallet.signAllTransactions ? "3" : "2"}</Row>
           <details data-testid="launcher-know" className="mt-2 text-[11px] text-[var(--text-muted)]">
             <summary className="cursor-pointer select-none text-[var(--text-secondary)] hover:text-[var(--text)]">Good to know</summary>
@@ -246,7 +247,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
 
         <section className={`${box} flex flex-col justify-center gap-3`}>
           {L.gate !== undefined && L.gate !== null && <p data-testid="launcher-gate" className="text-[12px] text-[var(--text-secondary)]">{L.gate.permitData && !L.gate.permitData.revoked ? "This wallet may launch markets." : "Launching needs a permit for now."}</p>}
-          {L.busy && L.stage && !L.waiting ? <LaunchSteps stage={L.stage} note={!wallet.signAllTransactions ? "Approve each step in your wallet." : L.stage === "create" ? "Approve in your wallet (1 of 2)." : L.stage === "price" ? "Approve in your wallet (2 of 2)." : null} /> : L.busy && !L.waiting ? <p data-testid="launcher-progress" className="text-[12px] text-[var(--text-secondary)]">{L.status ?? "Working…"}</p> : null}
+          {L.busy && L.stage && !L.waiting ? <LaunchSteps stage={L.stage} note={!wallet.signAllTransactions ? "Approve each step in your wallet." : L.stage === "create" ? "Approve in your wallet (1 of 2)." : L.stage === "price" ? "Approve in your wallet (2 of 2)." : null} /> : L.busy && !L.waiting ? <p data-testid="launcher-progress" role="status" aria-live="polite" className="text-[12px] text-[var(--text-secondary)]">{L.status ?? "Working…"}</p> : null}
           {L.waiting && (
             <div className="flex flex-wrap items-center gap-2">
               <span data-testid="launcher-waiting" className="text-[12px]">Waiting for a fresh price… retrying in {Math.max(0, Math.ceil(L.waiting.nextAt / 1000) - nowSecs)} s</span>
@@ -260,7 +261,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
           {/* an unfinished launch comes first: a second market is not what the next press should make */}
           {L.pending && <Button data-testid="launcher-resume" size="lg" fullWidth variant="primary" disabled={L.busy} onClick={() => void L.resume(open)}>Finish launch</Button>}
           <Button data-testid="launcher-submit" size={L.pending ? "sm" : "lg"} fullWidth variant={L.pending ? "secondary" : "primary"} className={wallet.publicKey ? "" : "hidden!"} disabled={!ready} loading={L.busy} onClick={() => void L.launch(inputs as LaunchInputs, open)}>{L.pending ? "Launch a different market instead" : "Launch market"}</Button>
-          {!L.busy && L.error && <p data-testid="launcher-error" role="alert" className="text-[12px] text-[var(--short)]">{L.error}{L.pending && !L.unsettled ? ` The market exists but has no price yet: press Finish launch.` : L.unopened ? " Your market is saved: press Finish opening." : ""}</p>}
+          {!L.busy && L.error && <p data-testid="launcher-error" role="alert" className="text-[12px] text-[var(--short)]">{L.error}{L.pending && !L.unsettled ? ` The market exists but has no price yet: press Finish launch.` : ""}</p>}
           {!L.busy && L.unsettled && <p data-testid="launcher-unsettled" role="alert" className="text-[12px] text-[var(--warning)]">It is not known yet whether your last launch reached the network. Press Finish launch, or wait a minute.</p>}
           {!L.busy && L.note && <p data-testid="launcher-note" role="status" className="text-[12px] text-[var(--text-secondary)]">{L.note}</p>}
         </section>

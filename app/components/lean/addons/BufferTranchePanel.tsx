@@ -52,6 +52,7 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; draf
       </>}>
       <div className="border-t border-[var(--border)] p-4">
       <p className="mb-1 text-[12px]">Losses use the creator's share first, then yours. You can lose money.</p>
+      <p data-testid={`bt-wait-${a}`} className="mb-2 text-[12px] text-[var(--text-secondary)]">To withdraw: request, wait about {slotsToText(v.cfg.exitDelay)}, then finish within {slotsToText(v.cfg.exitWindow)}. Losses still count while you wait.</p>
       <details className="mb-3">
         <summary className="cursor-pointer text-[13px] font-semibold">Terms of this buffer</summary>
         <ul data-testid={`bt-disclosure-${a}`} tabIndex={0} aria-label="Terms of this buffer" className="mt-2 max-h-56 list-disc overflow-y-auto rounded-sm border border-[var(--border)] py-2 pl-7 pr-3 text-[12px]">
@@ -89,10 +90,10 @@ const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connect
   const value = q.books.seniorShares > 0n ? bt.seniorRedeem(r.shares, q.books.seniorShares, q.books.L.sv) : null;
   const waiting = r.pending > 0n;
   const left = waiting ? r.unlock - v.now : 0n;
-  const ready = waiting && left <= 0n && v.now <= r.unlock + v.cfg.exitWindow;
+  const ready = waiting && left <= 0n && v.now <= r.unlock + v.cfg.exitWindow, missed = waiting && left <= 0n && !ready;
   return (
-    <li data-testid={`bt-receipt-${k}`} data-state={waiting ? (ready ? "ready" : "waiting") : "idle"} className="flex flex-wrap items-center gap-2">
-      <span>{`${r.shares} shares (about ${value === null ? "–" : bt.fmtUnits(value, v.decimals)} USDC)`}{waiting ? `; ${r.pending} set aside for withdrawal${ready ? ", ready to complete" : `, ready in about ${slotsToText(left > 0n ? left : 0n)}`}` : ""}</span>
+    <li data-testid={`bt-receipt-${k}`} data-state={waiting ? (ready ? "ready" : missed ? "missed" : "waiting") : "idle"} className="flex flex-wrap items-center gap-2">
+      <span>{`${r.shares} shares (about ${value === null ? "–" : bt.fmtUnits(value, v.decimals)} USDC)`}{waiting ? `; ${r.pending} set aside for withdrawal${ready ? ", ready to complete" : missed ? ", but its time to finish has passed: cancel it and request again" : `, ready in about ${slotsToText(left > 0n ? left : 0n)}`}` : ""}</span>
       <button data-testid={`bt-exit-${k}`} className={btn} disabled={!connected || busy || waiting || !want || want <= 0n || want > r.shares} onClick={() => want && void s.requestExit(card, row, want)}>Request withdrawal</button>
       <button data-testid={`bt-cancel-${k}`} className={btn} disabled={!connected || busy || !waiting} onClick={() => void s.cancelExit(card, row)}>Cancel</button>
       <button data-testid={`bt-complete-${k}`} className={btn} disabled={!connected || busy || !ready} onClick={() => void s.completeExit(card, row)}>Complete withdrawal</button>

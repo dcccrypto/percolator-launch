@@ -145,6 +145,16 @@ describe("receipts and withdrawals", () => {
     render(<BufferTrancheList data={data([c])} connected />);
     expect(screen.getByTestId(`bt-complete-${late.address.toBase58()}`)).toBeDisabled();
     expect(screen.getByTestId(`bt-cancel-${late.address.toBase58()}`)).toBeEnabled();
+    expect(screen.getByTestId(`bt-receipt-${late.address.toBase58()}`).textContent).toMatch(/its time to finish has passed: cancel it and request again/);
+    expect(screen.getByTestId(`bt-receipt-${late.address.toBase58()}`).textContent).not.toMatch(/ready in about/);
+  });
+  it("the wait and the window of a withdrawal are said in the open, before the deposit button", () => {
+    const c = card(books(), { view: { cfg: { minDeposit: 1n, exitDelay: 600n, exitWindow: 150n }, decimals: 6, imReceipt: {}, now: 100n } as never }), a = c.address.toBase58();
+    render(<BufferTrancheList data={data([c])} connected />);
+    const line = screen.getByTestId(`bt-wait-${a}`);
+    expect(line.textContent).toMatch(/wait about 4 min, then finish within 60 s\. Losses still count while you wait/);
+    expect([...document.querySelectorAll("details")].filter((d) => d.contains(line) && d.contains(screen.getByTestId(`bt-disclosure-${a}`)) === false)).toEqual([]);
+    expect(line.compareDocumentPosition(screen.getByTestId(`bt-deposit-${a}`)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
   it("a typed amount survives a failed re-read of its buffer (the card leaves the list as unread and comes back)", () => {
     const c = card(books()), a = c.address.toBase58();

@@ -100,7 +100,11 @@ export interface Unopened { market: PublicKey; record: PublicKey; open: OpenChoi
 /** rent of the six new accounts and the fees of three transactions: 0.009 SOL measured, with room for a busy network */
 export const LAUNCH_SOL_LAMPORTS = 15_000_000;
 const walletUsdc = (d: OpenDeps): Promise<bigint> =>
-  d.ctx.conn.getTokenAccountBalance(getAssociatedTokenAddressSync(d.ctx.lean.deployment.quoteMint, d.wallet.publicKey), "confirmed").then((b) => BigInt(b.value.amount), () => 0n);
+  d.ctx.conn.getTokenAccountBalance(getAssociatedTokenAddressSync(d.ctx.lean.deployment.quoteMint, d.wallet.publicKey), "confirmed").then((b) => BigInt(b.value.amount), (e) => {
+    // only a missing account is zero; a read that failed is not
+    if (/could not find account|account \w+ not found/i.test(e instanceof Error ? e.message : String(e))) return 0n;
+    throw e;
+  });
 
 export interface LaunchOpenOptions {
   resume?: LaunchSession; store?: LaunchStore; read?: Read; onStage?: OnStage;

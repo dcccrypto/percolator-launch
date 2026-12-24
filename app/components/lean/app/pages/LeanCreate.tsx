@@ -18,7 +18,8 @@ export default function LeanCreate() {
   const faucet = useLeanAppFaucet();
   const review = reviewFor("launcher");
   const { ctx, caps } = app.addons;
-  const unfinished: UnfinishedMarket[] = m.ordered.flatMap((it) => (it.record && it.trading && it.trading.stage !== "ready" && marketGroup(it) !== "ended" && isCreator(it, wallet) ? [{ market: it.address, record: it.record, name: m.nameOf(it) }] : []));
+  // only a market that was never opened: one whose creator took the liquidity out is on My markets
+  const unfinished: UnfinishedMarket[] = m.ordered.flatMap((it) => (it.record && it.trading && it.trading.stage === "no-risk" && marketGroup(it) !== "ended" && isCreator(it, wallet) ? [{ market: it.address, record: it.record, name: m.nameOf(it) }] : []));
   return (
     <PageShell testid="lean-create-page" eyebrow="LAUNCH" title={<><span className="font-normal">Launch a </span>Market</>} subtitle="Pick a token, set the dials, launch. Open for trading in about a minute.">
       <DeploymentGate error={app.error} ready={!!app.adapter && app.addons.loaded}>

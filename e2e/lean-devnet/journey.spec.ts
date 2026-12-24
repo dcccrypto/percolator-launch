@@ -138,8 +138,10 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
   await step(page, "connect fresh wallet", async () => {
     await go(TOKEN ? "/portfolio" : `/trade/${tradeMarket}`);
     await page.getByTestId(TOKEN ? "lean-portfolio-page" : "lean-trade-page").waitFor({ timeout: 120_000 });
-    await page.getByTestId("wallet-connect").first().click();
-    await page.getByRole("button", { name: /Journey Wallet/ }).first().click();
+    // the page paints before its script runs: a press that came too early opens nothing, so press again as a user would
+    const entry = page.getByRole("button", { name: /Journey Wallet/ }).first();
+    for (let i = 0; i < 10 && !(await entry.isVisible().catch(() => false)); i++) { await page.getByTestId("wallet-connect").first().click({ timeout: 10_000 }); await entry.waitFor({ timeout: 3_000 }).catch(() => {}); }
+    await entry.click({ timeout: 10_000 });
     await page.getByTestId("lean-wallet-balance").waitFor({ timeout: 60_000 });
     return `connected ${me.slice(0, 6)}…; SOL on chain ${await solBalance()}`;
   });

@@ -43,6 +43,8 @@ export interface LauncherData {
   refresh: () => Promise<void>;
   error: string | null;
 }
+const SAVED = " Your market is saved: press Finish opening.";
+
 export interface LauncherActions {
   busy: boolean;
   status: string | null;
@@ -117,6 +119,12 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const [stage, setStage] = useState<OpenStage | null>(null);
   const [unopened, setUnopened] = useState<Unopened | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
+  // whose launch the lines below are about: another wallet never sees them, and never gets a button to continue them
+  const [who, setWho] = useState<string | null>(null), whoNow = useRef<string | null>(null);
+  const claim = useCallback((k: string | null) => {
+    if (whoNow.current !== k) { setUnopened(null); setOpened(null); setLast(null); setError(null); setNote(null); setStatus(null); }
+    whoNow.current = k; setWho(k);
+  }, []);
   const inflight = useRef(false);
   const cancelled = useRef(false);
   const wake = useRef<(() => void) | null>(null);
@@ -124,6 +132,8 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   void owner;
   // leaving the page stops a pending retry: it must not open a wallet prompt on a page the user has left
   useEffect(() => () => { cancelled.current = true; wake.current?.(); }, []);
+  // another wallet: a waiting retry of the earlier one stops (its next step would ask the wrong wallet to sign)
+  useEffect(() => { if (who && who !== me58) { cancelled.current = true; wake.current?.(); } }, [who, me58]);
   // an unfinished launch from before a reload (stored by launchMarketFlow): offer to finish it
   const cfgKey = ctx?.dep.launcher?.cfg;
   useEffect(() => {
@@ -143,8 +153,8 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     if (!ctx?.dep.launcher || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return null; }
     // one intended launch, one market: no new keys while an earlier send may still land
     const open = resume ? undefined : loadLaunches(store, ctx.dep.launcher.cfg, wallet.publicKey).find((s) => s.unsettled);
-    if (open) { setPending(open); setError(UNSETTLED_LINE); return null; }
-    inflight.current = true; cancelled.current = false; setBusy(true); setError(null); setNote(null); setOpened(null);
+    if (open) { claim(me58); setPending(open); setError(UNSETTLED_LINE); return null; }
+    inflight.current = true; cancelled.current = false; claim(me58); setBusy(true); setError(null); setNote(null); setOpened(null);
     const session = resume, me = wallet.publicKey, launcherCfg = ctx.dep.launcher.cfg;
     // launches left over from earlier are not this one
     const older = new Set(resume ? [] : loadLaunches(store, launcherCfg, me).map((l) => l.record.publicKey.toBase58()));
@@ -171,7 +181,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
       return r;
     } catch (e) {
       const at = (e as { unopened?: Unopened }).unopened;
-      if (at) { setPending(null); setUnopened(at); setError(e instanceof EngineRefusal ? e.message : friendlyRpcError(e)); setStatus(null); return null; }
+      if (at) { setPending(null); setUnopened(at); setError(`${e instanceof EngineRefusal ? e.message : friendlyRpcError(e)}${SAVED}`); setStatus(null); return null; }
       const s = (e as { session?: LaunchSession }).session ?? session ?? null;
       // a copy: the session is changed in place, and the page must see it
       setPending(s && (s.done.some(Boolean) || s.unsettled) ? { ...s } : null);
@@ -180,23 +190,23 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
       if (code !== null) setStatus(null);
       return null;
     } finally { inflight.current = false; setBusy(false); setStage(null); await refresh().catch(() => {}); }
-  }, [ctx, wallet, refresh, store]);
+  }, [ctx, wallet, me58, claim, refresh, store]);
 
   const again = useCallback(() => { if (!inflight.current) { setOpened(null); setLast(null); setStatus(null); setError(null); setNote(null); } }, []);
 
   const finishOpening = useCallback(async (a: Unopened): Promise<boolean> => {
     if (inflight.current) return false;
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return false; }
-    inflight.current = true; setBusy(true); setError(null); setNote(null); setOpened(null); setStage("liquidity");
+    inflight.current = true; claim(me58); setBusy(true); setError(null); setNote(null); setOpened(null); setStage("liquidity");
     try {
       await openTradingFlow({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus }, { ...a.open, market: a.market, record: a.record, creator: wallet.publicKey });
       setUnopened(null); setOpened(a.market.toBase58()); setStatus("Your market is open.");
       return true;
     } catch (e) {
-      setUnopened(a); setError(e instanceof EngineRefusal ? e.message : friendlyRpcError(e)); setStatus(null);
+      setUnopened(a); setError(`${e instanceof EngineRefusal ? e.message : friendlyRpcError(e)}${SAVED}`); setStatus(null);
       return false;
     } finally { inflight.current = false; setBusy(false); setStage(null); await refresh().catch(() => {}); }
-  }, [ctx, wallet, refresh]);
+  }, [ctx, wallet, me58, claim, refresh]);
 
   // a sent but unconfirmed step 1: ask the chain until it shows the market, or that the transaction can no longer land
   const open = pending?.unsettled && wallet.publicKey && pending.creator.equals(wallet.publicKey) ? pending : null;
@@ -210,26 +220,27 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
         const at = await settleLaunch(ctx!.conn, probe, l.program);
         if (!alive) return;
         if (at === "gone") {
-          clearLaunch(store, l.cfg, probe); setPending(null); setError(null); setNote("The earlier launch did not go through and no market was created. You can launch again.");
+          clearLaunch(store, l.cfg, probe); claim(probe.creator.toBase58()); setPending(null); setError(null); setNote("The earlier launch did not go through and no market was created. You can launch again.");
           return;
         }
         saveLaunch(store, l.cfg, probe);
-        if (at === "landed") { setPending(probe); setError(null); setNote("Your market was created. Press Finish launch to set up the rest."); return; }
+        if (at === "landed") { claim(probe.creator.toBase58()); setPending(probe); setError(null); setNote("Your market was created. Press Finish launch to set up the rest."); return; }
         open.unsettled = probe.unsettled;
       } catch { /* the chain could not be read: still unknown */ }
       if (alive) timer = setTimeout(() => void look(), SETTLE_POLL_MS);
     };
     void look();
     return () => { alive = false; clearTimeout(timer); };
-  }, [open, busy, ctx, store]);
+  }, [open, busy, ctx, store, claim]);
 
+  const own = who === null || who === me58, mine = pending && wallet.publicKey && pending.creator.equals(wallet.publicKey) ? pending : null;
   return {
-    markets: markets.data?.rows, marketsUnchecked: !!markets.data?.unchecked, unsettled: !!open, note, feeds: feeds.data, cfg: cfg.data, gate: env.data ? env.data.gate : undefined, marks, publishTimes, readAt: all.data?.at, watchFeed, refresh,
+    markets: markets.data?.rows, marketsUnchecked: !!markets.data?.unchecked, unsettled: !!open, note: own ? note : null, feeds: feeds.data, cfg: cfg.data, gate: env.data ? env.data.gate : undefined, marks, publishTimes, readAt: all.data?.at, watchFeed, refresh,
     // a failed read (usually the free RPC's rate limit) is retried by SWR on its own: say so in plain words, not the raw RPC error
-    error: error ?? ((markets.error ?? feeds.error ?? cfg.error) ? `${friendlyRpcError(markets.error ?? feeds.error ?? cfg.error)} It retries on its own.` : null),
-    busy, status, pending, last, waiting, cancelWait,
+    error: (own ? error : null) ?? ((markets.error ?? feeds.error ?? cfg.error) ? `${friendlyRpcError(markets.error ?? feeds.error ?? cfg.error)} It retries on its own.` : null),
+    busy, status: own ? status : null, pending: mine, last: own ? last : null, waiting: own ? waiting : null, cancelWait,
     launch: (inputs, o) => run(inputs, o),
-    resume: (o) => (pending ? run(pending.inputs, o, pending) : Promise.resolve(null)),
-    stage, unopened, finishOpening, opened, again,
+    resume: (o) => (mine ? run(mine.inputs, o, mine) : Promise.resolve(null)),
+    stage: own ? stage : null, unopened: own ? unopened : null, finishOpening, opened: own ? opened : null, again,
   };
 }

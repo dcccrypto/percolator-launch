@@ -27,7 +27,11 @@ export const RISK_SECTIONS: { title: string; items: string[] }[] = [
     "Losses during the delay still count against you.",
   ] },
   { title: "Position NFTs", items: [
-    "Whoever holds the NFT controls the position and its money. Send it, and the position goes with it.",
+    "Whoever holds the NFT controls the position and its money. It is frozen in your wallet: a wallet cannot send it, and this app has no way to sell it yet.",
+  ] },
+  { title: "Who can change things", items: [
+    "The programs can still be upgraded. The project holds the upgrade keys, so it could change the rules or move the money inside them.",
+    "The protocol can halt a market's price. New positions then stop.",
   ] },
   { title: "This site", items: [
     "The site, its price charts and its network connection can be slow, wrong or down. What counts is what the programs hold on chain.",
