@@ -6,6 +6,7 @@
  */
 import { useEffect, useState, type FC, type ReactNode } from "react";
 import Link from "next/link";
+import { formatMarkPrice } from "@/lib/format";
 import { formatUnits } from "@/lib/engine/units";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
@@ -63,11 +64,11 @@ export const StatGrid: FC<{ children: ReactNode; cols?: 2 | 3 | 4 | 5 | 6 }> = (
 );
 
 /** one line under an action: what is happening now, what landed, or a plain-words refusal */
-export const ActionStatus: FC<{ status: string | null; error: string | null; testid?: string }> = ({ status, error, testid = "lean-action-status" }) =>
+export const ActionStatus: FC<{ status: string | null; error: string | null; /** the transaction behind `status` */ tx?: string | null; testid?: string }> = ({ status, error, tx, testid = "lean-action-status" }) =>
   error || status ? (
     <div data-testid={testid} data-kind={error ? "error" : "ok"} role="status" className="rounded-sm border px-3 py-2 text-[12px]"
       style={{ borderColor: error ? "color-mix(in srgb, var(--short) 40%, transparent)" : "var(--border)", color: error ? "var(--short)" : "var(--text-secondary)" }}>
-      {error ?? status}
+      {error ?? status}{!error && tx ? <> · <a className="underline" href={explorerTx(tx)} target="_blank" rel="noreferrer">View</a></> : null}
     </div>
   ) : null;
 
@@ -107,7 +108,8 @@ export function usd(v: bigint | null | undefined, dp = 2, dec = 6): string {
   return `${neg ? "-" : ""}$${grouped}${frac ? `.${frac}` : ""}`;
 }
 /** a price in quote atoms per base unit (6 dp) */
-export const price = (v: bigint | null | undefined, dp = 2): string => (v == null ? "–" : usd(v, dp));
+/** a market price: as many digits as it takes to tell two of them apart (a token can cost $0.000004) */
+export const price = (v: bigint | null | undefined): string => formatMarkPrice(v == null ? null : Number(v) / 1e6, "–");
 /** base-asset quantity in POS_SCALE (6 dp) */
 export const qty = (v: bigint | null | undefined, dp = 4): string => (v == null ? "–" : formatUnits(v < 0n ? -v : v, 6, dp));
 export const shortKey = (k: string | { toBase58(): string }, n = 4): string => { const s = typeof k === "string" ? k : k.toBase58(); return `${s.slice(0, n)}…${s.slice(-n)}`; };

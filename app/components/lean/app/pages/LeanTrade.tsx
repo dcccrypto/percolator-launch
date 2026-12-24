@@ -143,7 +143,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
       </div>
 
       <dl className="mt-1 space-y-1 text-[11px] text-[var(--text-secondary)]">
-        {gate.quote && <div data-testid="lean-quote" className="flex justify-between" title={`The order is refused if it would fill ${buys ? "above" : "below"} the limit`}><dt>Est. fill <span className="text-[var(--text-dim)]">/ limit</span></dt><dd className="tabular-nums text-[var(--text)]" style={mono}>{price(gate.quote.px, 4)} <span className="text-[var(--text-dim)]">/ {price(gate.quote.limitPx, 4)}</span></dd></div>}
+        {gate.quote && <div data-testid="lean-quote" className="flex justify-between" title={`The order is refused if it would fill ${buys ? "above" : "below"} the limit`}><dt>Est. fill <span className="text-[var(--text-dim)]">/ limit</span></dt><dd className="tabular-nums text-[var(--text)]" style={mono}>{price(gate.quote.px)} <span className="text-[var(--text-dim)]">/ {price(gate.quote.limitPx)}</span></dd></div>}
         {feeBps !== undefined && spreadBps !== undefined && <div data-testid="lean-cost-line" className="flex justify-between" title="The spread pays whoever backs the market; the fee goes to the market's fee account."><dt>Fee / spread</dt><dd className="tabular-nums" style={mono}>{(Number(feeBps) / 100).toFixed(2)}% / {(Number(spreadBps) / 100).toFixed(2)}%</dd></div>}
       </dl>
 
@@ -163,7 +163,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
           Close {it.position.side} ({usd(it.position.notional)})
         </Button>
       )}
-      {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} error={m.actionError} testid="lean-trade-status" /></div>}
+      {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} tx={m.statusTx} error={m.actionError} testid="lean-trade-status" /></div>}
     </section>
   );
 };
@@ -221,7 +221,7 @@ const Dock: FC<{ it: MarketItem; m: Markets; names: ReturnType<typeof useMarketN
     setTab(next); document.getElementById(`lean-tab-${next}`)?.focus();
   };
   const body: Record<Tab, ReactNode> = {
-    positions: <PositionsTable />,
+    positions: <PositionsTable quiet />,
     trades: <HistoryTable market={key} title="Recent trades" testid="lean-market-trades" limit={12} />,
     mine: wallet ? <HistoryTable trader={wallet} title="Your trades" testid="lean-history" limit={25} names={names} /> : null,
     liquidations: <LiquidationsTable market={key} names={names} />,

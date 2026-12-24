@@ -102,7 +102,7 @@ describe("withdrawPress through the real sendTx and Connection: one press, one p
     try { expect(await press()).toEqual({ kind: "refused", code: null, text: "Nothing was sent. Try again in a moment. (ref TEST-NOANSWER)" }); } finally { Connection.prototype.simulateTransaction = conn0; void real; }
   });
   it("P3: SOL below the priced fee: neutral at both steps, before any prompt, never a SOL sentence (council r5 H1)", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + 60_000); S.prio = [1_000_000, 1_000_000]; S.lamports = 1_000_000;
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + 60_000); S.prio = [1_000_000, 1_000_000]; S.lamports = 50_000; /* the fee: 51,300 units at 1,000,000 */
     try { const r = await press(); expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(text(r)).toMatch(NEUTRAL("SEND-PRE")); expect(text(r)).not.toMatch(/enough SOL/i); expect(S.prompts).toBe(0); expect(S.sends).toBe(0); } finally { vi.useRealTimers(); }
   });
   it("P8: the node says 'rent' at the send's check while the wallet holds 1 SOL: its words name nothing, only the press's own measured balance does", async () => {

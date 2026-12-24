@@ -225,7 +225,7 @@ export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typ
 
 /** below sm each position row becomes a small card: label above value, health and liquidation price on their own lines (the table needs 760 px) */
 const mobCell = "max-sm:block max-sm:p-0! max-sm:text-left! max-sm:before:mb-0.5 max-sm:before:block max-sm:before:text-[10px] max-sm:before:uppercase max-sm:before:tracking-wide max-sm:before:text-[var(--text-dim)] max-sm:before:content-[attr(data-label)]";
-export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, testid = "lean-positions" }) => {
+export const PositionsTable: FC<{ only?: string; /** the ticket beside it says what happened */ quiet?: boolean; testid?: string }> = ({ only, quiet, testid = "lean-positions" }) => {
   const { rows, markets, account } = usePositions();
   const shown = rows?.filter((r) => !only || r.key === only);
   const busy = markets.busy !== null || account.actions.busy !== null;
@@ -268,7 +268,7 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
         </div>
         </>
       )}
-      <div className="px-4 pb-3"><ActionStatus status={markets.status} error={markets.actionError} testid="lean-trade-status" /></div>
+      {!quiet && <div className="px-4 pb-3"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /></div>}
     </Panel>
   );
 };

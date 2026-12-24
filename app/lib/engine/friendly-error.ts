@@ -20,8 +20,12 @@ const SHORT_TOKEN = /token refused: custom 1 \(1\)/;
 /** Core's margin and free-funds refusals (107 / 108), as the trade and withdraw flows word them */
 const NO_MARGIN = /not enough (?:margin|free funds) on one side of this trade/, NO_FREE = /^withdraw: .*\(108\)/;
 const sol = (s: string, up = false): string => { const n = Number(s) * 1e4; return ((up ? Math.ceil(n) : Math.floor(n)) / 1e4).toFixed(4); };
+/** what wallets say when the person closes or refuses their window */
+const DECLINED = /^\s*(?:user rejected the request|user denied|user exited the modal before submitting|transaction (?:cancell?ed|was rejected)|rejected by user)/i;
+
 export function friendlyRpcError(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
+  if (DECLINED.test(m)) return "You declined in your wallet.";
   if (NO_CLUSTER_ANSWER.test(m)) return "The network is busy.";
   const s = SHORT_SOL.exec(m);
   if (s) return `Not enough SOL for the network fee: you have ${sol(s[1])}, this needs about ${sol(s[2], true)}.${isDevnetCluster() ? " Get free test SOL on the Faucet page." : ""}`;
