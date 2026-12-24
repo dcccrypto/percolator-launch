@@ -1,7 +1,7 @@
 /** Server side of the shared page file (snapshot-build.ts): the two things its transport does so that a free RPC can answer a whole page. Reads only: a build sends nothing. */
 
 /** waits before a read refused with HTTP 429 is asked again */
-export const READ_RETRY_MS = [400, 1_200];
+export const READ_RETRY_MS = [400, 1_200, 2_500];
 
 /** A free RPC refuses reads for a moment: ask that read again, instead of losing it. No wait ends after `deadline` (ms, Date.now()). */
 export function retryRefusedReads(inner: typeof fetch, deadline: number): typeof fetch {
