@@ -27,9 +27,12 @@ import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/ma
 import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { indexerUrl } from "@/components/lean/HistoryPanel";
-import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
+import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, usePositions, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
+import { AfterOrderLines } from "../trade/AfterOrderLines";
+import { PositionStrip } from "../trade/PositionStrip";
+import { ChartEntry } from "@/components/trade/chart-entry";
 import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
 
 type Markets = ReturnType<typeof useOrderedMarkets>;
@@ -147,6 +150,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
       <dl className="mt-1 space-y-1 text-[11px] text-[var(--text-secondary)]">
         {gate.quote && <div data-testid="lean-quote" className="flex justify-between" title={`The order is refused if it would fill ${buys ? "above" : "below"} the limit`}><dt>Est. fill <span className="text-[var(--text-dim)]">/ limit</span></dt><dd className="tabular-nums text-[var(--text)]" style={mono}>{price(gate.quote.px, 4)} <span className="text-[var(--text-dim)]">/ {price(gate.quote.limitPx, 4)}</span></dd></div>}
         {feeBps !== undefined && spreadBps !== undefined && <div data-testid="lean-cost-line" className="flex justify-between" title="The spread pays whoever backs the market; the fee goes to the market's fee account."><dt>Fee / spread</dt><dd className="tabular-nums" style={mono}>{(Number(feeBps) / 100).toFixed(2)}% / {(Number(spreadBps) / 100).toFixed(2)}%</dd></div>}
+        <AfterOrderLines it={it} account={a.account} buys={buys} qty={q} px={gate.quote?.px} />
       </dl>
 
       {noFree ? <p data-testid="lean-ticket-no-free" className="mt-3 text-[12px] text-[var(--warning)]">Your collateral is in use by other positions. Close one or deposit more.</p> : null}
@@ -230,7 +234,7 @@ const Dock: FC<{ it: MarketItem; m: Markets; names: ReturnType<typeof useMarketN
     info: <MarketInfo it={it} m={m} />,
   };
   return (
-    <section data-testid="lean-dock" className="min-h-[220px] border border-[var(--border)] bg-[var(--panel-bg)]">
+    <section id="lean-dock" data-testid="lean-dock" className="min-h-[220px] border border-[var(--border)] bg-[var(--panel-bg)]">
       <div className="flex items-center border-b border-[var(--border)]">
         <div role="tablist" aria-label="Market activity" onKeyDown={move} className="flex min-w-0 items-center overflow-x-auto">
         {tabs.map(([k, label]) => (
@@ -251,7 +255,7 @@ const Dock: FC<{ it: MarketItem; m: Markets; names: ReturnType<typeof useMarketN
 };
 
 /** phone: Long / Short always in reach over the bottom nav; gone while the ticket itself is on screen */
-const OrderBar: FC<{ onPick: (buys: boolean) => void }> = ({ onPick }) => {
+const OrderBar: FC<{ onPick: (buys: boolean) => void; market: string }> = ({ onPick, market }) => {
   const [show, setShow] = useState(false);
   useEffect(() => {
     const el = document.getElementById("order");
@@ -263,9 +267,12 @@ const OrderBar: FC<{ onPick: (buys: boolean) => void }> = ({ onPick }) => {
   if (!show) return null;
   const go = (b: boolean) => { onPick(b); document.getElementById("order")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
   return (
-    <div data-testid="lean-order-bar" className="fixed inset-x-0 bottom-[calc(57px+env(safe-area-inset-bottom))] z-40 flex gap-2 border-t border-[var(--border)] bg-[var(--bg)] p-2 md:bottom-0 lg:hidden">
+    <div data-testid="lean-order-bar" className="fixed inset-x-0 bottom-[calc(57px+env(safe-area-inset-bottom))] z-40 border-t border-[var(--border)] bg-[var(--bg)] p-2 md:bottom-0 lg:hidden">
+      <div className="mb-2 empty:hidden"><PositionStrip market={market} /></div>
+      <div className="flex gap-2">
       <button type="button" onClick={() => go(true)} className="min-h-11 flex-1 text-[13px] font-bold uppercase tracking-[0.1em]" style={{ background: "var(--long)", color: "#04130d" }}>Long</button>
       <button type="button" onClick={() => go(false)} className="min-h-11 flex-1 text-[13px] font-bold uppercase tracking-[0.1em]" style={{ background: "var(--short)", color: "#fff" }}>Short</button>
+      </div>
     </div>
   );
 };
@@ -292,6 +299,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
     if (valid) return m.items.find((x) => x.address.toBase58() === valid) ?? null;
     return m.ordered.find((x) => marketGroup(x) === "live" && !isMarketStale(x) && !openBlockLine(x)) ?? m.ordered.find((x) => marketGroup(x) === "live") ?? m.ordered[0] ?? null;
   }, [m.items, m.ordered, valid]);
+  const entry = usePositions().rows?.find((r) => r.key === it?.address.toBase58())?.entry ?? null;
   const looking = useLookFor(valid && it === null ? valid : null, m.refresh);
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
   const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? valid));
@@ -324,7 +332,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                 <MarketWarnings it={it} />
               </div>
               <div className="flex flex-col gap-2 px-2 pt-2 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[clamp(480px,64dvh,860px)_auto] lg:gap-3 lg:px-6">
-                <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:h-full"><LeanChart it={it} /></div>
+                <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:h-full"><ChartEntry.Provider value={entry === null ? null : Number(entry) / 1e6}><LeanChart it={it} /></ChartEntry.Provider></div>
                 {/* the order ticket follows the chart on a phone; from lg it is the right-hand column over both rows */}
                 <div id="order" data-testid="lean-trade-side" className="flex min-w-0 scroll-mt-28 flex-col gap-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:gap-3">
                   <Ticket it={it} m={m} buys={buys} setBuys={setBuys} />
@@ -333,7 +341,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                 <div className="min-w-0 lg:col-start-1 lg:row-start-2"><Dock it={it} m={m} names={names} wallet={w.publicKey?.toBase58() ?? null} /></div>
               </div>
               <div className="px-4 lg:px-6"><BetaFootnote /></div>
-              <OrderBar onPick={setBuys} />
+              <OrderBar onPick={setBuys} market={it.address.toBase58()} />
             </>
           )}
       </DeploymentGate>
