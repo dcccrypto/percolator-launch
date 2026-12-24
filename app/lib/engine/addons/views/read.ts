@@ -43,6 +43,8 @@ export interface MarketItem {
   trading?: TradingState;
   /** listed in the deployment's base manifest (has a symbol) with no risk controller of ours: the core ticket trades it, there is no setup to wait for */
   baseListed?: boolean;
+  /** listed in the deployment's own manifest (BTC, SOL, ETH): shown first and marked, so a market anybody launched on the same asset is not taken for it */
+  official?: boolean;
   /** the Core market's margins and fee (the setup's dials scale with them) */
   margins?: MarketMargins;
   /** the Core market account as the health function reads it (margins, K, open interest, pool); absent when the read failed */
@@ -70,11 +72,11 @@ export interface MarketItem {
 }
 export const USER_PRICE_SOURCE = "this token's own PushFeed feed (at least 2 of 3 independent price pushers, reading on-chain pools and Jupiter)";
 
-/** a market's display name: the asset ticker as a perp ("BTC-PERP"), with a short address when several markets follow the same asset; the raw label otherwise */
-export function marketName(it: Pick<MarketItem, "address" | "label" | "asset">, all?: readonly Pick<MarketItem, "asset">[]): string {
+/** a market's display name: the asset ticker as a perp ("BTC-PERP"), with a short address when several markets follow the same asset and this is not the official one; the raw label otherwise */
+export function marketName(it: Pick<MarketItem, "address" | "label" | "asset" | "official">, all?: readonly Pick<MarketItem, "asset">[]): string {
   if (!it.asset) return it.label;
   const k = it.address.toBase58();
-  const dup = all ? all.filter((x) => x.asset === it.asset).length > 1 : true;
+  const dup = it.official ? false : all ? all.filter((x) => x.asset === it.asset).length > 1 : true;
   return dup ? `${it.asset}-PERP · ${k.slice(0, 4)}` : `${it.asset}-PERP`;
 }
 
@@ -211,7 +213,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       address, label: sym ?? name ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted: relayCfgHalted(relayBy.get(k)?.cfg ?? null, address),
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: rcParsed.get(k)?.cfg.lpAuth ?? null,
-      position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, margins, coreState, status: f.market.status,
+      position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
       ...(unlisted ? { unlisted, held: held.has(k), positionUnknown: !!acct?.address && !!rcAddr && !lim } : {}),
       ...(priceCheck ? { priceCheck } : {}), ...(u && oiCapAbove(u.maxOi, f.market.markPrice, u.feed.tier) ? { oiCapAbove: true } : {}),
       asset, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,

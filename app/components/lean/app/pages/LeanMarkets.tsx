@@ -1,7 +1,7 @@
 "use client";
 
 /** /markets on the Lean engine: every market of this deployment (launcher markets), tradable ones first; search; one row = one link to /trade/<market>. */
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { Fragment, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
@@ -66,7 +66,12 @@ export default function LeanMarkets() {
         ) : m.items ? (
           <div data-testid="lean-markets-table" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]">
             <MarketHeaderRow />
-            {shown.map((it) => <MarketRow key={it.address.toBase58()} it={it} name={m.nameOf(it)} />)}
+            {shown.map((it, i) => (
+              <Fragment key={it.address.toBase58()}>
+                {!it.official && shown[i - 1]?.official && <div data-testid="lean-markets-users" className="border-t border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">Launched by users</div>}
+                <MarketRow it={it} name={m.nameOf(it)} />
+              </Fragment>
+            ))}
           </div>
         ) : null}
         {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These have no live price right now. You can still close; trading resumes when a price lands.</p> : null}

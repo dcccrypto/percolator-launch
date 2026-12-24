@@ -11,7 +11,7 @@ import { broadcastSignedTx, buildBatchTx, getFreshBlockhash, getPriorityFee, isB
 import { ENGINE_TX_COMPUTE_UNITS } from "../../send";
 import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
-import { runPlan, type AddonFlowDeps } from "../context";
+import { readAgain, runPlan, type AddonFlowDeps } from "../context";
 import {
   defaultDials, openTradingFlow, plainSetupRefusal, planOpen, readEnableChain, readWalletQuote, refusalError, validateEnable, waitOpen,
   type EnableChain, type EnableChoices, type EnableRefusal, type EnableResult, type MarketMargins,
@@ -40,11 +40,14 @@ export interface SignedBatch { send(i: number): Promise<string>; plans: EnginePl
 /** one approval for all of `plans`. The first is simulated before the wallet opens (the others need it on chain first); each is preflighted again when it is sent. */
 export async function signTogether(d: OpenDeps, plans: EnginePlan[]): Promise<SignedBatch> {
   const conn = d.ctx.conn, feePayer = d.wallet.publicKey;
-  const fee = await getPriorityFee(conn);
-  const build = (blockhash: string) => plans.map((p) => buildBatchTx({ instructions: p.instructions, computeUnits: ENGINE_TX_COMPUTE_UNITS, priorityFeeMicroLamports: fee, blockhash, feePayer }));
-  await presimulateOrThrow(conn, build("11111111111111111111111111111111")[0]);
-  const txs = build(await getFreshBlockhash(conn, true)); // fetched last: the whole batch has to land within its life (about a minute)
-  const ours = build(txs[0].recentBlockhash!);
+  const build = (blockhash: string, fee: number) => plans.map((p) => buildBatchTx({ instructions: p.instructions, computeUnits: ENGINE_TX_COMPUTE_UNITS, priorityFeeMicroLamports: fee, blockhash, feePayer }));
+  const [txs, ours] = await readAgain(d, async () => {
+    const fee = await getPriorityFee(conn);
+    await presimulateOrThrow(conn, build("11111111111111111111111111111111", fee)[0]);
+    const blockhash = await getFreshBlockhash(conn, true); // fetched last: the whole batch has to land within its life (about a minute)
+    return [build(blockhash, fee), build(blockhash, fee)];
+  });
+  if (d.stopped?.()) throw new Error("Stopped. Nothing was sent.");
   const signed = await signAllCompat(d.wallet, txs);
   if (signed.length !== plans.length || !signed.every((t, i) => sameInstructions(ours[i], t))) throw new Error("The wallet returned different transactions from the ones shown. Nothing was sent.");
   signed.forEach((t, i) => { if (plans[i].signers.length) t.partialSign(...plans[i].signers); });
@@ -118,7 +121,7 @@ export async function launchAndOpenFlow(d: OpenDeps, inputs: LaunchInputs, open:
     }
   }
   // the money check comes before the first approval: a market nobody can open is worse than none
-  const [usdc, sol] = await Promise.all([readWalletQuote(d.ctx, creator), d.ctx.conn.getBalance(creator, "confirmed")]);
+  const [usdc, sol] = await readAgain(d, () => Promise.all([readWalletQuote(d.ctx, creator), d.ctx.conn.getBalance(creator, "confirmed")]));
   const bad = openRefusals({ margins, creator, open, walletBalance: usdc });
   if (bad.length) throw refusalError(bad);
   if (!o.resume && sol < LAUNCH_SOL_LAMPORTS) throw new Error(`Launching takes about ${LAUNCH_SOL_LAMPORTS / 1e9} SOL for the new accounts; this wallet holds ${(sol / 1e9).toFixed(3)}.`);
@@ -127,7 +130,7 @@ export async function launchAndOpenFlow(d: OpenDeps, inputs: LaunchInputs, open:
     if (!canSignTogether(d.wallet)) { on?.("price"); return d.sender; } // its own approval, like the step after it
     return async (x) => {
       on?.("price");
-      const plan = await planOpen(d.ctx, { creator, market: s.market.publicKey, record: s.record.publicKey, dials: defaultDials(margins, creator, open), lpAmount: open.lpAmount });
+      const plan = await readAgain(d, () => planOpen(d.ctx, { creator, market: s.market.publicKey, record: s.record.publicKey, dials: defaultDials(margins, creator, open), lpAmount: open.lpAmount }));
       return signAndSendFirst(d, [plan], (b) => { batch = b; })(x);
     };
   };

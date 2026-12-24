@@ -240,7 +240,12 @@ describe("a launch belongs to the wallet that made it", () => {
   it("a USDC balance that could not be read is not called 0: nothing is sent and the text says the network is the problem", async () => {
     holder.usdcRead = new Error("429 Too Many Requests");
     const h = await mount();
-    await launch(h);
+    let ended = false;
+    act(() => { void h.result.current.launch(inputs, open).then(() => { ended = true; }); });
+    await tick(11_900);
+    expect([ended, h.result.current.busy]).toEqual([false, true]); // it asks again by itself for 12 s
+    await tick(200);
+    expect(ended).toBe(true);
     expect(sends).toEqual([]);
     expect(h.result.current.error).toBeTruthy();
     expect(h.result.current.error).not.toMatch(/holds 0|0\.00 USDC/);

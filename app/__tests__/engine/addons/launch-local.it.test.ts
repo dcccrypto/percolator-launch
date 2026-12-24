@@ -85,6 +85,30 @@ describe.skipIf(!RPC || !MANIFEST || !FUNDER)("launch, trade and leave on real p
     expect(await u.bal()).toBe(4_000n * U);
   }, 120_000);
 
+  it("a busy network refuses the first read of every kind, before and between the approvals: still one press, 2 approvals, the liquidity once", async () => {
+    const u = await user(true), store = memoryLaunchStore(), said: string[] = [], refused = new Set<string>();
+    const reads = /^get(Balance|TokenAccountBalance|AccountInfo|MultipleAccountsInfo|LatestBlockhash|ProgramAccounts|MinimumBalanceForRentExemption)/;
+    let phase = 0;
+    const busy = new Proxy(conn, { get: (t, k) => {
+      const v = Reflect.get(t, k);
+      if (typeof v !== "function") return v;
+      if (typeof k !== "string" || !reads.test(k)) return v.bind(t);
+      return (...args: unknown[]) => {
+        const key = `${phase}:${k}`;
+        if (phase < 2 && !refused.has(key)) { refused.add(key); return Promise.reject(new Error('429 Too Many Requests: {"code":-32429,"message":"Too many requests: the RPC is rate limited."}')); }
+        return v.apply(t, args);
+      };
+    } });
+    const one = u.wallet.signTransaction, all = u.wallet.signAllTransactions!;
+    const d = { ...u.d, ctx: { ...ctx, conn: busy as Connection }, onStatus: (m: string) => said.push(m), wallet: { ...u.wallet, signTransaction: async (t: Transaction) => { phase = 1; return one(t); }, signAllTransactions: async (t: Transaction[]) => { phase = 2; return all(t); } } } as unknown as OpenDeps;
+    const r = await launchAndOpenFlow(d, await inputs(), { lpAmount: 1_000n * U }, { store });
+    expect(refused.size).toBeGreaterThan(2);
+    expect(said).toContain("The network is busy. Trying again…");
+    expect(u.approvals).toEqual([1, 2]);
+    expect(r.opened.state).toMatchObject({ stage: "ready", lpEquity: 1_000n * U });
+    expect(await u.bal()).toBe(4_000n * U);
+  }, 180_000);
+
   it("a wallet that signs one transaction at a time: 3 approvals", async () => {
     const u = await user(false);
     const r = await launchAndOpenFlow(u.d, await inputs("BTC"), { lpAmount: 500n * U });

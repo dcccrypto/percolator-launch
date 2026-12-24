@@ -176,7 +176,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
       if (s) { listed = true; noteLaunched({ market: s.market.publicKey, record: s.record.publicKey, creator: me, label: inputs.feed.symbol, asset: inputs.feed.kind === "pushfeed" ? null : inputs.feed.symbol, price: inputs.feedPrice, margins: inputs }); }
     };
     try {
-      const deps = { ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus };
+      const deps = { ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus, stopped: () => cancelled.current };
       // a user token's feed stops being pushed when nobody has used it for a while: ask for it again (wakes it) before finishing its launch
       if (resume && inputs.feed.kind === "pushfeed") await requestFeed(inputs.feed.token!.mint).catch(() => {});
       // keep the session across failures: the first step that lands makes it resumable
@@ -207,9 +207,9 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const finishOpening = useCallback(async (a: Unopened): Promise<boolean> => {
     if (inflight.current) return false;
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return false; }
-    inflight.current = true; claim(me58); setBusy(true); setError(null); setNote(null); setOpened(null); setStage("liquidity");
+    inflight.current = true; cancelled.current = false; claim(me58); setBusy(true); setError(null); setNote(null); setOpened(null); setStage("liquidity");
     try {
-      await openTradingFlow({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus }, { ...a.open, market: a.market, record: a.record, creator: wallet.publicKey });
+      await openTradingFlow({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus, stopped: () => cancelled.current }, { ...a.open, market: a.market, record: a.record, creator: wallet.publicKey });
       setUnopened(null); setOpened(a.market.toBase58()); setStatus("Your market is open.");
       return true;
     } catch (e) {

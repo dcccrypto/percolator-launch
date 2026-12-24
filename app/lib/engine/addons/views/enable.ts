@@ -11,7 +11,7 @@ import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction } 
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PORTFOLIO_SIZE, parseMarket, parsePortfolio, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
-import { runPlan, EngineRefusal } from "../context";
+import { readAgain, runPlan, EngineRefusal } from "../context";
 import { plainRcSetupRefusal } from "./rc";
 import type { EnginePlan } from "../../types";
 import { discoverRiskCfg, RC_CFG_SIZE } from "./rc";
@@ -219,15 +219,15 @@ async function withoutPrice(ctx: AddonsContext, record: PublicKey): Promise<bool
  */
 export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { read?: Read; priced?: boolean } = {}): Promise<EnableResult> {
   if (!d.wallet.publicKey.equals(a.creator)) throw new Error("Only the market's creator can open it: this wallet did not create the market.");
-  const read = deps.read ?? readEnableChain, st = await read(d.ctx, a.market, a.creator);
+  const read = deps.read ?? readEnableChain, st = await readAgain(d, () => read(d.ctx, a.market, a.creator));
   if (st.stage === "ready") return { signatures: [], state: st };
   if (st.cfg && !st.cfg.lpAuth.equals(a.creator)) throw new Error(`This market's liquidity belongs to another wallet (${st.cfg.lpAuth.toBase58().slice(0, 6)}…), so this app will not add any.`);
   if (st.cfg && !a.refill) throw new Error(OPENED_BEFORE);
-  if (!st.cfg && a.record && !deps.priced && await withoutPrice(d.ctx, a.record)) throw new Error(NO_PRICE_YET);
+  if (!st.cfg && a.record && !deps.priced && await readAgain(d, () => withoutPrice(d.ctx, a.record!))) throw new Error(NO_PRICE_YET);
   const dials = defaultDials(st.market, a.creator, a), bad = validateEnable({ market: st.market, dials, lpAmount: a.lpAmount, walletBalance: st.walletBalance });
   const relevant = st.stage === "no-risk" ? bad : bad.filter((r) => r.name === "walletBalanceLow" || r.name === "lpAmountZero");
   if (relevant.length) throw refusalError(relevant);
-  const plan = st.cfg ? () => planProvide(d.ctx, { creator: a.creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.lpAmount }) : () => planOpen(d.ctx, { creator: a.creator, market: a.market, dials, lpAmount: a.lpAmount, record: a.record });
+  const plan = () => readAgain(d, () => st.cfg ? planProvide(d.ctx, { creator: a.creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.lpAmount }) : planOpen(d.ctx, { creator: a.creator, market: a.market, dials, lpAmount: a.lpAmount, record: a.record }));
   if (!st.cfg) {
     const { signature } = await runPlan(d, "Opening the market…", plan).catch(plainSetupRefusal("init-risk"));
     return { signatures: [signature], state: await waitOpen(d, a.market, read) };

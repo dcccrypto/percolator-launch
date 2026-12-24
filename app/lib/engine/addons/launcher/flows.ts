@@ -3,7 +3,7 @@
  * The accounts are fixed in a LaunchSession so a failed step can be retried without losing the earlier one; a refusal surfaces as EngineRefusal (program error code +
  * the decoded name). If the second one is refused the market exists without a price: the session keeps the key so it can resume.
  */
-import { runPlan, type AddonFlowDeps } from "../context";
+import { readAgain, runPlan, type AddonFlowDeps } from "../context";
 import { reconcileLaunch, saveLaunch, clearLaunch, type LaunchStore } from "./store";
 import { buildLaunchPlans, launchEnv, newLaunchSession, LAUNCH_STEPS, type LaunchInputs, type LaunchSession } from "./plans";
 export { LAUNCH_STEPS };
@@ -78,8 +78,8 @@ export interface LaunchResult { market: string; record: string; adapterCfg: stri
 export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, resume?: LaunchSession, store?: LaunchStore, second?: (s: LaunchSession) => AddonFlowDeps["sender"]): Promise<LaunchResult> {
   const s = resume ?? newLaunchSession(inputs, d.wallet.publicKey);
   if (!s.creator.equals(d.wallet.publicKey)) throw new Error("this launch was started by another wallet");
-  const env = await launchEnv(d.ctx, d.wallet.publicKey), cfgKey = env.cfgKey;
-  if (resume) await reconcileLaunch(d.ctx.conn, s, env.launcher); // the chain decides what already landed
+  const env = await readAgain(d, () => launchEnv(d.ctx, d.wallet.publicKey)), cfgKey = env.cfgKey;
+  if (resume) await readAgain(d, () => reconcileLaunch(d.ctx.conn, s, env.launcher)); // the chain decides what already landed
   if (store) saveLaunch(store, cfgKey, s); // before step 1: the keys it needs survive a reload
   const runSteps = async () => {
     for (let k = 0; k < LAUNCH_STEPS; k++) {

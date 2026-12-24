@@ -11,6 +11,7 @@ import type { EnginePlan } from "../types";
 import { sendWithRetry, sendPlan, errorCodeOf, EngineRefusal } from "../send";
 import { addonErrorName, failingProgramOf, nameCompanionInLine } from "./errors";
 import type { AddonDeployment } from "./deployment";
+import { isBusyError } from "../friendly-error";
 
 export interface AddonsContext { conn: Connection; lean: LeanAdapter; dep: AddonDeployment }
 
@@ -20,6 +21,22 @@ export interface AddonFlowDeps {
   onStatus?: (message: string) => void;
   sender?: typeof sendPlan;
   sleep?: (ms: number) => Promise<void>;
+  /** the user left the page, switched wallets or pressed stop: a wait must not end in a wallet prompt */
+  stopped?: () => boolean;
+}
+
+const READ_AGAIN_MS = [1_000, 2_000, 4_000, 5_000];
+/** What a step reads BEFORE the wallet opens, asked again while the RPC is busy (12 s in all): nothing is signed yet, so nothing can happen twice. Never put a send in here. */
+export async function readAgain<T>(d: Pick<AddonFlowDeps, "onStatus" | "sleep" | "stopped">, read: () => Promise<T>): Promise<T> {
+  const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let i = 0; ; i++) {
+    try { const r = await read(); if (i) d.onStatus?.("Preparing…"); return r; } catch (e) {
+      if (i >= READ_AGAIN_MS.length || !isBusyError(e) || d.stopped?.()) throw e;
+      d.onStatus?.("The network is busy. Trying again…");
+      await sleep(READ_AGAIN_MS[i]);
+      if (d.stopped?.()) throw e;
+    }
+  }
 }
 
 /** the base adapter, but refusals from companion programs are named by their own tables */

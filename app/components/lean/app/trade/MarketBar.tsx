@@ -9,12 +9,12 @@ import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { formatMarkPrice } from "@/lib/format";
 import { markUsd, useIndexStats } from "@/hooks/lean/useIndexStats";
-import { StatusBadge, fundingText, maxLevText, openInterestNotional, openInterestSides, volumeText } from "../shared";
+import { OfficialMark, StatusBadge, fundingText, maxLevText, openInterestNotional, openInterestSides, volumeText } from "../shared";
 import { Change } from "./Change";
 import { mono, price, shortKey, usd } from "../ui";
 
-const Fact: FC<{ label: string; hint?: string; testid?: string; color?: string; children: ReactNode }> = ({ label, hint, testid, color, children }) => (
-  <div className="shrink-0" title={hint}>
+const Fact: FC<{ label: string; hint?: string; testid?: string; color?: string; /** among the first on a phone, where the strip scrolls sideways */ first?: boolean; children: ReactNode }> = ({ label, hint, testid, color, first, children }) => (
+  <div className={`shrink-0 ${first ? "order-first md:order-none" : ""}`} title={hint}>
     <div className="text-[9px] uppercase tracking-[0.12em] text-[var(--text-dim)]">{label}</div>
     <div data-testid={testid} className="mt-0.5 text-[12px] tabular-nums text-[var(--text)]" style={{ ...mono, ...(color ? { color } : {}) }}>{children}</div>
   </div>
@@ -57,7 +57,7 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
               <li key={k}>
                 <button type="button" data-testid="lean-market-option" data-value={k} aria-current={cur || undefined} onClick={() => { setOpen(false); if (!cur) router.push(`/trade/${k}`); }}
                   className={`grid w-full grid-cols-[minmax(0,1.6fr)_1fr_0.8fr_0.9fr] items-center gap-2 px-3 py-2 text-left text-[12px] transition-colors hover:bg-[var(--bg-surface)] ${cur ? "bg-[var(--accent)]/[0.06]" : ""}`} style={mono}>
-                  <span className="truncate font-semibold text-[var(--text)]">{nameOf(x)} {note && <span className="font-normal text-[var(--text-dim)]">{note}</span>}</span>
+                  <span className="truncate font-semibold text-[var(--text)]">{nameOf(x)}{x.official && <OfficialMark />} {note && <span className="font-normal text-[var(--text-dim)]">{note}</span>}</span>
                   <span className="text-right tabular-nums text-[var(--text)]">{price(x.markPrice)}</span>
                   <span className="text-right"><Change pct={forMarket(x)?.change24h} /></span>
                   <span className="text-right tabular-nums text-[var(--text-secondary)]">{oi === null ? "–" : usd(oi, 0)}</span>
@@ -90,8 +90,8 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
         <Fact label="24h high" hint={index}>{s ? formatMarkPrice(s.high24h) : "–"}</Fact>
         <Fact label="24h low" hint={index}>{s ? formatMarkPrice(s.low24h) : "–"}</Fact>
         <Fact label="24h volume" testid="lean-volume" hint="Traded on this market in the last 24 hours">{volumeText(volumeOf(it))}</Fact>
-        <Fact label="Funding 1h / 8h" testid="lean-funding" hint="Paid continuously. Positive: longs pay shorts" color={f > 0n ? "var(--short)" : f < 0n ? "var(--long)" : undefined}>{fundingText(it, 1)} / {fundingText(it)}</Fact>
-        <Fact label="Open interest L / S" testid="lean-oi" hint="Open longs / open shorts, in USDC">{oi === null ? "–" : <><span className="text-[var(--long)]">{usd(oi.long, 0)}</span> / <span className="text-[var(--short)]">{usd(oi.short, 0)}</span></>}</Fact>
+        <Fact first label="Funding 1h / 8h" testid="lean-funding" hint="Paid continuously. Positive: longs pay shorts" color={f > 0n ? "var(--short)" : f < 0n ? "var(--long)" : undefined}>{fundingText(it, 1)} / {fundingText(it)}</Fact>
+        <Fact first label="Open interest L / S" testid="lean-oi" hint="Open longs / open shorts, in USDC">{oi === null ? "–" : <><span className="text-[var(--long)]">{usd(oi.long, 0)}</span> / <span className="text-[var(--short)]">{usd(oi.short, 0)}</span></>}</Fact>
         <Fact label="Max leverage" hint="Grows with the liquidity behind this market">{maxLevText(it)}</Fact>
         <Fact label="Market" hint={it.address.toBase58()}>{shortKey(it.address)}</Fact>
       </div>

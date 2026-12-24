@@ -77,6 +77,8 @@ export function useOrderedMarkets() {
     return [...items].sort((a, b) => {
       const ga = rank[marketGroup(a)], gb = rank[marketGroup(b)];
       if (ga !== gb) return ga - gb;
+      if (!!a.official !== !!b.official) return a.official ? -1 : 1;
+      if (a.official) return 0; // the deployment's own order (BTC, SOL, ETH)
       const oa = openInterestNotional(a) ?? 0n, ob = openInterestNotional(b) ?? 0n;
       return oa === ob ? 0 : oa > ob ? -1 : 1;
     });
@@ -84,13 +86,16 @@ export function useOrderedMarkets() {
   return { ...m, ordered, nameOf: (it: MarketItem) => marketName(it, m.items) };
 }
 
+/** marks the markets of the deployment itself; anybody can launch another one on the same asset */
+export const OfficialMark: FC = () => <span data-testid="market-official" title="Run by Percolator. Every other market was launched by a user" className="ml-2 inline-block rounded-sm border border-[var(--accent)]/40 px-1 align-middle text-[9px] font-medium uppercase tracking-[0.1em] text-[var(--accent)]">Official</span>;
+
 export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> = ({ it, name, compact }) => {
   const oi = openInterestNotional(it), { forMarket, volumeOf } = useIndexStats();
   return (
     <Link href={`/trade/${it.address.toBase58()}`} data-testid="lean-market-row" data-market={it.address.toBase58()} data-group={marketGroup(it)}
       className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 border-t border-[var(--border)] px-4 py-3 transition-colors hover:bg-[var(--accent)]/[0.04] ${compact ? "" : "md:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]"}`}>
       <div className="min-w-0">
-        <div className="truncate text-[14px] font-semibold text-[var(--text)]">{name}</div>
+        <div className="truncate text-[14px] font-semibold text-[var(--text)]">{name}{it.official && <OfficialMark />}</div>
         <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.mint ? ` · mint ${shortMint(it.mint)}` : ""}{it.flags?.length ? ` · ${flagWords(it.flags).join(", ")}` : ""}{it.smoothed ? " · smoothed price" : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
         <MarketWarnings it={it} />
       </div>
