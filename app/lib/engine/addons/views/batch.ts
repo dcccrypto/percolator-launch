@@ -21,7 +21,9 @@ export function cycleConnection(conn: Connection): CycleConnection {
   const known = new Map<string, Info>();
   let slot: Promise<number> | null = null;
   const prefetch = async (keys: readonly PublicKey[], commitment: Commitment = "confirmed") => {
-    const missing = [...new Map(keys.filter((k) => !known.has(k.toBase58())).map((k) => [k.toBase58(), k])).values()];
+    // in address order, not the caller's: a program scan can answer in another order, and above 100 keys that changes which keys share a call, so a
+    // visitor's page asked for calls the shared page file (built by this same code) does not hold and went to the RPC for them
+    const missing = [...new Map(keys.filter((k) => !known.has(k.toBase58())).map((k) => [k.toBase58(), k]))].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, k]) => k);
     for (let i = 0; i < missing.length; i += MAX_KEYS_PER_CALL) {
       const chunk = missing.slice(i, i + MAX_KEYS_PER_CALL);
       // One retry of a failed chunk, then the error goes to the caller (SWR retries with backoff). It must NOT fall through to one request per account: on a
