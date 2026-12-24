@@ -9,6 +9,7 @@ import type { LauncherMarketView } from "@/lib/engine/addons/launcher";
 import { fixtureLimits } from "./limits-fixture";
 import { visibleItems } from "@/lib/engine/addons/views/read";
 import { nameWithNotes } from "@/components/lean/addons/UserTokenNotes";
+import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import LeanTrader from "@/components/lean/app/pages/LeanTrader";
 import LeanAnalytics from "@/components/lean/app/pages/LeanAnalytics";
 
@@ -49,7 +50,7 @@ import { LauncherMarketsTable } from "@/components/lean/addons/LauncherMarketsTa
 import { MarketLimitsCard } from "@/components/lean/addons/MarketLimitsPanel";
 
 beforeEach(() => { state.items = [mk({ priceCheck: "far", oiCapAbove: true })]; });
-afterEach(() => { cleanup(); params.wallet = undefined; });
+afterEach(() => { cleanup(); __forgetTypedForTest(); params.wallet = undefined; });
 
 const both = (el: HTMLElement) => {
   expect(el.textContent).toContain(`mint ${short}`);
@@ -115,7 +116,7 @@ describe("/trade", () => {
   const open = () => screen.getByTestId("lean-open-submit") as HTMLButtonElement;
   it("says why, names it in the header, holds Long and Short, and leaves Close on", () => {
     state.items = [mk({ priceCheck: "far", position: { side: "long", notional: 100n * U } })];
-    render(<LeanTrade market={K(1).toBase58()} />);
+    render(<LeanTrade market={K(1).toBase58()} />); fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: "0.01" } });
     expect(screen.getByTestId("lean-price-warning").textContent).toContain("still far from the token's price. Opening is paused until it catches up.");
     expect(screen.getByTestId("market-warning").textContent).toContain("price far");
     expect(open().disabled).toBe(true);
@@ -129,7 +130,7 @@ describe("/trade", () => {
   });
   it("a market near its feed trades as usual", () => {
     state.items = [mk()];
-    render(<LeanTrade market={K(1).toBase58()} />);
+    render(<LeanTrade market={K(1).toBase58()} />); fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: "0.01" } });
     expect(screen.queryByTestId("lean-price-warning")).toBeNull();
     expect(screen.queryByTestId("market-warning")).toBeNull();
     expect(open().disabled).toBe(false);
