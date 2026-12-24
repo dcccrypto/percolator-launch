@@ -26,16 +26,14 @@ export type Settle = (o: Outcome) => void;
 export const outcomeOf = (e: unknown): Outcome =>
   partlyFilled(e) ? "landed" : /may still land|did not say whether|confirmation timeout|has not shown it yet/i.test(e instanceof Error ? e.message : String(e)) ? "unknown" : "failed";
 
-/** one box of one market (or other owner). `n` changes with every edit; `press` = the press that is out; `stuck` = it has been out for longer than a transaction can take;
+/** one box of one market (or other owner). `n` changes with every edit; `press` = the press that is out;
  * `wait` = the unclear press this box still waits for; `touched` = somebody typed or pressed here and it has not gone through yet */
-interface Typed { box: string; of: string; text: string | null; usd: boolean; n: number; other?: { text: string; usd: boolean }; resting?: number; press?: number; stuck?: boolean; wait?: number; choice?: string; touched?: boolean }
+interface Typed { box: string; of: string; text: string | null; usd: boolean; n: number; other?: { text: string; usd: boolean }; resting?: number; press?: number; wait?: number; choice?: string; touched?: boolean }
 const NOTHING: Typed = { box: "", of: "", text: null, usd: false, n: 0 };
 export const REST_MS = 700;
 /** a signed transaction can land for 150 blocks (about a minute) after its blockhash; the wait starts at the unclear answer, which comes later still */
 export const UNCLEAR_MS = 90_000;
-/** a press without an answer for this long: nothing that was signed at the press can land any more */
-export const STUCK_MS = 120_000;
-export const UNCLEAR_TEXT = "Your last request may still go through. You can try again in about a minute.";
+export const UNCLEAR_TEXT = "Your last request may still go through. You can try again in a minute or two.";
 const slots = new Map<string, Typed>(), listeners = new Set<() => void>(), idOf = (box: string, of: string) => `${box}|${of}`;
 let edits = 0, presses = 0;
 const tell = () => listeners.forEach((f) => f());
@@ -56,8 +54,6 @@ export interface TypedAmount {
   resting: boolean;
   /** a press of this box is out, or its answer was unclear: field, unit and quick sizes are off too */
   locked: boolean;
-  /** the press has been out for so long that its wallet window must be gone */
-  stuck: boolean;
   /** the answer was unclear and this box kept its amount: say so (UNCLEAR_TEXT) */
   waiting: boolean;
   /** call it when a press sends this amount; hand the answer to the action, which calls it once whatever happens. `shown`: the default the box showed: pressing it is typing it */
@@ -77,11 +73,10 @@ export function useTypedAmount(box: string, of = "", emptyActs = false): TypedAm
     if (t.press) return () => {}; // this box already has a press out: the new one is not going to be sent, and must not open the lock of the first
     const held: Typed = { ...t, text: t.text ?? shown ?? null, n: ++edits, press, touched: true };
     put(held);
-    setTimeout(() => { const c = slots.get(id); if (c?.press === press) put({ ...c, stuck: true }); }, STUCK_MS);
     return (o) => {
       const cur = slots.get(id);
       if (cur?.press !== press) return;
-      const free: Typed = { ...cur, press: undefined, stuck: undefined }, typedSince = cur.n !== held.n; // typed again since: that amount belongs to the next press
+      const free: Typed = { ...cur, press: undefined }, typedSince = cur.n !== held.n; // typed again since: that amount belongs to the next press
       if (o === "unknown" && emptyActs) { put({ ...free, wait: press }); setTimeout(() => { const w = slots.get(id); if (w?.wait === press) put({ ...w, wait: undefined }); }, UNCLEAR_MS); }
       else if (o === "failed" || typedSince) put(free);
       else if (o === "unknown") put({ ...free, text: "", other: undefined, n: ++edits });
@@ -93,7 +88,7 @@ export function useTypedAmount(box: string, of = "", emptyActs = false): TypedAm
       }
     };
   }, [now, id, emptyActs]);
-  return useMemo(() => ({ text: mine.text, usd: mine.usd, resting: !!(mine.resting || mine.press || mine.wait), locked: !!(mine.press || mine.wait), stuck: !!mine.stuck, waiting: !!mine.wait, type, convert, sending }), [mine, type, convert, sending]);
+  return useMemo(() => ({ text: mine.text, usd: mine.usd, resting: !!(mine.resting || mine.press || mine.wait), locked: !!(mine.press || mine.wait), waiting: !!mine.wait, type, convert, sending }), [mine, type, convert, sending]);
 }
 
 /**
