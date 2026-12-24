@@ -14,7 +14,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 vi.mock("@/hooks/lean/addons/useStake", () => ({ useStake: () => w0.stake }));
 vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), LP_DEPOSIT_PAUSED: false }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: async () => LIQ }));
-import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, REST_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
+import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, useTypedWallet, REST_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
 import { useEarnRunner } from "@/hooks/lean/addons/useEarnRunner";
 import { useLeanActions } from "@/hooks/lean/useLeanEngine";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
@@ -184,6 +184,19 @@ describe("the choice that goes with an amount (Long or Short, the share class)",
     act(() => b().type("5")); let first!: Settle, second!: Settle; act(() => { first = b().sending(); }); act(() => b().convert("500", true)); act(() => first("landed")); expect([b().text, b().usd]).toEqual([null, true]);
     act(() => b().type("7")); act(() => { second = b().sending(); }); act(() => first("landed")); expect([b().text, b().locked]).toEqual(["7", true]);
     act(() => second("failed")); act(() => second("landed")); expect([b().text, b().locked]).toEqual(["7", false]);
+  });
+  it("changing the side inside the rest does not keep the button off", () => {
+    vi.useFakeTimers(); const h = renderHook(() => both("A")), b = () => h.result.current;
+    act(() => b().box.type("5")); let end!: Settle; act(() => { end = b().box.sending(); }); act(() => end("landed")); act(() => b().side[1]("short")); expect(b().box.resting).toBe(true);
+    act(() => { vi.advanceTimersByTime(REST_MS); }); expect([b().box.resting, b().side[0]]).toEqual([false, "short"]);
+  });
+  it("each wallet has its own boxes: neither amount nor lock goes to the next wallet; the first one finds them again; typed before connecting stays", () => {
+    vi.useFakeTimers(); const h = renderHook(({ w }) => { useTypedWallet(w); return { ...both("A"), wd: useTypedAmount("wd", "", true) }; }, { initialProps: { w: null as string | null } }), b = () => h.result.current;
+    act(() => { b().box.type("5"); b().side[1]("short"); }); h.rerender({ w: "one" }); expect([b().box.text, b().side[0]]).toEqual(["5", "short"]);
+    act(() => b().wd.type("10")); let end!: Settle; act(() => { end = b().wd.sending(); });
+    h.rerender({ w: null }); expect(b().wd.locked).toBe(true); h.rerender({ w: "two" }); expect([b().box.text, b().side[0], b().wd.text, b().wd.locked]).toEqual([null, "long", null, false]);
+    act(() => b().wd.type("3")); act(() => end("unknown")); expect([b().wd.text, b().wd.locked, b().wd.waiting]).toEqual(["3", false, false]);
+    h.rerender({ w: "one" }); expect([b().box.text, b().wd.text, b().wd.waiting]).toEqual(["5", "10", true]); act(() => { vi.advanceTimersByTime(UNCLEAR_MS); }); expect(b().wd.locked).toBe(false);
   });
   it("no page keeps such a choice in a component", () => {
     const root = path.join(process.cwd(), "components/lean"), bad: string[] = [];

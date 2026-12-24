@@ -117,7 +117,7 @@ export async function openFlow(d: FlowDeps, a: { marketId: string; side: Side; s
       // an earlier fill already landed: say how much of the order is open, so a refusal past the pinned limit does not read as "nothing happened"
       const done = (signedSize(acct, a.marketId) - start) * dir;
       if (signatures.length === 0 || done <= 0n) throw e;
-      const note = `The order stopped after ${signatures.length} fill(s): ${formatUnits(done, 6, 6)} of ${formatUnits(a.size, 6, 6)} is open, the rest was not opened.`;
+      const note = `The order stopped after ${signatures.length} fill(s): ${formatUnits(done, 6, 6)} of ${formatUnits(a.size, 6, 6)} is open, ${/may still land|did not say whether/i.test(e instanceof Error ? e.message : String(e)) ? "the rest may still open: look at your position before you order again" : "the rest was not opened"}.`;
       if (e instanceof EngineRefusal) throw new EngineRefusal(e.code, `${e.name_}. ${note}`, e.flow, e); // keeps the program code for callers that read it
       throw new Error(`${friendlyRpcError(e)} ${note}`, { cause: e });
     }

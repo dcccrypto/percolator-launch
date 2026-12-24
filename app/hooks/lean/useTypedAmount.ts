@@ -24,22 +24,34 @@ export type Settle = (o: Outcome) => void;
 export const outcomeOf = (e: unknown): Outcome =>
   partlyFilled(e) ? "landed" : /may still land|did not say whether|confirmation timeout|has not shown it yet/i.test(e instanceof Error ? e.message : String(e)) ? "unknown" : "failed";
 
-/** one box of one market (or other owner). `n` changes with every edit; `press` = the press that is out; `wait` = the unclear press this box still waits for */
-interface Typed { box: string; of: string; text: string | null; usd: boolean; n: number; other?: { text: string; usd: boolean }; resting?: boolean; press?: number; wait?: number; choice?: string }
-const NOTHING: Typed = { box: "", of: "", text: null, usd: false, n: 0 };
+/** one box of one market (or other owner), of the wallet `who`. `n` changes with every edit; `press` = the press that is out; `wait` = the unclear press this box still waits for */
+interface Typed { who: string; box: string; of: string; text: string | null; usd: boolean; n: number; other?: { text: string; usd: boolean }; resting?: number; press?: number; wait?: number; choice?: string }
+const NOTHING: Typed = { who: "", box: "", of: "", text: null, usd: false, n: 0 };
 export const REST_MS = 700;
 /** a signed transaction can land for 150 blocks (about a minute) after its blockhash; the wait starts at the unclear answer, which comes later still */
 export const UNCLEAR_MS = 90_000;
 export const UNCLEAR_TEXT = "Your last request may still go through. You can try again in about a minute.";
-const slots = new Map<string, Typed>(), listeners = new Set<() => void>(), idOf = (box: string, of: string) => `${box}|${of}`;
+const slots = new Map<string, Typed>(), listeners = new Set<() => void>(), idOf = (who: string, box: string, of: string) => `${who}|${box}|${of}`;
+/** the wallet the boxes on screen belong to; "" = none was connected yet */
+let wallet = "";
 let edits = 0, presses = 0;
 const tell = () => listeners.forEach((f) => f());
-const put = (t: Typed) => { slots.set(idOf(t.box, t.of), t); tell(); };
+const put = (t: Typed) => { slots.set(idOf(t.who, t.box, t.of), t); tell(); };
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
-export const __forgetTypedForTest = () => { slots.clear(); tell(); };
+export const __forgetTypedForTest = () => { slots.clear(); wallet = ""; tell(); };
+const useWho = () => useSyncExternalStore(subscribe, () => wallet, () => "");
+
+/** Each wallet has its own boxes: what one wallet typed, or still waits for, is not the next one's. What was typed before any wallet was connected goes to the first one. Called once, in LeanAppProvider. */
+export function useTypedWallet(connected: string | null): void {
+  useEffect(() => {
+    if (!connected || connected === wallet) return;
+    if (!wallet) for (const [id, t] of [...slots]) { slots.delete(id); slots.set(idOf(connected, t.box, t.of), { ...t, who: connected }); }
+    wallet = connected; tell();
+  }, [connected]);
+}
 
 /** the market (or other owner) the amount typed last in this box belongs to; null = nothing typed */
-export const useTypedOwner = (box: string): string | null => useSyncExternalStore(subscribe, () => { let last: Typed | null = null; for (const t of slots.values()) if (t.box === box && t.text !== null && t.n > (last?.n ?? 0)) last = t; return last ? last.of : null; }, () => null);
+export const useTypedOwner = (box: string): string | null => useSyncExternalStore(subscribe, () => { let last: Typed | null = null; for (const t of slots.values()) if (t.who === wallet && t.box === box && t.text !== null && t.n > (last?.n ?? 0)) last = t; return last ? last.of : null; }, () => null);
 
 export interface TypedAmount {
   /** null = nothing typed (the box shows its default) */
@@ -59,12 +71,12 @@ export interface TypedAmount {
 }
 /** `emptyActs`: an empty box does something here (withdraw all), so it is never emptied on an unclear answer */
 export function useTypedAmount(box: string, of = "", emptyActs = false): TypedAmount {
-  const id = idOf(box, of), mine = useSyncExternalStore(subscribe, () => slots.get(id) ?? NOTHING, () => NOTHING);
+  const who = useWho(), id = idOf(who, box, of), mine = useSyncExternalStore(subscribe, () => slots.get(id) ?? NOTHING, () => NOTHING);
   // another market is on screen: its box starts fresh, and so does the first one when it comes back. A box whose press is out waits for its answer
-  useEffect(() => { let gone = false; for (const [k, t] of slots) if (t.box === box && t.of !== of && !t.press && !t.wait) { slots.delete(k); gone = true; } if (gone) tell(); }, [box, of]);
-  const now = useCallback((): Typed => slots.get(id) ?? { ...NOTHING, box, of }, [id, box, of]);
-  const type = useCallback((text: string | null) => put({ ...now(), text, n: ++edits, other: undefined, resting: false }), [now]);
-  const convert = useCallback((text: string, usd: boolean) => { const t = now(); put({ ...t, text: t.other?.usd === usd ? t.other.text : text, usd, other: t.text === null ? undefined : { text: t.text, usd: t.usd }, resting: false }); }, [now]);
+  useEffect(() => { let gone = false; for (const [k, t] of slots) if (t.who === who && t.box === box && t.of !== of && !t.press && !t.wait) { slots.delete(k); gone = true; } if (gone) tell(); }, [who, box, of]);
+  const now = useCallback((): Typed => slots.get(id) ?? { ...NOTHING, who, box, of }, [id, who, box, of]);
+  const type = useCallback((text: string | null) => put({ ...now(), text, n: ++edits, other: undefined, resting: undefined }), [now]);
+  const convert = useCallback((text: string, usd: boolean) => { const t = now(); put({ ...t, text: t.other?.usd === usd ? t.other.text : text, usd, other: t.text === null ? undefined : { text: t.text, usd: t.usd }, resting: undefined }); }, [now]);
   const sending = useCallback((shown?: string): Settle => {
     const t = now(), press = ++presses;
     if (t.press) return () => {}; // this box already has a press out: the new one is not going to be sent, and must not open the lock of the first
@@ -79,9 +91,9 @@ export function useTypedAmount(box: string, of = "", emptyActs = false): TypedAm
       else if (o === "unknown") put({ ...free, text: "", other: undefined, n: ++edits });
       else {
         // the unit (USD or the asset) stays: 5 typed next must not be read as 5 of the other one
-        const rest: Typed = { ...free, text: null, other: undefined, n: ++edits, resting: true };
+        const rest: Typed = { ...free, text: null, other: undefined, n: ++edits, resting: press };
         put(rest);
-        setTimeout(() => { if (slots.get(id) === rest) put({ ...rest, resting: false }); }, REST_MS);
+        setTimeout(() => { const r = slots.get(id); if (r?.resting === press) put({ ...r, resting: undefined }); }, REST_MS);
       }
     };
   }, [now, id, emptyActs]);
@@ -93,7 +105,7 @@ export function useTypedAmount(box: string, of = "", emptyActs = false): TypedAm
  * come back as "Long 0.001". `box` and `of` are those of the amount.
  */
 export function useChoice<T extends string>(box: string, of: string, first: T): [T, (choice: T) => void] {
-  const id = idOf(box, of), slot = useSyncExternalStore(subscribe, () => slots.get(id) ?? NOTHING, () => NOTHING);
-  const set = useCallback((choice: T) => { const t = slots.get(id) ?? { ...NOTHING, box, of }; if (!t.press) put({ ...t, choice }); }, [id, box, of]);
+  const who = useWho(), id = idOf(who, box, of), slot = useSyncExternalStore(subscribe, () => slots.get(id) ?? NOTHING, () => NOTHING);
+  const set = useCallback((choice: T) => { const t = slots.get(id) ?? { ...NOTHING, who, box, of }; if (!t.press) put({ ...t, choice }); }, [id, who, box, of]);
   return [(slot.choice as T | undefined) ?? first, set];
 }
