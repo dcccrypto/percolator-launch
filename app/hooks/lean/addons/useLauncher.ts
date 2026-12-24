@@ -11,7 +11,7 @@ import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { LAUNCH_CLOSED, launchRefusalLine, mayStillLand } from "@/lib/engine/addons/launcher/flows";
-import { launchEnv, browserLaunchStore, loadLaunches, saveLaunch, clearLaunch, settleLaunch, type LaunchStore, listKnownFeeds, listLauncherMarkets, launcherUnchecked, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv, launchAndOpenFlow, type OpenChoices, type OpenStage, type Unopened } from "@/lib/engine/addons/launcher";
+import { launchEnv, browserLaunchStore, loadLaunches, saveLaunch, clearLaunch, settleLaunch, type LaunchStore, listKnownFeeds, listLauncherMarkets, launcherUnchecked, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, INVITE_REFUSAL, launchAndOpenFlow, type OpenChoices, type OpenStage, type Unopened } from "@/lib/engine/addons/launcher";
 import { openTradingFlow, MARKET_CLOSED, NO_PRICE_YET, OPENED_BEFORE } from "@/lib/engine/addons/views/enable";
 import { launchClosed } from "@/lib/engine/addons/launcher/store";
 import { errorCodeOf } from "@/lib/engine/send";
@@ -31,8 +31,6 @@ export interface LauncherData {
   marketsUnchecked: boolean;
   feeds: LaunchFeed[] | undefined;
   cfg: LauncherCfg | undefined;
-  /** the BetaGate state for this wallet when the launcher cfg pins a gate (null = no gate) */
-  gate: GateEnv | null | undefined;
   /** live price of each pickable feed, by symbol (default starting price for a launch on that feed: the mark must start on the feed) */
   marks: Record<string, bigint> | undefined;
   /** publish time (unix seconds) of each pickable feed, by symbol; null = not readable */
@@ -259,9 +257,9 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
 
   const own = who === null || who === me58, mine = pending && wallet.publicKey && pending.creator.equals(wallet.publicKey) ? pending : null;
   return {
-    markets: markets.data?.rows, marketsUnchecked: !!markets.data?.unchecked, unsettled: !!open, note: own ? note : null, feeds: feeds.data, cfg: cfg.data, gate: env.data ? env.data.gate : undefined, marks, publishTimes, readAt: all.data?.at, watchFeed, refresh,
+    markets: markets.data?.rows, marketsUnchecked: !!markets.data?.unchecked, unsettled: !!open, note: own ? note : null, feeds: feeds.data, cfg: cfg.data, marks, publishTimes, readAt: all.data?.at, watchFeed, refresh,
     // a failed read (usually the free RPC's rate limit) is retried by SWR on its own: say so in plain words, not the raw RPC error
-    error: (own ? error : null) ?? ((markets.error ?? feeds.error ?? cfg.error) ? `${friendlyRpcError(markets.error ?? feeds.error ?? cfg.error)} It retries on its own.` : null),
+    error: (own ? error : null) ?? (cfg.error?.message === INVITE_REFUSAL ? INVITE_REFUSAL : (markets.error ?? feeds.error ?? cfg.error) ? `${friendlyRpcError(markets.error ?? feeds.error ?? cfg.error)} It retries on its own.` : null),
     busy, status: own ? status : null, pending: mine, last: own ? last : null, waiting: own ? waiting : null, cancelWait,
     launch: (inputs, o) => run(inputs, o),
     resume: (o) => (mine ? run(mine.inputs, o, mine) : Promise.resolve(null)),

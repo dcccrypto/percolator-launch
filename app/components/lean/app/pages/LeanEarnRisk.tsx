@@ -14,7 +14,7 @@ export default function LeanEarnRisk() {
           <ul className="flex list-disc flex-col gap-2 pl-5 text-[13px] leading-relaxed text-[var(--text-secondary)]">{s.items.map((t) => <li key={t}>{t}</li>)}</ul>
         </Panel>
       ))}
-      <p className="text-[12px] text-[var(--text-dim)]">The full engine rules are in <a className="underline" href="https://github.com/dcccrypto/percolator-lean" target="_blank" rel="noreferrer noopener">percolator-lean</a>. Back to <Link href="/earn" className="underline">Earn</Link>.</p>
+      <p className="text-[12px] text-[var(--text-dim)]">The full engine rules are in <a className="underline" href="https://github.com/dcccrypto/percolator-lean" target="_blank" rel="noreferrer noopener">percolator-lean</a>. Back to <Link href="/markets" className="underline">Markets</Link>.</p>
     </PageShell>
   );
 }

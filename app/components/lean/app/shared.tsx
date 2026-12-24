@@ -257,7 +257,7 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
                   <td role="cell" className={`${tdCls} text-right ${mobCell} max-sm:col-span-1 max-sm:self-end max-sm:before:hidden`}>
                     {r.item?.riskCfg ? (
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} loading={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</Button>
-                    ) : r.core && !r.core.foreign ? (
+                    ) : r.core && !r.core.foreign && !r.core.noMatcher ? (
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} onClick={() => void account.actions.close(r.core!.marketId)}>Close</Button>
                     ) : <span className="text-[11px] text-[var(--text-dim)]">wind-down only</span>}
                   </td>

@@ -19,7 +19,7 @@
 /** the file the page asks for */
 export const SNAPSHOT_PATH = "/api/lean/snapshot";
 /** pages that read more than the market list have a file of their own, which also holds the market list */
-export const SNAPSHOT_PAGES = ["create", "earn"] as const;
+export const SNAPSHOT_PAGES = ["create"] as const;
 export type SnapshotPage = (typeof SNAPSHOT_PAGES)[number];
 export const snapshotPage = (pathname: string): SnapshotPage | null => SNAPSHOT_PAGES.find((p) => `${pathname}/`.startsWith(`/${p}/`)) ?? null;
 export const snapshotUrl = (pathname: string): string => { const p = snapshotPage(pathname); return p ? `${SNAPSHOT_PATH}?page=${p}` : SNAPSHOT_PATH; };

@@ -28,7 +28,6 @@ export class RustLegacyAdapter implements EngineAdapter {
   planCreateAccount = no("planCreateAccount") as EngineAdapter["planCreateAccount"];
   planDeposit = no("planDeposit") as EngineAdapter["planDeposit"];
   planWithdraw = no("planWithdraw") as EngineAdapter["planWithdraw"];
-  planOpen = no("planOpen") as EngineAdapter["planOpen"];
   planClose = no("planClose") as EngineAdapter["planClose"];
   planRealizeFlat = no("planRealizeFlat") as EngineAdapter["planRealizeFlat"];
   planCloseAccount = no("planCloseAccount") as EngineAdapter["planCloseAccount"];

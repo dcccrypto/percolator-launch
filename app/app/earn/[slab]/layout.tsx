@@ -10,7 +10,7 @@ export async function generateMetadata({
   params: Promise<{ slab: string }>;
 }): Promise<Metadata> {
   const { slab } = await params;
-  if (isLeanEngine()) return { title: "Earn: market buffer", description: "Stake test USDC in the buffer that covers a market's losses. You can lose what you put in.", alternates: { canonical: `/earn/${slab}` } };
+  if (isLeanEngine()) return { title: "My markets", description: "The markets you launched and your liquidity in them.", alternates: { canonical: "/my-markets" } };
   const market = await fetchMarketMeta(slab);
 
   const canonicalSlab = market?.slabAddress ?? slab;

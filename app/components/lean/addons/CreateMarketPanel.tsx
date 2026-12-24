@@ -129,7 +129,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
     tradeFeeBps: parseBps(form.fee) ?? undefined, maxMoveBps: parseBps(form.move) ?? undefined, maxOi: maxOiFromNotional(parseUnits(form.oi, 6), parseUnits(priceText, 6)), // the field is USDC notional; Core wants base units at the current price
     maxStaleness: !raw.age ? slots : /^\d+$/.test(raw.age) ? secsToSlots(BigInt(raw.age)) : 0n, minMm: parseUnits(form.minMm, 6) ?? undefined,
   };
-  const problems = !L.cfg ? ["Loading the launcher…"] : token && token.phase !== "live" ? [token.phase === "catching-up" ? "Waiting for the price to catch up with the market: a market started now would start on an old price." : "Waiting for the token's price."] : validateLaunch(inputs, L.cfg, L.gate ?? null);
+  const problems = !L.cfg ? ["Loading the launcher…"] : token && token.phase !== "live" ? [token.phase === "catching-up" ? "Waiting for the price to catch up with the market: a market started now would start on an old price." : "Waiting for the token's price."] : validateLaunch(inputs, L.cfg);
   const mustTick = !!info && needsMintCheck(info.flags);
   const split = L.cfg ? feeSplit(L.cfg) : null;
   const lpAmount = parseUnits(lp, 6) ?? 0n;
@@ -252,7 +252,6 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
         </section>
 
         <section className={`${box} flex flex-col justify-center gap-3`}>
-          {L.gate !== undefined && L.gate !== null && <p data-testid="launcher-gate" className="text-[12px] text-[var(--text-secondary)]">{L.gate.permitData && !L.gate.permitData.revoked ? "This wallet may launch markets." : "Launching needs a permit for now."}</p>}
           {L.busy && L.stage && !L.waiting ? <LaunchSteps stage={L.stage} note={!wallet.signAllTransactions ? "Approve each step in your wallet." : L.stage === "create" ? "Approve in your wallet (1 of 2)." : L.stage === "price" ? "Approve in your wallet (2 of 2)." : null} /> : L.busy && !L.waiting ? <p data-testid="launcher-progress" role="status" aria-live="polite" className="text-[12px] text-[var(--text-secondary)]">{L.status ?? "Working…"}</p> : null}
           {L.waiting && (
             <div className="flex flex-wrap items-center gap-2">

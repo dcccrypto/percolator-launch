@@ -20,7 +20,6 @@ const PAGE_READS: Record<SnapshotPage, (ctx: AddonsContext) => Promise<unknown>>
     const L = await import("./addons/launcher");
     return Promise.allSettled([L.listLauncherMarkets(ctx), L.launchEnv(ctx, null), ...L.listKnownFeeds(ctx).map((f) => L.readFeedState(ctx, f.feed))]);
   },
-  earn: async (ctx) => { const b = await import("./addons/btranche/tranche"); return Promise.allSettled([b.readCards(ctx, null, undefined, 50 /* all: the transport merges what they read together */)]); },
 };
 
 /** `connect` builds the server's Connection with the given transport wrapper (lib/server-rpc getServerConnection), `manifest` = the deployment manifest json */

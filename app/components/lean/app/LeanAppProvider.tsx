@@ -12,7 +12,6 @@ import { useLeanAdapter, useLeanData, useLeanActions, type LeanData, type LeanAc
 import { useAddons } from "@/hooks/lean/addons/useAddons";
 import { useMarketLimits, type MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import { useLeanFaucet } from "@/hooks/lean/useLeanFaucet";
-import { useOtherAction } from "@/hooks/lean/otherAction";
 import { useSlotSeconds } from "@/hooks/lean/useSlotSeconds";
 import type { EngineAdapter, EngineInfo } from "@/lib/engine/types";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -73,8 +72,7 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
     return read && add.length ? sameRead(read, [...add, ...read]) : read;
   }, [m.items, mine, wallet]);
   useSlotSeconds(addons.ctx?.conn);
-  const out = useOtherAction(); // an action of the Earn or Create page: one wallet prompt at a time, also across pages
-  const markets: LeanMarkets = { ...m, busy: m.busy ?? (out ? `other: ${out.name}` : null), items, loaded: addons.loaded, addonsError: addons.error };
+  const markets: LeanMarkets = { ...m, items, loaded: addons.loaded, addonsError: addons.error };
   return (
     <Ctx.Provider value={value}>
       <AccountCtx.Provider value={account}>

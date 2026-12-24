@@ -20,7 +20,6 @@ export default function LeanDashboard() {
     <PageShell testid="lean-dashboard-page" eyebrow="OVERVIEW" title="Dashboard" subtitle="Your account at a glance."
       actions={<>
         <ButtonLink href="/trade" size="sm" variant="glow" data-testid="lean-dashboard-link-trade">Trade</ButtonLink>
-        <ButtonLink href="/earn" size="sm" variant="secondary" data-testid="lean-dashboard-link-earn">Earn</ButtonLink>
         <ButtonLink href="/faucet" size="sm" variant="secondary" data-testid="lean-dashboard-link-faucet">Faucet</ButtonLink>
       </>}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>

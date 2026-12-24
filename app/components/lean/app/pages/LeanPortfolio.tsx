@@ -1,12 +1,8 @@
 "use client";
 
-/** /portfolio on the Lean engine: the account hub. Hash tabs: #overview, #positions, #history, #earn, #markets. */
+/** /portfolio on the Lean engine: the account hub. Hash tabs: #overview, #positions, #history, #markets. */
 import Link from "next/link";
 import { Button, ButtonLink } from "@/components/ui/Button";
-import type { PublicKey } from "@solana/web3.js";
-import { companions } from "@percolator/lean";
-import { useBufferTranches } from "@/hooks/lean/addons/useBufferTranches";
-import { isUnreadCard } from "@/lib/engine/addons/btranche/tranche";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBadge, isCreator, useMarketNames, useOrderedMarkets } from "../shared";
 import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, ConnectPrompt, mono, shortKey, usd } from "../ui";
@@ -14,32 +10,9 @@ import { AccountStats, useHashTab } from "./LeanPortfolioParts";
 import { feedUnchecked, listIncomplete } from "@/lib/engine/addons/views/read";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 
-const { bufferTranche: bt } = companions;
-const TABS = [["overview", "Overview"], ["positions", "Positions"], ["history", "History"], ["earn", "Earn"], ["markets", "My markets"]] as const;
+const TABS = [["overview", "Overview"], ["positions", "Positions"], ["history", "History"], ["markets", "My markets"]] as const;
 type Tab = (typeof TABS)[number][0];
 const KEYS = TABS.map((t) => t[0]);
-
-function EarnTab() {
-  const a = useLeanAccount();
-  const { ctx, loaded, error: addonsError } = useLeanApp().addons;
-  const m = useOrderedMarkets();
-  const on = !!ctx?.dep.bufferTranche;
-  const s = useBufferTranches(on ? ctx : null, a.wallet ?? null);
-  const rows = s.cards?.flatMap((c) => c.receipts.map((r) => ({ c, r })));
-  const unread = s.cards?.some(isUnreadCard);
-  const nameOf = (k: PublicKey | undefined) => { const it = k && m.items?.find((x) => x.address.equals(k)); return it ? m.nameOf(it) : k ? shortKey(k) : "Market"; };
-  return (
-    <Panel title="Your stakes" testid="lean-portfolio-earn" right={<ButtonLink href="/earn" size="sm" variant="secondary" data-testid="lean-portfolio-earn-link">Open Earn</ButtonLink>}>
-      {!ctx && (!loaded || addonsError) ? <p data-testid="lean-portfolio-earn-loading" className="text-[13px] text-[var(--text-secondary)]">{addonsError ?? "Loading…"}</p> : on && !s.cards ? <p className="text-[13px] text-[var(--text-secondary)]">{s.error ?? "Loading…"}</p> : rows?.length ? rows.map(({ c, r }) => (
-        <div key={r.address.toBase58()} data-testid="lean-portfolio-stake-row" className="flex items-center justify-between gap-3 border-t border-[var(--border)] py-2 text-[13px] first:border-t-0">
-          <span className="text-[var(--text)]">{nameOf(c.view?.cfg.market)}</span>
-          <span className="tabular-nums" style={mono}>{c.quote && c.quote.books.seniorShares > 0n ? usd(bt.seniorRedeem(r.receipt.shares /* pending is a part of shares */, c.quote.books.seniorShares, c.quote.books.L.sv)) : "–"}{r.receipt.pending > 0n ? <span className="text-[var(--warning)]"> · withdrawal waiting</span> : null}</span>
-        </div>
-      )) : unread ? <p data-testid="lean-portfolio-earn-unread" className="text-[13px] text-[var(--text-secondary)]">Your stakes could not be loaded right now. It retries on its own.</p>
-        : <p data-testid="lean-portfolio-earn-none" className="text-[13px] text-[var(--text-secondary)]">You have not staked. <Link className="underline" href="/earn">See market buffers</Link>.</p>}
-    </Panel>
-  );
-}
 
 function MyMarketsTab() {
   const a = useLeanAccount();
@@ -97,7 +70,6 @@ export default function LeanPortfolio() {
                 )}
               </>
             )}
-            {tab === "earn" && <EarnTab />}
             {tab === "markets" && <MyMarketsTab />}
           </>
         )}
