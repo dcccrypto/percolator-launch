@@ -51,13 +51,15 @@ describe("routes", () => {
     expect((await post(thin.mint)).status).toBe(503);
     expect((await TOKENS(new NextRequest("http://app.test/api/lean/tokens?q=abc"))).status).toBe(503);
   });
-  it("503 'not available' without the env, and never on a mainnet build", async () => {
+  it("not available without the env, and never on a mainnet build: listing a token is a 503, the list says off", async () => {
     const { mint } = w.add();
     vi.stubEnv("LEAN_PUSHFEED_SET", "");
-    for (const r of [await post(mint), await get()]) expect([r.status, (await r.json()).error]).toEqual([503, "not available on this deployment"]);
+    const r = await post(mint); expect([r.status, (await r.json()).error]).toEqual([503, "not available on this deployment"]);
+    expect(await (await get()).json()).toEqual({ program: "", set: "", feeds: [], off: true });
     vi.stubEnv("LEAN_PUSHFEED_SET", h.chain.set.toBase58());
     vi.stubEnv("NEXT_PUBLIC_LEAN_CLUSTER", "mainnet");
     expect((await post(mint)).status).toBe(503);
+    expect(await (await get()).json()).toMatchObject({ feeds: [], off: true });
     expect(h.chain.sent).toHaveLength(0);
   });
   it("token search answers { results }", async () => {
@@ -98,7 +100,8 @@ describe("the two reads are off unless the feature is on", () => {
     vi.stubEnv("LEAN_FEED_ADMIN_KEYPAIR_FILE", "");
     vi.stubEnv(name, value);
     w.add({ symbol: "ABC" });
-    expect(await answer(await get())).toEqual(OFF);
+    // the list is asked for on every page: "off" is a 200 there (a 503 would be a console error for everybody), and it lists nothing
+    expect(await answer(await get())).toEqual([200, { program: "", set: "", feeds: [], off: true }]);
     expect(await answer(await tokens())).toEqual(OFF);
     expect(w.requests).toEqual([]);
   });

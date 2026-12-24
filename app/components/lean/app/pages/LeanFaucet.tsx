@@ -15,17 +15,12 @@ export default function LeanFaucet() {
   const mint = app.info?.quoteMint.toBase58() ?? null;
   const done = claimed && !!f.msg && !f.busy && /sent/i.test(f.msg);
   return (
-    <PageShell testid="lean-faucet-page" eyebrow="DEVNET" title="Test funds" subtitle="Free test USDC to trade with, plus a little devnet SOL for network fees. Nothing here is real money.">
+    <PageShell testid="lean-faucet-page" eyebrow="DEVNET" title="Test funds" subtitle="Free test USDC to trade with, and a little devnet SOL for fees.">
       <DeploymentGate error={app.error} ready={!!app.adapter}>
-        <Panel title="What you get" testid="lean-faucet-info">
-          <ul className="list-disc space-y-1 pl-5 text-[13px] text-[var(--text-secondary)]">
-            <li>Test USDC in your wallet, sent in one transaction.</li>
-            <li>A top-up of devnet SOL for fees and account rent, only if your wallet is low on SOL. If the faucet itself is low on SOL, you get the USDC alone.</li>
-            <li>A wallet that already holds half a grant or more can&rsquo;t claim again: spend some first. There is also a daily limit per network address and an hourly limit for the whole faucet, so it can say &ldquo;busy&rdquo;. Try again later if it does.</li>
-          </ul>
+        <Panel title="Your wallet" testid="lean-faucet-info">
           <StatGrid cols={2}>
-            <div className="mt-4"><Stat label="Quote token (test USDC mint)" testid="lean-faucet-mint" value={mint ? <a className="hover:text-[var(--accent)]" href={explorerAddr(mint)} target="_blank" rel="noreferrer" style={mono}>{shortKey(mint, 6)}</a> : "–"} /></div>
-            <div className="mt-4"><Stat label="Your wallet USDC" testid="lean-faucet-balance" value={!a.wallet ? "–" : a.tokenBalance == null ? "…" : usd(a.tokenBalance)} /></div>
+            <div><Stat label="Quote token (test USDC mint)" testid="lean-faucet-mint" value={mint ? <a className="hover:text-[var(--accent)]" href={explorerAddr(mint)} target="_blank" rel="noreferrer" style={mono}>{shortKey(mint, 6)}</a> : "–"} /></div>
+            <div><Stat label="Your wallet USDC" testid="lean-faucet-balance" value={!a.wallet ? "–" : a.tokenBalance == null ? "…" : usd(a.tokenBalance)} /></div>
           </StatGrid>
         </Panel>
         {!a.wallet ? <ConnectPrompt what="claim test funds" testid="lean-faucet-connect" /> : f.enabled ? (
@@ -43,7 +38,10 @@ export default function LeanFaucet() {
             <a className="underline" href="https://faucet.solana.com" target="_blank" rel="noreferrer">faucet.solana.com</a>. Test USDC comes from this faucet only, so check back later.
           </Notice>
         )}
-        <p className="text-[11px] text-[var(--text-dim)]">Need more devnet SOL? <a className="underline" href="https://faucet.solana.com" target="_blank" rel="noreferrer">faucet.solana.com</a> hands out more.</p>
+        <details data-testid="lean-faucet-limits" className="text-[12px] text-[var(--text-dim)]">
+          <summary className="cursor-pointer">Limits</summary>
+          <p className="mt-2 max-w-[75ch]">A wallet that already holds half a grant or more can&rsquo;t claim again: spend some first. There is a daily limit per network address and an hourly limit for everybody, so it can say &ldquo;busy&rdquo;: try again later. SOL is sent only when your wallet is low on it. More devnet SOL: <a className="underline" href="https://faucet.solana.com" target="_blank" rel="noreferrer">faucet.solana.com</a>.</p>
+        </details>
       </DeploymentGate>
     </PageShell>
   );

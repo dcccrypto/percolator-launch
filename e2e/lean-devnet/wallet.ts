@@ -8,8 +8,10 @@ import crypto from "node:crypto";
 import type { BrowserContext } from "@playwright/test";
 
 export class Signer {
-  txPrompts = 0; msgPrompts = 0; log: string[] = [];
+  approvals = 0; txPrompts = 0; msgPrompts = 0; log: string[] = [];
   constructor(readonly kp: Keypair) {}
+  /** one wallet window, whatever number of transactions it lists */
+  approve = async (n: number): Promise<void> => { this.approvals++; this.log.push(`approval#${this.approvals} ${new Date().toISOString()} txs=${n}`); };
   signTx = async (b64: string): Promise<string> => {
     this.txPrompts++;
     const raw = Buffer.from(b64, "base64");
@@ -34,6 +36,7 @@ export class Signer {
 
 export async function installWallet(ctx: BrowserContext, s: Signer): Promise<void> {
   await ctx.exposeFunction("__jSignTx", s.signTx);
+  await ctx.exposeFunction("__jApprove", s.approve);
   await ctx.exposeFunction("__jSignMsg", s.signMsg);
   await ctx.addInitScript("globalThis.__name = globalThis.__name || ((f) => f);");
   await ctx.addInitScript((pkArr: number[]) => {
@@ -48,7 +51,7 @@ export async function installWallet(ctx: BrowserContext, s: Signer): Promise<voi
     const listeners: Record<string, Set<(e: unknown) => void>> = {};
     let connected = false;
     const emit = (accounts: unknown[]) => (listeners.change ?? new Set()).forEach((f) => f({ accounts }));
-    const w = (window as unknown as { __jSignTx: (s: string) => Promise<string>; __jSignMsg: (s: string) => Promise<string> });
+    const w = (window as unknown as { __jApprove: (n: number) => Promise<void>; __jSignTx: (s: string) => Promise<string>; __jSignMsg: (s: string) => Promise<string> });
     const wallet = {
       version: "1.0.0", name: "Journey Wallet", icon, chains,
       get accounts() { return connected ? [account] : []; },
@@ -57,6 +60,7 @@ export async function installWallet(ctx: BrowserContext, s: Signer): Promise<voi
         "standard:disconnect": { version: "1.0.0", disconnect: async () => { connected = false; emit([]); } },
         "standard:events": { version: "1.0.0", on: (ev: string, f: (e: unknown) => void) => { (listeners[ev] ??= new Set()).add(f); return () => listeners[ev].delete(f); } },
         "solana:signTransaction": { version: "1.0.0", supportedTransactionVersions: ["legacy", 0], signTransaction: async (...inputs: { transaction: Uint8Array }[]) => {
+          await w.__jApprove(inputs.length);
           const out = []; for (const i of inputs) out.push({ signedTransaction: unb64(await w.__jSignTx(b64(i.transaction))) }); return out; } },
         "solana:signMessage": { version: "1.0.0", signMessage: async (...inputs: { message: Uint8Array }[]) => {
           const out = []; for (const i of inputs) out.push({ signedMessage: i.message, signature: unb64(await w.__jSignMsg(b64(i.message))) }); return out; } },

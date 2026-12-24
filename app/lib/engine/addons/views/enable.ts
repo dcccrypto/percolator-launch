@@ -122,20 +122,15 @@ export function tradingStateOf(a: { cfg: Pick<RiskCfg, "rxLong" | "rxShort" | "l
 /** why Buy / Sell are off (null = on). `undefined` = a market that has no setup of ours to wait for (base deployment markets). */
 export function tradeBlockReason(t: TradingState | null | undefined, paused: boolean = LP_DEPOSIT_PAUSED): string | null {
   if (!t) return null;
-  if (t.stage !== "ready" && paused) return "Trading is not enabled on this market yet, and enabling is paused for now (the app cannot take liquidity back out yet).";
-  switch (t.stage) {
-    case "no-risk": return "Trading is not enabled on this market yet: its creator still has to set up the risk controller and add liquidity.";
-    case "no-receivers": return "Trading is not enabled on this market yet: the risk controller exists but its settlement accounts are not set up (step 2 of 2).";
-    case "no-liquidity": return "Trading is not enabled on this market yet: it has no liquidity, so there is nobody to trade against (step 2 of 2).";
-    case "ready": return null;
-  }
+  if (t.stage === "ready") return null;
+  return paused ? "This market is not open yet, and opening new markets is paused for now." : "This market is not open for trading yet.";
 }
 export const stageLine = (t: TradingState): string => {
   switch (t.stage) {
-    case "no-risk": return "Trading: not set up";
-    case "no-receivers": return "Trading: risk controller set up, settlement accounts pending";
-    case "no-liquidity": return "Trading: set up, no liquidity yet";
-    case "ready": return `Trading: on. Liquidity provided: ${usdc(t.lpEquity)}`;
+    case "no-risk": return "Not open yet";
+    case "no-receivers": return "Not open yet: liquidity still to add";
+    case "no-liquidity": return "Not open yet: liquidity still to add";
+    case "ready": return `Open. Liquidity ${usdc(t.lpEquity)}`;
   }
 };
 
@@ -240,7 +235,7 @@ export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wal
 export interface EnableArgs extends EnableChoices { market: PublicKey; creator: PublicKey; lpAmount: bigint; record?: PublicKey | null }
 export interface EnableResult { signatures: string[]; state: TradingState }
 /** a refusal of a set-up step keeps its code and gets the plain wording (1023 here is InitRisk's badParams, not the trade's "does not reduce") */
-const plainSetupRefusal = (step: "init-risk" | "other") => (e: unknown): never => {
+export const plainSetupRefusal = (step: "init-risk" | "other") => (e: unknown): never => {
   const plain = e instanceof EngineRefusal ? plainRcSetupRefusal(e.code, step) : null;
   throw e instanceof EngineRefusal && plain ? new EngineRefusal(e.code, plain, e.flow, e) : e;
 };

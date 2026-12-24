@@ -1,7 +1,7 @@
 /**
  * GET  /api/lean/feeds[?mint=] -> { program, set, feeds, unread } from the on-chain feed log (verified against each feed's policy hash), cached 10 s;
  *      `unread` = addresses of feeds that exist and that no memo read so far explains: a market on one of them may be a listed one;
- *      503 { incomplete: true } until the log was read to its end once. Off (503) without the program and set, and off devnet. It needs
+ *      503 { incomplete: true } until the log was read to its end once. `off: true` with an empty list without the program and set, and off devnet. It needs
  *      no admin key: without one nothing new can be made, but markets on existing feeds must stay visible to the people in them.
  * POST /api/lean/feeds { mint } -> created | ready | woken (200), refused (422), limited (429), unavailable (503). No wallet signature: the server signs.
  */
@@ -20,7 +20,8 @@ const fail = (status: number, body: Record<string, unknown>) => NextResponse.jso
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const ids = readIds();
-  if (!ids || !clusterAllowsFaucet()) return fail(503, { error: NOT_HERE, off: true });
+  // switched off here is an answer, not a failure: a 5xx is a console error on every page that asks
+  if (!ids || !clusterAllowsFaucet()) return NextResponse.json({ program: "", set: "", feeds: [], off: true }, { headers: { "Cache-Control": "public, max-age=60" } });
   const mint = req.nextUrl.searchParams.get("mint");
   try {
     const conn = getServerConnection();

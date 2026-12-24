@@ -10,7 +10,7 @@ import { requestFeed } from "@/lib/feeds/client";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { launchRefusalLine } from "@/lib/engine/addons/launcher/flows";
-import { launchMarketFlow, launchEnv, browserLaunchStore, loadLaunches, saveLaunch, clearLaunch, settleLaunch, type LaunchStore, listKnownFeeds, listLauncherMarkets, launcherUnchecked, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv } from "@/lib/engine/addons/launcher";
+import { launchMarketFlow, launchEnv, browserLaunchStore, loadLaunches, saveLaunch, clearLaunch, settleLaunch, type LaunchStore, listKnownFeeds, listLauncherMarkets, launcherUnchecked, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, type GateEnv, launchAndOpenFlow, openTradingFlow, type OpenChoices, type OpenStage, type Unopened } from "@/lib/engine/addons/launcher";
 import { errorCodeOf, EngineRefusal } from "@/lib/engine/send";
 
 /** the feed the launch form is on is read this often: a launch waits for its price, and the slow read of all feeds would leave the button off for up to a minute after the price is there */
@@ -53,8 +53,16 @@ export interface LauncherActions {
   /** set while a launch step refused for a stale price feed is being retried by itself */
   waiting: StaleWait | null;
   cancelWait: () => void;
-  launch: (inputs: LaunchInputs) => Promise<LaunchResult | null>;
-  resume: () => Promise<LaunchResult | null>;
+  /** with `open`: create the market AND open it for trading (2 approvals); without: create it only */
+  launch: (inputs: LaunchInputs, open?: OpenChoices) => Promise<LaunchResult | null>;
+  resume: (open?: OpenChoices) => Promise<LaunchResult | null>;
+  /** where a create-and-open press is, and the signatures so far, in order */
+  stage: OpenStage | null;
+  /** the market exists but its opening stopped: `finishOpening` continues it */
+  unopened: Unopened | null;
+  finishOpening: (a: Unopened) => Promise<boolean>;
+  /** the last press ended with a market that is open for trading */
+  opened: string | null;
 }
 
 export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = LEAN_SLOW_POLL_MS, store: LaunchStore = defaultStore()): LauncherData & LauncherActions {
@@ -96,6 +104,9 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const [note, setNote] = useState<string | null>(null);
   const [last, setLast] = useState<LaunchResult | null>(null);
   const [waiting, setWaiting] = useState<StaleWait | null>(null);
+  const [stage, setStage] = useState<OpenStage | null>(null);
+  const [unopened, setUnopened] = useState<Unopened | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
   const inflight = useRef(false);
   const cancelled = useRef(false);
   const wake = useRef<(() => void) | null>(null);
@@ -114,13 +125,13 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
 
   const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), feeds.mutate(), cfg.mutate(), states.mutate()]); }, [markets, feeds, cfg, states]);
 
-  const run = useCallback(async (inputs: LaunchInputs, resume?: LaunchSession): Promise<LaunchResult | null> => {
+  const run = useCallback(async (inputs: LaunchInputs, resume?: LaunchSession, openWith?: OpenChoices): Promise<LaunchResult | null> => {
     if (inflight.current) return null;
     if (!ctx?.dep.launcher || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return null; }
     // one intended launch, one market: no new keys while an earlier send may still land
     const open = resume ? undefined : loadLaunches(store, ctx.dep.launcher.cfg, wallet.publicKey).find((s) => s.unsettled);
     if (open) { setPending(open); setError(UNSETTLED_LINE); return null; }
-    inflight.current = true; cancelled.current = false; setBusy(true); setError(null); setNote(null);
+    inflight.current = true; cancelled.current = false; setBusy(true); setError(null); setNote(null); setOpened(null);
     const session = resume;
     try {
       const deps = { ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus };
@@ -128,14 +139,18 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
       if (resume && inputs.feed.kind === "pushfeed") await requestFeed(inputs.feed.token!.mint).catch(() => {});
       // keep the session across failures: the first step that lands makes it resumable
       // a step refused for a stale feed (before any wallet prompt) is retried by itself every few seconds, up to 3 min, until cancelled
-      const r = await retryOnStaleFeed((s) => launchMarketFlow(deps, inputs, s, store), session ?? undefined, {
+      const retry = <T,>(go: (s: LaunchSession | undefined) => Promise<T>, first: LaunchSession | undefined) => retryOnStaleFeed(go, first, {
         cancelled: () => cancelled.current,
         sleep: (ms) => new Promise<void>((res) => { const t = setTimeout(res, ms); wake.current = () => { clearTimeout(t); res(); }; }),
         onWait: (w) => { setWaiting(w); if (w) setStatus(null); },
       });
-      setPending(null); setLast(r); setStatus(inputs.feed.kind === "pushfeed" ? "Market launched." : "Market launched and verified.");
+      const r = openWith ? await launchAndOpenFlow(deps, inputs, openWith, { resume: session, store, retry, onStage: setStage }) : await retry((s) => launchMarketFlow(deps, inputs, s, store), session);
+      setPending(null); setLast(r); if (openWith) { setUnopened(null); setOpened(r.market); }
+      setStatus(openWith ? "Your market is open." : inputs.feed.kind === "pushfeed" ? "Market launched." : "Market launched and verified.");
       return r;
     } catch (e) {
+      const at = (e as { unopened?: Unopened }).unopened;
+      if (at) { setPending(null); setUnopened(at); setError(e instanceof EngineRefusal ? e.message : friendlyRpcError(e)); setStatus(null); return null; }
       const s = (e as { session?: LaunchSession }).session ?? session ?? null;
       // a copy: the session is changed in place, and the page must see it
       setPending(s && (s.done.some(Boolean) || s.unsettled) ? { ...s } : null);
@@ -143,8 +158,22 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
       setError(launchRefusalLine(e) ?? (e instanceof EngineRefusal ? e.message : friendlyRpcError(e)));
       if (code !== null) setStatus(null);
       return null;
-    } finally { inflight.current = false; setBusy(false); await refresh().catch(() => {}); }
+    } finally { inflight.current = false; setBusy(false); setStage(null); await refresh().catch(() => {}); }
   }, [ctx, wallet, refresh, store]);
+
+  const finishOpening = useCallback(async (a: Unopened): Promise<boolean> => {
+    if (inflight.current) return false;
+    if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return false; }
+    inflight.current = true; setBusy(true); setError(null); setNote(null); setOpened(null);
+    try {
+      await openTradingFlow({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus }, { ...a.open, market: a.market, record: a.record, creator: wallet.publicKey }, { onStage: setStage });
+      setUnopened(null); setOpened(a.market.toBase58()); setStatus("Your market is open.");
+      return true;
+    } catch (e) {
+      setUnopened(a); setError(e instanceof EngineRefusal ? e.message : friendlyRpcError(e)); setStatus(null);
+      return false;
+    } finally { inflight.current = false; setBusy(false); setStage(null); await refresh().catch(() => {}); }
+  }, [ctx, wallet, refresh]);
 
   // a sent but unconfirmed step 1: ask the chain until it shows the market, or that the transaction can no longer land
   const open = pending?.unsettled && wallet.publicKey && pending.creator.equals(wallet.publicKey) ? pending : null;
@@ -176,7 +205,8 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     // a failed read (usually the free RPC's rate limit) is retried by SWR on its own: say so in plain words, not the raw RPC error
     error: error ?? ((markets.error ?? feeds.error ?? cfg.error) ? `${friendlyRpcError(markets.error ?? feeds.error ?? cfg.error)} It retries on its own.` : null),
     busy, status, pending, last, waiting, cancelWait,
-    launch: (inputs) => run(inputs),
-    resume: () => (pending ? run(pending.inputs, pending) : Promise.resolve(null)),
+    launch: (inputs, o) => run(inputs, undefined, o),
+    resume: (o) => (pending ? run(pending.inputs, pending, o) : Promise.resolve(null)),
+    stage, unopened, finishOpening, opened,
   };
 }
