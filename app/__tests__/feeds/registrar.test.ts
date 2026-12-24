@@ -3,15 +3,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, SendTransactionError } from "@solana/web3.js";
 import { resetCollectCache } from "@/lib/feeds/collect";
 import { readFeedLog, resetFeedLog } from "@/lib/feeds/feed-log";
-import { deriveFeedKey, readAdmin, registerFeed, resetRegistrar, type Deps } from "@/lib/feeds/registrar";
+import { deriveFeedKey, readAdmin, registerFeed as ask, resetRegistrar, type Deps } from "@/lib/feeds/registrar";
 import { createFeedTx, deriveFeedLog, policyHash, wakeFeedTx } from "@/lib/feeds/pushfeed";
 import { RULES, type RuleConfig } from "@/lib/feeds/rules";
 import { feedEventsInMemo, FLAGS, memoText, type FeedEvent } from "@/lib/feeds/user-policy";
-import { Chain, HOUR, NOW, World, key } from "./world";
+import { Chain, FEED_RENT, HOUR, NOW, World, key } from "./world";
 
 let w: World, c: Chain, t = NOW;
 beforeEach(() => { resetCollectCache(); resetFeedLog(); resetRegistrar(); w = new World(); c = new Chain(); t = NOW; c.now = () => t; });
 const deps = (o: Partial<Deps> = {}): Deps => ({ conn: c.conn, admin: c.admin, ids: { program: c.program, set: c.set }, send: c.send, fetch: w.fetch, now: () => t, ...o });
+/** a caller who pays: the rent is at the address before the server is asked */
+const registerFeed: typeof ask = (d, mint, ip, quote) => { c.fund(mint); return ask(d, mint, ip, quote); };
 const logKey = () => deriveFeedLog(c.program, c.set).toBase58();
 
 describe("creating a feed", () => {
@@ -19,14 +21,14 @@ describe("creating a feed", () => {
     const { mint, pools } = w.add({ symbol: "$Bonk", price: 2e-6, decimals: 5 });
     const r = await registerFeed(deps(), mint, "1.1.1.1");
     const feed = deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58();
-    expect(r).toMatchObject({ status: "created", feed, mint, symbol: "Bonk", displaySymbol: "1MBonk", unitExp: -12, tier: "standard", flags: [], oiCapUsd: 50_000, signature: "sig0" });
+    expect(r).toMatchObject({ status: "created", feed, mint, symbol: "Bonk", displaySymbol: "1MBonk", unitExp: -12, tier: "standard", flags: [], oiCapUsd: 20_000, spreadBps: 200, priceUsd: 2e-6, signature: "sig0" });
     expect(c.sent[0]!.signers.map((s) => s.publicKey.toBase58())).toEqual([c.admin.publicKey.toBase58(), feed]);
     const [event] = feedEventsInMemo(c.sigs[0]!.memo) as FeedEvent[];
     expect(event!.p).toEqual([["wp", pools[0], "SOL"], ["md", pools[1], "USDC"]]);
     expect(c.accounts.get(feed)!.data.subarray(72, 104)).toEqual(policyHash(event!));
     resetFeedLog(); // another instance reads it from chain
     expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event.f)).toEqual([feed]);
-    expect(await registerFeed(deps(), mint, "1.1.1.1")).toMatchObject({ status: "ready", feed, oiCapUsd: 50_000 });
+    expect(await registerFeed(deps(), mint, "1.1.1.1")).toMatchObject({ status: "ready", feed, oiCapUsd: 20_000 });
     expect(c.sent).toHaveLength(1);
   });
   it("concurrent requests for one mint make one feed", async () => {
@@ -40,12 +42,30 @@ describe("creating a feed", () => {
     const send: Deps["send"] = async (conn, tx, s) => { await c.send(conn, tx, s); throw new Error("account already in use"); };
     expect((await registerFeed(deps({ send }), mint, "a")).status).toBe("ready");
   });
-  it("lamports sent to the address by a stranger do not block it", async () => {
-    const { mint } = w.add();
-    const feed = deriveFeedKey(c.admin, c.set, mint).publicKey;
-    c.accounts.set(feed.toBase58(), { owner: Keypair.generate().publicKey, data: Buffer.alloc(0), lamports: 1 });
-    expect((await registerFeed(deps(), mint, "a")).status).toBe("created");
-    expect(c.sent[0]!.tx.instructions[0]!.data.readUInt32LE(0)).toBe(2); // Transfer, then Allocate + Assign: no CreateAccount
+  it("without the rent it only quotes: nothing is sent, nobody is charged, and a part of the rent is counted", async () => {
+    const { mint } = w.add(), feed = deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58();
+    for (let i = 0; i < 20; i++) expect(await ask(deps(), mint, "a")).toMatchObject({ status: "unfunded", feed, lamports: FEED_RENT, oiCapUsd: 20_000, spreadBps: 200, unitExp: -9, priceUsd: 0.01 });
+    c.fund(mint, 1); // a stranger's lamport does not block it
+    expect(await ask(deps(), mint, "a")).toMatchObject({ status: "unfunded", lamports: FEED_RENT - 1 });
+    expect(c.sent).toHaveLength(0);
+    c.accounts.get(feed)!.lamports = FEED_RENT + 5;
+    expect(await ask(deps(), mint, "a", true)).toMatchObject({ status: "unfunded", lamports: 0 }); // a quote never starts it
+    expect((await ask(deps(), mint, "a")).status).toBe("created");
+    expect(c.spent).toBe((1 + 128) * 6_960); // the ticket
+  });
+  it("the feed carries the cap, and a later quote never offers more than it", async () => {
+    const { mint } = w.add({ pools: [{ liq: 50_000 }] });
+    await registerFeed(deps(), mint, "a");
+    expect(c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!.data.readBigUInt64LE(528)).toBe(5_000_000_000n);
+    for (const p of w.pairs.get(mint)! as { liquidity: { usd: number; quote: number } }[]) { p.liquidity.usd = 900_000; p.liquidity.quote = 4_500; }
+    resetCollectCache();
+    expect(await registerFeed(deps(), mint, "a", true)).toMatchObject({ status: "ready", oiCapUsd: 5_000, spreadBps: 150 });
+  });
+  it("a refused token stays refused when its rent was paid, and the rent waits for the next try", async () => {
+    const { mint } = w.add({ pools: [{ liq: 100 }] });
+    expect((await registerFeed(deps(), mint, "a")).status).toBe("refused");
+    expect(c.sent).toHaveLength(0);
+    expect(c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!.lamports).toBe(FEED_RENT);
   });
   it("feed keys depend on the admin key, the set and the mint", () => {
     const a = Keypair.generate(), s = Keypair.generate().publicKey, m = key();
@@ -56,11 +76,11 @@ describe("creating a feed", () => {
 });
 
 describe("the real transaction", () => {
-  it.each([undefined, 1])("fits in a packet with 2 pools, every flag and a 12 character symbol (prefunded %s)", (prefunded) => {
+  it("fits in a packet with 2 pools, every flag and a 12 character symbol", () => {
     const admin = Keypair.generate(), feed = Keypair.generate(), program = Keypair.generate().publicKey, set = Keypair.generate().publicKey;
     const event: FeedEvent = { pf: 1, op: "feed", f: feed.publicKey.toBase58(), m: key(), s: "WWWWWWWWWWWW", d: 12, u: -12, p: [["r4", key(), "USDC"], ["m2", key(), "USDT"]], t: "standard", g: [...FLAGS] };
     const ticket = { hour: 999_999, n: 59, rentLamports: 897_840 };
-    const tx = createFeedTx({ ticket, program, set, admin: admin.publicKey, feed, event, rentLamports: 4_454_400, prefunded });
+    const tx = createFeedTx({ ticket, program, set, admin: admin.publicKey, feed, event, capUsd: 100_000_000_000n });
     tx.recentBlockhash = key();
     tx.sign(admin, feed);
     const size = tx.serialize().length;
@@ -68,6 +88,7 @@ describe("the real transaction", () => {
     expect(tx.instructions.at(-1)!.data.toString()).toBe(memoText(event));
     const init = tx.instructions.at(-2)!;
     expect([...init.data.subarray(0, 2)]).toEqual([2, 256 - 12]);
+    expect(init.data.readBigUInt64LE(40)).toBe(100_000_000_000n);
     expect(init.keys[4]).toMatchObject({ pubkey: deriveFeedLog(program, set), isSigner: false, isWritable: false });
   });
   it("the wake names the log read-only and the admin signs it", () => {
@@ -106,17 +127,17 @@ describe("an existing feed is checked again", () => {
     const { mint } = w.add({ pools: [{ liq: 30_000 }] });
     expect((await registerFeed(deps(), mint, "a")).status).toBe("created");
     setLiquidity(mint, 13_000);
-    expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 3_250 });
+    expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 1_300 });
     setLiquidity(mint, 12_000);
     expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "refused", reasons: [expect.stringContaining("$12,000")] });
     resetCollectCache();
     const down = (async () => new Response("busy", { status: 500 })) as typeof fetch;
-    expect(await registerFeed(deps({ fetch: down }), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 6_250 });
+    expect(await registerFeed(deps({ fetch: down }), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 2_500 });
   });
 });
 
 describe("limits", () => {
-  const cfg = { ...RULES.devnet, perIpPerHour: 2, globalPerHour: 3, maxFeeds: 4 };
+  const cfg = { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, perIpPerHour: 2, globalPerHour: 3, maxFeeds: 4 };
   const make = (ip: string) => registerFeed(deps({ cfg }), w.add().mint, ip);
   it("refusals are not charged; per IP, per hour and total", async () => {
     for (let i = 0; i < 3; i++) expect((await registerFeed(deps({ cfg }), w.add({ pools: [{ liq: 100 }] }).mint, "a")).status).toBe("refused");
@@ -288,7 +309,7 @@ describe("strangers and heavy users", () => {
     expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event.m)).toEqual([mint]);
   });
   it("waking feeds counts against the same limits as creating them", async () => {
-    const cfg = { ...RULES.devnet, perIpPerHour: 2 };
+    const cfg = { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, perIpPerHour: 2 };
     const mints = await start(4, cfg);
     const as = async (m: string, ip: string) => (await registerFeed(deps({ cfg }), m, ip)).status;
     expect([await as(mints[0]!, "one"), await as(mints[1]!, "one"), await as(mints[2]!, "one"), await as(mints[2]!, "two")]).toEqual(["woken", "woken", "limited", "woken"]);
@@ -298,7 +319,7 @@ describe("strangers and heavy users", () => {
     expect(await as(mints[3]!, "two")).toBe("woken");
   });
   it("concurrent wakes and creations together cannot pass the capacity", async () => {
-    const cfg = { ...RULES.devnet, maxFeeds: 2 };
+    const cfg = { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, maxFeeds: 2 };
     const mints = await start(3, cfg);
     const res = await Promise.all([...mints, w.add().mint].map((m) => registerFeed(deps({ cfg }), m, m)));
     expect(res.map((r) => r.status).filter((x) => x === "woken" || x === "created")).toHaveLength(2);
@@ -318,7 +339,7 @@ const restart = () => { resetRegistrar(); resetFeedLog(); resetCollectCache(); }
 const feedOf = (mint: string) => deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58();
 const wakeMemo = (mint: string) => memoText({ pf: 1, op: "wake", f: feedOf(mint) });
 const status = async (mint: string, o: Partial<Deps> = {}, ip = mint) => (await registerFeed(deps(o), mint, ip)).status;
-const three = { ...RULES.devnet, perIpPerHour: 100, globalPerHour: 3 };
+const three = { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, perIpPerHour: 100, globalPerHour: 3 };
 
 describe("the hourly limit counts every instance's creations and wakes, each once", () => {
   it("wakes made by other instances count", async () => {
@@ -355,13 +376,13 @@ describe("the hourly limit counts every instance's creations and wakes, each onc
     expect(await status(m[0]!)).toBe("woken");
     restart();
     expect(await status(m[0]!)).toBe("ready");
-    expect(await status(w.add().mint, { cfg: { ...RULES.devnet, maxFeeds: 1 } })).toBe("unavailable");
+    expect(await status(w.add().mint, { cfg: { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, maxFeeds: 1 } })).toBe("unavailable");
   });
 });
 
 describe("the capacity at the charge", () => {
   it("counts a creation that finished while this token was being checked", async () => {
-    const cfg = { ...RULES.devnet, maxFeeds: 1 }, a = w.add().mint, b = w.add().mint;
+    const cfg = { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, maxFeeds: 1 }, a = w.add().mint, b = w.add().mint;
     let open!: () => void;
     const gate = new Promise<void>((r) => { open = r; });
     const slow: typeof fetch = async (u, i) => { if (String(u).includes(b)) await gate; return w.fetch(u, i); };
@@ -416,7 +437,7 @@ describe("a chain that rejects", () => {
   });
   it("a transaction refused in simulation gives the slot back", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const cfg = { ...RULES.devnet, perIpPerHour: 2 };
+    const cfg = { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, perIpPerHour: 2 };
     const send: Deps["send"] = async () => { throw simulation(); };
     await status(w.add().mint, { cfg, send }, "a"); await status(w.add().mint, { cfg, send }, "a");
     expect(await status(w.add().mint, { cfg }, "a")).toBe("created");

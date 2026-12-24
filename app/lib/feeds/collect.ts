@@ -48,8 +48,8 @@ export const POOL_PROGRAMS: Record<string, { dex: DexCode; mints: [number, numbe
   LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: { dex: "md", mints: [88, 120], size: 904 },
   cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG: { dex: "m2", mints: [168, 200], size: 1112 },
 };
-/** enough of any pool or mint account to reach the last offset read above */
-const SLICE = 464;
+/** enough of any pool to reach the last offset read above, and of a mint to read all its Token-2022 extensions (the longest is its name and links) */
+export const SLICE = 2_048;
 
 export type Fetch = typeof fetch;
 /** an outside service did not answer usefully: "cannot check now", never a refusal */
@@ -102,7 +102,7 @@ async function getJson(url: string, f: Fetch, init?: RequestInit, maxBytes = MAX
   }
 }
 
-export interface JupToken { id: string; symbol: string; name: string; icon: string | null; decimals: number; holderCount: number | null; isVerified: boolean; firstPoolMs: number | null; usdPrice: number | null }
+export interface JupToken { id: string; symbol: string; name: string; icon: string | null; decimals: number; holderCount: number | null; isVerified: boolean; firstPoolMs: number | null; usdPrice: number | null; topHoldersPct: number | null }
 const isKey = (s: unknown): s is string => { try { return typeof s === "string" && new PublicKey(s).toBase58() === s; } catch { return false; } };
 export const isMint = isKey;
 const finite = (v: unknown): number | null => { const n = typeof v === "string" ? Number(v) : v; return typeof n === "number" && Number.isFinite(n) ? n : null; };
@@ -118,7 +118,7 @@ export function jupSearch(query: string, f: Fetch = fetch): Promise<JupToken[]> 
       const icon = typeof t.icon === "string" && t.icon.startsWith("https://") && t.icon.length <= 512 ? t.icon : null;
       return {
         id: t.id as string, symbol: String(t.symbol ?? "").slice(0, 32), name: String(t.name ?? "").slice(0, 80), icon,
-        decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null,
+        decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null, topHoldersPct: finite(obj(t.audit).topHoldersPercentage),
       };
     });
   }, CACHE_MS, STALE_MS);
@@ -182,7 +182,36 @@ export function decodeMint(a: Account | null): TokenFacts["spl"] {
   // a classic mint is exactly 82 bytes; a Token-2022 mint with extensions says "mint" (1) at byte 165
   const isMintAccount = a.owner === TOKEN_PROGRAM ? d.length === 82 : a.owner === TOKEN_2022 && (d.length === 82 || (d.length > 165 && d[165] === 1));
   if (!isMintAccount || d[45] !== 1) return null;
-  return { decimals: d[44]!, mintable: d.readUInt32LE(0) !== 0, freezable: d.readUInt32LE(46) !== 0 };
+  return { decimals: d[44]!, mintable: d.readUInt32LE(0) !== 0, freezable: d.readUInt32LE(46) !== 0, traps: a.owner === TOKEN_2022 ? mintTraps(d) : [] };
+}
+
+/** Token-2022 extensions that do nothing to a holder: closing an empty mint, confidential transfers, and names, links and groups */
+const HARMLESS = new Set([3, 4, 16, 18, 19, 20, 21, 22, 23]);
+const ODD = "uses a token feature this app does not know";
+/**
+ * What the extensions of a Token-2022 mint let its issuer do to the people who hold or trade it. One that is there but switched off for good (no key, no rate) is no
+ * trap. Anything not understood is one: the list of extensions grows, and a new one must not pass unseen.
+ */
+export function mintTraps(d: Buffer): string[] {
+  const out = new Set<string>();
+  if (d.length <= 166) return [];
+  const some = (o: number, n = 32) => d.subarray(o, o + n).some((x) => x !== 0);
+  for (let o = 166; ;) {
+    if (o + 4 > d.length) { if (d.length >= SLICE || d.subarray(o).some((x) => x !== 0)) out.add(ODD); break; } // cut off, or not a list of extensions
+    const type = d.readUInt16LE(o), len = d.readUInt16LE(o + 2), at = o + 4;
+    if (type === 0) break; // the rest is empty room
+    if (at + len > d.length) { out.add(ODD); break; }
+    if (type === 1) { if (len !== 108 || some(at) || d.readUInt16LE(at + 88) > 0 || d.readUInt16LE(at + 106) > 0) out.add("takes a fee on every transfer, or its maker can turn one on"); }
+    else if (type === 6) { if (d[at] !== 1) out.add("starts every new holder frozen"); }
+    else if (type === 9) out.add("cannot be transferred");
+    else if (type === 10 || type === 25) out.add("changes how many units a holder is shown, so its price cannot be compared");
+    else if (type === 12) { if (some(at, len)) out.add("lets one key take tokens out of anybody's wallet"); }
+    else if (type === 14) { if (some(at, len)) out.add("can run its maker's own program on every transfer, which can block selling"); }
+    else if (type === 26) { if (some(at, len)) out.add("can be paused by its maker, so nobody could sell"); }
+    else if (!HARMLESS.has(type)) out.add(ODD);
+    o = at + len;
+  }
+  return [...out];
 }
 
 /** the dex of a pool account that really is a pool of `mint` against `quoteMint`; null otherwise */
@@ -245,7 +274,7 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
     return {
       mint, symbol: jup?.symbol ?? "", name: jup?.name ?? "", icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
       spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: jup?.usdPrice ?? null, firstPoolMs: jup?.firstPoolMs ?? null,
-      verified: jup?.isVerified ?? false, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
+      verified: jup?.isVerified ?? false, topHoldersPct: jup?.topHoldersPct ?? null, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
       unchecked: unchecked.has(mint), // after the lookups above: properties are evaluated in order
     };
   }));

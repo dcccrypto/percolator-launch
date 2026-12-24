@@ -8,11 +8,15 @@ export interface RuleConfig {
   minLiquidityUsd: number; standardLiquidityUsd: number; minAgeHours: number; newAgeHours: number; maxDisagreement: number;
   /** the pushers drop a pool whose quote side is under this; a feed made of such pools would never get a price */
   minQuoteSideUsd: number; oiFraction: number; oiMaxUsd: number; perIpPerHour: number;
+  /** the admin key is kept above this: with less, sleeping feeds are not woken (a new feed is paid for by whoever wants it) */
+  minAdminLamports: number;
   /**
    * The hard limit: starts (creations and wakes) per clock hour. The chain keeps it, one ticket address each. A feed without a market is pushed for an hour after its last start, so never
    * more than twice this many feeds without a market are awake, whatever any server or node says.
    */
   globalPerHour: number;
+  /** how many of them a wake can get. Waking an old feed is free for whoever asks, a new feed is not: so wakes alone never use up the hour */
+  wakesPerHour: number;
   /** what the pushers can take (USER_FEEDS_MAX; they push feeds with a market first and stop there). Here it only gives an early answer when they are full: it is counted from reads that can be seconds old */
   maxFeeds: number;
 }
@@ -20,7 +24,7 @@ export interface RuleConfig {
 export const SECOND_POOL_SHARE = 0.25;
 const BASE: RuleConfig = {
   minLiquidityUsd: 25_000, standardLiquidityUsd: 100_000, minAgeHours: 24, newAgeHours: 7 * 24, maxDisagreement: 0.02,
-  minQuoteSideUsd: 5_000, oiFraction: 0.25, oiMaxUsd: 100_000, perIpPerHour: 5, globalPerHour: 25, maxFeeds: 200,
+  minQuoteSideUsd: 5_000, oiFraction: 0.1, oiMaxUsd: 100_000, perIpPerHour: 5, globalPerHour: 10, wakesPerHour: 5, maxFeeds: 200, minAdminLamports: 200_000_000,
 };
 export const RULES: Record<"devnet" | "mainnet", RuleConfig> = {
   devnet: BASE,
@@ -33,16 +37,25 @@ export interface PoolFact { dex: DexCode; pool: string; quote: QuoteCode; liquid
 export interface TokenFacts {
   mint: string; symbol: string; name: string; icon: string | null; holders: number | null;
   /** null = no SPL mint at this address on mainnet */
-  spl: { decimals: number; mintable: boolean; freezable: boolean } | null;
+  spl: { decimals: number; mintable: boolean; freezable: boolean; /** what a Token-2022 extension lets its issuer do to holders, as the end of "This token ..." */ traps?: string[] } | null;
   /** pools whose account passed the on-chain owner + both-mints check */
   pools: PoolFact[];
-  jupPriceUsd: number | null; firstPoolMs: number | null; verified: boolean; copycat: boolean;
+  jupPriceUsd: number | null; firstPoolMs: number | null; verified: boolean; copycat: boolean; /** share of the supply in the largest wallets, percent (Jupiter); null = not known */ topHoldersPct?: number | null;
   /** a lookup about this token failed: nothing can be said about it yet */
   unchecked?: boolean;
 }
 export interface Verdict {
   status: "ok" | "refused"; tier: Tier | null; flags: Flag[]; reasons: string[];
   liquidityUsd: number; ageHours: number | null; unitExp: number | null; oiCapUsd: number; pools: PoolFact[];
+  /** the spread to offer first, bps */ spreadBps: number;
+}
+
+/** no market of a user token goes under this: with less, whoever watches the pools wins almost every jump from the market's liquidity */
+export const MIN_SPREAD_BPS = 100, MAX_SPREAD_BPS = 300;
+/** the thinner and the younger the pools, the more a trader who sees them move first can take: the wider the spread */
+export function proposedSpreadBps(liquidityUsd: number, ageHours: number | null): number {
+  const base = liquidityUsd >= 1_000_000 ? 100 : liquidityUsd >= 250_000 ? 150 : liquidityUsd >= 100_000 ? 200 : 300;
+  return Math.min(MAX_SPREAD_BPS, ageHours === null || ageHours < 7 * 24 ? base + 50 : base);
 }
 
 export const usd = (n: number): string => `$${Math.floor(n).toLocaleString("en-US")}`;
@@ -77,13 +90,17 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   };
   const out: Verdict = {
     status: "refused", tier: liquidityUsd >= cfg.standardLiquidityUsd ? "standard" : liquidityUsd >= cfg.minLiquidityUsd ? "thin" : null,
-    flags: FLAGS.filter((x) => has[x]), reasons: [], liquidityUsd, ageHours, unitExp: null, oiCapUsd: Math.floor(Math.min(liquidityUsd * cfg.oiFraction, cfg.oiMaxUsd)), pools: [],
+    flags: FLAGS.filter((x) => has[x]), reasons: [], liquidityUsd, ageHours, unitExp: null, oiCapUsd: Math.floor(Math.min(liquidityUsd * cfg.oiFraction, cfg.oiMaxUsd)), pools: [], spreadBps: proposedSpreadBps(liquidityUsd, ageHours),
   };
   const no = (r: string) => { out.reasons.push(r); };
   if (f.unchecked) { out.tier = null; out.flags = []; no("This token could not be checked right now. Try again in a minute."); return out; }
   if (([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(f.mint)) { no("SOL, USDC and USDT are what token prices are measured in, so they cannot get a feed of this kind."); return out; }
   if (!f.spl) { no("This address is not a token on Solana mainnet. Check that you copied the token's mint address."); return out; }
   if (f.spl.decimals > 12) no(`This token uses ${f.spl.decimals} decimals. A market supports at most 12.`);
+  for (const t of f.spl.traps ?? []) no(`This token ${t}. A market on it would not be fair to traders.`);
+  // a verified token with such a key (a staked SOL, a dollar) is known to use it for its business; on any other token it is how a rug is pulled
+  if (f.spl.mintable && !f.verified) no("Its maker can still print more of this token and sell it into the price. Only verified tokens may keep that right.");
+  if (f.spl.freezable && !f.verified) no("Its maker can freeze anybody's tokens, so holders may be unable to sell. Only verified tokens may keep that right.");
   if (!f.pools.length) { no("This token has no pool against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora, so there is no price to read."); return out; }
   const raw = f.pools.reduce((s, p) => s + p.liquidityUsd, 0), deepest = backed[0];
   const thin = (n: number) => no(`This token's pools hold ${usd(n)}${n < raw ? " that counts (at most twice their SOL, USDC or USDT side)" : ""}. A market needs at least ${usd(cfg.minLiquidityUsd)}, because a thin pool lets one person move the price.`);

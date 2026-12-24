@@ -15,7 +15,7 @@ const run = (o: Partial<TokenFacts> = {}, cluster: "devnet" | "mainnet" = "devne
 describe("token rules", () => {
   it("accepts a deep old token with no flags", () => {
     const v = run();
-    expect(v).toMatchObject({ status: "ok", tier: "standard", flags: [], reasons: [], unitExp: -9, oiCapUsd: 37_500 });
+    expect(v).toMatchObject({ status: "ok", tier: "standard", flags: [], reasons: [], unitExp: -9, oiCapUsd: 15_000, spreadBps: 200 });
     expect(v.pools).toHaveLength(1);
   });
   it("refuses what is not an SPL token, and the quote tokens", () => {
@@ -77,7 +77,18 @@ describe("token rules", () => {
     const v = run({ verified: false, copycat: true, spl: { decimals: 6, mintable: true, freezable: true }, pools: [pool({ createdAtMs: NOW - 48 * HOUR })] });
     expect(v.flags).toEqual(["copycat", "freezable", "mintable", "new", "unverified"]);
   });
-  it("open-interest cap: 25% of liquidity up to $100k on devnet, 5% on mainnet", () => {
+  it("a key that prints or freezes: allowed on a verified token only", () => {
+    const key = (o: object, verified: boolean) => run({ verified, spl: { decimals: 6, mintable: false, freezable: false, ...o } });
+    expect(key({ mintable: true }, false).reasons).toEqual([expect.stringMatching(/print more/)]);
+    expect(key({ freezable: true }, false).reasons).toEqual([expect.stringMatching(/freeze anybody's tokens/)]);
+    expect(key({ mintable: true, freezable: true }, true)).toMatchObject({ status: "ok", flags: ["freezable", "mintable"] });
+  });
+  it("spread: wider for thinner and younger pools, never under 1 % or over 3 %", () => {
+    const at = (l: number, h = 1000) => run({ pools: [pool({ liquidityUsd: l, createdAtMs: NOW - h * HOUR })] }).spreadBps;
+    expect([5e6, 999_999, 249_999, 99_999].map((l) => at(l))).toEqual([100, 150, 200, 300]);
+    expect([at(5e6, 48), at(50_000, 48)]).toEqual([150, 300]);
+  });
+  it("open-interest cap: 10% of liquidity up to $100k on devnet, 5% on mainnet", () => {
     const deep = { pools: [pool({ liquidityUsd: 2_000_000 })] };
     expect(run(deep).oiCapUsd).toBe(100_000);
     expect(run({ pools: [pool({ liquidityUsd: 200_000 })] }, "mainnet").oiCapUsd).toBe(10_000);
@@ -87,9 +98,9 @@ describe("token rules", () => {
 describe("only money on the other side of a pool counts", () => {
   it("a pool filled with the token itself passes no floor and raises no tier or cap", () => {
     const own = run({ pools: [pool({ liquidityUsd: 400_000, quoteSideUsd: 5_000 })] });
-    expect(own).toMatchObject({ status: "refused", tier: null, oiCapUsd: 2_500 });
+    expect(own).toMatchObject({ status: "refused", tier: null, oiCapUsd: 1_000 });
     expect(own.reasons[0]).toMatch(/hold \$10,000 that counts \(at most twice their SOL, USDC or USDT side\)/);
-    expect(run({ pools: [pool({ liquidityUsd: 1_000_000, quoteSideUsd: 30_000 })] })).toMatchObject({ status: "ok", tier: "thin", liquidityUsd: 60_000, oiCapUsd: 15_000 });
+    expect(run({ pools: [pool({ liquidityUsd: 1_000_000, quoteSideUsd: 30_000 })] })).toMatchObject({ status: "ok", tier: "thin", liquidityUsd: 60_000, oiCapUsd: 6_000 });
   });
   it("a stranger's one-sided pool at an absurd price does not refuse a good token", () => {
     const good = pool();

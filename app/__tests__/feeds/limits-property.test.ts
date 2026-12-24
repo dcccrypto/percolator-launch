@@ -25,7 +25,7 @@ async function run(seed: number, servers: Instance[], rough = false): Promise<{ 
   const r = random(seed), pick = (n: number) => Math.floor(r() * n), w = new World(), c = new Chain();
   let t = NOW + pick(HOUR), slot = 1_000_000, stalled = 0;
   c.now = () => t;
-  const cfg = { ...RULES.devnet, perIpPerHour: 1_000, globalPerHour: 4 + pick(5), maxFeeds: 3 + pick(6) };
+  const cfg = { ...RULES.devnet, perIpPerHour: 1_000, globalPerHour: 4 + pick(5), wakesPerHour: 1 + pick(8), maxFeeds: 3 + pick(6) };
   /** what the pushers do: a started feed is pushed for an hour, then sleeps (nobody has a market on it here) */
   const until = new Map<string, number>();
   const perHour = new Map<number, number>();
@@ -46,7 +46,7 @@ async function run(seed: number, servers: Instance[], rough = false): Promise<{ 
     }) as typeof c.conn;
   });
   servers.forEach((s) => s.reset());
-  const mints = Array.from({ length: 14 }, () => w.add().mint), out = { starts: 0, refused: 0, most: 0 };
+  const mints = Array.from({ length: 14 }, () => { const m = w.add().mint; c.fund(m); return m; }), out = { starts: 0, refused: 0, most: 0 };
   for (let step = 0; step < 30; step++) {
     nodes.forEach((n) => { n.lag = r() < 0.25; n.cut = r() < 0.25; n.lagFeeds = rough ? r() < 0.5 : n.lag; });
     if (r() < 0.15) servers[pick(3)]!.reset();
@@ -66,6 +66,8 @@ async function run(seed: number, servers: Instance[], rough = false): Promise<{ 
     if (stalled <= 0) for (const [f, end] of until) { if (rough && r() < 0.4) continue; const last = Math.min(t, end); c.accounts.get(f)!.data.writeBigUInt64LE(BigInt(slot - Math.floor((t - last) / SLOT_MS)), 24); }
     if (dt >= MIN) behind = copy();
   }
+  // whatever happened: each start cost the admin a ticket (and a wake its two marks), never a feed's rent
+  expect(c.spent, `lamports the admin gave away, seed ${seed}`).toBeLessThanOrEqual(3 * 129 * 6_960 * c.sent.length);
   return out;
 }
 
