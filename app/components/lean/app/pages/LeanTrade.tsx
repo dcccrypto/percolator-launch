@@ -28,6 +28,7 @@ import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
+import { indexerUrl } from "@/components/lean/HistoryPanel";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
@@ -193,9 +194,9 @@ const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
       <p data-testid="lean-funding-line" className="mt-4 text-[13px] text-[var(--text)]" title="Paid every 8 hours between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</p>
       {it.riskCfgWarning && <div className="mt-3"><Notice tone="warn">{it.riskCfgWarning}</Notice></div>}
       <p className="mt-3 flex flex-wrap items-center gap-3 text-[12px] text-[var(--text-secondary)]">
-        <span style={mono}>{shortKey(it.address, 6)}</span><MarketWarnings it={it} />
+        <span style={mono}>{shortKey(it.address, 6)}</span>
         {it.creator ? <span>created by <Link className="underline" href={`/trader/${it.creator.toBase58()}`}>{shortKey(it.creator)}</Link></span> : null}
-        {it.mint ? <span data-testid="lean-token-line" className="flex flex-wrap items-center gap-2">token <MintChip mint={it.mint} />{it.flags?.length ? <span data-testid="lean-token-flags">{flagWords(it.flags).join(", ")}</span> : null}{unit ? <span>{unit}</span> : null}</span> : null}
+        {unit ? <span>{unit}</span> : null}
         <Link className="underline" href={`/analytics/${it.address.toBase58()}`}>Analytics</Link>
       </p>
       <details className="mt-4 border-t border-[var(--border)]/40 pt-3 text-[12px] text-[var(--text-secondary)]">
@@ -220,8 +221,8 @@ const Dock: FC<{ it: MarketItem; m: Markets; names: ReturnType<typeof useMarketN
   const key = it.address.toBase58();
   const settingUp = !!it.trading && it.trading.stage !== "ready";
   const [tab, setTab] = useState<Tab>(settingUp ? "info" : "positions");
-  const count = m.items?.filter((x) => x.position).length ?? 0;
-  const tabs = TABS.filter(([k]) => k !== "mine" || wallet);
+  const count = m.items?.filter((x) => x.position).length ?? 0, indexer = !!indexerUrl();
+  const tabs = TABS.filter(([k]) => (k !== "mine" || wallet) && (indexer || (k !== "mine" && k !== "trades")));
   const cur = tabs.some(([k]) => k === tab) ? tab : "positions";
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -238,13 +239,15 @@ const Dock: FC<{ it: MarketItem; m: Markets; names: ReturnType<typeof useMarketN
   };
   return (
     <section data-testid="lean-dock" className="min-h-[220px] border border-[var(--border)] bg-[var(--panel-bg)]">
-      <div role="tablist" aria-label="Market activity" onKeyDown={move} className="flex items-center overflow-x-auto border-b border-[var(--border)]">
+      <div className="flex items-center border-b border-[var(--border)]">
+        <div role="tablist" aria-label="Market activity" onKeyDown={move} className="flex min-w-0 items-center overflow-x-auto">
         {tabs.map(([k, label]) => (
           <button key={k} type="button" role="tab" id={`lean-tab-${k}`} data-testid={`lean-tab-${k}`} aria-selected={cur === k} aria-controls={`lean-panel-${k}`} tabIndex={cur === k ? 0 : -1} onClick={() => setTab(k)}
             className={`shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-[11px] font-medium transition-colors ${cur === k ? "border-[var(--accent)] text-[var(--text)]" : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>
             {label}{k === "positions" && count > 0 ? ` (${count})` : ""}
           </button>
         ))}
+        </div>
         {it.position && <span data-testid="lean-my-position" className="ml-auto shrink-0 px-4 text-[11px] tabular-nums" style={{ ...mono, color: it.position.side === "long" ? "var(--long)" : "var(--short)" }}>{it.position.side} {usd(it.position.notional)}</span>}
         {!it.position && <span data-testid="lean-my-position" className="sr-only">–</span>}
       </div>
@@ -303,7 +306,6 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const name = it ? m.nameOf(it) : valid ? shortKey(valid) : "Trade";
   useEffect(() => { if (it) document.title = `${m.nameOf(it)} ${price(it.markPrice)} | Percolator`; }, [it, m]);
 
-  const liq = useLeanAccount().account?.positions.find((p) => p.marketAddress === it?.address.toBase58())?.health?.liqPrice ?? null;
 
   return (
     <div data-testid="lean-trade-page" data-engine="lean" className="mx-auto min-h-[calc(100dvh-48px)] max-w-[1920px] pb-24 md:pb-6">
@@ -323,12 +325,14 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                   ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
                   : <>
                     {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market. Closes still work.</Notice>}
-                    {it.funding.kind === "relay" && it.funding.dtSlots > 750n && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago.</Notice>}
+                    {it.funding.kind === "relay" && it.funding.dtSlots > 750n && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
                   </>}
                 {openBlockLine(it) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(it)}</Notice>}
+                {it.mint ? <div data-testid="lean-token-line" className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)]">token <MintChip mint={it.mint} />{it.flags?.length ? <span data-testid="lean-token-flags">{flagWords(it.flags).join(", ")}</span> : null}</div> : null}
+                <MarketWarnings it={it} />
               </div>
               <div className="flex flex-col gap-2 px-2 pt-2 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[clamp(480px,64dvh,860px)_auto] lg:gap-3 lg:px-6">
-                <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:h-full"><LeanChart it={it} liqPrice={liq} /></div>
+                <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:h-full"><LeanChart it={it} /></div>
                 {/* the order ticket follows the chart on a phone; from lg it is the right-hand column over both rows */}
                 <div id="order" data-testid="lean-trade-side" className="flex min-w-0 scroll-mt-28 flex-col gap-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:gap-3">
                   <Ticket it={it} m={m} buys={buys} setBuys={setBuys} />

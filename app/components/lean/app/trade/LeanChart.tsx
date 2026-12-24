@@ -6,13 +6,16 @@ import dynamic from "next/dynamic";
 import { applyOnChainPoll, setLotExp } from "@/lib/priceStore/priceStore";
 import { isIndexSymbol } from "@/lib/engine/index/candles";
 import { markUsd } from "@/hooks/lean/useIndexStats";
+import { useLeanAccount } from "../LeanAppProvider";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 
 const TradingChart = dynamic(() => import("@/components/trade/TradingChart").then((m) => m.TradingChart), {
   ssr: false, loading: () => <div className="h-full min-h-[400px] animate-pulse border border-[var(--border)] bg-[var(--panel-bg)]" />,
 });
 
-export const LeanChart: FC<{ it: MarketItem; liqPrice: bigint | null }> = ({ it, liqPrice }) => {
+export const LeanChart: FC<{ it: MarketItem }> = ({ it }) => {
+  // the program's own price for this position (lib/engine/leg-health.ts); no line without one
+  const liqPrice = useLeanAccount().account?.positions.find((p) => p.marketAddress === it.address.toBase58())?.health?.liqPrice ?? null;
   const slab = it.address.toBase58(), mark = it.markPrice;
   useEffect(() => { setLotExp(slab, 0); applyOnChainPoll(slab, mark); }, [slab, mark]); // Lean prices are per unit: no lots
   const symbol = !it.mint && isIndexSymbol(it.asset) ? it.asset : null;

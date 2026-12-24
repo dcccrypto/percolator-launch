@@ -13,15 +13,13 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { EarnTranchePanel } from "@/components/lean/addons/EarnTranchePanel";
 import { BufferTranchePanel } from "@/components/lean/addons/BufferTranchePanel";
 import { LP_DEPOSIT_PAUSED, LP_DEPOSIT_PAUSED_LINE } from "@/lib/engine/addons/views/enable";
-import { reviewFor } from "@/lib/engine/addons/review-status";
+import { reviewFor, STATE_TEXT } from "@/lib/engine/addons/review-status";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { useOrderedMarkets } from "../shared";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 import { ActionStatus, ConnectPrompt, DeploymentGate, Notice, PageShell, Panel, Stat, StatGrid, inputCls, price, shortKey, usd } from "../ui";
 import { vaultDepositBlocked, VAULT_DEPOSIT_QUEUED } from "@/lib/engine/core-rules";
-
-const STATE_TEXT = { "not-passed": "security review not passed", "passed-with-notes": "reviewed, fixes pending recheck", "beta-accepted": "reviewed, not a plain pass, accepted for the beta", passed: "security review passed", "no-custom-program": "no program of ours" } as const;
 
 /** the review line of one add-on (same text as the old add-ons page) */
 export const ReviewLine: FC<{ addon: string }> = ({ addon }) => {

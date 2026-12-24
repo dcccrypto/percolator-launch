@@ -52,6 +52,7 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
             <button data-testid={`enable-submit-${id}`} className={btn} disabled={!canSend} title={`Adds your liquidity plus ${formatUnits(2n * RX_DEPOSIT, 6, 2)} USDC for the market's settlement accounts, and opens the market.`}
               onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100! })}>Finish opening</button>
           </div>
+          <p data-testid={`enable-cost-${id}`} className="text-[12px] text-[var(--text-muted)]">Plus {formatUnits(2n * RX_DEPOSIT, 6, 2)} USDC for the market&apos;s settlement accounts.</p>
           <details className="text-[12px] text-[var(--text-muted)]">
             <summary className="cursor-pointer select-none">Options and withdrawal rules</summary>
             <div className="mt-2 flex flex-wrap items-end gap-2">

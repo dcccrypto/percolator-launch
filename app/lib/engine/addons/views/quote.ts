@@ -47,11 +47,11 @@ export function quoteFor(input: LimitsInput | null | undefined, buys: boolean, q
   return limitPx > 0n ? { px, limitPx } : null;
 }
 
-export const NO_PRICES_LINE = "The prices on this market could not be read just now, so Buy, Sell and Close are off until they load. This page refreshes on its own: wait a few seconds.";
+export const NO_PRICES_LINE = "Loading prices, wait a few seconds. Buy, Sell and Close are off until they load.";
 /** the same line for a market where the wallet's position is known (Close position stays on) */
-export const NO_PRICES_LINE_CLOSE_ON = "The prices on this market could not be read just now, so Buy and Sell are off until they load. Close position still works. This page refreshes on its own: wait a few seconds.";
+export const NO_PRICES_LINE_CLOSE_ON = "Loading prices, wait a few seconds. Buy and Sell are off until they load. Close position still works.";
 export const noPricesLine = (closeOn: boolean) => (closeOn ? NO_PRICES_LINE_CLOSE_ON : NO_PRICES_LINE);
-export const NO_POSITION_READ_LINE = "Your position on this market could not be read just now, so Buy, Sell and Close are off until it loads. This page refreshes on its own: wait a few seconds.";
+export const NO_POSITION_READ_LINE = "Loading your position, wait a few seconds. Buy, Sell and Close are off until it loads.";
 /**
  * The market's FeedRelay is halted (cfg byte 7, set by the guardian): no price update lands, so Core keeps the last mark and would still accept opens at it until
  * the oracle ages past maxStaleness. The app refuses opens and size increases at once; reducing and closing are never blocked.

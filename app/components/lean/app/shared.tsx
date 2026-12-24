@@ -110,6 +110,8 @@ export const MarketHeaderRow: FC<{ compact?: boolean }> = ({ compact }) => (
 /* ------------------------------------------------------------------ account */
 
 /** wallet balance, collateral, equity; faucet; deposit and withdraw. `compact` = the trade page's side panel */
+/** 1,250 USDC = half the test grant (LEAN_FAUCET_USDC_UNITS 2500) */
+const FAUCET_OFFER_BELOW = 1_250_000_000n;
 export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
   const a = useLeanAccount();
   const marketsBusy = useLeanMarkets().busy !== null;
@@ -130,7 +132,8 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
         <Stat label={ACCOUNT_EQUITY_LABEL} testid="lean-equity" value={acct ? usd(acct.equity) : "–"} hint={ACCOUNT_EQUITY_HINT} />
         <Stat label={ACCOUNT_MM_LABEL} testid="lean-mm" value={acct ? usd(acct.totalMaintenanceMargin) : "–"} hint={ACCOUNT_MM_HINT} />
       </StatGrid>
-      {faucet.enabled && (
+      {/* the faucet refuses a wallet that already holds half a grant: no button for it then */}
+      {faucet.enabled && (!!faucet.msg || a.tokenBalance == null || a.tokenBalance < FAUCET_OFFER_BELOW) && (
         <div className="mt-4 flex flex-wrap items-center gap-2 rounded-sm border border-dashed border-[var(--border)] px-3 py-2">
           <span className="text-[12px] text-[var(--text-secondary)]">Devnet test funds:</span>
           <Button size="sm" variant="glow" data-testid="lean-faucet" loading={faucet.busy} disabled={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>
@@ -139,17 +142,16 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
       )}
       <div className={`mt-4 grid gap-3 ${compact ? "" : "md:grid-cols-2"}`}>
         <div className="flex gap-2">
-          <input data-testid="lean-deposit-input" className={inputCls} inputMode="decimal" placeholder="Deposit USDC" value={dep} onChange={(e) => setDep(e.target.value)} />
+          <input data-testid="lean-deposit-input" className={inputCls} inputMode="decimal" aria-label="Deposit (USDC)" placeholder="USDC" value={dep} onChange={(e) => setDep(e.target.value)} />
           <Button size="md" variant="primary" data-testid="lean-deposit-submit" disabled={busy || acct === undefined || !deposit || deposit <= 0n} loading={a.actions.busy === "deposit"}
-            onClick={() => deposit && void a.actions.deposit(deposit).then(() => setDep(""))}>{acct ? "Deposit" : "Open account & deposit"}</Button>
+            onClick={() => deposit && void a.actions.deposit(deposit).then(() => setDep(""))}>Deposit</Button>
         </div>
         <div className="flex gap-2">
-          <input data-testid="lean-withdraw-input" className={inputCls} inputMode="decimal" placeholder={free != null ? `Withdraw (max ${usd(free)})` : "Withdraw USDC"} value={wd} onChange={(e) => setWd(e.target.value)} />
+          <input data-testid="lean-withdraw-input" className={inputCls} inputMode="decimal" aria-label="Withdraw (USDC)" title="Any amount that leaves your account above initial margin. Leave empty to withdraw everything free." placeholder={free != null && free > 0n ? `max ${usd(free)}` : "USDC"} value={wd} onChange={(e) => setWd(e.target.value)} />
           <Button size="md" variant="secondary" data-testid="lean-withdraw-submit" disabled={busy || !acct || (wd.trim() !== "" && !withdraw)} loading={a.actions.busy === "withdraw"}
             onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined).then(() => setWd(""))}>{wd.trim() ? "Withdraw" : "Withdraw all"}</Button>
         </div>
       </div>
-      <p className="mt-2 text-[11px] text-[var(--text-dim)]">You can take out any amount that leaves your account above initial margin. Leave the field empty to withdraw everything free.</p>
       <div className="mt-3"><ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-status" /></div>
     </Panel>
   );

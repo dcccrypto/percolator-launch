@@ -177,7 +177,7 @@ export async function launchAndOpenFlow(d: OpenDeps, inputs: LaunchInputs, open:
     on?.("price");
     const rest = await planOpen(d, { market: s.market.publicKey, record: s.record.publicKey, margins, open });
     return signAndSendFirst(d, rest ?? [], (b) => { batch = b.plans.length > 1 ? b : undefined; })(x);
-  } : undefined;
+  } : (): AddonFlowDeps["sender"] => { on?.("price"); return d.sender; }; // its own approval, like every step after it
   const run = (s: LaunchSession | undefined) => { if (!s?.done[0]) on?.("create"); return launchMarketFlow(d, inputs, s, o.store, second); };
   const r = await (o.retry ? o.retry(run, o.resume) : run(o.resume));
   const at: Unopened = { market: new PublicKey(r.market), record: new PublicKey(r.record), open };

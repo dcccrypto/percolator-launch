@@ -34,11 +34,12 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
   const { forMarket } = useIndexStats();
   const [open, setOpen] = useState(false);
   const [find, setFind] = useState("");
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null), search = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); button.current?.focus(); } };
+    search.current?.focus({ preventScroll: true });
     document.addEventListener("mousedown", away); document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
   }, [open]);
@@ -46,14 +47,14 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
   const rows = q ? list.filter((x) => nameOf(x).toLowerCase().includes(q) || x.address.toBase58().toLowerCase().startsWith(q)) : list;
   return (
     <div ref={box} className="relative" data-testid="lean-market-select" data-value={it.address.toBase58()}>
-      <button type="button" data-testid="lean-market-select-open" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)}
+      <button ref={button} type="button" data-testid="lean-market-select-open" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)}
         className="flex items-center gap-2 rounded-sm px-1 py-1 text-[15px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--bg-elevated)]" style={mono}>
         <span className="max-w-[34vw] truncate md:max-w-[260px]">{nameOf(it)}</span>
         <span aria-hidden="true" className={`text-[9px] text-[var(--text-secondary)] transition-transform duration-150 ${open ? "rotate-180" : ""}`}>▼</span>
       </button>
       <div hidden={!open} role="dialog" aria-label="Markets" className="absolute left-0 top-full z-50 mt-1 w-[min(92vw,440px)] border border-[var(--border)] bg-[var(--bg-elevated)] shadow-xl">
         <div className="border-b border-[var(--border)] p-2">
-          <input data-testid="lean-market-search" aria-label="Search markets" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search markets"
+          <input ref={search} data-testid="lean-market-search" aria-label="Search markets" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search markets"
             className="min-h-9 w-full border border-[var(--border)] bg-[var(--bg)] px-2 text-[12px] text-[var(--text)] placeholder-[var(--text-muted)] focus:border-[var(--accent)]/50 focus:outline-none" />
         </div>
         <div className="grid grid-cols-[minmax(0,1.6fr)_1fr_0.8fr_0.9fr] gap-2 px-3 py-1.5 text-[9px] uppercase tracking-[0.12em] text-[var(--text-dim)]"><span>Market</span><span className="text-right">Price</span><span className="text-right">24h</span><span className="text-right">OI</span></div>

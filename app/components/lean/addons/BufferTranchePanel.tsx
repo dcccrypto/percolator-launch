@@ -13,6 +13,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { slotsToText } from "@percolator/lean";
 import { bt, isUnreadCard, refusalText, type BtCard, type ReceiptRow } from "@/lib/engine/addons/btranche/tranche";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
+import { Fold } from "./Fold";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -46,11 +47,10 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; draf
   const want = parseUnits(shares, 0);
   return (
     <section data-testid={`bt-${a}`} data-state="verified" className="rounded-sm border border-[var(--border)]">
-      <details className="group" open={card.receipts.length > 0 || only || undefined}>
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-[13px] hover:bg-[var(--bg-elevated)]">
+      <Fold start={!!(card.receipts.length > 0 || only)} summaryClass="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-[13px] hover:bg-[var(--bg-elevated)]" summary={<>
         <h3 className="text-[14px] font-semibold">Buffer {short(a)}</h3>
         <span className="text-[12px] text-[var(--text-secondary)]">{q.depositsBlocked ? "Deposits closed" : first ? "Waiting for its creator" : "Deposits open"} <span aria-hidden className="ml-1 inline-block transition-transform group-open:rotate-90">›</span></span>
-      </summary>
+      </>}>
       <div className="border-t border-[var(--border)] p-4">
       <h4 className="text-[13px] font-semibold">Terms of this buffer</h4>
       <ul data-testid={`bt-disclosure-${a}`} tabIndex={0} aria-label="Terms of this buffer" className="mb-3 max-h-56 list-disc overflow-y-auto rounded-sm border border-[var(--border)] py-2 pl-7 pr-3 text-[12px]">
@@ -77,7 +77,7 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; draf
         </label>
       )}
       </div>
-      </details>
+      </Fold>
     </section>
   );
 };

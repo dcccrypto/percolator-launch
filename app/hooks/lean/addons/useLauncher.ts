@@ -63,6 +63,8 @@ export interface LauncherActions {
   finishOpening: (a: Unopened) => Promise<boolean>;
   /** the last press ended with a market that is open for trading */
   opened: string | null;
+  /** back to an empty form after a finished launch */
+  again: () => void;
 }
 
 export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = LEAN_SLOW_POLL_MS, store: LaunchStore = defaultStore()): LauncherData & LauncherActions {
@@ -161,6 +163,8 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     } finally { inflight.current = false; setBusy(false); setStage(null); await refresh().catch(() => {}); }
   }, [ctx, wallet, refresh, store]);
 
+  const again = useCallback(() => { if (!inflight.current) { setOpened(null); setLast(null); setStatus(null); setError(null); setNote(null); } }, []);
+
   const finishOpening = useCallback(async (a: Unopened): Promise<boolean> => {
     if (inflight.current) return false;
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return false; }
@@ -207,6 +211,6 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     busy, status, pending, last, waiting, cancelWait,
     launch: (inputs, o) => run(inputs, undefined, o),
     resume: (o) => (pending ? run(pending.inputs, pending, o) : Promise.resolve(null)),
-    stage, unopened, finishOpening, opened,
+    stage, unopened, finishOpening, opened, again,
   };
 }

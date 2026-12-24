@@ -21,6 +21,7 @@ import { liqMovePctAtFullLeverage } from "@/lib/liquidation-risk";
 import { RotaryDial } from "@/components/create/RotaryDial";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
+import { LauncherMarketsTable } from "./LauncherMarketsTable";
 import { TokenPicker, MintChip } from "./TokenPicker";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 
@@ -154,6 +155,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
       <div className="flex flex-wrap gap-2">
         <ButtonLink href={`/trade/${done}`} variant="primary"><span data-testid="launcher-trade">Trade it</span></ButtonLink>
         <ButtonLink href="/my-markets" variant="secondary">My markets</ButtonLink>
+        <Button variant="secondary" data-testid="launcher-again" onClick={() => L.again()}>Launch another</Button>
       </div>
     </div>
   );
@@ -162,7 +164,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
     <div data-testid="launcher-panel" className="flex flex-col gap-4">
       {!L.busy && open && todo.slice(0, 3).map((u) => (
         <section key={u.market.toBase58()} data-testid={`launcher-unfinished-${u.market.toBase58()}`} className="flex flex-wrap items-center justify-between gap-3 border border-[var(--warning)]/40 bg-[var(--warning)]/[0.05] px-4 py-3">
-          <div className="text-[13px] text-[var(--text)]">{u.name} <span className="text-[var(--text-secondary)]" style={{ fontFamily: "var(--font-mono)" }}>{u.market.toBase58().slice(0, 4)}…{u.market.toBase58().slice(-4)}</span> is not open yet.</div>
+          <div className="text-[13px] text-[var(--text)]">{u.name} <span className="text-[var(--text-secondary)]" style={{ fontFamily: "var(--font-mono)" }}>{u.market.toBase58().slice(0, 4)}…{u.market.toBase58().slice(-4)}</span> is not open yet. <span data-testid="launcher-finish-cost" className="text-[var(--text-secondary)]">Finishing takes {usdText(openCost(lpAmount))} USDC.</span></div>
           <Button size="sm" variant="primary" data-testid="launcher-finish-opening" disabled={!wallet.publicKey || lpAmount <= 0n || short} title={`Adds ${lp} USDC of liquidity and opens it`} onClick={() => void L.finishOpening({ market: u.market, record: u.record, open })}>Finish opening</Button>
         </section>
       ))}
@@ -182,6 +184,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
             );
           })}
         </div>
+        {feed && !token && health(feed.symbol).health === "stale" && <p data-testid="launcher-stale-feed" className="mt-2 text-[12px] text-[var(--warning)]">This price feed is stale on this network: pick a fresher one.</p>}
         <div className="mt-3"><TokenPicker onPick={picked.pick} /></div>
         {token && (
           <div data-testid="launcher-token" className="text-[13px]">
@@ -232,7 +235,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
       <div className="grid gap-4 sm:grid-cols-2">
         <section className={box}>
           <h2 className={`${cap} mb-2`}>Pre-flight</h2>
-          <Row k="Market">{feed ? `${feed.symbol}-PERP` : "–"}</Row>
+          <Row k="Market">{feed ? `${feed.symbol} perpetual` : "–"}</Row>
           <Row k="Start price" warn={!priceText}>{priceText ? `$${priceText}` : "waiting for a price"}</Row>
           <Row k="Leverage at launch" tip="The limit starts here and rises towards your setting as liquidity grows.">{launchLev === null ? "–" : `${launchLev}× → ${lev}×`}</Row>
           <Row k="You put in" testid="launcher-cost" tip="Your liquidity, plus 5 USDC for each of the market's two settlement accounts.">{open ? `${usdText(openCost(lpAmount))} USDC` : "–"}</Row>
@@ -244,6 +247,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
             <ul className="mt-2 list-disc space-y-1.5 pl-4">
               <li>Your liquidity backs every trade: it earns fees and it can lose.</li>
               <li>Leverage, fees and rules cannot be changed after launch.</li>
+              <li>You cannot pause or halt this market. Only the protocol can halt its price.</li>
               {beforeDepositLines(null).map((l) => <li key={l}>{l}</li>)}
               <li><Link className="underline" href="/earn/risk">Risk disclosures</Link></li>
             </ul>
@@ -252,7 +256,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
 
         <section className={`${box} flex flex-col justify-center gap-3`}>
           {L.gate !== undefined && L.gate !== null && <p data-testid="launcher-gate" className="text-[12px] text-[var(--text-secondary)]">{L.gate.permitData && !L.gate.permitData.revoked ? "This wallet may launch markets." : "Launching needs a permit for now."}</p>}
-          {L.busy && L.stage && !L.waiting ? <LaunchSteps stage={L.stage} note={L.stage === "create" ? "Approve in your wallet (1 of 2)." : L.stage === "price" ? "Approve in your wallet (2 of 2)." : null} /> : L.busy && !L.waiting ? <p data-testid="launcher-progress" className="text-[12px] text-[var(--text-secondary)]">{L.status ?? "Working…"}</p> : null}
+          {L.busy && L.stage && !L.waiting ? <LaunchSteps stage={L.stage} note={!wallet.signAllTransactions ? "Approve each step in your wallet." : L.stage === "create" ? "Approve in your wallet (1 of 2)." : L.stage === "price" ? "Approve in your wallet (2 of 2)." : null} /> : L.busy && !L.waiting ? <p data-testid="launcher-progress" className="text-[12px] text-[var(--text-secondary)]">{L.status ?? "Working…"}</p> : null}
           {L.waiting && (
             <div className="flex flex-wrap items-center gap-2">
               <span data-testid="launcher-waiting" className="text-[12px]">Waiting for a fresh price… retrying in {Math.max(0, Math.ceil(L.waiting.nextAt / 1000) - nowSecs)} s</span>
@@ -269,6 +273,10 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
           {!L.busy && L.note && <p data-testid="launcher-note" role="status" className="text-[12px] text-[var(--text-secondary)]">{L.note}</p>}
         </section>
       </div>
+      <details data-testid="launcher-all" className="text-[12px] text-[var(--text-secondary)]">
+        <summary className="cursor-pointer">Launched markets</summary>
+        <div className="mt-3"><LauncherMarketsTable markets={L.markets} unchecked={L.marketsUnchecked} /></div>
+      </details>
     </div>
   );
 };

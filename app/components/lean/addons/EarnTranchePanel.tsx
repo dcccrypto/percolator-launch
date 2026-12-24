@@ -14,6 +14,7 @@ import { depositAccountRefusal, depositRefusal, exitRefusal, reachOf, TOO_SPREAD
 import { EarnClass, slotsToText, type TicketRow, type TrancheCard } from "@/lib/engine/addons/earn/tranche";
 import { CANCEL_LATER, OWN_FIRST, ownFirst } from "@/lib/engine/addons/earn/tranche-flows";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
+import { Fold } from "./Fold";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -92,13 +93,12 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean; onl
   const own = !!u && (u.tickets.length > 0 || u.seniorShares > 0n || u.juniorShares > 0n);
   return (
     <section data-testid={`earn-${a}`} data-state="verified" className="rounded-sm border border-[var(--border)]">
-      <details className="group" open={only || own || undefined}>
-      <summary className="grid cursor-pointer list-none grid-cols-2 items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px] hover:bg-[var(--bg-elevated)] sm:grid-cols-[1.4fr_1fr_1fr_auto]">
+      <Fold start={!!(only || own)} summaryClass="grid cursor-pointer list-none grid-cols-2 items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px] hover:bg-[var(--bg-elevated)] sm:grid-cols-[1.4fr_1fr_1fr_auto]" summary={<>
         <h3 className="text-[14px] font-semibold">Earn vault {short(a)}</h3>
         <span className="text-right sm:text-left"><span className="mr-2 text-[11px] text-[var(--text-dim)]">Value</span><span data-testid={`earn-nav-${a}`} className="tabular-nums">{usd(v.nav)}</span></span>
         <span><span className="mr-2 text-[11px] text-[var(--text-dim)]">Yours</span><span className="tabular-nums">{u ? usd(u.seniorValue + u.juniorValue) : "-"}</span></span>
         <span className="text-right text-[12px] text-[var(--text-secondary)]">{v.deposit.open ? "Deposits open" : "Deposits closed"} <span aria-hidden className="ml-1 inline-block transition-transform group-open:rotate-90">›</span></span>
-      </summary>
+      </>}>
       <div className="border-t border-[var(--border)] p-4">
       <dl className="mb-3 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-[13px] sm:grid-cols-[auto_1fr_auto_1fr] [&>dt]:text-[var(--text-dim)] [&>dd]:tabular-nums">
         <dt>Lower-risk share price</dt><dd data-testid={`earn-price-senior-${a}`}>{price(v.senior.priceE6)}</dd>
@@ -187,7 +187,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean; onl
         </p>
       </details>
       </div>
-      </details>
+      </Fold>
     </section>
   );
 };

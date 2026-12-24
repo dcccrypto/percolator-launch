@@ -23,3 +23,6 @@ export const reviewFor = (addon: string): AddonReview | undefined => ADDON_REVIE
 export const clearedForRealFunds = (): boolean => ADDON_REVIEWS.every((r) => r.state === "no-custom-program" || r.state === "passed");
 /** add-ons with a program of ours that has no plain council PASS (what the beta banner counts) */
 export const notPlainlyPassed = (): readonly AddonReview[] => ADDON_REVIEWS.filter((r) => r.state !== "passed" && r.state !== "no-custom-program");
+
+/** the words for each state, on every page that shows one */
+export const STATE_TEXT = { "not-passed": "security review not passed", "passed-with-notes": "reviewed, fixes pending recheck", "beta-accepted": "reviewed, not a plain pass, accepted for the beta", passed: "security review passed", "no-custom-program": "no program of ours" } as const;
