@@ -91,7 +91,7 @@ export default function LeanMyMarkets() {
   const panelCfgs = new Set<string>(!wallet ? [] : [...active, ...holding].filter((it) => holdsLiquidity(it) && isLpAuth(it, wallet)).map((it) => it.riskCfg!.toBase58()).concat(closedHolding.filter((c) => c.riskCfg && c.lpAuth && c.lpAuth.equals(wallet!)).map((c) => c.riskCfg!.toBase58())));
   const orphans = lm.lpResults.filter((r) => !panelCfgs.has(r.cfg));
   const loading = !m.items && !m.error && !m.addonsError;
-  const onEnable = lm.enableTrading ? (a: Parameters<NonNullable<typeof lm.enableTrading>>[0]) => void lm.enableTrading!(a) : undefined;
+  const onEnable = lm.enableTrading ? (...a: Parameters<NonNullable<typeof lm.enableTrading>>) => void lm.enableTrading!(...a) : undefined;
 
   return (
     <PageShell testid="lean-my-markets-page" eyebrow="CREATOR" title={<><span className="font-normal">My </span>Markets</>} subtitle={LP_DEPOSIT_PAUSED ? "Markets you launched. Opening new markets is paused for now." : "Markets you launched."}

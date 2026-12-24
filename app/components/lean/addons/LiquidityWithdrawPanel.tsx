@@ -14,6 +14,7 @@ import type { LpResult } from "@/hooks/lean/addons/useMarketLimits";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
+import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
 
 const box = "mt-3 rounded-sm border border-[var(--border)] p-3";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -26,7 +27,7 @@ export interface LiquidityPanelProps {
   busy: boolean;
   /** what the page says while a press runs ("Checking the withdrawal…", "Approve it in your wallet…") */
   status: string | null;
-  onWithdraw: (a: { cfgAddress: PublicKey; src: LpSource; amount: bigint }) => Promise<void>;
+  onWithdraw: (a: { cfgAddress: PublicKey; src: LpSource; amount: bigint }, settle?: Settle) => Promise<void>;
   /** finished presses so far: a new one makes the panel read its balances again */
   pressCount: number;
   results: readonly LpResult[];
@@ -49,7 +50,7 @@ export const LpResultLine: FC<{ r: LpResult; onDismiss: (id: number) => void; la
 
 export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddress, wallet, busy, status, onWithdraw, pressCount, results, onDismiss }) => {
   const id = cfgAddress.toBase58().slice(0, 6);
-  const [texts, setTexts] = useState<Record<number, string>>({});
+  const key = `lpw:${cfgAddress.toBase58()}`, lpwBox = [useTypedAmount(`${key}:0`), useTypedAmount(`${key}:1`), useTypedAmount(`${key}:2`)]; // one per account: liquidity, settlement long, settlement short
   const swr = useSWR(["lp-liquidity", cfgAddress.toBase58(), wallet.toBase58(), pressCount], () => readLiquidity(ctx, { cfgAddress, wallet }), { revalidateOnFocus: false, refreshInterval: LEAN_SLOW_POLL_MS });
   const st: LiquidityState | undefined = swr.data;
   const mine = results.filter((r) => r.cfg === cfgAddress.toBase58());
@@ -61,7 +62,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
       {st ? (
         <div className="mt-2 flex flex-col gap-3">
           {st.books.map((b) => {
-            const text = texts[b.src] ?? "";
+            const amountBox = lpwBox[b.src], text = amountBox.text ?? "";
             const amount = parseUnits(text, 6);
             return (
               <div key={b.src} data-testid={`lpw-row-${b.src}-${id}`} data-capital={b.capital.toString()} className="flex flex-col gap-1">
@@ -74,10 +75,10 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                 </p>
                 <div className="flex flex-wrap items-end gap-2">
                   <label className="text-[12px]">Amount (USDC)
-                    <input data-testid={`lpw-amount-${b.src}-${id}`} className={field} inputMode="decimal" disabled={busy} value={text} placeholder="0.00" onChange={(e) => setTexts((t) => ({ ...t, [b.src]: e.target.value }))} />
+                    <input data-testid={`lpw-amount-${b.src}-${id}`} className={field} inputMode="decimal" disabled={busy} value={text} placeholder="0.00" onChange={(e) => amountBox.type(e.target.value)} />
                   </label>
-                  <button data-testid={`lpw-full-${b.src}-${id}`} className={btn} disabled={busy || b.capital === 0n} onClick={() => setTexts((t) => ({ ...t, [b.src]: exactUsdc(b.capital) }))}>Full balance</button>
-                  <button data-testid={`lpw-submit-${b.src}-${id}`} className={btn} disabled={busy || !amount || amount <= 0n} onClick={() => void onWithdraw({ cfgAddress, src: b.src, amount: amount! })}>Withdraw</button>
+                  <button data-testid={`lpw-full-${b.src}-${id}`} className={btn} disabled={busy || b.capital === 0n} onClick={() => amountBox.type(exactUsdc(b.capital))}>Full balance</button>
+                  <button data-testid={`lpw-submit-${b.src}-${id}`} className={btn} disabled={busy || !amount || amount <= 0n} onClick={() => void onWithdraw({ cfgAddress, src: b.src, amount: amount! }, amountBox.sending())}>Withdraw</button>
                 </div>
                 {text.trim() !== "" && amount === null ? <p className="text-[12px] text-[var(--danger,#c0392b)]">Amount must be a number of USDC (up to 6 decimals).</p> : null}
               </div>

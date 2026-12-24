@@ -37,9 +37,9 @@ describe("MarketLimitsPanel: more than one risk controller on a market", () => {
     expect(screen.getByTestId(`risk-cfg-others-${id}`).textContent).toContain(hostile.toBase58().slice(0, 4));
     fireEvent.change(screen.getByTestId(`trade-size-${id}`), { target: { value: "1" } }); // the box now starts at a size that fits the market
     fireEvent.click(screen.getByTestId(`trade-buy-${id}`));
-    expect(trade).toHaveBeenCalledWith(canonical, true, 1_000_000n, quoteFor(fixtureLimits, true, 1_000_000n)!.limitPx);
+    expect(trade).toHaveBeenCalledWith(canonical, true, 1_000_000n, quoteFor(fixtureLimits, true, 1_000_000n)!.limitPx, expect.any(Function));
     fireEvent.click(screen.getByTestId(`trade-sell-${id}`));
-    expect(trade).toHaveBeenLastCalledWith(canonical, false, 1_000_000n, quoteFor(fixtureLimits, false, 1_000_000n)!.limitPx);
+    expect(trade).toHaveBeenLastCalledWith(canonical, false, 1_000_000n, quoteFor(fixtureLimits, false, 1_000_000n)!.limitPx, expect.any(Function));
     fireEvent.click(screen.getByTestId(`trade-close-${id}`));
     expect(closePosition).toHaveBeenCalledWith(canonical);
     for (const c of [...trade.mock.calls.map((x) => x[0]), ...closePosition.mock.calls.map((x) => x[0])]) expect((c as PublicKey).equals(hostile)).toBe(false);

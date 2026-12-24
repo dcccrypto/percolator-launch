@@ -32,7 +32,7 @@ import { indexerUrl } from "@/components/lean/HistoryPanel";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
-import { useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
+import { useOrderSide, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
 
 type Markets = ReturnType<typeof useOrderedMarkets>;
@@ -62,7 +62,7 @@ function useLookFor(address: string | null, refresh: () => Promise<void>): boole
 
 const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boolean) => void }> = ({ it, m, buys, setBuys }) => {
   const a = useLeanAccount();
-  const box = useTypedAmount("order", it.address.toBase58()), typed = box.text, inUsd = box.usd, setTyped = box.type;
+  const box = useTypedAmount("order", it.address.toBase58()), typed = box.text, inUsd = box.usd;
   // what an opening order here can use: the settled equity less the margin the wallet's positions in other markets already hold (equityForOpening)
   const fullEquity = a.account?.equity ?? 0n;
   const otherIm = it.position ? 0n : (a.account?.totalInitialMargin ?? 0n);
@@ -102,8 +102,8 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
   const hedgeText = hedge ? hedgeWarningText(hedge, (k) => m.items?.find((x) => x.address.toBase58() === k) ? m.nameOf(m.items.find((x) => x.address.toBase58() === k)!) : `${k.slice(0, 4)}…${k.slice(-4)}`, m.nameOf(it)) : null;
   const m1 = it.markPrice;
   // USD entry is a way to type the size: the order itself is always the asset quantity
-  const flip = () => setTyped(q && q > 0n ? (inUsd ? formatUnits(q, 6, 6) : formatUnits((q * m1) / 1_000_000n, 6, 2)) : "", !inUsd);
-  const setQty = (v: bigint) => setTyped(inUsd ? formatUnits((v * m1) / 1_000_000n, 6, 2) : formatUnits(v, 6, 6));
+  const flip = () => box.convert(q && q > 0n ? (inUsd ? formatUnits(q, 6, 6) : formatUnits((q * m1) / 1_000_000n, 6, 2)) : "", !inUsd);
+  const setQty = (v: bigint) => box.type(inUsd ? formatUnits((v * m1) / 1_000_000n, 6, 2) : formatUnits(v, 6, 6));
   // leverage = order value / the equity this order can use; the slider sets the size and stops where the market (or the collateral) does
   const maxNotional = max !== null ? (max * m1) / 1_000_000n : 0n;
   const levOf = (n: bigint) => (equity > 0n ? Number((n * 100n) / equity) / 100 : 0);
@@ -127,7 +127,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
         {max !== null && max > 0n && <button type="button" data-testid="lean-size-max" className="text-[11px] tabular-nums text-[var(--text-secondary)] hover:text-[var(--text)]" onClick={() => setQty(max)}>max ≈ {qty(max)} {asset}</button>}
       </div>
       <div className="flex gap-1.5">
-        <input id="lean-size" data-testid="lean-size-input" className={`${inputCls} flex-1 text-right text-[14px]`} style={mono} inputMode="decimal" autoComplete="off" value={size} onChange={(e) => setTyped(e.target.value)} />
+        <input id="lean-size" data-testid="lean-size-input" className={`${inputCls} flex-1 text-right text-[14px]`} style={mono} inputMode="decimal" autoComplete="off" value={size} onChange={(e) => box.type(e.target.value)} />
         <button type="button" data-testid="lean-size-unit" aria-label={`Size in ${inUsd ? "USD" : asset}. Switch to ${inUsd ? asset : "USD"}`} onClick={flip}
           className="w-16 shrink-0 truncate border border-[var(--border)] bg-[var(--bg-elevated)] px-1 text-[10px] font-medium uppercase tracking-[0.1em] text-[var(--text-secondary)] transition-colors hover:text-[var(--text)]">{inUsd ? "USD" : asset} <span aria-hidden="true">⇄</span></button>
       </div>
@@ -182,7 +182,7 @@ const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const unit = it.mint ? unitText(it.displaySymbol!.replace(/^(1000|1M)/, ""), it.unitExp!) : null;
   return (
     <div data-testid="lean-market-info" className="p-4">
-      {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(x) => void m.enableTrading(x)} /></div>}
+      {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} /></div>}
       <StatGrid cols={4}>
         <Stat label="Open interest L / S" value={it.limitsInput ? `${qty(it.limitsInput.market.oiLong, 3)} / ${qty(it.limitsInput.market.oiShort, 3)}` : "–"} />
         <Stat label="Margin initial / maint." value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(it.margins.mmBps) / 100).toFixed(1)}%` : "–"} />
@@ -289,7 +289,6 @@ const tradesNow = (x: MarketItem): boolean => marketGroup(x) === "live" && !isMa
 export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const params = useParams<{ slab?: string }>();
   const market = marketProp ?? (params?.slab ? decodeURIComponent(params.slab) : undefined);
-  const [buys, setBuys] = useState(true);
   const app = useLeanApp();
   const m = useOrderedMarkets();
   const names = useMarketNames();
@@ -299,7 +298,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   // person has typed a size for the market they see
   const typedFor = useTypedOwner("order");
   const [opened, setOpened] = useState<string | null>(null);
-  const want = valid ?? opened;
+  const want = valid ?? opened ?? typedFor; // typedFor: a size was typed, the page was left and opened again
   const it = useMemo(() => {
     if (!m.items) return undefined;
     if (want) return m.items.find((x) => x.address.toBase58() === want) ?? null;
@@ -307,6 +306,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   }, [m.items, m.ordered, want]);
   const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
+  const [buys, setBuys] = useOrderSide(seen ?? "");
   const looking = useLookFor(want && it === null ? want : null, m.refresh);
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
   const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want));

@@ -15,6 +15,7 @@ import { EarnClass, slotsToText, type TicketRow, type TrancheCard } from "@/lib/
 import { CANCEL_LATER, OWN_FIRST, ownFirst } from "@/lib/engine/addons/earn/tranche-flows";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { Fold, useFoldMemory, type FoldMemory } from "./Fold";
+import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -74,7 +75,7 @@ const NOT_NOTED = "Somebody had this batch paid out. Close batch puts that on re
 const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean; only?: boolean; folds: FoldMemory }> = ({ card, s, connected, only, folds }) => {
   const a = card.entry.address.toBase58(), v = card.view, u = card.user;
   const [cls, setCls] = useState<number>(EarnClass.senior);
-  const [dep, setDep] = useState(""), [shares, setShares] = useState("");
+  const depBox = useTypedAmount(`earn-dep:${a}`), sharesBox = useTypedAmount(`earn-out:${a}`), dep = depBox.text ?? "", shares = sharesBox.text ?? "";
   if (!v) {
     return (
       <section data-testid={`earn-${a}`} data-state="unverified" className={box}>
@@ -115,15 +116,15 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean; onl
           </select>
         </label>
         <div className="flex flex-wrap items-end gap-2">
-          <label className="text-[12px]">Deposit (USDC)<input data-testid={`earn-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} onChange={(e) => setDep(e.target.value)} /></label>
-          <button data-testid={`earn-deposit-${a}`} className={btn} disabled={!connected || busy || !v.deposit.open || !amount || amount <= 0n || noDeposit !== null} onClick={() => amount && void s.deposit(v, cls, amount)}>Deposit</button>
+          <label className="text-[12px]">Deposit (USDC)<input data-testid={`earn-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} onChange={(e) => depBox.type(e.target.value)} /></label>
+          <button data-testid={`earn-deposit-${a}`} className={btn} disabled={!connected || busy || !v.deposit.open || !amount || amount <= 0n || noDeposit !== null} onClick={() => amount && void s.deposit(v, cls, amount, depBox.sending())}>Deposit</button>
         </div>
         <p data-testid={`earn-exit-terms-${a}`} className="text-[12px]">Withdrawals take time{v.cfg.withdrawDelay > 0n ? ` (about ${slotsToText(v.cfg.withdrawDelay)} after a batch starts)` : ""} and are blocked while the vault behind has open trades.</p>
         {!v.deposit.open && <p data-testid={`earn-deposit-reason-${a}`} className="text-[12px]">{v.deposit.reason}</p>}
         {noDeposit && <p data-testid={`earn-deposit-refusal-${a}`} className="text-[12px]">{noDeposit}</p>}
         <div className="flex flex-wrap items-end gap-2">
-          <label className="text-[12px]">Withdraw (shares)<input data-testid={`earn-exit-shares-${a}`} className={input} inputMode="decimal" placeholder="Number of shares" value={shares} onChange={(e) => setShares(e.target.value)} /></label>
-          <button data-testid={`earn-exit-${a}`} className={btn} disabled={!connected || busy || !v.exits.open || !want || want <= 0n || tooMany !== null} onClick={() => want && void s.requestExit(v, cls, want)}>Request withdrawal</button>
+          <label className="text-[12px]">Withdraw (shares)<input data-testid={`earn-exit-shares-${a}`} className={input} inputMode="decimal" placeholder="Number of shares" value={shares} onChange={(e) => sharesBox.type(e.target.value)} /></label>
+          <button data-testid={`earn-exit-${a}`} className={btn} disabled={!connected || busy || !v.exits.open || !want || want <= 0n || tooMany !== null} onClick={() => want && void s.requestExit(v, cls, want, sharesBox.sending())}>Request withdrawal</button>
         </div>
         {tooMany && <p data-testid={`earn-exit-refusal-${a}`} className="text-[12px]">{tooMany}</p>}
         {!v.exits.open && <p data-testid={`earn-exits-reason-${a}`} className="text-[12px]">{v.exits.reason}</p>}

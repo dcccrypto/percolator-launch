@@ -43,7 +43,7 @@ describe("BufferTrancheList", () => {
     const lines = within(screen.getByTestId(`bt-quote-${a}`)).getAllByRole("listitem").map((l) => l.textContent);
     expect(lines).toEqual(bt.mintLines(bt.mintQuote(books(), 100_500_000n), 100_500_000n));
     fireEvent.click(screen.getByTestId(`bt-deposit-${a}`));
-    expect(d.deposit).toHaveBeenCalledWith(d.cards![0], 100_500_000n);
+    expect(d.deposit).toHaveBeenCalledWith(d.cards![0], 100_500_000n, expect.any(Function));
   });
   it("below the tranche's minimum deposit the button stays off and the minimum is said", () => {
     const c = card(books()), a = c.address.toBase58();
@@ -127,7 +127,7 @@ describe("receipts and withdrawals", () => {
     type(`bt-exit-shares-${a}`, "200000");
     expect(screen.getByTestId(`bt-exit-${k(idle)}`)).toBeEnabled();
     fireEvent.click(screen.getByTestId(`bt-exit-${k(idle)}`));
-    expect(d.requestExit).toHaveBeenCalledWith(c, idle, 200_000n);
+    expect(d.requestExit).toHaveBeenCalledWith(c, idle, 200_000n, expect.any(Function));
     type(`bt-exit-shares-${a}`, "999999999");
     expect(screen.getByTestId(`bt-exit-${k(idle)}`)).toBeDisabled();
     expect(screen.getByTestId(`bt-cancel-${k(idle)}`)).toBeDisabled();

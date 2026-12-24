@@ -22,7 +22,7 @@ export default function LeanCreate() {
     if (it?.trading?.stage === "ready") return { open: true, step: null };
     return { open: false, step: (
       <>
-        {it?.trading ? <EnableTradingBox item={it} id={market.slice(0, 6)} busy={m.busy !== null || accountBusy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(a) => { setPressed(key); void m.enableTrading(a); }} /> : <p data-testid="launcher-open-wait" role="status" className="text-[12px] text-[var(--text-secondary)]">{m.error ? `Your new market could not be read just now: ${m.error} It retries on its own.` : "Reading your new market…"}</p>}
+        {it?.trading ? <EnableTradingBox item={it} id={market.slice(0, 6)} busy={m.busy !== null || accountBusy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...a) => { setPressed(key); void m.enableTrading(...a); }} /> : <p data-testid="launcher-open-wait" role="status" className="text-[12px] text-[var(--text-secondary)]">{m.error ? `Your new market could not be read just now: ${m.error} It retries on its own.` : "Reading your new market…"}</p>}
         {mine && m.busy !== null && m.status && <p data-testid="launcher-open-status" role="status" aria-live="polite" className="mt-2 text-[12px] text-[var(--text-secondary)]">{m.status}</p>}
         {mine && m.busy === null && m.actionError && <p data-testid="launcher-open-error" role="alert" className="mt-2 text-[12px] text-[var(--short)]">{m.actionError}</p>}
       </>

@@ -12,6 +12,7 @@ import { usePositionNfts, type PositionNftData } from "@/hooks/lean/addons/usePo
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { PositionSummary } from "@/lib/engine/addons/custody/reads";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
+import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -22,7 +23,8 @@ const pk = (t: string): PublicKey | null => { try { return new PublicKey(t.trim(
 
 const Held: FC<{ p: PositionSummary; s: PositionNftData; connected: boolean }> = ({ p, s, connected }) => {
   const rec = p.pos.rec.toBase58();
-  const [add, setAdd] = useState(""), [take, setTake] = useState(""), [to, setTo] = useState(""), [priceText, setPriceText] = useState("");
+  const addBox = useTypedAmount(`nft-add:${rec}`), takeBox = useTypedAmount(`nft-take:${rec}`, "", true), add = addBox.text ?? "", take = takeBox.text ?? "";
+  const [to, setTo] = useState(""), [priceText, setPriceText] = useState("");
   const busy = s.busy !== null, addAmt = parseUnits(add, 6), takeAmt = take.trim() === "" ? undefined : parseUnits(take, 6), price = parseUnits(priceText, 6), buyer = pk(to);
   const flat = p.openTrades === 0;
   return (
@@ -35,12 +37,12 @@ const Held: FC<{ p: PositionSummary; s: PositionNftData; connected: boolean }> =
       </dl>
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-end gap-2">
-          <label className="text-[12px]">Add funds (USDC)<input data-testid={`nft-add-amount-${rec}`} className={input} inputMode="decimal" value={add} onChange={(e) => setAdd(e.target.value)} /></label>
-          <button data-testid={`nft-add-${rec}`} className={btn} disabled={!connected || busy || !addAmt || addAmt <= 0n} onClick={() => addAmt && void s.deposit(p.pos, addAmt)}>Add funds</button>
+          <label className="text-[12px]">Add funds (USDC)<input data-testid={`nft-add-amount-${rec}`} className={input} inputMode="decimal" value={add} onChange={(e) => addBox.type(e.target.value)} /></label>
+          <button data-testid={`nft-add-${rec}`} className={btn} disabled={!connected || busy || !addAmt || addAmt <= 0n} onClick={() => addAmt && void s.deposit(p.pos, addAmt, addBox.sending())}>Add funds</button>
         </div>
         <div className="flex flex-wrap items-end gap-2">
-          <label className="text-[12px]">Withdraw (USDC, blank = all)<input data-testid={`nft-withdraw-amount-${rec}`} className={input} inputMode="decimal" value={take} onChange={(e) => setTake(e.target.value)} /></label>
-          <button data-testid={`nft-withdraw-${rec}`} className={btn} disabled={!connected || busy || (take.trim() !== "" && !takeAmt)} onClick={() => void s.withdraw(p.pos, takeAmt ?? undefined)}>Withdraw</button>
+          <label className="text-[12px]">Withdraw (USDC, blank = all)<input data-testid={`nft-withdraw-amount-${rec}`} className={input} inputMode="decimal" value={take} onChange={(e) => takeBox.type(e.target.value)} /></label>
+          <button data-testid={`nft-withdraw-${rec}`} className={btn} disabled={!connected || busy || takeBox.resting || (take.trim() !== "" && !takeAmt)} onClick={() => void s.withdraw(p.pos, takeAmt ?? undefined, takeBox.sending())}>Withdraw</button>
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-[12px]">Sell to (wallet address)<input data-testid={`nft-sell-to-${rec}`} className={input} value={to} onChange={(e) => setTo(e.target.value)} /></label>
@@ -77,7 +79,8 @@ const Check: FC<{ s: PositionNftData }> = ({ s }) => {
 };
 
 export const PositionNftList: FC<{ data: PositionNftData; connected: boolean }> = ({ data, connected }) => {
-  const [dep, setDep] = useState(""), [text, setText] = useState("");
+  const depBox = useTypedAmount("nft-mint", "", true), dep = depBox.text ?? "";
+  const [text, setText] = useState("");
   const amount = dep.trim() === "" ? undefined : parseUnits(dep, 6), busy = data.busy !== null;
   return (
     <div data-testid="nft-panel" className="flex flex-col gap-3">
@@ -87,8 +90,8 @@ export const PositionNftList: FC<{ data: PositionNftData; connected: boolean }> 
       <div className={box}>
         <h3 className="text-[15px] font-semibold">Mint</h3>
         <div className="mt-2 flex flex-wrap items-end gap-2">
-          <label className="text-[12px]">Funds to put in (USDC)<input data-testid="nft-mint-amount" className={input} inputMode="decimal" placeholder="Optional" value={dep} onChange={(e) => setDep(e.target.value)} /></label>
-          <button data-testid="nft-mint" className={btn} disabled={!connected || busy || (dep.trim() !== "" && !amount)} onClick={() => void data.mint(amount ?? undefined)}>Mint a position NFT</button>
+          <label className="text-[12px]">Funds to put in (USDC)<input data-testid="nft-mint-amount" className={input} inputMode="decimal" placeholder="Optional" value={dep} onChange={(e) => depBox.type(e.target.value)} /></label>
+          <button data-testid="nft-mint" className={btn} disabled={!connected || busy || depBox.resting || (dep.trim() !== "" && !amount)} onClick={() => void data.mint(amount ?? undefined, depBox.sending())}>Mint a position NFT</button>
         </div>
         <p className="mt-1 text-[12px]">Minting takes 2 wallet approvals.</p>
       </div>

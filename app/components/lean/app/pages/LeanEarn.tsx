@@ -20,6 +20,7 @@ import { useOrderedMarkets } from "../shared";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 import { ActionStatus, ConnectPrompt, DeploymentGate, Notice, PageShell, Panel, Stat, StatGrid, inputCls, price, shortKey, usd } from "../ui";
 import { vaultDepositBlocked, VAULT_DEPOSIT_QUEUED } from "@/lib/engine/core-rules";
+import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 
 /** the review line of one add-on (same text as the old add-ons page) */
 export const ReviewLine: FC<{ addon: string }> = ({ addon }) => {
@@ -51,7 +52,7 @@ const LpVault: FC = () => {
   const a = useLeanAccount();
   const marketsBusy = useLeanMarkets().busy !== null;
   const v = a.vault;
-  const [text, setText] = useState("");
+  const lpBox = useTypedAmount("lp"), text = lpBox.text ?? "";
   const dec = a.quoteDecimals;
   const amount = parseUnits(text, dec);
   const busy = a.actions.busy !== null || marketsBusy;
@@ -71,8 +72,8 @@ const LpVault: FC = () => {
       {!a.wallet ? <ConnectPrompt what="deposit into the liquidity vault" testid="lean-earn-vault-connect" /> : (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
-            <input data-testid="lean-lp-input" aria-label="Amount to deposit (USDC)" className={`${inputCls} max-w-[180px]`} inputMode="decimal" placeholder="USDC" value={text} onChange={(e) => setText(e.target.value)} />
-            <Button data-testid="lean-lp-deposit" variant="glow" size="sm" disabled={busy || depositBlocked || !amount || amount <= 0n} onClick={() => amount && void a.actions.vaultDeposit(amount).then(() => setText(""))}>Deposit</Button>
+            <input data-testid="lean-lp-input" aria-label="Amount to deposit (USDC)" className={`${inputCls} max-w-[180px]`} inputMode="decimal" placeholder="USDC" value={text} onChange={(e) => lpBox.type(e.target.value)} />
+            <Button data-testid="lean-lp-deposit" variant="glow" size="sm" disabled={busy || depositBlocked || !amount || amount <= 0n} onClick={() => amount && void a.actions.vaultDeposit(amount, lpBox.sending())}>Deposit</Button>
             <Button data-testid="lean-lp-request" size="sm" disabled={busy || !r || r.shares === 0n || r.pendingWithdrawShares > 0n} onClick={() => void a.actions.vaultRequestWithdraw()}>Request withdrawal</Button>
             <Button data-testid="lean-lp-withdraw" size="sm" disabled={busy || !r || r.pendingWithdrawShares === 0n} onClick={() => void a.actions.vaultWithdraw()}>Withdraw</Button>
           </div>
