@@ -33,3 +33,9 @@ export function missingLaunched(items: readonly MarketItem[], mine: readonly Mar
   if (!wallet) return [];
   return mine.filter((x) => !!x.creator?.equals(wallet) && !items.some((i) => i.address.equals(x.address)) && !closed.some((c) => c.equals(x.address)));
 }
+
+/** the first tab of the Markets page: the markets of that tab, with the ones this wallet launched a moment ago in front, whatever their state, so the creator finds them at once */
+export function withOwnNew(items: readonly MarketItem[], tab: readonly MarketItem[], mine: readonly MarketItem[], wallet: PublicKey | null): MarketItem[] {
+  const own = wallet ? items.filter((i) => mine.some((x) => !!x.creator?.equals(wallet) && x.address.equals(i.address))) : [];
+  return [...own, ...tab.filter((i) => !own.includes(i))];
+}

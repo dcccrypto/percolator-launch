@@ -59,7 +59,7 @@ const LpVault: FC = () => {
   const depositBlocked = vaultDepositBlocked(r?.pendingWithdrawShares);
   if (!v) return null;
   return (
-    <Section id="vault" title="Liquidity vault" short="Backs trades. Its value falls when traders win." risk={<>
+    <Section id="vault" title="Liquidity vault" short={`Backs trades. Its value falls when traders win. Withdrawals take about ${waitText(v.withdrawDelaySlots)}.`} risk={<>
       <Risk testid="lean-earn-vault-risk">The liquidity vault backs trades on this deployment, so its value can go down when traders win. Withdrawals are queued first and can be completed after about {waitText(v.withdrawDelaySlots)}. You can lose money.</Risk>
     </>}>
       <StatGrid>

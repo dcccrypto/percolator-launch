@@ -118,6 +118,7 @@ const Vault: FC<{ card: TrancheCard; s: EarnTrancheData; connected: boolean; onl
           <label className="text-[12px]">Deposit (USDC)<input data-testid={`earn-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} onChange={(e) => setDep(e.target.value)} /></label>
           <button data-testid={`earn-deposit-${a}`} className={btn} disabled={!connected || busy || !v.deposit.open || !amount || amount <= 0n || noDeposit !== null} onClick={() => amount && void s.deposit(v, cls, amount)}>Deposit</button>
         </div>
+        <p data-testid={`earn-exit-terms-${a}`} className="text-[12px]">Withdrawals take time{v.cfg.withdrawDelay > 0n ? ` (about ${slotsToText(v.cfg.withdrawDelay)} after a batch starts)` : ""} and are blocked while the vault behind has open trades.</p>
         {!v.deposit.open && <p data-testid={`earn-deposit-reason-${a}`} className="text-[12px]">{v.deposit.reason}</p>}
         {noDeposit && <p data-testid={`earn-deposit-refusal-${a}`} className="text-[12px]">{noDeposit}</p>}
         <div className="flex flex-wrap items-end gap-2">

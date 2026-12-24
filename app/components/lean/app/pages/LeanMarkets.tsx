@@ -1,10 +1,11 @@
 "use client";
 
 /** /markets on the Lean engine: every market of this deployment (launcher markets), tradable ones first; search; one row = one link to /trade/<market>. */
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
+import { justLaunched, onLaunched, withOwnNew } from "@/lib/engine/addons/launcher/just-launched";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { listPartial } from "@/lib/engine/addons/views/read";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
@@ -18,6 +19,8 @@ const FILTERS: { key: PageGroup | "all"; label: string }[] = [
   { key: "live", label: "Trading" }, { key: "paused", label: "Paused" }, { key: "pending", label: "Setting up" }, { key: "ended", label: "Ended" }, { key: "all", label: "All" },
 ];
 
+const NONE: ReturnType<typeof justLaunched> = [];
+
 export default function LeanMarkets() {
   const app = useLeanApp();
   const m = useOrderedMarkets();
@@ -28,12 +31,13 @@ export default function LeanMarkets() {
     for (const it of m.ordered) c[pageGroup(it)]++;
     return c;
   }, [m.ordered]);
-  const shown = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    return m.ordered.filter((it) => (filter === "all" || pageGroup(it) === filter) && (!s || m.nameOf(it).toLowerCase().includes(s) || it.address.toBase58().toLowerCase().includes(s) || !!it.mint?.toLowerCase().includes(s)));
-  }, [m, q, filter]);
-  // a market still being opened concerns its creator only; everybody else finds it under All
   const { wallet } = useLeanAccount();
+  const mine = useSyncExternalStore(onLaunched, justLaunched, () => NONE);
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase(), tab = m.ordered.filter((it) => filter === "all" || pageGroup(it) === filter);
+    return (filter === "live" ? withOwnNew(m.ordered, tab, mine, wallet) : tab).filter((it) => (!s || m.nameOf(it).toLowerCase().includes(s) || it.address.toBase58().toLowerCase().includes(s) || !!it.mint?.toLowerCase().includes(s)));
+  }, [m, q, filter, mine, wallet]);
+  // a market still being opened concerns its creator only; everybody else finds it under All
   const filters = FILTERS.filter((f) => f.key !== "pending" || m.ordered.some((it) => pageGroup(it) === "pending" && isCreator(it, wallet)));
   const loading = !m.items && !m.error && !m.addonsError;
 
