@@ -153,7 +153,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
       {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : connected && hasAccount && tooBig ? <p data-testid="lean-ticket-too-big" className="mt-3 text-[12px] text-[var(--warning)]">The most you can open now is about {qty(max)} {asset}.</p> : null}
       {!connected ? <div className="mt-3 [&_button]:w-full"><ConnectButton /></div> : (
         <>
-          {!hasAccount && a.account !== undefined ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit below to start trading.</p> : null}
+          {a.account !== undefined && (!a.account || (a.account.equity <= 0n && a.account.positions.length === 0)) ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit below to start trading.</p> : null}
           <Button className="mt-3" fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="lean-open-submit" disabled={!canSend} loading={m.busy === "buy" || m.busy === "sell"} onClick={send}
             style={canSend ? { background: buys ? "var(--long)" : "var(--short)", borderColor: "transparent", color: buys ? "#04130d" : "#fff" } : undefined}>
             {buys ? "Long" : "Short"} {q && q > 0n ? qty(q, 6) : ""} {it.asset ?? ""}

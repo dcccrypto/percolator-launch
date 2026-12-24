@@ -46,7 +46,7 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
       <div hidden={!open} role="dialog" aria-label="Markets" className="absolute left-0 top-full z-50 mt-1 w-[min(92vw,440px)] border border-[var(--border)] bg-[var(--bg-elevated)] shadow-xl">
         <div className="border-b border-[var(--border)] p-2">
           <input ref={search} data-testid="lean-market-search" aria-label="Search markets" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search markets"
-            className="min-h-9 w-full border border-[var(--border)] bg-[var(--bg)] px-2 text-[12px] text-[var(--text)] placeholder-[var(--text-muted)] focus:border-[var(--accent)]/50 focus:outline-none" />
+            className="min-h-9 w-full border border-[var(--border)] bg-[var(--bg)] px-2 text-[12px] text-[var(--text)] placeholder-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]" />
         </div>
         <div className="grid grid-cols-[minmax(0,1.6fr)_1fr_0.8fr_0.9fr] gap-2 px-3 py-1.5 text-[9px] uppercase tracking-[0.12em] text-[var(--text-dim)]"><span>Market</span><span className="text-right">Price</span><span className="text-right">24h</span><span className="text-right">OI</span></div>
         <ul className="max-h-80 overflow-y-auto pb-1">
@@ -78,14 +78,15 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
   const oi = openInterestSides(it), f = it.funding.kind === "relay" ? it.funding.rateE6 : 0n;
   const index = "Index price on public exchanges";
   return (
-    <div data-testid="lean-market-header" className="sticky top-0 z-30 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2 md:flex-row md:items-center md:gap-5 md:py-3 lg:px-6">
-      <div className="flex min-w-0 items-center gap-3 md:shrink-0 md:gap-5">
+    <div data-testid="lean-market-header" className="sticky top-0 z-30 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2 lg:flex-row lg:items-center lg:gap-5 lg:px-6 lg:py-3">
+      <div className="flex min-w-0 items-center gap-3 md:gap-5 lg:shrink-0">
         <MarketSelect it={it} list={list} nameOf={nameOf} />
         <span data-testid="lean-mark" title="Mark price: what positions are valued at" className="text-base font-bold tabular-nums text-[var(--text)] md:text-2xl" style={mono}>{formatMarkPrice(markUsd(it))}</span>
         <span title={index}><Change pill pct={s?.change24h} /></span>
-        {marketGroup(it) !== "live" || it.halted || openBlockLine(it) ? <span className="ml-auto shrink-0 md:hidden"><StatusBadge it={it} /></span> : null}
+        {marketGroup(it) !== "live" || it.halted || openBlockLine(it) ? <span className="ml-auto shrink-0 lg:hidden"><StatusBadge it={it} /></span> : null}
       </div>
-      <div className="flex min-w-0 items-center gap-5 overflow-x-auto whitespace-nowrap">
+      {/* phone and desktop: one line that scrolls (also by keyboard); tablet: it wraps, so nothing is cut */}
+      <div tabIndex={0} role="group" aria-label="Market figures" className="flex min-w-0 items-center gap-x-5 gap-y-2 overflow-x-auto whitespace-nowrap md:flex-wrap lg:flex-nowrap">
         <Fact label="Index" testid="lean-index" hint={index}>{s ? formatMarkPrice(s.last) : "–"}</Fact>
         <Fact label="24h high" hint={index}>{s ? formatMarkPrice(s.high24h) : "–"}</Fact>
         <Fact label="24h low" hint={index}>{s ? formatMarkPrice(s.low24h) : "–"}</Fact>
@@ -95,7 +96,7 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
         <Fact label="Max leverage" hint="Grows with the liquidity behind this market">{maxLevText(it)}</Fact>
         <Fact label="Market" hint={it.address.toBase58()}>{shortKey(it.address)}</Fact>
       </div>
-      <span className="ml-auto hidden shrink-0 md:block"><StatusBadge it={it} /></span>
+      <span className="ml-auto hidden shrink-0 lg:block"><StatusBadge it={it} /></span>
     </div>
   );
 };

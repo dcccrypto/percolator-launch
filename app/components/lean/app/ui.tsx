@@ -92,7 +92,7 @@ export const ConnectPrompt: FC<{ what: string; testid?: string }> = ({ what, tes
   </div>
 );
 
-export const inputCls = "min-h-[40px] w-full rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-[13px] tabular-nums text-[var(--text)] placeholder-[var(--text-dim)] focus:border-[var(--accent)]/40 focus:outline-none";
+export const inputCls = "min-h-[40px] w-full rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-[13px] tabular-nums text-[var(--text)] placeholder-[var(--text-dim)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]";
 export const thCls = "px-3 py-2 text-left text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-dim)]";
 export const tdCls = "px-3 py-2.5 text-[13px] tabular-nums";
 
