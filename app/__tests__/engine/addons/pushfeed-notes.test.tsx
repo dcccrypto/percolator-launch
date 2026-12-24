@@ -137,7 +137,7 @@ describe("/trade", () => {
   it("with no market in the address it opens a normal one first", () => {
     state.items = [mk({ priceCheck: "no-price" }), mk({ address: K(2) })];
     render(<LeanTrade />);
-    expect((screen.getByTestId("lean-market-select") as HTMLSelectElement).value).toBe(K(2).toBase58());
+    expect(screen.getByTestId("lean-market-select").getAttribute("data-value")).toBe(K(2).toBase58());
     expect(screen.getByTestId("lean-market-select").textContent).toContain("(closes only)");
   });
 });
