@@ -81,7 +81,7 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
   const near = useSWR(key && watched ? ["launcher-mark", key, watched] : null, async () => {
     const f = listKnownFeeds(ctx!).find((x) => x.symbol === watched);
     return f ? { symbol: f.symbol, ...(await readFeedState(ctx!, f.feed)) } : null;
-  }, { ...opts, refreshInterval: WATCH_POLL_MS });
+  }, { ...opts, refreshInterval: wallet.publicKey ? WATCH_POLL_MS : 30_000 });
   const all = useSWR(key ? ["launcher-marks", key] : null, async () => {
     const out: Record<string, { price: bigint | null; publishTime: number | null }> = {};
     for (const f of listKnownFeeds(ctx!)) out[f.symbol] = await readFeedState(ctx!, f.feed).catch(() => ({ price: null, publishTime: null }));

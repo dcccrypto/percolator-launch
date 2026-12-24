@@ -15,6 +15,8 @@ import { useLeanFaucet } from "@/hooks/lean/useLeanFaucet";
 import type { EngineAdapter, EngineInfo } from "@/lib/engine/types";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { AddonCapabilities } from "@/lib/engine/addons/deployment";
+import { setVisitorReads } from "@/lib/engine/snapshot";
+import { invalidateReads } from "@/lib/engine/poll";
 import { justLaunched, missingLaunched, onLaunched } from "@/lib/engine/addons/launcher/just-launched";
 import { closedMarketsOf, sameRead, type MarketItem } from "@/lib/engine/addons/views/read";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
@@ -56,6 +58,8 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const value = useMemo(() => ({ adapter, info, error, connection, addons }), [adapter, info, error, connection, addons]);
   const w = useWalletCompat();
   const wallet = w.publicKey ?? null;
+  // set while rendering, so it holds before any read of this render starts: with a wallet every read is live, and nothing a visitor's file gave is kept
+  if (typeof window !== "undefined" && setVisitorReads(!wallet)) invalidateReads();
   const data = useLeanData(adapter, connection, wallet);
   const actions = useLeanActions(adapter, connection, data.refresh, data.seedAccount);
   const account: LeanAccount = { ...data, actions, wallet, quoteDecimals: info?.quoteDecimals ?? 6 };
