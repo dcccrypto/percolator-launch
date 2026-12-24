@@ -1,0 +1,84 @@
+/**
+ * The moment after a fill: how long from the landing on chain to a complete position row, and one screenshot of each state (pressed, filling, filled, confirmed, refused).
+ * The times come from orders nobody touches. For the pictures of "pressed" and "filling" the servers' answers to one order are held back in this browser, and "refused" is an answer
+ * put in their place: those three are too short to catch otherwise. LONGTAIL_MARKET = the market (default: the first in the list); LONGTAIL_RPC = the chain to listen to.
+ */
+import { test, expect, type Page, type WebSocketRoute } from "@playwright/test";
+import { Connection, Keypair } from "@solana/web3.js";
+import fs from "node:fs";
+import path from "node:path";
+import { installWallet, Signer } from "./wallet";
+
+const OUT = process.env.LEAN_E2E_OUT || path.join(process.cwd(), "fill-out"), PHONE = process.env.LONGTAIL_PHONE === "1", RPC = process.env.LONGTAIL_RPC || "http://127.0.0.1:24700", w = PHONE ? 390 : 1440;
+fs.mkdirSync(OUT, { recursive: true });
+test.use({ viewport: PHONE ? { width: 390, height: 844 } : { width: 1440, height: 1000 }, ...(PHONE ? { hasTouch: true, isMobile: true } : {}) });
+const id = (page: Page, x: string) => page.getByTestId(x).first();
+const said = async (page: Page, x: string) => ((await id(page, x).innerText({ timeout: 3_000 }).catch(() => "")) || "").replace(/\s+/g, " ").trim();
+const shot = async (page: Page, name: string) => { await page.screenshot({ path: path.join(OUT, `${w}-${name}.png`) }); await page.screenshot({ path: path.join(OUT, `${w}-${name}-full.png`), fullPage: true }); };
+
+/** looked at in every frame: when the row, the money and the line are all there, by the clock */
+const watch = (page: Page) => page.evaluate(() => {
+  const g = window as unknown as { __seen: Record<string, unknown> | null }; g.__seen = null;
+  const t = (x: string, root: ParentNode = document) => (root.querySelector(`[data-testid="${x}"]`) as HTMLElement | null)?.innerText.replace(/\s+/g, " ").trim() ?? "";
+  const was = t("lean-position-row"), money = t("seat-free"), line = t("seat-status");
+  const look = () => {
+    const row = document.querySelector('[data-testid="lean-position-row"]'), s = document.querySelector('[data-testid="seat-status"]') as HTMLElement | null;
+    const cells = row ? ["lean-position-entry", "lean-position-mark", "lean-position-pnl", "lean-position-liq", "lean-position-health"].map((x) => t(x, row)) : [];
+    const box = (document.querySelector('[data-testid="seat-size-input"]') as HTMLInputElement | null)?.value;
+    if (row && t("lean-position-row") !== was && cells.every((c) => c !== "" && !c.startsWith("–")) && t("seat-free") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "") && t("seat-status") !== line) { g.__seen = { at: Date.now(), row: t("lean-position-row"), money: t("seat-free"), line: t("seat-status"), box }; return; }
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+});
+
+test("the row is complete when the fill lands", async ({ page, context }) => {
+  test.setTimeout(4 * 60_000);
+  const signer = new Signer(Keypair.generate()), conn = new Connection(RPC, "processed"), landed: { at: number; line: string }[] = [], out: Record<string, unknown>[] = [];
+  const sub = conn.onLogs("all", (l) => { const e = l.logs.find((x) => x.startsWith("Program log: 0xaa, ")); if (e && !l.err) landed.push({ at: Date.now(), line: e }); }, "processed");
+  // the servers' answers can be held back, or be put in their place
+  let mode: "through" | "hold sent" | "hold done" | "refuse" = "through"; const held: (() => void)[] = [];
+  await page.routeWebSocket(/:247\d\d\/?$/, (ws: WebSocketRoute) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => { const x = JSON.parse(String(m)); if (x.t === "order" && mode === "refuse") { const b = Buffer.from(x.order, "base64"); void import("@solana/web3.js").then(({ PublicKey }) => ws.send(JSON.stringify({ t: "no", id: `${new PublicKey(b.subarray(8, 40)).toBase58()}/${b.readBigUInt64LE(40)}`, code: "price" }))); return; } server.send(m); });
+    server.onMessage((m) => { const x = JSON.parse(String(m)); if ((mode === "hold sent" && (x.t === "sent" || x.t === "done")) || (mode === "hold done" && x.t === "done")) held.push(() => ws.send(m)); else ws.send(m); });
+  });
+  await installWallet(context, signer);
+  const market = process.env.LONGTAIL_MARKET;
+  if (market) await page.goto(`/trade/${market}`); else { await page.goto("/markets"); await id(page, "lean-market-row").getByRole("link").first().click(); }
+  await expect(id(page, "seat-ticket")).toBeVisible({ timeout: 90_000 });
+  await page.getByRole("button", { name: /connect/i }).last().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
+  await id(page, "seat-faucet").click({ timeout: 60_000 }); await expect(id(page, "seat-money")).not.toHaveValue("0", { timeout: 60_000 });
+
+  const ready = async (usd: string) => { await id(page, "seat-size-input").fill(usd); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); };
+  const timed = async (what: string, press: () => Promise<void>) => {
+    const n = landed.length; await watch(page); const t = Date.now(); await press();
+    await expect.poll(() => page.evaluate(() => !!(window as unknown as { __seen: unknown }).__seen), { timeout: 45_000, intervals: [50] }).toBe(true);
+    const s = (await page.evaluate(() => (window as unknown as { __seen: { at: number; row: string; money: string; line: string; box: string } }).__seen));
+    await expect.poll(() => landed.length, { timeout: 10_000 }).toBeGreaterThan(n);
+    const r = { what, pressToRowMs: s.at - t, landingToRowMs: s.at - landed[n]!.at, ...s }; out.push(r); console.log(`OK   ${what}: press to row ${r.pressToRowMs} ms, landing to row ${r.landingToRowMs} ms | ${s.line} | ${s.row} | free ${s.money} | box "${s.box}"`);
+    expect(s.box).toBe(""); expect(r.landingToRowMs, "from landing to a complete row").toBeLessThan(300); return r;
+  };
+  try {
+    await id(page, "seat-money").fill("200"); await ready("100");
+    await timed("first trade, with its deposit", async () => { await id(page, "seat-submit").click(); });
+    await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 20_000 });
+    for (const usd of ["60", "40", "30"]) { await ready(usd); await timed(`${usd} more`, async () => { await id(page, "seat-submit").click(); }); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 20_000 }); }
+
+    // one order in slow motion
+    mode = "hold sent"; await ready("50"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "sent"); await shot(page, "1-pressed");
+    mode = "hold done"; const go = held.splice(0), done: (() => void)[] = []; go.forEach((f) => f());
+    // what was held may already have the fill in it: then "filling" was passed; it is pictured with the next order
+    if ((await id(page, "seat-status").getAttribute("data-stage")) !== "filling") { await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 20_000 }); await ready("50"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "filling", { timeout: 20_000 }); }
+    await shot(page, "2-filling"); mode = "through"; done.push(...held.splice(0));
+    await page.route(/./, async (r) => { if (r.request().method() === "POST" && /getTransaction|getAccountInfo/.test(r.request().postData() ?? "")) await new Promise((x) => setTimeout(x, 2_500)); await r.fallback(); });
+    await expect.poll(() => { held.splice(0).forEach((f) => done.push(f)); return done.length; }, { timeout: 10_000 }).toBeGreaterThan(0); done.forEach((f) => f());
+    await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "filled", { timeout: 20_000 }); await shot(page, "3-filled"); await page.unroute(/./);
+    await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 30_000 }); await page.waitForTimeout(1_000); await shot(page, "4-confirmed");
+    mode = "refuse"; await ready("50"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-kind", "bad", { timeout: 20_000 }); await expect(id(page, "seat-size-input")).toHaveValue("50"); await shot(page, "5-refused"); console.log(`OK   refused: ${await said(page, "seat-status")}`);
+    mode = "through";
+    // nothing lies over the row
+    const over = await page.evaluate(() => { const r = document.querySelector('[data-testid="lean-position-row"]')!; r.scrollIntoView({ block: "center" }); const b = r.getBoundingClientRect(), bad: string[] = []; for (let x = b.left + 4; x < Math.min(b.right, innerWidth) - 4; x += 12) for (let y = b.top + 4; y < b.bottom - 4; y += 8) { const e = document.elementFromPoint(x, y); if (e && !r.contains(e) && !e.contains(r)) bad.push((e as HTMLElement).className?.toString().slice(0, 80)); } return [...new Set(bad)]; });
+    expect(over, "something lies over the position row").toEqual([]); await shot(page, "6-row");
+    expect(signer.approvals).toBe(1);
+  } catch (e) { await shot(page, "FAIL"); throw e; } finally { fs.writeFileSync(path.join(OUT, `${w}-times.json`), JSON.stringify(out, null, 1)); await conn.removeOnLogsListener(sub).catch(() => {}); }
+});
