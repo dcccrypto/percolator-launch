@@ -94,7 +94,7 @@ export default function LeanMyMarkets() {
   const onEnable = lm.enableTrading ? (a: Parameters<NonNullable<typeof lm.enableTrading>>[0]) => void lm.enableTrading!(a) : undefined;
 
   return (
-    <PageShell testid="lean-my-markets-page" eyebrow="CREATOR" title={<><span className="font-normal">My </span>Markets</>} subtitle={LP_DEPOSIT_PAUSED ? "Markets you launched. A market cannot be traded until trading is enabled on it, and enabling is paused for now." : "Markets you launched. A market cannot be traded until you enable trading on it."}
+    <PageShell testid="lean-my-markets-page" eyebrow="CREATOR" title={<><span className="font-normal">My </span>Markets</>} subtitle={LP_DEPOSIT_PAUSED ? "Markets you launched. Opening new markets is paused for now." : "Markets you launched."}
       actions={<ButtonLink href="/create" variant="glow" size="sm">+ Launch market</ButtonLink>}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {!wallet ? <ConnectPrompt what="see the markets you launched" testid="lean-my-markets-connect" /> : (

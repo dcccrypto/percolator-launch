@@ -7,8 +7,8 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { listPartial } from "@/lib/engine/addons/views/read";
-import { useLeanApp } from "../LeanAppProvider";
-import { MarketHeaderRow, MarketRow, useOrderedMarkets } from "../shared";
+import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
+import { MarketHeaderRow, MarketRow, isCreator, useOrderedMarkets } from "../shared";
 import { DeploymentGate, Empty, Notice, PageShell, inputCls } from "../ui";
 
 /** the page's own grouping: "Trading" = open for new positions now; "Paused" = listed as trading but no live price, so opens are refused (closes work); one you hold a position in stays under Trading */
@@ -32,16 +32,19 @@ export default function LeanMarkets() {
     const s = q.trim().toLowerCase();
     return m.ordered.filter((it) => (filter === "all" || pageGroup(it) === filter) && (!s || m.nameOf(it).toLowerCase().includes(s) || it.address.toBase58().toLowerCase().includes(s) || !!it.mint?.toLowerCase().includes(s)));
   }, [m, q, filter]);
+  // a market still being opened concerns its creator only; everybody else finds it under All
+  const { wallet } = useLeanAccount();
+  const filters = FILTERS.filter((f) => f.key !== "pending" || m.ordered.some((it) => pageGroup(it) === "pending" && isCreator(it, wallet)));
   const loading = !m.items && !m.error && !m.addonsError;
 
   return (
-    <PageShell testid="lean-markets-page" eyebrow="BROWSE" title={<><span className="font-normal">All </span>Markets</>} subtitle="Pick a market to trade long or short, or launch your own. Prices come from Pyth, or for other tokens from their pools and Jupiter."
+    <PageShell testid="lean-markets-page" eyebrow="BROWSE" title={<><span className="font-normal">All </span>Markets</>} subtitle="Pick a market, or launch your own."
       actions={<ButtonLink href="/create" variant="glow" size="sm">+ Launch market</ButtonLink>}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <input data-testid="lean-markets-search" className={`${inputCls} sm:flex-1`} placeholder="Search a market or address…" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="flex gap-1 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] p-1" role="group" aria-label="Market state">
-            {FILTERS.map((f) => (
+            {filters.map((f) => (
               <button key={f.key} data-testid={`lean-markets-filter-${f.key}`} aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}
                 className={`rounded-sm px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] ${filter === f.key ? "bg-[var(--accent)]/15 text-[var(--accent)]" : "text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>
                 {f.label}{f.key !== "all" ? ` ${counts[f.key]}` : ""}
@@ -62,8 +65,8 @@ export default function LeanMarkets() {
             {shown.map((it) => <MarketRow key={it.address.toBase58()} it={it} name={m.nameOf(it)} />)}
           </div>
         ) : null}
-        {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These markets have no live price right now, so new positions are refused (closing still works). Devnet runs the price feed for a limited set of markets; a paused market trades again by itself when a price lands.</p> : null}
-        <p className="text-[11px] text-[var(--text-dim)]">BTC, SOL and ETH are priced by Pyth. Markets on other tokens are made by users: check the mint address, a name alone proves nothing.</p>
+        {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These have no live price right now. You can still close; trading resumes when a price lands.</p> : null}
+        {m.ordered.some((it) => it.mint) ? <p className="text-[11px] text-[var(--text-dim)]">Anyone can launch a market on any token. Check the mint address, not the name.</p> : null}
       </DeploymentGate>
     </PageShell>
   );

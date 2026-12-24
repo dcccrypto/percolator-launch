@@ -69,6 +69,8 @@ const EXEMPT: Record<string, string> = {
     "The off-screen 'LIQ up/down x' chip: shown only for a real, positive price that is off the visible range (the callers pass null for the covered / unknown-PnL case), so there is no '—'/'∞' to explain. Same premise as the chart Liq-line exemptions.",
   "components/trade/perp/PerpChart.tsx":
     "The perp-standard chart's Liq line: a LINE drawn only when a real price exists (usePositionLinePrices -> null for the covered case; setLine removes the line for null/<=0), same premise as the TradingChart exemption. It renders no '—'/'∞' text for describeLiqPrice to explain.",
+  "components/lean/app/trade/LeanChart.tsx":
+    "Lean trade page's Liq line on TradingChart: the PER-POSITION price of lib/engine/leg-health.ts (same figure and reason as components/lean/app/shared.tsx), passed as null when there is none, so no line and no '—'/'∞' text. The positions table below the chart carries the words.",
   "components/lean/app/shared.tsx":
     "Lean engine rows: the liquidation price is the program's PER-POSITION rule (lib/engine/leg-health.ts, Core a653dcf TradeAndLiqOps.lean:251-254), not a cross-margin account price. describeLiqPrice's premise and tooltip ('all collateral backs every position, the price is only exact when this is your only position') is the false statement this surface exists to replace (Toly #265). Unknown / none states are explicit text from lib/engine/leg-health-copy.ts liqPriceCell ('–', 'none' + why), never a bare dash that reads as safe.",
 };

@@ -1,22 +1,47 @@
 // @vitest-environment happy-dom
 /**
- * ui-polish-1223: on a 390 px phone /create scrolled sideways (+256 px). The two-column grid had no column template below the lg breakpoint, so its single
- * implicit column took its content's width (a long select option / table row) instead of the screen's. The fix is grid-cols-1 (minmax(0,1fr)) on the grid.
- * happy-dom has no layout, so this test pins the class; the pixel check is walk/walk.mjs on the deployed page (scrollWidth 390 at 390 px).
+ * ui-polish-1223: on a 390 px phone /create scrolled sideways (+256 px): a grid with no column template below its breakpoint took its content's width.
+ * Every grid of the launch page must start at one minmax(0,1fr) column (or have none below sm). happy-dom has no layout, so this pins the classes; the
+ * pixel check is the page walk on the deployed app.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
+import { Keypair } from "@solana/web3.js";
 
-vi.mock("@/components/lean/addons/CreateMarketPanel", () => ({ CreateMarketPanel: () => <div data-testid="stub-create-panel" /> }));
-vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanApp: () => ({ error: null, adapter: {}, addons: { loaded: true, ctx: {}, caps: { createMarket: true } } }) }));
-import LeanCreate from "@/components/lean/app/pages/LeanCreate";
+const L = {
+  markets: [], feeds: [{ label: "BTC / USD", symbol: "BTC", feed: Keypair.generate().publicKey, feedType: 0, feedId: Buffer.alloc(32, 1), shard: 0 }],
+  cfg: { minTradeFeeBps: 0n, protocolBps: 1000n, bufferBps: 1000n, lpBps: 1000n }, gate: null, marks: { BTC: 100_000_000_000n }, publishTimes: { BTC: Math.floor(Date.now() / 1000) },
+  error: null, busy: false, status: null, pending: null, last: null, waiting: null, watchFeed: () => {}, stage: null, unopened: null, opened: null,
+};
+vi.mock("@/hooks/lean/addons/useLauncher", () => ({ useLauncher: () => L }));
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: Keypair.generate().publicKey }) }));
+import { CreateMarketPanel } from "@/components/lean/addons/CreateMarketPanel";
 afterEach(cleanup);
 
 describe("/create layout on a phone", () => {
-  it("the two-column grid is one minmax(0,1fr) column below lg and two columns from lg", () => {
-    render(<LeanCreate />);
-    const grid = screen.getByTestId("lean-create-grid");
-    expect(grid.className).toContain("grid-cols-1");
-    expect(grid.className).toContain("lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]");
+  it("the dials stack in one column below sm, and no grid asks for more than one column there", () => {
+    const { container } = render(<CreateMarketPanel ctx={{ dep: { feedRelay: null } } as never} />);
+    expect(screen.getByTestId("launcher-dials").className).toMatch(/(^|\s)grid-cols-1(\s|$)/);
+    for (const g of container.querySelectorAll<HTMLElement>(".grid")) expect(g.className).not.toMatch(/(^|\s)grid-cols-([2-9]|\[)/);
+  });
+});
+
+describe("/create says what a creator must know before paying", () => {
+  const panel = () => <CreateMarketPanel ctx={{ dep: { feedRelay: null } } as never} unfinished={[{ market: Keypair.generate().publicKey, record: Keypair.generate().publicKey, name: "BTC" }]} />;
+  it("the exact USDC to finish opening is on the page, not in a tooltip; the no-halt rule is there", () => {
+    render(panel());
+    expect(screen.getByTestId("launcher-finish-cost").textContent).toMatch(/1,010 USDC/);
+    expect(screen.getByTestId("launcher-know").textContent).toMatch(/cannot pause or halt/);
+  });
+  it("a stale price feed is said in words", () => {
+    const at = L.publishTimes.BTC; render(panel()); expect(screen.queryByTestId("launcher-stale-feed")).toBeNull(); cleanup();
+    L.publishTimes.BTC = at - 86_400; render(panel()); expect(screen.getByTestId("launcher-stale-feed").textContent).toMatch(/stale/); L.publishTimes.BTC = at;
+  });
+  it("an unfinished launch: finishing it is the main button, a different market is the small one", () => {
+    const l = L as { pending: unknown }; l.pending = { inputs: { feed: { kind: "pyth" } }, done: [true, false] };
+    render(panel()); l.pending = null;
+    const [finish, other] = [screen.getByTestId("launcher-resume"), screen.getByTestId("launcher-submit")];
+    expect(finish.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(finish.textContent).toBe("Finish launch"); expect(other.textContent).toBe("Launch a different market instead");
   });
 });

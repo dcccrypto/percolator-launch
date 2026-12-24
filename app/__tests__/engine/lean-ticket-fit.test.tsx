@@ -185,7 +185,7 @@ describe("margin already held in other markets", () => {
     const eq = 50n * U;
     state.item = base; state.equity = eq; state.im = 50n * U;
     const { container } = render(<LeanTrade market={addr.toBase58()} />);
-    expect(screen.getByTestId("lean-ticket-no-free").textContent).toContain("used up by positions in other markets");
+    expect(screen.getByTestId("lean-ticket-no-free").textContent).toContain("in use by other positions");
     expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
     expect(container.textContent).not.toContain("max ≈");
     expect(input().value).toBe(fitDefaultToWallet(defaultOrderSize(fixtureLimits), maxFor(eq)));

@@ -40,30 +40,31 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
     }
   }
   const canSend = !LP_DEPOSIT_PAUSED && isCreator && connected && !busy && !!onEnable && !!m && refusals.length === 0;
-  const half = t.stage !== "no-risk";
   return (
     <div data-testid={`enable-${id}`} data-stage={t.stage} className="mt-3 rounded-sm border border-[var(--border)] p-3">
       <p data-testid={`enable-state-${id}`} className="text-[13px] font-medium">{stageLine(t)}</p>
-      {!isCreator && <p data-testid={`enable-creator-only-${id}`} className="text-[12px] text-[var(--text-muted)]">Only the creator of this market can enable trading on it{LP_DEPOSIT_PAUSED ? ", and that is paused for now" : ""}. Until then nobody can open a position here.</p>}
+      {!isCreator && <p data-testid={`enable-creator-only-${id}`} className="text-[12px] text-[var(--text-muted)]">Its creator can open it{LP_DEPOSIT_PAUSED ? "; that is paused for now" : ""}.</p>}
       {isCreator && LP_DEPOSIT_PAUSED && <p data-testid={`enable-paused-${id}`} className="mt-2 text-[12px] text-[var(--text-muted)]">{LP_DEPOSIT_PAUSED_LINE}</p>}
       {isCreator && m && !LP_DEPOSIT_PAUSED && (
         <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">
-          <p className="text-[12px] text-[var(--text-muted)]">
-            Enabling trading takes 2 wallet approvals: the risk controller, then its settlement accounts together with your liquidity. The risk, liquidity-withdrawal and report authorities are all set to your wallet ({wallet!.toBase58().slice(0, 4)}…{wallet!.toBase58().slice(-4)}); you take the liquidity back with it.
-            Each settlement account also gets {formatUnits(RX_DEPOSIT, 6, 2)} USDC. If an approval fails, press the button again: it continues where it stopped.
-          </p>
-          <div data-testid={`enable-withdraw-rules-${id}`} className="flex flex-col gap-1 text-[12px] text-[var(--text-muted)]">
-            {beforeDepositLines(m.minMm !== undefined && m.markPrice !== undefined ? freshMarginMarket({ markPrice: m.markPrice, imBps: m.imBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm }) : null).map((l, i) => <p key={i}>{l}</p>)}
-          </div>
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-[12px]">Liquidity (USDC)<input data-testid={`enable-lp-${id}`} className={field} inputMode="decimal" value={lp} onChange={(e) => setLp(e.target.value)} /></label>
-            <label className="text-[12px]">Spread (%)<input data-testid={`enable-spread-${id}`} className={field} inputMode="decimal" value={spread} onChange={(e) => setSpread(e.target.value)} /></label>
-            <label className="text-[12px]">Top leverage (x)<input data-testid={`enable-lev-${id}`} className={field} inputMode="decimal" value={lev} onChange={(e) => setLev(e.target.value)} /></label>
-            <button data-testid={`enable-submit-${id}`} className={btn} disabled={!canSend}
-              onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100! })}>{half ? "Continue enabling trading" : "Enable trading"}</button>
+            <button data-testid={`enable-submit-${id}`} className={btn} disabled={!canSend} title={`Adds your liquidity plus ${formatUnits(2n * RX_DEPOSIT, 6, 2)} USDC for the market's settlement accounts, and opens the market.`}
+              onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100! })}>Finish opening</button>
           </div>
+          <p data-testid={`enable-cost-${id}`} className="text-[12px] text-[var(--text-muted)]">Plus {formatUnits(2n * RX_DEPOSIT, 6, 2)} USDC for the market&apos;s settlement accounts.</p>
+          <details className="text-[12px] text-[var(--text-muted)]">
+            <summary className="cursor-pointer select-none">Options and withdrawal rules</summary>
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <label className="text-[12px]">Spread (%)<input data-testid={`enable-spread-${id}`} className={field} inputMode="decimal" value={spread} onChange={(e) => setSpread(e.target.value)} /></label>
+              <label className="text-[12px]">Top leverage (x)<input data-testid={`enable-lev-${id}`} className={field} inputMode="decimal" value={lev} onChange={(e) => setLev(e.target.value)} /></label>
+            </div>
+            <div data-testid={`enable-withdraw-rules-${id}`} className="mt-2 flex flex-col gap-1">
+              {beforeDepositLines(m.minMm !== undefined && m.markPrice !== undefined ? freshMarginMarket({ markPrice: m.markPrice, imBps: m.imBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm }) : null).map((l, i) => <p key={i}>{l}</p>)}
+              <p data-testid={`enable-exit-window-${id}`}>{EXIT_WINDOW_TEXT}</p>
+            </div>
+          </details>
           {refusals.length > 0 && <ul data-testid={`enable-refusals-${id}`} className="list-disc pl-5 text-[12px] text-[var(--danger,#c0392b)]">{refusals.map((r) => <li key={r.name} data-refusal={r.name}>{r.text}</li>)}</ul>}
-          <p data-testid={`enable-exit-window-${id}`} className="text-[12px] text-[var(--text-muted)]">{EXIT_WINDOW_TEXT}</p>
         </div>
       )}
     </div>
