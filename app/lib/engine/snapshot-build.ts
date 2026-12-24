@@ -22,7 +22,7 @@ const PAGE_READS: Record<SnapshotPage, (ctx: AddonsContext, vault: () => Promise
   },
   earn: async (ctx, vault) => {
     const [t, b, s] = await Promise.all([import("./addons/earn/tranche"), import("./addons/btranche/tranche"), import("./addons/earn/stake")]);
-    return Promise.allSettled([vault(), t.readTranches(ctx, null), b.readCards(ctx, null), ...s.stakeMarkets(ctx).map((m) => s.readStakeView(ctx, m.symbol, null))]);
+    return Promise.allSettled([vault(), t.readTranches(ctx, null), b.readCards(ctx, null, undefined, 50 /* all: the transport merges what they read together */), ...s.stakeMarkets(ctx).map((m) => s.readStakeView(ctx, m.symbol, null))]);
   },
 };
 
