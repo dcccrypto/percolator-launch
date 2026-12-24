@@ -1,21 +1,41 @@
 # Lean beta documentation
 
-User-facing guides for the Percolator Lean beta (devnet). Written 21 Dec 2026 against percolator-lean `beta/rc-option-b` at `00cc9e17` and this repo's `feat/v22-app` at `65785b458`.
+Public devnet user docs for the Percolator Lean release planned for 27 Dec 2026. This runs on Solana devnet with test money only. Test funds have no real value, and devnet markets or balances can be reset without notice. Nothing here is deployed on mainnet.
+
+Checked on 24 Dec 2026 against:
+* `dcccrypto/percolator-launch` PR 4127 (`1c1fee9d`, base `feat/v22-app`)
+* `dcccrypto/percolator-lean` PR 73 (`516acf04`, rewritten Core) and PR 74 (`a0edd641`, rewritten add-ons)
+* `dcccrypto/percolator-lean` PR 64 (`7ad731cb`) and PR 66 (`84e3365f`, funding fixes)
 
 | Page | For | What it covers |
 |---|---|---|
-| [trader-guide.md](trader-guide.md) | Traders | Open and close, fees and spread, leverage, funding, liquidation, wind-down, with worked numbers |
-| [lp-guide.md](lp-guide.md) | Liquidity providers | Market liquidity and the option-B lock, BufferTranche, Earn vault, Stake, why LongTailVault is not offered |
-| [creator-guide.md](creator-guide.md) | Market creators | Launching, enabling trading, fees, price relay, what you can and cannot do |
-| [risk-disclosures.md](risk-disclosures.md) | Everyone | Every known limit, one line each, with a link to the spec |
-| [in-app-copy.md](in-app-copy.md) | App owner | Short strings for panels, tooltips and refusals that match these pages |
+| [try-in-5-minutes.md](try-in-5-minutes.md) | New testers | Wallet on devnet, faucet, first trade, close, withdraw |
+| [trader-guide.md](trader-guide.md) | Traders | Opening, closing, unpaid gains, leverage, fees, funding, liquidation, wind-down |
+| [lp-guide.md](lp-guide.md) | Liquidity providers | Market liquidity and the open-position lock, lagging-mark risk, BufferTranche, what is not offered |
+| [creator-guide.md](creator-guide.md) | Market creators | One-press launch, defaults, fee split, price relay, what you can and cannot do |
+| [troubleshooting.md](troubleshooting.md) | Everyone | Declined wallet, stale price, stuck launch, rate limits |
+| [risk-disclosures.md](risk-disclosures.md) | Everyone | Known limits for Core, RiskController, funding, Launcher, BufferTranche, PositionCustody, and the app |
+| [in-app-copy.md](in-app-copy.md) | App owner | Short in-app strings and copy notes aligned with these docs |
 
-Statements about money, protection or payouts were checked against a spec or source file by an independent review (see the PR). Where a source could not settle a point, the page says so or the point is left out; the risk page labels what is PROVEN, TESTED or ASSUMED.
+## What changes for the 27 Dec devnet launch
 
-## Status of option B
+* **Fresh devnet deployment on the rewritten Core.** Layouts and program IDs are new, so devnet starts with fresh markets. Unpaid gains count 0 towards opening a new position and 0 towards withdrawal.
+* **BTC, ETH, and SOL only.** User tokens on PushFeed are not open yet on this launch.
+* **One-press market launch.** Creating a market, setting its price feed, setting up the risk controller, and depositing initial liquidity now run in one flow with 2 wallet approvals (3 if your wallet signs one transaction at a time).
+* **Open-position LP lock is live in RiskController v9.** While any position is open on an active market, LP liquidity cannot be withdrawn.
+* **Accepted devnet limit (RELEA-006).** On devnet with test money for BTC, ETH, and SOL only, pools can sell new positions at a mark price that is still catching up to its source. User tokens and mainnet require an open gate before shipping.
+* **Removed with the old programs.** Settlement accounts, the shared LP vault and LP fee share, EarnTranche, and the separate Stake page are gone. Staking into market buffers lives on `/earn`. Position NFT selling is not in this build yet. LongTailVault is still not offered.
 
-"Option B" is the RiskController rule that locks all LP principal while any position is open (percolator-lean PR #31, branch `beta/rc-option-b`). It is the design chosen for the beta, but the PR is a draft and not merged, and devnet still runs the earlier RiskController build (v8c). Two details are still open decisions: whether wind-down should release the lock for plain LPs (it does in the PR; LongTailVault keeps its lock there), and the new rule `2 × trade fee ≤ spread`, which is a product change for every creator. Statements marked **(option B)** apply only once that build is deployed.
+## What may still change before launch
 
-## Not covered here
+* Program commit SHAs and deployed program IDs after council reviews of `percolator-launch` PR 4127 and `percolator-lean` PR 74 (with follow-ups PR 75 and PR 76) and keeper confirmation.
+* Add-on security review labels in the app, which read `"security review not passed yet"` in PR 4127 until the new program reviews finish.
+* On 26 Dec evening, if the new stack has not cleared its final checks, the launch falls back to the earlier devnet programs with the blocker fixes ported.
+* Whether the deployed FeedRelay includes the uneven-bankruptcy funding fix (`75479c47`) or runs `74c50cd7`.
+* Live devnet `LauncherCfg` fee-split percentages and `BetaGate` caps, which are read from chain at runtime.
 
-Mainnet operations, keeper and indexer running costs, and anything in a repo other than the two named above.
+## Feedback
+
+Report bugs, confusing text, or ideas inside the app on `/try` under **Tell us what broke** (choose **Something broke**, **An idea**, or **Other**; messages must be 8 to 1,500 characters). The form sends your message to a private team channel without storing your network address.
+
+For public questions or ideas, post to `@PercolatorTrade` on X.

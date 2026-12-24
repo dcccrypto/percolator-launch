@@ -1,120 +1,67 @@
 # Risk disclosures (Lean beta)
 
-Every known limit, one line each, with a link to where it is written. "Spec" links go to percolator-lean at commit `00cc9e17` (the option-B branch). Labels: **PROVEN** = a kernel-checked theorem; **TESTED** = measured in a run, not proved; **ASSUMED** = taken from reading code or a third party, not checked; **NOT CLAIMED** = the source says it does not promise this.
+**Read this first.** This software runs on Solana devnet with test money only. Nothing here is deployed on mainnet. Test funds have no real value, and devnet markets or balances can be reset without notice. Core is labelled research software with no independent production audit claimed (`percolator-lean` PR 73 `README.md`). All companion programs were rewritten for the new engine (`percolator-lean` PR 74), and in `percolator-launch` PR 4127 every rewritten add-on is marked `"security review not passed yet"` pending council review. Never put in money you cannot afford to lose.
 
-**Read this first.** The Lean beta runs on a test network. Nothing is deployed on mainnet. The engine is labelled "Educational & Research Software, Not Audited for Production Use"; no independent security audit is recorded. The beta's add-on reviews are internal, and a text-only acceptance (PROC-039) is **not** a formal plain pass. Never put in money you cannot lose.
+Labels used below:
+* **PROVEN:** kernel-checked theorem in Lean 4 (subject to the TCB and assumptions in `AUDIT.md`).
+* **TESTED:** measured in local simulator or devnet runs, not proved for all traces.
+* **ASSUMED:** taken from code reads, runtime assumptions, or third-party behaviour.
 
-Link bases: [R] = [engine README](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md) · [P] = [PROOFS.md](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/PROOFS.md) · [I] = [INVARIANTS.md](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/INVARIANTS.md) · [RC] = [risk spec](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md) · [BT] = [BufferTranche design](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md) · [FR] = [FeedRelay spec](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/feed-relay-spec.md) · [NFT] = [custody spec](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/nft-custody-spec.md) · [LTV] = [LongTailVault spec](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/ltv-spec.md) · [STK] = [StakeBuffer README](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/stake-buffer/README.md).
+## 1. Core engine (`percolator-lean` PR 73, `516acf04`)
 
-## Status of the add-ons
+1. **Research software, no external audit.** No independent production audit is claimed.
+2. **TCB and runtime assumptions (ASSUMED).** Proofs rely on Lean's kernel (3 standard axioms), `lean-svm` as the runtime model, the sBPF compiler, Agave's loader and JIT, that deployed bytes match compiled ELFs, and that upgrade authorities are burned (`AUDIT.md`).
+3. **Read bounds not certified (NOT PROVEN).** No deployed program has a SIMD-0460 read-bounds certificate (`TestMatcher` only); in the model an out-of-bounds read returns 0 while on Solana it fails (`AUDIT.md`).
+4. **Upgrade authorities.** On devnet, Core and companion programs remain upgradeable by project keys with no multisig or timelock in place. Whoever holds an upgrade authority can change program rules or move program-controlled funds.
+5. **Unpaid gains count 0 (`credit` is 0).** A gain is paid at once only if the market is active and its realized pool (plus lendable insurance, which is 0 on launcher markets) covers all gains owed. Otherwise it stays unpaid, counts 0 towards opening new positions, and cannot be withdrawn (`Headline.lean`, `insurance-and-paid-gains.md`).
+6. **Single-position takeover at three fifths.** Even when your account total plus unpaid gains in another market covers all maintenance margins, a position can still be taken over if free collateral plus its own lock and unpaid gain fall below three fifths (60%) of its maintenance margin (`Headline.lean`, `Takeover.lean`).
+7. **Cross-margin and ordering.** Free collateral is shared across up to 8 positions, and older markets are paid from free collateral first. A bad market can take all of your free collateral and push a healthy position into liquidation. Locked maintenance margin on other markets is not taken (`Headline.lean`, `AUDIT.md`).
+8. **Winners may not be paid in full.** Each market pays only from its own pool and buffer. If losers and the buffer run short, the market winds down and unpaid winners share what remains pro-rata (`Headline.lean`).
+9. **Strangers choose refresh and takeover timing.** Anyone can refresh a portfolio, trigger a takeover, or clear a dead position when the state allows it (`AUDIT.md`).
+10. **Stale other market blocks exits.** Holding a position on a second active market whose oracle is stale can hold up actions until that market is refreshed or wound down (`AUDIT.md`, `Exit.lean`).
+11. **Token freeze and Token-2022.** Core refuses Token-2022 and wrapped SOL. For SPL mints with a freeze authority (USDC has one), the token issuer can freeze accounts and block transfers (`AUDIT.md`).
+12. **No guarantee of honest oracles or counterparties.** Nothing promises an oracle or matcher quote is fair, that someone will take the other side of your trade, or which transactions reach a block (`AUDIT.md`, `Headline.lean`).
 
-1. EarnTranche: formal PASS (8.0), low notes only. Others are not formal passes.
-2. PositionCustody: beta accepted (not a formal pass); the prose lock is lexical and the test-network precompile fee is ASSUMED. [custody README](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/e2e/out/custody-v7-evidence-README.md)
-3. FeedRelay: beta accepted (not a formal pass); lock limits are stated in the spec. [FR](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/feed-relay-spec.md#L567-L586)
-4. BufferTranche: beta accepted (not a formal pass); a third review round is blocked. [BT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md)
-5. Launcher: conditional for the beta; no substantive item open.
-6. RiskController v8: conditional for the beta; the LP lock design (option B) is chosen but not merged (PR #31), and devnet runs the earlier build (v8c). [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L117-L166)
-7. LongTailVault: **not accepted and not offered in the beta**. [LTV](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/ltv-spec.md)
-8. Wording is to be fixed in one docs pass before mainnet; a misleading statement about money or payouts counts as substantive, not wording.
+## 2. RiskController v9 and lagging mark (`percolator-lean` PR 74, `RELEA-006`)
 
-## Engine and proofs
+13. **RELEA-006 (accepted for 27 Dec devnet, test money, BTC, ETH, and SOL only; TESTED).** RiskController prices new positions from the market's mark and does not compare against the live Pyth source. While the mark catches up (default 6 bps per crank), a trader can open in the move's direction and close later. Measured on launch terms (pool 20,000, 6 bps/crank, 10 bps fee, 20 bps spread, 1x): a 5% source move gave the trader +838.60 and cost the pool 883.48; eight 5% moves cost the pool 5,929.58; a 30% move cost the pool 5,887.89 (controls with no jump: trader lost 145.10, pool gained 105.22). A calm-week model on BTC, ETH, and SOL (17 to 23 Dec) estimated 0% to 0.6% of the pool per week at 0.8 second cranks and 4.3% to 5.0% at 60 second cranks. User tokens and mainnet require an open gate before shipping (`risk-known-limits.md`, `DECISIONS-VIEW.md`, `rw-programs-1224-r1`).
+14. **Losing close at a lagging mark is not bounded by the stress pad (TESTED).** A covered close fills at the mark with no post-fill pool check, and the pool pays the gap between mark and source. Measured with 200 contracts a side and pad 40% (4,000 bps) when source fell to 50: the pool lost 10,007.99 (control: 10.00) (`risk-known-limits.md`).
+15. **One open unit locks 100% of LP principal (PROVEN / TESTED).** While any holder record is open on an active market (even 0.000001 contract), `LpWithdraw` and lowering the stress pad are refused with error 1036, with no time limit. An LP cannot close a holder's position or force wind-down while cranks keep the price fresh. After wind-down, error 1029 (stress lock) and 107 (margin) still apply to remaining positions (`risk-known-limits.md`, `RiskController.lean`).
+16. **Closes can still fail outside the pool's risk window.** If the pool lacks capital to absorb a close, Core refuses with error 107 or 108; the app attempts split closes, or the trader must wait, trade peer to peer, or use wind-down (`rc.ts`, `risk-spec-2.11.md`).
 
-9. The engine does not promise that the oracle is honest; only its speed is limited. [R](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#L17)
-10. Nothing above maintenance margin is ring-fenced: a loss on one market can use collateral that backs another. Use a separate account for a market you do not trust. [R](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#L18)
-11. Nobody has to take the other side of your close on a live market. [R](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#L19)
-12. Block producers can reorder transactions; exits from a dead market assume your transaction gets into a block. [I](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/INVARIANTS.md#L25)
-13. A market maker you opted into is not promised to give a good price, and its fill is not tied to your signed limit price in the all-sequences proof. [R](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#L21)
-14. The fee recipient of a market is not promised to be fair; check it before trading. [R](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#L22)
-15. Some proofs cover one instruction or one transaction, not all sequences: price-move direction and funding cap; liquidation trigger and fee; one-transaction withdrawal; "paid in full when the pot covers it". [R](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#what-each-sentence-rests-on)
-16. Wind-down: single-leg progress and bounded termination are proven; the link to whole traces is still pending. [R](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#L132)
-17. The Lean kernel, the lean-svm runtime and the sBPF compiler are trusted and outside the theorems; SHA-256 second-preimage resistance and Ed25519 unforgeability are assumed. [P](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/PROOFS.md#L67-L68)
-18. Program upgrade authorities sit outside the theorems until they are burned; the "no admin" promises need the burn. [P](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/PROOFS.md#L70)
-19. A rug market can drain your shared free collateral and trigger a solvent liquidation in a healthy market. [I](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/INVARIANTS.md#L20)
-20. 100% of trade fees go to the market's reward recipient, which is set at creation by whoever creates it. [I](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/INVARIANTS.md#L19)
+## 3. Funding (`percolator-lean` PR 64, PR 66, PR 74)
 
-## Price and cost limits
+17. **Self-fills can move the premium (TESTED).** Any fee-paying fill moves the funding premium up to one quarter of the way to its price (capped at `maxMoveBps`). On thin open interest, setting the initial premium costs very little. Keeping the funding cap low (5 bps per 8 hours default) limits the impact (`funding-known-limits.md`).
+18. **Premium decay and crank timing.** With `decaySlots` above 0, rounding and long gaps fade the premium differently depending on crank spacing; with `decaySlots` 0, crank timing does not fade it, though a set premium stays until traded against (`funding-known-limits.md`).
+19. **Full-gap charge at the crank.** Whoever holds a position when a crank lands pays or receives for the whole elapsed gap since the last update, plus any funding carried by FeedRelay (up to about 1,200 slots of cap funding at `maxStaleness` 1,500) (`funding-known-limits.md`).
+20. **Large source jumps crowd out funding (TESTED).** Price movement and funding share one per-update step (`maxMoveBps`, halved on back-to-back slots except at `maxMoveBps` 1). When the source jumps past the largest step, that update pays 0 funding (`funding-known-limits.md`).
+21. **Very low prices and rounding.** Core rounds each funding charge down to `1/10,000` of a price unit; FeedRelay carries remainders up to its carry cap, after which excess is lost (`percolator-lean` PR 66, `funding-known-limits.md`). Settlement rounding can cost each side up to 1 price unit (`$0.000001`), which stays in the pool.
+22. **Funding lost after uneven bankruptcy cuts (TESTED).** On the deployed FeedRelay (`74c50cd7`), when bankruptcy cuts sides unevenly and the price moves in the same crank, some funding is lost: 0 with no cut, up to 0.09% on SOL at 1.9:1, up to 0.93% at 10:1, up to 24% at 100:1, and up to 50% at 1,000:1 (BTC stays at or below 0.08% across those ratios). A fixed relay (`75479c47`) exists and is not yet deployed (`funding-known-limits.md`, `rw-programs-1224-r1`).
 
-21. An empty market snaps to a new price in one step. [R](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#L76)
-22. The speed limit caps how fast the mark moves, not whether it equals the true price. [R](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/README.md#L76)
-23. If the price is older than the market's staleness limit, opens and liquidations stop and anyone can wind the market down. [FR](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/feed-relay-spec.md#L10-L13)
-24. TESTED on devnet: the sponsored BTC feed posts every one to two minutes and arrives 55 to 83 seconds old, against a 60-second relay limit, so updates fit a window of a few seconds, the mark moves in steps, and a market can be wound down if it is not cranked in time. (hosted-devnet findings F4, F14)
-25. TESTED on devnet: if the keeper stops, mark and funding freeze while the page may still show the last funding rate. (F5)
-26. TESTED on devnet: only the BTC feed was fresh; markets on SOL or ETH feeds could not trade. (F3)
-27. TESTED on devnet: a round trip on a fresh, thin market cost about 2.0% of notional (entry premium 1.89%) against a 0.1% displayed fee because of an unitemised spread. (F9; worked example in the [trader guide](trader-guide.md#4-fees-and-the-price-you-get))
-28. TESTED: a market's capacity can be a small fraction of what the form suggests (LP 1,000 USDC gives about 0.0217 BTC per side); the default order size was once refused for capacity. (F2)
-29. TESTED: a close made by a wind-down used to be missing from trade history; it is now shown as "closed by wind-down". (F15)
-30. The free public devnet RPC rate-limits the app (429 on about 1 in 6 answers when connected); launch and enable-trading can stall on it. A keyed RPC is needed for a hosted app. (F1)
-31. The price relay accepts only Pyth push feeds; it gives no Toly vault or AMM liquidity. [FR](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/feed-relay-spec.md#L81)
-32. A raw DEX pool price is less manipulation-resistant than Pyth; whether the smoothing is enough for long-tail markets is UNRESOLVED. [FR](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/feed-relay-spec.md#L90-L91)
-33. An upgrade of the FeedRelay program can change what it writes; the upgrade authority must be frozen or timelocked, and that is not done. [FR](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/feed-relay-spec.md#L87)
-34. FeedRelay's prose-lock checker does not see some constructions (string joins, some regex cases); and funding bounds fitted to simulations are not claimed. [FR](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/feed-relay-spec.md#L567-L586)
+## 4. Launcher v11 (`percolator-lean` PR 74)
 
-## RiskController (LP lock, option B)
+23. **Devnet only and upgradeable.** Launcher is not deployed on mainnet and its devnet upgrade authority can replace the binary (`launcher-known-limits.md`).
+24. **`Distribute` splits all of `rewardAccrued`.** On a resolved market with no unpaid gains left, pool dust and leftover insurance also flow into `rewardAccrued` and split across protocol, buffer, and creator (no LP share or `BindVault`). Floor division gives small remainders to the creator. If the market is neither ACTIVE nor WINDDOWN, the buffer share goes to the protocol owner (`launcher-known-limits.md`).
+25. **Verified is point-in-time and protocol owner holds keys.** `Activate` checks feed registration, freshness, confidence, and identity at one moment; `Unverify` and `UnverifyMark` are permissionless. The protocol owner controls feed registration, retirement, and the FeedRelay halt switch (`launcher-known-limits.md`).
+26. **Model-level theorems and stale mutation table.** Launcher theorems cover models while handlers are tested in `e2e/litesvm/launcher.ts`; the older `ci/launcher-mutants.tsv` does not cover the rewritten Launcher (`launcher-known-limits.md`).
 
-35. Option B is a draft PR (percolator-lean #31) and is not merged; devnet runs the earlier build. Rules below apply once it is deployed. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L117-L133)
-36. While any holder record is open on an ACTIVE market, **100% of LP principal is locked, with no time limit, however small the record** (refusal 1036). [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L155-L163)
-37. TESTED: one atom is enough to lock a 2,000 USDC LP; the earlier build would have allowed 1,998.99 (99.94%, a model figure) out. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L155-L160)
-38. TESTED: the cost of holding that lock is one open and close of 1 atom (2 USDC atoms) plus 1,447,680 lamports of record rent that no instruction reclaims. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L158-L160)
-39. Every RiskController LP is affected, not only creators. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L163)
-40. The option-B guard lifts only when all records close, or the market is in wind-down, resolved or closed (in wind-down the stress lock still applies); whether wind-down should release it (it does for plain LPs, not for LongTailVault) is an open product decision. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L127-L131)
-41. The stress size cannot be lowered while records are open. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L135)
-42. The trader's "close with no deposit" promise holds only inside the *risk window*, a precise conjunction of conditions that depends on other holders' hand-offs and pending LP gains; outside it a close can be refused (107) and the trader may wait, trade peer to peer, or use wind-down. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L50-L100)
-43. Measured edge of the window at the default 20% stress: about +20.6% (price rising) and −22.8% (price falling) in the model; funding alone can use up the band in about 17 hours at a 10%/8h cap and about 7 days at 1%/8h. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L200-L213)
-44. The lock's guarantee covers an anchor with no later open, uncovered fill or hand-off; a later open is a new anchor and a holder inside the old band may fall outside the new one. This is NOT CLAIMED. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L148-L154)
-45. The guard being on every withdrawal path, and the step from the model's ledger to the chain's rounding, are TESTED, not proved. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L151-L154)
-46. ASSUMED: the long and short record totals equal the sum of the open records; the market status byte cannot be forged; wind-down as an escape adds nothing the earlier build did not allow. (rc-option-b RESULT, ASSUMED list)
-47. UNRESOLVED: one test-mutant (loss term on the wrong quantity) no longer has a test that catches it under option B; its property is proved in the kernel but checked on chain only on the earlier build. (rc-option-b RESULT)
-48. The earlier build (v8c) and LongTailVault v7 (#13) have a hole: if spread is below twice the trade fee, a creator could move LP money to itself with open-and-close loops. Option B closes it for new markets (`2 × fee ≤ spread`, refusal 1023). TESTED at a deliberately bad setting (fee 0.5%, spread 0): LP lost 22.50 of 2,000 in 3 loops. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L140-L147)
-49. A same-side holder's exit may need LP capital the LP does not have; the window cannot be widened without more LP capital. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L219-L221)
-50. A holder's top-up size for the one-atom dust case is set on chain; no bound is proved. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L301-L316)
-51. The chain does not enforce one risk controller per market; a creator can set up a second, and clients must treat that as "do not trade". Creator honesty is not claimed. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L423-L443)
-52. Retired RiskController program ids that predate v8c accept a stranger's set-up; the app reads only the current id. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L423)
+## 5. BufferTranche v8 (`percolator-lean` PR 74)
 
-## BufferTranche
+27. **Not insurance.** Junior-first is ledger accounting only; charged losses beyond the creator's junior hit senior stakers pro-rata (`btranche-known-limits.md`).
+28. **Delayed exits, caps, and missed windows.** Exits wait `exitDelay` (at least 20 slots) and must complete within `exitWindow` or expire (1080). Payouts are capped at the lower of live share and request-time cap, minus rounding strictly below 1 InsuranceModule share plus 1 atom. Stakers who exit before a visible loss is charged escape their share while remaining stakers carry it (`btranche-known-limits.md`).
+29. **Zero-payout completion burns shares.** On chain, completing an exit whose payout is 0 burns shares and pays 0 (1 atom rounding to 0 is refused with 1077). The app client blocks building a 0-payout completion from its read, though a later loss can still land first (`btranche-known-limits.md`).
+30. **Deposit pricing and refusals.** Deposits price at charged losses only, refuse more than 1 bp loss (1090), cost 1,000 dead-share atoms on re-seed, and refuse in wiped/deficit/low-junior/wind-down states (1075, 1081, 1069, 1085, 1086, 101) (`btranche-known-limits.md`).
+31. **Creator junior lock, freeze authority, and upgrade trust.** Creator junior locks while real stakers and any open position exist (1088). Token freeze authorities and BufferTranche/InsuranceModule/Core upgrade authorities bypass junior-first protection (`btranche-known-limits.md`).
+32. **Upgrading does not fix a polluted tranche (TESTED).** A tranche polluted before upgrading keeps an inflated `jclaim`, diverting gains back to junior (measured senior exit 49.998999 instead of 72.498549). The 3 live devnet tranches were checked clean at 16:01 on 24 Dec 2026 (`btranche-known-limits.md`, `rw-programs-1224-r1`).
+33. **Test coverage limits.** On-chain BufferTranche suites run locally on simnet rather than in CI; the 64-bit deposit price guard is tested, not proved (`btranche-known-limits.md`).
 
-53. The creator-junior-first order is Core's ledger only; it is not a promise that no staker loses, and not protection against issuer powers. [BT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md#L81)
-54. A staker can exit after a loss is visible but before Core charges it and escape their share of the excess; the stakers who stay carry it, and the last to stay can lose everything. PROVEN bound for the leaver; TESTED example. [BT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md#L172-L177)
-55. Direct stakers on the same pool can leave instantly and are never counted as protection. [BT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md#L188)
-56. With a freeze authority on the collateral token (USDC has one), an issuer move or burn out of the dex vault is a loss that bypasses the junior and lands on whoever withdraws last. ASSUMED token-program behaviour, not run on chain. [BT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md#L314-L329)
-57. Whoever holds the BufferTranche upgrade authority can sign as the tranche and withdraw its receipt's shares. [BT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md#L342)
-58. Exits can be refused for a dust payout (1077), a frozen account, a missed window (start over with a full delay), or rounding (up to one pool share). [BT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md#L308-L344)
-59. A deposit is priced at the loss Core has already charged, not at a visible but uncharged loss; a price guard refuses later deposits that would mint under 99.99% of value (1090). [BT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md#L352-L353)
-60. The creator's junior can be held for the market's life by one open position; release needs a notice. [BT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md#L158)
-61. Stakers' gain share can be 0; the first deposit leaves 1,000 atoms on dead shares. [BT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md#L355-L356)
-62. CI does not run any BufferTranche end-to-end test itself; those runs are by the builders and reviewers. [BT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/btranche-design.md#L376)
+## 6. PositionCustody (`percolator-lean` PR 74)
 
-## EarnTranche, Stake
+34. **No recovery, frozen NFT, no in-app sale.** Whoever holds the NFT controls the account and funds. Plain SPL transfers are refused because the account is frozen; use custody Transfer. Selling position NFTs is not in this app build (`custody-known-limits.md`, `PositionNftPanel.tsx`).
+35. **Trailing accounts, close griefing, and mint rent.** Withdraw and Trade accept up to 8 trailing accounts. A 1-unit deposit before Close forces a retry (griefing can delay close and rent refund). Classic SPL mint rent (about 0.00146 SOL) is not reclaimed on close (`custody-known-limits.md`).
+36. **Upgradeable on devnet.** PositionCustody is upgradeable by a single wallet key on devnet with no multisig or timelock (`custody-known-limits.md`).
 
-63. Settlement of a matured batch by others is ASSUMED from upstream source; the vault's own exit gate can still refuse a payment and is not covered by the proofs. (EarnTranche.lean header)
-64. EarnTranche has no companion spec page of its own; its limits are in the code header and the acceptance record.
-65. Stake is Toly's InsuranceModule pool, unmodified and not re-proved here; staked funds can be lost if the market's losses use up the creator's stake, bonds and Earn deposits. [STK](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/stake-buffer/README.md)
+## 7. Excluded products and app limits (`percolator-launch` PR 4127)
 
-## PositionCustody (position NFT)
-
-66. A priced sale can be made to fail by a write to the account between snapshot and landing (993). [NFT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/nft-custody-spec.md#L107)
-67. A griefer who deposits 1 unit before each retry can delay close and the rent refund for as long as they keep doing it. [NFT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/nft-custody-spec.md#L96)
-68. An oracle authority of a leg's market can move its price after a sale; sale checks do not look at authorities. [NFT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/nft-custody-spec.md#L173-L183)
-69. The sale commitment does not include margin health beyond the mark, the ADL scale, the realised-pool backing of profit, or events after the sale. [NFT](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/nft-custody-spec.md#L174)
-70. Custody tests ran against Core `d8dee78`, not the spec's Core pin `a653dcf`. [custody README](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/e2e/out/custody-v7-evidence-README.md)
-
-## Launcher and BetaGate
-
-71. The Launcher's own correctness, creator honesty and one-config-per-market are not claimed. [RC](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/risk-spec-2.11.md#L443)
-72. A launched market's reward recipient is a launcher account, not the creator; the creator gets the remainder of each Distribute. Fees, margins and the recipient cannot change after launch. [Launcher.lean](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/Companions/Launcher.lean#L10-L12)
-73. The price-relay halt switch is held by the protocol owner (production: a multisig), not by creators. [Launcher.lean](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/Companions/Launcher.lean#L2401)
-74. The form accepts a staleness of 300 slots, but an adapter-class launch is refused below 316 (1095). [Launcher.lean](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/Companions/Launcher.lean#L708)
-75. The create form does not check the spread-over-twice-fee rule; the program refuses a breach (1023) after you sign. (option B)
-76. The deployed BetaGate caps and the deployed launcher-config percentages are not published in the sources behind these docs.
-77. The devnet launcher config changed (buffer delay 300 to 0) so that markets can carry a tranche; markets of the old config no longer appear in the app's list.
-
-## LongTailVault (excluded)
-
-78. Not accepted (FAIL 6.0, one veto) and not offered. Its spec is creator-only, with a full lock while any holder record is open (one atom held through the risk controller locks the creator's whole vault for under 1 USD). [LTV](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/ltv-spec.md#L14-L27)
-79. Open items before outside money: junior withdrawal has no cooldown and a larger unbooked loss could pass (R30f); an exit during a relay halt is priced at the frozen mark (R27). [LTV](https://github.com/dcccrypto/percolator-lean/blob/00cc9e17/companions/docs/ltv-spec.md#L138-L152)
-
-## Infrastructure and app
-
-80. History needs an indexer; trade history shows only when the indexer URL is set. The faucet button exists only on devnet and only when the operator enables it.
-81. The app shows the older "your stake covers losses first" text on some pages; the newer text says stake can be lost. If they differ, the newer text is right. (`app/lib/stake-copy.ts`)
-82. The BufferTranche panel's deposit text "pays for losses that nobody else covers" is broader than the BufferTranche design's own list of staker risks (items 53 to 58); read those. (`BufferTranchePanel.tsx`)
-83. Some refusals have no plain text in the app yet (for example the LP-lock codes 1029, 1035, 1036, 1037, and Core 114, 116, 117, 130); they show as "refused: name (code)".
+37. **Not offered on 27 Dec launch:** LongTailVault (security review not accepted), user-token PushFeed markets (BTC, ETH, and SOL only; PushFeed has its own known limits in `pushfeed-known-limits.md` when later enabled), EarnTranche (removed), and the separate Stake page (redirects to `/earn`).
+38. **Site, charts, indexer, and public RPC.** The website, charts, and indexer can be slow, stale, or down; on-chain program state is what counts. Trade history requires the indexer. Free devnet RPCs rate-limit requests (HTTP 429); see [troubleshooting.md](troubleshooting.md).
