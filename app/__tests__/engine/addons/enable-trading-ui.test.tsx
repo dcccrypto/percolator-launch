@@ -82,6 +82,7 @@ describe("Enable trading in the Market limits panel", () => {
     const text = screen.getByTestId(`enable-form-${id}`).textContent!;
     expect(text).toContain("with the wallet that adds it"); // who can take the liquidity back
     expect(text).toContain("close your whole position"); // PROD-022 exit-window text
+    expect(screen.getByTestId(`enable-cost-${id}`).textContent).toMatch(/10 USDC/); // on the page, not only in a tooltip
     expect(screen.getByTestId(`enable-submit-${id}`).title).toContain("10 USDC for the market's settlement accounts"); // what it takes on top of the liquidity
     // what can be taken out, said BEFORE the deposit: the lock (any position, however small, no time limit, records of finished ones) and what always stays, from the market's minMm
     expect(text).toMatch(/anyone holds an open position on the market, however small, all of it is held back, with no time limit/);

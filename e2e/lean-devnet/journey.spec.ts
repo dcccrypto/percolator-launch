@@ -1,6 +1,6 @@
 /**
  * Lean devnet journey: a FRESH wallet (0 SOL, 0 USDC) walks the public app the way a user does.
- *   home -> markets -> connect -> faucet -> launch a market (create + risk controller + liquidity, one flow) -> deposit -> open -> close -> LP / earn deposit and withdraw
+ *   home -> markets -> connect -> faucet -> create a market -> add liquidity and open it -> deposit -> open -> close -> LP / earn deposit and withdraw
  *   -> liquidations visible -> portfolio + history -> leaderboard -> withdraw all.
  * Every page load is checked for console errors and 5xx answers (the free devnet RPC's 429 is counted separately and reported, not failed:
  * Khubair 10 Dec, free devnet RPC accepted). Results: LEAN_E2E_OUT/journey.json (+ screenshots).
@@ -153,7 +153,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
   });
 
   if (!SKIP_CREATE) {
-    await step(page, "launch a market, open for trading (one flow, 2 approvals)", async () => {
+    await step(page, "create a market (2 approvals)", async () => {
       await go("/create");
       await page.getByTestId("launcher-submit").waitFor({ timeout: 120_000 });
       let feedNote = "";
@@ -192,23 +192,39 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
       created = (await page.getByTestId("launcher-done").getAttribute("data-market").catch(() => null)) ?? "";
       if (!created) throw new Error(`no launched market (last: "${done}")`);
       const used = signer.approvals - p0;
-      expect(used, "wallet approvals for one launch").toBeLessThanOrEqual(3);
-      // the market must be tradable with nothing left for its creator to do
-      await page.getByTestId("launcher-trade").click();
-      await page.getByTestId("lean-ticket").waitFor({ timeout: 120_000 });
-      await expect(page.locator('[data-testid="market-status"]').first()).toHaveAttribute("data-group", "live", { timeout: 120_000 });
-      await expect(page.getByTestId(`enable-submit-${created.slice(0, 6)}`)).toHaveCount(0);
-      // and it is in the Markets list at once, with its status, without a reload
+      expect(used, "wallet approvals for one launch").toBeLessThanOrEqual(2);
+      // it is in the Markets list at once, without a reload
       const t1 = Date.now();
       await page.locator('a[href="/markets"]:visible').first().click();
-      const row = page.locator(`[data-testid="lean-market-row"][data-market="${created}"]`);
-      await row.waitFor({ timeout: 60_000 });
+      await page.locator(`[data-testid="lean-market-row"][data-market="${created}"]`).waitFor({ timeout: 60_000 });
       const listed = Date.now() - t1;
-      await expect(row).toHaveAttribute("data-group", "live", { timeout: 30_000 });
       await page.screenshot({ path: path.join(OUT, "shots", "launched-in-list.png") });
       expect(listed, "ms until the new market is in the Markets list").toBeLessThan(5_000);
-      if (TOKEN || TRADE_CREATED) tradeMarket = created;
-      return `launched and opened ${created} with ${used} approvals${feedNote}; in the Markets list ${(listed / 1000).toFixed(1)} s after opening it; next trades run on ${tradeMarket}`;
+      if (TOKEN) tradeMarket = created;
+      return `created ${created} with ${used} approvals${feedNote}; in the Markets list ${(listed / 1000).toFixed(1)} s after opening it`;
+    });
+
+    await step(page, "enable trading on the new market (2 prompts) - or its pause line while the app cannot withdraw liquidity", async () => {
+      await go(`/trade/${created}`);
+      const id = created.slice(0, 6);
+      // ui-lp-withdraw-1222: while adding liquidity is paused the page offers no deposit, only the pause line; the later steps trade on an existing market (tradeMarket), not on this one
+      await page.locator(`[data-testid="enable-submit-${id}"], [data-testid="enable-paused-${id}"]`).first().waitFor({ timeout: 180_000 });
+      if (await page.getByTestId(`enable-paused-${id}`).isVisible().catch(() => false)) {
+        if (await page.getByTestId(`enable-submit-${id}`).count()) throw new Error("paused, but a deposit button is shown");
+        return `paused as designed: "${(await text(page, `enable-paused-${id}`)).slice(0, 90)}…"; the trades below run on ${tradeMarket}`;
+      }
+      await page.getByTestId(`enable-submit-${id}`).waitFor({ timeout: 180_000 });
+      await page.getByTestId(`enable-lp-${id}`).fill("1000");
+      const p0 = signer.approvals;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await expect(page.getByTestId(`enable-submit-${id}`)).toBeEnabled({ timeout: 90_000 });
+        await page.getByTestId(`enable-submit-${id}`).click();
+        try { await waitStatus(page, "lean-trade-status", /enable trading: done/, 300_000); } catch (e) { console.log(`enable attempt ${attempt + 1}: ${(e as Error).message}`); await sleep(5000); continue; }
+        await expect(page.locator('[data-testid="market-status"]').first()).toHaveAttribute("data-group", "live", { timeout: 120_000 });
+        if (TRADE_CREATED) tradeMarket = created; // the new market is live: the next steps trade on it
+        return `trading on after ${signer.approvals - p0} prompts (${attempt + 1} press(es)); next trades run on ${tradeMarket}${tradeMarket === created ? " (the market created in this run)" : ""}`;
+      }
+      throw new Error(`still not trading: ${await text(page, `enable-state-${id}`)} / ${await text(page, "lean-trade-status")}`);
     });
   }
 

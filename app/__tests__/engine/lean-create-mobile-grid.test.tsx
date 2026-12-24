@@ -11,7 +11,7 @@ import { Keypair } from "@solana/web3.js";
 const L = {
   markets: [], feeds: [{ label: "BTC / USD", symbol: "BTC", feed: Keypair.generate().publicKey, feedType: 0, feedId: Buffer.alloc(32, 1), shard: 0 }],
   cfg: { minTradeFeeBps: 0n, protocolBps: 1000n, bufferBps: 1000n, lpBps: 1000n }, gate: null, marks: { BTC: 100_000_000_000n }, publishTimes: { BTC: Math.floor(Date.now() / 1000) },
-  error: null, busy: false, status: null, pending: null, last: null, waiting: null, watchFeed: () => {}, stage: null, unopened: null, opened: null,
+  error: null, busy: false, status: null, pending: null, last: null, waiting: null, watchFeed: () => {},
 };
 vi.mock("@/hooks/lean/addons/useLauncher", () => ({ useLauncher: () => L }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: Keypair.generate().publicKey }) }));
@@ -27,10 +27,10 @@ describe("/create layout on a phone", () => {
 });
 
 describe("/create says what a creator must know before paying", () => {
-  const panel = () => <CreateMarketPanel ctx={{ dep: { feedRelay: null } } as never} unfinished={[{ market: Keypair.generate().publicKey, record: Keypair.generate().publicKey, name: "BTC" }]} />;
-  it("the exact USDC to finish opening is on the page, not in a tooltip; the no-halt rule is there", () => {
+  const panel = () => <CreateMarketPanel ctx={{ dep: { feedRelay: null } } as never} />;
+  it("the page says that liquidity is still to add, and that the creator cannot halt the market", () => {
     render(panel());
-    expect(screen.getByTestId("launcher-finish-cost").textContent).toMatch(/1,010 USDC/);
+    expect(screen.getByTestId("launcher-next").textContent).toMatch(/add liquidity/);
     expect(screen.getByTestId("launcher-know").textContent).toMatch(/cannot pause or halt/);
   });
   it("a stale price feed is said in words", () => {

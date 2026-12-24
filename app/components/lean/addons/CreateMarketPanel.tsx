@@ -1,10 +1,9 @@
 "use client";
 
 /**
- * Launch a market in one go: pick a token, turn the dials, press once. The launch creates the market, sets its price feed and risk rules, adds the
- * creator's liquidity and opens it for trading (2 wallet approvals, lib/engine/addons/launcher/open.ts). Everything else has a default under Advanced.
- * Look and controls: the app's original launch wizard (components/create). `{ ctx }` is all it needs; the page adds the wallet's USDC, the faucet and
- * the wallet's half-finished markets.
+ * Launch a market: pick a token, turn the dials, press. The launcher creates the market and sets its price feed (2 wallet approvals, resumable); its creator
+ * then adds liquidity on the market's own page. Everything else has a default under Advanced. Look and controls: the app's original launch wizard
+ * (components/create). `{ ctx }` is all it needs.
  */
 import { FC, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -13,8 +12,8 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useLauncher } from "@/hooks/lean/addons/useLauncher";
 import { useUserFeed, type UserFeedState } from "@/hooks/lean/addons/useUserFeed";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { DEFAULT_LAUNCH, maxOiFromNotional, feeSplit, validateLaunch, feedHealth, formatAge, freshestFeedSymbol, RELAY_MAX_FEED_AGE_SECS, USER_LAUNCH, userLaunchFeed, openCost, openRefusals, LAUNCH_SOL_LAMPORTS, type LaunchInputs, type OpenChoices, type OpenStage, type Unopened } from "@/lib/engine/addons/launcher";
-import { DEFAULT_LP_DEPOSIT, LP_DEPOSIT_PAUSED, defaultDials, maxTradeFeeFor } from "@/lib/engine/addons/views/enable";
+import { DEFAULT_LAUNCH, maxOiFromNotional, feeSplit, validateLaunch, feedHealth, formatAge, freshestFeedSymbol, RELAY_MAX_FEED_AGE_SECS, USER_LAUNCH, userLaunchFeed, type LaunchInputs } from "@/lib/engine/addons/launcher";
+import { defaultDials, maxTradeFeeFor } from "@/lib/engine/addons/views/enable";
 import { beforeDepositLines } from "@/lib/engine/addons/views/lp-withdraw";
 import { needsMintCheck, priceText as perUnit, unitText, PUSHERS, QUORUM } from "@/lib/feeds/client";
 import { liqMovePctAtFullLeverage } from "@/lib/liquidation-risk";
@@ -30,7 +29,6 @@ const btn = "min-h-9 border border-[var(--border)] px-3 text-[12px] font-medium 
 const input = "mt-1 min-h-10 w-full rounded-[2px] border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)]/50 focus:outline-none";
 const cap = "text-[10px] uppercase tracking-[0.16em] text-[var(--text-secondary)]";
 const pct = (bps: bigint) => `${Number(bps) / 100}%`;
-const usdText = (v: bigint) => Number(formatUnits(v, 6, 2)).toLocaleString("en-US");
 const num = (bps: number) => String(bps / 100);
 const USER_FORM = {
   im: String(Number(USER_LAUNCH.imBps) / 100), mm: String(Number(USER_LAUNCH.mmBps) / 100), liq: String(Number(USER_LAUNCH.liqFeeBps) / 100), fee: String(Number(USER_LAUNCH.tradeFeeBps) / 100),
@@ -44,37 +42,12 @@ export function rulesForLeverage(x: number, user: boolean): { im: string; mm: st
   return { im: num(im), mm: num(mm), move: num(user && mm >= 600 ? Number(USER_LAUNCH.maxMoveBps) : Number(DEFAULT_LAUNCH.maxMoveBps)) };
 }
 
-const STAGES: { key: OpenStage; text: string }[] = [
-  { key: "create", text: "Create the market" }, { key: "price", text: "Set its price feed" }, { key: "risk", text: "Set the risk rules" }, { key: "liquidity", text: "Add your liquidity" }, { key: "ready", text: "Open for trading" },
-];
-/** where the launch is; the first approval is step 1, the second covers the rest */
-const LaunchSteps: FC<{ stage: OpenStage; note?: string | null }> = ({ stage, note }) => {
-  const at = STAGES.findIndex((s) => s.key === stage);
-  return (
-    <div data-testid="launcher-steps" data-stage={stage} role="status" aria-live="polite">
-      <div className="h-1.5 w-full overflow-hidden bg-[var(--bg-surface)]"><div className="h-full bg-[var(--accent)] transition-[width] duration-300" style={{ width: `${(at / STAGES.length) * 100 + 8}%` }} /></div>
-      <ol className="mt-3 space-y-1.5">
-        {STAGES.map((s, i) => (
-          <li key={s.key} data-state={i < at ? "done" : i === at ? "now" : "todo"} className="flex items-center gap-2 text-[12px]">
-            <span aria-hidden="true" className={`flex h-5 w-5 shrink-0 items-center justify-center border text-[10px] ${i < at ? "border-[var(--long)]/30 text-[var(--long)]" : i === at ? "border-[var(--accent)]/50 text-[var(--accent)]" : "border-[var(--border)] text-[var(--text-dim)]"}`}>{i < at ? "✓" : i === at ? "•" : ""}</span>
-            <span className={i === at ? "font-medium text-[var(--text)]" : "text-[var(--text-secondary)]"}>{s.text}</span>
-          </li>
-        ))}
-      </ol>
-      {note && <p data-testid="launcher-progress" className="mt-3 text-[12px] text-[var(--text-secondary)]">{note}</p>}
-    </div>
-  );
-};
-
 const Row: FC<{ k: string; tip?: string; testid?: string; warn?: boolean; children: ReactNode }> = ({ k, tip, testid, warn, children }) => (
   <div data-testid={testid} className="flex items-baseline justify-between gap-3 border-b border-[var(--border-subtle)] py-[7px] last:border-b-0">
     <span title={tip} className={`text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)] ${tip ? "cursor-help underline decoration-dotted underline-offset-2" : ""}`}>{k}</span>
     <span className={`text-right text-[12px] tabular-nums ${warn ? "text-[var(--warning)]" : "text-[var(--text)]"}`}>{children}</span>
   </div>
 );
-
-/** a market this wallet created that is not open yet */
-export interface UnfinishedMarket extends Pick<Unopened, "market" | "record"> { name: string }
 
 /** the four steps between picking a token and having a price; never a bare spinner: a failure says why and offers Retry */
 const FeedSteps: FC<{ s: UserFeedState; onRetry: () => void }> = ({ s, onRetry }) => {
@@ -92,7 +65,7 @@ const FeedSteps: FC<{ s: UserFeedState; onRetry: () => void }> = ({ s, onRetry }
   );
 };
 
-export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (undefined = not known here) */ usdc?: bigint | null; faucet?: ReactNode; unfinished?: UnfinishedMarket[]; onOpened?: () => void }> = ({ ctx, usdc, faucet, unfinished = [], onOpened }) => {
+export const CreateMarketPanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
   const wallet = useWalletCompat();
   const L = useLauncher(ctx, wallet.publicKey);
   const [feedKey, setFeedKey] = useState("");
@@ -100,7 +73,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
   const [klass, setKlass] = useState<0 | 1>(ctx.dep.feedRelay ? 1 : 0); // real funding by default when the deployment has the relay
   const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => { const t = setInterval(() => setNowSecs(Math.floor(Date.now() / 1000)), 1000); return () => clearInterval(t); }, []);
-  const [lp, setLp] = useState(formatUnits(DEFAULT_LP_DEPOSIT, 6, 6));
+  const [seen, setSeen] = useState<string | null>(null); // the finished launch the creator has moved on from
   const [f, setF] = useState({ im: "10", mm: "5", liq: "0.5", fee: "0.1", move: "0.5", oi: "10000", age: "600", minMm: "0.001" });
   const picked = useUserFeed(ctx.conn), token = picked.state, info = token?.info ?? null;
   const [uf, setUf] = useState(USER_FORM);
@@ -129,46 +102,31 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
   const problems = !L.cfg ? ["Loading the launcher…"] : token && token.phase !== "live" ? [token.phase === "catching-up" ? "Waiting for the price to catch up with the market: a market started now would start on an old price." : "Waiting for the token's price."] : validateLaunch(inputs, L.cfg, L.gate ?? null);
   const mustTick = !!info && needsMintCheck(info.flags);
   const split = L.cfg ? feeSplit(L.cfg) : null;
-  const lpAmount = parseUnits(lp, 6) ?? 0n;
-  const open: OpenChoices | undefined = LP_DEPOSIT_PAUSED ? undefined : { lpAmount };
   const im = inputs.imBps ?? 0n, mm = inputs.mmBps ?? 0n, feeBps = inputs.tradeFeeBps ?? 0n;
-  const rulesOk = problems.length === 0;
-  const refusals = open && rulesOk && wallet.publicKey ? openRefusals({ margins: { imBps: im, mmBps: mm, tradeFeeBps: feeBps }, creator: wallet.publicKey, open, walletBalance: 2n ** 63n }).map((r) => r.text) : [];
-  const short = open && usdc !== undefined && usdc !== null && usdc < openCost(lpAmount);
-  const ready = rulesOk && refusals.length === 0 && !short && !!wallet.publicKey && !L.busy && !L.unsettled && (!mustTick || ticked);
+  const ready = problems.length === 0 && !!wallet.publicKey && !L.busy && !L.unsettled && (!mustTick || ticked);
   const userDone = L.last?.session?.inputs.feed.kind === "pushfeed", userPending = L.pending?.inputs.feed.kind === "pushfeed";
   const lev = im > 0n ? Math.round((10_000 / Number(im)) * 2) / 2 : 1;
   const liqMove = im > 0n ? liqMovePctAtFullLeverage(Number(im), Number(mm)) : null;
   const patch = (o: Partial<typeof f>) => (token ? setUf : setF)((v) => ({ ...v, ...o }));
   const feeMax = Math.max(0.1, Math.min(1, Number(im > mm ? maxTradeFeeFor(im, mm) : 100n) / 100));
   const launchLev = im > mm ? Number(defaultDials({ imBps: im, mmBps: mm, tradeFeeBps: feeBps }, wallet.publicKey ?? PublicKey.default).lLaunch) / 100 : null;
-  const done = L.opened ?? (!open && L.last ? L.last.market : null);
-  useEffect(() => { if (L.opened) onOpened?.(); }, [L.opened]); // eslint-disable-line react-hooks/exhaustive-deps
-  // the market of an opening that stopped a moment ago comes first; the chain's own list follows (it survives a reload or another device)
-  const todo: UnfinishedMarket[] = [...(L.unopened ? [{ market: L.unopened.market, record: L.unopened.record, name: "Your new market" }] : []), ...unfinished.filter((u) => !L.unopened?.market.equals(u.market) && u.market.toBase58() !== L.opened)];
+  const done = L.last && L.last.market !== seen && !L.busy ? L.last.market : null;
 
   if (done) return (
     <div data-testid="launcher-panel" className={`${box} flex flex-col items-start gap-3`}>
       <div className="flex h-10 w-10 items-center justify-center border border-[var(--long)]/40 bg-[var(--long)]/[0.08] text-[18px] text-[var(--long)]" aria-hidden="true">✓</div>
-      <h2 className="text-[18px] font-medium text-[var(--text)]" style={{ fontFamily: "var(--font-display)" }}>{L.opened ? "Your market is open" : userDone ? "Market created" : "Market created and verified"}</h2>
+      <h2 className="text-[18px] font-medium text-[var(--text)]" style={{ fontFamily: "var(--font-display)" }}>{userDone ? "Market created" : "Market created and verified"}</h2>
       <p data-testid="launcher-done" data-market={done} className="break-all text-[12px] text-[var(--text-secondary)]" style={{ fontFamily: "var(--font-mono)" }}>{done}</p>
       <div className="flex flex-wrap gap-2">
-        <ButtonLink href={`/trade/${done}`} variant="primary"><span data-testid="launcher-trade">Trade it</span></ButtonLink>
+        <ButtonLink href={`/trade/${done}`} variant="primary"><span data-testid="launcher-trade">Add liquidity and open it</span></ButtonLink>
         <ButtonLink href="/my-markets" variant="secondary">My markets</ButtonLink>
-        <Button variant="secondary" data-testid="launcher-again" onClick={() => L.again()}>Launch another</Button>
+        <Button variant="secondary" data-testid="launcher-again" onClick={() => setSeen(done)}>Launch another</Button>
       </div>
     </div>
   );
 
   return (
     <div data-testid="launcher-panel" className="flex flex-col gap-4">
-      {!L.busy && open && todo.slice(0, 3).map((u) => (
-        <section key={u.market.toBase58()} data-testid={`launcher-unfinished-${u.market.toBase58()}`} className="flex flex-wrap items-center justify-between gap-3 border border-[var(--warning)]/40 bg-[var(--warning)]/[0.05] px-4 py-3">
-          <div className="text-[13px] text-[var(--text)]"><span title={u.market.toBase58()}>{u.name}</span> is not open yet. <span data-testid="launcher-finish-cost" className="text-[var(--text-secondary)]">Finishing takes {usdText(openCost(lpAmount))} USDC.</span></div>
-          <Button size="sm" variant="primary" data-testid="launcher-finish-opening" disabled={!wallet.publicKey || lpAmount <= 0n || short} title={`Adds ${lp} USDC of liquidity and opens it`} onClick={() => void L.finishOpening({ market: u.market, record: u.record, open })}>Finish opening</Button>
-        </section>
-      ))}
-
       <section data-testid="launcher-create" className={box}>
         <h2 className={cap}>1 · Token</h2>
         <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Majors" data-testid="launcher-feeds">
@@ -201,9 +159,8 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
 
       <section className={box}>
         <h2 className={cap}>2 · Market</h2>
-        <div data-testid="launcher-dials" className="mt-4 grid grid-cols-1 justify-items-center gap-x-4 gap-y-6 sm:grid-cols-3">
+        <div data-testid="launcher-dials" className="mt-4 grid grid-cols-1 justify-items-center gap-x-4 gap-y-6 sm:grid-cols-2">
           <RotaryDial label="Leverage" value={lev} min={2} max={10} step={0.5} format={(v) => `${v}×`} caption={liqMove === null ? undefined : `liq at ${(Math.floor(liqMove * 10) / 10).toFixed(1)}% move`} disabled={L.busy} onChange={(v) => patch(rulesForLeverage(v, !!token))} />
-          <RotaryDial label="Liquidity" value={Number(lp) || 0} min={100} max={10_000} step={100} format={(v) => v.toLocaleString("en-US")} caption="USDC" disabled={L.busy || !open} onChange={(v) => setLp(String(v))} />
           <RotaryDial label="Trading fee" value={Number(form.fee) || 0} min={0.1} max={feeMax} step={0.05} format={(v) => `${v.toFixed(2)}%`} caption={split ? `you earn ${pct(split.creatorBps)} of it` : undefined} disabled={L.busy} onChange={(v) => patch({ fee: String(Math.round(v * 100) / 100) })} />
         </div>
         <details key={token ? "token" : "major"} data-testid="launcher-advanced" className="mt-5 border-t border-[var(--border)]/50 pt-3">
@@ -238,10 +195,9 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
           <Row k="Market">{feed ? `${feed.symbol} perpetual` : "–"}</Row>
           <Row k="Start price" warn={!priceText}>{priceText ? `$${priceText}` : "waiting for a price"}</Row>
           <Row k="Leverage at launch" tip="The limit starts here and rises towards your setting as liquidity grows.">{launchLev === null ? "–" : `${launchLev}× → ${lev}×`}</Row>
-          <Row k="You put in" testid="launcher-cost" tip="Your liquidity, plus 5 USDC for each of the market's two settlement accounts.">{open ? `${usdText(openCost(lpAmount))} USDC` : "–"}</Row>
-          <Row k="Network cost" tip="Rent for the new accounts and transaction fees">≈ {LAUNCH_SOL_LAMPORTS / 1e9} SOL</Row>
           {split && <Row k="Fee split" testid="launcher-split" tip="Split automatically from every trading fee">you {pct(split.creatorBps)} · Earn {pct(split.lpBps)} · protocol {pct(split.protocolBps)} · stakers {pct(split.bufferBps)}</Row>}
-          <Row k="Wallet approvals">{open && wallet.publicKey && !wallet.signAllTransactions ? "4" : "2"}</Row>
+          <Row k="Wallet approvals">2</Row>
+          <Row k="After launch" testid="launcher-next">add liquidity to open it</Row>
           <details data-testid="launcher-know" className="mt-2 text-[11px] text-[var(--text-muted)]">
             <summary className="cursor-pointer select-none text-[var(--text-secondary)] hover:text-[var(--text)]">Good to know</summary>
             <ul className="mt-2 list-disc space-y-1.5 pl-4">
@@ -256,20 +212,19 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
 
         <section className={`${box} flex flex-col justify-center gap-3`}>
           {L.gate !== undefined && L.gate !== null && <p data-testid="launcher-gate" className="text-[12px] text-[var(--text-secondary)]">{L.gate.permitData && !L.gate.permitData.revoked ? "This wallet may launch markets." : "Launching needs a permit for now."}</p>}
-          {L.busy && L.stage && !L.waiting ? <LaunchSteps stage={L.stage} note={!wallet.signAllTransactions ? "Approve each step in your wallet." : L.stage === "create" ? "Approve in your wallet (1 of 2)." : L.stage === "price" ? "Approve in your wallet (2 of 2)." : null} /> : L.busy && !L.waiting ? <p data-testid="launcher-progress" className="text-[12px] text-[var(--text-secondary)]">{L.status ?? "Working…"}</p> : null}
+          {L.busy && !L.waiting && <p data-testid="launcher-progress" role="status" aria-live="polite" className="text-[12px] text-[var(--text-secondary)]">{L.status ?? "Working…"}</p>}
           {L.waiting && (
             <div className="flex flex-wrap items-center gap-2">
               <span data-testid="launcher-waiting" className="text-[12px]">Waiting for a fresh price… retrying in {Math.max(0, Math.ceil(L.waiting.nextAt / 1000) - nowSecs)} s</span>
               <button data-testid="launcher-cancel-wait" className={btn} onClick={() => L.cancelWait()}>Cancel</button>
             </div>
           )}
-          {!L.busy && short && <div data-testid="launcher-short" role="status" className="flex flex-col gap-2 text-[12px] text-[var(--warning)]">You need {usdText(openCost(lpAmount))} USDC; this wallet has {usdText(usdc ?? 0n)}.{faucet}</div>}
-          {[...problems, ...refusals].length > 0 && <ul data-testid="launcher-problems" className="space-y-1 text-[12px] text-[var(--text-secondary)]">{[...problems, ...refusals].map((p) => <li key={p}>{p}</li>)}</ul>}
+          {problems.length > 0 && <ul data-testid="launcher-problems" className="space-y-1 text-[12px] text-[var(--text-secondary)]">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
           {!wallet.publicKey ? <div className="[&_button]:w-full"><ConnectButton /></div> : null}
           {/* an unfinished launch comes first: a second market is not what the next press should make */}
-          {L.pending && <Button data-testid="launcher-resume" size="lg" fullWidth variant="primary" disabled={L.busy} onClick={() => void L.resume(open)}>Finish launch</Button>}
-          <Button data-testid="launcher-submit" size={L.pending ? "sm" : "lg"} fullWidth variant={L.pending ? "secondary" : "primary"} className={wallet.publicKey ? "" : "hidden!"} disabled={!ready} loading={L.busy} onClick={() => void L.launch(inputs as LaunchInputs, open)}>{L.pending ? "Launch a different market instead" : "Launch market"}</Button>
-          {!L.busy && L.error && <p data-testid="launcher-error" role="alert" className="text-[12px] text-[var(--short)]">{L.error}{L.pending && !L.unsettled ? ` The market exists but ${userPending ? "its price is not set up" : "is not verified"} yet: press Finish launch.` : L.unopened ? " Your market is saved: press Finish opening." : ""}</p>}
+          {L.pending && <Button data-testid="launcher-resume" size="lg" fullWidth variant="primary" disabled={L.busy} onClick={() => void L.resume()}>Finish launch</Button>}
+          <Button data-testid="launcher-submit" size={L.pending ? "sm" : "lg"} fullWidth variant={L.pending ? "secondary" : "primary"} className={wallet.publicKey ? "" : "hidden!"} disabled={!ready} loading={L.busy} onClick={() => void L.launch(inputs as LaunchInputs)}>{L.pending ? "Launch a different market instead" : "Launch market"}</Button>
+          {!L.busy && L.error && <p data-testid="launcher-error" role="alert" className="text-[12px] text-[var(--short)]">{L.error}{L.pending && !L.unsettled ? ` The market exists but ${userPending ? "its price is not set up" : "is not verified"} yet: press Finish launch.` : ""}</p>}
           {!L.busy && L.unsettled && <p data-testid="launcher-unsettled" role="alert" className="text-[12px] text-[var(--warning)]">It is not known yet whether your last launch reached the network. Press Finish launch, or wait a minute.</p>}
           {!L.busy && L.note && <p data-testid="launcher-note" role="status" className="text-[12px] text-[var(--text-secondary)]">{L.note}</p>}
         </section>

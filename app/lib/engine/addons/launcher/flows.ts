@@ -74,8 +74,7 @@ const RECHECK_WAIT_MS = 1500;
 export const mayStillLand = (e: unknown): boolean => /may still land|did not say whether|confirmation timeout/i.test(e instanceof Error ? e.message : String(e));
 export interface LaunchResult { market: string; record: string; adapterCfg: string; signatures: string[]; session: LaunchSession }
 
-/** `second`: how step 2 is signed and sent (open.ts signs the opening transactions in the same approval); default = its own wallet prompt */
-export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, resume?: LaunchSession, store?: LaunchStore, second?: (s: LaunchSession) => AddonFlowDeps["sender"]): Promise<LaunchResult> {
+export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, resume?: LaunchSession, store?: LaunchStore): Promise<LaunchResult> {
   const s = resume ?? newLaunchSession(inputs, d.wallet.publicKey);
   if (!s.creator.equals(d.wallet.publicKey)) throw new Error("this launch was started by another wallet");
   const env = await launchEnv(d.ctx, d.wallet.publicKey), cfgKey = env.cfgKey;
@@ -89,7 +88,7 @@ export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, r
       const before = s.unsettled;
       if (k === 0) { s.unsettled = before ?? { until: null }; if (store) saveLaunch(store, cfgKey, s); }
       let signature: string;
-      try { ({ signature } = await runPlan(k === 1 && second ? { ...d, sender: second(s) } : d, `${k + 1}/${LAUNCH_STEPS} ${plans[k].label}`, async () => plans[k])); } catch (e) {
+      try { ({ signature } = await runPlan(d, `${k + 1}/${LAUNCH_STEPS} ${plans[k].label}`, async () => plans[k])); } catch (e) {
         // a refused retry says nothing about an earlier send: that one stays unsettled
         if (k === 0) { s.unsettled = mayStillLand(e) ? { until: null } : before; if (store) saveLaunch(store, cfgKey, s); }
         throw e;
