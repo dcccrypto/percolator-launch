@@ -25,13 +25,28 @@ const PAGE_READS: Record<SnapshotPage, (ctx: AddonsContext, vault: () => Promise
   },
 };
 
+/** Waits before one refused read is asked again, and the most one build may wait in all (the route has 20 s, and may build twice). */
+const READ_RETRY_MS = [400, 900, 1_800], WAIT_BUDGET_MS = 5_000;
+/** A free RPC refuses single reads for a moment (HTTP 429): ask that read again, instead of failing the file and starting every read over. Reads only: a build sends nothing. */
+export function retryRefusedReads(inner: typeof fetch, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))): typeof fetch {
+  let left = WAIT_BUDGET_MS;
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    for (let i = 0; ; i++) {
+      const res = await inner(input, init), ms = READ_RETRY_MS[i];
+      if (res.status !== 429 || ms === undefined || ms > left) return res;
+      left -= ms;
+      await sleep(ms);
+    }
+  }) as typeof fetch;
+}
+
 /** `connect` builds the server's Connection with the given transport wrapper (lib/server-rpc getServerConnection), `manifest` = the deployment manifest json */
 export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => typeof fetch) => Connection; manifest: unknown; page?: SnapshotPage | null; now?: () => number }): Promise<Snapshot> {
   const entries: Record<string, unknown> = {};
   // the scans are shared in memory for a minute (sharedRead): on a server that built a file before, they would not be asked again, so they would be missing from this one
   invalidateReads();
   resetRentCache(); // the same for rent sizes: only the first file had them, and every visitor of /create then asked for them
-  const conn = a.connect((f) => recordingFetch(f, entries));
+  const conn = a.connect((f) => recordingFetch(retryRefusedReads(f), entries));
   const adapter = await createEngineAdapter(conn, a.manifest);
   await adapter.info(); // the mint read the page makes first
   const add = await createAddonsContext(conn, adapter, a.manifest);

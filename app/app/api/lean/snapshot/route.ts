@@ -69,4 +69,5 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
 }
 
-const reply = (snap: Snapshot) => NextResponse.json(snap, { headers: { "Cache-Control": "public, s-maxage=10, stale-while-revalidate=20" } });
+// stale-if-error: when a new file cannot be built the CDN keeps serving the last one until it is 40 s old, the oldest a page accepts (MAX_TOTAL_AGE_MS)
+const reply = (snap: Snapshot) => NextResponse.json(snap, { headers: { "Cache-Control": "public, s-maxage=10, stale-while-revalidate=20, stale-if-error=30" } });
