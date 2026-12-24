@@ -123,7 +123,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     }),
     leave: (amount) => act("withdraw", async () => { const p = await send("Waiting for your wallet…", () => planLeave({ ...base(), amount })); if (p.closes) await keysOf().drop(at58!); return { tone: "good", text: "Withdrawn to your wallet." }; }),
     removeKey: (k) => act("remove", async () => { await send("Waiting for your wallet…", () => planRemoveKey({ ...base(), key: k })); if (key?.publicKey.equals(k)) { await keysOf().drop(at58!); setKey(null); } return { tone: "good", text: "Removed. That device can no longer trade." }; }),
-    askClose: () => act("ask", async () => { await send("Waiting for your wallet…", () => planAskClose(base())); return { tone: "good", text: "Close asked. It fills at the next price that is agreed, usually within 15 seconds." }; }),
+    askClose: () => act("ask", async () => { await send("Waiting for your wallet…", () => planAskClose(base())); return { tone: "good", text: "Close asked. It fills at the next price that is agreed, usually in 10 to 20 seconds." }; }),
     settleClose: () => act("settle", async () => { await send("Waiting for your wallet…", () => planSettleClose(base())); return { tone: "good", text: "Closed." }; }),
     dropClose: () => act("drop", async () => { await send("Waiting for your wallet…", () => planDropClose(base())); return { tone: "good", text: "The close is cancelled. Your position is unchanged." }; }),
   };

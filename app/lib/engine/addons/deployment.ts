@@ -10,6 +10,8 @@ import { PublicKey } from "@solana/web3.js";
 import { leanDeploymentInline, leanDeploymentUrl } from "../config";
 import { assertManifestCluster, leanCluster, type LeanCluster } from "../cluster";
 import { assertAddonPin } from "../pin";
+import { orderServersOf } from "../order-servers";
+import { orderServersFromEnv } from "@/lib/order-servers-csp";
 
 /** the manifest ~/leanmig/e2e/stack writes (stack-up.sh): one json for SDK, keeper, indexer and app */
 export const STACK_SCHEMA = "percolator-lean-stack/1";
@@ -68,17 +70,6 @@ const rec = (v: unknown, what: string): Rec => { if (!v || typeof v !== "object"
 const progId = (programs: Rec, name: string): PublicKey | undefined => (programs[name] == null ? undefined : pk(rec(programs[name], `programs.${name}`).id, `programs.${name}.id`));
 const single = (singletons: Rec, name: string): PublicKey | undefined => (singletons[name] == null ? undefined : pk(singletons[name], `singletons.${name}`));
 
-/** three different wss:// addresses (ws:// only on this machine), or none */
-export function orderServersOf(v: unknown): string[] | undefined {
-  if (v === undefined || v === null) return undefined;
-  if (!Array.isArray(v) || v.length !== 3 || new Set(v).size !== 3) throw new Error("manifest: orderServers must be three different addresses");
-  return v.map((u) => {
-    let x: URL; try { x = new URL(String(u)); } catch { throw new Error("manifest: orderServers must be addresses"); }
-    if (x.protocol !== "wss:" && !(x.protocol === "ws:" && ["127.0.0.1", "localhost"].includes(x.hostname))) throw new Error("manifest: orderServers must be wss:// addresses");
-    return x.href;
-  });
-}
-
 /** Our add-ons from a stack manifest (schema percolator-lean-stack/1): programs.<name>.id, singletons, pythFeeds. Only the schema major is checked; unknown keys are ignored. */
 export function addonDeploymentFromStack(json: unknown): AddonDeployment {
   const j = rec(json, "manifest");
@@ -132,7 +123,8 @@ export function checkedAddonDeployment(json: unknown, cluster: LeanCluster = lea
   assertManifestCluster(json, cluster);
   const d = addonDeploymentFromManifest(json);
   assertAddonPin(d, cluster);
-  return d;
+  const servers = orderServersFromEnv(process.env.NEXT_PUBLIC_LEAN_ORDER_SERVERS);
+  return servers ? { ...d, orderServers: servers } : d;
 }
 
 export function addonDeploymentFromManifest(json: unknown): AddonDeployment {

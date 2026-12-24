@@ -129,3 +129,12 @@ export function basePrice(prices: readonly bigint[], mark: bigint, buys: boolean
   const v = [...prices], px = buys ? v[Math.min(v.length - 1, v.length === 2 ? 1 : v.length - 2)] : v[v.length === 2 ? 0 : 1];
   return buys ? (px > mark ? px : mark) : px < mark ? px : mark;
 }
+
+/** the program's own bound (RiskController gapBps): an opening needs the chain's price within the pool's spread, at most 30 bps, of both signed prices */
+export const GAP_MAX_BPS = 30n;
+/** true = no two servers could sign an opening the program takes now. Not a fast market: the chain's price also follows the token's last trade, which carries the pool's fee */
+export function tooFarApart(prices: readonly bigint[], mark: bigint, spreadBps: bigint): boolean {
+  if (prices.length < NEED || mark <= 0n) return false;
+  const d = (mark * (spreadBps < GAP_MAX_BPS ? spreadBps : GAP_MAX_BPS)) / 10_000n;
+  return prices.filter((p) => p <= mark + d && mark <= p + d).length < NEED;
+}

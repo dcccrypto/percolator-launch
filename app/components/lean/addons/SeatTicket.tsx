@@ -14,9 +14,9 @@ import { capLine, openBlockLine, priceAgeText } from "@/lib/engine/addons/views/
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
-import { basePrice } from "@/lib/engine/addons/seat/servers";
+import { basePrice, tooFarApart } from "@/lib/engine/addons/seat/servers";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
-import { CONSENT, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
+import { APART, NO_CAP, CONSENT, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
 import { formatMarkPrice } from "@/lib/format";
 import { useLeanAccount, useLeanAppFaucet } from "@/components/lean/app/LeanAppProvider";
 import { Notice, inputCls, mono, qty, shortKey, usd } from "@/components/lean/app/ui";
@@ -59,7 +59,9 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const small = opens && notional !== null && !!d.lane.minUsd && notional < d.lane.minUsd ? `The smallest order here is ${usd(d.lane.minUsd)}.` : null;
   const tooBig = !!q && opens && max !== null && max > 0n && q * 100n > max * 101n ? `The most you can open now is about ${inUsd ? usd((max * base) / 1_000_000n) : `${qty(max)} ${asset}`}.` : null;
   const ended = marketGroup(it) === "ended" ? "This market has ended: you cannot open here." : null;
-  const stop = ended ?? gate.block ?? cap ?? small ?? tooBig;
+  // both are answers the program or the servers would give anyway: said before the press, for openings only
+  const waits = !opens ? null : d.lane.capUsd === 0n ? NO_CAP : it.limits && tooFarApart(d.lane.prices, it.markPrice, it.limits.spreadBps) ? APART : null;
+  const stop = ended ?? gate.block ?? waits ?? cap ?? small ?? tooBig;
   // an order that only makes the position smaller goes with a wider limit: getting out matters more than the last tenth
   const worst = gate.quote?.limitPx ?? exitWorst(base, buys);
   const busy = d.busy !== null || a.actions.busy !== null, asked = !!view?.seat.asked, away = d.lane.away;
@@ -154,9 +156,9 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice">; d: SeatDesk }> =
     return (
       <div className="mt-2" data-testid="seat-asked">
         <Notice tone="warn">
-          Your close is asked. It fills at the next price that is agreed, usually within 15 seconds.
+          Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds.
           <span className="mt-2 flex flex-wrap gap-2">
-            {age >= 15 && <Button size="sm" variant="secondary" data-testid="seat-settle" disabled={off} loading={d.busy === "settle"} onClick={() => void d.settleClose()}>Finish it myself</Button>}
+            {age >= 20 && <Button size="sm" variant="secondary" data-testid="seat-settle" disabled={off} loading={d.busy === "settle"} onClick={() => void d.settleClose()}>Finish it myself</Button>}
             {age >= 10 && <Button size="sm" variant="secondary" data-testid="seat-drop" disabled={off} loading={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>}
           </span>
         </Notice>

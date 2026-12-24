@@ -3,11 +3,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import nacl from "tweetnacl";
-import { AWAY_MS, Lane, basePrice, type Desk, type Socket } from "@/lib/engine/addons/seat/servers";
+import { AWAY_MS, Lane, basePrice, tooFarApart, type Desk, type Socket } from "@/lib/engine/addons/seat/servers";
 import { ALL, ORDER_SIZE, deriveSeat, orderMessage, parseOrder, parseSeat, type Order, type Pool } from "@/lib/engine/addons/seat/orders";
 import { closeAll, exitWorst, seatOrder, type Stage } from "@/lib/engine/addons/seat/flow";
 import { placeFor } from "@/lib/engine/addons/seat/plans";
-import { orderServersOf } from "@/lib/engine/addons/deployment";
+import { orderServersOf } from "@/lib/engine/order-servers";
+import { orderServersConnectSrc } from "@/lib/order-servers-csp";
 import type { KeyStore, TradeKey } from "@/lib/engine/addons/seat/keys";
 import { codeText, noText, SERVERS_AWAY, UNSURE, LATE } from "@/lib/engine/addons/seat/words";
 
@@ -101,6 +102,12 @@ describe("the price a trader is shown", () => {
   it("is the worse of the mark and the servers' price for that side", () => {
     expect(basePrice([100n, 104n], 102n, true)).toBe(104n); expect(basePrice([100n, 104n], 102n, false)).toBe(100n); expect(basePrice([100n, 104n], 110n, true)).toBe(110n); expect(basePrice([100n], 102n, true)).toBe(102n);
   });
+  it("says before the press when no pair of servers could sign an opening: the program's 30 bps, or the pool's smaller spread", () => {
+    // measured on a quiet Token-2022 token: pool 303,210, the last trade with its fee 305,917, the chain's price their middle
+    expect(tooFarApart([303_210n, 303_210n, 303_210n], 304_563n, 100n)).toBe(true); expect(tooFarApart([303_210n, 303_210n], 303_900n, 100n)).toBe(false);
+    expect(tooFarApart([10_000n, 10_000n, 99n], 10_030n, 100n)).toBe(false); expect(tooFarApart([10_000n, 99n, 99n], 10_000n, 100n)).toBe(true);
+    expect(tooFarApart([10_000n, 10_000n], 10_020n, 10n)).toBe(true); expect(tooFarApart([99n], 10_000n, 100n)).toBe(false); expect(tooFarApart([], 10_000n, 100n)).toBe(false);
+  });
   it("a close always names a price, also for a token worth almost nothing", () => { expect(exitWorst(1n, false)).toBe(1n); expect(exitWorst(1000n, false)).toBe(970n); expect(exitWorst(1000n, true)).toBe(1030n); expect(closeAll(true, 1n)).toEqual({ buys: false, qty: ALL, worst: 1n, reduceOnly: true }); });
 });
 
@@ -150,6 +157,10 @@ describe("devices and manifest", () => {
   it("only three different wss addresses, or this machine", () => {
     expect(orderServersOf(undefined)).toBeUndefined(); expect(orderServersOf(["wss://a.x/", "wss://b.x/", "wss://c.x/"])).toHaveLength(3); expect(orderServersOf(["ws://127.0.0.1:1", "ws://127.0.0.1:2", "ws://127.0.0.1:3"])).toHaveLength(3);
     for (const bad of [[], ["wss://a", "wss://b"], ["wss://a", "wss://a", "wss://b"], ["ws://a.x", "wss://b.x", "wss://c.x"], ["https://a.x", "wss://b.x", "wss://c.x"], "wss://a", [1, 2, 3]]) expect(() => orderServersOf(bad)).toThrow();
+  });
+  it("the page may talk to exactly these three, and to nobody when one is wrong", () => {
+    expect(orderServersConnectSrc("wss://a.x/ws, wss://b.x:8443,wss://c.x")).toBe("wss://a.x wss://b.x:8443 wss://c.x ");
+    for (const bad of [undefined, "", "wss://a.x", "wss://*.x,wss://b.x,wss://c.x", "wss://a.x;,wss://b.x,wss://c.x", "ws://a.x,wss://b.x,wss://c.x", "wss://u:p@a.x,wss://b.x,wss://c.x"]) expect(orderServersConnectSrc(bad)).toBe("");
   });
   it("a seat of another wallet or pool is not taken", () => {
     expect(() => parseSeat(pool, k(), seatAt, { owner: program, data: seatData(1n) })).toThrow(); expect(() => parseSeat(pool, wallet.publicKey, seatAt, { owner: k(), data: seatData(1n) })).toThrow();

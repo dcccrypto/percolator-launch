@@ -7,7 +7,7 @@ const BY_CODE: Record<number, string> = {
   1045: "Another device was faster. Look at your position and try again.",
   1046: "Too slow. Nothing happened, try again.",
   1048: "The price is moving fast. Openings wait a moment.",
-  1050: "The price is moving fast. Openings wait a moment.",
+  1050: "The token's last trade and its pool are too far apart right now. Openings wait until they meet again. Nothing happened.",
   1049: "The price passed your limit. Nothing happened.",
   1051: "This market is full. Try a smaller order.",
   1052: "Not yet. Wait a few seconds and try again.",
@@ -32,6 +32,8 @@ export const codeText = (code: number): string => BY_CODE[code] ?? `The market r
 export const noText = (word: string): string => BY_WORD[word] ?? "The price servers refused this order. Nothing happened.";
 
 export const CONSENT = "Allow this browser to trade for you? It can open and close positions in this market. It can never withdraw.";
+export const APART = "The token's last trade and its pool are too far apart right now. Openings wait until they meet again; closing works.";
+export const NO_CAP = "The limit of this market is still being measured from the token's pools. Openings start in a moment; closing works.";
 export const SERVERS_AWAY = "Fast trading is down. You can close with your wallet.";
 export const UNSURE = "The answer got lost. Look at your position before you press again.";
 export const LATE = "Nothing happened: no price server filled the order in time. Try again.";

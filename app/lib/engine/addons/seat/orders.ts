@@ -1,4 +1,4 @@
-// Copy of percolator-lean companions/client/orders.ts (sha256 4990481e84a77dc5), only the imports differ. It goes when the SDK has `companions.poolOrders`.
+// Copy of percolator-lean companions/client/orders.ts (sha256 464c2acf4b8bcd53), only the imports differ. It goes when the SDK has `companions.poolOrders`.
 /**
  * Priced orders against a pool (RiskController ops 10 to 19, Companions/PoolOrders.lean, docs/pool-orders.md).
  * A trader's app signs an order; the price servers put their prices and signatures next to it and send one transaction.
@@ -15,7 +15,7 @@ const words = (...x: bigint[]) => { const b = Buffer.alloc(8 * x.length); x.forE
 const head = (op: number, rest: Buffer = Buffer.alloc(0)) => { const b = Buffer.alloc(8); b[0] = op; return Buffer.concat([b, rest]); };
 
 export const SEAT_SIZE = 320, KEYS = 4, SEAT_SEED = Buffer.from("seat"), ORDER_SIZE = 88, ORDER_TAG = Buffer.from("PLORDER1");
-export const FRESH_SLOTS = 10n, ASK_DELAY = 3n, ASK_LIFE = 10n, PUSH_DELAY = 25n, PUSH_AGE = 10n;
+export const FRESH_SLOTS = 10n, ASK_DELAY = 3n, ASK_LIFE = 10n, PUSH_DELAY = 15n, PUSH_AGE = 60n;
 export const OERR = { ordersOnly: 1040, badSeat: 1041, busy: 1042, badOrder: 1043, notTrader: 1044, usedUp: 1045, expired: 1046, badQuote: 1047, apart: 1048, worstPrice: 1049, far: 1050, full: 1051, notYet: 1052, notOrders: 1053 } as const;
 
 export const deriveSeat = (program: PublicKey, rcfg: PublicKey, wallet: PublicKey) => PublicKey.findProgramAddressSync([SEAT_SEED, rcfg.toBuffer(), wallet.toBuffer()], program);
