@@ -64,7 +64,8 @@ describe("sources: parsing", () => {
   });
   it("pool choice: deepest supported pool, unsupported dexes skipped", () => {
     const p = (dex: string, pool: string, liq: number) => ({ dex, pool, quote: "sol", liquidityUsd: liq, quoteSideUsd: liq / 2, priceUsd: 1, createdAtMs: 0 }) as any;
-    expect(pickPool([p("wp", "W", 9e6), p("ps", "P", 1e5), p("rl", "R", 5e5)])).toMatchObject({ pool: "R", dex: "raydium-clmm" });
-    expect(pickPool([p("wp", "W", 9e6)])).toBeNull();
+    expect(pickPool([p("xx", "X", 9e6), p("ps", "P", 1e5), p("rl", "R", 5e5)])).toMatchObject({ pool: "R", dex: "raydium-clmm" });
+    expect(pickPool([p("wp", "W", 9e6), p("ps", "P", 1e5)])).toMatchObject({ pool: "W", dex: "orca-whirlpool" }); // Whirlpool, CPMM, AMM v4 and DAMM v2 are priced too
+    expect(pickPool([p("xx", "X", 9e6)])).toBeNull();
   });
 });
