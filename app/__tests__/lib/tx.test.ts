@@ -931,7 +931,7 @@ describe("sendTx: a send whose outcome is unknown is confirmed, never reported a
     await expect(sendTx({ connection: c, wallet, instructions: [] })).rejects.toThrow();
     expect(c.getSignatureStatuses).not.toHaveBeenCalled();
     expect(wallet.signTransaction).toHaveBeenCalledTimes(1);
-  });
+  }, 20_000); // a rate limit is sent again for 12 s first
 
   it("CONTROL: a tx that cannot be serialized (unsigned) never reaches the RPC", async () => {
     const c = conn(new Error("unused"), [confirmed]);
