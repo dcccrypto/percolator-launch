@@ -7,11 +7,12 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { readFileSync } from "node:fs";
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { companions } from "@percolator/lean";
 import { __setEngineForTest } from "@/lib/engine/config";
 import { createEngineAdapter } from "@/lib/engine/loader";
 import { createAddonsContext } from "@/lib/engine/addons/loader";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { DEFAULT_LAUNCH, launchAndOpenFlow, listKnownFeeds, launchEnv, loadLaunches, maxOiFromNotional, memoryLaunchStore, readFeedState, listLauncherMarkets, type LaunchInputs, type OpenDeps, type OpenStage } from "@/lib/engine/addons/launcher";
+import { DEFAULT_LAUNCH, LAUNCH_SOL_LAMPORTS, launchAndOpenFlow, listKnownFeeds, launchEnv, loadLaunches, maxOiFromNotional, memoryLaunchStore, readFeedState, listLauncherMarkets, type LaunchInputs, type OpenDeps, type OpenStage } from "@/lib/engine/addons/launcher";
 import { openTradingFlow, planOpen, defaultDials, readEnableChain } from "@/lib/engine/addons/views/enable";
 import { readMarketItems } from "@/lib/engine/addons/views/read";
 import { rcTradeFlow, closeRcPositionFlow } from "@/lib/engine/addons/views/rc";
@@ -19,6 +20,7 @@ import { withdrawPress } from "@/lib/engine/addons/views/lp-withdraw";
 import { sendPlan } from "@/lib/engine/send";
 import { invalidateReads } from "@/lib/engine/poll";
 
+const RC = companions.riskController;
 const RPC = process.env.LEAN_LOCAL_RPC, MANIFEST = process.env.LEAN_LOCAL_MANIFEST, FUNDER = process.env.LEAN_LOCAL_FUNDER;
 const U = 1_000_000n;
 
@@ -62,6 +64,7 @@ describe.skipIf(!RPC || !MANIFEST || !FUNDER)("launch, trade and leave on real p
     const r = await launchAndOpenFlow(u.d, await inputs(), { lpAmount: 1_000n * U }, { store, onStage: (s) => u.stages.push(s) });
     console.log(`launch + open: ${Date.now() - t0} ms, approvals ${JSON.stringify(u.approvals)}, ${sol0 - await u.lamports()} lamports, ${r.signatures.length} transactions`);
     expect(u.approvals).toEqual([1, 2]);
+    expect(sol0 - await u.lamports()).toBeLessThan(LAUNCH_SOL_LAMPORTS); // what the page says it costs
     expect(u.stages).toEqual(["create", "price", "liquidity", "ready"]);
     expect(r.opened.state).toMatchObject({ stage: "ready", lpEquity: 1_000n * U });
     expect(await u.bal()).toBe(4_000n * U);
@@ -121,6 +124,24 @@ describe.skipIf(!RPC || !MANIFEST || !FUNDER)("launch, trade and leave on real p
     expect(r.state).toMatchObject({ stage: "ready", lpEquity: 1_000n * U });
     expect(await u.bal()).toBe(4_000n * U);
   }, 180_000);
+
+  it("a stranger at the controller's address, then two tabs at once: the market opens and the liquidity goes in once", async () => {
+    const u = await user(true), stranger = await user(false);
+    const raw = conn.sendRawTransaction.bind(conn); let n = 0;
+    conn.sendRawTransaction = (async (...a: Parameters<typeof raw>) => { if (++n >= 3) throw new Error("fetch failed"); return raw(...a); }) as typeof raw;
+    const e = await launchAndOpenFlow({ ...u.d, sleep: async () => {} }, await inputs(), { lpAmount: 1_000n * U }).then(() => null, (x) => x as Error & { unopened?: { market: PublicKey; record: PublicKey } }).finally(() => { conn.sendRawTransaction = raw; });
+    const { market, record } = e!.unopened!, prog = ctx.dep.risk!.program, creator = u.kp.publicKey, [cfg] = RC.deriveRiskCfg(prog, market, creator);
+    // money sent to the address, and the account already allocated and assigned by somebody else
+    await sendAndConfirmTransaction(conn, new Transaction().add(SystemProgram.transfer({ fromPubkey: stranger.kp.publicKey, toPubkey: cfg, lamports: 5_000_000 }), RC.prepareCfg(prog, { market, creator }), RC.prepareCfg(prog, { market, creator })), [stranger.kp], { commitment: "confirmed" });
+    expect((await conn.getAccountInfo(cfg))!.owner.equals(prog)).toBe(true);
+    expect((await readEnableChain(ctx, market, creator)).stage).toBe("no-risk");
+    // both tabs read "not open" before either sends
+    const go = () => openTradingFlow({ ...u.d }, { market, record, creator, lpAmount: 1_000n * U });
+    const both = await Promise.allSettled([go(), go()]);
+    expect(both.some((x) => x.status === "fulfilled")).toBe(true);
+    expect(await readEnableChain(ctx, market, creator)).toMatchObject({ stage: "ready", lpEquity: 1_000n * U });
+    expect(await u.bal()).toBe(4_000n * U);
+  }, 240_000);
 
   it("too little USDC or SOL is said before the first approval", async () => {
     const poor = await user(true, 100n * U);

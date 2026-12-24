@@ -239,7 +239,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
 
   if (!TOKEN) await step(page, "earn: buffer deposit, request exit, complete exit", async () => {
     await go("/earn");
-    const sec = page.locator('section[data-testid^="bt-"][data-state="verified"]').first();
+    const sec = page.locator('section[data-testid^="bt-"][data-state="verified"]').filter({ hasText: "Deposits open" }).first();
     await sec.waitFor({ timeout: 300_000 }); // buffer reads retry every 10 s while the free RPC rate-limits them
     const a = ((await sec.getAttribute("data-testid")) ?? "").replace(/^bt-/, "");
     if (!(await page.getByTestId(`bt-deposit-amount-${a}`).isVisible())) await sec.locator("summary").first().click(); // several buffers: each is a closed row

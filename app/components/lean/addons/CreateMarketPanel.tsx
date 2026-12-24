@@ -235,6 +235,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
               <li>Your liquidity backs every trade: it earns fees and it can lose.</li>
               <li>Leverage, fees and rules cannot be changed after launch.</li>
               <li>You cannot pause or halt this market. Only the protocol can halt its price.</li>
+              <li>A new market has no loss buffer. If a trader ends up owing more than they have, the market closes and everyone is settled.</li>
               <li>Longs and shorts pay each other a small funding rate.</li>
               <li><Link className="underline" href="/earn/risk">Risk disclosures</Link></li>
             </ul>
