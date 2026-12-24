@@ -20,7 +20,7 @@ vi.mock("@/components/my-markets/CreatorFeesPanel", () => ({ CreatorFeesPanel: (
 vi.mock("@/components/my-markets/CreatorMarketRow", () => ({ CreatorMarketRow: () => null }));
 vi.mock("@/components/my-markets/NeverConnectedPanel", () => ({ NeverConnectedPanel: () => <div data-testid="never-connected-mount" /> }));
 
-import MyMarketsPage from "@/app/my-markets/page";
+import MyMarketsPage from "@/app/my-markets/RustPage";
 
 beforeEach(() => {
   state.myMarkets = [];

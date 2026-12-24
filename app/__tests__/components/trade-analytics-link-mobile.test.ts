@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 
-const page = readFileSync(resolve(process.cwd(), "app/trade/[slab]/page.tsx"), "utf8");
+const page = readFileSync(resolve(process.cwd(), "app/trade/[slab]/RustPage.tsx"), "utf8");
 const dock = readFileSync(resolve(process.cwd(), "components/trade/AnalyticsDock.tsx"), "utf8");
 
 function linkTag(): string {

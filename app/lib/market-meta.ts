@@ -1,4 +1,5 @@
 import { SITE_URL } from "@/lib/seo";
+import { isLeanEngine } from "@/lib/engine/config";
 
 /**
  * Server-only helper for per-market metadata (generateMetadata) and JSON-LD.
@@ -18,6 +19,8 @@ export type MarketMeta = {
 };
 
 export async function fetchMarketMeta(slab: string): Promise<MarketMeta | null> {
+  // the Lean app has no such registry: asking cost every trade page 4 to 5 s for an answer that is always "unknown"
+  if (isLeanEngine()) return null;
   try {
     const res = await fetch(`${SITE_URL}/api/markets/${encodeURIComponent(slab)}`, {
       next: { revalidate: 300 },

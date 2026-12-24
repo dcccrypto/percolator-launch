@@ -49,13 +49,13 @@ const loaded = (raw: Uint8Array | null) => ({ engine: null, config: { collateral
 
 let view: ReturnType<typeof render>;
 async function mountPage() {
-  const { default: TradePage } = await import("@/app/trade/[slab]/page");
+  const { default: TradePage } = await import("@/app/trade/[slab]/RustPage");
   const params = Promise.resolve({ slab: SLAB });
   await act(async () => { view = render(<Suspense fallback={null}><TradePage params={params} /></Suspense>); });
   await screen.findByTestId("parts-order-ticket", {}, { timeout: 5000 });
 }
 async function rerenderPage() {
-  const { default: TradePage } = await import("@/app/trade/[slab]/page");
+  const { default: TradePage } = await import("@/app/trade/[slab]/RustPage");
   const params = Promise.resolve({ slab: SLAB });
   await act(async () => { view.rerender(<Suspense fallback={null}><TradePage params={params} /></Suspense>); });
 }

@@ -18,7 +18,7 @@ describe("GH#1647: TradingChart overflow-hidden guard", () => {
   );
   const pageFile = path.resolve(
     __dirname,
-    "../../app/trade/[slab]/page.tsx"
+    "../../app/trade/[slab]/RustPage.tsx"
   );
 
   let chartSource: string;

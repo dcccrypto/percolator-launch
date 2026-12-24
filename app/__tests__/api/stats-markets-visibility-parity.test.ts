@@ -70,7 +70,7 @@ async function callMarkets(qs = ""): Promise<{ total: number; markets: Array<Rec
   return (await res.json()) as { total: number; markets: Array<Record<string, unknown>> };
 }
 
-/** What the /markets page lists as "All Markets" (app/markets/page.tsx activeMarkets). */
+/** What the /markets page lists as "All Markets" (app/markets/RustPage.tsx activeMarkets). */
 async function marketsPageListed(): Promise<Array<Record<string, unknown>>> {
   const body = await callMarkets("?include_zombie=true&limit=500");
   return body.markets.filter((m) => isListedMarketRow(m.slab_address as string, m));

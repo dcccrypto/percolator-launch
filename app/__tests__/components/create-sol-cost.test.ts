@@ -48,7 +48,7 @@ describe("computeCreateMarketSolCost", () => {
 
 describe("/create header", () => {
   it("quotes the same estimate the launch gate checks", () => {
-    const src = readFileSync(join(__dirname, "..", "..", "app/create/page.tsx"), "utf8");
+    const src = readFileSync(join(__dirname, "..", "..", "app/create/RustPage.tsx"), "utf8");
     expect(src).toContain("computeCreateMarketSolCost({ p3: p3WizardEnabled() }).totalSolCost");
     expect(src).not.toContain("0.19 SOL");
   });

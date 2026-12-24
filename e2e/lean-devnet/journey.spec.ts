@@ -198,8 +198,17 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
       await page.getByTestId("lean-ticket").waitFor({ timeout: 120_000 });
       await expect(page.locator('[data-testid="market-status"]').first()).toHaveAttribute("data-group", "live", { timeout: 120_000 });
       await expect(page.getByTestId(`enable-submit-${created.slice(0, 6)}`)).toHaveCount(0);
+      // and it is in the Markets list at once, with its status, without a reload
+      const t1 = Date.now();
+      await page.locator('a[href="/markets"]:visible').first().click();
+      const row = page.locator(`[data-testid="lean-market-row"][data-market="${created}"]`);
+      await row.waitFor({ timeout: 60_000 });
+      const listed = Date.now() - t1;
+      await expect(row).toHaveAttribute("data-group", "live", { timeout: 30_000 });
+      await page.screenshot({ path: path.join(OUT, "shots", "launched-in-list.png") });
+      expect(listed, "ms until the new market is in the Markets list").toBeLessThan(5_000);
       if (TOKEN || TRADE_CREATED) tradeMarket = created;
-      return `launched and opened ${created} with ${used} approvals${feedNote}; next trades run on ${tradeMarket}`;
+      return `launched and opened ${created} with ${used} approvals${feedNote}; in the Markets list ${(listed / 1000).toFixed(1)} s after opening it; next trades run on ${tradeMarket}`;
     });
   }
 

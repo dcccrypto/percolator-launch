@@ -14,7 +14,7 @@ import { BANNED } from "@/__tests__/lib/banned-terms-harvest";
 import { HealthBadge, HEALTH_HEADER_TOOLTIP, HEALTH_LABELS } from "@/components/market/HealthBadge";
 import type { HealthLevel } from "@/lib/health";
 
-const src = fs.readFileSync(path.resolve(__dirname, "../../app/markets/page.tsx"), "utf8");
+const src = fs.readFileSync(path.resolve(__dirname, "../../app/markets/RustPage.tsx"), "utf8");
 const header = src.slice(src.indexOf("<div>token</div>"), src.indexOf("health</div>") + "health</div>".length);
 
 const titleOf = (label: RegExp) => {

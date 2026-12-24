@@ -9,7 +9,7 @@ import fs from "fs";
 import path from "path";
 
 const PAGE = fs.readFileSync(
-  path.resolve(__dirname, "../../../app/trade/[slab]/page.tsx"),
+  path.resolve(__dirname, "../../../app/trade/[slab]/RustPage.tsx"),
   "utf8",
 );
 const CHART = fs.readFileSync(

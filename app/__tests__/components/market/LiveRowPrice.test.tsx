@@ -59,7 +59,7 @@ describe("/markets page uses the flashing cell", () => {
   it("renders LiveRowPrice for both the mobile and desktop rows", async () => {
     const fs = await import("fs");
     const path = await import("path");
-    const src = fs.readFileSync(path.resolve(__dirname, "../../../app/markets/page.tsx"), "utf8");
+    const src = fs.readFileSync(path.resolve(__dirname, "../../../app/markets/RustPage.tsx"), "utf8");
     expect(src).toMatch(/import \{ LiveRowPrice \} from "@\/components\/market\/LiveRowPrice"/);
     expect(src.match(/<LiveRowPrice /g)?.length).toBe(2);
   });

@@ -107,7 +107,7 @@ describe("#3112: useHashTab", () => {
   });
 
   it("both hub pages use it", () => {
-    for (const f of ["app/portfolio/page.tsx", "app/earn/page.tsx"]) {
+    for (const f of ["app/portfolio/page.tsx", "app/earn/RustPage.tsx"]) {
       const src = fs.readFileSync(path.resolve(__dirname, "../..", f), "utf8");
       expect(src, f).toMatch(/useHashTab\(/);
     }

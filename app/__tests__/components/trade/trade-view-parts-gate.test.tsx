@@ -40,7 +40,7 @@ vi.mock("@/components/trade/MultiAssetNotice", () => ({ MultiAssetNotice: () => 
 const loaded = () => ({ engine: null, config: { collateralMint: new PublicKey("11111111111111111111111111111111") }, header: null, raw: null, loading: false, error: null, layoutUnsupported: false });
 
 async function renderPage() {
-  const { default: TradePage } = await import("@/app/trade/[slab]/page");
+  const { default: TradePage } = await import("@/app/trade/[slab]/RustPage");
   const params = Promise.resolve({ slab: SLAB });
   await act(async () => {
     render(<Suspense fallback={null}><TradePage params={params} /></Suspense>);

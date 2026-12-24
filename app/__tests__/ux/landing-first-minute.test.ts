@@ -29,7 +29,7 @@ describe("landing hero (F11)", () => {
     expect(hero).not.toMatch(/beta/i);
   });
   it("/create makes no seconds promise either", () => {
-    const create = readFileSync(resolve(process.cwd(), "app/create/page.tsx"), "utf8");
+    const create = readFileSync(resolve(process.cwd(), "app/create/RustPage.tsx"), "utf8");
     expect(create).not.toMatch(/~60 seconds/);
   });
   it("makes no 60-second launch promise", () => {
