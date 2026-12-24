@@ -15,7 +15,7 @@ import { deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { keyWorks, readPool, readSeatView, type SeatView } from "@/lib/engine/addons/seat/read";
 import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { basePrice, laneFor, type LaneState } from "@/lib/engine/addons/seat/servers";
-import { closeAll, exitWorst, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
+import { closeShare, exitWorst, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
 
 let store: KeyStore | null = null;
@@ -34,7 +34,8 @@ export interface SeatDesk {
   enter: (amount: bigint, allow: boolean) => Promise<boolean>;
   /** the order; `first`: what the wallet signs before it (money and this browser's key). True = filled */
   trade: (w: Wish, first?: { amount: bigint }) => Promise<boolean>;
-  close: (mark: bigint) => Promise<boolean>;
+  /** `share`: percent of the position, 100 = all of it */
+  close: (mark: bigint, share?: 25 | 50 | 100) => Promise<boolean>;
   leave: (amount?: bigint) => Promise<boolean>;
   removeKey: (key: PublicKey) => Promise<boolean>;
   askClose: () => Promise<boolean>;
@@ -112,14 +113,14 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       const v = first ? await pay(first.amount, true) : await freshSeat();
       return fill(v, w);
     }),
-    close: (mark) => act("close", async () => {
+    close: (mark, share = 100) => act("close", async () => {
       if (!lane || lane.state(cfg!).away) return { tone: "bad", text: SERVERS_AWAY };
       let v = await freshSeat(); const p = v.account.positions[0];
       if (!p) return { tone: "bad", text: "You have no position here." };
       const k = await keysOf().get(at58!);
       if (!keyWorks(v.seat, k?.publicKey, lane.slot() ?? 0n)) v = await pay(0n, true);
       const buys = p.side === "short";
-      return fill(v, closeAll(p.side === "long", exitWorst(basePrice(lane.state(cfg!).prices, mark, buys), buys)));
+      return fill(v, closeShare(p, share, exitWorst(basePrice(lane.state(cfg!).prices, mark, buys), buys)));
     }),
     leave: (amount) => act("withdraw", async () => { const p = await send("Waiting for your wallet…", () => planLeave({ ...base(), amount })); if (p.closes) await keysOf().drop(at58!); return { tone: "good", text: "Withdrawn to your wallet." }; }),
     removeKey: (k) => act("remove", async () => { await send("Waiting for your wallet…", () => planRemoveKey({ ...base(), key: k })); if (key?.publicKey.equals(k)) { await keysOf().drop(at58!); setKey(null); } return { tone: "good", text: "Removed. That device can no longer trade." }; }),

@@ -171,7 +171,14 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice">; d: SeatDesk }> =
       <Button fullWidth variant="secondary" data-testid={d.lane.away ? "seat-ask-close" : "seat-close"} disabled={off} loading={d.busy === "close" || d.busy === "ask"} onClick={() => void (d.lane.away ? d.askClose() : d.close(it.markPrice))}>
         {d.lane.away ? "Close with your wallet" : `Close ${pos.side} (${usd(pos.notional)})`}
       </Button>
-      {!d.lane.away && <p className="mt-1 text-right text-[11px] tabular-nums text-[var(--text-dim)]">{buys ? "at most" : "at least"} {px(worst)}, no spread</p>}
+      {!d.lane.away && (
+        <div className="mt-1 flex items-baseline justify-between gap-2 text-[11px] text-[var(--text-dim)]">
+          <span className="flex gap-3">or a part:
+            {([25, 50] as const).map((s) => <button key={s} type="button" data-testid={`seat-close-${s}`} disabled={off} className="text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text)] hover:underline disabled:opacity-50" onClick={() => void d.close(it.markPrice, s)}>{s}%</button>)}
+          </span>
+          <span className="tabular-nums">{buys ? "at most" : "at least"} {px(worst)}, no spread</span>
+        </div>
+      )}
     </div>
   );
 };

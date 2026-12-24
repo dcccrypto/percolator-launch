@@ -103,7 +103,7 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
       className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 border-t border-[var(--border)] px-4 py-3 transition-colors hover:bg-[var(--accent)]/[0.04] ${compact ? "" : "md:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]"}`}>
       <div className="min-w-0">
         <div className="truncate text-[14px] font-semibold text-[var(--text)]">{name}{it.official && <OfficialMark />}</div>
-        <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.mint ? ` · mint ${shortMint(it.mint)}` : ""}{it.flags?.length ? ` · ${flagWords(it.flags).join(", ")}` : ""}{it.smoothed ? " · smoothed price" : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
+        <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.mint ? ` · mint ${shortMint(it.mint)}` : ""}{it.flags?.length ? ` · ${flagWords(it.flags).join(", ")}` : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
         <MarketWarnings it={it} />
       </div>
       <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}>{it.mint ? formatMarkPrice(Number(it.markPrice) / 1e6) : price(it.markPrice)}</div>

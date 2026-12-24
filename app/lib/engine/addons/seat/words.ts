@@ -16,7 +16,10 @@ const BY_CODE: Record<number, string> = {
   1024: "This market is full. Try a smaller order.",
   1025: "Too much leverage for this market. Try a smaller order or deposit more.",
   1026: "New positions are not open yet on this market.",
-  1031: "The market's liquidity cannot take this order right now. Try a smaller size.",
+  // Core's own margin checks: the trader's or, also for a close after a large move, the pool's (docs/risk-known-limits.md, 9)
+  107: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through.",
+  108: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through.",
+  1031: "The market's liquidity cannot take this order right now. A smaller one can go through.",
 };
 /** a server's "no": it will never sign this order */
 const BY_WORD: Record<string, string> = {
@@ -26,14 +29,14 @@ const BY_WORD: Record<string, string> = {
   busy: "The price servers are busy. Press again in a moment.",
   small: "This order is too small for the price servers. Try a larger size.",
   price: "There is no live price right now. Try again in a moment.",
-  spoil: "Several of your orders failed on their own terms. New positions are open to you again tomorrow; closing always works.",
+  spoil: "Several of your orders failed on their own terms. You can open new positions again tomorrow, and close what you have now.",
 };
 export const codeText = (code: number): string => BY_CODE[code] ?? `The market refused this order (${code}). Nothing happened.`;
 export const noText = (word: string): string => BY_WORD[word] ?? "The price servers refused this order. Nothing happened.";
 
 export const CONSENT = "Allow this browser to trade for you? It can open and close positions in this market. It can never withdraw.";
-export const APART = "The token's last trade and its pool are too far apart right now. Openings wait until they meet again; closing works.";
-export const NO_CAP = "The limit of this market is still being measured from the token's pools. Openings start in a moment; closing works.";
+export const APART = "The token's last trade and its pool are too far apart right now. Openings wait until they meet again. You can still close.";
+export const NO_CAP = "The limit of this market is still being measured from the token's pools. Openings start in a moment. You can still close.";
 export const SERVERS_AWAY = "Fast trading is down. You can close with your wallet.";
 export const UNSURE = "The answer got lost. Look at your position before you press again.";
 export const LATE = "Nothing happened: no price server filled the order in time. Try again.";

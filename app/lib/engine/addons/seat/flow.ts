@@ -54,6 +54,12 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
 }
 
 export const closeAll = (long: boolean, worst: bigint): Wish => ({ buys: !long, qty: ALL, worst, reduceOnly: true });
+/** a part of a position; never nothing. All of it goes without a number, so that what a fill in between left over is closed too */
+export const closeShare = (p: { side: "long" | "short"; size: bigint }, share: 25 | 50 | 100, worst: bigint): Wish => {
+  if (share === 100) return closeAll(p.side === "long", worst);
+  const part = (p.size * BigInt(share)) / 100n;
+  return { ...closeAll(p.side === "long", worst), qty: part > 0n ? part : p.size };
+};
 
 export const EXIT_TOLERANCE_BPS = 300n;
 /** the worst price of a close: 3 % past the price now. Never 0, which the servers refuse */

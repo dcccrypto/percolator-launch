@@ -5,7 +5,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import { AWAY_MS, Lane, basePrice, tooFarApart, type Desk, type Socket } from "@/lib/engine/addons/seat/servers";
 import { ALL, ORDER_SIZE, deriveSeat, orderMessage, parseOrder, parseSeat, type Order, type Pool } from "@/lib/engine/addons/seat/orders";
-import { closeAll, exitWorst, seatOrder, type Stage } from "@/lib/engine/addons/seat/flow";
+import { closeAll, closeShare, exitWorst, seatOrder, type Stage } from "@/lib/engine/addons/seat/flow";
 import { placeFor } from "@/lib/engine/addons/seat/plans";
 import { orderServersOf } from "@/lib/engine/order-servers";
 import { orderServersConnectSrc } from "@/lib/order-servers-csp";
@@ -101,6 +101,11 @@ describe("the price a trader is shown", () => {
   });
   it("is the worse of the mark and the servers' price for that side", () => {
     expect(basePrice([100n, 104n], 102n, true)).toBe(104n); expect(basePrice([100n, 104n], 102n, false)).toBe(100n); expect(basePrice([100n, 104n], 110n, true)).toBe(110n); expect(basePrice([100n], 102n, true)).toBe(102n);
+  });
+  it("a part of a position: the right side, never nothing, and all of it without a number", () => {
+    const long = { side: "long" as const, size: 101n }, all = closeAll(true, 5n);
+    expect(closeShare(long, 50, 5n)).toEqual({ ...all, qty: 50n }); expect(closeShare({ side: "short", size: 101n }, 25, 5n)).toMatchObject({ buys: true, qty: 25n, reduceOnly: true });
+    expect(closeShare({ ...long, size: 1n }, 25, 5n).qty).toBe(1n); expect(closeShare(long, 100, 5n)).toEqual(all);
   });
   it("says before the press when no pair of servers could sign an opening: the program's 30 bps, or the pool's smaller spread", () => {
     // measured on a quiet Token-2022 token: pool 303,210, the last trade with its fee 305,917, the chain's price their middle

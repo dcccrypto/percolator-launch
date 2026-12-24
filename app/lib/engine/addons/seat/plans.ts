@@ -1,4 +1,5 @@
 /** The transactions of a seat that the wallet signs: open and pay in, take out, and the close that works without price servers. Every plan reads the seat afresh, so a repeat never does a step twice. */
+import { rentFor } from "../../rent";
 import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { PORTFOLIO_SIZE, companions, createProgramAccount, marketsOf, parsePortfolio } from "@percolator/lean";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-token";
@@ -22,7 +23,7 @@ export function placeFor(s: O.Seat, key: PublicKey): { place: number; replaces?:
 
 /** what a new seat locks up; all of it comes back when the seat is closed */
 export async function seatRent(ctx: AddonsContext): Promise<{ seat: number; portfolio: number }> {
-  const [seat, portfolio] = await Promise.all([O.SEAT_SIZE, PORTFOLIO_SIZE].map((n) => ctx.conn.getMinimumBalanceForRentExemption(n)));
+  const [seat, portfolio] = await Promise.all([O.SEAT_SIZE, PORTFOLIO_SIZE].map((n) => rentFor(ctx.conn, n)));
   return { seat, portfolio };
 }
 

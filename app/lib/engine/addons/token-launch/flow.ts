@@ -206,7 +206,12 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     }
   }
   on("open");
-  const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, spreadBps: a.choices.spreadBps }, { priced: true });
+  const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, spreadBps: a.choices.spreadBps }, { priced: true }).catch(async (e) => {
+    // another tab opened it while this one was at it: the chain opens a market once, so nothing was paid here
+    const now = await readEnableChain(ctx, market, creator).catch(() => null);
+    if (now?.stage === "ready") return { signatures: [], state: now };
+    throw e;
+  });
   signatures.push(...opened.signatures);
   return finish(opened.state);
 }

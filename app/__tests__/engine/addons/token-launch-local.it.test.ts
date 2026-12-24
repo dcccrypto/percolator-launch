@@ -5,18 +5,9 @@
  *   LEAN_LOCAL_RPC=http://127.0.0.1:24700 LEAN_LOCAL_MANIFEST=<stack-manifest.public.json> LEAN_LOCAL_FUNDER=<key file> LEAN_LOCAL_FEED_ADMIN=<key file> [TOKENS=<mint,mint>] npx vitest run __tests__/engine/addons/token-launch-local.it.test.ts
  */
 import { describe, it, expect, beforeAll } from "vitest";
-import { appendFileSync, readFileSync } from "node:fs";
-import { Connection, Keypair, PublicKey, SystemProgram, Transaction, sendAndConfirmTransaction, type Signer } from "@solana/web3.js";
-import { createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { __setEngineForTest } from "@/lib/engine/config";
-import { createEngineAdapter } from "@/lib/engine/loader";
-import { createAddonsContext } from "@/lib/engine/addons/loader";
+import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { memoryLaunchStore } from "@/lib/engine/addons/launcher";
-import { DEFAULT_BUFFER, launchTokenFlow, readTokenLaunch, U, unfinishedHere, type TokenLaunchDeps, type TokenStage } from "@/lib/engine/addons/token-launch";
-import { BusyError, type FeedReply } from "@/lib/feeds/client";
-import { diskFetch } from "./jup-disk";
-import { registerFeed } from "@/lib/feeds/registrar";
+import { DEFAULT_BUFFER, launchTokenFlow, readTokenLaunch, U, unfinishedHere, type TokenLaunchDeps } from "@/lib/engine/addons/token-launch";
 import { depositFlow } from "@/lib/engine/flows";
 import { closeRcPositionFlow, rcTradeFlow } from "@/lib/engine/addons/views/rc";
 import { runPlan } from "@/lib/engine/addons/context";
@@ -31,43 +22,16 @@ import nacl from "tweetnacl";
 import WebSocket from "ws";
 import { parseMarket, readRiskCfg } from "@percolator/lean";
 import { invalidateReads } from "@/lib/engine/poll";
+import { HERE, later, localChain, say, type LocalChain } from "./local-chain";
 
-const RPC = process.env.LEAN_LOCAL_RPC, MANIFEST = process.env.LEAN_LOCAL_MANIFEST, FUNDER = process.env.LEAN_LOCAL_FUNDER, ADMIN = process.env.LEAN_LOCAL_FEED_ADMIN;
 const NEET = "Ce2gx9KGXJ6C9Mp5b5x1sn9Mg87JwEbrQby4Zqo3pump";
 const TOKENS = (process.env.TOKENS ?? NEET).split(",");
 const ORDERS = (process.env.LEAN_LOCAL_ORDERS ?? "ws://127.0.0.1:24751,ws://127.0.0.1:24752,ws://127.0.0.1:24753").split(",");
-const keyFile = (f: string) => Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(f, "utf8")) as number[]));
-const disk = process.env.LT_DISK ? diskFetch(process.env.LT_DISK) : fetch;
-const say = (s: string) => { const line = `${new Date().toISOString().slice(11, 19)} ${s}`; if (process.env.LT_LOG) appendFileSync(process.env.LT_LOG, line + "\n"); else console.log(line); };
-const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-describe.skipIf(!RPC || !MANIFEST || !FUNDER || !ADMIN)("a market on any token, on real programs (local chain)", () => {
-  let conn: Connection, ctx: AddonsContext, funder: Keypair, admin: Keypair;
-  beforeAll(async () => {
-    __setEngineForTest("lean");
-    conn = new Connection(RPC!, "confirmed");
-    const m = JSON.parse(readFileSync(MANIFEST!, "utf8"));
-    funder = keyFile(FUNDER!); admin = keyFile(ADMIN!);
-    ctx = (await createAddonsContext(conn, await createEngineAdapter(conn, m), m))!.ctx;
-  }, 60_000);
+describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", () => {
+  let conn: Connection, ctx: AddonsContext, user: LocalChain["user"];
+  beforeAll(async () => { ({ conn, ctx, user } = await localChain()); }, 60_000);
 
-  /** the server's side: the same registrar the route calls */
-  const feed = async (mint: string, quote: boolean): Promise<FeedReply> => {
-    const send = async (c: Connection, tx: Transaction, signers: Signer[]) => sendAndConfirmTransaction(c, tx, signers, { commitment: "confirmed" });
-    const r = await registerFeed({ conn, admin, ids: { program: ctx.dep.pushFeed!.program, set: ctx.dep.pushFeed!.set }, send, ...(process.env.LT_DISK ? { fetch: disk } : {}) }, mint, `ip${Math.random()}`, quote);
-    if (r.status === "unavailable") throw new BusyError(r.error);
-    if (r.status === "limited") throw new Error(r.error);
-    return r;
-  };
-  async function user(usdc = 5_000n * U, sol = 200_000_000) {
-    const kp = Keypair.generate(), mint = ctx.lean.deployment.quoteMint, ata = getAssociatedTokenAddressSync(mint, kp.publicKey);
-    await sendAndConfirmTransaction(conn, new Transaction().add(SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: kp.publicKey, lamports: sol }),
-      createAssociatedTokenAccountIdempotentInstruction(funder.publicKey, ata, kp.publicKey, mint), createMintToInstruction(mint, ata, funder.publicKey, usdc)), [funder], { commitment: "confirmed" });
-    const approvals: number[] = [], stages: TokenStage[] = [], store = memoryLaunchStore(), sign = (t: Transaction) => { t.partialSign(kp); return t; };
-    const wallet = { publicKey: kp.publicKey, signTransaction: async (t: Transaction) => { approvals.push(1); return sign(t); }, signAllTransactions: async (ts: Transaction[]) => { approvals.push(ts.length); return ts.map(sign); } };
-    const d = { ctx, wallet, store, feed, onStage: (s: TokenStage) => { stages.push(s); say(`  ${s}`); } } as unknown as TokenLaunchDeps;
-    return { kp, wallet, approvals, stages, store, d, bal: async () => BigInt((await conn.getTokenAccountBalance(ata, "confirmed")).value.amount), lamports: () => conn.getBalance(kp.publicKey, "confirmed") };
-  }
   const choices = { spreadBps: 150n, lpAmount: 1_000n * U, bufAmount: DEFAULT_BUFFER };
   /** an order as the page sends it; a price that is moving is waited for, like the page tells the user to */
   const order = async (d: TokenLaunchDeps, cfgAddress: PublicKey, buys: boolean, qty: bigint) => {

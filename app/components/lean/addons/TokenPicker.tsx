@@ -70,6 +70,9 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched fo
     return () => { alive = false; clearTimeout(t); };
   }, [query, tries]);
   const pick = (t: TokenResult) => { setQ(""); setRes(null); onPick(t); };
+  // a whole mint address names one token: when it can have a market there is nothing left to choose
+  const only = res?.results?.length === 1 && res.q === query && res.results[0]!.mint === query && res.results[0]!.check.status === "ok" ? res.results[0]! : null;
+  useEffect(() => { if (only) pick(only); }, [only]); // eslint-disable-line react-hooks/exhaustive-deps
   if (off) return <p data-testid="token-search-off" className="text-[13px] text-[var(--text-secondary)]">Launching a market is not open on this network yet.</p>;
   return (
     <div data-testid="token-picker">
