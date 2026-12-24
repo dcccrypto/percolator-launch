@@ -79,6 +79,15 @@ describe("a typed amount stays until its action went through", () => {
     expect(h.flow.mock.calls).toEqual([["withdraw", 10n * U], ["withdraw", 10n * U]]);
     await waitFor(() => expect(box("lean-withdraw-input").value).toBe(""));
   });
+  it("deposit above the wallet's balance: said before the press, and the button is off", () => {
+    render(<AccountPanel />);
+    fireEvent.change(box("lean-deposit-input"), { target: { value: "999999999" } });
+    expect(screen.getByTestId("lean-deposit-short").textContent).toMatch(/^You only have \$[\d,.]+ in your wallet\.$/);
+    expect(box("lean-deposit-submit")).toBeDisabled();
+    fireEvent.change(box("lean-deposit-input"), { target: { value: "25" } });
+    expect(screen.queryByTestId("lean-deposit-short")).toBeNull();
+    expect(box("lean-deposit-submit")).toBeEnabled();
+  });
   it("deposit: declined = the amount stays; sent = empty again", async () => {
     render(<AccountPanel />);
     fireEvent.change(box("lean-deposit-input"), { target: { value: "25" } });

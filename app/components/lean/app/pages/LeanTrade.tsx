@@ -88,7 +88,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
   const hasAccount = !!a.account;
   const busy = m.busy !== null || a.actions.busy !== null;
   const blocked = tradeBlockReason(it.trading) ?? (marketGroup(it) === "ended" ? "This market has ended (wind-down or resolved): you cannot open here. Positions are closed by the wind-down." : null);
-  const gate = tradeGate(it.limitsInput, buys, q, it.walletUnknown, !!it.riskCfg && !!it.position, !!it.halted, openBlockLine(it));
+  const gate = tradeGate(it.limitsInput, buys, q, it.walletUnknown, !!it.riskCfg && !!it.position, !!it.halted, openBlockLine(it), it.asset ?? "");
   const notional = q ? (q * it.markPrice) / 1_000_000n : null;
   const asset = it.asset ?? "units";
   const feeBps = it.margins?.tradeFeeBps, spreadBps = it.limits?.spreadBps;
@@ -124,7 +124,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
         <button type="button" data-testid="lean-size-unit" aria-label={`Size in ${inUsd ? "USD" : asset}. Switch to ${inUsd ? asset : "USD"}`} onClick={flip}
           className="w-16 shrink-0 truncate border border-[var(--border)] bg-[var(--bg-elevated)] px-1 text-[10px] font-medium uppercase tracking-[0.1em] text-[var(--text-secondary)] transition-colors hover:text-[var(--text)]">{inUsd ? "USD" : asset} <span aria-hidden="true">⇄</span></button>
       </div>
-      <div className="mt-1 text-right text-[11px] tabular-nums text-[var(--text-secondary)]" style={mono} data-testid="lean-size-notional">{notional === null ? "Enter a size" : inUsd ? `≈ ${qty(q, 6)} ${asset}` : `≈ ${usd(notional)}`}</div>
+      <div className="mt-1 text-right text-[11px] tabular-nums text-[var(--text-secondary)]" style={mono} data-testid="lean-size-notional">{notional === null ? (size.includes(",") ? "Use a dot for decimals, like 1.5" : "Enter a size") : inUsd ? `≈ ${qty(q, 6)} ${asset}` : `≈ ${usd(notional)}`}</div>
       <div className="mt-2 flex gap-1">
         {[10n, 25n, 50n, 90n].map((p) => (
           <button key={String(p)} type="button" data-testid={`lean-size-pct-${p}`} disabled={!max} className="flex-1 border border-[var(--border)]/50 py-1 text-[10px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)]/40 hover:text-[var(--text)] disabled:opacity-40 pointer-coarse:min-h-9"
@@ -237,7 +237,7 @@ const Dock: FC<{ it: MarketItem; m: Markets; names: ReturnType<typeof useMarketN
           </button>
         ))}
         </div>
-        {it.position && <span data-testid="lean-my-position" className="ml-auto shrink-0 px-4 text-[11px] tabular-nums" style={{ ...mono, color: it.position.side === "long" ? "var(--long)" : "var(--short)" }}>{it.position.side} {usd(it.position.notional)}</span>}
+        {it.position && <span data-testid="lean-my-position" className="ml-auto shrink-0 px-4 text-[11px] tabular-nums max-sm:sr-only" style={{ ...mono, color: it.position.side === "long" ? "var(--long)" : "var(--short)" }}>{it.position.side} {usd(it.position.notional)}</span>}
         {!it.position && <span data-testid="lean-my-position" className="sr-only">–</span>}
       </div>
       {tabs.map(([k]) => (

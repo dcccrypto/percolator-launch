@@ -48,7 +48,7 @@ export function useLeanAdapter(manifest?: unknown): { adapter: EngineAdapter | n
       .then(async (adapter) => { const info = await adapter.info(); if (live) setState({ adapter, info, error: null }); })
       .catch((e) => {
         if (!live) return;
-        setState({ adapter: null, info: null, error: e instanceof Error ? e.message : String(e) });
+        setState({ adapter: null, info: null, error: friendlyRpcError(e) });
         timer = setTimeout(load, adapterRetryMs(++fails));
       });
     void load();
@@ -93,7 +93,7 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
   const ownerRef = useRef(owner); ownerRef.current = owner;
   const seedAccount = useCallback((a: EngineAccount) => { if (ownerRef.current && a.owner.equals(ownerRef.current)) void accountMutate(a, { revalidate: false }); }, [accountMutate]);
   const err = markets.error ?? account.error;
-  return { markets: markets.data, account: account.data, tokenBalance: bal.data, refresh, seedAccount, error: err ? (err instanceof Error ? err.message : String(err)) : null };
+  return { markets: markets.data, account: account.data, tokenBalance: bal.data, refresh, seedAccount, error: err ? friendlyRpcError(err) : null };
 }
 
 /** Every action answers true when it went through and false when it did not (declined, refused, failed, unknown): the page keeps what was typed unless the answer is true. */
@@ -117,7 +117,7 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
   const run = useCallback(async (name: string, fn: (d: FlowDeps) => Promise<unknown>): Promise<boolean> => {
     if (inflight.current) return false;
     if (!adapter || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); return false; }
-    inflight.current = true; setBusy(name); setError(null);
+    inflight.current = true; setBusy(name); setError(null); setStatus(null); // the last action's words never show under the next one
     try {
       const out = await fn({ adapter, connection, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
       // open / close / withdraw end by reading the account back from the chain (their own check that the send landed): show that read now, not after the full refresh below

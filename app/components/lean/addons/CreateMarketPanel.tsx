@@ -218,7 +218,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
             <label>Max price move per update (%)<input data-testid="launcher-move" className={input} inputMode="decimal" value={form.move} onChange={set("move")} /></label>
             <label>Price max age (seconds)<input data-testid="launcher-age" className={input} inputMode="numeric" value={form.age} onChange={set("age")} /></label>
           </div>
-          <p data-testid="launcher-age-note" className="mt-2 text-[11px] text-[var(--text-muted)]">A price counts only if its feed updated less than {RELAY_MAX_FEED_AGE_SECS} seconds ago. If the market&apos;s price gets older than the max age ({form.age} seconds, about {Math.round(Number(form.age) / 60) || "?"} minutes), anyone can start a wind-down.</p>
+          <p data-testid="launcher-age-note" className="mt-2 text-[11px] text-[var(--text-muted)]">The market takes new prices only from a feed updated in the last {RELAY_MAX_FEED_AGE_SECS} seconds. If its own price gets older than the max age ({form.age} seconds, about {Math.round(Number(form.age) / 60) || "?"} minutes), anyone can start a wind-down.</p>
         </details>
       </section>
 
@@ -262,6 +262,7 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
           {L.pending && <Button data-testid="launcher-resume" size="lg" fullWidth variant="primary" disabled={L.busy} onClick={() => void L.resume(open)}>Finish launch</Button>}
           <Button data-testid="launcher-submit" size={L.pending ? "sm" : "lg"} fullWidth variant={L.pending ? "secondary" : "primary"} className={wallet.publicKey ? "" : "hidden!"} disabled={!ready} loading={L.busy} onClick={() => void L.launch(inputs as LaunchInputs, open)}>{L.pending ? "Launch a different market instead" : "Launch market"}</Button>
           {!L.busy && L.error && <p data-testid="launcher-error" role="alert" className="break-words text-[12px] text-[var(--short)]">{L.error}</p>}
+          {L.pending && !L.busy && !L.error && !L.unsettled && !L.note && <p data-testid="launcher-unfinished" role="status" className="text-[12px] text-[var(--text-secondary)]">Your last launch is not finished. Finish launch picks up where it stopped.</p>}
           {!L.busy && L.unsettled && <p data-testid="launcher-unsettled" role="alert" className="text-[12px] text-[var(--warning)]">It is not known yet whether your last launch reached the network. Press Finish launch, or wait a minute.</p>}
           {!L.busy && L.note && <p data-testid="launcher-note" role="status" className="text-[12px] text-[var(--text-secondary)]">{L.note}</p>}
         </section>

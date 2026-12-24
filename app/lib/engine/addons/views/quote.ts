@@ -64,7 +64,7 @@ export const HALTED_LINE = "This market's price feed is halted, so new positions
  * FeedRelay halt bit) blocks every order that opens or grows a position; a reduction is never blocked by it. `openBlock` is another reason with the same
  * effect (a user market whose mark is far from its feed: user-price.ts), said in its own words.
  */
-export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, qty: bigint | null | undefined, walletUnknown = false, closeOn = false, halted = false, openBlock: string | null = null): TradeGate {
+export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, qty: bigint | null | undefined, walletUnknown = false, closeOn = false, halted = false, openBlock: string | null = null, unit = ""): TradeGate {
   if (!qty || qty <= 0n) return { quote: null, block: null }; // the size box says what is wrong; the buttons are off anyway
   if (walletUnknown) return { quote: null, block: NO_POSITION_READ_LINE };
   if (!input) return { quote: null, block: noPricesLine(closeOn) };
@@ -78,7 +78,7 @@ export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, 
   if (v.ok) return { quote: null, block: noPricesLine(closeOn) };
   // a size that is above what this side can take: waiting does not fix it, a smaller size does (say how small)
   const max = maxOrderQty(input, { buys, equity: BIG_EQUITY });
-  if (max > 0n && qty > max) return { quote: null, block: `This order is too large: max about ${formatUnits(max, 6, 6)} right now. Try a smaller size.` };
+  if (max > 0n && qty > max) return { quote: null, block: `This order is too large: max about ${formatUnits(max, 6, 6)}${unit && ` ${unit}`} right now. Try a smaller size.` };
   // no room at all on this side: a smaller size cannot help, waiting (open interest can drop) can
   if (max === 0n && v.code === 1024) return { quote: null, block: `No room on this side right now: ${v.reason}. A smaller size will not help; try again after the next update.` };
   return { quote: null, block: `This order would be refused right now: ${v.reason}. Try a smaller size or wait for the next update.` };

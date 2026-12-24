@@ -17,7 +17,7 @@ import { ADDON_REVIEWS, clearedForRealFunds, notPlainlyPassed, reviewFor } from 
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 
-const stateText = { "not-passed": "security review not passed", "passed-with-notes": "reviewed, fixes pending recheck", "beta-accepted": "reviewed, not a plain pass, accepted for the beta", passed: "security review passed", "no-custom-program": "no program of ours" } as const;
+const stateText = { "not-passed": "security review not passed yet", "passed-with-notes": "reviewed, fixes pending recheck", "beta-accepted": "reviewed, not a plain pass, accepted for the beta", passed: "security review passed", "no-custom-program": "no program of ours" } as const;
 
 /** one line above each panel: where the add-on's security review stands (the programs run on a test network only) */
 const Review: FC<{ addon: string }> = ({ addon }) => {

@@ -114,7 +114,7 @@ function Overview() {
       <Panel title="All markets" testid="lean-analytics-totals">
         <StatGrid cols={6}>
           <Stat label="Open interest" testid="lean-analytics-total-oi" value={m.items ? usd(oi, 0) : "…"} />
-          <Stat label="Volume 24h" testid="lean-analytics-total-volume" value={idx(money(totalVol))} hint="Over the latest 1,000 fills in the indexer" />
+          <Stat label="Volume 24h" testid="lean-analytics-total-volume" value={idx(money(totalVol))} hint="From the latest 1,000 trades" />
           <Stat label="Trades 24h" testid="lean-analytics-total-trades" value={idx(totalN)} />
           <Stat label="Trading" testid="lean-analytics-n-live" value={m.items ? count("live") : "…"} />
           <Stat label="Setting up" testid="lean-analytics-n-setup" value={m.items ? settingUp : "…"} />

@@ -40,9 +40,9 @@ export default function LeanLeaderboard() {
   );
 
   return (
-    <PageShell testid="lean-leaderboard-page" eyebrow="RANKS" title="Leaderboard" subtitle="The most active traders on this deployment, from the latest 1,000 fills in the public indexer.">
+    <PageShell testid="lean-leaderboard-page" eyebrow="RANKS" title="Leaderboard" subtitle="The most active traders, from the latest 1,000 trades.">
       <>
-        <Notice testid="lean-leaderboard-note">Ranks are by trading volume, not profit: realised PnL is not indexed yet. Volume is the sum of size times fill price. Devnet test funds only.</Notice>
+        <Notice testid="lean-leaderboard-note">Ranked by trading volume, not profit. Devnet test funds only.</Notice>
         {!t.enabled ? <Notice tone="warn" testid="lean-leaderboard-off">No indexer is configured for this build, so there is nothing to rank.</Notice>
           : t.error && !rows ? <Notice tone="error" testid="lean-leaderboard-error">{t.error}</Notice>
           : !rows ? <div data-testid="lean-leaderboard-loading" className="space-y-2">{[0, 1, 2, 3, 4].map((i) => <div key={i} className="h-[44px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>

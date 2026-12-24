@@ -135,6 +135,7 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
   const [wd, setWd] = useState("");
   if (!a.wallet) return <Panel title="Trading account" testid="lean-account"><ConnectPrompt what="deposit and trade" /></Panel>;
   const deposit = parseUnits(dep, a.quoteDecimals), withdraw = parseUnits(wd, a.quoteDecimals);
+  const short = deposit !== null && a.tokenBalance != null && deposit > a.tokenBalance;
   // one wallet action at a time across panels: a trade pending in the ticket also holds deposit / withdraw
   const busy = a.actions.busy !== null || marketsBusy;
   const acct = a.account;
@@ -158,7 +159,7 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
       <div className={`mt-4 grid gap-3 ${compact ? "" : "md:grid-cols-2"}`}>
         <div className="flex gap-2">
           <input data-testid="lean-deposit-input" className={inputCls} inputMode="decimal" aria-label="Deposit (USDC)" placeholder="USDC" value={dep} onChange={(e) => setDep(e.target.value)} />
-          <Button size="md" variant="primary" data-testid="lean-deposit-submit" disabled={busy || acct === undefined || !deposit || deposit <= 0n} loading={a.actions.busy === "deposit"}
+          <Button size="md" variant="primary" data-testid="lean-deposit-submit" disabled={busy || acct === undefined || !deposit || deposit <= 0n || short} loading={a.actions.busy === "deposit"}
             onClick={() => deposit && void a.actions.deposit(deposit).then((ok) => { if (ok) setDep(""); })}>Deposit</Button>
         </div>
         <div className="flex gap-2">
@@ -167,6 +168,7 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
             onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined).then((ok) => { if (ok) setWd(""); })}>{wd.trim() ? "Withdraw" : "Withdraw all"}</Button>
         </div>
       </div>
+      {short && <p data-testid="lean-deposit-short" role="status" className="mt-2 text-[12px] text-[var(--warning)]">You only have {usd(a.tokenBalance ?? 0n)} in your wallet.</p>}
       <div className="mt-3"><ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-status" /></div>
     </Panel>
   );

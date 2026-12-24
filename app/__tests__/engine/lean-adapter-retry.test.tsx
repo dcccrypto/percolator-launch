@@ -20,7 +20,7 @@ describe("useLeanAdapter retry", () => {
     create.mockRejectedValueOnce(new Error("429 Too Many Requests")).mockResolvedValue(adapter);
     const { result } = renderHook(() => useLeanAdapter());
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(result.current.error).toMatch(/429/);
+    expect(result.current.error).toMatch(/network is busy/);
     expect(result.current.adapter).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(adapterRetryMs(1)); });
     expect(create).toHaveBeenCalledTimes(2);

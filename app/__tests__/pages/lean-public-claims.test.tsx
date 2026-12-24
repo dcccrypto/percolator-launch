@@ -1,0 +1,29 @@
+/** On the Lean engine the home page and the ticker claim nothing that is false for a market in the list: no single leverage number, no "insurance fund on every market". */
+import { render } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({ lean: true }));
+vi.mock("@/lib/engine/config", async (orig) => ({ ...(await orig<object>()), isLeanEngine: () => h.lean }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/markets", useRouter: () => ({ push: vi.fn() }) }));
+
+import { TickerBanner } from "@/components/layout/TickerBanner";
+
+afterEach(() => { h.lean = true; vi.resetModules(); });
+const home = async () => { vi.resetModules(); const { default: Home } = await import("@/app/page"); return renderToStaticMarkup(<Home />).replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " "); };
+
+describe("public claims on the Lean engine", () => {
+  it("the ticker names no insurance fund and no leverage number", () => {
+    const t = render(<TickerBanner />).container.textContent ?? "";
+    expect(t).toContain("fully on-chain.");
+    expect(t).not.toMatch(/insurance fund|\dx leverage/i);
+  });
+  it("the older engine keeps its lines", () => {
+    h.lean = false;
+    expect(render(<TickerBanner />).container.textContent).toContain("insurance fund on every market.");
+  });
+  it("the home page gives no leverage number", async () => {
+    expect(await home()).toMatch(/with leverage/);
+    expect(await home()).not.toMatch(/\d+x leverage/);
+  });
+});

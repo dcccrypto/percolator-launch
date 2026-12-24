@@ -946,6 +946,8 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
           const volumeSeries = chart.addSeries(HistogramSeries, {
             priceFormat: { type: "volume" },
             priceScaleId: "volume",
+            lastValueVisible: false, // the last bar's volume is not a price: no label or line on the price axis
+            priceLineVisible: false,
           });
           chart.priceScale("volume").applyOptions({
             scaleMargins: { top: 0.90, bottom: 0 },

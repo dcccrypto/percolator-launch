@@ -66,7 +66,8 @@ const HOW_IT_WORKS = [
   {
     step: "03",
     title: "Go long or short",
-    body: `Real market prices, open liquidation rules, up to ${MAX_LEVERAGE_X}x leverage.`,
+    // on the Lean engine each market has its own limit, and it moves with that market's liquidity: no single number is true for all
+    body: isLeanEngine() ? "Real market prices, open liquidation rules. Each market shows its leverage limit." : `Real market prices, open liquidation rules, up to ${MAX_LEVERAGE_X}x leverage.`,
   },
 ];
 
@@ -105,7 +106,7 @@ export default function Home() {
           <p className="mt-6 max-w-[52ch] text-[15px] sm:max-w-[78ch] leading-relaxed text-[var(--text-secondary)]">
             {/* ux-1209 F11: one sentence of value, what you can do here. */}
             {lean
-              ? <>Go long or short on the majors (BTC, SOL, ETH) with up to {MAX_LEVERAGE_X}x leverage, or launch a market yourself.</>
+              ? <>Go long or short on the majors (BTC, SOL, ETH) with leverage, or launch a market yourself.</>
               : <>Go long or short on any Solana token that already trades on a Solana exchange, with up to {MAX_LEVERAGE_X}x leverage, or
             launch its market yourself.</>}
           </p>

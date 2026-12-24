@@ -17,6 +17,13 @@ describe("friendlyRpcError", () => {
     // a bare 429 (an amount, a decimal, a code) or the words "rate limit" about a market parameter are not a network error
     for (const m of ["Insufficient funds: need 1.429 USDC", "Deposit of 429 USDC exceeds the cap", "custom program error: 429", "The funding rate limit for this market is 0.5%", "Order 4290 too large"]) expect(friendlyRpcError(new Error(m))).toBe(m);
   });
+  it("no answer to the first read, too little SOL, too little USDC: said in plain words, without the internals", () => {
+    expect(friendlyRpcError(new Error("the RPC did not answer the cluster check (getGenesisHash): refusing to continue"))).toBe("The network is busy.");
+    const sol = friendlyRpcError(new Error("Insufficient SOL for transaction fees and account rent. Balance: 0.000400 SOL, Required: ~0.012778 SOL (base fee: 10000 lamports + priority fee: 100000 lamports + ~0.002657 SOL account rent). Please add at least 0.012378 SOL to your wallet."));
+    expect(sol).toBe("Not enough SOL for the network fee: you have 0.0004, this needs about 0.0128. Get free test SOL on the Faucet page.");
+    expect(friendlyRpcError(new Error("create account + deposit: token refused: custom 1 (1)"))).toBe("Not enough USDC for this amount.");
+    expect(friendlyRpcError(new Error("the RPC is not devnet (genesis 5eykt4Us...): refusing"))).toMatch(/not devnet/); // a wrong network is never called busy
+  });
   it("a sent transaction that is not confirmed in time: plain words, no signature, and still recognised as one that may land", () => {
     const t = friendlyRpcError(new Error("Confirmation timeout (90s) \u2014 tx may still land. Check explorer: 5abc"));
     expect(t).toBe(UNCONFIRMED_TEXT);
