@@ -32,14 +32,19 @@ export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => ty
   // the scans are shared in memory for a minute (sharedRead): on a server that built a file before, they would not be asked again, so they would be missing from this one
   invalidateReads();
   resetRentCache(); // the same for rent sizes: only the first file had them, and every visitor of /create then asked for them
-  const conn = a.connect((f) => recordingFetch(mergeAccountReads(retryRefusedReads(f, a.deadline ?? Infinity)), entries));
+  let lost = 0;
+  const conn = a.connect((f) => {
+    const asked = retryRefusedReads(f, a.deadline ?? Infinity);
+    const counted = (async (i: RequestInfo | URL, init?: RequestInit) => { const res = await asked(i, init); if (!res.ok) lost++; return res; }) as typeof fetch;
+    return recordingFetch(mergeAccountReads(counted), entries);
+  });
   const adapter = await createEngineAdapter(conn, a.manifest);
   await adapter.info(); // the mint read the page makes first
   const add = await createAddonsContext(conn, adapter, a.manifest);
   // a read that swallowed a failure (a 429 on one scan) would leave holes in the file: such a snapshot is not published, the page does its own reads
   if (add && listIncomplete(await readMarketItems(add.ctx, null))) throw new Error("incomplete read");
   if (add && a.page) await PAGE_READS[a.page](add.ctx, () => adapter.getVault(undefined));
-  const snap: Snapshot = { v: 1, at: (a.now ?? Date.now)(), entries };
+  const snap: Snapshot = { v: 1, at: (a.now ?? Date.now)(), entries, ...(lost ? { partial: true as const } : {}) };
   if (JSON.stringify(snap).length > MAX_SNAPSHOT_BYTES) throw new Error("snapshot too large");
   return snap;
 }

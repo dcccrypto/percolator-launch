@@ -58,17 +58,24 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       p = queue.catch(() => {}).then(async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page, deadline: now + WAIT_RPC_MS }));
       queue = p;
       inflight.set(key, p);
-      p.then((snap) => { last.set(key, { at: Date.now(), snap }); }).catch(() => {}).finally(() => inflight.delete(key)); // also when its request was answered before it was done
+      p.then((snap) => { if (!snap.partial || !fresh(last.get(key)?.snap)) last.set(key, { at: Date.now(), snap }); }).catch(() => {}).finally(() => inflight.delete(key)); // also when its request was answered before it was done
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("late")), ANSWER_MS); });
-    return reply(await Promise.race([p, late]).finally(() => clearTimeout(timer)));
+    const snap = await Promise.race([p, late]).finally(() => clearTimeout(timer));
+    if (!snap.partial) return reply(snap);
+    const whole = last.get(key)?.snap; // a file with holes makes every visitor ask for the rest: the last complete one instead, or this one for a short time only
+    return reply(fresh(whole) && !whole!.partial ? whole! : snap, SHORT);
   } catch {
-    const old = last.get(key);
-    if (old && Date.now() - old.snap.at < MAX_TOTAL_AGE_MS) return reply(old.snap, "public, s-maxage=3"); // the last good one, only while a page still accepts it
+    const old = last.get(key)?.snap;
+    if (fresh(old)) return reply(old!, SHORT);
     return NextResponse.json({ error: "snapshot unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }
 
+/** a page still accepts it */
+const fresh = (s: Snapshot | undefined): boolean => !!s && Date.now() - s.at < MAX_TOTAL_AGE_MS;
+/** for an answer that is not the newest complete file: ask again soon */
+const SHORT = "public, s-maxage=3";
 // stale-if-error: when a new file cannot be built the CDN keeps serving the last one; a page refuses it once its reads are MAX_TOTAL_AGE_MS old
 const reply = (snap: Snapshot, cache = "public, s-maxage=10, stale-while-revalidate=20, stale-if-error=30") => NextResponse.json(snap, { headers: { "Cache-Control": cache } });

@@ -33,6 +33,19 @@ it("a failed build serves the last good file, for a short time only, and not onc
   await vi.advanceTimersByTimeAsync(20_000);
   expect((await run(ask(), 1)).status).toBe(503);
 });
+it("a file with holes never replaces a complete one that is still fresh enough, and is kept for a short time only", async () => {
+  const build = (partial: boolean) => async () => ({ v: 1, at: Date.now(), entries: {}, ...(partial ? { partial: true } : {}) });
+  s.build = build(true);
+  expect((await run(ask(), 1)).cache).toBe("public, s-maxage=3"); // nothing better yet
+  await vi.advanceTimersByTimeAsync(5_000);
+  s.build = build(false);
+  const whole = await run(ask(), 1);
+  expect(whole.cache).toMatch(/s-maxage=10/);
+  s.build = build(true);
+  for (const wait of [15_000, 15_000]) { await vi.advanceTimersByTimeAsync(wait); expect(await run(ask(), 1)).toMatchObject({ at: whole.at, cache: "public, s-maxage=3" }); }
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect((await run(ask(), 1)).at).toBeGreaterThan(whole.at!);
+});
 it("the wait for a busy RPC counts from the request, also for a build that had to queue", async () => {
   const t0 = Date.now(), deadlines: number[] = [];
   s.build = async (a) => { deadlines.push(a.deadline - t0); await new Promise((r) => setTimeout(r, 2_000)); return { v: 1, at: Date.now(), entries: {} }; };

@@ -11,6 +11,9 @@ vi.mock("@/lib/engine/addons/views/read", async () => {
   const { sharedRead } = await vi.importActual<typeof import("@/lib/engine/poll")>("@/lib/engine/poll");
   return { listIncomplete: () => false, readMarketItems: async (ctx: { conn: Connection }) => { await rentFor(ctx.conn, 272); return sharedRead("gpa:test", 60_000, () => ctx.conn.getProgramAccounts(PROG)); } };
 });
+vi.mock("@/lib/engine/addons/earn/tranche", () => ({ readTranches: async () => [] }));
+vi.mock("@/lib/engine/addons/earn/stake", () => ({ stakeMarkets: () => [] }));
+vi.mock("@/lib/engine/addons/btranche/tranche", () => ({ readCards: (ctx: { conn: Connection }) => ctx.conn.getAccountInfo(PROG) }));
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
 import { mergeAccountReads, retryRefusedReads } from "@/lib/engine/snapshot-fetch";
 
@@ -30,10 +33,11 @@ it("a read the RPC refuses for a moment is asked again: the file is built with o
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: [] }), { headers: { "content-type": "application/json" } });
     }) as unknown as typeof fetch;
     const snap = await buildSnapshot({ connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never, disableRetryOnRateLimit: true }), manifest: {} });
-    return { asked, keys: Object.keys(snap.entries).map((k) => k.split(":")[0]) };
+    return { asked, partial: snap.partial, keys: Object.keys(snap.entries).map((k) => k.split(":")[0]) };
   };
   const calm = await build(0), busy = await build(1);
   expect(busy.keys).toEqual(calm.keys);
+  expect([calm.partial, busy.partial]).toEqual([undefined, undefined]); // asked again and answered: nothing is missing
   expect(busy.asked).toEqual([calm.asked[0], ...calm.asked]);
 });
 
@@ -82,4 +86,15 @@ it("reads with other settings are not mixed, more than 100 go out in parts, and 
   expect(asked).toHaveLength(3);
   const busy = mergeAccountReads(chain([], () => new Response("{}", { status: 429 })));
   expect((await Promise.all([ask(busy, 0, {}), ask(busy, 1, {})])).map((r) => r.status)).toEqual([429, 429]);
+});
+
+it("a file that lost one of the page's own reads says so; without the market list there is no file", async () => {
+  const build = (refused: string) => buildSnapshot({ page: "earn", deadline: 0, manifest: {}, connect: (wrap) => new Connection("http://rpc.test", { disableRetryOnRateLimit: true, fetch: wrap((async (_u: unknown, i?: RequestInit) => {
+    const q = JSON.parse(String(i?.body)) as { id: string; method: string };
+    if (q.method === refused) return new Response("{}", { status: 429 });
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: q.method === "getAccountInfo" ? { context: { slot: 1 }, value: null } : [] }), { headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch) as never }) });
+  expect((await build("none")).partial).toBeUndefined();
+  expect((await build("getAccountInfo")).partial).toBe(true);
+  await expect(build("getProgramAccounts")).rejects.toThrow();
 });

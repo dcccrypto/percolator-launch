@@ -36,6 +36,8 @@ export interface Snapshot {
   at: number;
   /** `method:params` -> the JSON-RPC `result` of that call */
   entries: Record<string, unknown>;
+  /** the RPC refused some of the page's own reads: the page asks for those itself, and a complete file is better while it is fresh enough */
+  partial?: true;
 }
 
 const sortKeys = (v: unknown): unknown => {
