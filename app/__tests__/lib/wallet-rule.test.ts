@@ -17,6 +17,10 @@ import { sendWithRetry } from "@/lib/engine/send";
 import { signAndSendFirst } from "@/lib/engine/addons/launcher/open";
 import { retryOnStaleFeed } from "@/lib/engine/addons/launcher/flows";
 import { retryReduceOnStale } from "@/lib/engine/addons/views/rc";
+import { markRefusedAfterSigning } from "@/lib/error-text";
+import { isPortfolioIdRace } from "@/lib/first-trade";
+import { sendWithUtilFeeRetry } from "@/lib/limits/trade-fee-resolve";
+import { sendWithHarvestOn84, sendWithUpgradeRetry } from "@/lib/limits/earn-ixs";
 import { withLossStaleRetry } from "@/lib/v21/loss-stale-retry";
 import { sendWithRefreshRetry } from "@/lib/v22/trade-refresh-wire";
 import { sendLegGroups } from "@/lib/trade-leg-groups";
@@ -61,12 +65,16 @@ const plain = (n: Net) => () => sendTx({ connection: n.conn, wallet: n.wallet, i
 const launchDeps = (n: Net) => ({ ctx: { conn: n.conn }, wallet: n.wallet, sleep }) as never;
 
 /** every way a page sends, with the loop around it */
+const failedWith = (code: number) => (e: unknown): boolean => new RegExp(`Custom[^0-9]*${code}\\b|0x${code.toString(16)}\\b`).test(String((e as Error)?.message));
 const SENDERS: Record<string, (n: Net) => Promise<unknown>> = {
   "sendTx": (n) => plain(n)(),
   "sendTx, waiting for a price (sendTxWaiting)": (n) => sendTxWaiting({ connection: n.conn, wallet: n.wallet, instructions: [ix()], keepWaiting: true }),
   "ticket and close (withTransientRetry)": (n) => withTransientRetry(plain(n), { maxRetries: 2, delayMs: 3_000 }),
   "ticket, stale positions (withLossStaleRetry)": (n) => withLossStaleRetry(plain(n), {}),
   "ticket, refresh race (sendWithRefreshRetry)": (n) => sendWithRefreshRetry(async () => [ix()], (ixs) => sendTx({ connection: n.conn, wallet: n.wallet, instructions: ixs }), sleep),
+  "ticket, busy-side fee (sendWithUtilFeeRetry)": (n) => sendWithUtilFeeRetry(() => plain(n)()),
+  "earn, harvest first (sendWithHarvestOn84)": (n) => sendWithHarvestOn84({ build: async () => [ix()], send: () => plain(n)(), isHarvestPendingRefusal: failedWith(84) }),
+  "earn, program upgraded (sendWithUpgradeRetry)": (n) => sendWithUpgradeRetry(() => plain(n)(), failedWith(91)),
   "Lean trade, deposit, withdraw, earn (sendWithRetry)": (n) => sendWithRetry({ adapter: engine, connection: n.conn, wallet: n.wallet, plan, sleep }),
   "Lean close and reduce (retryReduceOnStale)": (n) => retryReduceOnStale(true, () => sendWithRetry({ adapter: { ...(engine as object), isTransientError: () => false } as never, connection: n.conn, wallet: n.wallet, plan, sleep }), async () => {}),
   "Lean launch, two approvals (signAndSendFirst in retryOnStaleFeed)": (n) =>
@@ -116,7 +124,7 @@ describe.each(Object.entries(SENDERS))("%s", (_name, send) => {
     });
   }
   // the codes the loops repeat when they are a refusal BEFORE anything went out: here the transaction went out (again, or unclear) and then failed on chain
-  for (const code of [22, 26, 27, 106, 121, 126, 300]) for (const [answer, answers] of [["a rate limit, then taken", [BUSY]], ["a rate limit, then Blockhash not found", [BUSY, EXPIRED]], ["no clear answer", [UNCLEAR]]] as [string, (() => Error)[]][]) {
+  for (const code of [22, 26, 27, 84, 91, 98, 106, 121, 126, 300]) for (const [answer, answers] of [["a rate limit, then taken", [BUSY]], ["a rate limit, then Blockhash not found", [BUSY, EXPIRED]], ["no clear answer", [UNCLEAR]]] as [string, (() => Error)[]][]) {
     it(`${answer}, and it failed on chain with ${code}: one approval, and the reason is shown`, async () => {
       const n = network(answers, { failed: code }, true);
       const r = await run(send, n);
@@ -193,4 +201,12 @@ it("every file that asks for a signature or posts signed bytes is in the table",
   const raw = files.filter((f) => /\.sendRawTransaction\(/.test(readFileSync(f, "utf8")));
   expect(raw.sort()).toEqual(["app/devnet-mint/devnet-mint-content.tsx", "components/providers/WalletAdapterProviderClient.tsx", "lib/tx.ts", "lib/v21/sdk/txv1.ts"]);
   for (const why of Object.values(FILES)) for (const t of why.match(/__tests__\/\S+\.tsx?/g) ?? []) expect(existsSync(t), t).toBe(true);
+});
+
+describe("the first trade's one repeat (somebody else took the account number)", () => {
+  it("only for an answer to a transaction that went out once", () => {
+    const e = () => new Error('Transaction failed: {"InstructionError":[3,{"Custom":16}]}');
+    expect(isPortfolioIdRace(e())).toBe(true);
+    expect(isPortfolioIdRace(markRefusedAfterSigning(e()))).toBe(false);
+  });
 });

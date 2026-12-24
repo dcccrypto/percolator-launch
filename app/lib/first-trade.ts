@@ -34,6 +34,7 @@ import { createPortfolioAccountIx } from "@/lib/v22/layout";
 import { marketOffsetsOrNull } from "@/lib/v22/market-offsets";
 import { sanitizePriceE6 } from "@/lib/oraclePrice";
 import { computeLimitPriceE6 } from "@/lib/slippage";
+import { isRefusedAfterSigning } from "@/lib/error-text";
 
 /** offset_of!(AssetOracleProfileV16, next_portfolio_id); the profile opens the asset wrapper. */
 export const OP_NEXT_PORTFOLIO_ID = 480;
@@ -234,6 +235,7 @@ export function fundDepositAtoms(shortAtoms: bigint, feeAtoms: bigint, walletAto
 
 /** B landed against a portfolio id someone else took first (the race: rebuild B, one more prompt). */
 export function isPortfolioIdRace(err: unknown): boolean {
+  if (isRefusedAfterSigning(err)) return false; // sent again or not answered clearly: only the user opens the wallet again
   const r = err as { code?: unknown; message?: unknown } | null;
   if (r && typeof r.code === "number") return r.code === WRAPPER_ERR.EngineProvenanceMismatch;
   const msg = typeof r?.message === "string" ? r.message : String(err);

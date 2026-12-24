@@ -138,7 +138,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
       <div className="mt-3 border-t border-[var(--border)]/40 pt-3">
         <div className="flex items-center justify-between">
           <label htmlFor="lean-leverage" className="text-[10px] uppercase tracking-[0.15em] text-[var(--text)]" title="Order value divided by the collateral it can use">Leverage</label>
-          <span data-testid="lean-leverage" className="text-[12px] tabular-nums text-[var(--text)]" style={mono}>{equity > 0n ? `${lev.toFixed(1)}x` : "–"} <span className="text-[var(--text-dim)]">/ {maxLevText(it)}</span></span>
+          <span data-testid="lean-leverage" className="text-[12px] tabular-nums text-[var(--text)]" style={mono}>{equity > 0n ? (lev > 100 ? ">100x" : `${lev.toFixed(1)}x`) : "–"} <span className="text-[var(--text-dim)]">/ {maxLevText(it)}</span></span>
         </div>
         <input id="lean-leverage" data-testid="lean-leverage-slider" type="range" min={0} max={maxLev || 1} step={0.1} value={Math.min(lev, maxLev || 1)} disabled={maxLev <= 0} aria-valuetext={`${lev.toFixed(1)}x`}
           onChange={(e) => setLev(Number(e.target.value))} className="mt-2 h-6 w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-40" style={{ accentColor: "var(--accent)" }} />

@@ -213,6 +213,8 @@ describe("the second transaction of approval 2", () => {
     const x = setup(["ok", "ok", ...Array(12).fill("refused")] as Fault[], 0, true), r = await press(x);
     expect(r.ok).toBeUndefined();
     expect(r.error?.unopened).toBeDefined();
+    expect(r.error?.message).not.toMatch(/Sent, but/); // nothing was taken: it must not say the market opens by itself
+    expect((r.error as unknown as { code?: number }).code).toBe(0x3ff);
     expect([x.w.approvals, x.w.usdc]).toEqual([2, 10n * LP]);
   });
   it("refused because another tab opened it first: that is open, paid once", async () => {

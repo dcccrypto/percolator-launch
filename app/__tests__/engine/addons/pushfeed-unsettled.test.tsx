@@ -3,11 +3,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { Keypair, PublicKey, type Signer, type TransactionInstruction } from "@solana/web3.js";
-import { companions } from "@percolator/lean";
+import { MAGIC, MARKET_SIZE, STATUS, companions } from "@percolator/lean";
 import { useLauncher, SETTLE_POLL_MS } from "@/hooks/lean/addons/useLauncher";
 import { DEFAULT_LAUNCH, type LaunchEnv, type LaunchInputs } from "@/lib/engine/addons/launcher/plans";
 import { memoryLaunchStore, loadLaunches, type LaunchStore } from "@/lib/engine/addons/launcher/store";
-import { ADDRESS_IN_USE_LINE } from "@/lib/engine/addons/launcher/flows";
+import { ADDRESS_IN_USE_LINE, LAUNCH_CLOSED } from "@/lib/engine/addons/launcher/flows";
 
 const holder = vi.hoisted(() => ({ env: null as unknown, me: null as unknown, openFails: false, elsewhere: false, usdcRead: null as Error | null, send: null as unknown as (a: { instructions: unknown[]; signers: unknown[] }) => Promise<string> }));
 vi.mock("@/lib/engine/addons/launcher/plans", async (o) => ({ ...(await o<typeof import("@/lib/engine/addons/launcher/plans")>()), launchEnv: async () => holder.env }));
@@ -40,7 +40,9 @@ const ctx = { conn, lean: { isTransientError: () => false, explainError: (e: unk
 
 const MAY_LAND = "Confirmation timeout (90s) — tx may still land. Check explorer: abc";
 /** put the record of the step-1 transaction on chain */
-const land = (record: PublicKey, market: PublicKey) => { const b = Buffer.alloc(L.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); market.toBuffer().copy(b, 40); creatorNow.toBuffer().copy(b, 72); records.set(record.toBase58(), b); };
+const land = (record: PublicKey, market: PublicKey) => { const b = Buffer.alloc(L.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); market.toBuffer().copy(b, 40); creatorNow.toBuffer().copy(b, 72); records.set(record.toBase58(), b); setMarket(market, STATUS.ACTIVE); };
+/** the market account: made in the same transaction as the record */
+function setMarket(market: PublicKey, status: number) { const b = Buffer.alloc(MARKET_SIZE); b.writeUInt32LE(MAGIC.MARKET, 0); b[4] = status; records.set(market.toBase58(), b); }
 let next: (string | null)[] = [], last: [PublicKey, PublicKey] | null = null;
 holder.send = async (a) => {
   const step = (a.instructions as TransactionInstruction[]).length === 3 ? 1 : 2, keys = (a.signers as Signer[]).map((s) => s.publicKey);
@@ -259,5 +261,36 @@ describe("a launch belongs to the wallet that made it", () => {
     expect(sends).toEqual([]);
     expect(h.result.current.error).toBeTruthy();
     expect(h.result.current.error).not.toMatch(/holds 0|0\.00 USDC/);
+  });
+});
+
+describe("a stopped launch whose market somebody closed meanwhile", () => {
+  const stop = async () => { next = [null, "User rejected the request."]; const h = await mount(); await launch(h); expect(h.result.current.pending?.done).toEqual([true, false]); h.unmount(); };
+  it.each([["winding down", STATUS.WINDDOWN], ["gone", null]] as [string, number | null][])("%s: the page stops offering Finish launch, says why, and a new launch works", async (_n, status) => {
+    await stop();
+    if (status === null) records.delete(last![1].toBase58()); else setMarket(last![1], status);
+    const h = await mount(); await tick(100);
+    expect(h.result.current.pending).toBeNull();
+    expect(h.result.current.note).toBe(LAUNCH_CLOSED);
+    expect(loadLaunches(store, env.cfgKey, creator)).toEqual([]);
+    const before = sends.length;
+    await launch(h);
+    expect(sends.slice(before).map((s) => s.step)).toEqual([1, 2]);
+  });
+  it("closed while the page is open: Finish launch opens no wallet and says why", async () => {
+    next = [null, "User rejected the request."];
+    const h = await mount(); await launch(h);
+    setMarket(last![1], STATUS.WINDDOWN);
+    const before = sends.length;
+    await resume(h);
+    expect(sends).toHaveLength(before);
+    expect(h.result.current.pending).toBeNull();
+    expect(`${h.result.current.error ?? ""}${h.result.current.note ?? ""}`).toContain(LAUNCH_CLOSED);
+  });
+  it("still open: Finish launch stays on offer", async () => {
+    await stop();
+    const h = await mount(); await tick(100);
+    expect(h.result.current.pending?.done).toEqual([true, false]);
+    expect(h.result.current.note).toBeNull();
   });
 });

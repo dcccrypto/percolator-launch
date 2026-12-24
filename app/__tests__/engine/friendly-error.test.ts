@@ -24,6 +24,12 @@ describe("friendlyRpcError", () => {
     expect(friendlyRpcError(new Error("create account + deposit: token refused: custom 1 (1)"))).toBe("Not enough USDC for this amount.");
     expect(friendlyRpcError(new Error("the RPC is not devnet (genesis 5eykt4Us...): refusing"))).toMatch(/not devnet/); // a wrong network is never called busy
   });
+  it("an order or a withdrawal the collateral does not cover: no codes, no internals", () => {
+    const e = (c: number, w: string) => friendlyRpcError(new Error(`buy on a risk-controlled market: ${w} (${c})`));
+    expect(e(107, "not enough margin on one side of this trade: try a smaller size or add collateral")).toBe("There is not enough margin for this size. Try a smaller one, or add collateral.");
+    expect(e(108, "not enough free funds on one side of this trade: try a smaller size or add collateral")).toBe("There is not enough margin for this size. Try a smaller one, or add collateral.");
+    expect(friendlyRpcError(new Error("withdraw: core refused: insufficientFunds (108): not enough money"))).toBe("Not enough free collateral for this amount.");
+  });
   it("a sent transaction that is not confirmed in time: plain words, no signature, and still recognised as one that may land", () => {
     const t = friendlyRpcError(new Error("Confirmation timeout (90s) \u2014 tx may still land. Check explorer: 5abc"));
     expect(t).toBe(UNCONFIRMED_TEXT);

@@ -2,7 +2,7 @@
 /** A user token's feed cannot launch a market (the price feed is always the relay). What stays: the stored session, plain refusals, and resume after each step of a launch. */
 import { describe, it, expect, vi } from "vitest";
 import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { companions } from "@percolator/lean";
+import { MAGIC, MARKET_SIZE, companions } from "@percolator/lean";
 import { buildLaunchPlans, newLaunchSession, userLaunchFeed, validateLaunch, DEFAULT_LAUNCH, USER_LAUNCH, type LaunchEnv, type LaunchInputs } from "@/lib/engine/addons/launcher/plans";
 import { memoryLaunchStore, saveLaunch, loadLaunches } from "@/lib/engine/addons/launcher/store";
 import { launchMarketFlow, launchRefusalLine } from "@/lib/engine/addons/launcher/flows";
@@ -44,6 +44,7 @@ const chain = () => {
   const get = (a: PublicKey) => { const x = m.get(a.toBase58()); return x ? { ...x, executable: false, lamports: 1 } : null; };
   return { m, conn: { getAccountInfo: async (a: PublicKey) => get(a), getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(get) } as never };
 };
+const active = (): Acct => { const b = Buffer.alloc(MARKET_SIZE); b.writeUInt32LE(MAGIC.MARKET, 0); return { owner: env.percolator, data: b }; };
 const record = (market: PublicKey, by: PublicKey, verified = 0): Acct => { const b = Buffer.alloc(L.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); b[5] = verified; market.toBuffer().copy(b, 40); by.toBuffer().copy(b, 72); return { owner: env.launcher, data: b }; };
 
 describe("a stored launch and its resume", () => {
@@ -64,7 +65,7 @@ describe("a stored launch and its resume", () => {
       if (!broken && o.fail === step) { broken = true; throw new Error("boom"); }
       sent.push(step);
       const s = session!;
-      if (step === 1) c.m.set(s.record.publicKey.toBase58(), record(s.market.publicKey, creator));
+      if (step === 1) { c.m.set(s.record.publicKey.toBase58(), record(s.market.publicKey, creator)); c.m.set(s.market.publicKey.toBase58(), active()); }
       else c.m.set(s.record.publicKey.toBase58(), record(s.market.publicKey, creator, 2)); // step 2 landed: activated
       if (!broken && o.lose === step) { broken = true; throw new Error("confirmation lost"); }
       return `sig${step}`;

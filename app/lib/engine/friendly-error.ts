@@ -17,6 +17,8 @@ const NO_CLUSTER_ANSWER = /did not answer the cluster check/i;
 const SHORT_SOL = /Insufficient SOL for transaction fees.*?Balance: ([\d.]+) SOL, Required: ~([\d.]+) SOL/;
 /** the token program's own "insufficient funds" */
 const SHORT_TOKEN = /token refused: custom 1 \(1\)/;
+/** Core's margin and free-funds refusals (107 / 108), as the trade and withdraw flows word them */
+const NO_MARGIN = /not enough (?:margin|free funds) on one side of this trade/, NO_FREE = /^withdraw: .*\(108\)/;
 const sol = (s: string, up = false): string => { const n = Number(s) * 1e4; return ((up ? Math.ceil(n) : Math.floor(n)) / 1e4).toFixed(4); };
 export function friendlyRpcError(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
@@ -24,5 +26,7 @@ export function friendlyRpcError(e: unknown): string {
   const s = SHORT_SOL.exec(m);
   if (s) return `Not enough SOL for the network fee: you have ${sol(s[1])}, this needs about ${sol(s[2], true)}.${isDevnetCluster() ? " Get free test SOL on the Faucet page." : ""}`;
   if (SHORT_TOKEN.test(m)) return "Not enough USDC for this amount.";
+  if (NO_MARGIN.test(m)) return "There is not enough margin for this size. Try a smaller one, or add collateral.";
+  if (NO_FREE.test(m)) return "Not enough free collateral for this amount.";
   return UNCONFIRMED.test(m) ? UNCONFIRMED_TEXT : RATE.test(m) ? RATE_LIMITED_TEXT : m;
 }

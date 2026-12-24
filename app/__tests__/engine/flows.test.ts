@@ -3,7 +3,7 @@
 import { describe, it, expect } from "vitest";
 import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import type { EngineAccount, EngineAdapter, EnginePlan, EnginePosition, Side } from "@/lib/engine/types";
-import { closeAccountFlow, closeFlow, depositFlow, openFlow, sizeForNotional, withdrawFlow } from "@/lib/engine/flows";
+import { CLOSE_NOT_SHOWN, closeAccountFlow, closeFlow, partlyFilled, depositFlow, openFlow, sizeForNotional, withdrawFlow } from "@/lib/engine/flows";
 import { EngineRefusal, errorCodeOf, sendWithRetry } from "@/lib/engine/send";
 import { sharedRead } from "@/lib/engine/poll";
 
@@ -214,5 +214,33 @@ describe("sendWithRetry", () => {
     expect(errorCodeOf(new Error('{"InstructionError":[2,{"Custom":126}]}'))).toBe(126);
     expect(errorCodeOf(new Error("outer", { cause: new Error("custom program error: 0x6a") }))).toBe(106);
     expect(errorCodeOf(new Error("blockhash expired"))).toBeNull();
+  });
+});
+
+describe("an action that landed is done, whatever the read after it says (an error keeps the typed amount, and the next press does it again)", () => {
+  const start = (capital = 50_000_000n) => { const f = new FakeAdapter(); f.land("create"); f.acct!.capital = capital; return f; };
+  const busy = (f: FakeAdapter, times: number) => { let left = times; const first = { ...f.acct!, positions: [...f.acct!.positions] }; f.findAccount = async () => first; /* what the press read, not a live view */ f.getAccount = async () => { if (left-- > 0) throw new Error("429 Too Many Requests"); return f.acct; }; };
+  it.each([["always busy", 99, null], ["busy once", 1, 0n]])("withdraw, %s: one withdrawal, no error", async (_n, times, capital) => {
+    const f = start(), { d, prompts } = deps(f); busy(f, times);
+    const r = await withdrawFlow(d, 10_000_000n);
+    expect(prompts).toEqual(["withdraw:10000000"]);
+    expect(r.account?.capital ?? null).toBe(capital);
+  });
+  it("open, busy once after the fill: the order is filled once", async () => {
+    const f = start(), { d, prompts } = deps(f); busy(f, 1);
+    expect((await openFlow(d, { marketId: "M", side: "long", size: 3_000_000n })).filled).toBe(3_000_000n);
+    expect(prompts).toHaveLength(1);
+  });
+  it("open, never readable: the box is cleared (partlyFilled), and nothing more is sent", async () => {
+    const f = start(), { d, prompts } = deps(f); busy(f, 99);
+    const e = await openFlow(d, { marketId: "M", side: "long", size: 3_000_000n }).catch((x: unknown) => x);
+    expect((e as Error).message).toMatch(/did not move after a landed fill/);
+    expect(partlyFilled(e)).toBe(true);
+    expect(prompts).toHaveLength(1);
+  });
+  it("close, never readable: says it went through, and closes once", async () => {
+    const f = start(), { d, prompts } = deps(f); f.land("open:3000000:long"); busy(f, 99);
+    await expect(closeFlow(d, { marketId: "M" })).rejects.toThrow(CLOSE_NOT_SHOWN);
+    expect(prompts).toEqual(["close"]);
   });
 });
