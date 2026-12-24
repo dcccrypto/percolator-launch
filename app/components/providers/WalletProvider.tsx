@@ -36,7 +36,10 @@ function clientOnlyProvider<P extends { children?: ReactNode }>(LazyProvider: Co
   return ClientOnlyProvider;
 }
 
-const WalletAdapterProviderClient = clientOnlyProvider(lazy(() => import("./WalletAdapterProviderClient")));
+const loadWalletAdapter = () => import("./WalletAdapterProviderClient");
+// ask for it as soon as this file runs, not when hydration reaches it: hydration waits on this chunk, so asking late added a round trip to every first load
+if (typeof window !== "undefined" && !process.env.NEXT_PUBLIC_PRIVY_APP_ID) loadWalletAdapter().catch(() => {}); // a failure is asked again by React.lazy below
+const WalletAdapterProviderClient = clientOnlyProvider(lazy(loadWalletAdapter));
 
 export const WalletProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const appId = process.env.NEXT_PUBLIC_PRIVY_APP_ID;

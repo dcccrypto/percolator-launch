@@ -5,18 +5,20 @@ import { LeanPortfolio as __Lean } from "@/components/lean/app/pages";
 import { useEffect } from "react";
 import dynamic from "next/dynamic";
 import { useHashTab } from "@/hooks/useHashTab";
-import DashboardPage from "@/app/dashboard/page";
 import { prefetchOnIdle } from "@/lib/prefetch-on-idle";
 
 // Only the default tab (Overview) is in this page's first-load bundle. The other tabs are split
 // out (the Wallet tab alone imports the whole Privy SDK) and warmed at idle, so switching to
 // one is still instant; a deep link (/portfolio#wallet) loads its tab straight away.
+const loadDashboard = () => import("@/app/dashboard/page");
 const loadPositions = () => import("@/components/portfolio/PortfolioPositionsView");
 const loadRetired = () => import("@/components/portfolio/RetiredHoldings");
 const loadWallet = () => import("@/app/wallet/page");
 const loadMyMarkets = () => import("@/app/my-markets/page");
 const loadReferrals = () => import("@/components/portfolio/ReferralsTab");
 const tabLoading = () => <div className="min-h-[60vh]" aria-busy="true" />;
+// the rust overview tab; its server render is unchanged, and a Lean build never downloads it
+const DashboardPage = dynamic(loadDashboard);
 const PortfolioPositionsView = dynamic(() => loadPositions().then((m) => m.PortfolioPositionsView), { ssr: false, loading: tabLoading });
 const RetiredHoldings = dynamic(() => loadRetired().then((m) => m.RetiredHoldings), { ssr: false });
 // D2 gate: positions reduced without the trader's order (v2.2 only; renders nothing with the flag off).

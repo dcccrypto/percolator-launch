@@ -18,7 +18,7 @@
  *   (MarketTailMismatchError) before the wallet prompt.
  */
 import { PublicKey, SystemProgram, TransactionInstruction, type Connection } from "@solana/web3.js";
-import * as Sentry from "@sentry/nextjs";
+import { captureException } from "@/lib/obs/sentry-browser";
 import { isDevnetV22Enabled } from "./flag";
 import { deriveVaultLpExtP2b } from "./sdk/records/p2b-earn";
 import {
@@ -188,7 +188,7 @@ export async function withMarketTailsV22(connection: Pick<Connection, "getMultip
         // Loud in EVERY environment, before the wallet prompt: log with the numbers, show the calm line.
         console.error(`[v22 tails] ${e.detail}`);
         try {
-          Sentry.captureException(e, { tags: { area: "v22-market-tails", tag: String(e.tag) }, extra: { got: e.got, want: e.want } });
+          captureException(e, { tags: { area: "v22-market-tails", tag: String(e.tag) }, extra: { got: e.got, want: e.want } });
         } catch {
           /* telemetry must never mask the refusal */
         }

@@ -6,7 +6,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { ConnectButton } from "@/components/wallet/ConnectButtonLazy";
-import gsap from "gsap";
+import { preloadGsap, withGsap } from "@/lib/gsap-lazy";
 import { type Network, getConfig, setNetwork } from "@/lib/config";
 import { usePrefersReducedMotion } from "@/hooks/usePrefersReducedMotion";
 import { NavDropdown, type NavItem } from "./NavDropdown";
@@ -110,6 +110,8 @@ export const Header: FC = () => {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  useEffect(() => { preloadGsap(); }, []);
+
   // Mobile menu animation
   useEffect(() => {
     const menu = mobileMenuRef.current;
@@ -123,22 +125,29 @@ export const Header: FC = () => {
       return;
     }
 
-    if (mobileOpen) {
-      menu.style.display = "block";
-      gsap.fromTo(
-        menu,
-        { height: 0, opacity: 0 },
-        { height: "auto", opacity: 1, duration: 0.3, ease: "power2.out" }
-      );
-    } else {
-      gsap.to(menu, {
-        height: 0,
-        opacity: 0,
-        duration: 0.2,
-        ease: "power2.in",
-        onComplete: () => { menu.style.display = "none"; },
-      });
-    }
+    const instant = () => {
+      menu.style.display = mobileOpen ? "block" : "none";
+      menu.style.height = mobileOpen ? "auto" : "0px";
+      menu.style.opacity = mobileOpen ? "1" : "0";
+    };
+    return withGsap((gsap) => {
+      if (mobileOpen) {
+        menu.style.display = "block";
+        gsap.fromTo(
+          menu,
+          { height: 0, opacity: 0 },
+          { height: "auto", opacity: 1, duration: 0.3, ease: "power2.out" }
+        );
+      } else {
+        gsap.to(menu, {
+          height: 0,
+          opacity: 0,
+          duration: 0.2,
+          ease: "power2.in",
+          onComplete: () => { menu.style.display = "none"; },
+        });
+      }
+    }, instant);
   }, [mobileOpen, prefersReduced]);
 
   // Escape closes the mobile menu and hands focus back to its toggle, like the app's other sheets.

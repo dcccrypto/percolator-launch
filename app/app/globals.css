@@ -430,6 +430,9 @@ body::before {
 }
 
 
+/* While a page's placeholder is up, keep the footer below the fold: it used to show under the short placeholder and then jump away when the page arrived. */
+main:has([aria-busy="true"], [data-testid$="-loading"]) { min-height: 100dvh; }
+
 .gsap-fade { opacity: 0; animation: gsap-fade-fallback 0.3s ease-out 0.5s forwards; }
 @keyframes gsap-fade-fallback { to { opacity: 1; } }
 
