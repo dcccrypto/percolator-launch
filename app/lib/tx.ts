@@ -56,7 +56,7 @@ export interface SendTxParams {
   instructions: TransactionInstruction[];
   computeUnits?: number;
   signers?: Signer[];
-  /** Max retries on blockhash expiry (default 2) */
+  /** Max retries on blockhash expiry (default 2). 0 also means one send only: no re-send after a rate limit. */
   maxRetries?: number;
   /** Optional callback for confirmation progress (elapsed time in ms) */
   onProgress?: (elapsedMs: number) => void;
@@ -1266,10 +1266,7 @@ export async function sendTx({
         try {
           broadcast = "attempted";
           sentBlockhash = signed.recentBlockhash ?? undefined;
-          lastSignature = await connection.sendRawTransaction(wire, {
-            skipPreflight: skipPreflight ?? false,
-            maxRetries: 5,
-          });
+          lastSignature = await sendSignedBytes(connection, wire, skipPreflight ?? false, maxRetries > 0);
         } catch (sendErr) {
           // The RPC's preflight refused an expired / unknown blockhash: it never forwards such a tx, so a re-sign is safe.
           if (!skipPreflight && isBlockhashExpiredError(sendErr)) broadcast = "rejected-preflight";
@@ -1428,6 +1425,24 @@ export function sendMayHaveBroadcast(err: unknown): boolean {
   if (isBlockhashExpiredError(err)) return false; // sendTx's #3570 branch owns the skipPreflight case
   if (err instanceof SendTransactionError) return !NODE_REFUSAL.test(msg);
   return !/^4(?!08)\d\d\b/.test(msg); // web3.js's non-2xx text is "<status> <statusText>: <body>"
+}
+
+/** Waits before the same signed bytes are sent again after a rate limit; about 7 s in all, well inside the blockhash's life. */
+const RATE_LIMIT_RESEND_MS = [1_000, 2_000, 4_000];
+/**
+ * Sends signed bytes; an HTTP 429 (refused before it was forwarded, see sendMayHaveBroadcast) sends the SAME bytes again, so
+ * a busy RPC does not cost the user a second signature. One signature lands at most once. Any other failure is thrown at once.
+ * `resend` false: one send only, for a flow that promises that (sendTx with maxRetries 0, the liquidity withdrawal).
+ */
+async function sendSignedBytes(connection: Connection, wire: Uint8Array, skipPreflight: boolean, resend = true): Promise<string> {
+  for (let i = 0; ; i++) {
+    try {
+      return await connection.sendRawTransaction(wire, { skipPreflight, maxRetries: 5 });
+    } catch (e) {
+      if (!resend || i >= RATE_LIMIT_RESEND_MS.length || e instanceof SendTransactionError || !/^429\b/.test(errorText(e).trim())) throw e;
+      await new Promise<void>((r) => setTimeout(r, RATE_LIMIT_RESEND_MS[i]));
+    }
+  }
 }
 
 const NOT_BROADCAST = Symbol.for("percolator.notBroadcast");
@@ -1722,10 +1737,7 @@ export async function broadcastSignedTx(
   let signature: string;
   const wire = signedTx.serialize(); // a serialize error never left the browser
   try {
-    signature = await connection.sendRawTransaction(wire, {
-      skipPreflight: opts.skipPreflight ?? false,
-      maxRetries: 5,
-    });
+    signature = await sendSignedBytes(connection, wire, opts.skipPreflight ?? false);
   } catch (sendErr) {
     // Same semantics as sendTx's legacy send path: a send that may be on the wire is confirmed (the poll below
     // attaches the signature to any failure); a definite refusal throws the filtered extracted message, original
