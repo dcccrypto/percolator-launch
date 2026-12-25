@@ -1,11 +1,12 @@
-/** The terms every market of a user's token has. The program refuses others (FeedRelay 982, 983), so the page offers no choice here; what the creator chooses is the spread, the liquidity and the buffer. */
+/** The terms every market of a user's token has. The program refuses most others (FeedRelay 982, 983) and the market list the rest (token-costs.ts), so the page offers no choice here; what the creator chooses is the spread, the liquidity and the buffer. */
 import { companions } from "@percolator/lean";
 import { CORE_MAX_OI, FUNDING_CFG } from "../launcher/plans";
+import { TOKEN_COSTS } from "../launcher/token-costs";
 import { MIN_LIQUIDITY } from "../views/enable";
 import { MAX_SPREAD_BPS, MIN_SPREAD_BPS } from "@/lib/feeds/rules";
 
 const { feedRelay: F } = companions;
-export const TOKEN_TERMS = { imBps: 2_000n, mmBps: 1_000n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: F.USER_MARKET.maxMoveBps, maxStaleness: 4_500n, minMm: 1_000n, fundingCfg: FUNDING_CFG } as const;
+export const TOKEN_TERMS = { ...TOKEN_COSTS, imBps: 2_000n, maxMoveBps: F.USER_MARKET.maxMoveBps, maxStaleness: 4_500n, fundingCfg: FUNDING_CFG } as const;
 /** relay terms besides the feed: the funding price moves at most every 25 slots (10 s) */
 export const TOKEN_RELAY = { ...F.USER_MARKET.relay, rootIdx: 0, multBps: 10_000n, minFundDt: 25n } as const;
 /**

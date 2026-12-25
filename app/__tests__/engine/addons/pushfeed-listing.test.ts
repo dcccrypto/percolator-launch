@@ -32,7 +32,7 @@ const add = (owner: PublicKey, data: Buffer, key = k()) => { rows.push({ key, ow
 const u64 = (b: Buffer, o: number, v: bigint) => b.writeBigUInt64LE(v, o);
 interface Terms { verified?: number; feed?: PublicKey; maxMove?: bigint; staleness?: bigint; auth?: PublicKey; lastSlot?: bigint; riskCfg?: boolean; marketOwner?: PublicKey; dex?: PublicKey;
   /** the relay cfg of a user market */ sourceType?: number; mode?: number; halt?: boolean; set?: PublicKey; feedOwner?: PublicKey; boundTo?: PublicKey; relayOwner?: PublicKey;
-  mark?: bigint; price?: bigint; limPrice?: bigint; capUsd?: bigint; priceSlot?: bigint; paused?: boolean; noFeed?: boolean; feedAccountOwner?: PublicKey; im?: bigint; mm?: bigint; oiLong?: bigint; oiShort?: bigint; lp?: boolean }
+  mark?: bigint; price?: bigint; limPrice?: bigint; capUsd?: bigint; priceSlot?: bigint; paused?: boolean; noFeed?: boolean; feedAccountOwner?: PublicKey; im?: bigint; mm?: bigint; oiLong?: bigint; oiShort?: bigint; lp?: boolean; fee?: bigint; liqFee?: bigint; minMm?: bigint }
 /** the PushFeed account the relay reads, at the offsets of the SDK's pushfeed parseFeed: price @8, publish slot @24, paused @37, set @40, limited price @512, cap @528 (the chain is at slot 5000) */
 const feedAccount = (o: Terms) => {
   const b = Buffer.alloc(FEED_SIZE), price = o.price ?? 23_000_000n; b.write(FEED_MAGIC, 0); b.write("PFDA", 32); P.set.toBuffer().copy(b, 40);
@@ -52,7 +52,7 @@ const world = (o: Terms = {}) => {
   const auth = o.auth ?? (major ? deriveOracleAuth(P.oracleAdapter, cfg)[0] : F.deriveRelayPda(P.relay, cfg)[0]);
   const m = Buffer.alloc(MARKET_SIZE); m.writeUInt32LE(MAGIC.MARKET, MktOff.magic); (o.dex ?? P.dex).toBuffer().copy(m, MktOff.dex); auth.toBuffer().copy(m, MktOff.oracleAuth);
   u64(m, MktOff.markPrice, o.mark ?? 23_000_000n); u64(m, MktOff.maxOi, 100_000_000n); u64(m, MktOff.lastOracleSlot, o.lastSlot ?? 4_900n); u64(m, MktOff.maxStaleness, o.staleness ?? TOKEN_TERMS.maxStaleness); u64(m, MktOff.maxMoveBps, o.maxMove ?? TOKEN_TERMS.maxMoveBps);
-  u64(m, MktOff.imBps, o.im ?? TOKEN_TERMS.imBps); u64(m, MktOff.mmBps, o.mm ?? TOKEN_TERMS.mmBps); u64(m, MktOff.tradeFeeBps, TOKEN_TERMS.tradeFeeBps); u64(m, MktOff.oiLong, o.oiLong ?? 0n); u64(m, MktOff.oiShort, o.oiShort ?? 0n);
+  u64(m, MktOff.imBps, o.im ?? TOKEN_TERMS.imBps); u64(m, MktOff.mmBps, o.mm ?? TOKEN_TERMS.mmBps); u64(m, MktOff.tradeFeeBps, o.fee ?? TOKEN_TERMS.tradeFeeBps); u64(m, MktOff.liqFeeBps, o.liqFee ?? TOKEN_TERMS.liqFeeBps); u64(m, MktOff.minMm, o.minMm ?? TOKEN_TERMS.minMm); u64(m, MktOff.oiLong, o.oiLong ?? 0n); u64(m, MktOff.oiShort, o.oiShort ?? 0n);
   u64(m, MktOff.marketId, 1n); // the number the pool's cfg names (rcCfgBytes)
   add(o.marketOwner ?? P.percolator, m, market);
   if (major) {
@@ -95,6 +95,8 @@ beforeEach(() => { rows = []; resetFeedCache(); api.mockReset(); up(); vi.stubGl
 afterEach(() => vi.unstubAllGlobals());
 
 describe("market list", () => {
+  it.each<[string, Terms]>([["a 0.11% trading fee", { fee: 11n }], ["a 10% trading fee", { fee: 1_000n }], ["a liquidation that takes 99%", { liqFee: 9_900n }], ["a huge smallest margin", { minMm: 1_000_000_000n }], ["an early liquidation", { mm: 1_001n }]])(
+    "a market made without this app that costs its traders more than ours is not listed: %s", async (_what, o) => { world(o); expect(await items()).toEqual([]); rows = []; world(); expect(await items()).toHaveLength(1); });
   it("a user market is listed with its token, flags, mint in the name, creator and record, though never verified", async () => {
     const w = world();
     const [it0] = await items();

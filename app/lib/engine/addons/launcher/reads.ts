@@ -11,6 +11,7 @@ import type { AddonsContext } from "../context";
 import { companionClient } from "../client";
 import { cycleConnection } from "../views/batch";
 import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
+import { costsNoMore } from "./token-costs";
 
 const { launcher: L, feedRelay: F, riskController: RC } = companions;
 export const RECORD_MAGIC = bs58.encode(Buffer.from([0x50, 0x4c, 0x4d, 0x52])); // u32 LE 0x524d4c50 at offset 0
@@ -37,8 +38,8 @@ export interface UserMarket { feed: FeedInfo; program: string; relay: PublicKey 
 /** FeedRelay's source type for one of our own price feeds */
 const SOURCE_PUSH = 4;
 /**
- * Is this record a market on one of our token feeds? The programs hold such a market to one set of terms (FeedRelay 982, 983), so nothing about them is checked again here: only
- * that the market is what those rules apply to. Its price comes from the relay the record names, that relay reads a feed of OUR pusher set, and the list knows which token the
+ * Is this record a market on one of our token feeds? The programs hold such a market to its terms (FeedRelay 982, 983), so only that the market is what those rules apply to is
+ * checked here, and what the programs leave open: the fees and the smallest margin (token-costs.ts). Its price comes from the relay the record names, that relay reads a feed of OUR pusher set, and the list knows which token the
  * feed is for. Anything else is a stranger's market: null.
  */
 export function userMarketFeed(ctx: AddonsContext, rec: Rec, list: FeedList, relay: Account, market: Account, onUnread?: () => void): UserMarket | null {
@@ -47,7 +48,7 @@ export function userMarketFeed(ctx: AddonsContext, rec: Rec, list: FeedList, rel
   try {
     const c = F.parseRelayCfg(Buffer.from(relay.data)), m = parseMarket(Buffer.from(market.data));
     if (c.mode !== 1 || c.sourceType !== SOURCE_PUSH || !c.market.equals(rec.market) || !c.sourceFeedId.equals(new PublicKey(list.set).toBuffer()) || c.sourceOwner.toBase58() !== list.program) return null;
-    if (!RC.isUserMarket(m) || !m.dex.equals(ctx.lean.deployment.dex) || !m.oracleAuth.equals(F.deriveRelayPda(prog, rec.adapterCfg)[0])) return null;
+    if (!RC.isUserMarket(m) || !m.dex.equals(ctx.lean.deployment.dex) || !m.oracleAuth.equals(F.deriveRelayPda(prog, rec.adapterCfg)[0]) || !costsNoMore(m)) return null;
     const key = c.sourceAccount.toBase58(), feed = list.feeds.find((f) => f.feed === key);
     if (!feed && list.unread?.includes(key)) onUnread?.();
     return feed ? { feed, program: list.program, relay: rec.adapterCfg } : null;
