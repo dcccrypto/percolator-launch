@@ -4,7 +4,7 @@
  * The order box of a market whose pool is traded through the price servers. The first trade is one approval (account here, this browser's key, money), then the order fills; every later
  * order needs no wallet window. When the servers are away the wallet can still close, on the chain.
  */
-import { useEffect, useRef, type FC } from "react";
+import { useEffect, useRef, useState, type FC } from "react";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button } from "@/components/ui/Button";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
@@ -23,6 +23,10 @@ import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { expectedFill, offText, pct, priceNow, pricedInput } from "@/lib/engine/addons/seat/cost";
 import { askOver, loses } from "@/lib/engine/addons/seat/plans";
 import { APART, ASKED, FORCED, NO_CAP, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
+import { leverRange, opening, qtyForLever, whyNoMore, type Lever, type LeverRange } from "@/lib/engine/addons/seat/leverage";
+import { afterOrder } from "@/lib/engine/after-order";
+import { xs } from "@/lib/engine/addons/views/limits";
+import { LeverSlider } from "./LeverSlider";
 import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText, tokensPer, toUnits } from "@/lib/engine/per-token";
 import { useLeanAccount, useLeanAppFaucet } from "@/components/lean/app/LeanAppProvider";
 import { Notice, explorerTx, inputCls, mono, shortKey, usd } from "@/components/lean/app/ui";
@@ -50,7 +54,12 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const paying = noSeat ? (money === null ? start : parseUnits(money, 6)) : 0n, short = paying !== null && paying > walletMoney;
   const settled = view ? view.account.capital + view.account.lockedMargin : 0n;
   const equity = noSeat ? paying ?? 0n : equityForOpening(view?.account.equity ?? 0n, settled, 0n, held !== 0n);
-  const max = (() => { try { return input && equity > 0n ? maxOrderQty(input, { buys, equity }) : null; } catch { return null; } })();
+  // leverage and the largest order: by the money that is left after the fee and the distance of the fill from the mark, which is what the program checks (seat/leverage.ts)
+  const adds = held === 0n || (held > 0n) === buys, behind = noSeat ? paying ?? 0n : !view ? 0n : view.account.equity < settled ? view.account.equity : settled;
+  const bet: Omit<Lever, "money"> | null = it.limitsInput && adds && base > 0n ? { limits: it.limitsInput, mark: it.markPrice, base, capUsd, held: held < 0n ? -held : held, buys, feeBps: it.margins?.tradeFeeBps ?? 0n } : null;
+  const lever: Lever | null = bet && connected && behind > 0n ? { ...bet, money: behind } : null;
+  const range = (() => { try { return lever ? leverRange(lever) : null; } catch { return null; } })();
+  const max = range ? range.most : (() => { try { return input && equity > 0n ? maxOrderQty(input, { buys, equity }) : null; } catch { return null; } })();
   // the size starts empty: one press must not open a position nobody chose
   const size = box.text ?? "", entered = parseUnits(size, 6);
   const q = entered === null ? null : inUsd ? (base > 0n ? (entered * 1_000_000n) / base : null) : toUnits(entered, per), notional = q ? (q * base) / 1_000_000n : null;
@@ -68,7 +77,8 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const waits = !opens ? null : d.lane.capUsd === 0n ? NO_CAP : it.limits && tooFarApart(d.lane.prices, it.markPrice, it.limits.spreadBps) ? APART : null;
   // with a position the line beside Close says it
   const away = d.lane.away, down = away && held === 0n ? awayText(d.lane.unknown, false) : null;
-  const stop = ended ?? down ?? gate.block ?? waits ?? cap ?? small ?? tooBig;
+  const nothing = !!q && opens && !!lever && range?.most === 0n ? whyNoMore(lever, 0n) : null;
+  const stop = ended ?? down ?? gate.block ?? waits ?? cap ?? small ?? tooBig ?? nothing;
   // an order that only makes the position smaller goes with a wider limit: getting out matters more than the last tenth
   const worst = gate.quote?.limitPx ?? exitWorst(base, buys);
   // what it will fill at, by the numbers its limit is made of; with an empty box what the smallest order would get, so that a crowded side shows before anybody types
@@ -77,7 +87,23 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const busy = d.busy !== null || a.actions.busy !== null, asked = !!view?.seat.asked;
   const canSend = connected && view !== undefined && !(view && !d.knows) && !busy && !box.resting && !(noSeat && cashBox.resting) && !stop && !away && !asked && !!q && q > 0n && (noSeat ? !!paying && paying > 0n && !short : equity > 0n || !opens);
   const send = () => { if (canSend && q) void d.trade({ buys, qty: q, worst, reduceOnly: !opens }, d.mayTrade ? undefined : noSeat ? { amount: paying ?? 0n, done: cashBox.sending(formatUnits(start, 6, 2)) } : { amount: 0n }, box.sending()); };
-  const setQty = (v: bigint) => box.type(inUsd ? formatUnits((v * base) / 1_000_000n, 6, 2) : formatUnits(tokenQty(v, per), 6, 6));
+  const asText = (v: bigint) => (inUsd ? formatUnits((v * base) / 1_000_000n, 6, 2) : formatUnits(tokenQty(v, per), 6, 6));
+  const setQty = (v: bigint) => box.type(asText(v));
+  // the last leverage chosen: while the box still holds what the slider put there, the size follows the money. A price that moves changes nothing in the box
+  const here = it.address.toBase58(), [pick, setPick] = useState<{ at: string; x: number; text: string } | null>(null);
+  const atLever = (l: Lever, r: LeverRange, x: number) => asText(x >= r.max ? r.most : qtyForLever(l, x, r.most));
+  const choose = (x: number) => { if (!lever || !range) return; const text = atLever(lever, range, x); setPick({ at: here, x, text }); box.type(text); };
+  // the money box, which also carries the size along
+  const moneyBox = { locked: cashBox.locked, type: (typed: string) => {
+    cashBox.type(typed);
+    const m = parseUnits(typed, 6);
+    if (pick?.at !== here || pick.text !== box.text || !bet || !m || m <= 0n) return;
+    const l = { ...bet, money: m }, r = leverRange(l);
+    if (r.most === 0n) return;
+    const text = atLever(l, r, pick.x); setPick({ ...pick, text }); box.type(text);
+  } };
+  const after = lever && q && opens ? opening(lever, q) : null;
+  const liq = after && cost?.opens && it.margins && it.limitsInput ? afterOrder({ held, buys, qty: q!, px: cost.px, mark: it.markPrice, feeBps: cost.feeBps, mmBps: closeLine(it.margins, !!it.limitsInput.book), minMm: it.limitsInput.market.minMm, imBps: it.margins.imBps, equity: noSeat ? behind : view!.account.equity, others: false }).liq : null;
   const verb = buys ? "Buy" : "Sell", amount = notional ? usd(notional) : "";
 
   const side = (long: boolean) => {
@@ -99,7 +125,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
             <label htmlFor="seat-money" className={label}>Your money for this market</label>
             <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">wallet {a.tokenBalance == null ? "…" : usd(a.tokenBalance)}</span>
           </div>
-          <input id="seat-money" data-testid="seat-money" className={`${inputCls} text-right text-[14px]`} style={mono} inputMode="decimal" autoComplete="off" value={money ?? formatUnits(start, 6, 2)} readOnly={cashBox.locked} onChange={(e) => cashBox.type(e.target.value)} />
+          <input id="seat-money" data-testid="seat-money" className={`${inputCls} text-right text-[14px]`} style={mono} inputMode="decimal" autoComplete="off" value={money ?? formatUnits(start, 6, 2)} readOnly={moneyBox.locked} onChange={(e) => moneyBox.type(e.target.value)} />
           {short && <p data-testid="seat-money-short" className="mt-1 text-[12px] text-[var(--warning)]">You only have {usd(walletMoney)} in your wallet.</p>}
           {faucet.enabled && (walletMoney === 0n || !!faucet.msg) && a.tokenBalance != null && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)]">
@@ -126,11 +152,16 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
         ))}
       </div>
 
+      {lever && range ? <LeverSlider min={range.min} max={range.max} now={after ? after.levX100 : null} over={!!q && opens && q * 100n > range.most * 101n} disabled={box.locked} why={() => whyNoMore(lever, range.most)} onPick={choose} />
+        : adds && it.limits ? <p data-testid="seat-lever-none" className="mt-3 text-[11px] text-[var(--text-secondary)]">Leverage up to {xs(it.limitsInput && it.limits.maxLevX100 > 1_000_000n / it.limitsInput.market.imBps ? 1_000_000n / it.limitsInput.market.imBps : it.limits.maxLevX100)} on this market. {connected ? "Add money to choose it." : "Connect a wallet to choose it."}</p> : null}
+
       <dl className="mt-3 space-y-1 text-[11px] text-[var(--text-secondary)]">
         <div className="flex justify-between"><dt>Price now</dt><dd data-testid="seat-price" className="tabular-nums" style={mono}>{px(priceNow(d.lane.prices, it.markPrice))}{it.tokenPrice && d.lane.prices.length === 0 ? ` · ${priceAgeText(it.tokenPrice)}` : ""}</dd></div>
         {/* always there, so that the button stays where it is when the box empties */}
         <div className="flex justify-between" title="What this order is expected to fill at. The price can move until it fills"><dt>{buys ? "You pay about" : "You get about"}</dt><dd data-testid="seat-expected" className="tabular-nums text-[var(--text)]" style={mono}>{cost ? `${from}${px(cost.px)}` : "–"}</dd></div>
         <div className="flex justify-between" title="A worse price than this is refused, and nothing happens"><dt>{buys ? "You pay at most" : "You get at least"}</dt><dd data-testid="seat-worst" className="tabular-nums text-[var(--text)]" style={mono}>{q && !gate.block ? tokenLimitText(worst, buys, per) : "–"}</dd></div>
+        {lever && <div className="flex justify-between" title="At this price the position is closed, and what is left behind it can be lost. Funding is not included"><dt>Liquidation price</dt><dd data-testid="seat-liq" className="tabular-nums text-[var(--text)]" style={mono}>{liq === null ? "–" : liq === "none" ? "none: your money covers it" : px(liq)}</dd></div>}
+        {lever && <div className="flex justify-between" title="Your money in this market that stands behind the position after the fee and the spread"><dt>Margin behind it</dt><dd data-testid="seat-margin" className="tabular-nums text-[var(--text)]" style={mono}>{after ? usd(after.left) : "–"}</dd></div>}
         <div className="flex justify-between" title="How much worse than the price now this order fills, and the fee, together"><dt>{cost && !cost.opens ? "Cost to close" : "Cost to open"}</dt><dd data-testid="seat-cost" className="tabular-nums text-[var(--text)]" style={mono}>{cost ? `${from}${pct(cost.totalBps)}${q ? ` · ${usd(cost.usd)}` : ""}` : "–"}</dd></div>
         <div className="flex justify-between" title="The spread and the crowding fee pay whoever gives this market its money. Crowding starts when a side holds more than half of what the market can take, and grows with it. Closing pays neither."><dt>Spread + crowding + fee</dt><dd data-testid="seat-cost-parts" className="tabular-nums" style={{ ...mono, color: cost && cost.crowdBps > 0n ? "var(--warning)" : undefined }}>{cost ? [cost.spreadBps, cost.crowdBps].map((v) => (Number(v) / 100).toFixed(2)).join(" + ") + ` + ${pct(cost.feeBps)}` : "–"}</dd></div>
         {room !== null ? <div className="flex justify-between" title="How much more this side can take now: it follows the market's liquidity and how deep the token's own pools are"><dt>{buys ? "Room to buy" : "Room to sell"}</dt><dd data-testid="seat-room" className="tabular-nums" style={mono}>{usd(room, 0)}</dd></div> : null}
