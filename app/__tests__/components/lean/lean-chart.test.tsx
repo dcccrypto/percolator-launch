@@ -77,6 +77,10 @@ describe("LeanChart", () => {
     await waitFor(() => expect(shapes.length).toBeGreaterThan(0), wait);
     expect(shapes.map((s) => s.text)).toEqual(["Mark (Percolator)"]);
   });
+  it("a mark the page calls not moving is labelled so on the chart too", async () => {
+    render(<LeanChart it={market({ funding: { kind: "relay", dtSlots: 1_500n } } as never)} />);
+    await waitFor(() => expect(shapes.map((s) => s.text)).toEqual(["Mark (not updating)"]), wait);
+  });
   it("without the library the plain chart is shown", async () => {
     version = "";
     render(<LeanChart it={market()} />);

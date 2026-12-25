@@ -90,7 +90,8 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
     const buys = pos.side === "short";
     close = expectedFill({ limits: it.limitsInput, prices, mark: it.markPrice, capUsd: null, held: buys ? -pos.size : pos.size, buys, qty: pos.size, feeBps: it.margins?.tradeFeeBps ?? 0n })?.px ?? null;
   }
-  const stale = isMarketStale(it), held = pos ? entry : null;
+  // "not updating" from the same age at which the page itself says the mark is not moving (LeanTrade's lean-stale notice)
+  const stale = isMarketStale(it) || (it.funding.kind === "relay" && it.funding.dtSlots > 750n), held = pos ? entry : null;
   const lines = useMemo(() => leanLines({ mark: it.markPrice, stale, entry: held, liq, close }, per, kind, theme), [it.markPrice, stale, held, liq, close, per, kind, theme]);
 
   const [engine, setEngine] = useState(() => selectChartEngine({ libraryVersion: tvLibraryVersion(), envEngine: process.env.NEXT_PUBLIC_CHART_ENGINE, query: chartQueryParam() }));
