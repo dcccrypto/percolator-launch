@@ -12,6 +12,8 @@ import { markUsd, useIndexStats } from "@/hooks/lean/useIndexStats";
 import { useTokenDay } from "@/hooks/lean/useTokenDay";
 import { OfficialMark, StatusBadge, fundingText, maxLevText, openInterestNotional, openInterestSides, volumeText } from "../shared";
 import { Change } from "./Change";
+import { useLivePrice } from "@/hooks/lean/addons/useLivePrice";
+import { useStoppedFor } from "@/hooks/lean/addons/useStoppedFor";
 import { mono, price, shortKey, usd } from "../ui";
 
 const Fact: FC<{ label: string; hint?: string; testid?: string; color?: string; /** among the first on a phone, where the strip scrolls sideways */ first?: boolean; /** left out between phone and wide screens, where it would start a second row */ wide?: boolean; children: ReactNode }> = ({ label, hint, testid, color, first, wide, children }) => (
@@ -78,19 +80,26 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
   const { forMarket, volumeOf } = useIndexStats(), day = useTokenDay(it), s = it.mint ? day ?? forMarket(it) : forMarket(it);
   // the price its feed agrees on now, not the end of a bar that is up to 15 minutes old
   const now = it.mint ? (it.tokenPrice?.price ? Number(it.tokenPrice.price) / 1e6 : undefined) : s?.last;
+  const live = useLivePrice(it), since = useStoppedFor(live.state === "stopped"), on = live.state === "live";
   const oi = openInterestSides(it), f = it.funding.kind === "relay" ? it.funding.rateE6 : 0n;
   const index = it.mint ? "Price in the token's own pools" : "Index price on public exchanges";
   return (
     <div data-testid="lean-market-header" className="sticky top-0 z-30 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2 lg:px-6 xl:flex-row xl:items-center xl:gap-5 xl:py-3">
       <div className="flex min-w-0 items-center gap-3 md:gap-5 xl:shrink-0">
         <MarketSelect it={it} list={list} nameOf={nameOf} />
-        <span data-testid="lean-mark" title="Mark price: what positions are valued at" className="text-base font-bold tabular-nums text-[var(--text)] md:text-2xl" style={mono}>{formatMarkPrice(markUsd(it))}</span>
+        <span className="flex flex-col leading-tight">
+          <span data-testid="lean-mark" data-live={live.state} title={on ? "The price now, from the price servers: orders fill from it" : "Mark price: what positions are valued at"} className="text-base font-bold tabular-nums text-[var(--text)] md:text-2xl" style={mono}>{formatMarkPrice(Number(live.px) / 1e6)}</span>
+          {on ? <span data-testid="lean-live" className="flex items-center gap-1 text-[10px] text-[var(--text-dim)]"><i aria-hidden="true" className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--long)]" />live</span>
+            : live.state === "stopped" ? <span data-testid="lean-live-stopped" role="status" className="text-[10px] text-[var(--warning)]">Live price stopped{since >= 5 ? ` ${since}s ago` : ""}. This is the price on chain.</span> : null}
+        </span>
         <span title={index}><Change pill pct={s?.change24h} /></span>
         {marketGroup(it) !== "live" || it.halted || openBlockLine(it) ? <span className="ml-auto shrink-0 xl:hidden"><StatusBadge it={it} /></span> : null}
       </div>
       {/* phone and wide screens: one line that scrolls (also by keyboard); between them it wraps, so nothing is cut */}
       <div tabIndex={0} role="group" aria-label="Market figures" className="flex min-w-0 items-center gap-x-5 gap-y-2 overflow-x-auto whitespace-nowrap md:flex-wrap xl:flex-nowrap">
-        <Fact label="Index" testid="lean-index" hint={index}>{now ? formatMarkPrice(now) : "–"}</Fact>
+        {live.state === "none" ? null : <Fact first label="On chain" testid="lean-chain-mark" hint="The price the chain holds for this market. It follows the live price in steps, and liquidations are decided on it">{formatMarkPrice(markUsd(it))}</Fact>}
+        {/* a token's live price comes from these same pools: the figure would stand here twice */}
+        {it.mint && on ? null : <Fact label="Index" testid="lean-index" hint={index}>{now ? formatMarkPrice(now) : "–"}</Fact>}
         <Fact label="24h high" hint={index}>{s?.high24h ? formatMarkPrice(s.high24h) : "–"}</Fact>
         <Fact label="24h low" hint={index}>{s?.low24h ? formatMarkPrice(s.low24h) : "–"}</Fact>
         {it.mint ? <Fact label="24h DEX volume" testid="lean-token-volume" hint="Traded in the token's own pool in the last 24 hours, not on this market">{volumeText(day?.volume24h ?? null)}</Fact> : null}

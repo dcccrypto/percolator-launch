@@ -4,22 +4,24 @@
  * The order box of a market whose pool is traded through the price servers. The first trade is one approval (account here, this browser's key, money), then the order fills; every later
  * order needs no wallet window. When the servers are away the wallet can still close, on the chain.
  */
-import { useEffect, useRef, type FC } from "react";
+import { useEffect, useRef, useState, type FC } from "react";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button } from "@/components/ui/Button";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { equityForOpening, opensPosition, tradeGate } from "@/lib/engine/addons/views/quote";
-import { maxOrderQty, type LimitsInput } from "@/lib/engine/addons/views/limits";
+import { maxOrderQty } from "@/lib/engine/addons/views/limits";
 import { capLine, openBlockLine, priceAgeText } from "@/lib/engine/addons/views/user-price";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { sinceRead, type Live } from "@/hooks/lean/addons/useLivePrice";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { BoxNote } from "@/components/lean/BoxNote";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { CLOSE_ASK_BPS, basePrice, closeGapBps, pricesKnown, tooFarApart } from "@/lib/engine/addons/seat/servers";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
+import { expectedFill, offText, pct, priceNow, pricedInput } from "@/lib/engine/addons/seat/cost";
 import { askOver, loses } from "@/lib/engine/addons/seat/plans";
-import { APART, NO_CAP, CONSENT, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
+import { APART, NO_CAP, CONSENT, awayText } from "@/lib/engine/addons/seat/words";
 import { formatMarkPrice } from "@/lib/format";
 import { useLeanAccount, useLeanAppFaucet } from "@/components/lean/app/LeanAppProvider";
 import { Notice, explorerTx, inputCls, mono, qty, shortKey, usd } from "@/components/lean/app/ui";
@@ -27,17 +29,13 @@ import { Notice, explorerTx, inputCls, mono, qty, shortKey, usd } from "@/compon
 const BPS = 10_000n;
 const px = (v: bigint): string => formatMarkPrice(Number(v) / 1e6);
 
-/** the pool as the program will see it for this order: priced at `base`, and never larger than the token's cap (the crowd fee counts from the smaller of the two) */
-export function pricedInput(i: LimitsInput | null, base: bigint, capUsd: bigint | null | undefined, held: bigint): LimitsInput | null {
-  if (!i) return null;
-  return { ...i, ...(capUsd && capUsd > 0n ? { capUsd } : {}), market: { ...i.market, markPrice: base }, taker: { signed: held, recSigned: held } };
-}
-
 const label = "text-[10px] uppercase tracking-[0.15em] text-[var(--text)]";
 const FIRST_DEPOSIT = 100_000_000n;
 
 export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void }> = ({ it, d, buys, setBuys }) => {
   const a = useLeanAccount(), faucet = useLeanAppFaucet(), connected = !!a.wallet;
+  // the wallet's part of a page that just opened is on its way: that is worth a line only when it takes long
+  const [late, setLate] = useState(false); useEffect(() => { const t = setTimeout(() => setLate(true), 3_000); return () => clearTimeout(t); }, []);
   const box = useTypedAmount("order", it.address.toBase58()), cashBox = useTypedAmount("seat-first", it.address.toBase58()), inUsd = box.usd, money = cashBox.text;
   // a token's own unit says little (1000NEET), so the box starts in dollars; whoever changes that keeps their choice
   useEffect(() => { if (box.text === null && !box.usd) box.convert("", true); }, [it.address.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -68,10 +66,15 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const ended = marketGroup(it) === "ended" ? "This market has ended: you cannot open here." : null;
   // both are answers the program or the servers would give anyway: said before the press, for openings only
   const waits = !opens ? null : d.lane.capUsd === 0n ? NO_CAP : it.limits && tooFarApart(d.lane.prices, it.markPrice, it.limits.spreadBps) ? APART : null;
-  const stop = ended ?? gate.block ?? waits ?? cap ?? small ?? tooBig;
+  // with a position the line beside Close says it
+  const away = d.lane.away, down = away && held === 0n ? awayText(d.lane.unknown, false) : null;
+  const stop = ended ?? down ?? gate.block ?? waits ?? cap ?? small ?? tooBig;
   // an order that only makes the position smaller goes with a wider limit: getting out matters more than the last tenth
   const worst = gate.quote?.limitPx ?? exitWorst(base, buys);
-  const busy = d.busy !== null || a.actions.busy !== null, asked = !!view?.seat.asked, away = d.lane.away;
+  // what it will fill at, by the numbers its limit is made of; with an empty box what the smallest order would get, so that a crowded side shows before anybody types
+  const least = base > 0n ? ((d.lane.minUsd || 1_000_000n) * 1_000_000n) / base + 1n : 0n;
+  const cost = q && gate.block ? null : expectedFill({ limits: it.limitsInput, prices: d.lane.prices, mark: it.markPrice, capUsd, held, buys, qty: q ? q : least, feeBps: it.margins?.tradeFeeBps ?? 0n }), from = q ? "" : "from ";
+  const busy = d.busy !== null || a.actions.busy !== null, asked = !!view?.seat.asked;
   const canSend = connected && view !== undefined && !(view && !d.knows) && !busy && !box.resting && !(noSeat && cashBox.resting) && !stop && !away && !asked && !!q && q > 0n && (noSeat ? !!paying && paying > 0n && !short : equity > 0n || !opens);
   const send = () => { if (canSend && q) void d.trade({ buys, qty: q, worst, reduceOnly: !opens }, d.mayTrade ? undefined : noSeat ? { amount: paying ?? 0n, done: cashBox.sending(formatUnits(start, 6, 2)) } : { amount: 0n }, box.sending()); };
   const setQty = (v: bigint) => box.type(inUsd ? formatUnits((v * base) / 1_000_000n, 6, 2) : formatUnits(v, 6, 6));
@@ -124,10 +127,12 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
       </div>
 
       <dl className="mt-3 space-y-1 text-[11px] text-[var(--text-secondary)]">
-        <div className="flex justify-between"><dt>Price now</dt><dd data-testid="seat-price" className="tabular-nums" style={mono}>{px(base)}{it.tokenPrice && d.lane.prices.length === 0 ? ` · ${priceAgeText(it.tokenPrice)}` : ""}</dd></div>
+        <div className="flex justify-between"><dt>Price now</dt><dd data-testid="seat-price" className="tabular-nums" style={mono}>{px(priceNow(d.lane.prices, it.markPrice))}{it.tokenPrice && d.lane.prices.length === 0 ? ` · ${priceAgeText(it.tokenPrice)}` : ""}</dd></div>
         {/* always there, so that the button stays where it is when the box empties */}
+        <div className="flex justify-between" title="What this order is expected to fill at. The price can move until it fills"><dt>{buys ? "You pay about" : "You get about"}</dt><dd data-testid="seat-expected" className="tabular-nums text-[var(--text)]" style={mono}>{cost ? `${from}${px(cost.px)}` : "–"}</dd></div>
         <div className="flex justify-between" title="A worse price than this is refused, and nothing happens"><dt>{buys ? "You pay at most" : "You get at least"}</dt><dd data-testid="seat-worst" className="tabular-nums text-[var(--text)]" style={mono}>{q && !gate.block ? px(worst) : "–"}</dd></div>
-        {it.margins && it.limits && <div className="flex justify-between" title="The spread pays whoever gives this market its money. It is charged when you open, not when you close."><dt>Spread / fee</dt><dd className="tabular-nums" style={mono}>{(Number(it.limits.spreadBps) / 100).toFixed(2)}% / {(Number(it.margins.tradeFeeBps) / 100).toFixed(2)}%</dd></div>}
+        <div className="flex justify-between" title="How much worse than the price now this order fills, and the fee, together"><dt>{cost && !cost.opens ? "Cost to close" : "Cost to open"}</dt><dd data-testid="seat-cost" className="tabular-nums text-[var(--text)]" style={mono}>{cost ? `${from}${pct(cost.totalBps)}${q ? ` · ${usd(cost.usd)}` : ""}` : "–"}</dd></div>
+        <div className="flex justify-between" title="The spread and the crowding fee pay whoever gives this market its money. Crowding starts when a side holds more than half of what the market can take, and grows with it. Closing pays neither."><dt>Spread + crowding + fee</dt><dd data-testid="seat-cost-parts" className="tabular-nums" style={{ ...mono, color: cost && cost.crowdBps > 0n ? "var(--warning)" : undefined }}>{cost ? [cost.spreadBps, cost.crowdBps].map((v) => (Number(v) / 100).toFixed(2)).join(" + ") + ` + ${pct(cost.feeBps)}` : "–"}</dd></div>
         {room !== null ? <div className="flex justify-between" title="How much more this side can take now: it follows the market's liquidity and how deep the token's own pools are"><dt>{buys ? "Room to buy" : "Room to sell"}</dt><dd data-testid="seat-room" className="tabular-nums" style={mono}>{usd(room, 0)}</dd></div> : null}
       </dl>
 
@@ -143,7 +148,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
       <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
       <SeatClose it={it} d={d} />
       {/* below the buttons: it comes and goes with the price, and must not move them under a finger */}
-      {stop && <p data-testid="seat-stop" className="mt-3 text-[12px] text-[var(--warning)]">{stop}</p>}
+      {stop && !(it.walletUnknown && view === undefined && !late) && <p data-testid="seat-stop" className="mt-3 text-[12px] text-[var(--warning)]">{stop}</p>}
       {d.status && <SeatStatusLine d={d} />}
     </section>
   );
@@ -159,7 +164,7 @@ export const SeatStatusLine: FC<{ d: Pick<SeatDesk, "status"> }> = ({ d }) => d.
 
 /** the token's pool is far from the price on the page: what a close pays now, and a second press. The price in the button is the one that is agreed to */
 const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bigint; buys: boolean; d: SeatDesk }> = ({ share, base, mark, worth, buys, d }) => {
-  const at = useRef<HTMLDivElement>(null), off = d.busy !== null;
+  const at = useRef<HTMLDivElement>(null), off = d.busy !== null || !!d.loading;
   useEffect(() => { at.current?.scrollIntoView?.({ block: "nearest" }); }, []); // the row's Close can be a screen away
   return (
     <div ref={at} className="mb-2" data-testid="seat-far" role="alert">
@@ -175,12 +180,14 @@ const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bi
 };
 
 /** close: at once through the servers, else on the chain with the wallet */
-export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<MarketItem, "limitsInput">>; d: SeatDesk }> = ({ it, d }) => {
+export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<MarketItem, "limitsInput" | "margins">>; d: SeatDesk }> = ({ it, d }) => {
   const pos = d.view?.account.positions[0], s = d.view?.seat;
   if (!pos || !s) return null;
-  const buys = pos.side === "short", base = basePrice(d.lane.prices, it.markPrice, buys), worst = exitWorst(base, buys), off = d.busy !== null;
+  const buys = pos.side === "short", base = basePrice(d.lane.prices, it.markPrice, buys), worst = exitWorst(base, buys), off = d.busy !== null || !!d.loading;
   const gap = closeGapBps(d.lane.prices, it.markPrice, buys), far = gap >= CLOSE_ASK_BPS, way = buys ? "above" : "below", worth = (share: number) => (pos.size * BigInt(share) * base) / 100_000_000n;
   const winners = !!it.limitsInput?.book?.closeWinners;
+  const held = buys ? -pos.size : pos.size, cost = expectedFill({ limits: it.limitsInput, prices: d.lane.prices, mark: it.markPrice, capUsd: null, held, buys, qty: pos.size, feeBps: it.margins?.tradeFeeBps ?? 0n });
+  const byWallet = d.lane.away;
   if (s.asked) {
     const age = Math.max(0, Math.round(Date.now() / 1000 - Number(s.askTime)));
     if (askOver(s, d.lane.slot ?? d.view?.slot)) return (
@@ -209,7 +216,7 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
   return (
     <div className="mt-2">
       {winners && <div className="mb-2"><Notice tone="warn" testid="seat-winners">The liquidity of this market lost a lot in a short time. While that is so, a position in profit may be closed at the next price, without the spread. The profit is yours.</Notice></div>}
-      {d.lane.away && <div className="mb-2"><Notice tone="warn" testid="seat-away">{SERVERS_AWAY}</Notice></div>}
+      {d.lane.away && <div className="mb-2"><Notice tone="warn" testid="seat-away">{awayText(d.lane.unknown, true)}</Notice></div>}
       {d.far && gap >= 100n && !d.lane.away && <FarClose share={d.far.share} base={base} mark={it.markPrice} worth={worth(d.far.share)} buys={buys} d={d} />}
       <div className="flex gap-1">
         {!d.lane.away && ([25, 50] as const).map((s) => <Button key={s} variant="secondary" data-testid={`seat-close-${s}`} aria-label={`Close ${s}% of the position`} disabled={off} onClick={() => void d.close(it.markPrice, s)}>{s}%</Button>)}
@@ -217,7 +224,8 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
           {d.lane.away ? "Close with your wallet" : `Close all ${usd(far ? worth(100) : pos.notional, 0)}`}
         </Button>
       </div>
-      {!d.lane.away && <p data-testid="seat-close-worst" className={`mt-1 text-right text-[11px] tabular-nums ${far ? "text-[var(--warning)]" : "text-[var(--text-dim)]"}`}>{buys ? "at most" : "at least"} {px(worst)}, no spread{far ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>}
+      {!byWallet && cost && <p data-testid="seat-close-about" className="mt-1 text-right text-[11px] tabular-nums text-[var(--text-secondary)]">Closes at about {px(cost.px)}, {offText(cost, buys)}. No spread, fee {pct(cost.feeBps)}.</p>}
+      {!byWallet && <p data-testid="seat-close-worst" className={`mt-1 text-right text-[11px] tabular-nums ${far ? "text-[var(--warning)]" : "text-[var(--text-dim)]"}`}>{buys ? "at most" : "at least"} {px(worst)}{far ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>}
     </div>
   );
 };
@@ -226,19 +234,20 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
 const Loses: FC<{ d: SeatDesk }> = ({ d }) => { const k = d.view ? loses(d.view.seat, d.myKey) : null; return k ? <span data-testid="seat-loses"> Four devices may trade already, so {shortKey(k)} loses its place.</span> : null; };
 
 /** the money in this market: in, out, and which devices may trade with it */
-export const SeatMoney: FC<{ d: SeatDesk }> = ({ d }) => {
+export const SeatMoney: FC<{ d: SeatDesk; /** the price now: what the money is worth is counted at it */ live?: Live }> = ({ d, live }) => {
   const v = d.view, a = useLeanAccount(), box = useTypedAmount("seat-money", v?.address.toBase58() ?? "", true), text = box.text ?? "";
   if (!a.wallet || !v) return null;
-  const amount = parseUnits(text, 6), over = amount !== null && a.tokenBalance != null && amount > a.tokenBalance, off = d.busy !== null, pos = v.account.positions[0];
+  const amount = parseUnits(text, 6), over = amount !== null && a.tokenBalance != null && amount > a.tokenBalance, off = d.busy !== null || !!d.loading, pos = v.account.positions[0];
   const still = off || box.resting;
   const tooMuch = amount !== null && amount > v.account.capital;
+  const gain = pos && live ? sinceRead(pos, live) : 0n, worth = v.account.equity + gain > 0n ? v.account.equity + gain : 0n, posNow = pos ? pos.notional + (pos.side === "long" ? gain : -gain) : 0n;
   return (
     <section data-testid="seat-money-panel" aria-label="Your money in this market" className="border border-[var(--border)] bg-[var(--panel-bg)] p-3.5">
       <h2 className={label}>Your money in this market</h2>
       <dl className="mt-2 grid grid-cols-2 gap-2 text-[12px]">
-        <div><dt className="text-[10px] uppercase tracking-wide text-[var(--text-dim)]">Worth now</dt><dd data-testid="seat-equity" className="tabular-nums text-[var(--text)]" style={mono}>{usd(v.account.equity)}</dd></div>
+        <div><dt className="text-[10px] uppercase tracking-wide text-[var(--text-dim)]">Worth now</dt><dd data-testid="seat-equity" className="tabular-nums text-[var(--text)]" style={mono}>{usd(worth)}</dd></div>
         <div><dt className="text-[10px] uppercase tracking-wide text-[var(--text-dim)]">Free</dt><dd data-testid="seat-free" className="tabular-nums text-[var(--text)]" style={mono}>{usd(v.account.capital)}</dd></div>
-        {pos && <div className="col-span-2"><dt className="text-[10px] uppercase tracking-wide text-[var(--text-dim)]">Position</dt><dd data-testid="seat-position" data-side={pos.side} className="tabular-nums" style={{ ...mono, color: pos.side === "long" ? "var(--long)" : "var(--short)" }}>{pos.side} {usd(pos.notional)}</dd></div>}
+        {pos && <div className="col-span-2"><dt className="text-[10px] uppercase tracking-wide text-[var(--text-dim)]">Position</dt><dd data-testid="seat-position" data-side={pos.side} className="tabular-nums" style={{ ...mono, color: pos.side === "long" ? "var(--long)" : "var(--short)" }}>{pos.side} {usd(posNow)}</dd></div>}
       </dl>
       <div className="mt-3 flex gap-2">
         <input data-testid="seat-amount" className={inputCls} inputMode="decimal" aria-label="Amount in USDC" placeholder="USDC" value={text} readOnly={box.locked} onChange={(e) => box.type(e.target.value)} />

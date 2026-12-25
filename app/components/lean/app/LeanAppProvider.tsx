@@ -5,7 +5,7 @@
  * them across client navigation, plus one shared account and one shared markets instance (useLeanAccount / useLeanMarkets) so the action guards
  * span every panel.
  */
-import { createContext, useContext, useMemo, useSyncExternalStore, type FC, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FC, type ReactNode } from "react";
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useLeanAdapter, useLeanData, useLeanActions, type LeanData, type LeanActions } from "@/hooks/lean/useLeanEngine";
@@ -18,9 +18,11 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { AddonCapabilities } from "@/lib/engine/addons/deployment";
 import { setVisitorReads } from "@/lib/engine/snapshot";
 import { invalidateReads } from "@/lib/engine/poll";
-import { justLaunched, missingLaunched, onLaunched } from "@/lib/engine/addons/launcher/just-launched";
+import { startLook } from "@/lib/engine/first-look";
+import { justLaunched, missingLaunched, notReady, onLaunched } from "@/lib/engine/addons/launcher/just-launched";
 import { closedMarketsOf, sameRead, type MarketItem } from "@/lib/engine/addons/views/read";
 import { liveSeats, onLive, withLiveSeats } from "@/lib/engine/addons/seat/live";
+import { LiveServers } from "@/hooks/lean/addons/useLivePrice";
 import { useSeatEntries } from "@/hooks/lean/addons/useSeatEntries";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 
@@ -34,7 +36,7 @@ export interface LeanApp {
 }
 
 type LeanAccount = LeanData & { actions: LeanActions; wallet: PublicKey | null; quoteDecimals: number };
-type LeanMarkets = MarketLimitsData & { loaded: boolean; addonsError: string | null };
+type LeanMarkets = MarketLimitsData & { /** what the page file says, until `items` are there: to look at, and without the wallet's own part (first-look.ts) */ early?: MarketItem[] | undefined; loaded: boolean; addonsError: string | null };
 
 const Ctx = createContext<LeanApp | null>(null);
 const AccountCtx = createContext<LeanAccount | null>(null);
@@ -54,6 +56,7 @@ export function withStaleMarkets(items: MarketItem[] | undefined): MarketItem[] 
   return sameRead(items, [...marked.filter((it) => !isMarketStale(it)), ...marked.filter((it) => isMarketStale(it))]);
 }
 
+if (typeof window !== "undefined" && process.env.NODE_ENV !== "test") void startLook();
 const NONE: readonly MarketItem[] = [];
 export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const { adapter, info, error, connection } = useLeanAdapter();
@@ -73,14 +76,22 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
     const add = read ? missingLaunched(read, mine, wallet, closedMarketsOf(read).map((c) => c.market)) : [];
     return read && add.length ? sameRead(read, [...add, ...read]) : read;
   }, [m.items, mine, wallet]);
+  // the creator of a new market waits on this page: the list is read every 30 s and its scan every 60 s, so until the market is there and can be traded it is asked for again every 5 s
+  const soon = !!m.items && notReady(m.items, mine, wallet), again = useRef(m.refresh); again.current = m.refresh;
+  useEffect(() => { if (!soon) return; const t = setInterval(() => { if (!document.hidden) void again.current(); }, 5_000); return () => clearInterval(t); }, [soon]);
   const live = useSyncExternalStore(onLive, liveSeats, liveSeats), items = useMemo(() => withLiveSeats(listed, wallet, live), [listed, wallet, live]);
   useSeatEntries(addons.ctx?.conn, addons.ctx?.dep.risk?.program, items);
   useSlotSeconds(addons.ctx?.conn);
-  const markets: LeanMarkets = { ...m, items, loaded: addons.loaded, addonsError: addons.error };
+  // with a wallet the live list takes a few round trips; the markets themselves are in the page's file already
+  const [look, setLook] = useState<MarketItem[] | null>(null), done = !!m.items;
+  useEffect(() => { let on = true; void startLook().then((l) => { if (on) setLook(l); }); return () => { on = false; }; }, []);
+  useEffect(() => { if (done) setLook(null); }, [done]);
+  const early = useMemo(() => (done || !look ? undefined : withLiveSeats(withStaleMarkets(look), wallet, live)), [done, look, wallet, live]);
+  const markets: LeanMarkets = { ...m, items, early, loaded: addons.loaded, addonsError: addons.error };
   return (
     <Ctx.Provider value={value}>
       <AccountCtx.Provider value={account}>
-        <MarketsCtx.Provider value={markets}>{children}</MarketsCtx.Provider>
+        <LiveServers.Provider value={addons.ctx?.dep.orderServers ?? null}><MarketsCtx.Provider value={markets}>{children}</MarketsCtx.Provider></LiveServers.Provider>
       </AccountCtx.Provider>
     </Ctx.Provider>
   );

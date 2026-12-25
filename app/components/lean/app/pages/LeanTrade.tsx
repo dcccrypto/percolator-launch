@@ -24,6 +24,7 @@ import { MintChip } from "../../addons/TokenPicker";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { BufferAdd } from "../../addons/BufferPanel";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
+import { useLivePrices } from "@/hooks/lean/addons/useLivePrice";
 import { SeatMoney, SeatTicket } from "../../addons/SeatTicket";
 import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
@@ -213,7 +214,7 @@ const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
 const TABS = [["positions", "Positions"], ["trades", "Trades"], ["mine", "Your trades"], ["liquidations", "Liquidations"], ["info", "Market info"]] as const;
 type Tab = (typeof TABS)[number][0];
 /** the panel under the chart. Every tab stays mounted (hidden) so switching is instant and nothing refetches */
-const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<typeof useMarketNames>; wallet: string | null }> = ({ it, d, m, names, wallet }) => {
+const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<typeof useMarketNames>; wallet: string | null; /** the position at the price now */ size?: bigint }> = ({ it, d, m, names, wallet, size }) => {
   const key = it.address.toBase58();
   const settingUp = !!it.trading && it.trading.stage !== "ready";
   const [tab, setTab] = useState<Tab>(settingUp ? "info" : "positions");
@@ -245,7 +246,7 @@ const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<type
           </button>
         ))}
         </div>
-        {it.position && <span data-testid="lean-my-position" className="ml-auto shrink-0 px-4 text-[11px] tabular-nums max-sm:sr-only" style={{ ...mono, color: it.position.side === "long" ? "var(--long)" : "var(--short)" }}>{it.position.side} {usd(it.position.notional)}</span>}
+        {it.position && <span data-testid="lean-my-position" className="ml-auto shrink-0 px-4 text-[11px] tabular-nums max-sm:sr-only" style={{ ...mono, color: it.position.side === "long" ? "var(--long)" : "var(--short)" }}>{it.position.side} {usd(size ?? it.position.notional)}</span>}
         {!it.position && <span data-testid="lean-my-position" className="sr-only">–</span>}
       </div>
       {tabs.map(([k]) => (
@@ -294,7 +295,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const params = useParams<{ slab?: string }>();
   const market = marketProp ?? (params?.slab ? decodeURIComponent(params.slab) : undefined);
   const app = useLeanApp();
-  const m = useOrderedMarkets();
+  const m = useOrderedMarkets(true);
   const names = useMarketNames();
   const w = useWalletCompat();
   const valid = useMemo(() => { try { return market ? new PublicKey(market).toBase58() : null; } catch { return undefined; } }, [market]);
@@ -305,19 +306,20 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const want = valid ?? opened ?? typedFor; // typedFor: a size was typed, the page was left and opened again
   const it = useMemo(() => {
     if (!m.items) return undefined;
-    if (want) return m.items.find((x) => x.address.toBase58() === want) ?? null;
-    return m.ordered.find(tradesNow) ?? m.ordered.find((x) => marketGroup(x) === "live") ?? m.ordered[0] ?? null;
-  }, [m.items, m.ordered, want]);
+    if (want) return m.items.find((x) => x.address.toBase58() === want) ?? (m.isEarly ? undefined : null); // a market of one's own that is not open yet is not in the page's file
+    return m.ordered.find(tradesNow) ?? m.ordered.find((x) => marketGroup(x) === "live") ?? m.ordered[0] ?? (m.isEarly ? undefined : null);
+  }, [m.items, m.ordered, m.isEarly, want]);
   const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
   const [side, setSide] = useChoice<"long" | "short">("order", seen ?? "", "long"), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
   const acct = useLeanAccount(), seat = useSeat(app.addons.ctx, it ?? null, () => Promise.all([m.refresh(), acct.refresh()]));
-  const entry = usePositions().rows?.find((r) => r.key === it?.address.toBase58())?.entry ?? null;
+  const row = usePositions().rows?.find((r) => r.key === it?.address.toBase58()), entry = row?.entry ?? null;
   const looking = useLookFor(want && it === null ? want : null, m.refresh);
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
   const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want));
   const name = it ? m.nameOf(it) : want ? shortKey(want) : "Trade";
-  useEffect(() => { if (it) document.title = `${m.nameOf(it)} ${price(it.markPrice)} | Percolator`; }, [it, m]);
+  const liveOf = useLivePrices(it ? [it] : []), now = it ? liveOf(it) : undefined, title = it && now ? `${name} ${price(now.px)} | Percolator` : null;
+  useEffect(() => { if (title) document.title = title; }, [title]);
 
 
   return (
@@ -349,10 +351,10 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                 {/* the order ticket follows the chart on a phone; from lg it is the right-hand column over both rows */}
                 <div id="order" data-testid="lean-trade-side" className="flex min-w-0 scroll-mt-28 flex-col gap-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:gap-3">
                   {it.bySeat
-                    ? <><SeatTicket key={it.address.toBase58()} it={it} d={seat} buys={buys} setBuys={setBuys} /><SeatMoney d={seat} /></>
+                    ? <><SeatTicket key={it.address.toBase58()} it={it} d={seat} buys={buys} setBuys={setBuys} /><SeatMoney d={seat} live={now} /></>
                     : <><Ticket it={it} m={m} buys={buys} setBuys={setBuys} />{w.publicKey && <AccountPanel compact />}</>}
                 </div>
-                <div className="min-w-0 lg:col-start-1 lg:row-start-2"><Dock it={it} d={seat} m={m} names={names} wallet={w.publicKey?.toBase58() ?? null} /></div>
+                <div className="min-w-0 lg:col-start-1 lg:row-start-2"><Dock it={it} size={row?.notional} d={seat} m={m} names={names} wallet={w.publicKey?.toBase58() ?? null} /></div>
               </div>
               <div className="px-4 lg:px-6"><BetaFootnote /></div>
               <OrderBar onPick={setBuys} market={it.address.toBase58()} />

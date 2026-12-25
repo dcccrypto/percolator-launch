@@ -896,7 +896,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
-          title: "Mark",
+          title: isLean ? "Price" : "Mark", // on a Lean market this line is the live price
         });
       }
       // Liq / Entry lines are NOT created here: they move with the on-chain
@@ -1332,7 +1332,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
               <span
                 className="text-[9px] font-medium uppercase tracking-[0.08em] px-1.5 py-0.5 rounded-sm"
                 style={{ background: "color-mix(in srgb, var(--accent) 10%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 30%, transparent)" }}
-                title={isLean ? `${lean.symbol ? `${lean.symbol}/USD index from public exchanges` : `Trades of ${lean.token?.symbol} in its largest pool (GeckoTerminal)`}. The Mark line is this market's own price.` : poolAddress ? `GeckoTerminal pool: ${poolAddress}` : "Source: GeckoTerminal"}
+                title={isLean ? `${lean.symbol ? `${lean.symbol}/USD index from public exchanges` : `Trades of ${lean.token?.symbol} in its largest pool (GeckoTerminal)`}. The Price line is this market's own price.` : poolAddress ? `GeckoTerminal pool: ${poolAddress}` : "Source: GeckoTerminal"}
               >
                 {lean?.symbol ? "Index" : "DEX"}
               </span>

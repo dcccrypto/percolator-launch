@@ -139,12 +139,7 @@ export function recSigned(rec: { isLong: boolean; mag: bigint }, m: { oiLong: bi
 export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey, takerPortfolio?: PublicKey | null): Promise<{ input: LimitsInput; marketAddress: PublicKey }> {
   const cfgInfo = await ctx.conn.getAccountInfo(cfgAddress, "confirmed"), rawCfg = parseOwnedRiskCfg(ctx, cfgInfo), cfgBytes = cfgInfo!.data;
   const [mi, pi, slot] = await Promise.all([ctx.conn.getAccountInfo(rawCfg.market, "confirmed"), ctx.conn.getAccountInfo(rawCfg.lpPortfolio, "confirmed"), ctx.conn.getSlot("confirmed")]);
-  const m = parseMarket(bytes(mi, "market")), lp = parsePortfolio(bytes(pi, "LP portfolio"));
-  RC.assertCfgBound(rawCfg, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: rawCfg.market, marketId: m.marketId });
-  // the record totals are raw basis on chain: in contracts at each side's live ratio from here on
-  const cfg: RiskCfg = { ...rawCfg, rcLong: RC.effCeil(rawCfg.rcLong, m.oiLong, m.rawBasisLong), rcShort: RC.effCeil(rawCfg.rcShort, m.oiShort, m.rawBasisShort) };
-  let lpLock: LimitsInput["lpLock"] = null;
-  try { const l = RC.lpModel(m, rawCfg, lp, cfg.market); lpLock = { ok: l.ok, wUnits: l.W, eq: l.eq, req: l.req }; } catch { lpLock = null; }
+  const m = parseMarket(bytes(mi, "market"));
   // the wallet's own position on this market and its record (what it opened through this market's liquidity)
   let taker: LimitsInput["taker"];
   if (takerPortfolio) {
@@ -152,17 +147,31 @@ export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey,
     const [pi2, ri] = await Promise.all([ctx.conn.getAccountInfo(takerPortfolio, "confirmed"), ctx.conn.getAccountInfo(recKey, "confirmed")]);
     let rs = 0n;
     if (ri && ri.data.length === RC.REC_SIZE) { try { rs = recSigned(RC.parseTakerRec(Buffer.from(ri.data)), m); } catch { /* not a record */ } }
-    taker = { signed: signedOf(pi2 ? parsePortfolio(Buffer.from(pi2.data)) : null, m, cfg.market), recSigned: rs };
+    taker = { signed: signedOf(pi2 ? parsePortfolio(Buffer.from(pi2.data)) : null, m, rawCfg.market), recSigned: rs };
   }
+  return { marketAddress: rawCfg.market, input: limitsFrom(ctx, { cfg: rawCfg, cfgBytes, market: m, lp: parsePortfolio(bytes(pi, "LP portfolio")), slot: BigInt(slot), taker }) };
+}
+
+/** the same from accounts that were read already */
+export function limitsFrom(ctx: AddonsContext, a: { cfg: RiskCfg; cfgBytes: Uint8Array; market: Market; lp: Portfolio; slot: bigint; taker?: LimitsInput["taker"] }): LimitsInput {
+  const { cfg: rawCfg, cfgBytes, market: m, lp, slot, taker } = a;
+  RC.assertCfgBound(rawCfg, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: rawCfg.market, marketId: m.marketId });
+  // the record totals are raw basis on chain: in contracts at each side's live ratio from here on
+  const cfg: RiskCfg = { ...rawCfg, rcLong: RC.effCeil(rawCfg.rcLong, m.oiLong, m.rawBasisLong), rcShort: RC.effCeil(rawCfg.rcShort, m.oiShort, m.rawBasisShort) };
+  let lpLock: LimitsInput["lpLock"] = null;
+  try { const l = RC.lpModel(m, rawCfg, lp, cfg.market); lpLock = { ok: l.ok, wUnits: l.W, eq: l.eq, req: l.req }; } catch { lpLock = null; }
   const lpEquity = lp.capital + lp.totalLockedMm, lpSigned = signedOf(lp, m, cfg.market);
-  const book = rawCfg.version === companions.riskController.RC_CFG_ORDERS && RC.isUserMarket(m) ? companions.poolOrders.lossBook(cfgBytes, { maxMoveBps: m.maxMoveBps, mark: m.markPrice, slot: BigInt(slot), equity: lpEquity, position: lpSigned }) : null;
+  const book = rawCfg.version === companions.riskController.RC_CFG_ORDERS && RC.isUserMarket(m) ? companions.poolOrders.lossBook(cfgBytes, { maxMoveBps: m.maxMoveBps, mark: m.markPrice, slot, equity: lpEquity, position: lpSigned }) : null;
   return {
-    marketAddress: cfg.market,
-    input: {
-      cfg, nowSlot: BigInt(slot), lpEquity, lpSigned, taker, lpLock, ...(book ? { book: { loss: book.loss, closeWinners: book.closeWinners } } : {}),
-      market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort },
-    },
+    cfg, nowSlot: slot, lpEquity, lpSigned, taker, lpLock, ...(book ? { book: { loss: book.loss, closeWinners: book.closeWinners } } : {}),
+    market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort },
   };
+}
+/** the pool behind an open seat page, all of one slot; null when an account is missing or not this pool's */
+export function limitsOfSeat(ctx: AddonsContext, r: { cfg: { owner: PublicKey; data: Uint8Array } | null; lp: { data: Uint8Array } | null; market: Market; slot: bigint; held: bigint }): LimitsInput | null {
+  if (!r.cfg || !r.lp) return null;
+  // the program counts a seat's position as its record: it can only be opened through the pool
+  try { return limitsFrom(ctx, { cfg: parseOwnedRiskCfg(ctx, r.cfg as Parameters<typeof parseOwnedRiskCfg>[1]), cfgBytes: r.cfg.data, market: r.market, lp: parsePortfolio(Buffer.from(r.lp.data)), slot: r.slot, taker: { signed: r.held, recSigned: r.held } }); } catch { return null; }
 }
 
 /** RC op 2, permissionless: ratchet the leverage ceiling towards the live target */

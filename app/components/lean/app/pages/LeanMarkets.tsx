@@ -24,7 +24,7 @@ const NONE: ReturnType<typeof justLaunched> = [];
 
 export default function LeanMarkets() {
   const app = useLeanApp();
-  const m = useOrderedMarkets();
+  const m = useOrderedMarkets(true);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<PageGroup | "all">("live");
   const counts = useMemo(() => {

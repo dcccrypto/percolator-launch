@@ -45,20 +45,24 @@ export async function readSeat(ctx: AddonsContext, p: Pool, wallet: PublicKey): 
 /** a seat keeps its portfolio for life, so from the second time on one request reads everything, all of one slot */
 const portfolios = new Map<string, PublicKey>();
 /** `from`: an answer from before this slot is an error (the app's RPC proxy repeats an answer for a second) */
-export async function readSeatView(ctx: AddonsContext, p: Pool, wallet: PublicKey, from?: bigint): Promise<SeatView | null> {
+export async function readSeatView(ctx: AddonsContext, p: Pool, wallet: PublicKey, from?: bigint, /** hears the pool of the same answer, also when the wallet has no seat yet */ onPool?: (r: PoolRead) => void): Promise<SeatView | null> {
   const at = Date.now(), [address] = deriveSeat(p.program, p.cfg, wallet), id = address.toBase58(), core = ctx.lean.deployment.programs.percolator;
-  const ask = (pf: PublicKey | undefined) => ctx.conn.getMultipleAccountsInfoAndContext([address, p.market, ...(pf ? [pf] : [])], from ? { commitment: "confirmed", minContextSlot: Number(from) } : "confirmed");
+  const ask = (pf: PublicKey | undefined) => ctx.conn.getMultipleAccountsInfoAndContext([address, p.market, p.cfg, p.lpPortfolio, ...(pf ? [pf] : [])], from ? { commitment: "confirmed", minContextSlot: Number(from) } : "confirmed");
   let known = portfolios.get(id), r = await ask(known);
   let seat = seatIn(p, wallet, address, r.value[0]);
-  if (!seat) return null;
+  const tell = (market: Market, held: bigint) => onPool?.({ cfg: r.value[2] ?? null, lp: r.value[3] ?? null, market, slot: BigInt(r.context.slot), held });
+  if (!seat) { const m = r.value[1]; if (m?.owner.equals(core)) tell(parseMarket(Buffer.from(m.data)), 0n); return null; }
   if (!known?.equals(seat.portfolio)) { known = seat.portfolio; r = await ask(known); seat = seatIn(p, wallet, address, r.value[0]) ?? seat; }
-  const [, mi, pi] = r.value;
+  const [, mi, , , pi] = r.value;
   if (!mi || !pi || !mi.owner.equals(core) || !pi.owner.equals(core) || !seat.portfolio.equals(known)) throw new Error(UNREAD);
   const portfolio = parsePortfolio(Buffer.from(pi.data)), market = parseMarket(Buffer.from(mi.data)), slot = BigInt(r.context.slot);
   if (!portfolio.owner.equals(address)) throw new Error(UNREAD);
   portfolios.set(id, known);
-  return { address, seat, at, slot, core: { portfolio, key: p.market, market, slot }, account: ctx.lean.accountOf(known, portfolio, new Map([[p.market.toBase58(), market]]), slot) };
+  const account = ctx.lean.accountOf(known, portfolio, new Map([[p.market.toBase58(), market]]), slot), pos = account.positions[0];
+  tell(market, !pos ? 0n : pos.side === "long" ? pos.size : -pos.size);
+  return { address, seat, at, slot, core: { portfolio, key: p.market, market, slot }, account };
 }
+export interface PoolRead { cfg: { owner: PublicKey; data: Uint8Array } | null; lp: { owner: PublicKey; data: Uint8Array } | null; market: Market; slot: bigint; held: bigint }
 const UNREAD = "Your account in this market could not be read. Try again in a moment.";
 /** the wallet's seats in all of these pools, by risk config: two requests for up to 50 of them, however many markets there are */
 export async function readSeats(ctx: AddonsContext, pools: readonly { cfg: PublicKey; market: PublicKey }[], wallet: PublicKey): Promise<Map<string, SeatView>> {

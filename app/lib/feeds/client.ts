@@ -3,6 +3,7 @@
  * token. The server checks the token and creates the feed; everything here only asks and reads. Nothing signs.
  */
 import { readU64LE } from "@/lib/u64le";
+import { ownFeeds } from "@/lib/engine/poll";
 import { displaySymbol, FLAGS, MAX_MOVE_PER_MIN_BPS, type Flag, type Tier } from "./user-policy";
 
 export { displaySymbol, type Flag, type Tier };
@@ -62,6 +63,12 @@ let lastGood: FeedList | null = null;
 export const resetFeedCache = (): void => { listCache = null; lastGood = null; };
 const stored = (): FeedList | null => { try { return JSON.parse(window.localStorage.getItem(LIST_KEY) ?? "null") as FeedList | null; } catch { return null; } };
 
+/** the answer of GET /api/lean/feeds; null = not one */
+export function parseFeeds(j: Record<string, unknown> | null | undefined): FeedList | null {
+  if (typeof j?.program !== "string" || !Array.isArray(j.feeds)) return null;
+  const feeds = (j.feeds as FeedInfo[]).filter((x) => B58.test(x.feed) && B58.test(x.mint) && typeof x.displaySymbol === "string").map((x) => ({ ...x, flags: flagsOf(x.flags) }));
+  return { program: j.program, set: String(j.set), feeds, ...(Array.isArray(j.unread) && j.unread.length ? { unread: j.unread.map(String) } : {}) };
+}
 /**
  * Every feed of this deployment, or null when the list has never been readable. It NEVER throws: the market list must load without it. The last good answer is kept
  * (memory and localStorage), so a short outage does not make user markets (and the positions on them) disappear. That copy is marked `stale`.
@@ -73,9 +80,8 @@ export function listFeeds(f: Fetch = fetch, now: () => number = Date.now): Promi
       const r = await f("/api/lean/feeds", { signal: timeout(5_000) });
       const j = await body(r);
       if ((r.ok || r.status === 503) && j.off === true) return { program: "", set: "", feeds: [] }; // this deployment has no user feeds: a known answer, not a failed read
-      if (!r.ok || typeof j.program !== "string" || !Array.isArray(j.feeds)) throw failure(r.status, j);
-      const feeds = (j.feeds as FeedInfo[]).filter((x) => B58.test(x.feed) && B58.test(x.mint) && typeof x.displaySymbol === "string").map((x) => ({ ...x, flags: flagsOf(x.flags) }));
-      lastGood = { program: j.program, set: String(j.set), feeds, ...(Array.isArray(j.unread) && j.unread.length ? { unread: j.unread.map(String) } : {}) };
+      const list = r.ok ? parseFeeds(j) : null; if (!list) throw failure(r.status, j);
+      lastGood = list;
       try { window.localStorage.setItem(LIST_KEY, JSON.stringify(lastGood)); } catch { /* server side / private mode */ }
       return lastGood;
     } catch { const old = lastGood ?? stored(); return old && { ...old, stale: true }; }
@@ -83,6 +89,9 @@ export function listFeeds(f: Fetch = fetch, now: () => number = Date.now): Promi
   listCache = { at: now(), data };
   return data;
 }
+
+/** the list that goes with this connection's reads: the page file's own (engine/first-look.ts) and the one a file is built with, else the live one */
+export const feedsFor = (conn: object): Promise<FeedList | null> => { const l = ownFeeds(conn); return l === undefined ? listFeeds() : Promise.resolve(parseFeeds(l as Record<string, unknown> | null)); };
 
 /* ------------------------------------------------------------------ words */
 export const FLAG_WORDS: Record<Flag, string> = { copycat: "copycat", freezable: "can freeze", mintable: "can mint more", new: "new", unverified: "unverified" };

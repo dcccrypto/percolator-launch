@@ -89,6 +89,14 @@ export async function quickly<S extends { seat: { seq: bigint } }, R extends { u
   return now.seat.seq > was && a.same(a.known, now) ? a.go(now) : r;
 }
 
+/** the ends that mean "too late": the chain is past the order's last slot and its number is still free, so that order can never fill. Only then is it signed once more, with the same number: at most one of the two can fill */
+const TOO_LATE = new Set(["1046", "over", "late"]);
+export async function onceMore<S extends { seat: { seq: bigint } }>(end: End, was: S, read: () => Promise<S>, same: (was: S, now: S) => boolean): Promise<S | null> {
+  if (end.kind !== "refused" || !TOO_LATE.has(end.why)) return null;
+  const now = await read().catch(() => null);
+  return now && now.seat.seq === was.seat.seq && same(was, now) ? now : null;
+}
+
 export const closeAll = (long: boolean, worst: bigint): Wish => ({ buys: !long, qty: ALL, worst, reduceOnly: true });
 /** a part of a position; never nothing. All of it goes without a number, so that what a fill in between left over is closed too */
 export const closeShare = (p: { side: "long" | "short"; size: bigint }, share: 25 | 50 | 100, worst: bigint): Wish => {

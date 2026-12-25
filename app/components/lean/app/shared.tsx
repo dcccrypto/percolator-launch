@@ -25,6 +25,7 @@ import type { LegHealth } from "@/lib/engine/leg-health-types";
 import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, LIQ_PRICE_HEADER, LIQ_PRICE_HINT, POSITION_HEALTH_HEADER, POSITION_HEALTH_HINT, healthFigures, hiddenRiskText, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
 import { describeEntryPrice } from "@/lib/entry-price-display";
 import { sinceEntry } from "@/lib/engine/entry";
+import { liqAway, sinceRead, useLivePrices, type Live } from "@/hooks/lean/addons/useLivePrice";
 import { seatEntry } from "@/lib/engine/addons/seat/entry";
 import { useEntryPrices } from "@/hooks/lean/useEntryPrices";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
@@ -82,8 +83,9 @@ export const openInterestNotional = (it: MarketItem): bigint | null =>
  * The market list in the order a trader wants it: tradable, setting up, ended; in each the most active first (traded in 24 h plus what is open now). Test markets of a deployment with
  * token markets are left out (lib/engine/offer.ts); `items` still has them, so a direct link works. Without token markets the deployment's own come first.
  */
-export function useOrderedMarkets() {
-  const m = useLeanMarkets(), app = useLeanApp(), { wallet } = useLeanAccount(), { volumeOf } = useIndexStats(), tokenMarkets = !!app.addons.caps?.tokenMarkets;
+/** `early`: also what the page's file says while the live list is on its way (`isEarly`): for pages that show markets, not for those that say what a wallet has */
+export function useOrderedMarkets(early = false) {
+  const read = useLeanMarkets(), isEarly = early && !read.items && !!read.early, m = isEarly ? { ...read, items: read.early } : read, app = useLeanApp(), { wallet } = useLeanAccount(), { volumeOf } = useIndexStats(), tokenMarkets = !!app.addons.caps?.tokenMarkets;
   const ordered = useMemo(() => {
     const items = (m.items ?? []).filter((it) => isOffered(it, { tokenMarkets, own: !!wallet && (!!it.creator?.equals(wallet) || !!it.lpAuth?.equals(wallet)) }));
     const rank = { live: 0, pending: 1, ended: 2 } as const;
@@ -96,7 +98,7 @@ export function useOrderedMarkets() {
       return active.get(b)! - active.get(a)!;
     });
   }, [m.items, tokenMarkets, wallet, volumeOf]);
-  return { ...m, ordered, nameOf: (it: MarketItem) => marketName(it, m.items) };
+  return { ...m, isEarly, ordered, nameOf: (it: MarketItem) => marketName(it, m.items) };
 }
 
 /** marks the markets of the deployment itself; anybody can launch another one on the same asset */
@@ -199,40 +201,43 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
 
 /* ------------------------------------------------------------------ positions */
 
-export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null; /** average fill price, when the fills add up to the position */ entry: bigint | null; /** profit since entry at the mark */ since: { pnl: bigint; bps: bigint } | null }
+export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null; /** average fill price, when the fills add up to the position */ entry: bigint | null; /** what it is valued at on the page: the live price, or the mark without one. To look at, never an order's input */ live: Live | null; /** profit since entry at that price */ since: { pnl: bigint; bps: bigint } | null }
 
 /** the wallet's open positions: each market item that has one (with PnL from the trading account's leg when it is found) */
 export function usePositions(): { rows: PositionRow[] | undefined; markets: ReturnType<typeof useOrderedMarkets>; account: ReturnType<typeof useLeanAccount> } {
   const markets = useOrderedMarkets();
   const account = useLeanAccount();
   const entryPrice = useEntryPrices(useLeanApp().connection, account.wallet?.toBase58() ?? null, account.account);
+  const liveOf = useLivePrices(useMemo(() => (markets.items ?? []).filter((it) => !!it.position), [markets.items]));
   const rows = useMemo(() => {
     if (!markets.items || account.account === undefined) return undefined;
     const legs = account.account?.positions ?? [];
     const used = new Set<EnginePosition>();
     const out: PositionRow[] = [];
-    const entryOf = (l: EnginePosition | null, mark: bigint | null, it?: MarketItem): Pick<PositionRow, "entry" | "since"> => {
+    const entryOf = (l: EnginePosition | null, live: Live | null, it?: MarketItem): Pick<PositionRow, "entry" | "since" | "live"> => {
       const held = !l ? 0n : l.side === "long" ? l.size : -l.size, entry = it?.seat ? seatEntry(it.seat) : l?.marketAddress ? entryPrice(l.marketAddress) : null;
-      return { entry, since: entry !== null && mark !== null ? sinceEntry(held, entry, mark) : null };
+      return { entry, live, since: entry !== null && live !== null ? sinceEntry(held, entry, live.px) : null };
     };
     for (const it of markets.items) {
       if (!it.position) continue;
       const leg = it.bySeat ? it.seat?.account.positions[0] ?? null : legs.find((l) => l.marketId === foreignMarketLabel(it.address) || l.marketId === it.label) ?? null;
       if (leg) used.add(leg);
-      out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null, ...entryOf(leg, it.markPrice, it) });
+      const live = liveOf(it), legNow = leg ? leg.notional + (leg.side === "long" ? 1n : -1n) * sinceRead(leg, live) : it.position.notional;
+      out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: legNow, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null, ...entryOf(leg, live, it) });
     }
     // the account shows a position the market list does not (its read of this wallet failed or is older): the market is still known, so it can be closed there
     for (const l of legs) if (!used.has(l)) {
       const item = markets.items.find((x) => x.address.toBase58() === l.marketAddress) ?? null;
-      out.push({ key: item ? l.marketAddress! : l.marketId, item, name: item ? markets.nameOf(item) : l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null, ...entryOf(l, item?.markPrice ?? null) });
+      out.push({ key: item ? l.marketAddress! : l.marketId, item, name: item ? markets.nameOf(item) : l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null, ...entryOf(l, item ? liveOf(item) : null) });
     }
     return out;
-  }, [markets.items, account.account, markets, entryPrice]);
+  }, [markets.items, account.account, markets, entryPrice, liveOf]);
   return { rows, markets, account };
 }
 
 const ENTRY_HINT = "Average price of your fills, from the trade history. A dash while a fill may be missing there.";
-const PNL_HINT = "At the mark price against your entry. Fees and funding are not included.";
+const PNL_HINT = "At the price in the Price column against your entry. Fees and funding are not included.";
+const PRICE_HINT = "The live price, and under it the price on chain: liquidations are decided on that one.";
 const UNSETTLED_HINT = "Not yet moved into your collateral. Your entry price is not known yet, so this is not the whole result.";
 /** under a cent is zero: no "-$0.00" and no colour for it */
 const cents = (v: bigint): bigint => (v > -10_000n && v < 10_000n ? 0n : v);
@@ -279,10 +284,10 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
         <HiddenRiskNotice rows={shown} account={account.account} />
         <div className="overflow-x-auto">
           <table role="table" className="w-full sm:min-w-[760px] max-sm:block">
-            <thead className="max-sm:hidden"><tr><th className={thCls}>Market</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`} title={ENTRY_HINT}>Entry</th><th className={`${thCls} text-right`}>Mark</th><th className={`${thCls} text-right`} title={PNL_HINT}>PnL</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={thCls}><span className="sr-only">Close</span></th></tr></thead>
+            <thead className="max-sm:hidden"><tr><th className={thCls}>Market</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`} title={ENTRY_HINT}>Entry</th><th className={`${thCls} text-right`} title={PRICE_HINT}>Price</th><th className={`${thCls} text-right`} title={PNL_HINT}>PnL</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={thCls}><span className="sr-only">Close</span></th></tr></thead>
             <tbody role="rowgroup" className="max-sm:block">
               {shown.map((r) => {
-                const h = r.health, cell = h ? liqPriceCell(h) : null;
+                const h = r.health, on = r.live?.state === "live", cell = h ? liqPriceCell(h, on ? { px: r.live!.px, away: h.liqPrice === null ? null : liqAway(h.side, h.liqPrice, r.live!.px) } : undefined) : null;
                 const entryDisplay = describeEntryPrice({ entryE6: r.entry, source: r.entry === null ? "unknown" : "server", formatPrice: price, unknownText: "–" });
                 return (
                 <tr key={r.key} role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)] max-sm:grid max-sm:grid-cols-3 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-4 max-sm:py-3">
@@ -293,7 +298,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
                   </td>
                   <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : qty(r.size)}<div className="text-[11px] text-[var(--text-dim)]">{usd(r.notional)}</div></td>
                   <td role="cell" data-label="Entry" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-entry" title={ENTRY_HINT}>{entryDisplay.text}{entryDisplay.known && <div className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">from trades</div>}</td>
-                  <td role="cell" data-label="Mark" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-mark">{r.item ? price(r.item.markPrice) : "–"}</td>
+                  <td role="cell" data-label="Price" className={`${tdCls} text-right ${mobCell}`} style={mono} title={PRICE_HINT}><div data-testid="lean-position-mark" data-live={r.live?.state}>{r.item ? price(r.live?.px ?? r.item.markPrice) : "–"}</div>{r.item && on ? <div data-testid="lean-position-chain" className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">{price(r.item.markPrice)} on chain</div> : r.live?.state === "stopped" ? <div data-testid="lean-position-stopped" className="text-[11px] text-[var(--warning)]">live price stopped, on chain</div> : null}</td>
                   <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell}`} title={r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
                   <td role="cell" data-label={LIQ_PRICE_HEADER} className={`${tdCls} text-right ${mobCell}`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
                     {cell ? (<><div style={mono}>{cell.main}</div>{cell.sub && <div className="text-[11px] text-[var(--text-dim)]">{cell.sub}</div>}</>) : "–"}

@@ -6,11 +6,11 @@
 import { PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import bs58 from "bs58";
 import { parseMarket, companions } from "@percolator/lean";
-import { listFeeds, userLabel, type FeedInfo, type FeedList } from "@/lib/feeds/client";
+import { feedsFor, userLabel, type FeedInfo, type FeedList } from "@/lib/feeds/client";
 import type { AddonsContext } from "../context";
 import { companionClient } from "../client";
 import { cycleConnection } from "../views/batch";
-import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
+import { readsOf, sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 
 const { launcher: L, feedRelay: F, riskController: RC } = companions;
 export const RECORD_MAGIC = bs58.encode(Buffer.from([0x50, 0x4c, 0x4d, 0x52])); // u32 LE 0x524d4c50 at offset 0
@@ -62,7 +62,7 @@ export async function userMarketsOf<T extends { rec: Rec }>(ctx: AddonsContext, 
   const out = new Map<string, T & UserMarket>();
   const cands = records.filter((c) => mayBeUserMarket(c.rec));
   if (!cands.length) return out;
-  const list = await listFeeds();
+  const list = await feedsFor(ctx.conn);
   if (!list || !(list.feeds.length || list.unread?.length)) return out;
   const infos = await ctx.conn.getMultipleAccountsInfo(cands.flatMap((c) => [c.rec.adapterCfg, c.rec.market]), "confirmed");
   cands.forEach((c, i) => {
@@ -78,7 +78,7 @@ export const launcherUnchecked = (markets: LauncherMarketView[]): boolean => unc
 
 /** every MarketRecord of the launcher program: ONE scan a minute for the launcher list and the Market limits poll together (a send or a manual refresh forces a fresh one) */
 export function launcherRecordRows(conn: AddonsContext["conn"], program: PublicKey) {
-  return sharedRead(`gpa:launcher:${program.toBase58()}`, LEAN_SLOW_POLL_MS, () => conn.getProgramAccounts(program, { commitment: "confirmed", filters: [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }] }));
+  return sharedRead(`${readsOf(conn)}gpa:launcher:${program.toBase58()}`, LEAN_SLOW_POLL_MS, () => conn.getProgramAccounts(program, { commitment: "confirmed", filters: [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }] }));
 }
 
 type Rows = Awaited<ReturnType<typeof launcherRecordRows>>;
@@ -162,7 +162,7 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
   }
   out.sort((a, b) => (a.marketId < b.marketId ? -1 : a.marketId > b.marketId ? 1 : 0));
   if (cands.some((c) => mayBeUserMarket(c.rec) && !users.has(c.rec.market.toBase58()))) {
-    const list = await listFeeds();
+    const list = await feedsFor(ctx.conn);
     if (!list || list.stale || unread) uncheckedLists.add(out);
   }
   return out;

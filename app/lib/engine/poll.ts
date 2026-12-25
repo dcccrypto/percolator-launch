@@ -19,7 +19,7 @@ export const LEAN_VISITOR_POLL_MS = 120_000;
 export const leanErrorRetry = (_err: unknown, _key: string, _cfg: unknown, revalidate: (o: { retryCount: number }) => unknown, o: { retryCount: number }): void => {
   const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
   if (hidden() || o.retryCount >= 5) return;
-  setTimeout(() => { if (!hidden()) void revalidate({ retryCount: o.retryCount + 1 }); }, Math.min(60_000, 5_000 * 2 ** o.retryCount));
+  setTimeout(() => { if (!hidden()) void revalidate({ retryCount: o.retryCount + 1 }); }, Math.min(60_000, 1_500 * 2 ** o.retryCount));
 };
 const base = { revalidateOnFocus: true, focusThrottleInterval: 5_000, refreshWhenHidden: false, onErrorRetry: leanErrorRetry } as const;
 /** a read made once per mount (feeds, launch environment): no timer, same retry rule */
@@ -43,6 +43,12 @@ interface Entry<T> { at: number; epoch: number; p: Promise<T> }
  * Run `fn` once for `key` while a result younger than `ttlMs` exists (or is in flight); a rejected read is dropped at once.
  * `keep(value)` false = answer this caller only (e.g. an empty scan: it may be the record a flow is waiting for).
  */
+/** a connection whose reads are not for the rest of the page (the page file's, first-look.ts): its shared scans get keys of their own */
+const own = Symbol.for("percolator.ownReads");
+/** `feeds`: the list of price feeds that goes with those reads */
+export const ownReads = <T extends object>(conn: T, feeds: unknown = null): T => { Object.defineProperty(conn, own, { value: { feeds }, enumerable: true }); return conn; };
+export const ownFeeds = (conn: object): unknown => ((conn as Record<symbol, { feeds: unknown } | undefined>)[own])?.feeds;
+export const readsOf = (conn: object): string => ((conn as Record<symbol, unknown>)[own] ? "own:" : "");
 const shared = new Map<string, Entry<unknown>>();
 export function sharedRead<T>(key: string, ttlMs: number, fn: () => Promise<T>, keep: (v: T) => boolean = () => true): Promise<T> {
   const hit = shared.get(key) as Entry<T> | undefined;

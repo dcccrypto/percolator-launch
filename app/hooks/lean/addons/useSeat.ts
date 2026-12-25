@@ -13,15 +13,16 @@ import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { browserKeys, type KeyStore, type TradeKey } from "@/lib/engine/addons/seat/keys";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
-import { keyWorks, readPool, readSeatView, type SeatView } from "@/lib/engine/addons/seat/read";
+import { keyWorks, poolOf, readPool, readSeatView, type PoolRead, type SeatView } from "@/lib/engine/addons/seat/read";
 import { afterFill } from "@/lib/engine/addons/seat/after-fill";
-import { dropAhead, liveSeat, liveSeats, newer, quickSeat, onLive, seatKey, tellAll, tellSeat } from "@/lib/engine/addons/seat/live";
+import { dropAhead, liveSeat, liveSeats, newer, quickSeat, onLive, seatKey, tellAll, tellPool, tellSeat } from "@/lib/engine/addons/seat/live";
+import { limitsOfSeat } from "@/lib/engine/addons/views/rc";
 import { bookOf, heldOf, noteFill, put } from "@/lib/engine/addons/seat/entry";
 import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { closeFrom, laneFor, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
-import { closeShare, exitWorst, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
+import { onceMore, closeShare, exitWorst, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
-import { SERVERS_AWAY, filledText } from "@/lib/engine/addons/seat/words";
+import { awayText, filledText } from "@/lib/engine/addons/seat/words";
 
 let store: KeyStore | null = null;
 const keysOf = () => (store ??= browserKeys());
@@ -29,6 +30,8 @@ const idle: LaneState = { alive: 0, away: false, slot: null, prices: [], capUsd:
 
 export type SeatStatus = { tone: "busy" | "good" | "bad"; text: string; stage?: Stage["at"]; ms?: number; /** the transaction behind it */ tx?: string; /** the order's number was already used when it got there */ used?: true; /** the answer got lost: it may have happened */ unsure?: true };
 export interface SeatDesk {
+  /** the pool is not read yet: nothing can be signed */
+  loading?: boolean;
   /** undefined = loading; null = no seat yet */ view: SeatView | null | undefined;
   readError: string | null;
   lane: LaneState;
@@ -52,12 +55,15 @@ export interface SeatDesk {
   dropClose: () => Promise<boolean>;
 }
 
-export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & { asset?: string | null } | null, after: () => Promise<unknown>): SeatDesk {
+export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & Partial<Pick<MarketItem, "limitsInput" | "coreState">> & { asset?: string | null } | null, after: () => Promise<unknown>): SeatDesk {
   const wallet = useWalletCompat(), me = wallet.publicKey ?? null, cfg = it?.bySeat ? it.riskCfg : null, urls = ctx?.dep.orderServers;
   const at = useMemo(() => (ctx && cfg && me ? deriveSeat(ctx.dep.risk!.program, cfg, me)[0] : null), [ctx, cfg?.toBase58(), me?.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
   const at58 = at?.toBase58() ?? null;
-  const pool = useSWR(ctx && cfg ? ["seat-pool", cfg.toBase58()] : null, async () => (await readPool(ctx!, cfg!)).pool, { revalidateOnFocus: false, revalidateIfStale: false });
-  const read = useSWR(pool.data && at58 ? ["seat", at58] : null, () => readSeatView(ctx!, pool.data!, me!), { refreshInterval: 5_000, dedupingInterval: 500, ...(it?.seat !== undefined ? { fallbackData: it.seat } : {}) });
+  // a pool is a set of addresses that never change: the list has read them already
+  const known = useMemo(() => { try { return ctx && cfg && it?.limitsInput && it.coreState ? poolOf(ctx, cfg, it.limitsInput.cfg, it.coreState.marketId) : null; } catch { return null; } }, [ctx, cfg?.toBase58(), it?.coreState?.marketId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pool = useSWR(ctx && cfg ? ["seat-pool", cfg.toBase58()] : null, async () => (await readPool(ctx!, cfg!)).pool, { revalidateOnFocus: false, revalidateIfStale: false, ...(known ? { fallbackData: known } : {}) });
+  const hearPool = (r: PoolRead) => { if (ctx && cfg && me) tellPool(seatKey(cfg, me), limitsOfSeat(ctx, r)); };
+  const read = useSWR(pool.data && at58 ? ["seat", at58] : null, () => readSeatView(ctx!, pool.data!, me!, undefined, hearPool), { refreshInterval: 5_000, dedupingInterval: 500, ...(it?.seat !== undefined ? { fallbackData: it.seat } : {}) });
   // the newest that is known, wherever it came from: this read, the list, or a fill that was heard a moment ago
   const place = cfg && me ? seatKey(cfg, me) : null, now = liveSeat(place); useSyncExternalStore(onLive, liveSeats, liveSeats);
   const view = !at ? undefined : now && (!read.data || newer(now, read.data)) ? now : read.data;
@@ -86,7 +92,8 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   useEffect(() => { presser.current = me58; setStatus(null); setFar(null); return () => { presser.current = null; }; }, [me58, at58]);
 
   const act = useCallback(async (name: string, f: () => Promise<SeatStatus>, done?: Settle): Promise<boolean> => {
-    if (!ctx || !pool.data || !me || !at || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setStatus({ tone: "bad", text: "Connect a wallet first." }); done?.("failed"); return false; }
+    if (!me || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setStatus({ tone: "bad", text: "Connect a wallet first." }); done?.("failed"); return false; }
+    if (!ctx || !pool.data || !at) { setStatus({ tone: "bad", text: "This market is still loading. Press again in a moment." }); done?.("failed"); return false; }
     while (inflight.current) { if (!landed.current) { done?.("failed"); return false; } setBusy(name); await run.current; }
     let over = () => {}; run.current = new Promise<void>((r) => { over = r; });
     inflight.current = true; landed.current = false; setBusy(name); setStatus(null);
@@ -115,13 +122,13 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const freshSeat = async (from?: bigint): Promise<SeatView> => {
     for (let i = 0; i < 10; i++) {
       if (i) await new Promise((r) => setTimeout(r, 400));
-      const v = await readSeatView(ctx!, pool.data!, me!, from).catch(() => null), known = liveSeat(place);
+      const v = await readSeatView(ctx!, pool.data!, me!, from, hearPool).catch(() => null), known = liveSeat(place);
       if (v) return known && newer(known, v) ? known : v;
     }
     throw new Error("Your account here was made, but the network does not show it yet. Wait a moment and press again.");
   };
   /** `done` hears it when the fill does: the box is empty in the same frame in which the position shows */
-  const fill = async (v: SeatView, w: Wish, clock: OrderClock, done?: Settle, /** a read that was still on its way when the order went out */ later?: () => SeatView | null): Promise<SeatStatus> => {
+  const fill = async (v: SeatView, w: Wish, clock: OrderClock, done?: Settle, /** a read that was still on its way when the order went out */ later?: () => SeatView | null, /** this is the second try */ again = false): Promise<SeatStatus> => {
     clock.mark("read");
     const t = clock.from(), asset = it?.asset ?? ""; let ms: number | undefined, told: bigint | null = null; const before = bookOf(at58!);
     const good = (at: "filled" | "confirmed", f: Fill): SeatStatus => ({ tone: "good", stage: at, text: filledText(f, w.buys, asset), tx: f.sig, ...(ms !== undefined ? { ms } : {}) });
@@ -140,6 +147,10 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       setStatus(good(s.at, s.fill));
     });
     if (end.kind !== "filled" && told !== null && place) { put(at58!, before); dropAhead(place); }
+    if (!again && presser.current === me58) {
+      const now = await onceMore(end, v, freshSeat, (was, x) => heldOf(was) === heldOf(x));
+      if (now && presser.current === me58) { setStatus({ tone: "busy", stage: "held", text: "That was too slow and nothing filled. Sending it once more…" }); return fill(now, w, clock, done, undefined, true); }
+    }
     return end.kind === "filled" ? good("confirmed", end.fill) : { tone: "bad", text: end.text, ...(end.kind === "unsure" ? { unsure: true as const } : end.why === "number" ? { used: true as const } : {}) };
   };
   const quickFill = async (wish: (v: SeatView) => Wish | null, clock: OrderClock, done?: Settle): Promise<SeatStatus> => {
@@ -151,10 +162,10 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   };
 
   return {
-    view, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: state, mayTrade, knows: key !== undefined, myKey: key?.publicKey ?? null, busy, status,
+    view, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: state, mayTrade, knows: key !== undefined, loading: !pool.data, myKey: key?.publicKey ?? null, busy, status,
     enter: (amount, allow, done) => act("deposit", async () => { await pay(amount, allow); return { tone: "good", text: amount > 0n ? "Your money is in." : "This browser may trade now." }; }, done),
     trade: (w, first, done) => { let told = false; const cash: Settle = (o) => { if (!told) { told = true; first?.done?.(o); } }; const clock = new OrderClock(); return act(w.reduceOnly ? "close" : w.buys ? "buy" : "sell", async () => {
-      if (!lane || lane.state(cfg!).away) return { tone: "bad", text: SERVERS_AWAY };
+      if (!lane || lane.state(cfg!).away) return { tone: "bad", text: awayText(lane?.state(cfg!).unknown, !!view?.account.positions.length) };
       // the money and the order have their own answers: a deposit that landed stays in when the order after it is refused
       if (!first) return quickFill(() => w, clock, done);
       const v = await pay(first.amount, true).then((x) => { cash("landed"); return x; }, (e) => { cash(outcomeOf(e)); throw e; });
@@ -166,7 +177,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       if (from === null) { setStatus(null); setFar({ share }); return false; }
       setFar(null); const clock = new OrderClock();
       return act("close", async () => {
-      if (!lane || lane.state(cfg!).away) return { tone: "bad", text: SERVERS_AWAY };
+      if (!lane || lane.state(cfg!).away) return { tone: "bad", text: awayText(lane?.state(cfg!).unknown, !!view?.account.positions.length) };
       const wish = (v: SeatView) => { const p = v.account.positions[0]; return p ? closeShare(p, share, exitWorst(from, p.side === "short")) : null; };
       if (mayTrade) return quickFill(wish, clock);
       const w = wish(await freshSeat()); if (!w) return { tone: "bad", text: "You have no position here." };
@@ -181,4 +192,4 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   };
 }
 const afterPaint = (f: () => void) => { if (typeof requestAnimationFrame === "undefined") f(); else requestAnimationFrame(() => setTimeout(f, 0)); };
-const same = (a: LaneState, b: LaneState) => a.alive === b.alive && a.away === b.away && a.capUsd === b.capUsd && a.minUsd === b.minUsd && a.prices.join() === b.prices.join() && a.slot === b.slot;
+const same = (a: LaneState, b: LaneState) => a.alive === b.alive && a.away === b.away && !a.unknown === !b.unknown && a.capUsd === b.capUsd && a.minUsd === b.minUsd && a.prices.join() === b.prices.join() && a.slot === b.slot;

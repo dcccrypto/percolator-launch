@@ -7,6 +7,7 @@ import { applyOnChainPoll, setLotExp } from "@/lib/priceStore/priceStore";
 import { isIndexSymbol } from "@/lib/engine/index/candles";
 import { markUsd } from "@/hooks/lean/useIndexStats";
 import { useLeanAccount } from "../LeanAppProvider";
+import { useLivePrice } from "@/hooks/lean/addons/useLivePrice";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 
 const TradingChart = dynamic(() => import("@/components/trade/TradingChart").then((m) => m.TradingChart), {
@@ -16,8 +17,8 @@ const TradingChart = dynamic(() => import("@/components/trade/TradingChart").the
 export const LeanChart: FC<{ it: MarketItem }> = ({ it }) => {
   // the program's own price for this position (lib/engine/leg-health.ts); no line without one
   const own = useLeanAccount().account?.positions.find((p) => p.marketAddress === it.address.toBase58()), liqPrice = (it.bySeat ? it.seat?.account.positions[0] : own)?.health?.liqPrice ?? null;
-  const slab = it.address.toBase58(), mark = it.markPrice;
-  useEffect(() => { setLotExp(slab, 0); applyOnChainPoll(slab, mark); }, [slab, mark]); // Lean prices are per unit: no lots
+  const slab = it.address.toBase58(), mark = it.markPrice, now = useLivePrice(it).px;
+  useEffect(() => { setLotExp(slab, 0); applyOnChainPoll(slab, now); }, [slab, now]); // Lean prices are per unit: no lots. The line of the price now: this store feeds nothing but the chart here
   const symbol = !it.mint && isIndexSymbol(it.asset) ? it.asset : null;
   // a launched token has traded before its market did: its own history is behind the mark from the first minute
   const token = useMemo(() => (it.mint && it.unitExp !== undefined ? { mint: it.mint, symbol: it.displaySymbol ?? "the token", units: 10 ** (-6 - it.unitExp) } : undefined), [it.mint, it.unitExp, it.displaySymbol]);

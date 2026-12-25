@@ -39,11 +39,11 @@ export const healthFigures = (h: LegHealth): string => {
 const whyLiquidatable = (h: LegHealth): string =>
   h.bankrupt ? "Your account owes more than it has free." : h.basis === "position" ? `This position has ${usd(h.equity)}, below its minimum of ${usd(h.maintenance)}.` : `Your account has ${usd(h.equity)} of the ${usd(h.maintenance)} it needs.`;
 
-/** the liquidation price cell: the price, and how far it is from the mark */
-export function liqPriceCell(h: LegHealth): { main: string; sub: string | null } {
+/** the liquidation price cell: the price, and how far it is from the mark, or from the live price when there is one. Whether it is past it is the chain's word (`h.liquidatable`) */
+export function liqPriceCell(h: LegHealth, live?: { px: bigint; /** null = the live price is past it */ away: bigint | null }): { main: string; sub: string | null } {
   if (h.status === "unknown") return { main: "–", sub: null };
   const main = h.liqPrice === null ? "none" : price(h.liqPrice);
-  const sub = h.liquidatable ? "already past it" : h.liqPrice === null ? (h.side === "long" ? "your money covers all of it, down to a price of zero" : "no price in this market reaches it") : h.liqDistanceBps === null ? null : `${pctOfBps(h.liqDistanceBps)} from the price`;
+  const sub = h.liquidatable ? "already past it" : h.liqPrice === null ? (h.side === "long" ? "your money covers all of it, down to a price of zero" : "no price in this market reaches it") : live ? (live.away === null ? "the live price is past it: can be liquidated as soon as the chain's price follows" : `${pctOfBps(live.away)} from the price`) : h.liqDistanceBps === null ? null : `${pctOfBps(h.liqDistanceBps)} from the price`;
   return { main, sub };
 }
 
