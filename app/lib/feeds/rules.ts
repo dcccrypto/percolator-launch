@@ -95,7 +95,7 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   };
   const out: Verdict = {
     status: "refused", tier: liquidityUsd >= cfg.standardLiquidityUsd ? "standard" : liquidityUsd >= cfg.minLiquidityUsd ? "thin" : null,
-    flags: FLAGS.filter((x) => has[x]), reasons: [], liquidityUsd, ageHours, unitExp: null, oiCapUsd: Math.floor(Math.min(liquidityUsd * cfg.oiFraction, cfg.oiMaxUsd)), pools: [],
+    flags: FLAGS.filter((x) => has[x]), reasons: [], /* pools that are off the price are said for what they hold: "depth 0" would be a second, wrong reason */ liquidityUsd: liquidityUsd || total(backed), ageHours, unitExp: null, oiCapUsd: Math.floor(Math.min(liquidityUsd * cfg.oiFraction, cfg.oiMaxUsd)), pools: [],
   };
   const no = (r: string) => { out.reasons.push(r); };
   if (f.unchecked) { out.tier = null; out.flags = []; no("This token could not be checked right now. Try again in a minute."); return out; }

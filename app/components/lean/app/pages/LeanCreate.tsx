@@ -23,7 +23,7 @@ export default function LeanCreate() {
     ? [{ market: it.address.toBase58(), record: it.record.toBase58(), mint: it.mint, symbol: m.nameOf(it) }] : []));
   // newest first, for the start page: only markets that are open and trade
   const latest = m.ordered.filter((it) => !!it.mint && it.launchSlot != null && marketGroup(it) === "live")
-    .sort((a, b) => (a.launchSlot! > b.launchSlot! ? -1 : 1)).slice(0, 5)
+    .sort((a, b) => (a.launchSlot! > b.launchSlot! ? -1 : 1)).filter((it, i, all) => all.findIndex((x) => x.mint === it.mint) === i).slice(0, 5) // one line per token
     .map((it) => ({ market: it.address.toBase58(), mint: it.mint ?? null, symbol: m.nameOf(it), liquidity: it.trading ? it.trading.lpEquity : null, age: it.nowSlot > it.launchSlot! ? it.nowSlot - it.launchSlot! : null }));
   const marketsOn = (x: string) => m.ordered.filter((it) => it.mint === x && marketGroup(it) === "live").map((it) => ({ address: it.address.toBase58(), name: m.nameOf(it) }));
   const testUsdc = faucet.enabled ? (
