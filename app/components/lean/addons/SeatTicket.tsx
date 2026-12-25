@@ -23,8 +23,9 @@ import { forced } from "@/lib/engine/addons/seat/orders";
 import { closeLine } from "@/lib/engine/addons/seat/read";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { PART, expectedFill, offText, partTooSmall, pct, priceNow, pricedInput } from "@/lib/engine/addons/seat/cost";
-import { askOver, loses, nothingLeft } from "@/lib/engine/addons/seat/plans";
-import { APART, ASKED, FORCED, MARK_OLD_SLOTS, markOld, NO_CAP, NOTHING_LEFT, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
+import { loses } from "@/lib/engine/addons/seat/plans";
+import { nothingLeft, waysHere } from "@/lib/engine/addons/seat/way-out";
+import { APART, ASKED, ASKED_FLAT, ENDED, FORCED, MARK_OLD_SLOTS, markOld, NO_CAP, NO_PRICE_ENDS, NOTHING_LEFT, OWED, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { leverRange, marketLeverage, opening, qtyForLever, roomLeft, whyNoMore, type Lever, type LeverRange } from "@/lib/engine/addons/seat/leverage";
 import { afterOrder } from "@/lib/engine/after-order";
 import { seatBook } from "@/lib/engine/addons/seat/entry";
@@ -230,13 +231,15 @@ const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bi
 };
 
 /** close: at once through the servers, else on the chain with the wallet */
-export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<MarketItem, "limitsInput" | "margins" | "unitExp" | "coreState">>; d: SeatDesk }> = ({ it, d }) => {
+export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<MarketItem, "limitsInput" | "margins" | "unitExp" | "coreState" | "official">>; d: SeatDesk }> = ({ it, d }) => {
   const per = tokensPer(it), px = (v: bigint) => tokenPxText(v, per);
   const pos = d.view?.account.positions[0], s = d.view?.seat;
   if (!pos || !s) return null;
-  if (nothingLeft(pos)) return (
-    <div className="mt-2" data-testid="seat-nothing-left">
-      <Notice tone="warn">{NOTHING_LEFT}<Button size="sm" className="mt-2 block" variant="secondary" data-testid="seat-clear" disabled={d.busy !== null} loading={d.busy === "clear"} onClick={() => void d.clear()}>Clear it away</Button></Notice>
+  // what can be done here is way-out.ts's to say. "clear": no order ends this position, Core's own clearing does
+  const { steps } = waysHere(d.view!, it, d.lane.slot), ended = !nothingLeft(pos);
+  if (steps.includes("clear")) return (
+    <div className="mt-2" data-testid={ended ? "seat-ended" : "seat-nothing-left"}>
+      <Notice tone="warn">{ended ? ENDED : NOTHING_LEFT}<Button size="sm" className="mt-2 block" variant="secondary" data-testid="seat-clear" disabled={d.busy !== null} loading={d.busy === "clear"} onClick={() => void d.clear()}>{ended ? "Take it out" : "Clear it away"}</Button></Notice>
     </div>
   );
   const buys = pos.side === "short", base = basePrice(d.lane.prices, it.markPrice, buys), worst = exitWorst(base, buys), off = d.busy !== null;
@@ -250,14 +253,14 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
   const comes = so && cost ? so.net + ((held > 0n ? 1n : -1n) * pos.size * (cost.px - (market?.markPrice ?? it.markPrice))) / 1_000_000n : null;
   let asked: ReactNode = null;
   if (s.asked) {
-    const age = Math.max(0, Math.round(Date.now() / 1000 - Number(s.askTime)));
-    if (askOver(s, d.lane.slot ?? d.view?.slot)) return (
+    if (steps.includes("again")) return (
       <div className="mt-2" data-testid="seat-ask-over">
         <Notice tone="warn">
-          No price was agreed within a minute, so this close did not fill. Your position is unchanged.
+          {steps.includes("end") ? NO_PRICE_ENDS : "No price was agreed in time, so this close did not fill. Your position is unchanged."}
           <span className="mt-2 flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" data-testid="seat-ask-again" disabled={off} loading={d.busy === "ask"} onClick={() => void d.askClose()}>Ask again</Button>
-            <Button size="sm" variant="secondary" data-testid="seat-drop" disabled={off} loading={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>
+            {steps.includes("end") && <Button size="sm" variant="secondary" data-testid="seat-end" disabled={off} loading={d.busy === "clear"} onClick={() => void d.clear(true)}>End the market and leave</Button>}
+            {steps.includes("cancel") && <Button size="sm" variant="secondary" data-testid="seat-drop" disabled={off} loading={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>}
           </span>
         </Notice>
       </div>
@@ -267,8 +270,8 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
         <Notice tone="warn">
           {forced(s) ? FORCED : ASKED}
           <span className="mt-2 flex flex-wrap gap-2">
-            {age >= 25 && <Button size="sm" variant="secondary" data-testid="seat-settle" disabled={off} loading={d.busy === "settle"} onClick={() => void d.settleClose()}>Finish it myself</Button>}
-            {/* the chain's clock can be 10 s late */ age >= 30 && !forced(s) && <Button size="sm" variant="secondary" data-testid="seat-drop" disabled={off} loading={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>}
+            {steps.includes("finish") && <Button size="sm" variant="secondary" data-testid="seat-settle" disabled={off} loading={d.busy === "settle"} onClick={() => void d.settleClose()}>Finish it myself</Button>}
+            {steps.includes("cancel") && <Button size="sm" variant="secondary" data-testid="seat-drop" disabled={off} loading={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>}
           </span>
         </Notice>
       </div>
@@ -305,11 +308,12 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
 const Loses: FC<{ d: SeatDesk }> = ({ d }) => { const k = d.view ? loses(d.view.seat, d.myKey) : null; return k ? <span data-testid="seat-loses"> Four devices may trade already, so {shortKey(k)} loses its place.</span> : null; };
 
 /** the money in this market: in, out, and which devices may trade with it */
-export const SeatMoney: FC<{ d: SeatDesk; it: Pick<MarketItem, "limitsInput">; /** the price now: what the money is worth is counted at it */ live?: Live }> = ({ d, it, live }) => {
+export const SeatMoney: FC<{ d: SeatDesk; it: Pick<MarketItem, "limitsInput"> & Partial<Pick<MarketItem, "coreState" | "official">>; /** the price now: what the money is worth is counted at it */ live?: Live }> = ({ d, it, live }) => {
   const v = d.view, a = useLeanAccount(), box = useTypedAmount("seat-money", v?.address.toBase58() ?? "", true), text = box.text ?? "";
   if (!a.wallet || !v) return null;
   const amount = parseUnits(text, 6), over = amount !== null && a.tokenBalance != null && amount > a.tokenBalance, off = d.busy !== null, pos = v.account.positions[0];
   const still = off || box.resting;
+  const { steps, wait } = waysHere(v, it, d.lane.slot), out = steps.includes("take") || steps.includes("part");
   const free = freeOf(v.account, it.limitsInput), tooMuch = amount !== null && free !== null && amount > free;
   const gain = pos && live ? sinceRead(pos, live) : 0n, worth = v.account.equity + gain > 0n ? v.account.equity + gain : 0n, posNow = pos ? pos.notional + (pos.side === "long" ? gain : -gain) : 0n;
   return (
@@ -323,11 +327,12 @@ export const SeatMoney: FC<{ d: SeatDesk; it: Pick<MarketItem, "limitsInput">; /
       <div className="mt-3 flex gap-2">
         <input data-testid="seat-amount" className={inputCls} inputMode="decimal" aria-label="Amount in USDC" placeholder="USDC" value={text} readOnly={box.locked} onChange={(e) => box.type(e.target.value)} />
         <Button variant="secondary" data-testid="seat-deposit" disabled={still || !amount || over} loading={d.busy === "deposit"} onClick={() => amount && void d.enter(amount, d.knows && !d.mayTrade, box.sending())}>Deposit</Button>
-        <Button variant="secondary" data-testid="seat-withdraw" disabled={still || /* the program pays nothing out while a close is open (1042) */ v.seat.asked || (text.trim() !== "" && (!amount || tooMuch))} loading={d.busy === "withdraw"} onClick={() => void d.leave(text.trim() ? amount ?? undefined : undefined, box.sending())}>{text.trim() ? "Withdraw" : pos ? "Withdraw free" : "Withdraw all"}</Button>
+        <Button variant="secondary" data-testid="seat-withdraw" disabled={still || /* the program pays nothing out while a close is open (1042) */ !out || (text.trim() !== "" && (!amount || tooMuch))} loading={d.busy === "withdraw"} onClick={() => void d.leave(text.trim() ? amount ?? undefined : undefined, box.sending())}>{text.trim() ? "Withdraw" : pos ? "Withdraw free" : "Withdraw all"}</Button>
       </div>
       {d.knows && !d.mayTrade && !!amount && !over && <p data-testid="seat-deposit-allows" className="mt-1 text-[12px] text-[var(--text-secondary)]">A deposit also allows this browser to trade here for 7 days.<Loses d={d} /></p>}
       <BoxNote boxes={[box]} busy={off} testid="seat-money-wait" />
-      {v.seat.asked && <p data-testid="seat-money-closing" className="mt-1 text-[12px] text-[var(--text-secondary)]">You can withdraw once the close is done.</p>}
+      {v.seat.asked && <p data-testid="seat-money-closing" className="mt-1 text-[12px] text-[var(--text-secondary)]">{pos ? "You can withdraw once the close is done." : ASKED_FLAT}</p>}
+      {wait === "gain" && <p data-testid="seat-money-owed" className="mt-1 text-[12px] text-[var(--text-secondary)]">{OWED}</p>}
       {pos && tooMuch && <p data-testid="seat-money-free" className="mt-1 text-[12px] text-[var(--text-secondary)]">At most {usd(free!)} can be taken out while your position is open.</p>}
       {over && <p className="mt-1 text-[12px] text-[var(--warning)]">Your wallet has {usd(a.tokenBalance ?? 0n)}.</p>}
       <details className="mt-3 text-[12px] text-[var(--text-secondary)]" data-testid="seat-devices">

@@ -309,7 +309,7 @@ async function deadLegDebt(ctx: AddonsContext, account: PublicKey, market: Publi
  * Close the wallet's position (all, or `qty` contracts) the way the market's state asks for: the SDK's exit planner picks it (reduce-only order, or Core's own clearing).
  * `rest`: contracts these instructions leave open. No plan from here ends a market that is active: not by Core's StartWindDown (op 14), not by a ClearDeadLeg (op 13) that charges a loss to the buffer.
  */
-export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; qty?: bigint }): Promise<EnginePlan & { steps: companions.riskExit.ExitStep[]; rest: bigint }> {
+export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; qty?: bigint; /** the holder agreed to end a market without a price, for everybody (seat/way-out.ts "end") */ mayEnd?: boolean }): Promise<EnginePlan & { steps: companions.riskExit.ExitStep[]; rest: bigint }> {
   const { keys } = await poolKeys(ctx, a.cfgAddress);
   const noPrice = async () => new NoPriceError((await oldPrice(ctx, keys.market).catch(() => null))?.slots ?? null);
   const r = await RX.buildExit(ctx.conn, { ...keys, holderPortfolio: a.account, holderOwner: a.owner }, a.qty).catch(async (e) => {
@@ -320,8 +320,8 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
     throw !keys.feedProof && /feedProof/.test(text) ? new Error("This market's price source could not be read, so nothing was sent. Try again in a moment.") : e;
   });
   if (!r.ixs.length) throw new Error("no position to close on this market");
-  if (r.steps.some((x) => x.op === "windDown")) throw await noPrice();
-  const debt = r.steps.some((x) => x.op === "clear") ? await deadLegDebt(ctx, a.account, keys.market) : 0n;
+  const ends = r.steps.some((x) => x.op === "windDown"); if (ends && !a.mayEnd) throw await noPrice();
+  const debt = !ends && r.steps.some((x) => x.op === "clear") ? await deadLegDebt(ctx, a.account, keys.market) : 0n;
   if (debt > 0n) throw new Error(clearWaitsLine(debt));
   return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions: r.ixs, steps: r.steps, rest: r.rest };
 }

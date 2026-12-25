@@ -197,6 +197,7 @@ async function resolveTopPoolUncached(mint: string): Promise<string | null> {
  *  GeckoTerminal's `before_timestamp` — omitted entirely for a page-1 request. */
 async function fetchCandles(
   pool: string,
+  mint: string,
   timeframe: string,
   aggregate: string,
   limit: string,
@@ -205,7 +206,8 @@ async function fetchCandles(
   try {
     const url =
       `${getGeckoConfig().base}/pools/${encodeURIComponent(pool)}/ohlcv/${timeframe}` +
-      `?aggregate=${encodeURIComponent(aggregate)}&limit=${encodeURIComponent(limit)}` +
+      // `token`: without it GeckoTerminal answers with the pool's base token, which can be the other one
+      `?aggregate=${encodeURIComponent(aggregate)}&limit=${encodeURIComponent(limit)}&token=${encodeURIComponent(mint)}` +
       (before ? `&before_timestamp=${encodeURIComponent(before)}` : "");
     const res = await geckoFetch(url);
     if (!res || !res.ok) return [];
@@ -300,7 +302,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mint
       );
     }
 
-    const candles = await fetchCandles(pool, timeframe, aggregate, limit, before);
+    const candles = await fetchCandles(pool, canonicalMint, timeframe, aggregate, limit, before);
     if (candles.length > 0) {
       boundedSet(candleCache, cacheKey, { candles, at: Date.now() }, CACHE_MAX_ENTRIES);
       return NextResponse.json({ candles, poolAddress: pool, cached: false }, { headers: cacheHeaders });

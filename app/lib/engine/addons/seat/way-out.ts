@@ -1,0 +1,76 @@
+/**
+ * Every step that gets a person's money out of a seat, from the chain's state alone: the one place that decides it. The ticket, the money box and the portfolio's list of earlier markets
+ * take their buttons from here, and `planOf` (plans.ts) makes the transaction of each step. way-out-walk.it.test.ts puts seats of the real programs into random states and leaves by nothing else.
+ *
+ * Ages are counted in slots and not by this computer's clock, which may be wrong.
+ */
+import type { PublicKey } from "@solana/web3.js";
+import { STATUS, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
+import { PUSH_LIFE, type Seat } from "./orders";
+import type { HealthInput } from "../../leg-health";
+import type { SeatView } from "./read";
+
+export type Step =
+  /** ask the chain for a close */ "close"
+  /** the same, after one that ran out */ | "again"
+  /** fill the asked close with the wallet */ | "finish"
+  /** take the asked close back */ | "cancel"
+  /** Core's own clearing: the market has ended, or nothing is left of the position */ | "clear"
+  /** nobody prices the market any more: it ends for everybody, and the position goes at its last price */ | "end"
+  /** no position: all the money, and the account with it */ | "take"
+  /** beside a position: what it does not need */ | "part";
+/** what the money still waits for: a price for the asked close; a moment, until a close with nothing left to close can be taken back; others, who have to settle their losses first */
+export type Wait = "fill" | "ask" | "gain" | null;
+
+export interface Stand {
+  seat: Pick<Seat, "asked" | "forced" | "askSlot">;
+  /** the chain's slot; null = not known, then a close that is asked is only waited for */ slot: bigint | null;
+  /** the market's price is one of Pyth's */ pyth: boolean;
+  /** Core's status; null = the market's account is gone */ status: number | null;
+  /** slots since the market's own price, once Core calls it too old; null = young */ dead: bigint | null;
+  /** the market is on the page's list, with others trading in it */ listed: boolean;
+  position: { closeSize?: bigint } | null;
+  /** a gain that the market has not paid yet */ owed: boolean;
+}
+/** slots from the ask on. A token's feed: the keeper fills it at the first price 15 slots later, usually within 20 s; then anybody may, until PUSH_LIFE. Pyth: 12 to 20 s after the ask */
+export const FINISH_SLOTS = 62n, FINISH_PYTH_SLOTS = 32n, PYTH_LIFE_SLOTS = 55n;
+/** the program lets an ask go 20 s after it by its own clock, which can be some seconds late */
+export const DROP_SLOTS = 75n;
+/** a market that others trade in is only ended here after a whole day without a price; the program lets anybody do it after half an hour */
+export const END_SLOTS = 216_000n;
+
+/** a position that was cut down to nothing, when an account on the other side went broke with more than it had: no order can end it, neither a signed one nor an asked close (1023) */
+export const nothingLeft = (p: { closeSize?: bigint } | null | undefined): boolean => p?.closeSize === 0n;
+/** no price is taken any more for a wish this old: it has to be asked again */
+export const askOver = (s: Pick<Seat, "asked" | "askSlot">, slot: bigint | null | undefined, pyth = false): boolean => s.asked && !!slot && slot > s.askSlot + (pyth ? PYTH_LIFE_SLOTS : PUSH_LIFE);
+
+export function waysOut(x: Stand): { steps: Step[]; wait: Wait } {
+  const { seat, slot } = x, age = seat.asked ? (slot === null ? -1n : slot - seat.askSlot) : null, droppable = age !== null && age > (seat.forced ? PUSH_LIFE : DROP_SLOTS);
+  // an ask that has nothing to close is taken back in the same transaction as the money
+  if (!x.position) return age !== null && !droppable ? { steps: [], wait: "ask" } : { steps: ["take"], wait: x.owed ? "gain" : null };
+  const part: Step[] = age === null ? ["part"] : [];
+  if (x.status !== STATUS.ACTIVE || nothingLeft(x.position)) return { steps: ["clear", ...part], wait: null };
+  // asked once in vain: only then is the price known to be dead and not just late
+  if (age === null) return { steps: ["close", ...part], wait: null };
+  const cancel: Step[] = droppable ? ["cancel"] : [];
+  if (askOver(seat, slot, x.pyth)) return { steps: ["again", ...(x.dead !== null && (!x.listed || x.dead > END_SLOTS) ? ["end" as const] : []), ...cancel], wait: null };
+  return { steps: [...(age >= (x.pyth ? FINISH_PYTH_SLOTS : FINISH_SLOTS) ? ["finish" as const] : []), ...cancel], wait: "fill" };
+}
+
+/** a gain that stays unpaid: Core pays the gains of a market all or not at all, out of the losses that others have settled */
+export function owesGain(p: Portfolio, markets: HealthInput["markets"], slot: bigint): boolean {
+  const flat = (q: Portfolio) => q.legs.some((l) => l.rawBasis === 0n && l.posPnl > 0n); if (!flat(p)) return false;
+  const r = simulateRefresh(p, markets, slot); return !r.ok || flat(r.portfolio);
+}
+type Known = { seat: Stand["seat"]; portfolio: Portfolio | undefined; market: Market | undefined; markets: HealthInput["markets"]; slot: bigint | null; pyth: boolean; listed: boolean; position: Stand["position"] | undefined };
+/** that state, out of what was read. `market` missing: closed and gone, or (`known` false) only not read yet */
+export function standOf(a: Known, known = true): Stand {
+  const m = a.market, old = m && m.status === STATUS.ACTIVE && a.slot !== null && a.slot > m.lastOracleSlot ? a.slot - m.lastOracleSlot : 0n;
+  return { seat: a.seat, slot: a.slot, pyth: a.pyth, listed: a.listed, status: m ? m.status : known ? null : STATUS.ACTIVE, dead: m && old > m.maxStaleness ? old : null, position: a.position ?? null, owed: !a.position && !!a.portfolio && owesGain(a.portfolio, a.markets, a.slot ?? 0n) };
+}
+/** the seat on a market's own page. `slot`: the price servers' */
+export function waysHere(v: Pick<SeatView, "seat" | "account" | "slot" | "core">, it: { address?: PublicKey; coreState?: Market; official?: unknown }, slot: bigint | null): ReturnType<typeof waysOut> {
+  const h = v.account.healthState, market = v.core?.market ?? it.coreState, at = [v.slot, slot, h?.slot].reduce<bigint | null>((a, b) => (b && (a === null || b > a) ? b : a), null);
+  const markets = market && v.core?.key ? new Map([[v.core.key.toBase58(), market]]) : h?.markets ?? new Map<string, Market>();
+  return waysOut(standOf({ seat: v.seat, portfolio: v.core?.portfolio ?? h?.portfolio, market, markets, slot: at, pyth: !!it.official, listed: true, position: v.account.positions[0] }, false));
+}

@@ -1,3 +1,4 @@
+import { friendlyRpcError } from "../../friendly-error";
 import { tokenPxText, tokenQty } from "../../per-token";
 /** What a trader is told when an order against a pool does not fill: the program's codes 1040 to 1054 and the price servers' own (pool-order IFACE v1). */
 export const WRONG = "Something is wrong with this order. Nothing happened.";
@@ -27,6 +28,19 @@ const BY_CODE: Record<number, string> = {
 };
 /** a position that was cut down to nothing (plans.ts, nothingLeft) */
 export const NOTHING_LEFT = "Nothing is left of this position. An account on the other side lost more than it had, and that cut yours down to zero. The rest of your money here is yours.";
+/** the market has ended with a position in it (Core: winding down or later): no order is taken any more, everybody leaves at the last price */
+export const ENDED = "This market has ended. No order is taken any more: take your position out at the market's last price, then withdraw.";
+/** a gain that the market has not paid yet */
+export const GAIN_WAITS = "Nothing can be withdrawn right now: the market still owes you your gain. It is paid as others settle their losses.";
+export const OWED = "The market still owes you a gain. It is paid as others settle their losses: withdraw again later, it stays yours.";
+/** nobody has priced the market for longer than Core allows */
+export const NO_PRICE_ENDS = "This market has had no price for a long time, so no close can fill. You can end the market: everybody in it then leaves at its last price, and you can withdraw.";
+/** a price that is young enough to fill the asked close is not there */
+export const NO_NEW_PRICE = "No new price has come since you asked, so nothing can fill yet. Nothing was sent. Try again in a few seconds.";
+/** the wallet finished an asked close, and the program ended the ask without a fill */
+export const NOT_FILLED = "The close did not fill: the token's price is too far from the market's right now. Your position is unchanged. Close it again in a moment.";
+/** a close is still asked, but there is nothing left to close */
+export const ASKED_FLAT = "A close is still asked here, but nothing is left to close. It is taken back when you withdraw, from half a minute after you asked.";
 export const REFUSED = "The price servers did not take this order. Nothing happened.";
 /** a server's "no" */
 const BY_WORD: Record<string, string> = {
@@ -48,13 +62,15 @@ export const SPOILT = "Too many of your orders failed on their own terms, so the
 export const FORCED = "This market lost too much. Your position is being closed at the token's price now, at most 10% worse than the market's price. What is left is yours.";
 export const ASKED = "Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds.";
 /** said on the market's page, before it happens (ops 21 and 23; op 22 is the margin line above it) */
-export const OTHERS_CLOSE = "In two more cases a position can be closed without its owner, all of it or a part: when the market's liquidity lost too much or is small for what is open (at most 10% worse than the market's price), and when one side grows to more than half of that liquidity (against the other side, within 1%). There is no fee, and what is left is the owner's.";
+export const OTHERS_CLOSE = "A position under 10% margin at the market's own price is closed even if the token's price has already come back. In two more cases a position can be closed without its owner, all of it or a part: when the market's liquidity lost too much or is small for what is open (at most 10% worse than the market's price), and when one side grows to more than half of that liquidity (against the other side, within 1%). There is no fee, and what is left is the owner's.";
 export const CLOSING = "You can close at any time, without a spread or a fee. When the price is old or has just jumped, it can take a few minutes, and closing all of it works sooner than a part.";
 /** the seat fell under its margin and somebody had it closed (op 22), or one side was too large and two seats were closed against each other (op 23). `line`: bps */
 export const underText = (u: { broke: boolean; two?: boolean; px: bigint; qty?: bigint }, line: bigint | null, per = 1n, asset = ""): string =>
   u.two ? `One side of this market grew to more than half of its liquidity. So ${n6(tokenQty(u.qty ?? 0n, per), 6)}${asset ? ` ${asset}` : ""} of your position was closed against a trader of the other side, at ${tokenPxText(u.px, per)} and without a fee.`
   : u.broke ? "Your position lost more than the money you had here, so it was closed. You owe nothing." : `Your margin fell below ${line === null ? "what this market needs" : `${Number(line) / 100}%`}, so your position was closed at ${tokenPxText(u.px, per)}. What is left is yours.`;
 export const codeText = (code: number): string => BY_CODE[code] ?? `The market refused this order (${code}). Nothing happened.`;
+/** a refusal of the pool's own program in plain words: "finish the close: risk.notYet (1052)" */
+export const whyNot = (e: unknown): string => { const code = /\((10[45]\d)\)/.exec(e instanceof Error ? e.message : String(e)); return code ? codeText(Number(code[1])) : friendlyRpcError(e); };
 export const noText = (word: string): string => BY_WORD[word] ?? REFUSED;
 
 /** the reason alone, while it is not yet sure that nothing happened */

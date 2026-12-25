@@ -139,7 +139,7 @@ describe("close", () => {
     const { container } = render(<SeatClose it={item()} d={desk()} />); expect(container.innerHTML).toBe("");
   });
   it("the pool's own close: said as that, and nothing to cancel; the trader's own can be cancelled once the chain takes it", () => {
-    const at = (age: number, forced: boolean) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, forced, askTime: BigInt(Math.floor(Date.now() / 1000) - age) } } }); };
+    const at = (age: number, forced: boolean) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, forced, askSlot: 1000n - BigInt(Math.round(age * 2.5)) } } }); }; // the servers are at slot 1000; 0.4 s a slot
     render(<SeatClose it={item()} d={at(40, true)} />); expect(screen.getByTestId("seat-asked").textContent).toContain(FORCED); expect(screen.queryByTestId("seat-drop")).toBeNull(); expect(screen.getByTestId("seat-settle")).toBeTruthy();
     expect(screen.getByTestId("seat-close")).toBeTruthy(); cleanup(); // its owner may be quicker than the pool, through the servers
     render(<SeatClose it={item()} d={{ ...at(40, true), byWallet: true }} />); expect(screen.queryByTestId("seat-ask-close")).toBeNull(); expect(screen.getByTestId("seat-asked")).toBeTruthy(); cleanup();

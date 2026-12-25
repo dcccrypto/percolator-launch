@@ -257,8 +257,8 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     });
   }
   // a user token whose label equals another market's asset (a bridged "SOL", "BTC"...) carries its mint too
-  const taken = new Set(out.filter((x) => !x.mint).map((x) => x.asset));
-  for (const x of out) if (x.mint && x.asset && taken.has(x.asset)) x.asset = x.label = `${x.asset} (${x.mint.slice(0, 4)})`;
+  const taken = new Set(out.filter((x) => !x.mint).map((x) => x.asset?.toUpperCase()));
+  for (const x of out) if (x.mint && x.asset && taken.has(x.asset.toUpperCase())) x.asset = x.label = `${x.asset} (${x.mint.slice(0, 4)})`;
   closedBy.set(out, closed);
   if (incomplete) incompleteBy.add(out);
   if (unchecked) uncheckedBy.set(out, unchecked);

@@ -93,5 +93,10 @@ export async function readSeats(ctx: AddonsContext, pools: readonly { cfg: Publi
   }
   return out;
 }
+/** after a transaction: is the position still there? (a close that the program ended without a fill) */
+export async function stillHolds(/** seen from the pool's own dex */ ctx: AddonsContext, p: Pool, wallet: PublicKey, signature: string): Promise<boolean> {
+  const slot = await ctx.conn.getSignatureStatus(signature).then((r) => r.value?.slot, () => undefined);
+  return !!(await readSeatView(ctx, p, wallet, slot ? BigInt(slot) : undefined))?.account.positions.length;
+}
 /** the key of this browser may trade for the seat, and still for more than an hour */
 export const keyWorks = (s: Seat, key: PublicKey | null | undefined, slot: bigint): boolean => !!key && mayTrade(s, key, slot + 9_000n);

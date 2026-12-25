@@ -107,7 +107,7 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
           const was = feedSubs.get(client)?.sub.on ?? false;
           feedSubs.set(client, { send, sub: f });
           if (f.on && !was) { // turned on: the current beat and every current mark, so the page is complete at once
-            if (relay.beat) send(JSON.stringify({ t: "bt", ...relay.beat }));
+            const beat = relay.beatNow(); if (beat) send(JSON.stringify({ t: "bt", ...beat }));
             void snapshot(++turn);
           } else if (!f.on) turn++;
           return;

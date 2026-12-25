@@ -133,12 +133,22 @@ export class Lane {
 
   /** the slot that at least two servers have reached */
   slot(): bigint | null { const v = sorted(this.lines.flatMap((l) => (l.up && l.slot !== null && this.now() - l.slotAt < PRICE_LIVES_MS ? [l.slot] : []))); return v.length >= NEED ? v[v.length - NEED] : null; }
-  /** the price for the eye: the middle one of what the servers say now. "stopped" as soon as two of them do not speak of it, or say that it is old. Never the input of an order */
+  /** how long a server's word on a pool counts: longer when many pools are asked for in turn */
+  private quiet(): number { return Math.max(QUIET_MS, 3 * Math.ceil(this.shown.size / GREET_MAX) * HELLO_MS); }
+  /**
+   * What the price servers say a pool's price is now, in rising order: the ONE reading that the number on the page, the chart, the ticket and the limit of a signed order come from. A word counts
+   * while it and the price in it are young and another server says nearly the same; fewer than two such words are no price.
+   */
+  pricesNow(pool: PublicKey): bigint[] {
+    const k = pool.toBase58(), t = this.now(), quiet = this.quiet();
+    const v = agreed(sorted(this.lines.flatMap((l) => { const s = l.up ? l.pools.get(k) : undefined; return s && s.price > 0n && t - s.at < quiet && s.old + (t - s.at) < Math.max(PRICE_OLD_MS, quiet) ? [s.price] : []; })));
+    return v.length >= NEED ? v : [];
+  }
+  /** the price for the eye: the middle one of those. "stopped" as soon as there is none */
   live(pool: PublicKey): { px: bigint | null; state: "live" | "wait" | "stopped" | "none" } {
-    const k = pool.toBase58(), t = this.now(), turns = Math.ceil(this.shown.size / GREET_MAX), quiet = Math.max(QUIET_MS, 3 * turns * HELLO_MS);
-    const v = sorted(this.lines.flatMap((l) => { const s = l.up ? l.pools.get(k) : undefined; return s && s.price > 0n && t - s.at < quiet && s.old + (t - s.at) < Math.max(PRICE_OLD_MS, quiet) ? [s.price] : []; })), n = v.length;
-    if (n >= NEED && agree(v)) return { px: n % 2 ? v[(n - 1) / 2]! : (v[n / 2 - 1]! + v[n / 2]!) / 2n, state: "live" };
-    if (t - (this.shown.get(k)?.since ?? t) < quiet && !this.lines.some((l) => l.pools.has(k))) return { px: null, state: "wait" };
+    const k = pool.toBase58(), t = this.now(), v = this.pricesNow(pool);
+    if (v.length) return { px: middle(v), state: "live" };
+    if (t - (this.shown.get(k)?.since ?? t) < this.quiet() && !this.lines.some((l) => l.pools.has(k))) return { px: null, state: "wait" };
     // two servers are there and none has ever named this pool: it is not one of theirs
     return { px: null, state: this.lines.filter((l) => l.up).length >= NEED && !this.lines.some((l) => l.pools.has(k)) ? "none" : "stopped" };
   }
@@ -146,10 +156,10 @@ export class Lane {
     const alive = this.lines.filter((l) => l.up).length, k = pool.toBase58();
     const saidBy = (l: Line) => { const s = l.up ? l.pools.get(k) : undefined; return s && this.now() - s.at < PRICE_LIVES_MS ? [s] : []; }, said = this.lines.flatMap(saidBy);
     const unknown = this.lines.filter((l) => l.up && !saidBy(l).length && this.now() - l.unknownAt < UNKNOWN_MS).length >= NEED;
-    const low = (f: (s: Said) => bigint) => (said.length >= NEED ? sorted(said.map(f))[0] : null), prices = sorted(said.flatMap((s) => (s.price > 0n && fresh(s, this.now()) ? [s.price] : [])));
+    const low = (f: (s: Said) => bigint) => (said.length >= NEED ? sorted(said.map(f))[0] : null);
     const down = this.lines.filter((l) => !l.up && this.now() - l.downAt >= AWAY_MS).length;
     // two of three gone for 3 s: with only one left nothing can be filled
-    return { alive, away: unknown || this.lines.length - down < NEED, ...(unknown ? { unknown } : {}), slot: this.slot(), prices: prices.length >= NEED ? prices : [], capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };
+    return { alive, away: unknown || this.lines.length - down < NEED, ...(unknown ? { unknown } : {}), slot: this.slot(), prices: this.pricesNow(pool), capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };
   }
 
   /** Signs and sends one order; ends when it filled, when all three servers say that they never signed it and never will, or when it can no longer land. */
@@ -170,11 +180,13 @@ export class Lane {
 }
 
 const lanes = new Map<string, Lane>();
-/** a price that a server itself calls old is not a price now. One that does not say how old it is counts for as long as its word does */
-const fresh = (s: Said, now: number): boolean => s.old === 0 || s.old + (now - s.at) < PRICE_OLD_MS;
 /** the servers read the same pools. Two that are further apart than this do not speak of one price, and the middle of the two would be nobody's */
 export const AGREE_BPS = 500n;
-const agree = (v: readonly bigint[]): boolean => v.some((p, i) => i > 0 && (p - v[i - 1]!) * 10_000n <= v[i - 1]! * AGREE_BPS);
+const near = (low: bigint, high: bigint): boolean => (high - low) * 10_000n <= low * AGREE_BPS;
+/** of prices in rising order, those that another server confirms */
+const agreed = (v: readonly bigint[]): bigint[] => v.filter((p, i) => (i > 0 && near(v[i - 1]!, p)) || (i + 1 < v.length && near(p, v[i + 1]!)));
+/** the middle one of prices in rising order */
+export const middle = (v: readonly bigint[]): bigint => (v.length % 2 ? v[(v.length - 1) / 2]! : (v[v.length / 2 - 1]! + v[v.length / 2]!) / 2n);
 /** one set of sockets for the whole app */
 export function laneFor(urls: readonly string[]): Lane { const k = urls.join(" "); let l = lanes.get(k); if (!l) lanes.set(k, (l = new Lane(urls))); return l; }
 

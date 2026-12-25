@@ -13,7 +13,7 @@ describe("the live price", () => {
   it("needs two servers and is the middle one: one that lies moves nothing", () => {
     const w = world(), p = pk(); w.lane.watch(p); expect(w.lane.live(p)).toEqual({ px: null, state: "wait" }); w.up();
     w.say(0, p, "100"); expect(w.lane.live(p).state).toBe("stopped"); w.say(1, p, "102"); expect(w.lane.live(p)).toEqual({ px: 101n, state: "live" });
-    w.say(2, p, "999999"); expect(w.lane.live(p).px).toBe(102n);
+    w.say(2, p, "999999"); expect(w.lane.live(p).px).toBe(101n); // the middle of the two that agree, as before it spoke
   });
   it("stops at once when two sockets go, after 4 s of silence, and when the servers say that the price itself is old", async () => {
     const w = world(), p = pk(); w.lane.watch(p); w.up(); const all = () => [0, 1, 2].forEach((i) => w.say(i, p, "100"));

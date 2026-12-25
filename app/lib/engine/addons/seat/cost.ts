@@ -6,7 +6,7 @@
  */
 import { opensPosition, quoteFor } from "../views/quote";
 import type { LimitsInput } from "../views/limits";
-import { basePrice, pricesKnown } from "./servers";
+import { basePrice, middle, pricesKnown } from "./servers";
 
 const BPS = 10_000n, U = 1_000_000n;
 const abs = (x: bigint) => (x < 0n ? -x : x);
@@ -14,8 +14,7 @@ const abs = (x: bigint) => (x < 0n ? -x : x);
 /** the price now: the middle one of the servers' prices; the market's own while they say nothing */
 export function priceNow(prices: readonly bigint[], mark: bigint): bigint {
   if (!pricesKnown(prices)) return mark;
-  const v = [...prices].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), n = v.length;
-  return n % 2 ? v[(n - 1) / 2]! : (v[n / 2 - 1]! + v[n / 2]!) / 2n;
+  return middle([...prices].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
 /** the pool as the program will see it for this order: priced at `base`, and never larger than the token's cap (the crowd fee counts from the smaller of the two) */

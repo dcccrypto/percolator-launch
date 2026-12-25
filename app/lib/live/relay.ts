@@ -7,6 +7,8 @@
  */
 import type { FeedBeat, FeedMarkRow } from "./protocol";
 
+/** as long as a page believes a beat (lib/feed/limits.ts FEED_HEARD_MS; feed-beat.test.ts holds the two together) */
+export const BEAT_HEARD_MS = 12_000;
 export interface RelayOut { beat(b: FeedBeat): void; marks(rows: FeedMarkRow[]): void; row(kind: "trade" | "market", row: Record<string, unknown>): void; reset(): void }
 export interface RelayOpts {
   fetch?: typeof fetch; log?: (s: string) => void; retryMinMs?: number; retryMaxMs?: number;
@@ -51,7 +53,9 @@ export class IndexerRelay {
   readonly marks = new Map<string, FeedMarkRow>();
   private readonly heardAt = new Map<string, number>();
   private dex: string | null = null; private asked = false; private dexTimer: ReturnType<typeof setTimeout> | null = null;
-  beat: FeedBeat | null = null;
+  beat: FeedBeat | null = null; private beatAt = 0;
+  /** the last beat for a browser that comes now, as old as it is; null when the indexer has been silent for longer than a page would believe it */
+  beatNow(): FeedBeat | null { const held = Date.now() - this.beatAt, b = this.beat; return !b || held > BEAT_HEARD_MS ? null : { ...b, passAgeMs: b.passAgeMs === null ? null : b.passAgeMs + Math.max(0, held) }; }
   connected = false;
   stats = { events: 0, reconnects: 0 };
   private lastId = ""; private stopped = false; private abort: AbortController | null = null; private timer: ReturnType<typeof setTimeout> | null = null; private backoff: number;
@@ -100,7 +104,7 @@ export class IndexerRelay {
     if (!j || typeof j !== "object") return;
     const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
     switch (e.event) {
-      case "beat": { const b: FeedBeat = { asOf: num(j.asOf) ?? 0, slot: num(j.slot), passAgeMs: num(j.passAgeMs), ws: j.ws === "up" || j.ws === "down" || j.ws === "off" ? j.ws : null }; const dex = typeof j.dex === "string" && j.dex ? j.dex : this.dex; if (dex) b.dex = dex; this.beat = b; this.out.beat(b); return; }
+      case "beat": { const b: FeedBeat = { asOf: num(j.asOf) ?? 0, slot: num(j.slot), passAgeMs: num(j.passAgeMs), ws: j.ws === "up" || j.ws === "down" || j.ws === "off" ? j.ws : null }; const dex = typeof j.dex === "string" && j.dex ? j.dex : this.dex; if (dex) b.dex = dex; this.beat = b; this.beatAt = Date.now(); this.out.beat(b); return; }
       case "marks": {
         if (!Array.isArray(j.m)) return;
         const rows = (j.m as unknown[]).filter((x): x is [string, string | null, number | null] => Array.isArray(x) && typeof x[0] === "string" && (x[1] === null || (typeof x[1] === "string" && /^\d+$/.test(x[1])))).map((x) => [x[0], x[1], typeof x[2] === "number" && Number.isFinite(x[2]) ? x[2] : null] as FeedMarkRow);

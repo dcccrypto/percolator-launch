@@ -129,8 +129,10 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const symbol = token?.symbol || "this token", there = token && marketsOn ? marketsOn(token.mint) : [];
   // the ones this browser started, then those the chain shows; the same market once
   const half = [...T.unfinished, ...unopened.filter((u) => !T.unfinished.some((x) => x.record === u.record) && u.market !== T.opened).map((u) => ({ ...u, unsure: false, chose: null, buffered: true }))];
+  /** never more than the wallet has: there is no box for it here */
+  const atMost = (lpAmount: bigint, besides: bigint): bigint => (wallet.publicKey && usdcBalance != null && usdcBalance > besides && usdcBalance - besides < lpAmount ? usdcBalance - besides : lpAmount);
   // what "Finish launch" sends: the creator's own numbers; where this browser does not have them, the widest spread and the lowest leverage cap, which protect the liquidity most
-  const toFinish = (u: { chose?: TokenChoices | null }): TokenChoices => u.chose ?? { ...choices, spreadBps: BigInt(WILD_SPREAD_BPS), maxLevX100: choices.maxLevX100 ?? LEVERAGE_CHOICES[0]! };
+  const toFinish = (u: { chose?: TokenChoices | null; buffered?: boolean }): TokenChoices => u.chose ?? { ...choices, lpAmount: atMost(choices.lpAmount, u.buffered ? 0n : choices.bufAmount), spreadBps: BigInt(WILD_SPREAD_BPS), maxLevX100: choices.maxLevX100 ?? LEVERAGE_CHOICES[0]! };
   const leverageWords = (x?: bigint) => x === undefined ? "leverage automatic" : `leverage never above ${Number(x) / 100}×`;
   const openAlready = !!token && half.some((u) => u.mint === token.mint);
   const newFeed = terms?.status === "unfunded", together = !!wallet.signAllTransactions, approvals = (newFeed ? 1 : 0) + (together ? 1 : 3);
@@ -160,7 +162,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
 
       <section className={box}>
         <h2 className={cap}>Token</h2>
-        {!token ? <div className="mt-3"><TokenPicker onPick={pick} initial={mint && mint !== left ? mint : undefined} /></div> : (
+        {!token && T.busy ? <p data-testid="launch-finishing" className="mt-3 text-[13px] text-[var(--text)]">Finishing your {sent?.symbol} market.</p> : !token ? <div className="mt-3"><TokenPicker onPick={pick} initial={mint && mint !== left ? mint : undefined} /></div> : (
           <div data-testid="launch-token" className="mt-3">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <TokenIcon token={token} size={36} />

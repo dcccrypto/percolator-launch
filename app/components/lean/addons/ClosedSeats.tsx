@@ -11,29 +11,41 @@ import { companions } from "@percolator/lean";
 import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { usePress } from "@/hooks/lean/usePress";
-import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import type { EnginePlan, EnginePosition } from "@/lib/engine/types";
-import { askOver, inDexOf, nothingLeft, planAskClose, planClear, planLeave, planSettleClose } from "@/lib/engine/addons/seat/plans";
-import { ASKED, codeText } from "@/lib/engine/addons/seat/words";
+import type { EnginePosition } from "@/lib/engine/types";
+import { inDexOf, onPyth, planOf } from "@/lib/engine/addons/seat/plans";
+import { stillHolds } from "@/lib/engine/addons/seat/read";
+import { standOf, waysOut, type Step } from "@/lib/engine/addons/seat/way-out";
+import { ASKED, NOT_FILLED, NO_PRICE_ENDS, OWED, whyNot } from "@/lib/engine/addons/seat/words";
 import Link from "next/link";
 import { Notice, Panel, mono, shortKey, usd } from "@/components/lean/app/ui";
 
-type Left = companions.poolOrders.FoundSeat & { worth: bigint; free: boolean; /** its asked close ran out: it has to be asked again */ over: boolean; position?: Pick<EnginePosition, "side" | "notional" | "closeSize"> };
-/** ms after the close was asked: the keeper fills it at the next price, usually within 20 s; then the wallet may do it too, until the ask runs out (`over`, about a minute) */
-const SELF_MS = 25_000, LOOK_MS = 3_000;
-/** a refusal of the pool's own program in plain words: "finish the close: risk.notYet (1052)" means only that no price was agreed after the close was asked */
-const whyNot = (e: unknown): string => { const code = /\((10[45]\d)\)/.exec(e instanceof Error ? e.message : String(e)); return code ? codeText(Number(code[1])) : friendlyRpcError(e); };
+type Left = companions.poolOrders.FoundSeat & { worth: bigint; position?: Pick<EnginePosition, "side" | "notional" | "closeSize"> } & ReturnType<typeof waysOut>;
+/** how often a close that was asked is looked at */
+const LOOK_MS = 3_000;
 /** the seats of pools that no market on the page trades with. One whose money cannot be read is left out and counted */
 export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: ReadonlySet<string>): Promise<{ left: Left[]; unread: number }> {
   let unread = 0;
   const found = (await companions.poolOrders.findSeats(ctx.conn, ctx.dep.risk!.program, wallet, () => { unread++; })).filter((s) => !shown.has(s.rcfg.toBase58()));
-  const slot = found.some((s) => s.asked) ? BigInt(await ctx.conn.getSlot("confirmed")) : null;
-  const left = await Promise.all(found.map(async (s) => { try { const a = await inDexOf(ctx, s.pool.dex).lean.getAccount(s.portfolio); return a && a.owner.equals(s.address) ? [{ ...s, worth: a.equity, free: a.positions.length === 0, over: askOver(s, slot), position: a.positions[0] }] : []; } catch { unread++; return []; } }));
+  const left = await Promise.all(found.map(async (s) => {
+    try {
+      const { lean } = inDexOf(ctx, s.pool.dex), [r, pyth, now] = await Promise.all([lean.client.snapshot([s.portfolio]), s.asked && onPyth(ctx, s.pool.market), s.asked ? ctx.conn.getSlot("confirmed") : 0]);
+      const portfolio = r.portfolio(s.portfolio); if (!portfolio.owner.equals(s.address)) return [];
+      const a = lean.accountOf(s.portfolio, portfolio, r.markets, r.slot), position = a.positions[0], slot = BigInt(now) > r.slot ? BigInt(now) : r.slot;
+      return [{ ...s, worth: a.equity, position, ...waysOut(standOf({ seat: s, portfolio, markets: r.markets, market: r.markets.get(s.pool.market.toBase58()), slot, pyth, listed: false, position })) }];
+    } catch { unread++; return []; }
+  }));
   return { left: left.flat(), unread };
 }
+/** each way out has its button here, in the order of way-out.ts; the first is the one to press */
+const BUTTON: Record<Step, { id: string; label: string; said: string }> = {
+  close: { id: "close", label: "Close position", said: ASKED }, again: { id: "close", label: "Close position", said: ASKED },
+  finish: { id: "finish", label: "Finish the close", said: "Your position is closed. Now withdraw." }, cancel: { id: "cancel", label: "Cancel the close", said: "The close is cancelled. Your position is unchanged." },
+  clear: { id: "clear", label: "Clear the position", said: "Cleared away. Now withdraw." }, end: { id: "end", label: "End the market and leave", said: "The market has ended and your position is out. Now withdraw." },
+  take: { id: "take", label: "Withdraw all", said: "Withdrawn to your wallet." }, part: { id: "take", label: "Withdraw free", said: "Withdrawn to your wallet." },
+};
 
 type Of = { ctx: AddonsContext | null; wallet: PublicKey | null; /** null = the markets are not read yet */ items: readonly MarketItem[] | null };
 function useLeft({ ctx, wallet, items }: Of) {
@@ -52,32 +64,34 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
   const w = useWalletCompat(), [busy, setBusy] = useState<string | null>(null), [said, setSaid] = useState<{ bad: boolean; text: string } | null>(null), pressed = useRef(false);
   const bind = usePress(w.publicKey?.toBase58() ?? null);
   const r = useLeft({ ctx, wallet, items });
-  const rows = r.data?.left ?? [], closing = rows.some((s) => s.asked && !s.free);
-  // a close that was asked is looked at until it is filled; its time counts from when this page first saw it
-  const asked = useRef(new Map<string, number>()), [now, setNow] = useState(() => Date.now()), again = r.mutate;
-  for (const s of rows) { const id = s.address.toBase58(); if (!s.asked || s.free) asked.current.delete(id); else if (!asked.current.has(id)) asked.current.set(id, Date.now()); }
-  useEffect(() => { if (!closing) return; const t = setInterval(() => { setNow(Date.now()); invalidateReads(); void again(); }, LOOK_MS); return () => clearInterval(t); }, [closing, again]);
+  const rows = r.data?.left ?? [], closing = rows.some((s) => s.wait === "fill" || s.wait === "ask");
+  // a close that was asked is looked at until it is filled
+  const again = r.mutate;
+  useEffect(() => { if (!closing) return; const t = setInterval(() => { invalidateReads(); void again(); }, LOOK_MS); return () => clearInterval(t); }, [closing, again]);
   if (!ctx || !wallet || (!rows.length && !r.data?.unread && !said)) return null;
-  const act = async (s: Left, plan: () => Promise<EnginePlan>, text: string) => {
+  const act = async (s: Left, step: Step) => {
     if (pressed.current) return; pressed.current = true; setBusy(s.address.toBase58()); setSaid(null);
-    try { await runPlan({ ctx, ...bind().deps(w, wallet) }, "Waiting for your wallet…", plan); setSaid({ bad: false, text }); }
+    try {
+      const { plan, signature } = await runPlan({ ctx, ...bind().deps(w, wallet) }, "Waiting for your wallet…", () => planOf[step]({ ctx, pool: s.pool, wallet }));
+      // the program may end an asked close without a fill, and that is no error
+      const not = step === "finish" && (await stillHolds(inDexOf(ctx, s.pool.dex), s.pool, wallet, signature).catch(() => false));
+      setSaid(not ? { bad: true, text: NOT_FILLED } : { bad: false, text: "claims" in plan && plan.claims ? "Your gain is in your account here now. Withdraw once more." : BUTTON[step].said });
+    }
     catch (e) { setSaid({ bad: true, text: whyNot(e) }); }
     finally { pressed.current = false; setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); setTimeout(() => { invalidateReads(); void r.mutate(); }, 1_500); } // the app's RPC repeats an answer for a second
   };
   const row = (s: Left) => {
-    const id = s.address.toBase58(), base = { ctx, pool: s.pool, wallet }, since = s.asked && !s.free ? now - (asked.current.get(id) ?? now) : null, off = busy !== null;
-    const button = (testid: string, label: string, press: () => void, more: { variant?: "primary" | "secondary"; disabled?: boolean } = {}) => <Button size="sm" variant={more.variant ?? "secondary"} data-testid={testid} disabled={off || !!more.disabled} loading={busy === id} onClick={press}>{label}</Button>;
-    const ask = () => void act(s, () => planAskClose(base), ASKED);
+    const id = s.address.toBase58();
+    const button = (step: Step, i: number) => <Button key={step} size="sm" variant={i === 0 ? "primary" : "secondary"} data-testid={`closed-seat-${BUTTON[step].id}`} disabled={busy !== null} loading={busy === id} onClick={() => void act(s, step)}>{BUTTON[step].label}</Button>;
     return (
       <div key={id} data-testid="closed-seat" data-market={s.pool.market.toBase58()} className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3 text-[13px]">
         <span className="text-[var(--text-secondary)]">Market <span style={mono}>{shortKey(s.pool.market)}</span>{s.position ? <span data-testid="closed-seat-position" className="ml-2">{s.position.side} {usd(s.position.notional)}</span> : null}</span>
         <span data-testid="closed-seat-worth" className="tabular-nums" style={mono}>{usd(s.worth)}</span>
-        <span className="flex gap-2">
-          {s.free ? null : nothingLeft(s.position) ? button("closed-seat-clear", "Clear the position", () => void act(s, () => planClear(base), "Cleared away. Now withdraw."), { variant: "primary" }) : since === null || s.over ? button("closed-seat-close", "Close position", ask, { variant: "primary" })
-            : since > SELF_MS ? button("closed-seat-finish", "Finish the close", () => void act(s, () => planSettleClose(base), "Your position is closed. Now withdraw."), { variant: "primary" })
-              : button("closed-seat-closing", "Closing…", () => {}, { disabled: true })}
-          {button("closed-seat-take", s.free ? "Withdraw all" : "Withdraw free", () => void act(s, () => planLeave(base), "Withdrawn to your wallet."), s.free ? { variant: "primary" } : {})}
+        <span className="flex flex-wrap gap-2">
+          {(s.wait === "fill" || s.wait === "ask") && !s.steps.includes("finish") && <Button size="sm" variant="secondary" data-testid="closed-seat-closing" disabled>{s.wait === "fill" ? "Closing…" : "A moment…"}</Button>}
+          {s.steps.map(button)}
         </span>
+        {(s.wait === "gain" || s.steps.includes("end")) && <p data-testid="closed-seat-why" className="w-full text-[12px] text-[var(--text-secondary)]">{s.wait === "gain" ? OWED : NO_PRICE_ENDS}</p>}
       </div>
     );
   };

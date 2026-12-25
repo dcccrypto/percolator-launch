@@ -13,16 +13,16 @@ import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { browserKeys, type KeyStore, type TradeKey } from "@/lib/engine/addons/seat/keys";
 import { deriveSeat, type Pool } from "@/lib/engine/addons/seat/orders";
-import { keyWorks, poolOf, readPool, readSeatView, type PoolRead, type SeatView } from "@/lib/engine/addons/seat/read";
+import { keyWorks, poolOf, readPool, readSeatView, stillHolds, type PoolRead, type SeatView } from "@/lib/engine/addons/seat/read";
 import { afterFill } from "@/lib/engine/addons/seat/after-fill";
 import { dropAhead, liveSeat, liveSeats, newer, quickSeat, onLive, seatKey, tellAll, tellPool, tellSeat } from "@/lib/engine/addons/seat/live";
 import { limitsOfSeat } from "@/lib/engine/addons/views/rc";
 import { bookOf, closedUnder, heldOf, noteFill, put, wasCut, type Closed } from "@/lib/engine/addons/seat/entry";
-import { planAskClose, planClear, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
+import { planAskClose, planDropClose, planEnter, planLeave, planOf, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { closeFrom, laneFor, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
 import { chainMayClose, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
-import { STAYS, AGAIN, ASKED, SPOILT, awayText, filledText } from "@/lib/engine/addons/seat/words";
+import { STAYS, AGAIN, ASKED, NOT_FILLED, SPOILT, awayText, filledText, whyNot } from "@/lib/engine/addons/seat/words";
 import { tokensPer } from "@/lib/engine/per-token";
 import { usePress } from "@/hooks/lean/usePress";
 import { PressChanged, positionChanged, sameSize, type Press } from "@/lib/engine/press";
@@ -57,7 +57,7 @@ export interface SeatDesk {
   askClose: () => Promise<boolean>;
   settleClose: () => Promise<boolean>;
   dropClose: () => Promise<boolean>;
-  /** a position that was cut down to nothing goes away (plans.ts, nothingLeft) */ clear: () => Promise<boolean>;
+  /** a position that no order can end goes away. `mayEnd`: the market without a price ends first (way-out.ts) */ clear: (mayEnd?: boolean) => Promise<boolean>;
 }
 
 export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & Partial<Pick<MarketItem, "limitsInput" | "coreState">> & { asset?: string | null; unitExp?: number } | null, after: () => Promise<unknown>): SeatDesk {
@@ -120,7 +120,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       p.check(); // an earlier press may have been waited for
       const s = await f(p); say(s); done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed"); return s.tone === "good"; }
     // what stopped a press is said even on the page that was gone to
-    catch (e) { const s: SeatStatus = { tone: "bad", text: friendlyRpcError(e) }; if (e instanceof PressChanged) setStatus(s); else say(s); done?.(outcomeOf(e)); return false; }
+    catch (e) { const s: SeatStatus = { tone: "bad", text: whyNot(e) }; if (e instanceof PressChanged) setStatus(s); else say(s); done?.(outcomeOf(e)); return false; }
     finally { inflight.current = false; if (!landed.current) setBusy(null); over(); invalidateReads(); await Promise.all([read.mutate(), after()]).catch(() => {}); }
   }, [ctx, cfg58, me58, at58, wallet, read, after, view]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -214,15 +214,15 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       const before = await freshSeat(); p.holds(heldOf(before));
       const w = wish(before); if (!w) return { tone: "bad", text: "You have no position here." };
       return fill(p, await pay(p, 0n, true), w, clock.again());
-      }, undefined, true);
+      }, undefined, /* without a key of this browser the wallet is asked for one first: that is not only a close, so it does not follow to another page */ mayTrade);
     },
-    leave: (amount, done) => act("withdraw", async (p) => { const plan = await send(p, "Waiting for your wallet…", () => planLeave({ ...base(), amount })).catch((e: unknown) => { if (e instanceof Error && /\b1025\b|leverage limit/.test(e.message)) e.message = STAYS; throw e; }); if (plan.closes) await keysOf().drop(at58!); return { tone: "good", text: "Withdrawn to your wallet." }; }, done),
+    leave: (amount, done) => act("withdraw", async (p) => { const plan = await send(p, "Waiting for your wallet…", () => planLeave({ ...base(), amount })).catch((e: unknown) => { if (e instanceof Error && /\b1025\b|leverage limit/.test(e.message)) e.message = STAYS; throw e; }); if (plan.closes) await keysOf().drop(at58!); return { tone: "good", text: plan.claims ? "Your gain is in your account here now. Withdraw once more." : "Withdrawn to your wallet." }; }, done),
     removeKey: (k) => act("remove", async (p) => { await send(p, "Waiting for your wallet…", () => planRemoveKey({ ...base(), key: k })); if (key?.publicKey.equals(k)) { await keysOf().drop(at58!); if (here()) setKey(null); } return { tone: "good", text: "Removed. That device can no longer trade." }; }),
     // it closes all of it, so only of the position that was on the screen: read again for every plan, a repeated one too
     askClose: () => act("ask", async (p) => { await send(p, "Waiting for your wallet…", async () => { p.holds(heldOf(await freshSeat())); return planAskClose(base()); }); return { tone: "good", text: ASKED }; }, undefined, true),
-    settleClose: () => act("settle", async (p) => { await send(p, "Waiting for your wallet…", () => planSettleClose(base())); return { tone: "good", text: "Closed." }; }),
+    settleClose: () => act("settle", async (p) => { const { signature } = await sendTx(p, "Waiting for your wallet…", () => planSettleClose(base())); return (await stillHolds(ctx!, base().pool, me!, signature).catch(() => false)) ? { tone: "bad", text: NOT_FILLED } : { tone: "good", text: "Closed." }; }),
     dropClose: () => act("drop", async (p) => { await send(p, "Waiting for your wallet…", () => planDropClose(base())); return { tone: "good", text: "The close is cancelled. Your position is unchanged." }; }),
-    clear: () => act("clear", async (p) => { await send(p, "Waiting for your wallet…", () => planClear(base())); return { tone: "good", text: "Cleared away." }; }),
+    clear: (mayEnd) => act("clear", async (p) => { await send(p, "Waiting for your wallet…", () => (mayEnd ? planOf.end : planOf.clear)(base())); return { tone: "good", text: "Cleared away. Now withdraw." }; }),
   };
 }
 const afterPaint = (f: () => void) => { if (typeof requestAnimationFrame === "undefined") f(); else requestAnimationFrame(() => setTimeout(f, 0)); };
