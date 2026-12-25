@@ -9,6 +9,7 @@ import { LeanClient, parseMarket, parsePortfolio, companions, readMarketCreator,
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
 import type { EnginePlan } from "../../types";
+import { scanAccounts } from "../../scan";
 import type { FundingMarket } from "./funding";
 import type { LimitsInput } from "./limits";
 import { quoteFor, opensPosition, HALTED_LINE } from "./quote";
@@ -25,7 +26,7 @@ const bytes = (i: { data: Uint8Array } | null, what: string): Buffer => { if (!i
 export async function discoverRelayCfg(ctx: AddonsContext, market: PublicKey): Promise<{ address: PublicKey; cfg: RelayCfg } | null> {
   const prog = ctx.dep.feedRelay;
   if (!prog) return null;
-  const rows = await ctx.conn.getProgramAccounts(prog, { commitment: "confirmed", filters: [{ dataSize: RELAY_CFG_SIZE }, { memcmp: { offset: 232, bytes: market.toBase58() } }] });
+  const rows = await scanAccounts(ctx.conn, prog, [{ dataSize: RELAY_CFG_SIZE }, { memcmp: { offset: 232, bytes: market.toBase58() } }]);
   for (const r of rows) {
     let cfg: RelayCfg;
     try { cfg = F.parseRelayCfg(Buffer.from(r.account.data)); } catch { continue; }
@@ -198,7 +199,7 @@ export async function feedProofOf(ctx: AddonsContext, market: PublicKey): Promis
   const prog = ctx.dep.feedRelay;
   if (!prog) return undefined;
   // the relay that drives this market: the one whose address signs for its oracle authority. Another account that only names the market is not it
-  const [info, rows] = await Promise.all([ctx.conn.getAccountInfo(market, "confirmed"), ctx.conn.getProgramAccounts(prog, { commitment: "confirmed", filters: [{ dataSize: RELAY_CFG_SIZE }, { memcmp: { offset: 232, bytes: key } }] })]);
+  const [info, rows] = await Promise.all([ctx.conn.getAccountInfo(market, "confirmed"), scanAccounts(ctx.conn, prog, [{ dataSize: RELAY_CFG_SIZE }, { memcmp: { offset: 232, bytes: key } }])]);
   const auth = parseMarket(bytes(info, "market")).oracleAuth, hit = rows.find((r) => F.deriveRelayPda(prog, r.pubkey)[0].equals(auth));
   if (!hit) return undefined;
   const relay = { address: hit.pubkey, cfg: F.parseRelayCfg(Buffer.from(hit.account.data)) };

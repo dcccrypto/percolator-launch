@@ -1,10 +1,11 @@
 // @vitest-environment node
 /** User-token markets in the market lists: listed by their feed (never by record.verified), with and without the feed API; a stranger's class-0 market stays hidden. */
+import { forgetScans } from "@/lib/engine/scan";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 import { AdapterOff, ADAPTER_CFG_SIZE, MktOff, MARKET_SIZE, MAGIC, deriveOracleAuth, companions } from "@percolator/lean";
-import { readMarketItems, marketName, listIncomplete, feedUnchecked, visibleItems } from "@/lib/engine/addons/views/read";
+import { readMarketItems, marketName, listIncomplete, feedUnchecked, visibleItems, type MarketItem } from "@/lib/engine/addons/views/read";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine } from "@/lib/engine/addons/views/price-source";
 import { listLauncherMarkets, launcherUnchecked } from "@/lib/engine/addons/launcher/reads";
@@ -76,11 +77,13 @@ const world = (o: Terms = {}) => {
 };
 const info = (r?: Row) => (r ? { data: r.data, owner: r.owner, executable: false, lamports: 1 } : null);
 type Wallet = { address: PublicKey; positions: { marketId: string; marketAddress?: string; side: "long"; notional: bigint }[] } | null;
+/** left out of every list, as some nodes do; a read by address has them */
+let cut: PublicKey[] = [];
 const ctx = (findAccount: () => Promise<Wallet> = async () => null) => {
   const get = (a: PublicKey) => info(rows.find((r) => r.key.equals(a)));
   const conn = {
     getAccountInfo: async (a: PublicKey) => get(a), getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(get), getSlot: async () => 5_000,
-    getProgramAccounts: async (p: PublicKey, o: { filters?: { dataSize?: number; memcmp?: { offset: number; bytes: string } }[] } = {}) => rows.filter((r) => r.owner.equals(p) && (o.filters ?? []).every((f) =>
+    getProgramAccounts: async (p: PublicKey, o: { filters?: { dataSize?: number; memcmp?: { offset: number; bytes: string } }[] } = {}) => rows.filter((r) => !cut.some((x) => x.equals(r.key)) && r.owner.equals(p) && (o.filters ?? []).every((f) =>
       (f.dataSize === undefined || r.data.length === f.dataSize) && (!f.memcmp || r.data.subarray(f.memcmp.offset, f.memcmp.offset + bs58.decode(f.memcmp.bytes).length).equals(Buffer.from(bs58.decode(f.memcmp.bytes)))))).map((r) => ({ pubkey: r.key, account: info(r)! })),
   };
   const lean = { deployment: { programs: { percolator: P.percolator, oracleAdapter: P.oracleAdapter }, dex: P.dex, quoteMint: P.quote }, getMarkets: async () => [], findAccount };
@@ -91,7 +94,7 @@ const up = () => api.mockImplementation(async () => new Response(JSON.stringify(
 const down = () => api.mockRejectedValue(new Error("ECONNREFUSED"));
 /** the list as the markets' creator is shown it: a market that is not open yet is nobody else's business (visibleItems). The creator is not the cfg's liquidity wallet here, so an unlisted market stays hidden */
 const items = async () => { invalidateReads(); return visibleItems(await readMarketItems(ctx(), null), P.creator); };
-beforeEach(() => { rows = []; resetFeedCache(); api.mockReset(); up(); vi.stubGlobal("fetch", api); });
+beforeEach(() => { rows = []; cut = []; forgetScans(); resetFeedCache(); api.mockReset(); up(); vi.stubGlobal("fetch", api); });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("market list", () => {
@@ -110,6 +113,17 @@ describe("market list", () => {
     expect(isMarketStale(it0)).toBe(false);
     invalidateReads(); const all = await readMarketItems(ctx(), null);
     expect([visibleItems(all, null), visibleItems(all, k())]).toEqual([[], []]); // not open yet: the creator's only
+  });
+  it("a list with accounts cut out: the market keeps its price and its pool, on the first look too, and stays listed", async () => {
+    const w = world({ riskCfg: true, lp: true }), rc = RC.deriveRiskCfg(P.rc, w.market, P.creator)[0], whole = (await items())[0];
+    expect(whole.riskCfg?.equals(rc)).toBe(true); expect(whole.relayCfg?.equals(w.cfg)).toBe(true);
+    const shown = (x: MarketItem) => [x.address, x.relayCfg, x.riskCfg, x.record].map(String).concat(String(x.trading?.stage), String(x.markPrice), String(x.limits?.capacityNotional));
+    forgetScans(); cut = [w.cfg, rc]; // never seen in this page
+    expect((await items()).map(shown)).toEqual([shown(whole)]);
+    cut = [w.cfg, rc, w.record]; // and the record too, which was seen
+    expect((await items()).map(shown)).toEqual([shown(whole)]);
+    // closed for real: gone
+    rows = rows.filter((r) => !r.key.equals(w.record) && !r.key.equals(w.cfg) && !r.key.equals(rc)); expect(await items()).toEqual([]);
   });
   it("its price age comes from the market: older than maxStaleness is paused", async () => {
     world({ lastSlot: 3_000n, staleness: F.USER_MARKET.minStaleness });
@@ -183,7 +197,7 @@ describe("launcher list", () => {
   it("costs the same few requests however many markets there are, each on a feed of its own", async () => {
     const cost = async (n: number) => {
       rows = []; for (let i = 0; i < n; i++) world({ feed: k() });
-      invalidateReads(); resetFeedCache();
+      invalidateReads(); resetFeedCache(); forgetScans();
       const c = ctx(), conn = c.conn as unknown as Record<string, (...a: unknown[]) => unknown>; let calls = 0;
       for (const m of ["getAccountInfo", "getMultipleAccountsInfo"]) { const real = conn[m]!; conn[m] = (...a) => { calls++; return real(...a); }; }
       await listLauncherMarkets(c); return calls;

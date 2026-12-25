@@ -11,6 +11,7 @@ import type { AddonsContext } from "../context";
 import { companionClient } from "../client";
 import { cycleConnection } from "../views/batch";
 import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
+import { scanAccounts } from "../../scan";
 import { costsNoMore } from "./token-costs";
 
 const { launcher: L, feedRelay: F, riskController: RC } = companions;
@@ -79,7 +80,7 @@ export const launcherUnchecked = (markets: LauncherMarketView[]): boolean => unc
 
 /** every MarketRecord of the launcher program: ONE scan a minute for the launcher list and the Market limits poll together (a send or a manual refresh forces a fresh one) */
 export function launcherRecordRows(conn: AddonsContext["conn"], program: PublicKey) {
-  return sharedRead(`gpa:launcher:${program.toBase58()}`, LEAN_SLOW_POLL_MS, () => conn.getProgramAccounts(program, { commitment: "confirmed", filters: [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }] }));
+  return sharedRead(`gpa:launcher:${program.toBase58()}`, LEAN_SLOW_POLL_MS, () => scanAccounts(conn, program, [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }]));
 }
 
 type Rows = Awaited<ReturnType<typeof launcherRecordRows>>;

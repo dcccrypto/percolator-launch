@@ -68,7 +68,14 @@ describe("depositFlow", () => {
     const { d } = deps(a);
     let seen = 0; const orig = a.findAccount.bind(a); a.findAccount = async () => { const r = await orig(); seen = scans; return r; };
     await depositFlow(d, 5n);
-    expect(seen).toBe(2); // the flow's own lookup re-ran the scan instead of reusing the cached answer
+    expect(seen).toBe(3); // both of the flow's own lookups ran the scan instead of reusing the cached answer
+  });
+  it("a list that left the account out once does not make a second account", async () => {
+    const f = new FakeAdapter(), { d, prompts } = deps(f);
+    await depositFlow(d, 5n); prompts.length = 0;
+    const real = f.findAccount.bind(f); let n = 0; (f as { findAccount: unknown }).findAccount = async () => (n++ === 0 ? null : real());
+    const r = await depositFlow(d, 7n);
+    expect(r.created).toBe(false); expect(prompts).toEqual(["deposit"]);
   });
   it("first deposit = ONE transaction that creates the account and deposits into the created address", async () => {
     const f = new FakeAdapter(), { d, prompts } = deps(f);

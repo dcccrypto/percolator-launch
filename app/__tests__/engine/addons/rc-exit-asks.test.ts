@@ -10,6 +10,7 @@ vi.mock("@percolator/lean", async (orig) => {
   const o = await orig<typeof import("@percolator/lean")>();
   return { ...o, companions: { ...o.companions, riskExit: { ...o.companions.riskExit, buildExit: (...a: unknown[]) => exitSpy(...a) } } };
 });
+import { forgetScans } from "@/lib/engine/scan";
 import { closeRcPositionFlow, planRcExit, EndsMarketError, ENDS_MARKET_LINE } from "@/lib/engine/addons/views/rc";
 
 const k = () => Keypair.generate().publicKey;
@@ -34,7 +35,7 @@ function deps(onSend: (n: number) => void = () => { leg = 0n; }): AddonFlowDeps 
     sender: async (a: { plan: { instructions: TransactionInstruction[] } }) => { const n = a.plan.instructions[0]!.data[0]!; sent.push(n); onSend(n); return `sig${sent.length}`; },
   } as unknown as AddonFlowDeps;
 }
-beforeEach(() => { exitSpy.mockReset(); leg = 100n; shown = []; sent = []; });
+beforeEach(() => { forgetScans(); exitSpy.mockReset(); leg = 100n; shown = []; sent = []; });
 
 describe("a close that could only end the market", () => {
   it("is not sent: one price update is tried, then the user is asked", async () => {

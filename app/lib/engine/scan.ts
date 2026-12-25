@@ -1,0 +1,35 @@
+/**
+ * Lists of a program's accounts. Some nodes answer getProgramAccounts with a part of the accounts and no error (Helius devnet, 25 Dec: 4 of 95 missing in four of ten calls), while
+ * a read of one address is right. So "not in the list" never means "gone": an account that was seen before and is missing now is read by its address, and forgotten only when that read
+ * says so. What has never been seen cannot be missed here: who can work an address out reads it (readMarketItems), who cannot asks again.
+ */
+import bs58 from "bs58";
+import type { AccountInfo, Connection, GetProgramAccountsFilter, PublicKey } from "@solana/web3.js";
+
+export type Row = { pubkey: PublicKey; account: AccountInfo<Buffer> };
+type Conn = Pick<Connection, "getProgramAccounts" | "getMultipleAccountsInfo">;
+const PER_CALL = 100;
+/** program -> address -> as last seen. One memory for all lists of a program: what the list of all its accounts showed is known to the list of one market's */
+const seen = new Map<string, Map<string, Row>>();
+export const forgetScans = (): void => seen.clear();
+
+export const matches = (data: Uint8Array, filters: readonly GetProgramAccountsFilter[]): boolean => filters.every((f) => {
+  if ("dataSize" in f) return data.length === f.dataSize;
+  const want = bs58.decode(f.memcmp.bytes); return want.every((x, i) => data[f.memcmp.offset + i] === x);
+});
+
+export async function scanAccounts(conn: Conn, program: PublicKey, filters: GetProgramAccountsFilter[]): Promise<Row[]> {
+  const id = program.toBase58(), known = seen.get(id) ?? new Map<string, Row>(); seen.set(id, known);
+  const before = [...known.values()].filter((r) => matches(r.account.data, filters)); // as it was when the list was asked for
+  const rows = [...(await conn.getProgramAccounts(program, { commitment: "confirmed", filters }))] as Row[], listed = new Set(rows.map((r) => r.pubkey.toBase58()));
+  const missing = before.filter((r) => !listed.has(r.pubkey.toBase58()));
+  for (let i = 0; i < missing.length; i += PER_CALL) {
+    const part = missing.slice(i, i + PER_CALL), infos = await conn.getMultipleAccountsInfo(part.map((r) => r.pubkey), "confirmed"); // a failed read fails the list: it is not known whether they are gone
+    part.forEach((r, j) => {
+      const a = infos[j] as AccountInfo<Buffer> | null | undefined;
+      if (a && a.owner.equals(program) && matches(a.data, filters)) rows.push({ pubkey: r.pubkey, account: a }); else known.delete(r.pubkey.toBase58());
+    });
+  }
+  for (const r of rows) known.set(r.pubkey.toBase58(), r);
+  return rows;
+}

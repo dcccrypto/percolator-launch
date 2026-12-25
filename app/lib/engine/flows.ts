@@ -47,6 +47,8 @@ async function readAfter(d: FlowDeps, address: PublicKey): Promise<EngineAccount
 }
 export const CLOSE_NOT_SHOWN = "Your close went through, but the network has not shown your account yet. Check your positions before you press again.";
 
+/** longer than the RPC proxy keeps an answer */
+const ASK_AGAIN_MS = 1_600;
 export interface DepositResult { account: PublicKey; signature: string; created: boolean }
 
 /** Deposit into the wallet's trading account; creates the account in the SAME transaction when it has none (one wallet prompt). */
@@ -54,7 +56,9 @@ export async function depositFlow(d: FlowDeps, amount: bigint): Promise<DepositR
   if (amount <= 0n) throw new Error("deposit amount must be > 0");
   const owner = d.wallet.publicKey;
   invalidateReads(); // an action: look for the account afresh, a shared "no account" answer (30 s) must not make this create a second one
-  const existing = await d.adapter.findAccount(owner);
+  let existing = await d.adapter.findAccount(owner);
+  // the list it is looked up in can come back short without an error (scan.ts), and a second account would hide the first: asked twice before one is made
+  if (!existing) { await (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(ASK_AGAIN_MS); invalidateReads(); existing = await d.adapter.findAccount(owner); }
   const source = await d.adapter.quoteTokenAccount(owner);
   if (existing) {
     const { signature } = await run(d, "Depositing…", () => d.adapter.planDeposit({ owner, account: existing.address, sourceToken: source, amount }));

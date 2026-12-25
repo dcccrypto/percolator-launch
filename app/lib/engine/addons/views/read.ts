@@ -10,6 +10,7 @@ import { launcherRecordRows, mayBeUserMarket, userMarketsOf } from "../launcher/
 import { listFeeds, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
 import { MIN_SPREAD_BPS } from "@/lib/feeds/rules";
 import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
+import { scanAccounts } from "../../scan";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
 import { limitsView, previewOrder, maxOrderQty, type LimitsInput, type LimitsView } from "./limits";
@@ -102,7 +103,7 @@ const SCAN_TTL_MS = LEAN_SLOW_POLL_MS;
 async function relayCfgs(ctx: AddonsContext): Promise<{ address: PublicKey; cfg: RelayCfg }[]> {
   const prog = ctx.dep.feedRelay;
   if (!prog) return [];
-  const rows = await sharedRead(`gpa:relay:${prog.toBase58()}`, SCAN_TTL_MS, () => ctx.conn.getProgramAccounts(prog, { commitment: "confirmed", filters: [{ dataSize: RELAY_CFG_SIZE }] }));
+  const rows = await sharedRead(`gpa:relay:${prog.toBase58()}`, SCAN_TTL_MS, () => scanAccounts(ctx.conn, prog, [{ dataSize: RELAY_CFG_SIZE }]));
   const out: { address: PublicKey; cfg: RelayCfg }[] = [];
   for (const r of rows) { try { const cfg = F.parseRelayCfg(Buffer.from(r.account.data)); if (cfg.mode === 1) out.push({ address: r.pubkey, cfg }); } catch { /* skip */ } }
   return out;
@@ -116,7 +117,7 @@ export async function riskCfgs(ctx: AddonsContext): Promise<{ address: PublicKey
     // a listed account that the RiskController program does not own is not a cfg of this deployment: dropped here, before it can be selected to trade on
     return risk.cfgs.flatMap((address, i) => { const x = infos[i]; return x && x.owner?.equals(risk.program) ? [{ address, data: Buffer.from(x.data), owner: x.owner }] : []; });
   }
-  const rows = await sharedRead(`gpa:rc:${risk.program.toBase58()}`, SCAN_TTL_MS, () => ctx.conn.getProgramAccounts(risk.program, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }] }));
+  const rows = await sharedRead(`gpa:rc:${risk.program.toBase58()}`, SCAN_TTL_MS, () => scanAccounts(ctx.conn, risk.program, [{ dataSize: RC_CFG_SIZE }]));
   return rows.map((r) => ({ address: r.pubkey, data: Buffer.from(r.account.data), owner: risk.program }));
 }
 
@@ -155,6 +156,17 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   /** the markets the launcher activated, and the user-token markets: listed, with their creator */
   const creators = new Map([...records].filter(([m, r]) => r.verified || users.has(m)).map(([m, r]) => [m, r.creator] as const));
   const labels = new Map<string, string>(base.map((m) => [m.address.toBase58(), m.symbol]));
+  // a list can come back short (scan.ts). What the record of a listed market names is read by its address, so that market is never without its price or "not set up" because of that
+  const lost = [...records].filter(([m]) => creators.has(m)).flatMap(([, r]) => [
+    ...(ctx.dep.feedRelay && r.rec.oracleClass === L.ORACLE_CLASS.feedRelay && !relays.some((x) => x.address.equals(r.rec.adapterCfg)) ? [r.rec.adapterCfg] : []),
+    ...(ctx.dep.risk && !ctx.dep.risk.cfgs?.length ? [RC.deriveRiskCfg(ctx.dep.risk.program, r.rec.market, r.creator)[0]].filter((x) => !rcs.some((y) => y.address.equals(x))) : []),
+  ]);
+  if (lost.length) (await ctx.conn.getMultipleAccountsInfo(lost, "confirmed")).forEach((a, i) => {
+    if (!a) return;
+    const address = lost[i], data = Buffer.from(a.data);
+    if (ctx.dep.risk && a.owner.equals(ctx.dep.risk.program)) { if (data.length === RC_CFG_SIZE) rcs.push({ address, data, owner: a.owner }); }
+    else if (a.owner.equals(ctx.dep.feedRelay!)) { try { const cfg = F.parseRelayCfg(data); if (cfg.mode === 1) relays.push({ address, cfg }); } catch { /* not a relay */ } }
+  });
   const relayBy = new Map(relays.map((r) => [r.cfg.market.toBase58(), r]));
   const feedSym = new Map(Object.entries(ctx.dep.pyth?.feeds ?? {}).map(([sym, f]) => [f.feedId.toLowerCase(), sym] as const));
   const assetOf = (k: string): string | null => { const id = relayBy.get(k)?.cfg.sourceFeedId; try { return id ? feedSym.get(Buffer.from(id).toString("hex").toLowerCase()) ?? null : null; } catch { return null; } };

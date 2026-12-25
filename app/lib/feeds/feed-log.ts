@@ -6,6 +6,7 @@
  * Per server instance, refreshed at most every 10 s; only signatures after the cursor are fetched again. What a pass has read is kept when it runs out of pages or fails.
  */
 import { PublicKey, type Connection } from "@solana/web3.js";
+import { scanAccounts } from "@/lib/engine/scan";
 import { feedEventsInMemo, type FeedEvent } from "./user-policy";
 import { deriveFeedLog, FEED_SIZE, parseFeed, policyHash, type FeedRecord } from "./pushfeed";
 
@@ -83,8 +84,8 @@ async function readLog(conn: Conn, ids: Ids, s: State, now: number, budget: { pa
 
 export interface FeedAccount { feed: string; record: FeedRecord }
 /** every feed account of the set, as the chain has it now */
-export async function feedAccounts(conn: Pick<Connection, "getProgramAccounts">, ids: Ids): Promise<FeedAccount[]> {
-  const rows = await conn.getProgramAccounts(ids.program, { commitment: "confirmed", filters: [{ dataSize: FEED_SIZE }, { memcmp: { offset: 40, bytes: ids.set.toBase58() } }] });
+export async function feedAccounts(conn: Pick<Connection, "getProgramAccounts" | "getMultipleAccountsInfo">, ids: Ids): Promise<FeedAccount[]> {
+  const rows = await scanAccounts(conn, ids.program, [{ dataSize: FEED_SIZE }, { memcmp: { offset: 40, bytes: ids.set.toBase58() } }]);
   return rows.flatMap((r) => { const record = r.account.owner.equals(ids.program) ? parseFeed(r.account.data) : null; return record ? [{ feed: r.pubkey.toBase58(), record }] : []; });
 }
 

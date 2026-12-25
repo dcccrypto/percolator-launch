@@ -27,9 +27,10 @@ describe("a close is worked out at any price", () => {
   it("an opening far from the mark is not something the program would do: nothing is made up", () => { expect(fill(start, true, Q, m.markPrice * 2n)).toBeNull(); expect(fill(start, true, Q, m.markPrice, OLD)).toBeNull(); });
 
   it("the liquidation price is the one a hand calculation gives, below 1x to 1.95x on both sides; none only where the money covers the whole long", () => {
+    expect([m.imBps, m.mmBps]).toEqual([2_000n, 1_000n]);
     for (const buys of [true, false]) for (const pct of [50n, 90n, 101n, 150n, 180n, 195n]) {
-      const cap = start.core!.portfolio.capital, qty = (cap * pct * U) / 100n / m.markPrice, v = fill(start, buys, qty, m.markPrice)!, eq = v.account.equity, value = (qty * m.markPrice) / U, B = 10_000n, got = v.account.positions[0]!.health!.liqPrice;
-      const hand = buys ? ((value - eq) * U * B) / (qty * (B - m.mmBps)) : ((eq + value) * U * B) / (qty * (B + m.mmBps)); // equity at that price = mmBps of the position at that price
+      const cap = start.core!.portfolio.capital, qty = (cap * pct * U) / 100n / m.markPrice, v = fill(start, buys, qty, m.markPrice)!, eq = v.account.equity, value = (qty * m.markPrice) / U, B = 10_000n, LINE = 1_250n, got = v.account.positions[0]!.health!.liqPrice;
+      const hand = buys ? ((value - eq) * U * B) / (qty * (B - LINE)) : ((eq + value) * U * B) / (qty * (B + LINE)); // equity at that price = 12.5 % of the position there: where op 22 closes a seat on a user's token (20 % to open, 10 % for Core)
       if (hand <= 0n) expect(got).toBeNull(); else { const d = got! - hand; expect(d >= -2n && d <= 2n, `${buys} ${pct}: ${got} / ${hand}`).toBe(true); }
       expect(got === null).toBe(buys && pct < 100n);
     }

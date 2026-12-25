@@ -36,6 +36,8 @@ export const leanDeploymentOf = (manifest: unknown): AppDeployment => deployment
 /** Core / adapter refusals a re-plan + re-send resolves: 126 oracleSameSlot, 106 oracleStale, 122 stalePortfolioLeg (a price came in between). */
 export const LEAN_TRANSIENT_ERRORS: readonly number[] = [126, 106, 122];
 
+/** longer than the RPC proxy keeps an answer, so that the second list is a new one */
+const LIST_AGAIN_MS = 1_600;
 const STATUS: EngineMarket["status"][] = ["active", "winddown", "resolved", "tombstoned"];
 
 /** label of a market that is not one of the deployment's symbols (a launcher market): the same short form the market card shows */
@@ -133,6 +135,18 @@ export class LeanAdapter implements EngineAdapter {
     const p = await this.client.getPortfolio(address);
     return p ? this.view(address, p) : null;
   }
+  /**
+   * Every portfolio of a wallet this browser knows nothing about. The list can come back short without an error (scan.ts), and there is no address to read instead: the first time it is
+   * asked for twice, from what is likely another node, and both answers count. So "no account", or an old empty one in place of the real one, is never said from a single list.
+   */
+  private async discover(owner: PublicKey) {
+    const first = await this.client.findPortfolios({ owner }), id = owner.toBase58();
+    if (this.askedTwice.has(id)) return first;
+    await new Promise((r) => setTimeout(r, LIST_AGAIN_MS));
+    const again = await this.client.findPortfolios({ owner }); this.askedTwice.add(id);
+    return [...new Map([...first, ...again].map((r) => [r.address.toBase58(), r])).values()];
+  }
+  private readonly askedTwice = new Set<string>();
   async findAccount(owner: PublicKey): Promise<EngineAccount | null> {
     // 1. the address we created / found last time: a plain account read (consistent, cheap)
     const hinted = this.hints.get(this.hintKey(owner));
@@ -145,7 +159,7 @@ export class LeanAdapter implements EngineAdapter {
     // 2. discovery: every portfolio of this Dex owned by `owner` (getProgramAccounts with memcmp filters)
     // A wallet with no account yet is scanned for on every poll (marks every 10 s, limits every 30 s): an EMPTY answer is shared for 30 s (a create or any send clears it via
     // invalidateReads, and the created address is remembered as a hint). A non-empty answer is not cached: it sets the hint, so later reads are plain account reads.
-    const rows = await sharedRead(`owner-scan:${this.deployment.dex.toBase58()}:${owner.toBase58()}`, 30_000, () => this.client.findPortfolios({ owner }), (r) => r.length === 0);
+    const rows = await sharedRead(`owner-scan:${this.deployment.dex.toBase58()}:${owner.toBase58()}`, 30_000, () => this.discover(owner), (r) => r.length === 0);
     if (!rows.length) return null;
     // deterministic pick: the richest portfolio (the app creates exactly one per wallet; an older empty one must not shadow it)
     const best = rows.reduce((a, b) => (b.data.capital > a.data.capital || (b.data.capital === a.data.capital && b.data.legs.length > a.data.legs.length) ? b : a));
