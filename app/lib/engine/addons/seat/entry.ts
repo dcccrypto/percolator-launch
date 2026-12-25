@@ -27,7 +27,7 @@ export function bookOf(seat: string): Book | null {
   return books.get(seat)!;
 }
 export function put(seat: string, b: Book | null) { books.set(seat, b); try { if (!b) store()?.removeItem(keyOf(seat)); else store()?.setItem(keyOf(seat), JSON.stringify({ seq: `${b.seq}`, held: `${b.held}`, cost: `${b.cost}` })); } catch { /* private window: this page still knows */ } }
-export const __forgetEntriesForTest = () => books.clear();
+export const __forgetEntriesForTest = (seat?: string) => (seat ? books.delete(seat) : books.clear());
 
 export const heldOf = (v: Pick<SeatView, "account">): bigint => { const p = v.account.positions[0]; return !p ? 0n : p.side === "long" ? p.size : -p.size; };
 /** does the book describe this very state? A number one further with the same size is a key that was changed or a close that was asked: every fill changes the size */

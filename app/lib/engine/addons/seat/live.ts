@@ -28,6 +28,11 @@ export const liveSeats = () => live;
 export const seatKey = (cfg: PublicKey, wallet: PublicKey) => `${cfg.toBase58()}/${wallet.toBase58()}`;
 export const liveSeat = (k: string | null): SeatView | null | undefined => (k ? live.get(k)?.view : undefined);
 
+/** how old a known seat may be for an order to go out with it: the page reads the one on screen every 5 s */
+const QUICK_MS = 12_000;
+/** the seat for an order that does not wait for a read; null = not known well enough */
+export function quickSeat(k: string | null, now: number): SeatView | null { const v = liveSeat(k); return v && !v.seat.asked && now - (v.at ?? 0) < QUICK_MS ? v : null; }
+
 export function tellSeat(k: string, v: SeatView | null): void {
   const had = live.get(k);
   if (v && had?.view && !newer(v, had.view)) return;

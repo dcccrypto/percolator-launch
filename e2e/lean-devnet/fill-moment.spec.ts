@@ -63,6 +63,7 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
     const s = (await page.evaluate(() => (window as unknown as { __seen: { at: number; row: string; money: string; line: string; box: string; tx: string } }).__seen)), sig = /tx\/(\w+)/.exec(s.tx)?.[1] ?? "";
     await expect.poll(() => landed.has(sig), { timeout: 10_000 }).toBe(true); // this very order: others may trade at the same time
     const r = { what, pressToRowMs: s.at - t, landingToRowMs: s.at - landed.get(sig)!, ...s }; out.push(r); console.log(`OK   ${what}: press to row ${r.pressToRowMs} ms, landing to row ${r.landingToRowMs} ms | ${s.line} | ${s.row} | free ${s.money} | box "${s.box}"`);
+    const times = await page.evaluate(() => (window as unknown as { percolatorOrders?: { total: number; steps: [string, number][] }[] }).percolatorOrders?.at(-1)); console.log(`     ${times?.total} ms: ${times?.steps.map(([n, ms]) => `${n} ${ms}`).join(", ")}`);
     const moved = (await y()) - top; console.log(`     the button moved by ${moved} px`); if (what !== "first trade, with its deposit") expect(Math.abs(moved), "the page moves under the finger").toBeLessThanOrEqual(24);
     expect(s.box).toBe(""); expect(r.landingToRowMs, "from landing to a complete row").toBeLessThan(300); return r;
   };

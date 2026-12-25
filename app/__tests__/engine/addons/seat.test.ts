@@ -5,7 +5,8 @@ import { Ed25519Program, Keypair, PublicKey } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import { AWAY_MS, Lane, basePrice, closeFrom, closeGapBps, tooFarApart, type Desk, type Socket } from "@/lib/engine/addons/seat/servers";
 import { ALL, ORDER_SIZE, deriveSeat, orderMessage, parseOrder, parseSeat, type Order, type Pool } from "@/lib/engine/addons/seat/orders";
-import { closeAll, closeShare, exitWorst, seatOrder, type Stage } from "@/lib/engine/addons/seat/flow";
+import { quickSeat, tellSeat } from "@/lib/engine/addons/seat/live";
+import { closeAll, closeShare, exitWorst, quickly, seatOrder, type Stage } from "@/lib/engine/addons/seat/flow";
 import { placeFor } from "@/lib/engine/addons/seat/plans";
 import { orderServersOf } from "@/lib/engine/order-servers";
 import { orderServersConnectSrc } from "@/lib/order-servers-csp";
@@ -45,6 +46,26 @@ const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
+
+describe("an order that does not wait for a read", () => {
+  type S = { seat: { seq: bigint } }; type R = { used?: true; n: number };
+  const at = (seq: bigint): S => ({ seat: { seq } });
+  const run = async (o: { known: S | null; reads: (S | Error)[]; out: R[] }) => { const sent: bigint[] = [], reads = [...o.reads], out = [...o.out]; let asked = 0;
+    const r = await quickly<S, R>({ known: o.known, read: async () => { asked++; const x = reads.length > 1 ? reads.shift()! : reads[0]; if (x instanceof Error) throw x; return x; }, go: async (s) => { sent.push(s.seat.seq); return out.shift()!; } }).catch((e: Error) => e.message); return { r, sent, asked }; };
+  it("goes out with the known number, also when the read fails; without a known one it waits", async () => {
+    expect(await run({ known: at(7n), reads: [at(7n)], out: [{ n: 1 }] })).toMatchObject({ sent: [7n], r: { n: 1 } }); expect(await run({ known: at(7n), reads: [new Error("429")], out: [{ n: 1 }] })).toMatchObject({ sent: [7n], r: { n: 1 } });
+    expect(await run({ known: null, reads: [at(8n)], out: [{ n: 1 }] })).toMatchObject({ sent: [8n] }); expect(await run({ known: null, reads: [new Error("429")], out: [] })).toMatchObject({ sent: [], r: "429" });
+  });
+  it("once more only when its number was used and a newer one is there; never a third time, never after another refusal", async () => {
+    expect(await run({ known: at(7n), reads: [at(8n)], out: [{ used: true, n: 1 }, { n: 2 }] })).toMatchObject({ sent: [7n, 8n], r: { n: 2 } });
+    expect(await run({ known: at(7n), reads: [at(7n), at(9n)], out: [{ used: true, n: 1 }, { used: true, n: 2 }] })).toMatchObject({ sent: [7n, 9n], asked: 2, r: { n: 2 } });
+    expect(await run({ known: at(7n), reads: [at(7n)], out: [{ used: true, n: 1 }] })).toMatchObject({ sent: [7n], r: { n: 1 } }); expect(await run({ known: at(7n), reads: [at(9n)], out: [{ n: 1 }] })).toMatchObject({ sent: [7n], r: { n: 1 } });
+  });
+  it("a number is not newer because it is told so: a seat that is asked, old or unknown is not used", () => {
+    const v = (o: object, asked = false) => ({ address: Keypair.generate().publicKey, seat: { seq: 1n, asked }, account: { positions: [] }, at: 100_000, ...o }) as never;
+    tellSeat("q/1", v({})); expect(quickSeat("q/1", 101_000)).not.toBeNull(); expect(quickSeat("q/1", 200_000)).toBeNull(); expect(quickSeat("q/2", 101_000)).toBeNull(); expect(quickSeat(null, 101_000)).toBeNull(); tellSeat("q/3", v({}, true)); expect(quickSeat("q/3", 101_000)).toBeNull();
+  });
+});
 
 describe("a close far from the price on the page", () => {
   const M = 1_000_000n, at = (x: bigint) => [x, x, x];

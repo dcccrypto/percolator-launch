@@ -23,7 +23,7 @@ const SILENT_MS = 20_000;
 
 interface Said { slot: bigint | null; price: bigint; capUsd: bigint; minUsd: bigint; at: number }
 interface Line { url: string; ws: Socket | null; up: boolean; downAt: number; tries: number; slot: bigint | null; slotAt: number; pools: Map<string, Said> }
-type Running = { no: Map<number, string>; last: bigint; stage?: (s: "sent" | "filling", sig?: string) => void; end: (o: Outcome) => void };
+type Running = { no: Map<number, string>; last: bigint; stage?: (s: "sent" | "filling", sig?: string, steps?: unknown) => void; end: (o: Outcome) => void };
 
 const big = (v: unknown): bigint | null => { try { return typeof v === "string" && /^\d{1,20}$/.test(v) ? BigInt(v) : typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null; } catch { return null; } };
 const sorted = (v: bigint[]) => v.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -79,7 +79,7 @@ export class Lane {
     if (x.t === "ready" && typeof x.pool === "string") { const price = big(x.price) ?? 0n; l.pools.set(x.pool, { slot, price, capUsd: big(x.capUsd) ?? 0n, minUsd: big(x.minUsd) ?? 0n, at: this.now() }); }
     const r = typeof x.id === "string" ? this.running.get(x.id) : undefined;
     if (r) {
-      if (x.t === "sent") r.stage?.("filling", typeof x.sig === "string" ? x.sig : undefined);
+      if (x.t === "sent") r.stage?.("filling", typeof x.sig === "string" ? x.sig : undefined, x.steps);
       else if (x.t === "done") { const px = big(x.px), qty = big(x.qty); if (typeof x.sig === "string" && px !== null && qty !== null) r.end({ kind: "filled", fill: { sig: x.sig, slot: slot ?? 0n, px, qty, exit: x.exit === true } }); }
       else if (x.t === "failed") { const c = Number(x.error); r.end({ kind: "refused", why: String(x.error), text: codeText(c) }); }
       else if (x.t === "no") { r.no.set(from, String(x.code)); if (r.no.size >= NEED) { const w = [...r.no.values()], most = w.find((v, i) => w.indexOf(v) !== i) ?? w[0]; r.end({ kind: "refused", why: most, text: noText(most) }); } }
@@ -100,7 +100,7 @@ export class Lane {
   }
 
   /** Signs and sends one order; ends when it filled, was refused by the program or by two servers, or can no longer land. */
-  async send(d: Desk & { portfolio: PublicKey }, o: Order, key: TradeKey, stage?: (s: "sent" | "filling", sig?: string) => void): Promise<Outcome> {
+  async send(d: Desk & { portfolio: PublicKey }, o: Order, key: TradeKey, stage?: (s: "sent" | "filling", sig?: string, steps?: unknown) => void): Promise<Outcome> {
     const id = `${o.seat.toBase58()}/${o.seq}`;
     if (this.running.has(id)) return { kind: "refused", why: "number", text: noText("number") };
     const bytes = orderMessage(o), msg = { t: "order", pool: d.pool.toBase58(), order: bytes.toString("base64"), sig: Buffer.from(await key.sign(bytes)).toString("base64"), key: key.publicKey.toBase58(), portfolio: d.portfolio.toBase58() };

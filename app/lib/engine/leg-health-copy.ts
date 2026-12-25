@@ -43,7 +43,7 @@ const whyLiquidatable = (h: LegHealth): string =>
 export function liqPriceCell(h: LegHealth): { main: string; sub: string | null } {
   if (h.status === "unknown") return { main: "–", sub: null };
   const main = h.liqPrice === null ? "none" : price(h.liqPrice);
-  const sub = h.liquidatable ? "already past it" : h.liqPrice === null ? "no price in this market liquidates it at this size" : h.liqDistanceBps === null ? null : `${pctOfBps(h.liqDistanceBps)} from the price`;
+  const sub = h.liquidatable ? "already past it" : h.liqPrice === null ? (h.side === "long" ? "your money covers all of it, down to a price of zero" : "no price in this market reaches it") : h.liqDistanceBps === null ? null : `${pctOfBps(h.liqDistanceBps)} from the price`;
   return { main, sub };
 }
 

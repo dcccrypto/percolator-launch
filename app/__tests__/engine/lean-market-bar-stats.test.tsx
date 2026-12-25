@@ -10,6 +10,9 @@ vi.mock("@/hooks/lean/useIndexStats", () => ({ markUsd: (it: { markPrice: bigint
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({}), useLeanAppFaucet: () => ({}), useLeanMarkets: () => ({}) }));
 import { MarketBar } from "@/components/lean/app/trade/MarketBar";
 import { MarketRow } from "@/components/lean/app/shared";
+import { tokenDay } from "@/lib/engine/index/candles";
+const bars = vi.hoisted(() => ({ rows: [] as unknown[], asked: [] as unknown[] }));
+vi.mock("@/hooks/useTokenChart", () => ({ useTokenChart: (m: unknown) => { bars.asked.push(m); return { candles: m ? bars.rows : [] }; } }));
 
 const item = (o: Partial<MarketItem> = {}): MarketItem => ({
   address: Keypair.generate().publicKey, label: "BTC", asset: "BTC", markPrice: 50_000_000_000n, status: 0, riskCfg: Keypair.generate().publicKey, relayCfg: null, limits: null, position: null, nowSlot: 1n,
@@ -17,6 +20,20 @@ const item = (o: Partial<MarketItem> = {}): MarketItem => ({
 });
 const text = (id: string) => screen.getByTestId(id).textContent;
 afterEach(() => { cleanup(); day.stats = null; day.volume = null; });
+
+describe("a token's day, from its chart's bars", () => {
+  const NOW = 1_800_000_000, bar = (hAgo: number, close: number, high = close, low = close, volume = 10) => ({ timestamp: (NOW - hAgo * 3600) * 1000, open: close, high, low, close, volume });
+  it("change, high, low and volume per market unit; quiet hours keep the last price; too young is not known", () => {
+    expect(tokenDay([bar(30, 1), bar(25, 2), bar(20, 3, 5, 1.5), bar(3, 2.5)], 1000, NOW)).toEqual({ last: 2500, change24h: 25, high24h: 5000, low24h: 1500, volume24h: 20 });
+    expect(tokenDay([bar(40, 2)], 1, NOW)).toEqual({ last: 2, change24h: 0, high24h: 2, low24h: 2, volume24h: 0 }); expect(tokenDay([bar(3, 2)], 1, NOW)).toBeNull(); expect(tokenDay([], 1, NOW)).toBeNull();
+  });
+  it("the bar shows them, with the price its feed agrees on; a market of our own asks for no token's bars", () => {
+    const now = Date.now(), b = (h: number, close: number) => ({ timestamp: now - h * 3_600_000, open: close, high: close, low: close, close, volume: 1500 }); bars.rows = [b(25, 0.002), b(2, 0.003)]; bars.asked = [];
+    render(<MarketBar it={item({ mint: "Mint", unitExp: -9, asset: "1000X", tokenPrice: { price: 3_100_000n, ageSlots: 1n, capUsd: 1n } } as never)} list={[]} nameOf={() => "X"} />);
+    const head = screen.getByTestId("lean-market-header").textContent!; expect(text("lean-index")).toBe("$3.10"); expect(head).toContain("+50.00%"); expect(text("lean-token-volume")).toBe("$1,500"); expect(screen.queryByTestId("lean-volume")).toBeNull();
+    cleanup(); bars.asked = []; render(<MarketBar it={item()} list={[]} nameOf={() => "X"} />); expect(bars.asked).toEqual([null]);
+  });
+});
 
 describe("market figures", () => {
   it("index, volume, both sides of the open interest, funding per hour and per 8 hours", () => {

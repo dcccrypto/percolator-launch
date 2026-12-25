@@ -9,6 +9,7 @@ import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { formatMarkPrice } from "@/lib/format";
 import { markUsd, useIndexStats } from "@/hooks/lean/useIndexStats";
+import { useTokenDay } from "@/hooks/lean/useTokenDay";
 import { OfficialMark, StatusBadge, fundingText, maxLevText, openInterestNotional, openInterestSides, volumeText } from "../shared";
 import { Change } from "./Change";
 import { mono, price, shortKey, usd } from "../ui";
@@ -74,7 +75,9 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
 };
 
 export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: MarketItem) => string }> = ({ it, list, nameOf }) => {
-  const { forMarket, volumeOf } = useIndexStats(), s = forMarket(it);
+  const { forMarket, volumeOf } = useIndexStats(), day = useTokenDay(it), s = it.mint ? day ?? forMarket(it) : forMarket(it);
+  // the price its feed agrees on now, not the end of a bar that is up to 15 minutes old
+  const now = it.mint ? (it.tokenPrice?.price ? Number(it.tokenPrice.price) / 1e6 : undefined) : s?.last;
   const oi = openInterestSides(it), f = it.funding.kind === "relay" ? it.funding.rateE6 : 0n;
   const index = it.mint ? "Price in the token's own pools" : "Index price on public exchanges";
   return (
@@ -87,10 +90,11 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
       </div>
       {/* phone and wide screens: one line that scrolls (also by keyboard); between them it wraps, so nothing is cut */}
       <div tabIndex={0} role="group" aria-label="Market figures" className="flex min-w-0 items-center gap-x-5 gap-y-2 overflow-x-auto whitespace-nowrap md:flex-wrap xl:flex-nowrap">
-        <Fact label="Index" testid="lean-index" hint={index}>{s ? formatMarkPrice(s.last) : "–"}</Fact>
-        <Fact label="24h high" hint={index}>{s ? formatMarkPrice(s.high24h) : "–"}</Fact>
-        <Fact label="24h low" hint={index}>{s ? formatMarkPrice(s.low24h) : "–"}</Fact>
-        <Fact label="24h volume" testid="lean-volume" hint="Traded on this market in the last 24 hours">{volumeText(volumeOf(it))}</Fact>
+        <Fact label="Index" testid="lean-index" hint={index}>{now ? formatMarkPrice(now) : "–"}</Fact>
+        <Fact label="24h high" hint={index}>{s?.high24h ? formatMarkPrice(s.high24h) : "–"}</Fact>
+        <Fact label="24h low" hint={index}>{s?.low24h ? formatMarkPrice(s.low24h) : "–"}</Fact>
+        {it.mint ? <Fact label="24h DEX volume" testid="lean-token-volume" hint="Traded in the token's own pool in the last 24 hours, not on this market">{volumeText(day?.volume24h ?? null)}</Fact> : null}
+        {it.mint && volumeOf(it) === null ? null : <Fact label="24h volume" testid="lean-volume" hint="Traded on this market in the last 24 hours">{volumeText(volumeOf(it))}</Fact>}
         <Fact first label="Funding 1h / 8h" testid="lean-funding" hint="Paid continuously. Positive: longs pay shorts" color={f > 0n ? "var(--short)" : f < 0n ? "var(--long)" : undefined}>{fundingText(it, 1)} / {fundingText(it)}</Fact>
         <Fact first label="Open interest L / S" testid="lean-oi" hint="Open longs / open shorts, in USDC">{oi === null ? "–" : <><span className="text-[var(--long)]">{usd(oi.long, 0)}</span> / <span className="text-[var(--short)]">{usd(oi.short, 0)}</span></>}</Fact>
         <Fact label="Max leverage" hint="Grows with the liquidity behind this market">{maxLevText(it)}</Fact>

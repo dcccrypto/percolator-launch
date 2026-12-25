@@ -12,7 +12,7 @@ import { LATE, SERVERS_AWAY, UNSURE, codeText, noText } from "./words";
 
 export interface TradeDeps { ctx: AddonsContext; pool: Pool; wallet: PublicKey; lane: Lane; keys: KeyStore; sleep?: (ms: number) => Promise<void> }
 export interface Wish { buys: boolean; /** contracts; ALL only with reduceOnly */ qty: bigint; worst: bigint; reduceOnly?: boolean }
-export type Stage = { at: "sent" } | { at: "filling"; sig?: string } | { at: "filled"; fill: Fill } | { at: "confirmed"; fill: Fill };
+export type Stage = { at: "sent" } | { at: "filling"; sig?: string; /** the server's own clock, see timing.ts */ steps?: unknown } | { at: "filled"; fill: Fill } | { at: "confirmed"; fill: Fill };
 export type End = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "unsure"; text: string };
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -43,7 +43,7 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   if (!key || !mayTrade(seat.seat, key.publicKey, slot)) return { kind: "refused", why: "key", text: noText("key") };
   const o: Order = { seat: seat.address, seq: seat.seat.seq, qty: w.qty, worst: w.worst, buys: w.buys, reduceOnly: !!w.reduceOnly, madeSlot: slot, lastSlot: slot + LIFE };
   let named: string | undefined;
-  const out = await d.lane.send(desk, o, key, (s, sig) => { named = sig ?? named; stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}) }); });
+  const out = await d.lane.send(desk, o, key, (s, sig, steps) => { named = sig ?? named; stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}), ...(steps ? { steps } : {}) }); });
   if (out.kind === "away") return { kind: "refused", why: "away", text: SERVERS_AWAY };
   const used = (s: Seat) => s.seq > o.seq;
   if (out.kind === "filled") {
@@ -67,6 +67,19 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   if (used(s)) return out.kind === "refused" && (out.why === "number" || out.why === "1045") ? { kind: "refused", why: "number", text: codeText(1045) } : { kind: "unsure", text: UNSURE };
   if (out.kind === "late") return { kind: "refused", why: "late", text: LATE };
   return { kind: "refused", why: out.why, text: out.why === "number" ? "Your last order has not run out yet. Press again in a few seconds." : out.text };
+}
+
+/**
+ * An order without the wallet goes out with the seat as this page knows it, and the read that would hold it up runs beside it (`later`: what that read has brought by then). Only when the
+ * order was refused because its number is used already (another device, a fill this page has not heard of), and a newer number is there, it is made once more: the first can never fill.
+ */
+export async function quickly<S extends { seat: { seq: bigint } }, R extends { used?: true }>(a: { known: S | null; read: () => Promise<S>; go: (s: S, later?: () => S | null) => Promise<R> }): Promise<R> {
+  const read = a.read(); let got: S | null = null; read.then((x) => { got = x; }, () => {});
+  if (!a.known) return a.go(await read);
+  const was = a.known.seat.seq, r = await a.go(a.known, () => got);
+  if (!r.used) return r;
+  const first = await read.catch(() => null), now = first && first.seat.seq > was ? first : await a.read(); // the first may be from before the other fill
+  return now.seat.seq > was ? a.go(now) : r;
 }
 
 export const closeAll = (long: boolean, worst: bigint): Wish => ({ buys: !long, qty: ALL, worst, reduceOnly: true });

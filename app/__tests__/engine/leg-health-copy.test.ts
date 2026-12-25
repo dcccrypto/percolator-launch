@@ -30,7 +30,7 @@ describe("plain words", () => {
     expect(liqPriceCell(base).sub).toBe("already past it");
     expect(liqPriceCell({ ...base, status: "unknown", unknownReason: "x" }).main).toBe("–");
     expect(liqPriceCell({ ...base, liqPrice: null, liquidatable: false, status: "ok" }).main).toBe("none");
-    expect(liqPriceCell({ ...base, liqPrice: null, liquidatable: false, status: "ok" }).sub).toMatch(/no price in this market/);
+    expect(liqPriceCell({ ...base, liqPrice: null, liquidatable: false, status: "ok" }).sub).toMatch(/your money covers all of it/); expect(liqPriceCell({ ...base, side: "short", liqPrice: null, liquidatable: false, status: "ok" }).sub).toMatch(/no price in this market/);
     expect(pctOfBps(50n)).toBe("0.50%");
   });
 });
