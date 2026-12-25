@@ -96,6 +96,19 @@ describe("LeanChart", () => {
     shapes.length = 0; alive.clear();
     await waitFor(() => expect(shapes.map((s) => s.text)).toEqual(["Mark (Percolator)"]), wait);
   });
+  it("the feed account's price stops counting as live when the page has not read it for a while", async () => {
+    const { PriceFeed } = await import("@/lib/tv/lean/provider");
+    const set = vi.spyOn(PriceFeed.prototype, "set");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // the same read, never renewed: what a hidden tab has
+    const it_ = market({ tokenPrice: { price: 34_600_000n, ageSlots: 1n } } as never);
+    render(<LeanChart it={it_} />);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(set).toHaveBeenLastCalledWith(0.0346);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(set).toHaveBeenLastCalledWith(null);
+    vi.useRealTimers();
+  });
   it("without the library the plain chart is shown", async () => {
     version = "";
     render(<LeanChart it={market()} />);

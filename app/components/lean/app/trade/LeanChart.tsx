@@ -27,6 +27,9 @@ const Skeleton: FC = () => <div data-testid="chart-skeleton" className="h-full m
 const TvPanel = dynamic(() => import("./chart/LeanTvPanel").then((m) => m.LeanTvPanel), { ssr: false, loading: () => <Skeleton /> });
 const PlainChart = dynamic(() => import("./chart/LeanPlainChart").then((m) => m.LeanPlainChart), { ssr: false, loading: () => <Skeleton /> });
 
+/** the feed account's price is repeated as live this long after the page read it (reads come every 30 s) */
+const READ_HOLDS_MS = 45_000;
+
 /** true once the browser has had a quiet moment: the page's numbers are on screen before the chart's own files are asked for */
 function useAfterNumbers(): boolean {
   const [go, setGo] = useState(false);
@@ -47,11 +50,14 @@ function useLivePrices(it: MarketItem, feed: PriceFeed, per: bigint, intoCandles
   const t = it.tokenPrice, fresh = t && t.price > 0n && t.ageSlots !== null && t.ageSlots <= FEED_AGE ? t.price : null;
   const freshRef = useRef(fresh);
   freshRef.current = fresh;
+  // "fresh" was judged when the page last read it. A hidden tab reads nothing, so the age is also counted from here: an old read is not repeated as the price now
+  const read = useRef({ t, at: Date.now() });
+  if (read.current.t !== t) read.current = { t, at: Date.now() };
   // the servers' price, else the fresh feed account's, else none: a price that stopped is never left standing as the price now
   const put = useCallback((now: readonly bigint[]) => {
     served.current = pricesKnown(now);
     if (!intoCandles) return;
-    const px = served.current ? priceNow(now, 0n) : freshRef.current;
+    const px = served.current ? priceNow(now, 0n) : Date.now() - read.current.at < READ_HOLDS_MS ? freshRef.current : null;
     feed.set(px === null ? null : tokenUsd(px, per));
   }, [feed, per, intoCandles]);
   useEffect(() => {
