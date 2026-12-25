@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({ wallet: {} as object, flow: vi.fn(), unfinished: [
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => h.wallet }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
 vi.mock("@/lib/engine/addons/token-launch", async (o) => ({ ...(await o<object>()), launchTokenFlow: (...a: unknown[]) => h.flow(...a), unfinishedHere: async () => h.unfinished }));
+import { SWRConfig } from "swr";
 import { LaunchTokenPanel, type LaunchTokenPanelProps } from "@/components/lean/addons/LaunchTokenPanel";
 import { SEARCH_AGAIN_MS, TokenPicker } from "@/components/lean/addons/TokenPicker";
 import { OFFER_AGAIN_MS } from "@/hooks/lean/addons/useTokenLaunch";
@@ -28,7 +29,8 @@ const api = vi.fn(async (url: string, init?: RequestInit) => {
 });
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const search = async (q: string) => { fireEvent.change(screen.getByTestId("token-search"), { target: { value: q } }); await tick(400); };
-const open = async (p: Partial<LaunchTokenPanelProps> = {}) => { const r = render(<LaunchTokenPanel ctx={ctx} usdcBalance={5_000n * U} {...p} />); await tick(1); return r; };
+/** each page has its own SWR cache: what one test was answered is not the next one's */
+const open = async (p: Partial<LaunchTokenPanelProps> = {}) => { const r = render(<SWRConfig value={{ provider: () => new Map() }}><LaunchTokenPanel ctx={ctx} usdcBalance={5_000n * U} {...p} /></SWRConfig>); await tick(1); return r; };
 const picked = async (p: Partial<LaunchTokenPanelProps> = {}) => { const r = await open(p); await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${good}`)); await tick(50); return r; };
 const text = (id: string) => screen.queryByTestId(id)?.textContent ?? null, submit = () => screen.getByTestId("launch-submit") as HTMLButtonElement;
 beforeEach(() => { vi.useFakeTimers(); resetFeedCache(); flags = []; funded = true; searches.length = 0; offers.length = 0; h.flow.mockReset(); h.unfinished = []; h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t, signAllTransactions: async (t: unknown) => t }; api.mockClear(); vi.stubGlobal("fetch", api); });
@@ -115,6 +117,21 @@ describe("the press", () => {
     expect(text("done-leverage")).toContain("2×"); expect(text("done-leverage")).toContain("3× from $5,000");
     expect(text("done-spread")).toContain("2%"); expect(text("done-fee")).toContain("0.1%");
     expect((screen.getByTestId("done-link") as HTMLInputElement).value.endsWith(`/trade/${market}`)).toBe(true);
+  });
+  it("before a token is picked the page says what is needed and earned, offers tokens that qualify, and Back returns to it", async () => {
+    window.history.replaceState(null, "", "/create");
+    const usual = api.getMockImplementation()!;
+    api.mockImplementation(async (url: string, init?: RequestInit) => (url === "/api/lean/qualifying" ? json({ results: [token(other, "BONK2", "ok"), token(good, "BONK", "ok")] }) : usual(url, init)));
+    try {
+      await open({ marketsOn: (m) => (m === good ? [{ address: feed, name: "BONK" }] : []), latest: [{ market: feed, symbol: "WIF", liquidity: 5_000n * U, age: 100n }] }); await tick(50);
+      expect(text("start-rules")).toContain("At least $25,000"); expect(text("start-rules")).toContain("24 hours");
+      expect(text("start-needs")).toContain("at least $50"); expect(text("start-earn")).toContain("when traders win, your liquidity pays");
+      expect(text("start-latest")).toContain("WIF"); expect(screen.queryByTestId(`start-token-${good}`)).toBeNull(); // it has a market already
+      fireEvent.click(screen.getByTestId(`start-token-${other}`)); await tick(50);
+      expect(window.location.search).toBe(`?mint=${other}`); expect(screen.getByTestId("launch-token").textContent).toContain("BONK2"); expect(screen.queryByTestId("create-start")).toBeNull();
+      window.history.replaceState(null, "", "/create"); fireEvent(window, new PopStateEvent("popstate")); await tick(50);
+      expect(screen.queryByTestId("launch-token")).toBeNull(); expect(screen.getByTestId("create-start")).toBeTruthy();
+    } finally { api.mockImplementation(usual); window.history.replaceState(null, "", "/"); }
   });
   it("every wallet prompt is named with its reason before the press, and a running launch shows its clock", async () => {
     funded = false; await picked(); expect(screen.getByTestId("launch-why").querySelectorAll("li")).toHaveLength(2); expect(text("launch-why")).toContain("Pay for BONK's price feed"); expect(text("launch-why")).toContain("three transactions"); cleanup();

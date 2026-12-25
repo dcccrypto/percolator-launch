@@ -4,10 +4,11 @@
  * Launch a market on a token: pick it, look at what is offered, press once. Everything the program fixes for such a market (margins, fee, price limits) is stated, not asked; the
  * creator chooses the spread, the liquidity and the loss buffer. One list shows the steps, what each costs before the press, and where the launch is after it.
  */
-import { FC, useEffect, useState, type ReactNode } from "react";
+import { FC, useEffect, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import Link from "next/link";
 import { LaunchDone, type Launched } from "./LaunchDone";
+import { CreateStart, type LatestLaunch } from "./CreateStart";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
@@ -77,15 +78,38 @@ export interface LaunchTokenPanelProps {
   /** markets that trade on this token already, busiest first */ marketsOn?: (mint: string) => { address: string; name: string }[];
   /** markets of this wallet that have their price and were never opened (also from another device) */ unopened?: { record: string; market: string; mint: string; symbol: string }[];
   onOpened?: () => void;
+  /** the newest markets, newest first, for the start page */ latest?: LatestLaunch[];
 }
 
-export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, faucet, mint, marketsOn, unopened = [], onOpened }) => {
+export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, faucet, mint, marketsOn, unopened = [], onOpened, latest = [] }) => {
   const wallet = useWalletCompat();
   const [token, setToken] = useState<TokenResult | null>(null);
+  // the address bar says which token is on the page, so that the browser's Back button leaves the token and not the site
+  const [left, setLeft] = useState<string | null>(null), pushed = useRef(false), running = useRef(false);
+  const pick = (t: TokenResult) => {
+    setToken(t); setLeft(null);
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mint") !== t.mint) { window.history.pushState(null, "", `?mint=${t.mint}`); pushed.current = true; }
+  };
   const T = useTokenLaunch(ctx, token, onOpened), terms = T.offer?.terms ?? null;
+  running.current = T.busy;
+  const reset = T.reset;
+  useEffect(() => {
+    const back = () => {
+      if (running.current || new URLSearchParams(window.location.search).get("mint")) return; // a launch in flight stays on screen
+      pushed.current = false; setLeft(token?.mint ?? null); setToken(null); setSent(null); reset();
+    };
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, [token?.mint, reset]);
+  /** back to the start page: one step back when that is where the visitor came from, else the address is just cleared */
+  const leave = () => {
+    setLeft(token?.mint ?? mint ?? null); setToken(null); setSent(null); T.reset();
+    if (typeof window === "undefined") return;
+    if (pushed.current) { pushed.current = false; window.history.back(); } else window.history.replaceState(null, "", window.location.pathname);
+  };
   const [lp, setLp] = useState(amount(DEFAULT_LIQUIDITY)), [buf, setBuf] = useState(amount(DEFAULT_BUFFER)), [spread, setSpread] = useState<number | null>(null), [ticked, setTicked] = useState(false);
   const [maxLev, setMaxLev] = useState<bigint | undefined>(undefined);
-  const split = useSWR(token && ctx.dep.launcher ? ["fee-split", String(ctx.dep.launcher.cfg)] : null, () => readSplit(ctx), { revalidateOnFocus: false }).data ?? null;
+  const split = useSWR(ctx.dep.launcher ? ["fee-split", String(ctx.dep.launcher.cfg)] : null, () => readSplit(ctx), { revalidateOnFocus: false }).data ?? null;
   useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); }, [token?.mint]);
   const spreadBps = spread ?? terms?.spreadBps ?? Number(SPREAD.min);
   const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }) };
@@ -117,7 +141,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     { key: "open", text: "Add your liquidity and open", cost: `${usdc(choices.lpAmount)} USDC` },
   ];
 
-  if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={split} onAgain={() => { T.reset(); setToken(null); setSent(null); }} />;
+  if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={split} onAgain={leave} />;
 
   return (
     <div data-testid="launch-panel" className="flex flex-col gap-4">
@@ -130,12 +154,12 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
 
       <section className={box}>
         <h2 className={cap}>Token</h2>
-        {!token ? <div className="mt-3"><TokenPicker onPick={setToken} initial={mint ?? undefined} /></div> : (
+        {!token ? <div className="mt-3"><TokenPicker onPick={pick} initial={mint && mint !== left ? mint : undefined} /></div> : (
           <div data-testid="launch-token" className="mt-3">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <TokenIcon token={token} size={36} />
               <div className="min-w-0"><p className="truncate text-[16px] font-medium text-[var(--text)]">{token.symbol} <span className="text-[13px] font-normal text-[var(--text-secondary)]">{token.name}</span></p><MintChip mint={token.mint} /></div>
-              {!T.busy && <Button size="sm" variant="secondary" className="ml-auto" data-testid="launch-change" onClick={() => { setToken(null); T.reset(); }}>Change</Button>}
+              {!T.busy && <Button size="sm" variant="secondary" className="ml-auto" data-testid="launch-change" onClick={leave}>← Other token</Button>}
             </div>
             <TokenFactsLine token={token} className="mt-2" />
             {T.offer?.phase === "asking" && <p data-testid="launch-asking" role="status" className="mt-3 text-[12px] text-[var(--text-secondary)]">Checking the token's pools…</p>}
@@ -149,6 +173,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           </div>
         )}
       </section>
+
+      {!token && !T.busy && <CreateStart onPick={pick} hasMarket={(x) => !!marketsOn?.(x).length} latest={latest} split={split} />}
 
       {token && T.offer?.phase !== "refused" && (
         <div className="grid gap-4 lg:grid-cols-2">
