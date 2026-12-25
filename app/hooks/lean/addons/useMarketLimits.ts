@@ -11,6 +11,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { readMarketItems, visibleItems, feedUnchecked, listIncomplete, closedMarketsOf, uncheckedKey, marketName, type MarketItem } from "@/lib/engine/addons/views/read";
 import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow, EndsMarketError } from "@/lib/engine/addons/views/rc";
 import { runPlan } from "@/lib/engine/addons/context";
+import { endMoot } from "@/lib/engine/addons/views/market-stale";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { enableTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
@@ -36,8 +37,8 @@ export interface MarketLimitsData {
   /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
   /** `endMarket`: only after the user said yes to `endsMarket` */
   closePosition: (riskCfg: PublicKey, endMarket?: boolean) => Promise<void>;
-  /** the last close found no way out but ending this market for everyone: the page asks (EndMarketAsk, which carries the words). `name` as it was at the press; `updateFailed`: the price update the app tried did not go through */
-  endsMarket?: { cfg: PublicKey; name: string; updateFailed?: boolean } | null;
+  /** the last close found no way out but ending this market for everyone: the page asks (EndMarketAsk, which carries the words). `name` as it was at the press; `updateFailed`: the price update the app tried did not go through; `over`: by the last read the question does not stand any more, and why */
+  endsMarket?: { cfg: PublicKey; name: string; updateFailed?: boolean; over?: "ended" | "back" | null } | null;
   /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 2 wallet prompts, 3 for a market an older version left half-way; resumes from the chain's state) */
   enableTrading: (a: EnableArgs, settle?: Settle) => Promise<void>;
   /** one press of Withdraw (market liquidity or a settlement account): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
@@ -60,6 +61,13 @@ export const relayCfgOf = (items: readonly MarketItem[] | undefined, riskCfg: Pu
   return it ? it.relayCfg : undefined;
 };
 
+/** a halted relay takes no price update from anybody: pressing Close once more would not help */
+const heldBack = (items: readonly MarketItem[] | undefined, cfg: PublicKey): boolean => !!items?.find((x) => x.riskCfg?.equals(cfg))?.halted;
+/** the question by a read of its market that came after it (an older one knows less than the press did): gone with the position once the price is back or the market has ended, else it says which of the two */
+const standing = <Q extends { cfg: PublicKey }>(q: Q, items: readonly MarketItem[] | undefined): (Q & { over: "ended" | "back" | null }) | null => {
+  const it = items?.find((x) => x.riskCfg?.equals(q.cfg)), over = it ? endMoot(it) : null;
+  return over && !it!.position ? null : { ...q, over };
+};
 /** the market's name for a question about it; one the list does not have any more goes by its address */
 const nameOf = (items: MarketItem[] | undefined, cfg: PublicKey): string => { const it = items?.find((i) => i.riskCfg?.equals(cfg)); return it ? marketName(it, items) : `the market ${cfg.toBase58().slice(0, 4)}…${cfg.toBase58().slice(-4)}`; };
 
@@ -80,7 +88,8 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [ends, setEnds] = useState<{ cfg: PublicKey; name: string; updateFailed: boolean; by: string } | null>(null);
+  const [ends, setEnds] = useState<{ cfg: PublicKey; name: string; updateFailed: boolean; by: string; seen: unknown } | null>(null);
+  const latest = useRef<unknown>(null); latest.current = swr.data;
   const inflight = useRef(false);
   const [lpResults, setLpResults] = useState<LpResult[]>([]);
   const [pressCount, setPressCount] = useState(0);
@@ -95,13 +104,13 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       setStatus(`${name}: done`);
       settle?.("landed");
     } catch (e) {
-      if (closes && e instanceof EndsMarketError) { setStatus(null); setEnds({ cfg: closes, name: nameOf(swr.data?.items, closes), updateFailed: e.updateFailed, by: wallet.publicKey.toBase58() }); }
+      if (closes && e instanceof EndsMarketError) { setStatus(null); setEnds({ cfg: closes, name: nameOf(swr.data?.items, closes), updateFailed: e.updateFailed && !heldBack(swr.data?.items, closes), by: wallet.publicKey.toBase58(), seen: latest.current }); }
       else setActionError(friendlyRpcError(e));
       settle?.(outcomeOf(e));
     } finally { inflight.current = false; setBusy(null); await swr.mutate().catch(() => {}); }
   }, [ctx, wallet, swr]);
   return {
-    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError, endsMarket: ends && ends.by === wallet.publicKey?.toBase58() ? ends : null,
+    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError, endsMarket: ends && ends.by === wallet.publicKey?.toBase58() ? standing(ends, swr.data === ends.seen ? undefined : swr.data?.items) : null,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
     // every order that opens anything shows its price limit first (tradeGate); one pressed without a limit was shown as a reduction, and must never open, whatever became of the position since

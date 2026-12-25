@@ -25,7 +25,7 @@ export function userPriceCheck(markPrice: bigint, account: { owner: PublicKey; d
 export const oiCapAbove = (maxOi: bigint, price: bigint, tier: Tier): boolean =>
   maxOi * price > BigInt(Math.floor(tier === "thin" ? RULES.devnet.standardLiquidityUsd * RULES.devnet.oiFraction : RULES.devnet.oiMaxUsd)) * 1_000_000_000_000n; // POS_SCALE x quote atoms
 
-const EXITS = "Closing and withdrawing still work.";
+const EXITS = "You can withdraw, and close while the market's own price is recent.";
 export const PRICE_BLOCK_LINES: Record<PriceCheck, string> = {
   far: `This market's price is still far from the token's price. Opening is paused until it catches up. ${EXITS}`,
   "no-price": `The token's price feed has no current price, so this market's price cannot be checked. Opening is paused until it has one. ${EXITS}`,

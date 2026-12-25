@@ -11,7 +11,7 @@ import { SWRConfig } from "swr";
 import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
 import { fixtureLimits } from "./addons/limits-fixture";
 
-const h = vi.hoisted(() => ({ calls: [] as unknown[], me: null as unknown, acctBusy: null as string | null, items: [] as unknown[], updateFailed: false, Ctx: null as unknown }));
+const h = vi.hoisted(() => ({ calls: [] as unknown[], me: null as unknown, acctBusy: null as string | null, items: [] as unknown[], updateFailed: false, hang: false, n: 0, Ctx: null as unknown }));
 const k = () => Keypair.generate().publicKey, U = 1_000_000n, cfg = k(), A = k();
 h.me = k();
 const ready = tradingStateOf({ cfg: { rxLong: k(), rxShort: k(), lpAuth: k() }, lpEquity: 1000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } });
@@ -20,7 +20,7 @@ const item = (held: boolean) => ({ address: A, label: "SOL", asset: "SOL", markP
 vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: h.me, connected: true, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }));
-vi.mock("@/lib/engine/addons/views/read", async (o) => ({ ...(await o<object>()), readMarketItems: async () => h.items, visibleItems: (x: unknown[]) => x }));
+vi.mock("@/lib/engine/addons/views/read", async (o) => ({ ...(await o<object>()), readMarketItems: async () => { if (h.hang && h.n++) await new Promise(() => {}); return h.items; }, visibleItems: (x: unknown[]) => x }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (o) => ({ ...(await o<object>()), withdrawPress: async () => ({ kind: "refused", code: null, text: "Choose an amount above zero." }) }));
 vi.mock("@/lib/engine/addons/views/rc", async (o) => {
   const real = await o<typeof import("@/lib/engine/addons/views/rc")>();
@@ -54,7 +54,7 @@ const ends = () => screen.queryAllByTestId("lean-end-market") as HTMLButtonEleme
 const PLACE: Record<Page, string> = { ticket: "lean-ticket", table: "lean-positions", list: "limits-panel" };
 const CLOSE: Record<Page, string> = { ticket: "lean-close-position", table: "lean-position-close", list: "list-close" };
 const start = async (page: Page) => { const r = render(ui(page)); await settle(); await click(CLOSE[page]); return r; };
-beforeEach(() => { vi.stubGlobal("fetch", async () => new Response("{}", { status: 503 })); h.calls = []; h.acctBusy = null; h.updateFailed = false; h.items = [item(true)]; });
+beforeEach(() => { vi.stubGlobal("fetch", async () => new Response("{}", { status: 503 })); h.calls = []; h.hang = false; h.n = 0; h.acctBusy = null; h.updateFailed = false; h.items = [item(true)]; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe.each<Page>(["ticket", "table", "list"])("a close that would end the market, pressed on the %s", (page) => {
@@ -78,6 +78,27 @@ describe("the question", () => {
   it("says to press Close once more when the price update failed, and only then", async () => {
     await start("table"); expect(screen.getByTestId("lean-end-ask").textContent).not.toMatch(/did not go through/);
     h.updateFailed = true; await click("lean-position-close"); expect(screen.getByTestId("lean-end-ask").textContent).toMatch(/The price update did not go through, so press Close once more first\. There is no fresh price/); expect(ends()).toHaveLength(1);
+  });
+  /** what the list read says about the market now: how old its price is, whether it is open, whether the position is there */
+  const now = async (age: bigint, more: object = {}) => { h.items = [{ ...item(true), oracle: { dtSlots: age, maxStalenessSlots: 1_500n }, ...more }]; await click("reread"); };
+  const over = () => { const t = [...new Set(screen.queryAllByTestId("lean-end-over").map((x) => x.textContent))]; return t.length ? t.join("|") : null; };
+  it.each<[Page, string]>([["ticket", "1500"], ["table", "0"]])("goes on the %s when a read shows the price back, and says so; an old price keeps it", async (page, age) => {
+    await start(page); await now(1_501n); expect(words()).toBeGreaterThan(0); expect(over()).toBeNull();
+    await now(BigInt(age)); expect(ends()).toEqual([]); expect(words()).toBe(0); expect(over()).toBe("SOL-PERP: The price is back. Press Close again.");
+    await now(1_501n); expect(ends().length).toBeGreaterThan(0); expect(over()).toBeNull();
+  });
+  it("goes when somebody else has ended the market", async () => {
+    await start("table"); await now(9_999n, { status: 1 }); expect(ends()).toEqual([]); expect(over()).toBe("SOL-PERP: This market has ended. Press Close again.");
+  });
+  it("leaves nothing behind once the price is back and the position is gone", async () => {
+    await start("table"); await now(0n, { position: null }); expect(ends()).toEqual([]); expect(over()).toBeNull(); expect(words()).toBe(0);
+  });
+  it("is not judged by a list read from before the press", async () => {
+    h.items = [{ ...item(true), oracle: { dtSlots: 1_499n, maxStalenessSlots: 1_500n } }]; h.hang = true; await start("table"); h.hang = false;
+    expect(ends()).toHaveLength(1); expect(over()).toBeNull();
+  });
+  it("does not advise another press of Close where the price feed is halted: no update can go through there", async () => {
+    h.updateFailed = true; h.items = [{ ...item(true), halted: true }]; await start("table"); expect(ends()).toHaveLength(1); expect(screen.getByTestId("lean-end-ask").textContent).not.toMatch(/press Close once more/);
   });
   it("leaves no other line behind: the progress text of the refused close is gone", async () => {
     await start("table"); expect(screen.queryByTestId("lean-trade-status")?.textContent ?? "").toBe("");
