@@ -88,6 +88,14 @@ describe("the Market limits read takes the one controller of the market's creato
     expect(it0.riskCfg).toBeNull();
     expect(it0.trading?.stage).toBe("no-risk");
   });
+  it("the pool's account is read with its market, not taken from the scan that is shared for a minute", async () => {
+    addRecord(P.creator); const cfg = addCfg(P.creator), row = rows.find((r) => r.key.equals(cfg))!;
+    const was = (await itemOf()).limitsInput!.cfg.spreadBps, scan = row.data;
+    row.data = Buffer.from(scan); for (let at = 240; at < 380; at += 8) if (scan.readBigUInt64LE(at) === was) row.data.writeBigUInt64LE(was + 1n, at); // a fill, a moment later: no action of this page, so the scan stays
+    const c = ctx(), list = c.conn.getProgramAccounts.bind(c.conn); let scans = 0; (c.conn as unknown as Record<string, unknown>).getProgramAccounts = (...a: Parameters<typeof list>) => { scans++; return list(...a); };
+    const now = (await readMarketItems(c, null)).find((i) => i.address.equals(W.market))!;
+    expect(scans).toBe(0); expect(now.limitsInput!.cfg.spreadBps).toBe(was + 1n);
+  });
   it("the creator's cfg: selected, with its liquidity authority", async () => {
     addRecord(P.creator);
     const good = addCfg(P.creator);

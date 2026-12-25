@@ -17,9 +17,11 @@ import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { BoxNote } from "@/components/lean/BoxNote";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { CLOSE_ASK_BPS, basePrice, closeGapBps, pricesKnown, tooFarApart } from "@/lib/engine/addons/seat/servers";
+import { forced } from "@/lib/engine/addons/seat/orders";
+import { closeLine } from "@/lib/engine/addons/seat/read";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { askOver, loses } from "@/lib/engine/addons/seat/plans";
-import { APART, NO_CAP, CONSENT, awayText } from "@/lib/engine/addons/seat/words";
+import { APART, ASKED, FORCED, NO_CAP, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { formatMarkPrice } from "@/lib/format";
 import { useLeanAccount, useLeanAppFaucet } from "@/components/lean/app/LeanAppProvider";
 import { Notice, explorerTx, inputCls, mono, qty, shortKey, usd } from "@/components/lean/app/ui";
@@ -144,6 +146,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
       )}
       <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
       <SeatClose it={it} d={d} />
+      {d.under && !pos && <div className="mt-3"><Notice tone="warn" testid="seat-under">{underText(d.under, it.margins ? closeLine(it.margins, !!it.limitsInput?.book) : null)} <a className="underline" href={explorerTx(d.under.sig)} target="_blank" rel="noreferrer">View</a></Notice></div>}
       {/* below the buttons: it comes and goes with the price, and must not move them under a finger */}
       {stop && <p data-testid="seat-stop" className="mt-3 text-[12px] text-[var(--warning)]">{stop}</p>}
       {d.status && <SeatStatusLine d={d} />}
@@ -183,12 +186,13 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
   const buys = pos.side === "short", base = basePrice(d.lane.prices, it.markPrice, buys), worst = exitWorst(base, buys), off = d.busy !== null;
   const gap = closeGapBps(d.lane.prices, it.markPrice, buys), far = gap >= CLOSE_ASK_BPS, way = buys ? "above" : "below", worth = (share: number) => (pos.size * BigInt(share) * base) / 100_000_000n;
   const winners = !!it.limitsInput?.book?.closeWinners;
+  const byWallet = d.lane.away || d.byWallet;
   if (s.asked) {
     const age = Math.max(0, Math.round(Date.now() / 1000 - Number(s.askTime)));
     if (askOver(s, d.lane.slot ?? d.view?.slot)) return (
       <div className="mt-2" data-testid="seat-ask-over">
         <Notice tone="warn">
-          No price was agreed within a minute, so your close did not fill. Your position is unchanged.
+          No price was agreed within a minute, so this close did not fill. Your position is unchanged.
           <span className="mt-2 flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" data-testid="seat-ask-again" disabled={off} loading={d.busy === "ask"} onClick={() => void d.askClose()}>Ask again</Button>
             <Button size="sm" variant="secondary" data-testid="seat-drop" disabled={off} loading={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>
@@ -199,10 +203,10 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
     return (
       <div className="mt-2" data-testid="seat-asked">
         <Notice tone="warn">
-          Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds.
+          {forced(s) ? FORCED : ASKED}
           <span className="mt-2 flex flex-wrap gap-2">
-            {age >= 20 && <Button size="sm" variant="secondary" data-testid="seat-settle" disabled={off} loading={d.busy === "settle"} onClick={() => void d.settleClose()}>Finish it myself</Button>}
-            {age >= 10 && <Button size="sm" variant="secondary" data-testid="seat-drop" disabled={off} loading={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>}
+            {age >= 25 && <Button size="sm" variant="secondary" data-testid="seat-settle" disabled={off} loading={d.busy === "settle"} onClick={() => void d.settleClose()}>Finish it myself</Button>}
+            {/* the chain's clock can be 10 s late */ age >= 30 && !forced(s) && <Button size="sm" variant="secondary" data-testid="seat-drop" disabled={off} loading={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>}
           </span>
         </Notice>
       </div>
@@ -210,16 +214,16 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
   }
   return (
     <div className="mt-2">
-      {winners && <div className="mb-2"><Notice tone="warn" testid="seat-winners">The liquidity of this market lost a lot in a short time. While that is so, a position in profit may be closed at the next price, without the spread. The profit is yours.</Notice></div>}
+      {winners && <div className="mb-2"><Notice tone="warn" testid="seat-winners">The liquidity of this market lost a lot in a short time, or is small for the positions that are open. While that is so, a position in profit may be closed at the next price, without the spread. The profit is yours.</Notice></div>}
       {d.lane.away && <div className="mb-2"><Notice tone="warn" testid="seat-away">{awayText(d.lane.unknown, true)}</Notice></div>}
-      {d.far && gap >= 100n && !d.lane.away && <FarClose share={d.far.share} base={base} mark={it.markPrice} worth={worth(d.far.share)} buys={buys} d={d} />}
+      {d.far && gap >= 100n && !byWallet && <FarClose share={d.far.share} base={base} mark={it.markPrice} worth={worth(d.far.share)} buys={buys} d={d} />}
       <div className="flex gap-1">
-        {!d.lane.away && ([25, 50] as const).map((s) => <Button key={s} variant="secondary" data-testid={`seat-close-${s}`} aria-label={`Close ${s}% of the position`} disabled={off} onClick={() => void d.close(it.markPrice, s)}>{s}%</Button>)}
-        <Button className="min-w-0 flex-1 px-2! whitespace-nowrap" variant="secondary" data-testid={d.lane.away ? "seat-ask-close" : "seat-close"} disabled={off} loading={d.busy === "close" || d.busy === "ask"} onClick={() => void (d.lane.away ? d.askClose() : d.close(it.markPrice))}>
-          {d.lane.away ? "Close with your wallet" : `Close all ${usd(far ? worth(100) : pos.notional, 0)}`}
+        {!byWallet && ([25, 50] as const).map((s) => <Button key={s} variant="secondary" data-testid={`seat-close-${s}`} aria-label={`Close ${s}% of the position`} disabled={off} onClick={() => void d.close(it.markPrice, s)}>{s}%</Button>)}
+        <Button className="min-w-0 flex-1 px-2! whitespace-nowrap" variant="secondary" data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off} loading={d.busy === "close" || d.busy === "ask"} onClick={() => void (byWallet ? d.askClose() : d.close(it.markPrice))}>
+          {byWallet ? "Close with your wallet" : `Close all ${usd(far ? worth(100) : pos.notional, 0)}`}
         </Button>
       </div>
-      {!d.lane.away && <p data-testid="seat-close-worst" className={`mt-1 text-right text-[11px] tabular-nums ${far ? "text-[var(--warning)]" : "text-[var(--text-dim)]"}`}>{buys ? "at most" : "at least"} {px(worst)}, no spread{far ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>}
+      {!byWallet && <p data-testid="seat-close-worst" className={`mt-1 text-right text-[11px] tabular-nums ${far ? "text-[var(--warning)]" : "text-[var(--text-dim)]"}`}>{buys ? "at most" : "at least"} {px(worst)}, no spread{far ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>}
     </div>
   );
 };

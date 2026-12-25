@@ -6,6 +6,7 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { EngineAccount } from "@/lib/engine/types";
 import { afterOrder } from "@/lib/engine/after-order";
 import { opensPosition } from "@/lib/engine/addons/views/quote";
+import { closeLine } from "@/lib/engine/addons/seat/read";
 import { mono, price, usd } from "../ui";
 
 export const AfterOrderLines: FC<{ it: MarketItem; account: EngineAccount | null | undefined; buys: boolean; qty: bigint | null; px: bigint | undefined }> = ({ it, account, buys, qty, px }) => {
@@ -14,7 +15,7 @@ export const AfterOrderLines: FC<{ it: MarketItem; account: EngineAccount | null
   const held = it.limitsInput?.taker?.signed ?? 0n;
   if (!opensPosition(held, buys, qty)) return null; // closing or reducing: nothing is opened
   const here = it.address.toBase58(), legs = account?.positions ?? [];
-  const r = afterOrder({ held, buys, qty, px, mark: it.markPrice, feeBps: it.margins.tradeFeeBps, mmBps: m.mmBps, minMm: m.minMm, imBps: it.margins.imBps, equity: account?.equity ?? null, others: legs.some((p) => p.marketAddress !== here) });
+  const r = afterOrder({ held, buys, qty, px, mark: it.markPrice, feeBps: it.margins.tradeFeeBps, mmBps: it.bySeat ? closeLine(m, !!it.limitsInput?.book) : m.mmBps, minMm: m.minMm, imBps: it.margins.imBps, equity: account?.equity ?? null, others: legs.some((p) => p.marketAddress !== here) });
   return (
     <>
       <div data-testid="lean-after-cost" className="flex justify-between" title="The spread and the trading fee of this order, against the mark price"><dt>Order cost</dt><dd className="tabular-nums" style={mono}>≈ {usd(r.cost)}</dd></div>

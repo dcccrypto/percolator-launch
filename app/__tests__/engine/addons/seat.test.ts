@@ -6,12 +6,12 @@ import nacl from "tweetnacl";
 import { AWAY_MS, Lane, basePrice, closeFrom, closeGapBps, tooFarApart, type Desk, type Socket } from "@/lib/engine/addons/seat/servers";
 import { ALL, ORDER_SIZE, deriveSeat, orderMessage, parseOrder, parseSeat, type Order, type Pool } from "@/lib/engine/addons/seat/orders";
 import { quickSeat, tellSeat } from "@/lib/engine/addons/seat/live";
-import { closeAll, closeShare, exitWorst, quickly, seatOrder, type Stage } from "@/lib/engine/addons/seat/flow";
+import { closeAll, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage } from "@/lib/engine/addons/seat/flow";
 import { placeFor } from "@/lib/engine/addons/seat/plans";
 import { orderServersOf } from "@/lib/engine/order-servers";
 import { orderServersConnectSrc } from "@/lib/order-servers-csp";
 import type { KeyStore, TradeKey } from "@/lib/engine/addons/seat/keys";
-import { codeText, heldText, noText, REFUSED, SERVERS_AWAY, UNSURE, LATE } from "@/lib/engine/addons/seat/words";
+import { FORCED, codeText, heldText, noText, REFUSED, SERVERS_AWAY, UNSURE, LATE } from "@/lib/engine/addons/seat/words";
 
 const k = () => Keypair.generate().publicKey;
 class Fake implements Socket {
@@ -41,6 +41,8 @@ function seatData(seq: bigint, o: { asked?: boolean; keyEnd?: bigint } = {}): Bu
 const seat = (seq = 7n, o = {}) => ({ address: seatAt, seat: parseSeat(pool, wallet.publicKey, seatAt, { owner: program, data: seatData(seq, o) }) });
 const order = (seq = 7n): Order => ({ seat: seatAt, seq, qty: 5n, worst: 10n, buys: true, madeSlot: 100n, lastSlot: 125n });
 const idOf = (seq = 7n) => `${seatAt.toBase58()}/${seq}`;
+/** what a server puts into every answer to the order it has got last */
+const jobOf = (f: Fake, seq = 7n) => ({ id: idOf(seq), job: `${idOf(seq)}/${Buffer.from(String(f.orders().at(-1)!.sig), "base64").subarray(0, 8).toString("hex")}` });
 const ready = (price: string, extra = {}) => ({ t: "ready", pool: cfg.toBase58(), slot: "100", price, capUsd: "5000000000", minUsd: "1000000", ...extra });
 const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 
@@ -115,16 +117,23 @@ describe("the line to the price servers", () => {
     for (let i = 0; i < 3; i++) w.last(0).say({ t: "no", id: idOf(), code: "price", why: "x" }); await settle(); expect(done).toBe(false);
     w.last(2).say({ t: "no", id: idOf(), code: "price", why: "x" }); await settle(); expect(done).toBe(false);
     w.last(1).say({ t: "no", id: idOf(), code: "small", why: "x" }); await settle(); expect(done).toBe(false); // each of them may have signed before
-    for (const i of [0, 2]) w.last(i).say({ t: "no", id: idOf(), code: "price", never: true }); w.last(1).say({ t: "failed", id: idOf(), error: 1049, never: true }); await settle(); expect(done).toBe(false);
-    w.last(1).say({ t: "no", id: idOf(), code: "small", never: true }); await expect(p).resolves.toEqual({ kind: "refused", why: "price", text: noText("price") });
+    for (const i of [0, 1, 2]) w.last(i).say({ t: "no", id: idOf(), code: "price", never: true }); await settle(); expect(done).toBe(false); // "never", but of which order?
+    for (const i of [0, 2]) w.last(i).say({ t: "no", ...jobOf(w.last(i)), code: "price", never: true }); w.last(1).say({ t: "failed", ...jobOf(w.last(1)), error: 1049, never: true }); await settle(); expect(done).toBe(false);
+    w.last(1).say({ t: "no", ...jobOf(w.last(1)), code: "small", never: true }); await expect(p).resolves.toEqual({ kind: "refused", why: "price", text: noText("price") });
   });
   it("three different reasons: none of them is believed; one that does not say never may still fill it", async () => {
-    const said = async (...x: string[]) => { const w = world(); w.lane.open(desk); w.up(0, 1, 2); let out: unknown = null; void w.lane.send(desk, order(), key).then((o) => { out = o; }); await settle(); x.forEach((code, i) => w.last(i).say({ t: "no", id: idOf(), code, ...(code === "busy" ? {} : { never: true }) })); await settle(); return { out, w }; };
+    const said = async (...x: string[]) => { const w = world(); w.lane.open(desk); w.up(0, 1, 2); let out: unknown = null; void w.lane.send(desk, order(), key).then((o) => { out = o; }); await settle(); x.forEach((code, i) => w.last(i).say({ t: "no", ...jobOf(w.last(i)), code, ...(code === "busy" ? {} : { never: true }) })); await settle(); return { out, w }; };
     expect((await said("price", "small", "spoil")).out).toEqual({ kind: "refused", why: "none", text: REFUSED });
     const b = await said("price", "busy", "price"); expect(b.out).toBeNull();
     let late: unknown = null; const w = world(); w.lane.open(desk); w.up(0, 1); void w.lane.send(desk, order(), key).then((o) => { late = o; }); await settle();
     for (const i of [0, 1]) { w.last(i).say({ t: "failed", id: idOf(), error: 1049 }); } await settle(); expect(late).toBeNull(); // the third is away, but it may have the order from the others
     for (const i of [0, 1]) w.last(i).say({ t: "slot", slot: "127" }); await settle(); expect(late).toEqual({ kind: "late", why: "1049" });
+  });
+  it("a late answer to the order before, with the same number, does not touch the one that runs now", async () => {
+    const w = world(); w.lane.open(desk); w.up(0, 1, 2); const nos = () => { for (const i of [0, 1, 2]) w.last(i).say({ t: "no", ...jobs[i], code: "price", never: true }); }; let out: unknown = null;
+    const first = w.lane.send(desk, order(), key); await settle(); const jobs = [0, 1, 2].map((i) => jobOf(w.last(i))); nos(); await expect(first).resolves.toMatchObject({ kind: "refused" });
+    const second = w.lane.send(desk, { ...order(), qty: 6n }, key).then((x) => { out = x; return x; }); await settle(); nos(); w.last(0).say({ t: "done", ...jobs[0], sig: "OLD", px: "1", qty: "1" }); await settle(); expect(out).toBeNull();
+    w.last(0).say({ t: "done", ...jobOf(w.last(0)), sig: "S", slot: "101", px: "9", qty: "6", exit: false }); await expect(second).resolves.toMatchObject({ kind: "filled", fill: { sig: "S" } });
   });
   it("without an answer it is late only when two servers have passed its last slot", async () => {
     const w = world(); w.lane.open(desk); w.up(0, 1, 2); let done = false;
@@ -248,6 +257,16 @@ describe("one order from press to end", () => {
     for (const [s, store, why] of [[seat(), keys(null), "key"], [seat(7n, { keyEnd: 99n }), keys(key), "key"], [seat(), keys(other), "key"], [seat(7n, { asked: true }), keys(key), "asked"]] as const) {
       const w = open(); await expect(run(w, chain(() => 7n, () => 100), s, store)).resolves.toMatchObject({ kind: "refused", why }); expect([0, 1, 2].flatMap((i) => w.last(i).orders())).toEqual([]);
     }
+  });
+  it("a close that the pool asked for is not called the trader's own", async () => {
+    const w = open(), s = seat(7n, { asked: true }); await expect(run(w, chain(() => 7n, () => 100), { ...s, seat: { ...s.seat, forced: true } } as never)).resolves.toMatchObject({ kind: "refused", why: "asked", text: FORCED });
+  });
+  it("one more try only after an order that can never fill, on the same number and the same position", async () => {
+    const at = (seq: bigint, held = 1) => ({ seat: { seq }, held }), same = (a: { held: number }, b: { held: number }) => a.held === b.held, late = (why: string) => ({ kind: "refused" as const, why, text: "" });
+    for (const why of ["1046", "over", "late"]) expect(await onceMore(late(why), at(7n), async () => at(7n), same)).toEqual(at(7n));
+    for (const why of ["1049", "number", "busy", "price", "spoil"]) expect(await onceMore(late(why), at(7n), async () => at(7n), same)).toBeNull();
+    expect(await onceMore({ kind: "unsure", text: "" }, at(7n), async () => at(7n), same)).toBeNull(); expect(await onceMore(late("late"), at(7n), async () => at(8n), same)).toBeNull();
+    expect(await onceMore(late("late"), at(7n), async () => at(7n, 2), same)).toBeNull(); expect(await onceMore(late("late"), at(7n), async () => { throw new Error("429"); }, same)).toBeNull();
   });
   it("servers gone: says how to close", async () => { const w = world(); w.lane.open(desk); await expect(run(w, chain(() => 7n, () => 100))).resolves.toEqual({ kind: "refused", why: "away", text: SERVERS_AWAY }); });
 });

@@ -2,11 +2,11 @@
 /** Entry prices of seat positions and the newest-state rule: a price is shown only when every fill is accounted for, and a fill never waits for the list. */
 import { beforeEach, describe, expect, it } from "vitest";
 import { Ed25519Program, Keypair } from "@solana/web3.js";
-import { __forgetEntriesForTest, addFill, fillIn, fillOf, lookBack, noteFill, seatEntry, type SideFill } from "@/lib/engine/addons/seat/entry";
+import { __forgetEntriesForTest, addFill, closedUnder, fillIn, fillOf, lookBack, noteFill, seatEntry, type SideFill } from "@/lib/engine/addons/seat/entry";
 import { dropAhead, liveSeat, liveSeats, newer, seatKey, tellSeat, withLiveSeats } from "@/lib/engine/addons/seat/live";
 import { orderMessage } from "@/lib/engine/addons/seat/orders";
-import { filledText } from "@/lib/engine/addons/seat/words";
-import type { SeatView } from "@/lib/engine/addons/seat/read";
+import { filledText, underText } from "@/lib/engine/addons/seat/words";
+import { closeLine, type SeatView } from "@/lib/engine/addons/seat/read";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 
 const k = () => Keypair.generate().publicKey, program = k(), cfg = k(), me = k();
@@ -63,6 +63,22 @@ describe("from the chain alone", () => {
     const o = { seat: address, seq: 9n, qty: 4n, worst: 1n, buys: true, madeSlot: 1n, lastSlot: 2n }, c = chain([{ op: 13 }, { seq: 9n, px: 100n, qty: 4n, buys: true }, { seq: 8n, px: 7n, qty: 1n, buys: true }]);
     for (const named of ["1", undefined, "0"]) expect(await fillOf(c as never, o, program, named)).toEqual({ sig: "1", px: 100n, qty: 4n, exit: false });
     expect(await fillOf(c as never, { ...o, worst: 2n }, program)).toBeNull(); expect(await fillOf(c as never, { ...o, seq: 10n }, program)).toBeNull();
+  });
+});
+
+describe("a seat that was closed for its margin", () => {
+  const pfl = k(), first8 = (x: typeof pfl) => `0x${x.toBuffer().readBigUInt64LE(0).toString(16)}`, v = { address: k(), seat: { portfolio: pfl } } as never;
+  const conn = (by: typeof pfl, ...lines: string[]) => ({ getSignaturesForAddress: async () => [{ signature: "BAD", err: {} }, { signature: "S", err: null }, { signature: "OLD", err: null }],
+    getTransaction: async (s: string) => ({ meta: { logMessages: s !== "S" ? [] : [`Program ${by.toBase58()} invoke [1]`, ...lines, `Program ${by.toBase58()} success`] } }) }) as never;
+  it("is found by its own portfolio among those that were closed together; another program's word does not count", async () => {
+    const other = `Program log: 0xac, 0x1, 0x5, 0x6, ${first8(k())}`, mine = `Program log: 0xac, 0x1, 0x64, 0x7, ${first8(pfl)}`;
+    expect(await closedUnder(conn(program, other, mine), program, v)).toEqual({ sig: "S", broke: false, px: 100n, qty: 7n });
+    expect(await closedUnder(conn(program, `Program log: 0xac, 0x2, 0x0, 0x7, ${first8(pfl)}`), program, v)).toMatchObject({ broke: true });
+    for (const c of [conn(program, other), conn(k(), mine), conn(program)]) expect(await closedUnder(c, program, v)).toBeNull();
+  });
+  it("is said with the line and the price", () => {
+    expect(underText({ broke: false, px: 3_390_000n }, 1250n)).toMatch(/^Your margin fell below 12\.5%, so your position was closed at \$3\.39/); expect(underText({ broke: true, px: 0n }, 1250n)).toMatch(/You owe nothing/);
+    expect([closeLine({ imBps: 2000n, mmBps: 1000n }, true), closeLine({ imBps: 2000n, mmBps: 1000n }, false)]).toEqual([1250n, 1000n]);
   });
 });
 

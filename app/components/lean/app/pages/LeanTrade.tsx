@@ -25,6 +25,7 @@ import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { BufferAdd } from "../../addons/BufferPanel";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { SeatMoney, SeatTicket } from "../../addons/SeatTicket";
+import { closeLine } from "@/lib/engine/addons/seat/read";
 import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
@@ -184,7 +185,7 @@ const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
       {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} /></div>}
       <StatGrid cols={4}>
         <Stat label="Open interest L / S" value={it.limitsInput ? `${qty(it.limitsInput.market.oiLong, 3)} / ${qty(it.limitsInput.market.oiShort, 3)}` : "–"} />
-        <Stat label="Margin initial / maint." value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(it.margins.mmBps) / 100).toFixed(1)}%` : "–"} />
+        <Stat label="Margin initial / maint." value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(it.bySeat ? closeLine(it.margins, !!it.limitsInput?.book) : it.margins.mmBps) / 100).toFixed(1)}%` : "–"} hint="What a position needs when it is opened, and what it needs to stay open" />
         <Stat label="Room to buy" value={it.limits ? usd((it.limits.roomBuy * it.markPrice) / 1_000_000n, 0) : "–"} hint="How much more this market can take on the long side" />
         <Stat label="Room to sell" value={it.limits ? usd((it.limits.roomSell * it.markPrice) / 1_000_000n, 0) : "–"} hint="How much more this market can take on the short side" />
       </StatGrid>
@@ -314,7 +315,8 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const [side, setSide] = useChoice<"long" | "short">("order", seen ?? "", "long"), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
   const acct = useLeanAccount(), seat = useSeat(app.addons.ctx, it ?? null, () => Promise.all([m.refresh(), acct.refresh()]));
   const entry = usePositions().rows?.find((r) => r.key === it?.address.toBase58())?.entry ?? null;
-  const looking = useLookFor(want && it === null ? want : null, m.refresh);
+  // a market made a moment ago is in the list before its pool is (just-launched.ts): it is looked for until the pool is there too
+  const looking = useLookFor(want && (it === null || it?.trading?.stage === "no-risk") ? want : null, m.refresh);
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
   const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want));
   const name = it ? m.nameOf(it) : want ? shortKey(want) : "Trade";

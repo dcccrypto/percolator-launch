@@ -28,7 +28,7 @@ interface Said { slot: bigint | null; price: bigint; capUsd: bigint; minUsd: big
 interface Line { url: string; ws: Socket | null; up: boolean; downAt: number; tries: number; slot: bigint | null; slotAt: number; pools: Map<string, Said>; /** when it last answered a greeting with "I do not serve that pool" (it does not say which) */ unknownAt: number }
 /** `held`: two servers refuse it with this word, but it may still fill */
 type Hear = (s: "sent" | "filling" | "held", sig?: string, steps?: unknown) => void;
-type Running = { no: Map<number, string>; /** the servers that said "never": they have not signed it and will not */ never: Set<number>; last: bigint; stage?: Hear; end: (o: Outcome) => void };
+type Running = { /** `<id>/<first 8 bytes of the signature>`: a refused number is used again, and a late answer to the order before must not end this one */ job: string; no: Map<number, string>; /** the servers that said "never": they have not signed it and will not */ never: Set<number>; last: bigint; stage?: Hear; end: (o: Outcome) => void };
 
 const big = (v: unknown): bigint | null => { try { return typeof v === "string" && /^\d{1,20}$/.test(v) ? BigInt(v) : typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null; } catch { return null; } };
 const sorted = (v: bigint[]) => v.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -89,12 +89,12 @@ export class Lane {
     if (x.t === "ready" && typeof x.pool === "string") { const price = big(x.price) ?? 0n; l.pools.set(x.pool, { slot, price, capUsd: big(x.capUsd) ?? 0n, minUsd: big(x.minUsd) ?? 0n, at: this.now() }); }
     if (x.t === "no" && x.id === "" && x.code === "pool") l.unknownAt = this.now();
     const r = typeof x.id === "string" ? this.running.get(x.id) : undefined;
-    if (r) {
+    if (r && (x.job === undefined || x.job === r.job)) {
       if (x.t === "sent") r.stage?.("filling", typeof x.sig === "string" ? x.sig : undefined, x.steps);
       else if (x.t === "done") { const px = big(x.px), qty = big(x.qty); if (typeof x.sig === "string" && px !== null && qty !== null) r.end({ kind: "filled", fill: { sig: x.sig, slot: slot ?? 0n, px, qty, exit: x.exit === true } }); }
       // any two signatures fill an order, and a server can refuse after it has signed: only three times "never" ends it early. Else the chain has to be past its last slot (flow.ts)
       else if (x.t === "no" || x.t === "failed") {
-        r.no.set(from, String(x.t === "no" ? x.code : x.error)); if (x.t === "no" && x.never === true) r.never.add(from); else r.never.delete(from); const words = [...r.no.values()], why = shared(words);
+        r.no.set(from, String(x.t === "no" ? x.code : x.error)); if (x.t === "no" && x.never === true && x.job === r.job) r.never.add(from); else r.never.delete(from); const words = [...r.no.values()], why = shared(words);
         if (words.filter(isNumber).length >= NEED) r.end({ kind: "refused", why: "number", text: noText("number") });
         else if (r.never.size === this.lines.length) r.end({ kind: "refused", why: why ?? "none", text: whyText(why) });
         else if (why) r.stage?.("held", why);
@@ -120,11 +120,11 @@ export class Lane {
   async send(d: Desk & { portfolio: PublicKey }, o: Order, key: TradeKey, stage?: Hear): Promise<Outcome> {
     const id = `${o.seat.toBase58()}/${o.seq}`;
     if (this.running.has(id)) return { kind: "refused", why: "number", text: noText("number") };
-    const bytes = orderMessage(o), msg = { t: "order", pool: d.pool.toBase58(), order: bytes.toString("base64"), sig: Buffer.from(await key.sign(bytes)).toString("base64"), key: key.publicKey.toBase58(), portfolio: d.portfolio.toBase58() };
+    const bytes = orderMessage(o), sig = Buffer.from(await key.sign(bytes)), msg = { t: "order", pool: d.pool.toBase58(), order: bytes.toString("base64"), sig: sig.toString("base64"), key: key.publicKey.toBase58(), portfolio: d.portfolio.toBase58() };
     return new Promise<Outcome>((ok) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const end = (x: Outcome) => { if (!this.running.delete(id)) return; clearTimeout(timer); ok(x); };
-      this.running.set(id, { no: new Map(), never: new Set(), last: o.lastSlot, stage, end });
+      this.running.set(id, { job: `${id}/${sig.subarray(0, 8).toString("hex")}`, no: new Map(), never: new Set(), last: o.lastSlot, stage, end });
       const heard = this.lines.filter((l) => this.say(l, msg)).length;
       if (!heard) return end({ kind: "away" }); // one that got it may pass it on: from here on it counts as sent
       stage?.("sent");

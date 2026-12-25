@@ -103,11 +103,11 @@ export class LeanAdapter implements EngineAdapter {
     const s = await this.client.snapshot([address]); // the account again, with its markets and the slot: all of one moment
     return this.accountOf(address, s.portfolio(address), s.markets, s.slot);
   }
-  /** the account view of state that was read already (or worked out from a fill): no request */
-  accountOf(address: PublicKey, p: Portfolio, markets: ReadonlyMap<string, Market>, slot: bigint): EngineAccount {
+  /** the account view of state that was read already (or worked out from a fill): no request. `closedAt`: the maintenance margin that counts for this account, when it is not the market's own (a seat, seat/read.ts) */
+  accountOf(address: PublicKey, p: Portfolio, markets: ReadonlyMap<string, Market>, slot: bigint, closedAt?: (m: Market) => bigint): EngineAccount {
     let health: { state: HealthInput; out: ReturnType<typeof portfolioHealth> } | null = null;
     // a failure leaves the positions without `health`: the table then shows no liquidation price rather than a wrong one
-    if (p.legs.length) { try { const state: HealthInput = { slot, portfolio: p, markets }; health = { state, out: portfolioHealth(state) }; } catch { health = null; } }
+    if (p.legs.length) { try { const state: HealthInput = { slot, portfolio: p, markets: closedAt ? new Map([...markets].map(([k, m]) => [k, { ...m, mmBps: closedAt(m) }])) : markets }; health = { state, out: portfolioHealth(state) }; } catch { health = null; } }
     const positions: EnginePosition[] = [];
     let bookedFlat = 0n;
     for (const l of p.legs) {

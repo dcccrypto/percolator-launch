@@ -13,7 +13,7 @@ import { __forgetTypedForTest, type Outcome, type Settle } from "@/hooks/lean/us
 import { SeatClose, SeatMoney, SeatTicket } from "@/components/lean/addons/SeatTicket";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { APART, NO_CAP, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
+import { APART, FORCED, NO_CAP, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
 import { fixtureLimits } from "./limits-fixture";
 
 const U = 1_000_000n, k = () => Keypair.generate().publicKey, me = k(), at = k(), P = fixtureLimits.market.markPrice;
@@ -95,6 +95,18 @@ describe("close", () => {
   it("asked: it says so and offers no second close; no position: nothing", () => {
     render(<SeatClose it={item()} d={desk({ view: seat({ side: "long", size: U, asked: true }) })} />); expect(screen.getByTestId("seat-asked").textContent).toMatch(/usually in 10 to 20 seconds/); expect(screen.queryByTestId("seat-close")).toBeNull(); expect(screen.queryByTestId("seat-drop")).toBeNull(); cleanup();
     const { container } = render(<SeatClose it={item()} d={desk()} />); expect(container.innerHTML).toBe("");
+  });
+  it("the pool's own close: said as that, and nothing to cancel; the trader's own can be cancelled once the chain takes it", () => {
+    const at = (age: number, forced: boolean) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, forced, askTime: BigInt(Math.floor(Date.now() / 1000) - age) } } }); };
+    render(<SeatClose it={item()} d={at(40, true)} />); expect(screen.getByTestId("seat-asked").textContent).toContain(FORCED); expect(screen.queryByTestId("seat-drop")).toBeNull(); expect(screen.getByTestId("seat-settle")).toBeTruthy(); cleanup();
+    render(<SeatClose it={item()} d={at(22, false)} />); expect(screen.queryByTestId("seat-drop")).toBeNull(); cleanup(); render(<SeatClose it={item()} d={at(31, false)} />); expect(screen.getByTestId("seat-drop")).toBeTruthy();
+  });
+  it("the price servers take no close of this seat: the wallet's way is offered instead", () => {
+    render(<SeatClose it={item()} d={desk({ view: seat({ side: "long", size: U }), byWallet: true })} />); expect(screen.queryByTestId("seat-close-25")).toBeNull(); fireEvent.click(btn("seat-ask-close")); expect(closed).toEqual([["ask"]]);
+  });
+  it("a position that was closed for its margin is not just gone", () => {
+    const under = { sig: "S", broke: false, px: P, qty: U }; show(desk({ under })); expect(screen.getByTestId("seat-under").textContent).toMatch(/margin fell below 10%/); cleanup();
+    show(desk({ under, view: seat({ side: "long", size: U }) })); expect(screen.queryByTestId("seat-under")).toBeNull();
   });
   it("the feed account may still be catching up: the servers' own prices say whether an opening is near enough", () => {
     show(desk(), item({ priceCheck: "far" })); type("seat-size-input", "50"); expect(btn("seat-submit").disabled).toBe(false); cleanup(); __forgetTypedForTest();

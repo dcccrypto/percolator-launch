@@ -3,7 +3,7 @@ import { formatMarkPrice } from "@/lib/format";
 export const WRONG = "Something is wrong with this order. Nothing happened.";
 const BY_CODE: Record<number, string> = {
   1040: WRONG, 1041: WRONG, 1043: WRONG, 1047: WRONG, 1053: WRONG,
-  1042: "You asked for a close. Wait for it, or cancel it after 10 seconds.",
+  1042: "You asked for a close. Wait for it, or cancel it after 20 seconds.",
   1044: "This device may no longer trade. Sign once with your wallet.",
   1045: "Another device was faster. Look at your position and try again.",
   1046: "Too slow. Nothing happened, try again.",
@@ -34,8 +34,17 @@ const BY_WORD: Record<string, string> = {
   busy: "The price servers are busy. Press again in a moment.",
   small: "This order is too small for the price servers. Try a larger size.",
   price: "There is no live price right now. Try again in a moment.",
+  flat: "You have no position that this order would close. Nothing happened.",
   spoil: "Several of your orders failed on their own terms. You can open new positions again tomorrow, and close what you have now.",
 };
+/** the servers take no more orders of this seat for an hour, a close neither (IFACE "spoil"); the wallet's way on the chain is open */
+export const SPOILT = "Too many of your orders failed on their own terms, so the price servers take no more of them for an hour. You can close with your wallet.";
+/** a close that the pool asked for (op 21) */
+export const FORCED = "This market lost too much. Your position is being closed at the market's price; the gain is yours.";
+export const ASKED = "Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds.";
+/** the seat fell under its margin and somebody had it closed (op 22). `line`: bps */
+export const underText = (u: { broke: boolean; px: bigint }, line: bigint | null): string =>
+  u.broke ? "Your position lost more than the money you had here, so it was closed. You owe nothing." : `Your margin fell below ${line === null ? "what this market needs" : `${Number(line) / 100}%`}, so your position was closed at ${formatMarkPrice(Number(u.px) / 1e6)}. What is left is yours.`;
 export const codeText = (code: number): string => BY_CODE[code] ?? `The market refused this order (${code}). Nothing happened.`;
 export const noText = (word: string): string => BY_WORD[word] ?? REFUSED;
 
@@ -50,6 +59,7 @@ export const SERVERS_AWAY = "Fast trading is down. You can close with your walle
 export const awayText = (unknown: boolean | undefined, holds: boolean): string =>
   unknown ? `The price servers are still picking up this market. After a launch that takes a moment, and trading starts by itself.${holds ? " You can close with your wallet." : ""}` : holds ? SERVERS_AWAY : "Fast trading is down, so nothing can be opened right now.";
 export const UNSURE = "The answer got lost. Look at your position before you press again.";
+export const AGAIN = "That was too slow and nothing filled. Sending it once more…";
 export const LATE = "Nothing happened: no price server filled the order in time. Try again.";
 
 const n6 = (v: bigint, d: number) => (Number(v) / 1e6).toLocaleString("en-US", { maximumSignificantDigits: d });

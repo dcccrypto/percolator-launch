@@ -186,14 +186,14 @@ function dexPairs(mint: string, f: Fetch): Promise<Candidate[]> {
 
 export interface Account { owner: string; data: Buffer }
 /** getMultipleAccounts on the mainnet read RPC (100 keys a call); no web3 Connection so the same bound and timeout apply */
-function mainnetAccounts(keys: string[], f: Fetch): Promise<Map<string, Account | null>> {
+function mainnetAccounts(keys: string[], f: Fetch, length = SLICE, perCall = 100): Promise<Map<string, Account | null>> {
   const rpc = process.env.LEAN_MAINNET_READ_RPC?.trim() || DEFAULT_MAINNET_RPC;
   const sorted = [...new Set(keys)].sort();
-  return cached(`acc:${sorted.join(",")}`, async () => {
+  return cached(`acc:${length}:${sorted.join(",")}`, async () => {
     const out = new Map<string, Account | null>();
-    for (let i = 0; i < sorted.length; i += 100) {
-      const chunk = sorted.slice(i, i + 100);
-      const res = obj(await getJson(rpc, f, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getMultipleAccounts", params: [chunk, { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 0, length: SLICE } }] }) }));
+    for (let i = 0; i < sorted.length; i += perCall) {
+      const chunk = sorted.slice(i, i + perCall);
+      const res = obj(await getJson(rpc, f, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getMultipleAccounts", params: [chunk, { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 0, length } }] }) }));
       const value = obj(res.result).value;
       if (!Array.isArray(value) || value.length !== chunk.length) throw new UpstreamError("mainnet RPC: unexpected answer");
       chunk.forEach((k, j) => { const a = value[j] ? obj(value[j]) : null; out.set(k, a ? { owner: String(a.owner), data: Buffer.from(String((a.data as unknown[] | undefined)?.[0] ?? ""), "base64") } : null); });
@@ -249,6 +249,19 @@ export function poolDex(a: Account | null, mint: string, quoteMint: string): Dex
   return (x === mint && y === quoteMint) || (y === mint && x === quoteMint) ? p.dex : null;
 }
 
+const DLMM = "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo", BINS = 70, BIN = 144, BINS_AT = 56, BIN_ARRAY = BINS_AT + BINS * BIN;
+/** where a DLMM pool keeps the bin its price is in: the account, and the offset of the bin's two amounts */
+export function activeBin(pool: string, d: Buffer): { address: string; at: number } {
+  const id = d.readInt32LE(76), index = Math.floor(id / BINS), seed = Buffer.alloc(8);
+  seed.writeInt32LE(index, 0); seed.writeInt32LE(index < 0 ? -1 : 0, 4);
+  return { address: PublicKey.findProgramAddressSync([Buffer.from("bin_array"), new PublicKey(pool).toBuffer(), seed], new PublicKey(DLMM))[0].toBase58(), at: BINS_AT + (id - index * BINS) * BIN };
+}
+/** the DLMM pools among `pools` with nothing in the bin of their price: that price says what somebody chose and moves for nothing. Everything else about a DLMM pool is in its own account (poolDex) */
+async function emptyBins(pools: { pool: string; data: Buffer }[], f: Fetch): Promise<Set<string>> {
+  const bins = pools.map((p) => ({ pool: p.pool, ...activeBin(p.pool, p.data) })), got = bins.length ? await mainnetAccounts(bins.map((b) => b.address), f, BIN_ARRAY, 40) : new Map<string, Account | null>();
+  return new Set(bins.filter((b) => { const a = got.get(b.address); return !a || a.owner !== DLMM || a.data.length < b.at + 16 || !over0(a.data, b.at); }).map((b) => b.pool));
+}
+
 /** the symbol as a feed event may carry it */
 export const feedSymbol = (symbol: string, mint: string): string => symbol.normalize("NFKC").replace(/[^A-Za-z0-9]/g, "").slice(0, 12) || mint.slice(0, 4);
 /** letters that read like Latin ones: Cyrillic, Greek, small capitals and strokes (NFKC leaves those), Cherokee, Lisu. Capitals only where the script has both cases */
@@ -291,10 +304,13 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
     pairs: await soft(mint, dexPairs(mint, f), []),
   })));
   const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f);
-  return Promise.all(rows.map(async ({ mint, jup, pairs }): Promise<TokenFacts> => {
-    const pools = pairs.flatMap((c): PoolFact[] => {
-      const dex = poolDex(accounts.get(c.pool) ?? null, mint, QUOTES[c.quote].mint);
-      return dex ? [{ dex, pool: c.pool, quote: c.quote, liquidityUsd: c.liquidityUsd, quoteSideUsd: c.quoteSideUsd, priceUsd: c.priceUsd, createdAtMs: c.createdAtMs }] : [];
+  const dexes = rows.map(({ mint, pairs }) => pairs.map((c) => poolDex(accounts.get(c.pool) ?? null, mint, QUOTES[c.quote].mint)));
+  // only for one token by itself: a list of ten would read up to 300 large accounts, and the token that is chosen from it is asked for again
+  const empty = mints.length > 1 ? new Set<string>() : await emptyBins(rows.flatMap(({ pairs }, i) => pairs.flatMap((c, k) => (dexes[i]![k] === "md" ? [{ pool: c.pool, data: accounts.get(c.pool)!.data }] : []))), f);
+  return Promise.all(rows.map(async ({ mint, jup, pairs }, i): Promise<TokenFacts> => {
+    const pools = pairs.flatMap((c, k): PoolFact[] => {
+      const dex = dexes[i]![k];
+      return dex && !empty.has(c.pool) ? [{ dex, pool: c.pool, quote: c.quote, liquidityUsd: c.liquidityUsd, quoteSideUsd: c.quoteSideUsd, priceUsd: c.priceUsd, createdAtMs: c.createdAtMs }] : [];
     });
     return {
       mint, symbol: jup?.symbol ?? "", name: jup?.name ?? "", icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,

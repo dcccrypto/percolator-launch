@@ -14,6 +14,14 @@ export interface SeatView {
   /** worked out from a fill (after-fill.ts); the chain's own state has not been read yet */ ahead?: true;
 }
 
+/**
+ * The margin under which anybody may have a seat closed (RiskController `lineBps`, op 22). On a user's token it is a quarter of the way from the market's maintenance margin to its
+ * opening margin: 12.5% with 10% and 20%.
+ */
+export const closeLine = (m: Pick<Market, "imBps" | "mmBps">, userToken: boolean): bigint => m.mmBps + (userToken && m.imBps > m.mmBps ? (m.imBps - m.mmBps) / 4n : 0n);
+/** the account of a seat: like any other, but its liquidation price is where that line is */
+export const seatAccount = (ctx: Pick<AddonsContext, "lean">, address: PublicKey, p: Portfolio, markets: ReadonlyMap<string, Market>, slot: bigint): EngineAccount => ctx.lean.accountOf(address, p, markets, slot, (m) => closeLine(m, RC.isUserMarket(m)));
+
 /** the version of a pool that trades only through signed orders; the program refuses any other way in (1040) */
 export const ORDERS_VERSION = 8;
 export const bySeat = (c: Pick<RiskCfg, "version">): boolean => c.version === ORDERS_VERSION;
@@ -57,7 +65,7 @@ export async function readSeatView(ctx: AddonsContext, p: Pool, wallet: PublicKe
   const portfolio = parsePortfolio(Buffer.from(pi.data)), market = parseMarket(Buffer.from(mi.data)), slot = BigInt(r.context.slot);
   if (!portfolio.owner.equals(address)) throw new Error(UNREAD);
   portfolios.set(id, known);
-  return { address, seat, at, slot, core: { portfolio, key: p.market, market, slot }, account: ctx.lean.accountOf(known, portfolio, new Map([[p.market.toBase58(), market]]), slot) };
+  return { address, seat, at, slot, core: { portfolio, key: p.market, market, slot }, account: seatAccount(ctx, known, portfolio, new Map([[p.market.toBase58(), market]]), slot) };
 }
 const UNREAD = "Your account in this market could not be read. Try again in a moment.";
 /** the wallet's seats in all of these pools, by risk config: two requests for up to 50 of them, however many markets there are */
@@ -76,7 +84,7 @@ export async function readSeats(ctx: AddonsContext, pools: readonly { cfg: Publi
       const portfolio = parsePortfolio(Buffer.from(pi.data)), m = mi?.owner.equals(core) ? parseMarket(Buffer.from(mi.data)) : null;
       // a market that is gone has no positions left; an account that still names one could not be shown right
       if (!portfolio.owner.equals(address) || (!m && portfolio.legs.length)) throw new Error("seat: portfolio");
-      out.set(cfg.toBase58(), { address, seat, account: ctx.lean.accountOf(seat.portfolio, portfolio, new Map(m ? [[market.toBase58(), m]] : []), slot), at: at_ });
+      out.set(cfg.toBase58(), { address, seat, account: seatAccount(ctx, seat.portfolio, portfolio, new Map(m ? [[market.toBase58(), m]] : []), slot), at: at_ });
     });
   }
   return out;

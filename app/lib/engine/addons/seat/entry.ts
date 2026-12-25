@@ -50,8 +50,8 @@ export function noteFill(v: Pick<SeatView, "address" | "seat" | "account">, f: S
 
 /** transactions looked through for a position that this browser did not open */
 export const LOOK_BACK = 40;
-/** instructions besides a fill that take one number of the seat: a key, an asked close, a takeover */
-const TAKES_ONE = [12, 15, 18, 21];
+/** instructions besides a fill that take one number of the seat: a key, a close that was asked, by the owner or for the pool. (Op 22 leaves no position, so nothing is added up across it) */
+const TAKES_ONE = [12, 15, 21];
 /** the log lines that `program` wrote itself: anybody can send a transaction that names the seat and prints what looks like a fill */
 export function linesOf(program: PublicKey, logs: readonly string[]): string[] {
   const id = program.toBase58(), stack: string[] = [], out: string[] = [];
@@ -72,6 +72,19 @@ export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: stri
     try { const d = Buffer.from(i.data), order = d.subarray(d.length - ORDER_SIZE), o = parseOrder(order); if (o.seat.equals(seat) && o.seq === e.seq) return { ...e, buys: o.buys, order: order.toString("hex") }; } catch { /* another signature */ }
   }
   return { ...e, buys: null };
+}
+/**
+ * Was the last thing that happened to this seat that it was closed for its margin (op 22)? The program names the seat's portfolio in its log, because one transaction can close several.
+ * `broke`: it owed more than it had, so there is no price.
+ */
+export async function closedUnder(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat">): Promise<{ sig: string; broke: boolean; px: bigint; qty: bigint } | null> {
+  const last = (await conn.getSignaturesForAddress(v.address, { limit: 5 }, "confirmed")).find((s) => !s.err); if (!last) return null;
+  const t = await conn.getTransaction(last.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }), me = v.seat.portfolio.toBuffer().readBigUInt64LE(0);
+  for (const l of linesOf(program, t?.meta?.logMessages ?? [])) {
+    const m = /^Program log: 0xac, (0x[12]), (0x[0-9a-f]+), (0x[0-9a-f]+), (0x[0-9a-f]+)$/.exec(l);
+    if (m && BigInt(m[4]) === me) return { sig: last.signature, broke: m[1] === "0x2", px: BigInt(m[2]), qty: BigInt(m[3]) };
+  }
+  return null;
 }
 /** The fill of exactly this order, when the servers' answer to it was lost: `sig` if one of them named the transaction, else the seat's newest ones. Null = not found (or it was another device's order) */
 export async function fillOf(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, o: Order, program: PublicKey, sig?: string): Promise<{ sig: string; px: bigint; qty: bigint; exit: boolean } | null> {

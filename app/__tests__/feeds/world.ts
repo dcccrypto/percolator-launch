@@ -1,4 +1,5 @@
 /** A fake outside world for the feed tests: Jupiter, DexScreener, a mainnet RPC (accounts) and a devnet chain that applies the registrar's transactions. */
+import { activeBin } from "@/lib/feeds/collect";
 import { Keypair, PublicKey, SystemProgram, Transaction, type Connection, type Signer } from "@solana/web3.js";
 import { Buffer as NpmBuffer } from "buffer/";
 import { MEMO_PROGRAM, QUOTES, SOL_MINT, type QuoteCode } from "@/lib/feeds/user-policy";
@@ -27,7 +28,7 @@ export function poolData(dex: string, a: string, b: string): Buffer {
   return d;
 }
 
-export interface PoolSpec { dex?: string; quote?: QuoteCode; liq?: number; quoteUsd?: number; price?: number; ageH?: number; address?: string; flipped?: boolean; /** what the chain really holds there */ account?: { owner: string; data: Buffer } | null }
+export interface PoolSpec { dex?: string; quote?: QuoteCode; liq?: number; quoteUsd?: number; price?: number; ageH?: number; address?: string; flipped?: boolean; /** nothing in the bin of its price (md) */ emptyBin?: boolean; /** what the chain really holds there */ account?: { owner: string; data: Buffer } | null }
 export interface TokenSpec { mint?: string; symbol?: string; verified?: boolean; price?: number | null; decimals?: number; mintable?: boolean; freezable?: boolean; pools?: PoolSpec[]; /** the mint account itself, when it is not a plain one */ account?: { owner: string; data: Buffer } }
 
 export class World {
@@ -48,6 +49,7 @@ export class World {
       const liq = p.liq ?? 150_000, quoteAmount = (p.quoteUsd ?? liq / 2) / quoteUsd, usd = p.price ?? price ?? 0.01;
       const account = p.account === undefined ? { owner: programOf(dex), data: poolData(dex, mint, q) } : p.account;
       if (account) this.accounts.set(address, account);
+      if (account && dex === "md") { const b = activeBin(address, account.data), data = Buffer.alloc(10_136); if (!p.emptyBin) data[b.at + 8] = 1; this.accounts.set(b.address, { owner: programOf("md"), data }); }
       const list = this.pairs.get(mint) ?? [];
       // flipped: the pair lists SOL/USDC as base and the token as quote
       list.push({ pairAddress: address, pairCreatedAt: NOW - (p.ageH ?? 1000) * HOUR, baseToken: { address: p.flipped ? q : mint }, quoteToken: { address: p.flipped ? mint : q },

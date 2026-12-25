@@ -5,7 +5,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { SIDE, simulateTrade, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext } from "../context";
-import type { SeatView } from "./read";
+import { seatAccount, type SeatView } from "./read";
 
 export function afterFill(ctx: Pick<AddonsContext, "lean">, v: SeatView, buys: boolean, f: { px: bigint; qty: bigint }): SeatView | null {
   const c = v.core; if (!c || f.qty <= 0n) return null;
@@ -16,7 +16,7 @@ export function afterFill(ctx: Pick<AddonsContext, "lean">, v: SeatView, buys: b
   const r = simulateTrade({ buyer: buys ? c.portfolio : other, seller: buys ? other : c.portfolio, markets: new Map([[c.key.toBase58(), c.market]]), slot: c.slot, orders: [{ market: c.key, qty: f.qty, price: f.px }] });
   if (!r.ok) return null; // the chain said yes, so the state before it was not the one we had: the next read tells
   const portfolio = buys ? r.a : r.b, after = r.markets.get(c.key.toBase58())!;
-  return { ...v, at: Date.now(), ahead: true, seat: { ...v.seat, seq: v.seat.seq + 1n }, core: { ...c, portfolio, market: after }, account: ctx.lean.accountOf(v.seat.portfolio, portfolio, r.markets, c.slot) };
+  return { ...v, at: Date.now(), ahead: true, seat: { ...v.seat, seq: v.seat.seq + 1n }, core: { ...c, portfolio, market: after }, account: seatAccount(ctx, v.seat.portfolio, portfolio, r.markets, c.slot) };
 }
 
 /** one position as large as a whole side of the market */

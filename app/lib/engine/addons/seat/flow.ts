@@ -6,9 +6,9 @@ import type { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
 import type { KeyStore } from "./keys";
 import { fillOf } from "./entry";
-import { ALL, mayTrade, parseSeat, type Order, type Pool, type Seat } from "./orders";
+import { ALL, forced, mayTrade, parseSeat, type Order, type Pool, type Seat } from "./orders";
 import { LIFE, whyText, type Fill, type Lane } from "./servers";
-import { LATE, SERVERS_AWAY, UNSURE, codeText, heldText, noText } from "./words";
+import { FORCED, LATE, SERVERS_AWAY, UNSURE, codeText, heldText, noText } from "./words";
 
 export interface TradeDeps { ctx: AddonsContext; pool: Pool; wallet: PublicKey; lane: Lane; keys: KeyStore; sleep?: (ms: number) => Promise<void> }
 export interface Wish { buys: boolean; /** contracts; ALL only with reduceOnly */ qty: bigint; worst: bigint; reduceOnly?: boolean }
@@ -40,7 +40,7 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   const desk = { pool: d.pool.cfg, seat: seat.address, portfolio: seat.seat.portfolio };
   // the later of the servers' slot and the one the seat was read at: neither can be ahead of the chain, and an old one would shorten the order's life
   const key = await d.keys.get(seat.address.toBase58()), said = d.lane.slot() ?? BigInt(await d.ctx.conn.getSlot("processed")), own = (seat.slot ?? 0n) - 1n, slot = own > said ? own : said;
-  if (seat.seat.asked) return { kind: "refused", why: "asked", text: noText("asked") };
+  if (seat.seat.asked) return { kind: "refused", why: "asked", text: forced(seat.seat) ? FORCED : noText("asked") };
   if (!key || !mayTrade(seat.seat, key.publicKey, slot)) return { kind: "refused", why: "key", text: noText("key") };
   const o: Order = { seat: seat.address, seq: seat.seat.seq, qty: w.qty, worst: w.worst, buys: w.buys, reduceOnly: !!w.reduceOnly, madeSlot: slot, lastSlot: slot + LIFE };
   let named: string | undefined;
@@ -87,6 +87,15 @@ export async function quickly<S extends { seat: { seq: bigint } }, R extends { u
   if (!r.used) return r;
   const first = await read.catch(() => null), now = first && first.seat.seq > was ? first : await a.read(); // the first may be from before the other fill
   return now.seat.seq > was && a.same(a.known, now) ? a.go(now) : r;
+}
+
+/** the ends that mean "too late": the chain is past the order's last slot and its number is still free, so that order can never fill. It is signed once more, with the same number: at most one of the two fills */
+const TOO_LATE = new Set(["1046", "over", "late"]);
+/** the seat to sign the second try on; null = there is none to make. `same`: is it still what the trader pressed for? */
+export async function onceMore<S extends { seat: { seq: bigint } }>(end: End, was: S, read: () => Promise<S>, same: (was: S, now: S) => boolean): Promise<S | null> {
+  if (end.kind !== "refused" || !TOO_LATE.has(end.why)) return null;
+  const now = await read().catch(() => null);
+  return now && now.seat.seq === was.seat.seq && same(was, now) ? now : null;
 }
 
 export const closeAll = (long: boolean, worst: bigint): Wish => ({ buys: !long, qty: ALL, worst, reduceOnly: true });

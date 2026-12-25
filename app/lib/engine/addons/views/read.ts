@@ -168,14 +168,14 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       RC.assertCfgBound(c, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: c.market, marketId: c.marketId }); // the market's number of now is compared where its limits are read
       if (!(creator && RC.deriveRiskCfg(ctx.dep.risk!.program, c.market, creator)[0].equals(a.address)) && !listed.some((x) => x.equals(a.address))) continue;
       rcBy.set(m, a.address); rcParsed.set(m, { address: a.address, cfg: c });
-      cycle.seed(a.address, { data: a.data!, executable: false, lamports: 0, owner: a.owner });
     } catch { /* not a cfg of this deployment (or prepared and not set up yet) */ }
   }
   const keys = [...new Set([...labels.keys(), ...relayBy.keys(), ...rcBy.keys(), ...creators.keys(), ...held])];
   // everything the per-market reads below will ask for, in one batched read
   const want: PublicKey[] = [...keys, ...[...users.values()].map((u) => u.feed.feed)].map((k) => new PublicKey(k));
   for (const { address, cfg } of rcParsed.values()) {
-    want.push(cfg.lpPortfolio);
+    // again, with the market and the pool's portfolio: the scan is shared for a minute, and what a pool lost is counted from a price and a position of one moment (lossBook)
+    want.push(address, cfg.lpPortfolio);
     if (acct?.address && ctx.dep.risk) want.push(acct.address, RC.deriveTakerRec(ctx.dep.risk.program, address, acct.address)[0]);
   }
   // in a pool that takes signed orders the wallet's position is the one of its seat there, never one of its trading account

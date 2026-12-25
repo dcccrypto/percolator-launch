@@ -8,6 +8,7 @@ import type { EnginePlan } from "../../types";
 import { feedProofOf } from "../views/rc";
 import * as O from "./orders";
 import { keyWorks, readSeat } from "./read";
+import { FORCED } from "./words";
 
 /** 7 days of 0.4 s */
 export const KEY_SLOTS = 1_512_000n;
@@ -83,7 +84,7 @@ export const askOver = (s: Pick<O.Seat, "asked" | "askSlot">, slot: bigint | nul
 /** The wish to close, on the chain. Without `worst`: at whatever the price is. One that ran out is taken back in the same transaction. */
 export async function planAskClose(a: Base & { worst?: bigint }): Promise<EnginePlan> {
   const { address, seat } = await mustSeat(a), over = seat.asked && askOver(seat, BigInt(await a.ctx.conn.getSlot("confirmed")));
-  if (seat.asked && !over) throw new Error("You asked for a close already.");
+  if (seat.asked && !over) throw new Error(O.forced(seat) ? FORCED : "You asked for a close already.");
   return { label: "ask for a close", signers: [], instructions: [...(over ? [O.dropClose(a.pool, { seat: address, signer: a.wallet })] : []), O.askClose(a.pool, { seat: address, signer: a.wallet, qty: O.ALL, worst: a.worst })] };
 }
 export async function planDropClose(a: Base): Promise<EnginePlan> {
