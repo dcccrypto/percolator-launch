@@ -5,6 +5,7 @@ import { clusterAllowsFaucet, isDevnet } from "@/app/api/lean/faucet/core";
 import { NOT_HERE, readAdmin, readIds } from "@/lib/feeds/registrar";
 import { RULES } from "@/lib/feeds/rules";
 import { searchTokens } from "@/lib/feeds/tokens";
+import { failedName } from "@/lib/feeds/collect";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ results }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     // names only: a fetch error message can quote a request header
-    console.error(`[lean-tokens] search failed: ${e instanceof Error ? e.name : "error"}`);
+    console.error(`[lean-tokens] search failed: ${failedName(e)}`);
     return NextResponse.json({ error: "Token search is not answering right now. Try again shortly." }, { status: 503 });
   }
 }
