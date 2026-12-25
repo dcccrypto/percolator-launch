@@ -33,7 +33,7 @@ describe("live server", () => {
     expect(got.some((m) => m.t === "err" && /SOL/.test(m.r))).toBe(true); // valid key, no source configured
   });
   it("a client that floods messages is cut; mint keys past the per-client cap are never looked up; a known mint costs no new-mint budget", async () => {
-    const asked: string[] = []; const fake = { start() {}, stop: async () => {}, sweep() {}, size: () => 0, knows: (k: string) => asked.includes(k), ensure: (k: string) => { asked.push(k); return true; } };
+    const asked: string[] = []; const fake = { start() {}, stop: async () => {}, sweep() {}, size: () => 0, full: () => false, knows: (k: string) => asked.includes(k), ensure: (k: string) => { asked.push(k); return true; } };
     const s = await startLiveServer({ port: 0, host: "127.0.0.1", sources: { BTC: ["x"] }, startSources: () => () => {}, makePool: () => fake as never }); servers.push(s);
     const M = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"; const { ws } = await connect(s);
     ws.send(JSON.stringify({ t: "sub", k: Array.from({ length: 30 }, (_, i) => `mint:${M.slice(0, 41)}${"ABCDEFGH"[i % 8]}${"JKLMNPQR"[Math.floor(i / 8)]}`) })); await sleep(60);
@@ -41,6 +41,26 @@ describe("live server", () => {
     const flood = await connect(s); let closed = false; flood.ws.on("close", () => { closed = true; });
     for (let i = 0; i < 80; i++) flood.ws.send(JSON.stringify({ t: "sub", k: ["BTC"] })); await sleep(150);
     expect(closed).toBe(true);
+  });
+  // behind a proxy every socket comes from the proxy's address; the last x-forwarded-for entry is the visitor
+  const via = (s: LiveServer, ip: string) => new Promise<{ ws: WS; got: any[]; closed: () => boolean; sub: (...k: string[]) => void }>((res) => { const ws = new WS(`ws://127.0.0.1:${s.port}`, { headers: { "x-forwarded-for": `9.9.9.9, ${ip}` } }), got: any[] = []; let shut = false;
+    ws.on("message", (d) => got.push(JSON.parse(d.toString()))); ws.on("close", () => { shut = true; }); closers.push(() => ws.terminate()); ws.on("open", () => res({ ws, got, closed: () => shut, sub: (...k) => ws.send(JSON.stringify({ t: "sub", k })) })); });
+  it("behind a proxy one visitor's flood cuts that visitor and nobody else", async () => {
+    const s = await boot(); s.hub.update("BTC", "x", 7); const bad = await via(s, "198.51.100.9"), good = await via(s, "203.0.113.99");
+    for (let i = 0; i < 80; i++) bad.sub("BTC"); await sleep(80); good.sub("BTC"); await sleep(100);
+    expect(bad.closed()).toBe(true); expect(good.closed()).toBe(false); expect(good.got.some((m) => m.t === "px" && m.d[0][1] === 7)).toBe(true);
+  });
+  it("one visitor cannot keep the pool places: a newcomer gets one of theirs, and two with the same share leave each other alone", async () => {
+    const M = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB", key = (n: number) => `mint:${M}${"ABCDEFGH"[n]}${"JKLM"[n % 4]}`, held = new Set<string>(); const mint = (k: string) => k.slice(5);
+    const fake = { start() {}, stop: async () => {}, sweep() {}, size: () => held.size, full: () => held.size >= 4, knows: (k: string) => held.has(mint(k)), ensure: (k: string) => { if (held.has(mint(k))) return true; if (held.size >= 4) return false; held.add(mint(k)); hub!.setOrder(k, ["x"]); return true; }, release: (m: string) => { hub!.removeKey(`mint:${m}`); return held.delete(m); } };
+    let hub: PriceHub | null = null; const s = await startLiveServer({ port: 0, host: "127.0.0.1", sources: { BTC: ["x"] }, startSources: () => () => {}, makePool: (h) => { hub = h; return fake as never; } }); servers.push(s);
+    const refused = (c: { got: any[] }) => c.got.some((m) => m.t === "err"), a = await via(s, "198.51.100.1"), b = await via(s, "203.0.113.5"), c = await via(s, "203.0.113.6");
+    a.sub(key(0), key(1), key(2), key(3)); await sleep(60); expect(held.size).toBe(4);
+    b.sub(key(4)); await sleep(60); expect(refused(b)).toBe(false); expect(held.has(mint(key(4)))).toBe(true); expect(held.size).toBe(4); // 4 : 0 -> 3 : 1
+    b.sub(key(4), key(5)); await sleep(60); expect(refused(b)).toBe(false); // 3 : 1 -> 2 : 2
+    a.sub(key(0), key(1), key(2), key(3)); await sleep(60); expect(refused(a)).toBe(true); expect([held.has(mint(key(4))), held.has(mint(key(5)))]).toEqual([true, true]); // it does not get them back
+    c.sub(key(6)); await sleep(60); expect(refused(c)).toBe(false); expect(held.size).toBe(4); // a third one takes from one of the two
+    c.sub(key(6), key(7)); await sleep(60); expect(refused(c)).toBe(true); // 2 : 1 : 1, nobody is far enough ahead
   });
   it("many browsers cost the sources nothing: sources start once, every client gets the same frame", async () => {
     const calls = { n: 0 }; const s = await boot({ startCalls: calls }); s.hub.update("BTC", "x", 5);

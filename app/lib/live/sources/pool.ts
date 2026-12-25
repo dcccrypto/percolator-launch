@@ -13,7 +13,7 @@ import { priceFromAccounts, type DecimalsCache } from "../../priceStore/dexPoolR
 import { counted } from "../../feeds/rules";
 import type { PoolFact } from "../../feeds/rules";
 import type { PriceHub } from "../hub";
-import { STALE_MS, parseMintKey } from "../protocol";
+import { STALE_MS, mintKey, parseMintKey } from "../protocol";
 import { MORE_PROGRAMS, isMoreDex, parseMore, priceBperA, priceOf, type MoreDex, type MoreParsed } from "./pools-more";
 
 export const POOL_SRC = "pool";
@@ -40,11 +40,15 @@ export interface PoolSourceOptions {
   retryMs?: number;
   log?: (s: string) => void;
 }
-interface Watch { key: string; mint: string; scale: 0 | 3 | 6; pool: string; dex: PoolDex; more: MoreParsed | null; decs: { a: number; b: number } | null; cache: Map<string, AccountInfo<Buffer>>; subs: Map<string, number>; timer: ReturnType<typeof setTimeout> | null; touched: number; busy: boolean; again: boolean; dead: boolean; decimals: DecimalsCache }
+type Scale = 0 | 3 | 6;
+/** one token: one place, one set of account subscriptions, whichever of its units are asked for (`scales`; it is priced in the largest, where it has the most digits) */
+interface Watch { mint: string; scales: Set<Scale>; pool: string; dex: PoolDex; more: MoreParsed | null; decs: { a: number; b: number } | null; cache: Map<string, AccountInfo<Buffer>>; subs: Map<string, number>; timer: ReturnType<typeof setTimeout> | null; touched: number; busy: boolean; again: boolean; dead: boolean; /** per unit: see scaleDecimals */ decimals: Map<Scale, DecimalsCache> }
+const largest = (s: ReadonlySet<Scale>): Scale => (s.has(6) ? 6 : s.has(3) ? 3 : 0);
 
 export class PoolSource {
+  /** by mint */
   private watches = new Map<string, Watch>();
-  private pending = new Map<string, Promise<void>>();
+  private pending = new Map<string, Set<Scale>>();
   private lastSlot = 0;
   private slotSub: number | null = null;
   private o: Required<Omit<PoolSourceOptions, "hub" | "conn" | "solUsdE6" | "resolve">> & PoolSourceOptions;
@@ -64,40 +68,44 @@ export class PoolSource {
     for (const w of [...this.watches.values()]) await this.drop(w);
   }
   size(): number { return this.watches.size; }
-  /** already watched or being found: asking again costs nothing */
-  knows(key: string): boolean { return this.watches.has(key) || this.pending.has(key); }
+  /** its token is watched or being found: asking for it costs nothing */
+  knows(key: string): boolean { const m = parseMintKey(key)?.mint; return !!m && (this.watches.has(m) || this.pending.has(m)); }
+  full(): boolean { return this.watches.size + this.pending.size >= this.o.maxPools; }
+  /** gives a token's place away (server.ts makeRoom) */
+  release(mint: string): boolean { const w = this.watches.get(mint); if (!w) return false; void this.drop(w); return true; }
 
   /**
    * make sure `key` ("mint:<mint>[@scale]") is being priced. The key is accepted at once (a client may subscribe to it while the pool is still being found) and gets its price when the first read lands;
    * false = refused: not a mint key, or the pool limit is reached.
    */
   ensure(key: string): boolean {
-    if (!parseMintKey(key)) return false;
-    const w = this.watches.get(key);
-    if (w) { w.touched = Date.now(); return true; }
-    if (this.pending.has(key)) return true;
-    if (this.watches.size + this.pending.size >= this.o.maxPools) return false;
+    const mk = parseMintKey(key);
+    if (!mk) return false;
+    const w = this.watches.get(mk.mint), scales = w?.scales ?? this.pending.get(mk.mint);
+    if (w) w.touched = Date.now();
+    if (scales) { if (!scales.has(mk.scale)) { scales.add(mk.scale); this.o.hub.setOrder(key, [POOL_SRC]); if (w) void this.reprice(w); } return true; }
+    if (this.full()) return false;
+    const asked = new Set<Scale>([mk.scale]);
     this.o.hub.setOrder(key, [POOL_SRC]);
-    const p = this.open(key).catch((e) => { this.o.hub.removeKey(key); this.o.log(`[live] pool ${key.slice(0, 14)} not priced: ${e instanceof Error ? e.message : e}`); }).finally(() => this.pending.delete(key));
-    this.pending.set(key, p);
+    this.pending.set(mk.mint, asked);
+    void this.open(mk.mint, asked).catch((e) => { this.forget(mk.mint, asked); this.o.log(`[live] pool ${mk.mint.slice(0, 9)} not priced: ${e instanceof Error ? e.message : e}`); });
     return true;
   }
+  private forget(mint: string, scales: ReadonlySet<Scale>): void { this.pending.delete(mint); for (const x of scales) this.o.hub.removeKey(mintKey(mint, x)); }
   /** drop pools nobody has asked for lately */
   sweep(wanted: ReadonlySet<string>): void {
     const now = Date.now();
-    for (const w of [...this.watches.values()]) { if (wanted.has(w.key)) w.touched = now; else if (now - w.touched > this.o.idleMs) void this.drop(w); }
+    for (const w of [...this.watches.values()]) { if ([...w.scales].some((x) => wanted.has(mintKey(w.mint, x)))) w.touched = now; else if (now - w.touched > this.o.idleMs) void this.drop(w); }
   }
-  private async open(key: string): Promise<void> {
-    const mk = parseMintKey(key);
-    if (!mk) throw new Error("not a mint key");
-    const found = await this.o.resolve(mk.mint);
+  private async open(mint: string, scales: Set<Scale>): Promise<void> {
+    const found = await this.o.resolve(mint);
     if (!found) throw new Error("no supported pool");
-    const w: Watch = { key, mint: mk.mint, more: null, decs: null, scale: mk.scale, pool: found.pool, dex: found.dex, cache: new Map(), subs: new Map(), timer: null, touched: Date.now(), busy: false, again: false, dead: false, decimals: new Map() };
-    this.watches.set(key, w);
+    const w: Watch = { mint, scales, more: null, decs: null, pool: found.pool, dex: found.dex, cache: new Map(), subs: new Map(), timer: null, touched: Date.now(), busy: false, again: false, dead: false, decimals: new Map() };
+    this.watches.set(mint, w); this.pending.delete(mint);
     await this.reprice(w);
   }
   private async drop(w: Watch): Promise<void> {
-    w.dead = true; this.watches.delete(w.key); this.o.hub.removeKey(w.key); if (w.timer) { clearTimeout(w.timer); w.timer = null; }
+    w.dead = true; this.watches.delete(w.mint); this.forget(w.mint, w.scales); if (w.timer) { clearTimeout(w.timer); w.timer = null; }
     for (const id of w.subs.values()) await this.o.conn.removeAccountChangeListener(id).catch(() => {});
     w.subs.clear();
   }
@@ -125,14 +133,14 @@ export class PoolSource {
         w.again = false;
         const sol = this.o.solUsdE6();
         if (isMoreDex(w.dex)) { await this.repriceMore(w, sol); continue; }
-        await this.scaleDecimals(w);
-        const r = await priceFromAccounts(this.o.conn, { poolAddress: w.pool, dexType: w.dex, label: w.key }, w.decimals, sol, (pk) => this.account(w, pk));
+        const scale = largest(w.scales), decimals = await this.scaleDecimals(w, scale);
+        const r = await priceFromAccounts(this.o.conn, { poolAddress: w.pool, dexType: w.dex, label: w.mint }, decimals, sol, (pk) => this.account(w, pk));
         if (w.dead) return;
         // clmm has no decimals to scale: its e6 price is multiplied instead (the digits it lost are lost)
-        const e6 = w.dex === "raydium-clmm" ? r.priceE6 * 10n ** BigInt(w.scale) : r.priceE6;
-        if (!r.skipped && e6 > 0n) { this.stats.updates++; this.o.hub.update(w.key, POOL_SRC, Number(e6) / 1e6); }
+        const e6 = w.dex === "raydium-clmm" ? r.priceE6 * 10n ** BigInt(scale) : r.priceE6;
+        if (!r.skipped && e6 > 0n) this.publish(w, Number(e6) / 1e6, scale);
       } while (w.again);
-    } catch (e) { this.o.log(`[live] pool ${w.key.slice(0, 14)} read failed: ${e instanceof Error ? e.message : e}`); this.schedule(w, this.o.retryMs); }
+    } catch (e) { this.o.log(`[live] pool ${w.mint.slice(0, 9)} read failed: ${e instanceof Error ? e.message : e}`); this.schedule(w, this.o.retryMs); }
     finally { w.busy = false; }
   }
   /** the four extra programs (pools-more.ts): the pool account and the accounts its price needs (vaults, open orders) come through the same cache and subscriptions as the others */
@@ -150,21 +158,26 @@ export class PoolSource {
     const b = priceBperA(dex, d, deps.map((x) => (x ? new Uint8Array(x.data) : null)), w.decs);
     if (b === null || w.dead) return;
     const r = priceOf(parsed, w.mint, b, sol === undefined ? undefined : Number(sol) / 1e6);
-    if (!r.ok) { this.o.log(`[live] pool ${w.key.slice(0, 14)} not priced: ${r.why}`); return; }
-    this.stats.updates++; this.o.hub.update(w.key, POOL_SRC, r.usd * 10 ** w.scale);
+    if (!r.ok) { this.o.log(`[live] pool ${w.mint.slice(0, 9)} not priced: ${r.why}`); return; }
+    this.publish(w, r.usd, 0);
   }
+  /** `price` is for 10^`at` tokens; every unit somebody asked for hears it */
+  private publish(w: Watch, price: number, at: Scale): void { this.stats.updates++; for (const x of w.scales) this.o.hub.update(mintKey(w.mint, x), POOL_SRC, x >= at ? price * 10 ** (x - at) : price / 10 ** (at - x)); }
   /**
    * A micro-priced token's price in e6 per token has too few digits (BONK: 19 of 1,000,000). The reader's own trick (it already does it for SOL-quoted pools) is to price with the base
    * token's decimals raised: the answer is then e6 of a unit of 10^scale tokens, the unit the market itself trades in. DLMM and PumpSwap read decimals from this cache, so it is filled here.
    */
-  private async scaleDecimals(w: Watch): Promise<void> {
-    if (!w.scale || w.dex === "raydium-clmm" || w.decimals.has(w.pool) || isMoreDex(w.dex)) return;
+  private async scaleDecimals(w: Watch, scale: Scale): Promise<DecimalsCache> {
+    const had = w.decimals.get(scale), cache: DecimalsCache = had ?? new Map();
+    w.decimals.set(scale, cache);
+    if (!scale || w.dex === "raydium-clmm" || cache.has(w.pool) || isMoreDex(w.dex)) return cache;
     const pool = await this.account(w, new PublicKey(w.pool));
-    if (!pool) return;
+    if (!pool) return cache;
     const parsed = parseDexPool(w.dex, new PublicKey(w.pool), new Uint8Array(pool.data));
     const dec = async (mint: PublicKey) => { const a = await this.o.conn.getAccountInfo(mint, "confirmed"); if (!a || a.data.length < 45) throw new Error("mint not found"); return a.data[44]!; };
     const [b, q] = await Promise.all([dec(parsed.baseMint), dec(parsed.quoteMint)]);
-    w.decimals.set(w.pool, { base: b + w.scale, quote: q });
+    cache.set(w.pool, { base: b + scale, quote: q });
+    return cache;
   }
   /** after a gap: forget the cached bytes and price again from fresh reads */
   private async resync(w: Watch): Promise<void> { w.cache.clear(); await this.reprice(w); }
