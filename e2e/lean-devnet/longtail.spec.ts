@@ -31,7 +31,7 @@ const fits = async (page: Page) => expect(await page.evaluate(() => document.doc
 async function status(page: Page, kind: "good" | "bad", ms = 45_000) { await expect(id(page, "seat-status")).toHaveAttribute("data-kind", kind, { timeout: ms }); return said(page, "seat-status"); }
 
 test("a token, a market, a trade, and out again", async ({ page, context }) => {
-  test.setTimeout(10 * 60_000);
+  test.setTimeout((process.env.LONGTAIL_WAIT === "1" ? 25 : 10) * 60_000);
   await installWallet(context, signer);
   page.on("console", (m) => { if (m.type() === "error") noise.push(`${new URL(page.url()).pathname}: ${m.text().slice(0, 300)}`); });
   page.on("response", (r) => { if (r.status() >= 500) noise.push(`${r.status()} ${new URL(r.url()).pathname}`); });
@@ -68,5 +68,10 @@ test("a token, a market, a trade, and out again", async ({ page, context }) => {
   await step(page, "portfolio", async () => { await page.goto("/portfolio"); await expect(id(page, "seats-row")).toBeVisible({ timeout: 90_000 }); await fits(page); return said(page, "seats-panel"); });
   await step(page, "withdraw all", async () => { await id(page, "seats-row").click(); await expect(id(page, "seat-withdraw")).toBeEnabled({ timeout: 90_000 }); await id(page, "seat-withdraw").click(); await expect(id(page, "seat-status")).toContainText("Withdrawn", { timeout: 60_000 }); await expect(page.getByTestId("seat-money-panel")).toHaveCount(0, { timeout: 20_000 }); return said(page, "seat-status"); });
   await step(page, "in the list", async () => { await page.goto("/markets"); await expect(id(page, "lean-market-row")).toBeVisible({ timeout: 90_000 }); await fits(page); return said(page, "lean-market-row"); });
+  await step(page, "my markets", async () => { await page.goto("/my-markets"); await expect(id(page, "buffer-row")).toBeVisible({ timeout: 90_000 }); await fits(page); return `${await said(page, "buffer-row")} | ${await page.locator('[data-testid^="lpw-"]').first().innerText({ timeout: 20_000 }).then((t) => t.replace(/\s+/g, " "))}`; });
+  await step(page, "take the liquidity out", async () => { await page.locator('[data-testid^="lpw-full-"]').first().click({ timeout: 30_000 }); await page.locator('[data-testid^="lpw-submit-"]').first().click({ timeout: 20_000 }); const r = page.locator('[data-testid^="lpw-result-"]').first(); await expect(r).toBeVisible({ timeout: 60_000 }); return (await r.innerText()).replace(/\s+/g, " "); });
+  await step(page, "ask for the loss buffer back", async () => { await id(page, "buffer-ask").click({ timeout: 30_000 }); await expect(id(page, "buffer-row")).toHaveAttribute("data-state", "waiting", { timeout: 60_000 }); await fits(page); return said(page, "buffer-row"); });
+  if (process.env.LONGTAIL_WAIT === "1") await step(page, "take the loss buffer out", async () => { await expect(id(page, "buffer-row")).toHaveAttribute("data-state", "ready", { timeout: 15 * 60_000 }); const t = await said(page, "buffer-row"); await id(page, "buffer-take").click(); await expect(page.getByTestId("buffer-row")).toHaveCount(0, { timeout: 60_000 }); return `${t} | ${await said(page, "buffer-said")}`; });
+  else await step(page, "keep the loss buffer in", async () => { await id(page, "buffer-keep").click(); await expect(id(page, "buffer-row")).toHaveAttribute("data-state", "in", { timeout: 60_000 }); return said(page, "buffer-row"); });
   console.log(`noise: ${JSON.stringify([...new Set(noise)], null, 1)}`);
 });

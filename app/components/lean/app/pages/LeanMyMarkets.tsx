@@ -10,6 +10,7 @@ import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { closedMarketsOf, feedUnchecked, listIncomplete, holdsLiquidity, type ClosedMarket, type MarketItem } from "@/lib/engine/addons/views/read";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { MarketNotes } from "../../addons/UserTokenNotes";
+import { BufferPanel } from "../../addons/BufferPanel";
 import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -30,6 +31,7 @@ function ClosedMarketCard({ c, wallet, w }: { c: ClosedMarket; wallet: NonNullab
       <h3 className="text-[15px] font-medium text-[var(--text)]">Market {shortKey(id)}: not found on the network</h3>
       <p className="mt-1 text-[12px] text-[var(--text-secondary)]">This market's account can no longer be found (it has probably been closed). The network may still pay out liquidity left in it; press Withdraw and the test run says whether it does.</p>
       {c.lpAuth && c.lpAuth.equals(wallet) ? <WithdrawPanel w={w} cfg={c.riskCfg} wallet={wallet} /> : null}
+      {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={c.market} disabled={w.busy} /> : null}
     </Panel>
   );
 }
@@ -62,6 +64,7 @@ function MyMarketCard({ it, name, busy, wallet, onEnable, w }: { it: MarketItem;
       </div>
       {it.trading ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-3 text-[12px] text-[var(--text-secondary)]">{stageLine(it.trading)}</p> : null}
       {w && wallet && holdsLiquidity(it) && isLpAuth(it, wallet) ? <WithdrawPanel w={w} cfg={it.riskCfg} wallet={wallet} /> : null}
+      {w?.ctx && wallet ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} disabled={w.busy} /> : null}
       {needsEnable ? <EnableTradingBox item={it} id={id} busy={busy} connected={!!wallet} wallet={wallet} onEnable={onEnable} /> : null}
     </Panel>
   );
@@ -125,7 +128,7 @@ export default function LeanMyMarkets() {
                   className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)] hover:text-[var(--text)]">
                   {showEnded ? "Hide" : "Show"} ended markets ({ended.length + closedEmpty.length})
                 </button>
-                {showEnded ? <div className="mt-3 flex flex-col gap-3">{ended.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} />)}{closedEmpty.map((c) => <p key={c.market.toBase58()} data-testid={`lean-my-closed-empty-${c.market.toBase58()}`} className="text-[12px] text-[var(--text-secondary)]">Market {shortKey(c.market.toBase58())}: not found on the network (probably closed); nothing is left in its accounts.</p>)}</div> : null}
+                {showEnded ? <div className="mt-3 flex flex-col gap-3">{ended.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} w={wd} />)}{closedEmpty.map((c) => <p key={c.market.toBase58()} data-testid={`lean-my-closed-empty-${c.market.toBase58()}`} className="text-[12px] text-[var(--text-secondary)]">Market {shortKey(c.market.toBase58())}: not found on the network (probably closed); nothing is left in its accounts.</p>)}</div> : null}
               </div>
             ) : null}
           </>
