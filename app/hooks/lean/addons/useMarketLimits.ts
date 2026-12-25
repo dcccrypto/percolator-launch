@@ -8,7 +8,7 @@ import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { readMarketItems, visibleItems, feedUnchecked, listIncomplete, closedMarketsOf, uncheckedKey, marketName, type MarketItem } from "@/lib/engine/addons/views/read";
+import { readMarketItems, visibleItems, feedUnchecked, listIncomplete, listPartial, closedMarketsOf, uncheckedKey, marketName, type MarketItem } from "@/lib/engine/addons/views/read";
 import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow, EndsMarketError } from "@/lib/engine/addons/views/rc";
 import { runPlan } from "@/lib/engine/addons/context";
 import { endMoot } from "@/lib/engine/addons/views/market-stale";
@@ -66,6 +66,7 @@ const heldBack = (items: readonly MarketItem[] | undefined, cfg: PublicKey): boo
 /** the question by a read of its market that came after it (an older one knows less than the press did): gone with the position once the price is back or the market has ended, else it says which of the two */
 const standing = <Q extends { cfg: PublicKey }>(q: Q, items: readonly MarketItem[] | undefined): (Q & { over: "ended" | "back" | null }) | null => {
   const it = items?.find((x) => x.riskCfg?.equals(q.cfg)), over = it ? endMoot(it) : null;
+  if (items && !it) return listPartial(items) ? { ...q, over: null } : null; // a full list without it: the market is closed
   return over && !it!.position ? null : { ...q, over };
 };
 /** the market's name for a question about it; one the list does not have any more goes by its address */

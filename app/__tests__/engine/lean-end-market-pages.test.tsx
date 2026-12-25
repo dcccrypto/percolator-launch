@@ -11,7 +11,7 @@ import { SWRConfig } from "swr";
 import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
 import { fixtureLimits } from "./addons/limits-fixture";
 
-const h = vi.hoisted(() => ({ calls: [] as unknown[], me: null as unknown, acctBusy: null as string | null, items: [] as unknown[], updateFailed: false, hang: false, n: 0, Ctx: null as unknown }));
+const h = vi.hoisted(() => ({ calls: [] as unknown[], me: null as unknown, acctBusy: null as string | null, items: [] as unknown[], updateFailed: false, hang: false, n: 0, gap: false, Ctx: null as unknown }));
 const k = () => Keypair.generate().publicKey, U = 1_000_000n, cfg = k(), A = k();
 h.me = k();
 const ready = tradingStateOf({ cfg: { rxLong: k(), rxShort: k(), lpAuth: k() }, lpEquity: 1000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } });
@@ -20,7 +20,7 @@ const item = (held: boolean) => ({ address: A, label: "SOL", asset: "SOL", markP
 vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: h.me, connected: true, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }));
-vi.mock("@/lib/engine/addons/views/read", async (o) => ({ ...(await o<object>()), readMarketItems: async () => { if (h.hang && h.n++) await new Promise(() => {}); return h.items; }, visibleItems: (x: unknown[]) => x }));
+vi.mock("@/lib/engine/addons/views/read", async (o) => ({ ...(await o<object>()), readMarketItems: async () => { if (h.hang && h.n++) await new Promise(() => {}); return h.items; }, visibleItems: (x: unknown[]) => x, listPartial: () => h.gap }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (o) => ({ ...(await o<object>()), withdrawPress: async () => ({ kind: "refused", code: null, text: "Choose an amount above zero." }) }));
 vi.mock("@/lib/engine/addons/views/rc", async (o) => {
   const real = await o<typeof import("@/lib/engine/addons/views/rc")>();
@@ -54,7 +54,7 @@ const ends = () => screen.queryAllByTestId("lean-end-market") as HTMLButtonEleme
 const PLACE: Record<Page, string> = { ticket: "lean-ticket", table: "lean-positions", list: "limits-panel" };
 const CLOSE: Record<Page, string> = { ticket: "lean-close-position", table: "lean-position-close", list: "list-close" };
 const start = async (page: Page) => { const r = render(ui(page)); await settle(); await click(CLOSE[page]); return r; };
-beforeEach(() => { vi.stubGlobal("fetch", async () => new Response("{}", { status: 503 })); h.calls = []; h.hang = false; h.n = 0; h.acctBusy = null; h.updateFailed = false; h.items = [item(true)]; });
+beforeEach(() => { vi.stubGlobal("fetch", async () => new Response("{}", { status: 503 })); h.calls = []; h.hang = h.gap = false; h.n = 0; h.acctBusy = null; h.updateFailed = false; h.items = [item(true)]; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe.each<Page>(["ticket", "table", "list"])("a close that would end the market, pressed on the %s", (page) => {
@@ -92,6 +92,10 @@ describe("the question", () => {
   });
   it("leaves nothing behind once the price is back and the position is gone", async () => {
     await start("table"); await now(0n, { position: null }); expect(ends()).toEqual([]); expect(over()).toBeNull(); expect(words()).toBe(0);
+  });
+  it("goes with a market that a full list does not have any more; a list with a gap says nothing about it", async () => {
+    await start("table"); h.gap = true; h.items = []; await click("reread"); expect(ends()).toHaveLength(1);
+    h.gap = false; h.items = [{ ...item(false), address: k(), riskCfg: k() }]; await click("reread"); expect(ends()).toEqual([]); expect(over()).toBeNull();
   });
   it("is not judged by a list read from before the press", async () => {
     h.items = [{ ...item(true), oracle: { dtSlots: 1_499n, maxStalenessSlots: 1_500n } }]; h.hang = true; await start("table"); h.hang = false;
