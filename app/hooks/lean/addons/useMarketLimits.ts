@@ -87,7 +87,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const [status, setStatus] = useState<string | null>(null);
   const [statusTx, setStatusTx] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [endsMarket, setEndsMarket] = useState<PublicKey | null>(null);
+  const [ends, setEnds] = useState<{ cfg: PublicKey; by?: string } | null>(null);
   const inflight = useRef(false);
   // the page is gone or another wallet is connected: a press that still waits for a busy RPC must not end in a wallet prompt
   const presser = useRef<string | null>(null);
@@ -101,7 +101,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>, settle?: Settle, done: string | ((r: unknown) => string) = `${name}: done`): Promise<void> => {
     if (inflight.current) { settle?.("failed"); return; }
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); settle?.("failed"); return; }
-    inflight.current = true; setBusy(name); setActionError(null); setStatus(null); setStatusTx(null); setEndsMarket(null);
+    inflight.current = true; setBusy(name); setActionError(null); setStatus(null); setStatusTx(null); setEnds(null);
     try {
       const by = wallet.publicKey.toBase58();
       const r = await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus, stopped: () => presser.current !== by });
@@ -113,7 +113,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     } finally { inflight.current = false; setBusy(null); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
   }, [ctx, wallet, swr, after]);
   return {
-    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, statusTx, actionError, endsMarket,
+    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, statusTx, actionError, endsMarket: ends && ends.by === wallet.publicKey?.toBase58() ? ends.cfg : null,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg), undefined, (r) => ((r as { landed?: boolean }).landed ? "Funding updated" : "No update was due yet. It goes through when the price or the funding is due.")),
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
     // every order that opens anything shows its price limit first (tradeGate); one pressed without a limit was shown as a reduction, and must never open, whatever became of the position since
@@ -141,7 +141,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       catch (e) { push({ kind: "failed", text: `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`, maybeSent: true }); settle?.("unknown"); }
       finally { inflight.current = false; setBusy(null); setStatus(null); invalidateReads(); setPressCount((n) => n + 1); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
     },
-    closePosition: (cfgAddress, endMarket) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress, endMarket }).catch((e) => { if (e instanceof EndsMarketError) setEndsMarket(cfgAddress); throw e; }), undefined, "Position closed"),
+    closePosition: (cfgAddress, endMarket) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress, endMarket }).catch((e) => { if (e instanceof EndsMarketError) setEnds({ cfg: cfgAddress, by: d.wallet.publicKey.toBase58() }); throw e; }), undefined, "Position closed"),
     updateLimits: (cfgAddress) => run("update limits", async (d) => {
       const { input } = await readLimitsInput(d.ctx, cfgAddress);
       return runPlan(d, "Refreshing leverage limits…", async () => planCrankRc(d.ctx, { cfg: input.cfg, cfgAddress }));
