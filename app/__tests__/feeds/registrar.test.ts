@@ -21,7 +21,7 @@ describe("creating a feed", () => {
     const { mint, pools } = w.add({ symbol: "$Bonk", price: 2e-6, decimals: 5 });
     const r = await registerFeed(deps(), mint, "1.1.1.1");
     const feed = deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58();
-    expect(r).toMatchObject({ status: "created", feed, mint, symbol: "Bonk", displaySymbol: "1MBonk", unitExp: -12, tier: "standard", flags: [], oiCapUsd: 20_000, spreadBps: 200, priceUsd: 2e-6, signature: "sig0" });
+    expect(r).toMatchObject({ status: "created", feed, mint, symbol: "Bonk", displaySymbol: "1MBonk", unitExp: -12, tier: "standard", flags: [], oiCapUsd: 20_000, spreadBps: 100, priceUsd: 2e-6, signature: "sig0" });
     expect(c.sent[0]!.signers.map((s) => s.publicKey.toBase58())).toEqual([c.admin.publicKey.toBase58(), feed]);
     const [event] = feedEventsInMemo(c.sigs[0]!.memo) as FeedEvent[];
     expect(event!.p).toEqual([["wp", pools[0], "SOL"], ["m2", pools[1], "USDC"]]);
@@ -30,6 +30,24 @@ describe("creating a feed", () => {
     expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event.f)).toEqual([feed]);
     expect(await registerFeed(deps(), mint, "1.1.1.1")).toMatchObject({ status: "ready", feed, oiCapUsd: 20_000 });
     expect(c.sent).toHaveLength(1);
+  });
+  it("offers 2 % instead of 1 % for a wild day, a young token or unknown price history, and asks for the history only when the age does not settle it", async () => {
+    const quoted = async (bars: number[][] | "down" | undefined, ageH = 1000) => {
+      const { mint, pools } = w.add({ pools: [{ liq: 150_000, ageH }] });
+      if (bars) w.bars.set(pools[0]!, bars);
+      w.requests.length = 0;
+      const r = await ask(deps(), mint, "a", true);
+      return { spread: (r as { spreadBps: number }).spreadBps, asked: w.requests.filter((q) => q.url.includes("/ohlcv/")).map((q) => q.url) };
+    };
+    const at = NOW / 1000, bar = (ago: number, high: number, low: number) => [at - ago * 3600, low, high, low, high, 1];
+    const calm = await quoted([bar(1, 1.6, 1.2), bar(20, 1.3, 1)]);
+    expect(calm.spread).toBe(100);
+    expect(calm.asked).toEqual([expect.stringContaining("/ohlcv/hour?aggregate=1&limit=25&currency=usd&token=")]);
+    expect((await quoted([bar(1, 1.61, 1.2), bar(20, 1.3, 1)])).spread).toBe(200);
+    expect((await quoted([bar(1, 1.1, 1), bar(30, 9, 1)])).spread).toBe(100); // the day before does not count
+    expect((await quoted("down")).spread).toBe(200);
+    expect((await quoted([])).spread).toBe(200);
+    expect(await quoted(undefined, 48)).toEqual({ spread: 200, asked: [] });
   });
   it("concurrent requests for one mint make one feed", async () => {
     const { mint } = w.add();
@@ -44,7 +62,7 @@ describe("creating a feed", () => {
   });
   it("without the rent it only quotes: nothing is sent, nobody is charged, and a part of the rent is counted", async () => {
     const { mint } = w.add(), feed = deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58();
-    for (let i = 0; i < 20; i++) expect(await ask(deps(), mint, "a")).toMatchObject({ status: "unfunded", feed, lamports: FEED_RENT, oiCapUsd: 20_000, spreadBps: 200, unitExp: -9, priceUsd: 0.01 });
+    for (let i = 0; i < 20; i++) expect(await ask(deps(), mint, "a")).toMatchObject({ status: "unfunded", feed, lamports: FEED_RENT, oiCapUsd: 20_000, spreadBps: 100, unitExp: -9, priceUsd: 0.01 });
     c.fund(mint, 1); // a stranger's lamport does not block it
     expect(await ask(deps(), mint, "a")).toMatchObject({ status: "unfunded", lamports: FEED_RENT - 1 });
     expect(c.sent).toHaveLength(0);
@@ -59,7 +77,7 @@ describe("creating a feed", () => {
     expect(c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!.data.readBigUInt64LE(528)).toBe(5_000_000_000n);
     for (const p of w.pairs.get(mint)! as { liquidity: { usd: number; quote: number } }[]) { p.liquidity.usd = 900_000; p.liquidity.quote = 4_500; }
     resetCollectCache();
-    expect(await registerFeed(deps(), mint, "a", true)).toMatchObject({ status: "ready", oiCapUsd: 5_000, spreadBps: 150 });
+    expect(await registerFeed(deps(), mint, "a", true)).toMatchObject({ status: "ready", oiCapUsd: 5_000, spreadBps: 100 });
   });
   it("a refused token stays refused when its rent was paid, and the rent waits for the next try", async () => {
     const { mint } = w.add({ pools: [{ liq: 100 }] });

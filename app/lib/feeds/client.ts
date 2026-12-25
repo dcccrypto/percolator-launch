@@ -11,7 +11,7 @@ export { displaySymbol, type Flag, type Tier };
 export interface TokenResult {
   mint: string; symbol: string; name: string; icon: string | null; decimals: number; priceUsd: number | null; liquidityUsd: number | null; holders: number | null; ageHours: number | null;
   /** share of the supply in the ten largest wallets, percent (Jupiter); null = not known */ topHoldersPct?: number | null; /** the pools its price would come from, "PumpSwap SOL" */ pools?: string[];
-  check: { status: "ok" | "refused"; tier: Tier | null; flags: Flag[]; reasons: string[]; /** what a market on it is offered: most positions per side in dollars, and the spread */ oiCapUsd?: number; spreadBps?: number };
+  check: { status: "ok" | "refused"; tier: Tier | null; flags: Flag[]; reasons: string[]; /** what a market on it is offered: most positions per side in dollars */ oiCapUsd?: number };
 }
 /** one feed as GET /api/lean/feeds lists it */
 export interface FeedInfo { feed: string; mint: string; symbol: string; displaySymbol: string; unitExp: number; tier: Tier; flags: Flag[]; createdAt?: number | string }

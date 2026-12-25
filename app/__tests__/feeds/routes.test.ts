@@ -45,7 +45,7 @@ describe("routes", () => {
     const { mint } = w.add(), r = await send({ mint }), q = await send({ mint, quote: true });
     expect([r.status, q.status]).toEqual([402, 200]);
     const body = await r.json();
-    expect(body).toMatchObject({ status: "unfunded", lamports: 4_899_840, oiCapUsd: 20_000, spreadBps: 200 });
+    expect(body).toMatchObject({ status: "unfunded", lamports: 4_899_840, oiCapUsd: 20_000, spreadBps: 100 });
     expect(await q.json()).toEqual(body);
     expect(JSON.stringify(body)).not.toContain(JSON.stringify([...h.chain.admin.secretKey]).slice(1, 40));
     expect(h.chain.sent).toHaveLength(0);
