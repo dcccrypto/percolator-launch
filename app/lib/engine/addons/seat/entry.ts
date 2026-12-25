@@ -6,6 +6,7 @@
 import { Ed25519Program, type Connection, type PublicKey } from "@solana/web3.js";
 import { ORDER_SIZE, fillEvent, orderMessage, parseOrder, type Order } from "./orders";
 import type { SeatView } from "./read";
+import { readU64LE } from "@/lib/u64le";
 
 /** `held`: signed contracts; `cost`: sum of size x price of what is open; `seq`: the seat's number after the last fill */
 export interface Book { seq: bigint; held: bigint; cost: bigint }
@@ -79,7 +80,7 @@ export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: stri
  */
 export async function closedUnder(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat">): Promise<{ sig: string; broke: boolean; px: bigint; qty: bigint } | null> {
   const last = (await conn.getSignaturesForAddress(v.address, { limit: 5 }, "confirmed")).find((s) => !s.err); if (!last) return null;
-  const t = await conn.getTransaction(last.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }), me = v.seat.portfolio.toBuffer().readBigUInt64LE(0);
+  const t = await conn.getTransaction(last.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }), me = readU64LE(v.seat.portfolio.toBytes(), 0);
   for (const l of linesOf(program, t?.meta?.logMessages ?? [])) {
     const m = /^Program log: 0xac, (0x[12]), (0x[0-9a-f]+), (0x[0-9a-f]+), (0x[0-9a-f]+)$/.exec(l);
     if (m && BigInt(m[4]) === me) return { sig: last.signature, broke: m[1] === "0x2", px: BigInt(m[2]), qty: BigInt(m[3]) };
