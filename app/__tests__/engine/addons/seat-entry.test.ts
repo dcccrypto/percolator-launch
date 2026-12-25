@@ -2,7 +2,7 @@
 /** Entry prices of seat positions and the newest-state rule: a price is shown only when every fill is accounted for, and a fill never waits for the list. */
 import { beforeEach, describe, expect, it } from "vitest";
 import { Ed25519Program, Keypair } from "@solana/web3.js";
-import { __forgetEntriesForTest, addFill, closedUnder, fillIn, fillOf, lookBack, noteFill, put, seatEntry, wasCut, type SideFill } from "@/lib/engine/addons/seat/entry";
+import { __forgetEntriesForTest, addFill, closedUnder, fillIn, fillOf, lookBack, noteFill, put, seatEntry, wasCut, whoUsed, type SideFill } from "@/lib/engine/addons/seat/entry";
 import { fixtureLimits } from "./limits-fixture";
 import { dropAhead, liveSeat, liveSeats, newer, seatKey, tellSeat, withLiveSeats } from "@/lib/engine/addons/seat/live";
 import { companions } from "@percolator/lean";
@@ -36,13 +36,13 @@ describe("adding up", () => {
   });
 });
 
-type Tx = { /** op 23: this much was closed against another seat */ two?: bigint; seq?: bigint; px?: bigint; qty?: bigint; buys?: boolean; op?: number; err?: boolean };
+type Tx = { /** op 23: this much was closed against another seat */ two?: bigint; /** op 22: closed for its margin */ under?: boolean; seq?: bigint; px?: bigint; qty?: bigint; buys?: boolean; op?: number; err?: boolean };
 const chain = (txs: Tx[]) => ({
   getSignaturesForAddress: async () => txs.map((t, i) => ({ signature: String(i), err: t.err ? {} : null })),
   getTransaction: async (s: string) => {
     const t = txs[Number(s)], keys = [Ed25519Program.programId, program, address], hex = (x: bigint) => `0x${x.toString(16)}`;
     const order = t.buys === undefined ? null : Buffer.concat([Buffer.alloc(112), orderMessage({ seat: address, seq: t.seq!, qty: t.qty!, worst: 1n, buys: t.buys, madeSlot: 1n, lastSlot: 2n })]);
-    return { meta: { err: null, logMessages: t.two !== undefined ? [`Program ${program.toBase58()} invoke [1]`, `Program log: 0xac, 0x3, ${hex(t.px!)}, ${hex(t.two)}, 0x7`, `Program log: 0xac, 0x3, ${hex(t.px!)}, ${hex(t.two)}, 0x${portfolio.toBuffer().readBigUInt64LE(0).toString(16)}`, `Program ${program.toBase58()} success`] : t.seq === undefined ? [] : [`Program ${program.toBase58()} invoke [1]`, `Program log: 0xaa, ${hex(t.seq)}, ${hex(t.px!)}, ${hex(t.qty!)}, 0x${t.buys === undefined ? 1 : 0}`, `Program ${program.toBase58()} success`] },
+    return { meta: { err: null, logMessages: t.under ? [`Program ${program.toBase58()} invoke [1]`, `Program log: 0xac, 0x1, 0x5, 0x6, 0x${portfolio.toBuffer().readBigUInt64LE(0).toString(16)}`, `Program ${program.toBase58()} success`] : t.two !== undefined ? [`Program ${program.toBase58()} invoke [1]`, `Program log: 0xac, 0x3, ${hex(t.px!)}, ${hex(t.two)}, 0x7`, `Program log: 0xac, 0x3, ${hex(t.px!)}, ${hex(t.two)}, 0x${portfolio.toBuffer().readBigUInt64LE(0).toString(16)}`, `Program ${program.toBase58()} success`] : t.seq === undefined ? [] : [`Program ${program.toBase58()} invoke [1]`, `Program log: 0xaa, ${hex(t.seq)}, ${hex(t.px!)}, ${hex(t.qty!)}, 0x${t.buys === undefined ? 1 : 0}`, `Program ${program.toBase58()} success`] },
       transaction: { message: { staticAccountKeys: keys, compiledInstructions: [...(order ? [{ programIdIndex: 0, data: order, accountKeyIndexes: [] }] : []), { programIdIndex: 1, data: Buffer.from([t.op ?? 14]), accountKeyIndexes: [2] }] } } };
   },
 }) as unknown as Parameters<typeof lookBack>[0];
@@ -76,6 +76,21 @@ describe("from the chain alone", () => {
     const o = { seat: address, seq: 9n, qty: 4n, worst: 1n, buys: true, madeSlot: 1n, lastSlot: 2n }, c = chain([{ op: 13 }, { seq: 9n, px: 100n, qty: 4n, buys: true }, { seq: 8n, px: 7n, qty: 1n, buys: true }]);
     for (const named of ["1", undefined, "0"]) expect(await fillOf(c as never, o, program, named)).toEqual({ sig: "1", px: 100n, qty: 4n, exit: false });
     expect(await fillOf(c as never, { ...o, worst: 2n }, program)).toBeNull(); expect(await fillOf(c as never, { ...o, seq: 10n }, program)).toBeNull();
+  });
+});
+
+describe("who used the number of an order", () => {
+  const o = { seat: address, seq: 9n, qty: 4n, worst: 1n, buys: true, madeSlot: 1n, lastSlot: 2n }, who = (txs: Tx[], seq: bigint) => whoUsed(chain(txs) as never, { ...o, seat: address }, program, portfolio, seq), fill = (seq: bigint, qty = 1n): Tx => ({ seq, px: 7n, qty, buys: true });
+  it("this very order, also with many newer ones on top", async () => {
+    expect(await who([{ ...fill(9n, 4n) }], 10n)).toMatchObject({ sig: "0", px: 7n, qty: 4n });
+    expect(await who([...[15n, 14n, 13n, 12n, 11n, 10n].map((s) => fill(s)), fill(9n, 4n)], 16n)).toMatchObject({ sig: "6", px: 7n, qty: 4n });
+  });
+  it("something else only when every number back to it is accounted for: another order, a key, a close for its margin", async () => {
+    expect(await who([fill(9n)], 10n)).toBe("other"); expect(await who([{ op: 13 }, fill(10n), { op: 12 }, fill(8n)], 11n)).toBe("other");
+    expect(await who([{ op: 22, under: true }], 10n)).toBe("other"); expect(await who([{ op: 23, two: 5n, px: 1n }, fill(9n)], 10n)).toBe("other");
+  });
+  it("not known: the newest is not listed yet, a log that is cut, or a history that ends", async () => {
+    expect(await who([fill(8n)], 10n)).toBeNull(); expect(await who([{ op: 14 }, fill(8n)], 10n)).toBeNull(); expect(await who([], 10n)).toBeNull(); expect(await who([{ op: 23, two: 5n, px: 1n }], 10n)).toBeNull();
   });
 });
 

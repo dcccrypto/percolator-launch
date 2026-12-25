@@ -5,7 +5,7 @@
 import type { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
 import type { KeyStore } from "./keys";
-import { fillOf } from "./entry";
+import { fillOf, whoUsed } from "./entry";
 import { ALL, forced, mayTrade, parseSeat, type Order, type Pool, type Seat } from "./orders";
 import { LIFE, whyText, type Fill, type Lane } from "./servers";
 import { FORCED, LATE, SERVERS_AWAY, UNSURE, codeText, heldText, noText } from "./words";
@@ -67,11 +67,13 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   const s = await seatFrom(d, seat.address, open ? o.lastSlot + 1n : 0n, slot, used, open ? 40 : 5);
   if (!s) return { kind: "unsure", text: UNSURE };
   if (used(s)) {
-    // the answer was lost, not the order: the chain knows at which price it filled
-    const f = await fillOf(d.ctx.conn, o, d.pool.program, named).catch(() => null);
-    if (f) { const fill = { ...f, slot: 0n }; stage?.({ at: "filled", fill }); stage?.({ at: "confirmed", fill }); return { kind: "filled", fill }; }
+    // the answer was lost, not the order: the chain knows at which price it filled. That something else used the number is said only when the chain shows what
+    let f: Awaited<ReturnType<typeof whoUsed>> = null;
+    for (let i = 0; i < 6 && !f; i++) { if (i) await (d.sleep ?? wait)(400); f = await whoUsed(d.ctx.conn, o, d.pool.program, seat.seat.portfolio, s.seq, named).catch(() => null); }
+    if (f === "other") return out.kind === "refused" && out.why === "number" ? { kind: "refused", why: "number", text: codeText(1045) } : { kind: "unsure", text: UNSURE };
+    if (!f) return { kind: "unsure", text: UNSURE };
+    const fill = { ...f, slot: 0n }; stage?.({ at: "filled", fill }); stage?.({ at: "confirmed", fill }); return { kind: "filled", fill };
   }
-  if (used(s)) return out.kind === "refused" && out.why === "number" ? { kind: "refused", why: "number", text: codeText(1045) } : { kind: "unsure", text: UNSURE };
   if (!open) return out;
   const why = out.kind === "late" ? out.why : undefined;
   return why && why !== "busy" ? { kind: "refused", why, text: whyText(why) } : { kind: "refused", why: "late", text: why ? noText(why) : LATE };

@@ -234,11 +234,17 @@ describe("one order from press to end", () => {
     const w = open(), p = run(w, chain(() => 7n, () => 130, 1000)); await answer(w, [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
   });
   it("another device took the number; or the last order still has it", async () => {
-    let w = open(), p = run(w, chain(() => 8n, () => 130)); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "number", text: codeText(1045) });
+    // the chain shows what used it: a new key (op 12)
+    const newKey = { getSignaturesForAddress: async () => [{ signature: "K", err: null }], getTransaction: async () => ({ meta: { err: null, logMessages: [] }, transaction: { message: { staticAccountKeys: [program, seatAt], compiledInstructions: [{ programIdIndex: 0, data: Buffer.from([12]), accountKeyIndexes: [1] }] } } }) };
+    let w = open(), p = run(w, { ...chain(() => 8n, () => 130), ...newKey }); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "number", text: codeText(1045) });
+    // the chain does not show what used it: it may have been this very order, so nobody else is named
+    w = open(); p = run(w, chain(() => 8n, () => 130)); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
+    // it was this very order, and the node lists it only at the third look
+    w = open(); const mine = landed(w); let looks = 0; p = run(w, { ...chain(() => 8n, () => 130), ...mine, getSignaturesForAddress: async () => (looks++ < 4 ? [] : [{ signature: "S", err: null }]) }); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toMatchObject({ kind: "filled", fill: { sig: "S", px: 9n, qty: 5n } });
     // the chain does not show it: the order counts as running until its last slot is over
     let slot = 100; w = open(); p = run(w, chain(() => 7n, () => (slot += 3))); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "late", text: LATE }); expect(slot).toBeGreaterThan(125);
     // and the earlier order that these servers meant fills in the meantime
-    slot = 100; w = open(); p = run(w, chain(() => (slot > 110 ? 8n : 7n), () => (slot += 3))); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "failed", error: 1045 }]); await expect(p).resolves.toMatchObject({ kind: "refused", why: "number" });
+    slot = 100; w = open(); p = run(w, { ...chain(() => (slot > 110 ? 8n : 7n), () => (slot += 3)), ...newKey }); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "failed", error: 1045 }]); await expect(p).resolves.toMatchObject({ kind: "refused", why: "number" });
   });
   it("late, but two servers said why: that is what the trader reads", async () => {
     const w = open(), p = run(w, chain(() => 7n, () => 130)); await answer(w, [0, { t: "failed", error: 1049 }], [1, { t: "failed", error: 1049 }], [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "1049", text: codeText(1049) });

@@ -77,10 +77,10 @@ export interface Closed { sig: string; broke: boolean; /** against a seat of the
 
 /** transactions looked through for a position that this browser did not open */
 export const LOOK_BACK = 40;
-/** instructions besides a fill that take one number of the seat: a key, a close that was asked, by the owner or for the pool. (Op 22 leaves no position, so nothing is added up across it) */
+/** instructions besides a fill that take one number of the seat: a key, a close that was asked, by the owner or for the pool. Op 22 names many seats and says in its log which ones it closed */
 const TAKES_ONE = [12, 15, 21];
 /** The program's word on a seat that others closed: `[172, how, price, contracts, first 8 bytes of the seat's portfolio]`, one line a seat. how: 1 for its margin, 2 it was broke, 3 (op 23,
- *  `CloseTwo`) against a seat of the other side, all of it or a part. None of them uses the seat's number */
+ *  `CloseTwo`) against a seat of the other side, all of it or a part. 1 and 2 use one number of the seat, 3 none */
 const closedBy = (l: string, me: bigint) => { const m = /^Program log: 0xac, 0x([123]), (0x[0-9a-f]+), (0x[0-9a-f]+), (0x[0-9a-f]+)$/.exec(l); return m && BigInt(m[4]) === me ? { how: Number(m[1]), px: BigInt(m[2]), qty: BigInt(m[3]) } : null; };
 const mark8 = (portfolio: PublicKey): bigint => readU64LE(portfolio.toBytes(), 0);
 /** the log lines that `program` wrote itself: anybody can send a transaction that names the seat and prints what looks like a fill */
@@ -92,13 +92,13 @@ export function linesOf(program: PublicKey, logs: readonly string[]): string[] {
   }
   return out;
 }
-/** The fill in a transaction of this seat, or how many of its numbers something else took. A fill's side comes from the order that was signed; a close settled on chain has none and always makes the position smaller. `portfolio`: also say what was closed against another seat (op 23), which uses no number */
+/** The fill in a transaction of this seat, or how many of its numbers something else took. A fill's side comes from the order that was signed; a close settled on chain has none and always makes the position smaller. `portfolio`: also count a close for its margin (op 22), and say what was closed against another seat (op 23), which uses no number */
 export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: string, seat: PublicKey, program: PublicKey, portfolio?: PublicKey): Promise<{ seq: bigint; px: bigint; qty: bigint; buys: boolean | null; /** the signed order, hex */ order?: string; exit?: boolean } | { others: number; two?: { px: bigint; qty: bigint } }> {
   const t = await conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
   if (!t) throw new Error("not there yet");
   const lines = t.meta?.err ? [] : linesOf(program, t.meta?.logMessages ?? []), e = fillEvent(lines), keys = t.transaction.message.staticAccountKeys;
-  const two = !e && portfolio ? lines.map((l) => closedBy(l, mark8(portfolio))).find((x) => x?.how === 3) : null;
-  if (!e) return { ...(two ? { two: { px: two.px, qty: two.qty } } : {}), others: t.meta?.err ? 0 : t.transaction.message.compiledInstructions.filter((i) => keys[i.programIdIndex]?.equals(program) && TAKES_ONE.includes(i.data[0]) && i.accountKeyIndexes.some((k) => keys[k]?.equals(seat))).length };
+  const by = !e && portfolio ? lines.map((l) => closedBy(l, mark8(portfolio))).filter((x) => x !== null) : [], two = by.find((x) => x.how === 3);
+  if (!e) return { ...(two ? { two: { px: two.px, qty: two.qty } } : {}), others: t.meta?.err ? 0 : by.filter((x) => x.how !== 3).length + t.transaction.message.compiledInstructions.filter((i) => keys[i.programIdIndex]?.equals(program) && TAKES_ONE.includes(i.data[0]) && i.accountKeyIndexes.some((k) => keys[k]?.equals(seat))).length };
   const i = t.transaction.message.compiledInstructions[0]; // the program takes the signed order from the first instruction, so no other one counts
   if (i && keys[i.programIdIndex]?.equals(Ed25519Program.programId)) {
     try { const d = Buffer.from(i.data), order = d.subarray(d.length - ORDER_SIZE), o = parseOrder(order); if (o.seat.equals(seat) && o.seq === e.seq) return { ...e, buys: o.buys, order: order.toString("hex") }; } catch { /* another signature */ }
@@ -125,6 +125,25 @@ export async function fillOf(conn: Pick<Connection, "getTransaction" | "getSigna
   const named = sig ? await look(sig) : null; if (named) return named;
   const list = await conn.getSignaturesForAddress(o.seat, { limit: 5 }, "confirmed").catch(() => []);
   return (await Promise.all(list.filter((s) => !s.err && s.signature !== sig).map((s) => look(s.signature)))).find((f) => f !== null) ?? null;
+}
+/** the most transactions looked through for the one that used a number */
+const WHOSE_BACK = 20;
+/**
+ * The number of `o` is used (the seat stands at `seq`): by this very order, or by something else? "Something else" is said only when every number from now back to that one is accounted
+ * for by the seat's own transactions. Null: not known yet. A node lists a new transaction late, and a fill whose log is cut names no number.
+ */
+export async function whoUsed(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, o: Order, program: PublicKey, portfolio: PublicKey, seq: bigint, sig?: string): Promise<{ sig: string; px: bigint; qty: bigint; exit: boolean } | "other" | null> {
+  const mine = await fillOf(conn, o, program, sig); if (mine) return mine;
+  const list = (await conn.getSignaturesForAddress(o.seat, { limit: WHOSE_BACK }, "confirmed").catch(() => [])).filter((s) => !s.err); let left = seq;
+  for (let i = 0; i < list.length; i += 5) {
+    const part = await Promise.all(list.slice(i, i + 5).map((s) => fillIn(conn, s.signature, o.seat, program, portfolio).catch(() => null)));
+    for (const f of part) {
+      if (!f) return null;
+      if ("others" in f) left -= BigInt(f.others); else if (f.seq + 1n !== left) return null; else left = f.seq;
+      if (left <= o.seq) return "seq" in f && f.order === orderMessage(o).toString("hex") ? { sig: list[i + part.indexOf(f)].signature, px: f.px, qty: f.qty, exit: f.exit === true } : "other";
+    }
+  }
+  return null;
 }
 /**
  * Adds up a position from the seat's own transactions, newest first, back to where it was opened. False = not found within LOOK_BACK, or something is missing: a node lists a new
