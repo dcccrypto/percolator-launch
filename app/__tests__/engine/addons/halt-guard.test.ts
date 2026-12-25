@@ -53,6 +53,7 @@ describe("rcTradeFlow: re-reads the relay halt bit on the send path", () => {
     const sent: bigint[] = [];
     const reads: string[] = [];
     const conn = {
+      getSlot: async () => 1, // the old-price check asks for it beside the market: without it the mock left a rejected read behind
       getAccountInfo: async (key: PublicKey) => {
         reads.push(key.toBase58());
         if (failRelayRead) throw new Error("rpc down");
