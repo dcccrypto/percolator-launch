@@ -13,6 +13,7 @@ import type { FeeSplit } from "@/lib/engine/addons/launcher/earnings";
 import { slotsToText } from "@/lib/engine/slot-time";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { FeedOffer } from "@/lib/feeds/client";
+import { WILD_DAY_SWING, WILD_SPREAD_BPS } from "@/lib/feeds/rules";
 
 export const box = "rounded-[4px] border border-[var(--border)] bg-[var(--panel-bg)] p-4 sm:p-5";
 export const cap = "text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--text-secondary)]";
@@ -26,8 +27,6 @@ const lev = (x100: bigint) => `${Number(x100) / 100}×`;
 export const LIQUIDITY_CHOICES = [500, 1_000, 5_000, 20_000];
 /** the example the earnings are shown for, quote atoms: it fits the size limit of the default market */
 export const EXAMPLE_OPEN = 1_000n * U;
-/** the most one sudden one-way price jump cost a market's liquidity in the market simulations of 25 Dec, percent */
-export const WORST_JUMP_PCT = 22;
 
 const Fact: FC<{ k: string; testid: string; tip?: string; children: ReactNode }> = ({ k, testid, tip, children }) => (
   <div data-testid={testid} title={tip} className="min-w-0"><dt className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">{k}</dt><dd className="mt-0.5 text-[14px] tabular-nums text-[var(--text)]">{children}</dd></div>
@@ -65,7 +64,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf,
             className={`${chip} ${lpAtoms === BigInt(v) * U ? "border-[var(--accent)] text-[var(--text)]" : "border-[var(--border)] text-[var(--text-secondary)]"}`}>{dollars(v)}</button>
         ))}
       </div>
-      <p className="mt-2 text-[12px] text-[var(--text-secondary)]">Your liquidity is the other side of every trade. What traders lose is yours; what they win is paid from it, and you can lose all of it. You can take it out only while nobody holds a position: one small open position keeps all of it in, with no time limit.</p>
+      <p className="mt-2 text-[12px] text-[var(--text-secondary)]">Your liquidity is the other side of every trade. What traders lose is yours; what they win is paid from it, and you can lose all of it. You can take it out only while nobody holds a position. A trader with a few dollars can keep all of it in for as long as they like, and you cannot end that alone today.</p>
 
       <dl data-testid="launch-terms" className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
         <Fact k="Traders can hold" testid="launch-cap" tip="Most positions on each side: a fifth of the liquidity you put in, and never more than the token's own pools can carry.">{side === null ? "…" : `${dollars(side)} a side`}</Fact>
@@ -94,8 +93,8 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf,
             <Line k="Yours, before the price moves" v={<span data-testid="launch-earn-net">+{cents(money.net)}</span>} strong />
           </dl>
         ) : <p className="mt-2 text-[12px] text-[var(--text-secondary)]">Reading the fee split…</p>}
-        <p className="mt-2 text-[11px] text-[var(--text-secondary)]">Most of it is the spread; your share of the trading fee is small. Closing earns nothing. Then the price decides: winning traders are paid from your liquidity.</p>
-        <p data-testid="launch-worst" className="mt-1 text-[11px] text-[var(--warning)]">In our tests one sudden one-way jump cost the liquidity up to {WORST_JUMP_PCT}%, and earning that back took much trading. Nobody knows how much people will trade your market: this is no income promise.</p>
+        <p className="mt-2 text-[11px] text-[var(--text-secondary)]">Most of it is the spread; your share of the trading fee is small. Then the price decides: winning traders are paid from your liquidity.</p>
+        <p data-testid="launch-worst" className="mt-1.5 text-[11px] text-[var(--warning)]">In our tests at 1% a creator made about $10 for every $1,000 traded, on average. On ordinary tokens none of 60 test runs, up to a week long, ended in a loss. On wild or young ones about 1 in 3 or 4 did, the worst $236 down on $1,000 of liquidity. Do not put much money behind a thin token: somebody can push its price on its DEX. How much people will trade is not known: this is no income promise.</p>
       </div>
 
       <details data-testid="launch-advanced" className="mt-4 text-[12px] text-[var(--text-secondary)]">
@@ -106,7 +105,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf,
               {[100, 150, 200, 250, 300].map((b) => <option key={b} value={b}>{(b / 100).toFixed(1)}%{b === suggested ? " (suggested for this token)" : ""}</option>)}
             </select>
           </label>
-          <p>What a trader pays on top of the price when they open, never when they close. It goes into your liquidity. It only partly protects you against people who see the token&apos;s pools move first, and it does not make a loss from a price jump less likely. It cannot be under {Number(SPREAD.min) / 100}%. Wider earns more per trade and may draw fewer traders. It cannot be changed later.</p>
+          <p>What a trader pays on top of the price when they open, never when they close. It goes into your liquidity. It only partly protects you against people who see the token&apos;s pools move first, and it does not make a loss from a price jump less likely. It cannot be under {Number(SPREAD.min) / 100}%; we suggest {WILD_SPREAD_BPS / 100}% for a token under 7 days old or one whose price swung more than {WILD_DAY_SWING * 100}% in a day. Wider earns more per trade and may draw fewer traders. It cannot be changed later.</p>
           <label className="block">Highest leverage
             <select data-testid="launch-maxlev" className={input} value={maxLevX100 === undefined ? "" : String(maxLevX100)} disabled={busy} onChange={(e) => setMaxLev(e.target.value ? BigInt(e.target.value) : undefined)}>
               <option value="">Automatic, up to {lev(LEVERAGE_CHOICES[LEVERAGE_CHOICES.length - 1]!)}</option>

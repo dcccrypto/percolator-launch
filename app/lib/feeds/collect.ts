@@ -7,6 +7,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { displaySymbol, pickUnitExp, QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
 import { counted, type PoolFact, type TokenFacts } from "./rules";
+import { getGeckoConfig } from "@/lib/gecko-fetch";
 
 export const FETCH_TIMEOUT_MS = 5_000;
 export const MAX_BYTES = 3_000_000;
@@ -16,6 +17,7 @@ export const CACHE_MS = 30_000;
 export const STALE_MS = 120_000;
 /** the verified list: about 5 MB for 4,000 tokens, of which only mint and the names it shows are kept */
 export const VERIFIED_MS = 3_600_000;
+const SWING_TIMEOUT_MS = 2_000;
 const VERIFIED_STALE_MS = 24 * 3_600_000, VERIFIED_BYTES = 20_000_000, VERIFIED_TIMEOUT_MS = 10_000;
 const CACHE_MAX = 500;
 let jupKeyRead: { raw: string | undefined; key?: string } | undefined;
@@ -301,6 +303,20 @@ async function isCopycat(t: JupToken, f: Fetch): Promise<boolean> {
   const verified = await verifiedSymbols(f);
   return names(t.symbol, t.id, t.usdPrice).some((k) => verified.get(k)?.some((m) => m !== t.id));
 }
+
+/**
+ * How far a token's high of the last 24 hours is above its low, in its pool's trades (0.6 = 60 %); null = no trades to tell it from. One request, asked only for the token
+ * being launched (never for a list of search rows).
+ */
+export const daySwing = (pool: string, mint: string, f: Fetch = fetch, now = Date.now()): Promise<number | null> => cached(`swing:${pool}:${mint}`, async () => {
+  const g = getGeckoConfig();
+  const answer = await getJson(`${g.base}/pools/${pool}/ohlcv/hour?aggregate=1&limit=25&currency=usd&token=${mint}`, f, { headers: { accept: "application/json", ...g.authHeaders } }, MAX_BYTES, SWING_TIMEOUT_MS);
+  const rows = obj(obj(obj(answer).data).attributes).ohlcv_list;
+  if (!Array.isArray(rows)) throw new UpstreamError("price history: unexpected answer");
+  // [time, open, high, low, close, volume], an hour each; an hour without a trade has no row
+  const day = rows.filter((r): r is number[] => Array.isArray(r) && Number(r[0]) * 1000 > now - 25 * 3_600_000 && Number(r[2]) > 0 && Number(r[3]) > 0);
+  return day.length ? Math.max(...day.map((r) => Number(r[2]))) / Math.min(...day.map((r) => Number(r[3]))) - 1 : null;
+}, CACHE_MS, STALE_MS);
 
 /**
  * Facts for several mints at once (one RPC batch). `known` = the Jupiter rows already searched for; a mint missing from them is looked

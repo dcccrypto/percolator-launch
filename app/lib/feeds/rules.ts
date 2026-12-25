@@ -48,17 +48,17 @@ export interface TokenFacts {
 export interface Verdict {
   status: "ok" | "refused"; tier: Tier | null; flags: Flag[]; reasons: string[];
   liquidityUsd: number; ageHours: number | null; unitExp: number | null; oiCapUsd: number; pools: PoolFact[];
-  /** the spread to offer first, bps */ spreadBps: number;
 }
 
 /** no market of a user token goes under this: with less, whoever watches the pools wins almost every jump from the market's liquidity */
 export const MIN_SPREAD_BPS = 100, MAX_SPREAD_BPS = 300;
-/** the thinner and the younger the pools, the more a trader who sees them move first can take: the wider the spread */
-export function proposedSpreadBps(liquidityUsd: number, ageHours: number | null): number {
-  const base = liquidityUsd >= 1_000_000 ? 100 : liquidityUsd >= 250_000 ? 150 : liquidityUsd >= 100_000 ? 200 : 300;
-  return Math.min(MAX_SPREAD_BPS, ageHours === null || ageHours < 7 * 24 ? base + 50 : base);
+/** a day whose high is more than this far above its low (0.6 = 60 %) */
+export const WILD_DAY_SWING = 0.6;
+export const WILD_SPREAD_BPS = 200;
+/** The spread offered first: the lowest for an ordinary token, more for a young one or a wild day, and whenever one of the two cannot be told. Traders pay it on opening only and it cannot be changed. */
+export function proposedSpreadBps(ageHours: number | null, daySwing: number | null, newAgeHours: number): number {
+  return ageHours === null || ageHours < newAgeHours || daySwing === null || daySwing > WILD_DAY_SWING + 1e-9 ? WILD_SPREAD_BPS : MIN_SPREAD_BPS;
 }
-
 export const usd = (n: number): string => `$${Math.floor(n).toLocaleString("en-US")}`;
 const hours = (h: number): string => (h < 1 ? "less than an hour" : h < 2 ? "1 hour" : `${Math.floor(h)} hours`);
 
@@ -95,7 +95,7 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   };
   const out: Verdict = {
     status: "refused", tier: liquidityUsd >= cfg.standardLiquidityUsd ? "standard" : liquidityUsd >= cfg.minLiquidityUsd ? "thin" : null,
-    flags: FLAGS.filter((x) => has[x]), reasons: [], liquidityUsd, ageHours, unitExp: null, oiCapUsd: Math.floor(Math.min(liquidityUsd * cfg.oiFraction, cfg.oiMaxUsd)), pools: [], spreadBps: proposedSpreadBps(liquidityUsd, ageHours),
+    flags: FLAGS.filter((x) => has[x]), reasons: [], liquidityUsd, ageHours, unitExp: null, oiCapUsd: Math.floor(Math.min(liquidityUsd * cfg.oiFraction, cfg.oiMaxUsd)), pools: [],
   };
   const no = (r: string) => { out.reasons.push(r); };
   if (f.unchecked) { out.tier = null; out.flags = []; no("This token could not be checked right now. Try again in a minute."); return out; }

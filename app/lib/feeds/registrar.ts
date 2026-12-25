@@ -11,8 +11,8 @@
 import { createHmac, createHash, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Keypair, PublicKey, type Connection, type Signer, type Transaction } from "@solana/web3.js";
-import { collectFacts, feedSymbol, type Fetch } from "./collect";
-import { judge, proposedSpreadBps, RULES, type RuleConfig } from "./rules";
+import { collectFacts, daySwing, feedSymbol, type Fetch } from "./collect";
+import { judge, proposedSpreadBps, RULES, type RuleConfig, type Verdict } from "./rules";
 import { displaySymbol, type Flag, type FeedEvent, type Tier } from "./user-policy";
 import { rentFor } from "@/lib/engine/rent";
 import { createFeedTx, deriveHourMark, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, warmFeedTx, type FeedRecord, type Ticket } from "./pushfeed";
@@ -282,7 +282,7 @@ async function register(d: Deps, mint: string, ip: string, quote: boolean): Prom
   const [facts] = await collectFacts([mint], d.fetch);
   const v = judge(facts!, cfg, now);
   if (v.status !== "ok") return { status: "refused", reasons: v.reasons };
-  const terms: Terms = { oiCapUsd: v.oiCapUsd, spreadBps: v.spreadBps, priceUsd: facts!.jupPriceUsd ?? v.pools[0]?.priceUsd ?? null };
+  const terms: Terms = { oiCapUsd: v.oiCapUsd, spreadBps: await spreadFor(d, mint, v), priceUsd: facts!.jupPriceUsd ?? v.pools[0]?.priceUsd ?? null };
   const event: FeedEvent = {
     pf: 1, op: "feed", f: key.publicKey.toBase58(), m: mint, s: feedSymbol(facts!.symbol, mint), d: facts!.spl!.decimals, u: v.unitExp!,
     p: v.pools.map((p) => [p.dex, p.pool, p.quote]), t: v.tier!, g: v.flags,
@@ -313,6 +313,13 @@ async function register(d: Deps, mint: string, ip: string, quote: boolean): Prom
   return { status: "created", ...view(event), ...terms, signature: r.signature };
 }
 
+/** the spread offered first; the day's range is asked for only when the age alone does not settle it */
+async function spreadFor(d: Deps, mint: string, v: Pick<Verdict, "ageHours" | "pools"> | null): Promise<number> {
+  const newAge = (d.cfg ?? RULES.devnet).newAgeHours, age = v?.ageHours ?? null, pool = v?.pools[0]?.pool;
+  const swing = pool && age !== null && age >= newAge ? await daySwing(pool, mint, d.fetch, (d.now ?? Date.now)()).catch(() => null) : null;
+  return proposedSpreadBps(age, swing, newAge);
+}
+
 /**
  * An existing feed: checked again before another market is built on it, with half the liquidity floor (a token near the floor must not flip between yes and no). A token
  * that collapsed since is refused; markets already on the feed keep it. A lookup that fails says nothing about the token: a feed that is running is answered. Woken if
@@ -327,7 +334,7 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   const depth = e.t === "standard" ? cfg.standardLiquidityUsd : cfg.minLiquidityUsd, own = Number(account.capUsd / 1_000_000n);
   // a feed that is pushed now has the price the programs will check the cap against; an outside price is only for one that is not
   const slot = BigInt(await d.conn.getSlot("confirmed")), live = publishSlot !== 0n && slot - publishSlot <= STALE_SLOTS;
-  const terms: Terms = { oiCapUsd: Math.min(v ? v.oiCapUsd : Math.floor(Math.min(depth * cfg.oiFraction, cfg.oiMaxUsd)), own), spreadBps: v ? v.spreadBps : proposedSpreadBps(depth, null), priceUsd: live && account.limPrice > 0n ? Number(account.limPrice) * 10 ** e.u : v?.priceUsd ?? null };
+  const terms: Terms = { oiCapUsd: Math.min(v ? v.oiCapUsd : Math.floor(Math.min(depth * cfg.oiFraction, cfg.oiMaxUsd)), own), spreadBps: await spreadFor(d, e.m, v), priceUsd: live && account.limPrice > 0n ? Number(account.limPrice) * 10 ** e.u : v?.priceUsd ?? null };
   const ready: RegisterResult = { status: "ready", ...view(e), ...terms };
   if (live) return ready;
   // creation counts as a wake, and at most one wake per feed per 5 min

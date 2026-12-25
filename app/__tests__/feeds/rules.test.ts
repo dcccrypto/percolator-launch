@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { judge, RULES, type PoolFact, type TokenFacts } from "@/lib/feeds/rules";
+import { judge, MAX_SPREAD_BPS, MIN_SPREAD_BPS, proposedSpreadBps, RULES, type PoolFact, type TokenFacts } from "@/lib/feeds/rules";
 import { followsOf } from "@/lib/feeds/collect";
 import { SOL_MINT } from "@/lib/feeds/user-policy";
 import { HOUR, NOW, key } from "./world";
@@ -16,7 +16,7 @@ const run = (o: Partial<TokenFacts> = {}, cluster: "devnet" | "mainnet" = "devne
 describe("token rules", () => {
   it("accepts a deep old token with no flags", () => {
     const v = run();
-    expect(v).toMatchObject({ status: "ok", tier: "standard", flags: [], reasons: [], unitExp: -9, oiCapUsd: 15_000, spreadBps: 200 });
+    expect(v).toMatchObject({ status: "ok", tier: "standard", flags: [], reasons: [], unitExp: -9, oiCapUsd: 15_000 });
     expect(v.pools).toHaveLength(1);
   });
   it("refuses what is not an SPL token, and the quote tokens", () => {
@@ -84,10 +84,11 @@ describe("token rules", () => {
     expect(key({ freezable: true }, false).reasons).toEqual([expect.stringMatching(/freeze anybody's tokens/)]);
     expect(key({ mintable: true, freezable: true }, true)).toMatchObject({ status: "ok", flags: ["freezable", "mintable"] });
   });
-  it("spread: wider for thinner and younger pools, never under 1 % or over 3 %", () => {
-    const at = (l: number, h = 1000) => run({ pools: [pool({ liquidityUsd: l, createdAtMs: NOW - h * HOUR })] }).spreadBps;
-    expect([5e6, 999_999, 249_999, 99_999].map((l) => at(l))).toEqual([100, 150, 200, 300]);
-    expect([at(5e6, 48), at(50_000, 48)]).toEqual([150, 300]);
+  it("spread offered first: 1 % ordinary; 2 % for a token under 7 days old, a day whose high is over 60 % above its low, or when either is not known", () => {
+    const at = (age: number | null, swing: number | null) => proposedSpreadBps(age, swing, 7 * 24);
+    expect([at(1000, 0.05), at(168, 0.6), at(168, 0)]).toEqual([100, 100, 100]);
+    expect([at(167, 0.05), at(1000, 0.61), at(null, 0.05), at(1000, null), at(2, 5)]).toEqual([200, 200, 200, 200, 200]);
+    for (const age of [null, 0, 48, 1000]) for (const swing of [null, 0, 0.6, 3]) { expect(at(age, swing)).toBeGreaterThanOrEqual(MIN_SPREAD_BPS); expect(at(age, swing)).toBeLessThanOrEqual(MAX_SPREAD_BPS); }
   });
   it("open-interest cap: 10% of liquidity up to $100k on devnet, 5% on mainnet", () => {
     const deep = { pools: [pool({ liquidityUsd: 2_000_000 })] };

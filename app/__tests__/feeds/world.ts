@@ -36,6 +36,8 @@ export class World {
   pairs = new Map<string, unknown[]>();
   accounts = new Map<string, { owner: string; data: Buffer }>();
   requests: { url: string; body?: string; headers?: unknown }[] = [];
+  /** hourly price bars [time, open, high, low, close, volume] by pool; "down" = the history service does not answer */
+  bars = new Map<string, number[][] | "down">();
 
   add(t: TokenSpec = {}): { mint: string; pools: string[] } {
     const mint = t.mint ?? key(), symbol = t.symbol ?? "TKN", price = t.price === undefined ? 0.01 : t.price;
@@ -69,6 +71,11 @@ export class World {
     }
     if (url.pathname === "/tokens/v2/tag") return json([...this.tokens.filter((t) => t.isVerified).map(row), { id: SOL_MINT, symbol: "SOL", isVerified: true }]);
     if (url.pathname === "/price/v3") return json(Object.fromEntries(url.searchParams.get("ids")!.split(",").flatMap((m) => (this.prices[m] ? [[m, this.prices[m]]] : []))));
+    if (url.pathname.includes("/ohlcv/")) {
+      const rows = this.bars.get(url.pathname.split("/pools/")[1]!.split("/")[0]!);
+      if (rows === "down") return new Response("no", { status: 500 });
+      return json({ data: { attributes: { ohlcv_list: rows ?? [[NOW / 1000 - 3600, 1, 1.1, 1, 1.05, 10]] } } });
+    }
     if (url.host === "api.dexscreener.com") return json(this.pairs.get(url.pathname.split("/").pop()!) ?? []);
     const [keys, cfg] = (JSON.parse(init!.body as string) as { params: [string[], { dataSlice: { length: number } }] }).params;
     return json({ result: { value: keys.map((k) => { const a = this.accounts.get(k); return a ? { owner: a.owner, data: [a.data.subarray(0, cfg.dataSlice.length).toString("base64"), "base64"] } : null; }) } });
