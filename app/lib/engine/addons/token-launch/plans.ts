@@ -8,7 +8,7 @@
  */
 import { Keypair, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { MARKET_SIZE, MODULE_INS_RECEIPT_SIZE, insDeposit, insInitPool, companions } from "@percolator/lean";
+import { MARKET_SIZE, MODULE_INS_RECEIPT_SIZE, insDeposit, insInitPool, parseInsPool, parseMarket, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
 import { rentFor } from "../../rent";
@@ -62,17 +62,33 @@ export async function planMarket(ctx: AddonsContext, env: TokenLaunchEnv, a: Mar
   };
 }
 
-/** the market's loss buffer pool is there. Anybody may make it once the market is (its address and terms are fixed by the market), and making it again is refused */
-export async function hasBuffer(ctx: AddonsContext, env: TokenLaunchEnv, market: PublicKey): Promise<boolean> {
-  const info = await ctx.conn.getAccountInfo(L.deriveBufferPool(env.insuranceModule, market, env.cfg.bufCooldown, env.cfg.bufDelay)[0], "confirmed");
-  return !!info && info.owner.equals(env.insuranceModule) && info.data.length > 0;
+/** the market's loss buffer pool as it is: how many shares it gave out and what they are worth together (atoms). null = not made yet */
+export interface BufferNow { shares: bigint; worth: bigint }
+/** Anybody may make the pool once the market is there (its address and terms are fixed by the market), and making it again is refused */
+export async function readBuffer(ctx: AddonsContext, env: TokenLaunchEnv, market: PublicKey): Promise<BufferNow | null> {
+  const [pool, mkt] = await ctx.conn.getMultipleAccountsInfo([L.deriveBufferPool(env.insuranceModule, market, env.cfg.bufCooldown, env.cfg.bufDelay)[0], market], "confirmed");
+  if (!pool || !pool.owner.equals(env.insuranceModule) || !pool.data.length) return null;
+  return { shares: parseInsPool(pool.data).totalShares, worth: mkt ? parseMarket(mkt.data).buffer : 0n };
+}
+/** the shares nobody owns: the first deposit pays for them. And the shares a pool must have to earn fees (Launcher; the program that comes next asks for 20,000) */
+const DEAD_SHARES = 1_000n, EARNING_SHARES = 1_000_000n;
+export class BufferSpoilt extends Error { override name = "BufferSpoilt"; }
+/**
+ * The fewest shares the creator's deposit must bring. A stranger who makes the pool first, puts in a little and gives it a present makes every later share dear; with fewer than
+ * EARNING_SHARES in all the pool earns none of the market's fees, for good. The deposit is refused then instead of going into such a pool.
+ */
+export function leastShares(now: BufferNow | null, amount: bigint): bigint {
+  if (!now || now.shares === 0n) return amount - DEAD_SHARES;
+  const got = now.worth > 0n ? (amount * now.shares) / now.worth : 0n;
+  if (got === 0n || got + now.shares < EARNING_SHARES) throw new BufferSpoilt("the market's loss buffer was made by somebody else and would earn no fees");
+  return (got * 99n) / 100n; // the market is not open: only another deposit can come between
 }
 
 export interface PricePlanArgs { creator: PublicKey; relay: Keypair; market: PublicKey; feed: PublicKey; bufAmount: bigint }
 export async function planPrice(ctx: AddonsContext, env: TokenLaunchEnv, a: PricePlanArgs): Promise<EnginePlan> {
   const relay = a.relay.publicKey, [oracleAuth, pdaBump] = F.deriveRelayPda(env.feedRelay, relay), receipt = Keypair.generate();
   const [pool] = L.deriveBufferPool(env.insuranceModule, a.market, env.cfg.bufCooldown, env.cfg.bufDelay);
-  const [need, had, made, recRent] = await Promise.all([rentFor(ctx.conn, F.RELAY_CFG_SIZE), ctx.conn.getAccountInfo(relay, "confirmed"), hasBuffer(ctx, env, a.market), rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)]);
+  const [need, had, made, recRent] = await Promise.all([rentFor(ctx.conn, F.RELAY_CFG_SIZE), ctx.conn.getAccountInfo(relay, "confirmed"), readBuffer(ctx, env, a.market), rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)]);
   return {
     label: "set its price and loss buffer", signers: [a.relay, receipt], created: relay,
     instructions: [
@@ -83,7 +99,7 @@ export async function planPrice(ctx: AddonsContext, env: TokenLaunchEnv, a: Pric
       SystemProgram.createAccount({ fromPubkey: a.creator, newAccountPubkey: receipt.publicKey, lamports: recRent, space: MODULE_INS_RECEIPT_SIZE, programId: env.insuranceModule }),
       insDeposit(env.insuranceModule, {
         dex: env.dex, mint: env.quoteMint, vault: env.vault, pool, receipt: receipt.publicKey, owner: a.creator, market: a.market, percolatorProgram: env.percolator,
-        sourceToken: getAssociatedTokenAddressSync(env.quoteMint, a.creator), amount: a.bufAmount, minShares: 0n, freshReceipt: true,
+        sourceToken: getAssociatedTokenAddressSync(env.quoteMint, a.creator), amount: a.bufAmount, minShares: leastShares(made, a.bufAmount), freshReceipt: true,
       }),
       F.crank(env.feedRelay, { cfg: relay, market: a.market, source: a.feed, relayPda: oracleAuth, percolator: env.percolator, root: env.relayRoot }),
     ],

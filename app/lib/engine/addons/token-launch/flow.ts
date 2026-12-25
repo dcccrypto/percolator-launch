@@ -13,7 +13,7 @@ import { EngineRefusal, lookTwice, readAgain, runPlan, type AddonFlowDeps } from
 import { canSignTogether, sendStep, signAndSendFirst, type OpenDeps, type SignedBatch } from "../launcher/open";
 import { mayStillLand } from "../launcher/flows";
 import { defaultDials, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
-import { hasBuffer, planFeedRent, planMarket, planPrice, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
+import { BufferSpoilt, planFeedRent, planMarket, planPrice, readBuffer, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
 import { capFits, choiceProblems, maxOiFor, TOKEN_TERMS, U, type TokenChoices } from "./terms";
 import { dropPending, keepPending, pendingLaunches, readTokenLaunch, relayOf, relaySeedOf, TOKEN_LAUNCH_SOL, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
 
@@ -43,6 +43,7 @@ export const ROSE = "The token's price has risen so much that this market's size
 export const PRICE_LATE = "The price servers have not agreed on a price for this token yet, so no market was made. The price feed is paid for: press Launch again in a few minutes.";
 export const PRICE_GONE = "The token's price is not fresh right now. Your market is there and nothing more was sent. Press Finish launch in a minute.";
 export const BUFFER_MADE = "Somebody else made this market's loss buffer account a moment before you. Nothing is lost and none of your USDC went in: press Finish launch.";
+export const BUFFER_SPOILT = "Somebody else put money into this market's loss buffer first, in a way that would keep it from ever earning fees. So nothing of yours was sent: only the rent of the market's accounts is spent. Launch again; the price feed is already paid for.";
 export const ELSEWHERE = "This launch was started in another browser and stopped before the market had a price. Finish it there, or launch again here: only the rent of its accounts is spent, none of your USDC.";
 const STOPPED = "Stopped. The price feed is paid for: press Launch to go on.";
 /** the refusals a creator can meet in the price step, in plain words */
@@ -133,7 +134,7 @@ export async function waitForPrice(d: Pick<TokenLaunchDeps, "ctx" | "sleep" | "s
   }
 }
 
-const plain = (e: unknown): never => { throw e instanceof EngineRefusal && e.code !== null && PLAIN[e.code] ? new LaunchPaused(PLAIN[e.code], { cause: e }) : e; };
+const plain = (e: unknown): never => { if (e instanceof BufferSpoilt) throw new Error(BUFFER_SPOILT, { cause: e }); throw e instanceof EngineRefusal && e.code !== null && PLAIN[e.code] ? new LaunchPaused(PLAIN[e.code], { cause: e }) : e; };
 
 /** a running feed for this token, with a price a market can start on. Pays the rent when `o` says it is missing */
 async function readyFeed(d: TokenLaunchDeps, env: TokenLaunchEnv, mint: string, o: FeedOffer, signatures: string[]): Promise<{ offer: FeedOffer; read: FeedRead }> {
@@ -199,7 +200,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     signatures.push(await step.then((x) => x.signature, async (e) => {
       // another tab may have done this very step: the chain says so
       if ((await readTokenLaunch(ctx, creator, record!).catch(() => null))?.stage === "priced") return "";
-      if (batch && !mayStillLand(e) && (await hasBuffer(ctx, env, market).catch(() => false))) throw new LaunchPaused(BUFFER_MADE, { cause: e });
+      if (batch && !mayStillLand(e) && (await readBuffer(ctx, env, market).catch(() => null))) throw new LaunchPaused(BUFFER_MADE, { cause: e });
       return plain(e);
     }));
     if (batch) {
