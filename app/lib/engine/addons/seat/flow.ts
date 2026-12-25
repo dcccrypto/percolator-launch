@@ -6,7 +6,7 @@ import type { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
 import type { KeyStore } from "./keys";
 import { fillOf, whoUsed } from "./entry";
-import { ALL, forced, mayTrade, parseSeat, type Order, type Pool, type Seat } from "./orders";
+import { ALL, FRESH_SLOTS, forced, mayTrade, parseSeat, type Order, type Pool, type Seat } from "./orders";
 import { LIFE, whyText, type Fill, type Lane } from "./servers";
 import { FORCED, LATE, SERVERS_AWAY, UNSURE, codeText, heldText, noText } from "./words";
 
@@ -38,8 +38,8 @@ async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, from: bi
 /** `seat`: as last read. Its number must be the current one: a stale one is refused by the servers and by the program, never filled twice. */
 export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: Seat; /** when it was read */ slot?: bigint }, w: Wish, stage?: (s: Stage) => void): Promise<End> {
   const desk = { pool: d.pool.cfg, seat: seat.address, portfolio: seat.seat.portfolio };
-  // the later of the servers' slot and the one the seat was read at: neither can be ahead of the chain, and an old one would shorten the order's life
-  const key = await d.keys.get(seat.address.toBase58()), said = d.lane.slot() ?? BigInt(await d.ctx.conn.getSlot("processed")), own = (seat.slot ?? 0n) - 1n, slot = own > said ? own : said;
+  // the later of the servers' slot and the one the seat was read at: an old one would shorten the order's life. A node that is far ahead of two servers is wrong, and with its slot the order could still fill when this page says that it is over
+  const key = await d.keys.get(seat.address.toBase58()), said = d.lane.slot() ?? BigInt(await d.ctx.conn.getSlot("processed")), own = (seat.slot ?? 0n) - 1n, slot = own > said && own <= said + FRESH_SLOTS ? own : said;
   // while the pool closes a seat, its owner may still make the position smaller, at the servers' price and at once
   if (seat.seat.asked && !(forced(seat.seat) && w.reduceOnly)) return { kind: "refused", why: "asked", text: forced(seat.seat) ? FORCED : noText("asked") };
   if (!key || !mayTrade(seat.seat, key.publicKey, slot)) return { kind: "refused", why: "key", text: noText("key") };

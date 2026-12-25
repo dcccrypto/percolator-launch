@@ -255,6 +255,10 @@ describe("one order from press to end", () => {
     const w = open(); void run(w, chain(() => 7n, () => 100), { ...seat(), slot: 111n } as never); await settle();
     expect(parseOrder(Buffer.from(String(w.last(0).orders()[0].order), "base64"))).toMatchObject({ madeSlot: 110n, lastSlot: 135n });
   });
+  it("but not from the slot of a node that is far ahead: the order would still fill when it is called over", async () => {
+    const w = open(); void run(w, chain(() => 7n, () => 100), { ...seat(), slot: 112n } as never); await settle();
+    expect(parseOrder(Buffer.from(String(w.last(0).orders()[0].order), "base64"))).toMatchObject({ madeSlot: 100n, lastSlot: 125n });
+  });
   const past: [number, Record<string, unknown>][] = [0, 1].map((i) => [i, { t: "slot", slot: "127" }]);
   it("two servers refuse it and it may still fill: the reason is shown, and that it is being checked", async () => {
     const w = open(), said: Stage[] = []; let slot = 100; const p = run(w, chain(() => 7n, () => (slot += 3)), seat(), keys(key), (s) => said.push(s));

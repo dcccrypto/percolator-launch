@@ -2,7 +2,7 @@
 import { companions } from "@percolator/lean";
 
 export const {
-  SEAT_SIZE, KEYS, ORDER_SIZE, ALL, ORDER_GAP, PUSH_LIFE, OERR, MOST_SLOTS, deriveSeat, parseSeat, mayTrade, fillEvent, orderMessage, parseOrder,
+  SEAT_SIZE, KEYS, ORDER_SIZE, ALL, ORDER_GAP, PUSH_LIFE, FRESH_SLOTS, OERR, MOST_SLOTS, deriveSeat, parseSeat, mayTrade, fillEvent, orderMessage, parseOrder,
   prepareSeatIxs, openSeat, seatRecord, setKey, seatWithdraw, askClose, dropClose, closeSeat, settleClose, fresh,
 } = companions.poolOrders;
 export type Order = companions.poolOrders.Order;

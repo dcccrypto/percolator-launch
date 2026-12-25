@@ -85,14 +85,14 @@ export function noteFill(v: Pick<SeatView, "address" | "seat" | "account" | "cor
 }
 
 /** a close that this seat's owner did not send */
-export interface Closed { sig: string; broke: boolean; /** against a seat of the other side */ two?: boolean; px: bigint; qty: bigint }
+export interface Closed { sig: string; broke: boolean; /** against a seat of the other side */ two?: boolean; /** by the pool, which had lost too much (op 21, filled by op 16) */ forced?: boolean; px: bigint; qty: bigint }
 
 /** transactions looked through for a position that this browser did not open */
 export const LOOK_BACK = 40;
 /** instructions besides a fill that take one number of the seat (a key, a close that was asked, by the owner or for the pool), and where the program looks for the seat in each of them. Anybody can name a seat further back in a transaction on their own: that takes no number of it */
 const SEAT_AT: Record<number, number> = { 12: 0, 15: 0, 21: 3 };
-/** op 21 writes this line in its own part of the log when it marks a seat that had asked for nothing. One that takes over the owner's wish takes no number */
-const MARKED = /^Program log: 0xab, 0x1, /;
+/** op 21 wrote this line when it took a number of the seat. Since controller c31 it takes none and writes `POOLS` instead, where the owner had asked for nothing */
+const MARKED = /^Program log: 0xab, 0x1, /, POOLS = /^Program log: 0xab, 0x5, /;
 /** The program's word on a seat that others closed: `[172, how, price, contracts, first 8 bytes of the seat's portfolio]`, one line a seat. how: 1 for its margin, 2 it was broke, 3 (op 23,
  *  `CloseTwo`) against a seat of the other side, all of it or a part. 1 and 2 use one number of the seat, 3 none */
 const closedBy = (l: string, me: bigint) => { const m = /^Program log: 0xac, 0x([123]), (0x[0-9a-f]+), (0x[0-9a-f]+), (0x[0-9a-f]+)$/.exec(l); return m && BigInt(m[4]) === me ? { how: Number(m[1]), px: BigInt(m[2]), qty: BigInt(m[3]) } : null; };
@@ -107,12 +107,25 @@ export function linesOf(program: PublicKey, logs: readonly string[], nth?: numbe
   }
   return out;
 }
-/** The fill in a transaction of this seat, or how many of its numbers something else took. A fill's side comes from the order that was signed; a close settled on chain has none and always makes the position smaller. `portfolio`: also count a close for its margin (op 22), and say what was closed against another seat (op 23), which uses no number */
+type Tx = Awaited<ReturnType<Connection["getTransaction"]>>;
+/** every account of a transaction in its order, those of its lookup tables behind the others */
+const keysOf = (t: Tx): PublicKey[] => { const l = t?.meta?.loadedAddresses; return [...(t?.transaction?.message.staticAccountKeys ?? []), ...(l ? [...l.writable, ...l.readonly] : [])]; };
+/** the program's own instructions of kind `op` in a transaction that name `seat`, each with the lines it wrote */
+const opsOn = (t: Tx, program: PublicKey, seat: PublicKey, op: number): string[][] => {
+  const keys = keysOf(t), ours = (t?.transaction?.message?.compiledInstructions ?? []).filter((i) => keys[i.programIdIndex]?.equals(program));
+  return ours.flatMap((i, n) => (i.data[0] === op && i.accountKeyIndexes.some((x) => keys[x]?.equals(seat)) ? [linesOf(program, t?.meta?.logMessages ?? [], n)] : []));
+};
+/** a close that op 16 filled, all of it or a part: it writes `[171, 2, price, contracts, ..]` and no line of a fill, and takes no number */
+const settledIn = (t: Tx, program: PublicKey, seat: PublicKey): { px: bigint; qty: bigint } | null => {
+  for (const l of opsOn(t, program, seat, 16)) for (const y of l) { const m = /^Program log: 0xab, 0x2, (0x[0-9a-f]+), (0x[0-9a-f]+), /.exec(y); if (m && BigInt(m[2]) > 0n) return { px: BigInt(m[1]), qty: BigInt(m[2]) }; }
+  return null;
+};
+/** The fill in a transaction of this seat, or how many of its numbers something else took. A fill's side comes from the order that was signed; a close settled on chain has none and always makes the position smaller. `portfolio`: also count a close for its margin (op 22), and say what was closed against another seat (op 23) or settled on chain (op 16): `two`, which uses no number */
 export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: string, seat: PublicKey, program: PublicKey, portfolio?: PublicKey): Promise<{ seq: bigint; px: bigint; qty: bigint; buys: boolean | null; /** the signed order, hex */ order?: string; exit?: boolean } | { others: number; two?: { px: bigint; qty: bigint } }> {
   const t = await conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
   if (!t) throw new Error("not there yet");
   const lines = t.meta?.err ? [] : linesOf(program, t.meta?.logMessages ?? []), e = fillEvent(lines), keys = t.transaction.message.staticAccountKeys;
-  const by = !e && portfolio ? lines.map((l) => closedBy(l, mark8(portfolio))).filter((x) => x !== null) : [], two = by.find((x) => x.how === 3);
+  const by = !e && portfolio ? lines.map((l) => closedBy(l, mark8(portfolio))).filter((x) => x !== null) : [], two = by.find((x) => x.how === 3) ?? (!e && !t.meta?.err ? settledIn(t, program, seat) : null);
   if (!e) {
     // the program's own instructions, and of them those that name this seat where the program looks for it
     const ours = t.transaction.message.compiledInstructions.filter((i) => keys[i.programIdIndex]?.equals(program));
@@ -125,20 +138,41 @@ export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: stri
   }
   return { ...e, buys: null };
 }
+const signedBy = (t: Tx, who: PublicKey): boolean => { const m = t?.transaction?.message; return !!m && m.staticAccountKeys.slice(0, m.header.numRequiredSignatures).some((k) => k.equals(who)); };
+/** Core's own closing of an account that owes more than it has (op 12). It names no seat, so it is only in the list of the seat's portfolio, and Core refuses it for one that can pay */
+async function closedBroke(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, core: PublicKey, program: PublicKey, v: Pick<SeatView, "address" | "seat">): Promise<Closed | null> {
+  const list = (await conn.getSignaturesForAddress(v.seat.portfolio, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err);
+  for (let i = 0; i < list.length; i += i ? 5 : 1) for (const [j, t] of (await Promise.all(list.slice(i, i + (i ? 5 : 1)).map((s) => conn.getTransaction(s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 })))).entries()) {
+    const m = t?.transaction?.message, keys = keysOf(t); if (!t || !m || signedBy(t, v.seat.wallet) || fillEvent(linesOf(program, t.meta?.logMessages ?? []))) return null;
+    if (m.compiledInstructions.some((x) => x.data[0] === 12 && keys[x.programIdIndex]?.equals(core) && keys[x.accountKeyIndexes[1]!]?.equals(v.seat.portfolio))) return { sig: list[i + j].signature, broke: true, px: 0n, qty: 0n };
+  }
+  return null;
+}
 /**
- * Was the last thing that happened to this seat that somebody else closed it: for its margin (op 22), or against a seat of the other side (op 23, `two`: maybe only a part)? The program
- * names the seat's portfolio in its log, because one transaction can close several. `broke`: it owed more than it had, so there is no price.
+ * Was the last thing that happened to this seat that somebody else closed it: for its margin (op 22), against a seat of the other side (op 23, `two`: maybe only a part), or for the pool
+ * (op 21, `forced`: maybe only a part)? For 22 and 23 the program names the seat's portfolio in its log, because one transaction can close several. `broke`: it owed more than it had, so
+ * there is no price. `core`: look for Core's own closing as well, for a seat that holds nothing.
  */
-export async function closedUnder(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat">): Promise<Closed | null> {
+export async function closedUnder(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat">, core?: PublicKey): Promise<Closed | null> {
+  return (await closedHere(conn, program, v)) ?? (core ? closedBroke(conn, core, program, v) : null);
+}
+async function closedHere(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat">): Promise<Closed | null> {
+  /** a close that was settled on chain (op 16): it was the pool's if nobody but the pool had asked for it, and that is further back */
+  let settled: Closed | null = null;
   const list = (await conn.getSignaturesForAddress(v.address, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err), me = mark8(v.seat.portfolio);
   for (let i = 0; i < list.length; i += i ? 5 : 1) { // the newest alone first: it nearly always tells
     const part = await Promise.all(list.slice(i, i + (i ? 5 : 1)).map((s) => conn.getTransaction(s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 })));
     for (const [j, t] of part.entries()) {
+      if (settled) {
+        if (!t || opsOn(t, program, v.address, 15).length || opsOn(t, program, v.address, 14).length) return null; // the owner's own wish, or an order: before it nothing of this close
+        if (opsOn(t, program, v.address, 21).some((l) => l.some((y) => POOLS.test(y)))) return settled;
+        continue;
+      }
       const lines = linesOf(program, t?.meta?.logMessages ?? []), x = lines.map((l) => closedBy(l, me)).find((c) => c !== null);
       if (x) return { sig: list[i + j].signature, broke: x.how === 2, ...(x.how === 3 ? { two: true } : {}), px: x.px, qty: x.qty };
+      const s = settledIn(t, program, v.address); if (s) { settled = { sig: list[i + j].signature, broke: false, forced: true, px: s.px, qty: s.qty }; continue; }
       // anybody can name the seat in a transaction of their own, and that is no news of it: only what the owner signed, or a fill, came after the close
-      const m = t?.transaction?.message, signers = m ? m.staticAccountKeys.slice(0, m.header.numRequiredSignatures) : [];
-      if (!t || fillEvent(lines) || signers.some((k) => k.equals(v.seat.wallet))) return null;
+      if (!t || fillEvent(lines) || signedBy(t, v.seat.wallet)) return null;
     }
   }
   return null;

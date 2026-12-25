@@ -86,7 +86,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   useEffect(() => { if (place && read.data !== undefined) tellSeat(place, read.data); }, [place, read.data]);
 
   // an empty seat that has traded, or a position that got smaller with no order of its own: did somebody else close it? Asked once for each state of the seat
-  const under = useSWR(pool.data && view && view.seat.seq > 0n && !view.ahead && (!view.account.positions.length || wasCut(view)) ? ["seat-under", at58, `${view.seat.seq}`, `${heldOf(view)}`] : null, () => closedUnder(ctx!.conn, ctx!.dep.risk!.program, view!), { revalidateOnFocus: false, revalidateIfStale: false, revalidateOnReconnect: false });
+  const under = useSWR(pool.data && view && view.seat.seq > 0n && !view.ahead && (!view.account.positions.length || wasCut(view)) ? ["seat-under", at58, `${view.seat.seq}`, `${heldOf(view)}`] : null, () => closedUnder(ctx!.conn, ctx!.dep.risk!.program, view!, view!.account.positions.length ? undefined : pool.data!.percolator), { revalidateOnFocus: false, revalidateIfStale: false, revalidateOnReconnect: false });
 
   const lane = useMemo(() => (urls ? laneFor(urls) : null), [urls]);
   const [state, setState] = useState<LaneState>(idle);
