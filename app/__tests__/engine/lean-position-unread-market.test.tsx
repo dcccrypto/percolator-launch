@@ -18,7 +18,7 @@ describe("a live position while the market list did not get the wallet's account
   it("is not called 'wind-down only'", () => {
     const market = Keypair.generate().publicKey;
     h.items = [{ address: market, label: "SOL", markPrice: 100_000_000n, riskCfg: Keypair.generate().publicKey, position: null, walletUnknown: true, funding: { kind: "none" } }];
-    h.account = { positions: [{ marketId: foreignMarketLabel(market), symbol: "SOL", side: "long", size: 1_000_000n, rawSize: 1_000_000n, notional: 100_000_000n, pnl: 0n, maintenanceMargin: 0n, marketAddress: market.toBase58(), noMatcher: true }] };
+    h.account = { address: Keypair.generate().publicKey, positions: [{ marketId: foreignMarketLabel(market), symbol: "SOL", side: "long", size: 1_000_000n, rawSize: 1_000_000n, notional: 100_000_000n, pnl: 0n, maintenanceMargin: 0n, marketAddress: market.toBase58(), noMatcher: true }] };
     render(<PositionsTable />);
     const row = screen.getByTestId("lean-position-row");
     expect(row.textContent).not.toContain("wind-down only"); fireEvent.click(screen.getByTestId("lean-position-close")); expect(h.closed).toEqual([(h.items[0] as { riskCfg: PublicKey }).riskCfg]);
