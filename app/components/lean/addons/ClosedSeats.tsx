@@ -7,6 +7,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { useStopper } from "@/hooks/lean/useStopper";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
@@ -24,14 +25,14 @@ export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: Rea
 }
 
 export const ClosedSeats: FC<{ ctx: AddonsContext | null; wallet: PublicKey | null; /** null = the markets are not read yet */ items: readonly MarketItem[] | null }> = ({ ctx, wallet, items }) => {
-  const w = useWalletCompat(), [busy, setBusy] = useState<string | null>(null), [said, setSaid] = useState<{ bad: boolean; text: string } | null>(null), pressed = useRef(false);
+  const w = useWalletCompat(), [busy, setBusy] = useState<string | null>(null), [said, setSaid] = useState<{ bad: boolean; text: string } | null>(null), pressed = useRef(false), stopper = useStopper(wallet?.toBase58() ?? null);
   const shown = new Set((items ?? []).flatMap((x) => (x.riskCfg ? [x.riskCfg.toBase58()] : [])));
   const r = useSWR(ctx?.dep.risk && wallet && items ? ["closed-seats", wallet.toBase58(), [...shown].sort().join()] : null, () => readLeft(ctx!, wallet!, shown), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
   const rows = r.data?.left ?? [];
   if (!ctx || !wallet || (!rows.length && !r.data?.unread && !said)) return null;
   const take = async (s: Left) => {
     if (pressed.current) return; pressed.current = true; setBusy(s.address.toBase58()); setSaid(null);
-    try { await runPlan({ ctx, wallet: { ...w, publicKey: wallet } }, "Waiting for your wallet…", () => planLeave({ ctx, pool: s.pool, wallet })); setSaid({ bad: false, text: "Withdrawn to your wallet." }); }
+    try { await runPlan({ ctx, wallet: { ...w, publicKey: wallet }, stopped: stopper() }, "Waiting for your wallet…", () => planLeave({ ctx, pool: s.pool, wallet })); setSaid({ bad: false, text: "Withdrawn to your wallet." }); }
     catch (e) { setSaid({ bad: true, text: friendlyRpcError(e) }); }
     finally { pressed.current = false; setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); setTimeout(() => { invalidateReads(); void r.mutate(); }, 1_500); } // the app's RPC repeats an answer for a second
   };

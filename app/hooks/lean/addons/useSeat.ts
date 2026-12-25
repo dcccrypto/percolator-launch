@@ -9,10 +9,10 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { invalidateReads } from "@/lib/engine/poll";
 import type { EnginePlan } from "@/lib/engine/types";
-import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
+import { STOPPED, runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { browserKeys, type KeyStore, type TradeKey } from "@/lib/engine/addons/seat/keys";
-import { deriveSeat, type Pool } from "@/lib/engine/addons/seat/orders";
+import { ALL, deriveSeat, type Pool } from "@/lib/engine/addons/seat/orders";
 import { keyWorks, poolOf, readPool, readSeatView, type PoolRead, type SeatView } from "@/lib/engine/addons/seat/read";
 import { afterFill } from "@/lib/engine/addons/seat/after-fill";
 import { dropAhead, liveSeat, liveSeats, newer, quickSeat, onLive, seatKey, tellAll, tellPool, tellSeat } from "@/lib/engine/addons/seat/live";
@@ -96,23 +96,29 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
 
   const [busy, setBusy] = useState<string | null>(null), [status, setStatus] = useState<SeatStatus | null>(null), [far, setFar] = useState<SeatDesk["far"]>(null), [byWallet, setByWallet] = useState(false);
   // `landed`: the order of the press before is filled and only the chain's word is missing. The next press waits for that instead of being lost
-  const inflight = useRef(false), landed = useRef(false), run = useRef<Promise<unknown>>(Promise.resolve()), presser = useRef<string | null>(null), me58 = me?.toBase58() ?? null;
-  useEffect(() => { presser.current = me58; setStatus(null); setFar(null); setByWallet(false); return () => { presser.current = null; }; }, [me58, at58]);
+  const inflight = useRef(false), landed = useRef(false), run = useRef<Promise<unknown>>(Promise.resolve()), presser = useRef<string | null>(null), who = useRef<string | null>(null), me58 = me?.toBase58() ?? null;
+  // a press belongs to the wallet and the market it was made on. `here`: both are still on the screen; the wallet is asked, and the page speaks, only then
+  const mine = me58 && at58 ? `${me58}/${at58}` : null, here = () => mine !== null && presser.current === mine;
+  useEffect(() => { presser.current = mine; setStatus(null); setFar(null); setByWallet(false); return () => { presser.current = null; }; }, [mine]);
+  useEffect(() => { who.current = me58; }, [me58]);
+  /** may this browser still sign it? An opening only for the page it was pressed on. A close that was pressed goes out from wherever the user went next, with the same wallet */
+  const stands = (w: Wish) => here() || (!!w.reduceOnly && me58 !== null && who.current === me58);
+  const say = (s: SeatStatus | null) => { if (here()) setStatus(s); };
 
   const act = useCallback(async (name: string, f: () => Promise<SeatStatus>, done?: Settle): Promise<boolean> => {
     if (!me || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setStatus({ tone: "bad", text: "Connect a wallet first." }); done?.("failed"); return false; }
     if (!ctx || !at || !cfg) { setStatus({ tone: "bad", text: "This market is still loading. Press again in a moment." }); done?.("failed"); return false; }
     while (inflight.current) { if (!landed.current) { done?.("failed"); return false; } setBusy(name); await run.current; }
     let over = () => {}; run.current = new Promise<void>((r) => { over = r; });
-    inflight.current = true; landed.current = false; setBusy(name); setStatus(null);
+    inflight.current = true; landed.current = false; setBusy(name); say(null);
     try {
       if (!pools.current.has(cfg58!)) { const { pool: p } = await readPool(ctx, cfg); pools.current.set(cfg58!, p); }
-      const s = await f(); setStatus(s); done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed"); return s.tone === "good"; }
-    catch (e) { setStatus({ tone: "bad", text: friendlyRpcError(e) }); done?.(outcomeOf(e)); return false; }
+      const s = await f(); say(s); done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed"); return s.tone === "good"; }
+    catch (e) { say({ tone: "bad", text: friendlyRpcError(e) }); done?.(outcomeOf(e)); return false; }
     finally { inflight.current = false; if (!landed.current) setBusy(null); over(); invalidateReads(); await Promise.all([read.mutate(), after()]).catch(() => {}); }
   }, [ctx, cfg58, me58, at58, wallet, read, after]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const sendTx = async <P extends EnginePlan>(label: string, plan: () => Promise<P>) => { const r = await runPlan({ ctx: ctx!, wallet: { ...wallet, publicKey: me! }, onStatus: (text) => setStatus({ tone: "busy", text }), stopped: () => presser.current !== me58 }, label, plan); return { plan: r.plan as P, signature: r.signature }; };
+  const sendTx = async <P extends EnginePlan>(label: string, plan: () => Promise<P>) => { const r = await runPlan({ ctx: ctx!, wallet: { ...wallet, publicKey: me! }, onStatus: (text) => say({ tone: "busy", text }), stopped: () => !here() }, label, plan); return { plan: r.plan as P, signature: r.signature }; };
   const send = async <P extends EnginePlan>(label: string, plan: () => Promise<P>) => (await sendTx(label, plan)).plan;
   const base = () => ({ ctx: ctx!, pool: pools.current.get(cfg58!)!, wallet: me! });
   /** the wallet's one approval: seat, key and money. The key is kept before the wallet opens, so an answer that gets lost does not lose the key */
@@ -120,12 +126,12 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     let k = allow ? await keysOf().get(at58!) : null;
     if (allow && !k) { k = await keysOf().make(); await keysOf().put(at58!, k); }
     // another tab of this browser may have allowed it since this page looked: then there is nothing to sign
-    else if (k && amount === 0n) { const v = await freshSeat(); if (keyWorks(v.seat, k.publicKey, lane?.slot() ?? 0n)) { setKey(k); return v; } }
+    else if (k && amount === 0n) { const v = await freshSeat(); if (keyWorks(v.seat, k.publicKey, lane?.slot() ?? 0n)) { if (here()) setKey(k); return v; } }
     const { signature } = await sendTx("Waiting for your wallet…", () => planEnter({ ...base(), amount, ...(k ? { key: k.publicKey } : {}) }));
-    if (k) setKey(k);
+    if (k && here()) setKey(k);
     const slot = await ctx!.conn.getSignatureStatus(signature).then((r) => r.value?.slot, () => undefined);
     const v = await freshSeat(slot ? BigInt(slot) : undefined);
-    await read.mutate(v, { revalidate: false });
+    if (here()) await read.mutate(v, { revalidate: false }); // it writes to the seat on the screen
     return v;
   };
   /** the seat as it is now. A read can be a second old (the app's RPC proxy repeats its answers), and an order with a used number is refused: what this page knows already counts too */
@@ -139,13 +145,14 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   };
   /** `done` hears it when the fill does: the box is empty in the same frame in which the position shows */
   const fill = async (v: SeatView, w: Wish, clock: OrderClock, done?: Settle, /** a read that was still on its way when the order went out */ later?: () => SeatView | null, /** this is the second try */ again = false): Promise<SeatStatus> => {
+    if (!stands(w)) return { tone: "bad", text: STOPPED };
     clock.mark("read");
     const t = clock.from(), asset = it?.asset ?? "", per = tokensPer(it); let ms: number | undefined, told: bigint | null = null; const before = bookOf(at58!);
     const good = (at: "filled" | "confirmed", f: Fill): SeatStatus => ({ tone: "good", stage: at, text: filledText(f, w.buys, asset, per), tx: f.sig, ...(ms !== undefined ? { ms } : {}) });
     const end = await seatOrder({ ...base(), lane: lane!, keys: keysOf() }, v, w, (s) => {
-      if (s.at === "held") return setStatus({ tone: "busy", stage: "held", text: s.text });
+      if (s.at === "held") return say({ tone: "busy", stage: "held", text: s.text });
       if (s.at !== "confirmed") clock.mark(s.at, s.at === "filling" ? s.steps : undefined);
-      if (s.at === "sent" || s.at === "filling") return setStatus({ tone: "busy", stage: s.at, text: s.at === "sent" ? "Sent to the price servers" : "Filling…" });
+      if (s.at === "sent" || s.at === "filling") return say({ tone: "busy", stage: s.at, text: s.at === "sent" ? "Sent to the price servers" : "Filling…" });
       if (s.at === "filled") {
         ms = Math.round(performance.now() - t); told = s.fill.px;
         const r = later?.(); if (r && r.seat.seq === v.seat.seq) v = r; // the state right before the fill
@@ -154,20 +161,21 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
         if (next && place) tellSeat(place, next);
         done?.("landed"); landed.current = true; setBusy(null); afterPaint(() => clock.end());
       } else if (s.fill.px !== told) { noteFill(v, { ...s.fill, buys: w.buys }, before); tellAll(); }
-      setStatus(good(s.at, s.fill));
+      say(good(s.at, s.fill));
     });
-    if (!again && told === null && presser.current === me58) {
+    if (!again && told === null && stands(w)) {
       const now = await onceMore(end, v, freshSeat, (was, x) => heldOf(was) === heldOf(x));
-      if (now && presser.current === me58) { setStatus({ tone: "busy", stage: "held", text: AGAIN }); return fill(now, w, clock, done, undefined, true); }
+      if (now && stands(w)) { say({ tone: "busy", stage: "held", text: AGAIN }); return fill(now, w, clock, done, undefined, true); }
     }
-    if (end.kind === "refused" && end.why === "spoil" && w.reduceOnly) { setByWallet(true); return { tone: "bad", text: SPOILT }; }
+    if (end.kind === "refused" && end.why === "spoil" && w.reduceOnly) { if (here()) setByWallet(true); return { tone: "bad", text: SPOILT }; }
     if (end.kind !== "filled" && told !== null && place) { put(at58!, before); dropAhead(place); }
     return end.kind === "filled" ? good("confirmed", end.fill) : { tone: "bad", text: end.text, ...(end.kind === "unsure" ? { unsure: true as const } : end.why === "number" ? { used: true as const } : {}) };
   };
+  // an order whose number was used goes again when the position is still what it was. Only "close all" also when it changed: a part would be taken twice
   const quickFill = async (wish: (v: SeatView) => Wish | null, clock: OrderClock, done?: Settle): Promise<SeatStatus> => {
     const seat = quickSeat(place, Date.now()), key = seat && (await keysOf().get(at58!));
     return quickly<SeatView, SeatStatus>({
-      known: seat && keyWorks(seat.seat, key?.publicKey, lane!.slot() ?? 0n) ? seat : null, read: freshSeat, same: (was, now) => heldOf(was) === heldOf(now) || !!wish(now)?.reduceOnly,
+      known: seat && keyWorks(seat.seat, key?.publicKey, lane!.slot() ?? 0n) ? seat : null, read: freshSeat, same: (was, now) => { const a = heldOf(was), b = heldOf(now); return a === b || (wish(now)?.qty === ALL && a > 0n === b > 0n && b !== 0n); },
       go: async (v, later) => { const w = wish(v); return w ? fill(v, w, clock, done, later) : { tone: "bad", text: "You have no position here." }; },
     });
   };
@@ -196,7 +204,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       });
     },
     leave: (amount, done) => act("withdraw", async () => { const p = await send("Waiting for your wallet…", () => planLeave({ ...base(), amount })); if (p.closes) await keysOf().drop(at58!); return { tone: "good", text: "Withdrawn to your wallet." }; }, done),
-    removeKey: (k) => act("remove", async () => { await send("Waiting for your wallet…", () => planRemoveKey({ ...base(), key: k })); if (key?.publicKey.equals(k)) { await keysOf().drop(at58!); setKey(null); } return { tone: "good", text: "Removed. That device can no longer trade." }; }),
+    removeKey: (k) => act("remove", async () => { await send("Waiting for your wallet…", () => planRemoveKey({ ...base(), key: k })); if (key?.publicKey.equals(k)) { await keysOf().drop(at58!); if (here()) setKey(null); } return { tone: "good", text: "Removed. That device can no longer trade." }; }),
     askClose: () => act("ask", async () => { await send("Waiting for your wallet…", () => planAskClose(base())); return { tone: "good", text: ASKED }; }),
     settleClose: () => act("settle", async () => { await send("Waiting for your wallet…", () => planSettleClose(base())); return { tone: "good", text: "Closed." }; }),
     dropClose: () => act("drop", async () => { await send("Waiting for your wallet…", () => planDropClose(base())); return { tone: "good", text: "The close is cancelled. Your position is unchanged." }; }),

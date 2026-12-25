@@ -6,7 +6,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { sameRead, type MarketItem } from "../views/read";
 import type { SeatView } from "./read";
 import { heldOf } from "./entry";
-import { limitsView, withTaker, type LimitsInput } from "../views/limits";
+import { limitsView, withCap, withTaker, type LimitsInput } from "../views/limits";
 
 type Known = Pick<SeatView, "seat" | "at" | "ahead" | "slot">;
 /** the order number decides; with the same number the state that was read (not worked out) wins, then the later one of the chain: an answer can be
@@ -54,7 +54,7 @@ export function tellPool(k: string, i: LimitsInput | null): void {
 function poolNow(it: MarketItem, k: string, held: bigint | null): Pick<MarketItem, "limitsInput" | "limits"> | null {
   const read = pools.get(k), from = read && (!it.limitsInput || read.nowSlot > it.limitsInput.nowSlot) ? read : it.limitsInput;
   if (!from) return null;
-  const limitsInput = withTaker(from, held ?? from.taker?.signed ?? 0n);
+  const limitsInput = withCap(withTaker(from, held ?? from.taker?.signed ?? 0n), it.tokenPrice);
   return limitsInput === it.limitsInput ? null : { limitsInput, limits: limitsView(limitsInput) };
 }
 

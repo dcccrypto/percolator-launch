@@ -122,6 +122,9 @@ export function withTaker(i: LimitsInput, held: bigint): LimitsInput {
   };
 }
 
+/** the pool with what the token's own pools allow for a side, once a price feed says it: the smaller of the two limits counts */
+export const withCap = (i: LimitsInput, p: { price: bigint; capUsd: bigint } | null | undefined): LimitsInput => (p && p.price > 0n && i.capUsd !== p.capUsd ? { ...i, capUsd: p.capUsd } : i);
+
 /** what a side of such a pool may be worth, quote atoms (RiskController `bookRoom`): a fifth of a pool that lost nothing */
 export const poolRoom = (equity: bigint, loss = 0n): bigint => 2n * max(0n, equity / 10n - loss);
 /** most contracts a side may hold (RiskController `sideMost`). Whoever moves a thin token's price can win from its pool, so such a pool lets a side be worth twice what is left of a tenth of it. */

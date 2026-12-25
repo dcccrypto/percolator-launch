@@ -227,6 +227,8 @@ export function ipCapOk(tag: string, now = Date.now(), max = maxPerIpDay()): boo
   if (ipHits.size > 5000) for (const [k, v] of ipHits) if (!v.some((t) => now - t < IP_WINDOW_MS)) ipHits.delete(k);
   return true;
 }
+/** a claim that was counted for its address and then not made */
+function ipCapBack(tag: string, at: number): void { const l = ipHits.get(tag), i = l?.lastIndexOf(at) ?? -1; if (i >= 0) l!.splice(i, 1); }
 const IP_REFUSED = "This network address has already received test funds several times in the last 24 hours. Try again tomorrow, or use the funds you already have.";
 
 /** a wallet that already holds this much of the token (half a grant) is not granted again: it has not used what it got */
@@ -282,8 +284,9 @@ export async function claim(
         if (!v.ok) { release(w); return { ok: false, status: v.status!, error: v.error! }; }
       } else console.error("[lean-faucet] the claim history could not be read; only the in-memory limits applied");
     }
-    if (!globalCapOk(now, maxPerHour())) { release(w); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
+    // the caller's own limit first: one address that is over it must not use up everybody's hour
     if (tag && !ipCapOk(tag, now)) { release(w); return { ok: false, status: 429, error: IP_REFUSED }; }
+    if (!globalCapOk(now, maxPerHour())) { if (tag) ipCapBack(tag, now); release(w); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
     const tx = new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(key.publicKey, ata, wallet, mint));
     if (opts.durable) tx.add(memoIx(memoFor(tag, w, now, key)));
     tx.add(minting

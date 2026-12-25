@@ -25,7 +25,7 @@ export default function LeanDashboard() {
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {!wallet ? <ConnectPrompt what="see your dashboard" testid="lean-dashboard-connect" /> : (
           <>
-            <AccountStats testid="lean-dashboard-stats" />
+            <AccountStats testid="lean-dashboard-stats" all />
             <PositionsTable testid="lean-dashboard-positions" />
             <HistoryTable trader={wallet} names={names} limit={10} title="Last 10 trades" testid="lean-dashboard-history" />
           </>

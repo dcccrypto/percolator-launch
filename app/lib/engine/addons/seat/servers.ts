@@ -137,7 +137,7 @@ export class Lane {
   live(pool: PublicKey): { px: bigint | null; state: "live" | "wait" | "stopped" | "none" } {
     const k = pool.toBase58(), t = this.now(), turns = Math.ceil(this.shown.size / GREET_MAX), quiet = Math.max(QUIET_MS, 3 * turns * HELLO_MS);
     const v = sorted(this.lines.flatMap((l) => { const s = l.up ? l.pools.get(k) : undefined; return s && s.price > 0n && t - s.at < quiet && s.old + (t - s.at) < Math.max(PRICE_OLD_MS, quiet) ? [s.price] : []; })), n = v.length;
-    if (n >= NEED) return { px: n % 2 ? v[(n - 1) / 2]! : (v[n / 2 - 1]! + v[n / 2]!) / 2n, state: "live" };
+    if (n >= NEED && agree(v)) return { px: n % 2 ? v[(n - 1) / 2]! : (v[n / 2 - 1]! + v[n / 2]!) / 2n, state: "live" };
     if (t - (this.shown.get(k)?.since ?? t) < quiet && !this.lines.some((l) => l.pools.has(k))) return { px: null, state: "wait" };
     // two servers are there and none has ever named this pool: it is not one of theirs
     return { px: null, state: this.lines.filter((l) => l.up).length >= NEED && !this.lines.some((l) => l.pools.has(k)) ? "none" : "stopped" };
@@ -146,7 +146,7 @@ export class Lane {
     const alive = this.lines.filter((l) => l.up).length, k = pool.toBase58();
     const saidBy = (l: Line) => { const s = l.up ? l.pools.get(k) : undefined; return s && this.now() - s.at < PRICE_LIVES_MS ? [s] : []; }, said = this.lines.flatMap(saidBy);
     const unknown = this.lines.filter((l) => l.up && !saidBy(l).length && this.now() - l.unknownAt < UNKNOWN_MS).length >= NEED;
-    const low = (f: (s: Said) => bigint) => (said.length >= NEED ? sorted(said.map(f))[0] : null), prices = sorted(said.map((s) => s.price).filter((p) => p > 0n));
+    const low = (f: (s: Said) => bigint) => (said.length >= NEED ? sorted(said.map(f))[0] : null), prices = sorted(said.flatMap((s) => (s.price > 0n && fresh(s, this.now()) ? [s.price] : [])));
     const down = this.lines.filter((l) => !l.up && this.now() - l.downAt >= AWAY_MS).length;
     // two of three gone for 3 s: with only one left nothing can be filled
     return { alive, away: unknown || this.lines.length - down < NEED, ...(unknown ? { unknown } : {}), slot: this.slot(), prices: prices.length >= NEED ? prices : [], capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };
@@ -170,6 +170,11 @@ export class Lane {
 }
 
 const lanes = new Map<string, Lane>();
+/** a price that a server itself calls old is not a price now. One that does not say how old it is counts for as long as its word does */
+const fresh = (s: Said, now: number): boolean => s.old === 0 || s.old + (now - s.at) < PRICE_OLD_MS;
+/** the servers read the same pools. Two that are further apart than this do not speak of one price, and the middle of the two would be nobody's */
+export const AGREE_BPS = 500n;
+const agree = (v: readonly bigint[]): boolean => v.some((p, i) => i > 0 && (p - v[i - 1]!) * 10_000n <= v[i - 1]! * AGREE_BPS);
 /** one set of sockets for the whole app */
 export function laneFor(urls: readonly string[]): Lane { const k = urls.join(" "); let l = lanes.get(k); if (!l) lanes.set(k, (l = new Lane(urls))); return l; }
 

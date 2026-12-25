@@ -14,7 +14,7 @@ import { readsOf, sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 import { scanAccounts } from "../../scan";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
-import { limitsView, previewOrder, maxOrderQty, type LimitsInput, type LimitsView } from "./limits";
+import { limitsView, withCap, previewOrder, maxOrderQty, type LimitsInput, type LimitsView } from "./limits";
 import { readFundingInput, MarketGone, readLimitsInput, relayCfgHalted, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
 
 const { feedRelay: F, riskController: RC, launcher: L } = companions;
@@ -224,7 +224,9 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     const seat = rcAddr && bySeat(rcParsed.get(k)!.cfg) ? seats.get(rcAddr.toBase58()) ?? null : undefined;
     if (rcAddr) { try { lim = (await readLimitsInput(ctx, rcAddr, seat === undefined ? acct?.address ?? null : seat?.seat.portfolio ?? null)).input; } catch { lim = null; } }
     const sym = labels.get(k);
-    const pos = positionOf(seat === undefined ? sym : undefined, acct?.positions ?? [], lim?.taker, f.market.markPrice);
+    const inSeat = seat?.account.positions[0]; // the seat itself says what it holds, also when the pool behind it could not be read
+    const pos = seat !== undefined ? (inSeat ? { side: inSeat.side, notional: inSeat.notional } : null) : positionOf(sym, acct?.positions ?? [], lim?.taker, f.market.markPrice);
+    const posUnread = seat === undefined && !sym && !!rcAddr && !lim && !!acct;
     // any other record that is not activated is a stranger's market (or one whose feed is not listed), even with a risk controller on it: see visibleItems
     const r = records.get(k), u = users.get(k), user = u?.feed, unlisted = !!r && !r.verified && !user && !sym;
     // never a bare well-known name for a user token: flagged ones, and one that reads like another market's asset, carry the mint
@@ -237,11 +239,12 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm, markPrice: m.markPrice }; coreState = m; } catch { margins = undefined; coreState = undefined; }
     const halted = relayCfgHalted(relayBy.get(k)?.cfg ?? null, address);
     const priced = u && coreState ? tokenPrice({ markPrice: coreState.markPrice, maxMoveBps: coreState.maxMoveBps, lastOracleSlot: coreState.lastOracleSlot, oi: coreState.oiLong > coreState.oiShort ? coreState.oiLong : coreState.oiShort, spreadBps: lim?.cfg.spreadBps ?? BigInt(MIN_SPREAD_BPS), halted, signed: seat !== undefined }, await ctx.conn.getAccountInfo(new PublicKey(u.feed.feed), "confirmed"), u.program, f.nowSlot) : undefined;
+    if (lim) lim = withCap(lim, priced);
     out.push({
       address, label: (sym ? asset : name) ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted,
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: rcParsed.get(k)?.cfg.lpAuth ?? null,
-      position: pos, walletUnknown: seat === undefined ? walletUnknown : seatsUnknown, ...(seat === undefined ? {} : { bySeat: true as const, ...(seatsUnknown ? {} : { seat }) }), nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
+      position: pos, walletUnknown: seat === undefined ? walletUnknown || posUnread : seatsUnknown, ...(seat === undefined ? {} : { bySeat: true as const, ...(seatsUnknown ? {} : { seat }) }), nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
       ...(unlisted ? { unlisted, held: held.has(k), positionUnknown: !!acct?.address && !!rcAddr && !lim } : {}),
       ...(priced ? { tokenPrice: priced, ...(priced.check ? { priceCheck: priced.check } : {}) } : {}),
       asset, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,

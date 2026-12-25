@@ -131,7 +131,11 @@ export const isMint = isKey;
 const finite = (v: unknown): number | null => { const n = typeof v === "string" ? Number(v) : v; return typeof n === "number" && Number.isFinite(n) ? n : null; };
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
-export const jupSearch = (query: string, f: Fetch = fetch): Promise<JupToken[]> => cached(`jup:${query}`, () => jupAsk(query, f), CACHE_MS, STALE_MS);
+export const jupSearch = (query: string, f: Fetch = fetch): Promise<JupToken[]> => cached(`jup:${query}`, async () => {
+  const rows = await jupAsk(query, f);
+  if (rows.length <= 20) for (const t of rows) void cached(`jup:${t.id}`, async () => [t], CACHE_MS, STALE_MS); // the pictures of what was found are asked for next, each by its mint
+  return rows;
+}, CACHE_MS, STALE_MS);
 async function jupAsk(query: string, f: Fetch): Promise<JupToken[]> {
   const raw = await getJson(`${jup().base}/tokens/v2/search?query=${encodeURIComponent(query)}`, f, jup().init);
   if (!Array.isArray(raw)) throw new UpstreamError("jupiter: unexpected answer");
@@ -140,7 +144,7 @@ async function jupAsk(query: string, f: Fetch): Promise<JupToken[]> {
     const price = finite(t.usdPrice);
     const icon = typeof t.icon === "string" && t.icon.startsWith("https://") && t.icon.length <= 512 ? t.icon : null;
     return {
-      id: t.id as string, symbol: String(t.symbol ?? "").slice(0, 32), name: String(t.name ?? "").slice(0, 80), icon,
+      id: t.id as string, symbol: plain(String(t.symbol ?? "")).slice(0, 32), name: plain(String(t.name ?? "")).slice(0, 80), icon,
       decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null, topHoldersPct: finite(obj(t.audit).topHoldersPercentage), change24h: finite(obj(t.stats24h).priceChange),
       follows: followsOf({ symbol: String(t.symbol ?? ""), tags: Array.isArray(t.tags) ? t.tags.map(String) : [], verified: t.isVerified === true, priceUsd: price }),
     };
@@ -265,6 +269,8 @@ export function poolDex(a: Account | null, mint: string, quoteMint: string): Dex
   return (x === mint && y === quoteMint) || (y === mint && x === quoteMint) ? p.dex : null;
 }
 
+/** a name without what cannot be seen: signs that turn the reading direction round ("LOS" that shows as "SOL"), control and zero-width ones */
+const plain = (s: string): string => s.replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
 /** the symbol as a feed event may carry it */
 export const feedSymbol = (symbol: string, mint: string): string => symbol.normalize("NFKC").replace(/[^A-Za-z0-9]/g, "").slice(0, 12) || mint.slice(0, 4);
 /** letters that read like Latin ones: Cyrillic, Greek, small capitals and strokes (NFKC leaves those), Cherokee, Lisu. Capitals only where the script has both cases */
@@ -313,7 +319,7 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
       return dex ? [{ dex, pool: c.pool, quote: c.quote, liquidityUsd: c.liquidityUsd, quoteSideUsd: c.quoteSideUsd, priceUsd: c.priceUsd, createdAtMs: c.createdAtMs }] : [];
     });
     return {
-      mint, symbol: jup?.symbol ?? "", name: jup?.name ?? "", icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
+      mint, symbol: plain(jup?.symbol ?? ""), name: plain(jup?.name ?? ""), icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
       spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: jup?.usdPrice ?? null, firstPoolMs: jup?.firstPoolMs ?? null,
       verified: jup?.isVerified ?? false, topHoldersPct: jup?.topHoldersPct ?? null, follows: jup?.follows ?? null, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
       unchecked: unchecked.has(mint), // after the lookups above: properties are evaluated in order

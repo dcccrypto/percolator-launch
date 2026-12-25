@@ -283,13 +283,17 @@ const mobCell = "max-sm:block max-sm:p-0! max-sm:text-left! max-sm:before:mb-0.5
 export const PositionsTable: FC<{ only?: string; /** the ticket beside it says what happened */ quiet?: boolean; /** closes the position in this market of signed orders, here on its own page */ closer?: { key: string; off: boolean; busy: boolean; run: () => void }; testid?: string }> = ({ only, quiet, closer, testid = "lean-positions" }) => {
   const { rows, markets, account } = usePositions();
   const shown = rows?.filter((r) => !only || r.key === only);
+  // a read that failed is not "you have nothing"
+  const unread = !!markets.items?.some((x) => x.walletUnknown && (!only || x.address.toBase58() === only));
+  const unreadLine = <p data-testid="lean-positions-unread" className="px-4 pb-4 text-[13px] text-[var(--warning)]">{shown?.length ? "Some of your positions could not be read just now." : "Your positions could not be read just now."} It retries on its own.</p>;
   const busy = markets.busy !== null || account.actions.busy !== null;
   if (!account.wallet) return <Panel title="Positions" testid={testid}><p className="text-[13px] text-[var(--text-secondary)]">Connect a wallet to see your positions.</p></Panel>;
   return (
     <Panel title="Positions" testid={testid} pad={false}>
-      {!shown ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">Loading…</p> : shown.length === 0 ? <p data-testid="lean-no-positions" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">No open positions.</p> : (
+      {!shown ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">Loading…</p> : shown.length === 0 && unread ? unreadLine : shown.length === 0 ? <p data-testid="lean-no-positions" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">No open positions.</p> : (
         <>
         <HiddenRiskNotice rows={shown} account={account.account} />
+        {unread && unreadLine}
         <div className="overflow-x-auto">
           <table role="table" className="w-full sm:min-w-[760px] max-sm:block">
             <thead className="max-sm:hidden"><tr><th className={thCls}>Market</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`} title={ENTRY_HINT}>Entry</th><th className={`${thCls} text-right`} title={PRICE_HINT}>Price</th><th className={`${thCls} text-right`} title={PNL_HEAD}>PnL</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={thCls}><span className="sr-only">Close</span></th></tr></thead>

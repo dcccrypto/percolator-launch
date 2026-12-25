@@ -9,7 +9,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
-import { limitsLines, xs, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
+import { limitsLines, limitsView, withCap, xs, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
 import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
 import { marketLeverage } from "@/lib/engine/addons/seat/leverage";
 import { closeLine } from "@/lib/engine/addons/seat/read";
@@ -32,12 +32,12 @@ const Sub: FC<{ children: ReactNode }> = ({ children }) => <span className="mt-0
 
 export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMarkets> }> = ({ it, m }) => {
   const w = useWalletCompat(), acct = useLeanAccount(), ctx = useLeanApp().addons.ctx;
-  const busy = m.busy !== null || acct.actions.busy !== null, per = tokensPer(it), input = it.limitsInput;
+  const busy = m.busy !== null || acct.actions.busy !== null, per = tokensPer(it), input = it.limitsInput ? withCap(it.limitsInput, it.tokenPrice) : null, limits = input && input !== it.limitsInput ? limitsView(input) : it.limits;
   const mine = !!w.publicKey && !!it.creator && w.publicKey.equals(it.creator);
   const worth = (units: bigint) => usd((units * it.markPrice) / 1_000_000n, 0);
   const lever = input ? marketLeverage(input) : null;
   const line = it.margins ? (it.bySeat ? closeLine(it.margins, !!input?.book) : it.margins.mmBps) : null;
-  const fee = it.margins?.tradeFeeBps, spread = it.limits?.spreadBps, forced = it.coreState?.liqFeeBps;
+  const fee = it.margins?.tradeFeeBps, spread = limits?.spreadBps, forced = it.coreState?.liqFeeBps;
   return (
     <div data-testid="lean-market-info" className="p-4">
       {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} /></div>}
@@ -46,7 +46,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
           {input ? <>{usd(input.lpEquity, 0)} takes the other side of your trades<Sub>More liquidity means more room to trade and, up to a cap, more leverage.</Sub></> : "–"}
         </Answer>
         <Answer q="How much can be traded now" testid="info-room">
-          {it.limits ? <>Buy up to <span style={mono}>{worth(it.limits.roomBuy)}</span> more · sell up to <span style={mono}>{worth(it.limits.roomSell)}</span> more<Sub>For all traders together. Your own largest order also depends on your money: the order box shows it.</Sub></> : "–"}
+          {limits ? <>Buy up to <span style={mono}>{worth(limits.roomBuy)}</span> more · sell up to <span style={mono}>{worth(limits.roomSell)}</span> more<Sub>For all traders together. Your own largest order also depends on your money: the order box shows it.</Sub></> : "–"}
         </Answer>
         <Answer q="Leverage" testid="info-leverage">
           {lever ? <>Up to {xs(lever.x100)}<Sub>{lever.why}</Sub></> : "–"}
@@ -70,7 +70,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
             <Stat label="Margin initial / maint." value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"} hint="What a position needs when it is opened, and what it needs to stay open" />
           </StatGrid>
         </div>
-        {it.limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(it.limits, it.markPrice, per, it.asset ?? "units").map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{EXIT_WINDOW_TEXT}</p>}
+        {limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(limits, it.markPrice, per, it.asset ?? "units").map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{EXIT_WINDOW_TEXT}</p>}
         {priceSourceLine(it) && <p data-testid="lean-price-source" className="mt-3">{priceSourceLine(it)}</p>}
         {it.smoothed && <p data-testid="lean-smoothing" className="mt-1">{smoothingLine(it) ?? "Long-tail class: the mark follows a smoothed price (it moves at most a set step per update) so a short spike cannot liquidate you."}</p>}
         {it.funding.kind === "relay" && <p className="mt-1">{fundingLandedLine(it.funding)}</p>}

@@ -5,6 +5,7 @@
  * one way a mint is shown (short form, copy, explorer): a token's name alone never identifies it.
  */
 import { FC, useEffect, useState } from "react";
+import { TokenImg } from "@/components/lean/app/TokenImg";
 import { listFeeds, searchTokens, BusyError, flagWords, shortMint, mintExplorerUrl, type TokenResult } from "@/lib/feeds/client";
 
 const input = "mt-1.5 min-h-11 w-full rounded-[2px] border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-[14px] text-[var(--text)] focus:border-[var(--accent)]/50 focus:outline-none";
@@ -27,13 +28,8 @@ export const MintChip: FC<{ mint: string }> = ({ mint }) => {
 const money = (v: number | null) => (v === null ? "unknown" : `$${Math.round(v).toLocaleString("en-US")}`);
 const age = (h: number | null) => (h === null ? "unknown" : h < 48 ? `${Math.floor(h)} hours` : h < 24 * 730 ? `${Math.floor(h / 24)} days` : `${Math.floor(h / 8_760)} years`);
 
-/** the token's own picture, or its first letter: a picture that does not load is not shown as a broken one */
-export const TokenIcon: FC<{ token: Pick<TokenResult, "icon" | "symbol">; size?: number }> = ({ token, size = 28 }) => {
-  const [bad, setBad] = useState(false), src = token.icon?.startsWith("https://") && !bad ? token.icon : null, dim = { width: size, height: size };
-  return src
-    ? <img src={src} alt="" {...dim} referrerPolicy="no-referrer" loading="lazy" onError={() => setBad(true)} className="shrink-0 rounded-full bg-[var(--bg-surface)] object-cover" style={dim} />
-    : <span aria-hidden="true" className="flex shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface)] text-[12px] font-medium uppercase text-[var(--text-secondary)]" style={dim}>{token.symbol.match(/[A-Za-z0-9]/)?.[0] ?? "?"}</span>;
-};
+/** the token's picture, from our own server: the address of the picture is whatever its maker wrote, and a visitor's browser must not ask there */
+export const TokenIcon: FC<{ token: Pick<TokenResult, "symbol"> & { mint?: string }; size?: number }> = ({ token, size = 28 }) => <TokenImg mint={token.mint} symbol={token.symbol} size={size} />;
 
 /** what decides whether a token is safe to trade with leverage: how deep, how old, how many hold it and how much the largest ones do */
 export const TokenFactsLine: FC<{ token: TokenResult; className?: string }> = ({ token: t, className = "" }) => {

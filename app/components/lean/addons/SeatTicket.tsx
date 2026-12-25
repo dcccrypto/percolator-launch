@@ -56,7 +56,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const walletMoney = a.tokenBalance ?? 0n;
 
   // money: what is here already, plus what goes in with this press
-  const start = walletMoney < FIRST_DEPOSIT ? walletMoney : FIRST_DEPOSIT;
+  const start = walletMoney < FIRST_DEPOSIT ? walletMoney - (walletMoney % 10_000n) : FIRST_DEPOSIT; // whole cents: what the box shows is what is taken
   const paying = noSeat ? (money === null ? start : parseUnits(money, 6)) : 0n, short = paying !== null && paying > walletMoney;
   const settled = view ? view.account.capital + view.account.lockedMargin : 0n;
   const equity = noSeat ? paying ?? 0n : equityForOpening(view?.account.equity ?? 0n, settled, 0n, held !== 0n);

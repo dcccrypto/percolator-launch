@@ -19,6 +19,8 @@ import {
 import type { EngineAccount, EngineAdapter, EngineInfo, EngineMarket } from "@/lib/engine/types";
 import { errorCodeOf } from "@/lib/engine/send";
 import { rateLimitRetryFetch } from "@/lib/engine/rpc";
+import { untilStopped } from "@/lib/engine/stopped";
+import { useStopper } from "./useStopper";
 import { outcomeOf, type Settle } from "./useTypedAmount";
 
 export function useLeanConnection(): Connection {
@@ -116,13 +118,13 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const inflight = useRef(false);
+  const inflight = useRef(false), pressed = useStopper(wallet.publicKey?.toBase58() ?? null);
   const run = useCallback(async (name: string, fn: (d: FlowDeps) => Promise<unknown>, settle?: Settle): Promise<void> => {
     if (inflight.current) { settle?.("failed"); return; }
     if (!adapter || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); settle?.("failed"); return; }
     inflight.current = true; setBusy(name); setError(null); setStatus(null); // the last action's words never show under the next one
     try {
-      const out = await fn({ adapter, connection, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
+      const out = await fn({ adapter, connection, wallet: untilStopped({ ...wallet, publicKey: wallet.publicKey }, pressed()), onStatus: setStatus });
       // close / withdraw end by reading the account back from the chain (their own check that the send landed): show that read now, not after the full refresh below
       const seen = (out as { account?: unknown } | null | undefined)?.account;
       if (seen && seedAccount && isEngineAccount(seen)) seedAccount(seen); // (seedAccount shows it only under its own owner)
@@ -134,7 +136,7 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
       if (code !== null) setStatus(`${name}: refused (${adapter.describeError(code)})`);
       settle?.(outcomeOf(e));
     } finally { inflight.current = false; setBusy(null); await refresh().catch(() => {}); }
-  }, [adapter, connection, wallet, refresh, seedAccount]);
+  }, [adapter, connection, wallet, refresh, seedAccount, pressed]);
 
   return {
     busy, status, error,
