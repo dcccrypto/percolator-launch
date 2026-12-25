@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
@@ -16,7 +17,9 @@ import { EarningsTotal, MarketEarnings, useClaim } from "@/components/lean/addon
 const k = () => Keypair.generate().publicKey;
 const of = (claimable: bigint, claimed: bigint): Earnings => ({ market: k(), record: k(), creator: k(), claimable, claimed, shareBps: 6_800n });
 function Page({ list }: { list: Earnings[] }) {
-  const c = useClaim({} as never, k(), async () => {});
+  const [shown, setShown] = useState(list);
+  const c = useClaim({} as never, k(), async (fresh) => { if (fresh) setShown((old) => old.map((e) => fresh.get(e.market.toBase58()) ?? e)); });
+  list = shown;
   return <><EarningsTotal list={list} c={c} />{list.map((e) => <MarketEarnings key={e.market.toBase58()} e={e} c={c} />)}</>;
 }
 beforeEach(() => { cleanup(); run.mockReset(); run.mockImplementation(async () => ({ signature: "s" })); reads.length = 0; });
@@ -48,6 +51,8 @@ describe("creator fees on My markets", () => {
     const b = screen.getByTestId(`earnings-claim-${list[0]!.market.toBase58()}`);
     fireEvent.click(b); fireEvent.click(b);
     await waitFor(() => expect(screen.getByTestId(`earnings-said-${list[0]!.market.toBase58()}`).textContent).toBe("$0.10 is in your wallet."));
+    await waitFor(() => expect(screen.getByTestId("earnings-total-claimable").textContent).toBe("$0.00"));
+    expect(screen.getByTestId("earnings-total-claimed").textContent).toBe("$0.10");
     expect(run).toHaveBeenCalledTimes(1);
   });
   it("a refused claim says so and claims nothing", async () => {

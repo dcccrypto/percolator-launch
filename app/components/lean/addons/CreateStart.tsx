@@ -54,8 +54,8 @@ export const CreateStart: FC<CreateStartProps> = ({ onPick, hasMarket, latest, s
         <section className={box} data-testid="start-earn">
           <h2 className={cap}>What you get</h2>
           <ul className="mt-3 space-y-2 text-[13px] text-[var(--text-secondary)]">
-            <li><span className="text-[var(--text)]">{share ?? "Most"} of the trading fees</span> ({Number(TOKEN_TERMS.tradeFeeBps) / 100}% when a position opens), paid to your wallet (My markets shows them).</li>
-            <li><span className="text-[var(--text)]">The spread</span> traders pay, added to your liquidity.</li>
+            <li><span className="text-[var(--text)]">The spread</span> traders pay, added to your liquidity. This is most of what a creator earns.</li>
+            <li><span className="text-[var(--text)]">{share ?? "Most"} of the trading fees</span> ({Number(TOKEN_TERMS.tradeFeeBps) / 100}% when a position opens), paid to your wallet. A small part beside the spread.</li>
             <li>A market whose leverage starts at 2× and can rise to {Number(top.x100) / 100}× with {dollars(Number(top.from) / U)} of liquidity, and a link to share.</li>
             <li className="text-[var(--warning)]">You are the other side of every trade: when traders win, your liquidity pays.</li>
           </ul>

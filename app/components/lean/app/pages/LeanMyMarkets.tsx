@@ -96,7 +96,7 @@ export default function LeanMyMarkets() {
   const wd: Withdraw = { ctx: app.addons.ctx, lm, busy };
   // fees of the markets this wallet launched: an ended market can still hold some
   const earnings = useEarnings(app.addons.ctx, mine.flatMap((it) => (isCreator(it, wallet) && it.record ? [it.record] : [])));
-  const claiming = useClaim(app.addons.ctx, wallet, () => earnings.mutate());
+  const claiming = useClaim(app.addons.ctx, wallet, (fresh) => (fresh ? earnings.mutate((old) => new Map([...(old ?? []), ...fresh]), { revalidate: false }) : earnings.mutate()));
   const earned = [...(earnings.data?.values() ?? [])].filter((e) => !!wallet && e.creator.equals(wallet));
   const fees = (it: MarketItem) => <MarketEarnings e={earned.find((e) => e.market.equals(it.address))} c={claiming} disabled={busy} />;
   // the answer of a press stays until dismissed, also when the market it was about is no longer listed (its last atoms are out)

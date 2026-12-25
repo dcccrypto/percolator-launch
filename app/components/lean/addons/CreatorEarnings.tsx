@@ -27,7 +27,7 @@ export function useEarnings(ctx: AddonsContext | null, records: readonly PublicK
 }
 
 /** claims one market or several with one approval; `said` is the answer of the last press */
-export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, after: () => Promise<unknown>) {
+export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, after: (fresh?: ReadonlyMap<string, Earnings>) => Promise<unknown>) {
   const w = useWalletCompat(), [busy, setBusy] = useState<string | null>(null), [said, setSaid] = useState<{ of: string; bad: boolean; text: string } | null>(null), pressed = useRef(false);
   const claim = async (of: string, list: readonly Earnings[]) => {
     if (pressed.current || !ctx || !wallet || !list.length) return;
@@ -52,9 +52,10 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
         for (const e of due) { try { await runPlan(deps, "Waiting for your wallet…", () => planClaim(ctx, { record: e.record, payer: wallet })); } catch (x) { if (!empty(x)) throw x; } done++; }
       }
     } catch (e) { error = e; }
-    let paid = 0n;
+    let paid = 0n, fresh: Map<string, Earnings> | undefined;
     for (let tries = 0; before && tries < 3; tries++) {
       const after = await paidBy().catch(() => null);
+      fresh = after ?? fresh;
       paid = after ? [...after].reduce((s, [m, x]) => { const d = x.claimed - (before!.get(m)?.claimed ?? x.claimed); return d > 0n ? s + d : s; }, 0n) : 0n;
       if (paid > 0n || !done) break;
       await new Promise((r) => setTimeout(r, 1_200)); // the app's RPC repeats an answer for a second
@@ -63,7 +64,8 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
     setSaid(error
       ? { of, bad: true, text: [paid > 0n ? `${money(paid)} arrived.` : "", friendlyRpcError(error), rest > 0 ? `Not sent: ${rest} other market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
       : { of, bad: false, text: paid > 0n ? `${money(paid)} is in your wallet.` : done ? "Claimed. The amount shows in a moment." : "Nothing was waiting any more: it had been paid to you already." });
-    pressed.current = false; setBusy(null); invalidateReads(); await after().catch(() => {});
+    // the screen takes the very read the message is about: a claim is never said to have arrived over totals that still show it waiting
+    pressed.current = false; setBusy(null); invalidateReads(); await after(fresh).catch(() => {});
     setTimeout(() => { invalidateReads(); void after().catch(() => {}); }, 1_500);
   };
   return { claim, busy, said };

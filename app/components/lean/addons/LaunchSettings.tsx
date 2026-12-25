@@ -25,7 +25,9 @@ const cents = (a: bigint) => `$${Number(formatUnits(a, 6, 6)).toLocaleString("en
 const lev = (x100: bigint) => `${Number(x100) / 100}×`;
 export const LIQUIDITY_CHOICES = [500, 1_000, 5_000, 20_000];
 /** the example the earnings are shown for, quote atoms: it fits the size limit of the default market */
-export const EXAMPLE_OPEN = 100n * U;
+export const EXAMPLE_OPEN = 1_000n * U;
+/** the most one sudden one-way price jump cost a market's liquidity in the economics runs of 25 Dec (lanes/economics-1225/RESULT-first.md), percent */
+export const WORST_JUMP_PCT = 22;
 
 const Fact: FC<{ k: string; testid: string; tip?: string; children: ReactNode }> = ({ k, testid, tip, children }) => (
   <div data-testid={testid} title={tip} className="min-w-0"><dt className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">{k}</dt><dd className="mt-0.5 text-[14px] tabular-nums text-[var(--text)]">{children}</dd></div>
@@ -63,14 +65,14 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf,
             className={`${chip} ${lpAtoms === BigInt(v) * U ? "border-[var(--accent)] text-[var(--text)]" : "border-[var(--border)] text-[var(--text-secondary)]"}`}>{dollars(v)}</button>
         ))}
       </div>
-      <p className="mt-2 text-[12px] text-[var(--text-secondary)]">Your liquidity is the other side of every trade. What traders lose is yours; what they win is paid from it, and you can lose all of it.</p>
+      <p className="mt-2 text-[12px] text-[var(--text-secondary)]">Your liquidity is the other side of every trade. What traders lose is yours; what they win is paid from it, and you can lose all of it. You can take it out only while nobody holds a position: one small open position keeps all of it in, with no time limit.</p>
 
       <dl data-testid="launch-terms" className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
         <Fact k="Traders can hold" testid="launch-cap" tip="Most positions on each side: a fifth of the liquidity you put in, and never more than the token's own pools can carry.">{side === null ? "…" : `${dollars(side)} a side`}</Fact>
         <Fact k="Leverage" testid="launch-leverage">{lev(dials.lLaunch)} at first</Fact>
       </dl>
       <p data-testid="launch-ladder" className="mt-1.5 text-[12px] text-[var(--text-secondary)]">
-        {reach > dials.lLaunch ? <>With this liquidity it can rise to {lev(reach)}, one step at a time as people trade. </> : null}
+        The program sets the steps. {reach > dials.lLaunch ? <>With this liquidity it can rise to {lev(reach)}, one step at a time as people trade. </> : null}
         {later.length ? <>More liquidity allows more: {later.map((s, i) => <span key={String(s.from)}>{i ? ", " : ""}{lev(s.x100)} from {dollars(Number(s.from / U))}</span>)}.</>
           : maxLevX100 !== undefined ? <>Capped at {lev(maxLevX100)} by your choice.</> : <>{lev(reach)} is the most: a position needs {Number(TOKEN_TERMS.imBps) / 100}% of its size as margin.</>}
       </p>
@@ -83,7 +85,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf,
       </p>
 
       <div data-testid="launch-earn" className="mt-4 rounded-[2px] border border-[var(--long)]/25 bg-[var(--long)]/[0.04] p-3">
-        <h3 className={cap}>What you earn when a trader opens {dollars(Number(EXAMPLE_OPEN / U))}</h3>
+        <h3 className={cap}>What you earn when traders open {dollars(Number(EXAMPLE_OPEN / U))}</h3>
         {money ? (
           <dl className="mt-2 space-y-1.5 text-[12px] text-[var(--text-secondary)]">
             <Line k={`Spread ${spreadBps / 100}%, into your liquidity`} v={`+${cents(money.spread)}`} />
@@ -92,7 +94,8 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf,
             <Line k="Yours, before the price moves" v={<span data-testid="launch-earn-net">+{cents(money.net)}</span>} strong />
           </dl>
         ) : <p className="mt-2 text-[12px] text-[var(--text-secondary)]">Reading the fee split…</p>}
-        <p className="mt-2 text-[11px] text-[var(--text-secondary)]">Closing earns nothing and costs the trader nothing. Then the price decides: a trader who wins takes it from your liquidity, usually much more than the spread.</p>
+        <p className="mt-2 text-[11px] text-[var(--text-secondary)]">Most of it is the spread; your share of the trading fee is small. Closing earns nothing. Then the price decides: winning traders are paid from your liquidity.</p>
+        <p data-testid="launch-worst" className="mt-1 text-[11px] text-[var(--warning)]">In our tests one sudden one-way jump cost the liquidity up to {WORST_JUMP_PCT}%, and earning that back took much trading. Nobody knows how much people will trade your market: this is no income promise.</p>
       </div>
 
       <details data-testid="launch-advanced" className="mt-4 text-[12px] text-[var(--text-secondary)]">
@@ -110,7 +113,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf,
               {LEVERAGE_CHOICES.slice(0, -1).reverse().map((x) => <option key={String(x)} value={String(x)}>Never more than {lev(x)}</option>)}
             </select>
           </label>
-          <p>Lower leverage means traders can win and lose less against your liquidity. Set at launch.</p>
+          <p>You can only set a lower ceiling than the program&apos;s steps. Lower leverage means traders can win and lose less against your liquidity. Set at launch.</p>
           <p>Fixed for every market: trading fee {Number(TOKEN_TERMS.tradeFeeBps) / 100}% when a position is opened, price moves at most 10% a minute.</p>
         </div>
       </details>
