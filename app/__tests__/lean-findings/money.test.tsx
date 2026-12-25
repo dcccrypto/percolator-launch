@@ -34,7 +34,7 @@ vi.mock("@/hooks/lean/useLeanIndexer", () => ({
   useIndexerTrades: () => ({ rows: mocks.trades, error: null, enabled: true }),
   useIndexerEvents: () => ({ rows: [], error: null, enabled: true }),
 }));
-vi.mock("@/hooks/lean/useIndexStats", () => ({
+vi.mock("@/hooks/lean/useIndexStats", async (orig) => ({ ...(await orig<object>()),
   useIndexStats: () => ({ forMarket: () => null, volumeOf: () => null }),
 }));
 vi.mock("@/hooks/lean/useEntryPrices", () => ({ useEntryPrices: () => () => null }));
