@@ -88,8 +88,8 @@ describe("V3: the market's cfg account must be owned by the RiskController progr
     const P = { percolator: k(), dex: k(), market: k(), lp: k(), rc: k() }, creator = k();
     const data = rcCfgBytes({ percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp });
     const at = companions.riskController.deriveRiskCfg(P.rc, P.market, creator)[0];
-    const market = { data: marketBytes({ marketId: 1n, dex: P.dex }), owner: P.percolator };
-    const mk = (owner: PublicKey) => { const get = (a: PublicKey) => (a.equals(at) ? { data, owner } : a.equals(P.market) ? market : null);
+    const market = { data: marketBytes({ marketId: 1n, dex: P.dex }), owner: P.percolator, lamports: 1 };
+    const mk = (owner: PublicKey) => { const get = (a: PublicKey) => (a.equals(at) ? { data, owner, lamports: 1 } : a.equals(P.market) ? market : null);
       return { conn: { getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(withClock(get, 100)) },
         lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex } }, dep: { risk: { program: P.rc } } } as unknown as AddonsContext; };
     expect(await discoverRiskCfg(mk(k()), P.market, creator)).toBeNull();

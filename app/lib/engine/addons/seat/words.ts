@@ -64,8 +64,12 @@ export const LATER_EMPTY = "Your money is out. The empty account can be closed i
 export const leftText = (p: { claims?: boolean; more?: boolean; amount?: bigint }): string => p.claims ? "Your gain is in your account here now. Withdraw once more." : p.more ? `${p.amount ? "Withdrawn to your wallet. " : ""}The market still owes you a gain, and part of what others owe is settled now. Withdraw once more.` : "Withdrawn to your wallet.";
 /** "finish the close" was refused by Core for want of margin (107, 108): a close pays no fee and needs none of the trader's, so it is the pool's */
 export const NO_ROOM = "This market's liquidity cannot take your position right now, so nothing was sent. Your close is still asked for: try again in a moment.";
-export const whyNotFilled = (e: unknown): string => (/\((107|108)\)/.test(e instanceof Error ? e.message : String(e)) ? NO_ROOM : whyNot(e));
-/** a device was taken off the seat, and the program took the asked close back with it */
+/** nobody but the keepers can close it then */
+export const OWES_MORE = "This position has lost all the money that stood behind it, so it is being closed for you and no close of yours can fill. Nothing was sent, and you owe nothing more.";
+/** the same, with a price that is young enough (plans.ts looks at that first): the wish closes only near the market's price (`near`: at most a tenth away) */
+export const TOO_FAR = "The token's price is too far from the market's right now, and your close waits until they are nearer. Nothing was sent. Try again in a moment, or cancel the close and ask for a new one.";
+export const whyNotFilled = (e: unknown, near = false): string => { const t = e instanceof Error ? e.message : String(e); return /\((107|108)\)/.test(t) ? NO_ROOM : near && /\(1052\)/.test(t) ? TOO_FAR : whyNot(e); };
+/** a device was taken off the seat, and the program took the asked close back with it: it does so while no price for that close can exist yet, or when its time is over */
 export const CLOSE_GONE = "Your asked close was taken back with it: ask for it again.";
 /** a close is still asked, but there is nothing left to close */
 export const ASKED_FLAT = "A close is still asked here, but nothing is left to close. It is taken back when you withdraw, from half a minute after you asked.";

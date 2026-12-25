@@ -6,8 +6,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Keypair } from "@solana/web3.js";
 import { STATUS, clearDeadLeg, companions, refreshPortfolio, resolveMarket, startWindDown } from "@percolator/lean";
-import { planClear, planEnd, planLeave } from "@/lib/engine/addons/seat/plans";
+import { planAskClose, planClear, planEnd, planLeave, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { readSeatView } from "@/lib/engine/addons/seat/read";
+import { OWES_MORE } from "@/lib/engine/addons/seat/words";
 import { freeOf } from "@/lib/engine/addons/seat/free";
 import { waysHere } from "@/lib/engine/addons/seat/way-out";
 import { __forgetEntriesForTest } from "@/lib/engine/addons/seat/entry";
@@ -55,6 +56,12 @@ describe.skipIf(!SDK)("a seat that owes more than it has", () => {
   it("no plan sends the step while the market trades: the buffer could be emptied by it, which ends the market", async () => {
     const t = await world(), account = await sitDown(t, 550n * U, 10n * U); t.to(30n * U); invalidateReads();
     const p = await planRcExit(t.ctx, { owner: t.me, account, cfgAddress: t.x.keys.cfg }).catch(() => null); expect(p ? t.ops(p) : []).not.toContain(OP.liquidate);
+  }, 60_000);
+  it("'Finish the close' while the market trades: the page says that the money is gone and not that the pool has no room, and sends nothing. With money left it goes out", async () => {
+    const t = await world(); await sitDown(t, 550n * U, 10n * U); await t.go(planAskClose(t.base)); const wait = () => { for (let i = 0; i < 5; i++) { t.w.warp(5n); t.w.post(t.x, t.market().markPrice); t.w.crank(t.x); } invalidateReads(); };
+    t.to(60n * U); await t.go(planAskClose(t.base)); wait(); const p = await planSettleClose(t.base); expect(p.instructions.length).toBeGreaterThan(1); // control: a loss, and money left
+    t.to(30n * U); await t.go(planAskClose(t.base)); wait(); await expect(planSettleClose(t.base)).rejects.toThrow(OWES_MORE);
+    expect(t.w.send(p.instructions)).toMatchObject({ ok: false, code: 107 }); // what the program says to it
   }, 60_000);
   it("somebody else's does not keep a winner's money in a market that is ending", async () => {
     const t = await world(), rival = Keypair.generate(); t.w.fund(rival.publicKey); await sitDown({ ...t, wallet: rival }, 550n * U, 10n * U); await sitDown(t, 550n * U, 9n * U, false); t.to(30n * U); t.end();

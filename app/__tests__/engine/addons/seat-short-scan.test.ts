@@ -8,7 +8,7 @@ import { rcCfgBytes } from "./rc-bytes";
 const k = () => Keypair.generate().publicKey, program = k(), wallet = k(), cfg = k(), [seat] = companions.poolOrders.deriveSeat(program, cfg, wallet);
 const row = Buffer.alloc(companions.poolOrders.SEAT_SIZE); row.writeUInt32LE(0x54534c50, 0); row[4] = companions.poolOrders.deriveSeat(program, cfg, wallet)[1]; row[5] = 1; row.writeBigUInt64LE(7n, 8); wallet.toBuffer().copy(row, 16); cfg.toBuffer().copy(row, 48); k().toBuffer().copy(row, 80);
 const clock = Buffer.alloc(40); clock.writeBigUInt64LE(1_000n, 0);
-const accounts = new Map<string, { owner: PublicKey; data: Buffer }>([[seat.toBase58(), { owner: program, data: row }], [cfg.toBase58(), { owner: program, data: rcCfgBytes({ percolator: k(), dex: k(), market: k(), lpPortfolio: k() }) }], [SYSVAR_CLOCK_PUBKEY.toBase58(), { owner: k(), data: clock }]]);
+const accounts = new Map<string, { owner: PublicKey; data: Buffer; lamports: number }>([[seat.toBase58(), { owner: program, data: row, lamports: 1 }], [cfg.toBase58(), { owner: program, data: rcCfgBytes({ percolator: k(), dex: k(), market: k(), lpPortfolio: k() }), lamports: 1 }], [SYSVAR_CLOCK_PUBKEY.toBase58(), { owner: k(), data: clock, lamports: 1 }]]);
 let short = false;
 const conn = { getProgramAccounts: async () => (short ? [] : [{ pubkey: seat, account: accounts.get(seat.toBase58()) }]), getMultipleAccountsInfo: async (l: PublicKey[]) => l.map((x) => accounts.get(x.toBase58()) ?? null), getAccountInfo: async (x: PublicKey) => accounts.get(x.toBase58()) ?? null, getSlot: async () => 1000 };
 const ctx = { conn, dep: { risk: { program } }, lean: { deployment: { dex: k(), programs: {} } } } as never;

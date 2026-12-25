@@ -25,7 +25,7 @@ import { closeLine } from "@/lib/engine/addons/seat/read";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { PART, expectedFill, offText, partTooSmall, pct, priceNow, pricedInput } from "@/lib/engine/addons/seat/cost";
 import { loses } from "@/lib/engine/addons/seat/plans";
-import { nothingLeft, paysOut, waysHere } from "@/lib/engine/addons/seat/way-out";
+import { nothingLeft, paysOut, slotHere, waysHere } from "@/lib/engine/addons/seat/way-out";
 import { APART, ASKED, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, MARK_OLD_SLOTS, markOld, markStopped, NO_CAP, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, ASK_STAYS, noPriceYet, OWED, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { leverRange, marketLeverage, opening, qtyForLever, roomLeft, whyNoMore, type Lever, type LeverRange } from "@/lib/engine/addons/seat/leverage";
 import { afterOrder } from "@/lib/engine/after-order";
@@ -262,7 +262,7 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
     if (steps.includes("again")) return (
       <div className="mt-2" data-testid="seat-ask-over">
         <Notice tone="warn">
-          {steps.includes("end") ? NO_PRICE_ENDS : `${NOT_IN_TIME}${paysOut(s) ? "" : ` ${ASK_STAYS}`}`}
+          {steps.includes("end") ? NO_PRICE_ENDS : `${NOT_IN_TIME}${paysOut(s, slotHere(d.view!, d.lane.slot)) ? "" : ` ${ASK_STAYS}`}`}
           <span className="mt-2 flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" data-testid="seat-ask-again" disabled={off} loading={d.busy === "ask"} onClick={() => void d.askClose()}>Ask again</Button>
             {steps.includes("end") && <Button size="sm" variant="secondary" data-testid="seat-end" disabled={off} loading={d.busy === "end"} onClick={() => void d.end()}>End the market and leave</Button>}
@@ -340,7 +340,7 @@ export const SeatMoney: FC<{ d: SeatDesk; it: Pick<MarketItem, "limitsInput"> & 
       </div>
       {d.knows && !d.mayTrade && !!amount && !over && <p data-testid="seat-deposit-allows" className="mt-1 text-[12px] text-[var(--text-secondary)]">A deposit also allows this browser to trade here for 7 days.<Loses d={d} /></p>}
       <BoxNote boxes={[box]} busy={off} testid="seat-money-wait" />
-      {!paysOut(v.seat) && <p data-testid="seat-money-closing" className="mt-1 text-[12px] text-[var(--text-secondary)]">{pos ? "You can withdraw once the close is done." : ASKED_FLAT}</p>}
+      {!paysOut(v.seat, slotHere(v, d.lane.slot)) && <p data-testid="seat-money-closing" className="mt-1 text-[12px] text-[var(--text-secondary)]">{pos ? "You can withdraw once the close is done." : ASKED_FLAT}</p>}
       {wait === "gain" && <p data-testid="seat-money-owed" className="mt-1 text-[12px] text-[var(--text-secondary)]">{OWED}</p>}
       {pos && tooMuch && <p data-testid="seat-money-free" className="mt-1 text-[12px] text-[var(--text-secondary)]">At most {usd(free!)} can be taken out while your position is open.</p>}
       {over && <p className="mt-1 text-[12px] text-[var(--warning)]">Your wallet has {usd(a.tokenBalance ?? 0n)}.</p>}

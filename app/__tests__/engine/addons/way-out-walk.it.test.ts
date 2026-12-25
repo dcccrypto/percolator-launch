@@ -99,6 +99,8 @@ async function walk(seed: number) {
     const v = await po.readSeat(conn, pool, me); if (!v) return;
     if (full !== null && R.chance(0.3)) { poolHas((w.portfolio(pool.lpPortfolio).capital as bigint) + full); full = 0n; log.push("the pool has money again"); }
     if (status() === 0 && w.send([liquidatePortfolio(core, { dex: pool.dex, portfolio: account.publicKey, markets: [x.market] })]).ok) log.push("liquidated by somebody");
+    // whoever keeps the price young also closes who owes more than they have: until then their loss is not booked and nobody's gain is paid. The page leaves that to the keeper while the market trades (views/broke.ts)
+    if (status() === 0 && feed && w.exists(theirs.publicKey) && legOf(w.portfolio(theirs.publicKey), x.market) && w.send([liquidatePortfolio(core, { dex: pool.dex, portfolio: theirs.publicKey, markets: [x.market] })]).ok) log.push("the other one liquidated");
     // a stranger who marks the seat for the pool again and again: the owner's own wish has to survive it (council rw-closed-1225-r1, N1)
     if (foe && kind === "user" && status() === 0) { const b = w.data(pool.cfg); b.writeBigUInt64LE(20_000n * U, 392); w.setData(pool.cfg, pool.program, b); if (w.send([po.closeWinner(pool, { seat: v.address, portfolio: account.publicKey })]).ok) log.push("marked by a stranger"); }
     if (!helper) return;
@@ -152,8 +154,8 @@ describe.skipIf(!SDK)("everybody gets out by what the page offers", () => {
       const rent = !r.gone && r.worth <= 0n && r.left === 0n && r.before.status === 0 && r.met.includes("broke") && r.met.includes("cut"); add(r.gone ? "out" : rent ? "only the rent left behind" : "STUCK"); add(`status ${r.before.status}`); if (r.before.open) add("with a position"); if (r.before.asked) add(r.before.open ? "a close asked" : "asked and flat"); r.met.forEach((m) => add(`met ${m}`));
       r.used.forEach((u) => add(`step ${u}`)); r.refused.forEach((u) => add(`said ${u.slice(0, 110)}`));
       const line = `${r.gone ? "out" : `STUCK, left ${r.left}, worth ${r.worth}`}: ${r.log.join(" | ")}`; say(line); if (!r.gone && !rent) bad.push(line);
-      // a button that is offered is not one that the program refuses. Only a Pyth price can be the wrong one: the program takes the first after 12 s and no other. And a pool without money takes over nothing (107)
-      const no = r.refused.filter((u) => /REFUSED/.test(u) && !(r.kind === "verified" && /^finish: REFUSED 1052/.test(u)) && !(r.met.includes("against") && /^finish: REFUSED 107/.test(u))); if (no.length) bad.push(`${no[0]} in ${line}`);
+      // a button that is offered is not one that the program refuses. Only a Pyth price can be the wrong one: the program takes the first after 12 s and no other. And there the pool can be owed a gain that nobody has paid in yet (108: "try again in a moment", and it goes). And a pool without money takes over nothing (107)
+      const no = r.refused.filter((u) => /REFUSED/.test(u) && !(r.kind === "verified" && /^finish: REFUSED (1052|108)/.test(u)) && !(r.met.includes("against") && /^finish: REFUSED 107/.test(u))); if (no.length) bad.push(`${no[0]} in ${line}`);
     }
     say(Object.entries(count).sort().map(([k, n]) => `${String(n).padStart(5)}  ${k}`).join("\n"));
     expect(bad.map((b) => b.slice(0, 1_200)).slice(0, 12)).toEqual([]);

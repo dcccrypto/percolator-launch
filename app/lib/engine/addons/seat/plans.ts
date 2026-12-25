@@ -13,7 +13,7 @@ import * as O from "./orders";
 import { keyWorks, readSeat, readSeatView } from "./read";
 import { askOver, mayAll, owesGain, ownWish, paysOut, type Step } from "./way-out";
 import { bookLoss, othersIn, takeOut, unpaid, whoOwes } from "./losers";
-import { FORCED, GAIN_WAITS, LATER_EMPTY, NO_NEW_PRICE, PRICE_IS_BACK, codeText } from "./words";
+import { FORCED, GAIN_WAITS, LATER_EMPTY, NO_NEW_PRICE, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
 
 /** 7 days of 0.4 s */
 export const KEY_SLOTS = 1_512_000n;
@@ -149,7 +149,7 @@ async function leave(a: Base & { amount?: bigint }, helps: boolean): Promise<Lea
   const [now, rules] = open ? await Promise.all([readSeatView(ctx, pool, wallet), readLimitsInput(ctx, pool.cfg, seat.portfolio)]) : [null, null];
   const most = now && rules ? freeOf(now.account, rules.input, now.core)! : free.amount, top = most < free.amount ? most : free.amount;
   // the pool's close is on it and still young: the money goes, the account can only be closed later (1042)
-  const held = seat.forced && paysOut(seat) && !askOver(seat, s.slot);
+  const held = seat.forced && paysOut(seat, s.slot) && !askOver(seat, s.slot);
   const amount = a.amount ?? top, closes = a.amount === undefined && !open && empty && !held;
   if (held && amount <= 0n && !help.claims && !help.more && !open) throw new Error(LATER_EMPTY);
   if (amount <= 0n && !closes && !help.claims && !help.more) throw new Error(!open ? GAIN_WAITS : [...s.markets.values()].some((m) => m.status === STATUS.ACTIVE && s.slot > m.lastOracleSlot + m.maxStaleness) ? "Nothing can be withdrawn while this market's price is too old: with a position open, the program first needs a fresh price." : "Nothing can be withdrawn right now: your money here is the margin of your position.");
@@ -192,12 +192,15 @@ export async function planSettleClose(a: Base): Promise<EnginePlan> {
   if (!seat.asked) throw new Error("There is no close to finish: it has been filled or cancelled.");
   const proof = await feedProofOf(ctx, pool.market);
   if (typeof proof !== "object") throw new Error("This market's price source could not be read. Try again in a moment.");
-  const [{ value: infos, context }, old] = await Promise.all([ctx.conn.getMultipleAccountsInfoAndContext([seat.portfolio, pool.lpPortfolio, proof.feed], "confirmed"), proof.crank ? oldPrice(ctx, pool.market) : null]);
+  const [{ value: infos, context }, old] = await Promise.all([ctx.conn.getMultipleAccountsInfoAndContext([seat.portfolio, pool.lpPortfolio, proof.feed, pool.market], "confirmed"), proof.crank ? oldPrice(ctx, pool.market) : null]);
   // a token's feed: only a price that is younger than the ask by PUSH_DELAY slots, and not itself PUSH_AGE old, fills it. Without one the wallet is not asked to sign what would be refused
   const feed = proof.crank && infos[2]?.data.length === companions.pushFeed.FEED_SIZE ? companions.pushFeed.parseFeed(Buffer.from(infos[2].data)) : null, { PUSH_DELAY, PUSH_AGE } = companions.poolOrders;
   // while the pool's close is young, a price for that is enough: what the owner asked for later goes with the next one
   const asked = seat.forced && BigInt(context.slot) <= seat.askSlot + O.PUSH_LIFE ? seat.askSlot : seat.ownSlot;
   if (feed && (feed.publishSlot < asked + PUSH_DELAY || feed.publishSlot + PUSH_AGE < BigInt(context.slot))) throw new Error(NO_NEW_PRICE);
+  // at a price that is young, an account that owes more than it has is refused (107), and that is not the pool's lack of money: it is closed by the keepers, who need nothing from its owner
+  const own = !old && infos[0] && infos[3] ? simulateRefresh(parsePortfolio(Buffer.from(infos[0].data)), new Map([[pool.market.toBase58(), parseMarket(Buffer.from(infos[3].data))]]), BigInt(context.slot)) : null;
+  if (own && !own.ok && own.code === 107) throw new Error(OWES_MORE);
   const fresh = [seat.portfolio, pool.lpPortfolio].filter((_, i) => infos[i] && marketsOf(parsePortfolio(Buffer.from(infos[i]!.data))).length > 0), first = await losersFirst(ctx, pool, seat.portfolio).catch(() => null); // help only: without it the program decides
   return { label: "finish the close", signers: [], instructions: [...(proof.crank && old ? [proof.crank] : []), ...(first ? [...first, ...fresh.reverse()] : fresh).map((k) => O.fresh(pool, k)), O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
 }

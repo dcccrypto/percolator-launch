@@ -23,7 +23,7 @@ import { planAskClose, planDropClose, planEnter, planLeave, planOf, planRemoveKe
 import { closeFrom, laneFor, middle, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
 import { chainMayClose, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
-import { NO_ROOM, STAYS, AGAIN, ASKED, CLOSE_GONE, SENT_FILLED, SPOILT, awayText, closeSaid, filledText, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
+import { NO_ROOM, TOO_FAR, STAYS, AGAIN, ASKED, CLOSE_GONE, SENT_FILLED, SPOILT, awayText, closeSaid, filledText, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { tokensPer } from "@/lib/engine/per-token";
 import { UNLISTED_BLOCK_LINE } from "@/lib/engine/addons/views/user-price";
 import { costBlock } from "@/lib/engine/addons/launcher/token-costs";
@@ -240,7 +240,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     removeKey: (k) => act("remove", async (p) => { const wish = !!view && ownWish(view.seat), { signature } = await sendTx(p, "Waiting for your wallet…", () => planRemoveKey({ ...base(), key: k })); if (key?.publicKey.equals(k)) { await keysOf().drop(at58!); if (here()) setKey(null); } const now = wish ? await seatAfter(ctx!, base().pool, me!, signature).catch(() => null) : null; return { tone: "good", text: `Removed. That device can no longer trade.${now && now.held !== 0n && !now.asked ? ` ${CLOSE_GONE}` : ""}` }; }),
     // it closes all of it, so only of the position that was on the screen: read again for every plan, a repeated one too
     askClose: () => act("ask", async (p) => { await send(p, "Waiting for your wallet…", async () => { p.holds(heldOf(await freshSeat())); return planAskClose(base()); }); return { tone: "good", text: ASKED }; }, undefined, true),
-    settleClose: () => act("settle", async (p) => { const { signature } = await sendTx(p, "Waiting for your wallet…", () => planSettleClose(base())).catch((e: unknown) => { throw whyNotFilled(e) === NO_ROOM ? new Error(NO_ROOM, { cause: e }) : e; }); const x = closeSaid(p.held, await seatAfter(ctx!, base().pool, me!, signature).catch(() => null)); return { tone: x.bad ? "bad" : "good", text: x.text }; }),
+    settleClose: () => act("settle", async (p) => { const { signature } = await sendTx(p, "Waiting for your wallet…", () => planSettleClose(base())).catch((e: unknown) => { const t = whyNotFilled(e, !!view?.seat.near); throw t === NO_ROOM || t === TOO_FAR ? new Error(t, { cause: e }) : e; }); const x = closeSaid(p.held, await seatAfter(ctx!, base().pool, me!, signature).catch(() => null)); return { tone: x.bad ? "bad" : "good", text: x.text }; }),
     dropClose: () => act("drop", async (p) => { await send(p, "One moment, then your wallet asks…", () => planDropClose(base())); return { tone: "good", text: "The close is cancelled. Your position is unchanged." }; }),
     clear: () => act("clear", async (p) => { await send(p, "Waiting for your wallet…", () => planOf.clear(base())); return { tone: "good", text: "Cleared away. Now withdraw." }; }),
     end: () => act("end", async (p) => { await send(p, "Waiting for your wallet…", () => planOf.end(base())); return { tone: "good", text: "The market has ended and your position is out. Now withdraw." }; }),

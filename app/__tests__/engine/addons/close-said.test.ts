@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** What is said after "finish the close" and after a withdrawal: a part is not "closed", and a pool without money is not the trader's margin. */
 import { expect, it } from "vitest";
-import { NOT_FILLED, NOT_SEEN, NO_ROOM, PART_CLOSED, PART_ONLY, STILL_ASKED, closeSaid, codeText, leftText, whyNotFilled } from "@/lib/engine/addons/seat/words";
+import { NOT_FILLED, NOT_SEEN, NO_ROOM, TOO_FAR, PART_CLOSED, PART_ONLY, STILL_ASKED, closeSaid, codeText, leftText, whyNotFilled } from "@/lib/engine/addons/seat/words";
 
 it("a close: all of it, a part, nothing; long and short alike", () => {
   for (const s of [1n, -1n]) {
@@ -15,6 +15,7 @@ it("a close: all of it, a part, nothing; long and short alike", () => {
 it("a refused close: Core's margin codes are the pool's there, every other code keeps its words", () => {
   for (const c of [107, 108]) expect(whyNotFilled(new Error(`finish the close: core.margin (${c})`))).toBe(NO_ROOM);
   expect(whyNotFilled(new Error("finish the close: risk.notYet (1052)"))).toBe(codeText(1052));
+  expect(whyNotFilled(new Error("finish the close: risk.notYet (1052)"), true)).toBe(TOO_FAR); expect(whyNotFilled(new Error("finish the close: core.margin (107)"), true)).toBe(NO_ROOM);
 });
 it("a withdrawal: what went out, and whether to press again", () => {
   expect(leftText({ amount: 5n })).toBe("Withdrawn to your wallet."); expect(leftText({ claims: true })).toMatch(/Withdraw once more/); expect(leftText({ more: true, amount: 0n })).toMatch(/^The market still owes you a gain/); expect(leftText({ more: true, amount: 5n })).toMatch(/^Withdrawn to your wallet\. .*Withdraw once more\.$/);

@@ -54,8 +54,11 @@ const poolAlive = (s: Asked, slot: bigint | null | undefined): boolean => s.aske
 export const askOver = (s: Asked, slot: bigint | null | undefined, pyth = false): boolean => s.asked && !!slot && !poolAlive(s, slot) && (!ownWish(s) || slot > s.ownSlot + (pyth ? PYTH_LIFE_SLOTS : PUSH_LIFE));
 /** a close by the pool ends only what the pool holds of the other side: its owner may ask for all of it beside that, one wish at a time. Else somebody on the other side could keep them in */
 export const mayAll = (s: Asked, slot?: bigint | null): boolean => poolAlive(s, slot) && !ownWish(s) && !oldForced(s);
-/** the program pays out while only the pool closes the seat, or it does so beside the owner's wish; while the owner's own wish stands alone it pays nothing (1042) */
-export const paysOut = (s: Asked): boolean => !s.asked || (s.forced && !oldForced(s));
+/**
+ * The program pays out while only the pool closes the seat, or it does so beside the owner's wish; while the owner's own wish stands alone it pays nothing (1042). It does stand alone when
+ * the pool's time is over and the wish came later and still has some: every step of the program looks at that first (c34).
+ */
+export const paysOut = (s: Asked, slot?: bigint | null): boolean => !s.asked || (s.forced && !oldForced(s) && (!ownWish(s) || poolAlive(s, slot) || slot! > s.ownSlot + PUSH_LIFE));
 
 /** `endIn`: slots until "end" is offered on a market whose price is gone; left out while the price is young, and once it is offered */
 export interface Ways { steps: Step[]; wait: Wait; endIn?: bigint }
@@ -66,8 +69,8 @@ export function waysOut(x: Stand): Ways {
 function ways(x: Stand): Omit<Ways, "endIn"> {
   const { seat, slot } = x, own = ownWish(seat), age = seat.asked ? (slot === null ? -1n : slot - (own ? seat.ownSlot : seat.askSlot)) : null, droppable = age !== null && age > (own ? DROP_SLOTS : PUSH_LIFE);
   // an ask that has nothing to close is taken back in the same transaction as the money
-  if (!x.position) return age !== null && !droppable && !paysOut(seat) ? { steps: [], wait: "ask" } : { steps: ["take"], wait: x.owed ? "gain" : null };
-  const part: Step[] = paysOut(seat) ? ["part"] : [];
+  if (!x.position) return age !== null && !droppable && !paysOut(seat, slot) ? { steps: [], wait: "ask" } : { steps: ["take"], wait: x.owed ? "gain" : null };
+  const part: Step[] = paysOut(seat, slot) ? ["part"] : [];
   if (x.status !== STATUS.ACTIVE || nothingLeft(x.position)) return { steps: ["clear", ...part], wait: null };
   // asked once in vain: only then is the price known to be dead and not just late
   if (age === null) return { steps: ["close", ...part], wait: null };
@@ -89,9 +92,11 @@ export function standOf(a: Known, known = true): Stand {
 }
 /** Is the market on one of Pyth's prices? The programs hold a market on a token's own feed to one step size of its own, and nothing else has it. Without the market's state: the deployment's own ones are */
 export const pythPriced = (m: Pick<Market, "maxMoveBps"> | null | undefined, it?: { official?: unknown }): boolean => (m?.maxMoveBps !== undefined ? !companions.riskController.isUserMarket(m) : !!it?.official);
+/** the newest slot that a market's own page knows. `slot`: the price servers' */
+export const slotHere = (v: Pick<SeatView, "slot" | "account">, slot: bigint | null): bigint | null => [v.slot, slot, v.account.healthState?.slot].reduce<bigint | null>((a, b) => (b && (a === null || b > a) ? b : a), null);
 /** the seat on a market's own page. `slot`: the price servers' */
 export function waysHere(v: Pick<SeatView, "seat" | "account" | "slot" | "core">, it: { address?: PublicKey; coreState?: Market; official?: unknown }, slot: bigint | null): ReturnType<typeof waysOut> {
-  const h = v.account.healthState, market = v.core?.market ?? it.coreState, at = [v.slot, slot, h?.slot].reduce<bigint | null>((a, b) => (b && (a === null || b > a) ? b : a), null);
+  const h = v.account.healthState, market = v.core?.market ?? it.coreState, at = slotHere(v, slot);
   const markets = market && v.core?.key ? new Map([[v.core.key.toBase58(), market]]) : h?.markets ?? new Map<string, Market>();
   return waysOut(standOf({ seat: v.seat, portfolio: v.core?.portfolio ?? h?.portfolio, market, markets, slot: at, pyth: pythPriced(market, it), listed: true, position: v.account.positions[0] }, false));
 }
