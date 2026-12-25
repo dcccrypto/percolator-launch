@@ -24,11 +24,16 @@ test(`money in an earlier market, ${process.env.LONGTAIL_PART}`, async ({ page, 
   }
   await page.goto("/markets"); await connect(page); await expect(id(page, "earlier-money")).toBeVisible({ timeout: 60_000 }); console.log(`OK   the markets page says: ${await id(page, "earlier-money").innerText()}`); await page.screenshot({ path: path.join(OUT, `${w}-1-markets.png`) });
   await id(page, "earlier-money").getByRole("link").click(); await expect(id(page, "closed-seat-position")).toBeVisible({ timeout: 30_000 }); console.log(`OK   the portfolio names it: ${(await id(page, "closed-seat").innerText()).replace(/\s+/g, " ")}`); await page.screenshot({ path: path.join(OUT, `${w}-2-portfolio.png`) });
-  await expect(page.getByTestId("lean-account")).toHaveCount(0); const t = Date.now(); await id(page, "closed-seat-close").click();
-  await expect(id(page, "closed-seat-closing").or(id(page, "closed-seat-finish")).first()).toBeVisible({ timeout: 20_000 }); await page.screenshot({ path: path.join(OUT, `${w}-3-closing.png`) });
-  // the keeper closes it; where none looks after the earlier markets the wallet does
-  const take = id(page, "closed-seat-take"), finish = id(page, "closed-seat-finish"); await expect(finish.or(page.getByText("Withdraw all")).first()).toBeVisible({ timeout: 60_000 });
-  if (await finish.isVisible()) { await finish.click(); console.log("OK   nobody closed it within 25 s: the wallet finishes it"); }
+  await expect(page.getByTestId("lean-account")).toHaveCount(0); const t = Date.now(); let asks = 0;
+  // the pool's seat keeper closes it; where none looks after the earlier markets the wallet does. "Not yet" (no price agreed since the ask) is pressed again; an ask that ran out is asked again
+  const take = id(page, "closed-seat-take"), finish = id(page, "closed-seat-finish"), ask = id(page, "closed-seat-close"); let own = 0;
+  while (await take.innerText() !== "Withdraw all") {
+    expect(Date.now() - t, "closed within four minutes").toBeLessThan(240_000);
+    if (await finish.isVisible() && await finish.isEnabled()) { await finish.click().catch(() => {}); own++; const said = id(page, "closed-seats-said"); await said.waitFor({ timeout: 20_000 }).catch(() => {}); if (await said.isVisible()) { const x = await said.innerText(); console.log(`OK   finish pressed after ${Math.round((Date.now() - t) / 1000)} s: ${x}`); expect(x).not.toMatch(/\d{4}|risk\./); } }
+    else if (await ask.isVisible() && await ask.isEnabled()) { await ask.click().catch(() => {}); if (!asks++) { await expect(id(page, "closed-seat-closing")).toBeVisible({ timeout: 20_000 }); await page.screenshot({ path: path.join(OUT, `${w}-3-closing.png`) }); } }
+    await page.waitForTimeout(3_000);
+  }
+  console.log(`OK   asked ${asks} time(s), finished by ${own ? `the wallet, pressed ${own} time(s)` : "the keeper"}`);
   await expect(take).toHaveText("Withdraw all", { timeout: 60_000 }); console.log(`OK   closed after ${Math.round((Date.now() - t) / 1000)} s`); await take.click();
   await expect(id(page, "closed-seats-said")).toContainText("Withdrawn", { timeout: 30_000 }); await expect(page.getByTestId("closed-seat")).toHaveCount(0, { timeout: 30_000 }); await page.screenshot({ path: path.join(OUT, `${w}-4-out.png`) });
   await page.goto("/wallet"); await expect(id(page, "lean-wallet-usdc")).not.toContainText("…", { timeout: 30_000 }); console.log(`OK   everything is out: ${(await id(page, "lean-wallet-balances").innerText()).replace(/\s+/g, " ").slice(0, 160)}`); await page.screenshot({ path: path.join(OUT, `${w}-5-wallet.png`) });

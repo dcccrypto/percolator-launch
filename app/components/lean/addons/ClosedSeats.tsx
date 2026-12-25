@@ -16,19 +16,22 @@ import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { EnginePlan, EnginePosition } from "@/lib/engine/types";
-import { planAskClose, planLeave, planSettleClose } from "@/lib/engine/addons/seat/plans";
-import { ASKED } from "@/lib/engine/addons/seat/words";
+import { askOver, inDexOf, planAskClose, planLeave, planSettleClose } from "@/lib/engine/addons/seat/plans";
+import { ASKED, codeText } from "@/lib/engine/addons/seat/words";
 import Link from "next/link";
 import { Notice, Panel, mono, shortKey, usd } from "@/components/lean/app/ui";
 
-type Left = companions.poolOrders.FoundSeat & { worth: bigint; free: boolean; position?: Pick<EnginePosition, "side" | "notional"> };
-/** ms after the close was asked: the keeper fills it at the next price, usually within 20 s; then the wallet may do it too; after a minute it has run out and is asked again */
-const SELF_MS = 25_000, OVER_MS = 75_000, LOOK_MS = 3_000;
+type Left = companions.poolOrders.FoundSeat & { worth: bigint; free: boolean; /** its asked close ran out: it has to be asked again */ over: boolean; position?: Pick<EnginePosition, "side" | "notional"> };
+/** ms after the close was asked: the keeper fills it at the next price, usually within 20 s; then the wallet may do it too, until the ask runs out (`over`, about a minute) */
+const SELF_MS = 25_000, LOOK_MS = 3_000;
+/** a refusal of the pool's own program in plain words: "finish the close: risk.notYet (1052)" means only that no price was agreed after the close was asked */
+const whyNot = (e: unknown): string => { const code = /\((10[45]\d)\)/.exec(e instanceof Error ? e.message : String(e)); return code ? codeText(Number(code[1])) : friendlyRpcError(e); };
 /** the seats of pools that no market on the page trades with. One whose money cannot be read is left out and counted */
 export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: ReadonlySet<string>): Promise<{ left: Left[]; unread: number }> {
   let unread = 0;
   const found = (await companions.poolOrders.findSeats(ctx.conn, ctx.dep.risk!.program, wallet, () => { unread++; })).filter((s) => !shown.has(s.rcfg.toBase58()));
-  const left = await Promise.all(found.map(async (s) => { try { const a = await ctx.lean.getAccount(s.portfolio); return a && a.owner.equals(s.address) ? [{ ...s, worth: a.equity, free: a.positions.length === 0, position: a.positions[0] }] : []; } catch { unread++; return []; } }));
+  const slot = found.some((s) => s.asked) ? BigInt(await ctx.conn.getSlot("confirmed")) : null;
+  const left = await Promise.all(found.map(async (s) => { try { const a = await inDexOf(ctx, s.pool.dex).lean.getAccount(s.portfolio); return a && a.owner.equals(s.address) ? [{ ...s, worth: a.equity, free: a.positions.length === 0, over: askOver(s, slot), position: a.positions[0] }] : []; } catch { unread++; return []; } }));
   return { left: left.flat(), unread };
 }
 
@@ -58,7 +61,7 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
   const act = async (s: Left, plan: () => Promise<EnginePlan>, text: string) => {
     if (pressed.current) return; pressed.current = true; setBusy(s.address.toBase58()); setSaid(null);
     try { await runPlan({ ctx, ...bind().deps(w, wallet) }, "Waiting for your wallet…", plan); setSaid({ bad: false, text }); }
-    catch (e) { setSaid({ bad: true, text: friendlyRpcError(e) }); }
+    catch (e) { setSaid({ bad: true, text: whyNot(e) }); }
     finally { pressed.current = false; setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); setTimeout(() => { invalidateReads(); void r.mutate(); }, 1_500); } // the app's RPC repeats an answer for a second
   };
   const row = (s: Left) => {
@@ -70,7 +73,7 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
         <span className="text-[var(--text-secondary)]">Market <span style={mono}>{shortKey(s.pool.market)}</span>{s.position ? <span data-testid="closed-seat-position" className="ml-2">{s.position.side} {usd(s.position.notional)}</span> : null}</span>
         <span data-testid="closed-seat-worth" className="tabular-nums" style={mono}>{usd(s.worth)}</span>
         <span className="flex gap-2">
-          {s.free ? null : since === null || since > OVER_MS ? button("closed-seat-close", "Close position", ask, { variant: "primary" })
+          {s.free ? null : since === null || s.over ? button("closed-seat-close", "Close position", ask, { variant: "primary" })
             : since > SELF_MS ? button("closed-seat-finish", "Finish the close", () => void act(s, () => planSettleClose(base), "Your position is closed. Now withdraw."), { variant: "primary" })
               : button("closed-seat-closing", "Closing…", () => {}, { disabled: true })}
           {button("closed-seat-take", s.free ? "Withdraw all" : "Withdraw free", () => void act(s, () => planLeave(base), "Withdrawn to your wallet."), s.free ? { variant: "primary" } : {})}
