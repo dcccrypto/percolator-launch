@@ -24,7 +24,7 @@ vi.mock("@/lib/engine/addons/views/read", async (o) => ({ ...(await o<object>())
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (o) => ({ ...(await o<object>()), withdrawPress: async () => ({ kind: "refused", code: null, text: "Choose an amount above zero." }) }));
 vi.mock("@/lib/engine/addons/views/rc", async (o) => {
   const real = await o<typeof import("@/lib/engine/addons/views/rc")>();
-  return { ...real, closeRcPositionFlow: async (_: unknown, a: { endMarket?: boolean }) => { h.calls.push(a.endMarket); if (!a.endMarket) throw new real.EndsMarketError(); return { signature: "s" }; } };
+  return { ...real, closeRcPositionFlow: async (d: { onStatus?: (t: string) => void }, a: { endMarket?: boolean }) => { h.calls.push(a.endMarket); d.onStatus?.("Updating the price…"); if (!a.endMarket) throw new real.EndsMarketError(); return { signature: "s" }; } };
 });
 vi.mock("@/components/lean/app/LeanAppProvider", async (o) => ({ ...(await o<object>()), useLeanMarkets: () => useContext(h.Ctx as React.Context<never>), useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
   useLeanAccount: () => ({ wallet: h.me, account: { address: h.me, equity: 100n * U, capital: 100n * U, lockedMargin: 0n, positions: [] }, tokenBalance: 0n, vault: null, actions: { busy: h.acctBusy, status: null, error: null }, refresh: async () => {}, quoteDecimals: 6 }), useLeanAppFaucet: () => ({ enabled: false }) }));
