@@ -90,6 +90,13 @@ describe("the line to the price servers", () => {
     await vi.advanceTimersByTimeAsync(AWAY_MS + 1); expect(w.lane.state(cfg).away).toBe(true);
     w.up(1); expect(w.lane.state(cfg).away).toBe(false);
   });
+  it("a pool two servers do not know (yet): away and unknown until they do; one that does not, or a word about another pool, changes nothing", async () => {
+    const w = world(), no = { t: "no", id: "", code: "pool" }, state = () => { const { away, unknown } = w.lane.state(cfg); return [away, !!unknown]; }; w.lane.open(desk); w.up(0, 1, 2); expect(state()).toEqual([false, false]);
+    w.last(0).say(no); expect(state()).toEqual([false, false]); w.last(1).say(no); expect(state()).toEqual([true, true]);
+    w.last(0).say(ready("100")); expect(state()).toEqual([false, false]); // the first of the two has picked it up
+    w.last(1).say(ready("100")); w.last(0).say(no); w.last(1).say(no); expect(state()).toEqual([false, false]); // a second pool of the page: this one has just answered
+    const v = world(); v.lane.open(desk); v.up(0, 1, 2); v.last(0).say(no); v.last(1).say(no); await vi.advanceTimersByTimeAsync(7_000); expect(v.lane.state(cfg).unknown).toBeUndefined(); // an old answer does not count
+  });
   it("closes the sockets when nobody looks any more", () => {
     const w = world(), a = w.lane.open(desk), b = w.lane.open(desk); w.up(0, 1, 2); a(); a(); expect(w.lane.state(cfg).alive).toBe(3); b(); expect(w.lane.state(cfg).alive).toBe(0);
   });

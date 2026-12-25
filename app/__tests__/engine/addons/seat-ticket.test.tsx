@@ -70,6 +70,12 @@ describe("said before the press, for openings only", () => {
     expect(stops(desk())).toBeNull(); const off = (P * 10_145n) / 10_000n; expect(stops(desk({ lane: lane({ prices: [off, off, off] }) }))).toBe(APART); expect(stops(desk({ lane: lane({ capUsd: 0n }) }))).toBe(NO_CAP);
     expect(stops(desk({ lane: lane({ minUsd: 60n * U }) }))).toMatch(/smallest order/); expect(stops(desk({ view: { ...seat(), account: { ...seat().account, equity: 10n * U, capital: 10n * U } } }))).toMatch(/most you can open/);
   });
+  it("nothing can be filled: the ticket says why, also to somebody without a position", () => {
+    const off = { alive: 3, away: true, prices: [], capUsd: null, minUsd: null };
+    expect(stops(desk({ lane: lane({ ...off, unknown: true }) }))).toMatch(/still picking up this market\. .*starts by itself\.$/); expect(stops(desk({ lane: lane(off) }))).toMatch(/nothing can be opened right now/);
+    const view = seat({ side: "long", size: 10n * U }); render(<SeatClose it={item()} d={desk({ view, lane: lane({ ...off, unknown: true }) })} />);
+    expect(screen.getByTestId("seat-away").textContent).toMatch(/still picking up.*You can close with your wallet/); expect(screen.getByTestId("seat-ask-close")).toBeTruthy();
+  });
   it("an order that makes the position smaller goes out in both of the first two cases, marked so that it can only reduce", () => {
     const off = (P * 10_145n) / 10_000n;
     for (const l of [lane({ prices: [off, off, off] }), lane({ capUsd: 0n })]) { show(desk({ view: seat({ side: "long", size: 100n * U }), lane: l }), item(), false); type("seat-size-input", "10"); expect(screen.queryByTestId("seat-stop")).toBeNull(); fireEvent.click(btn("seat-submit")); expect(sent.at(-1)!.w).toMatchObject({ buys: false, reduceOnly: true }); cleanup(); __forgetTypedForTest(); }

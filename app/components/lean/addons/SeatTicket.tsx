@@ -19,7 +19,7 @@ import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { CLOSE_ASK_BPS, basePrice, closeGapBps, pricesKnown, tooFarApart } from "@/lib/engine/addons/seat/servers";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { askOver, loses } from "@/lib/engine/addons/seat/plans";
-import { APART, NO_CAP, CONSENT, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
+import { APART, NO_CAP, CONSENT, awayText } from "@/lib/engine/addons/seat/words";
 import { formatMarkPrice } from "@/lib/format";
 import { useLeanAccount, useLeanAppFaucet } from "@/components/lean/app/LeanAppProvider";
 import { Notice, explorerTx, inputCls, mono, qty, shortKey, usd } from "@/components/lean/app/ui";
@@ -68,10 +68,12 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const ended = marketGroup(it) === "ended" ? "This market has ended: you cannot open here." : null;
   // both are answers the program or the servers would give anyway: said before the press, for openings only
   const waits = !opens ? null : d.lane.capUsd === 0n ? NO_CAP : it.limits && tooFarApart(d.lane.prices, it.markPrice, it.limits.spreadBps) ? APART : null;
-  const stop = ended ?? gate.block ?? waits ?? cap ?? small ?? tooBig;
+  // with a position the line beside Close says it
+  const away = d.lane.away, down = away && held === 0n ? awayText(d.lane.unknown, false) : null;
+  const stop = ended ?? down ?? gate.block ?? waits ?? cap ?? small ?? tooBig;
   // an order that only makes the position smaller goes with a wider limit: getting out matters more than the last tenth
   const worst = gate.quote?.limitPx ?? exitWorst(base, buys);
-  const busy = d.busy !== null || a.actions.busy !== null, asked = !!view?.seat.asked, away = d.lane.away;
+  const busy = d.busy !== null || a.actions.busy !== null, asked = !!view?.seat.asked;
   const canSend = connected && view !== undefined && !(view && !d.knows) && !busy && !box.resting && !(noSeat && cashBox.resting) && !stop && !away && !asked && !!q && q > 0n && (noSeat ? !!paying && paying > 0n && !short : equity > 0n || !opens);
   const send = () => { if (canSend && q) void d.trade({ buys, qty: q, worst, reduceOnly: !opens }, d.mayTrade ? undefined : noSeat ? { amount: paying ?? 0n, done: cashBox.sending(formatUnits(start, 6, 2)) } : { amount: 0n }, box.sending()); };
   const setQty = (v: bigint) => box.type(inUsd ? formatUnits((v * base) / 1_000_000n, 6, 2) : formatUnits(v, 6, 6));
@@ -209,7 +211,7 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
   return (
     <div className="mt-2">
       {winners && <div className="mb-2"><Notice tone="warn" testid="seat-winners">The liquidity of this market lost a lot in a short time. While that is so, a position in profit may be closed at the next price, without the spread. The profit is yours.</Notice></div>}
-      {d.lane.away && <div className="mb-2"><Notice tone="warn" testid="seat-away">{SERVERS_AWAY}</Notice></div>}
+      {d.lane.away && <div className="mb-2"><Notice tone="warn" testid="seat-away">{awayText(d.lane.unknown, true)}</Notice></div>}
       {d.far && gap >= 100n && !d.lane.away && <FarClose share={d.far.share} base={base} mark={it.markPrice} worth={worth(d.far.share)} buys={buys} d={d} />}
       <div className="flex gap-1">
         {!d.lane.away && ([25, 50] as const).map((s) => <Button key={s} variant="secondary" data-testid={`seat-close-${s}`} aria-label={`Close ${s}% of the position`} disabled={off} onClick={() => void d.close(it.markPrice, s)}>{s}%</Button>)}

@@ -21,7 +21,7 @@ import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planS
 import { closeFrom, laneFor, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
 import { closeShare, exitWorst, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
-import { SERVERS_AWAY, filledText } from "@/lib/engine/addons/seat/words";
+import { awayText, filledText } from "@/lib/engine/addons/seat/words";
 
 let store: KeyStore | null = null;
 const keysOf = () => (store ??= browserKeys());
@@ -154,7 +154,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     view, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: state, mayTrade, knows: key !== undefined, myKey: key?.publicKey ?? null, busy, status,
     enter: (amount, allow, done) => act("deposit", async () => { await pay(amount, allow); return { tone: "good", text: amount > 0n ? "Your money is in." : "This browser may trade now." }; }, done),
     trade: (w, first, done) => { let told = false; const cash: Settle = (o) => { if (!told) { told = true; first?.done?.(o); } }; const clock = new OrderClock(); return act(w.reduceOnly ? "close" : w.buys ? "buy" : "sell", async () => {
-      if (!lane || lane.state(cfg!).away) return { tone: "bad", text: SERVERS_AWAY };
+      if (!lane || lane.state(cfg!).away) return { tone: "bad", text: awayText(lane?.state(cfg!).unknown, !!view?.account.positions.length) };
       // the money and the order have their own answers: a deposit that landed stays in when the order after it is refused
       if (!first) return quickFill(() => w, clock, done);
       const v = await pay(first.amount, true).then((x) => { cash("landed"); return x; }, (e) => { cash(outcomeOf(e)); throw e; });
@@ -166,7 +166,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       if (from === null) { setStatus(null); setFar({ share }); return false; }
       setFar(null); const clock = new OrderClock();
       return act("close", async () => {
-      if (!lane || lane.state(cfg!).away) return { tone: "bad", text: SERVERS_AWAY };
+      if (!lane || lane.state(cfg!).away) return { tone: "bad", text: awayText(lane?.state(cfg!).unknown, !!view?.account.positions.length) };
       const wish = (v: SeatView) => { const p = v.account.positions[0]; return p ? closeShare(p, share, exitWorst(from, p.side === "short")) : null; };
       if (mayTrade) return quickFill(wish, clock);
       const w = wish(await freshSeat()); if (!w) return { tone: "bad", text: "You have no position here." };
@@ -181,4 +181,4 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   };
 }
 const afterPaint = (f: () => void) => { if (typeof requestAnimationFrame === "undefined") f(); else requestAnimationFrame(() => setTimeout(f, 0)); };
-const same = (a: LaneState, b: LaneState) => a.alive === b.alive && a.away === b.away && a.capUsd === b.capUsd && a.minUsd === b.minUsd && a.prices.join() === b.prices.join() && a.slot === b.slot;
+const same = (a: LaneState, b: LaneState) => a.alive === b.alive && a.away === b.away && !a.unknown === !b.unknown && a.capUsd === b.capUsd && a.minUsd === b.minUsd && a.prices.join() === b.prices.join() && a.slot === b.slot;

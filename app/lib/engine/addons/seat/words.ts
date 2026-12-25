@@ -26,7 +26,8 @@ const BY_CODE: Record<number, string> = {
 export const REFUSED = "The price servers did not take this order. Nothing happened.";
 /** a server's "no" */
 const BY_WORD: Record<string, string> = {
-  form: WRONG, pool: WRONG, seat: WRONG,
+  form: WRONG, seat: WRONG,
+  pool: "The price servers do not know this market yet. After a launch that takes a moment. Nothing happened, try again.",
   old: "The price servers have just started. Press again.",
   over: BY_CODE[1046], long: WRONG, number: BY_CODE[1045], key: BY_CODE[1044], asked: BY_CODE[1042],
   far: BY_CODE[1050], worst: BY_CODE[1049],
@@ -45,6 +46,9 @@ export const CONSENT = "Allow this browser to trade for you? It can open and clo
 export const APART = "The token's last trade and its pool are too far apart right now. Openings wait until they meet again. You can still close.";
 export const NO_CAP = "The limit of this market is still being measured from the token's pools. Openings start in a moment. You can still close.";
 export const SERVERS_AWAY = "Fast trading is down. You can close with your wallet.";
+/** nothing can be filled now: why, and what is left to do */
+export const awayText = (unknown: boolean | undefined, holds: boolean): string =>
+  unknown ? `The price servers are still picking up this market. After a launch that takes a moment, and trading starts by itself.${holds ? " You can close with your wallet." : ""}` : holds ? SERVERS_AWAY : "Fast trading is down, so nothing can be opened right now.";
 export const UNSURE = "The answer got lost. Look at your position before you press again.";
 export const LATE = "Nothing happened: no price server filled the order in time. Try again.";
 

@@ -13,9 +13,11 @@ export interface Desk { pool: PublicKey; seat: PublicKey; portfolio: PublicKey |
 export interface Fill { sig: string; slot: bigint; px: bigint; qty: bigint; exit: boolean }
 export type Outcome = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "late"; /** what two servers said while it could still fill */ why?: string } | { kind: "away" };
 /** what the servers say now about one pool; null = fewer than two of them have said it */
-export interface LaneState { alive: number; away: boolean; slot: bigint | null; prices: bigint[]; capUsd: bigint | null; minUsd: bigint | null }
+export interface LaneState { alive: number; /** nothing can be filled now */ away: boolean; /** and that is because they do not know the pool (yet): a market made a moment ago */ unknown?: boolean; slot: bigint | null; prices: bigint[]; capUsd: bigint | null; minUsd: bigint | null }
 
 export const AWAY_MS = 3_000, HELLO_MS = 2_000, PRICE_LIVES_MS = 10_000, NEED = 2;
+/** a server that did not know a pool is asked again every HELLO_MS; its last answer counts this long */
+const UNKNOWN_MS = 3 * HELLO_MS;
 /** an order lives this many slots (about 6 s) */
 export const LIFE = 25n;
 /** an order without any answer is given up after this long when no server tells the slot either */
@@ -23,7 +25,7 @@ const SILENT_MS = 20_000;
 const isNumber = (w: string | undefined) => w === "number" || w === "1045";
 
 interface Said { slot: bigint | null; price: bigint; capUsd: bigint; minUsd: bigint; at: number }
-interface Line { url: string; ws: Socket | null; up: boolean; downAt: number; tries: number; slot: bigint | null; slotAt: number; pools: Map<string, Said> }
+interface Line { url: string; ws: Socket | null; up: boolean; downAt: number; tries: number; slot: bigint | null; slotAt: number; pools: Map<string, Said>; /** when it last answered a greeting with "I do not serve that pool" (it does not say which) */ unknownAt: number }
 /** `held`: two servers refuse it with this word, but it may still fill */
 type Hear = (s: "sent" | "filling" | "held", sig?: string, steps?: unknown) => void;
 type Running = { no: Map<number, string>; /** the servers that said "never": they have not signed it and will not */ never: Set<number>; last: bigint; stage?: Hear; end: (o: Outcome) => void };
@@ -44,7 +46,7 @@ export class Lane {
   private timer: ReturnType<typeof setInterval> | null = null;
   private closed = true;
   constructor(urls: readonly string[], private make: (url: string) => Socket = (u) => new WebSocket(u) as unknown as Socket, private now: () => number = () => Date.now()) {
-    this.lines = urls.map((url) => ({ url, ws: null, up: false, downAt: this.now(), tries: 0, slot: null, slotAt: 0, pools: new Map() }));
+    this.lines = urls.map((url) => ({ url, ws: null, up: false, downAt: this.now(), tries: 0, slot: null, slotAt: 0, pools: new Map(), unknownAt: -Infinity }));
   }
 
   /** looks after one seat until the returned function is called; the sockets are open as long as anybody looks */
@@ -85,6 +87,7 @@ export class Lane {
     const l = this.lines[from], slot = big(x.slot);
     if ((x.t === "slot" || x.t === "ready") && slot !== null) { l.slot = slot; l.slotAt = this.now(); this.expire(); }
     if (x.t === "ready" && typeof x.pool === "string") { const price = big(x.price) ?? 0n; l.pools.set(x.pool, { slot, price, capUsd: big(x.capUsd) ?? 0n, minUsd: big(x.minUsd) ?? 0n, at: this.now() }); }
+    if (x.t === "no" && x.id === "" && x.code === "pool") l.unknownAt = this.now();
     const r = typeof x.id === "string" ? this.running.get(x.id) : undefined;
     if (r) {
       if (x.t === "sent") r.stage?.("filling", typeof x.sig === "string" ? x.sig : undefined, x.steps);
@@ -105,11 +108,12 @@ export class Lane {
   slot(): bigint | null { const v = sorted(this.lines.flatMap((l) => (l.up && l.slot !== null && this.now() - l.slotAt < PRICE_LIVES_MS ? [l.slot] : []))); return v.length >= NEED ? v[v.length - NEED] : null; }
   state(pool: PublicKey): LaneState {
     const alive = this.lines.filter((l) => l.up).length, k = pool.toBase58();
-    const said = this.lines.flatMap((l) => { const s = l.up ? l.pools.get(k) : undefined; return s && this.now() - s.at < PRICE_LIVES_MS ? [s] : []; });
+    const saidBy = (l: Line) => { const s = l.up ? l.pools.get(k) : undefined; return s && this.now() - s.at < PRICE_LIVES_MS ? [s] : []; }, said = this.lines.flatMap(saidBy);
+    const unknown = this.lines.filter((l) => l.up && !saidBy(l).length && this.now() - l.unknownAt < UNKNOWN_MS).length >= NEED;
     const low = (f: (s: Said) => bigint) => (said.length >= NEED ? sorted(said.map(f))[0] : null), prices = sorted(said.map((s) => s.price).filter((p) => p > 0n));
     const down = this.lines.filter((l) => !l.up && this.now() - l.downAt >= AWAY_MS).length;
     // two of three gone for 3 s: with only one left nothing can be filled
-    return { alive, away: this.lines.length - down < NEED, slot: this.slot(), prices: prices.length >= NEED ? prices : [], capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };
+    return { alive, away: unknown || this.lines.length - down < NEED, ...(unknown ? { unknown } : {}), slot: this.slot(), prices: prices.length >= NEED ? prices : [], capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };
   }
 
   /** Signs and sends one order; ends when it filled, when all three servers say that they never signed it and never will, or when it can no longer land. */
