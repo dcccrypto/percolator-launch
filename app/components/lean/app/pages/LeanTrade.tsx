@@ -15,21 +15,16 @@ import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { opensPosition, tradeGate, equityForOpening } from "@/lib/engine/addons/views/quote";
 import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
-import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText, tokensPer, toUnits } from "@/lib/engine/per-token";
-import { limitsLines, maxOrderQty, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
+import { maxOrderQty } from "@/lib/engine/addons/views/limits";
 import { feedUnchecked, listIncomplete, listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { flagWords } from "@/lib/feeds/client";
 import { MintChip } from "../../addons/TokenPicker";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
-import { BufferAdd } from "../../addons/BufferPanel";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { SeatMoney, SeatTicket } from "../../addons/SeatTicket";
-import { closeLine } from "@/lib/engine/addons/seat/read";
 import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
-import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
-import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { indexerUrl } from "@/components/lean/HistoryPanel";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, usePositions, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
@@ -38,8 +33,9 @@ import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
 import { AfterOrderLines } from "../trade/AfterOrderLines";
 import { PositionStrip } from "../trade/PositionStrip";
+import { MarketInfo } from "../trade/MarketInfo";
 import { ChartEntry } from "@/components/trade/chart-entry";
-import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Stat, StatGrid, inputCls, mono, shortKey, usd } from "../ui";
+import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, inputCls, mono, shortKey, usd } from "../ui";
 import { useChoice, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 
 type Markets = ReturnType<typeof useOrderedMarkets>;
@@ -172,42 +168,6 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
       {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} tx={m.statusTx} error={m.actionError} testid="lean-trade-status" /></div>}
       <EndMarketAsk m={m} busy={busy} on={it.riskCfg} />
     </section>
-  );
-};
-
-const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
-  const w = useWalletCompat();
-  const acct = useLeanAccount(), ctx = useLeanApp().addons.ctx;
-  const busy = m.busy !== null || acct.actions.busy !== null;
-  const per = tokensPer(it);
-  return (
-    <div data-testid="lean-market-info" className="p-4">
-      {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} /></div>}
-      <StatGrid cols={4}>
-        <Stat label="Open interest L / S" value={it.limitsInput ? `${tokenQtyText(it.limitsInput.market.oiLong, per, 3)} / ${tokenQtyText(it.limitsInput.market.oiShort, per, 3)}` : "–"} />
-        <Stat label="Margin initial / maint." value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(it.bySeat ? closeLine(it.margins, !!it.limitsInput?.book) : it.margins.mmBps) / 100).toFixed(1)}%` : "–"} hint="What a position needs when it is opened, and what it needs to stay open" />
-        <Stat label="Room to buy" value={it.limits ? usd((it.limits.roomBuy * it.markPrice) / 1_000_000n, 0) : "–"} hint="How much more this market can take on the long side" />
-        <Stat label="Room to sell" value={it.limits ? usd((it.limits.roomSell * it.markPrice) / 1_000_000n, 0) : "–"} hint="How much more this market can take on the short side" />
-      </StatGrid>
-      <p data-testid="lean-funding-line" className="mt-4 text-[13px] text-[var(--text)]" title="Paid all the time between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</p>
-      <p className="mt-3 flex flex-wrap items-center gap-3 text-[12px] text-[var(--text-secondary)]">
-        <span style={mono}>{shortKey(it.address, 6)}</span>
-        {it.creator ? <span>created by <Link className="underline" href={`/trader/${it.creator.toBase58()}`}>{shortKey(it.creator)}</Link></span> : null}
-        <Link className="underline" href={`/analytics/${it.address.toBase58()}`}>Analytics</Link>
-      </p>
-      {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} /> : null}
-      <details className="mt-4 border-t border-[var(--border)]/40 pt-3 text-[12px] text-[var(--text-secondary)]">
-        <summary className="cursor-pointer select-none text-[var(--text)]">Rules and price source</summary>
-        {it.limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(it.limits, it.markPrice, per, it.asset ?? "units").map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{EXIT_WINDOW_TEXT}</p>}
-        {priceSourceLine(it) && <p data-testid="lean-price-source" className="mt-3">{priceSourceLine(it)}</p>}
-        {it.smoothed && <p data-testid="lean-smoothing" className="mt-1">{smoothingLine(it) ?? "Long-tail class: the mark follows a smoothed price (it moves at most a set step per update) so a short spike cannot liquidate you."}</p>}
-        {it.funding.kind === "relay" && <p className="mt-1">{fundingLandedLine(it.funding)}</p>}
-        <div className="mt-3 flex flex-wrap gap-2">
-          {it.relayCfg && <Button size="sm" variant="secondary" data-testid="lean-update-funding" disabled={!w.publicKey || busy} onClick={() => void m.updateFunding(it.relayCfg!)} title="Anyone may send the funding update; it normally runs on its own.">Update funding</Button>}
-          {it.riskCfg && <Button size="sm" variant="secondary" data-testid="lean-update-limits" disabled={!w.publicKey || busy} onClick={() => void m.updateLimits(it.riskCfg!)}>Refresh limits</Button>}
-        </div>
-      </details>
-    </div>
   );
 };
 

@@ -61,7 +61,7 @@ describe("why there is no more", () => {
   it("the market's own cap, the rising limit, the next step's liquidity, a crowded side, too little money", () => {
     expect(why(five)).toBe("5x is the most this market allows.");
     const rising = { ...five, cfg: { ...five.cfg, ceilX100: 300n } };
-    expect(why(rising)).toMatch(/^The limit is 3x now\. It rises 1x about every .+, up to 5x\.$/);
+    expect(why(rising)).toBe("The limit is 3x now. It rises 1x at a time, up to 5x.");
     const young = { ...five, cfg: { ...five.cfg, lLaunch: 200n, lev: [300n, 500n, 1_000n] }, lpEquity: 1_000n * U };
     expect(why(young)).toBe("The limit is 2x. 3x needs about $5,000 of liquidity in this market; it has $1,000.");
     const oi = 60n * U, crowded = { ...five, lpSigned: -oi, market: { ...five.market, oiLong: oi, oiShort: oi }, cfg: { ...five.cfg, rcLong: oi } };

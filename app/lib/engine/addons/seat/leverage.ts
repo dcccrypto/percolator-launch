@@ -86,14 +86,20 @@ export function whyNoMore(l: Lever, most: bigint): string {
   }
   if (most === 0n) return "This is too little money for any position here. Add more.";
   // the margin refuses it: the market's limit, or more because the side is crowded
-  const at = previewOrder(input, { buys: l.buys, qty: most > 0n ? most : 1n, equity: HUGE }), core = m.imBps > 0n ? (BPS * 100n) / m.imBps : v.maxLevX100;
-  const limit = v.maxLevX100 < core ? v.maxLevX100 : core;
+  const at = previewOrder(input, { buys: l.buys, qty: most, equity: HUGE });
   if (at.ok && at.imrBps > max(v.baseImrBps, m.imBps)) return "This side is crowded, so a larger position needs more of your money behind it.";
-  if (limit >= core && core < c.lTier) return `${xs(core)} is the most this market allows.`;
-  if (limit >= c.lTier) return `${xs(c.lTier)} is this market's maximum.`;
-  if (v.stress > 0) return `The limit is ${xs(limit)} for now, while the market recovers from losses.`;
-  if (v.maxLevX100 < v.targetX100) return `The limit is ${xs(limit)} now. It rises 1x about every ${slotsToText(c.epochSlots)}, up to ${xs(v.targetX100)}.`;
+  return marketLeverage(input).why;
+}
+
+/** the most leverage on this market right now (x100), whatever the money, and what would have to change for more */
+export function marketLeverage(input: LimitsInput): { x100: bigint; why: string } {
+  const v = limitsView(input), c = input.cfg, m = input.market;
+  const core = m.imBps > 0n ? (BPS * 100n) / m.imBps : v.maxLevX100, x100 = v.maxLevX100 < core ? v.maxLevX100 : core, say = (why: string) => ({ x100, why });
+  if (x100 >= core && core < c.lTier) return say(`${xs(core)} is the most this market allows.`);
+  if (x100 >= c.lTier) return say(`${xs(c.lTier)} is this market's maximum.`);
+  if (v.stress > 0) return say(`The limit is ${xs(x100)} for now, while the market recovers from losses.`);
+  if (v.maxLevX100 < v.targetX100) return say(`The limit is ${xs(x100)} now. It rises 1x at a time, up to ${xs(v.targetX100)}.`);
   const lt = liveTarget(input), nextLev = lt.tier < 3 ? c.lev[lt.tier] : undefined, lambda = c.lambdaBps < BPS ? c.lambdaBps : BPS;
-  if (nextLev !== undefined && nextLev > limit && lt.bookDepth < c.thr[lt.tier]! && lambda > 0n) return `The limit is ${xs(limit)}. ${xs(nextLev < core ? nextLev : core)} needs about ${dollars(cdiv(c.thr[lt.tier]! * BPS, lambda))} of liquidity in this market; it has ${dollars(input.lpEquity)}.`;
-  return `The limit is ${xs(limit)} right now. It depends on the market's liquidity and on how deep the token's own pools are.`;
+  if (nextLev !== undefined && nextLev > x100 && lt.bookDepth < c.thr[lt.tier]! && lambda > 0n) return say(`The limit is ${xs(x100)}. ${xs(nextLev < core ? nextLev : core)} needs about ${dollars(cdiv(c.thr[lt.tier]! * BPS, lambda))} of liquidity in this market; it has ${dollars(input.lpEquity)}.`);
+  return say(`The limit is ${xs(x100)} right now. It depends on the market's liquidity and on how deep the token's own pools are.`);
 }
