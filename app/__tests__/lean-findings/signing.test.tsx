@@ -33,6 +33,7 @@ const seatMocks = vi.hoisted(() => ({
   readSeatView: vi.fn(),
   readPool: vi.fn(),
   planEnter: vi.fn(),
+  planAskClose: vi.fn(async () => ({ label: "close with your wallet", instructions: [], signers: [] })),
   seatOrder: vi.fn(),
   sendTx: vi.fn(),
   keyGet: vi.fn(),
@@ -63,6 +64,7 @@ vi.mock("@/lib/engine/addons/seat/read", async (orig) => ({
 vi.mock("@/lib/engine/addons/seat/plans", async (orig) => ({
   ...(await orig<typeof import("@/lib/engine/addons/seat/plans")>()),
   planEnter: (...a: unknown[]) => seatMocks.planEnter(...a),
+  planAskClose: () => seatMocks.planAskClose(),
 }));
 vi.mock("@/lib/engine/addons/seat/flow", async (orig) => ({
   ...(await orig<typeof import("@/lib/engine/addons/seat/flow")>()),
