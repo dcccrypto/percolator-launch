@@ -26,7 +26,7 @@ test("the pool is pulled, the price crashes, the pushers go away: openings wait 
     pool(1, 1); await page.goto(`/trade/${E.LONGTAIL_MARKET}`); await expect(id(page, "seat-ticket")).toBeVisible({ timeout: 90_000 });
     await page.getByRole("button", { name: /connect/i }).last().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
     await id(page, "seat-faucet").click({ timeout: 60_000 }); await expect(id(page, "seat-money")).not.toHaveValue("0", { timeout: 60_000 });
-    await id(page, "seat-money").fill("300"); await id(page, "seat-size-input").fill("200"); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 60_000 }); await id(page, "seat-submit").click();
+    await id(page, "seat-money").fill("300"); await id(page, "seat-size-input").fill("100"); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 60_000 }); await id(page, "seat-submit").click();
     await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 60_000 }); await state("1-before");
     // somebody takes the liquidity out: the same price, a hundredth of the depth
     pool(0.01, 0.01); await stop(150_000); await state("2-liquidity-pulled"); await close("seat-close-25"); await state("3-closed-a-quarter");

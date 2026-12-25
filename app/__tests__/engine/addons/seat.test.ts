@@ -163,8 +163,12 @@ describe("one order from press to end", () => {
   const open = () => { const w = world(); w.lane.open(desk); w.up(0, 1, 2); return w; };
   const answer = async (w: ReturnType<typeof world>, ...x: [number, Record<string, unknown>][]) => { await settle(); for (const [i, m] of x) w.last(i).say({ id: idOf(), ...m }); };
 
+  /** the transaction that filled the order just sent, at price 9 for 5 contracts */
+  const logs = (by = program) => [`Program ${by.toBase58()} invoke [1]`, "Program log: 0xaa, 0x7, 0x9, 0x5, 0x0", `Program ${by.toBase58()} success`];
+  const landed = (w: ReturnType<typeof world>, has = (_: string) => true) => ({ getSignaturesForAddress: async () => [{ signature: "S", err: null }], getTransaction: async (s: string) => !has(s) ? null : ({ meta: { err: null, logMessages: logs() },
+    transaction: { message: { staticAccountKeys: [Ed25519Program.programId], compiledInstructions: [{ programIdIndex: 0, data: Buffer.concat([Buffer.alloc(112), Buffer.from(String((w.last(0).orders()[0] as { order?: string }).order), "base64")]), accountKeyIndexes: [] }] } } }) });
   it("filled: the servers say it and the chain has used the number", async () => {
-    const w = open(); let seq = 7n; const p = run(w, chain(() => seq, () => 101)); seq = 8n; await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }]); await expect(p).resolves.toMatchObject({ kind: "filled" });
+    const w = open(); let seq = 7n; const p = run(w, { ...chain(() => seq, () => 101), ...landed(w) }); seq = 8n; await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }]); await expect(p).resolves.toMatchObject({ kind: "filled" });
   });
   it("the app's RPC proxy repeats an answer when the same thing is asked again: every look at the seat names a newer slot, so the fill is seen as soon as the chain has it", async () => {
     let slot = 100; const kept = new Map<string, unknown>(), asked: number[] = [];
@@ -172,18 +176,30 @@ describe("one order from press to end", () => {
       asked.push(c.minContextSlot ?? -1); slot++; if ((c.minContextSlot ?? 0) > slot) throw new Error("Minimum context slot has not been reached");
       const id = JSON.stringify(c); if (!kept.has(id)) kept.set(id, { context: { slot }, value: { owner: program, data: seatData(slot >= 103 ? 8n : 7n) } }); return kept.get(id);
     } };
-    const w = open(), p = run(w, conn); await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }]);
+    const w = open(), p = run(w, { ...conn, ...landed(w) }); await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }]);
     await expect(p).resolves.toMatchObject({ kind: "filled" }); expect(asked[0]).toBe(101); expect(asked.length).toBeLessThanOrEqual(4); expect(new Set(asked).size).toBe(asked.length);
   });
-  it("a server that only claims a fill is not believed", async () => {
-    const w = open(), p = run(w, chain(() => 7n, () => 126)); await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
+  it("a server that only claims a fill is not believed: the chain past the last slot with the number unused is 'not filled'", async () => {
+    for (const slot of ["101", "18446744073709551615"]) { const w = open(), p = run(w, { ...chain(() => 7n, () => 126), ...landed(w) }); await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot }]); await expect(p).resolves.toEqual({ kind: "refused", why: "late", text: LATE }); }
+  });
+  it("a transaction of somebody's own that prints a fill is none, and neither is an order that is not the first instruction", async () => {
+    const w = open(), done: [number, Record<string, unknown>] = [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }], other = k();
+    const l = landed(w), fake = { ...l, getTransaction: async (s: string) => { const t = (await l.getTransaction(s))!; return { ...t, meta: { err: null, logMessages: logs(other) } }; } };
+    let p = run(w, { ...chain(() => 8n, () => 101), ...fake }); await answer(w, done); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
+    const w2 = open(), l2 = landed(w2), second = { ...l2, getTransaction: async (s: string) => { const t = (await l2.getTransaction(s))!, m = t.transaction.message; return { ...t, transaction: { message: { ...m, staticAccountKeys: [...m.staticAccountKeys, other], compiledInstructions: [{ programIdIndex: 1, data: Buffer.alloc(8), accountKeyIndexes: [] }, ...m.compiledInstructions] } } }; } };
+    p = run(w2, { ...chain(() => 8n, () => 101), ...second }); await answer(w2, done); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
+  });
+  it("a server that lies about the price or names another transaction: the chain's own price and size are said; without the transaction nothing is", async () => {
+    const lie: [number, Record<string, unknown>] = [0, { t: "done", sig: "X", px: "1", qty: "999", exit: false, slot: "101" }];
+    let w = open(), p = run(w, { ...chain(() => 8n, () => 101), ...landed(w, (s) => s === "S") }); await answer(w, lie); await expect(p).resolves.toMatchObject({ kind: "filled", fill: { sig: "S", px: 9n, qty: 5n } });
+    w = open(); p = run(w, { ...chain(() => 8n, () => 101), ...landed(w, () => false) }); await answer(w, lie); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
   });
   it("no answer, but the chain filled it: never 'nothing happened'", async () => {
     const w = open(), p = run(w, chain(() => 8n, () => 130)); await answer(w, [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
   });
   it("the answer is lost but the chain names this very order: it is said as the fill it is", async () => {
     const w = open(), c = chain(() => 8n, () => 130), stages: string[] = []; let sent = "";
-    const conn = { ...c, getSignaturesForAddress: async () => [{ signature: "S", err: null }], getTransaction: async () => ({ meta: { err: null, logMessages: ["Program log: 0xaa, 0x7, 0x9, 0x5, 0x0"] },
+    const conn = { ...c, getSignaturesForAddress: async () => [{ signature: "S", err: null }], getTransaction: async () => ({ meta: { err: null, logMessages: logs() },
       transaction: { message: { staticAccountKeys: [Ed25519Program.programId], compiledInstructions: [{ programIdIndex: 0, data: Buffer.concat([Buffer.alloc(112), Buffer.from(sent, "base64")]), accountKeyIndexes: [] }] } } }) };
     const p = run(w, conn, seat(), keys(key), (s) => stages.push(s.at)); await settle(); sent = String((w.last(0).orders()[0] as unknown as { order: string }).order);
     await answer(w, [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]);

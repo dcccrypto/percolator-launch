@@ -5,7 +5,7 @@
 import type { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
 import type { KeyStore } from "./keys";
-import { fillIn, fillOf } from "./entry";
+import { fillOf } from "./entry";
 import { ALL, mayTrade, parseSeat, type Order, type Pool, type Seat } from "./orders";
 import { LIFE, whyText, type Fill, type Lane } from "./servers";
 import { LATE, SERVERS_AWAY, UNSURE, codeText, heldText, noText } from "./words";
@@ -49,11 +49,14 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   const used = (s: Seat) => s.seq > o.seq;
   if (out.kind === "filled") {
     stage?.({ at: "filled", fill: out.fill });
-    const s = await seatFrom(d, seat.address, o.lastSlot, out.fill.slot > slot ? out.fill.slot : slot, used, 40);
-    if (!s || !used(s)) return { kind: "unsure", text: UNSURE };
-    // one server told the price: the transaction itself has the last word on it
-    const e = await fillIn(d.ctx.conn, out.fill.sig, seat.address).catch(() => null);
-    const fill = e && "px" in e && e.seq === o.seq ? { ...out.fill, px: e.px, qty: e.qty } : out.fill;
+    // one server said it, and one may lie: the seat says whether, and the transaction with this very order in it says at which price
+    const s = await seatFrom(d, seat.address, o.lastSlot + 1n, out.fill.slot > slot && out.fill.slot <= o.lastSlot ? out.fill.slot : slot, used, 40);
+    if (!s) return { kind: "unsure", text: UNSURE };
+    if (!used(s)) return { kind: "refused", why: "late", text: LATE };
+    let found: Awaited<ReturnType<typeof fillOf>> = null;
+    for (let i = 0; i < 10 && !found; i++) { if (i) await (d.sleep ?? wait)(400); found = await fillOf(d.ctx.conn, o, d.pool.program, out.fill.sig).catch(() => null); } // a node has a new transaction a moment late
+    if (!found) return { kind: "unsure", text: UNSURE };
+    const fill = { ...out.fill, ...found };
     stage?.({ at: "confirmed", fill });
     return { kind: "filled", fill };
   }
@@ -63,7 +66,7 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   if (!s) return { kind: "unsure", text: UNSURE };
   if (used(s)) {
     // the answer was lost, not the order: the chain knows at which price it filled
-    const f = await fillOf(d.ctx.conn, o, named).catch(() => null);
+    const f = await fillOf(d.ctx.conn, o, d.pool.program, named).catch(() => null);
     if (f) { const fill = { ...f, slot: 0n }; stage?.({ at: "filled", fill }); stage?.({ at: "confirmed", fill }); return { kind: "filled", fill }; }
   }
   if (used(s)) return out.kind === "refused" && out.why === "number" ? { kind: "refused", why: "number", text: codeText(1045) } : { kind: "unsure", text: UNSURE };

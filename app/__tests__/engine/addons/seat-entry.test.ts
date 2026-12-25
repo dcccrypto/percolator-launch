@@ -40,7 +40,7 @@ const chain = (txs: Tx[]) => ({
   getTransaction: async (s: string) => {
     const t = txs[Number(s)], keys = [Ed25519Program.programId, program, address], hex = (x: bigint) => `0x${x.toString(16)}`;
     const order = t.buys === undefined ? null : Buffer.concat([Buffer.alloc(112), orderMessage({ seat: address, seq: t.seq!, qty: t.qty!, worst: 1n, buys: t.buys, madeSlot: 1n, lastSlot: 2n })]);
-    return { meta: { err: null, logMessages: t.seq === undefined ? [] : [`Program log: 0xaa, ${hex(t.seq)}, ${hex(t.px!)}, ${hex(t.qty!)}, 0x${t.buys === undefined ? 1 : 0}`] },
+    return { meta: { err: null, logMessages: t.seq === undefined ? [] : [`Program ${program.toBase58()} invoke [1]`, `Program log: 0xaa, ${hex(t.seq)}, ${hex(t.px!)}, ${hex(t.qty!)}, 0x${t.buys === undefined ? 1 : 0}`, `Program ${program.toBase58()} success`] },
       transaction: { message: { staticAccountKeys: keys, compiledInstructions: [...(order ? [{ programIdIndex: 0, data: order, accountKeyIndexes: [] }] : []), { programIdIndex: 1, data: Buffer.from([t.op ?? 14]), accountKeyIndexes: [2] }] } } };
   },
 }) as unknown as Parameters<typeof lookBack>[0];
@@ -57,12 +57,12 @@ describe("from the chain alone", () => {
   });
   it("a history that is cut finds nothing; the fill of a transaction carries its side", async () => {
     expect(await lookBack(chain([{ seq: 9n, px: 100n, qty: 4n, buys: true }]), program, view(10n, 10n))).toBe(false);
-    expect(await fillIn(chain([{ seq: 9n, px: 100n, qty: 4n, buys: true }]), "0", address)).toEqual({ seq: 9n, px: 100n, qty: 4n, exit: false, buys: true, order: orderMessage({ seat: address, seq: 9n, qty: 4n, worst: 1n, buys: true, madeSlot: 1n, lastSlot: 2n }).toString("hex") });
+    expect(await fillIn(chain([{ seq: 9n, px: 100n, qty: 4n, buys: true }]), "0", address, program)).toEqual({ seq: 9n, px: 100n, qty: 4n, exit: false, buys: true, order: orderMessage({ seat: address, seq: 9n, qty: 4n, worst: 1n, buys: true, madeSlot: 1n, lastSlot: 2n }).toString("hex") });
   });
   it("the fill of an order whose answer was lost: by the transaction that was named, or among the seat's newest; another device's order with that number is not mine", async () => {
     const o = { seat: address, seq: 9n, qty: 4n, worst: 1n, buys: true, madeSlot: 1n, lastSlot: 2n }, c = chain([{ op: 13 }, { seq: 9n, px: 100n, qty: 4n, buys: true }, { seq: 8n, px: 7n, qty: 1n, buys: true }]);
-    for (const named of ["1", undefined, "0"]) expect(await fillOf(c as never, o, named)).toEqual({ sig: "1", px: 100n, qty: 4n, exit: false });
-    expect(await fillOf(c as never, { ...o, worst: 2n })).toBeNull(); expect(await fillOf(c as never, { ...o, seq: 10n })).toBeNull();
+    for (const named of ["1", undefined, "0"]) expect(await fillOf(c as never, o, program, named)).toEqual({ sig: "1", px: 100n, qty: 4n, exit: false });
+    expect(await fillOf(c as never, { ...o, worst: 2n }, program)).toBeNull(); expect(await fillOf(c as never, { ...o, seq: 10n }, program)).toBeNull();
   });
 });
 
