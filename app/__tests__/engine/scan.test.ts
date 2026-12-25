@@ -2,7 +2,7 @@
 /** Lists that come back short without an error (Helius devnet): "not in the list" is not "gone". */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
-import { forgetScans, scanAccounts } from "@/lib/engine/scan";
+import { forgetScans, rememberAccount, scanAccounts } from "@/lib/engine/scan";
 
 const prog = Keypair.generate().publicKey, market = Keypair.generate().publicKey;
 /** 95 accounts of 40 bytes, the first five of `market` */
@@ -34,6 +34,13 @@ describe("a list with accounts cut out", () => {
   it("when that read fails the list fails: nobody is told that something is gone, and the next try has it", async () => {
     const c = conn(), every = await keys(c); cut = new Set([every[0]]); c.getMultipleAccountsInfo.mockRejectedValueOnce(new Error("429"));
     await expect(keys(c)).rejects.toThrow("429"); expect(await keys(c)).toEqual(every);
+  });
+  it("an account made a moment ago is in the next list although the list the server keeps does not have it yet; one that is not there, or not the program's, is not", async () => {
+    const c = conn(), every = [...chain.keys()], [fresh, foreign] = every, gone = Keypair.generate().publicKey; cut = new Set([fresh, foreign]);
+    chain.set(foreign, { ...chain.get(foreign)!, owner: market });
+    expect(await keys(c)).not.toContain(fresh);
+    for (const k of [new PublicKey(fresh), new PublicKey(foreign), gone]) await rememberAccount(c as never, prog, k);
+    expect(await keys(c)).toEqual(every.filter((k) => k !== foreign).sort()); expect(await keys(c, ofMarket)).toContain(fresh);
   });
   it("the list of one market knows what the list of all showed", async () => {
     const c = conn(), mine = [...chain.keys()].slice(0, 5).sort(); await keys(c); cut = new Set(mine);

@@ -8,6 +8,7 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { usePress } from "@/hooks/lean/usePress";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { invalidateReads } from "@/lib/engine/poll";
+import { rememberAccount } from "@/lib/engine/scan";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { browserLaunchStore } from "@/lib/engine/addons/launcher";
 import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
@@ -78,6 +79,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
       }, { mint: of.mint, symbol: of.symbol, choices, ...(of.resume ? { resume: new PublicKey(of.resume) } : {}) });
       noteLaunched({ market: new PublicKey(r.market), record: new PublicKey(r.record), creator: new PublicKey(me), label: of.symbol, asset: null, price: 0n, margins: TOKEN_TERMS });
       put({ busy: false, stage: null, opened: r.market }); onOpened?.();
+      invalidateReads(); await rememberAccount(ctx.conn, ctx.dep.launcher!.program, new PublicKey(r.record)).catch(() => {}); // without it the list finds the market some seconds later
     } catch (e) {
       put({ busy: false, stage: null, error: e instanceof LaunchPaused || e instanceof TokenRefused ? e.message : friendlyRpcError(e), paused: e instanceof LaunchPaused });
     } finally {

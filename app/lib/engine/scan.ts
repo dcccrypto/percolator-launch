@@ -14,6 +14,14 @@ const PER_CALL = 100;
 const seen = new Map<string, Map<string, Row>>();
 export const forgetScans = (): void => seen.clear();
 
+/** an account this page made a moment ago: read by its address and known from now on, so the next list has it although the list a server keeps (up to 15 s) does not */
+export async function rememberAccount(conn: Pick<Connection, "getMultipleAccountsInfo">, program: PublicKey, address: PublicKey): Promise<void> {
+  const [account] = await conn.getMultipleAccountsInfo([address], "confirmed");
+  if (!account?.owner.equals(program)) return;
+  const id = program.toBase58(), known = seen.get(id) ?? new Map<string, Row>(); seen.set(id, known);
+  known.set(address.toBase58(), { pubkey: address, account: account as Row["account"] });
+}
+
 export const matches = (data: Uint8Array, filters: readonly GetProgramAccountsFilter[]): boolean => filters.every((f) => {
   if ("dataSize" in f) return data.length === f.dataSize;
   const want = bs58.decode(f.memcmp.bytes); return want.every((x, i) => data[f.memcmp.offset + i] === x);
