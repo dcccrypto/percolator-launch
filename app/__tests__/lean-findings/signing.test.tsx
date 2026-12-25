@@ -247,14 +247,15 @@ describe("what is signed differs from what was shown", () => {
     expect([await press("close", "market"), await press("open", "market"), await press("close", "wallet"), await press("open", "wallet")]).toEqual([1, 0, 0, 0]);
   });
 
-  it("a close of all of it goes again when a fill from another tab came in between: what is left is closed too", async () => {
+  it("a close of all of it does not go again by itself when the position is not what it was: it says so", async () => {
     const before = makeSeatView(cfgA, walletA, 15n, 100n * U); tellSeat(seatKey(cfgA, walletA), before);
     seatMocks.readSeatView.mockResolvedValue(makeSeatView(cfgA, walletA, 16n, 50n * U));
     seatMocks.seatOrder.mockResolvedValueOnce({ kind: "refused", why: "number", text: "Another device was faster." }).mockResolvedValueOnce({ kind: "filled", fill: { sig: "s", slot: 1005n, px: 100n * U, qty: 50n * U, exit: true } });
     const ctx = makeCtx(), itemA = { riskCfg: cfgA, bySeat: true as const, seat: before, asset: "TOKA" };
     const { result } = renderHook(() => useSeat(ctx, itemA, async () => {})); await act(async () => { await Promise.resolve(); });
     await act(async () => { await result.current.close(100n * U, 100); });
-    expect(seatMocks.seatOrder).toHaveBeenCalledTimes(2);
+    expect(seatMocks.seatOrder).toHaveBeenCalledTimes(1);
+    expect(result.current.status?.text).toMatch(/it is smaller now/);
   });
 
   it("useLeanActions.deposit must NOT prompt Wallet A after user switched to Wallet B while findAccount was pending", async () => {
