@@ -45,8 +45,8 @@ export async function signTogether(d: OpenDeps, plans: EnginePlan[]): Promise<Si
   const build = (blockhash: string, fee: number) => plans.map((p) => buildBatchTx({ instructions: p.instructions, computeUnits: BATCH_TX_COMPUTE_UNITS, priorityFeeMicroLamports: fee, blockhash, feePayer }));
   const [txs, ours] = await readAgain(d, async () => {
     const fee = await getPriorityFee(conn);
-    await presimulateOrThrow(conn, build("11111111111111111111111111111111", fee)[0]);
-    const blockhash = await getFreshBlockhash(conn, true); // fetched last: the whole batch has to land within its life (about a minute)
+    // the block hash is read beside the simulation (0.3 s): the whole batch has to land within its life (about a minute)
+    const [blockhash] = await Promise.all([getFreshBlockhash(conn, true), presimulateOrThrow(conn, build("11111111111111111111111111111111", fee)[0])]);
     return [build(blockhash, fee), build(blockhash, fee)];
   });
   if (d.stopped?.()) throw new Error("Stopped. Nothing was sent.");

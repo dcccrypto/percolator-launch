@@ -39,6 +39,9 @@ const allocateAt = (a: { payer: PublicKey; at: PublicKey; space: number; owner: 
   SystemProgram.allocate({ accountPubkey: a.at, space: a.space }), SystemProgram.assign({ accountPubkey: a.at, programId: a.owner }),
 ];
 
+/** the rents the three transactions need, read ahead: rentFor keeps them */
+export const rentsAhead = (ctx: AddonsContext): void => { for (const n of [L.MARKET_RECORD_SIZE, MARKET_SIZE, F.RELAY_CFG_SIZE, MODULE_INS_RECEIPT_SIZE]) rentFor(ctx.conn, n).catch(() => {}); };
+
 /* ------------------------------------------------------------------ plans */
 export const planFeedRent = (creator: PublicKey, feed: PublicKey, lamports: number): EnginePlan =>
   ({ label: "pay for the price feed", signers: [], instructions: [SystemProgram.transfer({ fromPubkey: creator, toPubkey: feed, lamports })] });

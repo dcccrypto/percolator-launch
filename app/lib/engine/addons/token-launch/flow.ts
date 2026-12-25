@@ -13,7 +13,8 @@ import { EngineRefusal, lookTwice, readAgain, runPlan, type AddonFlowDeps } from
 import { canSignTogether, sendStep, signAndSendFirst, type OpenDeps, type SignedBatch } from "../launcher/open";
 import { mayStillLand } from "../launcher/flows";
 import { defaultDials, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
-import { BufferSpoilt, planFeedRent, planMarket, planPrice, readBuffer, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
+import { BufferSpoilt, planFeedRent, planMarket, planPrice, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
+import { prewarmTxLanding } from "@/lib/tx";
 import { capFits, choiceProblems, maxOiFor, TOKEN_TERMS, U, type TokenChoices } from "./terms";
 import { dropPending, keepPending, pendingLaunches, readTokenLaunch, relayOf, relaySeedOf, TOKEN_LAUNCH_SOL, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
 
@@ -31,7 +32,7 @@ export interface TokenLaunchArgs { mint: string; symbol: string; choices: TokenC
 export interface TokenLaunchResult { market: string; record: string; state: TradingState; signatures: string[] }
 
 /** how long the page waits for the server, and for a first price, before it stops with a launch that can be finished later */
-export const FEED_START_MS = 90_000, FIRST_PRICE_MS = 180_000, FEED_LOOK_MS = 1_500;
+export const FEED_START_MS = 90_000, FIRST_PRICE_MS = 180_000, FEED_LOOK_MS = 750;
 export class LaunchPaused extends Error { override name = "LaunchPaused"; }
 /** this token cannot have a market (any more): the reasons are sentences for the user */
 export class TokenRefused extends Error { override name = "TokenRefused"; constructor(readonly reasons: string[]) { super(reasons.join(" ")); } }
@@ -73,28 +74,29 @@ export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store"> &
   return out;
 }
 
-interface Made { record: PublicKey; relay: Keypair; signature: string; /** the steps after it, signed in the same approval */ batch?: SignedBatch }
+interface Made { record: PublicKey; market: PublicKey; relay: Keypair; signature: string; /** the steps after it, signed in the same approval */ batch?: SignedBatch }
 async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLaunchArgs, feed: PublicKey, maxOi: bigint, openPlan: (market: PublicKey, record: PublicKey) => Promise<EnginePlan>): Promise<Made> {
   const { conn } = d.ctx, creator = d.wallet.publicKey, record = Keypair.generate(), market = Keypair.generate(), relay = Keypair.generate();
   const note: PendingLaunch = { record: record.publicKey.toBase58(), market: market.publicKey.toBase58(), mint: a.mint, symbol: a.symbol, relay: relaySeedOf(relay), at: (d.now ?? Date.now)(), until: null,
     chose: { spreadBps: `${a.choices.spreadBps}`, lpAmount: `${a.choices.lpAmount}`, bufAmount: `${a.choices.bufAmount}`, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: `${a.choices.maxLevX100}` }) } };
-  const plan = await readAgain(d, () => planMarket(d.ctx, env, { creator, record, market, relay: relay.publicKey, maxOi }));
+  const together = canSignTogether(d.wallet);
+  const [plan, rest] = await Promise.all([
+    readAgain(d, () => planMarket(d.ctx, env, { creator, record, market, relay: relay.publicKey, maxOi })),
+    together ? readAgain(d, () => Promise.all([planPrice(d.ctx, env, { creator, relay, market: market.publicKey, feed, bufAmount: a.choices.bufAmount }), openPlan(market.publicKey, record.publicKey)])) : [],
+  ]);
   let batch: SignedBatch | undefined;
-  const sender: AddonFlowDeps["sender"] = !canSignTogether(d.wallet) ? d.sender : async (x) => {
-    const rest = await readAgain(d, () => Promise.all([planPrice(d.ctx, env, { creator, relay, market: market.publicKey, feed, bufAmount: a.choices.bufAmount }), openPlan(market.publicKey, record.publicKey)]));
-    return signAndSendFirst(d, rest, (b) => { batch = b; })(x);
-  };
+  const sender: AddonFlowDeps["sender"] = together ? signAndSendFirst(d, rest, (b) => { batch = b; }) : d.sender;
   // written down BEFORE the wallet opens: a page closed while the transaction is on its way must not make a second market
   keepPending(d.store, env.cfgKey, creator, note);
   try {
     const { signature } = await runPlan({ ...d, sender }, "Creating the market…", async () => plan);
-    return { record: record.publicKey, relay, signature, batch };
+    return { record: record.publicKey, market: market.publicKey, relay, signature, batch };
   } catch (e) {
     if (mayStillLand(e)) {
       // any block hash it was signed with ends no later than one read now
       const until = await conn.getLatestBlockhash("confirmed").then((b) => b.lastValidBlockHeight, () => null);
       keepPending(d.store, env.cfgKey, creator, { ...note, until });
-      if ((await settle(d, { ...note, until }).catch(() => "unknown")) === "landed") return { record: record.publicKey, relay, signature: "", batch };
+      if ((await settle(d, { ...note, until }).catch(() => "unknown")) === "landed") return { record: record.publicKey, market: market.publicKey, relay, signature: "", batch };
       throw new LaunchPaused(UNKNOWN_FIRST, { cause: e });
     }
     dropPending(d.store, env.cfgKey, creator, note.record);
@@ -134,6 +136,8 @@ export async function waitForPrice(d: Pick<TokenLaunchDeps, "ctx" | "sleep" | "s
   }
 }
 
+/** `first` for the first call, a new reading for every other */
+const once = <T>(first: Promise<T> | undefined, read: () => Promise<T>) => { let f = first; return () => { const x = f; f = undefined; return x ?? read(); }; };
 const plain = (e: unknown): never => { if (e instanceof BufferSpoilt) throw new Error(BUFFER_SPOILT, { cause: e }); throw e instanceof EngineRefusal && e.code !== null && PLAIN[e.code] ? new LaunchPaused(PLAIN[e.code], { cause: e }) : e; };
 
 /** a running feed for this token, with a price a market can start on. Pays the rent when `o` says it is missing */
@@ -144,12 +148,18 @@ async function readyFeed(d: TokenLaunchDeps, env: TokenLaunchEnv, mint: string, 
     await runPlan(d, "Paying for the price feed…", async () => plan).then((x) => signatures.push(x.signature), (e) => { if (!mayStillLand(e)) throw e; });
   }
   const got = await startFeed(d, mint);
+  rentsAhead(d.ctx); // while the price is on its way
   return { offer: got, read: await waitForPrice(d, new PublicKey(got.feed), env.pushFeed) };
 }
 
 export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): Promise<TokenLaunchResult> {
   const { ctx } = d, creator = d.wallet.publicKey, on = d.onStage ?? (() => {}), signatures: string[] = [];
   on("check");
+  prewarmTxLanding(ctx.conn);
+  // the server's answer and the wallet's money are read beside the launcher's own settings; what each says is looked at in the same order as before
+  const money = () => Promise.all([readWalletQuote(ctx, creator), ctx.conn.getBalance(creator, "confirmed")]);
+  const early = a.resume ? null : { quote: d.feed(a.mint, true), money: money() };
+  early?.quote.catch(() => {}); early?.money.catch(() => {});
   const env = await readAgain(d, () => tokenLaunchEnv(ctx));
   let record = a.resume ?? null, st: TokenLaunchState = record ? await readAgain(d, () => readTokenLaunch(ctx, creator, record!)) : { stage: "none" };
   const forget = () => dropPending(d.store, env.cfgKey, creator, record!.toBase58());
@@ -167,7 +177,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
 
   // the money check comes before the first approval: a market nobody can open is worse than none
   const problems = (usdc: bigint) => choiceProblems(a.choices, usdc, st.stage === "priced"), first = st.stage === "none";
-  const [usdc, sol] = await lookTwice(d, () => Promise.all([readWalletQuote(ctx, creator), ctx.conn.getBalance(creator, "confirmed")]), ([u, s]) => !problems(u).length && !(first && s < TOKEN_LAUNCH_SOL));
+  const [usdc, sol] = await lookTwice(d, once(early?.money, money), ([u, s]) => !problems(u).length && !(first && s < TOKEN_LAUNCH_SOL));
   const bad = problems(usdc);
   if (bad.length) throw new Error(bad.join(" "));
 
@@ -176,15 +186,16 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   const openPlan = (market: PublicKey, rec: PublicKey) => planOpen(ctx, { creator, market, record: rec, dials: defaultDials(margins, creator, chosen), lpAmount: a.choices.lpAmount });
   if (st.stage === "none") {
     for (const p of pendingLaunches(d.store, env.cfgKey, creator)) if ((await settle(d, p)) === "unknown") throw new LaunchPaused(UNKNOWN_FIRST);
-    const quote = offer(await d.feed(a.mint, true)), need = TOKEN_LAUNCH_SOL + (quote.status === "unfunded" ? quote.lamports : 0);
+    const quote = offer(await (early?.quote ?? d.feed(a.mint, true))), need = TOKEN_LAUNCH_SOL + (quote.status === "unfunded" ? quote.lamports : 0);
     if (sol < need) throw new Error(`Launching takes about ${(need / 1e9).toFixed(3)} SOL for the new accounts; this wallet holds ${(sol / 1e9).toFixed(3)}.`);
     on("feed");
     const { offer: o, read } = await readyFeed(d, env, a.mint, quote, signatures), cap = BigInt(o.oiCapUsd) * U;
     on("market");
     const made = await createMarket(d, env, a, new PublicKey(o.feed), maxOiFor(cap < read.capUsd ? cap : read.capUsd, read.limPrice), openPlan);
     ({ record, relay, batch } = made); signatures.push(made.signature);
-    // a node that is behind may not show it yet
-    for (let i = 0; (st = await readAgain(d, () => readTokenLaunch(ctx, creator, record!))).stage === "none"; i++) { if (i > 20) throw new LaunchPaused(UNKNOWN_FIRST); await sleepOf(d)(500); }
+    // signed together and confirmed: the next step is sent at once (it is refused, and sent again, while a node is behind). Anything else is read from the chain, and a node that is behind may not show it yet
+    if (batch && made.signature) st = { stage: "market", market: made.market, relay: relay.publicKey };
+    else for (let i = 0; (st = await readAgain(d, () => readTokenLaunch(ctx, creator, record!))).stage === "none"; i++) { if (i > 20) throw new LaunchPaused(UNKNOWN_FIRST); await sleepOf(d)(500); }
   }
 
   const market = st.market!;
