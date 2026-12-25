@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { _resetFeeds, _setFeedEnv, RETRY_MIN_MS, subscribeIndexerFeed, onVisibility, type FeedSource, type IndexerFeedEvent } from "@/lib/engine/indexer-feed";
+import { _resetFeeds, _setFeedEnv, FEED_STABLE_MS, RETRY_MIN_MS, subscribeIndexerFeed, onVisibility, type FeedSource, type IndexerFeedEvent } from "@/lib/engine/indexer-feed";
 import { pollMs } from "@/hooks/lean/useIndexerFeed";
 
 class Fake implements FeedSource {
@@ -25,6 +25,10 @@ describe("indexer feed", () => {
     const s = Fake.all[0];
     s.send("trade", { signature: "x" }, "5.1"); s.handlers.get("trade")!({ data: "{nope" }); s.send("marks", { asOf: 7, m: [["M", "123", 40], ["N", "9", null], ["bad"], ["X", 5, 1]] }); s.send("reset", { why: "far" }, "9.9");
     expect(got).toEqual([{ kind: "trade", row: { signature: "x" } }, { kind: "marks", asOf: 7, marks: [{ market: "M", markE6: "123", ageMs: 40 }, { market: "N", markE6: "9", ageMs: null }] }, { kind: "reset" }]);
+  });
+  it("a stream that opens and drops waits longer each time; one that stayed open starts short again", () => {
+    const off = subscribeIndexerFeed("http://i", () => {}); const drop = (openFor: number) => { const s = Fake.all[Fake.all.length - 1], n = Fake.all.length; s.onopen!(); vi.advanceTimersByTime(openFor); s.onerror!(); let ms = 0; while (Fake.all.length === n) { vi.advanceTimersByTime(RETRY_MIN_MS); ms += RETRY_MIN_MS; } return ms / RETRY_MIN_MS; };
+    expect([100, 100, 100, FEED_STABLE_MS, 100].map(drop)).toEqual([1, 2, 4, 1, 2]); off();
   });
   it("reconnects with the last id and backoff; connected follows open/error", () => {
     const st: boolean[] = []; subscribeIndexerFeed("http://i", () => undefined, (c) => st.push(c));
