@@ -9,6 +9,8 @@
 export type IndexerFeedEvent =
   | { kind: "trade" | "market"; row: Record<string, unknown> }
   | { kind: "marks"; asOf: number; marks: { market: string; markE6: string; ageMs: number | null }[] }
+  | { kind: "beat"; asOf: number; slot: number | null; passAgeMs: number | null; ws: "up" | "down" | "off" | null }
+  | { kind: "hello" }
   | { kind: "reset" };
 
 export interface FeedSource { addEventListener(type: string, fn: (e: { data?: string; lastEventId?: string }) => void): void; close(): void; onopen: (() => void) | null; onerror: (() => void) | null }
@@ -20,6 +22,8 @@ interface Feed { url: string; listeners: Set<Listener>; status: Set<Status>; src
 
 const feeds = new Map<string, Feed>();
 let open: Opener = (u) => new EventSource(u) as unknown as FeedSource;
+const canOpen = (): boolean => open !== defaultOpen || typeof EventSource !== "undefined";
+const defaultOpen = open;
 let visible = () => typeof document === "undefined" || document.visibilityState !== "hidden";
 /** reconnect waits, doubling up to this */
 export const RETRY_MIN_MS = 1_000, RETRY_MAX_MS = 30_000;
@@ -33,7 +37,7 @@ function shut(f: Feed): void { if (f.retry) clearTimeout(f.retry); f.retry = nul
 const parse = (d: string | undefined): any => { try { return d ? JSON.parse(d) : null; } catch { return null; } };
 
 function connect(f: Feed): void {
-  if (f.src || !visible() || f.listeners.size + f.status.size === 0) return;
+  if (f.src || !visible() || f.listeners.size + f.status.size === 0 || !canOpen()) return; // no EventSource in this browser: the feed is never live and every poll keeps its own interval
   const u = f.lastId ? `${f.url}${f.url.includes("?") ? "&" : "?"}lastEventId=${encodeURIComponent(f.lastId)}` : f.url;
   const src = open(u);
   f.src = src;
@@ -57,7 +61,13 @@ function connect(f: Feed): void {
     const marks = (j.m as unknown[]).filter((x): x is [string, string, number | null] => Array.isArray(x) && typeof x[0] === "string" && typeof x[1] === "string" && /^\d+$/.test(x[1])).map((x) => ({ market: x[0], markE6: x[1], ageMs: Number.isFinite(x[2]) ? (x[2] as number) : null }));
     emit({ kind: "marks", asOf: Number(j.asOf) || 0, marks });
   });
-  src.addEventListener("hello", (e) => { if (e.lastEventId) f.lastId = e.lastEventId; const j = parse(e.data); if (j?.reset) emit({ kind: "reset" }); });
+  src.addEventListener("hello", (e) => { if (e.lastEventId) f.lastId = e.lastEventId; const j = parse(e.data); emit({ kind: "hello" }); if (j?.reset) emit({ kind: "reset" }); });
+  // the server's beat (every 5 s): proof that the feed is alive and how old its chain view is (an SSE comment is invisible to EventSource)
+  src.addEventListener("beat", (e) => {
+    const j = parse(e.data); if (!j || typeof j !== "object") return;
+    const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+    emit({ kind: "beat", asOf: num(j.asOf) ?? 0, slot: num(j.slot), passAgeMs: num(j.passAgeMs), ws: j.ws === "up" || j.ws === "down" || j.ws === "off" ? j.ws : null });
+  });
   src.addEventListener("reset", (e) => { if (e.lastEventId) f.lastId = e.lastEventId; emit({ kind: "reset" }); });
 }
 

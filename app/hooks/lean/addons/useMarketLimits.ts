@@ -2,6 +2,7 @@
 
 /** Market limits (funding + leverage): reads for every market that has a relay or a risk cfg, plus the permissionless keeper-style actions. */
 import { LEAN_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
+import { useGatedMs } from "@/hooks/lean/useFeed";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
@@ -69,7 +70,8 @@ const readAll = async (ctx: AddonsContext, owner: PublicKey | null): Promise<Mar
 
 export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS): MarketLimitsData {
   const wallet = useWalletCompat();
-  const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readAll(ctx!, owner), { ...LEAN_POLL_OPTS, refreshInterval: refreshMs });
+  const pollMs = useGatedMs(refreshMs); // the push feed is live: a slow safety read; not live: the old interval
+  const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readAll(ctx!, owner), { ...LEAN_POLL_OPTS, refreshInterval: pollMs });
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);

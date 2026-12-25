@@ -20,6 +20,10 @@ import { invalidateReads } from "@/lib/engine/poll";
 import { justLaunched, missingLaunched, onLaunched } from "@/lib/engine/addons/launcher/just-launched";
 import { closedMarketsOf, sameRead, type MarketItem } from "@/lib/engine/addons/views/read";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
+import { useFeed } from "@/hooks/lean/useFeed";
+import { isLive } from "@/lib/feed/store";
+import { overlayMarks } from "@/lib/feed/overlay";
+import { DataAgeStrip } from "./DataAgeStrip";
 
 export interface LeanApp {
   adapter: EngineAdapter | null;
@@ -70,11 +74,15 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
     const add = read ? missingLaunched(read, mine, wallet, closedMarketsOf(read).map((c) => c.market)) : [];
     return read && add.length ? sameRead(read, [...add, ...read]) : read;
   }, [m.items, mine, wallet]);
-  const markets: LeanMarkets = { ...m, items, loaded: addons.loaded, addonsError: addons.error };
+  // what is DISPLAYED takes the pushed mark while the feed is live (lib/feed/overlay.ts); the list the send paths read from (`m` inside useMarketLimits) is the chain's own
+  const feed = useFeed(), live = isLive(feed);
+  const readAt = useMemo(() => Date.now(), [m.items]);
+  const shown = useMemo(() => (items ? (overlayMarks(items, feed.marks, readAt, live) as MarketItem[]) : items), [items, feed.marks, readAt, live]);
+  const markets: LeanMarkets = { ...m, items: shown, loaded: addons.loaded, addonsError: addons.error };
   return (
     <Ctx.Provider value={value}>
       <AccountCtx.Provider value={account}>
-        <MarketsCtx.Provider value={markets}>{children}</MarketsCtx.Provider>
+        <MarketsCtx.Provider value={markets}><DataAgeStrip readAt={items ? readAt : null} />{children}</MarketsCtx.Provider>
       </AccountCtx.Provider>
     </Ctx.Provider>
   );

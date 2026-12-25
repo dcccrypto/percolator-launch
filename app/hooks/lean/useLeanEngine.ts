@@ -5,6 +5,8 @@
  * path never mounts these, and `lib/engine/loader` is the only module that pulls @percolator/lean in.
  */
 import { LEAN_MARK_POLL_MS, LEAN_POLL_OPTS, LEAN_SLOW_POLL_OPTS, dedupeConnection, invalidateReads } from "@/lib/engine/poll";
+import { useFeedLive, useFeedOwnKick } from "@/hooks/lean/useFeed";
+import { gatedMs } from "@/lib/feed/limits";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
@@ -78,16 +80,20 @@ export async function readTokenBalance(connection: Connection, ata: PublicKey): 
 
 export function useLeanData(adapter: EngineAdapter | null, connection: Connection, owner: PublicKey | null, refreshMs = LEAN_MARK_POLL_MS): LeanData {
   const k = (n: string) => (adapter ? [n, owner?.toBase58() ?? null] : null);
-  const opts = { ...LEAN_POLL_OPTS, refreshInterval: refreshMs };
+  // while the push feed is live (lib/feed) these reads are a slow safety net: what changes comes by push and by the kick below; without the feed the old intervals apply
+  const live = useFeedLive();
+  const opts = { ...LEAN_POLL_OPTS, refreshInterval: gatedMs(refreshMs, live) };
   // A visitor without a wallet only looks at the list: 30 s. With a wallet connected the marks matter for a trade, so the caller's refreshMs (10 s) applies.
-  const markets = useSWR(adapter ? ["lean-markets", owner ? "wallet" : "visitor"] : null, () => adapter!.getMarkets(), { ...opts, refreshInterval: owner ? opts.refreshInterval : Math.max(opts.refreshInterval, 30_000) });
+  const markets = useSWR(adapter ? ["lean-markets", owner ? "wallet" : "visitor"] : null, () => adapter!.getMarkets(), { ...opts, refreshInterval: owner ? opts.refreshInterval : Math.max(opts.refreshInterval, gatedMs(30_000, live)) });
   const account = useSWR(k("lean-account"), () => (owner ? adapter!.findAccount(owner) : null), opts);
   const bal = useSWR(k("lean-balance"), async () => {
     if (!owner) return null;
     const ata = await adapter!.quoteTokenAccount(owner);
     return readTokenBalance(connection, ata);
-  }, { ...opts, refreshInterval: refreshMs === LEAN_MARK_POLL_MS ? 30_000 : refreshMs }); // the wallet's token balance only moves with its own actions (which refresh at once)
+  }, { ...opts, refreshInterval: gatedMs(refreshMs === LEAN_MARK_POLL_MS ? 30_000 : refreshMs, live) }); // the wallet's token balance only moves with its own actions (which refresh at once)
   const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), account.mutate(), bal.mutate()]); }, [markets, account, bal]);
+  // the wallet's own fill, liquidation or close seen by the indexer (or a feed reset): read the chain for it now. This is a chain read, never the pushed row itself.
+  useFeedOwnKick([owner?.toBase58()], () => { void refresh().catch(() => {}); });
   // the account a confirmed open/close/withdraw read back from the chain is shown at once; the refresh that follows revalidates everything, as before
   const accountMutate = account.mutate;
   // shown only under its own owner, judged by the wallet connected NOW (a wallet switched while the send confirmed must not be shown the old wallet's account; council r2 F1)
