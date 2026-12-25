@@ -8,6 +8,7 @@ import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { formatMarkPrice } from "@/lib/format";
+import { LiveMarkText, LiveNote, LivePx } from "./LiveMark";
 import { markUsd, useIndexStats } from "@/hooks/lean/useIndexStats";
 import { OfficialMark, StatusBadge, fundingText, maxLevText, openInterestNotional, openInterestSides, volumeText } from "../shared";
 import { Change } from "./Change";
@@ -58,7 +59,7 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
                 <button type="button" data-testid="lean-market-option" data-value={k} aria-current={cur || undefined} onClick={() => { setOpen(false); if (!cur) router.push(`/trade/${k}`); }}
                   className={`grid w-full grid-cols-[minmax(0,1.6fr)_1fr_0.8fr_0.9fr] items-center gap-2 px-3 py-2 text-left text-[12px] transition-colors hover:bg-[var(--bg-surface)] ${cur ? "bg-[var(--accent)]/[0.06]" : ""}`} style={mono}>
                   <span className="truncate font-semibold text-[var(--text)]">{nameOf(x)}{x.official && <OfficialMark />} {note && <span className="font-normal text-[var(--text-dim)]">{note}</span>}</span>
-                  <span className="text-right tabular-nums text-[var(--text)]">{price(x.markPrice)}</span>
+                  <span className="text-right tabular-nums text-[var(--text)]"><LivePx it={x} active={open} /></span>
                   <span className="text-right"><Change pct={forMarket(x)?.change24h} /></span>
                   <span className="text-right tabular-nums text-[var(--text-secondary)]">{oi === null ? "–" : usd(oi, 0)}</span>
                 </button>
@@ -73,6 +74,14 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
   );
 };
 
+/** the live price against the program's own mark, in a few words, in a slot that is always the same size */
+const LiveFact: FC<{ it: MarketItem }> = ({ it }) => (
+  <div className="order-first shrink-0 md:order-none" title="The live price is for looking. Orders, margin and liquidation use the mark: the price the program trades at">
+    <div className="text-[9px] uppercase tracking-[0.12em] text-[var(--text-dim)]">Live vs mark</div>
+    <div className="mt-0.5 text-[12px] tabular-nums" style={mono}><LiveNote it={it} /></div>
+  </div>
+);
+
 export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: MarketItem) => string }> = ({ it, list, nameOf }) => {
   const { forMarket, volumeOf } = useIndexStats(), s = forMarket(it);
   const oi = openInterestSides(it), f = it.funding.kind === "relay" ? it.funding.rateE6 : 0n;
@@ -81,12 +90,13 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
     <div data-testid="lean-market-header" className="sticky top-0 z-30 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2 lg:px-6 xl:flex-row xl:items-center xl:gap-5 xl:py-3">
       <div className="flex min-w-0 items-center gap-3 md:gap-5 xl:shrink-0">
         <MarketSelect it={it} list={list} nameOf={nameOf} />
-        <span data-testid="lean-mark" title="Mark price: what positions are valued at" className="text-base font-bold tabular-nums text-[var(--text)] md:text-2xl" style={mono}>{formatMarkPrice(markUsd(it))}</span>
+        <span className="text-base font-bold tabular-nums md:text-2xl" style={mono}><LiveMarkText it={it} /></span>
         <span title={index}><Change pill pct={s?.change24h} /></span>
         {marketGroup(it) !== "live" || it.halted || openBlockLine(it) ? <span className="ml-auto shrink-0 xl:hidden"><StatusBadge it={it} /></span> : null}
       </div>
       {/* phone and wide screens: one line that scrolls (also by keyboard); between them it wraps, so nothing is cut */}
       <div tabIndex={0} role="group" aria-label="Market figures" className="flex min-w-0 items-center gap-x-5 gap-y-2 overflow-x-auto whitespace-nowrap md:flex-wrap xl:flex-nowrap">
+        <LiveFact it={it} />
         <Fact label="Index" testid="lean-index" hint={index}>{s ? formatMarkPrice(s.last) : "–"}</Fact>
         <Fact label="24h high" hint={index}>{s ? formatMarkPrice(s.high24h) : "–"}</Fact>
         <Fact label="24h low" hint={index}>{s ? formatMarkPrice(s.low24h) : "–"}</Fact>
