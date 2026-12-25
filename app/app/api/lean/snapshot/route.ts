@@ -57,12 +57,12 @@ async function manifestOf(origin: string): Promise<unknown> {
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   if (!isLeanEngine()) return NextResponse.json({ error: "not a Lean build" }, { status: 404 });
-  const now = Date.now(), page = snapshotPage(`/${req.nextUrl.searchParams.get("page") ?? ""}`), key = page ?? "", had = last.get(key);
+  const took: Record<string, number> = {}, now = Date.now(), page = snapshotPage(`/${req.nextUrl.searchParams.get("page") ?? ""}`), key = page ?? "", had = last.get(key);
   try {
     if (had && now - had.at < MEMO_MS) return had.snap.partial ? reply(had.snap, SHORT) : reply(had.snap);
     let p = inflight.get(key);
     if (!p) {
-      p = queue.then(async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page, deadline: now + WAIT_RPC_MS, feeds: feedsNow, base: youngest(), ahead: Object.keys(last.get(key)?.snap.entries ?? {}) }));
+      p = queue.then(async () => { took.wait = Date.now() - now; const manifest = await manifestOf(req.nextUrl.origin); took.manifest = Date.now() - now; took.known = last.has(key) ? 1 : 0; return buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest, page, deadline: now + WAIT_RPC_MS, feeds: feedsNow, base: youngest(), ahead: Object.keys(last.get(key)?.snap.entries ?? {}), took: (part, ms) => { took[part] = ms; } }); });
       const done = p.catch(() => {}); // never an unhandled rejection
       queue = queue.then(() => Promise.race([done, new Promise((r) => setTimeout(r, QUEUE_MS))]));
       inflight.set(key, p);
@@ -71,7 +71,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("late")), ANSWER_MS); });
     const snap = await Promise.race([p, late]).finally(() => clearTimeout(timer));
-    if (!snap.partial) return reply(snap);
+    if (!snap.partial) { const r = reply(snap); took.all = Date.now() - now; r.headers.set("Server-Timing", Object.entries(took).map(([k, v]) => `${k};dur=${v}`).join(", ")); return r; } // where the time of a new file went
     const whole = last.get(key)?.snap; // a file with holes makes every visitor ask for the rest: the last complete one instead, or this one for a short time only
     return reply(fresh(whole) && !whole!.partial ? whole! : snap, SHORT);
   } catch {
