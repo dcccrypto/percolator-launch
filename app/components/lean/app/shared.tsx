@@ -319,7 +319,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
         </div>
         </>
       )}
-      {!quiet && <div className="px-4 pb-3"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /><EndMarketAsk m={markets} nameOf={(k) => shown?.find((r) => r.item?.riskCfg?.equals(k))?.name} /></div>}
+      {!quiet && <div className="px-4 pb-3"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /><EndMarketAsk m={markets} busy={busy} /></div>}
     </Panel>
   );
 };

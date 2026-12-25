@@ -45,7 +45,7 @@ const MarketsCtx = createContext<LeanMarkets | null>(null);
  * pending in the ticket disables Close in Positions and Withdraw in the account panel), and one wallet prompt at a time.
  */
 /**
- * A market with no live price refuses opens on chain (closes still work), the same effect as the relay's halt bit: set that bit on the item so every
+ * A market with no live price refuses opens on chain, the same effect as the relay's halt bit: set that bit on the item so every
  * page (status badge "Closes only", the ticket's block line) says so before the user presses, and list the markets with a live price first.
  */
 export function withStaleMarkets(items: MarketItem[] | undefined): MarketItem[] | undefined {
