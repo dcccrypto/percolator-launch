@@ -23,7 +23,7 @@ export type Step =
 /** what the money still waits for: a price for the asked close; a moment, until a close with nothing left to close can be taken back; others, who have to settle their losses first */
 export type Wait = "fill" | "ask" | "gain" | null;
 
-/** what a seat says of its closes. There can be two at once, each with a clock of its own: the owner's (`askQty`, from `ownSlot` on) and the pool's (`forced`, from `askSlot` on) */
+/** what a seat says of its closes. There can be two at once, each with a clock of its own: the owner's (`askQty`, from `ownSlot` on, before or after the other) and the pool's (`forced`, from `askSlot` on) */
 export type Asked = Pick<Seat, "asked" | "forced" | "askSlot" | "ownSlot" | "askQty">;
 export interface Stand {
   seat: Asked;
@@ -50,6 +50,12 @@ const oldForced = (s: Asked): boolean => s.forced && s.askQty === (1n << 63n) - 
 export const ownWish = (s: Asked): boolean => s.asked && !(s.forced && (s.askQty === 0n || oldForced(s)));
 /** the pool's close can still be filled. A slot that is not known counts as young */
 const poolAlive = (s: Asked, slot: bigint | null | undefined): boolean => s.asked && s.forced && (!slot || slot <= s.askSlot + PUSH_LIFE);
+/** the owner asked before the pool did: their wish stands first, and a price that is late enough for it fills it alone (c34) */
+const ownFirst = (s: Asked): boolean => s.forced && ownWish(s) && s.ownSlot < s.askSlot;
+/** the slot that a price has to be later than, to fill what is asked. While the pool's close is young, a price for that is enough: what the owner asked for later goes with the next one */
+export const priceFrom = (s: Asked, slot: bigint): bigint => (poolAlive(s, slot) && !ownFirst(s) ? s.askSlot : s.ownSlot);
+/** the wish fills only near the market's price, and waits while the token's is far from it */
+export const waitsNear = (s: Asked & Partial<Pick<Seat, "near">>): boolean => !!s.near || ownFirst(s);
 /** nothing on the seat can be filled any more: it has to be asked again */
 export const askOver = (s: Asked, slot: bigint | null | undefined, pyth = false): boolean => s.asked && !!slot && !poolAlive(s, slot) && (!ownWish(s) || slot > s.ownSlot + (pyth ? PYTH_LIFE_SLOTS : PUSH_LIFE));
 /** a close by the pool ends only what the pool holds of the other side: its owner may ask for all of it beside that, one wish at a time. Else somebody on the other side could keep them in */

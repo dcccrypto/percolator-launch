@@ -19,7 +19,7 @@ import { poolsElsewhere, readElsewhere, readLeft, type Left } from "@/lib/engine
 import { planOf } from "@/lib/engine/addons/seat/plans";
 import { heldOf } from "@/lib/engine/addons/seat/entry";
 import { readSeatView, seatAfter } from "@/lib/engine/addons/seat/read";
-import type { Step } from "@/lib/engine/addons/seat/way-out";
+import { waitsNear, type Step } from "@/lib/engine/addons/seat/way-out";
 import { ASKED, closeSaid, NO_PRICE_ENDS, OWED, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import Link from "next/link";
 import { Notice, Panel, mono, shortKey, usd } from "@/components/lean/app/ui";
@@ -79,7 +79,7 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
       const end = step === "finish" ? closeSaid(s.held, await seatAfter(here(), s.pool, wallet, signature).catch(() => null)) : null;
       setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : BUTTON[step].said });
     }
-    catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e, s.near) : whyNot(e) }); }
+    catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e, waitsNear(s)) : whyNot(e) }); }
     finally { pressed.free(); setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate(); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
   };
   const row = (s: Left) => {

@@ -10,7 +10,7 @@ import { companions } from "@percolator/lean";
 import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { readSeatView } from "@/lib/engine/addons/seat/read";
 import { heldOf } from "@/lib/engine/addons/seat/entry";
-import { paysOut, waysHere } from "@/lib/engine/addons/seat/way-out";
+import { paysOut, waitsNear, waysHere } from "@/lib/engine/addons/seat/way-out";
 import { TOO_FAR, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { invalidateReads } from "@/lib/engine/poll";
@@ -47,5 +47,15 @@ describe.skipIf(!SDK)("a seat on controller c34", () => {
  const said = await t.go(planSettleClose(t.base)).then(() => "filled", (e: unknown) => whyNotFilled(e, s.near));
     expect(said).toBe(TOO_FAR); expect(heldOf(await t.view())).not.toBe(0n); expect((await t.seat()).asked).toBe(true);
     t.later(60n); await t.go(planDropClose(t.base)); await t.go(planAskClose(t.base)); expect((await t.seat()).near).toBe(false); t.later(20n); await t.go(planSettleClose(t.base)); expect(heldOf(await t.view())).toBe(0n);
+  });
+  it("the owner asked first and the pool closes the seat too: a price late enough for the wish fills all of it, before one for the pool's close exists", async () => {
+    const t = await world(), account = await sitDown(t, 500n * U, U / 10n); await t.go(planAskClose(t.base)); const own = (await t.seat()).askSlot; t.later(5n); t.mark(account);
+    const s = await t.seat(); expect(s).toMatchObject({ forced: true, asked: true, ownSlot: own }); expect(s.askSlot).toBeGreaterThan(own); t.w.tick(t.x, PRICE, own + po.PUSH_DELAY - (t.w.slot as bigint)); invalidateReads();
+    expect(t.w.slot >= own + po.PUSH_DELAY && t.w.slot < s.askSlot + po.PUSH_DELAY, `${t.w.slot} ${own} ${s.askSlot}`).toBe(true); await t.go(planSettleClose(t.base)); expect(heldOf(await t.view())).toBe(0n);
+  });
+  it("and while the token's price is far from the market's, that wish waits and the page says why", async () => {
+    const t = await world(), account = await sitDown(t, 500n * U, U / 10n); await t.go(planAskClose(t.base)); const own = (await t.seat()).askSlot; t.later(5n); t.mark(account); const s = await t.seat();
+    t.w.warp(own + po.PUSH_DELAY - (t.w.slot as bigint)); t.w.post(t.x, (PRICE * 85n) / 100n); invalidateReads(); expect(t.w.slot).toBeLessThan(s.askSlot + po.PUSH_DELAY);
+    expect(await t.go(planSettleClose(t.base)).then(() => "filled", (e: unknown) => whyNotFilled(e, waitsNear(s)))).toBe(TOO_FAR); expect((await t.seat()).asked).toBe(true);
   });
 });

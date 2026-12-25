@@ -11,7 +11,7 @@ import { feedProofOf, oldPrice, planCrankRelay, planRcExit, readLimitsInput } fr
 import { freeOf } from "./free";
 import * as O from "./orders";
 import { keyWorks, readSeat, readSeatView } from "./read";
-import { askOver, mayAll, owesGain, ownWish, paysOut, type Step } from "./way-out";
+import { askOver, mayAll, owesGain, ownWish, paysOut, priceFrom, type Step } from "./way-out";
 import { bookLoss, othersIn, takeOut, unpaid, whoOwes } from "./losers";
 import { FORCED, GAIN_WAITS, LATER_EMPTY, NO_NEW_PRICE, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
 
@@ -195,8 +195,7 @@ export async function planSettleClose(a: Base): Promise<EnginePlan> {
   const [{ value: infos, context }, old] = await Promise.all([ctx.conn.getMultipleAccountsInfoAndContext([seat.portfolio, pool.lpPortfolio, proof.feed, pool.market], "confirmed"), proof.crank ? oldPrice(ctx, pool.market) : null]);
   // a token's feed: only a price that is younger than the ask by PUSH_DELAY slots, and not itself PUSH_AGE old, fills it. Without one the wallet is not asked to sign what would be refused
   const feed = proof.crank && infos[2]?.data.length === companions.pushFeed.FEED_SIZE ? companions.pushFeed.parseFeed(Buffer.from(infos[2].data)) : null, { PUSH_DELAY, PUSH_AGE } = companions.poolOrders;
-  // while the pool's close is young, a price for that is enough: what the owner asked for later goes with the next one
-  const asked = seat.forced && BigInt(context.slot) <= seat.askSlot + O.PUSH_LIFE ? seat.askSlot : seat.ownSlot;
+  const asked = priceFrom(seat, BigInt(context.slot));
   if (feed && (feed.publishSlot < asked + PUSH_DELAY || feed.publishSlot + PUSH_AGE < BigInt(context.slot))) throw new Error(NO_NEW_PRICE);
   // at a price that is young, an account that owes more than it has is refused (107), and that is not the pool's lack of money: it is closed by the keepers, who need nothing from its owner
   const own = !old && infos[0] && infos[3] ? simulateRefresh(parsePortfolio(Buffer.from(infos[0].data)), new Map([[pool.market.toBase58(), parseMarket(Buffer.from(infos[3].data))]]), BigInt(context.slot)) : null;
