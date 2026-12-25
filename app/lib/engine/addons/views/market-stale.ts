@@ -8,11 +8,16 @@ import type { MarketItem } from "./read";
 import { slotsToSecs } from "@/lib/engine/slot-time";
 
 
-export function isMarketStale(it: Pick<MarketItem, "funding" | "status" | "oracle">): boolean {
-  if (it.status !== undefined && it.status !== 0) return false; // ended markets have their own status
+type Aged = Pick<MarketItem, "funding" | "status" | "oracle">;
+/** is the price older than the market allows? null = not known */
+const tooOld = (it: Aged): boolean | null => {
   const f = it.funding.kind === "relay" ? it.funding : it.oracle;
-  return !!f && f.maxStalenessSlots !== undefined && f.maxStalenessSlots > 0n && f.dtSlots > f.maxStalenessSlots;
-}
+  return f && f.maxStalenessSlots !== undefined && f.maxStalenessSlots > 0n ? f.dtSlots > f.maxStalenessSlots : null;
+};
+const ended = (it: Aged): boolean => it.status !== undefined && it.status !== 0; // ended markets have their own status
+export const isMarketStale = (it: Aged): boolean => !ended(it) && tooOld(it) === true;
+/** What the last read says about a question whether to end this market for its old price: the price is back, the market has ended already, or null: the question stands (also while nothing is known) */
+export const endMoot = (it: Aged): "ended" | "back" | null => (ended(it) ? "ended" : tooOld(it) === false ? "back" : null);
 
 /** "27 h", "12 min", "45 s": an age in slots as a person reads it */
 export function slotsAge(slots: bigint): string {

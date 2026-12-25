@@ -207,8 +207,7 @@ export const xs = (x100: bigint) => `${x100 / 100n}${x100 % 100n ? `.${(x100 % 1
 /** a position size in units: 2 decimals from one unit up, the real size (up to 6 decimals) below, so 0.0333 BTC is not shown as 0.03 */
 export const unitsText = (atoms: bigint): string => (atoms >= 1_000_000n ? (Number(atoms) / 1e6).toFixed(2) : (Number(atoms) / 1e6).toFixed(6).replace(/\.?0+$/, ""));
 
-/** the client's own words on closing, verbatim */
-export const EXIT_WINDOW_TEXT = RX.EXIT_WINDOW_TEXT;
+export const EXIT_WINDOW_TEXT = `${RX.EXIT_WINDOW_TEXT} All of this needs a fresh price.`;
 
 /** plain wording lines for the panel */
 export function limitsLines(v: LimitsView, mark: bigint): string[] {
