@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isMint, tokenIconUrl } from "@/lib/feeds/collect";
 import { getClientIp } from "@/lib/get-client-ip";
+import { callerAllowance } from "@/lib/caller-allowance";
 import { fetchImage, type TokenImage } from "@/lib/token-image";
 import { resolveTokenLogo } from "@/lib/token-logo";
 
@@ -16,8 +17,10 @@ const missed = new Map<string, number>(), MAX_MISSED = 2_000;
 /** the second source shares its small allowance with the charts: this many questions a minute, whoever asks */
 const SECOND_PER_MIN = 10, SECOND_PER_CALLER = 3; let second: { at: number; who: string }[] = [];
 /** one caller gets a part of it, so nobody can use it up for everybody with made-up addresses */
-const maySecond = (who: string, now = Date.now()): boolean => { second = second.filter((t) => now - t.at < 60_000); return second.length < SECOND_PER_MIN && second.filter((t) => t.who === who).length < SECOND_PER_CALLER && second.push({ at: now, who }) > 0; };
-export function __resetIconsForTest() { kept.clear(); missed.clear(); asked.clear(); bytes = 0; second = []; }
+const maySecond = (who: string, now = Date.now()): boolean => { second = second.filter((t) => now - t.at < 60_000); return second.length < SECOND_PER_MIN && (who === "unknown" || second.filter((t) => t.who === who).length < SECOND_PER_CALLER) && second.push({ at: now, who }) > 0; };
+/** pictures not held yet that one caller may have looked up a minute: far more than the lists show, far fewer than would keep the line full */
+const firstLooks = callerAllowance(200);
+export function __resetIconsForTest() { kept.clear(); missed.clear(); asked.clear(); bytes = 0; second = []; firstLooks.reset(); }
 
 function keep(mint: string, image: TokenImage) {
   bytes -= kept.get(mint)?.image.body.length ?? 0;
@@ -32,12 +35,16 @@ function keep(mint: string, image: TokenImage) {
 
 /** undefined: not looked everywhere, so not known */
 async function find(mint: string, who: string): Promise<TokenImage | null | undefined> {
-  const url = await tokenIconUrl(mint).catch(() => null);
+  if (!firstLooks.take(who)) return undefined;
+  let failed = false;
+  const url = await tokenIconUrl(mint).catch(() => { failed = true; return null; });
   const first = url ? await fetchImage(url) : null;
   if (first) return first;
   if (!maySecond(who)) return undefined;
   const other = await resolveTokenLogo(mint);
-  return other ? fetchImage(other) : null;
+  const second = other ? await fetchImage(other) : null;
+  // "none" is not said when the first source could not be asked
+  return second ?? (failed ? undefined : null);
 }
 
 /** undefined: none was found, but not everything was asked */

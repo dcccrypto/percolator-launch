@@ -72,11 +72,11 @@ export class UpstreamError extends Error { override name = "UpstreamError"; }
 export const failedName = (e: unknown): string => (e instanceof UpstreamError && /^[a-z0-9.-]+: status \d{3}$/.test(e.message) ? e.message : e instanceof Error ? e.name : "error");
 
 interface Entry { at: number; value: Promise<unknown>; good?: { at: number; value: unknown } }
-/** what anybody can fill with words of their own, and the few lists that everybody needs: a flood of searches must not push those out */
-const searches = new Map<string, Entry>(), lists = new Map<string, Entry>(), LISTS = new Set(["verified", "jup:trending"]);
-export function resetCollectCache(): void { searches.clear(); lists.clear(); }
+/** what anybody can fill with words of their own, the few lists that everybody needs, and the pictures (a mint each, asked without limit by lists): no one of them pushes out another */
+const searches = new Map<string, Entry>(), lists = new Map<string, Entry>(), pictures = new Map<string, Entry>(), LISTS = new Set(["verified", "jup:trending"]);
+export function resetCollectCache(): void { searches.clear(); lists.clear(); pictures.clear(); pictureSentAt = 0; }
 function cached<T>(key: string, load: () => Promise<T>, ttl = CACHE_MS, stale = 0): Promise<T> {
-  const cache = LISTS.has(key) ? lists : searches, hit = cache.get(key), now = Date.now();
+  const cache = LISTS.has(key) ? lists : key.startsWith("pic:") ? pictures : searches, hit = cache.get(key), now = Date.now();
   if (hit && now - hit.at < ttl) return hit.value as Promise<T>;
   const good = hit?.good, entry: Entry = { at: now, value: Promise.resolve(), good };
   const value = load().then(
@@ -163,21 +163,35 @@ async function jupRows(path: string, f: Fetch): Promise<JupToken[]> {
  * One token by its mint. Keyless Jupiter answers about a request a second for the whole server, and takes up to 100 mints in one: while a lookup is on its way, those that
  * arrive wait and go together in the next one.
  */
-const waiting = new Map<Fetch, { mints: Set<string>; rows: Promise<JupToken[]> }>(), flying = new Map<Fetch, Promise<unknown>>();
-const jupByMint = (mint: string, f: Fetch): Promise<JupToken[]> => cached(`jup:m:${mint}`, () => {
-  let w = waiting.get(f);
+interface Line { waiting: Map<Fetch, { mints: Set<string>; rows: Promise<JupToken[]> }>; flying: Map<Fetch, Promise<unknown>>; /** run before a lookup is sent */ turn?: () => Promise<void>; /** lookups that may wait for one that is on its way; more are refused */ most?: number }
+const line = (o: Pick<Line, "turn" | "most"> = {}): Line => ({ waiting: new Map(), flying: new Map(), ...o });
+/**
+ * Two lines. What a launch or a search needs has its own, which pictures never stand in. Pictures are asked for by anybody and for any address, so theirs is slow enough to leave
+ * the keyless quota to the other, gathers the pictures of one page into one lookup, and holds one lookup that waits.
+ */
+export const PICTURE_PACE_MS = 2_000, PICTURE_GATHER_MS = 50;
+let pictureSentAt = 0;
+const forFacts = line(), forPictures = line({ most: 100, turn: async () => { await new Promise((r) => setTimeout(r, Math.max(PICTURE_GATHER_MS, pictureSentAt + PICTURE_PACE_MS - Date.now()))); pictureSentAt = Date.now(); } });
+function inLine(l: Line, mint: string, f: Fetch): Promise<JupToken[]> {
+  let w = l.waiting.get(f);
   if (!w || w.mints.size >= 100) {
-    const mints = new Set<string>(), before = flying.get(f);
-    const rows = (async () => { await before?.catch(() => {}); if (waiting.get(f)?.mints === mints) waiting.delete(f); return jupAsk([...mints].join(","), f); })();
-    w = { mints, rows }; waiting.set(f, w); flying.set(f, rows);
-    rows.catch(() => {}).finally(() => { if (flying.get(f) === rows) flying.delete(f); });
+    if (w && l.most !== undefined && w.mints.size >= l.most) return Promise.reject(new UpstreamError("jupiter: busy"));
+    const mints = new Set<string>(), before = l.flying.get(f);
+    const rows = (async () => { await before?.catch(() => {}); await l.turn?.(); if (l.waiting.get(f)?.mints === mints) l.waiting.delete(f); return jupAsk([...mints].join(","), f); })();
+    w = { mints, rows }; l.waiting.set(f, w); l.flying.set(f, rows);
+    rows.catch(() => {}).finally(() => { if (l.flying.get(f) === rows) l.flying.delete(f); });
   }
   w.mints.add(mint);
   return w.rows.then((rows) => rows.filter((t) => t.id === mint));
-}, CACHE_MS, STALE_MS);
+}
+const jupByMint = (mint: string, f: Fetch): Promise<JupToken[]> => cached(`jup:m:${mint}`, () => inLine(forFacts, mint, f), CACHE_MS, STALE_MS);
 
-/** the picture the token search shows for this mint (the create page's source), or null */
-export const tokenIconUrl = async (mint: string, f: Fetch = fetch): Promise<string | null> => (await jupByMint(mint, f))[0]?.icon ?? null;
+/** the picture the token search shows for this mint (the create page's source), or null. Throws UpstreamError when it could not be asked */
+export const tokenIconUrl = async (mint: string, f: Fetch = fetch): Promise<string | null> => {
+  const known = searches.get(`jup:m:${mint}`); // a search or a launch has just read it
+  const rows = known && Date.now() - known.at < CACHE_MS ? (known.value as Promise<JupToken[]>) : cached(`pic:${mint}`, () => inLine(forPictures, mint, f), CACHE_MS, STALE_MS);
+  return (await rows)[0]?.icon ?? null;
+};
 
 /** a name a token shows (see `names`) -> the verified mints that show it */
 function verifiedSymbols(f: Fetch): Promise<Map<string, string[]>> {
