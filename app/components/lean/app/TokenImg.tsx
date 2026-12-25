@@ -28,7 +28,7 @@ export const TokenImg: FC<{ mint: string | null | undefined; symbol: string | nu
 /** a market's name with the little address that tells two markets on one ticker apart set small, so the ticker is what is read */
 export const MarketName: FC<{ name: string }> = ({ name }) => {
   const i = name.indexOf(" · ");
-  return i < 0 ? <>{name}</> : <>{name.slice(0, i)}<span className="ml-1 whitespace-nowrap text-[0.75em] font-normal text-[var(--text-dim)]">{name.slice(i + 1)}</span></>;
+  return i < 0 ? <>{name}</> : <>{name.slice(0, i)}<span className="ml-1 inline-block whitespace-nowrap text-[0.75em] font-normal text-[var(--text-dim)]">{name.slice(i + 1)}</span></>;
 };
 
 /** what two markets on one token differ in: the money behind it and who made it */
