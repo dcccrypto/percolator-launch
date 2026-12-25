@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { Ed25519Program, Keypair } from "@solana/web3.js";
 import { __forgetEntriesForTest, addFill, closedUnder, fillIn, fillOf, lookBack, noteFill, seatEntry, type SideFill } from "@/lib/engine/addons/seat/entry";
 import { dropAhead, liveSeat, liveSeats, newer, seatKey, tellSeat, withLiveSeats } from "@/lib/engine/addons/seat/live";
+import { companions } from "@percolator/lean";
 import { orderMessage } from "@/lib/engine/addons/seat/orders";
 import { filledText, underText } from "@/lib/engine/addons/seat/words";
 import { closeLine, type SeatView } from "@/lib/engine/addons/seat/read";
@@ -79,6 +80,8 @@ describe("a seat that was closed for its margin", () => {
   it("is said with the line and the price", () => {
     expect(underText({ broke: false, px: 3_390_000n }, 1250n)).toMatch(/^Your margin fell below 12\.5%, so your position was closed at \$3\.39/); expect(underText({ broke: true, px: 0n }, 1250n)).toMatch(/You owe nothing/);
     expect([closeLine({ imBps: 2000n, mmBps: 1000n }, true), closeLine({ imBps: 2000n, mmBps: 1000n }, false)]).toEqual([1250n, 1000n]);
+    const { poolOrders: O, riskController: RC } = companions; // the SDK tells a user's market by itself
+    for (const imBps of [500n, 1003n, 2000n]) for (const mmBps of [500n, 1000n]) for (const maxMoveBps of [RC.USER_MOVE_BPS, 100n]) { const m = { imBps, mmBps, maxMoveBps }; expect(closeLine(m, RC.isUserMarket(m))).toBe(O.closeLine(m)); }
   });
 });
 

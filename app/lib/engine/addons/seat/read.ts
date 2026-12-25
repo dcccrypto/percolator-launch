@@ -16,11 +16,11 @@ export interface SeatView {
 
 /**
  * The margin under which anybody may have a seat closed (RiskController `lineBps`, op 22). On a user's token it is a quarter of the way from the market's maintenance margin to its
- * opening margin: 12.5% with 10% and 20%.
+ * opening margin: 12.5% with 10% and 20%. The SDK's `closeLine` for where only the margins are at hand; a row holds the two together.
  */
 export const closeLine = (m: Pick<Market, "imBps" | "mmBps">, userToken: boolean): bigint => m.mmBps + (userToken && m.imBps > m.mmBps ? (m.imBps - m.mmBps) / 4n : 0n);
 /** the account of a seat: like any other, but its liquidation price is where that line is */
-export const seatAccount = (ctx: Pick<AddonsContext, "lean">, address: PublicKey, p: Portfolio, markets: ReadonlyMap<string, Market>, slot: bigint): EngineAccount => ctx.lean.accountOf(address, p, markets, slot, (m) => closeLine(m, RC.isUserMarket(m)));
+export const seatAccount = (ctx: Pick<AddonsContext, "lean">, address: PublicKey, p: Portfolio, markets: ReadonlyMap<string, Market>, slot: bigint): EngineAccount => ctx.lean.accountOf(address, p, markets, slot, companions.poolOrders.closeLine);
 
 /** the version of a pool that trades only through signed orders; the program refuses any other way in (1040) */
 export const ORDERS_VERSION = 8;

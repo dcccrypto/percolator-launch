@@ -4,7 +4,7 @@
  * The order box of a market whose pool is traded through the price servers. The first trade is one approval (account here, this browser's key, money), then the order fills; every later
  * order needs no wallet window. When the servers are away the wallet can still close, on the chain.
  */
-import { useEffect, useRef, type FC } from "react";
+import { useEffect, useRef, type FC, type ReactNode } from "react";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button } from "@/components/ui/Button";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
@@ -188,6 +188,7 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
   const winners = !!it.limitsInput?.book?.closeWinners;
   const held = buys ? -pos.size : pos.size, cost = expectedFill({ limits: it.limitsInput, prices: d.lane.prices, mark: it.markPrice, capUsd: null, held, buys, qty: pos.size, feeBps: it.margins?.tradeFeeBps ?? 0n });
   const byWallet = d.lane.away || d.byWallet;
+  let asked: ReactNode = null;
   if (s.asked) {
     const age = Math.max(0, Math.round(Date.now() / 1000 - Number(s.askTime)));
     if (askOver(s, d.lane.slot ?? d.view?.slot)) return (
@@ -201,7 +202,7 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
         </Notice>
       </div>
     );
-    return (
+    asked = (
       <div className="mt-2" data-testid="seat-asked">
         <Notice tone="warn">
           {forced(s) ? FORCED : ASKED}
@@ -212,10 +213,13 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
         </Notice>
       </div>
     );
+    // the pool closes this one: the owner may be quicker, through the servers
+    if (!forced(s) || byWallet) return asked;
   }
   return (
     <div className="mt-2">
-      {winners && <div className="mb-2"><Notice tone="warn" testid="seat-winners">The liquidity of this market lost a lot in a short time, or is small for the positions that are open. While that is so, a position in profit may be closed at the next price, without the spread. The profit is yours.</Notice></div>}
+      {asked}
+      {winners && !asked && <div className="mb-2"><Notice tone="warn" testid="seat-winners">The liquidity of this market lost a lot in a short time, or is small for the positions that are open. While that is so, a position in profit may be closed at the next price, without the spread. The profit is yours.</Notice></div>}
       {d.lane.away && <div className="mb-2"><Notice tone="warn" testid="seat-away">{awayText(d.lane.unknown, true)}</Notice></div>}
       {d.far && gap >= 100n && !byWallet && <FarClose share={d.far.share} base={base} mark={it.markPrice} worth={worth(d.far.share)} buys={buys} d={d} />}
       <div className="flex gap-1">

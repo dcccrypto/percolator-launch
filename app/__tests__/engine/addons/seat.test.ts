@@ -33,8 +33,8 @@ const program = k(), cfg = k(), wallet = Keypair.generate(), pool = { program, c
 const seatAt = deriveSeat(program, cfg, wallet.publicKey)[0], portfolio = k(), trader = Keypair.generate(), desk: Desk & { portfolio: PublicKey } = { pool: cfg, seat: seatAt, portfolio };
 const key: TradeKey = { publicKey: trader.publicKey, kept: true, sign: async (m) => nacl.sign.detached(m, trader.secretKey) };
 const keys = (x: TradeKey | null): KeyStore => ({ get: async () => x, make: async () => key, put: async () => {}, drop: async () => {} });
-function seatData(seq: bigint, o: { asked?: boolean; keyEnd?: bigint } = {}): Buffer {
-  const b = Buffer.alloc(320); b.writeUInt32LE(0x54534c50, 0); b[5] = 1; b[6] = o.asked ? 1 : 0; b.writeBigUInt64LE(seq, 8);
+function seatData(seq: bigint, o: { asked?: boolean; /** op 21: the pool asked */ forced?: boolean; keyEnd?: bigint } = {}): Buffer {
+  const b = Buffer.alloc(320); b.writeUInt32LE(0x54534c50, 0); b[5] = 1; b[6] = o.forced ? 2 : o.asked ? 1 : 0; b.writeBigUInt64LE(seq, 8);
   wallet.publicKey.toBuffer().copy(b, 16); cfg.toBuffer().copy(b, 48); portfolio.toBuffer().copy(b, 80); trader.publicKey.toBuffer().copy(b, 144); b.writeBigUInt64LE(o.keyEnd ?? 1n << 40n, 176);
   return b;
 }
@@ -175,7 +175,7 @@ describe("the price a trader is shown", () => {
 
 describe("one order from press to end", () => {
   const chain = (seq: () => bigint, slot: () => number, fail = 0) => ({ getSlot: async () => 100, getAccountInfoAndContext: async () => { if (fail-- > 0) throw new Error("429"); return { context: { slot: slot() }, value: { owner: program, data: seatData(seq()) } }; } });
-  const run = (w: ReturnType<typeof world>, conn: unknown, s = seat(), store = keys(key), stage?: (x: Stage) => void) => seatOrder({ ctx: { conn } as never, pool, wallet: wallet.publicKey, lane: w.lane, keys: store, sleep: async () => {} }, s, { buys: true, qty: 5n, worst: 10n }, stage);
+  const run = (w: ReturnType<typeof world>, conn: unknown, s = seat(), store = keys(key), stage?: (x: Stage) => void, wish = {}) => seatOrder({ ctx: { conn } as never, pool, wallet: wallet.publicKey, lane: w.lane, keys: store, sleep: async () => {} }, s, { buys: true, qty: 5n, worst: 10n, ...wish }, stage);
   const open = () => { const w = world(); w.lane.open(desk); w.up(0, 1, 2); return w; };
   const answer = async (w: ReturnType<typeof world>, ...x: [number, Record<string, unknown>][]) => { await settle(); for (const [i, m] of x) w.last(i).say({ id: idOf(), ...m }); };
 
@@ -261,7 +261,11 @@ describe("one order from press to end", () => {
     }
   });
   it("a close that the pool asked for is not called the trader's own", async () => {
-    const w = open(), s = seat(7n, { asked: true }); await expect(run(w, chain(() => 7n, () => 100), { ...s, seat: { ...s.seat, forced: true } } as never)).resolves.toMatchObject({ kind: "refused", why: "asked", text: FORCED });
+    const w = open(), s = seat(7n, { forced: true }); expect(s.seat).toMatchObject({ asked: true, forced: true }); expect(seat(7n, { asked: true }).seat.forced).toBe(false);
+    await expect(run(w, chain(() => 7n, () => 100), s)).resolves.toMatchObject({ kind: "refused", why: "asked", text: FORCED });
+    // but making it smaller goes to the servers
+    const w2 = open(), p = run(w2, chain(() => 7n, () => 130), s, keys(key), undefined, { reduceOnly: true });
+    await answer(w2, ...[0, 1, 2].map((i): [number, Record<string, unknown>] => [i, { t: "failed", sig: "S", error: 1046 }]), ...past); await expect(p).resolves.toMatchObject({ why: "1046" });
   });
   it("one more try only after an order that can never fill, on the same number and the same position", async () => {
     const at = (seq: bigint, held = 1) => ({ seat: { seq }, held }), same = (a: { held: number }, b: { held: number }) => a.held === b.held, late = (why: string) => ({ kind: "refused" as const, why, text: "" });

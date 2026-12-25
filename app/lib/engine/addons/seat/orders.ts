@@ -9,4 +9,4 @@ export type Order = companions.poolOrders.Order;
 export type Pool = companions.poolOrders.Pool;
 export type Seat = companions.poolOrders.Seat;
 /** the close that is open is the pool's (op 21) and not the owner's, who cannot cancel it for a minute */
-export const forced = (s: Seat & { forced?: boolean }): boolean => s.asked && s.forced === true;
+export const forced = (s: Pick<Seat, "forced">): boolean => s.forced;

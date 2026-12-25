@@ -1,7 +1,7 @@
 # app/vendor
 
-`percolator-lean-0.2.0-beta.0-4e07fe7.tgz` = `@percolator/lean` packed from the `lean/` directory of dcccrypto/percolator-sdk @ `4e07fe7` (percolator-sdk#964) (the SDK for the rewritten Core and its rewritten add-ons, `coreRules: "rewrite-v1"`).
-sha256 `6e5ce58b81a37d2c8e61220bf6641f89be7ab7e383af9dd16bbab4efaeb8b688`. It speaks to no older deployment: Dex 80 B, Market 424 B, Portfolio 904 B, Launcher v11, RiskController with pool config 7 (direct trades) and 8 (signed orders), FeedRelay v3. Gone: the shared LP vault, EarnTranche, the two settlement accounts.
+`percolator-lean-0.2.0-beta.0-39b2f03.tgz` = `@percolator/lean` packed from the `lean/` directory of dcccrypto/percolator-sdk @ `39b2f03` (percolator-sdk#964) (the SDK for the rewritten Core and its rewritten add-ons, `coreRules: "rewrite-v1"`).
+sha256 `8e643409a85c43dc0fd58fedbd2daed8a26c428af55eb35cb23c9249ee960488`. It speaks to no older deployment: Dex 80 B, Market 424 B, Portfolio 904 B, Launcher v11, RiskController with pool config 7 (direct trades) and 8 (signed orders), FeedRelay v3. Gone: the shared LP vault, EarnTranche, the two settlement accounts.
 
 The entry `@percolator/lean` is browser-safe. The vendored companion clients still call `Buffer.readBig*`/`writeBig*`, so the app bundle must provide the `buffer` package (>= 6) as `Buffer`; see `next.config.ts` and `__tests__/engine/browser-bundle.test.ts`.
 

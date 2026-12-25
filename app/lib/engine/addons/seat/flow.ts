@@ -40,7 +40,8 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   const desk = { pool: d.pool.cfg, seat: seat.address, portfolio: seat.seat.portfolio };
   // the later of the servers' slot and the one the seat was read at: neither can be ahead of the chain, and an old one would shorten the order's life
   const key = await d.keys.get(seat.address.toBase58()), said = d.lane.slot() ?? BigInt(await d.ctx.conn.getSlot("processed")), own = (seat.slot ?? 0n) - 1n, slot = own > said ? own : said;
-  if (seat.seat.asked) return { kind: "refused", why: "asked", text: forced(seat.seat) ? FORCED : noText("asked") };
+  // while the pool closes a seat, its owner may still make the position smaller, at the servers' price and at once
+  if (seat.seat.asked && !(forced(seat.seat) && w.reduceOnly)) return { kind: "refused", why: "asked", text: forced(seat.seat) ? FORCED : noText("asked") };
   if (!key || !mayTrade(seat.seat, key.publicKey, slot)) return { kind: "refused", why: "key", text: noText("key") };
   const o: Order = { seat: seat.address, seq: seat.seat.seq, qty: w.qty, worst: w.worst, buys: w.buys, reduceOnly: !!w.reduceOnly, madeSlot: slot, lastSlot: slot + LIFE };
   let named: string | undefined;
