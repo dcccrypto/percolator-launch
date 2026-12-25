@@ -62,7 +62,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     if (had && now - had.at < MEMO_MS) return had.snap.partial ? reply(had.snap, SHORT) : reply(had.snap);
     let p = inflight.get(key);
     if (!p) {
-      p = queue.then(async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page, deadline: now + WAIT_RPC_MS, feeds: feedsNow, base: youngest() }));
+      p = queue.then(async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page, deadline: now + WAIT_RPC_MS, feeds: feedsNow, base: youngest(), ahead: Object.keys(last.get(key)?.snap.entries ?? {}) }));
       const done = p.catch(() => {}); // never an unhandled rejection
       queue = queue.then(() => Promise.race([done, new Promise((r) => setTimeout(r, QUEUE_MS))]));
       inflight.set(key, p);

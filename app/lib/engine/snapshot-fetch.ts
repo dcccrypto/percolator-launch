@@ -1,5 +1,7 @@
 /** Server side of the shared page file (snapshot-build.ts): the two things its transport does so that a free RPC can answer a whole page. Reads only: a build sends nothing. */
 
+import { RECORDED_METHODS, rpcKey } from "./snapshot";
+
 /** waits before a read refused with HTTP 429 is asked again */
 export const READ_RETRY_MS = [400, 1_200, 2_500];
 
@@ -51,4 +53,33 @@ export function mergeAccountReads(inner: typeof fetch): typeof fetch {
       ws.push({ key, id, done, fail, input, init });
     });
   }) as typeof fetch;
+}
+
+/** the most reads started ahead */
+const MAX_AHEAD = 60;
+/**
+ * A build asks for nearly the same reads as the one before, one after the other because each says what the next is. So the last file's reads (`keys`, snapshot.ts rpcKey) all start at once,
+ * now, and the build's own code gets each answer when it asks for exactly that read: one wait instead of eight. The answers are as new as its own would be. A read that failed, or one that
+ * was not foreseen, is made as before.
+ */
+export function aheadFetch(inner: typeof fetch, ask: typeof fetch = inner): { fetch: typeof fetch; start: (url: string, keys: readonly string[]) => void } {
+  const got = new Map<string, Promise<unknown>>();
+  const start = (url: string, keys: readonly string[]) => { for (const key of keys.slice(0, MAX_AHEAD)) {
+    const at = key.indexOf(":"), method = key.slice(0, at);
+    if (!RECORDED_METHODS.has(method)) continue;
+    got.set(key, (async () => {
+      const res = await ask(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: key.length, method, params: JSON.parse(key.slice(at + 1)) }) });
+      return res.ok ? ((await res.json()) as { result?: unknown }).result : undefined;
+    })().catch(() => undefined));
+  } };
+  const answer = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    let q: Req | undefined;
+    try { q = typeof init?.body === "string" ? (JSON.parse(init.body) as Req) : undefined; } catch { /* not ours */ }
+    const key = typeof q?.method === "string" ? rpcKey(q.method, q.params) : "", p = got.get(key);
+    if (!p) return inner(input, init);
+    got.delete(key); // once: a second ask wants a newer answer
+    const result = await p;
+    return result === undefined ? inner(input, init) : new Response(JSON.stringify({ jsonrpc: "2.0", id: q!.id, result }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  return { fetch: answer, start };
 }
