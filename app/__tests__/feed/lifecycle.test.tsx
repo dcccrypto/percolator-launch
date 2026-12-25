@@ -71,7 +71,7 @@ describe("one read at a time, to its own end", () => {
   });
   it("the strip says it, and looks again at once when the tab is shown", async () => {
     let w: number | null = null, old: number | null = null; render(<DataAgeStrip overdue={() => old} waiting={() => w} />); expect(screen.queryByTestId("data-age-strip")).toBeNull();
-    w = 31_000; await wait(5_000); expect(screen.getByTestId("data-age-strip").textContent).toMatch(/long to load/); w = null; old = 3_600_000;
+    w = 31_000; await wait(5_000); expect(screen.getByTestId("data-age-strip").textContent).toMatch(/long to load/); w = null; old = 3_600_000; await wait(100);
     act(() => { document.dispatchEvent(new Event("visibilitychange")); }); expect(screen.getByTestId("data-age-strip").textContent).toMatch(/60 min ago/);
   });
 });
@@ -88,15 +88,15 @@ describe("a refused read is tried again more and more slowly, whoever asks", () 
 describe("covered only from the moment this page listened", () => {
   it("any read: a wallet that was off screen is not stretched on what the feed said meanwhile", async () => {
     const n = { A: 0, B: 0 } as Record<string, number>; const r = renderHook(({ k }: { k: string }) => { useIndexerTrades({ trader: null }); return usePolled<unknown>(k, k, async (): Promise<unknown> => { n[k]++; return { n: n[k] }; }, LEAN_POLL_OPTS, { oldMs: 10_000, maySlow: true, ticket: false }); }, { wrapper: wrap, initialProps: { k: "A" } });
-    await liveFor(30_000); const a = n.A; r.rerender({ k: "B" }); await liveFor(5_000); r.rerender({ k: "A" }); await liveFor(15_000); expect(n.A).toBeGreaterThan(a); // before: up to 300 s
+    await liveFor(30_000); act(() => r.result.current.kick()); await wait(100); const a = n.A; r.rerender({ k: "B" }); await wait(1_000); r.rerender({ k: "A" }); await liveFor(15_000); expect(n.A).toBeGreaterThan(a); // SWR does not read on return so soon after a read; before: up to 300 s
     const b = n.A; await liveFor(60_000); expect(n.A).toBe(b); // and covered again after that one read
   });
   const row = (i: number) => ({ slab_address: "M", leg_index: 0, tx_signature: `s${i}`, trader: "T", side: "long", size: "1000000", price: 1, created_at: "2026-12-25T00:00:00Z", slot: i });
-  it.each([[6_000, 15_500], [16_000, 300], [60_000, 300]])("history left for %i ms: a fill of that time is there %i ms after coming back", async (away, within) => {
+  it.each([[3_000, 15_500], [16_000, 300], [60_000, 300]])("history left for %i ms: a fill of that time is there %i ms after coming back", async (away, within) => {
     let rows = [row(1)]; vi.stubGlobal("fetch", vi.fn(async (u: string) => ({ ok: true, json: async () => (String(u).includes("/lean/trades") ? { trades: rows } : { url: "" }) })));
     const r = renderHook(({ on }: { on: boolean }) => useIndexerTrades({ trader: on ? "T" : null }), { wrapper: wrap, initialProps: { on: false } });
     act(() => { setConnected(true); }); await liveFor(15_000); r.rerender({ on: true }); await wait(500); expect(r.result.current.rows).toHaveLength(1);
-    r.rerender({ on: false }); rows = [row(2), row(1)]; await wait(1_000); act(() => applyFeedEvent({ kind: "trade", row: row(2) })); await liveFor(away - 1_000);
+    r.rerender({ on: false }); rows = [row(2), row(1)]; await wait(1_000); act(() => applyFeedEvent({ kind: "trade", row: row(2) })); if (away > 5_000) await liveFor(away - 1_000); else await wait(away - 1_000);
     r.rerender({ on: true }); await wait(within); expect(r.result.current.rows).toHaveLength(2);
   });
   it("a pushed fill is on screen at once, also while a read of the list hangs, and that read still counts", async () => {
@@ -121,6 +121,6 @@ describe("the chart when the live stream stops", () => {
   it("and if the stream is back first, its price stays", async () => {
     const a = Keypair.generate().publicKey, it0 = item(a, 100_000_000n); let readAt = Date.now();
     render(<ListReadAt.Provider value={() => readAt}><LeanChart it={it0} /></ListReadAt.Provider>); act(() => h.live({ status: "live", price: 119 })); await wait(50); vi.setSystemTime(Date.now() + 3_600_000); act(() => h.live({ status: "stale", price: 119 }));
-    act(() => h.live({ status: "live", price: 121 })); await wait(50); readAt = Date.now(); await wait(5_000); expect(px(a)).toBe(121);
+    act(() => h.live({ status: "live", price: 121 })); await wait(15_000); readAt = Date.now(); await wait(5_000); expect(px(a)).toBe(121); // also when the live price has not moved for a while
   });
 });

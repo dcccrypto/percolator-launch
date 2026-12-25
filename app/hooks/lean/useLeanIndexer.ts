@@ -5,7 +5,7 @@
  * Shared SWR keys, so the trade page, the portfolio and the leaderboard reuse one request. Rows are shape-checked (cleanRows); a bad row is dropped, never rendered.
  */
 import { useSWRConfig } from "swr";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cleanRows, indexerUrl, type HistoryTrade } from "@/components/lean/HistoryPanel";
 import { throttled, useFeedRows, useFeedWants } from "@/hooks/lean/useFeed";
 import { usePolled } from "@/hooks/lean/usePolled";
@@ -63,7 +63,7 @@ export function useIndexerTrades(f: { trader?: string | null; market?: string | 
     { revalidateOnFocus: true, dedupingInterval: 5_000, keepPreviousData: true },
     { oldMs: refreshMs, slowMs: LIST_SAFETY_MS, maySlow: true, ticket: false, quietSince: () => rowsQuietSince({ trader: f.trader, market: f.market }) });
   const { amend, settled, kick } = swr, { cache } = useSWRConfig();
-  const pushed = useRef<{ url: string | null; rows: IndexerTrade[] }>({ url: null, rows: [] });
+  const pushed = useRef<{ url: string | null; rows: IndexerTrade[] }>({ url: null, rows: [] }), [, redraw] = useState(0);
   useFeedRows((row: TradeRow, kind) => {
     if (skip || kind !== "trade") return;
     if (f.trader && row.trader !== f.trader) return;
@@ -72,6 +72,7 @@ export function useIndexerTrades(f: { trader?: string | null; market?: string | 
     if (!r || !url) return;
     if (pushed.current.url !== url) pushed.current = { url, rows: [] };
     const box = pushed.current; box.rows.push(r);
+    if (swr.data) redraw((n) => n + 1); // drawn at once (below), written into the list later
     if (box.rows.length > 1) return; // the rows before it are already waiting for the same read
     // written once no read is in flight (SWR throws a read away when the list is written meanwhile); a list that has no data yet is read again instead
     settled(() => {
@@ -81,7 +82,8 @@ export function useIndexerTrades(f: { trader?: string | null; market?: string | 
       amend((cur) => rows.reduce<IndexerTrade[] | undefined>((l, x) => withPushedRow(l, x, limit), cur));
     });
   }, kick);
-  return { rows: swr.data, error: swr.error && String(swr.error) !== "Error: hidden" ? "Trade history is not reachable right now. It refreshes on its own." : null, enabled: !!base };
+  const rows = pushed.current.url === url ? pushed.current.rows.reduce<IndexerTrade[] | undefined>((l, x) => withPushedRow(l, x, limit), swr.data) : swr.data;
+  return { rows, error: swr.error && String(swr.error) !== "Error: hidden" ? "Trade history is not reachable right now. It refreshes on its own." : null, enabled: !!base };
 }
 
 export interface IndexerEvent { signature: string; kind: string; slab_address: string | null; actor: string | null; subject: string | null; amount: string | null; created_at?: string; detail?: Record<string, unknown> }

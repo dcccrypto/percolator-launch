@@ -1,17 +1,17 @@
 "use client";
 
 /**
- * One polled chain or indexer read (SWR) whose interval may be stretched while the push feed covers it. The rules (a), (b), (c) are in lib/feed/reads.ts.
+ * One polled chain or indexer read (SWR) whose interval may be stretched while the push feed covers it. The rules (a) to (d) are in lib/feed/reads.ts.
  * - The next read is due by the age of the last one, looked at every second, so a feed that flaps cannot postpone it.
  * - `ticket`: an amount on this page is sized, priced or limited by this read. It then keeps `oldMs` whatever the feed says, and a value left over from a page that read it slowly is held back
  *   (as "not loaded yet") until a new read is in, so no order is ever sized from a number older than the old interval allowed.
  * - A value whose read time is not known is "not loaded yet" on every page.
- * - Never polls a hidden or offline page, like SWR; SWR itself still reads on mount, on focus and after a failure.
+ * - The feed covers a value only from the moment this hook began to show its key: what was pushed while another wallet or list was on screen was not heard here.
+ * - Never polls a hidden or offline page, like SWR; SWR itself still reads on mount and on focus (never over a read in flight). Tries after a failure are due reads too (reads.ts), not SWR's.
  */
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import useSWR, { useSWRConfig, type SWRConfiguration, type SWRResponse } from "swr";
-import { leanErrorRetry } from "@/lib/engine/poll";
-import { HOLD_SLACK_MS, SAFETY_READ_MS } from "@/lib/feed/limits";
+import { HOLD_SLACK_MS, SAFETY_READ_MS, TICKET_LATE_MS } from "@/lib/feed/limits";
 import { feedDroppedAt, feedQuietSince } from "@/lib/feed/store";
 import { DUE_TICK_MS, bookOf, isAskDue, isDue, limitOf, type FeedState, type ReadBook } from "@/lib/feed/reads";
 
@@ -40,6 +40,8 @@ export interface Polled<T> extends Pick<SWRResponse<T>, "data" | "error"> {
   settled: (fn: () => void) => void;
   /** age of the data on screen when it is over its limit, else null */
   overdue: (now: number) => number | null;
+  /** nothing is on screen (no number yet, or one held back) for longer than TICKET_LATE_MS: for how long, else null */
+  waiting: (now: number) => number | null;
   /** when the read behind the data on screen ended; null = no data yet */
   readAt: () => number | null;
 }
@@ -51,13 +53,7 @@ export function usePolled<T>(key: unknown, id: string | null, fetcher: () => Pro
   const book: ReadBook = bookOf(cache as object);
   const ticket = poll.ticket ?? true, slowMs = !ticket && poll.maySlow ? poll.slowMs ?? SAFETY_READ_MS : 0;
   const swr = useSWR<T>(id === null ? null : (key as string), () => book.run(id!, fetcher, poll.partial), {
-    ...swrOpts, refreshInterval: 0, onSuccess: () => { if (id !== null) book.accepted(id); },
-    // one chain of retries per key: a retry is dropped once another read has started since the failure
-    onErrorRetry: (err, k, cfg, again, o) => {
-      if (id === null) return;
-      const at = book.get(id).startedAt;
-      (swrOpts.onErrorRetry ?? leanErrorRetry)(err, k, cfg as never, (r) => (book.get(id).startedAt === at ? again(r) : undefined), o);
-    },
+    ...swrOpts, refreshInterval: 0, shouldRetryOnError: false, onSuccess: () => { if (id !== null) book.accepted(id); },
   });
   const { mutate: swrMutate } = swr;
   /** the key on screen now: SWR's mutate acts on that one, whichever render it came from */
@@ -72,13 +68,20 @@ export function usePolled<T>(key: unknown, id: string | null, fetcher: () => Pro
   const isHeld = (): boolean => id !== null && held.current.okAt !== null && book.get(id).okAt === held.current.okAt;
   const withheld = useSyncExternalStore(book.subscribe, () => id !== null && (book.get(id).okAt === null || isHeld()), () => false);
 
+  /** since when this hook shows this key, and since when without a break there is nothing to show for it */
+  const from = useRef<{ id: string | null; at: number; blankAt: number | null }>({ id: null, at: 0, blankAt: null });
+  if (from.current.id !== id) from.current = { id, at: Date.now(), blankAt: null };
+  from.current.blankAt = id !== null && withheld ? from.current.blankAt ?? Date.now() : null;
+
   const now = useRef(poll); now.current = poll;
-  const feed = (): FeedState => ({ quietSince: slowMs ? (now.current.quietSince ?? feedQuietSince)() : null, droppedAt: feedDroppedAt() });
+  const quiet = (): number | null => { const q = slowMs ? (now.current.quietSince ?? feedQuietSince)() : null; return q === null ? null : Math.max(q, from.current.at); };
+  const feed = (): FeedState => ({ quietSince: quiet(), droppedAt: feedDroppedAt() });
   const look = useRef<() => void>(() => {});
   look.current = () => {
     if (id === null || shown.current !== id || !active()) return;
-    const s = book.get(id), t = Date.now();
-    if (isAskDue(s, t) || isDue(s, t, now.current.oldMs, slowMs, feed(), isHeld() ? held.current.at : null)) void swrMutate();
+    const s = book.get(id), t = Date.now(), heldAt = isHeld() ? held.current.at : null;
+    if (heldAt !== null && s.startedAt < heldAt && !s.inflight) book.fresh(id);
+    if (isAskDue(s, t) || isDue(s, t, now.current.oldMs, slowMs, feed(), heldAt)) void swrMutate();
   };
   useEffect(() => { if (id === null) return; const go = () => look.current(); go(); const t = setInterval(go, DUE_TICK_MS); return () => clearInterval(t); }, [id, ticket, slowMs]);
 
@@ -87,7 +90,7 @@ export function usePolled<T>(key: unknown, id: string | null, fetcher: () => Pro
     const first = book.ask(id); // kept with the key: if another key is on screen by then, whoever shows this one next reads it
     if (!book.get(id).inflight) { if (shown.current === id) look.current(); } else if (first) book.whenSettled(id, () => { if (shown.current === id) look.current(); });
   }, [book, id]);
-  const mutate = useCallback(() => swrMutate(), [swrMutate]);
+  const mutate = useCallback(() => { if (id !== null) book.fresh(id); return swrMutate(); }, [book, id, swrMutate]);
   const put = useCallback((v: T) => { if (id === null || shown.current !== id) return; void swrMutate(v, { revalidate: false }); book.wrote(id, Date.now()); }, [book, id, swrMutate]);
   const amend = useCallback((fn: (cur: T | undefined) => T | undefined) => {
     if (id === null) return;
@@ -100,6 +103,7 @@ export function usePolled<T>(key: unknown, id: string | null, fetcher: () => Pro
     const s = book.get(id); if (s.okAt === null) return null;
     return t - s.okAt > limitOf(s, t, poll.oldMs, slowMs, feed(), ticket) ? t - s.okAt : null;
   };
+  const waiting = (t: number): number | null => { const b = from.current.blankAt; return b !== null && t - b > TICKET_LATE_MS ? t - b : null; };
   const readAt = (): number | null => (id === null || withheld ? null : book.get(id).okDoneAt);
-  return { data: withheld ? undefined : swr.data, error: swr.error, mutate, kick, put, amend, settled, overdue, readAt };
+  return { data: withheld ? undefined : swr.data, error: swr.error, mutate, kick, put, amend, settled, overdue, waiting, readAt };
 }

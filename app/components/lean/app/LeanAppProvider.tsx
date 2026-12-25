@@ -85,10 +85,11 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const reads = useRef({ data, m }); reads.current = { data, m };
   const [listReadAt] = useState(() => () => reads.current.m.readAt?.() ?? null);
   const [overdue] = useState(() => (t: number) => oldest(reads.current.data.overdue?.(t), reads.current.m.overdue?.(t)));
+  const [waiting] = useState(() => (t: number) => oldest(reads.current.data.waiting?.(t), reads.current.m.waiting?.(t)));
   return (
     <Ctx.Provider value={value}>
       <AccountCtx.Provider value={account}>
-        <MarketsCtx.Provider value={markets}><ListReadAt.Provider value={listReadAt}><DataAgeStrip overdue={overdue} />{children}</ListReadAt.Provider></MarketsCtx.Provider>
+        <MarketsCtx.Provider value={markets}><ListReadAt.Provider value={listReadAt}><DataAgeStrip overdue={overdue} waiting={waiting} />{children}</ListReadAt.Provider></MarketsCtx.Provider>
       </AccountCtx.Provider>
     </Ctx.Provider>
   );

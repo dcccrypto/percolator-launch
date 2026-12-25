@@ -23,6 +23,7 @@ const ALLOWED = new Set([
   "hooks/lean/useFeed.ts", "hooks/lean/usePolled.ts", "hooks/lean/useLeanEngine.ts", "hooks/lean/useLeanIndexer.ts", "hooks/lean/addons/useMarketLimits.ts",
   "components/lean/app/LeanAppProvider.tsx", "components/lean/app/DataAgeStrip.tsx", "components/lean/app/displayMarks.tsx",
   "components/lean/app/trade/LiveMark.tsx", "components/lean/app/pages/LeanAnalytics.tsx",
+  "components/lean/app/trade/LeanChart.tsx", // only when the list was read, so an old chain mark is not drawn as current
 ]);
 
 describe("the feed is not an input to anything signed", () => {

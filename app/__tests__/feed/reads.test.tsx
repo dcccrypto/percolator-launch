@@ -5,7 +5,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import type { ReactNode } from "react";
 import { Keypair } from "@solana/web3.js";
-import { FAILED_GAP_MS, ReadBook, STUCK_MS, isDue, type ReadStamp } from "@/lib/feed/reads";
+import { FAILED_GAP_MS, READ_MAX_MS, ReadBook, isDue, type ReadStamp } from "@/lib/feed/reads";
 import { SAFETY_READ_MS } from "@/lib/feed/limits";
 import { _resetStore, applyFeedEvent, setConnected } from "@/lib/feed/store";
 import { _resetFeeds, _setFeedEnv, type FeedSource } from "@/lib/engine/indexer-feed";
@@ -31,9 +31,9 @@ describe("isDue", () => {
     expect(due(s(), 10_000, { quietSince: 100_001, droppedAt: 0 })).toBe(true);
   });
   it("a feed that dropped after the read began makes it due at once", () => { expect(due(s(), 2_000, { quietSince: null, droppedAt: 101_500 })).toBe(true); expect(due(s(), 2_000, { quietSince: null, droppedAt: 99_000 })).toBe(false); });
-  it("not while one is in flight, unless it is stuck; after a failure when the retries are over; never before the first; at once if the clock went back", () => {
-    expect([due(s({ inflight: true }), STUCK_MS - 1), due(s({ inflight: true }), STUCK_MS)]).toEqual([false, true]);
-    expect([due(s({ failed: true }), FAILED_GAP_MS - 1), due(s({ failed: true }), FAILED_GAP_MS)]).toEqual([false, true]);
+  it("never while one is in flight (run() ends one that hangs); after a failure 10, 20, 40, 60 s after it ended; never before the first; at once if the clock went back", () => {
+    for (const age of [-5, 30_000, READ_MAX_MS, 9e9]) expect(due(s({ inflight: true }), age)).toBe(false);
+    for (const [fails, gap] of [[1, 10_000], [2, 20_000], [3, 40_000], [4, FAILED_GAP_MS], [50, FAILED_GAP_MS]]) expect([due(s({ failed: true, fails, endedAt: 105_000 }), 5_000 + gap - 1), due(s({ failed: true, fails, endedAt: 105_000 }), 5_000 + gap)]).toEqual([false, true]);
     expect(isDue(s({ startedAt: 0 }), 9e9, 10_000, SAFETY_READ_MS, none)).toBe(false); expect(due(s(), -5)).toBe(true);
   });
   it("a finished read whose answer was thrown away is made again at once, whatever the feed covers", () => {

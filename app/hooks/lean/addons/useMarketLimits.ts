@@ -45,6 +45,8 @@ export interface MarketLimitsData {
   pressCount: number;
   /** the age of the list when it is over its limit, else null */
   overdue?: (now: number) => number | null;
+  /** the list has had nothing to show for too long: for how long, else null */
+  waiting?: (now: number) => number | null;
   /** when the chain read behind `items` ended */
   readAt?: () => number | null;
 }
@@ -109,7 +111,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     } finally { inflight.current = false; setBusy(null); await swr.mutate().catch(() => {}); }
   }, [ctx, wallet, swr]);
   return {
-    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError, overdue: swr.overdue, readAt: swr.readAt,
+    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError, overdue: swr.overdue, waiting: swr.waiting, readAt: swr.readAt,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
     trade: (cfgAddress, buys, qty, limitPx) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) })),

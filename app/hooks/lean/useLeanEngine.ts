@@ -73,6 +73,8 @@ export interface LeanData {
   idle?: boolean;
   /** the age of the oldest number of these that is over its limit, else null */
   overdue?: (now: number) => number | null;
+  /** one of these has had nothing to show for too long: for how long, else null */
+  waiting?: (now: number) => number | null;
 }
 /** a visitor has nothing at stake; an account that has not been read yet might */
 export const isIdle = (owner: PublicKey | null, a: EngineAccount | null | undefined): boolean => !owner || a === null || (!!a && a.positions.length === 0 && a.lockedMargin === 0n && !a.totalInitialMargin);
@@ -114,7 +116,7 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
   const ownerRef = useRef(owner); ownerRef.current = owner;
   const seedAccount = useCallback((a: EngineAccount) => { if (ownerRef.current && a.owner.equals(ownerRef.current)) accountPut(a); }, [accountPut]);
   const err = markets.error ?? account.error;
-  return { markets: markets.data, account: account.data, tokenBalance: bal.data, refresh, seedAccount, error: err ? friendlyRpcError(err) : null, idle, overdue: (t) => oldest(markets.overdue(t), account.overdue(t), bal.overdue(t)) };
+  return { markets: markets.data, account: account.data, tokenBalance: bal.data, refresh, seedAccount, error: err ? friendlyRpcError(err) : null, idle, overdue: (t) => oldest(markets.overdue(t), account.overdue(t), bal.overdue(t)), waiting: (t) => oldest(markets.waiting(t), account.waiting(t), bal.waiting(t)) };
 }
 
 /** Every action answers true when it went through and false when it did not (declined, refused, failed, unknown): the page keeps what was typed unless the answer is true. */

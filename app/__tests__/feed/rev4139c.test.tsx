@@ -49,7 +49,7 @@ describe("C1 no feed at all: a read that takes longer than 30 s is thrown away a
   it("control: before the PR a call that is refused 8 times and then answered is shown", async () => { vi.spyOn(Math, "random").mockReturnValue(0.5); const r = oldHook(ladder(8), 10_000); await wait(60_000); expect(r.result.current.data).toBeDefined(); });
   it("RED: with the PR the app's own 429 ladder is cut off before its last try", async () => { vi.spyOn(Math, "random").mockReturnValue(0.5); const r = newHook(ladder(8), 10_000); await wait(600_000); expect(r.result.current.data).toBeDefined(); });
 
-  it("measured: reads in 10 min with no feed, 3 s and 12 s reads, 10 s interval (printed)", async () => {
+  it.runIf(process.env.MEASURE_4139)("measured: reads in 10 min with no feed, 3 s and 12 s reads, 10 s interval (printed)", async () => {
     for (const d of [100, 3_000, 12_000]) { const n = [0, 0]; for (const [i, mk] of [oldHook, newHook].entries()) { const x = mk(() => { n[i]++; return later(() => n[i], d); }, 10_000); await wait(600_000); x.unmount(); cleanup(); } (await import("node:fs")).appendFileSync("/tmp/rev4139c-measure.txt", `read ${d} ms: old ${n[0]} new ${n[1]} reads\n`); }
   });
 
@@ -62,7 +62,7 @@ describe("C1 no feed at all: a read that takes longer than 30 s is thrown away a
     let blank = 0, over = 0; for (let t = 0; t < 1_800; t++) { await wait(1_000); const d = hook.result.current.data as number | undefined; if (d === undefined) blank++; else if (Date.now() - d > 60_000) over++; }
     hook.unmount(); cleanup(); return { blank, over, requests };
   };
-  it("measured: 30 min of a rate-limited RPC, old against new (printed, no assertion)", async () => {
+  it.runIf(process.env.MEASURE_4139)("measured: 30 min of a rate-limited RPC, old against new (printed, no assertion)", async () => {
     for (const p of [0.5, 0.7, 0.8, 0.85]) for (const steps of [3, 5]) {
       const sum = { old: { blank: 0, over: 0, requests: 0 }, new: { blank: 0, over: 0, requests: 0 } };
       for (const w of ["old", "new"] as const) for (let s = 1; s <= 4; s++) { const m = await measure(w, p, steps, 100 + s); sum[w].blank += m.blank / 4; sum[w].over += m.over / 4; sum[w].requests += m.requests / 4; }
