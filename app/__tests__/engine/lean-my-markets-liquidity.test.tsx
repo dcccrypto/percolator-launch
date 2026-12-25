@@ -187,6 +187,11 @@ describe("the answer of a press stays until dismissed, also when the market is n
     fireEvent.click(screen.getByTestId("lpw-dismiss-1"));
     expect(dismiss).toHaveBeenCalledWith(1);
   });
+  it("an open market that was just emptied is named as its card is, not by an address of the program", () => {
+    const it = item(tr(0n)); state.items = [it]; state.results = [sent(it.riskCfg!.toBase58())];
+    render(<LeanMyMarkets />);
+    const said = screen.getByTestId("lpw-result-1").textContent!; expect(said).toMatch(/^Withdrawn: .+: 1000 USDC/); expect(said).not.toMatch(/^Withdrawn: Market /);
+  });
   it("shown inside the market's own panel while the market is listed (once, not twice)", async () => {
     const it = item(tr(1000n * U));
     state.items = [it]; state.results = [{ ...sent(it.riskCfg!.toBase58(), 7), outcome: { kind: "refused", code: 1036, text: "held back (1036)" } }];

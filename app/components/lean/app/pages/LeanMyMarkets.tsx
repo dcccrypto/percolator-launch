@@ -102,6 +102,7 @@ export default function LeanMyMarkets() {
   // the answer of a press stays until dismissed, also when the market it was about is no longer listed (its last atoms are out)
   const panelCfgs = new Set<string>(!wallet ? [] : [...active, ...holding].filter((it) => holdsLiquidity(it) && isLpAuth(it, wallet)).map((it) => it.riskCfg!.toBase58()).concat(closedHolding.filter((c) => c.riskCfg && c.lpAuth && c.lpAuth.equals(wallet!)).map((c) => c.riskCfg!.toBase58())));
   const orphans = lm.lpResults.filter((r) => !panelCfgs.has(r.cfg));
+  const resultName = (cfg: string): string => { const it = (m.items ?? []).find((x) => x.riskCfg?.toBase58() === cfg); return it ? m.nameOf(it) : `Market ${shortKey(cfg)}`; };
   const loading = !m.items && !m.error && !m.addonsError;
   const onEnable = lm.enableTrading ? (...a: Parameters<NonNullable<typeof lm.enableTrading>>) => void lm.enableTrading!(...a) : undefined;
 
@@ -112,7 +113,7 @@ export default function LeanMyMarkets() {
         {!wallet ? <ConnectPrompt what="see the markets you launched" testid="lean-my-markets-connect" /> : (
           <>
             <ActionStatus status={lm.status} error={lm.actionError} testid="lean-my-markets-status" />
-            {orphans.length > 0 ? <div data-testid="lean-my-markets-results">{orphans.map((r) => <LpResultLine key={r.id} r={r} label={`Market ${shortKey(r.cfg)}`} onDismiss={lm.dismissLpResult} />)}</div> : null}
+            {orphans.length > 0 ? <div data-testid="lean-my-markets-results">{orphans.map((r) => <LpResultLine key={r.id} r={r} label={resultName(r.cfg)} onDismiss={lm.dismissLpResult} />)}</div> : null}
             {(m.error || m.addonsError) && !m.items ? <Notice tone="error" testid="lean-my-markets-error">{m.error ?? m.addonsError} It retries on its own.</Notice> : null}
             {loading ? (
               <div data-testid="lean-my-markets-loading" className="space-y-2">{[0, 1].map((i) => <div key={i} className="h-[120px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
