@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { Keypair, TransactionInstruction, type PublicKey, type VersionedTransaction } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { DEX_SIZE, MAGIC } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 import { rcTradeFlow, planRcExit, RC_CFG_SIZE, RELAY_CFG_SIZE } from "@/lib/engine/addons/views/rc";
 import { closeRcPositionFlow, endMarketFlow, MAX_RUNS, type CloseAnswer, type CloseYes, type EndCheck } from "@/lib/engine/addons/views/close";
@@ -15,6 +16,8 @@ const k = () => Keypair.generate().publicKey, LIMIT = 200n, LAST = 10_000n, MAXQ
 const P = { core: k(), dex: k(), market: k(), lp: k(), rxL: k(), rxS: k(), rc: k(), mint: k(), relayProg: k(), relay: k() }, cfg = k(), owner = k(), account = k(), ata = getAssociatedTokenAddressSync(P.mint, owner);
 interface World { side: number; mine: bigint; poolSide: number; pool: bigint; age: bigint; mark: bigint; status: number; raw: bigint; dust?: boolean; spread: bigint; loss: bigint; capital: bigint; wallet: bigint; gate: bigint | null; otherStale: boolean; relayDue: boolean; cranks: bigint }
 let w: World, sent: string[][], tested: string[][], down: boolean;
+/** the wallet's account is remembered from an earlier read, so a press starts from one batch of reads (readAhead) */
+let remembered: boolean;
 /** runs once the wallet has the transaction, before it lands */
 let meanwhile: (() => void) | null;
 class Refused extends Error { constructor(readonly code: number) { super(`custom program error: 0x${code.toString(16)}`); } }
@@ -26,6 +29,7 @@ const bytesOf = (a: PublicKey) => {
   if (a.equals(account)) return of(portfolioBytes({ dex: P.dex, owner, market: P.market, side: w.side, raw: w.dust && w.mine ? 1n : w.mine * w.raw, capital: w.capital }), P.core);
   if (a.equals(P.lp)) return of(portfolioBytes({ dex: P.dex, owner: k(), market: P.market, side: w.poolSide, raw: w.pool * w.raw }), P.core);
   if (a.equals(P.market)) return of(marketBytes({ dex: P.dex, mark: w.mark, last: LAST, limit: LIMIT, status: w.status, raw: w.raw }), P.core);
+  if (a.equals(P.dex)) { const b = Buffer.alloc(DEX_SIZE); b.writeUInt32LE(MAGIC.DEX, 0); P.mint.toBuffer().copy(b, 8); P.lp.toBuffer().copy(b, 40); return of(b, P.core); }
   if (a.equals(ata) && w.wallet) { const b = Buffer.alloc(165); b.writeBigUInt64LE(w.wallet, 64); return of(b, k()); }
   if (a.equals(P.relay)) { const b = Buffer.alloc(RELAY_CFG_SIZE); b.writeUInt32LE(0x594c5246, 0); b[4] = 3; b[6] = 1; P.market.toBuffer().copy(b, 232); b.writeBigUInt64LE(w.cranks, 320); return of(b, P.relayProg); }
   return null;
@@ -72,7 +76,7 @@ const deps = (feedRelay = false) => ({
         } catch (e) { if (!(e instanceof Refused)) throw e; tested.push([`refused ${e.code}`]); return testRun(e.code); } finally { w = real; }
       },
     },
-    lean: { deployment: { programs: { percolator: P.core }, dex: P.dex, quoteMint: P.mint }, accountHint: () => null, findAccount: async () => ({ address: account }), isTransientError: (c: number | null) => c === 106 || c === 126 || c === 122, explainError: () => "refused",
+    lean: { deployment: { programs: { percolator: P.core }, dex: P.dex, quoteMint: P.mint }, accountHint: () => (remembered ? account : null), findAccount: async () => ({ address: account }), isTransientError: (c: number | null) => c === 106 || c === 126 || c === 122, explainError: () => "refused",
       planDeposit: async (a: { amount: bigint }) => { const data = Buffer.alloc(9); data[0] = 9; data.writeBigUInt64LE(a.amount, 1); return { label: "deposit", signers: [], instructions: [new TransactionInstruction({ programId: P.core, keys: [], data })] }; },
       client: { getPortfolio: async (a: PublicKey) => ({ legs: a.equals(account) && w.otherStale ? [{ market: k(), side: LONG, rawBasis: 5n }] : [] }), vaultAccounts: async () => ({ mint: P.mint, vault: k(), tokenProgram: k() }) } },
     dep: { risk: { program: P.rc }, feedRelay: feedRelay ? P.relayProg : null, relayRoot: k() },
@@ -89,7 +93,7 @@ const press = (yes?: CloseYes, relay = false): Promise<Asked | null> => closeRcP
 const end = (sure?: boolean): Promise<EndCheck & Asked & { signature?: string }> => endMarketFlow(deps(), { cfgAddress: cfg, sure }).then((x) => x as never, (e) => e);
 /** nothing a press of Close test-ran or sent holds a wind-down, and the market is open */
 const open = () => { expect([...sent, ...tested].flat()).not.toContain("END"); expect(w.status).toBe(0); };
-beforeEach(() => { sent = []; tested = []; down = false; meanwhile = null; w = { side: LONG, mine: 5n * U, poolSide: SHORT, pool: 8n * U, age: 5_000n, mark: 100n * U, status: 0, raw: 1n, spread: 0n, loss: 0n, capital: 1_000n * U, wallet: 0n, gate: null, otherStale: false, relayDue: false, cranks: 0n }; });
+beforeEach(() => { sent = []; tested = []; down = false; remembered = false; meanwhile = null; w = { side: LONG, mine: 5n * U, poolSide: SHORT, pool: 8n * U, age: 5_000n, mark: 100n * U, status: 0, raw: 1n, spread: 0n, loss: 0n, capital: 1_000n * U, wallet: 0n, gate: null, otherStale: false, relayDue: false, cranks: 0n }; });
 
 describe.each([["long", LONG, SHORT, "sell", 99n * U], ["short", SHORT, LONG, "buy", 101n * U]] as const)("close of a %s", (_, side, other, way, worst) => {
   beforeEach(() => { w.side = side; w.poolSide = other; });
@@ -142,6 +146,9 @@ describe("what the app does not know, the chain says", () => {
     expect(await press(q!.offers[0])).toBeNull(); expect(sent).toEqual([[`sell all limit ${99n * U}`]]);
     w.mine = 5n * U; w.age = 0n; expect((await press())!.offers).toMatchObject([{ untested: true }]); open();
   });
+  it("the plain close is refused by the chain: the wallet is asked once, and the next try is test-run again", async () => {
+    down = true; const q = await press(); meanwhile = () => { down = false; w.pool = 3n * U; }; expect(await press(q!.offers[0])).toMatchObject({ offers: [{ qty: 3n * U }] }); expect(sent).toEqual([["refused 106"]]); open();
+  });
   it("no position any more: says so", async () => { const q = await press(); w.mine = 0n; expect((await press(q!.offers[0]))!.message).toBe("no position to close on this market"); });
 });
 
@@ -156,6 +163,13 @@ describe("what changes after the answer", () => {
   });
   it("a price more than 1 % worse comes in first: refused by the limit (1027), then a new answer at the new price", async () => {
     w.pool = 3n * U; const q = await press(); meanwhile = () => { w.mark = 98n * U; }; expect(await press(q!.offers[0])).toMatchObject({ price: { mark: 98n * U }, offers: [{ qty: 3n * U, limitPx: 97_020_000n }] }); expect(sent).toEqual([["refused 1027"]]); open();
+  });
+  it("a retry does not plan from the press's own batch (round 6, F6): the price got too old and the pool was short for a moment, so the second plan asks at the old price instead of sending", async () => {
+    remembered = true; w.age = 0n; const d = deps(); meanwhile = () => { w.age = 5_000n; w.pool = 0n; }; (d as { sleep: unknown }).sleep = async () => { w.pool = 8n * U; };
+    const q = await closeRcPositionFlow(d, { cfgAddress: cfg }).then(() => null, (e: Asked) => e); expect(sent).toEqual([["refused 106"]]); expect(q).toMatchObject({ price: { ageSlots: 5_000n }, offers: [{ px: 100n * U, limitPx: 99n * U }] }); open();
+  });
+  it("a new answer after a yes is not made from the press's own batch either: the price it names is the one of now", async () => {
+    remembered = true; const q = await press(); meanwhile = () => { w.mark = 98n * U; }; expect(await press(q!.offers[0])).toMatchObject({ price: { mark: 98n * U }, offers: [{ px: 98n * U, limitPx: 97_020_000n }] }); expect(sent).toEqual([["refused 1027"]]); open();
   });
   it("a refusal that does not go away is said by its name, after a bounded number of tries", async () => {
     w.age = 0n; const d = deps(); let n = 0; (d as { sender: unknown }).sender = async () => { n++; throw new Error("custom program error: 0x6a"); };

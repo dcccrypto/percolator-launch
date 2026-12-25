@@ -167,7 +167,7 @@ const refusal = (d: AddonFlowDeps, flow: string, code: number, e: unknown) => ne
  * otherwise the person is told first (CloseAnswer: price, age, cost, a part, a deposit, or why nothing goes) and presses again with `yes`.
  */
 export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; qty?: bigint; yes?: CloseYes }): Promise<{ signature: string; exitCase: number }> {
-  const t = await bench(d, a.cfgAddress), asked = a.yes ? a.yes.asked : a.qty, want: CloseYes = a.yes ?? { qty: asked };
+  const t = await bench(d, a.cfgAddress), asked = a.yes ? a.yes.asked : a.qty; let want: CloseYes = a.yes ?? { qty: asked };
   d.onStatus?.("Checking the close with the network…");
   for (let i = 0, cranked = false; ; i++) {
     const ctx = i ? d.ctx : t.ahead; // the first plan reads the press's own batch, every later one reads afresh
@@ -180,6 +180,7 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
         const s = await sendOnce(d, first.plan);
         if ("signature" in s) return { signature: s.signature, exitCase: plan.exitCase };
         if (i >= 3) throw refusal(d, first.plan.label, s.code, s.error);
+        want = { ...want, untested: false }; // the chain answers again: ask it before the wallet is asked once more
         await (d.sleep ?? ((ms: number) => new Promise<void>((ok) => setTimeout(ok, ms))))(1500);
         continue;
       }
