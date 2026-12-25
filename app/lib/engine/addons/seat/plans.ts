@@ -2,9 +2,10 @@
 import { rentFor } from "../../rent";
 import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { PORTFOLIO_SIZE, companions, createProgramAccount, marketsOf, parsePortfolio } from "@percolator/lean";
-import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-token";
+import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import type { AddonsContext } from "../context";
 import type { EnginePlan } from "../../types";
+import { LeanAdapter, memoryHints } from "../../lean";
 import { feedProofOf, readLimitsInput } from "../views/rc";
 import { freeOf } from "./free";
 import * as O from "./orders";
@@ -61,9 +62,15 @@ export async function planRemoveKey(a: Base & { key: PublicKey }): Promise<Engin
   return { label: "remove a device", signers: [], instructions: [O.setKey(a.pool, { wallet: a.wallet, place: k.place })] };
 }
 
+/** The same programs seen from the dex a pool is in: a seat from before the markets moved to another dex is read, closed and paid out from its own vault. */
+export function inDexOf(ctx: AddonsContext, dex: PublicKey): AddonsContext {
+  const d = ctx.lean.deployment;
+  return dex.equals(d.dex) ? ctx : { ...ctx, lean: new LeanAdapter(ctx.conn, { ...d, dex, markets: {} }, memoryHints()) };
+}
+
 /** Money out to the wallet. Without `amount`: all that is free; with nothing left behind the seat goes too and its rent comes back. */
 export async function planLeave(a: Base & { amount?: bigint }): Promise<EnginePlan & { amount: bigint; closes: boolean }> {
-  const { ctx, pool, wallet } = a, { seat } = await mustSeat(a), c = ctx.lean.client;
+  const { pool, wallet } = a, ctx = inDexOf(a.ctx, pool.dex), { seat } = await mustSeat(a), c = ctx.lean.client;
   const [free, book, dex] = await Promise.all([c.getWithdrawable(seat.portfolio), c.getPortfolio(seat.portfolio), c.getDex()]);
   if (!book) throw new Error("Your account in this market could not be read. Try again in a moment.");
   const open = book.legs.some((l) => l.rawBasis > 0n);
@@ -73,7 +80,7 @@ export async function planLeave(a: Base & { amount?: bigint }): Promise<EnginePl
   const amount = a.amount ?? top, closes = a.amount === undefined && !open && !seat.asked;
   if (amount <= 0n && !closes) throw new Error("Nothing can be withdrawn right now: your money here is the margin of your position.");
   if (amount > top) throw new Error("That is more than you can take out right now.");
-  const dest = await ctx.lean.quoteTokenAccount(wallet);
+  const dest = getAssociatedTokenAddressSync(dex.quoteMint, wallet);
   return {
     label: "withdraw", signers: [], amount, closes,
     instructions: [

@@ -12,6 +12,7 @@ import {
   type LeanProgramKind, type LeanDeployment, type LeanPrograms, type Market, type Portfolio,
 } from "@percolator/lean";
 import { sharedRead } from "./poll";
+import { SEATS_ONLY } from "./closed-dex";
 import { makeUsdcAccount } from "./usdc-account";
 import { prefetchedConnection } from "./addons/views/batch";
 import { portfolioHealth, type HealthInput } from "./leg-health";
@@ -68,7 +69,7 @@ export class LeanAdapter implements EngineAdapter {
   readonly client: LeanClient;
   private infoCache: EngineInfo | null = null;
 
-  constructor(readonly conn: Connection, readonly deployment: AppDeployment, private readonly hints: AccountHints = browserHints()) {
+  constructor(readonly conn: Connection, readonly deployment: AppDeployment, private readonly hints: AccountHints = browserHints(), /** a closed dex: no wallet has a trading account of its own (closed-dex.ts) */ readonly seatsOnly = false) {
     noteCore(deployment.programs.percolator); // the send step knows Core by it
     this.client = new LeanClient(conn, deployment as LeanDeployment); // the client reads the optional ids only to trade against the matcher
   }
@@ -150,6 +151,7 @@ export class LeanAdapter implements EngineAdapter {
   }
   private readonly askedTwice = new Set<string>();
   async findAccount(owner: PublicKey): Promise<EngineAccount | null> {
+    if (this.seatsOnly) return null; // there can be none: nothing to look for
     // 1. the address we created / found last time: a plain account read (consistent, cheap)
     const hinted = this.hints.get(this.hintKey(owner));
     if (hinted) {
@@ -183,6 +185,7 @@ export class LeanAdapter implements EngineAdapter {
     return new LeanClient(await prefetchedConnection(this.conn, keys), d as LeanDeployment);
   }
   async planCreateAccount({ owner }: { owner: PublicKey }): Promise<EnginePlan> {
+    if (this.seatsOnly) throw new Error(SEATS_ONLY);
     const kp = Keypair.generate();
     return { label: "create account", instructions: await this.client.createPortfolio({ owner, portfolio: kp.publicKey }), signers: [kp], created: kp.publicKey };
   }

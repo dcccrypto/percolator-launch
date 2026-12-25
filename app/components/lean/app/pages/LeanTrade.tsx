@@ -66,7 +66,7 @@ function useLookFor(address: string | null, refresh: () => Promise<void>): boole
 }
 
 const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boolean) => void }> = ({ it, m, buys, setBuys }) => {
-  const a = useLeanAccount();
+  const a = useLeanAccount(), seatsOnly = !!useLeanApp().adapter?.seatsOnly;
   const box = useTypedAmount("order", it.address.toBase58()), typed = box.text, inUsd = box.usd;
   // what an opening order here can use: the settled equity less the margin the wallet's positions in other markets already hold (equityForOpening)
   const fullEquity = a.account?.equity ?? 0n;
@@ -150,7 +150,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
       {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : connected && hasAccount && tooBig ? <p data-testid="lean-ticket-too-big" className="mt-3 text-[12px] text-[var(--warning)]">The most you can open now is about {tokenQtyText(max, per)} {asset}.</p> : null}
       {!connected ? <div className="mt-3 [&_button]:w-full"><ConnectButton /></div> : (
         <>
-          {a.account !== undefined && (!a.account || (a.account.equity <= 0n && a.account.positions.length === 0)) ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit below to start trading.</p> : null}
+          {!seatsOnly && a.account !== undefined && (!a.account || (a.account.equity <= 0n && a.account.positions.length === 0)) ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit below to start trading.</p> : null}
           <Button className="mt-3" fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="lean-open-submit" disabled={!canSend} loading={m.busy === "buy" || m.busy === "sell"} onClick={send}
             style={canSend ? { background: buys ? "var(--long)" : "var(--short)", borderColor: "transparent", color: buys ? "var(--on-long)" : "#fff" } : undefined}>
             {buys ? "Long" : "Short"} {q && q > 0n ? tokenQtyText(q, per, 6) : ""} {it.asset ?? ""}

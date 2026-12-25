@@ -8,6 +8,7 @@ import { justLaunched, onLaunched, withOwnNew } from "@/lib/engine/addons/launch
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { listPartial } from "@/lib/engine/addons/views/read";
 import { foldSameToken } from "@/lib/engine/addons/views/same-token";
+import { EarlierMoney } from "../../addons/ClosedSeats";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { MarketRow, isCreator, useOrderedMarkets } from "../shared";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
@@ -52,6 +53,7 @@ export default function LeanMarkets() {
     <PageShell testid="lean-markets-page" eyebrow="BROWSE" title={<><span className="font-normal">All </span>Markets</>} subtitle="Pick a market, or launch your own."
       actions={<ButtonLink href="/create" variant="glow" size="sm">+ Launch market</ButtonLink>}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
+        <EarlierMoney ctx={app.addons.ctx} wallet={wallet ?? null} items={m.items ?? null} />
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <input data-testid="lean-markets-search" className={`${inputCls} sm:flex-1`} aria-label="Search a market or address" placeholder="Search a market or address…" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="flex gap-1 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] p-1" role="group" aria-label="Market state">

@@ -47,7 +47,7 @@ export default function LeanPortfolio() {
   const a = useLeanAccount();
   const names = useMarketNames(), markets = useLeanMarkets();
   const [tab, setTab] = useHashTab<Tab>(KEYS, "overview");
-  const bySeat = !!markets.items?.some((x) => x.bySeat);
+  const bySeat = !!app.adapter?.seatsOnly || !!markets.items?.some((x) => x.bySeat);
   const wallet = a.wallet?.toBase58() ?? null;
   const acctAddr = a.account?.address.toBase58() ?? null;
   return (
@@ -67,7 +67,7 @@ export default function LeanPortfolio() {
             {tab === "history" && (
               <>
                 <HistoryTable trader={wallet} names={names} testid="lean-portfolio-history" />
-                {acctAddr ? <LiquidationsTable portfolio={acctAddr} names={names} testid="lean-portfolio-liquidations" title="Your liquidations" /> : (
+                {app.adapter?.seatsOnly ? null : acctAddr ? <LiquidationsTable portfolio={acctAddr} names={names} testid="lean-portfolio-liquidations" title="Your liquidations" /> : (
                   <Panel title="Your liquidations" testid="lean-portfolio-liquidations">
                     <p data-testid="lean-portfolio-liquidations-noacct" className="text-[13px] text-[var(--text-secondary)]">{a.account === undefined ? "Loading…" : "You have no trading account yet, so nothing can be liquidated. Deposit on the Overview tab to open one."}</p>
                   </Panel>

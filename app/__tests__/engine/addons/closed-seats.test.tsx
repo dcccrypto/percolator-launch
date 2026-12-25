@@ -7,9 +7,9 @@ import { Keypair } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ seats: [] as unknown[], accounts: new Map<string, unknown>(), sent: [] as unknown[] }));
 vi.mock("@percolator/lean", async (orig) => { const o = await orig<{ companions: { poolOrders: object } }>(); return { ...o, companions: { ...o.companions, poolOrders: { ...o.companions.poolOrders, findSeats: async () => h.seats } } }; });
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
-vi.mock("@/lib/engine/addons/seat/plans", () => ({ planLeave: async (a: { pool: unknown }) => { h.sent.push(a.pool); return { label: "withdraw", instructions: [], signers: [] }; } }));
+vi.mock("@/lib/engine/addons/seat/plans", () => { const p = (label: string) => async (a: { pool: unknown }) => { h.sent.push(label === "withdraw" ? a.pool : label); return { label, instructions: [], signers: [] }; }; return { planLeave: p("withdraw"), planAskClose: p("ask"), planSettleClose: p("settle") }; });
 vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<unknown>) => ({ plan: await plan(), signature: "S" }) }));
-import { ClosedSeats } from "@/components/lean/addons/ClosedSeats";
+import { ClosedSeats, EarlierMoney } from "@/components/lean/addons/ClosedSeats";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), U = 1_000_000n;
 const ctx = { conn: {}, dep: { risk: { program: key() } }, lean: { getAccount: async (p: { toBase58(): string }) => { const a = h.accounts.get(p.toBase58()); if (a instanceof Error) throw a; return a; } } } as never;
@@ -29,4 +29,25 @@ it("nothing before the markets are read, nothing when all is listed", async () =
 });
 it("one that cannot be read is said, and does not hide the others", async () => {
   add(new Error("x")); add(7n, 1); show([]); await waitFor(() => expect(screen.getByTestId("closed-seats-unread").textContent).toMatch(/^One account/)); expect(screen.getByTestId("closed-seat-take").textContent).toBe("Withdraw free");
+});
+
+it("a position there is closed first: asked, waited for, finished by the wallet when nobody does it, and asked again when that ran out; then withdrawn", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const s = add(7n, 1) as { asked?: boolean; portfolio: { toBase58(): string }; pool: unknown }; h.accounts.set(s.portfolio.toBase58(), { ...(h.accounts.get(s.portfolio.toBase58()) as object), positions: [{ side: "long", notional: 40n * U }] });
+    show([]); await waitFor(() => expect(screen.getByTestId("closed-seat-position").textContent).toBe("long $40.00"));
+    fireEvent.click(screen.getByTestId("closed-seat-close")); await waitFor(() => expect(h.sent).toEqual(["ask"])); s.asked = true;
+    await vi.advanceTimersByTimeAsync(5_000); expect((screen.getByTestId("closed-seat-closing") as HTMLButtonElement).disabled).toBe(true); expect(screen.queryByTestId("closed-seat-close")).toBeNull();
+    await vi.advanceTimersByTimeAsync(27_000); fireEvent.click(screen.getByTestId("closed-seat-finish")); await vi.advanceTimersByTimeAsync(10); expect(h.sent).toEqual(["ask", "settle"]);
+    await vi.advanceTimersByTimeAsync(60_000); fireEvent.click(screen.getByTestId("closed-seat-close")); await vi.advanceTimersByTimeAsync(10); expect(h.sent).toEqual(["ask", "settle", "ask"]);
+    h.accounts.set(s.portfolio.toBase58(), { ...(h.accounts.get(s.portfolio.toBase58()) as object), positions: [] }); s.asked = false;
+    await vi.advanceTimersByTimeAsync(4_000); expect(screen.queryByTestId("closed-seat-close")).toBeNull(); expect(screen.getByTestId("closed-seat-take").textContent).toBe("Withdraw all");
+    fireEvent.click(screen.getByTestId("closed-seat-take")); await vi.advanceTimersByTimeAsync(10); expect(h.sent.at(-1)).toBe(s.pool);
+  } finally { vi.useRealTimers(); }
+});
+it("the markets page names it only after a move, and only to who has some", async () => {
+  const note = () => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><EarlierMoney ctx={ctx} wallet={wallet} items={[]} /></SWRConfig>);
+  add(12n); note(); await new Promise((r) => setTimeout(r, 30)); expect(screen.queryByTestId("earlier-money")).toBeNull(); cleanup();
+  vi.stubEnv("NEXT_PUBLIC_LEAN_MOVED", "1");
+  try { note(); await waitFor(() => expect(screen.getByTestId("earlier-money").textContent).toContain("$12.00")); cleanup(); h.seats = []; note(); await new Promise((r) => setTimeout(r, 30)); expect(screen.queryByTestId("earlier-money")).toBeNull(); } finally { vi.unstubAllEnvs(); }
 });

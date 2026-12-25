@@ -140,6 +140,8 @@ export interface CloseArgs {
 export interface EngineAdapter {
   readonly kind: EngineKind;
   readonly capabilities: EngineCapabilities;
+  /** a wallet has no trading account of its own in this deployment: its money is in the markets it uses (closed-dex.ts) */
+  readonly seatsOnly?: boolean;
   info(): Promise<EngineInfo>;
 
   // ---- reads

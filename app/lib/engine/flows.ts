@@ -9,6 +9,7 @@ import type { EngineAccount, EngineAdapter, EnginePlan } from "./types";
 import { PressChanged, positionChanged, sameSize, type Press } from "./press";
 import { sendWithRetry, sendPlan } from "./send";
 import { invalidateReads } from "./poll";
+import { SEATS_ONLY } from "./closed-dex";
 
 export interface FlowDeps {
   adapter: EngineAdapter;
@@ -57,6 +58,7 @@ export interface DepositResult { account: PublicKey; signature: string; created:
 /** Deposit into the wallet's trading account; creates the account in the SAME transaction when it has none (one wallet prompt). */
 export async function depositFlow(d: FlowDeps, amount: bigint): Promise<DepositResult> {
   if (amount <= 0n) throw new Error("deposit amount must be > 0");
+  if (d.adapter.seatsOnly) throw new Error(SEATS_ONLY);
   const owner = d.wallet.publicKey;
   invalidateReads(); // an action: look for the account afresh, a shared "no account" answer (30 s) must not make this create a second one
   let existing = await d.adapter.findAccount(owner);
