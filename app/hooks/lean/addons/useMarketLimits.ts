@@ -36,8 +36,8 @@ export interface MarketLimitsData {
   /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
   /** `endMarket`: only after the user said yes to `endsMarket` */
   closePosition: (riskCfg: PublicKey, endMarket?: boolean) => Promise<void>;
-  /** the last close found no way out but ending this market for everyone: the page asks (EndMarketAsk, which carries the words). `name` as it was at the press */
-  endsMarket?: { cfg: PublicKey; name: string } | null;
+  /** the last close found no way out but ending this market for everyone: the page asks (EndMarketAsk, which carries the words). `name` as it was at the press; `updateFailed`: the price update the app tried did not go through */
+  endsMarket?: { cfg: PublicKey; name: string; updateFailed?: boolean } | null;
   /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 2 wallet prompts, 3 for a market an older version left half-way; resumes from the chain's state) */
   enableTrading: (a: EnableArgs, settle?: Settle) => Promise<void>;
   /** one press of Withdraw (market liquidity or a settlement account): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
@@ -80,7 +80,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [ends, setEnds] = useState<{ cfg: PublicKey; name: string; by: string } | null>(null);
+  const [ends, setEnds] = useState<{ cfg: PublicKey; name: string; updateFailed: boolean; by: string } | null>(null);
   const inflight = useRef(false);
   const [lpResults, setLpResults] = useState<LpResult[]>([]);
   const [pressCount, setPressCount] = useState(0);
@@ -95,7 +95,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       setStatus(`${name}: done`);
       settle?.("landed");
     } catch (e) {
-      if (closes && e instanceof EndsMarketError) { setStatus(null); setEnds({ cfg: closes, name: nameOf(swr.data?.items, closes), by: wallet.publicKey.toBase58() }); }
+      if (closes && e instanceof EndsMarketError) { setStatus(null); setEnds({ cfg: closes, name: nameOf(swr.data?.items, closes), updateFailed: e.updateFailed, by: wallet.publicKey.toBase58() }); }
       else setActionError(friendlyRpcError(e));
       settle?.(outcomeOf(e));
     } finally { inflight.current = false; setBusy(null); await swr.mutate().catch(() => {}); }

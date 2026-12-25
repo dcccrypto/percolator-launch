@@ -2,7 +2,7 @@
 import type { FC } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
-import { ENDS_MARKET_LINE } from "@/lib/engine/addons/views/rc";
+import { ENDS_MARKET_LINE, PRICE_UPDATE_FAILED_LINE } from "@/lib/engine/addons/views/rc";
 import { Button } from "@/components/ui/Button";
 
 /**
@@ -15,7 +15,7 @@ export const EndMarketAsk: FC<{ m: Pick<MarketLimitsData, "endsMarket" | "closeP
   if (!q || (on !== undefined && !on?.equals(q.cfg))) return null;
   return (
     <div data-testid="lean-end-ask" role="alert" className="mt-2 text-[13px]">
-      <p className="text-[var(--warning)]">{q.name}: {ENDS_MARKET_LINE}</p>
+      <p className="text-[var(--warning)]">{q.name}: {q.updateFailed && <>{PRICE_UPDATE_FAILED_LINE} </>}{ENDS_MARKET_LINE}</p>
       <Button className="mt-2" size="sm" variant="destructive" data-testid="lean-end-market" disabled={busy} onClick={() => void m.closePosition(q.cfg, true)}>End {q.name} and close</Button>
     </div>
   );

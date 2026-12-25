@@ -248,9 +248,10 @@ export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; acc
 }
 
 export const ENDS_MARKET_LINE = "There is no fresh price, so your position cannot be closed at the market's price now. Wait for a price, or end the market: trading on it then stops for everyone, for good.";
-/** the price is too old, and the position could only leave by ending the market for everybody: never done unless the user says so */
+export const PRICE_UPDATE_FAILED_LINE = "The price update did not go through, so press Close once more first.";
+/** the price is too old, and the position could only leave by ending the market for everybody: never done unless the user says so. `updateFailed`: the app tried to bring a price in and could not */
 export class EndsMarketError extends Error {
-  constructor() { super(ENDS_MARKET_LINE); this.name = "EndsMarketError"; }
+  constructor(readonly updateFailed = false) { super(ENDS_MARKET_LINE); this.name = "EndsMarketError"; }
 }
 
 /**
@@ -448,18 +449,19 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
   const acct = ahead.account ? { address: ahead.account } : await d.ctx.lean.findAccount(owner);
   if (!acct) throw new Error("no trading account: nothing to close");
   const cfg = parseOwnedRiskCfg(ahead.ctx, await ahead.ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"));
-  let exitCase = 9;
+  let exitCase = 9, updateFailed = false;
   const w = noting122(d); // the first plan goes without the other-market refreshes; one after a 122 refusal carries them
   let planned = 0; // the FIRST plan builds from the press's batch; a re-plan (refused price, stale leg) reads afresh
   const send = () => runPlan(w.d, "Closing…", async () => { const p = await planRcExit(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...a, refreshOthers: w.seen() }); exitCase = p.exitCase; return p; });
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
-    try { const relay = await discoverRelayCfg(d.ctx, cfg.market); if (relay) await crankRelayFlow(d, relay.address); } catch { /* the retry reports the real refusal */ }
+    try { const relay = await discoverRelayCfg(d.ctx, cfg.market); if (relay) await crankRelayFlow(d, relay.address); } catch { updateFailed = true; /* the retry reports the real refusal */ }
   };
   try {
     const { signature } = await retryReduceOnStale(true, send, refresh);
     return { signature, exitCase };
   } catch (e) {
+    if (e instanceof EndsMarketError) throw new EndsMarketError(updateFailed);
     const plain = e instanceof EngineRefusal ? plainRcRefusal(e.code) : null;
     if (e instanceof EngineRefusal && plain) throw new EngineRefusal(e.code, plain, e.flow, e);
     throw e;

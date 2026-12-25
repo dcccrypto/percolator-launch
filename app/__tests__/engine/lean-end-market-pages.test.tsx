@@ -11,7 +11,7 @@ import { SWRConfig } from "swr";
 import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
 import { fixtureLimits } from "./addons/limits-fixture";
 
-const h = vi.hoisted(() => ({ calls: [] as unknown[], me: null as unknown, acctBusy: null as string | null, items: [] as unknown[], Ctx: null as unknown }));
+const h = vi.hoisted(() => ({ calls: [] as unknown[], me: null as unknown, acctBusy: null as string | null, items: [] as unknown[], updateFailed: false, Ctx: null as unknown }));
 const k = () => Keypair.generate().publicKey, U = 1_000_000n, cfg = k(), A = k();
 h.me = k();
 const ready = tradingStateOf({ cfg: { rxLong: k(), rxShort: k(), lpAuth: k() }, lpEquity: 1000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } });
@@ -24,7 +24,7 @@ vi.mock("@/lib/engine/addons/views/read", async (o) => ({ ...(await o<object>())
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (o) => ({ ...(await o<object>()), withdrawPress: async () => ({ kind: "refused", code: null, text: "Choose an amount above zero." }) }));
 vi.mock("@/lib/engine/addons/views/rc", async (o) => {
   const real = await o<typeof import("@/lib/engine/addons/views/rc")>();
-  return { ...real, closeRcPositionFlow: async (d: { onStatus?: (t: string) => void }, a: { endMarket?: boolean }) => { h.calls.push(a.endMarket); d.onStatus?.("Updating the price…"); if (!a.endMarket) throw new real.EndsMarketError(); return { signature: "s" }; } };
+  return { ...real, closeRcPositionFlow: async (d: { onStatus?: (t: string) => void }, a: { endMarket?: boolean }) => { h.calls.push(a.endMarket); d.onStatus?.("Updating the price…"); if (!a.endMarket) throw new real.EndsMarketError(h.updateFailed); return { signature: "s" }; } };
 });
 vi.mock("@/components/lean/app/LeanAppProvider", async (o) => ({ ...(await o<object>()), useLeanMarkets: () => useContext(h.Ctx as React.Context<never>), useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
   useLeanAccount: () => ({ wallet: h.me, account: { address: h.me, equity: 100n * U, capital: 100n * U, lockedMargin: 0n, positions: [] }, tokenBalance: 0n, vault: null, actions: { busy: h.acctBusy, status: null, error: null }, refresh: async () => {}, quoteDecimals: 6 }), useLeanAppFaucet: () => ({ enabled: false }) }));
@@ -54,7 +54,7 @@ const ends = () => screen.queryAllByTestId("lean-end-market") as HTMLButtonEleme
 const PLACE: Record<Page, string> = { ticket: "lean-ticket", table: "lean-positions", list: "limits-panel" };
 const CLOSE: Record<Page, string> = { ticket: "lean-close-position", table: "lean-position-close", list: "list-close" };
 const start = async (page: Page) => { const r = render(ui(page)); await settle(); await click(CLOSE[page]); return r; };
-beforeEach(() => { vi.stubGlobal("fetch", async () => new Response("{}", { status: 503 })); h.calls = []; h.acctBusy = null; h.items = [item(true)]; });
+beforeEach(() => { vi.stubGlobal("fetch", async () => new Response("{}", { status: 503 })); h.calls = []; h.acctBusy = null; h.updateFailed = false; h.items = [item(true)]; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe.each<Page>(["ticket", "table", "list"])("a close that would end the market, pressed on the %s", (page) => {
@@ -74,6 +74,10 @@ describe("the question", () => {
   });
   it("names the market also when the list does not show the position any more", async () => {
     await start("table"); h.items = [item(false)]; await click("reread"); expect(ends().map((b) => b.textContent)).toEqual(["End SOL-PERP and close"]); expect(words()).toBe(1);
+  });
+  it("says to press Close once more when the price update failed, and only then", async () => {
+    await start("table"); expect(screen.getByTestId("lean-end-ask").textContent).not.toMatch(/did not go through/);
+    h.updateFailed = true; await click("lean-position-close"); expect(screen.getByTestId("lean-end-ask").textContent).toMatch(/The price update did not go through, so press Close once more first\. There is no fresh price/); expect(ends()).toHaveLength(1);
   });
   it("leaves no other line behind: the progress text of the refused close is gone", async () => {
     await start("table"); expect(screen.queryByTestId("lean-trade-status")?.textContent ?? "").toBe("");

@@ -56,9 +56,10 @@ describe("a close on a price that is too old", () => {
     const p = await planRcExit(t.ctx, t.plan);
     expect(p.instructions.length).toBeGreaterThan(0); expect(ends(p.instructions)).toBe(false);
   });
-  it("asks also when the network refuses the scan for the price update: that must not hide the way out", async () => {
+  it("asks also when the network refuses the scan for the price update (that must not hide the way out), and says that the update failed", async () => {
     const s = await setup(1_000_000n); (s.ctx.dep as { feedRelay: unknown }).feedRelay = k();
     (s.ctx.conn as unknown as { getProgramAccounts: unknown }).getProgramAccounts = async () => { throw new Error("429 : Too many requests"); };
-    await expect(closeRcPositionFlow(s.d, { cfgAddress: s.cfgAddr })).rejects.toBeInstanceOf(EndsMarketError); expect(s.sent).toEqual([]);
+    await expect(closeRcPositionFlow(s.d, { cfgAddress: s.cfgAddr })).rejects.toMatchObject({ name: "EndsMarketError", updateFailed: true }); expect(s.sent).toEqual([]);
+    const t = await setup(1_000_000n); await expect(closeRcPositionFlow(t.d, { cfgAddress: t.cfgAddr })).rejects.toMatchObject({ name: "EndsMarketError", updateFailed: false });
   });
 });
