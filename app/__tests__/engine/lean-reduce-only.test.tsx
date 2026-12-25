@@ -76,6 +76,10 @@ describe("/trade: an order that opens shows its limit and is not reduce-only", (
     expect(await press(held, held, size)).toBe(true); const [o] = h.sent as Sent[]; expect(h.sent).toHaveLength(1); expect([o.reduceOnly, o.limitPx! > 0n]).toEqual([false, true]);
   });
 });
+it("/trade: an order shown with a limit keeps it when it can only reduce by now: flat on the page, Long 1 pressed, Short 1 on the chain", async () => {
+  h.item = shown(0n); h.chain = -U; render(<LeanTrade market={addr.toBase58()} />); await settled(); fireEvent.change(box("lean-size-input"), { target: { value: "1" } }); expect(screen.getByTestId("lean-quote")).toBeTruthy(); fireEvent.click(box("lean-open-submit")); await settled();
+  const [o] = h.sent as Sent[]; expect(h.sent).toHaveLength(1); expect([o.buys, o.qty, o.reduceOnly, o.limitPx! > 100n * U]).toEqual([true, U, true, true]);
+});
 describe("/trade: a part of the position is closed", () => {
   const close = async (page: bigint, chain: bigint, p: number) => { h.item = shown(page); h.chain = chain; render(<LeanTrade market={addr.toBase58()} />); await settled(); fireEvent.click(box(`lean-close-${p}`)); await settled(); };
   it.each([[U, 25, false, U / 4n], [-U, 50, true, U / 2n], [1n, 25, false, 1n]] as const)("position %s, %i %%: an order of that part on the other side, which can only reduce", async (held, p, buys, qty) => { await close(held, held, p); expect(h.sent).toEqual([{ buys, qty, limitPx: undefined, reduceOnly: true }]); });

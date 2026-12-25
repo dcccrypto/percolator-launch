@@ -134,7 +134,7 @@ export class LeanAdapter implements EngineAdapter {
     const pnl = positions.reduce((s, x) => s + x.pnl, 0n) + bookedFlat;
     return {
       address, owner: p.owner, capital: p.capital, lockedMargin: p.totalLockedMm,
-      equity: p.capital + p.totalLockedMm + pnl, totalMaintenanceMargin: p.totalMm, totalInitialMargin: p.totalIm, positions,
+      equity: p.capital + p.totalLockedMm + pnl, totalMaintenanceMargin: p.totalMm, totalInitialMargin: p.totalIm, bookedFlat, positions,
       ...(health ? { health: { account: health.out.account, hidden: health.out.hidden }, healthState: health.state } : {}),
     };
   }

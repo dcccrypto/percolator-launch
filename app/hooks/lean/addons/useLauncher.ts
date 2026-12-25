@@ -12,7 +12,7 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { LAUNCH_CLOSED, launchRefusalLine, mayStillLand } from "@/lib/engine/addons/launcher/flows";
 import { launchEnv, browserLaunchStore, loadLaunches, saveLaunch, clearLaunch, settleLaunch, type LaunchStore, listKnownFeeds, listLauncherMarkets, launcherUnchecked, readFeedState, retryOnStaleFeed, type StaleWait, type LaunchInputs, type LaunchSession, type LaunchResult, type LauncherMarketView, type LaunchFeed, type LauncherCfg, INVITE_REFUSAL, launchAndOpenFlow, type OpenChoices, type OpenStage, type Unopened } from "@/lib/engine/addons/launcher";
-import { openTradingFlow, MARKET_CLOSED, NO_PRICE_YET, OPENED_BEFORE } from "@/lib/engine/addons/views/enable";
+import { openTradingFlow, readEnableChain, MARKET_CLOSED, NO_PRICE_YET, OPENED_BEFORE } from "@/lib/engine/addons/views/enable";
 import { launchClosed } from "@/lib/engine/addons/launcher/store";
 import { errorCodeOf } from "@/lib/engine/send";
 
@@ -254,6 +254,20 @@ export function useLauncher(ctx: AddonsContext | null, owner: PublicKey | null, 
     }, () => { /* not read: Finish launch looks again */ });
     return () => { alive = false; };
   }, [half, busy, ctx, store, claim]);
+
+  // finished from My markets, in another tab or on another device meanwhile: nothing is left to do, so it is not offered either (Finish launch would say the same, but it is off
+  // for a wallet whose USDC has just gone into that market)
+  const made = pending?.done[0] && !pending.unsettled && wallet.publicKey && pending.creator.equals(wallet.publicKey) ? pending : null;
+  useEffect(() => {
+    const l = ctx?.dep.launcher;
+    if (!made || busy || !l) return;
+    let alive = true;
+    void readEnableChain(ctx!, made.market.publicKey, made.creator).then((now) => {
+      if (!alive || now.stage !== "ready" || now.closed) return;
+      clearLaunch(store, l.cfg, made); claim(made.creator.toBase58()); setUnopened(null); setPending(firstStored(store, l.cfg, made.creator)); setError(null); setNote("Your earlier market is open. You can launch another one.");
+    }, () => { /* not read: Finish launch looks again */ });
+    return () => { alive = false; };
+  }, [made, busy, ctx, store, claim]);
 
   const own = who === null || who === me58, mine = pending && wallet.publicKey && pending.creator.equals(wallet.publicKey) ? pending : null;
   return {

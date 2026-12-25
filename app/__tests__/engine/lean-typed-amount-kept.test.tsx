@@ -24,7 +24,7 @@ const item: MarketItem = {
 };
 /** the wallet window was closed; or the send came back unknown */
 const DECLINED = () => Promise.reject(Object.assign(new Error("User rejected the request."), { name: "WalletSignTransactionError" }));
-const h = vi.hoisted(() => ({ gain: 0, flow: vi.fn(), me: null as unknown as PublicKey, refresh: (async () => {}) as () => Promise<void>, read: (async () => []) as () => Promise<unknown[]>, items: null as unknown }));
+const h = vi.hoisted(() => ({ gain: 0, held: 0, flow: vi.fn(), me: null as unknown as PublicKey, refresh: (async () => {}) as () => Promise<void>, read: (async () => []) as () => Promise<unknown[]>, items: null as unknown }));
 h.me = me;
 vi.mock("@/components/lean/app/trade/LeanChart", () => ({ LeanChart: () => null })); // it draws on a canvas, which this environment does not have
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade" }));
@@ -40,7 +40,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", async () => {
   return {
     useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
     useLeanMarkets: () => ({ ...useMarketLimits(ctx, h.me), items: h.items as MarketItem[], loaded: true, addonsError: null, error: null }),
-    useLeanAccount: () => ({ actions: useLeanActions(adapter, conn, refresh), wallet: h.me, quoteDecimals: 6, vault: null, tokenBalance: 5000n * U, refresh, account: { ...account, equity: account.equity + BigInt(h.gain) * U } }),
+    useLeanAccount: () => ({ actions: useLeanActions(adapter, conn, refresh), wallet: h.me, quoteDecimals: 6, vault: null, tokenBalance: 5000n * U, refresh, account: { ...account, equity: account.equity + BigInt(h.gain) * U, bookedFlat: BigInt(h.gain) * U, ...(h.held && { totalInitialMargin: BigInt(h.held) * U, positions: [{ marketId: "SOL" }] }) } }),
     useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }),
   };
 });
@@ -97,6 +97,12 @@ describe("a typed amount stays until its action went through", () => {
       render(<AccountPanel />); fireEvent.change(box("lean-withdraw-input"), { target: { value: "550" } }); expect(box("lean-withdraw-submit")).toBeEnabled(); expect(screen.queryByTestId("lean-withdraw-over")).toBeNull();
       fireEvent.change(box("lean-withdraw-input"), { target: { value: "600" } }); expect(box("lean-withdraw-submit")).toBeDisabled(); expect(screen.getByTestId("lean-withdraw-over").textContent).toBe("You can withdraw up to $580.00.");
     } finally { h.gain = 0; }
+  });
+  it("with a position open it names what its margin leaves free, and never counts a gain that is not booked; the button stays on for a late read", () => {
+    h.held = 400; h.gain = 0; try {
+      render(<AccountPanel />); fireEvent.change(box("lean-withdraw-input"), { target: { value: "100" } }); expect(screen.queryByTestId("lean-withdraw-over")).toBeNull();
+      fireEvent.change(box("lean-withdraw-input"), { target: { value: "101" } }); expect(screen.getByTestId("lean-withdraw-over").textContent).toBe("About $100.00 can leave now. Your open positions keep the rest."); expect(box("lean-withdraw-submit")).toBeEnabled();
+    } finally { h.held = 0; }
   });
   it("withdrawal above what the account holds: said before the press; Withdraw all stays", () => {
     render(<AccountPanel />);

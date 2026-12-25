@@ -129,13 +129,13 @@ export const CreateMarketPanel: FC<{ ctx: AddonsContext; /** the wallet's USDC (
     tradeFeeBps: parseBps(form.fee) ?? undefined, maxMoveBps: parseBps(form.move) ?? undefined, maxOi: maxOiFromNotional(parseUnits(form.oi, 6), parseUnits(priceText, 6)), // the field is USDC notional; Core wants base units at the current price
     maxStaleness: !raw.age ? slots : /^\d+$/.test(raw.age) ? secsToSlots(BigInt(raw.age)) : 0n, minMm: parseUnits(form.minMm, 6) ?? undefined,
   };
-  const problems = !L.cfg ? ["Loading the launcher…"] : token && token.phase !== "live" ? [token.phase === "catching-up" ? "Waiting for the price to catch up with the market: a market started now would start on an old price." : "Waiting for the token's price."] : validateLaunch(inputs, L.cfg);
+  const problems = !L.cfg ? (L.error ? [] : ["Loading the launcher…"]) : token && token.phase !== "live" ? [token.phase === "catching-up" ? "Waiting for the price to catch up with the market: a market started now would start on an old price." : "Waiting for the token's price."] : validateLaunch(inputs, L.cfg);
   const mustTick = !!info && needsMintCheck(info.flags);
   const split = L.cfg ? feeSplit(L.cfg) : null;
   const lpAmount = parseUnits(lp, 6) ?? 0n;
   const open: OpenChoices = { lpAmount };
   const im = inputs.imBps ?? 0n, mm = inputs.mmBps ?? 0n, feeBps = inputs.tradeFeeBps ?? 0n;
-  const rulesOk = problems.length === 0;
+  const rulesOk = !!L.cfg && problems.length === 0;
   const refusals = rulesOk && wallet.publicKey ? openRefusals({ margins: { imBps: im, mmBps: mm, tradeFeeBps: feeBps }, creator: wallet.publicKey, open, walletBalance: 2n ** 63n }).map((r) => r.text) : [];
   // an unfinished launch is finished with ITS rules and price feed, not with what is picked on this page; only the liquidity comes from here
   const was = L.pending?.inputs, wasName = was?.feed.symbol ?? "";

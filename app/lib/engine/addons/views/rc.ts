@@ -178,6 +178,9 @@ async function poolKeys(ctx: AddonsContext, cfgAddress: PublicKey): Promise<{ ke
   return { cfg, keys: { program, cfg: cfgAddress, percolator, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rcPda: RC.deriveRcPda(program, cfgAddress)[0] } };
 }
 
+/** `percent` % of a position; a rest too small to divide is one unit */
+export const partOf = (signed: bigint, percent: bigint): bigint => { const v = ((signed < 0n ? -signed : signed) * percent) / 100n; return v > 0n ? v : 1n; };
+
 /**
  * One order against the market's liquidity, with the refresh of the trader's whole account in front when it holds other markets. `qty` in contracts (1e6 = one unit);
  * `limitPx`: needed on every order that is not `reduceOnly` (the SDK throws without one); `reduceOnly`: the program cuts the order to what the position is worth and refuses one that would not reduce (1023).
@@ -306,21 +309,23 @@ export const NOTHING_TO_REDUCE = "Your position on this market has changed, so t
  * `relayCfg`: the market's FeedRelay cfg as the market list found it (null = none; omitted = scan). An order that opens or grows a position on a halted relay is
  * refused before anything is signed; the halt read runs alongside the limits read (no extra round trip) and a reduction never waits on it.
  */
-export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean; relayCfg?: PublicKey | null }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string; /** the worst price the order could take; none = it only reduced */ limitPx?: bigint }> {
+export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; /** instead of `qty`: this many % of the position as it is read at the press */ percent?: bigint; /** hears the position the order was built on */ onHeld?: (signed: bigint) => void; limitPx?: bigint; reduceOnly?: boolean; relayCfg?: PublicKey | null }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string; /** the worst price the order could take; none = it only reduced */ limitPx?: bigint }> {
   const owner = d.wallet.publicKey;
   // one batched read of everything the press needs (see readAhead); the flow only needs the account's ADDRESS, the position size comes from the limits read below
   const ahead = await readAhead(d.ctx, a.cfgAddress, owner, [a.relayCfg]);
   const acct = ahead.account ? { address: ahead.account } : await d.ctx.lean.findAccount(owner);
   if (!acct) throw new Error("no trading account: deposit first");
-  const { relayCfg, ...order } = a;
+  const { relayCfg, percent, onHeld, ...order } = a;
   // a known relay cfg is read alongside the limits read (no extra round trip); only an opening order waits on it
   const relayP = relayCfg && d.ctx.dep.feedRelay ? readOwnedRelayCfg(ahead.ctx, relayCfg) : null;
   relayP?.catch(() => {}); // a reduction never awaits it: no unhandled rejection
   const { input } = await (io.read ?? readLimitsInput)(ahead.ctx, a.cfgAddress, acct.address);
   const held = input.taker?.signed ?? 0n, reducing = held !== 0n && (a.buys ? held < 0n : held > 0n);
   // the fresh read here decides what the order is: an order that opens ANY part (flat, same side, or a flip) always carries a price limit (the one shown, or one derived
-  // from this read); an order that only reduces or closes carries none. No limit to be had for an opening order: nothing is sent.
-  const opens = opensPosition(held, a.buys, a.qty);
+  // from this read); an order that only reduces or closes carries the one that was shown, or none. No limit to be had for an opening order: nothing is sent.
+  if (percent !== undefined) order.qty = partOf(held, percent);
+  onHeld?.(held);
+  const opens = opensPosition(held, a.buys, order.qty);
   // pressed as a reduction, and there is nothing left to reduce (liquidated, ADL, closed in another tab): say so, no wallet prompt
   if (a.reduceOnly && !reducing) throw new Error(NOTHING_TO_REDUCE);
   // FeedRelay halt: Core would still take this open at the frozen mark until maxStaleness (Kernels.lean:956), so it is refused here. A failed relay read
@@ -329,9 +334,9 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
     const halted = relayCfg === undefined ? await relayHalted(d.ctx, input.cfg.market) : relayP ? relayCfgHalted(await relayP, input.cfg.market) : false;
     if (halted) throw new Error(HALTED_LINE);
   }
-  const limitPx = opens && !a.reduceOnly ? (a.limitPx !== undefined && a.limitPx > 0n ? a.limitPx : quoteFor(input, a.buys, a.qty)?.limitPx) : undefined;
+  const limitPx = opens && !a.reduceOnly ? (a.limitPx !== undefined && a.limitPx > 0n ? a.limitPx : quoteFor(input, a.buys, order.qty)?.limitPx) : a.limitPx || undefined;
   if (opens && !a.reduceOnly && limitPx === undefined) throw new Error("This order could not be priced just now, so it was not sent. Try again after the next price update, or try a smaller size.");
-  // An order that only reduces carries no price limit (by design) but IS reduce-only: if the position vanishes before the transaction lands (liquidation, ADL, another
+  // An order that only reduces is reduce-only, and carries a price limit only when one was on the screen: if the position vanishes before the transaction lands (liquidation, ADL, another
   // tab), the program refuses it (1023) instead of opening a fresh position of the same size at no limit (audit M-4).
   const reduceOnly = a.reduceOnly || !opens;
   // the FIRST plan builds from the press's batch (read a moment ago, same snapshot the order was decided on); any re-plan (a refused price, a stale leg) reads afresh
