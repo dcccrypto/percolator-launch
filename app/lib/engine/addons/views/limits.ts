@@ -29,6 +29,10 @@ export interface LimitsInput {
   /** LP effective position, POS_SCALE units, signed (+ long) */
   lpSigned: bigint;
   nowSlot: bigint;
+  /** a user token's pool with signed orders: what it lost lately, quote atoms (RiskController `bookLoss`), and whether that is so much that anybody may close the winners (`CloseWinner`) */
+  book?: { loss: bigint; closeWinners: boolean };
+  /** most open interest of a side in quote atoms (how deep the token's own pools are); the smaller of the two limits counts, also for the crowd fee */
+  capUsd?: bigint;
   /** the wallet's position on this market (signed POS_SCALE units) and its coverage record (what it opened THROUGH the RC and still holds, signed) */
   taker?: { signed: bigint; recSigned: bigint };
   /** the LP lock (`lpModel`): whether the LP's settled equity covers its worst case; null when it could not be worked out */
@@ -106,10 +110,18 @@ export function usersOi(i: LimitsInput) {
   return { usersLong: side(i.market.oiLong, true), usersShort: side(i.market.oiShort, false), lpMag, lpLong };
 }
 
+/** what a side of such a pool may be worth, quote atoms (RiskController `bookRoom`): a fifth of a pool that lost nothing */
+export const poolRoom = (equity: bigint, loss = 0n): bigint => 2n * max(0n, equity / 10n - loss);
+/** most contracts a side may hold (RiskController `sideMost`). Whoever moves a thin token's price can win from its pool, so such a pool lets a side be worth twice what is left of a tenth of it. */
+export const sideMost = (i: Pick<LimitsInput, "cfg" | "lpEquity" | "book" | "market" | "capUsd">): bigint => {
+  const p = i.market.markPrice, n = i.book ? nCap(poolRoom(i.lpEquity, i.book.loss), min(i.cfg.lambdaBps, BPS), p) : nCap(i.lpEquity, i.cfg.lambdaBps, p);
+  return i.capUsd === undefined || p === 0n ? n : min(n, (i.capUsd * 1_000_000n) / p);
+};
+
 export function limitsView(i: LimitsInput): LimitsView {
   const c = i.cfg, m = i.market, now = i.nowSlot;
   const lt = liveTarget(i), lev = levInForce(c, lt.target, now);
-  const n0 = nCap(i.lpEquity, c.lambdaBps, m.markPrice), n = nEffOf(c, n0, m.markPrice, now);
+  const n0 = sideMost(i), n = nEffOf(c, n0, m.markPrice, now);
   const u = usersOi(i);
   const uf = (users: bigint) => utilFee(users, n, c.kinkBps, c.utilMaxBps);
   const opensAt = c.t0Slot + c.minAgeSlots;
@@ -142,7 +154,7 @@ export type OrderVerdict =
  */
 export function previewOrder(i: LimitsInput, o: { buys: boolean; qty: bigint; equity: bigint }): OrderVerdict {
   const c = i.cfg, m = i.market, now = i.nowSlot, v = limitsView(i), mark = m.markPrice;
-  const n0 = nCap(i.lpEquity, c.lambdaBps, mark), u = usersOi(i);
+  const n0 = sideMost(i), u = usersOi(i);
   const tb = i.taker?.signed ?? 0n, rec = i.taker?.recSigned ?? 0n;
   const ta = tb + (o.buys ? o.qty : -o.qty), lpAfter = i.lpSigned + (o.buys ? -o.qty : o.qty);
   const tbM = babs(tb), tbL = tb > 0n, taM = babs(ta), taL = ta > 0n, rM = babs(rec), rL = rec > 0n;
@@ -181,7 +193,7 @@ export function previewOrder(i: LimitsInput, o: { buys: boolean; qty: bigint; eq
 
 /** largest buy/sell (POS_SCALE units) a flat taker with `equity` is predicted to get through (bisection on previewOrder) */
 export function maxOrderQty(i: LimitsInput, o: { buys: boolean; equity: bigint }): bigint {
-  let lo = 0n, hi = min(nCap(i.lpEquity, i.cfg.lambdaBps, i.market.markPrice) + 1n, 10_000_000_000_000n);
+  let lo = 0n, hi = min(sideMost(i) + 1n, 10_000_000_000_000n);
   while (lo < hi) {
     const mid = (lo + hi + 1n) / 2n;
     if (previewOrder(i, { ...o, qty: mid }).ok) lo = mid; else hi = mid - 1n;
@@ -206,7 +218,7 @@ export function limitsLines(v: LimitsView, mark: bigint): string[] {
   if (v.ageGateSlotsLeft > 0n) out.push(`New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`);
   out.push(EXIT_WINDOW_TEXT);
   if (v.lpLock === false) out.push("The liquidity provider's cover is thin right now: new orders may be refused until it recovers.");
-  if (v.alwaysExitUnits > 0n) out.push(`Your position here: you can close up to ${unitsText(v.alwaysExitUnits)} units at any time.`);
+  if (v.alwaysExitUnits > 0n) out.push(`Your position here: up to ${unitsText(v.alwaysExitUnits)} units close at the market's price, without a spread.`);
   if (v.handoffUnits > 0n) out.push(`${unitsText(v.handoffUnits)} units of your position were opened elsewhere: closing them here may be refused while the market is full.`);
   if (v.utilBuyBps > 0n || v.utilSellBps > 0n) out.push(`Busy-market fee: ${v.utilBuyBps} bps on buys, ${v.utilSellBps} bps on sells.`);
   return out;

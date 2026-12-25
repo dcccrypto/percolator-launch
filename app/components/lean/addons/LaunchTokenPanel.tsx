@@ -14,6 +14,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { PublicKey } from "@solana/web3.js";
 import { defaultDials } from "@/lib/engine/addons/views/enable";
 import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
+import { poolRoom } from "@/lib/engine/addons/views/limits";
 import { CAP_SHARE_BPS, choiceProblems, DEFAULT_BUFFER, DEFAULT_LIQUIDITY, SPREAD, TOKEN_TERMS, TOKEN_LAUNCH_SOL, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { flagWords, needsMintCheck, PUSHERS, QUORUM, type TokenResult } from "@/lib/feeds/client";
@@ -143,7 +144,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           <section className={box}>
             <h2 className={cap}>Market</h2>
             <dl data-testid="launch-terms" className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
-              <Fact k="Size limit" testid="launch-cap" tip="Most positions on each side. It follows how deep the token's own pools are.">{terms ? `${dollars((terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000)} a side` : "…"}</Fact>
+              <Fact k="Size limit" testid="launch-cap" tip="Most positions on each side: a fifth of the liquidity you put in, and never more than the token's own pools can carry.">{terms ? `${dollars(Math.min((terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000, Number(poolRoom(choices.lpAmount)) / 1e6))} a side` : "…"}</Fact>
               <Fact k="Leverage" testid="launch-leverage" tip={`It rises to ${Number(DIALS.lev[2]) / 100}× as the market's liquidity grows`}>{Number(DIALS.lLaunch) / 100}× at first</Fact>
               <Fact k="Trading fee" tip="Fixed at launch">{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Fact>
             </dl>
@@ -161,6 +162,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
               <ul className="mt-2 list-disc space-y-1.5 pl-4">
                 <li>Liquidity is the other side of every trade. It earns the spread and fees, and loses when traders win. {beforeDepositLine}</li>
                 <li>Small tokens are risky for liquidity. In our tests someone who could move the token&apos;s price emptied a pool in under an hour. Put in only what you can lose.</li>
+                <li>To limit that, each side can hold positions worth a fifth of your liquidity, and less after a loss. When a fifth of it is lost in a short time, winning positions may be closed at the next price.</li>
                 <li>The loss buffer pays when a trader owes more than they have. If it runs out, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
                 <li>The spread protects your liquidity from people who watch the token's pools. That is why it cannot be under {Number(SPREAD.min) / 100}%.</li>
                 <li>The market's price moves at most 10% a minute. When the token moves faster, new positions wait until the price has caught up. After a very large move a big position may have to be closed in parts.</li>

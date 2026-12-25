@@ -20,7 +20,8 @@ export interface CycleConnection extends Connection {
   seed(key: PublicKey, info: Info): void;
 }
 
-export function cycleConnection(conn: Connection): CycleConnection {
+/** `list`: a list of many markets for the page, nothing is built on it: a call with the clock is answered from memory also when several requests brought it (else one request per market) */
+export function cycleConnection(conn: Connection, opts: { list?: boolean } = {}): CycleConnection {
   const known = new Map<string, Info>();
   /** the request that brought an account */
   const from = new Map<string, number>(), told = new Set<string>();
@@ -51,6 +52,7 @@ export function cycleConnection(conn: Connection): CycleConnection {
     getMultipleAccountsInfo: async (ks: PublicKey[], c?: unknown) => {
       if (ks.some((k) => k.equals(SYSVAR_CLOCK_PUBKEY))) {
         const ids = ks.map((k) => k.toBase58()), n = from.get(ids[0]!), call = ids.join();
+        if (opts.list && !told.has(call)) { told.add(call); await prefetch(ks, (c as Commitment) ?? "confirmed"); return ids.map((id) => known.get(id) ?? null); }
         if (n === undefined || told.has(call) || ids.some((id) => from.get(id) !== n)) {
           const infos = await conn.getMultipleAccountsInfo(ks, c as Commitment), m = ++request;
           ids.forEach((id, i) => { known.set(id, infos[i] ?? null); from.set(id, m); });

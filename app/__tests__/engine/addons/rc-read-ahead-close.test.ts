@@ -38,7 +38,7 @@ describe("closeRcPositionFlow", () => {
     lean.rememberAccount(owner, account);
     const ctx = { conn, lean, dep: { risk: { program: rcProg }, feedRelay: null } } as unknown as AddonsContext;
     const ix = new TransactionInstruction({ programId: rcProg, keys: [], data: Buffer.from([1]) });
-    exitSpy.mockResolvedValue({ steps: [{ op: "trade", buys: false, qty: 1n, closeAll: true, ec: 0 }], ixs: [ix], desc: ["x"], ec: 0 });
+    exitSpy.mockResolvedValue({ steps: [{ op: "trade", buys: false, qty: 1n, closeAll: true, ec: 0 }], ixs: [ix], desc: ["x"], rest: 0n });
     let sends = 0;
     const sender = vi.fn(async () => { if (sends++ === 0) throw new Error("custom program error: 0x7e"); return "sig"; }); // 126: transient
     const d = { ctx, wallet: { publicKey: owner }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;

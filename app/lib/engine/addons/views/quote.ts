@@ -6,7 +6,7 @@
  * An order that OPENS never goes out without a limit: `tradeGate` turns every case that has no quote (no preview input, a preview that refuses, a wallet
  * position that could not be read) into a plain reason that disables Buy / Sell. Only a order that is sure to reduce goes without a limit.
  */
-import { previewOrder, maxOrderQty, type LimitsInput } from "./limits";
+import { previewOrder, maxOrderQty, poolRoom, type LimitsInput } from "./limits";
 import { formatUnits, parseUnits } from "../../units";
 
 export const LIMIT_TOLERANCE_BPS = 100n;
@@ -17,6 +17,8 @@ export const LIMIT_TOLERANCE_BPS = 100n;
 export const STRESS_EQUITY_PCT = 90n;
 const BPS = 10_000n;
 
+/** a token's pool after a loss of a tenth: it forgets a tenth of its size a day */
+export const POOL_LOST_LINE = "The liquidity here lost a lot in a short time, so this market takes no new positions for now. That ends by itself within a day or so. You can always close.";
 export interface RcQuote { px: bigint; limitPx: bigint }
 export type TradeGate = { quote: RcQuote | null; block: string | null };
 
@@ -80,6 +82,7 @@ export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, 
   // a size that is above what this side can take: waiting does not fix it, a smaller size does (say how small)
   const max = maxOrderQty(input, { buys, equity: BIG_EQUITY });
   if (max > 0n && qty > max) return { quote: null, block: `This order is too large: max about ${formatUnits(max, 6, 6)}${unit && ` ${unit}`} right now. Try a smaller size.` };
+  if (max === 0n && input.book && poolRoom(input.lpEquity, input.book.loss) === 0n) return { quote: null, block: POOL_LOST_LINE };
   // no room at all on this side: a smaller size cannot help, waiting (open interest can drop) can
   if (max === 0n && v.code === 1024) return { quote: null, block: `No room on this side right now: ${v.reason}. A smaller size will not help; try again after the next update.` };
   return { quote: null, block: `This order would be refused right now: ${v.reason}. Try a smaller size or wait for the next update.` };

@@ -64,7 +64,8 @@ describe("choosing a token", () => {
 
 describe("what the server offers for it", () => {
   it("terms and what every step costs; a feed that is not there yet costs its rent and one approval more", async () => {
-    await picked(); expect(text("launch-cap")).toContain("$4,500 a side"); expect(text("launch-leverage")).toContain("2× at first"); expect(text("launch-step-feed") ?? screen.getByTestId("launch-panel").textContent).toContain("running already"); expect(text("launch-approvals")).toBe("1 wallet approval"); expect(submit().disabled).toBe(false); cleanup();
+    await picked(); expect(text("launch-cap")).toContain("$200 a side"); // a fifth of the $1,000 that go in; with much more the depth of the token's own pools counts
+    fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "50000" } }); expect(text("launch-cap")).toContain("$4,500 a side"); fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "1000" } }); expect(text("launch-leverage")).toContain("2× at first"); expect(text("launch-step-feed") ?? screen.getByTestId("launch-panel").textContent).toContain("running already"); expect(text("launch-approvals")).toBe("1 wallet approval"); expect(submit().disabled).toBe(false); cleanup();
     funded = false; await picked(); expect(screen.getByTestId("launch-panel").textContent).toContain("0.005 SOL"); expect(text("launch-approvals")).toBe("2 wallet approvals"); cleanup();
     h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t }; await picked(); expect(text("launch-approvals")).toBe("4 wallet approvals");
   });

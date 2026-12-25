@@ -29,8 +29,7 @@ const px = (v: bigint): string => formatMarkPrice(Number(v) / 1e6);
 /** the pool as the program will see it for this order: priced at `base`, and never larger than the token's cap (the crowd fee counts from the smaller of the two) */
 export function pricedInput(i: LimitsInput | null, base: bigint, capUsd: bigint | null | undefined, held: bigint): LimitsInput | null {
   if (!i) return null;
-  const lam = i.cfg.lambdaBps > 0n ? i.cfg.lambdaBps : BPS, most = capUsd && capUsd > 0n ? (capUsd * BPS) / lam : null;
-  return { ...i, lpEquity: most !== null && most < i.lpEquity ? most : i.lpEquity, market: { ...i.market, markPrice: base }, taker: { signed: held, recSigned: held } };
+  return { ...i, ...(capUsd && capUsd > 0n ? { capUsd } : {}), market: { ...i.market, markPrice: base }, taker: { signed: held, recSigned: held } };
 }
 
 const label = "text-[10px] uppercase tracking-[0.15em] text-[var(--text)]";
@@ -174,11 +173,12 @@ const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bi
 };
 
 /** close: at once through the servers, else on the chain with the wallet */
-export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice">; d: SeatDesk }> = ({ it, d }) => {
+export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<MarketItem, "limitsInput">>; d: SeatDesk }> = ({ it, d }) => {
   const pos = d.view?.account.positions[0], s = d.view?.seat;
   if (!pos || !s) return null;
   const buys = pos.side === "short", base = basePrice(d.lane.prices, it.markPrice, buys), worst = exitWorst(base, buys), off = d.busy !== null;
   const gap = closeGapBps(d.lane.prices, it.markPrice, buys), far = gap >= CLOSE_ASK_BPS, way = buys ? "above" : "below", worth = (share: number) => (pos.size * BigInt(share) * base) / 100_000_000n;
+  const winners = !!it.limitsInput?.book?.closeWinners;
   if (s.asked) {
     const age = Math.max(0, Math.round(Date.now() / 1000 - Number(s.askTime)));
     return (
@@ -195,6 +195,7 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice">; d: SeatDesk }> =
   }
   return (
     <div className="mt-2">
+      {winners && <div className="mb-2"><Notice tone="warn" testid="seat-winners">The liquidity of this market lost a lot in a short time. While that is so, a position in profit may be closed at the next price, without the spread. The profit is yours.</Notice></div>}
       {d.lane.away && <div className="mb-2"><Notice tone="warn" testid="seat-away">{SERVERS_AWAY}</Notice></div>}
       {d.far && gap >= 100n && !d.lane.away && <FarClose share={d.far.share} base={base} mark={it.markPrice} worth={worth(d.far.share)} buys={buys} d={d} />}
       <div className="flex gap-1">

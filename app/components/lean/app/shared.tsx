@@ -4,6 +4,7 @@
  * Building blocks shared by the Lean pages: market list rows, the trading-account panel (faucet, deposit, withdraw), the positions table and the
  * trade-history table. Every number comes from lib/engine (adapter reads, add-on views) or the indexer; nothing here builds an instruction.
  */
+import { EndMarketAsk } from "@/components/lean/EndMarketAsk";
 import { perEightHours } from "@/lib/engine/slot-time";
 import { useMemo, useState, type FC } from "react";
 import Link from "next/link";
@@ -318,7 +319,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
         </div>
         </>
       )}
-      {!quiet && <div className="px-4 pb-3"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /></div>}
+      {!quiet && <div className="px-4 pb-3"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /><EndMarketAsk m={markets} nameOf={(k) => shown?.find((r) => r.item?.riskCfg?.equals(k))?.name} /></div>}
     </Panel>
   );
 };

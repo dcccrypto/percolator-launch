@@ -126,7 +126,7 @@ describe("an order in market B while holding a leg in market A", () => {
 describe("close / reduce through the exit route", () => {
   const exit = () => new TransactionInstruction({ programId: P.rcProg, keys: [], data: Buffer.from([1]) });
   it("closeRcPositionFlow sends the client's exit as is; a 106 is retried once with the same instructions", async () => {
-    exitSpy.mockReset().mockResolvedValue({ steps: [{ op: "trade" }], ixs: [exit()], desc: ["x"] });
+    exitSpy.mockReset().mockResolvedValue({ steps: [{ op: "trade" }], ixs: [exit()], desc: ["x"], rest: 0n });
     const { ctx } = mkCtx({ places: [place(P.market, OWN)] });
     (ctx.lean as unknown as { findAccount: unknown }).findAccount = async () => ({ address: account });
     const lens: number[] = [];

@@ -7,7 +7,7 @@
 import { Keypair, PublicKey, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import {
-  LeanClient, deploymentFromManifest, legCloseCapU64, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
+  LeanClient, deploymentFromManifest, legCloseCapU64, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
   type LeanProgramKind, type LeanDeployment, type LeanPrograms, type Market, type Portfolio,
 } from "@percolator/lean";
 import { sharedRead } from "./poll";
@@ -99,8 +99,9 @@ export class LeanAdapter implements EngineAdapter {
 
   private async view(address: PublicKey, p: Portfolio): Promise<EngineAccount> {
     // every market the account has a place in, the deployment's and launched ones alike; the slot decides whether a price is still young
-    const [markets, slot] = p.legs.length ? await Promise.all([this.client.marketsFor([p]), this.client.getSlot()]) : [new Map<string, Market>(), 0n];
-    return this.accountOf(address, p, markets, slot);
+    if (!p.legs.length) return this.accountOf(address, p, new Map(), 0n);
+    const s = await this.client.snapshot([address]); // the account again, with its markets and the slot: all of one moment
+    return this.accountOf(address, s.portfolio(address), s.markets, s.slot);
   }
   /** the account view of state that was read already (or worked out from a fill): no request */
   accountOf(address: PublicKey, p: Portfolio, markets: ReadonlyMap<string, Market>, slot: bigint): EngineAccount {
@@ -183,7 +184,7 @@ export class LeanAdapter implements EngineAdapter {
     };
   }
   async planRealizeFlat({ account }: { owner: PublicKey; account: PublicKey }): Promise<EnginePlan | null> {
-    const ixs = await realizeFlatLegs(this.conn, account, { percolator: this.deployment.programs.percolator });
+    const ixs = await this.client.realizeFlat({ portfolio: account });
     return ixs.length ? { label: "settle closed legs", instructions: ixs, signers: [] } : null;
   }
   async planCloseAccount(a: { owner: PublicKey; account: PublicKey }): Promise<EnginePlan> {

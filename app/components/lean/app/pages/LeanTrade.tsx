@@ -32,6 +32,7 @@ import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { indexerUrl } from "@/components/lean/HistoryPanel";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, usePositions, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
+import { EndMarketAsk } from "@/components/lean/EndMarketAsk";
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
 import { AfterOrderLines } from "../trade/AfterOrderLines";
@@ -167,7 +168,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
           </Button>
         </div>
       )}
-      {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} tx={m.statusTx} error={m.actionError} testid="lean-trade-status" /></div>}
+      {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} tx={m.statusTx} error={m.actionError} testid="lean-trade-status" /><EndMarketAsk m={m} on={it.riskCfg} /></div>}
     </section>
   );
 };
