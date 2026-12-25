@@ -63,12 +63,14 @@ function settledBook(address: PublicKey, was: Portfolio, market: Market | null):
   const r = market && was.legs.length && was.legs.every((l) => l.marketId === market.marketId) ? simulateRefresh(was, new Map([[was.legs[0]!.market.toBase58(), market]]), market.lastOracleSlot) : null, now = r?.ok ? r.portfolio : was;
   const own = market ? now.legs.find((l) => l.marketId === market.marketId) : undefined, clear = !!r?.ok && market!.status === STATUS.WINDDOWN && !!own && own.rawBasis > 0n, after = r?.ok ? [...r.markets.values()][0]! : market;
   const resolve = !!r?.ok && after!.status === STATUS.WINDDOWN && !!own && own.posPnl > 0n && after!.activeLegs === (clear ? 1n : 0n);
+  // the settling is a step of the withdrawal, so what it pays is part of the balance already: Core shares out what the losers left, to everybody by their gain (op 16)
   const paid = !!own && own.rawBasis === 0n && own.posPnl > 0n && market!.status === STATUS.RESOLVED, freed = clear ? own!.lockedMm : 0n;
+  const gain = paid ? claimable(market!, own!.posPnl) : resolve ? claimable({ resolvedNum: after!.realizedPool < after!.totalPosPnl ? after!.realizedPool : after!.totalPosPnl, resolvedDen: after!.totalPosPnl }, own!.posPnl) : 0n;
   return {
     ends: { clear, resolve, claim: resolve || paid ? own!.index : null },
     book: {
-      address, capital: now.capital + freed + (paid ? claimable(market!, own!.posPnl) : 0n), lockedMm: now.totalLockedMm - freed, positions: now.legs.filter((l) => l.sideName !== "flat").length - (clear ? 1 : 0),
-      pendingPnl: paid ? 0n : now.legs.reduce((s, l) => s + l.posPnl, 0n), markets: was.legs.map((l) => l.market),
+      address, capital: now.capital + freed + gain, lockedMm: now.totalLockedMm - freed, positions: now.legs.filter((l) => l.sideName !== "flat").length - (clear ? 1 : 0),
+      pendingPnl: paid || resolve ? 0n : now.legs.reduce((s, l) => s + l.posPnl, 0n), markets: was.legs.map((l) => l.market),
     },
   };
 }

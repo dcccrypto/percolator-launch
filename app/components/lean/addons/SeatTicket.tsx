@@ -85,7 +85,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   // the part of the order that opens: the rest closes what is held on the other side
   const added = q && q > turns ? q - turns : 0n;
   // the program counts all of a side after the fill, at the mark: what the pool holds on this side is closed by the order, not added to
-  const cap = opens && q ? capLine(capUsd ? { capUsd } : undefined, dear, users > sideOi - q ? users : sideOi - q, added) : null;
+  const cap = opens && q ? capLine(capUsd == null ? undefined : { capUsd }, dear, users > sideOi - q ? users : sideOi - q, added) : null;
   const small = opens && notional !== null && !!d.lane.minUsd && notional < d.lane.minUsd ? `The smallest order here is ${usd(d.lane.minUsd)}.`
     : !opens && !!q && q < (held < 0n ? -held : held) && partTooSmall(notional, d.lane.minUsd) ? `The smallest part you can close is ${usd(d.lane.minUsd! / PART)}. All of it can always be closed.` : null;
   // with the market's figures, the exact question is whether the program takes it at this price
@@ -94,7 +94,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const tooBig = over && max !== null && max > 0n ? `The most you can open now is about ${inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`}.` : null;
   const ended = marketGroup(it) === "ended" ? "This market has ended: you cannot open here." : null;
   // both are answers the program or the servers would give anyway: said before the press, for openings only
-  const waits = !opens ? null : d.lane.capUsd === 0n ? NO_CAP : it.limits && tooFarApart(d.lane.prices, it.markPrice, it.limits.spreadBps) ? (it.funding.kind === "relay" && it.funding.dtSlots > MARK_OLD_SLOTS ? markOld(slotsAge(it.funding.dtSlots)) : APART) : null;
+  const waits = !opens ? null : capUsd === 0n ? NO_CAP : it.limits && tooFarApart(d.lane.prices, it.markPrice, it.limits.spreadBps) ? (it.funding.kind === "relay" && it.funding.dtSlots > MARK_OLD_SLOTS ? markOld(slotsAge(it.funding.dtSlots)) : APART) : null;
   // with a position the line beside Close says it
   const away = d.lane.away, down = away && held === 0n ? awayText(d.lane.unknown, false) : null;
   const nothing = added > 0n && opens && !!lever && range?.most === 0n ? whyNoMore(lever, 0n) : null;

@@ -2,7 +2,10 @@ import { describe, it, expect } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { companions, MARKET_SIZE } from "@percolator/lean";
 import { userMarketFeed } from "@/lib/engine/addons/launcher/reads";
-import { costsNoMore } from "@/lib/engine/addons/launcher/token-costs";
+import { marketCostsMore } from "@/lib/engine/addons/launcher/token-costs";
+import { FUNDING_CFG } from "@/lib/engine/addons/launcher/plans";
+
+const costsNoMore = (m: { imBps: bigint; mmBps: bigint; minMm: bigint; tradeFeeBps: bigint; liqFeeBps: bigint }) => !marketCostsMore({ ...m, fundingCfg: FUNDING_CFG }, null);
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { FeedList } from "@/lib/feeds/client";
 

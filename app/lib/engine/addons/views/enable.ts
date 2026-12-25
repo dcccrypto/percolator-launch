@@ -78,8 +78,8 @@ export function validateEnable(a: { market: MarketMargins; dials: Dials; lpAmoun
   else if (d.spreadBps + d.utilMaxBps >= m.imBps - m.mmBps) r("spreadTooWide", `The spread plus the utilisation fee (${Number(d.spreadBps + d.utilMaxBps) / 100}%) must stay below the gap between this market's initial and maintenance margin (${Number(m.imBps - m.mmBps) / 100}%).`);
   if (m.imBps > m.mmBps && 2n * m.tradeFeeBps > m.imBps - m.mmBps - 1n) r("feeTooHighForMargin", `This market's trading fee (${Number(m.tradeFeeBps) / 100}%) is too high for the gap between its initial and maintenance margin (${Number(m.imBps - m.mmBps) / 100}%): the spread must be at least twice the fee and stay below that gap, so trading cannot be enabled on this market. A new market needs a fee of at most ${Number(maxTradeFeeFor(m.imBps, m.mmBps)) / 100}%.`);
   else if (2n * m.tradeFeeBps > d.spreadBps) r("spreadBelowFee", `The spread must be at least twice the market's trading fee: at least ${Number(2n * m.tradeFeeBps) / 100}% (the fee is ${Number(m.tradeFeeBps) / 100}%).`);
-  const wide = ofToken(m) ? spreadProblem(d.spreadBps) : null; if (wide) r("spreadOfToken", wide);
-  if (ofToken(m) && d.utilMaxBps > POOL_COSTS.utilMaxBps) r("utilOfToken", `What crowding adds can be at most ${Number(POOL_COSTS.utilMaxBps) / 100}% on a token's market.`);
+  const wide = ofToken(m) || d.spreadBps > POOL_COSTS.spreadBps ? spreadProblem(d.spreadBps) : null; if (wide) r("spreadOfToken", wide); // a pool that costs more is not shown to anybody, whatever its market follows
+  if (d.utilMaxBps > POOL_COSTS.utilMaxBps) r("utilOfToken", `What crowding adds can be at most ${Number(POOL_COSTS.utilMaxBps) / 100}%.`);
   if (d.lLaunch < 100n || d.lLaunch > lTier || d.lLaunch > d.lev[0]) r("launchLeverageRange", `The starting leverage must be at least 1x and no more than the first leverage tier and the market's own limit (${Number(lTier) / 100}x).`);
   if (!(d.thr[0] >= 1n && d.thr[0] < d.thr[1] && d.thr[1] < d.thr[2])) r("thresholdsOrder", "The size thresholds must rise: small below medium below large.");
   if (!(d.lev[0] <= d.lev[1] && d.lev[1] <= d.lev[2])) r("leverageTiersOrder", "The leverage tiers must not fall as the market grows.");
@@ -214,6 +214,8 @@ export async function waitOpen(d: AddonFlowDeps, market: PublicKey, read: Read =
 
 /** a node's answer that says it did not take the transaction (all of 4xx but a time-out; a 429 is said in its own words) */
 const NODE_SAID_NO = /^\s*4(?!08|29)\d\d\b/;
+/** the same as lib/tx.ts reads it (its own test failed, no SOL for the fee): only where nothing says that the network was busy */
+const nodeSaidNo = (e: unknown): boolean => { const m = e instanceof Error ? e.message : ""; return NODE_SAID_NO.test(m) || (!isRefusedAfterSigning(e) && !/^\s*4(08|29)\d*\b/.test(m) && !atomicSendMayHaveBroadcast(e)); };
 /** longer than a signed transaction can live */
 export const REFILL_HOLD_MS = 150_000;
 export const REFILL_PENDING = "Your last deposit is not confirmed yet, so nothing more was sent. Wait a few minutes and look at the market again.";
@@ -272,7 +274,7 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
   });
   const wallet = { ...w, publicKey: w.publicKey, signTransaction: held(w.signTransaction, false), signAndSendTransaction: held(w.signAndSendTransaction, true) };
   const { signature } = await runPlan({ ...d, wallet }, "Adding your liquidity…", plan, 1).catch((e) => { // one signature a press: a deposit that is signed twice can go in twice
-    if (e instanceof EngineRefusal || isNotBroadcast(e) || NODE_SAID_NO.test(e instanceof Error ? e.message : "")) refills.delete(key); // refused: nothing went in
+    if (e instanceof EngineRefusal || isNotBroadcast(e) || nodeSaidNo(e)) refills.delete(key); // refused: nothing went in
     // the hold stays (a deposit could land twice, a first opening cannot), so the text says how long
     else if (isRefusedAfterSigning(e)) throw new Error(REFILL_BUSY, { cause: e });
     return plainSetupRefusal("other")(e);

@@ -6,6 +6,7 @@ import { useSWRConfig } from "swr";
 import { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { usePress } from "@/hooks/lean/usePress";
+import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { invalidateReads } from "@/lib/engine/poll";
 import { rememberAccount } from "@/lib/engine/scan";
@@ -52,9 +53,9 @@ function useOffer(token: TokenResult | null): { offer: Offer | null; askAgain: (
 export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | null, onOpened?: () => void, store: PendingStore = defaultStore()): TokenLaunch {
   const wallet = useWalletCompat(), me = wallet.publicKey?.toBase58() ?? null;
   const { offer, askAgain } = useOffer(token);
-  const [run, setRun] = useState<{ who: string; busy: boolean; stage: TokenStage | null; feed: FeedRead | null; status: string | null; error: string | null; paused: boolean; opened: string | null } | null>(null);
+  const [run, setRun] = useOfWallet<{ busy: boolean; stage: TokenStage | null; feed: FeedRead | null; status: string | null; error: string | null; paused: boolean; opened: string | null } | null>(me, null);
   const [unfinished, setUnfinished] = useState<{ who: string; list: Unfinished[] } | null>(null);
-  const inflight = useRef(false), here = useRef(me);
+  const inflight = useOnePress(me), here = useRef(me);
   here.current = me;
   // leaving the page, or another wallet: a launch that is still waiting for its price stops; no wallet prompt opens and nothing signed earlier is sent (lib/engine/press.ts)
   const press = usePress(me);
@@ -67,15 +68,15 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
   useEffect(() => { void look(); }, [look]);
   // a launch whose fate is not known is asked about until the chain has settled it: some minutes at most
   const unsure = unfinished?.who === me && unfinished.list.some((x) => x.unsure);
-  useEffect(() => { if (!unsure) return; const t = setInterval(() => { if (!document.hidden && !inflight.current) void look(); }, 10_000); return () => clearInterval(t); }, [unsure, look]);
-  const forget = useCallback((record: string) => { if (!ctx || !me || inflight.current) return; forgetLaunch({ ctx, store, creator: new PublicKey(me) }, record); void look(); }, [ctx, me, store, look]);
+  useEffect(() => { if (!unsure) return; const t = setInterval(() => { if (!document.hidden && !inflight.out()) void look(); }, 10_000); return () => clearInterval(t); }, [unsure, look, inflight]);
+  const forget = useCallback((record: string) => { if (!ctx || !me || inflight.out()) return; forgetLaunch({ ctx, store, creator: new PublicKey(me) }, record); void look(); }, [ctx, me, store, look, inflight]);
 
   const { mutate } = useSWRConfig();
   const launch = useCallback(async (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string }) => {
-    if (inflight.current || !ctx || !me || !wallet.publicKey) return;
-    inflight.current = true;
+    if (!ctx || !me || !wallet.publicKey || !inflight.take()) return;
     const bound = press();
-    const put = (p: Partial<NonNullable<typeof run>>) => setRun((r) => ({ who: me, busy: true, stage: null, feed: null, status: null, error: null, paused: false, opened: null, ...(r?.who === me ? r : {}), ...p }));
+    let now: NonNullable<typeof run> = { busy: true, stage: null, feed: null, status: null, error: null, paused: false, opened: null };
+    const put = (p: Partial<typeof now>) => { now = { ...now, ...p }; setRun(now); };
     put({ busy: true, stage: "check", feed: null, status: null, error: null, paused: false, opened: null });
     try {
       const r = await launchTokenFlow({
@@ -88,14 +89,14 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
     } catch (e) {
       put({ busy: false, stage: null, error: e instanceof LaunchPaused || e instanceof TokenRefused ? e.message : friendlyRpcError(e), paused: e instanceof LaunchPaused });
     } finally {
-      inflight.current = false; invalidateReads();
+      inflight.free(); invalidateReads();
       void look(); void mutate((k) => Array.isArray(k) && k[0] === "market-limits");
     }
-  }, [ctx, me, wallet, store, look, mutate, onOpened, press]);
+  }, [ctx, me, wallet, store, look, mutate, onOpened, press, inflight, setRun]);
 
-  const mine = run?.who === me ? run : null;
+  const mine = run;
   return {
     offer, askAgain, busy: !!mine?.busy, stage: mine?.stage ?? null, feed: mine?.feed ?? null, status: mine?.status ?? null, error: mine?.error ?? null, paused: !!mine?.paused, opened: mine?.opened ?? null,
-    reset: useCallback(() => { if (!inflight.current) setRun(null); }, []), unfinished: unfinished?.who === me ? unfinished.list : [], launch, forget,
+    reset: useCallback(() => { if (!inflight.out()) setRun(null); }, [inflight, setRun]), unfinished: unfinished?.who === me ? unfinished.list : [], launch, forget,
   };
 }

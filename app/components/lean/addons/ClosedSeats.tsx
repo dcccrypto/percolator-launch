@@ -10,6 +10,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { usePress } from "@/hooks/lean/usePress";
+import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -59,8 +60,7 @@ export const EarlierMoney: FC<Of> = (p) => {
 };
 
 export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
-  const w = useWalletCompat(), [busy, setBusy] = useState<string | null>(null), [said, setSaid] = useState<{ bad: boolean; text: string } | null>(null), pressed = useRef(false);
-  const me = wallet?.toBase58() ?? null; useEffect(() => { setSaid(null); }, [me]); // what was said to one wallet is not for the next
+  const w = useWalletCompat(), me = wallet?.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ bad: boolean; text: string } | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null);
   const r = useMoney("closed-seats", { ctx, wallet, items }, readLeft), pools = useMoney("pools-elsewhere", { ctx, wallet, items }, async (c, w) => { let unread = 0; const rows = await poolsElsewhere(c, w, () => { unread++; }); return { rows, unread }; });
   const rows = r.data?.left ?? [], closing = rows.some((s) => s.wait === "fill" || s.wait === "ask");
@@ -70,7 +70,7 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
   const mine = (pools.data?.rows ?? []).filter((p) => !p.empty), unread = (r.data ? r.data.unread : r.error ? 1 : 0) + (pools.data ? pools.data.unread : pools.error ? 1 : 0);
   if (!ctx || !wallet || (!rows.length && !mine.length && !unread && !said)) return null;
   const act = async (s: Left, step: Step) => {
-    if (pressed.current) return; pressed.current = true; setBusy(s.address.toBase58()); setSaid(null);
+    if (!pressed.take()) return; setBusy(s.address.toBase58()); setSaid(null);
     try {
       // what closes all of a position is for the one that stood here at the press, and is read again for every plan
       const ends = CLOSES.has(step), p = bind(ends ? s.held : undefined), here = () => inDexOf(ctx, s.pool.dex);
@@ -80,7 +80,7 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
       setSaid(not ? { bad: true, text: NOT_FILLED } : not === null ? { bad: false, text: NOT_SEEN } : { bad: false, text: "claims" in plan && plan.claims ? "Your gain is in your account here now. Withdraw once more." : BUTTON[step].said });
     }
     catch (e) { setSaid({ bad: true, text: whyNot(e) }); }
-    finally { pressed.current = false; setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate(); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
+    finally { pressed.free(); setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate(); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
   };
   const row = (s: Left) => {
     const id = s.address.toBase58();

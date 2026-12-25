@@ -17,6 +17,7 @@ import { quoteFor, opensPosition, HALTED_LINE } from "./quote";
 import { prefetchedConnection } from "./batch";
 import { oldPriceLine, slotsAge } from "./market-stale";
 import { formatUnits } from "../../units";
+import { costBlock } from "../launcher/token-costs";
 import type { RelayCfg } from "./types";
 
 const { feedRelay: F, riskController: RC, riskExit: RX, riskExitFallback: RXF } = companions;
@@ -170,7 +171,7 @@ export function limitsFrom(ctx: AddonsContext, a: { cfg: RiskCfg; cfgBytes: Uint
   const book = rawCfg.version === companions.riskController.RC_CFG_ORDERS && RC.isUserMarket(m) ? companions.poolOrders.lossBook(cfgBytes, { maxMoveBps: m.maxMoveBps, mark: m.markPrice, slot, equity: lpEquity, owed, position: lpSigned }) : null;
   return {
     cfg, nowSlot: slot, lpEquity, lpSigned, taker, lpLock, ...(book ? { book: { loss: book.loss, closeWinners: book.closeWinners } } : {}),
-    market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort },
+    market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, tradeFeeBps: m.tradeFeeBps, liqFeeBps: m.liqFeeBps, fundingCfg: m.fundingCfg, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort },
   };
 }
 /** the pool behind an open seat page, all of one slot; null when an account is missing or not this pool's */
@@ -437,13 +438,13 @@ export const NOTHING_TO_REDUCE = "Your position on this market has changed, so t
  * `relayCfg`: the market's FeedRelay cfg as the market list found it (null = none; omitted = scan). An order that opens or grows a position on a halted relay is
  * refused before anything is signed; the halt read runs alongside the limits read (no extra round trip) and a reduction never waits on it.
  */
-export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; /** instead of `qty`: this many % of the position as it is read at the press */ percent?: bigint; /** hears the position the order was built on */ onHeld?: (signed: bigint) => void; limitPx?: bigint; reduceOnly?: boolean; relayCfg?: PublicKey | null; told?: boolean; per?: bigint }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string; /** the worst price the order could take; none = it only reduced */ limitPx?: bigint }> {
+export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; /** instead of `qty`: this many % of the position as it is read at the press */ percent?: bigint; /** hears the position the order was built on */ onHeld?: (signed: bigint) => void; limitPx?: bigint; reduceOnly?: boolean; relayCfg?: PublicKey | null; told?: boolean; per?: bigint; /** one of the deployment's own markets: its terms are ours (token-costs.ts) */ listed?: boolean }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string; /** the worst price the order could take; none = it only reduced */ limitPx?: bigint }> {
   const owner = d.wallet.publicKey;
   // one batched read of everything the press needs (see readAhead); the flow only needs the account's ADDRESS, the position size comes from the limits read below
   const ahead = await readAhead(d.ctx, a.cfgAddress, owner, [a.relayCfg]);
   const acct = ahead.account ? { address: ahead.account } : await d.ctx.lean.findAccount(owner);
   if (!acct) throw new Error("no trading account: deposit first");
-  const { relayCfg, percent, onHeld, told, per, ...order } = a;
+  const { relayCfg, percent, onHeld, told, per, listed, ...order } = a;
   // a known relay cfg is read alongside the limits read (no extra round trip); only an opening order waits on it
   const relayP = relayCfg && d.ctx.dep.feedRelay ? readOwnedRelayCfg(ahead.ctx, relayCfg) : null;
   relayP?.catch(() => {}); // a reduction never awaits it: no unhandled rejection
@@ -461,6 +462,7 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   // FeedRelay halt: Core would still take this open at the frozen mark until maxStaleness (Kernels.lean:956), so it is refused here. A failed relay read
   // refuses the open too (fails closed); a reduction, a close or a reduce-only order (the program clamps it to the close cap) never reaches this check.
   if (opens && !a.reduceOnly) {
+    const dear = costBlock(!!listed, input); if (dear) throw new Error(dear);
     const halted = relayCfg === undefined ? await relayHalted(d.ctx, input.cfg.market) : relayP ? relayCfgHalted(await relayP, input.cfg.market) : false;
     if (halted) throw new Error(HALTED_LINE);
   }
@@ -515,7 +517,7 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
   const legQty = async (conn: AddonsContext["conn"] = d.ctx.conn) => { const i = await conn.getAccountInfo(acct.address, "confirmed"), l = i && legOf(parsePortfolio(Buffer.from(i.data)), cfg.market); return !l ? 0n : l.side === SIDE.LONG ? l.rawBasis : -l.rawBasis; };
   let was: bigint | null = null, changed: PressChanged | null = null;
   /** what is left may only be less of the position that was pressed for */
-  const still = async () => { const now = await legQty(); if (was === null || now === 0n || ((now > 0n) === (was > 0n) && (was > 0n ? now <= was : now >= was))) return; changed = new PressChanged(positionChanged(was, now), now); throw changed; };
+  const still = async () => { const now = await legQty(); if (was === null || now === 0n || ((now > 0n) === (was > 0n) && (was > 0n ? now <= was : now >= was))) { if (was !== null) was = now; return; } changed = new PressChanged(positionChanged(was, now), now); throw changed; };
   const pause = () => (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(400);
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
@@ -543,15 +545,17 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
       if (!(e instanceof EngineRefusal) || !RXF.isHandOffRefusal(e.code) || isRefusedAfterSigning(e)) throw e;
       refused = e;
     }
+    /** contracts that the part which is out takes away: with them gone, more than what then should be left is not what was pressed for */
+    let sells = 0n;
     // the rest, or the pieces: each is tested before its prompt, so only one that will go through asks the wallet
     const out = await RXF.exitWithSplitFallback({
       legQty: () => legQty().then((q) => (q < 0n ? -q : q)), pause,
       build: async (qty) => {
         await still();
-        try { const p = await plan(d.ctx, qty === RX.MAXQ ? undefined : qty); noPrice = null; return { ixs: p.instructions, steps: p.steps, rest: p.rest }; } catch (e) { noPrice = e instanceof NoPriceError ? e : null; throw e; }
+        try { const p = await plan(d.ctx, qty === RX.MAXQ ? undefined : qty); noPrice = null; const all = was === null ? 0n : was < 0n ? -was : was, goes = (qty === RX.MAXQ || qty > all ? all : qty) - p.rest; sells = goes > 0n ? goes : 0n; return { ixs: p.instructions, steps: p.steps, rest: p.rest }; } catch (e) { noPrice = e instanceof NoPriceError ? e : null; throw e; }
       },
       send: async (instructions) => {
-        try { last = (await runPlan(d, "Closing in parts…", async () => ({ label: "close position", signers: [], instructions }))).signature; return { landed: true, code: null }; } catch (x) {
+        try { last = (await runPlan(d, "Closing in parts…", async () => ({ label: "close position", signers: [], instructions }))).signature; if (was !== null) was += was > 0n ? -sells : sells; return { landed: true, code: null }; } catch (x) {
           if (!(x instanceof EngineRefusal) || isRefusedAfterSigning(x)) throw x;
           refused = x; return { landed: false, code: x.code };
         }

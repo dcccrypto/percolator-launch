@@ -71,6 +71,8 @@ export class PoolSource {
   /** its token is watched or being found: asking for it costs nothing */
   knows(key: string): boolean { const m = parseMintKey(key)?.mint; return !!m && (this.watches.has(m) || this.pending.has(m)); }
   full(): boolean { return this.watches.size + this.pending.size >= this.o.maxPools; }
+  /** the tokens that have a place, the one longest without a visitor first */
+  places(): string[] { return [...this.watches.values()].sort((a, b) => a.touched - b.touched).map((w) => w.mint); }
   /** gives a token's place away (server.ts makeRoom) */
   release(mint: string): boolean { const w = this.watches.get(mint); if (!w) return false; void this.drop(w); return true; }
 

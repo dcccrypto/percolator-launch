@@ -100,7 +100,7 @@ export async function isDevnet(conn: Connection): Promise<boolean> {
 }
 
 export async function faucetEnabled(conn: Connection, key: Keypair | null): Promise<boolean> {
-  return key !== null && clusterAllowsFaucet() && (await isDevnet(conn));
+  return key !== null && clusterAllowsFaucet() && !!faucetMint() && /* no token to give: every claim would be refused */ (await isDevnet(conn));
 }
 
 const last = new Map<string, number>();

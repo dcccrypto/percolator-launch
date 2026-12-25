@@ -19,6 +19,8 @@ const cdiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
 const babs = (x: bigint) => (x < 0n ? -x : x);
 
 export interface LimitsMarket {
+  /** what else it costs to trade there (launcher/token-costs.ts) */
+  tradeFeeBps?: bigint; liqFeeBps?: bigint; fundingCfg?: bigint;
   markPrice: bigint; imBps: bigint; mmBps: bigint; minMm: bigint; status: number; oiLong: bigint; oiShort: bigint; /** units held on each side; more than the open interest = a liquidation has cut that side */ rawBasisLong: bigint; rawBasisShort: bigint;
 }
 export interface LimitsInput {

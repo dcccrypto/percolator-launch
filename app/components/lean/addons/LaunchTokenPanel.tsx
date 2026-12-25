@@ -153,7 +153,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
 
   return (
     <div data-testid="launch-panel" className="flex flex-col gap-4">
-      {!T.busy && half.slice(0, 3).map((u) => (
+      {!T.busy && half.map((u) => (
         <section key={u.record} data-testid={`launch-unfinished-${u.record}`} className="flex flex-wrap items-center justify-between gap-3 border border-[var(--warning)]/40 bg-[var(--warning)]/[0.05] px-4 py-3">
           <p className="text-[13px] text-[var(--text)]">Your {u.symbol} market is not open yet. <span className="text-[var(--text-secondary)]">{u.unsure ? "It is not known yet whether it reached the network. That is settled within five minutes, and then you can go on here. You can also forget it: if it did arrive, its market ends by itself, and only the rent of its accounts is spent, none of your USDC." : `Finishing puts in ${usdc(toFinish(u).lpAmount)} USDC of liquidity${u.buffered ? "" : ` and ${usdc(toFinish(u).bufAmount)} USDC as the loss buffer`}, with a spread of ${Number(toFinish(u).spreadBps) / 100}% and ${leverageWords(toFinish(u).maxLevX100)}.${!u.chose ? " This browser does not have your choices, so these are the cautious ones." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)} USDC, but your wallet has less now.` : ""}`}</span></p>
           <Button size="sm" variant="primary" data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => press(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record }, !!u.chose)}>Finish launch</Button>

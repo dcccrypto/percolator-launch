@@ -110,11 +110,7 @@ describe.skipIf(!SDK)("aw-app-truth-1225-03: LiquidityWithdrawPanel omits unsett
     expect(plan.instructions.length).toBeGreaterThan(3);
     const res = w.send(plan.instructions, [x.creator]);
     expect(res.ok).toBe(true);
-    // the gain is paid once the market is settled, which this press did: the next one takes it
-    invalidateReads();
-    const st2 = await readLiquidity(ctx, { cfgAddress: x.keys.cfg, wallet: x.creator.publicKey });
-    expect(st2.book!.capital).toBe(300n * U);
-    w.send((await planLpWithdraw(ctx, { owner: x.creator.publicKey, st: st2, amount: st2.book!.capital })).instructions, [x.creator]).must();
+    // the gain too: the same press settles the market, and what that pays was in the balance already
     const after = w.portfolio(x.keys.lpPortfolio);
     expect(res.ok).toBe(true);
     expect(after.legs.every((l) => l.rawBasis === 0n)).toBe(true);

@@ -15,10 +15,11 @@ import { mayStillLand } from "../launcher/flows";
 import { invalidateReads } from "../../poll";
 import { defaultDials, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
 import { BufferSpoilt, planFeedRent, planMarket, planPrice, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
-import { prewarmTxLanding } from "@/lib/tx";
+import type { Transaction } from "@solana/web3.js";
+import { atomicSendMayHaveBroadcast, isNotBroadcast, prewarmTxLanding } from "@/lib/tx";
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import { capFits, choiceProblems, maxOiFor, TOKEN_TERMS, U, type TokenChoices } from "./terms";
-import { dropPending, dropRent, keepPending, keepRent, rentUntil, pendingLaunches, readTokenLaunch, relayOf, relaySeedOf, TOKEN_LAUNCH_SOL, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
+import { askingRent, dropPending, dropRent, keepAsking, keepPending, keepRent, rentUntil, pendingLaunches, readTokenLaunch, relayOf, relaySeedOf, TOKEN_LAUNCH_SOL, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
 
 export type TokenStage = "check" | "feed" | "market" | "price" | "open" | "ready";
 export interface TokenLaunchDeps extends OpenDeps {
@@ -161,16 +162,40 @@ export async function waitForPrice(d: Pick<TokenLaunchDeps, "ctx" | "sleep" | "s
 const once = <T>(first: Promise<T> | undefined, read: () => Promise<T>) => { let f = first; return () => { const x = f; f = undefined; return x ?? read(); }; };
 const plain = (e: unknown): never => { if (e instanceof BufferSpoilt) throw new Error(BUFFER_SPOILT, { cause: e }); throw e instanceof EngineRefusal && e.code !== null && PLAIN[e.code] ? new LaunchPaused(PLAIN[e.code], { cause: e }) : e; };
 
+const ASK_AGAIN_MS = 2_000, ASK_OLD_MS = 6_000, LOOK_MS = 1_000;
+export const ASKED_ELSEWHERE = "Your wallet asks for this in another window of this browser. Answer it there.";
+/**
+ * The rent of the price feed, paid once. Two notes say where it stands, for another tab and after a reload: while the wallet asks, a word that has to be repeated and is old after some
+ * seconds without that (a page that was reloaded in front of an open wallet window left nothing on its way); from the signature on, the block after which it can no longer land.
+ * A payment that may still land is not sent again: the server looks at the feed's address until the rent is there.
+ */
+async function payRent(d: TokenLaunchDeps, feed: PublicKey, lamports: number, signatures: string[]): Promise<void> {
+  const now = d.now ?? Date.now, { conn } = d.ctx;
+  let height = 0;
+  for (;;) {
+    height = await conn.getBlockHeight("finalized"); const asked = askingRent(d.store, feed), until = rentUntil(d.store, feed);
+    if (until !== null && height <= until) return;
+    if (asked === null || now() - asked > ASK_OLD_MS) { keepAsking(d.store, feed, now()); break; } // at once: another tab may be here at this very moment
+    if (d.stopped?.()) throw new LaunchPaused(STOPPED);
+    d.onStatus?.(ASKED_ELSEWHERE);
+    await sleepOf(d)(LOOK_MS);
+  }
+  let over = false, signedOnce = false;
+  const beat = setInterval(() => { if (!signedOnce && !over) keepAsking(d.store, feed, now()); }, ASK_AGAIN_MS); (beat as { unref?: () => void }).unref?.();
+  /** what is signed now can land until its block hash ends; kept first for as long as can be, then exactly */
+  const signed = async () => { signedOnce = true; keepRent(d.store, feed, height + 3 * BLOCKS); const b = await lastBlock(conn).catch(() => null); if (!over && b !== null) keepRent(d.store, feed, b + BLOCKS); };
+  const w = d.wallet, marks = <T,>(f: ((tx: Transaction) => Promise<T>) | undefined, sends: boolean) => f && (async (tx: Transaction) => {
+    try { const r = await f.call(w, tx); void signed(); return r; } catch (e) { if (sends && !isNotBroadcast(e) && atomicSendMayHaveBroadcast(e)) void signed(); throw e; }
+  });
+  const wallet = { ...w, publicKey: w.publicKey, ...(w.signTransaction ? { signTransaction: marks(w.signTransaction, false) } : {}), ...(w.signAndSendTransaction ? { signAndSendTransaction: marks(w.signAndSendTransaction, true) } : {}) } as typeof w;
+  try { signatures.push((await runPlan({ ...d, wallet }, "Paying for the price feed…", async () => planFeedRent(w.publicKey, feed, lamports))).signature); }
+  catch (e) { if (!mayStillLand(e)) { over = true; dropRent(d.store, feed); throw e; } await signed(); }
+  finally { over = true; clearInterval(beat); }
+}
+
 /** a running feed for this token, with a price a market can start on. Pays the rent when `o` says it is missing */
 async function readyFeed(d: TokenLaunchDeps, env: TokenLaunchEnv, mint: string, o: FeedOffer, signatures: string[]): Promise<{ offer: FeedOffer; read: FeedRead }> {
-  if (o.status === "unfunded" && o.lamports > 0) {
-    const feed = new PublicKey(o.feed), plan = planFeedRent(d.wallet.publicKey, feed, o.lamports), height = await d.ctx.conn.getBlockHeight("finalized"), until = rentUntil(d.store, feed);
-    // a payment that may still land is not sent again, here or after a reload: the server looks at the feed's address until the rent is there
-    if (until === null || height > until) {
-      keepRent(d.store, feed, height + 3 * BLOCKS); // at once: another tab may be here at this very moment. The real end follows
-      await whileOpen(d.ctx.conn, (u) => keepRent(d.store, feed, u), () => runPlan(d, "Paying for the price feed…", async () => plan)).then((x) => signatures.push(x.signature), (e) => { if (!mayStillLand(e)) { dropRent(d.store, feed); throw e; } });
-    }
-  }
+  if (o.status === "unfunded" && o.lamports > 0) await payRent(d, new PublicKey(o.feed), o.lamports, signatures);
   const got = await startFeed(d, mint); dropRent(d.store, new PublicKey(got.feed));
   rentsAhead(d.ctx); // while the price is on its way
   return { offer: got, read: await waitForPrice(d, new PublicKey(got.feed), env.pushFeed) };

@@ -37,8 +37,8 @@ describe.skipIf(!SDK)("F05: readyFeed concurrent two-tab Launch on unfunded toke
   it("control: sequential Tab 2 after Tab 1's whileOpen wrote keepRent sends only 1 feed rent tx", async () => {
     const h = await setupRentTabs();
     let releaseTab1!: () => void;
-    const tab1Sender = vi.fn(async ({ plan }: any) => {
-      if (plan.label === "pay for the price feed") h.inc();
+    const tab1Sender = vi.fn(async ({ plan, wallet }: any) => {
+      if (plan.label === "pay for the price feed") { await wallet.signTransaction({}); h.inc(); }
       return new Promise<string>((r) => { releaseTab1 = () => r("sig1"); });
     });
     const tab2Sender = vi.fn(async ({ plan }: any) => { if (plan.label === "pay for the price feed") h.inc(); return "sig2"; });
@@ -54,9 +54,9 @@ describe.skipIf(!SDK)("F05: readyFeed concurrent two-tab Launch on unfunded toke
   it("repro: concurrent two-tab Launch before async whileOpen writes keepRent sends 2 feed rent transfers (double charge)", async () => {
     const h = await setupRentTabs();
     let clock = Date.now(); const sleep = async (ms: number) => { clock += ms; await new Promise((r) => setTimeout(r, 0)); }; // the tab that waits, waits by this clock
-    const sender = vi.fn(async ({ plan }: any) => {
-      if (plan.label === "pay for the price feed") h.inc();
-      throw new Error("stop-after-rent");
+    const sender = vi.fn(async ({ plan, wallet }: any) => {
+      if (plan.label === "pay for the price feed") { await wallet.signTransaction({}); h.inc(); }
+      throw new Error("Confirmation timeout (60s), tx may still land"); // paid, and the answer is not known
     });
     await Promise.allSettled([
       launchTokenFlow({ ctx: h.fullCtx, wallet: h.wallet, store: h.store, feed: h.feedFn, sender: sender as never, now: () => clock, sleep }, h.args),

@@ -13,7 +13,7 @@ import { companionClient } from "../client";
 import { cycleConnection } from "../views/batch";
 import { readsOf, sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 import { scanAccounts } from "../../scan";
-import { costsNoMore } from "./token-costs";
+import { marketCostsMore } from "./token-costs";
 
 const { launcher: L, feedRelay: F, riskController: RC } = companions;
 export const RECORD_MAGIC = bs58.encode(Buffer.from([0x50, 0x4c, 0x4d, 0x52])); // u32 LE 0x524d4c50 at offset 0
@@ -50,7 +50,7 @@ export function userMarketFeed(ctx: AddonsContext, rec: Rec, list: FeedList, rel
   try {
     const c = F.parseRelayCfg(Buffer.from(relay.data)), m = parseMarket(Buffer.from(market.data));
     if (c.mode !== 1 || c.sourceType !== SOURCE_PUSH || !c.market.equals(rec.market) || !c.sourceFeedId.equals(new PublicKey(list.set).toBuffer()) || c.sourceOwner.toBase58() !== list.program) return null;
-    if (!RC.isUserMarket(m) || !m.dex.equals(ctx.lean.deployment.dex) || !m.oracleAuth.equals(F.deriveRelayPda(prog, rec.adapterCfg)[0]) || !costsNoMore(m)) return null;
+    if (!RC.isUserMarket(m) || !m.dex.equals(ctx.lean.deployment.dex) || !m.oracleAuth.equals(F.deriveRelayPda(prog, rec.adapterCfg)[0]) || marketCostsMore(m, null)) return null;
     const key = c.sourceAccount.toBase58(), feed = list.feeds.find((f) => f.feed === key);
     if (!feed && list.unread?.includes(key)) onUnread?.();
     return feed ? { feed, program: list.program, relay: rec.adapterCfg } : null;
@@ -137,6 +137,7 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
     if (!hit || (!hit.verdict.listable && !stale)) continue;
     const mi = await ctx.conn.getAccountInfo(c.rec.market, "confirmed");
     let m; try { m = parseMarket(mi!.data as Buffer); } catch { continue; }
+    if (marketCostsMore(m, null)) continue; // the feed is a good one; the terms are not
     let feedLabel = "real funding (FeedRelay)";
     if (c.rec.oracleClass !== 1) {
       const a = await ctx.conn.getAccountInfo(c.rec.adapterCfg, "confirmed");

@@ -23,7 +23,8 @@ export function freeOf(a: Pick<EngineAccount, "capital" | "lockedMargin" | "equi
   if (!i) return null;
   if (core) {
     // the withdrawal brings the account up to date first: settled losses are gone, a gain that the market can pay is in, and with a price that is too old nothing goes out at all
-    const slot = core.slot > i.nowSlot ? core.slot : i.nowSlot, markets = new Map<string, Market>([[core.key.toBase58(), core.market]]);
+    // the market and its slot are of one read: how old its price is cannot be said from the price of one read and the clock of a later one
+    const slot = core.slot, markets = new Map<string, Market>([[core.key.toBase58(), core.market]]);
     const most = withdrawable(core.portfolio, markets, slot).amount, r = simulateRefresh(core.portfolio, markets, slot); if (!r.ok || most === 0n) return 0n;
     const left = r.portfolio.capital + r.portfolio.totalLockedMm - cdiv(mustStay({ ...i, market: core.market }, p.size) * (BPS + STAY_BPS), BPS), out = min(most, left);
     return out > 0n ? out : 0n;

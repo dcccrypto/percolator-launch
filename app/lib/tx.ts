@@ -571,9 +571,12 @@ export async function freshenIfDuplicateOfLanded(
     const k = messageKey(tx);
     if (!k || !landedMessages.has(k)) return;
     const { blockhash } = await connection.getLatestBlockhash("confirmed");
-    if (blockhash !== tx.recentBlockhash) { tx.recentBlockhash = blockhash; noteBlockhash(blockhash, "replay guard", connection, Date.now()); return; }
+    // the newer one may be that of an equal press as well: asked again before it goes to the wallet
+    if (blockhash !== tx.recentBlockhash) { tx.recentBlockhash = blockhash; noteBlockhash(blockhash, "replay guard", connection, Date.now()); continue; }
     await sleep(250);
   }
+  // with the same bytes the network would answer for the earlier one, and this press would read as done
+  const k = messageKey(tx); if (k && landedMessages.has(k)) throw markNotBroadcast(new Error("The network has not moved on since your last press, so nothing was sent. Press again in a moment."));
 }
 
 /** NB-2 (round f): a blockhash fetched more than this long before the wallet opens is replaced right before the request. */

@@ -10,10 +10,11 @@ import { PublicKey } from "@solana/web3.js";
 import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { usePress } from "@/hooks/lean/usePress";
+import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
-import { errorCodeOf } from "@/lib/engine/send";
+import { EngineRefusal, errorCodeOf } from "@/lib/engine/send";
 import type { EnginePlan } from "@/lib/engine/types";
 import { canSignTogether, sendStep, signTogether } from "@/lib/engine/addons/launcher/open";
 import { NOTHING_TO_CLAIM, planClaim, readEarnings, type Earnings } from "@/lib/engine/addons/launcher/earnings";
@@ -29,13 +30,15 @@ export function useEarnings(ctx: AddonsContext | null, records: readonly PublicK
   return useSWR(ctx && key.length ? ["creator-earnings", ...key] : null, () => readEarnings(ctx!, key.map((k) => new PublicKey(k))), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false, keepPreviousData: true });
 }
 
+/** the program said no: that is about this one market */
+const refused = (e: unknown): boolean => (e instanceof EngineRefusal && e.code !== null) || errorCodeOf(e) !== null;
 /** claims one market or several with one approval; `said` is the answer of the last press */
 export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, after: (fresh?: ReadonlyMap<string, Earnings>) => Promise<unknown>) {
-  const w = useWalletCompat(), [busy, setBusy] = useState<string | null>(null), [said, setSaid] = useState<{ of: string; bad: boolean; text: string } | null>(null), pressed = useRef(false);
+  const w = useWalletCompat(), me = wallet?.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ of: string; bad: boolean; text: string } | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null);
   const claim = async (of: string, list: readonly Earnings[]) => {
-    if (pressed.current || !ctx || !wallet || !list.length) return;
-    pressed.current = true; setBusy(of); setSaid(null);
+    if (!ctx || !wallet || !list.length || !pressed.take()) return;
+    setBusy(of); setSaid(null);
     const deps = { ctx, ...bind().deps(w, wallet) }, records = list.map((e) => e.record);
     // what was paid is what the records say was paid, not what the screen showed before the press
     const paidBy = async () => { invalidateReads(); return readEarnings(ctx, records); };
@@ -52,14 +55,14 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
           const batch = await signTogether(deps, plans);
           for (let i = 0; i < plans.length; i++) {
             // the others are signed too: one that the program refuses (the keeper paid it out a moment before) does not hold them up
-            try { await sendStep(deps, batch, i, "Claiming…"); done++; } catch (x) { if (errorCodeOf(x) === null) { tried++; throw x; } error = x; }
+            try { await sendStep(deps, batch, i, "Claiming…"); done++; } catch (x) { if (!refused(x)) { tried++; throw x; } error = x; }
             tried++;
           }
-          if (error) { const now = await paidBy().catch(() => null); if (now && due.every((e) => !now.get(e.market.toBase58())?.claimable)) error = null; }
         }
       } else {
-        for (const e of due) { tried++; try { await runPlan(deps, "Waiting for your wallet…", () => planClaim(ctx, { record: e.record, payer: wallet })); done++; } catch (x) { if (!empty(x)) throw x; } }
+        for (const e of due) { tried++; try { await runPlan(deps, "Waiting for your wallet…", () => planClaim(ctx, { record: e.record, payer: wallet })); done++; } catch (x) { if (empty(x)) continue; if (!refused(x)) throw x; error = x; } } // the same here, one approval each
       }
+      if (error) { const now = await paidBy().catch(() => null); if (now && due.every((e) => !now.get(e.market.toBase58())?.claimable)) error = null; }
     } catch (e) { error = e; }
     let paid = 0n, fresh: Map<string, Earnings> | undefined;
     for (let tries = 0; before && tries < 3; tries++) {
@@ -74,7 +77,7 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
       ? { of, bad: true, text: [paid > 0n ? `${money(paid)} arrived.` : "", friendlyRpcError(error), rest > 0 ? `Not sent: ${rest}${tried ? " other" : ""} market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
       : { of, bad: false, text: paid > 0n ? `${money(paid)} is in your wallet.` : done ? "Claimed. The amount shows in a moment." : "Nothing was waiting any more: it had been paid to you already." });
     // the screen takes the very read the message is about: a claim is never said to have arrived over totals that still show it waiting
-    pressed.current = false; setBusy(null); invalidateReads(); await after(fresh).catch(() => {});
+    pressed.free(); setBusy(null); invalidateReads(); await after(fresh).catch(() => {});
     setTimeout(() => { invalidateReads(); void after().catch(() => {}); }, 1_500);
   };
   return { claim, busy, said };

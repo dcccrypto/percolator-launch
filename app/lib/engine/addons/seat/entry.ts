@@ -38,7 +38,7 @@ export function bookOf(seat: string): Book | null {
   return books.get(seat)!;
 }
 export function put(seat: string, b: Book | null) { books.set(seat, b); try { if (!b) store()?.removeItem(keyOf(seat)); else store()?.setItem(keyOf(seat), JSON.stringify({ seq: `${b.seq}`, held: `${b.held}`, cost: `${b.cost}`, ...(b.mark !== undefined && b.k !== undefined ? { mark: `${b.mark}`, k: `${b.k}` } : {}) })); } catch { /* private window: this page still knows */ } }
-export const __forgetEntriesForTest = (seat?: string) => (seat ? books.delete(seat) : books.clear());
+export const __forgetEntriesForTest = (seat?: string) => { if (seat) { books.delete(seat); unpriced.delete(seat); } else { books.clear(); unpriced.clear(); } };
 
 export const heldOf = (v: Pick<SeatView, "account">): bigint => { const p = v.account.positions[0]; return !p ? 0n : p.side === "long" ? p.size : -p.size; };
 const cuts = new Set<string>();
@@ -59,19 +59,29 @@ export function seatEntry(v: Pick<SeatView, "address" | "seat" | "account">): bi
   const held = heldOf(v), b = bookOf(v.address.toBase58());
   return held !== 0n && fits(b, v) ? b.cost / abs(held) : null;
 }
+/** how far from the fill a market's price may have been read to stand for the one at the fill: before it, and (with the time the fill itself takes) after it */
+const MARK_AT_FILL_MS = 2_000, MARK_AFTER_FILL_MS = 3_000;
+/** fills whose own market price was not known when they were noted: the first read of the chain that shows such a fill has it, when it comes soon enough */
+const unpriced = new Map<string, { seq: bigint; was: Lots; f: SideFill; sent: number }>();
+const marketOf = (m: { markPrice: bigint; kLong: bigint; kShort: bigint }, after: bigint) => ({ mark: m.markPrice, k: after > 0n ? m.kLong : m.kShort });
 /** the book of the open position, when it describes this very state */
-export function seatBook(v: Pick<SeatView, "address" | "seat" | "account">): Book | null {
-  const b = bookOf(v.address.toBase58());
-  return heldOf(v) !== 0n && fits(b, v) ? b : null;
+export function seatBook(v: Pick<SeatView, "address" | "seat" | "account"> & Partial<Pick<SeatView, "core" | "at" | "ahead">>): Book | null {
+  const at = v.address.toBase58(), late = unpriced.get(at), held = heldOf(v);
+  if (late && !v.ahead && v.core && v.at !== undefined && v.seat.seq >= late.seq) {
+    unpriced.delete(at);
+    const b = bookOf(at);
+    if (v.seat.seq === late.seq && b?.seq === late.seq && b.held === held && held !== 0n && v.at - late.sent <= MARK_AFTER_FILL_MS) put(at, { seq: b.seq, ...addFill(late.was, { ...late.f, ...marketOf(v.core.market, held) }) });
+  }
+  const b = bookOf(at);
+  return held !== 0n && fits(b, v) ? b : null;
 }
-/** how old the market's price in `v` may be to stand for the one at the fill */
-const MARK_AT_FILL_MS = 2_000;
 /** A fill of this browser on top of the state `v` it was signed for; `b`: the book of that state; `sent`: when the order went out. The price and the counter in `v` belong to the fill only when they were read about then; else the cost of the fill is not told apart from the price's own move */
 export function noteFill(v: Pick<SeatView, "address" | "seat" | "account" | "core" | "at">, f: SideFill, b: Book | null = bookOf(v.address.toBase58()), sent = Date.now()): void {
   const held = heldOf(v);
   if (held !== 0n && !fits(b, v)) return; // what was open before is not known here: nor is the average after it
-  const m = v.at !== undefined && sent - v.at > MARK_AT_FILL_MS ? undefined : v.core?.market, after = held + (f.buys ? f.qty : -f.qty), at = m ? { mark: m.markPrice, k: after > 0n ? m.kLong : m.kShort } : {};
-  put(v.address.toBase58(), { seq: v.seat.seq + 1n, ...addFill(held === 0n ? { held, cost: 0n } : b!, { ...f, ...at }) });
+  const m = v.at !== undefined && sent - v.at > MARK_AT_FILL_MS ? undefined : v.core?.market, after = held + (f.buys ? f.qty : -f.qty), was: Lots = held === 0n ? { held, cost: 0n } : b!, id = v.address.toBase58();
+  if (m) unpriced.delete(id); else unpriced.set(id, { seq: v.seat.seq + 1n, was, f, sent });
+  put(id, { seq: v.seat.seq + 1n, ...addFill(was, { ...f, ...(m ? marketOf(m, after) : {}) }) });
 }
 
 /** a close that this seat's owner did not send */

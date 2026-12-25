@@ -18,7 +18,7 @@ function browser(o: { lamports?: number } = {}) {
   const conn = { getBlockHeight: async () => s.height, getSlot: async () => s.height, getBalance: async () => 5e9, getAccountInfo: async (a: PublicKey) => (a.equals(feedKey) ? { owner: e.pushFeed, data: Buffer.alloc(8), lamports: 1 } : null), getMultipleAccountsInfo: async (a: PublicKey[]) => a.map(() => null) };
   const ctx = { conn, lean: { isTransientError: () => false, explainError: String }, dep: { launcher: { cfg: e.cfgKey, program: k() }, feedRelay: k() } } as never;
   let clock = 0; const feed = async () => ({ status: s.funded ? "active" : "unfunded", feed: feedKey.toBase58(), oiCapUsd: 5000, lamports: s.funded ? 0 : o.lamports, spreadBps: 100, flags: [] });
-  const press = (ask: () => Promise<string>) => launchTokenFlow({ ctx, store, wallet: { publicKey: me }, sleep: async (ms: number) => { clock += ms; }, now: () => clock, sender: () => { s.opened++; return ask(); }, feed } as never, { mint: k().toBase58(), symbol: "NEET", choices: { spreadBps: 100n, lpAmount: DEFAULT_LIQUIDITY, bufAmount: DEFAULT_BUFFER } }).then(() => "ok", (x: Error) => x.message);
+  const press = (ask: () => Promise<string>, /** the wallet has signed when it stops there */ signs = false) => launchTokenFlow({ ctx, store, wallet: { publicKey: me, signTransaction: async (t: unknown) => t }, sleep: async (ms: number) => { clock += ms; }, now: () => clock, sender: async (x: { wallet: { signTransaction(t: unknown): Promise<unknown> } }) => { s.opened++; if (signs) await x.wallet.signTransaction({}); return ask(); }, feed } as never, { mint: k().toBase58(), symbol: "NEET", choices: { spreadBps: 100n, lpAmount: DEFAULT_LIQUIDITY, bufAmount: DEFAULT_BUFFER } }).then(() => "ok", (x: Error) => x.message);
   return { s, store, ctx, me, feedKey, press, cfg: e.cfgKey, list: () => unfinishedHere({ ctx, store, creator: me } as never), notes: () => pendingLaunches(store, e.cfgKey, me) };
 }
 const never = () => new Promise<string>(() => {}), declined = async () => { throw new Error("User rejected the request."); };
@@ -37,8 +37,8 @@ it("an approval that stays open keeps its note alive: it ends that long after th
   vi.useFakeTimers(); try { const b = browser(); void b.press(never); await vi.advanceTimersByTimeAsync(10); expect(b.notes()[0]!.until).toBe(1_300); b.s.height = 1_200; await vi.advanceTimersByTimeAsync(20_000); expect(b.notes()[0]!.until).toBe(1_500); } finally { vi.useRealTimers(); }
 });
 it("the rent of a price feed: a page closed while it is paid does not pay it again until that payment can no longer land", async () => {
-  const b = browser({ lamports: 9_000_000 }); void b.press(never); await vi.waitFor(() => expect(rentUntil(b.store, b.feedKey)).toBe(1_300)); expect(b.s.opened).toBe(1);
+  const b = browser({ lamports: 9_000_000 }); void b.press(never, true); await vi.waitFor(() => expect(rentUntil(b.store, b.feedKey)).toBe(1_300)); expect(b.s.opened).toBe(1);
   b.s.height = 1_200; expect(await b.press(declined)).toMatch(/rent has not arrived yet/); expect(b.s.opened).toBe(1);
   b.s.height = 1_301; expect(await b.press(declined)).toMatch(/reject/i); expect(b.s.opened).toBe(2); expect(rentUntil(b.store, b.feedKey)).toBeNull(); // declined: nothing is on its way
-  void b.press(never); await vi.waitFor(() => expect(rentUntil(b.store, b.feedKey)).toBe(1_601)); b.s.funded = true; void b.press(never); await vi.waitFor(() => expect(rentUntil(b.store, b.feedKey)).toBeNull()); // it arrived
+  void b.press(never, true); await vi.waitFor(() => expect(rentUntil(b.store, b.feedKey)).toBe(1_601)); b.s.funded = true; void b.press(never, true); await vi.waitFor(() => expect(rentUntil(b.store, b.feedKey)).toBeNull()); // it arrived
 });

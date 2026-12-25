@@ -24,6 +24,7 @@ import type { EngineAccount, EngineAdapter, EngineInfo, EngineMarket } from "@/l
 import { errorCodeOf } from "@/lib/engine/send";
 import { rateLimitRetryFetch } from "@/lib/engine/rpc";
 import { usePress } from "./usePress";
+import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
 import { outcomeOf, type Settle } from "./useTypedAmount";
 
 export function useLeanConnection(): Connection {
@@ -137,17 +138,14 @@ const DONE: Record<string, string> = { deposit: "Deposited", withdraw: "Withdraw
 
 export function useLeanActions(adapter: EngineAdapter | null, connection: Connection, refresh: () => Promise<void>, seedAccount?: (a: EngineAccount) => void): LeanActions {
   const wallet = useWalletCompat();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const inflight = useRef(false);
+  const me = wallet.publicKey?.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [status, setStatus] = useOfWallet<string | null>(me, null), [error, setError] = useOfWallet<string | null>(me, null), inflight = useOnePress(me);
   // every press is bound to the wallet and the page on screen at the click (lib/engine/press.ts)
   const press = usePress(wallet.publicKey?.toBase58() ?? null);
   const run = useCallback(async (name: string, fn: (d: FlowDeps) => Promise<unknown>, settle?: Settle, shown?: bigint): Promise<void> => {
     const p = press(shown, shown !== undefined);
-    if (inflight.current) { settle?.("failed"); return; }
+    if (inflight.out()) { settle?.("failed"); return; }
     if (!adapter || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); settle?.("failed"); return; }
-    inflight.current = true; setBusy(name); setError(null); setStatus(null); // the last action's words never show under the next one
+    inflight.take(); setBusy(name); setError(null); setStatus(null); // the last action's words never show under the next one
     try {
       const d = p.deps(wallet, wallet.publicKey);
       const out = await fn({ adapter, connection, wallet: d.wallet, press: p, onStatus: setStatus });
@@ -161,8 +159,8 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
       setError(friendlyRpcError(e));
       if (code !== null) setStatus(`${name}: refused (${adapter.describeError(code)})`);
       settle?.(outcomeOf(e));
-    } finally { inflight.current = false; setBusy(null); await refresh().catch(() => {}); }
-  }, [adapter, connection, wallet, refresh, seedAccount, press]);
+    } finally { inflight.free(); setBusy(null); await refresh().catch(() => {}); }
+  }, [adapter, connection, wallet, refresh, seedAccount, press, inflight, setBusy, setStatus, setError]);
 
   return {
     busy, status, error,

@@ -7,7 +7,7 @@ import { foreignMarketLabel } from "../../lean";
 import { tokenPrice, type PriceCheck, type TokenPrice } from "./user-price";
 import { cycleConnection } from "./batch";
 import { launcherRecordRows, mayBeUserMarket, userMarketsOf } from "../launcher/reads";
-import { poolCostsNoMore } from "../launcher/token-costs";
+import { marketCostsMore } from "../launcher/token-costs";
 import { feedsFor, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
 import { tickerOf } from "../../per-token";
 import { MIN_SPREAD_BPS } from "@/lib/feeds/rules";
@@ -233,7 +233,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     const pos = seat !== undefined ? (inSeat ? { side: inSeat.side, notional: inSeat.notional } : null) : positionOf(sym, acct?.positions ?? [], lim?.taker, f.market.markPrice);
     const posUnread = seat === undefined && !sym && !!rcAddr && !lim && !!acct;
     // any other record that is not activated is a stranger's market (or one whose feed is not listed), even with a risk controller on it: see visibleItems
-    const r = records.get(k), u = users.get(k), user = u?.feed, unlisted = !!r && !r.verified && !sym && (!user || (!!rcParsed.get(k) && !poolCostsNoMore(rcParsed.get(k)!.cfg)));
+    const r = records.get(k), u = users.get(k), user = u?.feed;
     // never a bare well-known name for a user token: flagged ones, and one that reads like another market's asset, carry the mint
     const name = user ? userLabel(tickerOf(user.displaySymbol, user.unitExp), user.mint, user.flags) : null;
     const asset = sym ? sym.replace(/-?PERP$/i, "") || sym : name ?? assetOf(k);
@@ -242,6 +242,8 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     let margins: MarketMargins | undefined;
     let coreState: Market | undefined;
     try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm, markPrice: m.markPrice, maxMoveBps: m.maxMoveBps }; coreState = m; } catch { margins = undefined; coreState = undefined; }
+    // nor is one that costs more than any market made here, whoever gives its price; what could not be read is not said to be dear
+    const dear = !sym && !!coreState && marketCostsMore(coreState, rcParsed.get(k)?.cfg ?? null), unlisted = (!!r && !r.verified && !sym && !user) || dear;
     const halted = relayCfgHalted(relayBy.get(k)?.cfg ?? null, address);
     const priced = u && coreState ? tokenPrice({ markPrice: coreState.markPrice, maxMoveBps: coreState.maxMoveBps, lastOracleSlot: coreState.lastOracleSlot, oi: coreState.oiLong > coreState.oiShort ? coreState.oiLong : coreState.oiShort, spreadBps: lim?.cfg.spreadBps ?? BigInt(MIN_SPREAD_BPS), halted, signed: seat !== undefined }, await ctx.conn.getAccountInfo(new PublicKey(u.feed.feed), "confirmed"), u.program, f.nowSlot) : undefined;
     if (lim) lim = withCap(lim, priced);

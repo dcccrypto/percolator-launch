@@ -86,7 +86,9 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
    */
   const makeRoom = (pool: PoolSource, client: HubClient, who: string, asked: readonly string[]): void => {
     const by = new Map<string, Set<string>>(), holders = new Map<string, Set<string>>();
-    for (const [c, w] of whoOf) for (const m of mintsOf(c === client ? asked : c.keys)) { by.set(w, (by.get(w) ?? new Set()).add(m)); holders.set(m, (holders.get(m) ?? new Set()).add(w)); }
+    for (const [c, w] of whoOf) for (const m of mintsOf(c === client ? asked : [...c.keys].filter((k) => pool.knows(k)))) { by.set(w, (by.get(w) ?? new Set()).add(m)); holders.set(m, (holders.get(m) ?? new Set()).add(w)); }
+    // a place that nobody watches any more is the first to go: whoever took it has left
+    const left = pool.places().find((m) => !holders.has(m)); if (left && pool.release(left)) return;
     const mine = by.get(who)?.size ?? 0;
     for (const [w, mints] of [...by].sort((a, b) => b[1].size - a[1].size)) {
       if (w === who || mints.size < mine + 2) continue;

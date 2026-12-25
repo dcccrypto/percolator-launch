@@ -54,5 +54,9 @@ export const TOKEN_LAUNCH_SOL = LAUNCH_SOL_LAMPORTS;
 /** the rent of a token's price feed is on its way (or waits for the wallet): until this block it is not paid a second time */
 const rentKey = (feed: PublicKey) => `percolator:feed-rent:v1:${feed.toBase58()}`;
 export const rentUntil = (store: PendingStore, feed: PublicKey): number | null => { const v = Number(store.get(rentKey(feed)) ?? NaN); return Number.isFinite(v) ? v : null; };
+/** A wallet window is open for the rent, as of this moment (ms): the page that opened it says so again and again, so when it is reloaded or closed the word gets old by itself. Nothing is signed yet */
+const ASKING = "asking:";
+export const askingRent = (store: PendingStore, feed: PublicKey): number | null => { const v = store.get(rentKey(feed)); return v?.startsWith(ASKING) ? Number(v.slice(ASKING.length)) || 0 : null; };
+export const keepAsking = (store: PendingStore, feed: PublicKey, now: number): void => store.set(rentKey(feed), `${ASKING}${now}`);
 export const keepRent = (store: PendingStore, feed: PublicKey, until: number): void => store.set(rentKey(feed), String(until));
 export const dropRent = (store: PendingStore, feed: PublicKey): void => store.remove(rentKey(feed));

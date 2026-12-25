@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { outcomeOf, useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { usePress } from "@/hooks/lean/usePress";
+import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
 import { BoxNote } from "@/components/lean/BoxNote";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { LEAN_MARK_POLL_MS, LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
@@ -23,14 +24,14 @@ export const useBuffers = (ctx: AddonsContext | null, wallet: PublicKey | null) 
 
 export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: PublicKey; disabled?: boolean; /** outside My markets: the wallet need not be the market's creator */ title?: string }> = ({ ctx, wallet, market, disabled, title }) => {
   const w = useWalletCompat(), r = useBuffers(ctx, wallet), id = market.toBase58(), mine = (r.data?.rows ?? []).filter((s) => s.pool.market.equals(market));
-  const [busy, setBusy] = useState<string | null>(null), [said, setSaid] = useState<{ bad: boolean; text: string } | null>(null), pressed = useRef(false);
+  const me = wallet.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ bad: boolean; text: string } | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null, id);
   if (!mine.length && !said) return r.error && !r.data ? <p data-testid={`buffer-error-${id}`} className="mt-3 text-[12px] text-[var(--warning)]">Your loss buffer could not be read. It retries on its own.</p> : null;
   const press = async (name: string, s: StakeView, plan: () => Promise<EnginePlan>, done: string) => {
-    if (pressed.current) return; pressed.current = true; setBusy(`${name}${s.address.toBase58()}`); setSaid(null);
+    if (!pressed.take()) return; setBusy(`${name}${s.address.toBase58()}`); setSaid(null);
     try { await runPlan({ ctx, ...bind().deps(w, wallet) }, "Waiting for your wallet…", plan); setSaid({ bad: false, text: done }); }
     catch (e) { setSaid({ bad: true, text: friendlyRpcError(e) }); }
-    finally { pressed.current = false; setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); setTimeout(() => { invalidateReads(); void r.mutate(); }, 1_500); } // the app's RPC repeats an answer for a second
+    finally { pressed.free(); setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); setTimeout(() => { invalidateReads(); void r.mutate(); }, 1_500); } // the app's RPC repeats an answer for a second
   };
   return (
     <div data-testid={`buffer-${id}`} className="mt-3 rounded-sm border border-[var(--border)] p-3">
@@ -80,16 +81,16 @@ export const BufferStakes: FC<{ ctx: AddonsContext | null; wallet: PublicKey | n
 
 /** Trade page: what stands behind this market, and adding to it. Read only once it is opened. */
 export const BufferAdd: FC<{ ctx: AddonsContext; wallet: PublicKey | null; market: PublicKey; balance: bigint | null | undefined }> = ({ ctx, wallet, market, balance }) => {
-  const w = useWalletCompat(), [open, setOpen] = useState(false), [busy, setBusy] = useState(false), amountBox = useTypedAmount("loss-buffer", market.toBase58()), text = amountBox.text ?? "", [said, setSaid] = useState<{ bad: boolean; text: string } | null>(null), pressed = useRef(false);
+  const w = useWalletCompat(), me = wallet?.toBase58(), [open, setOpen] = useState(false), [busy, setBusy] = useOfWallet(me, false), amountBox = useTypedAmount("loss-buffer", market.toBase58()), text = amountBox.text ?? "", [said, setSaid] = useOfWallet<{ bad: boolean; text: string } | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null, market.toBase58());
   const p = useSWR(open ? ["loss-buffer", market.toBase58()] : null, () => readBuffer(ctx, market), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
   const r = useBuffers(open ? ctx : null, wallet), mine = (r.data?.rows ?? []).filter((s) => s.pool.market.equals(market)), leaving = mine.some((s) => s.request), into = mine[0];
   const amount = parseUnits(text, 6), problem = p.data ? addProblem(p.data, amount, balance) : null;
   const add = async () => {
-    if (pressed.current || !wallet || amount === null) return; pressed.current = true; setBusy(true); setSaid(null); const settle = amountBox.sending();
+    if (!wallet || amount === null || !pressed.take()) return; setBusy(true); setSaid(null); const settle = amountBox.sending();
     try { await runPlan({ ctx, ...bind().deps(w, wallet) }, "Waiting for your wallet…", () => planBufferAdd(ctx, { market, owner: wallet, amount, receipt: into?.address })); settle("landed"); setSaid({ bad: false, text: `${usd(amount)} added.` }); }
     catch (e) { settle(outcomeOf(e)); setSaid({ bad: true, text: friendlyRpcError(e) }); }
-    finally { pressed.current = false; setBusy(false); invalidateReads(); await Promise.all([p.mutate(), r.mutate()]).catch(() => {}); setTimeout(() => { invalidateReads(); void p.mutate(); void r.mutate(); }, 1_500); }
+    finally { pressed.free(); setBusy(false); invalidateReads(); await Promise.all([p.mutate(), r.mutate()]).catch(() => {}); setTimeout(() => { invalidateReads(); void p.mutate(); void r.mutate(); }, 1_500); }
   };
   return (
     <details data-testid="buffer-add" onToggle={(e) => setOpen(e.currentTarget.open)} className="mt-4 border-t border-[var(--border)]/40 pt-3 text-[12px] text-[var(--text-secondary)]">

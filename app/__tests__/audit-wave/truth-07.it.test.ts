@@ -106,8 +106,9 @@ describe.skipIf(!SDK)("aw-app-truth-1225-07: readSeats omits core/slot and noteF
     });
 
     // Immediately after fill (0 real price movement), priceMove MUST be 0 (current code reports +$3.00!)
-    // the price at the fill is not known, so the two are not told apart: no figure rather than a made-up one
-    expect(parts.entryCost).toBeNull();
+    // the price of the old read is not the one at the fill; the first read after the fill has that one
+    expect(parts.priceMove).toBe(0n);
+    expect(parts.entryCost).toBe(ev.px - 103n * U);
     expect(parts.net).toBe(103n * U - ev.px);
   }, 60_000);
 
