@@ -38,7 +38,7 @@ const BY_WORD: Record<string, string> = {
   price: "There is no live price right now. Try again in a moment.",
   twice: "Two orders went out at once, from another tab or device. Look at your position and try again.",
   flat: "You have no position that this order would close. Nothing happened.",
-  stop: "This market has lost much of its money lately, so it takes no new positions until its creator opens it again. You can close what you have. Nothing happened.",
+  stop: "This market has lost much of its money lately, so it takes no new positions until it has won some back or its creator opens it again. You can close what you have. Nothing happened.",
   spoil: "Several of your orders failed on their own terms. You can open new positions again tomorrow, and close what you have now.",
 };
 /** the servers take no more orders of this seat for an hour, a close neither (IFACE "spoil"); the wallet's way on the chain is open */

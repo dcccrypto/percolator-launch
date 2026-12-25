@@ -28,8 +28,8 @@ export const PoolStop: FC<{ pool: PublicKey; /** the market's address, for the t
     <div data-testid={`pool-stop-${id}`} data-stopped={s?.stopped ? "yes" : "no"} className="mt-3 rounded-sm border border-[var(--warning)] p-3">
       {s && (s.stopped || s.lostPct >= STOP_NEAR_PCT) ? <>
         <p className="text-[13px] font-medium">{s.stopped ? "No new positions: your liquidity has lost " : "Your liquidity has lost "}<span data-testid={`pool-stop-lost-${id}`} className="tabular-nums">{lost}</span></p>
-        <p className="mt-1 text-[12px] text-[var(--text-secondary)]">Measured from its best value of the last 7 days; money you or others paid in or took out does not count. {s.stopped
-          ? "Traders can still close. It opens by itself if the liquidity wins most of it back. If the token's price was pushed up or down to take your money, it can happen again: you can lose about as much again before it stops the next time."
+        <p className="mt-1 text-[12px] text-[var(--text-secondary)]">Measured from its best value of the last 7 days, without what was paid in or taken out. {s.stopped
+          ? "Traders can still close. It opens by itself once the liquidity has won enough back. If the token's price was pushed up or down to take your money, it can happen again: you can lose about as much again before it stops the next time."
           : "The market now takes smaller positions, and at 10 % it takes no new ones."}</p>
         <Button size="sm" variant="secondary" className="mt-2" data-testid={`pool-stop-go-${id}`} disabled={busy} loading={busy} onClick={() => void press()}>{s.stopped ? `Open again after losing ${lost}` : "Count the loss anew"}</Button>
       </> : null}

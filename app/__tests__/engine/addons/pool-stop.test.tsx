@@ -52,5 +52,5 @@ describe("a pool that has lost too much", () => {
     w.signMessage = undefined; ready(s, [lost(12.1), lost(12.1), lost(12.1)]); await act(async () => { fireEvent.click(go()); }); expect(screen.getByTestId(`pool-stop-said-${P}`).textContent).toContain("cannot sign a text"); expect(goons(s).flat()).toEqual([]);
   });
   it("half of the way there it says that the size goes down", () => { const s = show(); ready(s, [lost(6, false), lost(6, false), lost(6, false)]); expect(screen.getByTestId(`pool-stop-${P}`).textContent).toContain("smaller positions"); });
-  it("a trader is told why nothing opens, and that closing works", () => { expect(noText("stop")).toMatch(/no new positions until its creator opens it again\. You can close/); });
+  it("a trader is told why nothing opens, and that closing works", () => { expect(noText("stop")).toMatch(/no new positions until it has won some back or its creator opens it again\. You can close/); });
 });
