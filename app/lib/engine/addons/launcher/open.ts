@@ -55,6 +55,8 @@ export async function signTogether(d: OpenDeps, plans: EnginePlan[]): Promise<Si
   return {
     plans,
     send: async (i) => {
+      d.press?.check();
+      if (d.stopped?.()) throw new Error("Stopped. Nothing more was sent.");
       invalidateReads();
       try { return await broadcastSignedTx(conn, signed[i], { skipPreflight: signed[i].instructions.some((x) => x.programId.toBase58() === LIGHTHOUSE_PROGRAM_ID) }); }
       finally { invalidateReads(); }

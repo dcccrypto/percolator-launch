@@ -8,6 +8,7 @@ import type { WalletLike } from "@/lib/tx";
 import { STOPPED, untilStopped } from "../stopped";
 import type { PublicKey } from "@solana/web3.js";
 import type { LeanAdapter } from "../lean";
+import type { Press } from "../press";
 import type { EnginePlan } from "../types";
 import { sendWithRetry, sendPlan, errorCodeOf, EngineRefusal } from "../send";
 import { addonErrorName, failingProgramOf, nameCompanionInLine } from "./errors";
@@ -25,6 +26,8 @@ export interface AddonFlowDeps {
   sleep?: (ms: number) => Promise<void>;
   /** the user left the page, switched wallets or pressed stop: a wait must not end in a wallet prompt */
   stopped?: () => boolean;
+  /** the press this flow was started by (lib/engine/press.ts); its wallet is `wallet` */
+  press?: Press;
 }
 
 const READ_AGAIN_MS = [1_000, 2_000, 4_000, 5_000];
@@ -65,7 +68,8 @@ export { STOPPED };
 export function runPlan(d: AddonFlowDeps, label: string, plan: () => Promise<EnginePlan>, attempts?: number) {
   d.onStatus?.(label);
   return sendWithRetry({
-    adapter: adapterFor(d.ctx) as never, connection: d.ctx.conn, wallet: untilStopped(d.wallet, d.stopped), plan, sender: d.sender, sleep: d.sleep, attempts,
+    // a press's wallet checks itself, and says what changed
+    adapter: adapterFor(d.ctx) as never, connection: d.ctx.conn, wallet: d.press ? d.wallet : untilStopped(d.wallet, d.stopped), plan, sender: d.sender, sleep: d.sleep, attempts,
   });
 }
 export const mergePlans = (label: string, ...ps: EnginePlan[]): EnginePlan => ({

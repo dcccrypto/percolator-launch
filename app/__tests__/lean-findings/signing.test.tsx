@@ -288,6 +288,50 @@ describe("what is signed differs from what was shown", () => {
     expect(wState.signTransaction).not.toHaveBeenCalled();
   });
 
+  it("Close 50 % pressed on a page that still shows the whole position, after another tab halved it: the FIRST order is not sent", async () => {
+    const ctx = makeCtx(), cfg = Keypair.generate().publicKey; // a market this page has not read before
+    const shown = { ...makeSeatView(cfg, walletA, 5n, 100n * U), at: Date.now() - 60_000 }; // read a while ago: nothing is sent from memory
+    const halved = makeSeatView(cfg, walletA, 6n, 50n * U);
+    seatMocks.readSeatView.mockResolvedValueOnce(shown).mockResolvedValue(halved);
+    seatMocks.seatOrder.mockResolvedValue({ kind: "filled", fill: { sig: "second", slot: 1005n, px: 100n * U, qty: 25n * U, exit: true } });
+
+    const item = { riskCfg: cfg, bySeat: true as const, seat: shown, asset: "TOKC" };
+    const { result } = renderHook(() => useSeat(ctx, item, async () => {}));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(result.current.view?.account.positions[0]?.size).toBe(100n * U);
+
+    await act(async () => { await result.current.close(100n * U, 50); });
+
+    expect(seatMocks.seatOrder).not.toHaveBeenCalled();
+    expect(result.current.status?.text).toMatch(/it is smaller now/);
+  });
+
+  it("the wallet is switched while it is open: what it signed is not sent on", async () => {
+    const sent = vi.fn();
+    let approve = () => {};
+    wState.signTransaction.mockImplementationOnce((tx: unknown) => new Promise((r) => { approve = () => r(tx); }));
+    seatMocks.sendTx.mockImplementation(async ({ wallet }: { wallet: { signTransaction: (tx: Transaction) => Promise<Transaction> } }) => {
+      await wallet.signTransaction(new Transaction());
+      sent();
+      return "sig";
+    });
+    const adapter = {
+      findAccount: async () => ({ address: Keypair.generate().publicKey, owner: walletA, capital: 0n, positions: [] }),
+      quoteTokenAccount: async () => Keypair.generate().publicKey,
+      planDeposit: async () => ({ label: "deposit", instructions: [], signers: [] }),
+      isTransientError: () => false, explainError: (e: unknown) => String(e), describeError: () => "",
+    } as never;
+    const { result, rerender } = renderHook(() => useLeanActions(adapter, {} as never, async () => {}));
+    let pending!: Promise<void>;
+    await act(async () => { pending = result.current.deposit(50n * U); await new Promise((r) => setTimeout(r, 10)); });
+    wState.pk = walletB;
+    rerender(); // while the wallet is still open
+    await act(async () => { approve(); await pending; });
+
+    expect(wState.signTransaction).toHaveBeenCalledTimes(1);
+    expect(sent).not.toHaveBeenCalled();
+  });
+
   it("withdrawPress must NOT prompt Wallet A when caller's stopped() flips true during simulation", async () => {
     // Build minimal real accounts for readLiquidity + planLpWithdraw + simulatePlan using the SDK's real layout
     const { companions } = await import("@percolator/lean");

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 import { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { usePress } from "@/hooks/lean/usePress";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { invalidateReads } from "@/lib/engine/poll";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -51,10 +52,10 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
   const { offer, askAgain } = useOffer(token);
   const [run, setRun] = useState<{ who: string; busy: boolean; stage: TokenStage | null; feed: FeedRead | null; status: string | null; error: string | null; paused: boolean; opened: string | null } | null>(null);
   const [unfinished, setUnfinished] = useState<{ who: string; list: Unfinished[] } | null>(null);
-  const inflight = useRef(false), stop = useRef(false), here = useRef(me);
+  const inflight = useRef(false), here = useRef(me);
   here.current = me;
-  // leaving the page, or another wallet: a launch that is still waiting for its price stops; no wallet prompt opens on a page nobody looks at
-  useEffect(() => { stop.current = false; return () => { stop.current = true; }; }, [me]);
+  // leaving the page, or another wallet: a launch that is still waiting for its price stops; no wallet prompt opens and nothing signed earlier is sent (lib/engine/press.ts)
+  const press = usePress(me);
 
   const look = useCallback(async () => {
     if (!ctx?.dep.launcher || !ctx.dep.pushFeed || !me) return;
@@ -66,12 +67,13 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
   const { mutate } = useSWRConfig();
   const launch = useCallback(async (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string }) => {
     if (inflight.current || !ctx || !me || !wallet.publicKey) return;
-    inflight.current = true; stop.current = false;
+    inflight.current = true;
+    const bound = press();
     const put = (p: Partial<NonNullable<typeof run>>) => setRun((r) => ({ who: me, busy: true, stage: null, feed: null, status: null, error: null, paused: false, opened: null, ...(r?.who === me ? r : {}), ...p }));
     put({ busy: true, stage: "check", feed: null, status: null, error: null, paused: false, opened: null });
     try {
       const r = await launchTokenFlow({
-        ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, store, stopped: () => stop.current || here.current !== me, feed: (mint, quote) => requestFeed(mint, fetch, quote),
+        ctx, ...bound.deps(wallet, wallet.publicKey), store, feed: (mint, quote) => requestFeed(mint, fetch, quote),
         onStatus: (status) => put({ status }), onStage: (stage) => put({ stage, status: null }), onFeed: (feed) => put({ feed }),
       }, { mint: of.mint, symbol: of.symbol, choices, ...(of.resume ? { resume: new PublicKey(of.resume) } : {}) });
       noteLaunched({ market: new PublicKey(r.market), record: new PublicKey(r.record), creator: new PublicKey(me), label: of.symbol, asset: null, price: 0n, margins: TOKEN_TERMS });
@@ -82,7 +84,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
       inflight.current = false; invalidateReads();
       void look(); void mutate((k) => Array.isArray(k) && k[0] === "market-limits");
     }
-  }, [ctx, me, wallet, store, look, mutate, onOpened]);
+  }, [ctx, me, wallet, store, look, mutate, onOpened, press]);
 
   const mine = run?.who === me ? run : null;
   return {

@@ -326,7 +326,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
                     ) : r.item?.riskCfg ? (
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} loading={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</Button>
                     ) : r.core && !r.core.foreign && !r.core.noMatcher ? (
-                      <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} onClick={() => void account.actions.close(r.core!.marketId)}>Close</Button>
+                      <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} onClick={() => void account.actions.close(r.core!.marketId, r.core!.side === "long" ? r.core!.size : -r.core!.size)}>Close</Button>
                     ) : <span className="text-[11px] text-[var(--text-dim)]">no close here</span>}
                     {r.item?.riskCfg && !r.item.bySeat && closeNote(r.item) && <div data-testid="lean-close-old-price" className="mt-1 text-[11px] text-[var(--warning)]">{closeNote(r.item)}</div>}
                   </td>

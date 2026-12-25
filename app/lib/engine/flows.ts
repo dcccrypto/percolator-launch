@@ -6,6 +6,7 @@
 import type { Connection, PublicKey } from "@solana/web3.js";
 import type { WalletLike } from "@/lib/tx";
 import type { EngineAccount, EngineAdapter, EnginePlan } from "./types";
+import type { Press } from "./press";
 import { sendWithRetry, sendPlan } from "./send";
 import { invalidateReads } from "./poll";
 
@@ -17,6 +18,8 @@ export interface FlowDeps {
   onStatus?: (message: string) => void;
   sender?: typeof sendPlan;
   sleep?: (ms: number) => Promise<void>;
+  /** the press this flow was started by (./press.ts); its wallet is `wallet` */
+  press?: Press;
 }
 
 const say = (d: FlowDeps, m: string) => d.onStatus?.(m);
@@ -82,6 +85,7 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
   const signatures: string[] = [];
   for (let i = 0; i < (a.maxFills ?? 16); i++) {
     const held = acct.positions.find((p) => p.marketId === a.marketId && p.rawSize > 0n);
+    if (!signatures.length) d.press?.holds(!held ? 0n : held.side === "long" ? held.size : -held.size); // what was on the screen at the press
     if (!held) break;
     // Core's NETTED trade works in EFFECTIVE (ADL-scaled) units and opens any surplus over the leg's close cap as a fresh opposite position:
     // send the close cap (closeSize), never the raw basis. A leg with cap 0 (ADL dust) cannot be reduced by a trade.

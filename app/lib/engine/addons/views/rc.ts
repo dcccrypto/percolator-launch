@@ -8,6 +8,7 @@ import { PublicKey, type Connection, type TransactionInstruction } from "@solana
 import { LeanClient, parseMarket, parsePortfolio, companions, readMarketCreator, readRiskCfg, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
+import { PressChanged, positionChanged, sameSize } from "../../press";
 import type { EnginePlan } from "../../types";
 import { scanAccounts } from "../../scan";
 import type { FundingMarket } from "./funding";
@@ -446,6 +447,7 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   relayP?.catch(() => {}); // a reduction never awaits it: no unhandled rejection
   const { input } = await (io.read ?? readLimitsInput)(ahead.ctx, a.cfgAddress, acct.address);
   const held = input.taker?.signed ?? 0n, reducing = held !== 0n && (a.buys ? held < 0n : held > 0n);
+  d.press?.holds(held); // the order is for the position that was on the screen
   // the fresh read here decides what the order is: an order that opens ANY part (flat, same side, or a flip) always carries a price limit (the one shown, or one derived
   // from this read); an order that only reduces or closes carries the one that was shown, or none. No limit to be had for an opening order: nothing is sent.
   if (percent !== undefined) order.qty = partOf(held, percent);
@@ -468,7 +470,12 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   // the FIRST plan builds from the press's batch (read a moment ago, same snapshot the order was decided on); any re-plan (a refused price, a stale leg) reads afresh
   // (an opening order with no known relay cfg runs a relay SCAN between the batch and the plan: then the batch is older than one round trip, so even the first plan reads fresh; council r2 F3)
   let planned = opens && !a.reduceOnly && relayCfg === undefined ? 1 : 0;
-  const send = () => runPlan(d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...order, limitPx, reduceOnly }));
+  // a second send (a refused price, a stale leg) goes only for the very position the first was made for
+  let tried = 0;
+  const send = () => runPlan(d, a.buys ? "Buying…" : "Selling…", async () => {
+    if (tried++ > 0) { const again = (await (io.read ?? readLimitsInput)(d.ctx, a.cfgAddress, acct.address)).input.taker?.signed ?? 0n; if (!sameSize(held, again)) throw new PressChanged(positionChanged(held, again)); }
+    return (io.plan ?? planRcTrade)(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...order, limitPx, reduceOnly });
+  });
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     const relay = await discoverRelayCfg(d.ctx, input.cfg.market);
@@ -514,8 +521,10 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
   try {
     try {
       const before = await legQty(ahead.ctx.conn);
+      if (d.press?.held !== undefined) d.press.holds((await readLimitsInput(ahead.ctx, a.cfgAddress, acct.address)).input.taker?.signed ?? 0n);
       // the FIRST plan builds from the press's batch; a re-plan (refused price) reads afresh
       const r = await retryReduceOnStale(true, () => runPlan(d, "Closing…", async () => {
+        if (planned > 0 && (await legQty()) !== before) throw new PressChanged("Your position changed after you pressed. Check it and press again.");
         const ctx = planned++ === 0 ? ahead.ctx : d.ctx, p = await plan(ctx);
         await sayOldPrice(ctx, cfg.market, a); // only now: what cannot go at all says that instead
         return p;
