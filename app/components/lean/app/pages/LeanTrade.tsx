@@ -171,7 +171,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
           Close {it.position.side} ({usd(it.position.notional)})
         </Button>
       )}
-      {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} error={m.actionError} testid="lean-trade-status" /><EndMarketAsk m={m} /></div>}
+      {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} error={m.actionError} testid="lean-trade-status" /><EndMarketAsk m={m} on={it.riskCfg} /></div>}
     </section>
   );
 };

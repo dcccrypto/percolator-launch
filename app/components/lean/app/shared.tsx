@@ -258,7 +258,7 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
         </div>
         </>
       )}
-      <div className="px-4 pb-3"><ActionStatus status={markets.status} error={markets.actionError} testid="lean-trade-status" /><EndMarketAsk m={markets} /></div>
+      <div className="px-4 pb-3"><ActionStatus status={markets.status} error={markets.actionError} testid="lean-trade-status" /><EndMarketAsk m={markets} nameOf={(k) => shown?.find((r) => r.item?.riskCfg?.equals(k))?.name} /></div>
     </Panel>
   );
 };
