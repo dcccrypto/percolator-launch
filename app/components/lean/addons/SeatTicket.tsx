@@ -12,6 +12,7 @@ import { equityForOpening, opensPosition, tradeGate } from "@/lib/engine/addons/
 import { maxOrderQty } from "@/lib/engine/addons/views/limits";
 import { capLine, openBlockLine, priceAgeText } from "@/lib/engine/addons/views/user-price";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
+import { slotsAge } from "@/lib/engine/addons/views/market-stale";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { sinceRead, type Live } from "@/hooks/lean/addons/useLivePrice";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
@@ -23,7 +24,7 @@ import { closeLine } from "@/lib/engine/addons/seat/read";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { PART, expectedFill, offText, partTooSmall, pct, priceNow, pricedInput } from "@/lib/engine/addons/seat/cost";
 import { askOver, loses } from "@/lib/engine/addons/seat/plans";
-import { APART, ASKED, FORCED, NO_CAP, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
+import { APART, ASKED, FORCED, MARK_OLD_SLOTS, markOld, NO_CAP, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { leverRange, marketLeverage, opening, qtyForLever, roomLeft, whyNoMore, type Lever, type LeverRange } from "@/lib/engine/addons/seat/leverage";
 import { afterOrder } from "@/lib/engine/after-order";
 import { seatBook } from "@/lib/engine/addons/seat/entry";
@@ -89,7 +90,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const tooBig = over && max !== null && max > 0n ? `The most you can open now is about ${inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`}.` : null;
   const ended = marketGroup(it) === "ended" ? "This market has ended: you cannot open here." : null;
   // both are answers the program or the servers would give anyway: said before the press, for openings only
-  const waits = !opens ? null : d.lane.capUsd === 0n ? NO_CAP : it.limits && tooFarApart(d.lane.prices, it.markPrice, it.limits.spreadBps) ? APART : null;
+  const waits = !opens ? null : d.lane.capUsd === 0n ? NO_CAP : it.limits && tooFarApart(d.lane.prices, it.markPrice, it.limits.spreadBps) ? (it.funding.kind === "relay" && it.funding.dtSlots > MARK_OLD_SLOTS ? markOld(slotsAge(it.funding.dtSlots)) : APART) : null;
   // with a position the line beside Close says it
   const away = d.lane.away, down = away && held === 0n ? awayText(d.lane.unknown, false) : null;
   const nothing = added > 0n && opens && !!lever && range?.most === 0n ? whyNoMore(lever, 0n) : null;

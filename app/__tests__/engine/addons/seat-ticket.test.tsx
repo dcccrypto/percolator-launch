@@ -95,6 +95,10 @@ describe("said before the press, for openings only", () => {
   const lane = (o: object) => ({ alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U, ...o });
   it("the servers' price too far from the chain's, no limit yet, too small, too large", () => {
     expect(stops(desk())).toBeNull(); const off = (P * 10_145n) / 10_000n; expect(stops(desk({ lane: lane({ prices: [off, off, off] }) }))).toBe(APART); expect(stops(desk({ lane: lane({ capUsd: 0n }) }))).toBe(NO_CAP);
+    // the same distance, because nobody updated the market for a while: the token's pool is not to blame
+    const aged = (dtSlots: bigint) => item({ funding: { kind: "relay", dtSlots } }), far = desk({ lane: lane({ prices: [off, off, off] }) });
+    expect(stops(far, aged(900n))).toBe("This market's own price was last updated 6 min ago and is too far from the token's price now. Openings wait for the next update. You can still close.");
+    expect(stops(far, aged(700n))).toBe(APART); expect(stops(desk(), aged(900n))).toBeNull();
     expect(stops(desk({ lane: lane({ minUsd: 60n * U }) }))).toMatch(/smallest order/); expect(stops(desk({ view: { ...seat(), account: { ...seat().account, equity: 10n * U, capital: 10n * U } } }))).toMatch(/most you can open/);
   });
   it("nothing can be filled: the ticket says why, also to somebody without a position", () => {

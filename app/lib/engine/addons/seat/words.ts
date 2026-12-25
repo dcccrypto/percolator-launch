@@ -60,6 +60,10 @@ export const heldText = (text: string): string => `${/^.*?\.(?= |$)/.exec(text)?
 
 export const CONSENT = "Allow this browser to trade for you? It can open and close positions in this market. It can never withdraw.";
 export const APART = "The token's last trade and its pool are too far apart right now. Openings wait until they meet again. You can still close.";
+/** the same bound, but the price on chain is only old: the token moved while nobody updated the market. `age`: in words */
+export const markOld = (age: string): string => `This market's own price was last updated ${age} ago and is too far from the token's price now. Openings wait for the next update. You can still close.`;
+/** from this age on (slots, about 5 minutes) the price on chain counts as old, on the chart too */
+export const MARK_OLD_SLOTS = 750n;
 export const NO_CAP = "The limit of this market is still being measured from the token's pools. Openings start in a moment. You can still close.";
 export const SERVERS_AWAY = "Fast trading is down. You can close with your wallet.";
 /** nothing can be filled now: why, and what is left to do */

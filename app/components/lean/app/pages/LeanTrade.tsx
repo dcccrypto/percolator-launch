@@ -297,7 +297,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                   ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
                   : <>
                     {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market.</Notice>}
-                    {/* an order for the price servers brings its own price, and this line would go in the middle of the press */}
+                    {/* where orders go to the price servers the ticket says when an old price stops an opening: this line goes when the keeper moves the price, often in the middle of a press */}
                     {it.funding.kind === "relay" && it.funding.dtSlots > 750n && !(it.bySeat && !seat.lane.away) && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
                   </>}
                 {openBlockLine(noted(it)) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}

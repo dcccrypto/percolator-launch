@@ -62,6 +62,10 @@ import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 afterEach(() => { cleanup(); state.wallet = null; state.servers = false; });
 
 describe("isMarketStale", () => {
+  it("a market whose orders go to the price servers is paused at the same age: an order does not move the price on chain, and the program refuses it (106, seen on the local chain)", () => {
+    expect(isMarketStale({ ...mk(1, STALE), bySeat: true })).toBe(true);
+    expect(withStaleMarkets([{ ...mk(1, STALE), bySeat: true }])![0].halted).toBe(true);
+  });
   it("is true only past maxStaleness on a relay-funded active market", () => {
     expect(isMarketStale(mk(1, FRESH))).toBe(false);
     expect(isMarketStale(mk(1, 1600n))).toBe(false); // exactly at the limit still trades
@@ -119,7 +123,7 @@ describe("pages", () => {
     const opts = Array.from(screen.getByTestId("lean-market-select").querySelectorAll("[data-testid=lean-market-option]")).map((o) => o.getAttribute("data-value"));
     expect(new Set(opts)).toEqual(new Set([K(1).toBase58(), K(2).toBase58()]));
   });
-  it("/trade: a price that is minutes old is said above the page, but not where each order brings its own: the line would go in the middle of a press and move the buttons", () => {
+  it("/trade: a price that is minutes old is said above the page, but not where orders go to the price servers: the ticket says when it stops an opening, and a line up here would go in the middle of a press and move the buttons", () => {
     const quiet = mk(1, FRESH), aged = { ...quiet, funding: { ...quiet.funding, dtSlots: 900n, maxStalenessSlots: 4_500n } as MarketItem["funding"] };
     const said = (x: MarketItem) => { state.items = [x]; const r = render(<LeanTrade market={K(1).toBase58()} />), n = screen.queryByTestId("lean-stale"); r.unmount(); return !!n; };
     expect(said(aged)).toBe(true);
