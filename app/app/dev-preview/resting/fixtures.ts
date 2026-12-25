@@ -24,7 +24,7 @@ export const STATES: Record<string, { orders: Shown[]; away?: boolean; notes?: R
 };
 
 export function fixtureView(state: string, say: (s: string) => void = () => {}, mark: bigint = MARK): RestingView {
-  const f = STATES[state] ?? STATES.waiting, addr = Keypair.generate().publicKey, seat = { restBase: 0n, restUsed: 0n } as never;
+  const f = STATES[state] ?? STATES.waiting, addr = Keypair.generate().publicKey, seat = { restBase: 1n << 63n, restUsed: 0n } as never;
   const desk = { address: addr, seat, slot: 1000n, mark, taken: [] as bigint[], keyEnd: 1000n + 1_500_000n };
   const ok = async (text: string): Promise<Said> => { say(text); return { tone: "good", text }; };
   return {
@@ -32,6 +32,6 @@ export function fixtureView(state: string, say: (s: string) => void = () => {}, 
     busy: null, notes: f.notes ?? {}, lines: linesOf(f.orders), mark, minUsd: 5n * E6,
     place: () => ok("Set. Held by 3 of 3 servers."), placeAttached: async () => [], cancel: () => ok("Cancelled on all 3 servers. Final."), cancelOnChain: () => ok("Cancelled on the chain. Final."),
     cancelAllWallet: () => ok("Cancelled on the chain. Final."), signToSee: () => ok("Here are your orders."),
-    preview: (w) => preview(desk, w),
+    preview: (w) => preview(desk, w, 5n * E6),
   };
 }

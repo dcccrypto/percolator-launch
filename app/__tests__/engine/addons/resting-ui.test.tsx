@@ -119,7 +119,7 @@ describe("Limit section", () => {
   it("price and size give a limit order: buy at 28.50, 100 dollars; the worst price is the limit; not reached; fires at once when it is", () => {
     const place = vi.fn(async (_: Wish) => ({ tone: "good" as const, text: "Set. Held by 3 of 3 servers." })), r = view("empty", { place }); render(<LimitSection rest={r} buys asset="NEET" />);
     expect(btn("limit-submit").disabled).toBe(true); type("limit-price", "28.5"); type("limit-size", "100"); expect(screen.getByTestId("limit-worst").textContent).toMatch(/You pay at most \$28\.50/); expect(screen.queryByTestId("limit-reached")).toBeNull(); expect(screen.getByTestId("limit-away").textContent).toBe("3.4 % below the price now");
-    expect(btn("limit-submit").textContent).toBe("Set limit buy 3.5088 NEET at $28.50"); fireEvent.click(btn("limit-submit")); expect(place).toHaveBeenCalledWith({ kind: "limit", buys: true, qty: (100n * U * U) / (28_500_000n), limit: 28_500_000n });
+    expect(btn("limit-submit").textContent).toBe("Set limit buy 3.5087 NEET at $28.50"); fireEvent.click(btn("limit-submit")); expect(place).toHaveBeenCalledWith({ kind: "limit", buys: true, qty: (100n * U * U) / (28_500_000n), limit: 28_500_000n });
     type("limit-price", "31"); expect(screen.getByTestId("limit-reached").textContent).toMatch(/fires right away/);
   });
   it("a sell limit, in units; refusals shown; servers away turns it off", async () => {

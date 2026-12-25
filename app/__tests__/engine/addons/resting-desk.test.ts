@@ -16,9 +16,9 @@ import {
 import { RestingBook, cancelOne, cancelWords, isLive, linesOf, liveNumbers, placeResting, placeText, preview, readLists, restNoText, type RestDesk, type Signer } from "@/lib/engine/addons/seat/resting-desk";
 import { noText } from "@/lib/engine/addons/seat/words";
 
-const U = 1_000_000n, usd = (n: number) => BigInt(Math.round(n * 1e6)), me = Keypair.generate(), seatKey = Keypair.generate().publicKey, cfg = Keypair.generate().publicKey, portfolio = Keypair.generate().publicKey;
+const RB = 1n << 63n, U = 1_000_000n, usd = (n: number) => BigInt(Math.round(n * 1e6)), me = Keypair.generate(), seatKey = Keypair.generate().publicKey, cfg = Keypair.generate().publicKey, portfolio = Keypair.generate().publicKey;
 const signer: Signer = { publicKey: me.publicKey, sign: async (m) => nacl.sign.detached(m, me.secretKey) };
-const ctx = (o: Partial<Ctx> = {}): Ctx => ({ seat: seatKey, restBase: 0n, restUsed: 0n, taken: [], slot: 1000n, keyEnd: 1000n + MOST_REST_SLOTS, mark: usd(30), ...o });
+const ctx = (o: Partial<Ctx> = {}): Ctx => ({ seat: seatKey, restBase: RB, restUsed: 0n, taken: [], slot: 1000n, keyEnd: 1000n + MOST_REST_SLOTS, mark: usd(30), ...o });
 const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
 
 // ---- three scripted servers
@@ -40,7 +40,7 @@ function world(scripts: Script[] = [{}, {}, {}]) {
   const made: Fake[] = [], timers: { f: () => void; ms: number }[] = [];
   const lane = new RestingLane(["ws://a", "ws://b", "ws://c"], (u) => { const f = new Fake(u, scripts[made.length % 3]); made.push(f); return f; }, (f, ms) => { timers.push({ f, ms }); });
   const shut = lane.open();
-  const desk = async (o: Partial<RestDesk> = {}): Promise<RestDesk> => { await Promise.resolve(); return { lane, pool: { cfg } as Pool, address: seatKey, seat: { restBase: 0n, restUsed: 0n } as Seat, portfolio, signer, slot: 1000n, mark: usd(30), taken: [], keyEnd: 1000n + MOST_REST_SLOTS, ...o }; };
+  const desk = async (o: Partial<RestDesk> = {}): Promise<RestDesk> => { await Promise.resolve(); return { lane, pool: { cfg } as Pool, address: seatKey, seat: { restBase: RB, restUsed: 0n } as Seat, portfolio, signer, slot: 1000n, mark: usd(30), taken: [], keyEnd: 1000n + MOST_REST_SLOTS, ...o }; };
   /** the answer timeout, for servers that stay silent */
   const timeout = () => timers.filter((t) => t.ms === ANSWER_MS).forEach((t) => t.f());
   return { lane, made, desk, timeout, shut };
@@ -68,7 +68,7 @@ describe("place: what the trader is told", () => {
     expect(await p).toMatchObject({ tone: "bad", text: expect.stringMatching(/^No price server answered\. Nothing was set/) });
   });
   it("no server is up at all: nothing is sent, nothing is set", async () => {
-    const lane = new RestingLane(["ws://a"], (u) => new Fake(u, {}), () => {}), d: RestDesk = { lane, pool: { cfg } as Pool, address: seatKey, seat: { restBase: 0n, restUsed: 0n } as Seat, portfolio, signer, slot: 1000n, mark: usd(30), taken: [], keyEnd: 5_000_000n };
+    const lane = new RestingLane(["ws://a"], (u) => new Fake(u, {}), () => {}), d: RestDesk = { lane, pool: { cfg } as Pool, address: seatKey, seat: { restBase: RB, restUsed: 0n } as Seat, portfolio, signer, slot: 1000n, mark: usd(30), taken: [], keyEnd: 5_000_000n };
     expect((await placeResting(d, stopWish)).tone).toBe("bad");
   });
   it.each([
@@ -124,7 +124,7 @@ async function rowOf(o: Order, state: Held, why?: Why, id = `${o.seat.toBase58()
   return { id, number: `${o.seq}`, order: b64(orderMessage(o)), sig: b64(await signer.sign(orderMessage(o))), key: me.publicKey.toBase58(), portfolio: portfolio.toBase58(), state, ...(why ? { why } : {}), armedBy: [], at: 1 };
 }
 describe("the three lists", () => {
-  const seat = { restBase: 0n, restUsed: 0n };
+  const seat = { restBase: RB, restUsed: 0n };
   it("one server lost the order: it is held by 2 of 3, the sentence says so, and it can still be cancelled", async () => {
     const o = restingOrder(stopWish, ctx()), r = await rowOf(o, "waiting"), w = world([{ list: [r] }, { list: [r] }, { list: [] }]), d = await w.desk(), got = await readLists(d);
     const b = new RestingBook(); b.absorb(got.lists, 0); const [s] = b.rows(seat, 1000n);
@@ -136,7 +136,7 @@ describe("the three lists", () => {
     expect(b.rows(seat, 1000n)[0]).toMatchObject({ held: 1, tone: "busy", text: "Held by 1 of 3 servers. It needs 2 to fire." });
   });
   it("ended orders show their reason, from any device", async () => {
-    const os = [restingOrder(stopWish, ctx({ taken: [] })), restingOrder({ ...stopWish, kind: "take", trigger: usd(36) }, ctx({ taken: [0n] }))], b = new RestingBook();
+    const os = [restingOrder(stopWish, ctx({ taken: [] })), restingOrder({ ...stopWish, kind: "take", trigger: usd(36) }, ctx({ taken: [RB] }))], b = new RestingBook();
     const rows = [await rowOf(os[0], "ended", "position"), await rowOf(os[1], "ended", "key")]; b.absorb({ 0: rows, 1: rows, 2: rows }, 0);
     const s = b.rows(seat, 1000n); expect(s.map((x) => x.text)).toEqual(["Ended: the position is closed.", "Ended: the device that set it can no longer trade."]); expect(s.every((x) => !x.cancellable && x.tone === "off")).toBe(true);
     expect(b.rows(seat, 1000n).filter(isLive)).toHaveLength(0);
@@ -152,12 +152,12 @@ describe("the three lists", () => {
   it("armed: 'Price reached'; the chain's bit clear for the number: done on the chain", async () => {
     const o = restingOrder(stopWish, ctx()), r = { ...(await rowOf(o, "armed")), armedBy: [0, 1] }, b = new RestingBook(); b.absorb({ 0: [r], 1: [r], 2: [r] }, 0);
     expect(b.rows(seat, 1000n)[0].text).toBe("Price reached. Making sure it holds.");
-    expect(b.rows({ restBase: 0n, restUsed: 1n << o.seq }, 1000n)[0]).toMatchObject({ final: "chain", cancellable: false });
+    expect(b.rows({ restBase: RB, restUsed: 1n << (o.seq - RB) }, 1000n)[0]).toMatchObject({ final: "chain", cancellable: false });
   });
   it("past its last slot: 'ran out of time'", async () => { const o = restingOrder(stopWish, ctx()), b = new RestingBook(); b.absorb({ 0: [await rowOf(o, "waiting")], 1: [await rowOf(o, "waiting")], 2: [] }, 0); expect(b.rows(seat, o.lastSlot + 1n)[0].text).toBe("Ended: it ran out of time."); });
   it("numbers of live orders are taken; ended ones are not", async () => {
     const a = restingOrder(stopWish, ctx()), c = restingOrder(stopWish, ctx({ taken: [a.seq] })), b = new RestingBook(); b.absorb({ 0: [await rowOf(a, "waiting"), await rowOf(c, "waiting")] }, 0);
-    expect(liveNumbers(b, seat)).toEqual([a.seq, c.seq]); expect(liveNumbers(b, { restBase: 0n, restUsed: 1n << a.seq })).toEqual([c.seq]);
+    expect(liveNumbers(b, seat)).toEqual([a.seq, c.seq]); expect(liveNumbers(b, { restBase: RB, restUsed: 1n << (a.seq - RB) })).toEqual([c.seq]);
   });
   it("chart lines: one for each waiting order, SL / TP / LIM, none for ended ones", async () => {
     const s = restingOrder(stopWish, ctx()), t = restingOrder({ ...stopWish, kind: "take", trigger: usd(36) }, ctx({ taken: [s.seq] })), l = restingOrder({ kind: "limit", buys: true, qty: U, limit: usd(28.5) }, ctx({ taken: [s.seq, t.seq] })), e = restingOrder(stopWish, ctx({ taken: [s.seq, t.seq, l.seq] }));
@@ -167,7 +167,7 @@ describe("the three lists", () => {
 });
 
 describe("servers away", () => {
-  const seat = { restBase: 0n, restUsed: 0n };
+  const seat = { restBase: RB, restUsed: 0n };
   it("away only after fewer than 2 of 3 are up for 3 s; back at once when 2 are", () => {
     const b = new RestingBook(); b.watch(3, 0); expect(b.away(10_000)).toBe(false); b.watch(1, 10_000); expect(b.away(11_000)).toBe(false); expect(b.away(13_000)).toBe(true); b.watch(2, 14_000); expect(b.away(20_000)).toBe(false);
   });
@@ -203,11 +203,11 @@ describe("resting.ts: the rules the lead wrote", () => {
     expect(bad({ ...stopWish, qty: 0n })).toBe("Say how much."); expect(bad({ kind: "limit", buys: true, qty: "all", limit: usd(28) })).toBe("A limit order needs a size."); expect(bad({ kind: "limit", buys: true, qty: U })).toBe("Say the price of the limit order.");
   });
   it("64 numbers used: says how to start again; a key that is about to end: says so", () => {
-    const all = Array.from({ length: 64 }, (_, i) => BigInt(i)); expect(bad(stopWish, ctx({ taken: all }))).toMatch(/All 64 numbers/); expect(bad(stopWish, ctx({ keyEnd: 1100n }))).toMatch(/trading key is about to end/);
+    const all = Array.from({ length: 64 }, (_, i) => RB + BigInt(i)); expect(bad(stopWish, ctx({ taken: all }))).toMatch(/All 64 numbers/); expect(bad(stopWish, ctx({ keyEnd: 1100n }))).toMatch(/trading key is about to end/);
     expect(restingOrder(stopWish, ctx({ keyEnd: 5000n })).lastSlot).toBe(5000n);
   });
   it("preview() is the same thing without throwing", () => {
-    const d = { address: seatKey, seat: { restBase: 0n, restUsed: 0n }, slot: 1000n, mark: usd(30), taken: [], keyEnd: 9_999_999n };
+    const d = { address: seatKey, seat: { restBase: RB, restUsed: 0n }, slot: 1000n, mark: usd(30), taken: [], keyEnd: 9_999_999n };
     expect(preview(d, { ...stopWish, trigger: usd(31) })).toEqual({ error: "A stop loss for a long position must be below the price now." }); expect(preview(d, stopWish).order?.trigger).toBe(usd(27));
   });
   it("the honest words are all there and plain", () => {

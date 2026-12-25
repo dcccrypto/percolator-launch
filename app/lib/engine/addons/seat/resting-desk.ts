@@ -39,8 +39,13 @@ type Basis = { address: PublicKey; seat: Pick<Seat, "restBase" | "restUsed">; sl
 const ctxOf = (d: Basis): Ctx => ({ seat: d.address, restBase: d.seat.restBase, restUsed: d.seat.restUsed, taken: d.taken, slot: d.slot, keyEnd: d.keyEnd, mark: d.mark });
 
 /** the order a wish makes, or the sentence that says why not */
-export function preview(d: Basis, w: Wish): { order: Order; error?: undefined } | { order?: undefined; error: string } {
-  try { return { order: restingOrder(w, ctxOf(d)) }; } catch (e) { if (e instanceof WishError) return { error: e.message }; throw e; }
+export function preview(d: Basis, w: Wish, minUsd?: bigint | null): { order: Order; error?: undefined } | { order?: undefined; error: string } {
+  try {
+    const order = restingOrder(w, ctxOf(d));
+    // the servers refuse an opening or a part below their smallest order; "all" has no minimum
+    if (minUsd && order.qty !== 2n ** 64n - 1n && (w.kind === "limit" || w.qty !== "all") && order.qty > 0n && (order.qty * d.mark) / 1_000_000n < minUsd) return { error: `The smallest order here is $${(Number(minUsd) / 1e6).toFixed(2)}.${w.kind === "limit" ? "" : " Close all of it, or a bigger share."}` };
+    return { order };
+  } catch (e) { if (e instanceof WishError) return { error: e.message }; throw e; }
 }
 
 export async function placeResting(d: RestDesk, w: Wish): Promise<Said & { order?: Order }> {

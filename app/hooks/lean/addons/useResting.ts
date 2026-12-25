@@ -101,8 +101,7 @@ export function useResting(ctx: AddonsContext | null, it: (Pick<MarketItem, "ris
   const minUsd = d.lane.minUsd;
   const preview: RestingView["preview"] = (w) => {
     const b = base(); if (!b) return { error: "Open an account in this market first." };
-    const p = previewOf(b, w);
-    if (p.order && minUsd && p.order.qty !== (2n ** 64n - 1n) && (w.kind === "limit" || w.qty !== "all")) { const q = typeof w.qty === "bigint" ? w.qty : 0n, worth = (q * b.mark) / 1_000_000n; if (q > 0n && worth < minUsd) return { error: `The smallest order here is $${formatUnits(minUsd, 6, 2)}.${w.kind === "limit" ? "" : " Close all of it, or a bigger share."}` }; }
+    const p = previewOf(b, w, minUsd);
     return p;
   };
 
