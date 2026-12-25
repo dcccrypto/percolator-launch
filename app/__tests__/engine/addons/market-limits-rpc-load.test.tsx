@@ -100,9 +100,9 @@ describe("idle /lean page: RPC requests per minute of the Market limits poll (5 
     expect(h.result.current.items![0].trading?.stage).toBe("ready");
   });
   it("a launcher market with neither relay nor risk cfg is listed to its creator with stage 'not set up' (class 0 markets can be enabled too), and to nobody else", async () => {
-    const creator = wallet, strangers = add("mktStranger", 424, progs.percolator, { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: U, status: 0, premiumEwma: 0n });
+    const creator = wallet, strangers = add("mktStranger", 424, progs.percolator, { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: 1_000n, liqFeeBps: 50n, status: 0, premiumEwma: 0n });
     add("recordStranger", companions.launcher.MARKET_RECORD_SIZE, progs.launcher, { cfg: progs.launcherCfg, market: strangers, creator: k(), verified: 1 });
-    const mk = add("mktClass0", 424, progs.percolator, { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: U, status: 0, premiumEwma: PREM_ZERO + 400n, adlLong: 1_000_000_000n, adlShort: 1_000_000_000n });
+    const mk = add("mktClass0", 424, progs.percolator, { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: 1_000n, liqFeeBps: 50n, status: 0, premiumEwma: PREM_ZERO + 400n, adlLong: 1_000_000_000n, adlShort: 1_000_000_000n });
     add("record0", companions.launcher.MARKET_RECORD_SIZE, progs.launcher, { cfg: progs.launcherCfg, market: mk, creator, verified: 1 });
     add("recordOtherCfg", companions.launcher.MARKET_RECORD_SIZE, progs.launcher, { cfg: k(), market: k(), creator: k(), verified: 1 });
     add("recordNotActivated", companions.launcher.MARKET_RECORD_SIZE, progs.launcher, { cfg: progs.launcherCfg, market: k(), creator: k(), verified: 0 });
@@ -114,7 +114,7 @@ describe("idle /lean page: RPC requests per minute of the Market limits poll (5 
     expect(h.result.current.items!.some((i) => i.address.equals(strangers))).toBe(false);
     expect(it0.creator!.equals(creator)).toBe(true);
     expect(it0.trading?.stage).toBe("no-risk");
-    expect(it0.margins).toEqual({ imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: 1_000_000n, markPrice: 100_000_000n, maxMoveBps: 5n }) // minMm + mark: the Enable form's 'what always stays' is computed from them;
+    expect(it0.margins).toEqual({ imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: 1_000n, markPrice: 100_000_000n, maxMoveBps: 5n }) // minMm + mark: the Enable form's 'what always stays' is computed from them;
     expect(it0.riskCfg).toBeNull();
   });
   it("<= 60 requests in a 60 s window", async () => {

@@ -16,9 +16,10 @@ import { EarningsTotal, MarketEarnings, useClaim } from "@/components/lean/addon
 
 const k = () => Keypair.generate().publicKey;
 const of = (claimable: bigint, claimed: bigint): Earnings => ({ market: k(), record: k(), creator: k(), claimable, claimed, shareBps: 6_800n });
+const ME = k();
 function Page({ list }: { list: Earnings[] }) {
   const [shown, setShown] = useState(list);
-  const c = useClaim({} as never, k(), async (fresh) => { if (fresh) setShown((old) => old.map((e) => fresh.get(e.market.toBase58()) ?? e)); });
+  const c = useClaim({} as never, ME, async (fresh) => { if (fresh) setShown((old) => old.map((e) => fresh.get(e.market.toBase58()) ?? e)); });
   list = shown;
   return <><EarningsTotal list={list} c={c} />{list.map((e) => <MarketEarnings key={e.market.toBase58()} e={e} c={c} />)}</>;
 }

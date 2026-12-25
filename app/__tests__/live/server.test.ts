@@ -52,7 +52,7 @@ describe("live server", () => {
   });
   it("one visitor cannot keep the pool places: a newcomer gets one of theirs, and two with the same share leave each other alone", async () => {
     const M = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB", key = (n: number) => `mint:${M}${"ABCDEFGH"[n]}${"JKLM"[n % 4]}`, held = new Set<string>(); const mint = (k: string) => k.slice(5);
-    const fake = { start() {}, stop: async () => {}, sweep() {}, size: () => held.size, full: () => held.size >= 4, knows: (k: string) => held.has(mint(k)), ensure: (k: string) => { if (held.has(mint(k))) return true; if (held.size >= 4) return false; held.add(mint(k)); hub!.setOrder(k, ["x"]); return true; }, release: (m: string) => { hub!.removeKey(`mint:${m}`); return held.delete(m); } };
+    const fake = { start() {}, stop: async () => {}, sweep() {}, places: () => [...held], size: () => held.size, full: () => held.size >= 4, knows: (k: string) => held.has(mint(k)), ensure: (k: string) => { if (held.has(mint(k))) return true; if (held.size >= 4) return false; held.add(mint(k)); hub!.setOrder(k, ["x"]); return true; }, release: (m: string) => { hub!.removeKey(`mint:${m}`); return held.delete(m); } };
     let hub: PriceHub | null = null; const s = await startLiveServer({ port: 0, host: "127.0.0.1", sources: { BTC: ["x"] }, startSources: () => () => {}, makePool: (h) => { hub = h; return fake as never; } }); servers.push(s);
     const refused = (c: { got: any[] }) => c.got.some((m) => m.t === "err"), a = await via(s, "198.51.100.1"), b = await via(s, "203.0.113.5"), c = await via(s, "203.0.113.6");
     a.sub(key(0), key(1), key(2), key(3)); await sleep(60); expect(held.size).toBe(4);

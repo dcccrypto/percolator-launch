@@ -79,6 +79,10 @@ describe("F14: ClosedSeats omits press.held on close/end and leaks Wallet A's sa
     mocks.wallet = { publicKey: wB, signTransaction: vi.fn(async (t: any) => { mocks.signCalls++; return t; }) };
     rerender(<SWRConfig value={{ provider: () => new Map() }}><ClosedSeats ctx={ctx} wallet={wB} items={[]} /></SWRConfig>);
     releasePlan();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId("closed-seats-said")).toBeNull(); // the word is for the one who pressed
+    mocks.wallet = { publicKey: wA, signTransaction: vi.fn(async (t: any) => { mocks.signCalls++; return t; }) };
+    rerender(<SWRConfig value={{ provider: () => new Map() }}><ClosedSeats ctx={ctx} wallet={wA} items={[]} /></SWRConfig>);
     await waitFor(() => expect(screen.getByTestId("closed-seats-said").textContent).toContain("switched wallets"));
     expect(mocks.signCalls).toBe(0);
   });

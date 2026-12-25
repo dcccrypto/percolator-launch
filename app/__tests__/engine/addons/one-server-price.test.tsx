@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 /** ONE price server of three says "done" with a price of its own. The real useSeat, seatOrder and entry book: no price of a fill is said or kept before the chain has given it, and what the chain says replaces everything. */
+import { fixtureLimits as TERMS } from "@/__tests__/engine/addons/limits-fixture"; // cheap terms, read: an order that opens may go out
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { SWRConfig } from "swr";
@@ -31,7 +32,7 @@ async function buy(chain: { getAccountInfoAndContext: unknown; getTransaction?: 
   S.stored = { publicKey: K.trader, kept: true, sign: async () => new Uint8Array(64) };
   S.seat = { address: at, slot: 5n, at: Date.now(), core: { market: { markPrice: U } }, seat: { wallet: S.wallet, seq: 1n, asked: false, portfolio: k(), keys: [{ place: 0, key: K.trader, end: 1n << 40n }] }, account: { positions: [] } };
   const ctx = { dep: { risk: { program: K.program }, orderServers: ["ws://a", "ws://b", "ws://c"] }, conn: { getSlot: async () => 1000, getSignaturesForAddress: async () => [], getTransaction: async () => null, ...chain }, lean: {} } as never;
-  const r = renderHook(() => useSeat(ctx, { riskCfg: K.cfg, bySeat: true, seat: S.seat, asset: "BONK" } as never, async () => {}), { wrapper: ({ children }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig> });
+  const r = renderHook(() => useSeat(ctx, { riskCfg: K.cfg, bySeat: true, limitsInput: TERMS, seat: S.seat, asset: "BONK" } as never, async () => {}), { wrapper: ({ children }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig> });
   await waitFor(() => { expect(r.result.current.view).toBeTruthy(); expect(r.result.current.knows).toBe(true); });
   await act(async () => { void r.result.current.trade({ buys: true, qty: 5n * U, worst: 2n * U }); await new Promise((x) => setTimeout(x, 100)); });
   return { r, at, kept: () => window.localStorage.getItem(`percolator:seat-entry:${at.toBase58()}`), live: () => liveSeat(seatKey(K.cfg, S.wallet as never)) };

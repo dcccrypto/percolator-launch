@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fixtureLimits as TERMS } from "@/__tests__/engine/addons/limits-fixture"; // cheap terms, read: an order that opens may go out
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
@@ -48,7 +49,7 @@ async function mountReadySeat(sendResult: any) {
   mockState.runPlan.mockResolvedValueOnce({ signature: "allowSig", plan: { label: "allow" } });
   mockState.wallet = { publicKey: owner, signTransaction: async (t) => t };
   const ctx = { conn, lean: { deployment: { programs: { percolator: coreProg }, dex }, accountOf: () => view0.account }, dep: { risk: { program: riskProg }, orderServers: [`ws://f03-${mkt.toBase58()}`] } } as any;
-  const item = { riskCfg: cfg, bySeat: true, seat: view0, asset: "AAA" } as any;
+  const item = { riskCfg: cfg, bySeat: true, limitsInput: TERMS, seat: view0, asset: "AAA" } as any;
   const hook = renderHook(() => ({ seat: useSeat(ctx, item, async () => {}), box: useTypedAmount("order", mkt.toBase58()) }), { wrapper: wrap });
   await act(async () => { await hook.result.current.seat.enter(0n, true); });
   const myKey = hook.result.current.seat.myKey!;

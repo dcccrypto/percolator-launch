@@ -5,6 +5,7 @@
  * ignoring the chain's own `view.slot` and falsely treating the expired key as valid (`mayTrade = true`),
  * skipping `SetKey` and sending an order signed with an expired key.
  */
+import { fixtureLimits as TERMS } from "@/__tests__/engine/addons/limits-fixture"; // cheap terms, read: an order that opens may go out
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, waitFor, cleanup } from "@testing-library/react";
 import { SWRConfig } from "swr";
@@ -132,7 +133,7 @@ describe("P5: returning user with expired 7-day key", () => {
   it("REPRO: with chain slot 102M > key.end 100M and lane.slot null, mayTrade must be false so expired key is renewed instead of sent", async () => {
     h.laneSlot = null;
     const { result } = renderHook(
-      () => useSeat(ctx, { riskCfg: cfg, bySeat: true, seat: h.seatView as never, asset: "BONK" }, async () => {}),
+      () => useSeat(ctx, { riskCfg: cfg, bySeat: true, limitsInput: TERMS, seat: h.seatView as never, asset: "BONK" }, async () => {}),
       { wrapper },
     );
     await waitFor(() => expect(result.current.knows).toBe(true));
@@ -143,7 +144,7 @@ describe("P5: returning user with expired 7-day key", () => {
   it("CONTROL: when lane.slot reports 102M, mayTrade is correctly false for the same expired key", async () => {
     h.laneSlot = 102_000_000n;
     const { result } = renderHook(
-      () => useSeat(ctx, { riskCfg: cfg, bySeat: true, seat: h.seatView as never, asset: "BONK" }, async () => {}),
+      () => useSeat(ctx, { riskCfg: cfg, bySeat: true, limitsInput: TERMS, seat: h.seatView as never, asset: "BONK" }, async () => {}),
       { wrapper },
     );
     await waitFor(() => expect(result.current.knows).toBe(true));
@@ -153,7 +154,7 @@ describe("P5: returning user with expired 7-day key", () => {
   it("REPRO (pay path): even when trade() is called with first={amount:0n} to renew an expired key, pay() skips SetKey when lane.slot is null", async () => {
     h.laneSlot = null;
     const { result } = renderHook(
-      () => useSeat(ctx, { riskCfg: cfg, bySeat: true, seat: h.seatView as never, asset: "BONK" }, async () => {}),
+      () => useSeat(ctx, { riskCfg: cfg, bySeat: true, limitsInput: TERMS, seat: h.seatView as never, asset: "BONK" }, async () => {}),
       { wrapper },
     );
     await waitFor(() => expect(result.current.knows).toBe(true));

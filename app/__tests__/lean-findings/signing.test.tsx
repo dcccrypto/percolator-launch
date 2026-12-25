@@ -3,6 +3,7 @@
  * What the page must never do: (what is signed differs from what was shown: market/wallet switch while pending, two-tab partial close double-reduction).
  * Each test asserts the EXPECTED safe behavior.
  */
+import { fixtureLimits as TERMS } from "@/__tests__/engine/addons/limits-fixture"; // cheap terms, read: an order that opens may go out
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, cleanup } from "@testing-library/react";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
@@ -143,8 +144,8 @@ describe("what is signed differs from what was shown", () => {
     seatMocks.readSeatView.mockResolvedValue(makeSeatView(cfgA, walletA, 1n, 0n));
     seatMocks.seatOrder.mockResolvedValue({ kind: "filled", fill: { sig: "sigA", slot: 1002n, px: 100n * U, qty: 1n * U, exit: false } });
 
-    const itemA = { riskCfg: cfgA, bySeat: true as const, seat: null, asset: "TOKA" };
-    const itemB = { riskCfg: cfgB, bySeat: true as const, seat: null, asset: "TOKB" };
+    const itemA = { riskCfg: cfgA, bySeat: true as const, limitsInput: TERMS, seat: null, asset: "TOKA" };
+    const itemB = { riskCfg: cfgB, bySeat: true as const, limitsInput: TERMS, seat: null, asset: "TOKB" };
 
     const { result, rerender } = renderHook(
       ({ it0 }) => useSeat(ctx, it0, async () => {}),
@@ -184,7 +185,7 @@ describe("what is signed differs from what was shown", () => {
     seatMocks.readSeatView.mockResolvedValue(makeSeatView(cfgA, walletA, 1n, 0n));
     seatMocks.seatOrder.mockResolvedValue({ kind: "filled", fill: { sig: "sigA", slot: 1002n, px: 100n * U, qty: 1n * U, exit: false } });
 
-    const itemA = { riskCfg: cfgA, bySeat: true as const, seat: null, asset: "TOKA" };
+    const itemA = { riskCfg: cfgA, bySeat: true as const, limitsInput: TERMS, seat: null, asset: "TOKA" };
     const { result, rerender } = renderHook(() => useSeat(ctx, itemA, async () => {}));
 
     let pending!: Promise<boolean>;
@@ -220,7 +221,7 @@ describe("what is signed differs from what was shown", () => {
       .mockResolvedValueOnce({ kind: "refused", why: "number", text: "Another device was faster." })
       .mockResolvedValueOnce({ kind: "filled", fill: { sig: "secondClose", slot: 1005n, px: 100n * U, qty: 25n * U, exit: true } });
 
-    const itemA = { riskCfg: cfgA, bySeat: true as const, seat: before, asset: "TOKA" };
+    const itemA = { riskCfg: cfgA, bySeat: true as const, limitsInput: TERMS, seat: before, asset: "TOKA" };
     const { result } = renderHook(() => useSeat(ctx, itemA, async () => {}));
     await act(async () => { await Promise.resolve(); });
 
@@ -233,7 +234,7 @@ describe("what is signed differs from what was shown", () => {
   });
 
   it("a close that was pressed goes out although the page was left; an opening does not, and neither goes out for another wallet", async () => {
-    const hold = makeSeatView(cfgA, walletA, 5n, 100n * U), itemA = { riskCfg: cfgA, bySeat: true as const, seat: hold, asset: "TOKA" }, itemB = { riskCfg: cfgB, bySeat: true as const, seat: null, asset: "TOKB" };
+    const hold = makeSeatView(cfgA, walletA, 5n, 100n * U), itemA = { riskCfg: cfgA, bySeat: true as const, limitsInput: TERMS, seat: hold, asset: "TOKA" }, itemB = { riskCfg: cfgB, bySeat: true as const, limitsInput: TERMS, seat: null, asset: "TOKB" };
     const press = async (how: "close" | "open", then: "market" | "wallet") => {
       cleanup(); seatMocks.seatOrder.mockClear(); wState.pk = walletA; tellSeat(seatKey(cfgA, walletA), hold); seatMocks.readSeatView.mockResolvedValue(hold);
       seatMocks.seatOrder.mockResolvedValue({ kind: "filled", fill: { sig: "s", slot: 1002n, px: 100n * U, qty: U, exit: how === "close" } });
@@ -254,7 +255,7 @@ describe("what is signed differs from what was shown", () => {
     const before = makeSeatView(cfgA, walletA, 15n, 100n * U); tellSeat(seatKey(cfgA, walletA), before);
     seatMocks.readSeatView.mockResolvedValue(makeSeatView(cfgA, walletA, 16n, 50n * U));
     seatMocks.seatOrder.mockResolvedValueOnce({ kind: "refused", why: "number", text: "Another device was faster." }).mockResolvedValueOnce({ kind: "filled", fill: { sig: "s", slot: 1005n, px: 100n * U, qty: 50n * U, exit: true } });
-    const ctx = makeCtx(), itemA = { riskCfg: cfgA, bySeat: true as const, seat: before, asset: "TOKA" };
+    const ctx = makeCtx(), itemA = { riskCfg: cfgA, bySeat: true as const, limitsInput: TERMS, seat: before, asset: "TOKA" };
     const { result } = renderHook(() => useSeat(ctx, itemA, async () => {})); await act(async () => { await Promise.resolve(); });
     await act(async () => { await result.current.close(100n * U, 100); });
     expect(seatMocks.seatOrder).toHaveBeenCalledTimes(1);
@@ -299,7 +300,7 @@ describe("what is signed differs from what was shown", () => {
     seatMocks.readSeatView.mockResolvedValueOnce(shown).mockResolvedValue(halved);
     seatMocks.seatOrder.mockResolvedValue({ kind: "filled", fill: { sig: "second", slot: 1005n, px: 100n * U, qty: 25n * U, exit: true } });
 
-    const item = { riskCfg: cfg, bySeat: true as const, seat: shown, asset: "TOKC" };
+    const item = { riskCfg: cfg, bySeat: true as const, limitsInput: TERMS, seat: shown, asset: "TOKC" };
     const { result } = renderHook(() => useSeat(ctx, item, async () => {}));
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(result.current.view?.account.positions[0]?.size).toBe(100n * U);
@@ -342,7 +343,7 @@ describe("what is signed differs from what was shown", () => {
     seatMocks.readSeatView.mockResolvedValue(seen);
     seatMocks.seatOrder.mockReset(); // an answer another test queued and did not use would be given first
     seatMocks.seatOrder.mockResolvedValue({ kind: "filled", fill: { sig: "s", slot: 1002n, px: 100n * U, qty: 50n * U, exit: true } });
-    const { result } = renderHook(() => useSeat(ctx, { riskCfg: cfg, bySeat: true as const, seat: seen, asset: "TOKD" }, async () => {}));
+    const { result } = renderHook(() => useSeat(ctx, { riskCfg: cfg, bySeat: true as const, limitsInput: TERMS, seat: seen, asset: "TOKD" }, async () => {}));
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     seatMocks.readSeatView.mockImplementation(() => new Promise(() => {})); // from the click on, the chain never answers
 
@@ -358,7 +359,7 @@ describe("what is signed differs from what was shown", () => {
     let answer!: (v: SeatView) => void;
     seatMocks.readSeatView.mockReset().mockResolvedValue(seen);
     const provider = renderHook(() => useWatchWallet(wState.pk?.toBase58() ?? null)); // the app's provider stays when a page goes
-    const page = renderHook(() => useSeat(ctx, { riskCfg: cfg, bySeat: true as const, seat: seen, asset: "TOKE" }, async () => {}));
+    const page = renderHook(() => useSeat(ctx, { riskCfg: cfg, bySeat: true as const, limitsInput: TERMS, seat: seen, asset: "TOKE" }, async () => {}));
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     seatMocks.readSeatView.mockImplementation(() => new Promise((r) => { answer = r; }));
 

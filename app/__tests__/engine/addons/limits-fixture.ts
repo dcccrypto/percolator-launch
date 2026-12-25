@@ -10,5 +10,5 @@ export const fixtureCfg: RiskCfg = {
 };
 export const fixtureLimits: LimitsInput = {
   cfg: fixtureCfg, lpEquity: 10_000n * U, lpSigned: 0n, nowSlot: 300n,
-  market: { markPrice: 100n * U, imBps: 500n, mmBps: 250n, minMm: U, status: 0, oiLong: 0n, oiShort: 0n, adlLong: 1_000_000_000n, adlShort: 1_000_000_000n },
+  market: { markPrice: 100n * U, imBps: 500n, mmBps: 250n, minMm: 1_000n, tradeFeeBps: 10n, liqFeeBps: 50n, fundingCfg: 5n << 32n, status: 0, oiLong: 0n, oiShort: 0n, adlLong: 1_000_000_000n, adlShort: 1_000_000_000n },
 };
