@@ -14,12 +14,13 @@ import { launchDials, leverageSteps } from "@/lib/engine/addons/token-launch/exp
 import type { FeeSplit } from "@/lib/engine/addons/launcher/earnings";
 import { slotsToText } from "@/lib/engine/slot-time";
 import { TokenIcon } from "./TokenPicker";
+import { TokenImg } from "@/components/lean/app/TokenImg";
 import { box, cap, dollars } from "./LaunchSettings";
 
 const U = 1_000_000;
 const short = (v: number) => (v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(1)}M` : v >= 1_000 ? `$${Math.round(v / 1_000)}k` : `$${Math.round(v)}`);
 
-export interface LatestLaunch { market: string; symbol: string; /** quote atoms in its liquidity now; null = not known */ liquidity: bigint | null; /** slots since it was launched; null = not known */ age: bigint | null }
+export interface LatestLaunch { market: string; symbol: string; mint: string | null; /** quote atoms in its liquidity now; null = not known */ liquidity: bigint | null; /** slots since it was launched; null = not known */ age: bigint | null }
 export interface CreateStartProps { onPick: (t: TokenResult) => void; /** tokens that have a market already: not offered again */ hasMarket: (mint: string) => boolean; latest: LatestLaunch[]; split: FeeSplit | null }
 
 export const CreateStart: FC<CreateStartProps> = ({ onPick, hasMarket, latest, split }) => {
@@ -87,7 +88,7 @@ export const CreateStart: FC<CreateStartProps> = ({ onPick, hasMarket, latest, s
             {latest.map((m) => (
               <li key={m.market}>
                 <Link href={`/trade/${m.market}`} data-testid={`start-latest-${m.market}`} className="flex min-h-11 items-center gap-3 py-2 text-[13px] hover:text-[var(--accent)]">
-                  <TokenIcon token={{ icon: null, symbol: m.symbol }} size={24} />
+                  <TokenImg mint={m.mint} symbol={m.symbol} size={24} />
                   <span className="min-w-0 flex-1 truncate text-[var(--text)]">{m.symbol}</span>
                   <span className="shrink-0 tabular-nums text-[12px] text-[var(--text-secondary)]">{m.liquidity === null ? "" : `${dollars(Number(m.liquidity) / U)} liquidity`}{m.age === null ? "" : ` · ${slotsToText(m.age)} ago`}</span>
                 </Link>

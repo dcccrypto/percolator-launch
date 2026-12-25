@@ -24,7 +24,7 @@ export default function LeanCreate() {
   // newest first, for the start page: only markets that are open and trade
   const latest = m.ordered.filter((it) => !!it.mint && it.launchSlot != null && marketGroup(it) === "live")
     .sort((a, b) => (a.launchSlot! > b.launchSlot! ? -1 : 1)).slice(0, 5)
-    .map((it) => ({ market: it.address.toBase58(), symbol: m.nameOf(it), liquidity: it.trading ? it.trading.lpEquity : null, age: it.nowSlot > it.launchSlot! ? it.nowSlot - it.launchSlot! : null }));
+    .map((it) => ({ market: it.address.toBase58(), mint: it.mint ?? null, symbol: m.nameOf(it), liquidity: it.trading ? it.trading.lpEquity : null, age: it.nowSlot > it.launchSlot! ? it.nowSlot - it.launchSlot! : null }));
   const marketsOn = (x: string) => m.ordered.filter((it) => it.mint === x && marketGroup(it) === "live").map((it) => ({ address: it.address.toBase58(), name: m.nameOf(it) }));
   const testUsdc = faucet.enabled ? (
     <span className="flex items-center gap-2 text-[12px]">

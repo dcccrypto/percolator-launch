@@ -124,7 +124,7 @@ describe("the press", () => {
     const usual = api.getMockImplementation()!;
     api.mockImplementation(async (url: string, init?: RequestInit) => (url === "/api/lean/qualifying" ? json({ results: [token(other, "BONK2", "ok"), token(good, "BONK", "ok")] }) : usual(url, init)));
     try {
-      await open({ marketsOn: (m) => (m === good ? [{ address: feed, name: "BONK" }] : []), latest: [{ market: feed, symbol: "WIF", liquidity: 5_000n * U, age: 100n }] }); await tick(50);
+      await open({ marketsOn: (m) => (m === good ? [{ address: feed, name: "BONK" }] : []), latest: [{ market: feed, mint: null, symbol: "WIF", liquidity: 5_000n * U, age: 100n }] }); await tick(50);
       expect(text("start-rules")).toContain("At least $25,000"); expect(text("start-rules")).toContain("24 hours");
       expect(text("start-needs")).toContain("at least $50"); expect(text("start-earn")).toContain("when traders win, your liquidity pays");
       expect(text("start-latest")).toContain("WIF"); expect(screen.queryByTestId(`start-token-${good}`)).toBeNull(); // it has a market already
