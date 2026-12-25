@@ -33,6 +33,7 @@ import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, isCreato
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
 import { useChoice, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
+import { EndMarketAsk } from "@/components/lean/EndMarketAsk";
 import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
 
 type Markets = ReturnType<typeof useOrderedMarkets>;
@@ -170,7 +171,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
           Close {it.position.side} ({usd(it.position.notional)})
         </Button>
       )}
-      {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} error={m.actionError} testid="lean-trade-status" /></div>}
+      {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} error={m.actionError} testid="lean-trade-status" /><EndMarketAsk m={m} /></div>}
     </section>
   );
 };

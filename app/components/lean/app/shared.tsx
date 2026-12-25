@@ -25,6 +25,7 @@ import { useLeanAccount, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvi
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { Change } from "./trade/Change";
+import { EndMarketAsk } from "@/components/lean/EndMarketAsk";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { BoxNote } from "@/components/lean/BoxNote";
@@ -257,7 +258,7 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
         </div>
         </>
       )}
-      <div className="px-4 pb-3"><ActionStatus status={markets.status} error={markets.actionError} testid="lean-trade-status" /></div>
+      <div className="px-4 pb-3"><ActionStatus status={markets.status} error={markets.actionError} testid="lean-trade-status" /><EndMarketAsk m={markets} /></div>
     </Panel>
   );
 };

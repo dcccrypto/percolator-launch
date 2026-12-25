@@ -247,12 +247,19 @@ export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; acc
   };
 }
 
+export const ENDS_MARKET_LINE = "There is no fresh price, so your position cannot be closed at the market's price now. Wait for a price, or end the market: trading on it then stops for everyone.";
+/** the price is too old, and the position could only leave by ending the market for everybody: never done unless the user says so */
+export class EndsMarketError extends Error {
+  constructor() { super(ENDS_MARKET_LINE); this.name = "EndsMarketError"; }
+}
+
 /**
  * Close the wallet's position on an RC market through the client's exit builder (risk-exit `buildExit` / `buildFullExit`, exit cases 0/1/3/4/5): the
  * reduce-only trade(s), a Core ClearDeadLeg / StartWindDown where the market needs it, and for the 1-atom case the RC Split. `topUp` (default on) passes the
  * holder's token account and the Core vault so the RC's Split can deposit the receiver's shortfall from the holder's own wallet (sized on-chain). `qty` undefined = the whole position.
+ * `endMarket`: the user agreed that this may end the market; without it such a plan is never handed out (EndsMarketError).
  */
-export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; qty?: bigint; topUp?: boolean; refreshOthers?: boolean }): Promise<EnginePlan & { steps: companions.riskExit.ExitStep[]; exitCase: number }> {
+export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; qty?: bigint; topUp?: boolean; refreshOthers?: boolean; endMarket?: boolean }): Promise<EnginePlan & { steps: companions.riskExit.ExitStep[]; exitCase: number }> {
   const prog = ctx.dep.risk?.program;
   if (!prog) throw new Error("no RiskController program in this deployment");
   const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"));
@@ -264,6 +271,7 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
   const ctxExit: companions.riskExit.ExitCtx = { program: prog, cfg: a.cfgAddress, percolator: p, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rxLong: cfg.rxLong, rxShort: cfg.rxShort, rcPda, holderPortfolio: a.account, holderOwner: a.owner, topUp };
   const r = a.qty === undefined ? await RX.buildFullExit(ctx.conn, ctxExit) : await RX.buildExit(ctx.conn, ctxExit, a.qty);
   if (!r.ixs.length) throw new Error("no position to close on this market");
+  if (!a.endMarket && r.steps.some((x) => x.op === "windDown")) throw new EndsMarketError();
   // the client's exit carries the other markets on its RC trade but refreshes their legs only on the dead-leg route. A close at the mark needs none; on a retry
   // (`refreshOthers`) the refreshes go in front of each RC trade
   return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions: a.refreshOthers ? await withRcFreshLegs(ctx, r.ixs, { strict: false }) : r.ixs, steps: r.steps, exitCase: r.ec };
@@ -364,12 +372,12 @@ export const plainRcSetupRefusal = (code: number | null, step: "init-risk" | "ot
 export const plainRcRefusal = (code: number | null): string | null => (code !== null && RC_REFUSAL_TEXT[code] ? `${RC_REFUSAL_TEXT[code]} (${code})` : null);
 
 /**
- * Policy for a REDUCING order: if Core refuses it with 106 (oracle too old) run `refresh` (a price / limits crank) and try ONCE more; any other
+ * Policy for a REDUCING order: if Core refuses it with 106 (oracle too old), or the old price leaves only the end of the market, run `refresh` (a price / limits crank) and try ONCE more; any other
  * refusal, or a non-reducing order, is reported as is. The final refusal keeps its code.
  */
 export async function retryReduceOnStale<T>(reducing: boolean, attempt: () => Promise<T>, refresh: () => Promise<void>): Promise<T> {
   try { return await attempt(); } catch (e) {
-    if (!reducing || !(e instanceof EngineRefusal) || e.code !== 106) throw e;
+    if (!reducing || !(e instanceof EndsMarketError || (e instanceof EngineRefusal && e.code === 106))) throw e;
     await refresh();
     return attempt();
   }
@@ -434,7 +442,7 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
 }
 
 /** Close (all or `qty` of) the wallet's position on an RC market: the client's exit route in one wallet prompt; a refusal 106 (oracle too old) gets one price crank and one retry. */
-export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; qty?: bigint; topUp?: boolean }): Promise<{ signature: string; exitCase: number }> {
+export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; qty?: bigint; topUp?: boolean; endMarket?: boolean }): Promise<{ signature: string; exitCase: number }> {
   const owner = d.wallet.publicKey;
   const ahead = await readAhead(d.ctx, a.cfgAddress, owner); // one batched read for the press (see readAhead)
   const acct = ahead.account ? { address: ahead.account } : await d.ctx.lean.findAccount(owner);

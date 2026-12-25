@@ -1,6 +1,7 @@
 "use client";
 
 /** Market limits: the real funding rate (what longs and shorts pay) and the leverage and room this market allows right now. Reads only; two keeper-style buttons. */
+import { EndMarketAsk } from "@/components/lean/EndMarketAsk";
 import { FC, useState } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import { defaultDials, validateEnable, stageLine, LP_DEPOSIT_PAUSED, LP_DEPOSIT_PAUSED_LINE, tradeBlockReason, DEFAULT_LP_DEPOSIT, RX_DEPOSIT, lTierOf, type EnableArgs } from "@/lib/engine/addons/views/enable";
@@ -150,7 +151,7 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
   );
 };
 
-export const MarketLimitsList: FC<{ data: Pick<MarketLimitsData, "items" | "error" | "status" | "actionError" | "busy" | "updateFunding" | "updateLimits" | "trade" | "closePosition"> & { enableTrading?: MarketLimitsData["enableTrading"] }; connected: boolean; wallet?: PublicKey | null }> = ({ data, connected, wallet }) => {
+export const MarketLimitsList: FC<{ data: Pick<MarketLimitsData, "items" | "error" | "status" | "actionError" | "busy" | "updateFunding" | "updateLimits" | "trade" | "closePosition" | "endsMarket"> & { enableTrading?: MarketLimitsData["enableTrading"] }; connected: boolean; wallet?: PublicKey | null }> = ({ data, connected, wallet }) => {
   // null = the user has not touched the Ended disclosure; once they do, their choice stands across data refreshes
   const [endedChoice, setEndedChoice] = useState<boolean | null>(null);
   if (data.error && !data.items) return <div data-testid="limits-unavailable" className={box}>{data.error}</div>;
@@ -162,7 +163,7 @@ export const MarketLimitsList: FC<{ data: Pick<MarketLimitsData, "items" | "erro
   return (
     <div data-testid="limits-panel" className="flex flex-col gap-3">
       <h2 className="text-[16px] font-semibold">Markets you can trade</h2>
-      {(data.actionError || data.status) && <div data-testid="limits-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}</div>}
+      {(data.actionError || data.status) && <div data-testid="limits-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}<EndMarketAsk m={data} /></div>}
       {data.items.length === 0 && <p className="text-[13px]">No market to show yet.</p>}
       {data.items.length > 0 && groups.live.length === 0 && <p data-testid="limits-none-live" className="text-[13px]">No market is open for trading right now.</p>}
       <div data-testid="limits-group-live" className="flex flex-col gap-3">{groups.live.map((it, i) => card(it, i))}</div>
