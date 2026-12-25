@@ -7,7 +7,7 @@
 import useSWR from "swr";
 import { useRef } from "react";
 import { cleanRows, indexerUrl, type HistoryTrade } from "@/components/lean/HistoryPanel";
-import { useFeedLive, useFeedRows } from "@/hooks/lean/useFeed";
+import { useFeedCovers, useFeedRows, useFeedWants } from "@/hooks/lean/useFeed";
 import { gatedMs } from "@/lib/feed/limits";
 import type { TradeRow } from "@/lib/feed/store";
 
@@ -57,7 +57,8 @@ export function useIndexerTrades(f: { trader?: string | null; market?: string | 
   const limit = f.limit ?? 50;
   q.set("limit", String(limit));
   const skip = !base || f.trader === null || f.market === null;
-  const live = useFeedLive();
+  const live = useFeedCovers({ trader: f.trader, market: f.market });
+  useFeedWants({ trader: f.trader, market: f.market });
   const swr = useSWR(skip ? null : `${base}/lean/trades?${q}`, async (u: string) => tradeRowsOf((await fetchJson(u)) as { trades?: unknown }),
     { refreshInterval: gatedMs(refreshMs, live, LIST_SAFETY_MS), revalidateOnFocus: true, dedupingInterval: 5_000, keepPreviousData: true, shouldRetryOnError: true, errorRetryInterval: 10_000 });
   const { mutate } = swr;
@@ -81,7 +82,8 @@ export function useIndexerEvents(f: { actor?: string | null; market?: string | n
   if (f.kind) q.set("kind", f.kind);
   q.set("limit", String(f.limit ?? 100));
   const skip = !base || f.actor === null || f.market === null;
-  const live = useFeedLive();
+  const live = useFeedCovers({ trader: f.actor, market: f.market });
+  useFeedWants({ trader: f.actor, market: f.market });
   const swr = useSWR(skip ? null : `${base}/lean/events?${q}`, async (u: string) => {
     const j = (await fetchJson(u)) as { events?: unknown };
     return (Array.isArray(j.events) ? j.events : []).filter((e): e is IndexerEvent => !!e && typeof (e as IndexerEvent).signature === "string" && typeof (e as IndexerEvent).kind === "string");

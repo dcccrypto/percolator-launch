@@ -32,6 +32,10 @@ function liveUrl(): string {
   return fetched;
 }
 
+/** for the indexer feed (lib/feed/connection.ts), which shares this page's one socket: the stream's url so far, and whether the answer is final ("" and settled = this build has no stream) */
+export function sharedLiveUrl(): { url: string; settled: boolean } { const url = liveUrl(); return { url, settled: !!getLiveWsUrl() || asked === "done" }; }
+export const sharedLiveClient = () => getLiveClient(liveUrl);
+
 export interface LiveMark {
   /** the price to draw */
   shown: number;

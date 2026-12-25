@@ -29,6 +29,8 @@ async function main(): Promise<void> {
 const server = await startLiveServer({
   port: Number(env.LIVE_PORT ?? env.PORT ?? 8837), host: env.LIVE_BIND ?? "127.0.0.1", sources, log,
   flushMs: env.LIVE_FLUSH_MS ? Number(env.LIVE_FLUSH_MS) : undefined,
+  // the indexer whose /lean/stream is read ONCE here and relayed to every browser over the same socket (lib/live/protocol.ts); unset = price frames only
+  indexerUrl: env.LIVE_INDEXER_URL || undefined,
   origins: (env.LIVE_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   makePool: (hub) => (conn ? new PoolSource({
     hub, conn, maxPools: Number(env.LIVE_MAX_POOLS ?? 40), log,

@@ -6,7 +6,8 @@ import { createServer, type Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import type { AddressInfo } from "node:net";
 import { PriceHub } from "./hub";
-import { FLUSH_MS, HB_MS, MAJOR_KEYS, MAX_KEYS_PER_CLIENT, parseClientMsg, STALE_MS, isMintKey } from "./protocol";
+import { FLUSH_MS, HB_MS, MAJOR_KEYS, MAX_KEYS_PER_CLIENT, parseClientMsg, parseFeedSub, STALE_MS, isMintKey, type FeedSub, type ServerMsg } from "./protocol";
+import { IndexerRelay } from "./relay";
 import { ConnectionLimiter, RateLimiter, createUpgradeGate } from "../chart/ws-guards";
 import { PoolSource, POOL_SRC } from "./sources/pool";
 
@@ -19,11 +20,15 @@ export interface LiveConfig {
   origins?: string[];
   /** the pool source for `mint:` keys (needs the hub, so it is made here) */
   makePool?: (hub: PriceHub) => PoolSource | null;
+  /** the indexer's base url (its /lean/stream is read ONCE here and relayed to every browser that asks for it, see protocol.ts); absent = no feed frames */
+  indexerUrl?: string;
+  /** a test seam for the relay's fetch */
+  relayFetch?: typeof fetch;
   /** start the sources against this hub (returns stop) */
   startSources: (hub: PriceHub) => (() => void) | Promise<() => void>;
   log?: (s: string) => void;
 }
-export interface LiveServer { hub: PriceHub; http: Server; port: number; close: () => Promise<void> }
+export interface LiveServer { hub: PriceHub; http: Server; port: number; relay: IndexerRelay | null; close: () => Promise<void> }
 
 /**
  * The majors' default sources, best first. Measured over 15 s on 24 Dec, updates per second (BTC / ETH / SOL):
@@ -60,6 +65,16 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
     res.writeHead(404); res.end();
   });
   const msgs = new RateLimiter(50, 1_000), newMints = new RateLimiter(20, 60_000);
+  // the indexer feed: one relay, per-client filters (trade rows of the client's traders OR on its markets; marks, beats and resets to every client that turned the feed on)
+  const feedSubs = new Map<unknown, { send: (f: string) => boolean; sub: FeedSub }>();
+  const fan = (m: ServerMsg, pick?: (s: FeedSub) => boolean): void => { const f = JSON.stringify(m); for (const c of feedSubs.values()) if (c.sub.on && (!pick || pick(c.sub))) c.send(f); };
+  const relay = cfg.indexerUrl ? new IndexerRelay(cfg.indexerUrl, {
+    beat: (b) => fan({ t: "bt", ...b }),
+    marks: (rows) => fan({ t: "mk", d: rows }),
+    row: (kind, row) => fan({ t: "tr", k: kind, d: row }, (s) => kind === "market" || s.tr.includes(String(row.trader)) || s.mk.includes(String(row.slab_address))),
+    reset: () => fan({ t: "rs" }),
+  }, { log, fetch: cfg.relayFetch }) : null;
+  relay?.start();
   const wss = new WebSocketServer({
     server: http, maxPayload: 4_096, perMessageDeflate: false,
     verifyClient: createUpgradeGate({ upgrades: new RateLimiter(60, 60_000), connections: new ConnectionLimiter() }),
@@ -69,15 +84,29 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
     // a client that cannot keep up is cut: it reconnects and needs a fresh price before it shows live (a dropped frame must not leave a price standing)
     const client = hub.addClient((frame) => { if (ws.readyState !== WebSocket.OPEN) return false; if (ws.bufferedAmount > 64 * 1024) { ws.terminate(); return false; } ws.send(frame); return true; });
     const who = String(req.socket.remoteAddress ?? "?");
+    const send = (frame: string): boolean => { if (ws.readyState !== WebSocket.OPEN) return false; if (ws.bufferedAmount > 64 * 1024) { ws.terminate(); return false; } ws.send(frame); return true; };
     ws.on("message", (raw) => {
       if (!msgs.allow(who, Date.now())) { ws.terminate(); return; } // a page changes its set a few times at load; a flood is cut, and a real client reconnects with its full set
-      const m = parseClientMsg(raw.toString());
+      const text = raw.toString();
+      if (relay && text.includes('"feed"')) {
+        const f = parseFeedSub(text);
+        if (f) {
+          const was = feedSubs.get(client)?.sub.on ?? false;
+          feedSubs.set(client, { send, sub: f });
+          if (f.on && !was) { // turned on: the current beat and every current mark, so the page is complete at once
+            if (relay.beat) send(JSON.stringify({ t: "bt", ...relay.beat }));
+            const rows = [...relay.marks.values()]; for (let i = 0; i < rows.length; i += 200) send(JSON.stringify({ t: "mk", d: rows.slice(i, i + 200) }));
+          }
+          return;
+        }
+      }
+      const m = parseClientMsg(text);
       if (!m) return;
       if (pool) for (const k of m.k.slice(0, MAX_KEYS_PER_CLIENT)) if (isMintKey(k)) { if (pool.knows(k) || newMints.allow(who, Date.now())) pool.ensure(k); } // before the subscription: it makes the key one the hub knows
       hub.setSubscription(client, m.k);
     });
-    ws.on("close", () => hub.removeClient(client));
-    ws.on("error", () => hub.removeClient(client));
+    ws.on("close", () => { hub.removeClient(client); feedSubs.delete(client); });
+    ws.on("error", () => { hub.removeClient(client); feedSubs.delete(client); });
   });
   const flush = setInterval(() => hub.flush(), cfg.flushMs ?? FLUSH_MS);
   const hb = setInterval(() => hub.heartbeat(), HB_MS);
@@ -86,8 +115,8 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
   const port = (http.address() as AddressInfo).port;
   log(`[live] listening ${cfg.host}:${port} sources=${JSON.stringify(cfg.sources)} stale=${STALE_MS}ms flush=${cfg.flushMs ?? FLUSH_MS}ms`);
   return {
-    hub, http, port,
-    close: async () => { clearInterval(flush); clearInterval(hb); clearInterval(sweep); stopSources(); await pool?.stop(); for (const c of wss.clients) c.terminate(); await new Promise<void>((r) => wss.close(() => r())); await new Promise<void>((r) => http.close(() => r())); },
+    hub, http, port, relay,
+    close: async () => { relay?.stop(); clearInterval(flush); clearInterval(hb); clearInterval(sweep); stopSources(); await pool?.stop(); for (const c of wss.clients) c.terminate(); await new Promise<void>((r) => wss.close(() => r())); await new Promise<void>((r) => http.close(() => r())); },
   };
 }
 export { POOL_SRC };

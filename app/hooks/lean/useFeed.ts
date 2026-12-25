@@ -6,11 +6,12 @@
  */
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { openFeed } from "@/lib/feed/connection";
-import { getFeed, isLive, onFeedReset, onFeedRow, subscribeFeed, type FeedSnapshot, type TradeRow } from "@/lib/feed/store";
+import { getFeed, isLive, onFeedReset, onFeedRow, rowsCover, subscribeFeed, type FeedSnapshot, type TradeRow } from "@/lib/feed/store";
+import { want } from "@/lib/feed/wants";
 import { OWN_EVENT_MIN_GAP_MS, gatedMs } from "@/lib/feed/limits";
 
 function useOpen(): void { useEffect(() => openFeed(), []); }
-const server = (): FeedSnapshot => ({ connected: false, heardAt: 0, ws: null, slot: null, passAgeMs: null, marks: new Map(), version: 0 });
+const server = (): FeedSnapshot => ({ connected: false, transport: null, heardAt: 0, ws: null, slot: null, passAgeMs: null, marks: new Map(), version: 0 });
 
 export function useFeed(): FeedSnapshot { useOpen(); return useSyncExternalStore(subscribeFeed, getFeed, server); }
 /** true while the feed is live (open, heard within its limit, indexer websocket up) */
@@ -18,6 +19,17 @@ export function useFeedLive(): boolean {
   useOpen();
   return useSyncExternalStore(subscribeFeed, () => isLive(getFeed()), () => false);
 }
+/** the page wants pushed trade rows of this trader and/or market while the component is mounted (the hub's socket sends only those; the page's own stream sends all) */
+export function useFeedWants(f: { trader?: string | null; market?: string | null }): void {
+  const t = f.trader ?? null, m = f.market ?? null;
+  useEffect(() => { const a = want("trader", t), b = want("market", m); return () => { a(); b(); }; }, [t, m]);
+}
+/** true while the feed is live AND its pushed rows cover a list with this filter (a list of ALL trades is not covered over the hub's socket: it keeps polling) */
+export function useFeedCovers(f: { trader?: string | null; market?: string | null }): boolean {
+  useOpen();
+  return useSyncExternalStore(subscribeFeed, () => isLive(getFeed()) && rowsCover(f, getFeed()), () => false);
+}
+
 /** `gatedMs` for the live state of the feed: pass the old interval, get the one to use now */
 export function useGatedMs(oldMs: number, safetyMs?: number): number { return gatedMs(oldMs, useFeedLive(), safetyMs); }
 
@@ -32,6 +44,7 @@ export function useFeedOwnKick(traders: readonly (string | null | undefined)[], 
   useOpen();
   const fn = useRef(kick); fn.current = kick;
   const set = traders.filter((t): t is string => !!t).join(",");
+  useEffect(() => { if (!set) return; const rel = set.split(",").map((t) => want("trader", t)); return () => rel.forEach((r) => r()); }, [set]);
   useEffect(() => {
     if (!set) return;
     const mine = new Set(set.split(","));

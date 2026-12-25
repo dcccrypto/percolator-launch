@@ -10,6 +10,7 @@
  * Nothing here is an input to an order. It never touches the chain price.
  */
 import { HB_MS, PROTOCOL_VERSION, STALE_MS, parseServerMsg } from "./protocol";
+import type { IndexerFeedEvent } from "@/lib/engine/indexer-feed";
 
 export type LiveStatus = "live" | "stale" | "off";
 export interface LiveState { status: LiveStatus; price: number | null; /** whole seconds since the stream was last heard alive; only when stale */ ageSec: number | null; src: string | null }
@@ -27,7 +28,12 @@ export interface ClientDeps {
   random?: () => number;
 }
 
+/** a reader of the indexer feed relayed over this socket (protocol.ts "feed" frames): `ev` gets rows, marks, beats, resets; `st` the socket's open state */
+export interface FeedReader { ev: (e: IndexerFeedEvent) => void; st?: (open: boolean) => void }
+
 export class LiveClient {
+  private feedReaders = new Set<FeedReader>();
+  private feedFilter: { tr: string[]; mk: string[] } = { tr: [], mk: [] };
   private keys = new Map<string, Key>();
   private ws: WebSocket | null = null;
   private open = false;
@@ -64,13 +70,37 @@ export class LiveClient {
   }
   getSnapshot(key: string): LiveState { return this.keys.get(key)?.snap ?? OFF_STATE; }
 
+  /** read the indexer feed over this socket (one socket for prices and the feed); returns the stop function. Nothing is sent while no url is configured. */
+  feed(r: FeedReader): () => void {
+    this.feedReaders.add(r);
+    r.st?.(this.open);
+    this.sendFeed(); this.ensureConnected(); this.ensureTick();
+    return () => { this.feedReaders.delete(r); this.sendFeed(); if (!this.keys.size && !this.feedReaders.size) this.scheduleIdleClose(); };
+  }
+  /** the traders (wallet and seat accounts) and markets whose trade rows this page wants (the server filters; marks and beats always come) */
+  setFeedFilter(tr: readonly string[], mk: readonly string[]): void {
+    const a = [...new Set(tr)].sort(), b = [...new Set(mk)].sort();
+    if (a.join() === this.feedFilter.tr.join() && b.join() === this.feedFilter.mk.join()) return;
+    this.feedFilter = { tr: a, mk: b }; this.sendFeed();
+  }
+  private feedOn = false;
+  private sendFeed(): void {
+    if (!this.ws || !this.open) return;
+    const on = this.feedReaders.size > 0 && !this.d.hidden();
+    if (!on && !this.feedOn) return; // never asked for the feed on this socket: nothing to switch off
+    this.feedOn = on;
+    try { this.ws.send(JSON.stringify({ t: "feed", on, tr: this.feedFilter.tr, mk: this.feedFilter.mk })); } catch { /* close handler reconnects */ }
+  }
+  private feedOpen(open: boolean): void { for (const r of [...this.feedReaders]) r.st?.(open); }
+  private feedEmit(e: IndexerFeedEvent): void { for (const r of [...this.feedReaders]) { try { r.ev(e); } catch { /* a reader's bug must not stop the socket */ } } }
+
   /** the stream's URL became known (or changed): connect if somebody is waiting */
   poke(): void { this.ensureConnected(); this.recompute(); }
 
   /** visibility changed (the page wires document's event to this) */
   visibility(): void {
-    if (this.d.hidden()) { this.sendSub([]); this.scheduleIdleClose(60_000); }
-    else { if (this.idleClose) { this.d.clearTimeout(this.idleClose); this.idleClose = null; } for (const k of this.keys.values()) { k.needPx = true; } this.recompute(); this.ensureConnected(); this.ensureTick(); this.refreshWanted(); }
+    if (this.d.hidden()) { this.sendSub([]); this.sendFeed(); this.scheduleIdleClose(60_000); }
+    else { if (this.idleClose) { this.d.clearTimeout(this.idleClose); this.idleClose = null; } for (const k of this.keys.values()) { k.needPx = true; } this.sendFeed(); this.recompute(); this.ensureConnected(); this.ensureTick(); this.refreshWanted(); }
   }
 
   private wanted(): string[] { return [...this.keys.keys()]; }
@@ -78,11 +108,11 @@ export class LiveClient {
   private refreshWanted(): void { this.sendSub(this.d.hidden() ? [] : this.wanted()); }
   private scheduleIdleClose(ms = 10_000): void {
     if (this.idleClose) this.d.clearTimeout(this.idleClose);
-    this.idleClose = this.d.setTimeout(() => { this.idleClose = null; if (!this.keys.size || this.d.hidden()) this.close(); }, ms);
+    this.idleClose = this.d.setTimeout(() => { this.idleClose = null; if ((!this.keys.size && !this.feedReaders.size) || this.d.hidden()) this.close(); }, ms);
   }
   private close(): void {
     if (this.retry) { this.d.clearTimeout(this.retry); this.retry = null; }
-    const w = this.ws; this.ws = null; this.open = false;
+    const w = this.ws; this.ws = null; this.open = false; this.feedOn = false; this.feedOpen(false);
     try { w?.close(); } catch { /* gone */ }
     if (this.tick) { this.d.clearInterval(this.tick); this.tick = null; }
     for (const k of this.keys.values()) k.needPx = true;
@@ -90,24 +120,24 @@ export class LiveClient {
   }
 
   private ensureConnected(): void {
-    if (this.ws || this.retry || !this.keys.size || this.d.hidden()) return;
+    if (this.ws || this.retry || (!this.keys.size && !this.feedReaders.size) || this.d.hidden()) return;
     const url = this.d.url();
     if (!url || !this.d.WS) return; // no stream configured: every key stays `off` and the page shows the chain's price
     let w: WebSocket;
     try { w = new this.d.WS(url); } catch { this.scheduleRetry(); return; }
     this.ws = w; this.ensureTick(); // close() stops the tick: it must run again whenever a socket is in use, or a silent drop after a long hide would never turn grey
-    w.onopen = () => { if (this.ws !== w) return; this.open = true; this.backoff = 500; this.refreshWanted(); };
+    w.onopen = () => { if (this.ws !== w) return; this.open = true; this.backoff = 500; this.refreshWanted(); this.sendFeed(); this.feedOpen(true); };
     w.onmessage = (e) => { if (this.ws === w) this.onFrame(String(e.data)); };
     const down = () => {
       if (this.ws !== w) return;
-      this.ws = null; this.open = false; this.stats.reconnects++;
+      this.ws = null; this.open = false; this.feedOn = false; this.stats.reconnects++; this.feedOpen(false);
       for (const k of this.keys.values()) k.needPx = true; // whatever comes after a drop must be a price received after it
       this.recompute(); this.scheduleRetry();
     };
     w.onclose = down; w.onerror = down;
   }
   private scheduleRetry(): void {
-    if (this.retry || !this.keys.size) return;
+    if (this.retry || (!this.keys.size && !this.feedReaders.size)) return;
     const ms = this.backoff * (0.75 + this.d.random() * 0.5); this.backoff = Math.min(10_000, this.backoff * 2);
     this.retry = this.d.setTimeout(() => { this.retry = null; this.ensureConnected(); }, ms);
   }
@@ -117,6 +147,10 @@ export class LiveClient {
     const m = parseServerMsg(raw); if (!m) return;
     const now = this.d.now(); this.stats.frames++;
     if (m.t === "hello") { if (m.v !== PROTOCOL_VERSION) this.close(); return; }
+    if (m.t === "bt") { this.feedEmit({ kind: "beat", asOf: m.asOf, slot: m.slot, passAgeMs: m.passAgeMs, ws: m.ws }); return; }
+    if (m.t === "mk") { this.feedEmit({ kind: "marks", asOf: now, marks: m.d.map(([market, markE6, ageMs]) => ({ market, markE6, ageMs })) }); return; }
+    if (m.t === "tr") { this.feedEmit({ kind: m.k, row: m.d }); return; }
+    if (m.t === "rs") { this.feedEmit({ kind: "reset" }); return; }
     if (m.t === "px") {
       for (const [key, price, age, src] of m.d) {
         const k = this.keys.get(key); if (!k) continue;

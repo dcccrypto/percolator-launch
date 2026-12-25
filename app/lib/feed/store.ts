@@ -9,6 +9,8 @@ export interface FeedMark { markE6: bigint; /** the mark's age when it was pushe
 export interface FeedSnapshot {
   /** the browser's stream is open */
   connected: boolean;
+  /** how rows come: "sse" = the page's own EventSource on the indexer (every row), "hub" = the live server's socket (rows of the wanted traders and markets only); null = not decided */
+  transport: "sse" | "hub" | null;
   /** something arrived (any event) at this local time; 0 = nothing yet */
   heardAt: number;
   ws: "up" | "down" | "off" | null;
@@ -22,13 +24,13 @@ export interface FeedSnapshot {
 export type TradeRow = Record<string, unknown>;
 type Listener = () => void;
 
-let state: FeedSnapshot = { connected: false, heardAt: 0, ws: null, slot: null, passAgeMs: null, marks: new Map(), version: 0 };
+let state: FeedSnapshot = { connected: false, transport: null, heardAt: 0, ws: null, slot: null, passAgeMs: null, marks: new Map(), version: 0 };
 const listeners = new Set<Listener>();
 const tradeListeners = new Set<(row: TradeRow, kind: "trade" | "market") => void>();
 const resetListeners = new Set<() => void>();
 let now: () => number = Date.now;
 export const _setStoreClock = (f: () => number): void => { now = f; };
-export const _resetStore = (): void => { state = { connected: false, heardAt: 0, ws: null, slot: null, passAgeMs: null, marks: new Map(), version: 0 }; listeners.clear(); tradeListeners.clear(); resetListeners.clear(); live = false; };
+export const _resetStore = (): void => { state = { connected: false, transport: null, heardAt: 0, ws: null, slot: null, passAgeMs: null, marks: new Map(), version: 0 }; listeners.clear(); tradeListeners.clear(); resetListeners.clear(); live = false; };
 
 /** is the feed good enough to say "nothing changed that I did not hear about": open, heard within FEED_HEARD_MS, its websocket not down, its chain pass not ancient */
 export function isLive(s: FeedSnapshot = state, at: number = now()): boolean {
@@ -48,6 +50,9 @@ export const onFeedReset = (l: () => void): (() => void) => { resetListeners.add
 /** re-evaluate liveness against the clock (the feed going quiet is not an event): called by a timer while anything listens */
 export function tickFeed(): void { const l = isLive(); if (l !== live) put({}); }
 
+export function setTransport(transport: "sse" | "hub" | null): void { if (state.transport !== transport) put({ transport }); }
+/** do pushed rows cover a list with this filter? The page's own stream carries every row; the hub's socket only the wanted traders and markets (a list of ALL trades keeps polling there) */
+export const rowsCover = (filter: { trader?: string | null; market?: string | null }, s: FeedSnapshot = state): boolean => s.transport === "sse" || (s.transport === "hub" && !!(filter.trader || filter.market));
 export function setConnected(connected: boolean): void { if (state.connected === connected) return; put({ connected, ...(connected ? {} : { ws: null }) }); }
 
 /** one event of the indexer feed. `trade` / `market` rows go to the row listeners; marks replace the page's cache; beat and hello prove liveness. */
