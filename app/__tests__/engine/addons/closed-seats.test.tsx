@@ -79,7 +79,7 @@ it("the markets page names it only after a move, and only to who has some", asyn
   const note = () => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><EarlierMoney ctx={ctx} wallet={wallet} items={[]} /></SWRConfig>);
   add(12n); note(); await new Promise((r) => setTimeout(r, 30)); expect(screen.queryByTestId("earlier-money")).toBeNull(); cleanup();
   vi.stubEnv("NEXT_PUBLIC_LEAN_MOVED", "1");
-  try { note(); await waitFor(() => expect(screen.getByTestId("earlier-money").textContent).toContain("$12.00")); cleanup(); h.seats = []; note(); await new Promise((r) => setTimeout(r, 30)); expect(screen.queryByTestId("earlier-money")).toBeNull(); } finally { vi.unstubAllEnvs(); }
+  try { note(); await waitFor(() => expect(screen.getByTestId("earlier-money").textContent).toContain("$12.00")); cleanup(); h.seats = []; add(1n); patch(h.seats[0]!, { equity: 9_999n }); note(); await new Promise((r) => setTimeout(r, 60)); expect(screen.queryByTestId("earlier-money")).toBeNull(); cleanup(); patch(h.seats[0]!, { equity: 10_000n }); note(); await waitFor(() => expect(screen.getByTestId("earlier-money").textContent).toContain("$0.01")); } finally { vi.unstubAllEnvs(); }
 });
 
 it("money that could not be looked for is said, never shown as none", async () => {

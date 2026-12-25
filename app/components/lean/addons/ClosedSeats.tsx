@@ -47,7 +47,8 @@ const useMoney = <T,>(what: string, { ctx, wallet, items }: Of, read: (ctx: Addo
 /** NEXT_PUBLIC_LEAN_MOVED=1, set for a while after the markets moved to another dex: who still has money in the earlier ones, in a seat, a pool or a loss buffer, is told where it is */
 export const EarlierMoney: FC<Of> = (p) => {
   const on = process.env.NEXT_PUBLIC_LEAN_MOVED === "1", r = useMoney("earlier-money", on ? p : { ctx: null, wallet: null, items: null }, readElsewhere);
-  const sum = r.data?.sum ?? 0n, unread = !!r.data?.unread || (!!r.error && !r.data);
+  // less than a cent reads "$0.00": it stays in the lists, but nobody is sent there for it
+  const all = r.data?.sum ?? 0n, sum = all < 10_000n ? 0n : all, unread = !!r.data?.unread || (!!r.error && !r.data);
   if (!sum && !unread) return null;
   const out = <Link className="underline" href="/portfolio">{sum ? "Take it out" : "Look again"}</Link>;
   return <Notice tone="warn" testid="earlier-money">The markets have moved. {sum ? <>You still have {usd(sum)} in earlier ones{unread ? ", and more that could not be read right now" : ""}. </> : "Whether you still have money in earlier ones could not be read right now. "}{out}</Notice>;

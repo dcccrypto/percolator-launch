@@ -199,6 +199,6 @@ describe("said before a signature", () => {
   it("a close that no price was agreed for in time can be asked again or cancelled, and is not called pending", () => {
     const at = (askSlot: bigint) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, askSlot } } }); }; // the servers are at slot 1000
     render(<SeatClose it={item()} d={at(850n)} />); expect(screen.getByTestId("seat-asked")).toBeTruthy(); cleanup();
-    render(<SeatClose it={item()} d={at(849n)} />); expect(screen.queryByTestId("seat-asked")).toBeNull(); expect(screen.getByTestId("seat-ask-over").textContent).toMatch(/position is unchanged/); fireEvent.click(btn("seat-ask-again")); expect(closed).toEqual([["ask"]]); expect(btn("seat-drop")).toBeTruthy();
+    render(<SeatClose it={item()} d={at(849n)} />); expect(screen.queryByTestId("seat-asked")).toBeNull(); expect(screen.getByTestId("seat-ask-over").textContent).toMatch(/position is unchanged.*stands until you cancel it.*all of yours/); fireEvent.click(btn("seat-ask-again")); expect(closed).toEqual([["ask"]]); expect(btn("seat-drop")).toBeTruthy();
   });
 });

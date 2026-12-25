@@ -23,14 +23,16 @@ const shot = async (page: Page, name: string) => {
 
 /** looked at in every frame: when the row, the money and the line are all there, by the clock */
 const watch = (page: Page) => page.evaluate(() => {
-  const g = window as unknown as { __seen: Record<string, unknown> | null }; g.__seen = null;
+  const g = window as unknown as { __seen: Record<string, unknown> | null; __first?: number }; g.__seen = null; delete g.__first;
   const t = (x: string, root: ParentNode = document) => (root.querySelector(`[data-testid="${x}"]`) as HTMLElement | null)?.innerText.replace(/\s+/g, " ").trim() ?? "";
   const was = t("lean-position-row"), money = t("seat-free"), line = t("seat-status");
   const look = () => {
     const row = document.querySelector('[data-testid="lean-position-row"]'), s = document.querySelector('[data-testid="seat-status"]') as HTMLElement | null;
     const cells = row ? ["lean-position-entry", "lean-position-mark", "lean-position-pnl", "lean-position-liq", "lean-position-health"].map((x) => t(x, row)) : [];
     const box = (document.querySelector('[data-testid="seat-size-input"]') as HTMLInputElement | null)?.value;
-    if (row && t("lean-position-row") !== was && cells.every((c) => c !== "" && !c.startsWith("–")) && t("seat-free") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "") && t("seat-status") !== line) { g.__seen = { at: Date.now(), row: t("lean-position-row"), money: t("seat-free"), line: t("seat-status"), box, tx: (s?.querySelector("a") as HTMLAnchorElement | null)?.href ?? "" }; return; }
+    // the position and the money are there; the entry price follows once the chain has said it (a price server's word is not enough for that)
+    if (!g.__first && row && t("lean-position-row") !== was && t("seat-free") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "")) g.__first = Date.now();
+    if (row && t("lean-position-row") !== was && cells.every((c) => c !== "" && !c.startsWith("–")) && t("seat-free") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "") && t("seat-status") !== line) { g.__seen = { at: Date.now(), first: g.__first, row: t("lean-position-row"), money: t("seat-free"), line: t("seat-status"), box, tx: (s?.querySelector("a") as HTMLAnchorElement | null)?.href ?? "" }; return; }
     requestAnimationFrame(look);
   };
   requestAnimationFrame(look);
@@ -89,12 +91,12 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
     await page.evaluate(() => { const w = window as unknown as { __down?: number }; delete w.__down; document.addEventListener("pointerdown", () => { const b = document.querySelector('[data-testid="seat-submit"]'); if (b) w.__down = Math.round(b.getBoundingClientRect().top); }, { capture: true, once: true }); });
     await press(); const top = (await page.evaluate(() => (window as unknown as { __down?: number }).__down)) ?? before;
     await expect.poll(() => page.evaluate(() => !!(window as unknown as { __seen: unknown }).__seen), { timeout: 45_000, intervals: [50] }).toBe(true);
-    const s = (await page.evaluate(() => (window as unknown as { __seen: { at: number; row: string; money: string; line: string; box: string; tx: string } }).__seen)), sig = /tx\/(\w+)/.exec(s.tx)?.[1] ?? "";
+    const s = (await page.evaluate(() => (window as unknown as { __seen: { at: number; first: number; row: string; money: string; line: string; box: string; tx: string } }).__seen)), sig = /tx\/(\w+)/.exec(s.tx)?.[1] ?? "";
     await expect.poll(() => landed.has(sig), { timeout: 10_000 }).toBe(true); // this very order: others may trade at the same time
-    const r = { what, pressToRowMs: s.at - t, landingToRowMs: s.at - landed.get(sig)!, ...s }; out.push(r); console.log(`OK   ${what}: press to row ${r.pressToRowMs} ms, landing to row ${r.landingToRowMs} ms | ${s.line} | ${s.row} | free ${s.money} | box "${s.box}"`);
+    const r = { what, pressToRowMs: s.at - t, landingToPositionMs: s.first - landed.get(sig)!, landingToRowMs: s.at - landed.get(sig)!, ...s }; out.push(r); console.log(`OK   ${what}: press to row ${r.pressToRowMs} ms, landing to position ${r.landingToPositionMs} ms, to its entry price from the chain ${r.landingToRowMs} ms | ${s.line} | ${s.row} | free ${s.money} | box "${s.box}"`);
     const times = await page.evaluate(() => (window as unknown as { percolatorOrders?: { total: number; steps: [string, number][] }[] }).percolatorOrders?.at(-1)); console.log(`     ${times?.total} ms: ${times?.steps.map(([n, ms]) => `${n} ${ms}`).join(", ")}`);
     const moved = (await y()) - top; console.log(`     the button moved by ${moved} px`); for (const l of changed(above, await blocks(page))) console.log(`       ${l}`); if (moved) for (const l of await page.evaluate(() => (window as unknown as { __frames: string[] }).__frames)) console.log(`       frame ${l}`); if (what !== "first trade, with its deposit") expect(Math.abs(moved), "the page moves under the finger").toBeLessThanOrEqual(24);
-    expect(s.box).toBe(""); expect(r.landingToRowMs, "from landing to a complete row").toBeLessThan(300); return r;
+    expect(s.box).toBe(""); expect(r.landingToPositionMs, "from landing to the position").toBeLessThan(300); expect(r.landingToRowMs, "from landing to its entry price from the chain").toBeLessThan(2_000); return r;
   };
     await id(page, "seat-money").fill("500"); await ready("40");
     await timed("first trade, with its deposit", async () => { await id(page, "seat-submit").click(); });

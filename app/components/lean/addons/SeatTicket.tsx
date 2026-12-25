@@ -26,7 +26,7 @@ import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { PART, expectedFill, offText, partTooSmall, pct, priceNow, pricedInput } from "@/lib/engine/addons/seat/cost";
 import { loses } from "@/lib/engine/addons/seat/plans";
 import { nothingLeft, waysHere } from "@/lib/engine/addons/seat/way-out";
-import { APART, ASKED, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, MARK_OLD_SLOTS, markOld, NO_CAP, NO_PRICE_ENDS, NOTHING_LEFT, noPriceYet, OWED, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
+import { APART, ASKED, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, MARK_OLD_SLOTS, markOld, NO_CAP, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, ASK_STAYS, noPriceYet, OWED, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { leverRange, marketLeverage, opening, qtyForLever, roomLeft, whyNoMore, type Lever, type LeverRange } from "@/lib/engine/addons/seat/leverage";
 import { afterOrder } from "@/lib/engine/after-order";
 import { seatBook } from "@/lib/engine/addons/seat/entry";
@@ -258,7 +258,7 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
     if (steps.includes("again")) return (
       <div className="mt-2" data-testid="seat-ask-over">
         <Notice tone="warn">
-          {steps.includes("end") ? NO_PRICE_ENDS : "No price was agreed in time, so this close did not fill. Your position is unchanged."}
+          {steps.includes("end") ? NO_PRICE_ENDS : `${NOT_IN_TIME}${it.official ? "" : ` ${ASK_STAYS}`}`}
           <span className="mt-2 flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" data-testid="seat-ask-again" disabled={off} loading={d.busy === "ask"} onClick={() => void d.askClose()}>Ask again</Button>
             {steps.includes("end") && <Button size="sm" variant="secondary" data-testid="seat-end" disabled={off} loading={d.busy === "end"} onClick={() => void d.end()}>End the market and leave</Button>}

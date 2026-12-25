@@ -34,6 +34,8 @@ export const ENDED = "This market has ended. No order is taken any more: take yo
 export const GAIN_WAITS = "Nothing can be withdrawn right now: the market still owes you your gain. It is paid as others settle their losses.";
 export const OWED = "The market still owes you a gain. It is paid as others settle their losses: withdraw again later, it stays yours.";
 /** nobody has priced the market for longer than Core allows */
+/** a close that ran out in a market on a token's own feed stays asked on the chain until its owner takes it back, and if the pool has to close winners meanwhile, all of the position goes */
+export const NOT_IN_TIME = "No price was agreed in time, so this close did not fill. Your position is unchanged.", ASK_STAYS = "Your wish to close stands until you cancel it: if the pool has to close positions meanwhile, it may close all of yours.";
 export const NO_PRICE_ENDS = "This market has had no price for a long time, so no close can fill. You can end the market: everybody in it then leaves at its last price, and you can withdraw.";
 /** the same, on a market that others trade in, before the day is over */
 export const noPriceYet = (left: string): string => `No close can fill while the market has no price. If none comes, you can end the market in about ${left}: everybody in it then leaves at its last price.`;
