@@ -210,7 +210,8 @@ describe("leverage limits view = the RC model", () => {
     expect(previewOrder(i, { buys: false, qty: 40n * U, equity: 0n })).toMatchObject({ ok: true, kind: "exit" }); // full close
     const v = limitsView(i);
     expect(v.alwaysExitUnits).toBe(40n * U); expect(v.handoffUnits).toBe(0n);
-    expect(limitsLines(v, 100n * U).join(" ")).toContain(EXIT_WINDOW_TEXT); // PROD-022 exit promise, verbatim from the RC client (was REDUCE_COPY)
+    expect(limitsLines(v, 100n * U, true).join(" ")).not.toMatch(/you can close/i); // on an old price that is for the pool to say (old-price.ts)
+    expect(limitsLines(v, 100n * U).join(" ")).toMatch(/you can close up to 40\.00 units while there is a fresh price/); expect(limitsLines(v, 100n * U).join(" ")).toContain(EXIT_WINDOW_TEXT); // PROD-022 exit promise, verbatim from the RC client (was REDUCE_COPY)
   });
   it("v2 hand-off: a position opened P2P (no record) closed into the LP may not grow W (1031); a covered close is still fine", () => {
     const i = inp({ cfg: { ceilX100: 500n }, oiLong: 60n * U, oiShort: 60n * U });

@@ -176,7 +176,7 @@ describe("a mark against its feed", () => {
     world(terms);
     const it0 = await one();
     expect(it0.priceCheck).toBe("far");
-    expect(openBlockLine(it0)).toBe("This market's price is still far from the token's price. Opening is paused until it catches up. You can withdraw, and close while the market's own price is recent.");
+    expect(openBlockLine(it0)).toBe("This market's price is still far from the token's price. Opening is paused until it catches up. This does not stop closing or withdrawing.");
     expect(marketWarnings(it0)).toContain("price far from the token's price");
     const [row] = await listLauncherMarkets(ctx());
     expect(row.priceCheck).toBe("far");
