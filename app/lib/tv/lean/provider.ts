@@ -43,11 +43,20 @@ export class PriceFeed {
 
 /** A history that is this far from the price is not this market's (another unit, or another token) and is not drawn. A pool that last traded a while ago may well be 40 % off: that one stays. */
 export const WRONG_UNIT_FACTOR = 3;
-export function historyFits(m: ChartMarket, lastClose: number, price: number | null): boolean {
-  if (price === null) return true;
-  if (m.index) return indexMatchesMark(lastClose, price); // a market may call itself "BTC": the exchanges' bars are drawn only under a price that agrees
-  const r = lastClose / price;
-  return r < WRONG_UNIT_FACTOR && r > 1 / WRONG_UNIT_FACTOR;
+/** against a mark that stopped moving hours ago only another unit or token is this far: a real price can move several times over meanwhile */
+export const OLD_MARK_FACTOR = 100;
+export interface Refs { live: number | null; mark: number | null; markFresh: boolean }
+const within = (a: number, b: number, factor: number): boolean => a / b < factor && a / b > 1 / factor;
+/** Judged against a current price: the servers' or a fresh mark. A good history is never thrown away because the mark is old, and with nothing to judge by it is drawn. */
+export function historyFits(m: ChartMarket, lastClose: number, r: Refs): boolean {
+  const fresh = r.markFresh ? r.mark : null;
+  if (m.index) {
+    // a market may call itself "BTC": the exchanges' bars are drawn only under a price that agrees
+    const ref = fresh ?? r.live;
+    return ref !== null ? indexMatchesMark(lastClose, ref) : r.mark === null || within(lastClose, r.mark, WRONG_UNIT_FACTOR);
+  }
+  const ref = r.live ?? fresh;
+  return ref !== null ? within(lastClose, ref, WRONG_UNIT_FACTOR) : r.mark === null || within(lastClose, r.mark, OLD_MARK_FACTOR);
 }
 
 /**
@@ -73,19 +82,22 @@ export const PAUSE_SECS = 90;
 export const POLL_MS: Record<CandleKind, number> = { dex: 60_000, index: 20_000, mark: 0 };
 export const RETRY_MS = [1_500, 4_000];
 
+export type HistoryState = "shown" | "refused" | "missing";
 export interface LeanProviderDeps {
   market: ChartMarket;
   feed: PriceFeed;
-  /** the market's mark per token: what a history is checked against while no live price is known, and always for an index */
+  /** the market's mark per token: what a history is judged against, and where the chart starts when there is neither history nor a live price */
   mark?: () => number | null;
+  /** false once the mark has stopped moving */
+  markFresh?: () => boolean;
   fetchImpl?: (url: string) => Promise<Response>;
   nowSec?: () => number;
   sleep?: (ms: number) => Promise<void>;
   hidden?: () => boolean;
   /** true once bars of the token's pool are on the chart: CoinGecko's attribution is then required */
   onPoolBars?: () => void;
-  /** false = the history could not be drawn as this market's and was left out */
-  onHistory?: (shown: boolean) => void;
+  /** whether the history is on the chart: "refused" = it is not this market's, "missing" = the source gave none yet */
+  onHistory?: (state: HistoryState) => void;
 }
 
 /** four significant digits under $1, down to what a token priced in hundred-millionths needs */
@@ -101,12 +113,15 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
   const get = d.fetchImpl ?? ((u: string) => fetch(u)), now = d.nowSec ?? (() => Math.floor(Date.now() / 1000));
   const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))), hidden = d.hidden ?? (() => typeof document !== "undefined" && document.visibilityState === "hidden");
   const last = new Map<ProviderResolution, ProviderBar>();
-  /** the history was for another unit or token: none of it is drawn */
+  /** the history last read was for another unit or token: none of it is drawn */
   let refused = false, lastClose: number | null = null;
-  /** resolutions whose first page came back without any history (the free source's rate limit outlasted the retries) */
+  /** resolutions whose chart lacks history (refused, not answered, or an old copy): when a read brings it, the whole chart is read again */
   const bare = new Set<ProviderResolution>();
-  const reference = () => { const mark = d.mark?.() ?? null; return kind === "index" ? mark ?? feed.latest() : feed.latest() ?? mark; };
-
+  /** the chart was started at the mark, with no live price: the first live price starts it over instead of drawing a candle from the mark to it */
+  const fromMark = new Set<ProviderResolution>();
+  const good = new Map<ProviderResolution, ProviderBar[]>();
+  const mark = () => d.mark?.() ?? null;
+  const fits = (close: number) => historyFits(m, close, { live: feed.latest(), mark: mark(), markFresh: d.markFresh?.() ?? true });
   const read = async (res: ProviderResolution, before: number | null): Promise<ProviderBar[]> => {
     const url = historyUrl(m, res, before);
     if (!url) return [];
@@ -121,7 +136,8 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
     for (let i = 0; ; i++) {
       try {
         const bars = await read(res, before);
-        if (bars.length || i >= RETRY_MS.length || !historyUrl(m, res, before)) return bars;
+        // only the first page: an empty OLDER page is simply the start of the token's history
+        if (bars.length || before !== null || i >= RETRY_MS.length || !historyUrl(m, res, before)) return bars;
       } catch (e) { if (i >= RETRY_MS.length) throw e; }
       await sleep(RETRY_MS[i]!);
     }
@@ -132,24 +148,38 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
     async resolveSymbol() {
       const what = kind === "dex" ? "price in its own pools (DEX)" : kind === "index" ? "index price on public exchanges" : "mark price";
       // whatever symbol a saved layout names, this chart is of this market: the order ticket beside it cannot follow a symbol change
-      const ref = feed.latest() ?? lastClose;
+      // the axis digits are fixed here, before any bar: the mark is known even when nothing else is
+      const ref = feed.latest() ?? lastClose ?? mark();
       return { slab: m.slab, symbol: m.ticker, description: `${m.ticker} · ${what}`, referencePrice: ref, hasVolume: kind !== "mark", priceScale: 10 ** axisDecimals(ref), exchange: kind === "dex" ? "DEX" : kind === "index" ? "Index" : "Percolator" };
     },
     async searchSymbols() { return []; },
     async getBars(req): Promise<BarsPage> {
       const res = req.resolution, source = kind === "mark" ? "perp-mark" : kind === "index" ? "external" : "dex";
-      let bars = refused ? [] : await readSure(res, req.firstRequest ? null : req.toSec);
-      if (req.firstRequest) {
-        const tail = bars.at(-1);
-        if (tail && !historyFits(m, tail.close, reference())) { refused = true; bars = []; }
-        d.onHistory?.(!refused);
-        if (!refused && !bars.length && historyUrl(m, res, null)) bare.add(res); else bare.delete(res);
-        const price = feed.latest();
-        // no history at all: one bar at the price now, so the chart starts instead of saying "no data"
-        if (!bars.length && price !== null) bars = [foldPrice(null, price, now(), res)];
-        if (bars.length) { last.set(res, bars.at(-1)!); lastClose = bars.at(-1)!.close; } else last.delete(res);
+      if (!req.firstRequest) {
+        const older = refused ? [] : await readSure(res, req.toSec).catch(() => [] as ProviderBar[]);
+        if (kind === "dex" && older.length) d.onPoolBars?.();
+        return { bars: older, noMoreHistory: older.length === 0, source };
       }
-      if (kind === "dex" && !refused && bars.length) d.onPoolBars?.();
+      // a failed history read never takes the chart (and the trader's levels on it) away
+      let bars = await readSure(res, null).catch(() => [] as ProviderBar[]);
+      const has = !!historyUrl(m, res, null), tail = bars.at(-1);
+      refused = !!tail && !fits(tail.close);
+      bare.delete(res); fromMark.delete(res);
+      if (refused) bars = [];
+      if (bars.length) good.set(res, bars);
+      else if (has) {
+        bare.add(res);
+        if (!refused) bars = good.get(res) ?? [];
+      }
+      d.onHistory?.(refused ? "refused" : has && !bars.length ? "missing" : "shown");
+      const fromHistory = bars.length > 0;
+      if (!bars.length) {
+        // no history: one bar at the price now, else at the mark, so there is a chart for the levels to be on
+        const live = feed.latest(), at = live ?? mark();
+        if (at !== null) { bars = [foldPrice(null, at, now(), res)]; if (live === null) fromMark.add(res); }
+      }
+      if (bars.length) { last.set(res, bars.at(-1)!); lastClose = bars.at(-1)!.close; } else last.delete(res);
+      if (kind === "dex" && fromHistory) d.onPoolBars?.();
       return { bars, noMoreHistory: bars.length === 0, source };
     },
     subscribeBars(_slab, res, handlers, lastBar) {
@@ -158,6 +188,7 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
       const push = (bar: ProviderBar) => { last.set(res, bar); handlers.onBar(bar); };
       const off = feed.subscribe((price) => {
         const t = now(), was = current();
+        if (fromMark.delete(res)) { heard = t; handlers.onReset?.(); return; }
         if (heard && t - heard > PAUSE_SECS && historyUrl(m, res, null)) { heard = t; tickedAt = null; handlers.onReset?.(); return; }
         heard = t;
         const bar = foldPrice(was, price, t, res);
@@ -165,11 +196,12 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
         push(bar);
       });
       const poll = async () => {
-        if (stopped || refused || hidden()) return;
+        if (stopped || hidden()) return;
         const bars = await read(res, null).catch(() => [] as ProviderBar[]);
-        if (stopped || !bars.length || !historyFits(m, bars.at(-1)!.close, reference())) return;
-        // the history that was missing is there now: the whole chart is read again, not only its newest bars
-        if (bare.delete(res)) { handlers.onReset?.(); return; }
+        if (stopped || !bars.length) return;
+        // the history that was missing or refused is judged again, and if it is good the whole chart is read again, not only its newest bars
+        if (bare.has(res)) { if (fits(bars.at(-1)!.close)) { bare.delete(res); handlers.onReset?.(); } return; }
+        // once accepted, a history is followed wherever it goes: a source that moves away from a mark that stands still is exactly what has to be seen
         for (const b of bars.slice(-3)) {
           const bar = mergeBar(current(), b, tickedAt === b.timeSec);
           if (bar) push(bar);

@@ -150,8 +150,9 @@ export class PositionLines {
   private create(kind: LineKind, spec: LineSpec, chart: TvChartApi): void {
     const live: Live = { id: null, creating: null, spec };
     this.lines.set(kind, live);
-    live.creating = chart
-      .createShape(
+    let made: Promise<TvEntityId>;
+    try {
+      made = chart.createShape(
         { time: this.nowSec(), price: spec.price },
         {
           shape: "horizontal_line",
@@ -164,8 +165,13 @@ export class PositionLines {
           zOrder: "top",
           overrides: shapeOverrides(spec),
         },
-      )
-      .then(
+      );
+    } catch {
+      // no bars to draw on yet: the next sync tries again
+      this.lines.delete(kind);
+      return;
+    }
+    live.creating = made.then(
         (id) => {
           live.creating = null;
           if (this.disposed || this.lines.get(kind) !== live || !this.latest[kind]) {
@@ -201,8 +207,10 @@ export class PositionLines {
       }
       live.spec = want;
     } catch {
-      // The drawing vanished (layout reload, symbol change): recreate next sync.
-      if (this.lines.get(kind) === live) this.lines.delete(kind);
+      // The drawing vanished (layout reload, "remove drawings", symbol change): draw it again now.
+      if (this.lines.get(kind) !== live) return;
+      this.lines.delete(kind);
+      this.create(kind, want, chart);
     }
   }
 

@@ -50,20 +50,37 @@ describe("a history that is not this market's is not drawn", () => {
     feed.set(0.0346);
     const page = await provider.getBars(first);
     expect(page.bars).toEqual([bar(1800, 0.0346, 0.0346, 0.0346, 0.0346)]);
-    expect(onHistory).toHaveBeenLastCalledWith(false);
+    expect(onHistory).toHaveBeenLastCalledWith("refused");
     expect((await provider.getBars({ ...first, firstRequest: false, toSec: 900 })).bars).toEqual([]);
   });
-  it("a pool that moved a lot since its last trade stays; an index must agree closely", () => {
-    expect(historyFits(PENGU, 0.05, 0.035)).toBe(true);
-    expect(historyFits(PENGU, 35, 0.035)).toBe(false);
-    expect(historyFits(PENGU, 0.000035, 0.035)).toBe(false);
-    expect(historyFits(SOL, 150, 140)).toBe(false);
-    expect(historyFits(SOL, 141, 140)).toBe(true);
-    expect(historyFits(SOL, 150, null)).toBe(true);
+  it("a pool that moved a lot since its last trade stays; an index must agree closely with a current price", () => {
+    const now = (mark: number | null, live: number | null = null) => ({ mark, live, markFresh: true });
+    expect(historyFits(PENGU, 0.05, now(0.035))).toBe(true);
+    expect(historyFits(PENGU, 35, now(0.035))).toBe(false);
+    expect(historyFits(PENGU, 0.000035, now(0.035))).toBe(false);
+    expect(historyFits(SOL, 150, now(140))).toBe(false);
+    expect(historyFits(SOL, 141, now(140))).toBe(true);
+    expect(historyFits(SOL, 150, now(null))).toBe(true);
   });
-  it("is checked against the mark while no live price is known", async () => {
+  it("is not thrown away because the mark is old: only another unit or token is that far from it", () => {
+    const old = (mark: number) => ({ mark, live: null, markFresh: false });
+    expect(historyFits(SOL, 150, old(140))).toBe(true);
+    expect(historyFits(PENGU, 0.035, old(0.01))).toBe(true);
+    expect(historyFits(PENGU, 140, old(0.0346))).toBe(false);
+    expect(historyFits(SOL, 1, old(140))).toBe(false);
+  });
+  it("is checked against the mark while no live price is known, and the chart then starts at the mark", async () => {
     const { provider } = make({ pages: [[candle(1800, 34.6)]], mark: () => 0.0346 });
-    expect((await provider.getBars(first)).bars).toEqual([]);
+    expect((await provider.getBars(first)).bars).toEqual([bar(1800, 0.0346, 0.0346, 0.0346, 0.0346)]);
+  });
+  it("once accepted, an index is followed even far from a mark that stands still", async () => {
+    vi.useFakeTimers();
+    const { provider } = make({ market: SOL, pages: [[candle(1800, 141)], [candle(1800, 130)]], mark: () => 140 });
+    const page = await provider.getBars(first);
+    const onBar = vi.fn();
+    provider.subscribeBars("S2", "15", { onBar }, page.bars[0]!, "external");
+    await vi.advanceTimersByTimeAsync(POLL_MS.index);
+    expect(onBar).toHaveBeenLastCalledWith(expect.objectContaining({ close: 130 }));
   });
 });
 
@@ -79,6 +96,36 @@ describe("an empty answer of the free history source", () => {
     const page = await provider.getBars(first);
     expect(page.bars).toEqual([bar(1800, 0.0346, 0.0346, 0.0346, 0.0346)]);
     expect(page.noMoreHistory).toBe(false);
+  });
+});
+
+describe("with no live price", () => {
+  it("the axis takes its digits from the mark, so a cheap token's levels do not read 0.00", async () => {
+    const { provider } = make({ pages: [[]], mark: () => 0.00341 });
+    expect((await provider.resolveSymbol("S")).priceScale).toBe(10 ** 6);
+  });
+  it("the first live price starts the chart over instead of drawing a candle from the mark to it", async () => {
+    const { provider, feed } = make({ pages: [[]], mark: () => 0.0346 });
+    const page = await provider.getBars(first);
+    const onBar = vi.fn(), onReset = vi.fn();
+    provider.subscribeBars("S", "15", { onBar, onReset }, page.bars[0]!, "dex");
+    feed.set(0.028);
+    expect(onReset).toHaveBeenCalledTimes(1);
+    expect(onBar).not.toHaveBeenCalled();
+  });
+  it("a history source that fails leaves a chart for the levels, not an error over it", async () => {
+    const { provider } = make({ fetchImpl: async () => { throw new Error("down"); }, mark: () => 0.0346 });
+    expect((await provider.getBars(first)).bars).toEqual([bar(1800, 0.0346, 0.0346, 0.0346, 0.0346)]);
+  });
+  it("a second read that comes back empty keeps the candles already had", async () => {
+    const { provider } = make({ pages: [[candle(900, 0.0345), candle(1800, 0.0346)], []] });
+    await provider.getBars(first);
+    expect((await provider.getBars(first)).bars).toHaveLength(2);
+  });
+  it("an empty older page is asked once", async () => {
+    const { provider, urls } = make({ pages: [[]] });
+    await provider.getBars({ ...first, firstRequest: false, toSec: 900 });
+    expect(urls).toHaveLength(1);
   });
 });
 

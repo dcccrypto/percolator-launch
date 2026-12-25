@@ -17,6 +17,8 @@ let version = "v32.2.0";
 
 const shapes: { price: number; text: string }[] = [];
 const built: Record<string, unknown>[] = [];
+/** the drawings the chart still has */
+const alive = new Set<string>();
 class FakeWidget {
   constructor(options: Record<string, unknown>) { built.push(options); }
   chartReady = () => Promise.resolve();
@@ -30,8 +32,8 @@ class FakeWidget {
     onIntervalChanged: () => ({ subscribe: () => {}, unsubscribe: () => {} }),
     resolution: () => "15",
     symbol: () => "S",
-    createShape: (point: { price: number }, o: { text: string }) => { shapes.push({ price: point.price, text: o.text }); return Promise.resolve(`id${shapes.length}`); },
-    getShapeById: () => ({ setPoints: () => {}, setProperties: () => {} }),
+    createShape: (point: { price: number }, o: { text: string }) => { shapes.push({ price: point.price, text: o.text }); const id = `id${shapes.length}-${alive.size}`; alive.add(id); return Promise.resolve(id); },
+    getShapeById: (id: string) => { if (!alive.has(id)) throw new Error("no such drawing"); return { setPoints: () => {}, setProperties: () => {} }; },
     removeEntity: () => {},
     resetData: () => {},
   });
@@ -45,7 +47,7 @@ const market = (more: Partial<MarketItem> = {}): MarketItem => ({
 const { LeanChart } = await import("@/components/lean/app/trade/LeanChart");
 
 beforeEach(() => {
-  version = "v32.2.0"; shapes.length = 0; built.length = 0; localStorage.clear(); resetTradingViewLoaderForTests();
+  version = "v32.2.0"; shapes.length = 0; alive.clear(); built.length = 0; localStorage.clear(); resetTradingViewLoaderForTests();
   window.TradingView = { widget: FakeWidget as never };
 });
 afterEach(() => { cleanup(); delete window.TradingView; vi.restoreAllMocks(); });
@@ -80,6 +82,19 @@ describe("LeanChart", () => {
   it("a mark the page calls not moving is labelled so on the chart too", async () => {
     render(<LeanChart it={market({ funding: { kind: "relay", dtSlots: 1_500n } } as never)} />);
     await waitFor(() => expect(shapes.map((s) => s.text)).toEqual(["Mark (not updating)"]), wait);
+  });
+  it("a flagged look-alike keeps its mint in the chart's title", async () => {
+    render(<LeanChart it={market({ asset: "1000PENGU (Fake)" } as never)} />);
+    await waitFor(() => expect(built).toHaveLength(1), wait);
+    const info = await (built[0]!.datafeed as { resolveSymbol(n: string, ok: (s: { description: string }) => void, no: (e: string) => void): void });
+    const got = await new Promise<{ description: string }>((ok, no) => info.resolveSymbol("x", ok, no));
+    expect(got.description).toContain("PENGU (Fake) ·");
+  });
+  it("a line the chart lost is drawn again", async () => {
+    render(<LeanChart it={market()} />);
+    await waitFor(() => expect(shapes.length).toBe(1), wait);
+    shapes.length = 0; alive.clear();
+    await waitFor(() => expect(shapes.map((s) => s.text)).toEqual(["Mark (Percolator)"]), wait);
   });
   it("without the library the plain chart is shown", async () => {
     version = "";

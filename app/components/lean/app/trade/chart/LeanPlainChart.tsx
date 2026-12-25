@@ -4,6 +4,8 @@
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { CandlestickSeries, ColorType, createChart, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { useChartTheme } from "@/hooks/useChartTheme";
+import { LiqEdgeChip } from "@/components/trade/LiqEdgeChip";
+import { liqEdgeFromCoordinate } from "@/lib/chart-liq-edge";
 import { openingRange } from "@/lib/chart-fit";
 import type { ChartDataProvider, ProviderBar, ProviderResolution } from "@/lib/tv/data/provider";
 import { axisDecimals } from "@/lib/tv/lean/provider";
@@ -18,6 +20,9 @@ export const LeanPlainChart: FC<{ slab: string; provider: ChartDataProvider; lin
   const theme = useChartTheme();
   const box = useRef<HTMLDivElement>(null);
   const series = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const paneHeight = useRef<() => number>(() => 0);
+  const [edge, setEdge] = useState<"above" | "below" | null>(null);
+  const liq = lines.liq?.price ?? null;
   const [res, setRes] = useState<ProviderResolution>("15");
   const [state, setState] = useState<"loading" | "bars" | "empty" | "error">("loading");
   const [round, setRound] = useState(0);
@@ -35,6 +40,7 @@ export const LeanPlainChart: FC<{ slab: string; provider: ChartDataProvider; lin
     });
     const s = chart.addSeries(CandlestickSeries, { upColor: theme.upColor, downColor: theme.downColor, borderVisible: false, wickUpColor: theme.upColor, wickDownColor: theme.downColor });
     series.current = s;
+    paneHeight.current = () => chart.paneSize().height;
     setMade((n) => n + 1);
     let off: (() => void) | null = null, dead = false;
     const precise = (price: number) => { const d = axisDecimals(price); s.applyOptions({ priceFormat: { type: "price", precision: d, minMove: 10 ** -d } }); };
@@ -43,7 +49,10 @@ export const LeanPlainChart: FC<{ slab: string; provider: ChartDataProvider; lin
         const now = Math.floor(Date.now() / 1000);
         const page = await provider.getBars({ slab, resolution: res, fromSec: 0, toSec: now, countBack: 300, firstRequest: true });
         if (dead) return;
-        if (page.bars.length) precise(page.bars.at(-1)!.close);
+        // axis digits also when no bar has arrived yet (the levels are drawn then too)
+        const ref = page.bars.at(-1)?.close ?? (await provider.resolveSymbol(slab)).referencePrice;
+        if (dead) return;
+        if (ref) precise(ref);
         s.setData(page.bars.map(candle));
         // opens on the newest bars at a readable width, not on the whole history squeezed in
         const range = openingRange(page.bars.length, chart.timeScale().width());
@@ -65,10 +74,18 @@ export const LeanPlainChart: FC<{ slab: string; provider: ChartDataProvider; lin
     return () => { if (series.current === s) for (const d of drawn) s.removePriceLine(d); };
   }, [lines, made]);
 
+  // price lines do not stretch the axis: a liquidation price off screen is named at the edge it is past
+  useEffect(() => {
+    const look = () => { const s = series.current; setEdge(liq === null || !s ? null : liqEdgeFromCoordinate(s.priceToCoordinate(liq), paneHeight.current())); };
+    look();
+    const id = setInterval(look, 500);
+    return () => clearInterval(id);
+  }, [liq, made]);
+
   return (
     <div data-testid="lean-chart" data-engine="plain" className="flex h-full flex-col border border-[var(--border)] bg-[var(--panel-bg)] p-1.5 lg:p-2">
       <div className="mb-1 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <div className="flex min-w-0 items-center gap-2">{head}</div>
+        <div className="flex min-w-0 items-center gap-2">{head}<LiqEdgeChip edge={edge} price={liq} /></div>
         <div className="flex items-center gap-1" role="group" aria-label="Bar size">
           {SIZES.map((x) => (
             <button key={x.res} type="button" data-testid={`chart-size-${x.label}`} aria-pressed={res === x.res} onClick={() => setRes(x.res)}

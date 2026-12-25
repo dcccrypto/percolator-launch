@@ -129,7 +129,8 @@ export const LeanTvChart: FC<{
     if (!ready) return;
     edge.current = "";
     lookLiq();
-    const id = setInterval(lookLiq, 500);
+    // the same slow timer puts back a line that could not be drawn (no bars yet) or that a loaded layout or "remove drawings" took away
+    const id = setInterval(() => { drawn.current?.sync(latest.current.lines); lookLiq(); }, 500);
     return () => clearInterval(id);
   }, [ready, lookLiq]);
 
