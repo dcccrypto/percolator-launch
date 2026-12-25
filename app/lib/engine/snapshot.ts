@@ -38,6 +38,8 @@ export interface Snapshot {
   entries: Record<string, unknown>;
   /** the RPC refused some of the page's own reads: the page asks for those itself, and a complete file is better while it is fresh enough */
   partial?: true;
+  /** the list of price feeds (GET /api/lean/feeds) of the same moment: which of the markets are token markets, and their names */
+  feeds?: Record<string, unknown>;
 }
 
 const sortKeys = (v: unknown): unknown => {
@@ -107,6 +109,9 @@ export function parseSnapshot(j: unknown): Snapshot | null {
 interface BootGlobal { snap?: Promise<unknown>; manifest?: Promise<unknown> }
 const BOOT = "__LEAN_BOOT__";
 const boot = (): BootGlobal | undefined => (typeof window === "undefined" ? undefined : (window as unknown as Record<string, BootGlobal | undefined>)[BOOT]);
+
+/** the page file the <head> script asked for, for looking at only (first-look.ts); null = none, or its reads are too old */
+export async function bootFile(): Promise<Snapshot | null> { const s = parseSnapshot(await Promise.resolve(boot()?.snap).catch(() => null)); return s && Date.now() - s.at < MAX_TOTAL_AGE_MS ? s : null; }
 
 let current: Snapshot | null = null;
 let receivedAt = 0;

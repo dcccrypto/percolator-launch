@@ -4,6 +4,7 @@
  * says so. What has never been seen cannot be missed here: who can work an address out reads it (readMarketItems), who cannot asks again.
  */
 import bs58 from "bs58";
+import { readsOf } from "./poll";
 import type { AccountInfo, Connection, GetProgramAccountsFilter, PublicKey } from "@solana/web3.js";
 
 export type Row = { pubkey: PublicKey; account: AccountInfo<Buffer> };
@@ -19,6 +20,8 @@ export const matches = (data: Uint8Array, filters: readonly GetProgramAccountsFi
 });
 
 export async function scanAccounts(conn: Conn, program: PublicKey, filters: GetProgramAccountsFilter[]): Promise<Row[]> {
+  // reads that are not the page's own (the page file's, engine/first-look.ts, and the server's that makes it): what they do not hold is not there to be asked for
+  if (readsOf(conn)) return [...(await conn.getProgramAccounts(program, { commitment: "confirmed", filters }))] as Row[];
   const id = program.toBase58(), known = seen.get(id) ?? new Map<string, Row>(); seen.set(id, known);
   const before = [...known.values()].filter((r) => matches(r.account.data, filters)); // as it was when the list was asked for
   const rows = [...(await conn.getProgramAccounts(program, { commitment: "confirmed", filters }))] as Row[], listed = new Set(rows.map((r) => r.pubkey.toBase58()));

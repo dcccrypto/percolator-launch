@@ -141,7 +141,7 @@ describe("the flows use it", () => {
     const plan = vi.fn(async (c: AddonsContext) => { seen.push(c); return { label: "t", signers: [], instructions: [] }; });
     let sends = 0;
     const sender = vi.fn(async () => { if (sends++ === 0) throw Object.assign(new Error("custom program error: 0x7e"), {}); return "sig"; }); // 126 oracleSameSlot: transient
-    await rcTradeFlow(mkDeps(ctx, h.data.owner, sender), { cfgAddress: cfgAddr, buys: false, qty: 1n, reduceOnly: true }, { read: read as never, plan: plan as never });
+    await rcTradeFlow(mkDeps(ctx, h.data.owner, sender), { cfgAddress: cfgAddr, buys: false, qty: 1n, reduceOnly: true, told: true }, { read: read as never, plan: plan as never });
     expect(seen).toHaveLength(3);                       // limits read, first plan, second plan
     expect(seen[0]).not.toBe(ctx); expect(seen[1]).toBe(seen[0]);   // the batch's context
     expect(seen[2]).toBe(ctx);                          // the re-plan: live reads

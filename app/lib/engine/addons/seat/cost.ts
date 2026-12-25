@@ -1,7 +1,8 @@
 /**
  * What an order against the pool is expected to fill at, and what that costs against the price now: said before the press, for opening and for closing, from the same numbers the order's
  * limit is made of (views/quote.ts). The program (pool-order IFACE, "Price servers"): an opening fills at the base price plus the spread plus a crowd fee that grows once a side holds more
- * than half of what the pool takes; closing what was opened with the pool fills at the base price. The base is the worse of the servers' prices and the market's own. Core's fee comes on top.
+ * than half of what the pool takes; closing what was opened with the pool fills at the base price. The base is the worse of the servers' prices and the market's own. Core's fee comes on top of an
+ * opening only: a close charges the one who leaves nothing (Core `tradeClose` has no fee step; measured on devnet).
  */
 import { opensPosition, quoteFor } from "../views/quote";
 import type { LimitsInput } from "../views/limits";
@@ -34,8 +35,11 @@ export function expectedFill(a: Ask): Expected | null {
   if (now <= 0n || base <= 0n) return null;
   const input = opens ? pricedInput(a.limits, base, a.capUsd, a.held) : null, px = opens ? quoteFor(input, a.buys, a.qty)?.px : base;
   if (px === undefined) return null;
-  const worse = a.buys ? px - now : now - px, fee = (px * a.feeBps) / BPS, over = opens ? (abs(px - base) * BPS + base / 2n) / base : 0n, spread = opens ? (over < input!.cfg.spreadBps ? over : input!.cfg.spreadBps) : 0n;
-  return { px, now, offBps: (worse * BPS) / now, spreadBps: spread, crowdBps: over - spread, feeBps: a.feeBps, totalBps: ((worse + fee) * BPS) / now, usd: ((worse + fee) * a.qty) / U, opens };
+  // of an order that turns a position round, only the part that opens pays
+  const closing = (a.held > 0n && !a.buys) || (a.held < 0n && a.buys) ? (abs(a.held) < a.qty ? abs(a.held) : a.qty) : 0n;
+  const feeBps = (a.feeBps * (a.qty - closing)) / a.qty;
+  const worse = a.buys ? px - now : now - px, fee = (px * feeBps) / BPS, over = opens ? (abs(px - base) * BPS + base / 2n) / base : 0n, spread = opens ? (over < input!.cfg.spreadBps ? over : input!.cfg.spreadBps) : 0n;
+  return { px, now, offBps: (worse * BPS) / now, spreadBps: spread, crowdBps: over - spread, feeBps, totalBps: ((worse + fee) * BPS) / now, usd: ((worse + fee) * a.qty) / U, opens };
 }
 
 export const pct = (bps: bigint): string => `${(Number(bps) / 100).toFixed(2)}%`;

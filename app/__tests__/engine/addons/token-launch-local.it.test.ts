@@ -20,7 +20,8 @@ import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planS
 import { ALL, deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { expectedFill } from "@/lib/engine/addons/seat/cost";
 import { closeAll, seatOrder, type Wish } from "@/lib/engine/addons/seat/flow";
-import { Lane } from "@/lib/engine/addons/seat/servers";
+import { Lane, basePrice } from "@/lib/engine/addons/seat/servers";
+import { leverRange, qtyForLever, type Lever } from "@/lib/engine/addons/seat/leverage";
 import type { TradeKey } from "@/lib/engine/addons/seat/keys";
 import nacl from "tweetnacl";
 import WebSocket from "ws";
@@ -93,9 +94,24 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
       const settled = !(await view()).seat.asked; // looked at last, so that a close that never fills still shows whether the rest works
       if (!settled) { await sendIt("cancel the close", () => planDropClose(base)); await trade(closeAll(false, up)); }
       expect(await held()).toBe(0n);
+      // the end of the leverage slider is an order that the program takes, on both sides: with $20 here the margin binds, not the room
+      { const v = await view(); await sendIt("leave 20", () => planLeave({ ...base, amount: v.account.capital - 20n * U })); }
+      for (const buys of [true, false]) {
+        for (let i = 0; ; i++) {
+          const v = await view(), s = lane.state(cfg), limits = (await readLimitsInput(ctx, cfg, null)).input, mark = limits.market.markPrice, settled = v.account.capital + v.account.lockedMargin;
+          const l: Lever = { limits, mark, base: basePrice(s.prices, mark, buys), capUsd: s.capUsd, held: 0n, buys, money: v.account.equity < settled ? v.account.equity : settled, feeBps: v.core!.market.tradeFeeBps }, r = leverRange(l), half = qtyForLever(l, r.max / 2, r.most);
+          const over = await seatOrder(td, { address: v.address, seat: v.seat }, { buys, qty: (r.most * 104n) / 100n, worst: buys ? up : down }); expect(over).toMatchObject({ kind: "refused" });
+          const e = await seatOrder(td, { address: v.address, seat: v.seat }, { buys, qty: r.most, worst: buys ? up : down });
+          say(`  ${buys ? "long" : "short"} with ${l.money}: slider to ${r.max}x = ${r.most} contracts (half: ${half}); 104 % ${over.kind === "refused" ? over.why : ""}, the largest ${e.kind}`);
+          if (e.kind !== "filled" && i < 3) { await later(3_000); continue; } // the price moved more than what is kept back
+          expect(e.kind).toBe("filled"); const now = await view(), p = now.account.positions[0]!; expect(p.size).toBe(r.most);
+          const lev = Number((p.size * now.core!.market.markPrice) / now.account.equity) / Number(U); expect(Math.abs(lev - r.max)).toBeLessThan(0.15); break;
+        }
+        await trade(closeAll(buys, buys ? down : up));
+      }
       await sendIt("remove this device", () => planRemoveKey({ ...base, key: key.publicKey })); const w = await view(); await expect(seatOrder(td, { address: w.address, seat: w.seat }, { buys: true, qty, worst: up })).resolves.toMatchObject({ kind: "refused", why: "key" });
       await sendIt("withdraw all", () => planLeave(base)); expect(await readSeatView(ctx, pool, t.kp.publicKey)).toBeNull();
-      const end = await t.bal(); say(`  out with ${end} of ${1_000n * U}; ${sol0 - await t.lamports()} lamports of fees in all`); expect(end > 985n * U && end <= 1_005n * U).toBe(true);
+      const end = await t.bal(); say(`  out with ${end} of ${1_000n * U}; ${sol0 - await t.lamports()} lamports of fees in all`); expect(end > 980n * U && end <= 1_005n * U).toBe(true);
       expect(settled, "a close asked on the chain fills without the price servers").toBe(true);
     } finally { unwatch(); shut(); }
   }

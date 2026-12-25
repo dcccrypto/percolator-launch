@@ -15,16 +15,20 @@ export type Outcome = { kind: "filled"; fill: Fill } | { kind: "refused"; why: s
 /** what the servers say now about one pool; null = fewer than two of them have said it */
 export interface LaneState { alive: number; /** nothing can be filled now */ away: boolean; /** and that is because they do not know the pool (yet): a market made a moment ago */ unknown?: boolean; slot: bigint | null; prices: bigint[]; capUsd: bigint | null; minUsd: bigint | null }
 
-export const AWAY_MS = 3_000, HELLO_MS = 2_000, PRICE_LIVES_MS = 10_000, NEED = 2;
+export const AWAY_MS = 3_000, HELLO_MS = 1_000, PRICE_LIVES_MS = 10_000, NEED = 2;
 /** a server that did not know a pool is asked again every HELLO_MS; its last answer counts this long */
-const UNKNOWN_MS = 3 * HELLO_MS;
+const UNKNOWN_MS = 6_000;
+/** pools greeted at most per HELLO_MS. A server takes 10 messages a second from one page, orders included: greetings must never be why an order is told "busy" */
+export const GREET_MAX = 4;
+/** a price on show is called stopped when two servers have not spoken of it for this long, or say themselves that it is this old */
+export const QUIET_MS = 4_000, PRICE_OLD_MS = 8_000;
 /** an order lives this many slots (about 6 s) */
 export const LIFE = 25n;
 /** an order without any answer is given up after this long when no server tells the slot either */
 const SILENT_MS = 20_000;
 const isNumber = (w: string | undefined) => w === "number" || w === "1045";
 
-interface Said { slot: bigint | null; price: bigint; capUsd: bigint; minUsd: bigint; at: number }
+interface Said { slot: bigint | null; price: bigint; capUsd: bigint; minUsd: bigint; at: number; /** how old the price was at the server when it said so; 0 = it does not say */ old: number }
 interface Line { url: string; ws: Socket | null; up: boolean; downAt: number; tries: number; slot: bigint | null; slotAt: number; pools: Map<string, Said>; /** when it last answered a greeting with "I do not serve that pool" (it does not say which) */ unknownAt: number }
 /** `held`: two servers refuse it with this word, but it may still fill */
 type Hear = (s: "sent" | "filling" | "held", sig?: string, steps?: unknown) => void;
@@ -41,6 +45,9 @@ const late = (r: Running): Outcome => { const why = shared([...r.no.values()]); 
 export class Lane {
   private lines: Line[];
   private desks = new Map<string, { d: Desk; users: number }>();
+  /** pools whose price is only shown: greeted in turn with what GREET_MAX leaves */
+  private shown = new Map<string, { pool: PublicKey; users: number; since: number }>();
+  private turn = 0;
   private running = new Map<string, Running>();
   private hears = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -53,18 +60,38 @@ export class Lane {
   open(d: Desk): () => void {
     const id = d.seat.toBase58(), had = this.desks.get(id);
     if (had) { had.users++; had.d = d; } else this.desks.set(id, { d, users: 1 });
-    if (this.closed) { this.closed = false; this.lines.forEach((l) => { l.downAt = this.now(); this.dial(l); }); this.timer = setInterval(() => this.tick(), HELLO_MS); }
+    this.start();
     this.lines.forEach((l) => this.hello(l, d));
     let done = false;
     return () => {
       if (done) return; done = true;
       const x = this.desks.get(id); if (x && --x.users === 0) this.desks.delete(id);
-      if (!this.desks.size) { this.closed = true; if (this.timer) clearInterval(this.timer); this.timer = null; this.lines.forEach((l) => { l.up = false; l.ws?.close(); l.ws = null; }); }
+      this.stop();
     };
   }
+  /** keeps the price of one pool coming, for the eye only, until the returned function is called */
+  watch(pool: PublicKey): () => void {
+    const id = pool.toBase58(), had = this.shown.get(id);
+    if (had) had.users++; else this.shown.set(id, { pool, users: 1, since: this.now() });
+    this.start();
+    if (!had && this.shown.size <= GREET_MAX && !this.held(id)) this.lines.forEach((l) => this.hello(l, { pool, seat: pool, portfolio: null }));
+    let done = false;
+    return () => { if (done) return; done = true; const x = this.shown.get(id); if (x && --x.users === 0) this.shown.delete(id); this.stop(); };
+  }
+  private start() { if (!this.closed) return; this.closed = false; this.lines.forEach((l) => { l.downAt = this.now(); this.dial(l); }); this.timer = setInterval(() => this.tick(), HELLO_MS); }
+  private stop() { if (this.desks.size || this.shown.size) return; this.closed = true; if (this.timer) clearInterval(this.timer); this.timer = null; this.lines.forEach((l) => { l.up = false; l.ws?.close(); l.ws = null; }); }
+  private held(pool58: string) { for (const { d } of this.desks.values()) if (d.pool.toBase58() === pool58) return true; return false; }
   subscribe(f: () => void): () => void { this.hears.add(f); return () => { this.hears.delete(f); }; }
   private tell() { this.hears.forEach((f) => f()); }
-  private tick() { this.lines.forEach((l) => this.desks.forEach(({ d }) => this.hello(l, d))); this.tell(); }
+  /** the seats at every turn, the pools that are only shown one after the other */
+  private round(): Desk[] {
+    const seats = [...this.desks.values()].map((x) => x.d), rest = [...this.shown.values()].filter((x) => !this.held(x.pool.toBase58())), n = Math.min(rest.length, Math.max(1, GREET_MAX - seats.length));
+    const now = Array.from({ length: n }, (_, i) => rest[(this.turn + i) % rest.length]!); this.turn = rest.length ? (this.turn + n) % rest.length : 0;
+    return [...seats, ...now.map(({ pool }) => ({ pool, seat: pool, portfolio: null }))];
+  }
+  private tick() { const all = this.round(); this.lines.forEach((l) => all.forEach((d) => this.hello(l, d))); this.tell(); }
+  /** a page that was in the background is behind (timers sleep there): asks at once */
+  wake() { if (!this.closed) this.tick(); }
   private hello(l: Line, d: Desk) { this.say(l, { t: "hello", pool: d.pool.toBase58(), ...(d.portfolio ? { seat: d.seat.toBase58(), portfolio: d.portfolio.toBase58() } : {}) }); }
   private say(l: Line, x: unknown): boolean { if (!l.up || !l.ws) return false; try { l.ws.send(JSON.stringify(x)); return true; } catch { return false; } }
 
@@ -72,7 +99,7 @@ export class Lane {
     if (this.closed || l.ws) return;
     let ws: Socket; try { ws = this.make(l.url); } catch { return; }
     l.ws = ws;
-    ws.onopen = () => { if (l.ws !== ws) return; l.up = true; l.tries = 0; this.desks.forEach(({ d }) => this.hello(l, d)); this.tell(); };
+    ws.onopen = () => { if (l.ws !== ws) return; l.up = true; l.tries = 0; this.round().forEach((d) => this.hello(l, d)); this.tell(); };
     ws.onerror = () => {};
     ws.onclose = () => {
       if (l.ws !== ws) return;
@@ -86,7 +113,7 @@ export class Lane {
     let x: Record<string, unknown>; try { x = JSON.parse(text) as Record<string, unknown>; } catch { return; } if (!x || typeof x !== "object") return;
     const l = this.lines[from], slot = big(x.slot);
     if ((x.t === "slot" || x.t === "ready") && slot !== null) { l.slot = slot; l.slotAt = this.now(); this.expire(); }
-    if (x.t === "ready" && typeof x.pool === "string") { const price = big(x.price) ?? 0n; l.pools.set(x.pool, { slot, price, capUsd: big(x.capUsd) ?? 0n, minUsd: big(x.minUsd) ?? 0n, at: this.now() }); }
+    if (x.t === "ready" && typeof x.pool === "string") { const price = big(x.price) ?? 0n; l.pools.set(x.pool, { slot, price, capUsd: big(x.capUsd) ?? 0n, minUsd: big(x.minUsd) ?? 0n, at: this.now(), old: typeof x.ageMs === "number" && x.ageMs > 0 ? x.ageMs : 0 }); }
     if (x.t === "no" && x.id === "" && x.code === "pool") l.unknownAt = this.now();
     const r = typeof x.id === "string" ? this.running.get(x.id) : undefined;
     if (r && (x.job === undefined || x.job === r.job)) {
@@ -106,6 +133,15 @@ export class Lane {
 
   /** the slot that at least two servers have reached */
   slot(): bigint | null { const v = sorted(this.lines.flatMap((l) => (l.up && l.slot !== null && this.now() - l.slotAt < PRICE_LIVES_MS ? [l.slot] : []))); return v.length >= NEED ? v[v.length - NEED] : null; }
+  /** the price for the eye: the middle one of what the servers say now. "stopped" as soon as two of them do not speak of it, or say that it is old. Never the input of an order */
+  live(pool: PublicKey): { px: bigint | null; state: "live" | "wait" | "stopped" | "none" } {
+    const k = pool.toBase58(), t = this.now(), turns = Math.ceil(this.shown.size / GREET_MAX), quiet = Math.max(QUIET_MS, 3 * turns * HELLO_MS);
+    const v = sorted(this.lines.flatMap((l) => { const s = l.up ? l.pools.get(k) : undefined; return s && s.price > 0n && t - s.at < quiet && s.old + (t - s.at) < Math.max(PRICE_OLD_MS, quiet) ? [s.price] : []; })), n = v.length;
+    if (n >= NEED) return { px: n % 2 ? v[(n - 1) / 2]! : (v[n / 2 - 1]! + v[n / 2]!) / 2n, state: "live" };
+    if (t - (this.shown.get(k)?.since ?? t) < quiet && !this.lines.some((l) => l.pools.has(k))) return { px: null, state: "wait" };
+    // two servers are there and none has ever named this pool: it is not one of theirs
+    return { px: null, state: this.lines.filter((l) => l.up).length >= NEED && !this.lines.some((l) => l.pools.has(k)) ? "none" : "stopped" };
+  }
   state(pool: PublicKey): LaneState {
     const alive = this.lines.filter((l) => l.up).length, k = pool.toBase58();
     const saidBy = (l: Line) => { const s = l.up ? l.pools.get(k) : undefined; return s && this.now() - s.at < PRICE_LIVES_MS ? [s] : []; }, said = this.lines.flatMap(saidBy);

@@ -100,6 +100,6 @@ export const liveNumbers = (b: RestingBook, seat: Pick<Seat, "restBase" | "restU
 export const isLive = (s: Shown): boolean => s.tone === "live" || s.tone === "busy";
 
 /** a line on the chart for each waiting order: "SL 27.00", "TP 36.00", "LIM 28.50" */
-export interface ChartLine { id: string; price: number; label: string; kind: "stop" | "take" | "limit" }
+export interface ChartLine { id: string; price: number; /** the same price in atoms of the market unit (the chart turns it into the token's price) */ atoms: bigint; label: string; kind: "stop" | "take" | "limit" }
 const WORD = { stop: "SL", take: "TP", limit: "LIM" } as const, px = (v: bigint) => formatMarkPrice(Number(v) / 1e6).replace(/^\$/, "");
-export const linesOf = (orders: readonly Shown[]): ChartLine[] => orders.filter(isLive).map((s) => { const kind = s.kind === "order" ? "limit" : s.kind, p = s.trigger ?? s.worst; return { id: s.id, price: Number(p) / 1e6, label: `${WORD[kind]} ${px(p)}`, kind }; });
+export const linesOf = (orders: readonly Shown[]): ChartLine[] => orders.filter(isLive).map((s) => { const kind = s.kind === "order" ? "limit" : s.kind, p = s.trigger ?? s.worst; return { id: s.id, price: Number(p) / 1e6, atoms: p, label: `${WORD[kind]} ${px(p)}`, kind }; });

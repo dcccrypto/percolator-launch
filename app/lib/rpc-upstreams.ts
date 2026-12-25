@@ -28,6 +28,7 @@
  *  - Nothing that identifies an upstream (URL, host, key) is ever returned to a caller, put in a header, or logged: failures surface as
  *    one generic error, and any upstream body that is passed through is scrubbed of the configured URLs, hosts and keys.
  */
+import { completeList, listRequest } from "@/lib/complete-lists";
 import { createHash } from "node:crypto";
 import bs58 from "bs58";
 import { appRpcOverride } from "./app-rpc-url";
@@ -480,7 +481,14 @@ export class UpstreamPool {
       if (!u.primary && !(u.builtin && network === "devnet") && !(await this.clusterOk(u, network, left))) continue;
       attempts += 1;
       try {
-        const r = await this.attempt(u, body, this.deadlineMs - (this.now() - started), opts.signal);
+        const budget = this.deadlineMs - (this.now() - started);
+        // a list from a keyed node: ask it a second time and the free node as well, at once; lib/complete-lists.ts puts the answers together
+        const lists = process.env.LEAN_COMPLETE_LISTS === "1" && !u.builtin && listRequest(body) !== null;
+        const free = lists ? upstreams.find((x) => x.builtin && x.url === PUBLIC_DEVNET_RPC) : undefined;
+        const others = lists ? [u, ...(free ? [free] : [])].map((x) => this.attempt(x, body, Math.min(budget, 4_000), opts.signal).then((o) => o.json as unknown)) : [];
+        others.forEach((o) => o.catch(() => {})); // a refusal of an extra question is nobody's failure
+        let r = await this.attempt(u, body, budget, opts.signal);
+        if (lists) r = { ...r, json: await completeList(body, r.json, others, async (b) => (await this.attempt(u, b, budget, opts.signal)).json) };
         this.markOk(u);
         if (mutating && resent && !Array.isArray(body)) {
           const err = (r.json as { error?: { code?: unknown; message?: unknown } } | null)?.error;

@@ -108,7 +108,7 @@ describe("market list", () => {
     expect(it0.creator?.equals(P.creator)).toBe(true);
     expect(it0.record?.equals(w.record)).toBe(true);
     expect(it0.trading?.stage).toBe("no-risk"); // the creator can enable trading on it
-    expect(marketName(it0, [it0])).toBe(`1MBONK (${mint.slice(0, 4)})-PERP`);
+    expect(marketName(it0, [it0])).toBe(`BONK (${mint.slice(0, 4)})`);
     expect(priceSourceLine(it0)).toMatch(/PushFeed/);
     expect(isMarketStale(it0)).toBe(false);
     invalidateReads(); const all = await readMarketItems(ctx(), null);
@@ -158,10 +158,10 @@ describe("market list", () => {
   it("an unflagged token named like another market's asset carries its mint", async () => {
     api.mockImplementation(async () => new Response(JSON.stringify({ program: P.pushfeed.toBase58(), set: P.set.toBase58(), feeds: [{ ...listed, flags: [] }] })));
     const major = world({ verified: 1 }), user = world();
-    const c = ctx(); (c.lean as unknown as { getMarkets: () => Promise<unknown[]> }).getMarkets = async () => [{ address: major.market, symbol: "1MBONK-PERP" }];
+    const c = ctx(); (c.lean as unknown as { getMarkets: () => Promise<unknown[]> }).getMarkets = async () => [{ address: major.market, symbol: "BONK-PERP" }];
     invalidateReads(); const all = await readMarketItems(c, null);
-    expect(all.find((x) => x.address.equals(user.market))).toMatchObject({ asset: `1MBONK (${mint.slice(0, 4)})`, label: `1MBONK (${mint.slice(0, 4)})` });
-    expect(all.find((x) => x.address.equals(major.market))?.asset).toBe("1MBONK");
+    expect(all.find((x) => x.address.equals(user.market))).toMatchObject({ asset: `BONK (${mint.slice(0, 4)})`, label: `BONK (${mint.slice(0, 4)})` });
+    expect(all.find((x) => x.address.equals(major.market))?.asset).toBe("BONK");
   });
   it("a stranger's class-0 market stays hidden, risk controller or not", async () => {
     world({ feed: k(), riskCfg: true });
@@ -210,7 +210,7 @@ describe("launcher list", () => {
     invalidateReads();
     const [m] = await listLauncherMarkets(ctx());
     expect(m.market.equals(w.market)).toBe(true);
-    expect(m).toMatchObject({ verified: false, feedLabel: `1MBONK (${mint.slice(0, 4)}) price feed` });
+    expect(m).toMatchObject({ verified: false, feedLabel: `BONK (${mint.slice(0, 4)}) price feed` });
     expect(m.user?.mint).toBe(mint);
     down(); resetFeedCache(); invalidateReads();
     expect(await listLauncherMarkets(ctx())).toEqual([]);

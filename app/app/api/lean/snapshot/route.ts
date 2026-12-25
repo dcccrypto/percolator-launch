@@ -9,6 +9,9 @@ import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/eng
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
 import { MAX_TOTAL_AGE_MS, snapshotPage, type Snapshot } from "@/lib/engine/snapshot";
 import { getServerConnection } from "@/lib/server-rpc";
+import { clusterAllowsFaucet } from "@/app/api/lean/faucet/core";
+import { feedListJson } from "@/lib/feeds/list-json";
+import { readIds } from "@/lib/feeds/registrar";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 20;
@@ -59,7 +62,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     if (had && now - had.at < MEMO_MS) return had.snap.partial ? reply(had.snap, SHORT) : reply(had.snap);
     let p = inflight.get(key);
     if (!p) {
-      p = queue.then(async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page, deadline: now + WAIT_RPC_MS, base: youngest() }));
+      p = queue.then(async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page, deadline: now + WAIT_RPC_MS, feeds: feedsNow, base: youngest() }));
       const done = p.catch(() => {}); // never an unhandled rejection
       queue = queue.then(() => Promise.race([done, new Promise((r) => setTimeout(r, QUEUE_MS))]));
       inflight.set(key, p);
@@ -78,6 +81,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
 }
 
+/** which markets are token markets; a deployment without them has no list */
+const feedsNow = async () => { const ids = readIds(); return ids && clusterAllowsFaucet() ? feedListJson(getServerConnection(), ids) : null; };
 /** the newest complete file of any page, if it is young enough to lend its answers */
 const youngest = (): Snapshot | null => [...last.values()].map((l) => l.snap).filter((s) => !s.partial && Date.now() - s.at < BASE_MS).sort((a, b) => b.at - a.at)[0] ?? null;
 /** a page still accepts it */

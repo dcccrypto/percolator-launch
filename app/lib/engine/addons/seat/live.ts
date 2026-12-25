@@ -6,6 +6,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { sameRead, type MarketItem } from "../views/read";
 import type { SeatView } from "./read";
 import { heldOf } from "./entry";
+import { limitsView, withTaker, type LimitsInput } from "../views/limits";
 
 type Known = Pick<SeatView, "seat" | "at" | "ahead" | "slot">;
 /** the order number decides; with the same number the state that was read (not worked out) wins, then the later one of the chain: an answer can be
@@ -41,19 +42,35 @@ export function tellSeat(k: string, v: SeatView | null): void {
 }
 /** a fill that the chain does not show after all: back to what was read */
 export function dropAhead(k: string): void { if (live.get(k)?.view?.ahead) set(k, undefined); }
+/** the pool of the market on screen, read with the seat every 5 s: the list is up to 30 s old, and the crowd fee is a matter of what the pool holds now. By seat, as it is of one moment with it */
+const pools = new Map<string, LimitsInput>();
+export function tellPool(k: string, i: LimitsInput | null): void {
+  const had = pools.get(k);
+  if (!i || (had && had.nowSlot >= i.nowSlot)) return;
+  pools.set(k, i);
+  if (!had || had.lpSigned !== i.lpSigned || had.lpEquity !== i.lpEquity || had.market.oiLong !== i.market.oiLong || had.market.oiShort !== i.market.oiShort) tellAll();
+}
+/** the newer pool state of the two, with the wallet's newest position in it */
+function poolNow(it: MarketItem, k: string, held: bigint | null): Pick<MarketItem, "limitsInput" | "limits"> | null {
+  const read = pools.get(k), from = read && (!it.limitsInput || read.nowSlot > it.limitsInput.nowSlot) ? read : it.limitsInput;
+  if (!from) return null;
+  const limitsInput = withTaker(from, held ?? from.taker?.signed ?? 0n);
+  return limitsInput === it.limitsInput ? null : { limitsInput, limits: limitsView(limitsInput) };
+}
+
 /** any part of the page may have made it: the entry prices changed */
 export const tellAll = () => { live = new Map(live); hears.forEach((f) => f()); };
 
 /** the list with the newest state of each seat in it */
 export function withLiveSeats(items: MarketItem[] | undefined, wallet: PublicKey | null, now: ReadonlyMap<string, Entry>): MarketItem[] | undefined {
-  if (!items || !wallet || !now.size) return items;
+  if (!items || !wallet || (!now.size && !pools.size)) return items;
   let changed = false;
   const out = items.map((it) => {
-    const e = it.bySeat && it.riskCfg ? now.get(seatKey(it.riskCfg, wallet)) : undefined;
-    if (!e || (it.seat && e.view ? !newer(e.view, it.seat) : (it.seat?.at ?? 0) > e.gone && !e.view)) return it;
+    const k = it.bySeat && it.riskCfg ? seatKey(it.riskCfg, wallet) : null, e = k ? now.get(k) : undefined;
+    if (!e || (it.seat && e.view ? !newer(e.view, it.seat) : (it.seat?.at ?? 0) > e.gone && !e.view)) { const p = k && poolNow(it, k, it.seat ? heldOf(it.seat) : null); if (!p) return it; changed = true; return { ...it, ...p }; }
     changed = true;
     const v = e.view, p = v?.account.positions[0], held = v ? heldOf(v) : 0n;
-    return { ...it, seat: v, walletUnknown: false, position: p ? { side: p.side, notional: p.notional } : null, ...(it.limitsInput ? { limitsInput: { ...it.limitsInput, taker: { signed: held, recSigned: held } } } : {}) };
+    return { ...it, seat: v, walletUnknown: false, position: p ? { side: p.side, notional: p.notional } : null, ...poolNow(it, k!, held) };
   });
   return changed ? sameRead(items, out) : items;
 }

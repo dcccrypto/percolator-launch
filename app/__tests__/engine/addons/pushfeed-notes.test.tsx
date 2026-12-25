@@ -101,7 +101,7 @@ describe("/trade", () => {
   const open = () => screen.getByTestId("lean-open-submit") as HTMLButtonElement;
   it("says why, names it in the header, holds Long and Short, and leaves Close on", () => {
     state.items = [mk({ priceCheck: "far", position: { side: "long", notional: 100n * U } })];
-    render(<LeanTrade market={K(1).toBase58()} />); fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: "0.01" } });
+    render(<LeanTrade market={K(1).toBase58()} />); fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: "10000" } });
     expect(screen.getByTestId("lean-price-warning").textContent).toContain(RC.REFUSAL_TEXT.far);
     expect(screen.getByTestId("market-warning").textContent).toContain("price is catching up");
     expect(open().disabled).toBe(true);
@@ -120,7 +120,7 @@ describe("/trade", () => {
   });
   it("a market near its feed trades as usual", () => {
     state.items = [mk()];
-    render(<LeanTrade market={K(1).toBase58()} />); fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: "0.01" } });
+    render(<LeanTrade market={K(1).toBase58()} />); fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: "10000" } });
     expect(screen.queryByTestId("lean-price-warning")).toBeNull();
     expect(screen.queryByTestId("market-warning")).toBeNull();
     expect(open().disabled).toBe(false);

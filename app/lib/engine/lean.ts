@@ -4,6 +4,7 @@
  * No encoder, account parser or money math lives here: instructions come from `LeanClient`, sizes, PnL and margins from the SDK. This file only maps Lean
  * accounts onto the engine-neutral view types and turns a Lean market (a symbol of the deployment) into the adapter's market id.
  */
+import { noteCore } from "./send";
 import { Keypair, PublicKey, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import {
@@ -68,6 +69,7 @@ export class LeanAdapter implements EngineAdapter {
   private infoCache: EngineInfo | null = null;
 
   constructor(readonly conn: Connection, readonly deployment: AppDeployment, private readonly hints: AccountHints = browserHints()) {
+    noteCore(deployment.programs.percolator); // the send step knows Core by it
     this.client = new LeanClient(conn, deployment as LeanDeployment); // the client reads the optional ids only to trade against the matcher
   }
   private hintKey(owner: PublicKey) { return `percolator:lean:account:${this.deployment.dex.toBase58()}:${owner.toBase58()}`; }

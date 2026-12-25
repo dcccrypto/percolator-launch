@@ -41,6 +41,7 @@ export interface TokenFacts {
   /** pools whose account passed the on-chain owner + both-mints check */
   pools: PoolFact[];
   jupPriceUsd: number | null; firstPoolMs: number | null; verified: boolean; copycat: boolean; /** share of the supply in the largest wallets, percent (Jupiter); null = not known */ topHoldersPct?: number | null;
+  /** the big coin or dollar whose price this token follows (a wrapped or staked one); null or absent = none known */ follows?: string | null;
   /** a lookup about this token failed: nothing can be said about it yet */
   unchecked?: boolean;
 }
@@ -99,6 +100,8 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   const no = (r: string) => { out.reasons.push(r); };
   if (f.unchecked) { out.tier = null; out.flags = []; no("This token could not be checked right now. Try again in a minute."); return out; }
   if (([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(f.mint)) { no("SOL, USDC and USDT are what token prices are measured in, so they cannot get a feed of this kind."); return out; }
+  // LONGTAIL-LAUNCH.md: markets here are for tokens without a big-exchange feed. A wrapped or staked big coin is that coin's market again
+  if (f.follows) { out.tier = null; no(f.follows === "a dollar" ? `${f.symbol} is made to stay at a dollar, so there is nothing to trade. Pick a token with a price of its own.` : `${f.symbol} follows the price of ${f.follows}, which big exchanges already trade. Markets here are for tokens that no big exchange prices yet: pick another one.`); return out; }
   if (!f.spl) { no("This address is not a token on Solana mainnet. Check that you copied the token's mint address."); return out; }
   if (f.spl.decimals > 12) no(`This token uses ${f.spl.decimals} decimals. A market supports at most 12.`);
   for (const t of f.spl.traps ?? []) no(`This token ${t}. A market on it would not be fair to traders.`);

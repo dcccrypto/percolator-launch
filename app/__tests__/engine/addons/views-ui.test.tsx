@@ -36,12 +36,13 @@ const item = (o: Partial<MarketItem>): MarketItem => ({
 import { quoteFor } from "@/lib/engine/addons/views/quote";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { ended } from "../ended";
-const show = (it: MarketItem, data: Record<string, unknown> = {}) => renderTrade(it, { wallet: someone(), data, LeanTrade });
+const show = (it: MarketItem, data: Record<string, unknown> = {}, wallet = someone()) => renderTrade(it, { wallet, data, LeanTrade });
 const done = () => { cleanup(); __forgetTypedForTest(); };
 
 describe("/trade market figures (fixture data)", () => {
-  it("shows the funding sentence with the user's payment, the leverage and capacity lines, the age gate and the keeper buttons", async () => {
-    await show(item({}));
+  it("shows the funding sentence with the user's payment, the leverage and capacity lines, the age gate, and to the creator the two update buttons", async () => {
+    const creator = someone();
+    await show(item({ creator }), {}, creator);
     expect(byId("lean-funding-line").textContent).toBe("Longs pay shorts 0.030% per 8h; you would pay ~$0.30 per 8h on this position");
     const lev = byId("lean-limits").textContent!;
     expect(lev).toContain("Up to 2x on this market right now (market maximum 20x).");
@@ -50,6 +51,12 @@ describe("/trade market figures (fixture data)", () => {
     expect(lev).toMatch(/New positions open in about \d+ min/);
     expect(byId("lean-update-funding")).toBeTruthy();
     expect(byId("lean-update-limits")).toBeTruthy();
+    done();
+    // the keeper sends both on its own: a trader is not asked to
+    await show(item({ creator }));
+    expect([screen.queryByTestId("lean-update-funding"), screen.queryByTestId("lean-update-limits")]).toEqual([null, null]);
+    // what a trader wants to know is in the open
+    expect([byId("info-liquidity").textContent, byId("info-room").textContent, byId("info-leverage").textContent]).toEqual([expect.stringContaining("$10,000 takes the other side"), expect.stringContaining("Buy up to $10,000 more · sell up to $10,000 more"), expect.stringMatching(/Up to 2x.*rises 1x at a time, up to 5x/)]);
     done();
   });
   it("a market without a relay says flat, one without a cap says none; no leverage block without a risk cfg", async () => {

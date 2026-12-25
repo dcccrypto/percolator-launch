@@ -1,27 +1,145 @@
 "use client";
 
-/** The app's trading chart on a Lean market: index candles of the same asset, or the token's own pool history, in the background, the market's own mark and liquidation price as lines. */
-import { useEffect, useMemo, type FC } from "react";
+/**
+ * The trade page's chart on a Lean market: TradingView Advanced Charts when this build has the library, a plain chart otherwise. Candles are the DEX (or index) price,
+ * per token, with the forming bar at the live price; the mark, and the trader's entry, liquidation and close-now prices, are lines. It loads after the page's numbers.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type FC } from "react";
 import dynamic from "next/dynamic";
-import { applyOnChainPoll, setLotExp } from "@/lib/priceStore/priceStore";
+import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
+import { useChartTheme } from "@/hooks/useChartTheme";
+import { chartQueryParam } from "@/lib/chart-engine";
 import { isIndexSymbol } from "@/lib/engine/index/candles";
-import { markUsd } from "@/hooks/lean/useIndexStats";
-import { useLeanAccount } from "../LeanAppProvider";
-import type { RestingLine } from "@/components/trade/TradingChart";
+import { tickerOf, tokenUsd, tokensPer } from "@/lib/engine/per-token";
+import { expectedFill, priceNow } from "@/lib/engine/addons/seat/cost";
+import { laneFor, pricesKnown } from "@/lib/engine/addons/seat/servers";
+import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { FEED_AGE } from "@/lib/engine/addons/views/user-price";
+import { selectChartEngine, tvLibraryVersion } from "@/lib/tv/config";
+import { leanLines } from "@/lib/tv/lean/lines";
+import { restingLines } from "@/lib/tv/lean/resting-lines";
+import type { ChartLine } from "@/lib/engine/addons/seat/resting-desk";
+import { PriceFeed, candleKind, createLeanProvider, type ChartMarket, type HistoryState } from "@/lib/tv/lean/provider";
+import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
+import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
+import { ChartKey } from "./chart/ChartKey";
 
-const TradingChart = dynamic(() => import("@/components/trade/TradingChart").then((m) => m.TradingChart), {
-  ssr: false, loading: () => <div className="h-full min-h-[400px] animate-pulse border border-[var(--border)] bg-[var(--panel-bg)]" />,
-});
+const Skeleton: FC = () => <div data-testid="chart-skeleton" className="h-full min-h-[420px] animate-pulse border border-[var(--border)] bg-[var(--panel-bg)]" />;
+const TvPanel = dynamic(() => import("./chart/LeanTvPanel").then((m) => m.LeanTvPanel), { ssr: false, loading: () => <Skeleton /> });
+const PlainChart = dynamic(() => import("./chart/LeanPlainChart").then((m) => m.LeanPlainChart), { ssr: false, loading: () => <Skeleton /> });
 
-export const LeanChart: FC<{ it: MarketItem; /** stops, take profits and limits that are waiting: drawn as lines */ restingLines?: RestingLine[] }> = ({ it, restingLines }) => {
+/** the feed account's price is repeated as live this long after the page read it (reads come every 30 s) */
+const READ_HOLDS_MS = 45_000;
+
+/** true once the browser has had a quiet moment: the page's numbers are on screen before the chart's own files are asked for */
+function useAfterNumbers(): boolean {
+  const [go, setGo] = useState(false);
+  useEffect(() => {
+    const w = window as Window & { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
+    if (w.requestIdleCallback) { const id = w.requestIdleCallback(() => setGo(true), { timeout: 1_500 }); return () => w.cancelIdleCallback?.(id); }
+    const id = setTimeout(() => setGo(true), 200);
+    return () => clearTimeout(id);
+  }, []);
+  return go;
+}
+
+/** The live price, atoms per market unit, into the chart's feed: the price servers' own (what the ticket calls "Price now"), else the feed account's while it is fresh. */
+function useLivePrices(it: MarketItem, feed: PriceFeed, per: bigint, intoCandles: boolean): readonly bigint[] {
+  const urls = useLeanApp().addons.ctx?.dep.orderServers, cfg = it.bySeat ? it.riskCfg : undefined, cfg58 = cfg?.toBase58() ?? null;
+  const [prices, setPrices] = useState<readonly bigint[]>([]);
+  const served = useRef(false);
+  const t = it.tokenPrice, fresh = t && t.price > 0n && t.ageSlots !== null && t.ageSlots <= FEED_AGE ? t.price : null;
+  const freshRef = useRef(fresh);
+  freshRef.current = fresh;
+  // "fresh" was judged when the page last read it. A hidden tab reads nothing, so the age is also counted from here: an old read is not repeated as the price now
+  const read = useRef({ t, at: Date.now() });
+  if (read.current.t !== t) read.current = { t, at: Date.now() };
+  // the servers' price, else the fresh feed account's, else none: a price that stopped is never left standing as the price now
+  const put = useCallback((now: readonly bigint[]) => {
+    served.current = pricesKnown(now);
+    if (!intoCandles) return;
+    const px = served.current ? priceNow(now, 0n) : Date.now() - read.current.at < READ_HOLDS_MS ? freshRef.current : null;
+    feed.set(px === null ? null : tokenUsd(px, per));
+  }, [feed, per, intoCandles]);
+  useEffect(() => {
+    if (!urls || !cfg) return;
+    const lane = laneFor(urls);
+    const look = () => {
+      const now = lane.state(cfg).prices;
+      put(now);
+      setPrices((was) => (was.join() === now.join() ? was : now));
+    };
+    // no seat and no portfolio: only the pool's price is asked for, with or without a wallet
+    const stop = lane.subscribe(look), shut = lane.open({ pool: cfg, seat: cfg, portfolio: null });
+    look();
+    // servers that go quiet say nothing: looked at again, so that silence is noticed
+    const again = setInterval(look, 2_000);
+    return () => { clearInterval(again); stop(); shut(); served.current = false; };
+  }, [urls, cfg58, put]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a live price is repeated while it lives: one that is not heard again stops counting (provider.ts)
+  useEffect(() => {
+    const feedAccount = () => { if (!served.current) put([]); };
+    feedAccount();
+    const again = setInterval(feedAccount, 2_000);
+    return () => clearInterval(again);
+  }, [fresh, put]);
+  return prices;
+}
+
+const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null; waiting: readonly ChartLine[] }> = ({ it, d, entry, waiting }) => {
+  const slab = it.address.toBase58(), per = tokensPer(it), theme = useChartTheme(), go = useAfterNumbers();
+  // the page's own name for the market: the token's ticker without the unit, a flagged look-alike with its mint in it
+  const ticker = it.asset ?? (it.displaySymbol ? tickerOf(it.displaySymbol, it.unitExp ?? -6) : "Market");
+  const index = !it.mint && isIndexSymbol(it.asset) ? it.asset : undefined;
+  const market = useMemo<ChartMarket>(() => ({ slab, ticker, ...(it.mint ? { mint: it.mint } : index ? { index } : {}) }), [slab, ticker, it.mint, index]);
+  const kind = candleKind(market);
+
+  const markRef = useRef<number | null>(null);
+  markRef.current = it.markPrice > 0n ? tokenUsd(it.markPrice, per) : null;
+  const feed = useMemo(() => new PriceFeed(), [market, per]); // eslint-disable-line react-hooks/exhaustive-deps
+  // candles that are the mark's own take nothing from the price servers
+  const prices = useLivePrices(it, feed, per, kind !== "mark");
+  // where neither a pool nor an index has this market's price, the candles are the mark's own
+  useEffect(() => { if (kind === "mark" && it.markPrice > 0n) feed.set(tokenUsd(it.markPrice, per)); }, [kind, it.markPrice, per, feed]);
+
+  // "not updating" from the same age at which the page itself says the mark is not moving (LeanTrade's lean-stale notice)
+  const stale = isMarketStale(it) || (it.funding.kind === "relay" && it.funding.dtSlots > 750n);
+  const staleRef = useRef(stale);
+  staleRef.current = stale;
+  const [poolBars, setPoolBars] = useState(false), [history, setHistory] = useState<HistoryState>("shown");
+  const provider = useMemo(() => createLeanProvider({ market, feed, mark: () => markRef.current, markFresh: () => !staleRef.current, onPoolBars: () => setPoolBars(true), onHistory: setHistory }), [market, feed]);
+
   // the program's own price for this position (lib/engine/leg-health.ts); no line without one
-  const own = useLeanAccount().account?.positions.find((p) => p.marketAddress === it.address.toBase58()), liqPrice = (it.bySeat ? it.seat?.account.positions[0] : own)?.health?.liqPrice ?? null;
-  const slab = it.address.toBase58(), mark = it.markPrice;
-  useEffect(() => { setLotExp(slab, 0); applyOnChainPoll(slab, mark); }, [slab, mark]); // Lean prices are per unit: no lots
-  const symbol = !it.mint && isIndexSymbol(it.asset) ? it.asset : null;
-  // a launched token has traded before its market did: its own history is behind the mark from the first minute
-  const token = useMemo(() => (it.mint && it.unitExp !== undefined ? { mint: it.mint, symbol: it.displaySymbol ?? "the token", units: 10 ** (-6 - it.unitExp) } : undefined), [it.mint, it.unitExp, it.displaySymbol]);
-  const lean = useMemo(() => ({ symbol, token, markUsd: markUsd({ markPrice: mark }), liqUsd: liqPrice === null ? null : Number(liqPrice) / 1e6 }), [symbol, token, mark, liqPrice]);
-  return <TradingChart key={slab} slabAddress={slab} lean={lean} {...(restingLines?.length ? { restingLines } : {})} />;
+  const own = useLeanAccount().account?.positions.find((p) => p.marketAddress === slab);
+  const pos = it.bySeat ? (d?.view ? d.view.account.positions[0] : it.seat?.account.positions[0]) : own;
+  const liq = pos?.health?.liqPrice ?? null;
+  // what a close pays now, by the same sum the ticket's Close button uses (SeatClose)
+  let close: bigint | null = null; const seat = (d?.view ?? it.seat)?.seat;
+  // none while the ticket offers none: no close through the servers now, or one already asked for
+  if (it.bySeat && pos && pricesKnown(prices) && !(d && (d.byWallet || d.lane.away)) && !(seat?.asked && !seat.forced)) {
+    const buys = pos.side === "short";
+    close = expectedFill({ limits: it.limitsInput, prices, mark: it.markPrice, capUsd: null, held: buys ? -pos.size : pos.size, buys, qty: pos.size, feeBps: it.margins?.tradeFeeBps ?? 0n })?.px ?? null;
+  }
+  const held = pos ? entry : null;
+  const lines = useMemo(() => ({ ...leanLines({ mark: it.markPrice, stale, entry: held, liq, close }, per, kind, theme), ...restingLines(waiting, per, theme) }), [it.markPrice, stale, held, liq, close, per, kind, theme, waiting]);
+
+  const [engine, setEngine] = useState(() => selectChartEngine({ libraryVersion: tvLibraryVersion(), envEngine: process.env.NEXT_PUBLIC_CHART_ENGINE, query: chartQueryParam() }));
+  const fallBack = useCallback((reason: string) => { console.warn(`[chart] TradingView unavailable (${reason}), plain chart shown`); setEngine("lwc"); }, []);
+
+  if (!go) return <Skeleton />;
+  const head = <ChartKey kind={kind} history={history} />;
+  // CoinGecko's terms: visible wherever its bars are shown
+  const foot = poolBars ? (
+    <div className="shrink-0 pt-1 text-right text-[9px] text-[var(--text-secondary)]">
+      <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer" data-testid="coingecko-attribution" className="underline decoration-dotted underline-offset-2">Pool history: Powered by CoinGecko</a>
+    </div>
+  ) : null;
+  const plain = <PlainChart slab={slab} provider={provider} lines={lines} head={head} foot={foot} />;
+  if (engine === "lwc") return plain;
+  return <ErrorBoundary label="Chart" fallback={plain}><TvPanel slab={slab} provider={provider} lines={lines} head={head} foot={foot} atMark={history === "at-mark"} onFailure={fallBack} /></ErrorBoundary>;
 };
+
+/** `entry`: the position's average fill price, atoms per market unit; null = not known. Keyed: every market gets its own chart, saved layout and feed */
+const NONE: readonly ChartLine[] = [];
+export const LeanChart: FC<{ it: MarketItem; d?: SeatDesk; entry?: bigint | null; /** stops, take profits and limits that are waiting: drawn as lines */ restingLines?: readonly ChartLine[] }> = ({ it, d, entry = null, restingLines = NONE }) => <Chart key={it.address.toBase58()} it={it} d={d} entry={entry} waiting={restingLines} />;

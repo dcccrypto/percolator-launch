@@ -18,7 +18,11 @@ export const STRESS_EQUITY_PCT = 90n;
 const BPS = 10_000n;
 
 /** a token's pool after a loss of a tenth: it forgets a tenth of its size a day */
-export const POOL_LOST_LINE = "The liquidity here lost a lot in a short time, so this market takes no new positions for now. That ends by itself within a day or so. You can always close.";
+export function poolLostLine(equity: bigint, loss: bigint): string {
+  const h = equity > 0n ? Number((loss * 240n) / equity) - 24 : null; // hours until what is not forgotten is under a tenth
+  const when = h === null ? "" : h < 1 ? " It opens again by itself in about an hour." : h < 48 ? ` It opens again by itself in about ${h + 1} hours.` : ` It opens again by itself in about ${Math.ceil(h / 24)} days.`;
+  return `The liquidity here lost a lot in a short time, so this market takes no new positions for now.${when} You can always close.`;
+}
 export interface RcQuote { px: bigint; limitPx: bigint }
 export type TradeGate = { quote: RcQuote | null; block: string | null };
 
@@ -51,14 +55,14 @@ export function quoteFor(input: LimitsInput | null | undefined, buys: boolean, q
 
 export const NO_PRICES_LINE = "Loading prices, wait a few seconds. Buy, Sell and Close are off until they load.";
 /** the same line for a market where the wallet's position is known (Close position stays on) */
-export const NO_PRICES_LINE_CLOSE_ON = "Loading prices, wait a few seconds. Buy and Sell are off until they load. Close position still works.";
+export const NO_PRICES_LINE_CLOSE_ON = "Loading prices, wait a few seconds. Buy and Sell are off until they load, Close position stays on.";
 export const noPricesLine = (closeOn: boolean) => (closeOn ? NO_PRICES_LINE_CLOSE_ON : NO_PRICES_LINE);
 export const NO_POSITION_READ_LINE = "Loading your position, wait a few seconds. Buy, Sell and Close are off until it loads.";
 /**
  * The market's FeedRelay is halted (cfg byte 7, set by the guardian): no price update lands, so Core keeps the last mark and would still accept opens at it until
  * the oracle ages past maxStaleness. The app refuses opens and size increases at once; reducing and closing are never blocked.
  */
-export const HALTED_LINE = "This market's price feed is halted, so new positions and size increases are off. Closing usually still works.";
+export const HALTED_LINE = "This market's price feed is halted, so new positions and size increases are off.";
 
 /**
  * What Buy / Sell may do for this order. `walletUnknown` = the wallet has a trading account but its position could not be read (a reduction must not be
@@ -66,7 +70,7 @@ export const HALTED_LINE = "This market's price feed is halted, so new positions
  * FeedRelay halt bit) blocks every order that opens or grows a position; a reduction is never blocked by it. `openBlock` is another reason with the same
  * effect (a user market whose mark is far from its feed: user-price.ts), said in its own words.
  */
-export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, qty: bigint | null | undefined, walletUnknown = false, closeOn = false, halted = false, openBlock: string | null = null, unit = ""): TradeGate {
+export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, qty: bigint | null | undefined, walletUnknown = false, closeOn = false, halted = false, openBlock: string | null = null, unit = "", /** tokens in one unit of the market */ per = 1n): TradeGate {
   if (walletUnknown) return { quote: null, block: NO_POSITION_READ_LINE };
   if (!input) return { quote: null, block: noPricesLine(closeOn) };
   const held = input.taker?.signed ?? 0n;
@@ -81,8 +85,8 @@ export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, 
   if (v.ok) return { quote: null, block: noPricesLine(closeOn) };
   // a size that is above what this side can take: waiting does not fix it, a smaller size does (say how small)
   const max = maxOrderQty(input, { buys, equity: BIG_EQUITY });
-  if (max > 0n && qty > max) return { quote: null, block: `This order is too large: max about ${formatUnits(max, 6, 6)}${unit && ` ${unit}`} right now. Try a smaller size.` };
-  if (max === 0n && input.book && poolRoom(input.lpEquity, input.book.loss) === 0n) return { quote: null, block: POOL_LOST_LINE };
+  if (max > 0n && qty > max) return { quote: null, block: `This order is too large: max about ${formatUnits(max * per, 6, 6)}${unit && ` ${unit}`} right now. Try a smaller size.` };
+  if (max === 0n && input.book && poolRoom(input.lpEquity, input.book.loss) === 0n) return { quote: null, block: poolLostLine(input.lpEquity, input.book.loss) };
   // no room at all on this side: a smaller size cannot help, waiting (open interest can drop) can
   if (max === 0n && v.code === 1024) return { quote: null, block: `No room on this side right now: ${v.reason}. A smaller size will not help; try again after the next update.` };
   return { quote: null, block: `This order would be refused right now: ${v.reason}. Try a smaller size or wait for the next update.` };

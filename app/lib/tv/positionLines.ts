@@ -13,8 +13,8 @@ import type { OverlayPrefs } from "@/lib/chart-overlays";
 import { ESTIMATE_LABEL } from "@/lib/entry-price-display";
 import type { TvChartApi, TvEntityId } from "./types";
 
-export type LineKind = "mark" | "live" | "liq" | "entry";
-export const LINE_KINDS: readonly LineKind[] = ["mark", "live", "liq", "entry"];
+export type LineKind = "mark" | "live" | "liq" | "entry" | "close";
+export const LINE_KINDS: readonly LineKind[] = ["mark", "live", "liq", "entry", "close"];
 
 /** Labels for the two price lines. The Mark is what PnL, margin and liquidation use; Live is the raw DEX spot. */
 export const MARK_LABEL_SMOOTHED = "Mark (smoothed)";
@@ -29,7 +29,9 @@ export interface LineSpec {
   text: string;
 }
 
-export type DesiredLines = Partial<Record<LineKind, LineSpec>>;
+/** a waiting stop loss, take profit or limit order: one line each, named `rest:` and its id (lib/tv/lean/resting-lines.ts) */
+export type RestKey = `rest:${string}`;
+export type DesiredLines = Partial<Record<LineKind, LineSpec>> & Record<RestKey, LineSpec>;
 
 const valid = (p: number | null | undefined): p is number => p != null && Number.isFinite(p) && p > 0;
 
@@ -105,7 +107,7 @@ interface Live {
  * line is one setPoints, a recoloured one is one setProperties.
  */
 export class PositionLines {
-  private readonly lines = new Map<LineKind, Live>();
+  private readonly lines = new Map<string, Live>();
   private latest: DesiredLines = {};
   private disposed = false;
 
@@ -128,8 +130,9 @@ export class PositionLines {
     this.latest = desired;
     const chart = this.safeChart();
     if (!chart) return;
-    for (const kind of LINE_KINDS) {
-      const want = desired[kind];
+    const wanted = desired as Record<string, LineSpec | undefined>;
+    for (const kind of new Set<string>([...LINE_KINDS, ...Object.keys(wanted), ...this.lines.keys()])) {
+      const want = wanted[kind];
       const have = this.lines.get(kind);
       if (!want) {
         if (have) this.remove(kind, have, chart);
@@ -147,11 +150,12 @@ export class PositionLines {
     }
   }
 
-  private create(kind: LineKind, spec: LineSpec, chart: TvChartApi): void {
+  private create(kind: string, spec: LineSpec, chart: TvChartApi): void {
     const live: Live = { id: null, creating: null, spec };
     this.lines.set(kind, live);
-    live.creating = chart
-      .createShape(
+    let made: Promise<TvEntityId>;
+    try {
+      made = chart.createShape(
         { time: this.nowSec(), price: spec.price },
         {
           shape: "horizontal_line",
@@ -164,11 +168,16 @@ export class PositionLines {
           zOrder: "top",
           overrides: shapeOverrides(spec),
         },
-      )
-      .then(
+      );
+    } catch {
+      // no bars to draw on yet: the next sync tries again
+      this.lines.delete(kind);
+      return;
+    }
+    live.creating = made.then(
         (id) => {
           live.creating = null;
-          if (this.disposed || this.lines.get(kind) !== live || !this.latest[kind]) {
+          if (this.disposed || this.lines.get(kind) !== live || !(this.latest as Record<string, LineSpec | undefined>)[kind]) {
             try {
               chart.removeEntity(id);
             } catch {
@@ -189,11 +198,20 @@ export class PositionLines {
       );
   }
 
-  private update(kind: LineKind, live: Live, want: LineSpec, chart: TvChartApi): void {
+  private update(kind: string, live: Live, want: LineSpec, chart: TvChartApi): void {
     if (live.id == null) return;
     const prev = live.spec;
+    let shape: ReturnType<TvChartApi["getShapeById"]>;
     try {
-      const shape = chart.getShapeById(live.id);
+      shape = chart.getShapeById(live.id);
+    } catch {
+      // The drawing vanished (layout reload, "remove drawings", symbol change): draw it again now.
+      if (this.lines.get(kind) !== live) return;
+      this.lines.delete(kind);
+      this.create(kind, want, chart);
+      return;
+    }
+    try {
       if (prev.price !== want.price) shape.setPoints([{ time: this.nowSec(), price: want.price }]);
       if (prev.color !== want.color || prev.style !== want.style || prev.width !== want.width || prev.text !== want.text) {
         // text included: the Mark label switches between "Mark" and "Mark (smoothed)" as the Live line comes and goes (review #4030 N1).
@@ -201,12 +219,11 @@ export class PositionLines {
       }
       live.spec = want;
     } catch {
-      // The drawing vanished (layout reload, symbol change): recreate next sync.
-      if (this.lines.get(kind) === live) this.lines.delete(kind);
+      // It is there but cannot be moved now (no bars for a moment while the bar size changes): kept with its old values, the next sync moves it. Never a second one.
     }
   }
 
-  private remove(kind: LineKind, live: Live, chart: TvChartApi): void {
+  private remove(kind: string, live: Live, chart: TvChartApi): void {
     this.lines.delete(kind);
     if (live.id != null) {
       try {

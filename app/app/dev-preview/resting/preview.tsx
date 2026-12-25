@@ -1,18 +1,34 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
-import { applyOnChainPoll, setLotExp } from "@/lib/priceStore/priceStore";
+import { useChartTheme } from "@/hooks/useChartTheme";
+import { leanLines } from "@/lib/tv/lean/lines";
+import { restingLines } from "@/lib/tv/lean/resting-lines";
+import { RESOLUTION_SECONDS, type ChartDataProvider } from "@/lib/tv/data/provider";
 import { OpenOrdersPanel } from "@/components/lean/addons/resting/OpenOrdersPanel";
 import { TpSlDialog } from "@/components/lean/addons/resting/TpSlDialog";
 import { LimitSection, ModeSwitch, useAttach } from "@/components/lean/addons/resting/TicketResting";
 import { STATES, fixtureView } from "./fixtures";
 
-const TradingChart = dynamic(() => import("@/components/trade/TradingChart").then((m) => m.TradingChart), { ssr: false });
-/** the real chart with candles of a market at $29.50 (the shots script answers /api/lean/candles) and the lines of the fixture's orders */
+const PlainChart = dynamic(() => import("@/components/lean/app/trade/chart/LeanPlainChart").then((m) => m.LeanPlainChart), { ssr: false });
+/** candles of a market at $29.50 made here (nothing is read from the net): the shot must not depend on an exchange */
+const provider: ChartDataProvider = {
+  id: "preview",
+  resolveSymbol: async (slab) => ({ slab, symbol: "NEET", description: "preview", referencePrice: 29.5, hasVolume: false }),
+  getBars: async (req) => {
+    const n = 200, step = RESOLUTION_SECONDS[req.resolution], end = Math.floor(req.toSec / step) * step; let c = 28.2;
+    const bars = Array.from({ length: n }, (_, i) => { const o = c, w = Math.sin(i / 7) * 0.25 + Math.sin(i / 3.1) * 0.12; c = Math.max(24.5, o + w + (29.5 - o) * 0.02); return { timeSec: end - (n - i) * step, open: o, high: Math.max(o, c) + 0.18, low: Math.min(o, c) - 0.18, close: c, volume: 0 }; });
+    return { bars, noMoreHistory: true, source: "percolator" };
+  },
+  subscribeBars: () => () => {},
+  searchSymbols: async () => [],
+};
+/** the real fallback chart with the lines of the fixture's orders, drawn by the same code as on the trade page */
 function ChartPart({ lines }: { lines: ReturnType<typeof fixtureView>["lines"] }) {
-  useEffect(() => { setLotExp("preview-chart", 0); applyOnChainPoll("preview-chart", 29_500_000n); }, []);
-  return <section data-testid="preview-chart" className="h-[460px] border border-[var(--border)]"><TradingChart slabAddress="preview-chart" lean={{ symbol: "SOL", markUsd: 29.5, liqUsd: 24 }} restingLines={lines} /></section>;
+  const theme = useChartTheme();
+  const drawn = useMemo(() => ({ ...leanLines({ mark: 29_500_000n, stale: false, entry: 30_000_000n, liq: 24_000_000n, close: null }, 1n, "dex", theme), ...restingLines(lines, 1n, theme) }), [lines, theme]);
+  return <section data-testid="preview-chart" className="h-[460px] border border-[var(--border)]"><PlainChart slab="preview-chart" provider={provider} lines={drawn} head={null} foot={null} /></section>;
 }
 const usd = (n: number) => BigInt(Math.round(n * 1e6));
 function Ticket({ rest }: { rest: ReturnType<typeof fixtureView> }) {

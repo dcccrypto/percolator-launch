@@ -14,6 +14,8 @@ import type { FundingMarket } from "./funding";
 import type { LimitsInput } from "./limits";
 import { quoteFor, opensPosition, HALTED_LINE } from "./quote";
 import { prefetchedConnection } from "./batch";
+import { oldPriceLine, slotsAge } from "./market-stale";
+import { formatUnits } from "../../units";
 import type { RelayCfg } from "./types";
 
 const { feedRelay: F, riskController: RC, riskExit: RX, riskExitFallback: RXF } = companions;
@@ -140,12 +142,7 @@ export function recSigned(rec: { isLong: boolean; mag: bigint }, m: { oiLong: bi
 export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey, takerPortfolio?: PublicKey | null): Promise<{ input: LimitsInput; marketAddress: PublicKey }> {
   const cfgInfo = await ctx.conn.getAccountInfo(cfgAddress, "confirmed"), rawCfg = parseOwnedRiskCfg(ctx, cfgInfo), cfgBytes = cfgInfo!.data;
   const [mi, pi, slot] = await Promise.all([ctx.conn.getAccountInfo(rawCfg.market, "confirmed"), ctx.conn.getAccountInfo(rawCfg.lpPortfolio, "confirmed"), ctx.conn.getSlot("confirmed")]);
-  const m = parseMarket(bytes(mi, "market")), lp = parsePortfolio(bytes(pi, "LP portfolio"));
-  RC.assertCfgBound(rawCfg, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: rawCfg.market, marketId: m.marketId });
-  // the record totals are raw basis on chain: in contracts at each side's live ratio from here on
-  const cfg: RiskCfg = { ...rawCfg, rcLong: RC.effCeil(rawCfg.rcLong, m.oiLong, m.rawBasisLong), rcShort: RC.effCeil(rawCfg.rcShort, m.oiShort, m.rawBasisShort) };
-  let lpLock: LimitsInput["lpLock"] = null;
-  try { const l = RC.lpModel(m, rawCfg, lp, cfg.market); lpLock = { ok: l.ok, wUnits: l.W, eq: l.eq, req: l.req }; } catch { lpLock = null; }
+  const m = parseMarket(bytes(mi, "market"));
   // the wallet's own position on this market and its record (what it opened through this market's liquidity)
   let taker: LimitsInput["taker"];
   if (takerPortfolio) {
@@ -153,17 +150,31 @@ export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey,
     const [pi2, ri] = await Promise.all([ctx.conn.getAccountInfo(takerPortfolio, "confirmed"), ctx.conn.getAccountInfo(recKey, "confirmed")]);
     let rs = 0n;
     if (ri && ri.data.length === RC.REC_SIZE) { try { rs = recSigned(RC.parseTakerRec(Buffer.from(ri.data)), m); } catch { /* not a record */ } }
-    taker = { signed: signedOf(pi2 ? parsePortfolio(Buffer.from(pi2.data)) : null, m, cfg.market), recSigned: rs };
+    taker = { signed: signedOf(pi2 ? parsePortfolio(Buffer.from(pi2.data)) : null, m, rawCfg.market), recSigned: rs };
   }
+  return { marketAddress: rawCfg.market, input: limitsFrom(ctx, { cfg: rawCfg, cfgBytes, market: m, lp: parsePortfolio(bytes(pi, "LP portfolio")), slot: BigInt(slot), taker }) };
+}
+
+/** the same from accounts that were read already */
+export function limitsFrom(ctx: AddonsContext, a: { cfg: RiskCfg; cfgBytes: Uint8Array; market: Market; lp: Portfolio; slot: bigint; taker?: LimitsInput["taker"] }): LimitsInput {
+  const { cfg: rawCfg, cfgBytes, market: m, lp, slot, taker } = a;
+  RC.assertCfgBound(rawCfg, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: rawCfg.market, marketId: m.marketId });
+  // the record totals are raw basis on chain: in contracts at each side's live ratio from here on
+  const cfg: RiskCfg = { ...rawCfg, rcLong: RC.effCeil(rawCfg.rcLong, m.oiLong, m.rawBasisLong), rcShort: RC.effCeil(rawCfg.rcShort, m.oiShort, m.rawBasisShort) };
+  let lpLock: LimitsInput["lpLock"] = null;
+  try { const l = RC.lpModel(m, rawCfg, lp, cfg.market); lpLock = { ok: l.ok, wUnits: l.W, eq: l.eq, req: l.req }; } catch { lpLock = null; }
   const lpEquity = lp.capital + lp.totalLockedMm, lpSigned = signedOf(lp, m, cfg.market);
-  const book = rawCfg.version === companions.riskController.RC_CFG_ORDERS && RC.isUserMarket(m) ? companions.poolOrders.lossBook(cfgBytes, { maxMoveBps: m.maxMoveBps, mark: m.markPrice, slot: BigInt(slot), equity: lpEquity, position: lpSigned }) : null;
+  const book = rawCfg.version === companions.riskController.RC_CFG_ORDERS && RC.isUserMarket(m) ? companions.poolOrders.lossBook(cfgBytes, { maxMoveBps: m.maxMoveBps, mark: m.markPrice, slot, equity: lpEquity, position: lpSigned }) : null;
   return {
-    marketAddress: cfg.market,
-    input: {
-      cfg, nowSlot: BigInt(slot), lpEquity, lpSigned, taker, lpLock, ...(book ? { book: { loss: book.loss, closeWinners: book.closeWinners } } : {}),
-      market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort },
-    },
+    cfg, nowSlot: slot, lpEquity, lpSigned, taker, lpLock, ...(book ? { book: { loss: book.loss, closeWinners: book.closeWinners } } : {}),
+    market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort },
   };
+}
+/** the pool behind an open seat page, all of one slot; null when an account is missing or not this pool's */
+export function limitsOfSeat(ctx: AddonsContext, r: { cfg: { owner: PublicKey; data: Uint8Array } | null; lp: { data: Uint8Array } | null; market: Market; slot: bigint; held: bigint }): LimitsInput | null {
+  if (!r.cfg || !r.lp) return null;
+  // the program counts a seat's position as its record: it can only be opened through the pool
+  try { return limitsFrom(ctx, { cfg: parseOwnedRiskCfg(ctx, r.cfg as Parameters<typeof parseOwnedRiskCfg>[1]), cfgBytes: r.cfg.data, market: r.market, lp: parsePortfolio(Buffer.from(r.lp.data)), slot: r.slot, taker: { signed: r.held, recSigned: r.held } }); } catch { return null; }
 }
 
 /** RC op 2, permissionless: ratchet the leverage ceiling towards the live target */
@@ -245,26 +256,80 @@ async function whyNoOpen(ctx: AddonsContext, cfgAddress: PublicKey): Promise<str
   return RC.REFUSAL_TEXT.far;
 }
 
-export const ENDS_MARKET_LINE = "There is no fresh price, so your position cannot be closed at the market's price now. Wait for a price, or end the market: trading on it then stops for everyone, for good.";
-export const PRICE_UPDATE_FAILED_LINE = "The price update did not go through, so press Close once more first.";
-export const PART_CLOSED_LINE = "Part of your position is closed. For the rest:";
-/** the price is too old, and what is left could only leave by ending the market for everybody: never done unless the user says so */
-export class EndsMarketError extends Error {
-  constructor(readonly updateFailed = false, readonly partClosed = false) { super(`${partClosed ? `${PART_CLOSED_LINE} ` : ""}${ENDS_MARKET_LINE}`); this.name = "EndsMarketError"; }
+/** the market's last price and its age in slots when it is older than Core allows, else null */
+async function oldPrice(ctx: AddonsContext, market: PublicKey): Promise<{ mark: bigint; slots: bigint; at: string } | null> {
+  const [info, slot] = await Promise.all([ctx.conn.getAccountInfo(market, "confirmed"), ctx.conn.getSlot("confirmed")]);
+  if (!info) return null;
+  const m = parseMarket(Buffer.from(info.data)), slots = BigInt(slot) - m.lastOracleSlot;
+  return m.status === 0 && slots > m.maxStaleness ? { mark: m.markPrice, slots, at: `${market.toBase58()}:${m.lastOracleSlot}` } : null;
+}
+/** `told`: the page shows the old price and its age at the button (closeNote). `per`: tokens in one unit of the market, for the price in words */
+interface Told { told?: boolean; per?: bigint }
+/** the old prices that a press has named */
+const named = new Set<string>();
+/** The page did not know yet that the price is old: the first press says price and age, and sends nothing. */
+async function sayOldPrice(ctx: AddonsContext, market: PublicKey, { told, per }: Told): Promise<void> {
+  const old = told ? null : await oldPrice(ctx, market).catch(() => null); // a failed read never holds up a way out
+  if (old && !named.has(old.at)) { named.add(old.at); throw new Error(`${oldPriceLine(old.mark, old.slots, per)} Nothing was sent. Press again to send it.`); }
+}
+
+export const PART_CLOSED_LINE = "Part of your position is closed.";
+const UNCHANGED_LINE = "Your position is unchanged.";
+/** The price is too old and the pool does not take the position at it. The client's planner would end the market here, for everybody; this app never does: the holder waits for a price. */
+export class NoPriceError extends Error {
+  constructor(readonly slots: bigint | null = null, readonly partClosed = false) {
+    super(`${partClosed ? `${PART_CLOSED_LINE} The rest` : "Your position"} cannot be closed now: the market's price is ${slots === null ? "too" : slotsAge(slots)} old, and the pool does not take it at that price. ${partClosed ? "" : `Nothing was sent and your position is unchanged. `}Try again when a new price arrives.`);
+    this.name = "NoPriceError";
+  }
+}
+/**
+ * A leg that auto-deleveraging left with nothing to trade leaves by Core's ClearDeadLeg (op 13). A loss that its holder cannot pay would go to the market's safety buffer, and an
+ * emptied buffer ends the market for everybody. The launched Core refuses the settling step in front of it then (107, whatever the buffer holds); this app does not send it at all.
+ */
+export const clearWaitsLine = (debt: bigint): string => `This position has nothing left to trade, so there is nothing to close. Its loss is $${formatUnits(debt, 6, 2)} more than your collateral. Nothing was sent: wait until it is liquidated, or deposit a little more than that and press Close again.`;
+/** What Core would charge to the buffer when it settles this leg: the loss since its entry index, less its own gains, the free collateral and this leg's own locked margin, never another market's (Kernels.lean settleFirewallLoss) */
+function unpaidLoss(m: Market, p: Portfolio, market: PublicKey): bigint {
+  const l = legOf(p, market), k = l?.sideName === "short" ? m.kShort : m.kLong;
+  if (!l || l.entryK <= k) return 0n;
+  const loss = (l.rawBasis * (l.entryK - k) + 9_999_999_999n) / 10_000_000_000n, pays = l.posPnl + p.capital + l.lockedMm;
+  return loss > pays ? loss - pays : 0n;
+}
+/** the loss of the holder's leg that nobody has paid; position and market out of one read. 0 in a market that has ended already: nothing can end there */
+async function deadLegDebt(ctx: AddonsContext, account: PublicKey, market: PublicKey): Promise<bigint> {
+  const [p, m] = await ctx.conn.getMultipleAccountsInfo([account, market], "confirmed");
+  if (!p || !m) throw new Error("Your position could not be read, so nothing was sent. Try again in a moment.");
+  const mk = parseMarket(Buffer.from(m.data));
+  return mk.status === 0 ? unpaidLoss(mk, parsePortfolio(Buffer.from(p.data)), market) : 0n;
 }
 
 /**
  * Close the wallet's position (all, or `qty` contracts) the way the market's state asks for: the SDK's exit planner picks it (reduce-only order, or Core's own clearing).
- * `rest`: contracts these instructions leave open. `endMarket`: the user agreed that this may end the market; without it such a plan is never handed out.
+ * `rest`: contracts these instructions leave open. No plan from here ends a market that is active: not by Core's StartWindDown (op 14), not by a ClearDeadLeg (op 13) that charges a loss to the buffer.
  */
-export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; qty?: bigint; endMarket?: boolean }): Promise<EnginePlan & { steps: companions.riskExit.ExitStep[]; rest: bigint }> {
+export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; qty?: bigint }): Promise<EnginePlan & { steps: companions.riskExit.ExitStep[]; rest: bigint }> {
   const { keys } = await poolKeys(ctx, a.cfgAddress);
-  const r = await RX.buildExit(ctx.conn, { ...keys, holderPortfolio: a.account, holderOwner: a.owner }, a.qty).catch((e) => {
-    throw !keys.feedProof && /feedProof/.test(String((e as Error)?.message)) ? new Error("This market's price source could not be read, so nothing was sent. Try again in a moment.") : e;
+  const noPrice = async () => new NoPriceError((await oldPrice(ctx, keys.market).catch(() => null))?.slots ?? null);
+  const r = await RX.buildExit(ctx.conn, { ...keys, holderPortfolio: a.account, holderOwner: a.owner }, a.qty).catch(async (e) => {
+    const text = String((e as Error)?.message);
+    // the client's words offer to end a market: this app does not
+    if (/too old and the pool cannot close/.test(text)) throw await noPrice();
+    if (/wind that market down/.test(text)) throw new Error(`Another market you hold a position on has no fresh price, and Core closes this position only when all of them have one. ${UNCHANGED_LINE} Try again when a new price arrives there.`);
+    throw !keys.feedProof && /feedProof/.test(text) ? new Error("This market's price source could not be read, so nothing was sent. Try again in a moment.") : e;
   });
   if (!r.ixs.length) throw new Error("no position to close on this market");
-  if (!a.endMarket && r.steps.some((x) => x.op === "windDown")) throw new EndsMarketError();
+  if (r.steps.some((x) => x.op === "windDown")) throw await noPrice();
+  const debt = r.steps.some((x) => x.op === "clear") ? await deadLegDebt(ctx, a.account, keys.market) : 0n;
+  if (debt > 0n) throw new Error(clearWaitsLine(debt));
   return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions: r.ixs, steps: r.steps, rest: r.rest };
+}
+
+/** The program refused an order that takes a position back while the price is old: the age, what to try, and what became of the position. Null: the price is not old, or the position itself changed (1023). */
+async function oldPriceRefusal(ctx: AddonsContext, market: PublicKey, e: unknown, partClosed = false): Promise<EngineRefusal | null> {
+  if (!(e instanceof EngineRefusal) || e.code === null || e.code === 1023) return null;
+  const old = await oldPrice(ctx, market).catch(() => null);
+  if (!old) return null;
+  const why = e.code === 107 || e.code === 108 ? `${RC_REFUSAL_TEXT[e.code]} (${e.code}). The market's price is` : "the market's price is";
+  return new EngineRefusal(e.code, `refused, ${why} ${slotsAge(old.slots)} old. Try a smaller size, or again when a new price arrives. ${partClosed ? PART_CLOSED_LINE : UNCHANGED_LINE}`, e.flow, e);
 }
 
 // ------------------------------------------------------------------ read-ahead for a trade / close press
@@ -352,12 +417,12 @@ export const plainRcSetupRefusal = (code: number | null, step: "init-risk" | "ot
 export const plainRcRefusal = (code: number | null): string | null => (code !== null && RC_REFUSAL_TEXT[code] ? `${RC_REFUSAL_TEXT[code]} (${code})` : null);
 
 /**
- * Policy for a REDUCING order: if Core refuses it with 106 (oracle too old), or the old price leaves only the end of the market, run `refresh` (a price / limits crank) and try ONCE more; any other
+ * Policy for a REDUCING order: if Core refuses it with 106 (oracle too old), or the pool does not take the position at the old price, run `refresh` (a price / limits crank) and try ONCE more; any other
  * refusal, or a non-reducing order, is reported as is. The final refusal keeps its code.
  */
 export async function retryReduceOnStale<T>(reducing: boolean, attempt: () => Promise<T>, refresh: () => Promise<void>): Promise<T> {
   try { return await attempt(); } catch (e) {
-    if (!reducing || !(e instanceof EndsMarketError || (e instanceof EngineRefusal && e.code === 106)) || isRefusedAfterSigning(e)) throw e;
+    if (!reducing || !(e instanceof NoPriceError || (e instanceof EngineRefusal && e.code === 106)) || isRefusedAfterSigning(e)) throw e;
     await refresh();
     return attempt();
   }
@@ -369,13 +434,13 @@ export const NOTHING_TO_REDUCE = "Your position on this market has changed, so t
  * `relayCfg`: the market's FeedRelay cfg as the market list found it (null = none; omitted = scan). An order that opens or grows a position on a halted relay is
  * refused before anything is signed; the halt read runs alongside the limits read (no extra round trip) and a reduction never waits on it.
  */
-export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; /** instead of `qty`: this many % of the position as it is read at the press */ percent?: bigint; /** hears the position the order was built on */ onHeld?: (signed: bigint) => void; limitPx?: bigint; reduceOnly?: boolean; relayCfg?: PublicKey | null }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string; /** the worst price the order could take; none = it only reduced */ limitPx?: bigint }> {
+export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; /** instead of `qty`: this many % of the position as it is read at the press */ percent?: bigint; /** hears the position the order was built on */ onHeld?: (signed: bigint) => void; limitPx?: bigint; reduceOnly?: boolean; relayCfg?: PublicKey | null; told?: boolean; per?: bigint }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string; /** the worst price the order could take; none = it only reduced */ limitPx?: bigint }> {
   const owner = d.wallet.publicKey;
   // one batched read of everything the press needs (see readAhead); the flow only needs the account's ADDRESS, the position size comes from the limits read below
   const ahead = await readAhead(d.ctx, a.cfgAddress, owner, [a.relayCfg]);
   const acct = ahead.account ? { address: ahead.account } : await d.ctx.lean.findAccount(owner);
   if (!acct) throw new Error("no trading account: deposit first");
-  const { relayCfg, percent, onHeld, ...order } = a;
+  const { relayCfg, percent, onHeld, told, per, ...order } = a;
   // a known relay cfg is read alongside the limits read (no extra round trip); only an opening order waits on it
   const relayP = relayCfg && d.ctx.dep.feedRelay ? readOwnedRelayCfg(ahead.ctx, relayCfg) : null;
   relayP?.catch(() => {}); // a reduction never awaits it: no unhandled rejection
@@ -388,6 +453,7 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   const opens = opensPosition(held, a.buys, order.qty);
   // pressed as a reduction, and there is nothing left to reduce (liquidated, ADL, closed in another tab): say so, no wallet prompt
   if (a.reduceOnly && !reducing) throw new Error(NOTHING_TO_REDUCE);
+  if (!opens) await sayOldPrice(ahead.ctx, input.cfg.market, { told, per });
   // FeedRelay halt: Core would still take this open at the frozen mark until maxStaleness (Kernels.lean:956), so it is refused here. A failed relay read
   // refuses the open too (fails closed); a reduction, a close or a reduce-only order (the program clamps it to the close cap) never reaches this check.
   if (opens && !a.reduceOnly) {
@@ -415,6 +481,8 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
     const { signature } = await retryReduceOnStale(reducing, send, refresh);
     return { signature, limitPx };
   } catch (e) {
+    const old = reducing ? await oldPriceRefusal(d.ctx, input.cfg.market, e) : null;
+    if (old) throw old;
     if (e instanceof EngineRefusal && e.code !== null && PRICE_REFUSALS.has(e.code)) throw new EngineRefusal(e.code, await whyNoOpen(d.ctx, a.cfgAddress), e.flow, e);
     const plain = e instanceof EngineRefusal ? plainRcRefusal(e.code) : null;
     if (e instanceof EngineRefusal && plain) throw new EngineRefusal(e.code, plain, e.flow, e);
@@ -425,29 +493,33 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
 /**
  * Close the wallet's position. Normally one wallet prompt. What its record covers goes first, at the mark; a rest needs another order. When the market's liquidity cannot take
  * the whole position over right now (found by the test run before any prompt) it goes in pieces, largest first, as far as it can. An old price gets one price update and one
- * retry; if the position could then only leave by ending the market, EndsMarketError asks the user first (`endMarket`: they said yes).
+ * retry; what the pool does not take at it stays open (NoPriceError). `told`: the page shows the old price and its age at the button; else the first press says it.
  */
-export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; endMarket?: boolean }): Promise<{ signature: string }> {
+export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey } & Told): Promise<{ signature: string }> {
   const owner = d.wallet.publicKey;
   const ahead = await readAhead(d.ctx, a.cfgAddress, owner); // one batched read for the press (see readAhead)
   const acct = ahead.account ? { address: ahead.account } : await d.ctx.lean.findAccount(owner);
   if (!acct) throw new Error("no trading account: nothing to close");
   const cfg = parseOwnedRiskCfg(ahead.ctx, await ahead.ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"));
-  const plan = (ctx: AddonsContext, qty?: bigint) => planRcExit(ctx, { owner, account: acct.address, cfgAddress: a.cfgAddress, qty, endMarket: a.endMarket });
+  const plan = (ctx: AddonsContext, qty?: bigint) => planRcExit(ctx, { owner, account: acct.address, cfgAddress: a.cfgAddress, qty });
   const legQty = async (conn: AddonsContext["conn"] = d.ctx.conn) => { const i = await conn.getAccountInfo(acct.address, "confirmed"); return (i && legOf(parsePortfolio(Buffer.from(i.data)), cfg.market)?.rawBasis) || 0n; };
   const pause = () => (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(400);
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     // a scan the network refuses must not hide the way out either
-    try { const relay = await discoverRelayCfg(d.ctx, cfg.market); if (relay) await crankRelayFlow(d, relay.address); } catch { updateFailed = true; /* the retry reports the real refusal */ }
+    try { const relay = await discoverRelayCfg(d.ctx, cfg.market); if (relay) await crankRelayFlow(d, relay.address); } catch { /* the retry reports the real refusal */ }
   };
-  let planned = 0, last = "", refused: unknown = null, ends = false, updateFailed = false;
+  let planned = 0, last = "", refused: unknown = null, noPrice: NoPriceError | null = null;
   const partClosed = () => new Error("Part of your position was closed. The market's liquidity cannot take the rest right now: try again after the next price update.");
   try {
     try {
       const before = await legQty(ahead.ctx.conn);
       // the FIRST plan builds from the press's batch; a re-plan (refused price) reads afresh
-      const r = await retryReduceOnStale(true, () => runPlan(d, "Closing…", () => plan(planned++ === 0 ? ahead.ctx : d.ctx)), refresh);
+      const r = await retryReduceOnStale(true, () => runPlan(d, "Closing…", async () => {
+        const ctx = planned++ === 0 ? ahead.ctx : d.ctx, p = await plan(ctx);
+        await sayOldPrice(ctx, cfg.market, a); // only now: what cannot go at all says that instead
+        return p;
+      }), refresh);
       last = r.signature;
       if ((r.plan as Awaited<ReturnType<typeof plan>>).rest === 0n) return { signature: last };
       // an order built on a read from before that fill would be the same order again
@@ -458,9 +530,9 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
     }
     // the rest, or the pieces: each is tested before its prompt, so only one that will go through asks the wallet
     const out = await RXF.exitWithSplitFallback({
-      windDown: a.endMarket, legQty: () => legQty(), pause,
+      legQty: () => legQty(), pause,
       build: async (qty) => {
-        try { const p = await plan(d.ctx, qty === RX.MAXQ ? undefined : qty); ends = false; return { ixs: p.instructions, steps: p.steps, rest: p.rest }; } catch (e) { ends = e instanceof EndsMarketError; throw e; }
+        try { const p = await plan(d.ctx, qty === RX.MAXQ ? undefined : qty); noPrice = null; return { ixs: p.instructions, steps: p.steps, rest: p.rest }; } catch (e) { noPrice = e instanceof NoPriceError ? e : null; throw e; }
       },
       send: async (instructions) => {
         try { last = (await runPlan(d, "Closing in parts…", async () => ({ label: "close position", signers: [], instructions }))).signature; return { landed: true, code: null }; } catch (x) {
@@ -470,10 +542,12 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
       },
     });
     if (out.flat && last) return { signature: last };
-    if (last) throw ends ? new EndsMarketError() : partClosed();
+    if (last) throw noPrice ?? partClosed();
     throw refused;
   } catch (e) {
-    if (e instanceof EndsMarketError) throw new EndsMarketError(updateFailed, last !== "");
+    if (e instanceof NoPriceError) throw new NoPriceError(e.slots, last !== "");
+    const old = await oldPriceRefusal(d.ctx, cfg.market, e, last !== "");
+    if (old) throw old;
     const plain = e instanceof EngineRefusal ? plainRcRefusal(e.code) : null;
     if (e instanceof EngineRefusal && plain) throw new EngineRefusal(e.code, plain, e.flow, e);
     throw e;

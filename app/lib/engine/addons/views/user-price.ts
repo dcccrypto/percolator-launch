@@ -61,7 +61,7 @@ export function capLine(p: Pick<TokenPrice, "capUsd"> | undefined, mark: bigint,
     : `Only ${usd0(room)} of the ${usd0(p.capUsd)} limit on this side is free. The limit follows how deep the token's own pools are. Try a smaller size.`;
 }
 
-export const UNLISTED_BLOCK_LINE = "This market is not listed: its settings or its price feed could not be checked. Opening is paused. Closing and withdrawing still work.";
+export const UNLISTED_BLOCK_LINE = "This market is not listed: its settings or its price feed could not be checked. Opening is paused. This does not stop closing or withdrawing.";
 const SHORT: Record<PriceCheck, string> = { far: "price is catching up", old: "no fresh price", "no-price": "no price", halted: "paused", cap: "full", ended: "ending", asleep: "price is waking up" };
 
 /** why a position cannot be opened on this market now, or null */

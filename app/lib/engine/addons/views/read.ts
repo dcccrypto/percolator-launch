@@ -7,9 +7,10 @@ import { foreignMarketLabel } from "../../lean";
 import { tokenPrice, type PriceCheck, type TokenPrice } from "./user-price";
 import { cycleConnection } from "./batch";
 import { launcherRecordRows, mayBeUserMarket, userMarketsOf } from "../launcher/reads";
-import { listFeeds, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
+import { feedsFor, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
+import { tickerOf } from "../../per-token";
 import { MIN_SPREAD_BPS } from "@/lib/feeds/rules";
-import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
+import { readsOf, sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 import { scanAccounts } from "../../scan";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
@@ -79,12 +80,12 @@ export interface MarketItem {
 }
 export const USER_PRICE_SOURCE = "this token's own PushFeed feed (at least 2 of 3 price servers, each reading the token's pools itself)";
 
-/** a market's display name: the asset ticker as a perp ("BTC-PERP"), with a short address when several markets follow the same asset and this is not the official one; the raw label otherwise */
+/** a market's display name: the token's ticker and nothing else ("PENGU"), with a short address when several markets follow the same ticker and this is not the official one; the raw label otherwise. A token that could be taken for another one already carries its mint in `asset` */
 export function marketName(it: Pick<MarketItem, "address" | "label" | "asset" | "official">, all?: readonly Pick<MarketItem, "asset">[]): string {
   if (!it.asset) return it.label;
   const k = it.address.toBase58();
   const dup = it.official ? false : all ? all.filter((x) => x.asset === it.asset).length > 1 : true;
-  return dup ? `${it.asset}-PERP · ${k.slice(0, 4)}` : `${it.asset}-PERP`;
+  return dup ? `${it.asset} · ${k.slice(0, 4)}` : it.asset;
 }
 
 /** The wallet's position on one market: by label for the base deployment's markets; for any other market (a launcher market) from the risk controller's taker record. */
@@ -103,7 +104,7 @@ const SCAN_TTL_MS = LEAN_SLOW_POLL_MS;
 async function relayCfgs(ctx: AddonsContext): Promise<{ address: PublicKey; cfg: RelayCfg }[]> {
   const prog = ctx.dep.feedRelay;
   if (!prog) return [];
-  const rows = await sharedRead(`gpa:relay:${prog.toBase58()}`, SCAN_TTL_MS, () => scanAccounts(ctx.conn, prog, [{ dataSize: RELAY_CFG_SIZE }]));
+  const rows = await sharedRead(`${readsOf(ctx.conn)}gpa:relay:${prog.toBase58()}`, SCAN_TTL_MS, () => scanAccounts(ctx.conn, prog, [{ dataSize: RELAY_CFG_SIZE }]));
   const out: { address: PublicKey; cfg: RelayCfg }[] = [];
   for (const r of rows) { try { const cfg = F.parseRelayCfg(Buffer.from(r.account.data)); if (cfg.mode === 1) out.push({ address: r.pubkey, cfg }); } catch { /* skip */ } }
   return out;
@@ -117,7 +118,7 @@ export async function riskCfgs(ctx: AddonsContext): Promise<{ address: PublicKey
     // a listed account that the RiskController program does not own is not a cfg of this deployment: dropped here, before it can be selected to trade on
     return risk.cfgs.flatMap((address, i) => { const x = infos[i]; return x && x.owner?.equals(risk.program) ? [{ address, data: Buffer.from(x.data), owner: x.owner }] : []; });
   }
-  const rows = await sharedRead(`gpa:rc:${risk.program.toBase58()}`, SCAN_TTL_MS, () => scanAccounts(ctx.conn, risk.program, [{ dataSize: RC_CFG_SIZE }]));
+  const rows = await sharedRead(`${readsOf(ctx.conn)}gpa:rc:${risk.program.toBase58()}`, SCAN_TTL_MS, () => scanAccounts(ctx.conn, risk.program, [{ dataSize: RC_CFG_SIZE }]));
   return rows.map((r) => ({ address: r.pubkey, data: Buffer.from(r.account.data), owner: risk.program }));
 }
 
@@ -147,7 +148,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   // records on a relay that are not activated: user markets only the list of feeds can name. When that list could not be read (or only an older copy, which may lack
   // their feed), the markets it did not name and their creators are kept so a page can say "could not be checked" instead of "not found".
   const maybe = [...records].filter(([m, r]) => (mayBeUserMarket(r.rec) || (r.rec.oracleClass === 0 && !r.verified)) && !users.has(m));
-  const list = maybe.length ? await listFeeds() : null;
+  const list = maybe.length ? await feedsFor(ctx.conn) : null;
   // the same when the wallet's account could not be looked up: any of them may hold its position
   const unknown = maybe.length && (!list || list.stale) ? maybe.flatMap(([m, r]) => [m, r.creator.toBase58()]) : [...noWord, ...(walletUnknown ? maybe.map(([m]) => m) : [])];
   const unchecked = unknown.length ? new Set(unknown) : null;
@@ -227,7 +228,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     // any other record that is not activated is a stranger's market (or one whose feed is not listed), even with a risk controller on it: see visibleItems
     const r = records.get(k), u = users.get(k), user = u?.feed, unlisted = !!r && !r.verified && !user && !sym;
     // never a bare well-known name for a user token: flagged ones, and one that reads like another market's asset, carry the mint
-    const name = user ? userLabel(user.displaySymbol, user.mint, user.flags) : null;
+    const name = user ? userLabel(tickerOf(user.displaySymbol, user.unitExp), user.mint, user.flags) : null;
     const asset = sym ? sym.replace(/-?PERP$/i, "") || sym : name ?? assetOf(k);
     // the setup state matters for markets with no setup of ours to wait for only when they carry a risk cfg; a failed cfg read leaves it unknown (the chain still decides)
     const trading = sym && !rcAddr ? undefined : rcAddr && !lim ? undefined : tradingStateOf({ cfg: lim?.cfg ?? null, lpEquity: lim?.lpEquity ?? 0n });
@@ -237,7 +238,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     const halted = relayCfgHalted(relayBy.get(k)?.cfg ?? null, address);
     const priced = u && coreState ? tokenPrice({ markPrice: coreState.markPrice, maxMoveBps: coreState.maxMoveBps, lastOracleSlot: coreState.lastOracleSlot, oi: coreState.oiLong > coreState.oiShort ? coreState.oiLong : coreState.oiShort, spreadBps: lim?.cfg.spreadBps ?? BigInt(MIN_SPREAD_BPS), halted, signed: seat !== undefined }, await ctx.conn.getAccountInfo(new PublicKey(u.feed.feed), "confirmed"), u.program, f.nowSlot) : undefined;
     out.push({
-      address, label: sym ?? name ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
+      address, label: (sym ? asset : name) ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted,
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: rcParsed.get(k)?.cfg.lpAuth ?? null,
       position: pos, walletUnknown: seat === undefined ? walletUnknown : seatsUnknown, ...(seat === undefined ? {} : { bySeat: true as const, ...(seatsUnknown ? {} : { seat }) }), nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,

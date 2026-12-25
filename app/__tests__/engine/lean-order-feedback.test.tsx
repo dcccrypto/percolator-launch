@@ -15,7 +15,7 @@ import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { ActionStatus, price } from "@/components/lean/app/ui";
 
 const hook = async () => { const r = renderHook(() => useMarketLimits({} as never, me)); await act(async () => { await new Promise((f) => setTimeout(f, 20)); }); return r; };
-beforeEach(() => { h.flow = async () => ({ signature: "SIG" }); h.items = [{ address: PublicKey.default, riskCfg: cfg, relayCfg: null, asset: "SOL" }]; });
+beforeEach(() => { h.flow = async () => ({ signature: "SIG" }); h.items = [{ address: PublicKey.default, riskCfg: cfg, relayCfg: null, asset: "SOL", funding: { kind: "none", rule: "" } }]; });
 afterEach(cleanup);
 describe("after an order", () => {
   it("says what was bought or sold and links the transaction", async () => {

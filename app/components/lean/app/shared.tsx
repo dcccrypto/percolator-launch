@@ -4,7 +4,6 @@
  * Building blocks shared by the Lean pages: market list rows, the trading-account panel (faucet, deposit, withdraw), the positions table and the
  * trade-history table. Every number comes from lib/engine (adapter reads, add-on views) or the indexer; nothing here builds an instruction.
  */
-import { EndMarketAsk } from "@/components/lean/EndMarketAsk";
 import { perEightHours } from "@/lib/engine/slot-time";
 import { useMemo, useState, type FC, type ReactNode } from "react";
 import Link from "next/link";
@@ -22,18 +21,23 @@ import { pctOfE6 } from "@/lib/engine/addons/views/funding";
 import { stageLine } from "@/lib/engine/addons/views/enable";
 import type { EnginePosition } from "@/lib/engine/types";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
-import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, LIQ_PRICE_HEADER, LIQ_PRICE_HINT, POSITION_HEALTH_HEADER, POSITION_HEALTH_HINT, healthFigures, hiddenRiskText, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
+import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, LIQ_PRICE_HEADER, LIQ_PRICE_HINT, POSITION_HEALTH_HEADER, POSITION_HEALTH_HINT, hiddenRiskText } from "@/lib/engine/leg-health-copy";
 import { describeEntryPrice } from "@/lib/entry-price-display";
 import { sinceEntry } from "@/lib/engine/entry";
-import { seatEntry } from "@/lib/engine/addons/seat/entry";
+import { sinceRead, useLivePrices, type Live } from "@/hooks/lean/addons/useLivePrice";
+import { seatBook, seatEntry } from "@/lib/engine/addons/seat/entry";
+import { pnlParts, type PnlParts } from "@/lib/engine/addons/seat/pnl";
+import { HealthCell, LiqCell, PnlBreakdown, pnlText, pnlTone, signedPct } from "./PositionCells";
 import { useEntryPrices } from "@/hooks/lean/useEntryPrices";
-import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
+import { closeNote, isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanApp, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
 import { isOffered } from "@/lib/engine/offer";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { Change } from "./trade/Change";
-import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
+import { MarketImg, MarketName, marketFacts } from "./TokenImg";
+import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, shortKey, tdCls, thCls, usd } from "./ui";
+import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { BoxNote } from "@/components/lean/BoxNote";
 
@@ -82,8 +86,9 @@ export const openInterestNotional = (it: MarketItem): bigint | null =>
  * The market list in the order a trader wants it: tradable, setting up, ended; in each the most active first (traded in 24 h plus what is open now). Test markets of a deployment with
  * token markets are left out (lib/engine/offer.ts); `items` still has them, so a direct link works. Without token markets the deployment's own come first.
  */
-export function useOrderedMarkets() {
-  const m = useLeanMarkets(), app = useLeanApp(), { wallet } = useLeanAccount(), { volumeOf } = useIndexStats(), tokenMarkets = !!app.addons.caps?.tokenMarkets;
+/** `early`: also what the page's file says while the live list is on its way (`isEarly`): for pages that show markets, not for those that say what a wallet has */
+export function useOrderedMarkets(early = false) {
+  const read = useLeanMarkets(), isEarly = early && !read.items && !!read.early, m = isEarly ? { ...read, items: read.early } : read, app = useLeanApp(), { wallet } = useLeanAccount(), { volumeOf } = useIndexStats(), tokenMarkets = !!app.addons.caps?.tokenMarkets;
   const ordered = useMemo(() => {
     const items = (m.items ?? []).filter((it) => isOffered(it, { tokenMarkets, own: !!wallet && (!!it.creator?.equals(wallet) || !!it.lpAuth?.equals(wallet)) }));
     const rank = { live: 0, pending: 1, ended: 2 } as const;
@@ -96,7 +101,7 @@ export function useOrderedMarkets() {
       return active.get(b)! - active.get(a)!;
     });
   }, [m.items, tokenMarkets, wallet, volumeOf]);
-  return { ...m, ordered, nameOf: (it: MarketItem) => marketName(it, m.items) };
+  return { ...m, isEarly, ordered, nameOf: (it: MarketItem) => marketName(it, m.items) };
 }
 
 /** marks the markets of the deployment itself; anybody can launch another one on the same asset */
@@ -107,12 +112,16 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
   return (
     <Link href={`/trade/${it.address.toBase58()}`} data-testid="lean-market-row" data-market={it.address.toBase58()} data-group={marketGroup(it)}
       className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 border-t border-[var(--border)] px-4 py-3 transition-colors hover:bg-[var(--accent)]/[0.04] ${compact ? "" : "md:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]"}`}>
-      <div className="min-w-0">
-        <div className="truncate text-[14px] font-semibold text-[var(--text)]">{name}{it.official && <OfficialMark />}</div>
+      <div className="flex min-w-0 items-center gap-2.5">
+        <MarketImg it={it} size={28} />
+        <div className="min-w-0">
+        <div className="truncate text-[14px] font-semibold text-[var(--text)]"><MarketName name={name} />{it.official && <OfficialMark />}</div>
         <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.mint ? ` · mint ${shortMint(it.mint)}` : ""}{it.flags?.length ? ` · ${flagWords(it.flags).join(", ")}` : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
+        {marketFacts(it) ? <div data-testid="lean-row-facts" className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{marketFacts(it)}</div> : null}
         <MarketWarnings it={it} />
+        </div>
       </div>
-      <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}>{it.mint ? formatMarkPrice(Number(it.markPrice) / 1e6) : price(it.markPrice)}</div>
+      <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}>{tokenPxText(it.markPrice, tokensPer(it))}</div>
       {!compact && <div className="hidden text-right md:block"><Change pct={forMarket(it)?.change24h} /></div>}
       {!compact && <div data-testid="lean-row-volume" className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{volumeText(volumeOf(it))}</div>}
       {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono} title="Funding per 8 hours; positive = longs pay shorts">{fundingText(it)}</div>}
@@ -199,61 +208,64 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
 
 /* ------------------------------------------------------------------ positions */
 
-export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null; /** average fill price, when the fills add up to the position */ entry: bigint | null; /** profit since entry at the mark */ since: { pnl: bigint; bps: bigint } | null }
+export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null; /** average fill price, when the fills add up to the position */ entry: bigint | null; /** what it is valued at on the page: the live price, or the mark without one. To look at, never an order's input */ live: Live | null; /** profit since entry at that price */ since: { pnl: bigint; bps: bigint } | null; /** a seat's result in its parts: `since` is their net */ parts?: PnlParts | null; /** a seat's leverage, in tenths */ leverX10?: number }
 
 /** the wallet's open positions: each market item that has one (with PnL from the trading account's leg when it is found) */
 export function usePositions(): { rows: PositionRow[] | undefined; markets: ReturnType<typeof useOrderedMarkets>; account: ReturnType<typeof useLeanAccount> } {
   const markets = useOrderedMarkets();
   const account = useLeanAccount();
   const entryPrice = useEntryPrices(useLeanApp().connection, account.wallet?.toBase58() ?? null, account.account);
+  const liveOf = useLivePrices(useMemo(() => (markets.items ?? []).filter((it) => !!it.position), [markets.items]));
   const rows = useMemo(() => {
     if (!markets.items || account.account === undefined) return undefined;
     const legs = account.account?.positions ?? [];
     const used = new Set<EnginePosition>();
     const out: PositionRow[] = [];
-    const entryOf = (l: EnginePosition | null, mark: bigint | null, it?: MarketItem): Pick<PositionRow, "entry" | "since"> => {
+    const entryOf = (l: EnginePosition | null, live: Live | null, it?: MarketItem): Pick<PositionRow, "entry" | "since" | "parts" | "live"> => {
       const held = !l ? 0n : l.side === "long" ? l.size : -l.size, entry = it?.seat ? seatEntry(it.seat) : l?.marketAddress ? entryPrice(l.marketAddress) : null;
-      return { entry, since: entry !== null && mark !== null ? sinceEntry(held, entry, mark) : null };
+      // a list read carries the market apart from the seat; without the market's fee there are no parts to show
+      const book = l && it?.seat && it.margins ? seatBook(it.seat) : null, parts = book && live ? pnlParts(book, it!.seat!.core?.market ?? it!.coreState, it!.markPrice, it!.margins!.tradeFeeBps, live.state === "live" ? live.px : null) : null;
+      if (parts) return { entry, live, parts, since: { pnl: parts.net, bps: parts.paid > 0n ? (parts.net * 10_000n) / parts.paid : 0n } };
+      return { entry, live, since: entry !== null && live !== null ? sinceEntry(held, entry, live.px) : null };
     };
     for (const it of markets.items) {
       if (!it.position) continue;
       const leg = it.bySeat ? it.seat?.account.positions[0] ?? null : legs.find((l) => l.marketId === foreignMarketLabel(it.address) || l.marketId === it.label) ?? null;
       if (leg) used.add(leg);
-      out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null, ...entryOf(leg, it.markPrice, it) });
+      const live = liveOf(it), gain = sinceRead(leg, live), money = it.bySeat && it.seat ? it.seat.account.equity + gain : undefined, worth = leg ? leg.notional + (leg.side === "long" ? gain : -gain) : it.position.notional;
+      out.push({ ...(money !== undefined && money > 0n ? { leverX10: Number((worth * 10n + money / 2n) / money) } : {}), key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: worth, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null, ...entryOf(leg, live, it) });
     }
     // the account shows a position the market list does not (its read of this wallet failed or is older): the market is still known, so it can be closed there
     for (const l of legs) if (!used.has(l)) {
       const item = markets.items.find((x) => x.address.toBase58() === l.marketAddress) ?? null;
-      out.push({ key: item ? l.marketAddress! : l.marketId, item, name: item ? markets.nameOf(item) : l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null, ...entryOf(l, item?.markPrice ?? null) });
+      out.push({ key: item ? l.marketAddress! : l.marketId, item, name: item ? markets.nameOf(item) : l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null, ...entryOf(l, item ? liveOf(item) : null) });
     }
     return out;
-  }, [markets.items, account.account, markets, entryPrice]);
+  }, [markets.items, account.account, markets, entryPrice, liveOf]);
   return { rows, markets, account };
 }
 
 const ENTRY_HINT = "Average price of your fills, from the trade history. A dash while a fill may be missing there.";
-const PNL_HINT = "At the mark price against your entry. Fees and funding are not included.";
+const PNL_HINT = "At the price in the Price column against your entry. Fees and funding are not included.";
+const PRICE_HINT = "The live price, and under it the price on chain: liquidations are decided on that one.";
+const PNL_HEAD = "Of the open position. Tap a figure for its parts; the words under it say what it includes.";
 const UNSETTLED_HINT = "Not yet moved into your collateral. Your entry price is not known yet, so this is not the whole result.";
-/** under a cent is zero: no "-$0.00" and no colour for it */
-const cents = (v: bigint): bigint => (v > -10_000n && v < 10_000n ? 0n : v);
-export const pnlText = (v: bigint): string => usd(cents(v));
-export const pnlTone = (v: bigint): string | undefined => { const c = cents(v); return c === 0n ? undefined : c > 0n ? "var(--long)" : "var(--short)"; };
-const signedPct = (bps: bigint): string => `${bps > 0n ? "+" : ""}${(Number(bps) / 100).toFixed(2)}%`;
+export { pnlText, pnlTone };
 
 const least = (a: bigint, b: bigint): bigint => { const v = a < b ? a : b; return v > 0n ? v : 0n; };
-const STATUS_COLOR: Record<LegHealth["status"], string> = { liquidatable: "var(--short)", near: "var(--warning)", ok: "var(--long)", unknown: "var(--text-dim)" };
 
 /** the positions that are at risk while the account figure looks fine, in plain words (one line each) */
 export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typeof useLeanAccount>["account"] }> = ({ rows, account }) => {
   const hidden = account?.health?.hidden ?? [];
   if (!account?.health || hidden.length === 0) return null;
   const nameOf = (h: LegHealth) => rows.find((r) => r.health === h || r.core?.marketAddress === h.market)?.name ?? shortKey(h.market);
+  const perOf = (h: LegHealth) => tokensPer(rows.find((r) => r.health === h || r.core?.marketAddress === h.market)?.item);
   const worst = hidden.some((h) => h.liquidatable);
   return (
     <div data-testid="lean-hidden-risk" data-level={worst ? "now" : "near"} className="px-4 pb-3">
       <Notice tone={worst ? "error" : "warn"}>
         <strong>{worst ? "A position can be liquidated even though your account looks fine." : "One position is closer to liquidation than your account total shows."}</strong>
-        <ul className="mt-1 list-disc space-y-1 pl-5">{hidden.map((h) => <li key={h.legIndex} data-testid="lean-hidden-risk-line">{hiddenRiskText(h, nameOf(h))}</li>)}</ul>
+        <ul className="mt-1 list-disc space-y-1 pl-5">{hidden.map((h) => <li key={h.legIndex} data-testid="lean-hidden-risk-line">{hiddenRiskText(h, nameOf(h), perOf(h))}</li>)}</ul>
       </Notice>
     </div>
   );
@@ -261,6 +273,7 @@ export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typ
 
 /** profit since entry; while the entry is not known, what the chain has not settled yet, and called that */
 const PnlCell: FC<{ r: PositionRow }> = ({ r }) => {
+  if (r.parts) return <PnlBreakdown p={r.parts} />;
   const v = r.since?.pnl ?? r.pnl;
   return <div style={{ ...mono, color: v === null ? undefined : pnlTone(v) }}>{v === null ? "–" : pnlText(v)}{v !== null && <div className={`text-[11px] ${r.since ? "" : "text-[var(--text-dim)]"}`}>{r.since ? signedPct(r.since.bps) : "unsettled"}</div>}</div>;
 };
@@ -279,27 +292,27 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
         <HiddenRiskNotice rows={shown} account={account.account} />
         <div className="overflow-x-auto">
           <table role="table" className="w-full sm:min-w-[760px] max-sm:block">
-            <thead className="max-sm:hidden"><tr><th className={thCls}>Market</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`} title={ENTRY_HINT}>Entry</th><th className={`${thCls} text-right`}>Mark</th><th className={`${thCls} text-right`} title={PNL_HINT}>PnL</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={thCls}><span className="sr-only">Close</span></th></tr></thead>
+            <thead className="max-sm:hidden"><tr><th className={thCls}>Market</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`} title={ENTRY_HINT}>Entry</th><th className={`${thCls} text-right`} title={PRICE_HINT}>Price</th><th className={`${thCls} text-right`} title={PNL_HEAD}>PnL</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={thCls}><span className="sr-only">Close</span></th></tr></thead>
             <tbody role="rowgroup" className="max-sm:block">
               {shown.map((r) => {
-                const h = r.health, cell = h ? liqPriceCell(h) : null;
-                const entryDisplay = describeEntryPrice({ entryE6: r.entry, source: r.entry === null ? "unknown" : "server", formatPrice: price, unknownText: "–" });
+                const h = r.health, per = tokensPer(r.item), on = r.live?.state === "live";
+                const entryDisplay = describeEntryPrice({ entryE6: r.entry, source: r.entry === null ? "unknown" : "server", formatPrice: (v: bigint) => tokenPxText(v, per), unknownText: "–" });
                 return (
                 <tr key={r.key} role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)] max-sm:grid max-sm:grid-cols-3 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-4 max-sm:py-3">
                   <td role="cell" data-label="Market" className={`${tdCls} ${mobCell}`}>
-                    {r.item ? <Link className="hover:text-[var(--accent-text)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}
+                    <span className="inline-flex items-center gap-1.5 align-middle"><MarketImg it={r.item ?? { label: r.name }} size={18} />{r.item ? <Link className="hover:text-[var(--accent-text)]" href={`/trade/${r.key}`}><MarketName name={r.name} /></Link> : r.name}</span>
                     <div className="text-[11px]" style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</div>
                     {r.item ? <MarketNotes it={r.item} /> : null}
                   </td>
-                  <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : qty(r.size)}<div className="text-[11px] text-[var(--text-dim)]">{usd(r.notional)}</div></td>
+                  <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : tokenQtyText(r.size, per)}<div className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">{usd(r.notional)}{r.leverX10 !== undefined && <span data-testid="lean-position-lever" title="The position's value over your money behind it in this market"> · {(r.leverX10 / 10).toFixed(1)}x</span>}</div></td>
                   <td role="cell" data-label="Entry" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-entry" title={ENTRY_HINT}>{entryDisplay.text}{entryDisplay.known && <div className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">from trades</div>}</td>
-                  <td role="cell" data-label="Mark" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-mark">{r.item ? price(r.item.markPrice) : "–"}</td>
-                  <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell}`} title={r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
+                  <td role="cell" data-label="Price" className={`${tdCls} text-right ${mobCell}`} style={mono} title={PRICE_HINT}><div data-testid="lean-position-mark" data-live={r.live?.state}>{r.item ? tokenPxText(r.live?.px ?? r.item.markPrice, per) : "–"}</div>{r.item && on ? <div data-testid="lean-position-chain" className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">{tokenPxText(r.item.markPrice, per)} on chain</div> : r.live?.state === "stopped" ? <div data-testid="lean-position-stopped" className="text-[11px] text-[var(--warning)]">live price stopped, on chain</div> : null}</td>
+                  <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell} max-sm:has-[[open]]:col-span-3`} title={r.parts ? undefined : r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
                   <td role="cell" data-label={LIQ_PRICE_HEADER} className={`${tdCls} text-right ${mobCell}`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
-                    {cell ? (<><div style={mono}>{cell.main}</div>{cell.sub && <div className="text-[11px] text-[var(--text-dim)]">{cell.sub}</div>}</>) : "–"}
+                    {h ? <LiqCell h={h} per={per} live={on ? r.live!.px : null} /> : "–"}
                   </td>
-                  <td role="cell" data-label={POSITION_HEALTH_HEADER} className={`${tdCls} ${mobCell} max-sm:col-span-2`} data-testid="lean-position-health" title={POSITION_HEALTH_HINT}>
-                    {h ? (<><div className="text-[12px] font-semibold" style={{ color: STATUS_COLOR[h.status] }}>{statusLabel(h)}</div><div className="text-[11px] text-[var(--text-dim)]" style={mono}>{healthFigures(h)}</div></>) : r.mm === null ? "–" : <span className="text-[11px] text-[var(--text-dim)]">needs {usd(r.mm)}</span>}
+                  <td role="cell" data-label={POSITION_HEALTH_HEADER} className={`${tdCls} ${mobCell} max-sm:col-span-2`} data-testid="lean-position-health">
+                    {h ? <HealthCell h={h} /> : r.mm === null ? "–" : <span className="text-[11px] text-[var(--text-dim)]">needs {usd(r.mm)}</span>}
                   </td>
                   <td role="cell" className={`${tdCls} text-right ${mobCell} max-sm:col-span-1 max-sm:self-end max-sm:before:hidden`}>
                     {closer?.key === r.key ? (
@@ -310,7 +323,8 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} loading={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</Button>
                     ) : r.core && !r.core.foreign && !r.core.noMatcher ? (
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} onClick={() => void account.actions.close(r.core!.marketId)}>Close</Button>
-                    ) : <span className="text-[11px] text-[var(--text-dim)]">wind-down only</span>}
+                    ) : <span className="text-[11px] text-[var(--text-dim)]">no close here</span>}
+                    {r.item?.riskCfg && !r.item.bySeat && closeNote(r.item) && <div data-testid="lean-close-old-price" className="mt-1 text-[11px] text-[var(--warning)]">{closeNote(r.item)}</div>}
                   </td>
                 </tr>
               );})}
@@ -319,7 +333,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
         </div>
         </>
       )}
-      {!quiet && <div className="px-4 pb-3"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /><EndMarketAsk m={markets} busy={busy} /></div>}
+      {!quiet && <div className="px-4 pb-3"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /></div>}
     </Panel>
   );
 };
@@ -357,6 +371,9 @@ export function useLiquidations(f: { market?: string | null; portfolio?: string 
 
 export const HistoryTable: FC<{ trader?: string | null; market?: string | null; title?: string; testid?: string; limit?: number; names?: (address: string) => string }> = ({ trader, market, title = "Trade history", testid = "lean-history", limit = 50, names }) => {
   const h = useIndexerTrades({ trader, market, limit });
+  // a row names its market by address: its unit says how many tokens its size and price count. Not known yet = no number rather than a number in the wrong unit
+  const items = useLeanMarkets().items, tokenMarkets = !!useLeanApp().addons.caps?.tokenMarkets;
+  const perOf = (address: string): bigint | null => { const it = items?.find((x) => x.address.toBase58() === address); return it ? tokensPer(it) : items && !tokenMarkets ? 1n : null; };
   if (!h.enabled) return null;
   const rows: IndexerTrade[] | undefined = h.rows;
   return (
@@ -376,8 +393,8 @@ export const HistoryTable: FC<{ trader?: string | null; market?: string | null; 
                   <td className={tdCls} style={{ color: t.side === "long" ? "var(--long)" : t.side === "short" ? "var(--short)" : undefined }}>
                     {t.kind === "wind_down_close" ? "closed by wind-down" : t.is_liquidation ? `liquidated (${t.side ?? "?"})` : t.side ?? "–"}
                   </td>
-                  <td className={`${tdCls} text-right`} style={mono}>{t.size === null ? "–" : qty(BigInt(t.size))}</td>
-                  <td className={`${tdCls} text-right`} style={mono}>{t.price === null ? "–" : `$${t.price.toLocaleString(undefined, { maximumFractionDigits: 4 })}`}</td>
+                  <td className={`${tdCls} text-right`} style={mono}>{t.size === null || perOf(t.slab_address) === null ? "–" : tokenQtyText(BigInt(t.size), perOf(t.slab_address)!)}</td>
+                  <td className={`${tdCls} text-right`} style={mono}>{t.price === null || perOf(t.slab_address) === null ? "–" : formatMarkPrice(t.price / Number(perOf(t.slab_address)!))}</td>
                   <td className={`${tdCls} text-right`}>{t.tx_signature ? <a className="text-[var(--text-secondary)] hover:text-[var(--accent-text)]" href={explorerTx(t.tx_signature)} target="_blank" rel="noreferrer">{t.tx_signature.slice(0, 6)}…</a> : "–"}</td>
                 </tr>
               ))}

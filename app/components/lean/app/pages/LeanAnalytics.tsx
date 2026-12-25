@@ -10,7 +10,9 @@ import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useLeanApp } from "../LeanAppProvider";
 import { HistoryTable, LiquidationsTable, StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useMarketNames, useOrderedMarkets } from "../shared";
-import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, mono, price, qty, shortKey, tdCls, thCls, usd } from "../ui";
+import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, mono, shortKey, tdCls, thCls, usd } from "../ui";
+import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
+import { MarketImg } from "../TokenImg";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 
 const DAY = 24 * 3600 * 1000;
@@ -57,14 +59,14 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
     <>
       <Panel testid="lean-analytics-stats" title="Market" right={<StatusBadge it={it} />}>
         <StatGrid cols={4}>
-          <Stat label="Mark" testid="lean-analytics-mark" value={price(it.markPrice)} />
+          <Stat label="Mark" testid="lean-analytics-mark" value={tokenPxText(it.markPrice, tokensPer(it))} />
           <Stat label="Funding 8h" testid="lean-analytics-funding" value={fundingText(it)} hint="Positive: longs pay shorts" />
-          <Stat label="Open interest long" testid="lean-analytics-oi-long" value={li ? `${qty(li.oiLong, 3)} (${oiNote(li.oiLong)})` : "–"} />
-          <Stat label="Open interest short" testid="lean-analytics-oi-short" value={li ? `${qty(li.oiShort, 3)} (${oiNote(li.oiShort)})` : "–"} />
+          <Stat label="Open interest long" testid="lean-analytics-oi-long" value={li ? `${tokenQtyText(li.oiLong, tokensPer(it), 3)} (${oiNote(li.oiLong)})` : "–"} />
+          <Stat label="Open interest short" testid="lean-analytics-oi-short" value={li ? `${tokenQtyText(li.oiShort, tokensPer(it), 3)} (${oiNote(li.oiShort)})` : "–"} />
           <Stat label="Max leverage" testid="lean-analytics-maxlev" value={maxLevText(it)} />
           <Stat label="Margins IM / MM" testid="lean-analytics-margins" value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(it.margins.mmBps) / 100).toFixed(1)}%` : "–"} />
           <Stat label="Trade fee" testid="lean-analytics-fee" value={it.margins ? pct(it.margins.tradeFeeBps) : "–"} />
-          <Stat label="Room to buy / sell" testid="lean-analytics-room" value={lim ? `${qty(lim.roomBuy, 3)} / ${qty(lim.roomSell, 3)}` : "–"} hint="How much a taker can still buy or sell before this market's capacity refuses" />
+          <Stat label="Room to buy / sell" testid="lean-analytics-room" value={lim ? `${tokenQtyText(lim.roomBuy, tokensPer(it), 3)} / ${tokenQtyText(lim.roomSell, tokensPer(it), 3)}` : "–"} hint="How much a taker can still buy or sell before this market's capacity refuses" />
         </StatGrid>
       </Panel>
       <Panel testid="lean-analytics-activity" title="Activity (24 h)">
@@ -136,8 +138,8 @@ function Overview() {
                     const a = it.address.toBase58(), s = stats.get(a);
                     return (
                       <tr key={a} data-testid="lean-analytics-row" data-market={a} className="border-t border-[var(--border)]">
-                        <td className={tdCls}><Link className="hover:text-[var(--accent-text)]" href={`/analytics/${a}`}>{m.nameOf(it)}</Link><MarketNotes it={it} /></td>
-                        <td className={`${tdCls} text-right`} style={mono}>{price(it.markPrice)}</td>
+                        <td className={tdCls}><Link className="hover:text-[var(--accent-text)]" href={`/analytics/${a}`}><span className="inline-flex items-center gap-1.5 align-middle"><MarketImg it={it} size={18} />{m.nameOf(it)}</span></Link><MarketNotes it={it} /></td>
+                        <td className={`${tdCls} text-right`} style={mono}>{tokenPxText(it.markPrice, tokensPer(it))}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{(() => { const o = openInterestNotional(it); return o === null ? "–" : usd(o, 0); })()}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{!t.rows ? "–" : money(s?.vol ?? 0)}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{!t.rows ? "–" : s?.n ?? 0}</td>

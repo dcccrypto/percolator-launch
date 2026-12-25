@@ -115,11 +115,14 @@ function getUpstashLimiters(): { general: Ratelimit | null; rpc: Ratelimit | nul
 // via UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN env vars.
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const rpcRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+/** token pictures: a market list asks for one per row, so they have their own count and do not use up the page's other calls */
+const iconRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+const ICON_RATE_LIMIT_MAX = 600;
 
-function _getInMemoryRateLimit(ip: string, isRpc: boolean): { allowed: boolean; remaining: number; reset: number } {
+function _getInMemoryRateLimit(ip: string, isRpc: boolean, isIcon = false): { allowed: boolean; remaining: number; reset: number } {
   const now = Date.now();
-  const map = isRpc ? rpcRateLimitMap : rateLimitMap;
-  const max = isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+  const map = isIcon ? iconRateLimitMap : isRpc ? rpcRateLimitMap : rateLimitMap;
+  const max = isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
   let entry = map.get(ip);
   if (!entry || now > entry.resetAt) {
@@ -551,8 +554,9 @@ export async function middleware(request: NextRequest) {
 
   if (isApi) {
     const isRpc = request.nextUrl.pathname === "/api/rpc";
-    const { allowed, remaining, reset } = await getRateLimit(ip, isRpc);
-    const limit = isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+    const isIcon = request.nextUrl.pathname.startsWith("/api/lean/token-icon/");
+    const { allowed, remaining, reset } = isIcon ? _getInMemoryRateLimit(ip, false, true) : await getRateLimit(ip, isRpc);
+    const limit = isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
     // FIX(GH#1245): gate on `allowed` (the authoritative boolean) rather than
     // `remaining <= 0`.  The old guard blocked the last *allowed* request

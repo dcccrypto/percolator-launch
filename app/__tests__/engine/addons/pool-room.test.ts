@@ -1,7 +1,7 @@
 /** How much a side of a user token's market may hold: a fifth of the pool at first, less after a loss (percolator-lean RiskController `bookRoom`, `sideMost`). */
 import { describe, expect, it } from "vitest";
 import { limitsView, maxOrderQty, poolRoom, previewOrder, sideMost, type LimitsInput } from "@/lib/engine/addons/views/limits";
-import { POOL_LOST_LINE, tradeGate } from "@/lib/engine/addons/views/quote";
+import { poolLostLine, tradeGate } from "@/lib/engine/addons/views/quote";
 import { pricedInput } from "@/lib/engine/addons/seat/cost";
 import { fixtureLimits } from "./limits-fixture";
 
@@ -24,6 +24,8 @@ describe("the room of a user token's pool", () => {
   });
   it("after a large loss nothing opens, in plain words, and a close is never held back", () => {
     const lost = { ...calm, book: { loss: 100n * U, closeWinners: false }, taker: { signed: U, recSigned: U } };
-    expect(tradeGate(lost, true, U).block).toBe(POOL_LOST_LINE); expect(tradeGate(lost, false, U).block).toBeNull();
+    expect(tradeGate(lost, true, U).block).toMatch(/no new positions for now\. It opens again by itself in about an hour\. You can always close/); expect(tradeGate(lost, false, U).block).toBeNull();
+    // a tenth of the pool is forgotten a day: a fifth lost = a day, a half = four days, half of what was there before = nine days
+    expect(poolLostLine(1_000n * U, 200n * U)).toContain("in about 25 hours"); expect(poolLostLine(1_000n * U, 500n * U)).toContain("in about 4 days"); expect(poolLostLine(500n * U, 500n * U)).toContain("in about 9 days"); expect(poolLostLine(0n, U)).not.toContain("opens again");
   });
 });

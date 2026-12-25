@@ -6,27 +6,38 @@
 import { Ed25519Program, type Connection, type PublicKey } from "@solana/web3.js";
 import { ORDER_SIZE, fillEvent, orderMessage, parseOrder, type Order } from "./orders";
 import type { SeatView } from "./read";
+import { readU64LE } from "@/lib/u64le";
 
-/** `held`: signed contracts; `cost`: sum of size x price of what is open; `seq`: the seat's number after the last fill */
-export interface Book { seq: bigint; held: bigint; cost: bigint }
-export interface SideFill { buys: boolean; qty: bigint; px: bigint }
+/** `held`: signed contracts; `cost`: sum of size x price of what is open; `seq`: the seat's number after the last fill.
+ *  `mark`, `k`: the same sums of the market's price and of the side's running counter (price moves and funding) at each fill, for the split of the result (pnl.ts); only known for fills of this browser */
+export interface Lots { held: bigint; cost: bigint; mark?: bigint; k?: bigint }
+export interface Book extends Lots { seq: bigint }
+export interface SideFill { buys: boolean; qty: bigint; px: bigint; /** the market's price when it was signed, and the counter of the side held afterwards */ mark?: bigint; k?: bigint }
 const abs = (x: bigint) => (x < 0n ? -x : x);
 
 /** one fill on top: adding averages, reducing keeps the average, turning round starts again at this price */
-export function addFill(b: { held: bigint; cost: bigint }, f: SideFill): { held: bigint; cost: bigint } {
+export function addFill(b: Lots, f: SideFill): Lots {
   const d = f.buys ? f.qty : -f.qty, held = b.held + d;
   if (held === 0n) return { held, cost: 0n };
-  if (b.held === 0n || b.held > 0n === d > 0n) return { held, cost: b.cost + f.qty * f.px };
-  return f.qty < abs(b.held) ? { held, cost: b.cost - (b.cost * f.qty) / abs(b.held) } : { held, cost: abs(held) * f.px };
+  const grows = b.held === 0n || b.held > 0n === d > 0n, turns = !grows && f.qty >= abs(b.held);
+  const sum = (old: bigint | undefined, v: bigint | undefined): bigint | undefined => {
+    if (turns) return v === undefined ? undefined : abs(held) * v;
+    const had = b.held === 0n ? 0n : old;
+    if (had === undefined) return undefined;
+    if (grows) return v === undefined ? undefined : had + f.qty * v;
+    return had - (had * f.qty) / abs(b.held);
+  };
+  const mark = sum(b.mark, f.mark), k = sum(b.k, f.k);
+  return { held, cost: sum(b.cost, f.px)!, ...(mark !== undefined && k !== undefined ? { mark, k } : {}) };
 }
 
 const books = new Map<string, Book | null>(), keyOf = (seat: string) => `percolator:seat-entry:${seat}`;
 const store = (): Storage | null => { try { return typeof window !== "undefined" ? window.localStorage : null; } catch { return null; } };
 export function bookOf(seat: string): Book | null {
-  if (!books.has(seat)) { let b: Book | null = null; try { const j = JSON.parse(store()?.getItem(keyOf(seat)) ?? "null") as Record<string, string> | null; if (j) b = { seq: BigInt(j.seq), held: BigInt(j.held), cost: BigInt(j.cost) }; } catch { b = null; } books.set(seat, b); }
+  if (!books.has(seat)) { let b: Book | null = null; try { const j = JSON.parse(store()?.getItem(keyOf(seat)) ?? "null") as Record<string, string> | null; if (j) b = { seq: BigInt(j.seq), held: BigInt(j.held), cost: BigInt(j.cost), ...(j.mark && j.k ? { mark: BigInt(j.mark), k: BigInt(j.k) } : {}) }; } catch { b = null; } books.set(seat, b); }
   return books.get(seat)!;
 }
-export function put(seat: string, b: Book | null) { books.set(seat, b); try { if (!b) store()?.removeItem(keyOf(seat)); else store()?.setItem(keyOf(seat), JSON.stringify({ seq: `${b.seq}`, held: `${b.held}`, cost: `${b.cost}` })); } catch { /* private window: this page still knows */ } }
+export function put(seat: string, b: Book | null) { books.set(seat, b); try { if (!b) store()?.removeItem(keyOf(seat)); else store()?.setItem(keyOf(seat), JSON.stringify({ seq: `${b.seq}`, held: `${b.held}`, cost: `${b.cost}`, ...(b.mark !== undefined && b.k !== undefined ? { mark: `${b.mark}`, k: `${b.k}` } : {}) })); } catch { /* private window: this page still knows */ } }
 export const __forgetEntriesForTest = (seat?: string) => (seat ? books.delete(seat) : books.clear());
 
 export const heldOf = (v: Pick<SeatView, "account">): bigint => { const p = v.account.positions[0]; return !p ? 0n : p.side === "long" ? p.size : -p.size; };
@@ -41,11 +52,17 @@ export function seatEntry(v: Pick<SeatView, "address" | "seat" | "account">): bi
   const held = heldOf(v), b = bookOf(v.address.toBase58());
   return held !== 0n && fits(b, v) ? b.cost / abs(held) : null;
 }
+/** the book of the open position, when it describes this very state */
+export function seatBook(v: Pick<SeatView, "address" | "seat" | "account">): Book | null {
+  const b = bookOf(v.address.toBase58());
+  return heldOf(v) !== 0n && fits(b, v) ? b : null;
+}
 /** a fill of this browser on top of the state `v` it was signed for; `b`: the book of that state */
-export function noteFill(v: Pick<SeatView, "address" | "seat" | "account">, f: SideFill, b: Book | null = bookOf(v.address.toBase58())): void {
+export function noteFill(v: Pick<SeatView, "address" | "seat" | "account" | "core">, f: SideFill, b: Book | null = bookOf(v.address.toBase58())): void {
   const held = heldOf(v);
   if (held !== 0n && !fits(b, v)) return; // what was open before is not known here: nor is the average after it
-  put(v.address.toBase58(), { seq: v.seat.seq + 1n, ...addFill(held === 0n ? { held, cost: 0n } : b!, f) });
+  const m = v.core?.market, after = held + (f.buys ? f.qty : -f.qty), at = m ? { mark: m.markPrice, k: after > 0n ? m.kLong : m.kShort } : {};
+  put(v.address.toBase58(), { seq: v.seat.seq + 1n, ...addFill(held === 0n ? { held, cost: 0n } : b!, { ...f, ...at }) });
 }
 
 /** transactions looked through for a position that this browser did not open */
@@ -79,7 +96,7 @@ export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: stri
  */
 export async function closedUnder(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat">): Promise<{ sig: string; broke: boolean; px: bigint; qty: bigint } | null> {
   const last = (await conn.getSignaturesForAddress(v.address, { limit: 5 }, "confirmed")).find((s) => !s.err); if (!last) return null;
-  const t = await conn.getTransaction(last.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }), me = v.seat.portfolio.toBuffer().readBigUInt64LE(0);
+  const t = await conn.getTransaction(last.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }), me = readU64LE(v.seat.portfolio.toBytes(), 0);
   for (const l of linesOf(program, t?.meta?.logMessages ?? [])) {
     const m = /^Program log: 0xac, (0x[12]), (0x[0-9a-f]+), (0x[0-9a-f]+), (0x[0-9a-f]+)$/.exec(l);
     if (m && BigInt(m[4]) === me) return { sig: last.signature, broke: m[1] === "0x2", px: BigInt(m[2]), qty: BigInt(m[3]) };
