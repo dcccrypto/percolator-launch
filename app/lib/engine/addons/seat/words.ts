@@ -23,7 +23,8 @@ const BY_CODE: Record<number, string> = {
   108: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through.",
   1031: "The market's liquidity cannot take this order right now. A smaller one can go through.",
 };
-/** a server's "no": it will never sign this order */
+export const REFUSED = "The price servers did not take this order. Nothing happened.";
+/** a server's "no" */
 const BY_WORD: Record<string, string> = {
   form: WRONG, pool: WRONG, seat: WRONG,
   old: "The price servers have just started. Press again.",
@@ -35,7 +36,7 @@ const BY_WORD: Record<string, string> = {
   spoil: "Several of your orders failed on their own terms. You can open new positions again tomorrow, and close what you have now.",
 };
 export const codeText = (code: number): string => BY_CODE[code] ?? `The market refused this order (${code}). Nothing happened.`;
-export const noText = (word: string): string => BY_WORD[word] ?? "The price servers refused this order. Nothing happened.";
+export const noText = (word: string): string => BY_WORD[word] ?? REFUSED;
 
 export const CONSENT = "Allow this browser to trade for you? It can open and close positions in this market. It can never withdraw.";
 export const APART = "The token's last trade and its pool are too far apart right now. Openings wait until they meet again. You can still close.";

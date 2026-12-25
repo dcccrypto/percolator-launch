@@ -38,6 +38,7 @@ export class TokenRefused extends Error { override name = "TokenRefused"; constr
 
 export const UNKNOWN_FIRST = "It is not known yet whether your last launch reached the network, so nothing new was sent. Wait a minute, then press again.";
 export const ENDED = "This market ended before it opened: without a price anybody may close it after about half an hour. None of your USDC went in. You can launch a new one.";
+export const ENDED_BUFFERED = "This market ended before it opened. Your loss buffer is still in it: ask for it back in your portfolio. You can launch a new one.";
 export const ROSE = "The token's price has risen so much that this market's size limit no longer fits, so it cannot be opened now. None of your USDC went in. Launch a new one: the price feed is already paid for.";
 export const PRICE_LATE = "The price servers have not agreed on a price for this token yet, so no market was made. The price feed is paid for: press Launch again in a few minutes.";
 export const PRICE_GONE = "The token's price is not fresh right now. Your market is there and nothing more was sent. Press Finish launch in a minute.";
@@ -73,7 +74,8 @@ export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store"> &
 interface Made { record: PublicKey; relay: Keypair; signature: string; /** the steps after it, signed in the same approval */ batch?: SignedBatch }
 async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLaunchArgs, feed: PublicKey, maxOi: bigint, openPlan: (market: PublicKey, record: PublicKey) => Promise<EnginePlan>): Promise<Made> {
   const { conn } = d.ctx, creator = d.wallet.publicKey, record = Keypair.generate(), market = Keypair.generate(), relay = Keypair.generate();
-  const note: PendingLaunch = { record: record.publicKey.toBase58(), market: market.publicKey.toBase58(), mint: a.mint, symbol: a.symbol, relay: relaySeedOf(relay), at: (d.now ?? Date.now)(), until: null };
+  const note: PendingLaunch = { record: record.publicKey.toBase58(), market: market.publicKey.toBase58(), mint: a.mint, symbol: a.symbol, relay: relaySeedOf(relay), at: (d.now ?? Date.now)(), until: null,
+    chose: { spreadBps: `${a.choices.spreadBps}`, lpAmount: `${a.choices.lpAmount}`, bufAmount: `${a.choices.bufAmount}` } };
   const plan = await readAgain(d, () => planMarket(d.ctx, env, { creator, record, market, relay: relay.publicKey, maxOi }));
   let batch: SignedBatch | undefined;
   const sender: AddonFlowDeps["sender"] = !canSignTogether(d.wallet) ? d.sender : async (x) => {
@@ -150,7 +152,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   let record = a.resume ?? null, st: TokenLaunchState = record ? await readAgain(d, () => readTokenLaunch(ctx, creator, record!)) : { stage: "none" };
   const forget = () => dropPending(d.store, env.cfgKey, creator, record!.toBase58());
   const finish = (state: TradingState): TokenLaunchResult => { forget(); on("ready"); return { market: st.market!.toBase58(), record: record!.toBase58(), state, signatures: signatures.filter(Boolean) }; };
-  if (st.stage === "closed") { forget(); throw new Error(ENDED); }
+  if (st.stage === "closed") { forget(); throw new Error(st.buffered ? ENDED_BUFFERED : ENDED); }
   const note = record && pendingLaunches(d.store, env.cfgKey, creator).find((x) => x.record === record!.toBase58());
   if (record && st.stage === "none") {
     if (note && (await settle(d, note)) === "gone") { forget(); throw new Error("Your last launch did not reach the network and no market was made. You can launch again."); }

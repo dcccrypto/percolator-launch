@@ -82,7 +82,9 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const flags = terms?.flags ?? token?.check.flags ?? [], mustTick = needsMintCheck(flags);
   const symbol = token?.symbol || "this token", there = token && marketsOn ? marketsOn(token.mint) : [];
   // the ones this browser started, then those the chain shows; the same market once
-  const half = [...T.unfinished, ...unopened.filter((u) => !T.unfinished.some((x) => x.record === u.record) && u.market !== T.opened).map((u) => ({ ...u, unsure: false }))];
+  const half = [...T.unfinished, ...unopened.filter((u) => !T.unfinished.some((x) => x.record === u.record) && u.market !== T.opened).map((u) => ({ ...u, unsure: false, chose: null, buffered: true }))];
+  // what "Finish launch" sends: the creator's own numbers; where this browser does not have them, the widest spread, which protects the liquidity most
+  const toFinish = (u: { chose?: TokenChoices | null }): TokenChoices => u.chose ?? { ...choices, spreadBps: SPREAD.max };
   const newFeed = terms?.status === "unfunded", together = !!wallet.signAllTransactions, approvals = (newFeed ? 1 : 0) + (together ? 1 : 3);
   const canLaunch = !!wallet.publicKey && !!token && T.offer?.phase === "ready" && problems.length === 0 && (!mustTick || ticked) && !T.busy;
 
@@ -112,8 +114,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     <div data-testid="launch-panel" className="flex flex-col gap-4">
       {!T.busy && half.slice(0, 3).map((u) => (
         <section key={u.record} data-testid={`launch-unfinished-${u.record}`} className="flex flex-wrap items-center justify-between gap-3 border border-[var(--warning)]/40 bg-[var(--warning)]/[0.05] px-4 py-3">
-          <p className="text-[13px] text-[var(--text)]">Your {u.symbol} market is not open yet. <span className="text-[var(--text-secondary)]">{u.unsure ? "It is not known yet whether it reached the network." : `Finishing puts in ${usdc(choices.lpAmount)} USDC of liquidity.`}</span></p>
-          <Button size="sm" variant="primary" data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => void T.launch(choices, { mint: u.mint, symbol: u.symbol, resume: u.record })}>Finish launch</Button>
+          <p className="text-[13px] text-[var(--text)]">Your {u.symbol} market is not open yet. <span className="text-[var(--text-secondary)]">{u.unsure ? "It is not known yet whether it reached the network." : `Finishing puts in ${usdc(toFinish(u).lpAmount)} USDC of liquidity${u.buffered ? "" : ` and ${usdc(toFinish(u).bufAmount)} USDC as the loss buffer`}, with a spread of ${Number(toFinish(u).spreadBps) / 100}%.`}</span></p>
+          <Button size="sm" variant="primary" data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => void T.launch(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record })}>Finish launch</Button>
         </section>
       ))}
 

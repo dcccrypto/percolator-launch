@@ -10,13 +10,13 @@ import { invalidateReads } from "@/lib/engine/poll";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { browserLaunchStore } from "@/lib/engine/addons/launcher";
 import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
-import { launchTokenFlow, LaunchPaused, TOKEN_TERMS, TokenRefused, unfinishedHere, type PendingStore, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { choicesOf, launchTokenFlow, LaunchPaused, TOKEN_TERMS, TokenRefused, unfinishedHere, type PendingStore, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { BusyError, requestFeed, type FeedOffer, type FeedRead, type TokenResult } from "@/lib/feeds/client";
 
 /** a question the server could not answer is asked again by itself after these waits */
 export const OFFER_AGAIN_MS = [2_000, 5_000, 10_000, 20_000];
 export interface Offer { phase: "asking" | "ready" | "refused" | "failed"; terms: FeedOffer | null; reasons: string[]; problem: string | null }
-export interface Unfinished { record: string; market: string; mint: string; symbol: string; /** it is not known yet whether its first transaction landed */ unsure: boolean }
+export interface Unfinished { record: string; market: string; mint: string; symbol: string; /** it is not known yet whether its first transaction landed */ unsure: boolean; /** what the creator chose at the start */ chose?: TokenChoices | null; /** its loss buffer is in */ buffered?: boolean }
 export interface TokenLaunch {
   offer: Offer | null; askAgain: () => void;
   busy: boolean; stage: TokenStage | null; feed: FeedRead | null; status: string | null;
@@ -59,7 +59,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
   const look = useCallback(async () => {
     if (!ctx?.dep.launcher || !ctx.dep.pushFeed || !me) return;
     const list = await unfinishedHere({ ctx, store, creator: new PublicKey(me) }).catch(() => null);
-    if (list && here.current === me) setUnfinished({ who: me, list: list.map((x) => ({ record: x.launch.record, market: x.launch.market, mint: x.launch.mint, symbol: x.launch.symbol, unsure: x.unsure })) });
+    if (list && here.current === me) setUnfinished({ who: me, list: list.map((x) => ({ record: x.launch.record, market: x.launch.market, mint: x.launch.mint, symbol: x.launch.symbol, unsure: x.unsure, chose: choicesOf(x.launch), buffered: !!x.state.buffered })) });
   }, [ctx, me, store]);
   useEffect(() => { void look(); }, [look]);
 

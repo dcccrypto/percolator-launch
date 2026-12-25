@@ -11,7 +11,7 @@ import { placeFor } from "@/lib/engine/addons/seat/plans";
 import { orderServersOf } from "@/lib/engine/order-servers";
 import { orderServersConnectSrc } from "@/lib/order-servers-csp";
 import type { KeyStore, TradeKey } from "@/lib/engine/addons/seat/keys";
-import { codeText, noText, SERVERS_AWAY, UNSURE, LATE } from "@/lib/engine/addons/seat/words";
+import { codeText, noText, REFUSED, SERVERS_AWAY, UNSURE, LATE } from "@/lib/engine/addons/seat/words";
 
 const k = () => Keypair.generate().publicKey;
 class Fake implements Socket {
@@ -50,8 +50,8 @@ afterEach(() => { vi.useRealTimers(); });
 describe("an order that does not wait for a read", () => {
   type S = { seat: { seq: bigint } }; type R = { used?: true; n: number };
   const at = (seq: bigint): S => ({ seat: { seq } });
-  const run = async (o: { known: S | null; reads: (S | Error)[]; out: R[] }) => { const sent: bigint[] = [], reads = [...o.reads], out = [...o.out]; let asked = 0;
-    const r = await quickly<S, R>({ known: o.known, read: async () => { asked++; const x = reads.length > 1 ? reads.shift()! : reads[0]; if (x instanceof Error) throw x; return x; }, go: async (s) => { sent.push(s.seat.seq); return out.shift()!; } }).catch((e: Error) => e.message); return { r, sent, asked }; };
+  const run = async (o: { known: S | null; reads: (S | Error)[]; out: R[]; same?: boolean }) => { const sent: bigint[] = [], reads = [...o.reads], out = [...o.out]; let asked = 0;
+    const r = await quickly<S, R>({ known: o.known, read: async () => { asked++; const x = reads.length > 1 ? reads.shift()! : reads[0]; if (x instanceof Error) throw x; return x; }, go: async (s) => { sent.push(s.seat.seq); return out.shift()!; }, same: () => o.same ?? true }).catch((e: Error) => e.message); return { r, sent, asked }; };
   it("goes out with the known number, also when the read fails; without a known one it waits", async () => {
     expect(await run({ known: at(7n), reads: [at(7n)], out: [{ n: 1 }] })).toMatchObject({ sent: [7n], r: { n: 1 } }); expect(await run({ known: at(7n), reads: [new Error("429")], out: [{ n: 1 }] })).toMatchObject({ sent: [7n], r: { n: 1 } });
     expect(await run({ known: null, reads: [at(8n)], out: [{ n: 1 }] })).toMatchObject({ sent: [8n] }); expect(await run({ known: null, reads: [new Error("429")], out: [] })).toMatchObject({ sent: [], r: "429" });
@@ -102,11 +102,20 @@ describe("the line to the price servers", () => {
     w.last(1).say({ t: "sent", id: idOf(), sig: "S" }); w.last(1).say({ t: "done", id: idOf(), sig: "S", slot: "101", px: "9", qty: "5", exit: false });
     await expect(p).resolves.toEqual({ kind: "filled", fill: { sig: "S", slot: 101n, px: 9n, qty: 5n, exit: false } }); expect(seen).toEqual(["sent", "fillingS"]);
   });
-  it("one server's no is not enough, not even said three times; two make it dead", async () => {
+  it("one server's no is not enough, not even said three times, nor are two: the third can still fill it with one of them", async () => {
     const w = world(); w.lane.open(desk); w.up(0, 1, 2); let done = false;
     const p = w.lane.send(desk, order(), key).then((x) => { done = true; return x; }); await settle();
     for (let i = 0; i < 3; i++) w.last(0).say({ t: "no", id: idOf(), code: "price", why: "x" }); await settle(); expect(done).toBe(false);
-    w.last(2).say({ t: "no", id: idOf(), code: "price", why: "x" }); await expect(p).resolves.toEqual({ kind: "refused", why: "price", text: noText("price") });
+    w.last(2).say({ t: "no", id: idOf(), code: "price", why: "x" }); await settle(); expect(done).toBe(false);
+    w.last(1).say({ t: "no", id: idOf(), code: "small", why: "x" }); await expect(p).resolves.toEqual({ kind: "refused", why: "price", text: noText("price") });
+  });
+  it("three different reasons: none of them is believed; a busy server may still fill it", async () => {
+    const said = async (...x: string[]) => { const w = world(); w.lane.open(desk); w.up(0, 1, 2); let out: unknown = null; void w.lane.send(desk, order(), key).then((o) => { out = o; }); await settle(); x.forEach((code, i) => w.last(i).say({ t: "no", id: idOf(), code })); await settle(); return { out, w }; };
+    expect((await said("price", "small", "spoil")).out).toEqual({ kind: "refused", why: "none", text: REFUSED });
+    const b = await said("price", "busy", "price"); expect(b.out).toBeNull();
+    let late: unknown = null; const w = world(); w.lane.open(desk); w.up(0, 1); void w.lane.send(desk, order(), key).then((o) => { late = o; }); await settle();
+    for (const i of [0, 1]) { w.last(i).say({ t: "failed", id: idOf(), error: 1049 }); } await settle(); expect(late).toBeNull(); // the third is away, but it may have the order from the others
+    for (const i of [0, 1]) w.last(i).say({ t: "slot", slot: "127" }); await settle(); expect(late).toEqual({ kind: "late", why: "1049" });
   });
   it("without an answer it is late only when two servers have passed its last slot", async () => {
     const w = world(); w.lane.open(desk); w.up(0, 1, 2); let done = false;
@@ -186,10 +195,20 @@ describe("one order from press to end", () => {
   });
   it("another device took the number; or the last order still has it", async () => {
     let w = open(), p = run(w, chain(() => 8n, () => 130)); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "number", text: codeText(1045) });
-    w = open(); p = run(w, chain(() => 7n, () => 130)); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toMatchObject({ kind: "refused", why: "number", text: expect.stringContaining("has not run out") });
+    // the chain does not show it: the order counts as running until its last slot is over
+    let slot = 100; w = open(); p = run(w, chain(() => 7n, () => (slot += 3))); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "late", text: LATE }); expect(slot).toBeGreaterThan(125);
+    // and the earlier order that these servers meant fills in the meantime
+    slot = 100; w = open(); p = run(w, chain(() => (slot > 110 ? 8n : 7n), () => (slot += 3))); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "failed", error: 1045 }]); await expect(p).resolves.toMatchObject({ kind: "refused", why: "number" });
+  });
+  it("late, but two servers said why: that is what the trader reads", async () => {
+    const w = open(), p = run(w, chain(() => 7n, () => 130)); await answer(w, [0, { t: "failed", error: 1049 }], [1, { t: "failed", error: 1049 }], [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "1049", text: codeText(1049) });
+  });
+  it("an order lives from the slot its seat was read at when the servers' word is older", async () => {
+    const w = open(); void run(w, chain(() => 7n, () => 100), { ...seat(), slot: 111n } as never); await settle();
+    expect(parseOrder(Buffer.from(String(w.last(0).orders()[0].order), "base64"))).toMatchObject({ madeSlot: 110n, lastSlot: 135n });
   });
   it("the program's refusals in plain words", async () => {
-    for (const c of [1044, 1046, 1048, 1049, 1050, 1051]) { const w = open(), p = run(w, chain(() => 7n, () => 130)); await answer(w, [2, { t: "failed", sig: "S", error: c }]); await expect(p).resolves.toEqual({ kind: "refused", why: String(c), text: codeText(c) }); expect(codeText(c)).not.toMatch(/\d{4}/); }
+    for (const c of [1044, 1046, 1048, 1049, 1050, 1051]) { const w = open(), p = run(w, chain(() => 7n, () => 130)); await answer(w, [2, { t: "failed", sig: "S", error: c }], [1, { t: "failed", sig: "S", error: c }], [0, { t: "failed", sig: "S", error: c }]); await expect(p).resolves.toEqual({ kind: "refused", why: String(c), text: codeText(c) }); expect(codeText(c)).not.toMatch(/\d{4}/); }
   });
   it("signs nothing without a key, with an ended key, with another device's key, or while a close is asked", async () => {
     const other: TradeKey = { ...key, publicKey: k() };

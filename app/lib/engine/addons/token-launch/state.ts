@@ -3,11 +3,12 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { STATUS, companions, parseMarket } from "@percolator/lean";
 import type { AddonsContext } from "../context";
 import { LAUNCH_SOL_LAMPORTS } from "../launcher/open";
+import type { TokenChoices } from "./terms";
 
 const { launcher: L, feedRelay: F } = companions;
 /** nothing | the market exists without a price | it has a price and its buffer, and is not open | open for trading | it ended before it opened */
 export type TokenLaunchStage = "none" | "market" | "priced" | "closed";
-export interface TokenLaunchState { stage: TokenLaunchStage; market?: PublicKey; maxOi?: bigint; /** the feed its relay reads (from "priced" on) */ feed?: PublicKey; relay?: PublicKey }
+export interface TokenLaunchState { stage: TokenLaunchStage; market?: PublicKey; maxOi?: bigint; /** the feed its relay reads (from "priced" on) */ feed?: PublicKey; relay?: PublicKey; /** its price step landed, and with it the loss buffer went in */ buffered?: boolean }
 
 export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, record: PublicKey): Promise<TokenLaunchState> {
   const l = ctx.dep.launcher!, prog = ctx.dep.feedRelay!, ri = await ctx.conn.getAccountInfo(record, "confirmed");
@@ -17,18 +18,23 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
   const relay = rec.adapterCfg, [mi, ci] = await ctx.conn.getMultipleAccountsInfo([rec.market, relay], "confirmed");
   let m: ReturnType<typeof parseMarket> | null = null;
   try { m = mi ? parseMarket(Buffer.from(mi.data)) : null; } catch { m = null; }
-  if (!m || m.status !== STATUS.ACTIVE) return { stage: "closed", market: rec.market };
-  const base = { market: rec.market, maxOi: m.maxOi, relay };
-  return ci && ci.owner.equals(prog) ? { ...base, stage: "priced", feed: F.parseRelayCfg(Buffer.from(ci.data)).sourceAccount } : { ...base, stage: "market" };
+  const buffered = !!ci && ci.owner.equals(prog);
+  if (!m || m.status !== STATUS.ACTIVE) return { stage: "closed", market: rec.market, buffered };
+  const base = { market: rec.market, maxOi: m.maxOi, relay, buffered };
+  return ci && buffered ? { ...base, stage: "priced", feed: F.parseRelayCfg(Buffer.from(ci.data)).sourceAccount } : { ...base, stage: "market" };
 }
 
 /* ------------------------------------------------------------------ launches in flight, so that a reload can finish them
  * `relay` is the key of the market's empty price account. It has one use, signing the price step; after that the account belongs to the program and the key opens nothing.
  * It holds no money and no right before it either: the program accepts only the fixed terms of a user market (982, 983). It is forgotten as soon as the market has its price. */
-export interface PendingLaunch { record: string; market: string; mint: string; symbol: string; relay: number[]; at: number; /** the last block that can still include the first transaction; null = not known */ until: number | null }
+export interface PendingLaunch { record: string; market: string; mint: string; symbol: string; relay: number[]; at: number; /** the last block that can still include the first transaction; null = not known */ until: number | null; /** what the creator chose, atoms as text: finishing it later must not use other numbers */ chose?: { spreadBps: string; lpAmount: string; bufAmount: string } }
 export interface PendingStore { get(k: string): string | null; set(k: string, v: string): void; remove(k: string): void }
 const keyOf = (cfg: PublicKey, wallet: PublicKey) => `percolator:token-launch:v1:${cfg.toBase58()}:${wallet.toBase58()}`;
 const isPending = (x: unknown): x is PendingLaunch => { const p = x as PendingLaunch; return !!p && [p.record, p.market, p.mint].every((k) => { try { return new PublicKey(k).toBase58() === k; } catch { return false; } }) && typeof p.at === "number" && Array.isArray(p.relay) && p.relay.length === 32; };
+/** the creator's own choices of a launch that stopped; null for one that was written down without them */
+export function choicesOf(p: Pick<PendingLaunch, "chose">): TokenChoices | null {
+  try { return p.chose ? { spreadBps: BigInt(p.chose.spreadBps), lpAmount: BigInt(p.chose.lpAmount), bufAmount: BigInt(p.chose.bufAmount) } : null; } catch { return null; }
+}
 export const relaySeedOf = (k: Keypair): number[] => [...k.secretKey.subarray(0, 32)];
 export const relayOf = (p: PendingLaunch): Keypair => Keypair.fromSeed(Uint8Array.from(p.relay));
 export function pendingLaunches(store: PendingStore, cfg: PublicKey, wallet: PublicKey): PendingLaunch[] {

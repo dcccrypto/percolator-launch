@@ -7,7 +7,7 @@ import type { AddonsContext } from "../context";
 import type { KeyStore } from "./keys";
 import { fillIn, fillOf } from "./entry";
 import { ALL, mayTrade, parseSeat, type Order, type Pool, type Seat } from "./orders";
-import { LIFE, type Fill, type Lane } from "./servers";
+import { LIFE, whyText, type Fill, type Lane } from "./servers";
 import { LATE, SERVERS_AWAY, UNSURE, codeText, noText } from "./words";
 
 export interface TradeDeps { ctx: AddonsContext; pool: Pool; wallet: PublicKey; lane: Lane; keys: KeyStore; sleep?: (ms: number) => Promise<void> }
@@ -36,9 +36,10 @@ async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, from: bi
 }
 
 /** `seat`: as last read. Its number must be the current one: a stale one is refused by the servers and by the program, never filled twice. */
-export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: Seat }, w: Wish, stage?: (s: Stage) => void): Promise<End> {
+export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: Seat; /** when it was read */ slot?: bigint }, w: Wish, stage?: (s: Stage) => void): Promise<End> {
   const desk = { pool: d.pool.cfg, seat: seat.address, portfolio: seat.seat.portfolio };
-  const key = await d.keys.get(seat.address.toBase58()), slot = d.lane.slot() ?? BigInt(await d.ctx.conn.getSlot("processed"));
+  // the later of the servers' slot and the one the seat was read at: neither can be ahead of the chain, and an old one would shorten the order's life
+  const key = await d.keys.get(seat.address.toBase58()), said = d.lane.slot() ?? BigInt(await d.ctx.conn.getSlot("processed")), own = (seat.slot ?? 0n) - 1n, slot = own > said ? own : said;
   if (seat.seat.asked) return { kind: "refused", why: "asked", text: noText("asked") };
   if (!key || !mayTrade(seat.seat, key.publicKey, slot)) return { kind: "refused", why: "key", text: noText("key") };
   const o: Order = { seat: seat.address, seq: seat.seat.seq, qty: w.qty, worst: w.worst, buys: w.buys, reduceOnly: !!w.reduceOnly, madeSlot: slot, lastSlot: slot + LIFE };
@@ -56,30 +57,33 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
     stage?.({ at: "confirmed", fill });
     return { kind: "filled", fill };
   }
-  // "nothing happened" is said only when the chain says so: an unanswered order when its last slot is over, a refused one as the chain stands
-  const s = await seatFrom(d, seat.address, out.kind === "late" ? o.lastSlot + 1n : 0n, slot, used, out.kind === "late" ? 40 : 5);
+  // "nothing happened" is said only when it is so: all three servers refused it, or the chain is past its last slot. "The number is used" says neither: the chain has to show it
+  const open = out.kind === "late" || out.why === "number";
+  const s = await seatFrom(d, seat.address, open ? o.lastSlot + 1n : 0n, slot, used, open ? 40 : 5);
   if (!s) return { kind: "unsure", text: UNSURE };
   if (used(s)) {
     // the answer was lost, not the order: the chain knows at which price it filled
     const f = await fillOf(d.ctx.conn, o, named).catch(() => null);
     if (f) { const fill = { ...f, slot: 0n }; stage?.({ at: "filled", fill }); stage?.({ at: "confirmed", fill }); return { kind: "filled", fill }; }
   }
-  if (used(s)) return out.kind === "refused" && (out.why === "number" || out.why === "1045") ? { kind: "refused", why: "number", text: codeText(1045) } : { kind: "unsure", text: UNSURE };
-  if (out.kind === "late") return { kind: "refused", why: "late", text: LATE };
-  return { kind: "refused", why: out.why, text: out.why === "number" ? "Your last order has not run out yet. Press again in a few seconds." : out.text };
+  if (used(s)) return out.kind === "refused" && out.why === "number" ? { kind: "refused", why: "number", text: codeText(1045) } : { kind: "unsure", text: UNSURE };
+  if (!open) return out;
+  const why = out.kind === "late" ? out.why : undefined;
+  return why && why !== "busy" ? { kind: "refused", why, text: whyText(why) } : { kind: "refused", why: "late", text: why ? noText(why) : LATE };
 }
 
 /**
  * An order without the wallet goes out with the seat as this page knows it, and the read that would hold it up runs beside it (`later`: what that read has brought by then). Only when the
  * order was refused because its number is used already (another device, a fill this page has not heard of), and a newer number is there, it is made once more: the first can never fill.
+ * `same`: may it be made again on what is there now? An opening on a position that has changed meanwhile would be a second one that nobody pressed for (IFACE: "asks before it signs again").
  */
-export async function quickly<S extends { seat: { seq: bigint } }, R extends { used?: true }>(a: { known: S | null; read: () => Promise<S>; go: (s: S, later?: () => S | null) => Promise<R> }): Promise<R> {
+export async function quickly<S extends { seat: { seq: bigint } }, R extends { used?: true }>(a: { known: S | null; read: () => Promise<S>; go: (s: S, later?: () => S | null) => Promise<R>; same: (was: S, now: S) => boolean }): Promise<R> {
   const read = a.read(); let got: S | null = null; read.then((x) => { got = x; }, () => {});
   if (!a.known) return a.go(await read);
   const was = a.known.seat.seq, r = await a.go(a.known, () => got);
   if (!r.used) return r;
   const first = await read.catch(() => null), now = first && first.seat.seq > was ? first : await a.read(); // the first may be from before the other fill
-  return now.seat.seq > was ? a.go(now) : r;
+  return now.seat.seq > was && a.same(a.known, now) ? a.go(now) : r;
 }
 
 export const closeAll = (long: boolean, worst: bigint): Wish => ({ buys: !long, qty: ALL, worst, reduceOnly: true });

@@ -5,13 +5,13 @@
 import type { PublicKey } from "@solana/web3.js";
 import { ORDER_GAP, orderMessage, type Order } from "./orders";
 import type { TradeKey } from "./keys";
-import { codeText, noText } from "./words";
+import { REFUSED, codeText, noText } from "./words";
 
 export interface Socket { readyState: number; send(s: string): void; close(): void; onopen: (() => void) | null; onmessage: ((e: { data: unknown }) => void) | null; onclose: (() => void) | null; onerror: ((e: unknown) => void) | null }
 /** `portfolio` null: the wallet has no seat here yet, only the pool's price is asked for */
 export interface Desk { pool: PublicKey; seat: PublicKey; portfolio: PublicKey | null }
 export interface Fill { sig: string; slot: bigint; px: bigint; qty: bigint; exit: boolean }
-export type Outcome = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "late" } | { kind: "away" };
+export type Outcome = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "late"; /** what two servers said while it could still fill */ why?: string } | { kind: "away" };
 /** what the servers say now about one pool; null = fewer than two of them have said it */
 export interface LaneState { alive: number; away: boolean; slot: bigint | null; prices: bigint[]; capUsd: bigint | null; minUsd: bigint | null }
 
@@ -20,6 +20,9 @@ export const AWAY_MS = 3_000, HELLO_MS = 2_000, PRICE_LIVES_MS = 10_000, NEED = 
 export const LIFE = 25n;
 /** an order without any answer is given up after this long when no server tells the slot either */
 const SILENT_MS = 20_000;
+/** answers after which that same server may still sign the order: it is busy, or an earlier order of the seat is on its way */
+const NOT_FINAL = new Set(["busy", "number", "1045"]);
+const isNumber = (w: string | undefined) => w === "number" || w === "1045";
 
 interface Said { slot: bigint | null; price: bigint; capUsd: bigint; minUsd: bigint; at: number }
 interface Line { url: string; ws: Socket | null; up: boolean; downAt: number; tries: number; slot: bigint | null; slotAt: number; pools: Map<string, Said> }
@@ -27,6 +30,11 @@ type Running = { no: Map<number, string>; last: bigint; stage?: (s: "sent" | "fi
 
 const big = (v: unknown): bigint | null => { try { return typeof v === "string" && /^\d{1,20}$/.test(v) ? BigInt(v) : typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null; } catch { return null; } };
 const sorted = (v: bigint[]) => v.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+/** the reason that two servers name; one alone is not believed */
+const shared = (words: readonly string[]) => words.find((v, i) => words.indexOf(v) !== i);
+export const whyText = (why: string | undefined): string => (why === undefined ? REFUSED : /^\d+$/.test(why) ? codeText(Number(why)) : noText(why));
+const late = (r: Running): Outcome => { const why = shared([...r.no.values()]); return { kind: "late", ...(why ? { why } : {}) }; };
 
 export class Lane {
   private lines: Line[];
@@ -81,12 +89,16 @@ export class Lane {
     if (r) {
       if (x.t === "sent") r.stage?.("filling", typeof x.sig === "string" ? x.sig : undefined, x.steps);
       else if (x.t === "done") { const px = big(x.px), qty = big(x.qty); if (typeof x.sig === "string" && px !== null && qty !== null) r.end({ kind: "filled", fill: { sig: x.sig, slot: slot ?? 0n, px, qty, exit: x.exit === true } }); }
-      else if (x.t === "failed") { const c = Number(x.error); r.end({ kind: "refused", why: String(x.error), text: codeText(c) }); }
-      else if (x.t === "no") { r.no.set(from, String(x.code)); if (r.no.size >= NEED) { const w = [...r.no.values()], most = w.find((v, i) => w.indexOf(v) !== i) ?? w[0]; r.end({ kind: "refused", why: most, text: noText(most) }); } }
+      // any two servers can fill an order and one may lie, so nothing is over before all three have said no. A number that two call used is looked up on the chain (flow.ts)
+      else if (x.t === "no" || x.t === "failed") {
+        r.no.set(from, String(x.t === "no" ? x.code : x.error)); const words = [...r.no.values()], why = shared(words);
+        if (words.filter(isNumber).length >= NEED) r.end({ kind: "refused", why: "number", text: noText("number") });
+        else if (words.length === this.lines.length && !words.some((v) => NOT_FINAL.has(v))) r.end({ kind: "refused", why: why ?? "none", text: whyText(why) });
+      }
     }
     this.tell();
   }
-  private expire() { const s = this.slot(); if (s !== null) for (const r of [...this.running.values()]) if (s > r.last + 1n) r.end({ kind: "late" }); }
+  private expire() { const s = this.slot(); if (s !== null) for (const r of [...this.running.values()]) if (s > r.last + 1n) r.end(late(r)); }
 
   /** the slot that at least two servers have reached */
   slot(): bigint | null { const v = sorted(this.lines.flatMap((l) => (l.up && l.slot !== null && this.now() - l.slotAt < PRICE_LIVES_MS ? [l.slot] : []))); return v.length >= NEED ? v[v.length - NEED] : null; }
@@ -99,7 +111,7 @@ export class Lane {
     return { alive, away: this.lines.length - down < NEED, slot: this.slot(), prices: prices.length >= NEED ? prices : [], capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };
   }
 
-  /** Signs and sends one order; ends when it filled, was refused by the program or by two servers, or can no longer land. */
+  /** Signs and sends one order; ends when it filled, when all three servers refused it, or when it can no longer land. */
   async send(d: Desk & { portfolio: PublicKey }, o: Order, key: TradeKey, stage?: (s: "sent" | "filling", sig?: string, steps?: unknown) => void): Promise<Outcome> {
     const id = `${o.seat.toBase58()}/${o.seq}`;
     if (this.running.has(id)) return { kind: "refused", why: "number", text: noText("number") };
@@ -111,7 +123,7 @@ export class Lane {
       const heard = this.lines.filter((l) => this.say(l, msg)).length;
       if (!heard) return end({ kind: "away" }); // one that got it may pass it on: from here on it counts as sent
       stage?.("sent");
-      timer = setTimeout(() => end({ kind: "late" }), SILENT_MS);
+      timer = setTimeout(() => { const r = this.running.get(id); if (r) end(late(r)); }, SILENT_MS);
     });
   }
 }

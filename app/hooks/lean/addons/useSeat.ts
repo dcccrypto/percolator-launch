@@ -16,7 +16,7 @@ import { deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { keyWorks, readPool, readSeatView, type SeatView } from "@/lib/engine/addons/seat/read";
 import { afterFill } from "@/lib/engine/addons/seat/after-fill";
 import { dropAhead, liveSeat, liveSeats, newer, quickSeat, onLive, seatKey, tellAll, tellSeat } from "@/lib/engine/addons/seat/live";
-import { bookOf, noteFill, put } from "@/lib/engine/addons/seat/entry";
+import { bookOf, heldOf, noteFill, put } from "@/lib/engine/addons/seat/entry";
 import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { closeFrom, laneFor, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
 import { closeShare, exitWorst, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
@@ -102,6 +102,8 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const pay = async (amount: bigint, allow: boolean) => {
     let k = allow ? await keysOf().get(at58!) : null;
     if (allow && !k) { k = await keysOf().make(); await keysOf().put(at58!, k); }
+    // another tab of this browser may have allowed it since this page looked: then there is nothing to sign
+    else if (k && amount === 0n) { const v = await freshSeat(); if (keyWorks(v.seat, k.publicKey, lane?.slot() ?? 0n)) { setKey(k); return v; } }
     const { signature } = await sendTx("Waiting for your wallet…", () => planEnter({ ...base(), amount, ...(k ? { key: k.publicKey } : {}) }));
     if (k) setKey(k);
     const slot = await ctx!.conn.getSignatureStatus(signature).then((r) => r.value?.slot, () => undefined);
@@ -142,7 +144,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const quickFill = async (wish: (v: SeatView) => Wish | null, clock: OrderClock, done?: Settle): Promise<SeatStatus> => {
     const seat = quickSeat(place, Date.now()), key = seat && (await keysOf().get(at58!));
     return quickly<SeatView, SeatStatus>({
-      known: seat && keyWorks(seat.seat, key?.publicKey, lane!.slot() ?? 0n) ? seat : null, read: freshSeat,
+      known: seat && keyWorks(seat.seat, key?.publicKey, lane!.slot() ?? 0n) ? seat : null, read: freshSeat, same: (was, now) => heldOf(was) === heldOf(now) || !!wish(now)?.reduceOnly,
       go: async (v, later) => { const w = wish(v); return w ? fill(v, w, clock, done, later) : { tone: "bad", text: "You have no position here." }; },
     });
   };
