@@ -65,7 +65,7 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
                     <MarketImg it={x} size={20} />
                     <span className="min-w-0">
                       <span className="block truncate font-semibold text-[var(--text)]"><MarketName name={nameOf(x)} />{x.official && <OfficialMark />} {note && <span className="font-normal text-[var(--text-dim)]">{note}</span>}</span>
-                      {x.asset && list.filter((y) => y.asset === x.asset).length > 1 ? <span data-testid="lean-market-option-facts" className="block truncate text-[10px] text-[var(--text-dim)]">{marketFacts(x)}</span> : null}
+                      {x.asset && list.filter((y) => y.asset === x.asset).length > 1 ? <span data-testid="lean-market-option-facts" className="block text-[10px] leading-tight text-[var(--text-dim)]">{marketFacts(x)}</span> : null}
                     </span>
                   </span>
                   <span className="text-right tabular-nums text-[var(--text)]">{tokenPxText(x.markPrice, tokensPer(x))}</span>
