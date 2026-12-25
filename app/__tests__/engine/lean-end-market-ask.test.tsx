@@ -15,7 +15,7 @@ vi.mock("@/lib/engine/addons/views/rc", async (orig) => {
   return { ...real, closeRcPositionFlow: async (_: unknown, a: { endMarket?: boolean }) => { h.calls.push(a.endMarket); if (h.fail === "other") throw new Error("no"); if (!a.endMarket) throw new real.EndsMarketError(); return { signature: "sig" }; } };
 });
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
-import { EndMarketAsk } from "@/components/lean/app/shared";
+import { EndMarketAsk } from "@/components/lean/EndMarketAsk";
 
 const Page = () => { const m = useMarketLimits({} as never, h.me as PublicKey); return <><button data-testid="close" onClick={() => void m.closePosition(cfg)} /><p data-testid="said">{m.actionError}{m.status}</p><EndMarketAsk m={m} /></>; };
 const click = (id: string) => act(async () => { fireEvent.click(screen.getByTestId(id)); await new Promise((r) => setTimeout(r, 30)); });

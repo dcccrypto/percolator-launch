@@ -162,6 +162,17 @@ describe("market list", () => {
 });
 
 describe("launcher list", () => {
+  it("costs the same few requests however many markets there are, each on a feed of its own", async () => {
+    const cost = async (n: number) => {
+      rows = []; for (let i = 0; i < n; i++) world({ feed: k() });
+      invalidateReads(); resetFeedCache();
+      const c = ctx(), conn = c.conn as unknown as Record<string, (...a: unknown[]) => unknown>; let calls = 0;
+      for (const m of ["getAccountInfo", "getMultipleAccountsInfo"]) { const real = conn[m]!; conn[m] = (...a) => { calls++; return real(...a); }; }
+      await listLauncherMarkets(c); return calls;
+    };
+    const few = await cost(2);
+    expect(await cost(12)).toBe(few); expect(few).toBeLessThanOrEqual(5);
+  });
   it("shows the user market as a user token, not as verified", async () => {
     const w = world();
     invalidateReads();
