@@ -32,10 +32,10 @@ const adapterFor = (ctx: AddonsContext) => ({
 });
 
 /** plan -> send (one wallet prompt per call), re-planning on the base adapter's transient refusals; refusals become EngineRefusal(code, name) */
-export function runPlan(d: AddonFlowDeps, label: string, plan: () => Promise<EnginePlan>) {
+export function runPlan(d: AddonFlowDeps, label: string, plan: () => Promise<EnginePlan>, attempts?: number) {
   d.onStatus?.(label);
   return sendWithRetry({
-    adapter: adapterFor(d.ctx) as never, connection: d.ctx.conn, wallet: d.wallet, plan, sender: d.sender, sleep: d.sleep,
+    adapter: adapterFor(d.ctx) as never, connection: d.ctx.conn, wallet: d.wallet, plan, sender: d.sender, sleep: d.sleep, attempts,
   });
 }
 export const mergePlans = (label: string, ...ps: EnginePlan[]): EnginePlan => ({

@@ -11,7 +11,11 @@ import { invalidateReads } from "./poll";
 /** Lean transactions are heavier than the wrapper's (per-leg RefreshLeg + CPI to the matcher): same ceiling the SDK uses. */
 export const ENGINE_TX_COMPUTE_UNITS = 1_000_000;
 
+/** Core's StartWindDown (op 14, a single byte) ends a market for everyone, for good. No press in this app may do that, so no transaction with one in it is ever signed. */
+export const endsMarket = (ix: { data: Uint8Array }): boolean => ix.data.length === 1 && ix.data[0] === 14;
+
 export async function sendPlan(a: { connection: Connection; wallet: WalletLike; plan: EnginePlan; computeUnits?: number; /** extra send attempts after a failed one (sendTx re-signs on a blockhash expiry); a flow that must prompt once passes 0 */ maxRetries?: number }): Promise<string> {
+  if (a.plan.instructions.some(endsMarket)) throw new Error("This would end the market for everyone. The app does not do that. Nothing was sent.");
   invalidateReads(); // a read shared with the polls must never be older than the user's own send
   try {
     return await sendTx({ connection: a.connection, wallet: a.wallet, instructions: a.plan.instructions, signers: a.plan.signers, computeUnits: a.computeUnits ?? ENGINE_TX_COMPUTE_UNITS, ...(a.maxRetries !== undefined ? { maxRetries: a.maxRetries } : {}) });

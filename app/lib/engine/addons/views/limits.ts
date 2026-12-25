@@ -210,21 +210,21 @@ export const slotsToText = (s: bigint): string => {
   return `${(secs / 3600).toFixed(1)} h`;
 };
 
-/** panel copy on closing (PROD-022): the exit promise of the RC v8 client, verbatim */
+/** panel copy on closing (PROD-022): the exit promise of the RC v8 client, without the wind-down it ends with (this app offers none). It holds on a live price only */
 /** a position size in units: 2 decimals from one unit up, the real size (up to 6 decimals) below, so 0.0333 BTC is not shown as 0.03 */
 export const unitsText = (atoms: bigint): string => (atoms >= 1_000_000n ? (Number(atoms) / 1e6).toFixed(2) : (Number(atoms) / 1e6).toFixed(6).replace(/\.?0+$/, ""));
 
-export const EXIT_WINDOW_TEXT = RX.EXIT_WINDOW_TEXT;
+export const EXIT_WINDOW_TEXT = RX.EXIT_WINDOW_TEXT.replace(", trade peer-to-peer, or use wind-down.", " or trade peer-to-peer.");
 
 /** plain wording lines for the panel */
-export function limitsLines(v: LimitsView, mark: bigint): string[] {
+export function limitsLines(v: LimitsView, mark: bigint, old = false): string[] {
   const out = [`Up to ${xs(v.maxLevX100)} on this market right now (market maximum ${xs(v.marketMaxX100)}).`];
   if (v.maxLevX100 < v.targetX100) out.push(`The limit rises by 1x each epoch towards ${xs(v.targetX100)} as liquidity grows.`);
   out.push(`Room left: ${usd((v.roomBuy * mark) / 1_000_000n)} to buy, ${usd((v.roomSell * mark) / 1_000_000n)} to sell (market capacity ${usd(v.capacityNotional)}).`);
   if (v.ageGateSlotsLeft > 0n) out.push(`New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`);
-  out.push(EXIT_WINDOW_TEXT);
+  if (!old) out.push(EXIT_WINDOW_TEXT);
   if (v.lpLock === false) out.push("The liquidity provider's cover is thin right now: new orders may be refused until it recovers.");
-  if (v.alwaysExitUnits > 0n) out.push(`Your position here: you can close up to ${unitsText(v.alwaysExitUnits)} units at any time.`);
+  if (v.alwaysExitUnits > 0n && !old) out.push(`Your position here: you can close up to ${unitsText(v.alwaysExitUnits)} units while there is a fresh price.`);
   if (v.handoffUnits > 0n) out.push(`${unitsText(v.handoffUnits)} units of your position were opened elsewhere: closing them here may be refused while the market is full.`);
   if (v.utilBuyBps > 0n || v.utilSellBps > 0n) out.push(`Busy-market fee: ${v.utilBuyBps} bps on buys, ${v.utilSellBps} bps on sells.`);
   return out;

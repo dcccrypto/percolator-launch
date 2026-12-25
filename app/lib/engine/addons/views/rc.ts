@@ -14,6 +14,7 @@ import { readPremiumRaw, type FundingMarket } from "./funding";
 import type { LimitsInput } from "./limits";
 import { quoteFor, opensPosition, HALTED_LINE } from "./quote";
 import { prefetchedConnection } from "./batch";
+import { oldPriceLine, slotsAge } from "./market-stale";
 import { withRcFreshLegs } from "./rc-legs";
 import type { RelayCfg } from "./types";
 
@@ -249,7 +250,7 @@ export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; acc
 
 /**
  * Close the wallet's position on an RC market through the client's exit builder (risk-exit `buildExit` / `buildFullExit`, exit cases 0/1/3/4/5): the
- * reduce-only trade(s), a Core ClearDeadLeg / StartWindDown where the market needs it, and for the 1-atom case the RC Split. `topUp` (default on) passes the
+ * reduce-only trade(s), a Core ClearDeadLeg where the market needs it, and for the 1-atom case the RC Split. Never a wind-down, however old the price is. `topUp` (default on) passes the
  * holder's token account and the Core vault so the RC's Split can deposit the receiver's shortfall from the holder's own wallet (sized on-chain). `qty` undefined = the whole position.
  */
 export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; qty?: bigint; topUp?: boolean; refreshOthers?: boolean }): Promise<EnginePlan & { steps: companions.riskExit.ExitStep[]; exitCase: number }> {
@@ -261,7 +262,7 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
   if (cfg.rxLong.equals(PublicKey.default) || cfg.rxShort.equals(PublicKey.default)) throw new Error("this market's receivers are not set up yet: nothing to exit through");
   const [rcPda] = RC.deriveRcPda(prog, a.cfgAddress);
   const topUp = a.topUp === false ? undefined : { vault: await ctx.lean.client.vaultAccounts(), sourceToken: getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.owner) };
-  const ctxExit: companions.riskExit.ExitCtx = { program: prog, cfg: a.cfgAddress, percolator: p, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rxLong: cfg.rxLong, rxShort: cfg.rxShort, rcPda, holderPortfolio: a.account, holderOwner: a.owner, topUp };
+  const ctxExit: companions.riskExit.ExitCtx = { program: prog, cfg: a.cfgAddress, percolator: p, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rxLong: cfg.rxLong, rxShort: cfg.rxShort, rcPda, holderPortfolio: a.account, holderOwner: a.owner, topUp, slot: 0n /* the builder ends the market when this slot makes the price old: never */ };
   const r = a.qty === undefined ? await RX.buildFullExit(ctx.conn, ctxExit) : await RX.buildExit(ctx.conn, ctxExit, a.qty);
   if (!r.ixs.length) throw new Error("no position to close on this market");
   // the client's exit carries the other markets on its RC trade but refreshes their legs only on the dead-leg route. A close at the mark needs none; on a retry
@@ -433,17 +434,32 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   }
 }
 
-/** Close (all or `qty` of) the wallet's position on an RC market: the client's exit route in one wallet prompt; a refusal 106 (oracle too old) gets one price crank and one retry. */
-export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; qty?: bigint; topUp?: boolean }): Promise<{ signature: string; exitCase: number }> {
+/** the market's last price and its age in slots when it is older than Core allows, else null */
+async function oldPrice(ctx: AddonsContext, market: PublicKey): Promise<{ mark: bigint; slots: bigint; at: string } | null> {
+  const [info, slot] = await Promise.all([ctx.conn.getAccountInfo(market, "confirmed"), ctx.conn.getSlot("confirmed")]);
+  if (!info) return null;
+  const m = parseMarket(Buffer.from(info.data)), slots = BigInt(slot) - m.lastOracleSlot;
+  return m.status === 0 && slots > m.maxStaleness ? { mark: m.markPrice, slots, at: `${market.toBase58()}:${m.lastOracleSlot}` } : null;
+}
+/** the old prices that a press has named */
+const named = new Set<string>();
+
+/**
+ * Close (all or `qty` of) the wallet's position on an RC market: the client's exit route in one wallet prompt; a refusal 106 (oracle too old) gets one price crank and one retry.
+ * On an old price it is the same reduce-only close. `told`: the page shows that price and its age at the button (closeNote); when it did not know yet, the first press says it and sends nothing.
+ */
+export async function closeRcPositionFlow(d: AddonFlowDeps, { told, ...a }: { cfgAddress: PublicKey; qty?: bigint; topUp?: boolean; told?: boolean }): Promise<{ signature: string; exitCase: number }> {
   const owner = d.wallet.publicKey;
   const ahead = await readAhead(d.ctx, a.cfgAddress, owner); // one batched read for the press (see readAhead)
   const acct = ahead.account ? { address: ahead.account } : await d.ctx.lean.findAccount(owner);
   if (!acct) throw new Error("no trading account: nothing to close");
   const cfg = parseOwnedRiskCfg(ahead.ctx, await ahead.ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"));
+  const old = await oldPrice(ahead.ctx, cfg.market);
+  if (old && !told && !named.has(old.at)) { named.add(old.at); throw new Error(`${oldPriceLine(old.mark, old.slots)} Nothing was sent. Press Close again to send it.`); }
   let exitCase = 9;
   const w = noting122(d); // the first plan goes without the other-market refreshes; one after a 122 refusal carries them
   let planned = 0; // the FIRST plan builds from the press's batch; a re-plan (refused price, stale leg) reads afresh
-  const send = () => runPlan(w.d, "Closing…", async () => { const p = await planRcExit(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...a, refreshOthers: w.seen() }); exitCase = p.exitCase; return p; });
+  const send = () => runPlan(w.d, "Closing…", async () => { const p = await planRcExit(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...a, refreshOthers: w.seen() }); exitCase = p.exitCase; return p; }, old ? 2 : undefined); // waiting a few seconds does not make an old price new
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     const relay = await discoverRelayCfg(d.ctx, cfg.market);
@@ -453,6 +469,8 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
     const { signature } = await retryReduceOnStale(true, send, refresh);
     return { signature, exitCase };
   } catch (e) {
+    const now = e instanceof EngineRefusal && e.code !== null && e.code !== 1023 ? await oldPrice(d.ctx, cfg.market).catch(() => null) : null; // 1023: the position itself changed
+    if (now) throw new Error(`This close was refused: the market's price is ${slotsAge(now.slots)} old. Try a smaller size in the order ticket, or again when a new price arrives. Your position is unchanged.`);
     const plain = e instanceof EngineRefusal ? plainRcRefusal(e.code) : null;
     if (e instanceof EngineRefusal && plain) throw new EngineRefusal(e.code, plain, e.flow, e);
     throw e;

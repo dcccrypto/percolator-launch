@@ -40,6 +40,7 @@ function mkCtx(o: { taker: Leg[]; lp?: Leg[]; status?: Map<string, number> }) {
   const reads: string[] = [];
   const ctx = {
     conn: {
+      getSlot: async () => 0,
       getAccountInfo: async (a: PublicKey) => (a.equals(cfgAddr) ? { data: rcCfgBuf(), owner: P.rcProg } : null),
       getMultipleAccountsInfo: async (ks: PublicKey[]) => { reads.push(...ks.map((x) => x.toBase58())); return ks.map((x) => ({ data: marketBuf(o.status?.get(x.toBase58()) ?? STATUS.ACTIVE), owner: P.percolator })); },
     },
