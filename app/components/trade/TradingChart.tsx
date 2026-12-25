@@ -585,7 +585,9 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
   // JSX return, as it originally was) because useChartZoomControls also
   // needs it, to suppress box-zoom-drag/double-click-reset while there's
   // nothing meaningful on screen to zoom to.
-  const showEmptyOverlay = totalDataPoints === 0 || effectiveSparse;
+  // Lean, a token's market: a few bars of our own draw as one huge block. Until its pool's history is here, or five bars, the price stands alone
+  const waitsForHistory = isLean && !!lean.token && !hasExternalData && !hasPercolatorData && candleData.length < 5;
+  const showEmptyOverlay = totalDataPoints === 0 || effectiveSparse || waitsForHistory;
 
   // Phase 2: volume has data (used to show empty state in volume pane)
   // #2321: guard on Number.isFinite, not just `> 0`. NaN > 0 is false so NaN was
@@ -1493,7 +1495,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
               <>
                 <LiveMarkPriceLabel />
                 <div className="mt-1 text-[10px] uppercase tracking-[0.15em] text-[var(--text-dim)]">
-                  Price chart building…
+                  {waitsForHistory ? "Price history is on its way" : "Price chart building…"}
                 </div>
               </>
             ) : (

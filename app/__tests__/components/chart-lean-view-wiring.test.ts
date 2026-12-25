@@ -9,6 +9,10 @@ describe("TradingChart on a Lean market", () => {
   it("opens on readable candles; the other engine still fits its whole history", () => {
     expect(src).toMatch(/const range = isLean \? openingRange\(activeSeriesData\.length, chart\.timeScale\(\)\.width\(\)\) : null;\s*if \(range\) chart\.timeScale\(\)\.setVisibleLogicalRange\(range\);\s*else chart\.timeScale\(\)\.fitContent\(\);/);
   });
+  it("a token's market with a few bars of its own and no history yet says so; no other market changes", () => {
+    expect(src).toContain("const waitsForHistory = isLean && !!lean.token && !hasExternalData && !hasPercolatorData && candleData.length < 5;");
+    expect(src).toContain('waitsForHistory ? "Price history is on its way" : "Price chart building…"');
+  });
   it("draws the entry the page hands it, with the same switch as before", () => {
     expect(src).toContain("const entryLinePrice = isLean ? (overlayPrefs.entry ? leanEntry : null) :");
   });
