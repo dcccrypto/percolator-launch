@@ -136,7 +136,7 @@ const leaving = async (o: { asked?: boolean; gain?: bigint; marketHas?: bigint; 
   h.seatRead = { address: k(), seat: { asked: !!o.asked, askTime: 100n, askSlot: 100n, portfolio, keys: [] } };
   const p = parsePortfolio(portfolioBytes({ owner: k(), capital: o.capital ?? 100n * U, legs: gain ? [{ market, marketId: 7n, side: 0, rawBasis: 0n, posPnl: gain, mm: 0n, im: 0n }] : [] }));
   const m = parseMarket(marketBytes({ marketId: 7n, mark: P, status: o.status ?? 0, realizedPool: o.marketHas ?? 0n, totalPosPnl: gain })), snap = { slot: SLOT, markets: new Map([[market.toBase58(), m]]), portfolio: () => p };
-  const ctx = { conn: {}, dep: { risk: { program } }, lean: { deployment: { dex, programs: { percolator: pool.percolator } }, client: { snapshot: async () => snap, getDex: async () => h.dex } } } as never;
+  const ctx = { conn: { getAccountInfo: async () => null }, dep: { risk: { program } }, lean: { deployment: { dex, programs: { percolator: pool.percolator } }, client: { snapshot: async () => snap, getDex: async () => h.dex } } } as never;
   const plan = await planLeave({ ctx, pool: pool as never, wallet: me });
   return { ...plan, ops: plan.instructions.flatMap((ix) => (ix.programId.equals(program) ? [ix.data[0]] : ix.programId.equals(pool.percolator) ? [`core ${ix.data[0]}`] : [])) };
 };
