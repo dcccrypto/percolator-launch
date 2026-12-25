@@ -4,7 +4,8 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
-import { rcCfgBytes, portfolioBytes } from "./rc-bytes";
+import { rcCfgBytes, portfolioBytes, marketBytes, relayOf } from "./rc-bytes";
+import { withClock } from "../helpers/clock";
 
 vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../helpers/trade-page")).provider());
 vi.mock("@/hooks/useWalletCompat", async () => (await import("../helpers/trade-page")).walletCompat());
@@ -71,9 +72,11 @@ describe("V1: Buy / Sell carry the shown quote as a price limit", () => {
   });
   it("the limit reaches the instruction data (offset 16)", async () => {
     const cfgAddr = k(), owner = k(), account = k(), P = { percolator: k(), dex: k(), market: k(), lp: k(), rc: k() };
+    const relayProg = k(), relay = relayOf(relayProg, P.market);
     const cfgData = rcCfgBytes({ percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp });
-    const conn = { getAccountInfo: async (a: PublicKey) => (a.equals(cfgAddr) ? { data: cfgData, owner: P.rc } : a.equals(account) ? { data: portfolioBytes({ dex: P.dex, owner }), owner: P.dex } : null) };
-    const ctx = { conn, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex } }, dep: { risk: { program: P.rc } } } as never;
+    const conn = { getAccountInfo: async (a: PublicKey) => (a.equals(cfgAddr) ? { data: cfgData, owner: P.rc } : a.equals(account) ? { data: portfolioBytes({ dex: P.dex, owner }), owner: P.dex }
+      : a.equals(P.market) ? { data: marketBytes({ marketId: 1n, dex: P.dex, oracleAuth: relay.oracleAuth }), owner: P.percolator } : null), getProgramAccounts: relay.list };
+    const ctx = { conn, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex } }, dep: { feedRelay: relayProg, risk: { program: P.rc } } } as never;
     const ix = (await planRcTrade(ctx, { owner, account, cfgAddress: cfgAddr, buys: true, qty: 5n, limitPx: 123_456_789n })).instructions.at(-1)!;
     expect(ix.programId.equals(P.rc)).toBe(true);
     expect(ix.data.readBigUInt64LE(16)).toBe(123_456_789n);
@@ -85,8 +88,10 @@ describe("V3: the market's cfg account must be owned by the RiskController progr
     const P = { percolator: k(), dex: k(), market: k(), lp: k(), rc: k() }, creator = k();
     const data = rcCfgBytes({ percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp });
     const at = companions.riskController.deriveRiskCfg(P.rc, P.market, creator)[0];
-    const mk = (owner: PublicKey) => ({ conn: { getAccountInfo: async (a: PublicKey) => (a.equals(at) ? { data, owner } : null) },
-      lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex } }, dep: { risk: { program: P.rc } } }) as unknown as AddonsContext;
+    const market = { data: marketBytes({ marketId: 1n, dex: P.dex }), owner: P.percolator };
+    const mk = (owner: PublicKey) => { const get = (a: PublicKey) => (a.equals(at) ? { data, owner } : a.equals(P.market) ? market : null);
+      return { conn: { getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(withClock(get, 100)) },
+        lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex } }, dep: { risk: { program: P.rc } } } as unknown as AddonsContext; };
     expect(await discoverRiskCfg(mk(k()), P.market, creator)).toBeNull();
     expect((await discoverRiskCfg(mk(P.rc), P.market, creator))?.address.equals(at)).toBe(true);
   });

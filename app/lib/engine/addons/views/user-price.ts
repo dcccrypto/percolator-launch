@@ -9,7 +9,9 @@ import { formatUnits } from "../../units";
 import { slotsToSecs } from "../../slot-time";
 
 const { riskController: RC } = companions;
-export type PriceCheck = "halted" | "no-price" | "old" | "far" | "cap";
+export type PriceCheck = companions.riskController.Refusal;
+/** slots after which the program takes the pushers' price as old (RiskController FeedCheck) */
+export const FEED_AGE = 100n;
 export interface TokenPrice {
   /** what the pushers agree on now, quote atoms per unit; 0 = none */ price: bigint;
   /** slots since they last agreed; null = never */ ageSlots: bigint | null;
@@ -33,7 +35,7 @@ export function tokenPrice(m: MarkNow, account: { owner: PublicKey; data: Uint8A
   const f = account && account.owner.toBase58() === program ? readFeedAccount(account.data, nowSlot) : null;
   if (!f || f.price === 0n) return { price: 0n, ageSlots: null, capUsd: f?.capUsd ?? 0n, check: m.halted ? "halted" : "no-price" };
   const ageSlots = nowSlot > f.publishSlot ? nowSlot - f.publishSlot : 0n;
-  const check = RC.openRefusal({ price: f.price, old: ageSlots > RC.FEED_AGE, halted: m.halted || f.paused, capUsd: f.capUsd }, markAfterUpdate(m, f.limPrice, nowSlot), m.spreadBps, m.oi) ?? undefined;
+  const check = RC.openRefusal({ price: f.price, old: ageSlots > FEED_AGE, halted: m.halted || f.paused, capUsd: f.capUsd }, markAfterUpdate(m, f.limPrice, nowSlot), m.spreadBps, m.oi) ?? undefined;
   return { price: f.price, ageSlots, capUsd: f.capUsd, ...(check ? { check } : {}) };
 }
 
@@ -57,7 +59,7 @@ export function capLine(p: Pick<TokenPrice, "capUsd"> | undefined, mark: bigint,
 }
 
 export const UNLISTED_BLOCK_LINE = "This market is not listed: its settings or its price feed could not be checked. Opening is paused. Closing and withdrawing still work.";
-const SHORT: Record<PriceCheck, string> = { far: "price is catching up", old: "no fresh price", "no-price": "no price", halted: "paused", cap: "full" };
+const SHORT: Record<PriceCheck, string> = { far: "price is catching up", old: "no fresh price", "no-price": "no price", halted: "paused", cap: "full", ended: "ending", asleep: "price is waking up" };
 
 /** why a position cannot be opened on this market now, or null */
 export const openBlockLine = (it: { priceCheck?: PriceCheck; unlisted?: boolean }): string | null =>

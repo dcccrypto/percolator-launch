@@ -103,7 +103,7 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
     expect(u.approvals).toHaveLength(n);
 
     invalidateReads();
-    const market = new PublicKey(r.market), D = ctx.lean.deployment, rc = (await readRiskCfg(conn, { riskProgram: ctx.dep.risk!.program, percolator: D.programs.percolator, dex: D.dex, market, creator: u.kp.publicKey }))!;
+    const market = new PublicKey(r.market), D = ctx.lean.deployment, rc = (await readRiskCfg(conn, { riskProgram: ctx.dep.risk!.program, core: D.programs.percolator, dex: D.dex, market, creator: u.kp.publicKey }))!;
     const price = parseMarket((await conn.getAccountInfo(market, "confirmed"))!.data).markPrice, qty = (100n * U * U) / price;
     if (bySeat(rc.cfg)) return seatJourney(rc.address, price, qty);
     const t = await user(), fd = { adapter: ctx.lean, connection: conn, wallet: t.wallet } as unknown as Parameters<typeof depositFlow>[0];

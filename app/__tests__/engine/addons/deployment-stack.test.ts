@@ -36,7 +36,8 @@ describe("stack manifest (percolator-lean-stack/1)", () => {
     expect(d.launcher?.program.toBase58()).toBe(extras.programs.launcher.id);
     expect(JSON.stringify(d)).not.toContain(extras.programs.position_custody.id);
     expect(JSON.stringify(d)).not.toContain(extras.programs.betagate.id);
-    expect(Object.keys(addonCapabilities(d)).sort()).toEqual(["createMarket", "funding", "leverageLimits"]);
+    expect(Object.keys(addonCapabilities(d)).sort()).toEqual(["createMarket", "funding", "leverageLimits", "tokenMarkets"]);
+    expect(addonCapabilities(d).tokenMarkets).toBe(false); // that stack has no PushFeed
   });
   it("the new stack's manifest gives the base deployment through the SDK as it is: programs from `programs`, never the legacy block", () => {
     const wrong = new PublicKey(new Uint8Array(32).fill(7)).toBase58();

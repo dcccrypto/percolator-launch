@@ -65,6 +65,10 @@ describe("the newest state", () => {
   it("the order number decides, then what was read, then the later read", () => {
     const a = view(8n, 1n, { ahead: true, at: 50 }); expect(newer(a, view(7n, 0n, { at: 99 }))).toBe(true); expect(newer(view(8n, 1n, { at: 2 }), a)).toBe(true); expect(newer(a, view(8n, 1n, { at: 2 }))).toBe(false); expect(newer(view(8n, 1n, { at: 3 }), view(8n, 1n, { at: 2 }))).toBe(true);
   });
+  it("an answer can be older than the question: the chain's slot decides, and a list that names no slot counts as up to 1.5 s old", () => {
+    expect(newer(view(8n, 1n, { at: 99, slot: 5n }), view(8n, 1n, { at: 2, slot: 6n }))).toBe(false);
+    expect(newer(view(8n, 1n, { at: 3_000 }), view(8n, 1n, { at: 2_000, slot: 6n }))).toBe(false); expect(newer(view(8n, 1n, { at: 4_000 }), view(8n, 1n, { at: 2_000, slot: 6n }))).toBe(true);
+  });
   it("a fill is in the list at once; an older read does not take it back, a refusal by the chain does, and so does the closed seat", () => {
     const key = seatKey(cfg, me), other = { address: k(), position: null } as unknown as MarketItem, it0 = { address: k(), bySeat: true, riskCfg: cfg, seat: view(7n, 0n), position: null, limitsInput: { taker: { signed: 0n, recSigned: 0n } } } as unknown as MarketItem, list = [it0, other];
     const now = () => withLiveSeats(list, me, liveSeats())!;

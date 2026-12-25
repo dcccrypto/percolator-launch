@@ -21,6 +21,8 @@ export default defineConfig({
     screenshot: "on",
     trace: "retain-on-failure",
     // LEAN_E2E_HOSTMAP=1: resolve devnet.percolator.trade to 127.0.0.1 (a local production build served on :3123 passes /api/rpc's origin check as that host)
-    launchOptions: { ...(process.env.LEAN_E2E_CHROMIUM ? { executablePath: process.env.LEAN_E2E_CHROMIUM } : {}), ...(process.env.LEAN_E2E_HOSTMAP ? { args: ["--host-resolver-rules=MAP devnet.percolator.trade 127.0.0.1", ...(process.env.LEAN_E2E_SECURE ? [`--unsafely-treat-insecure-origin-as-secure=${process.env.LEAN_E2E_SECURE}`] : [])] } : {}) },
+    // the local build is then served over https with an own certificate: without https the browser gives a page no key store
+    ignoreHTTPSErrors: !!process.env.LEAN_E2E_HOSTMAP,
+    launchOptions: { ...(process.env.LEAN_E2E_CHROMIUM ? { executablePath: process.env.LEAN_E2E_CHROMIUM } : {}), ...(process.env.LEAN_E2E_HOSTMAP ? { args: ["--host-resolver-rules=MAP devnet.percolator.trade 127.0.0.1"] } : {}) },
   },
 });

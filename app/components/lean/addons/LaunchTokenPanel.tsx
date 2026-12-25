@@ -160,7 +160,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
               <summary className="cursor-pointer select-none text-[var(--text)]">What you put in, and what can happen to it</summary>
               <ul className="mt-2 list-disc space-y-1.5 pl-4">
                 <li>Liquidity is the other side of every trade. It earns the spread and fees, and loses when traders win. {beforeDepositLine}</li>
-                <li>Small tokens are risky for liquidity. In our model a fast trader takes from 1% up to most of a pool in a week. Put in only what you can lose.</li>
+                <li>Small tokens are risky for liquidity. In our tests someone who could move the token&apos;s price emptied a pool in under an hour. Put in only what you can lose.</li>
                 <li>The loss buffer pays when a trader owes more than they have. If it runs out, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
                 <li>The spread protects your liquidity from people who watch the token's pools. That is why it cannot be under {Number(SPREAD.min) / 100}%.</li>
                 <li>The market's price moves at most 10% a minute. When the token moves faster, new positions wait until the price has caught up. After a very large move a big position may have to be closed in parts.</li>

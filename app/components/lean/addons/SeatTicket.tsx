@@ -125,7 +125,8 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
 
       <dl className="mt-3 space-y-1 text-[11px] text-[var(--text-secondary)]">
         <div className="flex justify-between"><dt>Price now</dt><dd data-testid="seat-price" className="tabular-nums" style={mono}>{px(base)}{it.tokenPrice && d.lane.prices.length === 0 ? ` · ${priceAgeText(it.tokenPrice)}` : ""}</dd></div>
-        {!!q && !gate.block && <div className="flex justify-between" title="A worse price than this is refused, and nothing happens"><dt>{buys ? "You pay at most" : "You get at least"}</dt><dd data-testid="seat-worst" className="tabular-nums text-[var(--text)]" style={mono}>{px(worst)}</dd></div>}
+        {/* always there, so that the button stays where it is when the box empties */}
+        <div className="flex justify-between" title="A worse price than this is refused, and nothing happens"><dt>{buys ? "You pay at most" : "You get at least"}</dt><dd data-testid="seat-worst" className="tabular-nums text-[var(--text)]" style={mono}>{q && !gate.block ? px(worst) : "–"}</dd></div>
         {it.margins && it.limits && <div className="flex justify-between" title="The spread pays whoever gives this market its money. It is charged when you open, not when you close."><dt>Spread / fee</dt><dd className="tabular-nums" style={mono}>{(Number(it.limits.spreadBps) / 100).toFixed(2)}% / {(Number(it.margins.tradeFeeBps) / 100).toFixed(2)}%</dd></div>}
         {room !== null ? <div className="flex justify-between" title="How much more this side can take now: it follows the market's liquidity and how deep the token's own pools are"><dt>{buys ? "Room to buy" : "Room to sell"}</dt><dd data-testid="seat-room" className="tabular-nums" style={mono}>{usd(room, 0)}</dd></div> : null}
       </dl>

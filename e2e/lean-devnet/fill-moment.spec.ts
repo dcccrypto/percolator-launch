@@ -14,7 +14,12 @@ fs.mkdirSync(OUT, { recursive: true });
 test.use({ viewport: PHONE ? { width: 390, height: 844 } : { width: 1440, height: 1000 }, ...(PHONE ? { hasTouch: true, isMobile: true } : {}) });
 const id = (page: Page, x: string) => page.getByTestId(x).first();
 const said = async (page: Page, x: string) => ((await id(page, x).innerText({ timeout: 3_000 }).catch(() => "")) || "").replace(/\s+/g, " ").trim();
-const shot = async (page: Page, name: string) => { await page.screenshot({ path: path.join(OUT, `${w}-${name}.png`) }); await page.screenshot({ path: path.join(OUT, `${w}-${name}-full.png`), fullPage: true }); };
+const to = (page: Page, x: string) => page.evaluate((t) => document.querySelector(`[data-testid="${t}"]`)?.scrollIntoView({ block: "center", behavior: "instant" }), x);
+/** the ticket with its line; on a phone the row is further down and gets a picture of its own */
+const shot = async (page: Page, name: string) => {
+  if (PHONE) await to(page, "seat-status"); await page.screenshot({ path: path.join(OUT, `${w}-${name}.png`) });
+  if (PHONE && (await page.getByTestId("lean-position-row").count())) { await to(page, "lean-position-row"); await page.screenshot({ path: path.join(OUT, `${w}-${name}-row.png`) }); await to(page, "seat-status"); }
+};
 
 /** looked at in every frame: when the row, the money and the line are all there, by the clock */
 const watch = (page: Page) => page.evaluate(() => {
@@ -53,11 +58,12 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
 
   const ready = async (usd: string) => { await id(page, "seat-size-input").fill(usd); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); };
   const timed = async (what: string, press: () => Promise<void>) => {
-    await watch(page); const t = Date.now(); await press();
+    await page.getByTestId("seat-submit").first().scrollIntoViewIfNeeded(); await page.waitForTimeout(400); await watch(page); const y = () => page.evaluate(() => { const b = document.querySelector('[data-testid="seat-submit"]')!.getBoundingClientRect(); return Math.round(b.top); }), top = await y(), t = Date.now(); await press();
     await expect.poll(() => page.evaluate(() => !!(window as unknown as { __seen: unknown }).__seen), { timeout: 45_000, intervals: [50] }).toBe(true);
     const s = (await page.evaluate(() => (window as unknown as { __seen: { at: number; row: string; money: string; line: string; box: string; tx: string } }).__seen)), sig = /tx\/(\w+)/.exec(s.tx)?.[1] ?? "";
     await expect.poll(() => landed.has(sig), { timeout: 10_000 }).toBe(true); // this very order: others may trade at the same time
     const r = { what, pressToRowMs: s.at - t, landingToRowMs: s.at - landed.get(sig)!, ...s }; out.push(r); console.log(`OK   ${what}: press to row ${r.pressToRowMs} ms, landing to row ${r.landingToRowMs} ms | ${s.line} | ${s.row} | free ${s.money} | box "${s.box}"`);
+    const moved = (await y()) - top; console.log(`     the button moved by ${moved} px`); if (what !== "first trade, with its deposit") expect(Math.abs(moved), "the page moves under the finger").toBeLessThanOrEqual(24);
     expect(s.box).toBe(""); expect(r.landingToRowMs, "from landing to a complete row").toBeLessThan(300); return r;
   };
     await id(page, "seat-money").fill("500"); await ready("100");
@@ -78,8 +84,10 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
     mode = "refuse"; await ready("50"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-kind", "bad", { timeout: 20_000 }); await expect(id(page, "seat-size-input")).toHaveValue("50"); await shot(page, "5-refused"); console.log(`OK   refused: ${await said(page, "seat-status")}`);
     mode = "through";
     // nothing lies over the row
-    const over = await page.evaluate(() => { const r = document.querySelector('[data-testid="lean-position-row"]')!; r.scrollIntoView({ block: "center" }); const b = r.getBoundingClientRect(), bad: string[] = []; for (let x = b.left + 4; x < Math.min(b.right, innerWidth) - 4; x += 12) for (let y = b.top + 4; y < b.bottom - 4; y += 8) { const e = document.elementFromPoint(x, y); if (e && !r.contains(e) && !e.contains(r)) bad.push((e as HTMLElement).className?.toString().slice(0, 80)); } return [...new Set(bad)]; });
+    const over = await page.evaluate(() => { const r = document.querySelector('[data-testid="lean-position-row"]')!; r.scrollIntoView({ block: "center", behavior: "instant" }); const b = r.getBoundingClientRect(), bad: string[] = []; for (let x = b.left + 4; x < Math.min(b.right, innerWidth) - 4; x += 12) for (let y = b.top + 4; y < b.bottom - 4; y += 8) { const e = document.elementFromPoint(x, y); if (e && !r.contains(e) && !e.contains(r)) bad.push((e as HTMLElement).className?.toString().slice(0, 80)); } return [...new Set(bad)]; });
     expect(over, "something lies over the position row").toEqual([]); await shot(page, "6-row");
+    // the market has a cap: this run leaves no position behind.
+    await id(page, "seat-close").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 45_000 }); await expect(page.getByTestId("lean-position-row")).toHaveCount(0, { timeout: 20_000 }); await shot(page, "7-closed"); console.log(`OK   closed: ${await said(page, "seat-status")}`);
     expect(signer.approvals).toBe(1);
   } catch (e) { await shot(page, "FAIL"); throw e; } finally { fs.writeFileSync(path.join(OUT, `${w}-times.json`), JSON.stringify(out, null, 1)); await conn.removeOnLogsListener(sub).catch(() => {}); }
 });

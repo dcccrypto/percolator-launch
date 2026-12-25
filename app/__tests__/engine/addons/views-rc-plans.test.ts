@@ -3,20 +3,21 @@
 import { describe, it, expect, vi } from "vitest";
 import { Keypair, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
-import { rcCfgBytes, portfolioBytes } from "./rc-bytes";
+import { rcCfgBytes, portfolioBytes, marketBytes, relayOf } from "./rc-bytes";
 
 const exitSpy = vi.fn();
 vi.mock("@percolator/lean", async (orig) => {
   const o = await orig<typeof import("@percolator/lean")>();
   return { ...o, companions: { ...o.companions, riskExit: { ...o.companions.riskExit, buildExit: (...a: unknown[]) => exitSpy(...a) } } };
 });
-import { planCrankRelay, crankRelayFlow, planRcTrade, planRcExit, recSigned, RC_CFG_SIZE, RELAY_CFG_SIZE } from "@/lib/engine/addons/views/rc";
+import { planCrankRelay, crankRelayFlow, planRcTrade, planRcExit, recSigned, RC_CFG_SIZE, RELAY_CFG_SIZE, NO_PROOF_LINE, __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 
 const { riskController: RC, feedRelay: F } = companions;
 const k = () => Keypair.generate().publicKey;
 const P = { percolator: k(), dex: k(), market: k(), lp: k(), relayProg: k(), rcProg: k(), root: k(), source: k(), mint: k() };
 const cfgAddr = k(), relayCfg = k();
+const relay = relayOf(P.relayProg, P.market);
 
 const rcCfgBuf = () => rcCfgBytes({ percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp, marketId: 10n });
 const relayBuf = (o: { version?: number; count?: bigint } = {}) => {
@@ -24,7 +25,10 @@ const relayBuf = (o: { version?: number; count?: bigint } = {}) => {
   b.writeBigUInt64LE(o.count ?? 0n, 320); return b;
 };
 const mkCtx = (accounts: Map<string, Buffer>): AddonsContext => ({
-  conn: { getAccountInfo: async (a: PublicKey) => { const d = accounts.get(a.toBase58()); return d ? { data: d, owner: P.rcProg } : null; } },
+  conn: {
+    getAccountInfo: async (a: PublicKey) => { const d = a.equals(P.market) ? marketBytes({ marketId: 10n, dex: P.dex, oracleAuth: relay.oracleAuth }) : accounts.get(a.toBase58()); return d ? { data: d, owner: a.equals(P.market) ? P.percolator : P.rcProg } : null; },
+    getProgramAccounts: relay.list,
+  },
   lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex, quoteMint: P.mint } },
   dep: { feedRelay: P.relayProg, relayRoot: P.root, risk: { program: P.rcProg } },
 }) as never;
@@ -65,7 +69,7 @@ describe("RC trade", () => {
   it("a stranger's lamports at the trader's record address: the record is made first, so the order is not refused (1032); nothing extra for a free address or a record of ours", async () => {
     const [rec] = RC.deriveTakerRec(P.rcProg, cfgAddr, account), base = world([]), read = base.conn.getAccountInfo;
     const plan = async (info: object | null) => {
-      const ctx = { ...base, conn: { getAccountInfo: async (a: PublicKey) => (a.equals(rec) ? info : read(a)) } } as unknown as AddonsContext;
+      const ctx = { ...base, conn: { ...base.conn, getAccountInfo: async (a: PublicKey) => (a.equals(rec) ? info : read(a)) } } as unknown as AddonsContext;
       return (await planRcTrade(ctx, { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx: 99n })).instructions;
     };
     const plain = await plan(null), dusted = await plan({ data: Buffer.alloc(0), owner: SystemProgram.programId, lamports: 1 });
@@ -77,7 +81,8 @@ describe("RC trade", () => {
   });
   it("is 10 + m accounts (cfg, percolator, dex, market, LP, RC PDA, taker, owner, record, system + m other markets), reduce-only sets flag bit 0, the data carries qty and limit", async () => {
     const openPlan = (await planRcTrade(world(), { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx: 99n })).instructions;
-    expect(openPlan).toHaveLength(1 + 1); // Core RefreshPortfolio (ui-second-market-1222), then the RC trade
+    expect(openPlan).toHaveLength(1 + 2); // Core RefreshPortfolio (ui-second-market-1222), the price check, then the RC trade
+    expect(openPlan[1].data[0]).toBe(9); expect(openPlan[1].keys.slice(2).map((x) => x.pubkey.toBase58())).toEqual([relay.proof.relayCfg, relay.proof.feed].map((x) => x.toBase58()));
     const open = openPlan.at(-1)!;
     expect(open.programId.equals(P.rcProg)).toBe(true);
     expect(open.keys).toHaveLength(10 + 2);
@@ -91,8 +96,8 @@ describe("RC trade", () => {
     const red = (await planRcTrade(world(), { owner, account, cfgAddress: cfgAddr, buys: false, qty: 7n, reduceOnly: true })).instructions.at(-1)!;
     expect(red.data[3]).toBe(1); expect(red.data[1]).toBe(0);
     const flat = (await planRcTrade(world([]), { owner, account, cfgAddress: cfgAddr, buys: true, qty: 1n, limitPx: 99n })).instructions;
-    expect(flat).toHaveLength(1);
-    expect(flat[0].keys).toHaveLength(10);
+    expect(flat).toHaveLength(2); // the price check and the RC trade, no refresh
+    expect(flat[1].keys).toHaveLength(10);
   });
   it("an order that is not reduce-only has to name its price limit: without one nothing is built", async () => {
     for (const limitPx of [undefined, 0n]) await expect(planRcTrade(world(), { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx })).rejects.toThrow(/limitPx/);
@@ -100,6 +105,17 @@ describe("RC trade", () => {
   it("refuses before any wallet prompt when the size is zero or the trading account does not exist", async () => {
     await expect(planRcTrade(world(), { owner, account, cfgAddress: cfgAddr, buys: true, qty: 0n })).rejects.toThrow(/> 0/);
     await expect(planRcTrade(world(), { owner, account: k(), cfgAddress: cfgAddr, buys: true, qty: 1n })).rejects.toThrow(/trading account not found/);
+  });
+  it("without a relay an order that opens is not built", async () => {
+    const bare = world(), ctx = { ...bare, dep: { risk: { program: P.rcProg } } } as AddonsContext;
+    __clearProofsForTest();
+    await expect(planRcTrade(ctx, { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx: 99n })).rejects.toThrow(NO_PROOF_LINE);
+  });
+  it("a search for the relay that fails stops an opening order in plain words, and never a close", async () => {
+    const bare = world(), ctx = { ...bare, conn: { ...bare.conn, getProgramAccounts: async () => { throw new Error("429"); } } } as unknown as AddonsContext;
+    __clearProofsForTest(); exitSpy.mockResolvedValueOnce({ ixs: [{}], steps: [], desc: [], rest: 0n });
+    await expect(planRcTrade(ctx, { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx: 99n })).rejects.toThrow(NO_PROOF_LINE);
+    expect((await planRcExit(ctx, { owner, account, cfgAddress: cfgAddr })).instructions).toHaveLength(1);
   });
   it("cfg size is the v7 472", () => { expect(RC_CFG_SIZE).toBe(472); expect(RC.RC_CFG_SIZE).toBe(472); });
 });
@@ -113,7 +129,7 @@ describe("RC exit (risk-exit buildExit)", () => {
     exitSpy.mockResolvedValueOnce({ steps, ixs: [ix], desc: ["x"] });
     const plan = await planRcExit(world(), { owner, account, cfgAddress: cfgAddr });
     const [, a, q] = exitSpy.mock.calls.at(-1)!;
-    expect(a).toEqual({ program: P.rcProg, cfg: cfgAddr, percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp, rcPda: RC.deriveRcPda(P.rcProg, cfgAddr)[0], holderPortfolio: account, holderOwner: owner });
+    expect(a).toEqual({ program: P.rcProg, cfg: cfgAddr, percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp, rcPda: RC.deriveRcPda(P.rcProg, cfgAddr)[0], holderPortfolio: account, holderOwner: owner, feedProof: relay.proof });
     expect(q).toBeUndefined(); // the SDK's default: everything
     expect(plan.label).toBe("close position");
     expect(plan.instructions).toEqual([ix]); expect(plan.steps).toEqual(steps);

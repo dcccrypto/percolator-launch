@@ -72,7 +72,8 @@ export function assertDeploymentPin(d: { programs: object; dex: PublicKey; quote
   const mainnet = cluster === "mainnet-beta";
   if (mainnet && !pin) throw new ClusterMismatchError("a mainnet-beta build needs NEXT_PUBLIC_LEAN_PIN (the program ids, Dex and quote mint it trusts): refusing the manifest's own ids");
   if (!pin) return;
-  const progs = d.programs as Record<string, PublicKey>;
+  // a program this deployment does not have (null) needs no pin
+  const progs = Object.fromEntries(Object.entries(d.programs as Record<string, PublicKey | null>).filter(([, id]) => id)) as Record<string, PublicKey>;
   const names = Object.keys(progs);
   if (mainnet) {
     if (!pin.dex) throw new ClusterMismatchError("NEXT_PUBLIC_LEAN_PIN names no dex: refusing");

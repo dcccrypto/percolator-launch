@@ -85,10 +85,8 @@ export function addonErrorName(code: number, programId?: string, dep?: AddonDepl
   const program = programId ? addonForProgram(dep, programId) : null;
   const c = describeCompanionError(code, program ? COMPANION_OF[program] : undefined);
   if (!c) return null;
-  if (c.companion) return ALIAS_OF[c.companion] ? `${ALIAS_OF[c.companion]}.${c.name} (${code})` : null;
   // the SDK may know programs this app does not use: they are not named
-  const hits = (c.candidates ?? []).filter((h) => ALIAS_OF[h.companion!]).map((h) => `${ALIAS_OF[h.companion!]}.${h.name}`);
-  return hits.length === 0 ? null : hits.length === 1 ? `${hits[0]} (${code})` : `ambiguous: ${hits.join(" | ")} (${code})`;
+  return c.companion && ALIAS_OF[c.companion] ? `${ALIAS_OF[c.companion]}.${c.name} (${code})` : null;
 }
 
 /** Name the custom error in a thrown tx error, dispatching on the failing program from its logs. Null when the error carries no code. */

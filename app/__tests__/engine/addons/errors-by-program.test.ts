@@ -34,7 +34,7 @@ describe("addon error decoder keyed by program", () => {
   it("shipped addonErrorName: program id given picks the program's own table; codes of programs the app does not use are not named", () => {
     expect(addonErrorName(980, k(1).toBase58(), dep)).toBe("relay.notUpgradeAuth (980)");
     expect(addonErrorName(980)).toBe("relay.notUpgradeAuth (980)");
-    expect(addonErrorName(982)).toBeNull();
+    expect(addonErrorName(984)).toBeNull(); // past the relay's band (960-983): 982 is relay.userTerms now
     expect(addonErrorName(1085)).toBeNull();
     expect(addonErrorName(1095)).toMatch(/^launcher\./);
     expect(addonErrorName(104)).toBeNull();

@@ -155,6 +155,8 @@ function LiveMarkPriceLabel() {
 export interface LeanChartSource {
   /** the major whose index history is this market's background (BTC, SOL, ETH); null = none, the chart grows from the live mark */
   symbol: string | null;
+  /** a market on a token: the history of the token's own largest pool, times the tokens in one unit of the market */
+  token?: { mint: string; symbol: string; units: number };
   /** the market's mark in USD: a history that does not agree with it is not drawn */
   markUsd: number;
   liqUsd: number | null;
@@ -166,7 +168,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
   lean,
 }) => {
   const isLean = lean !== undefined;
-  const mintAddress = isLean ? lean.symbol ?? undefined : mintProp;
+  const mintAddress = isLean ? lean.symbol ?? lean.token?.mint : mintProp, units = lean && !lean.symbol ? lean.token?.units ?? 1 : 1;
   const { config, adlFactors, wrapperConfigV17 } = useSlabState();
   // Phase 2 (chart decoupling): TradingChart no longer calls useLivePrice()
   // reactively — it owns the ~1000-line indicator/drawing/series lifecycle,
@@ -318,14 +320,15 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
   // the relaunch markets are priced from (pumpswap / meteora-dlmm). No Pyth:
   // there is no external price-feed tier.
   const {
-    candles: externalCandles,
+    candles: externalPerToken,
     status: externalStatus,
     poolAddress,
     // #2581: scroll-back paging. Only this (DEX/GeckoTerminal) source
     // supports `before_timestamp` paging today — see the range-change
     // effect below for why the other sources are excluded.
     loadOlder: loadOlderExternal,
-  } = useTokenChart(mintAddress ?? null, timeframe, isLean ? null : slabAddress, isLean ? "/api/lean/candles" : undefined);
+  } = useTokenChart(mintAddress ?? null, timeframe, isLean ? null : slabAddress, lean?.symbol ? "/api/lean/candles" : undefined);
+  const externalCandles = useMemo(() => (units === 1 ? externalPerToken : externalPerToken.map((c) => ({ ...c, open: c.open * units, high: c.high * units, low: c.low * units, close: c.close * units }))), [externalPerToken, units]);
   // Read through a ref inside the chart-level range-change handler below —
   // that subscription is registered once per chart lifetime (keyed off
   // chartReady, not timeframe/mint), so it must not close over a stale
@@ -1329,9 +1332,9 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
               <span
                 className="text-[9px] font-medium uppercase tracking-[0.08em] px-1.5 py-0.5 rounded-sm"
                 style={{ background: "color-mix(in srgb, var(--accent) 10%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 30%, transparent)" }}
-                title={isLean ? `${lean.symbol}/USD index from public exchanges. The Mark line is this market's own price.` : poolAddress ? `GeckoTerminal pool: ${poolAddress}` : "Source: GeckoTerminal"}
+                title={isLean ? `${lean.symbol ? `${lean.symbol}/USD index from public exchanges` : `Trades of ${lean.token?.symbol} in its largest pool (GeckoTerminal)`}. The Mark line is this market's own price.` : poolAddress ? `GeckoTerminal pool: ${poolAddress}` : "Source: GeckoTerminal"}
               >
-                {isLean ? "Index" : "DEX"}
+                {lean?.symbol ? "Index" : "DEX"}
               </span>
             ) : (
               mintAddress && externalStatus !== "idle" && (

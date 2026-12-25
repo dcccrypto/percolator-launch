@@ -17,12 +17,16 @@ export type End = { kind: "filled"; fill: Fill } | { kind: "refused"; why: strin
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** the seat as the chain has it at or after `slot`; null when the network does not get that far in time */
-async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, enough: (s: Seat) => boolean, tries: number): Promise<Seat | null> {
+/**
+ * the seat as the chain has it at or after `slot`; null when the network does not get that far in time. `from`: no older answer than this: the app's RPC proxy gives the same answer for
+ * a second when the same thing is asked again, so every request names the slot it wants
+ */
+async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, from: bigint, enough: (s: Seat) => boolean, tries: number): Promise<Seat | null> {
   for (let i = 0; i < tries; i++) {
     if (i) await (d.sleep ?? wait)(400);
     try {
-      const r = await d.ctx.conn.getAccountInfoAndContext(address, "confirmed");
+      const r = await d.ctx.conn.getAccountInfoAndContext(address, { commitment: "confirmed", minContextSlot: Number(from) });
+      if (BigInt(r.context.slot) >= from) from = BigInt(r.context.slot) + 1n;
       if (!r.value) continue;
       const s = parseSeat(d.pool, d.wallet, address, r.value);
       if (enough(s) || BigInt(r.context.slot) >= slot) return s;
@@ -43,7 +47,7 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   const used = (s: Seat) => s.seq > o.seq;
   if (out.kind === "filled") {
     stage?.({ at: "filled", fill: out.fill });
-    const s = await seatFrom(d, seat.address, o.lastSlot, used, 40);
+    const s = await seatFrom(d, seat.address, o.lastSlot, out.fill.slot > slot ? out.fill.slot : slot, used, 40);
     if (!s || !used(s)) return { kind: "unsure", text: UNSURE };
     // one server told the price: the transaction itself has the last word on it
     const e = await fillIn(d.ctx.conn, out.fill.sig, seat.address).catch(() => null);
@@ -52,7 +56,7 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
     return { kind: "filled", fill };
   }
   // "nothing happened" is said only when the chain says so: an unanswered order when its last slot is over, a refused one as the chain stands
-  const s = await seatFrom(d, seat.address, out.kind === "late" ? o.lastSlot + 1n : 0n, used, out.kind === "late" ? 40 : 5);
+  const s = await seatFrom(d, seat.address, out.kind === "late" ? o.lastSlot + 1n : 0n, slot, used, out.kind === "late" ? 40 : 5);
   if (!s) return { kind: "unsure", text: UNSURE };
   if (used(s)) return out.kind === "refused" && (out.why === "number" || out.why === "1045") ? { kind: "refused", why: "number", text: codeText(1045) } : { kind: "unsure", text: UNSURE };
   if (out.kind === "late") return { kind: "refused", why: "late", text: LATE };

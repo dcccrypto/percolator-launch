@@ -10,7 +10,8 @@
  * Ported from the council's probes: attacker-r2-probe.test.ts (R1-R11), risk-a-probe.test.tsx (N4 is in lean-my-markets-scan-failed.test.tsx).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction } from "@solana/web3.js";
+import { clockInfo } from "../helpers/clock";
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import bs58 from "bs58";
 process.env.NEXT_PUBLIC_PERCOLATOR_ENGINE = "lean";
@@ -19,10 +20,10 @@ vi.mock("@/lib/config", async (o) => ({ ...(await o<object>()), getConfig: () =>
 const k = () => Keypair.generate().publicKey;
 const me = Keypair.generate(), owner = me.publicKey;
 const P = k(), DEX = k(), MKT = k(), RC_PROG = k(), CFG = k(), MINT = k(), VAULT = k(), LPP = k();
-const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rcLong: 0n, rcShort: 0n, padBps: 0n };
+const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rcLong: 0n, rcShort: 0n, padBps: 0n, marketId: 1n };
 vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()), parseOwnedRiskCfg: () => cfg }));
 vi.mock("@percolator/lean", async (o) => ({ ...(await o<object>()),
-  parseMarket: () => ({ status: 0, statusName: "Active", markPrice: 150_000_000n, imBps: 1000n, tradeFeeBps: 10n, minMm: 1000n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n }),
+  parseMarket: () => ({ marketId: 1n, status: 0, statusName: "Active", markPrice: 150_000_000n, imBps: 1000n, tradeFeeBps: 10n, minMm: 1000n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n }),
   parsePortfolio: (b: Buffer) => ({ capital: b.readBigUInt64LE(8), totalLockedMm: 0n, legs: [] }) }));
 import { withdrawPress, REFUSALS, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { dedupeConnection } from "@/lib/engine/poll";
@@ -66,7 +67,7 @@ const FAULTS: Fault[] = [
 const DECLINES = { plain: () => new Error("User rejected the request."), window: () => new Error("The wallet already has a request window open. Finish or close it first."), type: () => new TypeError("x is not a function"), code4001: () => Object.assign(new Error("User rejected the request."), { code: 4001 }), wrapped4001: () => Object.assign(new Error("Wallet sign failed"), { error: Object.assign(new Error("rejected"), { code: 4001 }) }) } as const;
 const e = (d: Buffer, o: PublicKey, lamports = 1) => ({ data: [d.toString("base64"), "base64"], owner: o.toBase58(), lamports, executable: false, rentEpoch: 0, space: d.length });
 const SYS = new PublicKey("11111111111111111111111111111111");
-const acct = (key: string) => key === owner.toBase58() ? (W.lamports > 0 ? e(Buffer.alloc(0), SYS, W.lamports) : null) : key === MKT.toBase58() ? e(Buffer.alloc(64), P) : key === LPP.toBase58() ? e(pf(1_000_000_000n), P) : key === ATA.toBase58() ? (W.noAta ? null : e(tok(100n), TOKEN_PROGRAM_ID)) : key === CFG.toBase58() ? e(Buffer.alloc(8), RC_PROG) : key === DEX.toBase58() ? e(Buffer.alloc(64), P) : null;
+const acct = (key: string) => key === SYSVAR_CLOCK_PUBKEY.toBase58() ? e(clockInfo(1).data, clockInfo(1).owner) : key === owner.toBase58() ? (W.lamports > 0 ? e(Buffer.alloc(0), SYS, W.lamports) : null) : key === MKT.toBase58() ? e(Buffer.alloc(64), P) : key === LPP.toBase58() ? e(pf(1_000_000_000n), P) : key === ATA.toBase58() ? (W.noAta ? null : e(tok(100n), TOKEN_PROGRAM_ID)) : key === CFG.toBase58() ? e(Buffer.alloc(8), RC_PROG) : key === DEX.toBase58() ? e(Buffer.alloc(64), P) : null;
 const X = { hangBalFrom: null as number | null, edge429: false, lateFirstBal: false, balHttp: 0, topUpAtSim: false, hangStatus: false };
 const AFTER_OUTCOME_FORBIDDEN = new Set(["getBalance", "getTransaction", "getAccountInfo", "getMultipleAccounts", "getMinimumBalanceForRentExemption", "getRecentPrioritizationFees", "getLatestBlockhash", "getSlot"]);
 const LIM = new Set<string>(["getBalance"]); const SEEN: string[] = [];
@@ -89,6 +90,7 @@ const http = async (_u: unknown, init: { body: string }) => {
   }
   if (m === "getAccountInfo" && W.dex429 && q.params[0] === DEX.toBase58()) { W.injected = true; return new Response(RLS, { status: 429 }); }
   if (m === "getAccountInfo") return ok({ context: ctx, value: acct(q.params[0]) });
+  if (m === "getMultipleAccounts" && W.dex429 && q.params[0].includes(DEX.toBase58())) { W.injected = true; return new Response(RLS, { status: 429 }); } // the SDK reads the dex together with the clock
   if (m === "getMultipleAccounts") return ok({ context: ctx, value: q.params[0].map(acct) });
   if (m === "getGenesisHash") return ok(W.genesis);
   if (m === "isBlockhashValid") return ok({ context: ctx, value: true });

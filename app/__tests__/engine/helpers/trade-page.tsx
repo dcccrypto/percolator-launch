@@ -14,7 +14,7 @@ export const page = {
 export const someone = () => Keypair.generate().publicKey;
 const noop = async () => {};
 export const provider = () => ({
-  useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: {}, error: null } }),
+  useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: { dep: {} }, error: null } }),
   useLeanMarkets: () => ({ error: null, status: null, actionError: null, busy: null, loaded: true, addonsError: null, updateFunding: noop, updateLimits: noop, trade: noop, closePosition: noop, enableTrading: noop, refresh: noop, ...page.data }),
   useLeanAccount: () => ({
     actions: { busy: null, status: null, error: null, deposit: noop, withdraw: noop }, wallet: page.wallet, quoteDecimals: 6, tokenBalance: 5000n * U, refresh: noop,

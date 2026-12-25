@@ -21,7 +21,7 @@ describe("LeanAdapter (fixture-backed)", () => {
   });
   it("account views carry side, size, notional and PnL consistent with the leg and the market's K", async () => {
     const rows = await adapter.client.findPortfolios();
-    const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && adapter.client.symbolOf(l.market) === "ETH"))!;
+    const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && adapter.client.symbolOf(l.market, l.marketId) === "ETH"))!;
     const acct = (await adapter.findAccount(holder.data.owner))!;
     expect(acct.address.toBase58()).toBe(holder.address.toBase58());
     expect(acct.capital).toBe(holder.data.capital);
@@ -37,7 +37,7 @@ describe("LeanAdapter (fixture-backed)", () => {
   });
   it("A-1: closeSize is Core's legCloseCapU64 (effective close cap): = rawSize on an unreduced side, floor(raw * oi / rawSide) once the side is ADL-reduced", async () => {
     const rows = await adapter.client.findPortfolios();
-    const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && adapter.client.symbolOf(l.market) === "ETH"))!;
+    const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && adapter.client.symbolOf(l.market, l.marketId) === "ETH"))!;
     const plain = (await adapter.findAccount(holder.data.owner))!.positions.find((p) => p.symbol === "ETH")!;
     expect(plain.closeSize).toBe(plain.rawSize);
     // same chain state with the ETH long side ADL-reduced to 3/5 of its raw basis (MktOff.oiLong, MktOff.rawBasisLong)
@@ -63,7 +63,7 @@ describe("LeanAdapter (fixture-backed)", () => {
   });
   it("a leg on a market that is NOT in the deployment (a launcher market) is shown and counted in equity, labelled by its address, and flagged foreign", async () => {
     const rows = await adapter.client.findPortfolios();
-    const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && adapter.client.symbolOf(l.market) === "ETH"))!;
+    const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && adapter.client.symbolOf(l.market, l.marketId) === "ETH"))!;
     const full = (await adapter.findAccount(holder.data.owner))!;
     const eth = full.positions.find((p) => p.symbol === "ETH")!;
     const partial = new LeanAdapter(new FixtureConnection(fx).asConnection(), { ...deployment, markets: { BTC: deployment.markets.BTC } });

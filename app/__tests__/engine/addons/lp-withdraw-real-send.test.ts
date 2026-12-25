@@ -12,7 +12,7 @@ vi.mock("@/lib/config", () => ({ getConfig: () => ({ network: "devnet", rpcUrl: 
 const k = () => Keypair.generate().publicKey;
 const me = Keypair.generate(), owner = me.publicKey;
 const P = k(), DEX = k(), MKT = k(), RC_PROG = k(), CFG = k(), MINT = k(), VAULT = k(), LPP = k();
-const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rcLong: 0n, rcShort: 0n, padBps: 0n };
+const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rcLong: 0n, rcShort: 0n, padBps: 0n, marketId: 1n };
 vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()), parseOwnedRiskCfg: () => cfg }));
 vi.mock("@percolator/lean", async (o) => ({ ...(await o<object>()),
   parseMarket: (b: Buffer) => { if (b[0] !== 1) throw new Error("bad magic"); return { status: 0, statusName: "Active", markPrice: 150_000_000n, imBps: 1000n, tradeFeeBps: 10n, minMm: 1000n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n }; },

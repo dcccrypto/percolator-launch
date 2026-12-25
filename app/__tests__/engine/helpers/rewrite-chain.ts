@@ -27,9 +27,10 @@ export function marketBytes(m: MarketSpec): Buffer {
 }
 
 export interface LegSpec { market: PublicKey; marketId: bigint; side: 0 | 1 | 2; rawBasis: bigint; entryK?: bigint; posPnl?: bigint; mm: bigint; im: bigint; locked?: bigint }
-export function portfolioBytes(p: { owner: PublicKey; capital: bigint; legs?: LegSpec[] }): Buffer {
+export function portfolioBytes(p: { owner: PublicKey; capital: bigint; legs?: LegSpec[]; matcherCtx?: PublicKey }): Buffer {
   const b = Buffer.alloc(PORTFOLIO_SIZE), legs = p.legs ?? [];
   b.writeUInt32LE(MAGIC.PORTFOLIO, 0); put(b, PflOff.dex, key("dex")); put(b, PflOff.owner, p.owner);
+  if (p.matcherCtx) put(b, PflOff.matcherCtx, p.matcherCtx); // a maker names the settings it takes orders through
   u64(b, PflOff.capital, p.capital);
   u64(b, PflOff.totalLockedMm, legs.reduce((s, l) => s + (l.locked ?? l.mm), 0n));
   u64(b, PflOff.totalMm, legs.reduce((s, l) => s + l.mm, 0n));
@@ -68,7 +69,7 @@ export function rewriteFixture(): Fixture {
   const eth = { market: key("ETH"), marketId: 2n, rawBasis: U, mm: 150n * U, im: 300n * U }, btc = { market: key("BTC"), marketId: 1n, rawBasis: U / 100n, mm: 30n * U, im: 60n * U };
   add(key("holder-portfolio"), core, "percolator", portfolioBytes({ owner: key("holder"), capital: 1_000n * U, legs: [{ ...eth, side: 1, entryK: ETH_ENTRY_K }, { ...btc, side: 2 }] }));
   add(key("idle-portfolio"), core, "percolator", portfolioBytes({ owner: key("idle"), capital: 50n * U }));
-  add(key("maker-portfolio"), core, "percolator", portfolioBytes({ owner: key("maker"), capital: 100_000n * U, legs: [{ ...eth, side: 2 }, { ...btc, side: 1 }] }));
+  add(key("maker-portfolio"), core, "percolator", portfolioBytes({ owner: key("maker"), matcherCtx: key("maker-ctx"), capital: 100_000n * U, legs: [{ ...eth, side: 2 }, { ...btc, side: 1 }] }));
   const ctx = Buffer.alloc(PROPAMM_CTX_SIZE);
   ctx.writeUInt32LE(MAGIC.MRET, 0); put(ctx, 144, key("maker")); u64(ctx, 192, 1_000n * U); ctx[201] = 2; u64(ctx, 208, 1n); u64(ctx, 216, 2n); // no spread, no impact
   add(key("maker-ctx"), ammProg, "propAmm", ctx);

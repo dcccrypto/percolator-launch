@@ -92,20 +92,27 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     finally { inflight.current = false; if (!landed.current) setBusy(null); over(); invalidateReads(); await Promise.all([read.mutate(), after()]).catch(() => {}); }
   }, [ctx, pool.data, me58, at58, wallet, read, after]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const send = async <P extends EnginePlan>(label: string, plan: () => Promise<P>) => (await runPlan({ ctx: ctx!, wallet: { ...wallet, publicKey: me! }, onStatus: (text) => setStatus({ tone: "busy", text }), stopped: () => presser.current !== me58 }, label, plan)).plan as P;
+  const sendTx = async <P extends EnginePlan>(label: string, plan: () => Promise<P>) => { const r = await runPlan({ ctx: ctx!, wallet: { ...wallet, publicKey: me! }, onStatus: (text) => setStatus({ tone: "busy", text }), stopped: () => presser.current !== me58 }, label, plan); return { plan: r.plan as P, signature: r.signature }; };
+  const send = async <P extends EnginePlan>(label: string, plan: () => Promise<P>) => (await sendTx(label, plan)).plan;
   const base = () => ({ ctx: ctx!, pool: pool.data!, wallet: me! });
   /** the wallet's one approval: seat, key and money. The key is kept before the wallet opens, so an answer that gets lost does not lose the key */
   const pay = async (amount: bigint, allow: boolean) => {
     let k = allow ? await keysOf().get(at58!) : null;
     if (allow && !k) { k = await keysOf().make(); await keysOf().put(at58!, k); }
-    await send("Waiting for your wallet…", () => planEnter({ ...base(), amount, ...(k ? { key: k.publicKey } : {}) }));
+    const { signature } = await sendTx("Waiting for your wallet…", () => planEnter({ ...base(), amount, ...(k ? { key: k.publicKey } : {}) }));
     if (k) setKey(k);
-    const v = await freshSeat();
+    const slot = await ctx!.conn.getSignatureStatus(signature).then((r) => r.value?.slot, () => undefined);
+    const v = await freshSeat(slot ? BigInt(slot) : undefined);
     await read.mutate(v, { revalidate: false });
     return v;
   };
-  const freshSeat = async (): Promise<SeatView> => {
-    for (let i = 0; i < 10; i++) { if (i) await new Promise((r) => setTimeout(r, 400)); const v = await readSeatView(ctx!, pool.data!, me!).catch(() => null); if (v) return v; }
+  /** the seat as it is now. A read can be a second old (the app's RPC proxy repeats its answers), and an order with a used number is refused: what this page knows already counts too */
+  const freshSeat = async (from?: bigint): Promise<SeatView> => {
+    for (let i = 0; i < 10; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 400));
+      const v = await readSeatView(ctx!, pool.data!, me!, from).catch(() => null), known = liveSeat(place);
+      if (v) return known && newer(known, v) ? known : v;
+    }
     throw new Error("Your account here was made, but the network does not show it yet. Wait a moment and press again.");
   };
   /** `done` hears it when the fill does: the box is empty in the same frame in which the position shows */

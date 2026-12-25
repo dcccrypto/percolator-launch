@@ -1,6 +1,6 @@
 "use client";
 
-/** The app's trading chart on a Lean market: index candles of the same asset in the background, the market's own mark and liquidation price as lines. */
+/** The app's trading chart on a Lean market: index candles of the same asset, or the token's own pool history, in the background, the market's own mark and liquidation price as lines. */
 import { useEffect, useMemo, type FC } from "react";
 import dynamic from "next/dynamic";
 import { applyOnChainPoll, setLotExp } from "@/lib/priceStore/priceStore";
@@ -15,10 +15,12 @@ const TradingChart = dynamic(() => import("@/components/trade/TradingChart").the
 
 export const LeanChart: FC<{ it: MarketItem }> = ({ it }) => {
   // the program's own price for this position (lib/engine/leg-health.ts); no line without one
-  const liqPrice = useLeanAccount().account?.positions.find((p) => p.marketAddress === it.address.toBase58())?.health?.liqPrice ?? null;
+  const own = useLeanAccount().account?.positions.find((p) => p.marketAddress === it.address.toBase58()), liqPrice = (it.bySeat ? it.seat?.account.positions[0] : own)?.health?.liqPrice ?? null;
   const slab = it.address.toBase58(), mark = it.markPrice;
   useEffect(() => { setLotExp(slab, 0); applyOnChainPoll(slab, mark); }, [slab, mark]); // Lean prices are per unit: no lots
   const symbol = !it.mint && isIndexSymbol(it.asset) ? it.asset : null;
-  const lean = useMemo(() => ({ symbol, markUsd: markUsd({ markPrice: mark }), liqUsd: liqPrice === null ? null : Number(liqPrice) / 1e6 }), [symbol, mark, liqPrice]);
+  // a launched token has traded before its market did: its own history is behind the mark from the first minute
+  const token = useMemo(() => (it.mint && it.unitExp !== undefined ? { mint: it.mint, symbol: it.displaySymbol ?? "the token", units: 10 ** (-6 - it.unitExp) } : undefined), [it.mint, it.unitExp, it.displaySymbol]);
+  const lean = useMemo(() => ({ symbol, token, markUsd: markUsd({ markPrice: mark }), liqUsd: liqPrice === null ? null : Number(liqPrice) / 1e6 }), [symbol, token, mark, liqPrice]);
   return <TradingChart key={slab} slabAddress={slab} lean={lean} />;
 };

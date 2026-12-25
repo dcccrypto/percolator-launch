@@ -7,12 +7,16 @@ import { sameRead, type MarketItem } from "../views/read";
 import type { SeatView } from "./read";
 import { heldOf } from "./entry";
 
-type Known = Pick<SeatView, "seat" | "at" | "ahead">;
-/** the order number decides; with the same number the state that was read (not worked out) wins, then the later read */
+type Known = Pick<SeatView, "seat" | "at" | "ahead" | "slot">;
+/** the order number decides; with the same number the state that was read (not worked out) wins, then the later one of the chain: an answer can be
+ * older than the question */
 export function newer(a: Known, b: Known): boolean {
   if (a.seat.seq !== b.seat.seq) return a.seat.seq > b.seat.seq;
   if (!a.ahead !== !b.ahead) return !a.ahead;
-  return (a.at ?? 0) > (b.at ?? 0);
+  if (a.slot !== undefined && b.slot !== undefined && a.slot !== b.slot) return a.slot > b.slot;
+  // an answer that does not say its slot can be the proxy's copy, up to 1.5 s older than the question
+  const at = (k: Known) => (k.at ?? 0) - (k.slot === undefined ? 1_500 : 0);
+  return at(a) > at(b);
 }
 /** null = the seat was closed, at `gone` */
 interface Entry { view: SeatView | null; gone: number }

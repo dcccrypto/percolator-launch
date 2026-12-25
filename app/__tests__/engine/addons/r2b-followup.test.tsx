@@ -25,7 +25,7 @@ import { quoteFor, tradeGate, opensPosition, STRESS_EQUITY_PCT, LIMIT_TOLERANCE_
 import { planRcTrade, planRcExit } from "@/lib/engine/addons/views/rc";
 import { riskCfgs } from "@/lib/engine/addons/views/read";
 import { fixtureLimits, fixtureCfg } from "./limits-fixture";
-import { rcCfgBytes, portfolioBytes } from "./rc-bytes";
+import { rcCfgBytes, portfolioBytes, marketBytes, relayOf } from "./rc-bytes";
 import { launchMarketFlow, isAddressInUse, ADDRESS_IN_USE_LINE } from "@/lib/engine/addons/launcher/flows";
 import { newLaunchSession, DEFAULT_LAUNCH } from "@/lib/engine/addons/launcher/plans";
 import { memoryLaunchStore, saveLaunch, loadLaunches, reconcileLaunch } from "@/lib/engine/addons/launcher/store";
@@ -51,12 +51,13 @@ describe("N1: the own cfg path checks owner == RiskController program", () => {
     expect(r[0].owner.equals(P.rc)).toBe(true);
   });
   const account = k(), pf = portfolioBytes({ dex: P.dex, owner: k() });
-  const mk = (owner: PublicKey) => ({ conn: { getAccountInfo: async (a: PublicKey) => (a.equals(account) ? { data: pf, owner: P.dex } : { data: b, owner }) }, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex } }, dep: { risk: { program: P.rc } } }) as unknown as AddonsContext;
+  const relayProg = k(), relay = relayOf(relayProg, P.market), market = marketBytes({ marketId: 1n, dex: P.dex, oracleAuth: relay.oracleAuth });
+  const mk = (owner: PublicKey) => ({ conn: { getAccountInfo: async (a: PublicKey) => (a.equals(account) ? { data: pf, owner: P.dex } : a.equals(P.market) ? { data: market, owner: P.percolator } : { data: b, owner }), getProgramAccounts: relay.list }, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex } }, dep: { feedRelay: relayProg, risk: { program: P.rc } } }) as unknown as AddonsContext;
   it("planRcTrade and planRcExit refuse a cfg that the RiskController program does not own", async () => {
     const o = { owner: k(), account, cfgAddress: k() };
     await expect(planRcTrade(mk(k()), { ...o, buys: true, qty: 1n, limitPx: 99n })).rejects.toThrow(/not owned by the RiskController program/);
     await expect(planRcExit(mk(k()), o)).rejects.toThrow(/not owned by the RiskController program/);
-    expect((await planRcTrade(mk(P.rc), { ...o, buys: true, qty: 1n, limitPx: 99n })).instructions).toHaveLength(1); // the same bytes, owned by it: planned
+    expect((await planRcTrade(mk(P.rc), { ...o, buys: true, qty: 1n, limitPx: 99n })).instructions).toHaveLength(2); // the same bytes, owned by it: planned (the price check and the trade)
   });
 });
 

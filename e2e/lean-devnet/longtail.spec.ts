@@ -58,7 +58,7 @@ test("a token, a market, a trade, and out again", async ({ page, context }) => {
   if (SERVERS) {
     const { execSync } = await import("node:child_process");
     try {
-      await step(page, "one price server down", async () => { execSync(`${SERVERS} stop 2`); await page.waitForTimeout(4_000); await id(page, "seat-size-input").fill("50"); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 30_000 }); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toContainText("Filled", { timeout: 45_000 }); return said(page, "seat-status"); });
+      await step(page, "one price server down", async () => { execSync(`${SERVERS} stop 2`); await page.waitForTimeout(4_000); await id(page, "seat-size-input").fill("50"); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 30_000 }); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toContainText("Long ", { timeout: 45_000 }); return said(page, "seat-status"); });
       await step(page, "two price servers down", async () => { execSync(`${SERVERS} stop 1`); await expect(id(page, "seat-away")).toBeVisible({ timeout: 20_000 }); await expect(id(page, "seat-ask-close")).toBeEnabled({ timeout: 20_000 }); return said(page, "seat-away"); });
       await step(page, "ask for a close with the wallet", async () => { await id(page, "seat-ask-close").click(); await expect(id(page, "seat-asked")).toBeVisible({ timeout: 45_000 }); return said(page, "seat-asked"); });
       await step(page, "cancel it", async () => { await id(page, "seat-drop").click({ timeout: 40_000 }); await expect(page.getByTestId("seat-asked")).toHaveCount(0, { timeout: 45_000 }); return said(page, "seat-status"); });

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PublicKey, type Connection } from "@solana/web3.js";
 import bs58 from "bs58";
+import { withClock } from "./clock";
 
 export interface Fixture {
   label: string; slot: number; programs: Record<string, string>; dex: string; usdcMint: string;
@@ -22,7 +23,7 @@ export class FixtureConnection {
     return a ? { data: Buffer.from(a.b64, "base64"), lamports: a.lamports, owner: new PublicKey(a.owner), executable: false, rentEpoch: 0 } : null;
   }
   async getAccountInfo(k: PublicKey) { return this.info(this.byAddr.get(k.toBase58())); }
-  async getMultipleAccountsInfo(ks: PublicKey[]) { return ks.map((k) => this.info(this.byAddr.get(k.toBase58()))); }
+  async getMultipleAccountsInfo(ks: PublicKey[]) { return ks.map(withClock((k) => this.info(this.byAddr.get(k.toBase58())), this.fx.slot)); }
   async getSlot() { return this.fx.slot; }
   /** the cluster check of createEngineAdapter (lib/engine/cluster.ts): the fixtures are served as devnet, the default cluster of the test environment */
   async getGenesisHash() { return "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"; }

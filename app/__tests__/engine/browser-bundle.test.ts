@@ -91,7 +91,7 @@ describe("browser bundle of @percolator/lean", () => {
     expect(typeof m.LeanAdapter).toBe("function");
   });
   it("vendored companion builders and readers run in the bundle on that Buffer (writeBigUInt64LE / readBigUInt64LE)", () => {
-    const L = ns.companions.launcher, F = ns.companions.feedRelay;
+    const L = ns.companions.launcher, F = ns.companions.pushFeed;
     const k = (n: number) => new ns.companions.launcher.PYTH_PUSH_PROGRAM.constructor(new Uint8Array(32).fill(n));
     const ix = L.launchMarket(k(1), {
       cfg: k(2), record: k(3), creator: k(4), percolator: k(5), dex: k(6), market: k(7), mint: k(8), oracleAuth: k(9), splitPda: k(10), bump: 1, bufBump: 2,
@@ -99,7 +99,7 @@ describe("browser bundle of @percolator/lean", () => {
       params: { imBps: 1000n, mmBps: 500n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 50n, maxOi: 10n ** 10n, maxStaleness: 600n, minMm: 1000n },
     });
     expect(ix.data.readBigUInt64LE(48)).toBe(10n ** 10n); // maxOi, the sixth u64 from byte 8; // written by the bundled builder, read by the polyfill
-    const feed = BufferImpl.alloc(32); feed.writeUInt32LE(0x44454546, 0); feed.writeBigUInt64LE(777n, 8);
+    const feed = BufferImpl.alloc(F.FEED_SIZE); feed.writeUInt32LE(0x32524650, 0); feed.writeUInt32LE(0x41444650, 32); feed.writeBigUInt64LE(777n, 8); // the PushFeed account of the token markets
     expect(F.parseFeed(feed).price).toBe(777n); // read by the bundled client
   });
 });

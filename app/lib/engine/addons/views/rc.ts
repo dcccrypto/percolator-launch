@@ -116,8 +116,9 @@ export function parseOwnedRiskCfg(ctx: AddonsContext, info: { data: Uint8Array; 
 export async function discoverRiskCfg(ctx: AddonsContext, market: PublicKey, creator?: PublicKey | null): Promise<{ address: PublicKey; cfg: RiskCfg } | null> {
   const risk = ctx.dep.risk, l = ctx.dep.launcher;
   if (!risk) return null;
-  const who = creator ?? (l ? (await readMarketCreator(ctx.conn, l.program, market, [l.cfg]))?.creator : null);
-  return who ? readRiskCfg(ctx.conn, { riskProgram: risk.program, percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market, creator: who }) : null;
+  const core = { core: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex };
+  const who = creator ?? (l ? (await readMarketCreator(ctx.conn, { ...core, launcherProgram: l.program, launcherCfgs: [l.cfg], market }))?.creator : null);
+  return who ? readRiskCfg(ctx.conn, { ...core, riskProgram: risk.program, market, creator: who }) : null;
 }
 
 /** the most OTHER markets a trader can hold a position in while trading here */
@@ -139,6 +140,7 @@ export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey,
   const rawCfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(cfgAddress, "confirmed"));
   const [mi, pi, slot] = await Promise.all([ctx.conn.getAccountInfo(rawCfg.market, "confirmed"), ctx.conn.getAccountInfo(rawCfg.lpPortfolio, "confirmed"), ctx.conn.getSlot("confirmed")]);
   const m = parseMarket(bytes(mi, "market")), lp = parsePortfolio(bytes(pi, "LP portfolio"));
+  RC.assertCfgBound(rawCfg, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: rawCfg.market, marketId: m.marketId });
   // the record totals are raw basis on chain: in contracts at each side's live ratio from here on
   const cfg: RiskCfg = { ...rawCfg, rcLong: RC.effCeil(rawCfg.rcLong, m.oiLong, m.rawBasisLong), rcShort: RC.effCeil(rawCfg.rcShort, m.oiShort, m.rawBasisShort) };
   let lpLock: LimitsInput["lpLock"] = null;
@@ -169,14 +171,15 @@ export function planCrankRc(ctx: AddonsContext, a: { cfg: RiskCfg; cfgAddress: P
 }
 
 /** the addresses every order against a market's liquidity names; the cfg is read fresh and must belong to this deployment */
-async function poolKeys(ctx: AddonsContext, cfgAddress: PublicKey): Promise<{ keys: companions.riskExit.PoolKeys; cfg: RiskCfg; crank?: TransactionInstruction }> {
+async function poolKeys(ctx: AddonsContext, cfgAddress: PublicKey): Promise<{ keys: companions.riskExit.PoolKeys; cfg: RiskCfg; m: Market; crank?: TransactionInstruction }> {
   const program = ctx.dep.risk?.program;
   if (!program) throw new Error("no RiskController program in this deployment");
   const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(cfgAddress, "confirmed"));
   const percolator = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
-  RC.assertCfgBound(cfg, { percolator, dex, market: cfg.market });
-  const feedProof = await feedProofOf(ctx, cfg.market);
-  return { cfg, ...(typeof feedProof === "object" && feedProof.crank ? { crank: feedProof.crank } : {}), keys: { program, cfg: cfgAddress, percolator, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rcPda: RC.deriveRcPda(program, cfgAddress)[0], feedProof } };
+  // a close goes without the price source: that it could not be read must not stop one
+  const [mi, feedProof] = await Promise.all([ctx.conn.getAccountInfo(cfg.market, "confirmed"), feedProofOf(ctx, cfg.market).catch(() => undefined)]), m = parseMarket(bytes(mi, "market"));
+  RC.assertCfgBound(cfg, { percolator, dex, market: cfg.market, marketId: m.marketId });
+  return { cfg, m, ...(feedProof?.crank ? { crank: feedProof.crank } : {}), keys: { program, cfg: cfgAddress, percolator, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rcPda: RC.deriveRcPda(program, cfgAddress)[0], feedProof } };
 }
 
 /** the price accounts of a market never change once they exist; `crank` = its price update, for a market on one of our token feeds */
@@ -185,10 +188,9 @@ const proofs = new Map<string, Priced>();
 export const __clearProofsForTest = () => proofs.clear();
 /**
  * What an order that can open has to show the RiskController: the market's relay cfg and the price account behind it (the program checks that the price is young and near the mark
- * right before the order). A deployment without PushFeed has the RiskController from before that check. Undefined = the relay could not be found: only a close can go without.
+ * right before the order). Undefined = the relay could not be found: only a close can go without.
  */
-export async function feedProofOf(ctx: AddonsContext, market: PublicKey): Promise<Priced | typeof RC.NO_GATE | undefined> {
-  if (!ctx.dep.pushFeed) return RC.NO_GATE;
+export async function feedProofOf(ctx: AddonsContext, market: PublicKey): Promise<Priced | undefined> {
   const key = market.toBase58(), had = proofs.get(key);
   if (had) return had;
   const prog = ctx.dep.feedRelay;
@@ -211,7 +213,7 @@ export const NO_PROOF_LINE = "This market's price source could not be read, so t
  */
 export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; buys: boolean; qty: bigint; limitPx?: bigint; reduceOnly?: boolean }): Promise<EnginePlan> {
   if (a.qty <= 0n) throw new Error("size must be > 0");
-  const { keys, cfg, crank } = await poolKeys(ctx, a.cfgAddress);
+  const { keys, cfg, m, crank } = await poolKeys(ctx, a.cfgAddress);
   const [info, rec] = await Promise.all([ctx.conn.getAccountInfo(a.account, "confirmed"), ctx.conn.getAccountInfo(RC.deriveTakerRec(keys.program, a.cfgAddress, a.account)[0], "confirmed")]);
   if (!info) throw new Error("trading account not found");
   const taker = parsePortfolio(Buffer.from(info.data));
@@ -220,7 +222,7 @@ export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; acc
   if (!a.reduceOnly && !keys.feedProof) throw new Error(NO_PROOF_LINE);
   return {
     label: `${a.reduceOnly ? "reduce: " : ""}${a.buys ? "buy" : "sell"} on a risk-controlled market`, signers: [],
-    instructions: RX.orderIxs({ ...keys, rec, marketId: cfg.marketId, taker, takerPortfolio: a.account, takerOwner: a.owner, buys: a.buys, qty: a.qty, limitPx: a.limitPx, reduceOnly: a.reduceOnly,
+    instructions: RX.orderIxs({ ...keys, riskCfg: cfg, m, rec, taker, takerPortfolio: a.account, takerOwner: a.owner, buys: a.buys, qty: a.qty, limitPx: a.limitPx, reduceOnly: a.reduceOnly,
       // the price update first: a mark that lags its token by more than the spread takes no new position, and this brings it there in the same transaction
       ...(crank && !a.reduceOnly ? { first: [crank] } : {}) }),
   };
@@ -229,10 +231,10 @@ export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; acc
 /** the program would not take a NEW position at this price: RiskController's own check (1034), or the price update in front of the order (the relay's codes) */
 const PRICE_REFUSALS = new Set([1034, 961, 965, 300, 301]);
 /** which of the reasons it was, in the SDK's words */
-async function whyNoOpen(ctx: AddonsContext, cfg: PublicKey, market: PublicKey): Promise<string> {
+async function whyNoOpen(ctx: AddonsContext, cfgAddress: PublicKey): Promise<string> {
   try {
-    const proof = await feedProofOf(ctx, market);
-    if (typeof proof === "object") return (await RX.openGate(ctx.conn, { cfg, market, feedProof: proof })).text || RC.REFUSAL_TEXT.far; // it has caught up by now
+    const { keys } = await poolKeys(ctx, cfgAddress);
+    if (keys.feedProof) return (await RX.openGate(ctx.conn, { ...keys, feedProof: keys.feedProof })).text || RC.REFUSAL_TEXT.far; // it has caught up by now
   } catch { /* the plain line below */ }
   return RC.REFUSAL_TEXT.far;
 }
@@ -391,7 +393,7 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
     const { signature } = await retryReduceOnStale(reducing, send, refresh);
     return { signature };
   } catch (e) {
-    if (e instanceof EngineRefusal && e.code !== null && PRICE_REFUSALS.has(e.code)) throw new EngineRefusal(e.code, await whyNoOpen(d.ctx, a.cfgAddress, input.cfg.market), e.flow, e);
+    if (e instanceof EngineRefusal && e.code !== null && PRICE_REFUSALS.has(e.code)) throw new EngineRefusal(e.code, await whyNoOpen(d.ctx, a.cfgAddress), e.flow, e);
     const plain = e instanceof EngineRefusal ? plainRcRefusal(e.code) : null;
     if (e instanceof EngineRefusal && plain) throw new EngineRefusal(e.code, plain, e.flow, e);
     throw e;

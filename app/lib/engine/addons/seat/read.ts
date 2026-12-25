@@ -9,7 +9,7 @@ const RC = companions.riskController;
 type RiskCfg = companions.riskController.RiskCfg;
 export interface SeatView {
   address: PublicKey; seat: Seat; account: EngineAccount;
-  /** ms, when this read was started: of two reads with one order number the later one counts (live.ts) */ at?: number;
+  /** ms, when this read was started; `slot`: what the chain's answer is of. Of two reads with one order number the later one counts (live.ts) */ at?: number; slot?: bigint;
   /** what `account` was worked out from */ core?: { portfolio: Portfolio; /** the market's address and state */ key: PublicKey; market: Market; slot: bigint };
   /** worked out from a fill (after-fill.ts); the chain's own state has not been read yet */ ahead?: true;
 }
@@ -19,16 +19,19 @@ export const ORDERS_VERSION = 8;
 export const bySeat = (c: Pick<RiskCfg, "version">): boolean => c.version === ORDERS_VERSION;
 
 /** the pool behind a risk config that was read and checked */
-export function poolOf(ctx: AddonsContext, address: PublicKey, cfg: RiskCfg): Pool {
+export function poolOf(ctx: AddonsContext, address: PublicKey, cfg: RiskCfg, /** the number the market has now */ marketId: bigint): Pool {
   const program = ctx.dep.risk!.program, percolator = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
-  RC.assertCfgBound(cfg, { percolator, dex, market: cfg.market });
+  RC.assertCfgBound(cfg, { percolator, dex, market: cfg.market, marketId });
   return { program, cfg: address, percolator, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rcPda: RC.deriveRcPda(program, address)[0] };
 }
 export async function readPool(ctx: AddonsContext, address: PublicKey): Promise<{ pool: Pool; cfg: RiskCfg }> {
   const i = await ctx.conn.getAccountInfo(address, "confirmed");
   if (!i || !i.owner.equals(ctx.dep.risk!.program)) throw new Error("This market has no pool yet.");
   const cfg = RC.parseRiskCfg(Buffer.from(i.data));
-  return { cfg, pool: poolOf(ctx, address, cfg) };
+  // a closed market can be opened again at its address: the pool of the old one stays on the chain and is not used
+  const m = await ctx.conn.getAccountInfo(cfg.market, "confirmed");
+  if (!m || !m.owner.equals(ctx.lean.deployment.programs.percolator)) throw new Error("This market is closed.");
+  return { cfg, pool: poolOf(ctx, address, cfg, parseMarket(Buffer.from(m.data)).marketId) };
 }
 
 /** an account somebody only prepared at a seat's address is no seat */
@@ -41,9 +44,10 @@ export async function readSeat(ctx: AddonsContext, p: Pool, wallet: PublicKey): 
 }
 /** a seat keeps its portfolio for life, so from the second time on one request reads everything, all of one slot */
 const portfolios = new Map<string, PublicKey>();
-export async function readSeatView(ctx: AddonsContext, p: Pool, wallet: PublicKey): Promise<SeatView | null> {
+/** `from`: an answer from before this slot is an error (the app's RPC proxy repeats an answer for a second) */
+export async function readSeatView(ctx: AddonsContext, p: Pool, wallet: PublicKey, from?: bigint): Promise<SeatView | null> {
   const at = Date.now(), [address] = deriveSeat(p.program, p.cfg, wallet), id = address.toBase58(), core = ctx.lean.deployment.programs.percolator;
-  const ask = (pf: PublicKey | undefined) => ctx.conn.getMultipleAccountsInfoAndContext([address, p.market, ...(pf ? [pf] : [])], "confirmed");
+  const ask = (pf: PublicKey | undefined) => ctx.conn.getMultipleAccountsInfoAndContext([address, p.market, ...(pf ? [pf] : [])], from ? { commitment: "confirmed", minContextSlot: Number(from) } : "confirmed");
   let known = portfolios.get(id), r = await ask(known);
   let seat = seatIn(p, wallet, address, r.value[0]);
   if (!seat) return null;
@@ -53,7 +57,7 @@ export async function readSeatView(ctx: AddonsContext, p: Pool, wallet: PublicKe
   const portfolio = parsePortfolio(Buffer.from(pi.data)), market = parseMarket(Buffer.from(mi.data)), slot = BigInt(r.context.slot);
   if (!portfolio.owner.equals(address)) throw new Error(UNREAD);
   portfolios.set(id, known);
-  return { address, seat, at, core: { portfolio, key: p.market, market, slot }, account: ctx.lean.accountOf(known, portfolio, new Map([[p.market.toBase58(), market]]), slot) };
+  return { address, seat, at, slot, core: { portfolio, key: p.market, market, slot }, account: ctx.lean.accountOf(known, portfolio, new Map([[p.market.toBase58(), market]]), slot) };
 }
 const UNREAD = "Your account in this market could not be read. Try again in a moment.";
 /** the wallet's seats in all of these pools, by risk config */

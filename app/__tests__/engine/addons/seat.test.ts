@@ -125,6 +125,15 @@ describe("one order from press to end", () => {
   it("filled: the servers say it and the chain has used the number", async () => {
     const w = open(); let seq = 7n; const p = run(w, chain(() => seq, () => 101)); seq = 8n; await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }]); await expect(p).resolves.toMatchObject({ kind: "filled" });
   });
+  it("the app's RPC proxy repeats an answer when the same thing is asked again: every look at the seat names a newer slot, so the fill is seen as soon as the chain has it", async () => {
+    let slot = 100; const kept = new Map<string, unknown>(), asked: number[] = [];
+    const conn = { getSlot: async () => 100, getAccountInfoAndContext: async (_: unknown, c: { minContextSlot?: number }) => {
+      asked.push(c.minContextSlot ?? -1); slot++; if ((c.minContextSlot ?? 0) > slot) throw new Error("Minimum context slot has not been reached");
+      const id = JSON.stringify(c); if (!kept.has(id)) kept.set(id, { context: { slot }, value: { owner: program, data: seatData(slot >= 103 ? 8n : 7n) } }); return kept.get(id);
+    } };
+    const w = open(), p = run(w, conn); await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }]);
+    await expect(p).resolves.toMatchObject({ kind: "filled" }); expect(asked[0]).toBe(101); expect(asked.length).toBeLessThanOrEqual(4); expect(new Set(asked).size).toBe(asked.length);
+  });
   it("a server that only claims a fill is not believed", async () => {
     const w = open(), p = run(w, chain(() => 7n, () => 126)); await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
   });
