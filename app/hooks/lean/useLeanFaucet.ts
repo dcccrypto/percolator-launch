@@ -17,12 +17,20 @@ export function useLeanFaucet(wallet: string | null, mint: string | null, fetche
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  // until the button is there: no answer is asked for again (later each time), and a wallet that connects asks once more. A "no" is an answer and is not asked on a timer
+  const on = useRef(false);
   useEffect(() => {
-    let live = true;
-    if (!devnetBuild()) { setEnabled(false); return; }
-    fetcher("/api/lean/faucet").then((r) => r.json()).then((j: { enabled?: boolean }) => { if (live) setEnabled(j.enabled === true); }).catch(() => { if (live) setEnabled(false); });
-    return () => { live = false; };
-  }, [fetcher]);
+    let live = true, again: ReturnType<typeof setTimeout> | undefined;
+    if (!devnetBuild()) { on.current = false; setEnabled(false); return; }
+    if (on.current) return;
+    const ask = (wait: number) => {
+      fetcher("/api/lean/faucet").then((r) => { if (r.ok === false) throw new Error("no answer"); return r.json(); })
+        .then((j: { enabled?: boolean }) => { if (live) { on.current = j.enabled === true; setEnabled(on.current); } })
+        .catch(() => { if (live) again = setTimeout(() => ask(Math.min(wait * 2, 30_000)), wait); });
+    };
+    ask(2_000);
+    return () => { live = false; clearTimeout(again); };
+  }, [fetcher, wallet]);
   // what was given to one wallet is not said to the next
   const who = useRef(wallet), asking = useRef(new Set<string>()); who.current = wallet;
   useEffect(() => { setMsg(null); setBusy(!!wallet && asking.current.has(wallet)); }, [wallet]);
