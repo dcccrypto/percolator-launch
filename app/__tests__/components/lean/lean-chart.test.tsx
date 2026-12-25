@@ -109,6 +109,15 @@ describe("LeanChart", () => {
     expect(set).toHaveBeenLastCalledWith(null);
     vi.useRealTimers();
   });
+  it("a switch to the light theme makes the chart anew, with its level lines", async () => {
+    render(<LeanChart it={market()} />);
+    await waitFor(() => expect(shapes.length).toBe(1), wait);
+    shapes.length = 0; alive.clear();
+    document.documentElement.setAttribute("data-theme", "light");
+    await waitFor(() => expect(built.map((o) => o.theme)).toEqual(["dark", "light"]), wait);
+    await waitFor(() => expect(shapes.map((s) => s.text)).toEqual(["Mark (Percolator)"]), wait);
+    document.documentElement.removeAttribute("data-theme");
+  });
   it("without the library the plain chart is shown", async () => {
     version = "";
     render(<LeanChart it={market()} />);
