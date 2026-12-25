@@ -136,8 +136,11 @@ export const jupSearch = (query: string, f: Fetch = fetch): Promise<JupToken[]> 
   if (rows.length <= 20) for (const t of rows) void cached(`jup:${t.id}`, async () => [t], CACHE_MS, STALE_MS); // the pictures of what was found are asked for next, each by its mint
   return rows;
 }, CACHE_MS, STALE_MS);
-async function jupAsk(query: string, f: Fetch): Promise<JupToken[]> {
-  const raw = await getJson(`${jup().base}/tokens/v2/search?query=${encodeURIComponent(query)}`, f, jup().init);
+/** the tokens traded most today (Jupiter), the same rows as a search */
+export const jupTrending = (f: Fetch = fetch): Promise<JupToken[]> => cached("jup:trending", () => jupRows("toptrending/24h?limit=50", f), CACHE_MS, STALE_MS);
+const jupAsk = (query: string, f: Fetch): Promise<JupToken[]> => jupRows(`search?query=${encodeURIComponent(query)}`, f);
+async function jupRows(path: string, f: Fetch): Promise<JupToken[]> {
+  const raw = await getJson(`${jup().base}/tokens/v2/${path}`, f, jup().init);
   if (!Array.isArray(raw)) throw new UpstreamError("jupiter: unexpected answer");
   return raw.map(obj).filter((t) => isKey(t.id)).map((t) => {
     const born = Date.parse(String(obj(t.firstPool).createdAt ?? ""));

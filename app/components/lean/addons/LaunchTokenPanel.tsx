@@ -4,36 +4,50 @@
  * Launch a market on a token: pick it, look at what is offered, press once. Everything the program fixes for such a market (margins, fee, price limits) is stated, not asked; the
  * creator chooses the spread, the liquidity and the loss buffer. One list shows the steps, what each costs before the press, and where the launch is after it.
  */
-import { FC, useEffect, useState, type ReactNode } from "react";
+import { FC, useEffect, useRef, useState, type ReactNode } from "react";
+import useSWR from "swr";
 import Link from "next/link";
+import { LaunchDone, type Launched } from "./LaunchDone";
+import { LEVERAGE_CHOICES } from "@/lib/engine/addons/token-launch/explain";
+import { CreateStart, type LatestLaunch } from "./CreateStart";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
-import { Button, ButtonLink } from "@/components/ui/Button";
+import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { PublicKey } from "@solana/web3.js";
-import { defaultDials } from "@/lib/engine/addons/views/enable";
-import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
-import { poolRoom } from "@/lib/engine/addons/views/limits";
-import { CAP_SHARE_BPS, choiceProblems, DEFAULT_BUFFER, DEFAULT_LIQUIDITY, SPREAD, TOKEN_TERMS, TOKEN_LAUNCH_SOL, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { choiceProblems, DEFAULT_BUFFER, DEFAULT_LIQUIDITY, SPREAD, TOKEN_LAUNCH_SOL, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { readSplit } from "@/lib/engine/addons/launcher/earnings";
+import { box, cap, LaunchSettings } from "./LaunchSettings";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { flagWords, needsMintCheck, PUSHERS, QUORUM, type TokenResult } from "@/lib/feeds/client";
 import { MintChip, TokenFactsLine, TokenIcon, TokenPicker } from "./TokenPicker";
 
-const box = "rounded-[4px] border border-[var(--border)] bg-[var(--panel-bg)] p-4 sm:p-5";
-const input = "mt-1 min-h-11 w-full rounded-[2px] border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-right text-[14px] tabular-nums text-[var(--text)] focus:border-[var(--accent)]/50 focus:outline-none";
-const cap = "text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--text-secondary)]";
-const dollars = (n: number) => `$${Math.floor(n).toLocaleString("en-US")}`;
 const usdc = (a: bigint) => Number(formatUnits(a, 6, 2)).toLocaleString("en-US");
 const sol = (lamports: number) => `${(lamports / 1e9).toFixed(3)} SOL`;
 const amount = (a: bigint) => formatUnits(a, 6, 6);
 
-const Fact: FC<{ k: string; testid?: string; tip?: string; children: ReactNode }> = ({ k, testid, tip, children }) => (
-  <div data-testid={testid} title={tip} className="min-w-0"><dt className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">{k}</dt><dd className="mt-0.5 truncate text-[14px] tabular-nums text-[var(--text)]">{children}</dd></div>
-);
-
 type StepKey = Exclude<TokenStage, "check" | "ready">;
 const ORDER: StepKey[] = ["feed", "market", "price", "open"];
+/** seconds since a launch started running: a wait with a clock on it is not taken for a stuck page */
+function useElapsed(on: boolean): number {
+  const [s, setS] = useState(0);
+  useEffect(() => {
+    if (!on) { setS(0); return; }
+    const from = Date.now(), t = setInterval(() => setS(Math.floor((Date.now() - from) / 1000)), 1_000);
+    return () => clearInterval(t);
+  }, [on]);
+  return s;
+}
+
+/** every wallet prompt of a launch, in order, and why it is there */
+const Approvals: FC<{ newFeed: boolean; together: boolean; rent: string; symbol: string }> = ({ newFeed, together, rent, symbol }) => (
+  <ol data-testid="launch-why" className="list-decimal space-y-1 pl-4 text-[12px] text-[var(--text-secondary)]">
+    {newFeed ? <li><span className="text-[var(--text)]">Pay for {symbol}&apos;s price feed</span> ({rent}, once per token). The price servers start only when it is paid, and the rest needs their price.</li> : null}
+    {together ? <li><span className="text-[var(--text)]">Open the market</span>: one approval signs three transactions (create it; set its price and loss buffer; add your liquidity).</li>
+      : <><li>Create the market.</li><li>Set its price and put in the loss buffer.</li><li>Add your liquidity and open. Your wallet signs one at a time, so it asks for each.</li></>}
+  </ol>
+);
+
 interface Step { key: StepKey; text: string; cost: ReactNode; note?: string }
 /** the four steps with their costs; during a launch also where it is */
 const Steps: FC<{ steps: Step[]; at: TokenStage | null; note: string | null }> = ({ steps, at, note }) => {
@@ -65,31 +79,65 @@ export interface LaunchTokenPanelProps {
   /** markets that trade on this token already, busiest first */ marketsOn?: (mint: string) => { address: string; name: string }[];
   /** markets of this wallet that have their price and were never opened (also from another device) */ unopened?: { record: string; market: string; mint: string; symbol: string }[];
   onOpened?: () => void;
+  /** the newest markets, newest first, for the start page */ latest?: LatestLaunch[];
 }
 
-/** what every new market on a token starts with (the launch sends the same dials) */
-const DIALS = defaultDials(TOKEN_TERMS, PublicKey.default);
-
-export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, faucet, mint, marketsOn, unopened = [], onOpened }) => {
+export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, faucet, mint, marketsOn, unopened = [], onOpened, latest = [] }) => {
   const wallet = useWalletCompat();
   const [token, setToken] = useState<TokenResult | null>(null);
+  // the address bar says which token is on the page, so that the browser's Back button leaves the token and not the site
+  const [left, setLeft] = useState<string | null>(null), pushed = useRef(false), running = useRef(false);
+  const pick = (t: TokenResult) => {
+    setToken(t); setLeft(null);
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mint") !== t.mint) { window.history.pushState(null, "", `?mint=${t.mint}`); pushed.current = true; }
+  };
   const T = useTokenLaunch(ctx, token, onOpened), terms = T.offer?.terms ?? null;
+  running.current = T.busy;
+  const reset = T.reset;
+  useEffect(() => {
+    const back = () => {
+      if (new URLSearchParams(window.location.search).get("mint")) { setLeft(null); return; } // Forward to a token again
+      pushed.current = false; // that history entry is used up, whatever is on screen
+      if (running.current) return; // a launch in flight stays on screen
+      setLeft(token?.mint ?? null); setToken(null); setSent(null); reset();
+    };
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, [token?.mint, reset]);
+  /** back to the start page: one step back when that is where the visitor came from, else the address is just cleared */
+  const leave = () => {
+    setLeft(token?.mint ?? mint ?? null); setToken(null); setSent(null); T.reset();
+    if (typeof window === "undefined") return;
+    if (pushed.current) { pushed.current = false; window.history.back(); } else window.history.replaceState(null, "", window.location.pathname);
+  };
   const [lp, setLp] = useState(amount(DEFAULT_LIQUIDITY)), [buf, setBuf] = useState(amount(DEFAULT_BUFFER)), [spread, setSpread] = useState<number | null>(null), [ticked, setTicked] = useState(false);
-  useEffect(() => { setSpread(null); setTicked(false); }, [token?.mint]);
+  const [maxLev, setMaxLev] = useState<bigint | undefined>(undefined);
+  const split = useSWR(ctx.dep?.launcher ? ["fee-split", String(ctx.dep.launcher.cfg)] : null, () => readSplit(ctx), { revalidateOnFocus: false }).data ?? null;
+  useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); }, [token?.mint]);
   const spreadBps = spread ?? terms?.spreadBps ?? Number(SPREAD.min);
-  const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n };
+  const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }) };
   const problems = choiceProblems(choices, wallet.publicKey ? usdcBalance : undefined), short = wallet.publicKey && usdcBalance !== undefined && usdcBalance !== null && usdcBalance < choices.lpAmount + choices.bufAmount;
   const flags = terms?.flags ?? token?.check.flags ?? [], mustTick = needsMintCheck(flags);
+  const [sent, setSent] = useState<Launched | null>(null);
+  /** a press: what goes out is kept for the page that follows it */
+  const press = (c: TokenChoices, of: { mint: string; symbol: string; resume?: string }, exact = true) => {
+    const picked = token?.mint === of.mint ? token : null;
+    setSent({ mint: of.mint, symbol: of.symbol, token: picked, choices: c, exact, oiCapUsd: picked ? terms?.oiCapUsd ?? null : null });
+    void T.launch(c, of);
+  };
   const symbol = token?.symbol || "this token", there = token && marketsOn ? marketsOn(token.mint) : [];
   // the ones this browser started, then those the chain shows; the same market once
   const half = [...T.unfinished, ...unopened.filter((u) => !T.unfinished.some((x) => x.record === u.record) && u.market !== T.opened).map((u) => ({ ...u, unsure: false, chose: null, buffered: true }))];
-  // what "Finish launch" sends: the creator's own numbers; where this browser does not have them, the widest spread, which protects the liquidity most
-  const toFinish = (u: { chose?: TokenChoices | null }): TokenChoices => u.chose ?? { ...choices, spreadBps: SPREAD.max };
+  // what "Finish launch" sends: the creator's own numbers; where this browser does not have them, the widest spread and the lowest leverage cap, which protect the liquidity most
+  const toFinish = (u: { chose?: TokenChoices | null }): TokenChoices => u.chose ?? { ...choices, spreadBps: SPREAD.max, maxLevX100: choices.maxLevX100 ?? LEVERAGE_CHOICES[0]! };
+  const leverageWords = (x?: bigint) => x === undefined ? "leverage automatic" : `leverage never above ${Number(x) / 100}×`;
+  const openAlready = !!token && half.some((u) => u.mint === token.mint);
   const newFeed = terms?.status === "unfunded", together = !!wallet.signAllTransactions, approvals = (newFeed ? 1 : 0) + (together ? 1 : 3);
   const canLaunch = !!wallet.publicKey && !!token && T.offer?.phase === "ready" && problems.length === 0 && (!mustTick || ticked) && !T.busy;
 
+  const elapsed = useElapsed(T.busy);
   const note = !T.busy ? null
-    : T.stage === "feed" ? (T.feed ? `${Math.min(T.feed.reported, PUSHERS)} of ${PUSHERS} price servers have reported; ${QUORUM} must agree. About half a minute.` : T.status ?? "Asking for the price feed…")
+    : T.stage === "feed" ? (T.feed ? `${Math.min(T.feed.reported, PUSHERS)} of ${PUSHERS} price servers have reported; ${QUORUM} must agree. Each reads the token's pools twice, at least 10 seconds apart, so this takes up to a minute.` : T.status ?? "Asking for the price feed…")
     : T.status ?? "Approve in your wallet.";
   const steps: Step[] = [
     { key: "feed", text: `Price feed for ${symbol}`, cost: !terms ? "–" : newFeed ? sol(terms.lamports) : "running already", note: "Three servers read the token's own pools. Paid once per token." },
@@ -98,35 +146,25 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     { key: "open", text: "Add your liquidity and open", cost: `${usdc(choices.lpAmount)} USDC` },
   ];
 
-  if (T.opened) return (
-    <div data-testid="launch-done" data-market={T.opened} className={`${box} flex flex-col items-start gap-3`}>
-      <h2 className="text-[20px] font-medium text-[var(--text)]" style={{ fontFamily: "var(--font-display)" }}>Your market is open</h2>
-      <p className="text-[13px] text-[var(--text-secondary)]">Anyone can trade it now. You earn from the spread and the fees, and your liquidity takes the other side of every trade.</p>
-      <div className="flex flex-wrap gap-2">
-        <ButtonLink href={`/trade/${T.opened}`} variant="primary"><span data-testid="launch-trade">Trade it</span></ButtonLink>
-        <ButtonLink href="/my-markets" variant="secondary">My markets</ButtonLink>
-        <Button variant="secondary" data-testid="launch-again" onClick={() => { T.reset(); setToken(null); }}>Launch another</Button>
-      </div>
-    </div>
-  );
+  if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={split} onAgain={leave} />;
 
   return (
     <div data-testid="launch-panel" className="flex flex-col gap-4">
       {!T.busy && half.slice(0, 3).map((u) => (
         <section key={u.record} data-testid={`launch-unfinished-${u.record}`} className="flex flex-wrap items-center justify-between gap-3 border border-[var(--warning)]/40 bg-[var(--warning)]/[0.05] px-4 py-3">
-          <p className="text-[13px] text-[var(--text)]">Your {u.symbol} market is not open yet. <span className="text-[var(--text-secondary)]">{u.unsure ? "It is not known yet whether it reached the network." : `Finishing puts in ${usdc(toFinish(u).lpAmount)} USDC of liquidity${u.buffered ? "" : ` and ${usdc(toFinish(u).bufAmount)} USDC as the loss buffer`}, with a spread of ${Number(toFinish(u).spreadBps) / 100}%.`}</span></p>
-          <Button size="sm" variant="primary" data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => void T.launch(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record })}>Finish launch</Button>
+          <p className="text-[13px] text-[var(--text)]">Your {u.symbol} market is not open yet. <span className="text-[var(--text-secondary)]">{u.unsure ? "It is not known yet whether it reached the network." : `Finishing puts in ${usdc(toFinish(u).lpAmount)} USDC of liquidity${u.buffered ? "" : ` and ${usdc(toFinish(u).bufAmount)} USDC as the loss buffer`}, with a spread of ${Number(toFinish(u).spreadBps) / 100}% and ${leverageWords(toFinish(u).maxLevX100)}.${u.chose ? "" : " This browser does not have your choices, so these are the protective ones."}`}</span></p>
+          <Button size="sm" variant="primary" data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => press(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record }, !!u.chose)}>Finish launch</Button>
         </section>
       ))}
 
       <section className={box}>
         <h2 className={cap}>Token</h2>
-        {!token ? <div className="mt-3"><TokenPicker onPick={setToken} initial={mint ?? undefined} /></div> : (
+        {!token ? <div className="mt-3"><TokenPicker onPick={pick} initial={mint && mint !== left ? mint : undefined} /></div> : (
           <div data-testid="launch-token" className="mt-3">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <TokenIcon token={token} size={36} />
               <div className="min-w-0"><p className="truncate text-[16px] font-medium text-[var(--text)]">{token.symbol} <span className="text-[13px] font-normal text-[var(--text-secondary)]">{token.name}</span></p><MintChip mint={token.mint} /></div>
-              {!T.busy && <Button size="sm" variant="secondary" className="ml-auto" data-testid="launch-change" onClick={() => { setToken(null); T.reset(); }}>Change</Button>}
+              {!T.busy && <Button size="sm" variant="secondary" className="ml-auto" data-testid="launch-change" onClick={leave}>← Other token</Button>}
             </div>
             <TokenFactsLine token={token} className="mt-2" />
             {T.offer?.phase === "asking" && <p data-testid="launch-asking" role="status" className="mt-3 text-[12px] text-[var(--text-secondary)]">Checking the token's pools…</p>}
@@ -141,51 +179,29 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
         )}
       </section>
 
+      {!token && !T.busy && <CreateStart onPick={pick} hasMarket={(x) => !!marketsOn?.(x).length} latest={latest} split={split} />}
+
       {token && T.offer?.phase !== "refused" && (
         <div className="grid gap-4 lg:grid-cols-2">
-          <section className={box}>
-            <h2 className={cap}>Market</h2>
-            <dl data-testid="launch-terms" className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
-              <Fact k="Size limit" testid="launch-cap" tip="Most positions on each side: a fifth of the liquidity you put in, and never more than the token's own pools can carry.">{terms ? `${dollars(Math.min((terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000, Number(poolRoom(choices.lpAmount)) / 1e6))} a side` : "…"}</Fact>
-              <Fact k="Leverage" testid="launch-leverage" tip={`It rises to ${Number(DIALS.lev[2]) / 100}× as the market's liquidity grows`}>{Number(DIALS.lLaunch) / 100}× at first</Fact>
-              <Fact k="Trading fee" tip="Fixed at launch">{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Fact>
-            </dl>
-            <div className="mt-4 grid gap-3 text-[12px] text-[var(--text-secondary)] sm:grid-cols-3">
-              <label>Spread (%)
-                <select data-testid="launch-spread" className={input} value={spreadBps} disabled={T.busy} onChange={(e) => setSpread(Number(e.target.value))}>
-                  {[100, 150, 200, 250, 300].map((b) => <option key={b} value={b}>{(b / 100).toFixed(1)}</option>)}
-                </select>
-              </label>
-              <label>Liquidity (USDC)<input data-testid="launch-lp" className={input} inputMode="decimal" autoComplete="off" value={lp} disabled={T.busy} onChange={(e) => setLp(e.target.value)} /></label>
-              <label>Loss buffer (USDC)<input data-testid="launch-buffer" className={input} inputMode="decimal" autoComplete="off" value={buf} disabled={T.busy} onChange={(e) => setBuf(e.target.value)} /></label>
-            </div>
-            <details data-testid="launch-know" className="mt-4 text-[12px] text-[var(--text-secondary)]">
-              <summary className="cursor-pointer select-none text-[var(--text)]">What you put in, and what can happen to it</summary>
-              <ul className="mt-2 list-disc space-y-1.5 pl-4">
-                <li>Liquidity is the other side of every trade. It earns the spread and fees, and loses when traders win. {beforeDepositLine}</li>
-                <li>Small tokens are risky for liquidity. In our tests someone who could move the token&apos;s price emptied a pool in under an hour. Put in only what you can lose.</li>
-                <li>To limit that, each side can hold positions worth a fifth of your liquidity, and less after a loss. When a fifth of it is lost in a short time, winning positions may be closed at the next price.</li>
-                <li>The loss buffer pays when a trader owes more than they have. If it runs out, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
-                <li>The spread protects your liquidity from people who watch the token's pools. That is why it cannot be under {Number(SPREAD.min) / 100}%.</li>
-                <li>The market's price moves at most 10% a minute. When the token moves faster, new positions wait until the price has caught up. After a very large move a big position may have to be closed in parts.</li>
-              </ul>
-            </details>
-          </section>
+          <LaunchSettings terms={terms} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy} />
 
           <section className={`${box} flex flex-col gap-3`}>
             <div className="flex items-baseline justify-between gap-3"><h2 className={cap}>Launch</h2><span data-testid="launch-approvals" className="text-[12px] text-[var(--text-secondary)]">{approvals} wallet approval{approvals === 1 ? "" : "s"}</span></div>
             <Steps steps={steps} at={T.busy ? T.stage : null} note={note} />
+            {T.busy ? <p data-testid="launch-elapsed" className="text-[12px] tabular-nums text-[var(--text-secondary)]">Working: {elapsed} s. {T.stage === "check" || T.stage === "feed" ? "If the page closes, press Launch again: a price feed that is paid for is not paid again." : "If the page closes, come back and press Finish launch. Do not start a second one."}</p>
+              : <Approvals newFeed={newFeed} together={together} rent={terms?.status === "unfunded" ? sol(terms.lamports) : ""} symbol={token.symbol} />}
             {!T.busy && T.offer?.phase === "ready" && problems.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-[12px] text-[var(--warning)]">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+            {!T.busy && openAlready && <p data-testid="launch-second" className="text-[12px] text-[var(--warning)]">You have a {token.symbol} market that is not open yet. Finish launch (above) continues it. Launching here makes a second market and pays again.</p>}
             {!T.busy && short ? faucet : null}
             {!wallet.publicKey ? <div className="[&_button]:w-full"><ConnectButton /></div>
-              : <Button data-testid="launch-submit" size="lg" fullWidth variant="primary" disabled={!canLaunch} loading={T.busy} onClick={() => token && void T.launch(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol} market</Button>}
+              : <Button data-testid="launch-submit" size="lg" fullWidth variant="primary" disabled={!canLaunch} loading={T.busy} onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol} market</Button>}
             {T.error && <p data-testid="launch-error" data-paused={T.paused} role="alert" className={`break-words text-[13px] ${T.paused ? "text-[var(--warning)]" : "text-[var(--short)]"}`}>{T.error}</p>}
             <p data-testid="launch-testnet" className="text-[12px] text-[var(--text-dim)]">This is Solana devnet. The prices are real, the money is test money.</p>
           </section>
         </div>
       )}
       {!token && T.error && <p data-testid="launch-error" role="alert" className="text-[13px] text-[var(--warning)]">{T.error}</p>}
-      {!token && T.busy && <section className={box}><Steps steps={steps.map((s) => ({ ...s, text: s.key === "feed" ? "Price feed" : s.text }))} at={T.stage} note={note} /></section>}
+      {!token && T.busy && <section className={box}><Steps steps={steps.map((s) => ({ ...s, text: s.key === "feed" ? "Price feed" : s.text }))} at={T.stage} note={note} /><p data-testid="launch-elapsed" className="mt-2 text-[12px] tabular-nums text-[var(--text-secondary)]">Working: {elapsed} s.</p></section>}
     </div>
   );
 };

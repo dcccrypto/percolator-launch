@@ -49,6 +49,8 @@ export interface MarketItem {
   baseListed?: boolean;
   /** listed in the deployment's own manifest (BTC, SOL, ETH): shown first and marked, so a market anybody launched on the same asset is not taken for it */
   official?: boolean;
+  /** the slot its launch record was made in (null = not a launcher market) */
+  launchSlot?: bigint | null;
   /** the Core market's margins and fee (the setup's dials scale with them) */
   margins?: MarketMargins;
   /** the Core market account as the health function reads it (margins, K, open interest, pool); absent when the read failed */
@@ -244,7 +246,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       address, label: (sym ? asset : name) ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted,
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: rcParsed.get(k)?.cfg.lpAuth ?? null,
-      position: pos, walletUnknown: seat === undefined ? walletUnknown || posUnread : seatsUnknown, ...(seat === undefined ? {} : { bySeat: true as const, ...(seatsUnknown ? {} : { seat }) }), nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
+      position: pos, walletUnknown: seat === undefined ? walletUnknown || posUnread : seatsUnknown, ...(seat === undefined ? {} : { bySeat: true as const, ...(seatsUnknown ? {} : { seat }) }), nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, launchSlot: records.get(k)?.rec.launchSlot ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
       ...(unlisted ? { unlisted, held: held.has(k), positionUnknown: !!acct?.address && !!rcAddr && !lim } : {}),
       ...(priced ? { tokenPrice: priced, ...(priced.check ? { priceCheck: priced.check } : {}) } : {}),
       asset, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,

@@ -29,13 +29,14 @@ export const capUsdOf = (maxOi: bigint, price: bigint): bigint => (maxOi * price
 export const SPREAD = { min: BigInt(MIN_SPREAD_BPS), max: BigInt(MAX_SPREAD_BPS) } as const;
 export const DEFAULT_LIQUIDITY = 1_000n * U, DEFAULT_BUFFER = 200n * U, MIN_BUFFER = 50n * U;
 
-export interface TokenChoices { spreadBps: bigint; lpAmount: bigint; bufAmount: bigint }
+export interface TokenChoices { spreadBps: bigint; lpAmount: bigint; bufAmount: bigint; /** the highest leverage the creator allows, x100; not set = automatic */ maxLevX100?: bigint }
 const usd = (a: bigint) => (Number(a) / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 });
 /** what is wrong with the creator's choices, in the words the page shows; empty = fine */
 export function choiceProblems(c: TokenChoices, usdc?: bigint | null, /** the loss buffer is in already */ buffered = false): string[] {
   const out: string[] = [];
   if (c.spreadBps < SPREAD.min) out.push(`The spread must be at least ${Number(SPREAD.min) / 100}%. With less, whoever watches the token's pools takes your liquidity.`);
   if (c.spreadBps > SPREAD.max) out.push(`The spread can be at most ${Number(SPREAD.max) / 100}%.`);
+  if (c.maxLevX100 !== undefined && (c.maxLevX100 < 200n || c.maxLevX100 > 1_000_000n / TOKEN_TERMS.imBps)) out.push(`The highest leverage must be between 2× and ${Number(1_000_000n / TOKEN_TERMS.imBps) / 100}×.`);
   if (c.lpAmount < MIN_LIQUIDITY) out.push("Choose how much liquidity to put in.");
   const buf = buffered ? 0n : c.bufAmount;
   if (!buffered && buf < MIN_BUFFER) out.push(`Put at least ${usd(MIN_BUFFER)} USDC in the loss buffer: with an empty one the market ends the first time a trader cannot pay.`);

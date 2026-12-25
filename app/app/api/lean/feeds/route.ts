@@ -6,13 +6,13 @@
  * POST /api/lean/feeds { mint, quote? } -> created | ready | woken (200), unfunded (402: send `lamports` to `feed`, then ask again), refused (422), limited (429), unavailable (503).
  *      `quote: true` sends nothing and answers ready | asleep | unfunded with 200. No wallet signature: the server signs, and it takes nothing from the caller but the mint.
  */
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { getServerConnection, sendAndConfirmServerTx } from "@/lib/server-rpc";
 import { getClientIp } from "@/lib/get-client-ip";
 import { clusterAllowsFaucet, isDevnet, sameOrigin } from "@/app/api/lean/faucet/core";
 import { isMint } from "@/lib/feeds/collect";
 import { feedListJson } from "@/lib/feeds/list-json";
-import { NOT_HERE, readAdmin, readIds, registerFeed } from "@/lib/feeds/registrar";
+import { NOT_HERE, readAdmin, readIds, registerFeed, WARM_ENV, warmFeed, type Deps } from "@/lib/feeds/registrar";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -46,7 +46,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
     const conn = getServerConnection();
     if (!(await isDevnet(conn))) return fail(503, { error: NOT_HERE });
-    const r = await registerFeed({ conn, admin, ids, send: (c, tx, s) => sendAndConfirmServerTx(c, tx, s, { skipPreflight: false }) }, mint, getClientIp(req), quote);
+    const ip = getClientIp(req), deps: Deps = { conn, admin, ids, send: (c, tx, s) => sendAndConfirmServerTx(c, tx, s, { skipPreflight: false }) };
+    // after the answer, so the quote is no slower
+    if (process.env[WARM_ENV] === "1") deps.warm = (event) => after(() => warmFeed(deps, event, ip));
+    const r = await registerFeed(deps, mint, ip, quote);
     if (r.status === "refused") return fail(422, r);
     if (r.status === "unfunded" && !quote) return fail(402, { ...r });
     if (r.status === "limited") return fail(429, { error: r.error, retryAfterSec: r.retryAfterSec });

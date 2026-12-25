@@ -97,3 +97,17 @@ export function wakeFeedTx(program: PublicKey, set: PublicKey, admin: PublicKey,
   tx.feePayer = admin;
   return tx;
 }
+
+/**
+ * "Somebody is looking at this token": the pools a feed would be made of, before there is one, so the pushers can read them early and have a price the moment it exists.
+ * Carried like a wake (the admin signs, the log is named). Nothing is made or posted on it: that still takes the feed account and its policy hash. Not a feed event, so
+ * whatever reads the log and does not know it skips it.
+ */
+export function warmFeedTx(program: PublicKey, set: PublicKey, admin: PublicKey, event: FeedEvent): Transaction {
+  const carrier = SystemProgram.transfer({ fromPubkey: admin, toPubkey: admin, lamports: 0 });
+  carrier.keys.push({ pubkey: deriveFeedLog(program, set), isSigner: false, isWritable: false });
+  memoText(event); // the same checks a feed's memo gets
+  const tx = new Transaction().add(carrier, memoIx(JSON.stringify({ ...event, op: "warm" })));
+  tx.feePayer = admin;
+  return tx;
+}
