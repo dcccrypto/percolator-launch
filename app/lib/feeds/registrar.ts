@@ -112,7 +112,8 @@ export async function warmFeed(d: Deps, event: FeedEvent, ip: string): Promise<b
   if (warmed.length >= WARM_PER_HOUR || warmed.filter((w) => w.ip === ip).length >= WARM_PER_IP || warmed.some((w) => w.mint === event.m && now - w.at < WARM_EVERY_MS)) return false;
   warmed.push({ at: now, ip, mint: event.m }); // in the same synchronous step as the check
   try {
-    if ((await d.conn.getBalance(d.admin.publicKey, "confirmed")) < cfg.minAdminLamports) return false;
+    // notes are the first thing to stop when the key runs low: wakes keep the floor to themselves
+    if ((await d.conn.getBalance(d.admin.publicKey, "confirmed")) < 2 * cfg.minAdminLamports) return false;
     await d.send(d.conn, warmFeedTx(d.ids.program, d.ids.set, d.admin.publicKey, event), [d.admin]);
     return true;
   } catch (e) {

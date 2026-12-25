@@ -4,13 +4,14 @@
 import { FC, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { PublicKey } from "@solana/web3.js";
+import { parseMarket } from "@percolator/lean";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { poolRoom } from "@/lib/engine/addons/views/limits";
 import { readEnableChain } from "@/lib/engine/addons/views/enable";
 import type { FeeSplit } from "@/lib/engine/addons/launcher/earnings";
 import { CAP_SHARE_BPS, TOKEN_TERMS, type TokenChoices } from "@/lib/engine/addons/token-launch";
-import { launchDials, leverageFor, leverageSteps } from "@/lib/engine/addons/token-launch/explain";
+import { LEVERAGE_CHOICES, launchDials, leverageFor, leverageSteps } from "@/lib/engine/addons/token-launch/explain";
 import { formatUnits } from "@/lib/engine/units";
 import { shortMint, type TokenResult } from "@/lib/feeds/client";
 import { explorerAddr } from "@/components/lean/app/ui";
@@ -23,7 +24,7 @@ const lev = (x100: bigint) => `${Number(x100) / 100}×`;
 const small = "min-h-8 rounded-[2px] border border-[var(--border)] px-2 text-[12px]";
 
 /** what was sent: the token as picked (or only its name, for a launch finished later) and the creator's choices */
-export interface Launched { mint: string; symbol: string; token: TokenResult | null; choices: TokenChoices; /** most per side the token's own pools allow, dollars; null = not known */ oiCapUsd: number | null }
+export interface Launched { mint: string; symbol: string; token: TokenResult | null; choices: TokenChoices; /** false = a launch finished without the creator's own numbers at hand: only the chain says what the market got */ exact: boolean; /** most per side the token's own pools allow, dollars; null = not known */ oiCapUsd: number | null }
 
 const Cell: FC<{ k: string; testid: string; children: ReactNode; sub?: ReactNode }> = ({ k, testid, children, sub }) => (
   <div data-testid={testid} className="min-w-0 rounded-[2px] border border-[var(--border)] p-3">
@@ -41,11 +42,23 @@ const Copy: FC<{ text: string; label: string; testid: string; className?: string
 export interface LaunchDoneProps { ctx: AddonsContext; market: string; creator: PublicKey | null; launched: Launched; split: FeeSplit | null; onAgain: () => void }
 
 export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched: l, split, onAgain }) => {
-  // what is in the market now, from the chain; until it is read, what was just sent
-  const now = useSWR(creator ? ["launched-state", market, creator.toBase58()] : null, () => readEnableChain(ctx, new PublicKey(market), creator!), { revalidateOnFocus: false }).data;
-  const liquidity = now?.stage === "ready" ? now.lpEquity : l.choices.lpAmount;
-  const dials = launchDials(l.choices.maxLevX100), leverage = leverageFor(liquidity, dials), next = leverageSteps(dials).find((s) => s.from > liquidity);
-  const side = l.oiCapUsd === null ? Number(poolRoom(liquidity)) / 1e6 : Math.min((l.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000, Number(poolRoom(liquidity)) / 1e6);
+  // the market as the chain has it. Until it is read, what was just sent; nothing is made up for a launch whose numbers are not known here
+  const at = creator ? new PublicKey(market) : null;
+  const now = useSWR(creator ? ["launched-state", market, creator.toBase58()] : null, () => readEnableChain(ctx, at!, creator!), { revalidateOnFocus: false }).data;
+  const held = useSWR(creator ? ["launched-buffer", market] : null, () => ctx.conn.getAccountInfo(at!, "confirmed").then((i) => (i ? parseMarket(Buffer.from(i.data)).buffer : null)), { revalidateOnFocus: false }).data;
+  const cfg = now?.cfg ?? null, sent = l.exact ? l.choices : null;
+  const liquidity = now?.stage === "ready" ? now.lpEquity : sent?.lpAmount ?? null;
+  const buffer = held ?? sent?.bufAmount ?? null, spreadBps = cfg?.spreadBps ?? sent?.spreadBps ?? null;
+  const dials = cfg ?? (sent ? launchDials(sent.maxLevX100) : null);
+  // in force now: the stored ceiling starts low and rises a step at a time as the market is traded, up to what the liquidity allows
+  const target = dials && liquidity !== null ? leverageFor(liquidity, dials) : null;
+  const stored = cfg ? cfg.ceilX100 : dials?.lLaunch ?? null;
+  const leverage = target === null || stored === null ? null : stored < target ? stored : target;
+  const next = dials && liquidity !== null ? leverageSteps(dials).find((s) => s.from > liquidity) : undefined;
+  const capped = !!dials && dials.lev[2]! < LEVERAGE_CHOICES[LEVERAGE_CHOICES.length - 1]!;
+  const levSub = leverage === null || target === null ? undefined : leverage < target ? `rises to ${lev(target)} as people trade` : next ? `${lev(next.x100)} possible from ${dollars(Number(next.from / U))} of liquidity` : capped ? "capped by your choice" : "the most there is";
+  const room = liquidity === null ? null : Number(poolRoom(liquidity)) / 1e6;
+  const side = room === null || l.oiCapUsd === null ? room : Math.min((l.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000, room);
   const share = split ? `${Number(10_000n - split.protocolBps - split.bufferBps) / 100}%` : null;
   const link = `${typeof window === "undefined" ? "" : window.location.origin}/trade/${market}`;
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
@@ -71,12 +84,12 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
       <section className={box}>
         <h3 className={cap}>Your market now</h3>
         <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-          <Cell k="Your liquidity" testid="done-liquidity">{money(liquidity)}</Cell>
-          <Cell k="Loss buffer" testid="done-buffer" sub="your deposit">{money(l.choices.bufAmount)}</Cell>
-          <Cell k="Traders can hold" testid="done-size">{dollars(side)} a side</Cell>
-          <Cell k="Highest leverage" testid="done-leverage" sub={next ? `${lev(next.x100)} from ${dollars(Number(next.from / U))} of liquidity` : l.choices.maxLevX100 !== undefined ? "capped by your choice" : "the most there is"}>{lev(leverage)}</Cell>
-          <Cell k="Spread" testid="done-spread" sub="paid on opening, into your liquidity">{Number(l.choices.spreadBps) / 100}%</Cell>
-          <Cell k="Trading fee" testid="done-fee" sub={share ? `${share} of it is yours, claim on My markets` : "your share: claim on My markets"}>{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Cell>
+          <Cell k="Your liquidity" testid="done-liquidity">{liquidity === null ? "…" : money(liquidity)}</Cell>
+          <Cell k="Loss buffer" testid="done-buffer" sub={held === undefined || held === null ? "your deposit" : "in the market now"}>{buffer === null ? "…" : money(buffer)}</Cell>
+          <Cell k="Traders can hold" testid="done-size">{side === null ? "…" : `${dollars(side)} a side`}</Cell>
+          <Cell k="Leverage now" testid="done-leverage" sub={levSub}>{leverage === null ? "…" : lev(leverage)}</Cell>
+          <Cell k="Spread" testid="done-spread" sub="paid on opening, into your liquidity">{spreadBps === null ? "…" : `${Number(spreadBps) / 100}%`}</Cell>
+          <Cell k="Trading fee" testid="done-fee" sub={share ? `${share} of it is yours, see My markets` : "your share: see My markets"}>{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Cell>
         </dl>
       </section>
 

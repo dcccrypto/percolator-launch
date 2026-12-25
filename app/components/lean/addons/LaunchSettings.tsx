@@ -45,7 +45,7 @@ export interface LaunchSettingsProps {
 }
 
 export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy }) => {
-  const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), now = leverageFor(lpAtoms, dials), later = steps.filter((s) => s.from > lpAtoms);
+  const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), reach = leverageFor(lpAtoms, dials), later = steps.filter((s) => s.from > lpAtoms);
   const side = terms ? Math.min((terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000, Number(poolRoom(lpAtoms)) / 1e6) : null;
   const money = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split) : null;
   const share = split ? `${Number(10_000n - split.protocolBps - split.bufferBps) / 100}%` : "…";
@@ -67,11 +67,12 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf,
 
       <dl data-testid="launch-terms" className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
         <Fact k="Traders can hold" testid="launch-cap" tip="Most positions on each side: a fifth of the liquidity you put in, and never more than the token's own pools can carry.">{side === null ? "…" : `${dollars(side)} a side`}</Fact>
-        <Fact k="Leverage" testid="launch-leverage">{lev(now)} at first</Fact>
+        <Fact k="Leverage" testid="launch-leverage">{lev(dials.lLaunch)} at first</Fact>
       </dl>
       <p data-testid="launch-ladder" className="mt-1.5 text-[12px] text-[var(--text-secondary)]">
-        {later.length ? <>Leverage grows with the market&apos;s liquidity: {later.map((s, i) => <span key={String(s.from)}>{i ? ", " : ""}{lev(s.x100)} from {dollars(Number(s.from / U))}</span>)}.</>
-          : maxLevX100 !== undefined ? <>Capped at {lev(maxLevX100)} by your choice.</> : <>{lev(now)} is the most: a position needs {Number(TOKEN_TERMS.imBps) / 100}% of its size as margin.</>}
+        {reach > dials.lLaunch ? <>With this liquidity it can rise to {lev(reach)}, one step at a time as people trade. </> : null}
+        {later.length ? <>More liquidity allows more: {later.map((s, i) => <span key={String(s.from)}>{i ? ", " : ""}{lev(s.x100)} from {dollars(Number(s.from / U))}</span>)}.</>
+          : maxLevX100 !== undefined ? <>Capped at {lev(maxLevX100)} by your choice.</> : <>{lev(reach)} is the most: a position needs {Number(TOKEN_TERMS.imBps) / 100}% of its size as margin.</>}
       </p>
 
       <label className="mt-4 block text-[13px] text-[var(--text)]">Loss buffer (USDC)
@@ -86,7 +87,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf,
         {money ? (
           <dl className="mt-2 space-y-1.5 text-[12px] text-[var(--text-secondary)]">
             <Line k={`Spread ${spreadBps / 100}%, into your liquidity`} v={`+${cents(money.spread)}`} />
-            <Line k={`Your ${share} of the fees, to claim`} v={`+${cents(money.claim)}`} />
+            <Line k={`Your ${share} of the fees, paid to you`} v={`+${cents(money.claim)}`} />
             <Line k="Fee your liquidity pays as the other side" v={`−${cents(money.poolFee)}`} />
             <Line k="Yours, before the price moves" v={<span data-testid="launch-earn-net">+{cents(money.net)}</span>} strong />
           </dl>

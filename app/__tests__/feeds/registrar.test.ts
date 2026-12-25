@@ -574,7 +574,7 @@ describe("warming the price servers", () => {
     for (let i = 1; i < WARM_PER_IP; i++) expect(await warmFeed(deps(), await quoteOf(w.add().mint), "a")).toBe(true);
     const next = await quoteOf(w.add().mint);
     expect(await warmFeed(deps(), next, "a")).toBe(false);
-    c.balance = 0;
+    c.balance = 2 * RULES.devnet.minAdminLamports - 1; // still enough to wake a feed
     expect(await warmFeed(deps(), next, "c")).toBe(false);
   });
 });

@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * A creator's fees on My markets: what a claim pays now, what was paid before, one press to claim one market or all of them.
- * The money waits in each market until somebody claims it (lib/engine/addons/launcher/earnings.ts), so without this the creator never receives it.
+ * A creator's fees on My markets: what waits, what was paid, one press to claim one market or all of them.
+ * The money waits in each market until somebody sends it out (lib/engine/addons/launcher/earnings.ts): the price keeper does from $1, the creator at any time.
  */
 import { FC, useRef, useState } from "react";
 import useSWR from "swr";
@@ -13,7 +13,7 @@ import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import { canSignTogether, sendStep, signTogether } from "@/lib/engine/addons/launcher/open";
-import { planClaim, readEarnings, type Earnings } from "@/lib/engine/addons/launcher/earnings";
+import { NOTHING_TO_CLAIM, planClaim, readEarnings, type Earnings } from "@/lib/engine/addons/launcher/earnings";
 import { usd } from "@/components/lean/app/ui";
 
 /** dollars with cents, and a small amount is never shown as nothing */
@@ -32,24 +32,39 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
   const claim = async (of: string, list: readonly Earnings[]) => {
     if (pressed.current || !ctx || !wallet || !list.length) return;
     pressed.current = true; setBusy(of); setSaid(null);
-    const deps = { ctx, wallet: { ...w, publicKey: wallet } };
-    let paid = 0n;
+    const deps = { ctx, wallet: { ...w, publicKey: wallet } }, records = list.map((e) => e.record);
+    // what was paid is what the records say was paid, not what the screen showed before the press
+    const paidBy = async () => { invalidateReads(); return readEarnings(ctx, records); };
+    let before: Map<string, Earnings> | null = null, due = [...list], done = 0, error: unknown = null;
+    const empty = (e: unknown) => e instanceof Error && e.message === NOTHING_TO_CLAIM; // somebody else paid it out meanwhile
     try {
-      if (list.length > 1 && canSignTogether(deps.wallet)) {
+      before = await paidBy();
+      due = list.filter((e) => (before!.get(e.market.toBase58())?.claimable ?? e.claimable) > 0n);
+      if (due.length > 1 && canSignTogether(deps.wallet)) {
         const plans = [];
-        for (const e of list) plans.push(await planClaim(ctx, { record: e.record, payer: wallet }));
-        const batch = await signTogether(deps, plans);
-        for (let i = 0; i < plans.length; i++) { await sendStep(deps, batch, i, "Claiming…"); paid += list[i]!.claimable; }
+        for (const e of due) { try { plans.push(await planClaim(ctx, { record: e.record, payer: wallet })); } catch (x) { if (!empty(x)) throw x; } }
+        due = due.slice(0, plans.length);
+        if (plans.length) {
+          const batch = await signTogether(deps, plans);
+          for (let i = 0; i < plans.length; i++) { await sendStep(deps, batch, i, "Claiming…"); done++; }
+        }
       } else {
-        for (const e of list) { await runPlan(deps, "Waiting for your wallet…", () => planClaim(ctx, { record: e.record, payer: wallet })); paid += e.claimable; }
+        for (const e of due) { try { await runPlan(deps, "Waiting for your wallet…", () => planClaim(ctx, { record: e.record, payer: wallet })); } catch (x) { if (!empty(x)) throw x; } done++; }
       }
-      setSaid({ of, bad: false, text: `${money(paid)} is in your wallet.` });
-    } catch (e) {
-      setSaid({ of, bad: true, text: `${paid > 0n ? `${money(paid)} arrived; the rest did not. ` : ""}${friendlyRpcError(e)}` });
-    } finally {
-      pressed.current = false; setBusy(null); invalidateReads(); await after().catch(() => {});
-      setTimeout(() => { invalidateReads(); void after().catch(() => {}); }, 1_500); // the app's RPC repeats an answer for a second
+    } catch (e) { error = e; }
+    let paid = 0n;
+    for (let tries = 0; before && tries < 3; tries++) {
+      const after = await paidBy().catch(() => null);
+      paid = after ? [...after].reduce((s, [m, x]) => { const d = x.claimed - (before!.get(m)?.claimed ?? x.claimed); return d > 0n ? s + d : s; }, 0n) : 0n;
+      if (paid > 0n || !done) break;
+      await new Promise((r) => setTimeout(r, 1_200)); // the app's RPC repeats an answer for a second
     }
+    const rest = due.length - done - 1;
+    setSaid(error
+      ? { of, bad: true, text: [paid > 0n ? `${money(paid)} arrived.` : "", friendlyRpcError(error), rest > 0 ? `Not sent: ${rest} other market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
+      : { of, bad: false, text: paid > 0n ? `${money(paid)} is in your wallet.` : done ? "Claimed. The amount shows in a moment." : "Nothing was waiting any more: it had been paid to you already." });
+    pressed.current = false; setBusy(null); invalidateReads(); await after().catch(() => {});
+    setTimeout(() => { invalidateReads(); void after().catch(() => {}); }, 1_500);
   };
   return { claim, busy, said };
 }
@@ -67,11 +82,11 @@ export const EarningsTotal: FC<{ list: readonly Earnings[]; c: Claim; disabled?:
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap gap-x-8 gap-y-2">
           <div><p className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">Fees to claim</p><p data-testid="earnings-total-claimable" className="mt-1 text-[20px] tabular-nums text-[var(--text)]">{money(claimable)}</p></div>
-          <div><p className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">Claimed so far</p><p data-testid="earnings-total-claimed" className="mt-1 text-[20px] tabular-nums text-[var(--text-secondary)]">{money(claimed)}</p></div>
+          <div><p className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">Paid to you so far</p><p data-testid="earnings-total-claimed" className="mt-1 text-[20px] tabular-nums text-[var(--text-secondary)]">{money(claimed)}</p></div>
         </div>
         {due.length > 1 ? <Button size="sm" variant="primary" data-testid="earnings-claim-all" disabled={disabled || c.busy !== null} loading={c.busy === "all"} onClick={() => void c.claim("all", due)}>Claim all ({due.length})</Button> : null}
       </div>
-      <p className="mt-2 text-[12px] text-[var(--text-secondary)]">{share}% of the trading fees is yours. It waits in the market until you claim it. Spread is not here: it goes straight into your liquidity.</p>
+      <p className="mt-2 text-[12px] text-[var(--text-secondary)]">{share}% of the trading fees is yours. It is paid to your wallet automatically once a market has collected $1 or more; Claim pays what waits now. A market&apos;s first claim can cost about 0.002 SOL (a token account). Spread is not here: it goes straight into your liquidity.</p>
       <Said c={c} of="all" />
     </section>
   );
@@ -84,7 +99,7 @@ export const MarketEarnings: FC<{ e: Earnings | undefined; c: Claim; disabled?: 
   return (
     <div data-testid={`earnings-${id}`} className="mt-3 rounded-sm border border-[var(--border)] p-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[13px] text-[var(--text)]">Your fees: <span data-testid={`earnings-claimable-${id}`} className="font-medium tabular-nums">{money(e.claimable)}</span> to claim<span className="text-[12px] text-[var(--text-secondary)]"> · <span data-testid={`earnings-claimed-${id}`} className="tabular-nums">{money(e.claimed)}</span> claimed so far</span></p>
+        <p className="text-[13px] text-[var(--text)]">Your fees: <span data-testid={`earnings-claimable-${id}`} className="font-medium tabular-nums">{money(e.claimable)}</span> to claim<span className="text-[12px] text-[var(--text-secondary)]"> · <span data-testid={`earnings-claimed-${id}`} className="tabular-nums">{money(e.claimed)}</span> paid so far</span></p>
         <Button size="sm" variant="secondary" data-testid={`earnings-claim-${id}`} disabled={disabled || c.busy !== null || e.claimable === 0n} loading={c.busy === id} onClick={() => void c.claim(id, [e])}>Claim</Button>
       </div>
       <Said c={c} of={id} />

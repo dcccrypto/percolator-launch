@@ -11,14 +11,16 @@ const BPS = 10_000n;
 /** the dials a market gets for this cap (none = automatic: up to what the margin allows) */
 export const launchDials = (maxLevX100?: bigint): Dials => defaultDials(TOKEN_TERMS, PublicKey.default, maxLevX100 === undefined ? {} : { maxLevX100 });
 
+/** the part of the dials, or of a market's risk account, that says which leverage a liquidity allows */
+export interface LeverageTable { lLaunch: bigint; thr: readonly bigint[]; lev: readonly bigint[] }
 export interface LeverageStep { /** market liquidity from which it applies, quote atoms */ from: bigint; x100: bigint }
 /** the steps a trader's highest leverage takes as the liquidity grows; a step that changes nothing is not listed */
-export function leverageSteps(d: Dials): LeverageStep[] {
+export function leverageSteps(d: LeverageTable): LeverageStep[] {
   const all = [{ from: 0n, x100: d.lLaunch }, ...d.thr.map((from, i) => ({ from, x100: d.lev[i]! }))];
   return all.filter((s, i) => i === 0 || s.x100 > all[i - 1]!.x100);
 }
 /** the highest leverage for this much liquidity (the market's margin and the program's step-by-step rise apply on chain) */
-export const leverageFor = (liquidity: bigint, d: Dials): bigint => leverageSteps(d).reduce((x, s) => (liquidity >= s.from ? s.x100 : x), d.lLaunch);
+export const leverageFor = (liquidity: bigint, d: LeverageTable): bigint => leverageSteps(d).reduce((x, s) => (liquidity >= s.from ? s.x100 : x), d.lLaunch);
 /** the choices the form offers, lowest first: every step the automatic market can reach */
 export const LEVERAGE_CHOICES: bigint[] = leverageSteps(launchDials()).map((s) => s.x100);
 

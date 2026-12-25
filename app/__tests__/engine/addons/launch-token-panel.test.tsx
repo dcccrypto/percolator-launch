@@ -3,8 +3,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
-const h = vi.hoisted(() => ({ wallet: {} as object, flow: vi.fn(), unfinished: [] as unknown[] }));
+const h = vi.hoisted(() => ({ wallet: {} as object, flow: vi.fn(), unfinished: [] as unknown[], chain: null as object | null }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => h.wallet }));
+vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readEnableChain: async () => { if (!h.chain) throw new Error("not read"); return h.chain; } }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
 vi.mock("@/lib/engine/addons/token-launch", async (o) => ({ ...(await o<object>()), launchTokenFlow: (...a: unknown[]) => h.flow(...a), unfinishedHere: async () => h.unfinished }));
 import { SWRConfig } from "swr";
@@ -33,7 +34,7 @@ const search = async (q: string) => { fireEvent.change(screen.getByTestId("token
 const open = async (p: Partial<LaunchTokenPanelProps> = {}) => { const r = render(<SWRConfig value={{ provider: () => new Map() }}><LaunchTokenPanel ctx={ctx} usdcBalance={5_000n * U} {...p} /></SWRConfig>); await tick(1); return r; };
 const picked = async (p: Partial<LaunchTokenPanelProps> = {}) => { const r = await open(p); await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${good}`)); await tick(50); return r; };
 const text = (id: string) => screen.queryByTestId(id)?.textContent ?? null, submit = () => screen.getByTestId("launch-submit") as HTMLButtonElement;
-beforeEach(() => { vi.useFakeTimers(); resetFeedCache(); flags = []; funded = true; searches.length = 0; offers.length = 0; h.flow.mockReset(); h.unfinished = []; h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t, signAllTransactions: async (t: unknown) => t }; api.mockClear(); vi.stubGlobal("fetch", api); });
+beforeEach(() => { vi.useFakeTimers(); resetFeedCache(); flags = []; funded = true; searches.length = 0; offers.length = 0; h.flow.mockReset(); h.unfinished = []; h.chain = null; h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t, signAllTransactions: async (t: unknown) => t }; api.mockClear(); vi.stubGlobal("fetch", api); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("choosing a token", () => {
@@ -103,7 +104,7 @@ describe("the press", () => {
     h.flow.mockReturnValue(new Promise(() => {})); await picked({ usdcBalance: 10_000n * U });
     expect(text("launch-ladder")).toContain("3× from $5,000, 5× from $20,000");
     fireEvent.change(screen.getByTestId("launch-maxlev"), { target: { value: "300" } }); expect(text("launch-ladder")).toContain("3× from $5,000."); expect(text("launch-ladder")).not.toContain("5×");
-    fireEvent.click(screen.getByTestId("launch-lp-5000")); expect(text("launch-leverage")).toContain("3× at first");
+    fireEvent.click(screen.getByTestId("launch-lp-5000")); expect(text("launch-leverage")).toContain("2× at first"); expect(text("launch-ladder")).toContain("can rise to 3×, one step at a time");
     fireEvent.change(screen.getByTestId("launch-spread"), { target: { value: "150" } });
     fireEvent.click(submit()); await tick(20);
     expect((h.flow.mock.calls[0]![1] as { choices: object }).choices).toEqual({ spreadBps: 150n, lpAmount: 5_000n * U, bufAmount: 200n * U, maxLevX100: 300n });
@@ -114,7 +115,7 @@ describe("the press", () => {
     expect(screen.getByTestId("launch-done").textContent).toContain("Your BONK market is open");
     expect(text("done-mint")).toContain(good.slice(0, 4)); expect(text("done-market")).toContain(market.slice(0, 4));
     expect(text("done-liquidity")).toContain("$1,000"); expect(text("done-buffer")).toContain("$200"); expect(text("done-size")).toContain("$200 a side");
-    expect(text("done-leverage")).toContain("2×"); expect(text("done-leverage")).toContain("3× from $5,000");
+    expect(text("done-leverage")).toContain("2×"); expect(text("done-leverage")).toContain("3× possible from $5,000");
     expect(text("done-spread")).toContain("2%"); expect(text("done-fee")).toContain("0.1%");
     expect((screen.getByTestId("done-link") as HTMLInputElement).value.endsWith(`/trade/${market}`)).toBe(true);
   });
@@ -153,4 +154,36 @@ describe("the press", () => {
   });
   it("one whose first transaction may still land says that it is not known", async () => { h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }, state: {}, unsure: true }]; await open(); await tick(20); expect(screen.getByTestId("launch-panel").textContent).toMatch(/not known yet whether it reached the network/); });
   it("without a wallet there is a connect button and no launch", async () => { h.wallet = { publicKey: null }; await picked({ usdcBalance: undefined }); expect(screen.queryByTestId("launch-submit")).toBeNull(); expect(screen.getByText("Connect")).toBeTruthy(); });
+});
+
+describe("a launch finished without this browser's numbers", () => {
+  const unopened = () => [{ record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }];
+  it("sends the protective spread and leverage cap, says so, and the finished page claims nothing it has not read", async () => {
+    const u = unopened(); h.flow.mockResolvedValueOnce({ market: u[0]!.market, record: u[0]!.record, state: {}, signatures: [] });
+    await open({ unopened: u }); await tick(20);
+    expect(screen.getByTestId(`launch-unfinished-${u[0]!.record}`).textContent).toContain("leverage never above 2×");
+    fireEvent.click(screen.getByTestId("launch-finish")); await tick(50);
+    expect((h.flow.mock.calls[0]![1] as { choices: object }).choices).toMatchObject({ spreadBps: 300n, maxLevX100: 200n });
+    expect(text("done-spread")).toContain("…"); expect(text("done-leverage")).toContain("…"); expect(text("done-liquidity")).toContain("…");
+  });
+  it("shows what the chain says the market got", async () => {
+    const u = unopened(); h.flow.mockResolvedValueOnce({ market: u[0]!.market, record: u[0]!.record, state: {}, signatures: [] });
+    h.chain = { stage: "ready", lpEquity: 6_000n * U, cfg: { spreadBps: 150n, ceilX100: 200n, lLaunch: 200n, thr: [5_000n * U, 20_000n * U, 100_000n * U], lev: [300n, 300n, 300n] } };
+    await open({ unopened: u }); await tick(20); fireEvent.click(screen.getByTestId("launch-finish")); await tick(50);
+    expect(text("done-spread")).toContain("1.5%"); expect(text("done-leverage")).toContain("2×"); expect(text("done-leverage")).toContain("rises to 3× as people trade"); expect(text("done-liquidity")).toContain("$6,000");
+  });
+});
+
+describe("the browser's Back button during a launch", () => {
+  it("is not pressed a second time by Launch another", async () => {
+    window.history.replaceState(null, "", "/create");
+    const market = key().toBase58(); let done: (x: object) => void = () => {};
+    h.flow.mockReturnValue(new Promise((r) => { done = r; }));
+    await picked(); fireEvent.click(submit()); await tick(20);
+    window.history.replaceState(null, "", "/create"); fireEvent(window, new PopStateEvent("popstate")); await tick(20);
+    await act(async () => { done({ market, record: key().toBase58(), state: {}, signatures: [] }); }); await tick(50);
+    const back = vi.spyOn(window.history, "back");
+    fireEvent.click(screen.getByTestId("launch-again")); await tick(20);
+    expect(back).not.toHaveBeenCalled(); back.mockRestore();
+  });
 });

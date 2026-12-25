@@ -1,6 +1,6 @@
 /**
  * A creator's share of the trading fees. The program keeps a market's fees in the market itself until somebody sends Launcher op 2 `Distribute`, which pays all three at once:
- * the protocol, the market's loss buffer and the creator (program: Launcher.lean handleDistribute). Anybody may send it and nobody does it by itself, so the creator presses "Claim".
+ * the protocol, the market's loss buffer and the creator (program: Launcher.lean handleDistribute). Anybody may send it: the price keeper does once a market holds $1 (keeper rewrite/payouts.ts), and "Claim" does it at any time.
  * The amounts come from the chain: what waits is `market.rewardAccrued`, the split is the one written in the market's launch record, what was paid before is `record.cumCreator`.
  */
 import { PublicKey, TransactionInstruction } from "@solana/web3.js";
