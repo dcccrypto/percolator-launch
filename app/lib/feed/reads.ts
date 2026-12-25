@@ -27,6 +27,8 @@ export interface ReadStamp {
   asked?: boolean;
   /** when the newest finished read ended; when the last read the feed had asked for started or ended */
   endedAt?: number; fedAt?: number;
+  /** when the feed last covered the number on screen (isStretched) */
+  coveredTo?: number;
 }
 /**
  * A read that has not come back after this long is ended as failed (a request that hangs for ever). Longer than any read that still works: one call may take 45 s of waiting for a busy RPC

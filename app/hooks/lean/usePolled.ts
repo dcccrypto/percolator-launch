@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import useSWR, { useSWRConfig, type SWRConfiguration, type SWRResponse } from "swr";
 import { HOLD_SLACK_MS, READ_LAG_MS, SAFETY_READ_MS, TICKET_LATE_MS } from "@/lib/feed/limits";
 import { feedDroppedAt, feedQuietSince, feedResetAt } from "@/lib/feed/store";
-import { DUE_TICK_MS, bookOf, isAskDue, isDue, limitOf, type FeedState, type ReadBook } from "@/lib/feed/reads";
+import { DUE_TICK_MS, bookOf, isAskDue, isDue, isStretched, limitOf, type FeedState, type ReadBook } from "@/lib/feed/reads";
 
 export interface PollOpts<T = unknown> {
   oldMs: number;
@@ -61,6 +61,7 @@ export function usePolled<T>(key: unknown, id: string | null, fetcher: () => Pro
   const { mutate: swrMutate } = swr;
   /** the key on screen now: SWR's mutate acts on that one, whichever render it came from */
   const shown = useRef(id); shown.current = id;
+  const mounted = useRef(true); useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []); // a read queued by whenSettled must not start after the hook is gone
 
   // a ticket opens on a value that was read slowly: hold it back until the next read is in
   const held = useRef<{ id: string | null; ticket: boolean; okAt: number | null; at: number }>({ id: null, ticket: false, okAt: null, at: 0 });
@@ -81,8 +82,9 @@ export function usePolled<T>(key: unknown, id: string | null, fetcher: () => Pro
   const feed = (): FeedState => ({ quietSince: quiet(), droppedAt: feedDroppedAt() });
   const look = useRef<() => void>(() => {});
   look.current = () => {
-    if (id === null || shown.current !== id || !active()) return;
+    if (!mounted.current || id === null || shown.current !== id || !active()) return;
     const s = book.get(id), t = Date.now(), heldAt = isHeld() ? held.current.at : null;
+    if (slowMs && isStretched(s, feed(), fileMs + READ_LAG_MS)) s.coveredTo = t; // looked at every second: the grace of limitOf is only for a number the feed really covered
     if (heldAt !== null && s.startedAt < heldAt && !s.inflight) book.fresh(id);
     if (isAskDue(s, t) || isDue(s, t, now.current.oldMs, slowMs && slowMs - fileMs, feed(), heldAt, fileMs + READ_LAG_MS)) void swrMutate();
   };
@@ -106,7 +108,7 @@ export function usePolled<T>(key: unknown, id: string | null, fetcher: () => Pro
     const s = book.get(id); if (s.okAt === null) return null;
     // a number from a file cannot be signed on, and is older than a ticket's limit in normal use: it has the limit of a display page. A reset gives the read that answers it the same grace as a feed that went away
     const f = feed(), age = t - s.okAt + fileMs;
-    return age > limitOf(s, t, poll.oldMs, slowMs, { ...f, droppedAt: Math.max(f.droppedAt, feedResetAt()) }, ticket && !fileMs, fileMs + READ_LAG_MS) ? age : null;
+    return age > limitOf(s, t, poll.oldMs, slowMs, { ...f, droppedAt: s.coveredTo ?? 0 }, ticket && !fileMs, fileMs + READ_LAG_MS) ? age : null;
   };
   const waiting = (t: number): number | null => { const b = from.current.blankAt; return b !== null && t - b > TICKET_LATE_MS ? t - b : null; };
   const readAt = (): number | null => { const at = id === null || withheld ? null : book.get(id).okAt; return at === null ? null : at - fileMs; };
