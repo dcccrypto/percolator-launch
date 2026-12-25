@@ -70,7 +70,7 @@ const EXEMPT: Record<string, string> = {
   "components/trade/perp/PerpChart.tsx":
     "The perp-standard chart's Liq line: a LINE drawn only when a real price exists (usePositionLinePrices -> null for the covered case; setLine removes the line for null/<=0), same premise as the TradingChart exemption. It renders no '—'/'∞' text for describeLiqPrice to explain.",
   "components/lean/app/trade/LeanChart.tsx":
-    "Lean trade page's Liq line on TradingChart: the PER-POSITION price of lib/engine/leg-health.ts (same figure and reason as components/lean/app/shared.tsx), passed as null when there is none, so no line and no '—'/'∞' text. The positions table below the chart carries the words.",
+    "Lean trade page's chart: hands the PER-POSITION price of lib/engine/leg-health.ts (same figure and reason as components/lean/app/shared.tsx) to lib/tv/lean/lines.ts, which draws a line only for a real price, so no line and no '—'/'∞' text. The positions table below the chart carries the words.",
   "components/lean/app/trade/AfterOrderLines.tsx":
     "Lean order ticket's estimate: Core's own rule applied to the order (lib/engine/after-order.ts, checked against the SDK's liquidationPrice in __tests__/engine/entry-price.test.ts), not the slab engine's capital formula. Shown only when this is the account's one position and the account can carry the order; otherwise the line is absent, and 'none' means no price liquidates it.",
   "components/lean/app/shared.tsx":

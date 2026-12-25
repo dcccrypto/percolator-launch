@@ -13,8 +13,8 @@ import type { OverlayPrefs } from "@/lib/chart-overlays";
 import { ESTIMATE_LABEL } from "@/lib/entry-price-display";
 import type { TvChartApi, TvEntityId } from "./types";
 
-export type LineKind = "mark" | "live" | "liq" | "entry";
-export const LINE_KINDS: readonly LineKind[] = ["mark", "live", "liq", "entry"];
+export type LineKind = "mark" | "live" | "liq" | "entry" | "close";
+export const LINE_KINDS: readonly LineKind[] = ["mark", "live", "liq", "entry", "close"];
 
 /** Labels for the two price lines. The Mark is what PnL, margin and liquidation use; Live is the raw DEX spot. */
 export const MARK_LABEL_SMOOTHED = "Mark (smoothed)";

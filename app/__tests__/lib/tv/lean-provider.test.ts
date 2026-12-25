@@ -1,0 +1,163 @@
+/** The Lean chart's bars: the DEX (or index) price per token, a forming bar at the live price, no step or hole after a pause, and never another unit's history. */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PAUSE_SECS, POLL_MS, PriceFeed, axisDecimals, createLeanProvider, foldPrice, historyFits, historyUrl, mergeBar, type ChartMarket, type LeanProviderDeps } from "@/lib/tv/lean/provider";
+import type { ProviderBar } from "@/lib/tv/data/provider";
+
+const PENGU: ChartMarket = { slab: "S", ticker: "PENGU", mint: "M1" };
+const SOL: ChartMarket = { slab: "S2", ticker: "SOL", index: "SOL" };
+const candle = (t: number, c: number, v = 5) => ({ timestamp: t * 1000, open: c, high: c, low: c, close: c, volume: v });
+const bar = (timeSec: number, open: number, high: number, low: number, close: number): ProviderBar => ({ timeSec, open, high, low, close, volume: 0 });
+const reply = (candles: unknown[]) => ({ ok: true, status: 200, json: async () => ({ candles }) }) as unknown as Response;
+
+function make(o: Partial<LeanProviderDeps> & { pages?: unknown[][] } = {}) {
+  const pages = o.pages ?? [[candle(900, 0.0345), candle(1800, 0.0346)]];
+  const urls: string[] = [];
+  const feed = o.feed ?? new PriceFeed();
+  let at = 2000;
+  const provider = createLeanProvider({
+    market: PENGU, feed, nowSec: () => at, sleep: async () => {}, hidden: () => false,
+    fetchImpl: async (u) => { urls.push(u); return reply(pages[Math.min(urls.length - 1, pages.length - 1)]!); },
+    ...o,
+  });
+  return { provider, feed, urls, at: (t: number) => { at = t; } };
+}
+const first = { slab: "S", resolution: "15" as const, fromSec: 0, toSec: 2000, countBack: 300, firstRequest: true };
+
+afterEach(() => vi.useRealTimers());
+
+describe("where the history comes from", () => {
+  it("a token's own pool, a major's index, nothing for a market with neither", () => {
+    expect(historyUrl(PENGU, "15", null)).toBe("/api/chart/M1?timeframe=minute&aggregate=15&limit=1000");
+    expect(historyUrl(PENGU, "240", 5000)).toBe("/api/chart/M1?timeframe=hour&aggregate=4&limit=1000&before=5000");
+    expect(historyUrl(SOL, "1D", null)).toBe("/api/lean/candles/SOL?timeframe=day&aggregate=1");
+    expect(historyUrl({ slab: "x", ticker: "X" }, "15", null)).toBeNull();
+  });
+  it("pool bars are already per token: shown as they are, whatever unit the market counts in", async () => {
+    const onPoolBars = vi.fn();
+    const { provider, feed } = make({ onPoolBars });
+    feed.set(0.03462);
+    const page = await provider.getBars(first);
+    expect(page.bars.map((b) => b.close)).toEqual([0.0345, 0.0346]);
+    expect(page.source).toBe("dex");
+    expect(onPoolBars).toHaveBeenCalled();
+  });
+});
+
+describe("a history that is not this market's is not drawn", () => {
+  it("1,000 times off (another unit) or another token is left out, and only the live price remains", async () => {
+    const onHistory = vi.fn();
+    const { provider, feed } = make({ pages: [[candle(1800, 34.6)]], onHistory });
+    feed.set(0.0346);
+    const page = await provider.getBars(first);
+    expect(page.bars).toEqual([bar(1800, 0.0346, 0.0346, 0.0346, 0.0346)]);
+    expect(onHistory).toHaveBeenLastCalledWith(false);
+    expect((await provider.getBars({ ...first, firstRequest: false, toSec: 900 })).bars).toEqual([]);
+  });
+  it("a pool that moved a lot since its last trade stays; an index must agree closely", () => {
+    expect(historyFits(PENGU, 0.05, 0.035)).toBe(true);
+    expect(historyFits(PENGU, 35, 0.035)).toBe(false);
+    expect(historyFits(PENGU, 0.000035, 0.035)).toBe(false);
+    expect(historyFits(SOL, 150, 140)).toBe(false);
+    expect(historyFits(SOL, 141, 140)).toBe(true);
+    expect(historyFits(SOL, 150, null)).toBe(true);
+  });
+  it("is checked against the mark while no live price is known", async () => {
+    const { provider } = make({ pages: [[candle(1800, 34.6)]], mark: () => 0.0346 });
+    expect((await provider.getBars(first)).bars).toEqual([]);
+  });
+});
+
+describe("an empty answer of the free history source", () => {
+  it("is asked again before it is believed", async () => {
+    const { provider, urls } = make({ pages: [[], [], [candle(1800, 0.0346)]] });
+    expect((await provider.getBars(first)).bars).toHaveLength(1);
+    expect(urls).toHaveLength(3);
+  });
+  it("with no history at all, the chart starts at the price now", async () => {
+    const { provider, feed } = make({ pages: [[]] });
+    feed.set(0.0346);
+    const page = await provider.getBars(first);
+    expect(page.bars).toEqual([bar(1800, 0.0346, 0.0346, 0.0346, 0.0346)]);
+    expect(page.noMoreHistory).toBe(false);
+  });
+});
+
+describe("the forming bar", () => {
+  it("follows the price, and a new bar opens where the last closed: no step after a pause", () => {
+    const a = bar(900, 1, 1.2, 0.9, 1.1);
+    expect(foldPrice(a, 1.3, 1000, "15")).toEqual(bar(900, 1, 1.3, 0.9, 1.3));
+    expect(foldPrice(a, 2, 9_000, "15")).toEqual(bar(9_000, 1.1, 2, 1.1, 2));
+    expect(foldPrice(a, 0.5, 100, "15").timeSec).toBe(900);
+  });
+  it("property: whatever the ticks and the gaps, time never goes back, bars join, and a tiny price keeps every digit", () => {
+    let seed = 7;
+    const rnd = () => (seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647;
+    for (let run = 0; run < 200; run++) {
+      const scale = 10 ** -Math.floor(rnd() * 10);
+      let last: ProviderBar | null = null, t = 1_000_000;
+      for (let i = 0; i < 100; i++) {
+        t += Math.floor(rnd() * (rnd() < 0.05 ? 20_000 : 40));
+        const price = (1 + rnd()) * scale, next: ProviderBar = foldPrice(last, price, t, "5");
+        expect(next.close).toBe(price);
+        expect(next.low <= price && price <= next.high).toBe(true);
+        if (last) { expect(next.timeSec >= last.timeSec).toBe(true); if (next.timeSec > last.timeSec) expect(next.open).toBe(last.close); }
+        last = next;
+      }
+    }
+  });
+  it("a fresh history read never moves it back behind a live price", () => {
+    const live = bar(900, 1, 1.3, 1, 1.3);
+    expect(mergeBar(live, bar(900, 1, 1.4, 0.8, 1.1), true)).toEqual({ ...bar(900, 1, 1.4, 0.8, 1.3) });
+    expect(mergeBar(live, bar(900, 1, 1.1, 1, 1.1), false)!.close).toBe(1.1);
+    expect(mergeBar(live, bar(0, 1, 1, 1, 1), true)).toBeNull();
+    expect(mergeBar(live, bar(1800, 2, 2, 2, 2), true)!.timeSec).toBe(1800);
+  });
+  it("live ticks reach the chart; after a long silence the history is read again", async () => {
+    const { provider, feed, at } = make();
+    feed.set(0.0346);
+    const page = await provider.getBars(first);
+    const onBar = vi.fn(), onReset = vi.fn();
+    const off = provider.subscribeBars("S", "15", { onBar, onReset }, page.bars.at(-1)!, "dex");
+    at(2001); feed.set(0.0347);
+    expect(onBar).toHaveBeenLastCalledWith(expect.objectContaining({ timeSec: 1800, close: 0.0347 }));
+    at(2001 + PAUSE_SECS + 1); feed.set(0.036);
+    expect(onReset).toHaveBeenCalledTimes(1);
+    off();
+    onBar.mockClear(); feed.set(0.04);
+    expect(onBar).not.toHaveBeenCalled();
+  });
+  it("no price (the stream paused) changes nothing: the last bar stands", async () => {
+    const { provider, feed } = make();
+    const page = await provider.getBars(first), onBar = vi.fn();
+    const off = provider.subscribeBars("S", "15", { onBar }, page.bars.at(-1)!, "dex");
+    feed.set(null);
+    expect(onBar).not.toHaveBeenCalled();
+    off();
+  });
+  it("reads the pool again every minute, and only the newest bars are touched", async () => {
+    vi.useFakeTimers();
+    const { provider, at } = make({ pages: [[candle(900, 0.0345), candle(1800, 0.0346)], [candle(900, 9), candle(1800, 0.0348), candle(2700, 0.035)]] });
+    const page = await provider.getBars(first), onBar = vi.fn();
+    at(2700);
+    const off = provider.subscribeBars("S", "15", { onBar }, page.bars.at(-1)!, "dex");
+    await vi.advanceTimersByTimeAsync(POLL_MS.dex);
+    expect(onBar.mock.calls.map((c) => c[0].timeSec)).toEqual([1800, 2700]);
+    off();
+  });
+});
+
+describe("the title and the axis", () => {
+  it("names what the candles are, and keeps the chart on this market whatever a saved layout asks for", async () => {
+    const { provider } = make();
+    const a = await provider.resolveSymbol("SOME-OTHER-MARKET");
+    expect(a.slab).toBe("S");
+    expect(a.description).toBe("PENGU · price in its own pools (DEX)");
+    expect((await make({ market: SOL }).provider.resolveSymbol("S2")).description).toBe("SOL · index price on public exchanges");
+  });
+  it("shows four significant digits down to hundred-millionths", () => {
+    expect(axisDecimals(69.6)).toBe(4);
+    expect(axisDecimals(0.0346)).toBe(5);
+    expect(axisDecimals(0.00000002341)).toBe(11);
+    for (let e = 0; e >= -8; e--) { const p = 2.341 * 10 ** (e - 1); expect(Number(p.toFixed(axisDecimals(p))) / p).toBeCloseTo(1, 3); }
+  });
+});
