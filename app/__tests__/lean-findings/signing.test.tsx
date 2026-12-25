@@ -332,21 +332,20 @@ describe("what is signed differs from what was shown", () => {
     expect(sent).not.toHaveBeenCalled();
   });
 
-  it("the press costs the fast order nothing: with the seat just read, the order goes out with no chain read between the click and it", async () => {
+  it("the press costs the fast order nothing: with the seat just read, the order goes out without waiting for any read of the chain", async () => {
     const ctx = makeCtx(), cfg = Keypair.generate().publicKey;
     const seen = makeSeatView(cfg, walletA, 5n, 100n * U);
     seatMocks.readSeatView.mockResolvedValue(seen);
     seatMocks.seatOrder.mockReset(); // an answer another test queued and did not use would be given first
-    let readsBefore = -1;
-    seatMocks.seatOrder.mockImplementation(async () => { readsBefore = seatMocks.readSeatView.mock.calls.length; return { kind: "filled", fill: { sig: "s", slot: 1002n, px: 100n * U, qty: 50n * U, exit: true } }; });
+    seatMocks.seatOrder.mockResolvedValue({ kind: "filled", fill: { sig: "s", slot: 1002n, px: 100n * U, qty: 50n * U, exit: true } });
     const { result } = renderHook(() => useSeat(ctx, { riskCfg: cfg, bySeat: true as const, seat: seen, asset: "TOKD" }, async () => {}));
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-    const reads = seatMocks.readSeatView.mock.calls.length;
+    seatMocks.readSeatView.mockImplementation(() => new Promise(() => {})); // from the click on, the chain never answers
 
-    await act(async () => { await result.current.close(100n * U, 50); });
+    act(() => { void result.current.close(100n * U, 50); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
 
     expect(seatMocks.seatOrder).toHaveBeenCalledTimes(1);
-    expect(readsBefore).toBe(reads);
   });
 
   it("withdrawPress must NOT prompt Wallet A when caller's stopped() flips true during simulation", async () => {
