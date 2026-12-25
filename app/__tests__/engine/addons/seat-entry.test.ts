@@ -115,6 +115,10 @@ describe("a seat that was closed for its margin", () => {
     expect(await closedUnder(conn(program, `Program log: 0xac, 0x3, 0x64, 0x7, ${first8(pfl)}`), program, v)).toEqual({ sig: "S", broke: false, two: true, px: 100n, qty: 7n });
     for (const c of [conn(program, other), conn(k(), mine), conn(program)]) expect(await closedUnder(c, program, v)).toBeNull();
   });
+  it("nothing after a cut log is the program's word: the line that says it ended, or the next program's name, can be what was cut", async () => {
+    const mine = `Program log: 0xac, 0x1, 0x64, 0x7, ${first8(pfl)}`, cut = (...l: string[]) => ({ getSignaturesForAddress: async () => [{ signature: "S", err: null }], getTransaction: async () => ({ meta: { logMessages: [`Program ${program.toBase58()} invoke [1]`, ...l] } }) }) as never;
+    expect(await closedUnder(cut(mine, "Log truncated"), program, v)).toMatchObject({ px: 100n, qty: 7n }); expect(await closedUnder(cut("Log truncated", mine), program, v)).toBeNull();
+  });
   it("is said with the line and the price", () => {
     expect(underText({ broke: false, px: 3_390_000n }, 1250n)).toMatch(/^Your margin fell below 12\.5%, so your position was closed at \$3\.39/); expect(underText({ broke: true, px: 0n }, 1250n)).toMatch(/You owe nothing/);
     expect(underText({ broke: false, two: true, px: 3_390_000n, qty: 2_500_000n }, 1250n, 1n, "X")).toBe("One side of this market grew to more than half of its liquidity. So 2.5 X of your position was closed against a trader of the other side, at $3.39 and without a fee.");

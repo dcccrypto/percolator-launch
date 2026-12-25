@@ -87,6 +87,7 @@ const mark8 = (portfolio: PublicKey): bigint => readU64LE(portfolio.toBytes(), 0
 export function linesOf(program: PublicKey, logs: readonly string[]): string[] {
   const id = program.toBase58(), stack: string[] = [], out: string[] = [];
   for (const l of logs) {
+    if (l === "Log truncated") break; // shorter lines can still follow a cut, and whose they are is not known any more
     const m = /^Program (\w+) (?:(invoke) \[\d+\]|(success)|(failed): .*)$/.exec(l);
     if (m?.[2]) stack.push(m[1]); else if (m && m[1] === stack.at(-1)) stack.pop(); else if (stack.at(-1) === id) out.push(l);
   }
