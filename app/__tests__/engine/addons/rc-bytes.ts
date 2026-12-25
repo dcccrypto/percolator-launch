@@ -1,5 +1,5 @@
 /** Raw account bytes at the SDK's offsets (RiskCfg 472 B v7, Core portfolio 904 B and market 424 B) for tests that need the real parsers. */
-import { PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { companions, LegOff, MktOff, PflOff, MAGIC, PORTFOLIO_SIZE, PORTFOLIO_HEADER_SIZE, LEG_SIZE, MARKET_SIZE } from "@percolator/lean";
 
 export function rcCfgBytes(a: { percolator: PublicKey; dex: PublicKey; market: PublicKey; lpPortfolio: PublicKey; lpAuth?: PublicKey; marketId?: bigint }): Buffer {
@@ -25,8 +25,20 @@ export function portfolioBytes(a: { dex: PublicKey; owner: PublicKey; capital?: 
   return b;
 }
 
-export function marketBytes(a: { marketId: bigint; status?: number }): Buffer {
+export function marketBytes(a: { marketId: bigint; status?: number; dex?: PublicKey; oracleAuth?: PublicKey }): Buffer {
   const b = Buffer.alloc(MARKET_SIZE);
   b.writeUInt32LE(MAGIC.MARKET, 0); b[MktOff.status] = a.status ?? 0; b.writeBigUInt64LE(a.marketId, MktOff.marketId);
+  a.dex?.toBuffer().copy(b, MktOff.dex); a.oracleAuth?.toBuffer().copy(b, MktOff.oracleAuth);
   return b;
+}
+
+/**
+ * The FeedRelay cfg of a market (on a Pyth source, so an order gets no price update in front): `oracleAuth` goes into the market's bytes, `list` answers
+ * getProgramAccounts of the relay program, `proof` is what an order has to show.
+ */
+export function relayOf(relayProgram: PublicKey, market: PublicKey) {
+  const cfg = Keypair.generate().publicKey, feed = Keypair.generate().publicKey;
+  const data = Buffer.alloc(companions.feedRelay.RELAY_CFG_SIZE);
+  data.writeUInt32LE(0x594c5246, 0); data[4] = companions.feedRelay.RELAY_VERSION; data[5] = companions.feedRelay.SOURCE_PYTH_V2; data[6] = 1; feed.toBuffer().copy(data, 72); market.toBuffer().copy(data, 232);
+  return { oracleAuth: companions.feedRelay.deriveRelayPda(relayProgram, cfg)[0], proof: { relayCfg: cfg, feed }, list: async () => [{ pubkey: cfg, account: { data, owner: relayProgram } }] };
 }

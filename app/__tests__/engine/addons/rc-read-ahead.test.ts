@@ -9,6 +9,7 @@ import { LeanAdapter } from "@/lib/engine/lean";
 import { readAhead, rcTradeFlow, __clearCfgShapesForTest } from "@/lib/engine/addons/views/rc";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 import { rcCfgBytes, portfolioBytes, marketBytes } from "./rc-bytes";
+import { withClock } from "../helpers/clock";
 
 const RC = companions.riskController;
 const k = () => Keypair.generate().publicKey;
@@ -29,7 +30,7 @@ function world(opts: { gmaFails?: boolean } = {}) {
     [cfgAddr.toBase58(), { data: cfgBytes(), owner: rcProg }],
     [holderKey.toBase58(), { data: holderBytes(), owner: percolator }],
     [otherKey.toBase58(), { data: portfolioBytes({ dex, owner: k() }), owner: percolator }],
-    [mkt.toBase58(), { data: marketBytes({ marketId: 1n }), owner: percolator }],
+    [mkt.toBase58(), { data: marketBytes({ marketId: 1n, dex }), owner: percolator }],
     [lp.toBase58(), { data: portfolioBytes({ dex, owner: k() }), owner: percolator }],
   ]);
   const extra = { set: (key: string, data: Buffer) => accts.set(key, { data, owner: accts.get(key)?.owner ?? percolator }) };
@@ -37,7 +38,7 @@ function world(opts: { gmaFails?: boolean } = {}) {
   const lookup = async (key: PublicKey) => { if (nulls.has(key.toBase58())) return null; const e = accts.get(key.toBase58()); return e ? { ...e, lamports: 1, executable: false, rentEpoch: 0 } : null; };
   const conn = {
     getAccountInfo: async (key: PublicKey) => { calls.push({ m: "getAccountInfo", keys: [key.toBase58()] }); return lookup(key); },
-    getMultipleAccountsInfo: async (ks: PublicKey[]) => { calls.push({ m: "getMultipleAccountsInfo", keys: ks.map((x) => x.toBase58()) }); if (opts.gmaFails) throw new Error("429"); return Promise.all(ks.map(lookup)); },
+    getMultipleAccountsInfo: async (ks: PublicKey[]) => { calls.push({ m: "getMultipleAccountsInfo", keys: ks.map((x) => x.toBase58()) }); if (opts.gmaFails) throw new Error("429"); return Promise.all(ks.map(withClock(lookup, SLOT))); },
     getSlot: async () => { calls.push({ m: "getSlot", keys: [] }); return SLOT; },
   } as unknown as Connection;
   // (the inner getAccountInfo calls of the batch must not be counted as separate requests)

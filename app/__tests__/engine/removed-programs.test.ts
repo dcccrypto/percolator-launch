@@ -17,26 +17,30 @@ const id = () => Keypair.generate().publicKey.toBase58();
 const stack = (extra: Record<string, unknown> = {}) => {
   const programs: Record<string, unknown> = { ...fixture.programs };
   for (const k of ["propamm", "prop_amm", "reward_module", "buffer_tranche", "position_custody"]) delete programs[k];
-  return { ...fixture, programs: { ...programs, ...extra } };
+  // a stack without a matcher names no maker either (the SDK refuses a manifest that does)
+  const { maker, ...rest } = fixture as typeof fixture & { maker?: unknown };
+  return { ...rest, ...("propamm" in extra || "prop_amm" in extra ? { maker } : {}), programs: { ...programs, ...extra } };
 };
 
 describe("a manifest without the programs this app does not offer", () => {
   it("loads, pins and reports none of them", () => {
     const m = stack({});
     const d = leanDeploymentOf(m);
-    expect(d.programs.propAmm).toBeUndefined();
-    expect(d.programs.rewardModule).toBeUndefined();
+    expect(d.programs.propAmm).toBeNull();
+    expect(d.programs).not.toHaveProperty("rewardModule");
     expect(d.programs.percolator.toBase58()).toBe(fixture.programs.percolator.id);
     expect(() => assertDeploymentPin(d, {}, "local")).not.toThrow();
     const a = addonDeploymentFromManifest(m);
     expect(Object.keys(addonCapabilities(a)).sort()).not.toContain("custody");
   });
+  it("is refused when it names a maker but no matcher program", () => {
+    expect(() => leanDeploymentOf({ ...stack(), maker: { portfolio: id(), ctx: id() } })).toThrow(/names a maker/);
+  });
   it("still loads with them, under either matcher name", () => {
     for (const name of ["propamm", "prop_amm"]) {
-      const matcher = id(), reward = id();
-      const d = leanDeploymentOf(stack({ [name]: { id: matcher }, reward_module: { id: reward }, buffer_tranche: { id: id() }, position_custody: { id: id() } }));
+      const matcher = id();
+      const d = leanDeploymentOf(stack({ [name]: { id: matcher }, reward_module: { id: id() }, buffer_tranche: { id: id() }, position_custody: { id: id() } }));
       expect(d.programs.propAmm?.toBase58()).toBe(matcher);
-      expect(d.programs.rewardModule?.toBase58()).toBe(reward);
     }
   });
   it("still refuses a manifest that lacks a program the app needs", () => {

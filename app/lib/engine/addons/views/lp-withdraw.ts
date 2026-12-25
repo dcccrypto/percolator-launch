@@ -54,11 +54,11 @@ export interface LiquidityState {
 export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<LiquidityState> {
   const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg");
   const p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
-  RC.assertCfgBound(cfg, { percolator: p, dex, market: cfg.market });
+  RC.assertCfgBound(cfg, { percolator: p, dex, market: cfg.market, marketId: cfg.marketId });
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.wallet);
   const [mktInfo, lpInfo, destInfo] = await ctx.conn.getMultipleAccountsInfo([cfg.market, cfg.lpPortfolio, dest], "confirmed");
   let market: ReturnType<typeof parseMarket> | null = null;
-  if (mktInfo && mktInfo.owner.equals(p)) { try { market = parseMarket(Buffer.from(mktInfo.data)); } catch { market = null; } } // only lamports at the address, or closed in place (magic gone): not a market
+  if (mktInfo && mktInfo.owner.equals(p)) { try { market = parseMarket(Buffer.from(mktInfo.data)); } catch { market = null; } if (market && market.marketId !== cfg.marketId) market = null; } // only lamports at the address, or closed in place (magic gone), or another market opened there later: not this pool's market
   const pf = lpInfo ? parsePortfolio(Buffer.from(lpInfo.data)) : null;
   const book: LiquidityBook | null = pf && {
     address: cfg.lpPortfolio, capital: pf.capital, lockedMm: pf.totalLockedMm, positions: pf.legs.filter((l) => l.sideName !== "flat").length,

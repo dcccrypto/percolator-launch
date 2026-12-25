@@ -28,7 +28,7 @@ import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/ma
 import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { indexerUrl } from "@/components/lean/HistoryPanel";
-import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
+import { EndMarketAsk, AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
 import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
@@ -160,7 +160,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
           </Button>
         </div>
       )}
-      {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} tx={m.statusTx} error={m.actionError} testid="lean-trade-status" /></div>}
+      {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} tx={m.statusTx} error={m.actionError} testid="lean-trade-status" /><EndMarketAsk m={m} /></div>}
     </section>
   );
 };

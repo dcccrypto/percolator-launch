@@ -7,7 +7,7 @@
 import { Keypair, PublicKey, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import {
-  LeanClient, deploymentFromManifest, legCloseCapU64, realizeFlatLegs, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
+  LeanClient, deploymentFromManifest, legCloseCapU64, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
   type LeanProgramKind, type LeanDeployment, type LeanPrograms, type Market, type Portfolio,
 } from "@percolator/lean";
 import { sharedRead } from "./poll";
@@ -29,24 +29,9 @@ export function logsOf(e: unknown): string[] | null {
   return null;
 }
 
-type Unused = "rewardModule" | "propAmm";
-/** the deployment as this app needs it: the programs it does not offer may be absent from the manifest */
-export type AppDeployment = Omit<LeanDeployment, "programs"> & { programs: Omit<LeanPrograms, Unused> & Partial<Pick<LeanPrograms, Unused>> };
-
-/** `deploymentFromManifest` of the SDK, for a manifest with or without prop_amm / reward_module (the vendored parser still asks for them) */
-export function leanDeploymentOf(manifest: unknown): AppDeployment {
-  const m = (manifest ?? {}) as Record<string, any>, none = PublicKey.default.toBase58();
-  const stack = typeof m.schema === "string" && m.schema.startsWith("percolator-lean-stack/");
-  const p = stack ? m.programs ?? {} : m;
-  const noReward = p[stack ? "reward_module" : "rewardModule"] == null, noMatcher = p.propAmm == null && (!stack || (p.propamm == null && p.prop_amm == null));
-  const fill: Record<string, unknown> = {};
-  if (noReward) fill[stack ? "reward_module" : "rewardModule"] = stack ? { id: none } : none;
-  if (noMatcher) fill[stack ? "propamm" : "propAmm"] = stack ? { id: none } : none;
-  const d: AppDeployment = deploymentFromManifest(!noReward && !noMatcher ? manifest : stack ? { ...m, programs: { ...p, ...fill } } : { ...m, ...fill });
-  if (noReward) delete d.programs.rewardModule;
-  if (noMatcher) delete d.programs.propAmm;
-  return d;
-}
+/** the deployment as this app needs it: `propAmm` is null where the manifest names no matcher */
+export type AppDeployment = LeanDeployment;
+export const leanDeploymentOf = (manifest: unknown): AppDeployment => deploymentFromManifest(manifest as Parameters<typeof deploymentFromManifest>[0]);
 
 /** Core / adapter refusals a re-plan + re-send resolves: 126 oracleSameSlot, 106 oracleStale, 122 stalePortfolioLeg (a price came in between). */
 export const LEAN_TRANSIENT_ERRORS: readonly number[] = [126, 106, 122];
@@ -122,7 +107,7 @@ export class LeanAdapter implements EngineAdapter {
     let bookedFlat = 0n;
     for (const l of p.legs) {
       if (l.side === SIDE.FLAT || l.rawBasis === 0n) { bookedFlat += l.posPnl; continue; }
-      const key = l.market.toBase58(), m = markets.get(key)!, sym = this.client.symbolOf(l.market), long = l.side === SIDE.LONG;
+      const key = l.market.toBase58(), m = markets.get(key)!, sym = this.client.symbolOf(l.market, m.marketId), long = l.side === SIDE.LONG;
       const pnl = unsettledPnl(m, l), label = sym ?? foreignMarketLabel(l.market);
       positions.push({
         marketId: label, symbol: label, side: long ? "long" : "short", size: legEffQty(m, l), rawSize: l.rawBasis,
@@ -194,11 +179,11 @@ export class LeanAdapter implements EngineAdapter {
     };
   }
   async planRealizeFlat({ account }: { owner: PublicKey; account: PublicKey }): Promise<EnginePlan | null> {
-    const ixs = await realizeFlatLegs(this.conn, account, { percolator: this.deployment.programs.percolator });
+    const ixs = await this.client.realizeFlat({ portfolio: account });
     return ixs.length ? { label: "settle closed legs", instructions: ixs, signers: [] } : null;
   }
   async planCloseAccount(a: { owner: PublicKey; account: PublicKey }): Promise<EnginePlan> {
-    return { label: "close account", instructions: this.client.closePortfolio({ portfolio: a.account, owner: a.owner }), signers: [] };
+    return { label: "close account", instructions: await this.client.closePortfolio({ portfolio: a.account, owner: a.owner }), signers: [] };
   }
 
   isTransientError(code: number | null): boolean { return code !== null && LEAN_TRANSIENT_ERRORS.includes(code); }
@@ -207,7 +192,7 @@ export class LeanAdapter implements EngineAdapter {
     const p = this.deployment.programs;
     const kinds: Record<string, LeanProgramKind> = {
       [p.percolator.toBase58()]: "core", [p.oracleAdapter.toBase58()]: "adapter", [p.insuranceModule.toBase58()]: "insurance",
-      ...(p.rewardModule ? { [p.rewardModule.toBase58()]: "reward" as const } : {}), ...(p.propAmm ? { [p.propAmm.toBase58()]: "matcher" as const } : {}),
+      ...(p.propAmm ? { [p.propAmm.toBase58()]: "matcher" as const } : {}),
     };
     return explainLeanError(kinds, logsOf(e), e).line;
   }

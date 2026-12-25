@@ -45,6 +45,7 @@ const world = (o: Terms = {}) => {
   const m = Buffer.alloc(MARKET_SIZE); m.writeUInt32LE(MAGIC.MARKET, MktOff.magic); (o.dex ?? P.dex).toBuffer().copy(m, MktOff.dex); (o.auth ?? deriveOracleAuth(P.oracleAdapter, adp)[0]).toBuffer().copy(m, MktOff.oracleAuth);
   u64(m, MktOff.markPrice, o.mark ?? 23_000_000n); u64(m, MktOff.maxOi, o.maxOi ?? 100_000_000n); u64(m, MktOff.lastOracleSlot, o.lastSlot ?? 4_900n); u64(m, MktOff.maxStaleness, o.staleness ?? 1500n); u64(m, MktOff.maxMoveBps, o.maxMove ?? USER_LAUNCH.maxMoveBps);
   u64(m, MktOff.imBps, o.im ?? 2000n); u64(m, MktOff.mmBps, o.mm ?? 1000n); u64(m, MktOff.tradeFeeBps, 10n);
+  u64(m, MktOff.marketId, 1n); // the number the pool's cfg names (rcCfgBytes)
   add(o.marketOwner ?? P.percolator, m, market);
   const a = Buffer.alloc(ADAPTER_CFG_SIZE); a.writeUInt32LE(MAGIC.ADAPTER, AdapterOff.magic); P.percolator.toBuffer().copy(a, AdapterOff.percProg); (o.boundTo ?? market).toBuffer().copy(a, AdapterOff.market); a[AdapterOff.flags] = o.flags ?? 0; a[AdapterOff.pdaBump] = deriveOracleAuth(P.oracleAdapter, adp)[1] - (o.bumpOff ?? 0); a[AdapterOff.feedType] = o.feedType ?? 0;
   (o.feed ?? feedKey).toBuffer().copy(a, AdapterOff.feedAccount); (o.feedOwner ?? P.pushfeed).toBuffer().copy(a, AdapterOff.feedOwner);

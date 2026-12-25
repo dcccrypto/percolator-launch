@@ -9,7 +9,6 @@ export function companionDeploymentOf(ctx: Pick<AddonsContext, "dep">): Companio
       launcher: d.launcher?.program, feedRelay: d.feedRelay, riskController: d.risk?.program,
     },
     launcherCfgs: d.launcher ? [d.launcher.cfg] : [],
-    gateCfg: null,
   };
 }
 export const companionClient = (ctx: Pick<AddonsContext, "conn" | "dep">) => new CompanionClient(ctx.conn, companionDeploymentOf(ctx));

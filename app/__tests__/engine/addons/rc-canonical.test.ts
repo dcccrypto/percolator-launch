@@ -2,7 +2,7 @@
 /**
  * The network allows one RiskController cfg per market and creator, at an address made from the two. The app reads the launch record's creator, takes the cfg at that
  * address (or one the deployment lists) and looks at nothing else that names the market.
- * Fixtures: real RC cfg / MarketRecord bytes; Core accounts are tags resolved by the mocked parseMarket / parsePortfolio (as in market-limits-rpc-load).
+ * Fixtures: real RC cfg / MarketRecord / market bytes (the SDK reads and checks those itself); portfolios are tags resolved by the mocked parsePortfolio.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { invalidateReads } from "@/lib/engine/poll";
@@ -13,15 +13,16 @@ const store = vi.hoisted(() => ({ objs: new Map<string, unknown>() }));
 const objOf = (b: Buffer) => store.objs.get(b.subarray(0, 24).toString().replace(/\0+$/, ""));
 vi.mock("@percolator/lean", async (orig) => {
   const o = await orig<typeof import("@percolator/lean")>();
-  return { ...o, parseMarket: (b: Buffer) => { const o = objOf(b); if (o instanceof Error) throw o; return o; }, parsePortfolio: (b: Buffer) => objOf(b) };
+  return { ...o, parsePortfolio: (b: Buffer) => objOf(b) };
 });
-import { companions } from "@percolator/lean";
+import { companions, MktOff } from "@percolator/lean";
 import { readMarketItems, closedMarketsOf, listIncomplete } from "@/lib/engine/addons/views/read";
 import { readEnableChain } from "@/lib/engine/addons/views/enable";
 import { withStaleMarkets } from "@/components/lean/app/LeanAppProvider";
 import { discoverRiskCfg } from "@/lib/engine/addons/views/rc";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { rcCfgBytes } from "./rc-bytes";
+import { rcCfgBytes, marketBytes } from "./rc-bytes";
+import { withClock } from "../helpers/clock";
 
 const U = 1_000_000n;
 const k = () => Keypair.generate().publicKey;
@@ -37,9 +38,9 @@ const tagged = (tag: string, size: number, owner: PublicKey, obj: unknown) => {
 let n = 0;
 const world = () => {
   rows = []; store.objs.clear(); n = 0;
-  const market = tagged(`mkt${n++}`, 424, P.percolator, {
-    markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumEwma: 0n,
-    imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: U, status: 0 });
+  const market = k(), data = marketBytes({ marketId: 1n, dex: P.dex });
+  for (const [at, v] of [[MktOff.markPrice, 100n * U], [MktOff.lastOracleSlot, 1000n], [MktOff.maxMoveBps, 5n], [MktOff.maxStaleness, 600n], [MktOff.imBps, 1000n], [MktOff.mmBps, 500n], [MktOff.tradeFeeBps, 10n], [MktOff.minMm, U]] as const) data.writeBigUInt64LE(v, at);
+  rows.push({ key: market, owner: P.percolator, data });
   const pf = { capital: 5000n * U, totalLockedMm: 0n, legs: [] };
   return { market, pf };
 };
@@ -56,8 +57,11 @@ const addCfg = (creator: PublicKey, o: { market?: PublicKey; pf?: typeof W.pf; a
 };
 const addRecord = (creator: PublicKey, o: { cfg?: PublicKey; verified?: number; market?: PublicKey } = {}) => {
   const b = Buffer.alloc(launcher.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); b[5] = o.verified ?? 1;
-  (o.cfg ?? P.launcherCfg).toBuffer().copy(b, 8); (o.market ?? W.market).toBuffer().copy(b, 40); creator.toBuffer().copy(b, 72);
-  rows.push({ key: k(), owner: P.launcher, data: b });
+  (o.cfg ?? P.launcherCfg).toBuffer().copy(b, 8); (o.market ?? W.market).toBuffer().copy(b, 40); creator.toBuffer().copy(b, 72); b.writeBigUInt64LE(1n, 104);
+  const key = k(); rows.push({ key, owner: P.launcher, data: b });
+  // a market of the Launcher pays its fees to its record
+  const m = rows.find((r) => r.key.equals(o.market ?? W.market) && r.owner.equals(P.percolator));
+  if (m) launcher.deriveSplitPda(P.launcher, key)[0].toBuffer().copy(m.data, MktOff.rewardRecipient);
 };
 const byKey = () => new Map(rows.map((r) => [r.key.toBase58(), r]));
 const info = (r?: Row) => (r ? { data: r.data, owner: r.owner, executable: false, lamports: 1, rentEpoch: 0 } : null);
@@ -67,7 +71,7 @@ const ctx = () => {
   const idx = byKey();
   const conn = {
     getAccountInfo: async (a: PublicKey) => info(idx.get(a.toBase58())),
-    getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((x) => info(idx.get(x.toBase58()))),
+    getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(withClock((x) => info(idx.get(x.toBase58())), 1040)),
     getSlot: async () => 1040,
     getProgramAccounts: async (p: PublicKey, o: { filters?: never[] }) => rows.filter((r) => r.owner.equals(p) && matches(r, o.filters)).map((r) => ({ pubkey: r.key, account: info(r)! })),
   };
@@ -185,7 +189,7 @@ describe("a closed market does not take the whole list down, and its liquidity i
   });
   it("closed in place (Core-owned, magic overwritten, parseMarket throws): same", async () => {
     addCfg(P.creator); addRecord(P.creator);
-    const dead = tagged("dead", 424, P.percolator, new Error("Market: bad magic"));
+    const dead = k(); rows.push({ key: dead, owner: P.percolator, data: Buffer.alloc(424) });
     addCfg(P.creator, { market: dead }); addRecord(P.creator, { market: dead });
     const items = await readMarketItems(ctx(), null);
     expect(items.some((i) => i.address.equals(W.market))).toBe(true);

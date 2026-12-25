@@ -14,10 +14,10 @@ import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 const k = () => Keypair.generate().publicKey;
 const owner = k(), stranger = k();
 const P = k(), DEX = k(), MKT = k(), RC_PROG = k(), CFG = k(), MINT = k(), VAULT = k(), LPP = k(), LEGMKT = k(), LEGMKT2 = k();
-const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rcLong: 0n, rcShort: 0n, padBps: 0n };
+const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rcLong: 0n, rcShort: 0n, padBps: 0n, marketId: 1n };
 vi.mock("@/lib/engine/addons/views/rc", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/rc")>()), parseOwnedRiskCfg: () => cfg }));
 // byte 0 of a fake Core account says what it is; the rest carries the numbers (the real byte layouts are covered by the localnet matrix)
-const world = { market: { status: 0, statusName: "Active", markPrice: 150_000_000n, imBps: 1000n, tradeFeeBps: 10n, minMm: 1000n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n }, legs: [] as { market: PublicKey; sideName: "long" | "short" | "flat"; posPnl: bigint }[] };
+const world = { market: { marketId: 1n, status: 0, statusName: "Active", markPrice: 150_000_000n, imBps: 1000n, tradeFeeBps: 10n, minMm: 1000n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n }, legs: [] as { market: PublicKey; sideName: "long" | "short" | "flat"; posPnl: bigint }[] };
 vi.mock("@percolator/lean", async (orig) => ({
   ...(await orig<typeof import("@percolator/lean")>()),
   parseMarket: (b: Buffer) => { if (b[0] !== 1) throw new Error("Market: bad magic"); return world.market; },

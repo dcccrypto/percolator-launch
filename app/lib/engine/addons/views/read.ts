@@ -159,7 +159,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   for (const a of rcs) {
     try {
       const c = RC.parseRiskCfg(a.data!), m = c.market.toBase58(), creator = records.get(m)?.creator;
-      RC.assertCfgBound(c, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: c.market });
+      RC.assertCfgBound(c, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: c.market, marketId: c.marketId }); // the market's number of now is compared where its limits are read
       if (!(creator && RC.deriveRiskCfg(ctx.dep.risk!.program, c.market, creator)[0].equals(a.address)) && !listed.some((x) => x.equals(a.address))) continue;
       rcBy.set(m, a.address); rcParsed.set(m, { address: a.address, cfg: c });
       cycle.seed(a.address, { data: a.data!, executable: false, lamports: 0, owner: a.owner });

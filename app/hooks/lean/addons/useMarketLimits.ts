@@ -11,7 +11,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { readMarketItems, visibleItems, feedUnchecked, listIncomplete, closedMarketsOf, uncheckedKey, type MarketItem } from "@/lib/engine/addons/views/read";
-import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow } from "@/lib/engine/addons/views/rc";
+import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow, EndsMarketError } from "@/lib/engine/addons/views/rc";
 import { runPlan } from "@/lib/engine/addons/context";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
@@ -42,7 +42,10 @@ export interface MarketLimitsData {
   /** a part was closed (or may still be) and the page still shows the position from before: another press would take a second part of it unseen */
   partBusy: (riskCfg: PublicKey, shown: bigint) => boolean;
   /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
-  closePosition: (riskCfg: PublicKey) => Promise<void>;
+  /** `endMarket`: only after the user said yes to `endsMarket` */
+  closePosition: (riskCfg: PublicKey, endMarket?: boolean) => Promise<void>;
+  /** the last close found no way out but ending this market (its risk cfg) for everyone: the page asks */
+  endsMarket?: PublicKey | null;
   /** finish opening a launched market: risk controller and liquidity (one wallet prompt; what is missing is read from the chain) */
   enableTrading: (a: EnableArgs, settle?: Settle) => Promise<void>;
   /** one press of Withdraw (market liquidity): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
@@ -84,6 +87,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const [status, setStatus] = useState<string | null>(null);
   const [statusTx, setStatusTx] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [endsMarket, setEndsMarket] = useState<PublicKey | null>(null);
   const inflight = useRef(false);
   // the page is gone or another wallet is connected: a press that still waits for a busy RPC must not end in a wallet prompt
   const presser = useRef<string | null>(null);
@@ -97,7 +101,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>, settle?: Settle, done: string | ((r: unknown) => string) = `${name}: done`): Promise<void> => {
     if (inflight.current) { settle?.("failed"); return; }
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); settle?.("failed"); return; }
-    inflight.current = true; setBusy(name); setActionError(null); setStatus(null); setStatusTx(null);
+    inflight.current = true; setBusy(name); setActionError(null); setStatus(null); setStatusTx(null); setEndsMarket(null);
     try {
       const by = wallet.publicKey.toBase58();
       const r = await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus, stopped: () => presser.current !== by });
@@ -109,7 +113,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     } finally { inflight.current = false; setBusy(null); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
   }, [ctx, wallet, swr, after]);
   return {
-    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, statusTx, actionError,
+    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, statusTx, actionError, endsMarket,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg), undefined, (r) => ((r as { landed?: boolean }).landed ? "Funding updated" : "No update was due yet. It goes through when the price or the funding is due.")),
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
     // every order that opens anything shows its price limit first (tradeGate); one pressed without a limit was shown as a reduction, and must never open, whatever became of the position since
@@ -137,7 +141,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       catch (e) { push({ kind: "failed", text: `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`, maybeSent: true }); settle?.("unknown"); }
       finally { inflight.current = false; setBusy(null); setStatus(null); invalidateReads(); setPressCount((n) => n + 1); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
     },
-    closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress }), undefined, "Position closed"),
+    closePosition: (cfgAddress, endMarket) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress, endMarket }).catch((e) => { if (e instanceof EndsMarketError) setEndsMarket(cfgAddress); throw e; }), undefined, "Position closed"),
     updateLimits: (cfgAddress) => run("update limits", async (d) => {
       const { input } = await readLimitsInput(d.ctx, cfgAddress);
       return runPlan(d, "Refreshing leverage limits…", async () => planCrankRc(d.ctx, { cfg: input.cfg, cfgAddress }));
