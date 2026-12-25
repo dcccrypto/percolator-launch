@@ -22,10 +22,12 @@ import { pctOfE6 } from "@/lib/engine/addons/views/funding";
 import { stageLine } from "@/lib/engine/addons/views/enable";
 import type { EnginePosition } from "@/lib/engine/types";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
-import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, LIQ_PRICE_HEADER, LIQ_PRICE_HINT, POSITION_HEALTH_HEADER, POSITION_HEALTH_HINT, healthFigures, hiddenRiskText, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
+import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, LIQ_PRICE_HEADER, LIQ_PRICE_HINT, POSITION_HEALTH_HEADER, POSITION_HEALTH_HINT, hiddenRiskText } from "@/lib/engine/leg-health-copy";
 import { describeEntryPrice } from "@/lib/entry-price-display";
 import { sinceEntry } from "@/lib/engine/entry";
-import { seatEntry } from "@/lib/engine/addons/seat/entry";
+import { seatBook, seatEntry } from "@/lib/engine/addons/seat/entry";
+import { pnlParts, type PnlParts } from "@/lib/engine/addons/seat/pnl";
+import { HealthCell, LiqCell, PnlBreakdown, pnlText, pnlTone, signedPct } from "./PositionCells";
 import { useEntryPrices } from "@/hooks/lean/useEntryPrices";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanApp, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
@@ -205,7 +207,7 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
 
 /* ------------------------------------------------------------------ positions */
 
-export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null; /** average fill price, when the fills add up to the position */ entry: bigint | null; /** profit since entry at the mark */ since: { pnl: bigint; bps: bigint } | null }
+export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null; /** average fill price, when the fills add up to the position */ entry: bigint | null; /** profit since entry at the mark; with `parts`, their net */ since: { pnl: bigint; bps: bigint } | null; /** a seat's result in its parts */ parts?: PnlParts | null }
 
 /** the wallet's open positions: each market item that has one (with PnL from the trading account's leg when it is found) */
 export function usePositions(): { rows: PositionRow[] | undefined; markets: ReturnType<typeof useOrderedMarkets>; account: ReturnType<typeof useLeanAccount> } {
@@ -217,8 +219,10 @@ export function usePositions(): { rows: PositionRow[] | undefined; markets: Retu
     const legs = account.account?.positions ?? [];
     const used = new Set<EnginePosition>();
     const out: PositionRow[] = [];
-    const entryOf = (l: EnginePosition | null, mark: bigint | null, it?: MarketItem): Pick<PositionRow, "entry" | "since"> => {
+    const entryOf = (l: EnginePosition | null, mark: bigint | null, it?: MarketItem): Pick<PositionRow, "entry" | "since" | "parts"> => {
       const held = !l ? 0n : l.side === "long" ? l.size : -l.size, entry = it?.seat ? seatEntry(it.seat) : l?.marketAddress ? entryPrice(l.marketAddress) : null;
+      const book = l && it?.seat ? seatBook(it.seat) : null, parts = book && mark !== null ? pnlParts(book, it!.seat!.core?.market, mark, it!.margins?.tradeFeeBps ?? 0n) : null;
+      if (parts) return { entry, parts, since: { pnl: parts.net, bps: parts.paid > 0n ? (parts.net * 10_000n) / parts.paid : 0n } };
       return { entry, since: entry !== null && mark !== null ? sinceEntry(held, entry, mark) : null };
     };
     for (const it of markets.items) {
@@ -239,15 +243,11 @@ export function usePositions(): { rows: PositionRow[] | undefined; markets: Retu
 
 const ENTRY_HINT = "Average price of your fills, from the trade history. A dash while a fill may be missing there.";
 const PNL_HINT = "At the mark price against your entry. Fees and funding are not included.";
+const PNL_HEAD = "Of the open position. Tap a figure for its parts; the words under it say what it includes.";
 const UNSETTLED_HINT = "Not yet moved into your collateral. Your entry price is not known yet, so this is not the whole result.";
-/** under a cent is zero: no "-$0.00" and no colour for it */
-const cents = (v: bigint): bigint => (v > -10_000n && v < 10_000n ? 0n : v);
-export const pnlText = (v: bigint): string => usd(cents(v));
-export const pnlTone = (v: bigint): string | undefined => { const c = cents(v); return c === 0n ? undefined : c > 0n ? "var(--long)" : "var(--short)"; };
-const signedPct = (bps: bigint): string => `${bps > 0n ? "+" : ""}${(Number(bps) / 100).toFixed(2)}%`;
+export { pnlText, pnlTone };
 
 const least = (a: bigint, b: bigint): bigint => { const v = a < b ? a : b; return v > 0n ? v : 0n; };
-const STATUS_COLOR: Record<LegHealth["status"], string> = { liquidatable: "var(--short)", near: "var(--warning)", ok: "var(--long)", unknown: "var(--text-dim)" };
 
 /** the positions that are at risk while the account figure looks fine, in plain words (one line each) */
 export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typeof useLeanAccount>["account"] }> = ({ rows, account }) => {
@@ -268,6 +268,7 @@ export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typ
 
 /** profit since entry; while the entry is not known, what the chain has not settled yet, and called that */
 const PnlCell: FC<{ r: PositionRow }> = ({ r }) => {
+  if (r.parts) return <PnlBreakdown p={r.parts} />;
   const v = r.since?.pnl ?? r.pnl;
   return <div style={{ ...mono, color: v === null ? undefined : pnlTone(v) }}>{v === null ? "–" : pnlText(v)}{v !== null && <div className={`text-[11px] ${r.since ? "" : "text-[var(--text-dim)]"}`}>{r.since ? signedPct(r.since.bps) : "unsettled"}</div>}</div>;
 };
@@ -286,10 +287,10 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
         <HiddenRiskNotice rows={shown} account={account.account} />
         <div className="overflow-x-auto">
           <table role="table" className="w-full sm:min-w-[760px] max-sm:block">
-            <thead className="max-sm:hidden"><tr><th className={thCls}>Market</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`} title={ENTRY_HINT}>Entry</th><th className={`${thCls} text-right`}>Mark</th><th className={`${thCls} text-right`} title={PNL_HINT}>PnL</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={thCls}><span className="sr-only">Close</span></th></tr></thead>
+            <thead className="max-sm:hidden"><tr><th className={thCls}>Market</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`} title={ENTRY_HINT}>Entry</th><th className={`${thCls} text-right`}>Mark</th><th className={`${thCls} text-right`} title={PNL_HEAD}>PnL</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={thCls}><span className="sr-only">Close</span></th></tr></thead>
             <tbody role="rowgroup" className="max-sm:block">
               {shown.map((r) => {
-                const h = r.health, per = tokensPer(r.item), cell = h ? liqPriceCell(h, per) : null;
+                const h = r.health, per = tokensPer(r.item);
                 const entryDisplay = describeEntryPrice({ entryE6: r.entry, source: r.entry === null ? "unknown" : "server", formatPrice: (v: bigint) => tokenPxText(v, per), unknownText: "–" });
                 return (
                 <tr key={r.key} role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)] max-sm:grid max-sm:grid-cols-3 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-4 max-sm:py-3">
@@ -301,12 +302,12 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
                   <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : tokenQtyText(r.size, per)}<div className="text-[11px] text-[var(--text-dim)]">{usd(r.notional)}</div></td>
                   <td role="cell" data-label="Entry" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-entry" title={ENTRY_HINT}>{entryDisplay.text}{entryDisplay.known && <div className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">from trades</div>}</td>
                   <td role="cell" data-label="Mark" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-mark">{r.item ? tokenPxText(r.item.markPrice, per) : "–"}</td>
-                  <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell}`} title={r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
+                  <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell}`} title={r.parts ? undefined : r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
                   <td role="cell" data-label={LIQ_PRICE_HEADER} className={`${tdCls} text-right ${mobCell}`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
-                    {cell ? (<><div style={mono}>{cell.main}</div>{cell.sub && <div className="text-[11px] text-[var(--text-dim)]">{cell.sub}</div>}</>) : "–"}
+                    {h ? <LiqCell h={h} per={per} /> : "–"}
                   </td>
-                  <td role="cell" data-label={POSITION_HEALTH_HEADER} className={`${tdCls} ${mobCell} max-sm:col-span-2`} data-testid="lean-position-health" title={POSITION_HEALTH_HINT}>
-                    {h ? (<><div className="text-[12px] font-semibold" style={{ color: STATUS_COLOR[h.status] }}>{statusLabel(h)}</div><div className="text-[11px] text-[var(--text-dim)]" style={mono}>{healthFigures(h)}</div></>) : r.mm === null ? "–" : <span className="text-[11px] text-[var(--text-dim)]">needs {usd(r.mm)}</span>}
+                  <td role="cell" data-label={POSITION_HEALTH_HEADER} className={`${tdCls} ${mobCell} max-sm:col-span-2`} data-testid="lean-position-health">
+                    {h ? <HealthCell h={h} /> : r.mm === null ? "–" : <span className="text-[11px] text-[var(--text-dim)]">needs {usd(r.mm)}</span>}
                   </td>
                   <td role="cell" className={`${tdCls} text-right ${mobCell} max-sm:col-span-1 max-sm:self-end max-sm:before:hidden`}>
                     {closer?.key === r.key ? (
