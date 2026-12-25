@@ -27,6 +27,7 @@ const state: { items: MarketItem[] } = { items: [] };
 const params = vi.hoisted(() => ({ wallet: undefined as string | undefined }));
 const close = vi.fn(), trade = vi.fn(async () => {});
 
+vi.mock("@/components/lean/addons/SeatTicket", () => ({ SeatTicket: () => <div data-testid="seat-ticket" />, SeatMoney: () => null }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ wallet: params.wallet }), useRouter: () => ({ push: () => {} }), usePathname: () => "/markets" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => ({
