@@ -286,6 +286,8 @@ const TradeSkeleton: FC = () => (
   </div>
 );
 
+/** where orders go to the price servers the ticket says when the price is too far off: they know better than the feed account, and a line up here that comes and goes moves the buttons */
+const noted = (x: MarketItem): MarketItem => (x.bySeat && x.priceCheck === "far" ? { ...x, priceCheck: undefined } : x);
 const tradesNow = (x: MarketItem): boolean => marketGroup(x) === "live" && !isMarketStale(x) && !openBlockLine(x);
 
 export default function LeanTrade({ market: marketProp }: { market?: string }) {
@@ -338,9 +340,9 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                     {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market. Closing usually still works.</Notice>}
                     {it.funding.kind === "relay" && it.funding.dtSlots > 750n && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
                   </>}
-                {openBlockLine(it) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(it)}</Notice>}
+                {openBlockLine(noted(it)) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
                 {it.mint ? <div data-testid="lean-token-line" className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)]">token <MintChip mint={it.mint} />{it.flags?.length ? <span data-testid="lean-token-flags">{flagWords(it.flags).join(", ")}</span> : null}</div> : null}
-                <MarketWarnings it={it} />
+                <MarketWarnings it={noted(it)} />
               </div>
               <div className="flex flex-col gap-2 px-2 pt-2 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[clamp(480px,64dvh,860px)_auto] lg:gap-3 lg:px-6">
                 <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:h-full"><ChartEntry.Provider value={entry === null ? null : Number(entry) / 1e6}><LeanChart it={it} /></ChartEntry.Provider></div>

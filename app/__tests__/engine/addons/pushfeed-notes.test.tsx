@@ -112,6 +112,11 @@ describe("/trade", () => {
     fireEvent.click(c);
     expect(close).toHaveBeenCalled();
   });
+  it("with price servers the ticket says it, not a line above that moves the buttons; other reasons stay above", () => {
+    state.items = [mk({ priceCheck: "far", bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />); expect(screen.getByTestId("seat-ticket")).toBeTruthy();
+    expect(screen.queryByTestId("lean-price-warning")).toBeNull(); expect(screen.queryByTestId("market-warning")).toBeNull(); cleanup();
+    state.items = [mk({ priceCheck: "halted", bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />); expect(screen.getByTestId("lean-price-warning").textContent).toContain(RC.REFUSAL_TEXT.halted);
+  });
   it("a market near its feed trades as usual", () => {
     state.items = [mk()];
     render(<LeanTrade market={K(1).toBase58()} />); fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: "0.01" } });
