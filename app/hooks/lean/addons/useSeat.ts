@@ -126,6 +126,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     const t = clock.from(), asset = it?.asset ?? ""; let ms: number | undefined, told: bigint | null = null; const before = bookOf(at58!);
     const good = (at: "filled" | "confirmed", f: Fill): SeatStatus => ({ tone: "good", stage: at, text: filledText(f, w.buys, asset), tx: f.sig, ...(ms !== undefined ? { ms } : {}) });
     const end = await seatOrder({ ...base(), lane: lane!, keys: keysOf() }, v, w, (s) => {
+      if (s.at === "held") return setStatus({ tone: "busy", stage: "held", text: s.text });
       if (s.at !== "confirmed") clock.mark(s.at, s.at === "filling" ? s.steps : undefined);
       if (s.at === "sent" || s.at === "filling") return setStatus({ tone: "busy", stage: s.at, text: s.at === "sent" ? "Sent to the price servers" : "Filling…" });
       if (s.at === "filled") {

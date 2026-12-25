@@ -11,7 +11,7 @@ import { placeFor } from "@/lib/engine/addons/seat/plans";
 import { orderServersOf } from "@/lib/engine/order-servers";
 import { orderServersConnectSrc } from "@/lib/order-servers-csp";
 import type { KeyStore, TradeKey } from "@/lib/engine/addons/seat/keys";
-import { codeText, noText, REFUSED, SERVERS_AWAY, UNSURE, LATE } from "@/lib/engine/addons/seat/words";
+import { codeText, heldText, noText, REFUSED, SERVERS_AWAY, UNSURE, LATE } from "@/lib/engine/addons/seat/words";
 
 const k = () => Keypair.generate().publicKey;
 class Fake implements Socket {
@@ -102,15 +102,17 @@ describe("the line to the price servers", () => {
     w.last(1).say({ t: "sent", id: idOf(), sig: "S" }); w.last(1).say({ t: "done", id: idOf(), sig: "S", slot: "101", px: "9", qty: "5", exit: false });
     await expect(p).resolves.toEqual({ kind: "filled", fill: { sig: "S", slot: 101n, px: 9n, qty: 5n, exit: false } }); expect(seen).toEqual(["sent", "fillingS"]);
   });
-  it("one server's no is not enough, not even said three times, nor are two: the third can still fill it with one of them", async () => {
+  it("one server's no is not enough, not even said three times, nor are two, nor three: only when all of them say that they never will", async () => {
     const w = world(); w.lane.open(desk); w.up(0, 1, 2); let done = false;
     const p = w.lane.send(desk, order(), key).then((x) => { done = true; return x; }); await settle();
     for (let i = 0; i < 3; i++) w.last(0).say({ t: "no", id: idOf(), code: "price", why: "x" }); await settle(); expect(done).toBe(false);
     w.last(2).say({ t: "no", id: idOf(), code: "price", why: "x" }); await settle(); expect(done).toBe(false);
-    w.last(1).say({ t: "no", id: idOf(), code: "small", why: "x" }); await expect(p).resolves.toEqual({ kind: "refused", why: "price", text: noText("price") });
+    w.last(1).say({ t: "no", id: idOf(), code: "small", why: "x" }); await settle(); expect(done).toBe(false); // each of them may have signed before
+    for (const i of [0, 2]) w.last(i).say({ t: "no", id: idOf(), code: "price", never: true }); w.last(1).say({ t: "failed", id: idOf(), error: 1049, never: true }); await settle(); expect(done).toBe(false);
+    w.last(1).say({ t: "no", id: idOf(), code: "small", never: true }); await expect(p).resolves.toEqual({ kind: "refused", why: "price", text: noText("price") });
   });
-  it("three different reasons: none of them is believed; a busy server may still fill it", async () => {
-    const said = async (...x: string[]) => { const w = world(); w.lane.open(desk); w.up(0, 1, 2); let out: unknown = null; void w.lane.send(desk, order(), key).then((o) => { out = o; }); await settle(); x.forEach((code, i) => w.last(i).say({ t: "no", id: idOf(), code })); await settle(); return { out, w }; };
+  it("three different reasons: none of them is believed; one that does not say never may still fill it", async () => {
+    const said = async (...x: string[]) => { const w = world(); w.lane.open(desk); w.up(0, 1, 2); let out: unknown = null; void w.lane.send(desk, order(), key).then((o) => { out = o; }); await settle(); x.forEach((code, i) => w.last(i).say({ t: "no", id: idOf(), code, ...(code === "busy" ? {} : { never: true }) })); await settle(); return { out, w }; };
     expect((await said("price", "small", "spoil")).out).toEqual({ kind: "refused", why: "none", text: REFUSED });
     const b = await said("price", "busy", "price"); expect(b.out).toBeNull();
     let late: unknown = null; const w = world(); w.lane.open(desk); w.up(0, 1); void w.lane.send(desk, order(), key).then((o) => { late = o; }); await settle();
@@ -207,8 +209,16 @@ describe("one order from press to end", () => {
     const w = open(); void run(w, chain(() => 7n, () => 100), { ...seat(), slot: 111n } as never); await settle();
     expect(parseOrder(Buffer.from(String(w.last(0).orders()[0].order), "base64"))).toMatchObject({ madeSlot: 110n, lastSlot: 135n });
   });
+  const past: [number, Record<string, unknown>][] = [0, 1].map((i) => [i, { t: "slot", slot: "127" }]);
+  it("two servers refuse it and it may still fill: the reason is shown, and that it is being checked", async () => {
+    const w = open(), said: Stage[] = []; let slot = 100; const p = run(w, chain(() => 7n, () => (slot += 3)), seat(), keys(key), (s) => said.push(s));
+    await answer(w, [0, { t: "failed", error: 1049 }]); expect(said.map((s) => s.at)).toEqual(["sent"]); await answer(w, [2, { t: "failed", error: 1049 }]); await settle();
+    expect(said.at(-1)).toEqual({ at: "held", text: "The price passed your limit. Checking that nothing was filled, a few seconds…" }); await answer(w, ...past); await expect(p).resolves.toEqual({ kind: "refused", why: "1049", text: codeText(1049) }); expect(slot).toBeGreaterThan(125);
+    for (const c of [1022, 1042, 1048, 106, 1031, 9999]) expect(heldText(codeText(c))).not.toMatch(/Nothing happened/);
+    for (const c of ["old", "price", "small", "spoil", "far", "zzz"]) expect(heldText(noText(c))).not.toMatch(/Nothing happened|again/);
+  });
   it("the program's refusals in plain words", async () => {
-    for (const c of [1044, 1046, 1048, 1049, 1050, 1051]) { const w = open(), p = run(w, chain(() => 7n, () => 130)); await answer(w, [2, { t: "failed", sig: "S", error: c }], [1, { t: "failed", sig: "S", error: c }], [0, { t: "failed", sig: "S", error: c }]); await expect(p).resolves.toEqual({ kind: "refused", why: String(c), text: codeText(c) }); expect(codeText(c)).not.toMatch(/\d{4}/); }
+    for (const c of [1044, 1046, 1048, 1049, 1050, 1051]) { const w = open(), p = run(w, chain(() => 7n, () => 130)); await answer(w, [2, { t: "failed", sig: "S", error: c }], [1, { t: "failed", sig: "S", error: c }], [0, { t: "failed", sig: "S", error: c }], ...past); await expect(p).resolves.toEqual({ kind: "refused", why: String(c), text: codeText(c) }); expect(codeText(c)).not.toMatch(/\d{4}/); }
   });
   it("signs nothing without a key, with an ended key, with another device's key, or while a close is asked", async () => {
     const other: TradeKey = { ...key, publicKey: k() };

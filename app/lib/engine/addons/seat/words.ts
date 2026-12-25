@@ -38,6 +38,9 @@ const BY_WORD: Record<string, string> = {
 export const codeText = (code: number): string => BY_CODE[code] ?? `The market refused this order (${code}). Nothing happened.`;
 export const noText = (word: string): string => BY_WORD[word] ?? REFUSED;
 
+/** the reason alone, while it is not yet sure that nothing happened */
+export const heldText = (text: string): string => `${/^.*?\.(?= |$)/.exec(text)?.[0] ?? text} Checking that nothing was filled, a few seconds…`;
+
 export const CONSENT = "Allow this browser to trade for you? It can open and close positions in this market. It can never withdraw.";
 export const APART = "The token's last trade and its pool are too far apart right now. Openings wait until they meet again. You can still close.";
 export const NO_CAP = "The limit of this market is still being measured from the token's pools. Openings start in a moment. You can still close.";

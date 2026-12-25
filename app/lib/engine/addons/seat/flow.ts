@@ -8,11 +8,11 @@ import type { KeyStore } from "./keys";
 import { fillIn, fillOf } from "./entry";
 import { ALL, mayTrade, parseSeat, type Order, type Pool, type Seat } from "./orders";
 import { LIFE, whyText, type Fill, type Lane } from "./servers";
-import { LATE, SERVERS_AWAY, UNSURE, codeText, noText } from "./words";
+import { LATE, SERVERS_AWAY, UNSURE, codeText, heldText, noText } from "./words";
 
 export interface TradeDeps { ctx: AddonsContext; pool: Pool; wallet: PublicKey; lane: Lane; keys: KeyStore; sleep?: (ms: number) => Promise<void> }
 export interface Wish { buys: boolean; /** contracts; ALL only with reduceOnly */ qty: bigint; worst: bigint; reduceOnly?: boolean }
-export type Stage = { at: "sent" } | { at: "filling"; sig?: string; /** the server's own clock, see timing.ts */ steps?: unknown } | { at: "filled"; fill: Fill } | { at: "confirmed"; fill: Fill };
+export type Stage = { at: "sent" } | /** refused by two servers, and it may still fill for a few seconds */ { at: "held"; text: string } | { at: "filling"; sig?: string; /** the server's own clock, see timing.ts */ steps?: unknown } | { at: "filled"; fill: Fill } | { at: "confirmed"; fill: Fill };
 export type End = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "unsure"; text: string };
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -44,7 +44,7 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   if (!key || !mayTrade(seat.seat, key.publicKey, slot)) return { kind: "refused", why: "key", text: noText("key") };
   const o: Order = { seat: seat.address, seq: seat.seat.seq, qty: w.qty, worst: w.worst, buys: w.buys, reduceOnly: !!w.reduceOnly, madeSlot: slot, lastSlot: slot + LIFE };
   let named: string | undefined;
-  const out = await d.lane.send(desk, o, key, (s, sig, steps) => { named = sig ?? named; stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}), ...(steps ? { steps } : {}) }); });
+  const out = await d.lane.send(desk, o, key, (s, sig, steps) => { if (s === "held") { stage?.({ at: "held", text: heldText(whyText(sig)) }); return; } named = sig ?? named; stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}), ...(steps ? { steps } : {}) }); });
   if (out.kind === "away") return { kind: "refused", why: "away", text: SERVERS_AWAY };
   const used = (s: Seat) => s.seq > o.seq;
   if (out.kind === "filled") {
@@ -57,7 +57,7 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
     stage?.({ at: "confirmed", fill });
     return { kind: "filled", fill };
   }
-  // "nothing happened" is said only when it is so: all three servers refused it, or the chain is past its last slot. "The number is used" says neither: the chain has to show it
+  // "nothing happened" is said only when it is so: all three servers say never, or the chain is past its last slot. "The number is used" says neither: the chain has to show it
   const open = out.kind === "late" || out.why === "number";
   const s = await seatFrom(d, seat.address, open ? o.lastSlot + 1n : 0n, slot, used, open ? 40 : 5);
   if (!s) return { kind: "unsure", text: UNSURE };

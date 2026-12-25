@@ -67,22 +67,22 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
     const moved = (await y()) - top; console.log(`     the button moved by ${moved} px`); if (what !== "first trade, with its deposit") expect(Math.abs(moved), "the page moves under the finger").toBeLessThanOrEqual(24);
     expect(s.box).toBe(""); expect(r.landingToRowMs, "from landing to a complete row").toBeLessThan(300); return r;
   };
-    await id(page, "seat-money").fill("500"); await ready("100");
+    await id(page, "seat-money").fill("500"); await ready("40");
     await timed("first trade, with its deposit", async () => { await id(page, "seat-submit").click(); });
     await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 20_000 });
-    for (const usd of ["60", "40", "30"]) { await ready(usd); await timed(`${usd} more`, async () => { await id(page, "seat-submit").click(); }); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 20_000 }); }
+    for (const usd of ["25", "20", "15"]) { await ready(usd); await timed(`${usd} more`, async () => { await id(page, "seat-submit").click(); }); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 20_000 }); }
 
     // one order in slow motion
-    mode = "hold sent"; await ready("50"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "sent"); await shot(page, "1-pressed");
+    mode = "hold sent"; await ready("20"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "sent"); await shot(page, "1-pressed");
     mode = "hold done"; const go = held.splice(0), done: (() => void)[] = []; go.forEach((f) => f()); await page.waitForTimeout(300);
     // what was held may already have the fill in it: then "filling" was passed; it is pictured with the next order
-    if ((await id(page, "seat-status").getAttribute("data-stage")) !== "filling") { await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 20_000 }); await ready("50"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "filling", { timeout: 20_000 }); }
+    if ((await id(page, "seat-status").getAttribute("data-stage")) !== "filling") { await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 20_000 }); await ready("20"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "filling", { timeout: 20_000 }); }
     await shot(page, "2-filling"); mode = "through"; done.push(...held.splice(0));
     await page.route(/./, async (r) => { if (r.request().method() === "POST" && /getTransaction|getAccountInfo/.test(r.request().postData() ?? "")) await new Promise((x) => setTimeout(x, 2_500)); await r.fallback(); });
     await expect.poll(() => { held.splice(0).forEach((f) => done.push(f)); return done.length; }, { timeout: 10_000 }).toBeGreaterThan(0); done.forEach((f) => f());
     await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "filled", { timeout: 20_000 }); await shot(page, "3-filled"); await page.unroute(/./);
     await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 30_000 }); await page.waitForTimeout(1_000); await shot(page, "4-confirmed");
-    mode = "refuse"; await ready("50"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-kind", "bad", { timeout: 20_000 }); await expect(id(page, "seat-size-input")).toHaveValue("50"); await shot(page, "5-refused"); console.log(`OK   refused: ${await said(page, "seat-status")}`);
+    mode = "refuse"; await ready("20"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "held", { timeout: 5_000 }); await shot(page, "5-checking"); console.log(`OK   checking: ${await said(page, "seat-status")}`); await expect(id(page, "seat-status")).toHaveAttribute("data-kind", "bad", { timeout: 20_000 }); await expect(id(page, "seat-size-input")).toHaveValue("20"); await shot(page, "5-refused"); console.log(`OK   refused: ${await said(page, "seat-status")}`);
     mode = "through";
     // nothing lies over the row
     const over = await page.evaluate(() => { const r = document.querySelector('[data-testid="lean-position-row"]')!; r.scrollIntoView({ block: "center", behavior: "instant" }); const b = r.getBoundingClientRect(), bad: string[] = []; for (let x = b.left + 4; x < Math.min(b.right, innerWidth) - 4; x += 12) for (let y = b.top + 4; y < b.bottom - 4; y += 8) { const e = document.elementFromPoint(x, y); if (e && !r.contains(e) && !e.contains(r)) bad.push((e as HTMLElement).className?.toString().slice(0, 80)); } return [...new Set(bad)]; });
