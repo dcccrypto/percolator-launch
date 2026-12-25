@@ -22,6 +22,7 @@ import { closeFrom, laneFor, type Fill, type LaneState } from "@/lib/engine/addo
 import { closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
 import { AGAIN, ASKED, SPOILT, awayText, filledText } from "@/lib/engine/addons/seat/words";
+import { tokensPer } from "@/lib/engine/per-token";
 
 let store: KeyStore | null = null;
 const keysOf = () => (store ??= browserKeys());
@@ -54,7 +55,7 @@ export interface SeatDesk {
   dropClose: () => Promise<boolean>;
 }
 
-export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & { asset?: string | null } | null, after: () => Promise<unknown>): SeatDesk {
+export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & { asset?: string | null; unitExp?: number } | null, after: () => Promise<unknown>): SeatDesk {
   const wallet = useWalletCompat(), me = wallet.publicKey ?? null, cfg = it?.bySeat ? it.riskCfg : null, urls = ctx?.dep.orderServers;
   const at = useMemo(() => (ctx && cfg && me ? deriveSeat(ctx.dep.risk!.program, cfg, me)[0] : null), [ctx, cfg?.toBase58(), me?.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
   const at58 = at?.toBase58() ?? null;
@@ -134,8 +135,8 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   /** `done` hears it when the fill does: the box is empty in the same frame in which the position shows */
   const fill = async (v: SeatView, w: Wish, clock: OrderClock, done?: Settle, /** a read that was still on its way when the order went out */ later?: () => SeatView | null, /** this is the second try */ again = false): Promise<SeatStatus> => {
     clock.mark("read");
-    const t = clock.from(), asset = it?.asset ?? ""; let ms: number | undefined, told: bigint | null = null; const before = bookOf(at58!);
-    const good = (at: "filled" | "confirmed", f: Fill): SeatStatus => ({ tone: "good", stage: at, text: filledText(f, w.buys, asset), tx: f.sig, ...(ms !== undefined ? { ms } : {}) });
+    const t = clock.from(), asset = it?.asset ?? "", per = tokensPer(it); let ms: number | undefined, told: bigint | null = null; const before = bookOf(at58!);
+    const good = (at: "filled" | "confirmed", f: Fill): SeatStatus => ({ tone: "good", stage: at, text: filledText(f, w.buys, asset, per), tx: f.sig, ...(ms !== undefined ? { ms } : {}) });
     const end = await seatOrder({ ...base(), lane: lane!, keys: keysOf() }, v, w, (s) => {
       if (s.at === "held") return setStatus({ tone: "busy", stage: "held", text: s.text });
       if (s.at !== "confirmed") clock.mark(s.at, s.at === "filling" ? s.steps : undefined);

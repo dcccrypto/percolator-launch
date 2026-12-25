@@ -60,6 +60,10 @@ describe("the size box keeps what was typed", () => {
     await end(money[0]!.done, "failed"); expect(box("seat-amount").value).toBe("25"); expect(btn("seat-withdraw").textContent).toBe("Withdraw"); fireEvent.click(btn("seat-withdraw")); await end(money[1]!.done, "unknown");
     expect([box("seat-amount").value, box("seat-amount").readOnly, btn("seat-withdraw").disabled, btn("seat-deposit").disabled]).toEqual(["25", true, true, true]); expect(screen.getByTestId("seat-money-wait")).toBeTruthy();
   });
+  it("while a close is open nothing is paid out, and the page says so", () => {
+    render(<SeatMoney d={desk({ view: seat({ side: "long", size: U, asked: true }) })} />); expect(btn("seat-withdraw").disabled).toBe(true); expect(screen.getByTestId("seat-money-closing")).toBeTruthy(); cleanup();
+    render(<SeatMoney d={desk({ view: seat({ side: "long", size: U }) })} />); expect(btn("seat-withdraw").disabled).toBe(false); expect(screen.queryByTestId("seat-money-closing")).toBeNull();
+  });
   it("more than is free, or more than the wallet has, cannot be pressed", () => { render(<SeatMoney d={desk()} />); type("seat-amount", "501"); expect(btn("seat-withdraw").disabled).toBe(true); expect(btn("seat-deposit").disabled).toBe(false); type("seat-amount", "5001"); expect(btn("seat-deposit").disabled).toBe(true); });
 });
 
@@ -75,10 +79,10 @@ describe("what it costs is said before the press", () => {
     fireEvent.click(btn("seat-submit")); expect(Number(sent[0]!.w.worst) / 1e6).toBeGreaterThan(about); cleanup(); __forgetTypedForTest();
     show(desk(), crowd(17n * U), false); expect(text("seat-expected")).toBe("from $99.00"); expect(screen.getByText("You get about")).toBeTruthy(); // the other side is not crowded
   });
-  it("an order that would be refused names no price; one that closes says the fee alone", () => {
+  it("an order that would be refused names no price; one that closes costs no spread and no fee", () => {
     show(desk(), crowd(0n)); type("seat-size-input", "2100"); expect([text("seat-expected"), text("seat-cost")]).toEqual(["–", "–"]); cleanup(); __forgetTypedForTest();
-    const view = seat({ side: "long", size: 10n * U }); show(desk({ view }), crowd(17n * U), false); type("seat-size-input", "100"); expect(screen.getByText("Cost to close")).toBeTruthy(); expect([text("seat-expected"), text("seat-cost")]).toEqual(["$100.00", "0.10% · $0.10"]);
-    expect(text("seat-close-about")).toBe("Closes at about $100.00, the price now. No spread, fee 0.10%."); expect(text("seat-close-worst")).toBe("at least $97.00");
+    const view = seat({ side: "long", size: 10n * U }); show(desk({ view }), crowd(17n * U), false); type("seat-size-input", "100"); expect(screen.getByText("Cost to close")).toBeTruthy(); expect([text("seat-expected"), text("seat-cost")]).toEqual(["$100.00", "0.00% · $0.00"]);
+    expect(text("seat-close-about")).toBe("Closes at about $100.00, the price now. No spread, no fee."); expect(text("seat-close-worst")).toBe("at least $97.00");
   });
 });
 

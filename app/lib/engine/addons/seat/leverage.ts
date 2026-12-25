@@ -1,0 +1,99 @@
+/**
+ * Leverage on a seat. The program stores none: each market has its own money, and an order that opens is accepted when the money LEFT after the fee and the distance of the fill from the
+ * mark covers the margin of the whole position (RiskController `postFillGate`). So leverage here is the position's value at the mark over that money, and the most one can have is read
+ * off the same test the order will meet (`previewOrder`), never from a number written here.
+ */
+import { slotsToText } from "@/lib/engine/slot-time";
+import { liveTarget, limitsView, previewOrder, sideMost, xs, type LimitsInput } from "../views/limits";
+import { pricedInput } from "./cost";
+
+const U = 1_000_000n, BPS = 10_000n, HUGE = 10n ** 30n;
+const cdiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
+const max = (a: bigint, b: bigint) => (a > b ? a : b);
+
+/** kept back from the money when the largest order is worked out: the price moves a little between the press and the fill, and an order at the very edge would then be refused */
+export const HEADROOM_BPS = 50n;
+
+export interface Lever {
+  limits: LimitsInput; /** the market's own price */ mark: bigint; /** the worse of the servers' prices and the mark (seat/servers basePrice) */ base: bigint; capUsd: bigint | null | undefined;
+  /** contracts already held on the SAME side as the order (0 for none) */ held: bigint; buys: boolean; /** money in this market that the program counts */ money: bigint; feeBps: bigint;
+}
+export interface Opening { /** fee and distance from the mark, quote atoms */ cost: bigint; /** money left behind the position */ left: bigint; /** the whole position at the mark */ value: bigint; /** value / left, x100 */ levX100: bigint }
+
+const signed = (l: Lever) => (l.buys ? l.held : -l.held);
+const priced = (l: Lever): LimitsInput => pricedInput(l.limits, l.base, l.capUsd, signed(l))!;
+
+/** an order of `qty` more contracts: what it leaves behind; null = the program would refuse it */
+export function opening(l: Lever, qty: bigint): Opening | null {
+  if (qty <= 0n || l.money <= 0n || l.mark <= 0n || l.base <= 0n) return null;
+  const input = priced(l), at = previewOrder(input, { buys: l.buys, qty, equity: HUGE });
+  if (!at.ok) return null;
+  const px = at.execPrice, gap = l.buys ? px - l.mark : l.mark - px;
+  const cost = cdiv(qty * px * l.feeBps, U * BPS) + (gap > 0n ? cdiv(qty * gap, U) : 0n), left = l.money - cost;
+  if (left <= 0n) return null;
+  // margin is counted at the mark; previewOrder counts it at `base`, which for a sell can be the lower of the two
+  const spare = (left * (BPS - HEADROOM_BPS)) / BPS, equity = l.mark > l.base ? (spare * l.base) / l.mark : spare;
+  if (!previewOrder(input, { buys: l.buys, qty, equity }).ok) return null;
+  const value = cdiv((l.held + qty) * l.mark, U);
+  return { cost, left, value, levX100: (value * 100n) / left };
+}
+
+/** the largest order, in contracts, that the program is expected to take with this money */
+export function largestOpen(l: Lever): bigint {
+  if (l.money <= 0n || l.mark <= 0n || l.base <= 0n) return 0n;
+  const top = sideMost(priced(l)) + 1n;
+  let lo = 0n, hi = top < 10_000_000_000_000n ? top : 10_000_000_000_000n;
+  while (lo < hi) { const mid = (lo + hi + 1n) / 2n; if (opening(l, mid)) lo = mid; else hi = mid - 1n; }
+  return lo;
+}
+
+/** leverage in tenths, to the nearest one: 4.97x reads 5.0x */
+export const tenths = (levX100: bigint): number => Number((levX100 + 5n) / 10n) / 10;
+
+export interface LeverRange { /** the largest order */ most: bigint; /** slider ends, in x (tenths). `max` below `min`: not even `min` can be had */ min: number; max: number }
+
+export function leverRange(l: Lever): LeverRange {
+  const most = largestOpen(l), at = opening(l, most);
+  const now = l.money > 0n && l.held > 0n ? tenths((cdiv(l.held * l.mark, U) * 100n) / l.money) : 0;
+  return { most, min: Math.max(1, Math.ceil(now * 10) / 10), max: at ? tenths(at.levX100) : 0 };
+}
+
+/** the order that brings the position to `lever` times the money; never more than the largest */
+export function qtyForLever(l: Lever, lever: number, most: bigint): bigint {
+  const want = BigInt(Math.round(lever * 100));
+  let lo = 0n, hi = most;
+  while (lo < hi) {
+    const mid = (lo + hi) / 2n, at = mid > 0n ? opening(l, mid) : null;
+    const under = mid === 0n || (at !== null && at.levX100 < want);
+    if (under) lo = mid + 1n; else hi = mid;
+  }
+  return lo;
+}
+
+const dollars = (atoms: bigint) => `$${(atoms / U).toLocaleString("en-US")}`;
+
+/**
+ * Why the slider stops where it does, in one or two plain sentences. `most` = the largest order for this money. Says what would have to change for more.
+ */
+export function whyNoMore(l: Lever, most: bigint): string {
+  const input = priced(l), v = limitsView(input), c = input.cfg, m = input.market;
+  // what refuses one step more, money aside
+  const next = most + max(most / 200n, 1n), side = previewOrder(input, { buys: l.buys, qty: next, equity: HUGE });
+  if (!side.ok) {
+    if (v.ageGateSlotsLeft > 0n) return `New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`;
+    const room = ((l.buys ? v.roomBuy : v.roomSell) * l.mark) / U;
+    return room < U ? "This side of the market is full right now. More room opens as others close or as liquidity grows." : `This market can only take about ${dollars(room)} more on this side right now. It takes more as liquidity grows.`;
+  }
+  if (most === 0n) return "This is too little money for any position here. Add more.";
+  // the margin refuses it: the market's limit, or more because the side is crowded
+  const at = previewOrder(input, { buys: l.buys, qty: most > 0n ? most : 1n, equity: HUGE }), core = m.imBps > 0n ? (BPS * 100n) / m.imBps : v.maxLevX100;
+  const limit = v.maxLevX100 < core ? v.maxLevX100 : core;
+  if (at.ok && at.imrBps > max(v.baseImrBps, m.imBps)) return "This side is crowded, so a larger position needs more of your money behind it.";
+  if (limit >= core && core < c.lTier) return `${xs(core)} is the most this market allows.`;
+  if (limit >= c.lTier) return `${xs(c.lTier)} is this market's maximum.`;
+  if (v.stress > 0) return `The limit is ${xs(limit)} for now, while the market recovers from losses.`;
+  if (v.maxLevX100 < v.targetX100) return `The limit is ${xs(limit)} now. It rises 1x about every ${slotsToText(c.epochSlots)}, up to ${xs(v.targetX100)}.`;
+  const lt = liveTarget(input), nextLev = lt.tier < 3 ? c.lev[lt.tier] : undefined, lambda = c.lambdaBps < BPS ? c.lambdaBps : BPS;
+  if (nextLev !== undefined && nextLev > limit && lt.bookDepth < c.thr[lt.tier]! && lambda > 0n) return `The limit is ${xs(limit)}. ${xs(nextLev < core ? nextLev : core)} needs about ${dollars(cdiv(c.thr[lt.tier]! * BPS, lambda))} of liquidity in this market; it has ${dollars(input.lpEquity)}.`;
+  return `The limit is ${xs(limit)} right now. It depends on the market's liquidity and on how deep the token's own pools are.`;
+}
