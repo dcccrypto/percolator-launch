@@ -336,6 +336,7 @@ describe("what is signed differs from what was shown", () => {
     const ctx = makeCtx(), cfg = Keypair.generate().publicKey;
     const seen = makeSeatView(cfg, walletA, 5n, 100n * U);
     seatMocks.readSeatView.mockResolvedValue(seen);
+    seatMocks.seatOrder.mockReset(); // an answer another test queued and did not use would be given first
     let readsBefore = -1;
     seatMocks.seatOrder.mockImplementation(async () => { readsBefore = seatMocks.readSeatView.mock.calls.length; return { kind: "filled", fill: { sig: "s", slot: 1002n, px: 100n * U, qty: 50n * U, exit: true } }; });
     const { result } = renderHook(() => useSeat(ctx, { riskCfg: cfg, bySeat: true as const, seat: seen, asset: "TOKD" }, async () => {}));
