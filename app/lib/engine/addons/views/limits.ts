@@ -110,6 +110,18 @@ export function usersOi(i: LimitsInput) {
   return { usersLong: side(i.market.oiLong, true), usersShort: side(i.market.oiShort, false), lpMag, lpLong };
 }
 
+/** the pool once the wallet's own position went to `held`: the pool takes the other side of the change, and the open interest and the records follow. For the moment between a fill and the next read of the pool */
+export function withTaker(i: LimitsInput, held: bigint): LimitsInput {
+  const was = i.taker?.signed ?? 0n, d = held - was;
+  if (d === 0n && i.taker?.recSigned === held) return i;
+  const up = (x: bigint) => max(x, 0n), lp = i.lpSigned - d, l = up(held) - up(was) + up(lp) - up(i.lpSigned), s = up(-held) - up(-was) + up(-lp) - up(-i.lpSigned), rec = i.taker?.recSigned ?? 0n;
+  return {
+    ...i, lpSigned: lp, taker: { signed: held, recSigned: held },
+    cfg: { ...i.cfg, rcLong: up(i.cfg.rcLong + up(held) - up(rec)), rcShort: up(i.cfg.rcShort + up(-held) - up(-rec)) },
+    market: { ...i.market, oiLong: up(i.market.oiLong + l), rawBasisLong: up(i.market.rawBasisLong + l), oiShort: up(i.market.oiShort + s), rawBasisShort: up(i.market.rawBasisShort + s) },
+  };
+}
+
 /** what a side of such a pool may be worth, quote atoms (RiskController `bookRoom`): a fifth of a pool that lost nothing */
 export const poolRoom = (equity: bigint, loss = 0n): bigint => 2n * max(0n, equity / 10n - loss);
 /** most contracts a side may hold (RiskController `sideMost`). Whoever moves a thin token's price can win from its pool, so such a pool lets a side be worth twice what is left of a tenth of it. */

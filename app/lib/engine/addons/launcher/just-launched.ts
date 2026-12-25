@@ -39,3 +39,8 @@ export function withOwnNew(items: readonly MarketItem[], tab: readonly MarketIte
   const own = wallet ? items.filter((i) => mine.some((x) => !!x.creator?.equals(wallet) && x.address.equals(i.address))) : [];
   return [...own, ...tab.filter((i) => !own.includes(i))];
 }
+
+/** a market this wallet launched a moment ago is not listed yet, or has no price or limits to trade on yet */
+export function notReady(items: readonly MarketItem[], mine: readonly MarketItem[], wallet: PublicKey | null): boolean {
+  return !!wallet && mine.some((x) => { if (!x.creator?.equals(wallet)) return false; const i = items.find((y) => y.address.equals(x.address)); return !i || !i.markPrice || !i.limits; });
+}

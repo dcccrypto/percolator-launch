@@ -7,10 +7,10 @@ import { foreignMarketLabel } from "../../lean";
 import { tokenPrice, type PriceCheck, type TokenPrice } from "./user-price";
 import { cycleConnection } from "./batch";
 import { launcherRecordRows, mayBeUserMarket, userMarketsOf } from "../launcher/reads";
-import { listFeeds, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
+import { feedsFor, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
 import { tickerOf } from "../../per-token";
 import { MIN_SPREAD_BPS } from "@/lib/feeds/rules";
-import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
+import { readsOf, sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
 import { scanAccounts } from "../../scan";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
@@ -104,7 +104,7 @@ const SCAN_TTL_MS = LEAN_SLOW_POLL_MS;
 async function relayCfgs(ctx: AddonsContext): Promise<{ address: PublicKey; cfg: RelayCfg }[]> {
   const prog = ctx.dep.feedRelay;
   if (!prog) return [];
-  const rows = await sharedRead(`gpa:relay:${prog.toBase58()}`, SCAN_TTL_MS, () => scanAccounts(ctx.conn, prog, [{ dataSize: RELAY_CFG_SIZE }]));
+  const rows = await sharedRead(`${readsOf(ctx.conn)}gpa:relay:${prog.toBase58()}`, SCAN_TTL_MS, () => scanAccounts(ctx.conn, prog, [{ dataSize: RELAY_CFG_SIZE }]));
   const out: { address: PublicKey; cfg: RelayCfg }[] = [];
   for (const r of rows) { try { const cfg = F.parseRelayCfg(Buffer.from(r.account.data)); if (cfg.mode === 1) out.push({ address: r.pubkey, cfg }); } catch { /* skip */ } }
   return out;
@@ -118,7 +118,7 @@ export async function riskCfgs(ctx: AddonsContext): Promise<{ address: PublicKey
     // a listed account that the RiskController program does not own is not a cfg of this deployment: dropped here, before it can be selected to trade on
     return risk.cfgs.flatMap((address, i) => { const x = infos[i]; return x && x.owner?.equals(risk.program) ? [{ address, data: Buffer.from(x.data), owner: x.owner }] : []; });
   }
-  const rows = await sharedRead(`gpa:rc:${risk.program.toBase58()}`, SCAN_TTL_MS, () => scanAccounts(ctx.conn, risk.program, [{ dataSize: RC_CFG_SIZE }]));
+  const rows = await sharedRead(`${readsOf(ctx.conn)}gpa:rc:${risk.program.toBase58()}`, SCAN_TTL_MS, () => scanAccounts(ctx.conn, risk.program, [{ dataSize: RC_CFG_SIZE }]));
   return rows.map((r) => ({ address: r.pubkey, data: Buffer.from(r.account.data), owner: risk.program }));
 }
 
@@ -148,7 +148,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   // records on a relay that are not activated: user markets only the list of feeds can name. When that list could not be read (or only an older copy, which may lack
   // their feed), the markets it did not name and their creators are kept so a page can say "could not be checked" instead of "not found".
   const maybe = [...records].filter(([m, r]) => (mayBeUserMarket(r.rec) || (r.rec.oracleClass === 0 && !r.verified)) && !users.has(m));
-  const list = maybe.length ? await listFeeds() : null;
+  const list = maybe.length ? await feedsFor(ctx.conn) : null;
   // the same when the wallet's account could not be looked up: any of them may hold its position
   const unknown = maybe.length && (!list || list.stale) ? maybe.flatMap(([m, r]) => [m, r.creator.toBase58()]) : [...noWord, ...(walletUnknown ? maybe.map(([m]) => m) : [])];
   const unchecked = unknown.length ? new Set(unknown) : null;

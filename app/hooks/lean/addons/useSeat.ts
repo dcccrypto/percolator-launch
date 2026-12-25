@@ -13,9 +13,10 @@ import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { browserKeys, type KeyStore, type TradeKey } from "@/lib/engine/addons/seat/keys";
 import { deriveSeat, type Pool } from "@/lib/engine/addons/seat/orders";
-import { keyWorks, readPool, readSeatView, type SeatView } from "@/lib/engine/addons/seat/read";
+import { keyWorks, poolOf, readPool, readSeatView, type PoolRead, type SeatView } from "@/lib/engine/addons/seat/read";
 import { afterFill } from "@/lib/engine/addons/seat/after-fill";
-import { dropAhead, liveSeat, liveSeats, newer, quickSeat, onLive, seatKey, tellAll, tellSeat } from "@/lib/engine/addons/seat/live";
+import { dropAhead, liveSeat, liveSeats, newer, quickSeat, onLive, seatKey, tellAll, tellPool, tellSeat } from "@/lib/engine/addons/seat/live";
+import { limitsOfSeat } from "@/lib/engine/addons/views/rc";
 import { bookOf, closedUnder, heldOf, noteFill, put } from "@/lib/engine/addons/seat/entry";
 import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { closeFrom, laneFor, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
@@ -55,15 +56,19 @@ export interface SeatDesk {
   dropClose: () => Promise<boolean>;
 }
 
-export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & { asset?: string | null; unitExp?: number } | null, after: () => Promise<unknown>): SeatDesk {
+export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & Partial<Pick<MarketItem, "limitsInput" | "coreState">> & { asset?: string | null; unitExp?: number } | null, after: () => Promise<unknown>): SeatDesk {
   const wallet = useWalletCompat(), me = wallet.publicKey ?? null, cfg = it?.bySeat ? it.riskCfg : null, urls = ctx?.dep.orderServers;
   const at = useMemo(() => (ctx && cfg && me ? deriveSeat(ctx.dep.risk!.program, cfg, me)[0] : null), [ctx, cfg?.toBase58(), me?.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
   const at58 = at?.toBase58() ?? null;
-  const pool = useSWR(ctx && cfg ? ["seat-pool", cfg.toBase58()] : null, async () => (await readPool(ctx!, cfg!)).pool, { revalidateOnFocus: false, revalidateIfStale: false });
+  // a pool is a set of addresses that never change: the list has read them already
+  const listed = useMemo(() => { try { return ctx && cfg && it?.limitsInput && it.coreState ? poolOf(ctx, cfg, it.limitsInput.cfg, it.coreState.marketId) : null; } catch { return null; } }, [ctx, cfg?.toBase58(), it?.coreState?.marketId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pool = useSWR(ctx && cfg ? ["seat-pool", cfg.toBase58()] : null, async () => (await readPool(ctx!, cfg!)).pool, { revalidateOnFocus: false, revalidateIfStale: false, ...(listed ? { fallbackData: listed } : {}) });
+  /** each read of the seat reads the pool too: what a side may still take is then as young as the seat */
+  const hearPool = (r: PoolRead) => { if (ctx && cfg && me) tellPool(seatKey(cfg, me), limitsOfSeat(ctx, r)); };
   // The seat is often known before the pool's own accounts are read (from the list, or the page before): a press then reads them itself (act). By market: a press that is still going belongs to the one it was made on
   const pools = useRef(new Map<string, Pool>()), cfg58 = cfg?.toBase58() ?? null;
   if (pool.data && cfg58) pools.current.set(cfg58, pool.data);
-  const read = useSWR(pool.data && at58 ? ["seat", at58] : null, () => readSeatView(ctx!, pool.data!, me!), { refreshInterval: 5_000, dedupingInterval: 500, ...(it?.seat !== undefined ? { fallbackData: it.seat } : {}) });
+  const read = useSWR(pool.data && at58 ? ["seat", at58] : null, () => readSeatView(ctx!, pool.data!, me!, undefined, hearPool), { refreshInterval: 5_000, dedupingInterval: 500, ...(it?.seat !== undefined ? { fallbackData: it.seat } : {}) });
   // the newest that is known, wherever it came from: this read, the list, or a fill that was heard a moment ago
   const place = cfg && me ? seatKey(cfg, me) : null, now = liveSeat(place); useSyncExternalStore(onLive, liveSeats, liveSeats);
   const view = !at ? undefined : now && (!read.data || newer(now, read.data)) ? now : read.data;
@@ -127,7 +132,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const freshSeat = async (from?: bigint): Promise<SeatView> => {
     for (let i = 0; i < 10; i++) {
       if (i) await new Promise((r) => setTimeout(r, 400));
-      const v = await readSeatView(ctx!, pools.current.get(cfg58!)!, me!, from).catch(() => null), known = liveSeat(place);
+      const v = await readSeatView(ctx!, pools.current.get(cfg58!)!, me!, from, hearPool).catch(() => null), known = liveSeat(place);
       if (v) return known && newer(known, v) ? known : v;
     }
     throw new Error("Your account here was made, but the network does not show it yet. Wait a moment and press again.");

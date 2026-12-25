@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { Ed25519Program, Keypair } from "@solana/web3.js";
 import { __forgetEntriesForTest, addFill, closedUnder, fillIn, fillOf, lookBack, noteFill, seatEntry, type SideFill } from "@/lib/engine/addons/seat/entry";
+import { fixtureLimits } from "./limits-fixture";
 import { dropAhead, liveSeat, liveSeats, newer, seatKey, tellSeat, withLiveSeats } from "@/lib/engine/addons/seat/live";
 import { companions } from "@percolator/lean";
 import { orderMessage } from "@/lib/engine/addons/seat/orders";
@@ -94,7 +95,7 @@ describe("the newest state", () => {
     expect(newer(view(8n, 1n, { at: 3_000 }), view(8n, 1n, { at: 2_000, slot: 6n }))).toBe(false); expect(newer(view(8n, 1n, { at: 4_000 }), view(8n, 1n, { at: 2_000, slot: 6n }))).toBe(true);
   });
   it("a fill is in the list at once; an older read does not take it back, a refusal by the chain does, and so does the closed seat", () => {
-    const key = seatKey(cfg, me), other = { address: k(), position: null } as unknown as MarketItem, it0 = { address: k(), bySeat: true, riskCfg: cfg, seat: view(7n, 0n), position: null, limitsInput: { taker: { signed: 0n, recSigned: 0n } } } as unknown as MarketItem, list = [it0, other];
+    const key = seatKey(cfg, me), other = { address: k(), position: null } as unknown as MarketItem, it0 = { address: k(), bySeat: true, riskCfg: cfg, seat: view(7n, 0n), position: null, limitsInput: { ...fixtureLimits, market: { rawBasisLong: fixtureLimits.market.oiLong, rawBasisShort: fixtureLimits.market.oiShort, ...fixtureLimits.market }, taker: { signed: 0n, recSigned: 0n } } } as unknown as MarketItem, list = [it0, other];
     const now = () => withLiveSeats(list, me, liveSeats())!;
     expect(now()).toBe(list);
     tellSeat(key, view(8n, 5n, { ahead: true, at: 10 })); expect(now()[0]).toMatchObject({ position: { side: "long" }, limitsInput: { taker: { signed: 5n } } }); expect(now()[1]).toBe(other);
