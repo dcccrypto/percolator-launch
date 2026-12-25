@@ -12,6 +12,7 @@ import { useLeanApp } from "../LeanAppProvider";
 import { HistoryTable, LiquidationsTable, StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useMarketNames, useOrderedMarkets } from "../shared";
 import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, mono, shortKey, tdCls, thCls, usd } from "../ui";
 import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
+import { MarketImg } from "../TokenImg";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 
 const DAY = 24 * 3600 * 1000;
@@ -137,7 +138,7 @@ function Overview() {
                     const a = it.address.toBase58(), s = stats.get(a);
                     return (
                       <tr key={a} data-testid="lean-analytics-row" data-market={a} className="border-t border-[var(--border)]">
-                        <td className={tdCls}><Link className="hover:text-[var(--accent-text)]" href={`/analytics/${a}`}>{m.nameOf(it)}</Link><MarketNotes it={it} /></td>
+                        <td className={tdCls}><Link className="hover:text-[var(--accent-text)]" href={`/analytics/${a}`}><span className="inline-flex items-center gap-1.5 align-middle"><MarketImg it={it} size={18} />{m.nameOf(it)}</span></Link><MarketNotes it={it} /></td>
                         <td className={`${tdCls} text-right`} style={mono}>{tokenPxText(it.markPrice, tokensPer(it))}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{(() => { const o = openInterestNotional(it); return o === null ? "–" : usd(o, 0); })()}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{!t.rows ? "–" : money(s?.vol ?? 0)}</td>

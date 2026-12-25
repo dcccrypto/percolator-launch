@@ -12,6 +12,7 @@ import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { useTokenDay } from "@/hooks/lean/useTokenDay";
 import { OfficialMark, StatusBadge, fundingText, maxLevText, openInterestNotional, openInterestSides, volumeText } from "../shared";
 import { Change } from "./Change";
+import { MarketImg, MarketName, marketFacts } from "../TokenImg";
 import { mono, shortKey, usd } from "../ui";
 import { tokenPxText, tokenUsd, tokensPer } from "@/lib/engine/per-token";
 
@@ -42,7 +43,8 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
     <div ref={box} className="relative" data-testid="lean-market-select" data-value={it.address.toBase58()}>
       <button ref={button} type="button" data-testid="lean-market-select-open" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)}
         className="flex items-center gap-2 rounded-sm px-1 py-1 text-[15px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--bg-elevated)]" style={mono}>
-        <span className="max-w-[34vw] truncate md:max-w-[260px]">{nameOf(it)}</span>
+        <MarketImg it={it} size={24} />
+        <span className="max-w-[34vw] truncate md:max-w-[260px]"><MarketName name={nameOf(it)} /></span>
         <span aria-hidden="true" className={`text-[9px] text-[var(--text-secondary)] transition-transform duration-150 ${open ? "rotate-180" : ""}`}>▼</span>
       </button>
       <div hidden={!open} role="dialog" aria-label="Markets" className="absolute left-0 top-full z-50 mt-1 w-[min(92vw,440px)] border border-[var(--border)] bg-[var(--bg-elevated)] shadow-xl">
@@ -59,7 +61,13 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
               <li key={k}>
                 <button type="button" data-testid="lean-market-option" data-value={k} aria-current={cur || undefined} onClick={() => { setOpen(false); if (!cur) router.push(`/trade/${k}`); }}
                   className={`grid w-full grid-cols-[minmax(0,1.6fr)_1fr_0.8fr_0.9fr] items-center gap-2 px-3 py-2 text-left text-[12px] transition-colors hover:bg-[var(--bg-surface)] ${cur ? "bg-[var(--accent)]/[0.06]" : ""}`} style={mono}>
-                  <span className="truncate font-semibold text-[var(--text)]">{nameOf(x)}{x.official && <OfficialMark />} {note && <span className="font-normal text-[var(--text-dim)]">{note}</span>}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <MarketImg it={x} size={20} />
+                    <span className="min-w-0">
+                      <span className="block truncate font-semibold text-[var(--text)]"><MarketName name={nameOf(x)} />{x.official && <OfficialMark />} {note && <span className="font-normal text-[var(--text-dim)]">{note}</span>}</span>
+                      {x.asset && list.filter((y) => y.asset === x.asset).length > 1 ? <span data-testid="lean-market-option-facts" className="block truncate text-[10px] text-[var(--text-dim)]">{marketFacts(x)}</span> : null}
+                    </span>
+                  </span>
                   <span className="text-right tabular-nums text-[var(--text)]">{tokenPxText(x.markPrice, tokensPer(x))}</span>
                   <span className="text-right"><Change pct={forMarket(x)?.change24h} /></span>
                   <span className="text-right tabular-nums text-[var(--text-secondary)]">{oi === null ? "–" : usd(oi, 0)}</span>

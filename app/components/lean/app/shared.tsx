@@ -33,6 +33,7 @@ import { isOffered } from "@/lib/engine/offer";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { Change } from "./trade/Change";
+import { MarketImg, MarketName, marketFacts } from "./TokenImg";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, shortKey, tdCls, thCls, usd } from "./ui";
 import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
@@ -108,10 +109,14 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
   return (
     <Link href={`/trade/${it.address.toBase58()}`} data-testid="lean-market-row" data-market={it.address.toBase58()} data-group={marketGroup(it)}
       className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 border-t border-[var(--border)] px-4 py-3 transition-colors hover:bg-[var(--accent)]/[0.04] ${compact ? "" : "md:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]"}`}>
-      <div className="min-w-0">
-        <div className="truncate text-[14px] font-semibold text-[var(--text)]">{name}{it.official && <OfficialMark />}</div>
+      <div className="flex min-w-0 items-center gap-2.5">
+        <MarketImg it={it} size={28} />
+        <div className="min-w-0">
+        <div className="truncate text-[14px] font-semibold text-[var(--text)]"><MarketName name={name} />{it.official && <OfficialMark />}</div>
         <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.mint ? ` · mint ${shortMint(it.mint)}` : ""}{it.flags?.length ? ` · ${flagWords(it.flags).join(", ")}` : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
+        {marketFacts(it) ? <div data-testid="lean-row-facts" className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{marketFacts(it)}</div> : null}
         <MarketWarnings it={it} />
+        </div>
       </div>
       <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}>{tokenPxText(it.markPrice, tokensPer(it))}</div>
       {!compact && <div className="hidden text-right md:block"><Change pct={forMarket(it)?.change24h} /></div>}
@@ -289,7 +294,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
                 return (
                 <tr key={r.key} role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)] max-sm:grid max-sm:grid-cols-3 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-4 max-sm:py-3">
                   <td role="cell" data-label="Market" className={`${tdCls} ${mobCell}`}>
-                    {r.item ? <Link className="hover:text-[var(--accent-text)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}
+                    <span className="inline-flex items-center gap-1.5 align-middle"><MarketImg it={r.item ?? { label: r.name }} size={18} />{r.item ? <Link className="hover:text-[var(--accent-text)]" href={`/trade/${r.key}`}><MarketName name={r.name} /></Link> : r.name}</span>
                     <div className="text-[11px]" style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</div>
                     {r.item ? <MarketNotes it={r.item} /> : null}
                   </td>

@@ -150,6 +150,9 @@ const jupByMint = (mint: string, f: Fetch): Promise<JupToken[]> => cached(`jup:$
   return w.rows.then((rows) => rows.filter((t) => t.id === mint));
 }, CACHE_MS, STALE_MS);
 
+/** the picture the token search shows for this mint (the create page's source), or null */
+export const tokenIconUrl = async (mint: string, f: Fetch = fetch): Promise<string | null> => (await jupByMint(mint, f))[0]?.icon ?? null;
+
 /** a name a token shows (see `names`) -> the verified mints that show it */
 function verifiedSymbols(f: Fetch): Promise<Map<string, string[]>> {
   return cached("verified", async () => {
