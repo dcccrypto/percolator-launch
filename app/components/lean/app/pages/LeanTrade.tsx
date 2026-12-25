@@ -22,6 +22,7 @@ import { feedUnchecked, listIncomplete, listPartial, type MarketItem } from "@/l
 import { flagWords, unitText } from "@/lib/feeds/client";
 import { MintChip } from "../../addons/TokenPicker";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
+import { BufferAdd } from "../../addons/BufferPanel";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { SeatMoney, SeatTicket } from "../../addons/SeatTicket";
 import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
@@ -173,8 +174,8 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
 
 const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
   const w = useWalletCompat();
-  const accountBusy = useLeanAccount().actions.busy !== null;
-  const busy = m.busy !== null || accountBusy;
+  const acct = useLeanAccount(), ctx = useLeanApp().addons.ctx;
+  const busy = m.busy !== null || acct.actions.busy !== null;
   const unit = it.mint ? unitText(it.displaySymbol!.replace(/^(1000|1M)/, ""), it.unitExp!) : null;
   return (
     <div data-testid="lean-market-info" className="p-4">
@@ -192,6 +193,7 @@ const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
         {unit ? <span>{unit}</span> : null}
         <Link className="underline" href={`/analytics/${it.address.toBase58()}`}>Analytics</Link>
       </p>
+      {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} /> : null}
       <details className="mt-4 border-t border-[var(--border)]/40 pt-3 text-[12px] text-[var(--text-secondary)]">
         <summary className="cursor-pointer select-none text-[var(--text)]">Rules and price source</summary>
         {it.limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(it.limits, it.markPrice).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{EXIT_WINDOW_TEXT}</p>}

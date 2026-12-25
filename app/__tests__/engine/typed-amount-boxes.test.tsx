@@ -112,7 +112,7 @@ it("the scan sees an amount box in any spelling", () => {
   expect(seen('<input data-testid="a"\n  inputMode="decimal"\n  value={v} onChange={(e) => setV(e.target.value)} />')).toEqual([false]); expect(seen('<input type="number" value={v} onChange={(e) => setV(e.target.value)} />')).toEqual([false]);
   expect(seen('<input type="checkbox" /><input\n inputMode="numeric" value={v} readOnly={aBox.locked}\n onChange={(e) => aBox.type(e.target.value)} />')).toEqual([true]);
 });
-it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx, addons/seat-ticket.test.tsx) and follow the rule", () => {
+it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx, addons/seat-ticket.test.tsx, addons/buffer.test.tsx) and follow the rule", () => {
   const root = path.join(process.cwd(), "components/lean"), found: string[] = [], outside: string[] = [];
   const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith(".tsx")) scan(p); } };
   const scan = (p: string) => { for (const m of fs.readFileSync(p, "utf8").matchAll(INPUT)) {
@@ -124,7 +124,7 @@ it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx
   expect(found.sort()).toEqual(FOLLOW.sort());
   expect(outside.sort()).toEqual(OTHER.sort());
 });
-const FOLLOW = ["shared:lean-deposit-input", "shared:lean-withdraw-input", "LeanTrade:lean-size-input", "LiquidityWithdrawPanel:lpw-amount",
+const FOLLOW = ["shared:lean-deposit-input", "shared:lean-withdraw-input", "LeanTrade:lean-size-input", "LiquidityWithdrawPanel:lpw-amount", "BufferPanel:buffer-amount",
   "SeatTicket:seat-money", "SeatTicket:seat-size-input", "SeatTicket:seat-amount", "MarketLimitsPanel:enable-lp", "MarketLimitsPanel:enable-spread", "MarketLimitsPanel:enable-lev"];
 /** the settings of a market that does not exist yet: each launch is a new market, its money goes in once, and the boxes keep what was typed when it stops (launch-token-panel.test.tsx) */
 const OTHER = ["LaunchTokenPanel:launch-lp", "LaunchTokenPanel:launch-buffer"];
