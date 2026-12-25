@@ -17,6 +17,7 @@ import { LeanAdapter } from "@/lib/engine/lean";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import type { AddonsContext } from "@/lib/engine/addons/context";
+import { ended } from "../ended";
 
 const U = 1_000_000n;
 const k = () => Keypair.generate().publicKey;
@@ -48,7 +49,7 @@ describe("V1: Buy / Sell carry the shown quote as a price limit", () => {
     expect(quoteFor(input, true, 0n)).toBeNull(); expect(quoteFor(input, true, null)).toBeNull(); expect(quoteFor(null, true, U)).toBeNull();
   });
   it("the panel shows the expected price and the limit, and Buy / Sell hand the SAME limit to the trade call", () => {
-    const trade = vi.fn(async () => {});
+    const trade = ended();
     render(<MarketLimitsList connected data={{ items: [item({})], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade, closePosition: noop }} />);
     const id = "111111", b = quoteFor(input, true, U)!, s = quoteFor(input, false, U)!;
     fireEvent.change(screen.getByTestId(`trade-size-${id}`), { target: { value: "1" } }); // the box now starts at a size that fits the market
@@ -56,9 +57,9 @@ describe("V1: Buy / Sell carry the shown quote as a price limit", () => {
     expect(screen.getByTestId(`trade-quote-buy-${id}`).textContent).toContain(fmt(b.limitPx));
     expect(screen.getByTestId(`trade-quote-sell-${id}`).textContent).toContain(fmt(s.limitPx));
     fireEvent.click(screen.getByTestId(`trade-buy-${id}`));
-    expect(trade).toHaveBeenLastCalledWith(expect.anything(), true, U, b.limitPx);
+    expect(trade).toHaveBeenLastCalledWith(expect.anything(), true, U, b.limitPx, expect.any(Function));
     fireEvent.click(screen.getByTestId(`trade-sell-${id}`));
-    expect(trade).toHaveBeenLastCalledWith(expect.anything(), false, U, s.limitPx);
+    expect(trade).toHaveBeenLastCalledWith(expect.anything(), false, U, s.limitPx, expect.any(Function));
     cleanup();
   });
   it("the limit reaches the instruction data (offset 16)", async () => {

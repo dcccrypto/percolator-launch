@@ -14,19 +14,17 @@ import { slotsToText } from "@percolator/lean";
 import { bt, isUnreadCard, refusalText, type BtCard, type ReceiptRow } from "@/lib/engine/addons/btranche/tranche";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { Fold, useFoldMemory, type FoldMemory } from "./Fold";
+import { useTypedAmount, type TypedAmount } from "@/hooks/lean/useTypedAmount";
+import { BoxNote } from "@/components/lean/BoxNote";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
 const input = "min-h-10 w-full rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
-/** what the user has typed in one buffer's two boxes */
-type Draft = { dep: string; shares: string };
-type Drafts = { get: (a: string) => Draft; set: (a: string, d: Partial<Draft>) => void };
-
-const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; drafts: Drafts; only?: boolean; folds: FoldMemory }> = ({ card, s, connected, drafts, only, folds }) => {
+const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; only?: boolean; folds: FoldMemory }> = ({ card, s, connected, only, folds }) => {
   const a = card.address.toBase58(), v = card.view, q = card.quote;
-  const { dep, shares } = drafts.get(a), setDep = (dep: string) => drafts.set(a, { dep }), setShares = (shares: string) => drafts.set(a, { shares });
+  const depBox = useTypedAmount(`bt-dep:${a}`), outBox = useTypedAmount(`bt-out:${a}`), dep = depBox.text ?? "", shares = outBox.text ?? "";
   if (!v || !q) {
     return (
       <section data-testid={`bt-${a}`} data-state="unverified" className={box}>
@@ -58,9 +56,10 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; draf
       </ul>
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-end gap-2">
-          <label className="text-[12px]">Deposit (USDC)<input data-testid={`bt-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} onChange={(e) => setDep(e.target.value)} /></label>
-          <button data-testid={`bt-deposit-${a}`} className={btn} disabled={!canDeposit} onClick={() => atoms && void s.deposit(card, atoms)}>Deposit</button>
+          <label className="text-[12px]">Deposit (USDC)<input data-testid={`bt-deposit-amount-${a}`} className={input} inputMode="decimal" placeholder="Amount in USDC" value={dep} readOnly={depBox.locked} onChange={(e) => depBox.type(e.target.value)} /></label>
+          <button data-testid={`bt-deposit-${a}`} className={btn} disabled={depBox.resting || !canDeposit} onClick={() => atoms && void s.deposit(card, atoms, depBox.sending())}>Deposit</button>
         </div>
+        <BoxNote boxes={[depBox, outBox]} busy={s.busy !== null} testid={`bt-wait-box-${a}`} />
         {first && <p data-testid={`bt-first-${a}`} className="text-[12px]">This buffer has no deposits yet: its creator makes the first one.</p>}
         {tooSmall && <p data-testid={`bt-small-${a}`} className="text-[12px]">The smallest deposit here is {U(v.cfg.minDeposit)}.</p>}
         {mq && <ul data-testid={`bt-quote-${a}`} className="list-disc pl-5 text-[12px]">{bt.mintLines(mq, atoms!).map((l, i) => <li key={i}>{l}</li>)}</ul>}
@@ -68,12 +67,12 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; draf
       </div>
       {card.receipts.length > 0 && (
         <ul data-testid={`bt-receipts-${a}`} className="mt-3 flex flex-col gap-2 text-[13px]">
-          {card.receipts.map((r) => <Receipt key={r.address.toBase58()} card={card} row={r} s={s} connected={connected} shares={shares} want={want} />)}
+          {card.receipts.map((r) => <Receipt key={r.address.toBase58()} card={card} row={r} s={s} connected={connected} want={want} box={outBox} />)}
         </ul>
       )}
       {card.receipts.length > 0 && (
         <label className="mt-2 block text-[12px]">Withdraw (shares)
-          <input data-testid={`bt-exit-shares-${a}`} className={input} inputMode="numeric" placeholder="Number of shares" value={shares} onChange={(e) => setShares(e.target.value)} />
+          <input data-testid={`bt-exit-shares-${a}`} className={input} inputMode="numeric" placeholder="Number of shares" value={shares} readOnly={outBox.locked} onChange={(e) => outBox.type(e.target.value)} />
         </label>
       )}
       </div>
@@ -82,7 +81,7 @@ const Tranche: FC<{ card: BtCard; s: BufferTrancheData; connected: boolean; draf
   );
 };
 
-const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connected: boolean; shares: string; want: bigint | null }> = ({ card, row, s, connected, want }) => {
+const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connected: boolean; want: bigint | null; box: TypedAmount }> = ({ card, row, s, connected, want, box }) => {
   const k = row.address.toBase58(), a = card.address.toBase58(), v = card.view!, q = card.quote!, r = row.receipt, busy = s.busy !== null;
   const value = q.books.seniorShares > 0n ? bt.seniorRedeem(r.shares, q.books.seniorShares, q.books.L.sv) : 0n;
   const waiting = r.pending > 0n;
@@ -91,7 +90,7 @@ const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connect
   return (
     <li data-testid={`bt-receipt-${k}`} data-state={waiting ? (ready ? "ready" : "waiting") : "idle"} className="flex flex-wrap items-center gap-2">
       <span>{`${r.shares} shares (about ${bt.fmtUnits(value, v.decimals)} USDC)`}{waiting ? `; ${r.pending} set aside for withdrawal${ready ? ", ready to complete" : `, ready in about ${slotsToText(left > 0n ? left : 0n)}`}` : ""}</span>
-      <button data-testid={`bt-exit-${k}`} className={btn} disabled={!connected || busy || waiting || !want || want <= 0n || want > r.shares} onClick={() => want && void s.requestExit(card, row, want)}>Request withdrawal</button>
+      <button data-testid={`bt-exit-${k}`} className={btn} disabled={box.resting || !connected || busy || waiting || !want || want <= 0n || want > r.shares} onClick={() => want && void s.requestExit(card, row, want, box.sending())}>Request withdrawal</button>
       <button data-testid={`bt-cancel-${k}`} className={btn} disabled={!connected || busy || !waiting} onClick={() => void s.cancelExit(card, row)}>Cancel</button>
       <button data-testid={`bt-complete-${k}`} className={btn} disabled={!connected || busy || !ready} onClick={() => void s.completeExit(card, row)}>Complete withdrawal</button>
       <span className="sr-only" data-testid={`bt-receipt-tranche-${k}`}>{a}</span>
@@ -103,13 +102,6 @@ const Receipt: FC<{ card: BtCard; row: ReceiptRow; s: BufferTrancheData; connect
 export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean }> = ({ data, connected }) => {
   const folds = useFoldMemory();
   const [showOthers, setShowOthers] = useState(false);
-  // The typed amounts live here, not in the card: a card whose re-read fails on a busy RPC leaves the list for a moment and comes back,
-  // and what the user had typed must survive that (it used to come back empty, with the button off).
-  const [typed, setTyped] = useState<Record<string, Draft>>({});
-  const drafts: Drafts = {
-    get: (a) => typed[a] ?? { dep: "", shares: "" },
-    set: (a, d) => setTyped((t) => ({ ...t, [a]: { ...(t[a] ?? { dep: "", shares: "" }), ...d } })),
-  };
   if (data.error && !data.cards) return <div data-testid="bt-unavailable" className={box}>{data.error}</div>;
   if (!data.cards) return <div data-testid="bt-loading" className={box}>Loading buffers…</div>;
   // a read that failed (busy public RPC) is not "another deployment": say so, the hook reads again on its next poll
@@ -119,14 +111,14 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
     <div data-testid="bt-panel" className="flex flex-col gap-3">
       {(data.actionError || data.status) && <div data-testid="bt-status" data-kind={data.actionError ? "error" : "ok"} className={`${box} text-[13px]`} role="status">{data.actionError ?? data.status}</div>}
       {data.cards.length === 0 && <p data-testid="bt-empty" className="text-[13px]">No buffer has been created on this deployment yet.</p>}
-      {verified.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} drafts={drafts} only={verified.length === 1} />)}
+      {verified.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} only={verified.length === 1} />)}
       {pending.length > 0 && <p data-testid="bt-unread" className="text-[12px] text-[var(--text-muted)]">{pending.length} {pending.length === 1 ? "buffer" : "buffers"} could not be read just now (the network is busy). {pending.length === 1 ? "It loads" : "They load"} again on their own.</p>}
       {other.length > 0 && (
         <div data-testid="bt-others">
           <button data-testid="bt-others-toggle" aria-expanded={showOthers} className={btn} onClick={() => setShowOthers((v) => !v)}>
             {showOthers ? "Hide" : "Show"} {other.length} {other.length === 1 ? "buffer" : "buffers"} of other deployments
           </button>
-          {showOthers && <div className="mt-3 flex flex-col gap-3">{other.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} drafts={drafts} />)}</div>}
+          {showOthers && <div className="mt-3 flex flex-col gap-3">{other.map((c) => <Tranche folds={folds} key={c.address.toBase58()} card={c} s={data} connected={connected} />)}</div>}
         </div>
       )}
     </div>
@@ -136,6 +128,6 @@ export const BufferTrancheList: FC<{ data: BufferTrancheData; connected: boolean
 export const BufferTranchePanel: FC<{ ctx: AddonsContext }> = ({ ctx }) => {
   const wallet = useWalletCompat();
   const data = useBufferTranches(ctx, wallet.publicKey);
-  // keyed by wallet: what was typed under one wallet is never carried to another
+  // keyed by wallet: what is folded open starts fresh for another one (the amounts follow useTypedAmount)
   return <BufferTrancheList key={wallet.publicKey?.toBase58() ?? "none"} data={data} connected={!!wallet.publicKey} />;
 };

@@ -6,7 +6,7 @@
  * Lean account layout and builds no instruction. `data-testid`s are the contract with the journey tests.
  */
 import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL } from "@/lib/engine/leg-health-copy";
-import { FC, useMemo, useState } from "react";
+import { FC, useEffect, useMemo, useState } from "react";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { useLeanAdapter, useLeanData, useLeanActions } from "@/hooks/lean/useLeanEngine";
@@ -22,6 +22,8 @@ import { pointerState, POINTER_TEXT } from "@/lib/engine/addons/views/market-ord
 import { LeanHistory } from "@/components/lean/HistoryPanel";
 import { isMarketPaused, PAUSED_HINT, PAUSED_LABEL } from "@/lib/engine/market-paused";
 import { vaultDepositBlocked, VAULT_DEPOSIT_QUEUED } from "@/lib/engine/core-rules";
+import { useChoice, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
+import { BoxNote } from "@/components/lean/BoxNote";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
@@ -37,14 +39,16 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
   const dec = info?.quoteDecimals ?? 6;
   const usd = (v: bigint | null | undefined, f = 2) => (v == null ? "-" : formatUnits(v, dec, f));
 
-  const [depositText, setDepositText] = useState("");
-  const [withdrawText, setWithdrawText] = useState("");
   const [marketId, setMarketId] = useState("");
-  const [side, setSide] = useState<Side>("long");
-  const [notionalText, setNotionalText] = useState("");
-  const [lpText, setLpText] = useState("");
 
-  const market = useMemo(() => data.markets?.find((m) => m.id === (marketId || data.markets?.[0]?.id)), [data.markets, marketId]);
+  // the market on screen stays the one of this ticket, picked or not: a read of the list without it changes neither market, side nor amount, and what is typed meanwhile is for that market.
+  // typedFor: an amount was typed, the page was left and opened again
+  const typedFor = useTypedOwner("core-order"), of = marketId || typedFor || data.markets?.[0]?.id || "";
+  useEffect(() => { if (!marketId && of) setMarketId(of); }, [marketId, of]);
+  const market = useMemo(() => data.markets?.find((m) => m.id === of), [data.markets, of]);
+  const depBox = useTypedAmount("deposit"), wdBox = useTypedAmount("withdraw", "", true), sizeBox = useTypedAmount("core-order", of), lpBox = useTypedAmount("lp");
+  const [side, setSide] = useChoice<Side>("core-order", of, "long");
+  const depositText = depBox.text ?? "", withdrawText = wdBox.text ?? "", notionalText = sizeBox.text ?? "", lpText = lpBox.text ?? "";
   const notional = parseUnits(notionalText, dec);
   const deposit = parseUnits(depositText, dec);
   /** empty text = withdraw everything; text that does not parse (or is <= 0) must NOT fall through to "everything" */
@@ -119,15 +123,16 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
               </div>
             )}
             <div className="mt-3 flex flex-wrap gap-2">
-              <input data-testid="lean-deposit-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="USDC" value={depositText} onChange={(e) => setDepositText(e.target.value)} />
-              <button data-testid="lean-deposit-submit" className={btn} disabled={busy || data.account === undefined || !deposit || deposit <= 0n} onClick={() => deposit && act.deposit(deposit).then(() => setDepositText(""))}>
+              <input data-testid="lean-deposit-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="USDC" value={depositText} readOnly={depBox.locked} onChange={(e) => depBox.type(e.target.value)} />
+              <button data-testid="lean-deposit-submit" className={btn} disabled={depBox.resting || busy || data.account === undefined || !deposit || deposit <= 0n} onClick={() => deposit && act.deposit(deposit, depBox.sending())}>
                 {data.account ? "Deposit" : "Create account & deposit"}
               </button>
-              <input data-testid="lean-withdraw-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="all" value={withdrawText} onChange={(e) => setWithdrawText(e.target.value)} />
-              <button data-testid="lean-withdraw-submit" className={btn} disabled={busy || !data.account || (withdrawText.trim() !== "" && !withdrawAmount)} onClick={() => act.withdraw(withdrawText.trim() ? (withdrawAmount ?? undefined) : undefined).then(() => setWithdrawText(""))}>
+              <input data-testid="lean-withdraw-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="all" value={withdrawText} readOnly={wdBox.locked} onChange={(e) => wdBox.type(e.target.value)} />
+              <button data-testid="lean-withdraw-submit" className={btn} disabled={busy || wdBox.resting || !data.account || (withdrawText.trim() !== "" && !withdrawAmount)} onClick={() => act.withdraw(withdrawText.trim() ? (withdrawAmount ?? undefined) : undefined, wdBox.sending())}>
                 Withdraw
               </button>
               <button data-testid="lean-close-account" className={btn} disabled={busy || !data.account || data.account.capital > 0n || data.account.positions.length > 0} onClick={() => act.closeAccount()}>Close account</button>
+              <BoxNote boxes={[depBox, wdBox, sizeBox, lpBox]} busy={busy} testid="lean-withdraw-wait" />
             </div>
           </section>
 
@@ -135,13 +140,14 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
             <h2 className="mb-2 font-medium">Trade</h2>
             <div className="flex flex-wrap items-center gap-2">
               <select data-testid="lean-market-select" className={`${input} max-w-32`} value={market?.id ?? ""} onChange={(e) => setMarketId(e.target.value)}>
+                {!market && <option value="" disabled>Loading</option>}
                 {data.markets?.map((m) => <option key={m.id} value={m.id}>{isMarketPaused(m) ? `${m.symbol} (paused)` : m.symbol}</option>)}
               </select>
-              <button data-testid="lean-side-long" aria-pressed={side === "long"} className={btn} onClick={() => setSide("long")}>Long</button>
-              <button data-testid="lean-side-short" aria-pressed={side === "short"} className={btn} onClick={() => setSide("short")}>Short</button>
-              <input data-testid="lean-size-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="Size in USDC" value={notionalText} onChange={(e) => setNotionalText(e.target.value)} />
-              <button data-testid="lean-open-submit" className={btn} disabled={busy || !data.account || !market || isMarketPaused(market) || !notional || notional <= 0n}
-                onClick={() => market && notional && act.open({ marketId: market.id, side, notional, markPrice: market.markPrice }).then(() => setNotionalText(""))}>
+              <button data-testid="lean-side-long" aria-pressed={side === "long"} className={btn} disabled={sizeBox.locked} onClick={() => setSide("long")}>Long</button>
+              <button data-testid="lean-side-short" aria-pressed={side === "short"} className={btn} disabled={sizeBox.locked} onClick={() => setSide("short")}>Short</button>
+              <input data-testid="lean-size-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="Size in USDC" value={notionalText} readOnly={sizeBox.locked} onChange={(e) => sizeBox.type(e.target.value)} />
+              <button data-testid="lean-open-submit" className={btn} disabled={sizeBox.resting || busy || !data.account || !market || isMarketPaused(market) || !notional || notional <= 0n}
+                onClick={() => market && notional && act.open({ marketId: market.id, side, notional, markPrice: market.markPrice }, sizeBox.sending())}>
                 Open {side} {market?.symbol}
               </button>
             </div>
@@ -182,8 +188,8 @@ export const LeanJourney: FC<{ manifest?: unknown; addonsManifest?: unknown }> =
                 <div><dt className="text-[var(--text-muted)]">Queued withdrawal</dt><dd data-testid="lean-vault-pending">{data.vault.receipt ? data.vault.receipt.pendingWithdrawShares.toString() : "-"}</dd></div>
               </dl>
               <div className="mt-3 flex flex-wrap gap-2">
-                <input data-testid="lean-lp-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="USDC" value={lpText} onChange={(e) => setLpText(e.target.value)} />
-                <button data-testid="lean-lp-deposit" className={btn} disabled={busy || vaultDepositBlocked(data.vault.receipt?.pendingWithdrawShares) || !lp || lp <= 0n} onClick={() => lp && act.vaultDeposit(lp).then(() => setLpText(""))}>Deposit</button>
+                <input data-testid="lean-lp-input" className={`${input} max-w-40`} inputMode="decimal" placeholder="USDC" value={lpText} readOnly={lpBox.locked} onChange={(e) => lpBox.type(e.target.value)} />
+                <button data-testid="lean-lp-deposit" className={btn} disabled={lpBox.resting || busy || vaultDepositBlocked(data.vault.receipt?.pendingWithdrawShares) || !lp || lp <= 0n} onClick={() => lp && act.vaultDeposit(lp, lpBox.sending())}>Deposit</button>
                 <button data-testid="lean-lp-request" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.shares === 0n || data.vault.receipt.pendingWithdrawShares > 0n} onClick={() => act.vaultRequestWithdraw()}>Request withdrawal</button>
                 <button data-testid="lean-lp-withdraw" className={btn} disabled={busy || !data.vault.receipt || data.vault.receipt.pendingWithdrawShares === 0n} onClick={() => act.vaultWithdraw()}>Withdraw</button>
               </div>

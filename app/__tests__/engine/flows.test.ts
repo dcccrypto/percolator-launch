@@ -1,9 +1,9 @@
 // @vitest-environment node
 /** Flow logic against an in-memory adapter: fill loops, one-prompt first deposit, transient retry, refusal decoding, stall guards. */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import type { EngineAccount, EngineAdapter, EnginePlan, EnginePosition, Side } from "@/lib/engine/types";
-import { closeAccountFlow, closeFlow, depositFlow, openFlow, sizeForNotional, withdrawFlow } from "@/lib/engine/flows";
+import { type FlowDeps, closeAccountFlow, closeFlow, depositFlow, openFlow, sizeForNotional, withdrawFlow } from "@/lib/engine/flows";
 import { EngineRefusal, errorCodeOf, sendWithRetry } from "@/lib/engine/send";
 import { sharedRead } from "@/lib/engine/poll";
 
@@ -214,5 +214,38 @@ describe("sendWithRetry", () => {
     expect(errorCodeOf(new Error('{"InstructionError":[2,{"Custom":126}]}'))).toBe(126);
     expect(errorCodeOf(new Error("outer", { cause: new Error("custom program error: 0x6a") }))).toBe(106);
     expect(errorCodeOf(new Error("blockhash expired"))).toBeNull();
+  });
+});
+
+describe("a withdrawal that landed is done, whatever the read after it says", () => {
+  it.each([["always busy", 99, null], ["busy once, then the account", 1, 0n]])("%s: no error (an error keeps the typed amount, and the next press takes it out again)", async (_n, busy, capital) => {
+    const f = new FakeAdapter(); f.land("create"); f.acct!.capital = 50_000_000n;
+    let left = busy;
+    f.getAccount = async () => { if (left-- > 0) throw new Error("429 Too Many Requests"); return f.acct; };
+    const x = deps(f);
+    const r = await withdrawFlow({ ...x.d, sleep: async () => {} }, 10_000_000n);
+    expect(x.prompts).toEqual(["withdraw:10000000"]);
+    expect(r.account?.capital ?? null).toBe(capital);
+  });
+  it("open, busy once after the fill: the order is filled once, and no error", async () => {
+    const f = new FakeAdapter(); f.land("create"); f.acct!.capital = 50_000_000n;
+    const first = { ...f.acct!, positions: [] }, { d, prompts } = deps(f); let left = 1;
+    f.findAccount = async () => first; f.getAccount = async () => { if (left-- > 0) throw new Error("429 Too Many Requests"); return f.acct; };
+    expect((await openFlow(d, { marketId: "M", side: "long", size: 3_000_000n })).filled).toBe(3_000_000n);
+    expect(prompts).toHaveLength(1);
+  });
+  it("a read that never answers holds the page for seconds, not minutes, after a withdrawal and after a fill", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const run of [(d: FlowDeps) => withdrawFlow(d, 10_000_000n), (d: FlowDeps) => openFlow(d, { marketId: "M", side: "long", size: 3_000_000n })]) {
+        const f = new FakeAdapter(); f.land("create"); f.acct!.capital = 50_000_000n; const { d, prompts } = deps(f), first = { ...f.acct!, positions: [] };
+        f.findAccount = async () => first; f.getAccount = () => new Promise<never>(() => {});
+        const t0 = Date.now(); let end = 0;
+        const p = run(d).then(() => { end = Date.now(); }, () => { end = Date.now(); });
+        for (let i = 0; i < 120 && !end; i++) await vi.advanceTimersByTimeAsync(1_000);
+        expect(end).toBeGreaterThan(0); expect(end - t0).toBeLessThanOrEqual(36_000); await p;
+        expect(prompts).toHaveLength(1);
+      }
+    } finally { vi.useRealTimers(); }
   });
 });

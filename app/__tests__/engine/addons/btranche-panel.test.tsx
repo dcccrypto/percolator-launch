@@ -9,6 +9,7 @@ import { Keypair } from "@solana/web3.js";
 import { bt, refusalText, type BtCard } from "@/lib/engine/addons/btranche/tranche";
 import type { BufferTrancheData } from "@/hooks/lean/addons/useBufferTranches";
 import { BufferTrancheList } from "@/components/lean/addons/BufferTranchePanel";
+import { ended } from "../ended";
 
 const K = () => Keypair.generate().publicKey;
 const DISC = ["Terms line one: the creator's share takes losses first.", "REQUIRED: a donation to the buffer raises the share price (1 bp rule).", "Terms line three: withdrawals wait for the exit delay <b>not html</b>."];
@@ -20,7 +21,7 @@ function card(b: bt.MintBooks, extra: Partial<BtCard> = {}, blocked = false): Bt
 }
 const data = (cards: BtCard[], o: Partial<BufferTrancheData> = {}): BufferTrancheData => ({
   cards, error: null, refresh: async () => {}, busy: null, status: null, actionError: null,
-  deposit: vi.fn(async () => {}), requestExit: vi.fn(async () => {}), cancelExit: vi.fn(async () => {}), completeExit: vi.fn(async () => {}), ...o,
+  deposit: ended(), requestExit: ended(), cancelExit: vi.fn(async () => {}), completeExit: vi.fn(async () => {}), ...o,
 });
 const type = (id: string, v: string) => fireEvent.change(screen.getByTestId(id), { target: { value: v } });
 
@@ -43,7 +44,7 @@ describe("BufferTrancheList", () => {
     const lines = within(screen.getByTestId(`bt-quote-${a}`)).getAllByRole("listitem").map((l) => l.textContent);
     expect(lines).toEqual(bt.mintLines(bt.mintQuote(books(), 100_500_000n), 100_500_000n));
     fireEvent.click(screen.getByTestId(`bt-deposit-${a}`));
-    expect(d.deposit).toHaveBeenCalledWith(d.cards![0], 100_500_000n);
+    expect(d.deposit).toHaveBeenCalledWith(d.cards![0], 100_500_000n, expect.any(Function));
   });
   it("below the tranche's minimum deposit the button stays off and the minimum is said", () => {
     const c = card(books()), a = c.address.toBase58();
@@ -127,7 +128,7 @@ describe("receipts and withdrawals", () => {
     type(`bt-exit-shares-${a}`, "200000");
     expect(screen.getByTestId(`bt-exit-${k(idle)}`)).toBeEnabled();
     fireEvent.click(screen.getByTestId(`bt-exit-${k(idle)}`));
-    expect(d.requestExit).toHaveBeenCalledWith(c, idle, 200_000n);
+    expect(d.requestExit).toHaveBeenCalledWith(c, idle, 200_000n, expect.any(Function));
     type(`bt-exit-shares-${a}`, "999999999");
     expect(screen.getByTestId(`bt-exit-${k(idle)}`)).toBeDisabled();
     expect(screen.getByTestId(`bt-cancel-${k(idle)}`)).toBeDisabled();

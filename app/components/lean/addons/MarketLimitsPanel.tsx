@@ -16,18 +16,22 @@ import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { beforeDepositLines, freshMarginMarket } from "@/lib/engine/addons/views/lp-withdraw";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { MarketNotes } from "./UserTokenNotes";
+import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
+import { BoxNote } from "@/components/lean/BoxNote";
 
 const box = "rounded-sm border border-[var(--border)] p-4";
 const field = "min-h-10 w-28 rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
 
 /** The creator's setup of a launcher market: two approvals (risk controller; settlement accounts and liquidity), resumable from where the chain is. */
-export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connected: boolean; wallet: PublicKey | null | undefined; onEnable?: (a: EnableArgs) => void }> = ({ item, id, busy, connected, wallet, onEnable }) => {
+export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connected: boolean; wallet: PublicKey | null | undefined; onEnable?: (a: EnableArgs, settle: Settle) => void }> = ({ item, id, busy, connected, wallet, onEnable }) => {
   const t = item.trading!, m = item.margins;
   const isCreator = !!wallet && !!item.creator && wallet.equals(item.creator);
-  const [lp, setLp] = useState(formatUnits(DEFAULT_LP_DEPOSIT, 6, 6));
-  const [spread, setSpread] = useState(m ? formatUnits(defaultDials(m, item.creator ?? wallet!).spreadBps, 2, 2) : "0.2");
-  const [lev, setLev] = useState(m ? String(Number(lTierOf(m.imBps) < 1000n ? lTierOf(m.imBps) : 1000n) / 100) : "10");
+  // an unclear answer keeps the amount: the opening works once per market, whatever is pressed
+  const of = item.address.toBase58(), lpBox = useTypedAmount(`open-lp:${of}`, "", true), spreadBox = useTypedAmount(`open-spread:${of}`), levBox = useTypedAmount(`open-lev:${of}`);
+  const lp = lpBox.text ?? formatUnits(DEFAULT_LP_DEPOSIT, 6, 6);
+  const spread = spreadBox.text ?? (m ? formatUnits(defaultDials(m, item.creator ?? wallet!).spreadBps, 2, 2) : "0.2");
+  const lev = levBox.text ?? (m ? String(Number(lTierOf(m.imBps) < 1000n ? lTierOf(m.imBps) : 1000n) / 100) : "10");
   if (t.stage === "ready") return <p data-testid={`enable-state-${id}`} className="text-[13px]">{stageLine(t)}</p>;
   const lpAmount = parseUnits(lp, 6), spreadBps = parseUnits(spread, 2), levX100 = parseUnits(lev, 2);
   const refusals: { name: string; text: string }[] = [];
@@ -39,7 +43,7 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
       refusals.push(...validateEnable({ market: m, dials: defaultDials(m, item.creator!, { spreadBps, maxLevX100: levX100 }), lpAmount, walletBalance: 2n ** 63n }));
     }
   }
-  const canSend = !LP_DEPOSIT_PAUSED && isCreator && connected && !busy && !!onEnable && !!m && refusals.length === 0;
+  const canSend = !LP_DEPOSIT_PAUSED && isCreator && connected && !busy && !lpBox.resting && !!onEnable && !!m && refusals.length === 0;
   return (
     <div data-testid={`enable-${id}`} data-stage={t.stage} className="mt-3 rounded-sm border border-[var(--border)] p-3">
       <p data-testid={`enable-state-${id}`} className="text-[13px] font-medium">{stageLine(t)}</p>
@@ -48,17 +52,18 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
       {isCreator && m && !LP_DEPOSIT_PAUSED && (
         <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">
           <div className="flex flex-wrap items-end gap-2">
-            <label className="text-[12px]">Liquidity (USDC)<input data-testid={`enable-lp-${id}`} className={field} inputMode="decimal" value={lp} onChange={(e) => setLp(e.target.value)} /></label>
+            <label className="text-[12px]">Liquidity (USDC)<input data-testid={`enable-lp-${id}`} className={field} inputMode="decimal" value={lp} readOnly={lpBox.locked} onChange={(e) => lpBox.type(e.target.value)} /></label>
             <button data-testid={`enable-submit-${id}`} className={btn} disabled={!canSend} title={`Adds your liquidity plus ${formatUnits(2n * RX_DEPOSIT, 6, 2)} USDC for the market's settlement accounts, and opens the market.`}
-              onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100! })}>Finish opening</button>
+              onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100! }, lpBox.sending(lp))}>Finish opening</button>
           </div>
           <p data-testid={`enable-cost-${id}`} className="text-[12px] text-[var(--text-muted)]">Plus {formatUnits(2n * RX_DEPOSIT, 6, 2)} USDC for the market&apos;s settlement accounts; part of that always stays in the market.</p>
+          <BoxNote boxes={[lpBox]} busy={busy} testid={`enable-wait-${id}`} />
           <p data-testid={`enable-lock-${id}`} className="text-[12px]">You cannot take liquidity out while anyone has an open position here. There is no time limit.</p>
           <details className="text-[12px] text-[var(--text-muted)]">
             <summary className="cursor-pointer select-none">Options and withdrawal rules</summary>
             <div className="mt-2 flex flex-wrap items-end gap-2">
-              <label className="text-[12px]">Spread (%)<input data-testid={`enable-spread-${id}`} className={field} inputMode="decimal" value={spread} onChange={(e) => setSpread(e.target.value)} /></label>
-              <label className="text-[12px]">Top leverage (x)<input data-testid={`enable-lev-${id}`} className={field} inputMode="decimal" value={lev} onChange={(e) => setLev(e.target.value)} /></label>
+              <label className="text-[12px]">Spread (%)<input data-testid={`enable-spread-${id}`} className={field} inputMode="decimal" value={spread} readOnly={lpBox.locked} onChange={(e) => spreadBox.type(e.target.value)} /></label>
+              <label className="text-[12px]">Top leverage (x)<input data-testid={`enable-lev-${id}`} className={field} inputMode="decimal" value={lev} readOnly={lpBox.locked} onChange={(e) => levBox.type(e.target.value)} /></label>
             </div>
             <div data-testid={`enable-withdraw-rules-${id}`} className="mt-2 flex flex-col gap-1">
               {beforeDepositLines(m.minMm !== undefined && m.markPrice !== undefined ? freshMarginMarket({ markPrice: m.markPrice, imBps: m.imBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm }) : null).map((l, i) => <p key={i}>{l}</p>)}
@@ -72,12 +77,12 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
   );
 };
 
-export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: boolean; onUpdateFunding?: (k: PublicKey) => void; onUpdateLimits?: (k: PublicKey) => void; onTrade?: (k: PublicKey, buys: boolean, qty: bigint, limitPx?: bigint) => void; onClose?: (k: PublicKey) => void; wallet?: PublicKey | null; onEnable?: (a: EnableArgs) => void; defaultOpen?: boolean }> = ({ item, busy, connected, onUpdateFunding, onUpdateLimits, onTrade, onClose, wallet, onEnable, defaultOpen = true }) => {
+export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: boolean; onUpdateFunding?: (k: PublicKey) => void; onUpdateLimits?: (k: PublicKey) => void; onTrade?: (k: PublicKey, buys: boolean, qty: bigint, limitPx: bigint | undefined, settle: Settle) => void; onClose?: (k: PublicKey) => void; wallet?: PublicKey | null; onEnable?: (a: EnableArgs, settle: Settle) => void; defaultOpen?: boolean }> = ({ item, busy, connected, onUpdateFunding, onUpdateLimits, onTrade, onClose, wallet, onEnable, defaultOpen = true }) => {
   const id = item.address.toBase58().slice(0, 6);
   // until the user types, the size follows the market's room (about 10 % of the most it takes); the old fixed "1" was a refused order on a small market
-  const [typed, setTyped] = useState<string | null>(null);
+  const sizeBox = useTypedAmount(`card-order:${item.address.toBase58()}`);
   const [open, setOpen] = useState(defaultOpen);
-  const size = typed ?? defaultOrderSize(item.limitsInput), setSize = setTyped;
+  const size = sizeBox.text ?? defaultOrderSize(item.limitsInput);
   const qty = parseUnits(size, 6);
   const blocked = tradeBlockReason(item.trading);
   const buyGate = tradeGate(item.limitsInput, true, qty, item.walletUnknown, !!item.riskCfg && !!item.position, !!item.halted, openBlockLine(item)), sellGate = tradeGate(item.limitsInput, false, qty, item.walletUnknown, !!item.riskCfg && !!item.position, !!item.halted, openBlockLine(item));
@@ -86,7 +91,7 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
   const noBuy = !!buyGate.block, noSell = !!sellGate.block;
   const priceText = (atoms: bigint) => formatUnits(atoms, 6, 4);
   // the limit sent is the one shown; only a reduction goes without a limit, any other order with no quote is blocked (tradeGate)
-  const trade = (buys: boolean, q: RcQuote | null) => (q ? onTrade!(item.riskCfg!, buys, qty!, q.limitPx) : onTrade!(item.riskCfg!, buys, qty!));
+  const trade = (buys: boolean, q: RcQuote | null) => onTrade!(item.riskCfg!, buys, qty!, q?.limitPx, sizeBox.sending(size));
   if (!open) {
     return (
       <section data-testid={`limits-${id}`} data-open="false" className={box}>
@@ -129,10 +134,11 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
       {item.trading && <EnableTradingBox item={item} id={id} busy={busy} connected={connected} wallet={wallet} onEnable={onEnable} />}
       {(item.riskCfg || item.trading) && onTrade && onClose && (
         <div data-testid={`trade-${id}`} className="mt-3 flex flex-wrap items-end gap-2">
-          <label className="text-[12px]">Size<input data-testid={`trade-size-${id}`} className={field} inputMode="decimal" value={size} onChange={(e) => setSize(e.target.value)} /></label>
-          <button data-testid={`trade-buy-${id}`} className={btn} disabled={!connected || busy || !!blocked || noBuy || !item.riskCfg || !qty || qty <= 0n} onClick={() => trade(true, buyQuote)}>Buy</button>
-          <button data-testid={`trade-sell-${id}`} className={btn} disabled={!connected || busy || !!blocked || noSell || !item.riskCfg || !qty || qty <= 0n} onClick={() => trade(false, sellQuote)}>Sell</button>
+          <label className="text-[12px]">Size<input data-testid={`trade-size-${id}`} className={field} inputMode="decimal" value={size} readOnly={sizeBox.locked} onChange={(e) => sizeBox.type(e.target.value)} /></label>
+          <button data-testid={`trade-buy-${id}`} className={btn} disabled={!connected || busy || !!blocked || noBuy || !item.riskCfg || sizeBox.resting || !qty || qty <= 0n} onClick={() => trade(true, buyQuote)}>Buy</button>
+          <button data-testid={`trade-sell-${id}`} className={btn} disabled={!connected || busy || !!blocked || noSell || !item.riskCfg || sizeBox.resting || !qty || qty <= 0n} onClick={() => trade(false, sellQuote)}>Sell</button>
           <button data-testid={`trade-close-${id}`} className={btn} disabled={!connected || busy || !item.riskCfg || !item.position} onClick={() => onClose(item.riskCfg!)}>Close position</button>
+          <div className="basis-full"><BoxNote boxes={[sizeBox]} busy={busy} testid={`trade-wait-${id}`} /></div>
           {buyQuote && <p data-testid={`trade-quote-buy-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">Buy: expected price about {priceText(buyQuote.px)}; refused if it fills above {priceText(buyQuote.limitPx)}.</p>}
           {sellQuote && <p data-testid={`trade-quote-sell-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">Sell: expected price about {priceText(sellQuote.px)}; refused if it fills below {priceText(sellQuote.limitPx)}.</p>}
           {!blocked && (buyGate.block || sellGate.block) && <p data-testid={`trade-no-quote-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{buyGate.block === sellGate.block ? buyGate.block : [buyGate.block && `Buy: ${buyGate.block}`, sellGate.block && `Sell: ${sellGate.block}`].filter(Boolean).join(" ")}</p>}
@@ -150,7 +156,7 @@ export const MarketLimitsList: FC<{ data: Pick<MarketLimitsData, "items" | "erro
   if (data.error && !data.items) return <div data-testid="limits-unavailable" className={box}>{data.error}</div>;
   if (!data.items) return <div data-testid="limits-loading" className={box}>Loading market limits…</div>;
   const groups = groupMarkets(data.items, wallet);
-  const card = (it: MarketItem, i: number) => <MarketLimitsCard key={it.address.toBase58()} item={it} defaultOpen={startsOpen(it, i, wallet)} busy={data.busy !== null} connected={connected} onUpdateFunding={(k) => void data.updateFunding(k)} onUpdateLimits={(k) => void data.updateLimits(k)} onTrade={(k, b, q, l) => void (l === undefined ? data.trade(k, b, q) : data.trade(k, b, q, l))} onClose={(k) => void data.closePosition(k)} wallet={wallet} onEnable={data.enableTrading ? (a) => void data.enableTrading!(a) : undefined} />;
+  const card = (it: MarketItem, i: number) => <MarketLimitsCard key={it.address.toBase58()} item={it} defaultOpen={startsOpen(it, i, wallet)} busy={data.busy !== null} connected={connected} onUpdateFunding={(k) => void data.updateFunding(k)} onUpdateLimits={(k) => void data.updateLimits(k)} onTrade={(...a) => void data.trade(...a)} onClose={(k) => void data.closePosition(k)} wallet={wallet} onEnable={data.enableTrading ? (...a) => void data.enableTrading!(...a) : undefined} />;
   // the first card of the list opens (a live one, else the first not-trading-yet one); the rest and all ended cards open only for the wallet's own / position markets (index 1 = never "first")
   const endedHeld = groups.ended.some((it) => marketRank(it, wallet) < 2);
   return (

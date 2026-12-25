@@ -8,12 +8,13 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { readTranches, type TrancheCard, type TicketRow, type TrancheView } from "@/lib/engine/addons/earn/tranche";
 import { earnDepositFlow, earnRequestExitFlow, earnCancelExitFlow, earnLaunchBatchFlow, earnCollectFlow, earnCloseBatchFlow } from "@/lib/engine/addons/earn/tranche-flows";
 import { useEarnRunner } from "./useEarnRunner";
+import { type Settle } from "@/hooks/lean/useTypedAmount";
 
 export interface EarnTrancheData {
   cards: TrancheCard[] | undefined; error: string | null; refresh: () => Promise<void>;
   busy: string | null; status: string | null; actionError: string | null;
-  deposit: (v: TrancheView, cls: number, amount: bigint) => Promise<void>;
-  requestExit: (v: TrancheView, cls: number, shares: bigint) => Promise<void>;
+  deposit: (v: TrancheView, cls: number, amount: bigint, settle?: Settle) => Promise<void>;
+  requestExit: (v: TrancheView, cls: number, shares: bigint, settle?: Settle) => Promise<void>;
   cancelExit: (v: TrancheView, row: TicketRow) => Promise<void>;
   launchBatch: (v: TrancheView) => Promise<void>;
   collect: (v: TrancheView, row: TicketRow) => Promise<void>;
@@ -28,8 +29,8 @@ export function useEarnTranches(ctx: AddonsContext | null, owner: PublicKey | nu
   const { busy, status, error, run } = useEarnRunner(ctx, refresh);
   return {
     cards: swr.data, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError: error,
-    deposit: (v, cls, amount) => run("deposit", (d) => earnDepositFlow(d, v, { cls, amount })),
-    requestExit: (v, cls, shares) => run("withdrawal request", (d) => earnRequestExitFlow(d, v, { cls, shares })),
+    deposit: (v, cls, amount, settle) => run("deposit", (d) => earnDepositFlow(d, v, { cls, amount }), settle),
+    requestExit: (v, cls, shares, settle) => run("withdrawal request", (d) => earnRequestExitFlow(d, v, { cls, shares }), settle),
     cancelExit: (v, row) => run("cancel", (d) => earnCancelExitFlow(d, v, row)),
     launchBatch: (v) => run("start batch", (d) => earnLaunchBatchFlow(d, v)),
     collect: (v, row) => run("collect", (d) => earnCollectFlow(d, v, row)),

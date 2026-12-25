@@ -6,7 +6,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 
 const s = vi.hoisted(() => ({ me: null as unknown, items: [] as unknown[], busy: null as string | null, status: null as string | null, error: null as string | null, listError: null as string | null, last: null as unknown }));
-const enable = vi.fn(async (..._a: unknown[]) => {});
+const enable = ended();
 const market = Keypair.generate().publicKey, id = market.toBase58().slice(0, 6);
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/create" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: s.me, connected: true }) }));
@@ -17,6 +17,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanAccount: () => ({ actions: { busy: null } }),
 }));
 import LeanCreate from "@/components/lean/app/pages/LeanCreate";
+import { ended } from "./ended";
 
 const item = (stage: string) => ({ address: market, creator: s.me, record: null, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, trading: { stage, lpEquity: 0n, rx: { long: 0n, short: 0n }, lpAuth: null } }) as unknown as MarketItem;
 beforeEach(() => { s.me = Keypair.generate().publicKey; s.items = [item("no-risk")]; s.busy = s.status = s.error = s.listError = null; s.last = { market: market.toBase58(), session: { creator: s.me, inputs: { feed: { kind: "pyth" } } } }; enable.mockClear(); });

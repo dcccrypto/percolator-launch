@@ -155,10 +155,10 @@ describe("Earn panel", () => {
     expect(terms.textContent).toMatch(/blocked while the vault behind has open trades/); expect(terms.parentElement).toBe(screen.getByTestId(`earn-deposit-${a}`).parentElement!.parentElement);
     fireEvent.change(screen.getByTestId(`earn-deposit-amount-${a}`), { target: { value: "2.5" } });
     fireEvent.click(screen.getByTestId(`earn-deposit-${a}`));
-    expect(d.deposit).toHaveBeenCalledWith(expect.objectContaining({ address: w.cfg }), EarnClass.junior, 2_500_000n);
+    expect(d.deposit).toHaveBeenCalledWith(expect.objectContaining({ address: w.cfg }), EarnClass.junior, 2_500_000n, expect.any(Function));
     fireEvent.change(screen.getByTestId(`earn-exit-shares-${a}`), { target: { value: "0.25" } });
     fireEvent.click(screen.getByTestId(`earn-exit-${a}`));
-    expect(d.requestExit).toHaveBeenCalledWith(expect.objectContaining({ address: w.cfg }), EarnClass.junior, 250_000n);
+    expect(d.requestExit).toHaveBeenCalledWith(expect.objectContaining({ address: w.cfg }), EarnClass.junior, 250_000n, expect.any(Function));
     fireEvent.change(screen.getByTestId(`earn-exit-shares-${a}`), { target: { value: "0.700001" } }); // one more than held
     expect(screen.getByTestId(`earn-exit-${a}`)).toBeDisabled(); expect(screen.getByTestId(`earn-exit-refusal-${a}`)).toHaveTextContent("You do not have that many");
     fireEvent.change(screen.getByTestId(`earn-deposit-amount-${a}`), { target: { value: "3.000001" } });

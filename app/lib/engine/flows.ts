@@ -77,6 +77,8 @@ export async function depositFlow(d: FlowDeps, amount: bigint): Promise<DepositR
 const UNSTALE_MS = 120_000;
 const stalled = new WeakMap<object, Map<string, { before: bigint; at: number; signature: string }>>();
 
+/** part of the order is open although the action failed: a second press with the same typed size would add all of it again */
+export const partlyFilled = (e: unknown): boolean => /The order stopped after \d+ fill|did not move after a landed fill/.test(e instanceof Error ? e.message : String(e));
 export interface OpenResult { signatures: string[]; filled: bigint; wanted: bigint; account: EngineAccount }
 
 /**
@@ -115,7 +117,7 @@ export async function openFlow(d: FlowDeps, a: { marketId: string; side: Side; s
       // an earlier fill already landed: say how much of the order is open, so a refusal past the pinned limit does not read as "nothing happened"
       const done = (signedSize(acct, a.marketId) - start) * dir;
       if (signatures.length === 0 || done <= 0n) throw e;
-      const note = `The order stopped after ${signatures.length} fill(s): ${formatUnits(done, 6, 6)} of ${formatUnits(a.size, 6, 6)} is open, the rest was not opened.`;
+      const note = `The order stopped after ${signatures.length} fill(s): ${formatUnits(done, 6, 6)} of ${formatUnits(a.size, 6, 6)} is open, ${/may still land|did not say whether/i.test(e instanceof Error ? e.message : String(e)) ? "the rest may still open: look at your position before you order again" : "the rest was not opened"}.`;
       if (e instanceof EngineRefusal) throw new EngineRefusal(e.code, `${e.name_}. ${note}`, e.flow, e); // keeps the program code for callers that read it
       throw new Error(`${friendlyRpcError(e)} ${note}`, { cause: e });
     }
@@ -126,7 +128,7 @@ export async function openFlow(d: FlowDeps, a: { marketId: string; side: Side; s
     let moved = false;
     for (let r = 0; r < 12 && !moved; r++) {
       if (r > 0) await (d.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms))))(500);
-      acct = (await d.adapter.getAccount(acct.address))!;
+      acct = (await look(d, acct.address)) ?? acct; // a failed read is a late one
       moved = signedSize(acct, a.marketId) !== have;
     }
     if (!moved) {
@@ -169,8 +171,23 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
   return { signatures, account: (await d.adapter.getAccount(acct.address))! };
 }
 
+/** one read of the account that takes 2.5 s at most: on a busy RPC a single read can wait for minutes, and the page would stay locked on an action that is done */
+const LOOK_MS = 2_500;
+async function look(d: FlowDeps, address: PublicKey): Promise<EngineAccount | null> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  try { return await Promise.race([d.adapter.getAccount(address).catch(() => null), new Promise<null>((r) => { t = setTimeout(() => r(null), LOOK_MS); })]); } finally { clearTimeout(t); }
+}
+/** The account after a CONFIRMED transaction. The action is done whatever this read says, so a busy RPC here is null (not known), never an error that reads as "try again". */
+async function readAfter(d: FlowDeps, address: PublicKey): Promise<EngineAccount | null> {
+  for (let i = 0; i < 4; i++) {
+    if (i > 0) await (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(500);
+    const a = await look(d, address); if (a) return a;
+  }
+  return null;
+}
+
 /** Withdraw `amount` (default: everything free) to the wallet's quote token account. */
-export async function withdrawFlow(d: FlowDeps, amount?: bigint): Promise<{ signature: string; account: EngineAccount }> {
+export async function withdrawFlow(d: FlowDeps, amount?: bigint): Promise<{ signature: string; account: EngineAccount | null }> {
   const owner = d.wallet.publicKey;
   const acct = await d.adapter.findAccount(owner);
   if (!acct) throw new Error("no trading account");
@@ -178,7 +195,7 @@ export async function withdrawFlow(d: FlowDeps, amount?: bigint): Promise<{ sign
   const settle = await d.adapter.planRealizeFlat({ owner, account: acct.address });
   if (settle) await run(d, "Settling closed position…", async () => (await d.adapter.planRealizeFlat({ owner, account: acct.address })) ?? settle);
   const { signature } = await run(d, "Withdrawing…", () => d.adapter.planWithdraw({ owner, account: acct.address, destToken: dest, amount }));
-  return { signature, account: (await d.adapter.getAccount(acct.address))! };
+  return { signature, account: await readAfter(d, acct.address) };
 }
 
 export async function closeAccountFlow(d: FlowDeps): Promise<{ signature: string }> {

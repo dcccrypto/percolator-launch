@@ -8,11 +8,12 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { readStakeView, stakeMarkets, type StakeView } from "@/lib/engine/addons/earn/stake";
 import { stakeFlow, requestUnstakeFlow, unstakeFlow, cancelUnstakeFlow } from "@/lib/engine/addons/earn/flows";
 import { useEarnRunner } from "./useEarnRunner";
+import { type Settle } from "@/hooks/lean/useTypedAmount";
 
 export interface StakeData {
   views: StakeView[] | undefined; error: string | null; refresh: () => Promise<void>;
   busy: string | null; status: string | null; actionError: string | null;
-  stake: (symbol: string, amount: bigint) => Promise<void>;
+  stake: (symbol: string, amount: bigint, settle?: Settle) => Promise<void>;
   /** `receipt` = one of the wallet's own stake receipts (none = the richest) */
   requestUnstake: (symbol: string, receipt?: PublicKey) => Promise<void>;
   unstake: (symbol: string, receipt?: PublicKey) => Promise<void>;
@@ -25,7 +26,7 @@ export function useStake(ctx: AddonsContext | null, owner: PublicKey | null, ref
   const { busy, status, error, run } = useEarnRunner(ctx, refresh);
   return {
     views: swr.data, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError: error,
-    stake: (s, amount) => run("stake", (d) => stakeFlow(d, s, amount)),
+    stake: (s, amount, settle) => run("stake", (d) => stakeFlow(d, s, amount), settle),
     requestUnstake: (s, r) => run("unstake request", (d) => requestUnstakeFlow(d, s, undefined, r)),
     unstake: (s, r) => run("unstake", (d) => unstakeFlow(d, s, undefined, r)),
     cancelUnstake: (s, r) => run("cancel unstake", (d) => cancelUnstakeFlow(d, s, r)),

@@ -17,6 +17,7 @@ import { readHeldPositions } from "@/lib/engine/addons/custody/reads";
 import { mintPositionFlow, depositToPositionFlow, withdrawFromPositionFlow, redeemPositionFlow, createSaleOfferFlow, acceptOfferFlow, inspectOffer } from "@/lib/engine/addons/custody/flows";
 import { PositionNftList } from "@/components/lean/addons/PositionNftPanel";
 import { ata, k, nftWorld, tokenAcct, type Nft } from "./m5c-chain";
+import { ended } from "../ended";
 
 type Plan = { label: string; instructions: TransactionInstruction[]; signers: Keypair[] };
 const coreWithdrawFor = (w: Nft) => async (a: { portfolio: PublicKey; owner: PublicKey; destToken: PublicKey; amount: bigint }) => {
@@ -180,15 +181,15 @@ describe("sale: seller builds and signs, buyer checks and signs", () => {
 // ------------------------------------------------------------------------------------------------------------- the panel
 const dataOf = async (w: Nft | null, over: Record<string, unknown> = {}) => ({
   held: w ? await readHeldPositions(mkCtx(w), w.holder.publicKey) : [], error: null, refresh: async () => {}, busy: null, status: null, actionError: null, offer: null, inspected: null,
-  mint: vi.fn(async () => {}), deposit: vi.fn(async () => {}), withdraw: vi.fn(async () => {}), redeem: vi.fn(async () => {}), makeOffer: vi.fn(async () => {}), check: vi.fn(async () => {}), clearCheck: vi.fn(), buy: vi.fn(async () => {}), ...over,
+  mint: ended(), deposit: ended(), withdraw: ended(), redeem: vi.fn(async () => {}), makeOffer: vi.fn(async () => {}), check: vi.fn(async () => {}), clearCheck: vi.fn(), buy: vi.fn(async () => {}), ...over,
 });
 describe("Position NFT panel", () => {
   it("empty wallet: says so; Mint works with and without funds (blank = none) and is off for garbage", async () => {
     const d = await dataOf(null);
     render(<PositionNftList data={d as never} connected />);
     expect(screen.getByTestId("nft-empty")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("nft-mint")); expect(d.mint).toHaveBeenLastCalledWith(undefined);
-    fireEvent.change(screen.getByTestId("nft-mint-amount"), { target: { value: "12.5" } }); fireEvent.click(screen.getByTestId("nft-mint")); expect(d.mint).toHaveBeenLastCalledWith(12_500_000n);
+    fireEvent.click(screen.getByTestId("nft-mint")); expect(d.mint).toHaveBeenLastCalledWith(undefined, expect.any(Function));
+    fireEvent.change(screen.getByTestId("nft-mint-amount"), { target: { value: "12.5" } }); fireEvent.click(screen.getByTestId("nft-mint")); expect(d.mint).toHaveBeenLastCalledWith(12_500_000n, expect.any(Function));
     fireEvent.change(screen.getByTestId("nft-mint-amount"), { target: { value: "abc" } }); expect(screen.getByTestId("nft-mint")).toBeDisabled();
   });
   it("a held NFT shows funds / margin / trades; add, withdraw (blank = all), sell and redeem call the hook; redeem is off while trades are open, with the reason", async () => {
@@ -198,9 +199,9 @@ describe("Position NFT panel", () => {
     expect(screen.getByTestId(`nft-redeem-${rec}`)).toBeDisabled();
     expect(screen.getByTestId(`nft-redeem-reason-${rec}`)).toBeInTheDocument();
     fireEvent.change(screen.getByTestId(`nft-add-amount-${rec}`), { target: { value: "3" } }); fireEvent.click(screen.getByTestId(`nft-add-${rec}`));
-    expect(d.deposit).toHaveBeenCalledWith(expect.objectContaining({ rec: w.rec }), 3_000_000n);
-    fireEvent.click(screen.getByTestId(`nft-withdraw-${rec}`)); expect(d.withdraw).toHaveBeenLastCalledWith(expect.anything(), undefined);
-    fireEvent.change(screen.getByTestId(`nft-withdraw-amount-${rec}`), { target: { value: "1.5" } }); fireEvent.click(screen.getByTestId(`nft-withdraw-${rec}`)); expect(d.withdraw).toHaveBeenLastCalledWith(expect.anything(), 1_500_000n);
+    expect(d.deposit).toHaveBeenCalledWith(expect.objectContaining({ rec: w.rec }), 3_000_000n, expect.any(Function));
+    fireEvent.click(screen.getByTestId(`nft-withdraw-${rec}`)); expect(d.withdraw).toHaveBeenLastCalledWith(expect.anything(), undefined, expect.any(Function));
+    fireEvent.change(screen.getByTestId(`nft-withdraw-amount-${rec}`), { target: { value: "1.5" } }); fireEvent.click(screen.getByTestId(`nft-withdraw-${rec}`)); expect(d.withdraw).toHaveBeenLastCalledWith(expect.anything(), 1_500_000n, expect.any(Function));
     expect(screen.getByTestId(`nft-sell-${rec}`)).toBeDisabled();
     fireEvent.change(screen.getByTestId(`nft-sell-to-${rec}`), { target: { value: "nope" } }); fireEvent.change(screen.getByTestId(`nft-sell-price-${rec}`), { target: { value: "5" } });
     expect(screen.getByTestId(`nft-sell-${rec}`)).toBeDisabled();
