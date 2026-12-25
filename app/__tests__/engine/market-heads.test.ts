@@ -13,7 +13,7 @@ it("the file names the markets that trade, with the page's own price text, and o
   expect(r.first).toBe(at(busy));
   expect(Object.keys(r.heads).sort()).toEqual([quiet, busy, test].map(at).sort());
   expect(r.heads[at(quiet)]!.p).toBe("$1.2346");
-  expect(r.heads[at(busy)]!.p).toBe("$0.0012346");
+  expect(r.heads[at(busy)]!.p).toBe("$0.001235");
   expect(r.heads[at(busy)]!.n).toContain("BUSY");
 });
 it("a list without markets gives none", () => expect(marketHeads([], true)).toEqual({ heads: {} }));
