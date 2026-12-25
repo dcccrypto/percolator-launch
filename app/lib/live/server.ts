@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { PriceHub } from "./hub";
 import { FLUSH_MS, HB_MS, MAJOR_KEYS, MAX_KEYS_PER_CLIENT, parseClientMsg, parseFeedSub, STALE_MS, isMintKey, type FeedSub, type ServerMsg } from "./protocol";
 import { IndexerRelay } from "./relay";
-import { ConnectionLimiter, RateLimiter, createUpgradeGate } from "../chart/ws-guards";
+import { ConnectionLimiter, RateLimiter, clientKey, createUpgradeGate } from "../chart/ws-guards";
 import { PoolSource, POOL_SRC } from "./sources/pool";
 
 export interface LiveConfig {
@@ -22,6 +22,8 @@ export interface LiveConfig {
   makePool?: (hub: PriceHub) => PoolSource | null;
   /** the indexer's base url (its /lean/stream is read ONCE here and relayed to every browser that asks for it, see protocol.ts); absent = no feed frames */
   indexerUrl?: string;
+  /** which deployment (dex) that indexer serves (relay.ts dexOf); sent with every beat, so a page of another deployment does not trust this feed */
+  indexerDex?: () => Promise<string | null>;
   /** a test seam for the relay's fetch */
   relayFetch?: typeof fetch;
   /** start the sources against this hub (returns stop) */
@@ -73,7 +75,7 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
     marks: (rows) => fan({ t: "mk", d: rows }),
     row: (kind, row) => fan({ t: "tr", k: kind, d: row }, (s) => kind === "market" || s.tr.includes(String(row.trader)) || s.mk.includes(String(row.slab_address))),
     reset: () => fan({ t: "rs" }),
-  }, { log, fetch: cfg.relayFetch }) : null;
+  }, { log, fetch: cfg.relayFetch, identify: cfg.indexerDex }) : null;
   relay?.start();
   const wss = new WebSocketServer({
     server: http, maxPayload: 4_096, perMessageDeflate: false,
@@ -83,7 +85,18 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
     if (cfg.origins?.length && !cfg.origins.includes(String(req.headers.origin ?? ""))) { ws.close(1008, "origin"); return; }
     // a client that cannot keep up is cut: it reconnects and needs a fresh price before it shows live (a dropped frame must not leave a price standing)
     const client = hub.addClient((frame) => { if (ws.readyState !== WebSocket.OPEN) return false; if (ws.bufferedAmount > 64 * 1024) { ws.terminate(); return false; } ws.send(frame); return true; });
-    const who = String(req.socket.remoteAddress ?? "?");
+    const who = clientKey(req.headers["x-forwarded-for"], req.socket.remoteAddress); // the same key as the upgrade gate: behind a proxy every browser has the proxy's address
+    let turn = 0; // which "feed on" the running snapshot belongs to
+    // every current mark, 200 at a time, the next part only once the last one has left: a long list cannot fill this client's own buffer. Each row is read when it is sent, so it never overwrites a newer push
+    const snapshot = async (mine: number): Promise<void> => {
+      const keys = [...relay!.marks.keys()];
+      for (let i = 0; i < keys.length; i += 200) {
+        const d = keys.slice(i, i + 200).flatMap((k) => { const r = relay!.mark(k); return r ? [r] : []; });
+        if (!d.length) continue;
+        const ok = await new Promise<boolean>((r) => { if (ws.readyState !== WebSocket.OPEN) r(false); else ws.send(JSON.stringify({ t: "mk", d }), (e) => r(!e)); });
+        if (!ok || mine !== turn) return;
+      }
+    };
     const send = (frame: string): boolean => { if (ws.readyState !== WebSocket.OPEN) return false; if (ws.bufferedAmount > 64 * 1024) { ws.terminate(); return false; } ws.send(frame); return true; };
     ws.on("message", (raw) => {
       if (!msgs.allow(who, Date.now())) { ws.terminate(); return; } // a page changes its set a few times at load; a flood is cut, and a real client reconnects with its full set
@@ -95,8 +108,8 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
           feedSubs.set(client, { send, sub: f });
           if (f.on && !was) { // turned on: the current beat and every current mark, so the page is complete at once
             if (relay.beat) send(JSON.stringify({ t: "bt", ...relay.beat }));
-            const rows = [...relay.marks.values()]; for (let i = 0; i < rows.length; i += 200) send(JSON.stringify({ t: "mk", d: rows.slice(i, i + 200) }));
-          }
+            void snapshot(++turn);
+          } else if (!f.on) turn++;
           return;
         }
       }

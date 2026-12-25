@@ -40,16 +40,16 @@ export function liveKeyOf(m: { asset?: string | null; mint?: string | null; unit
 /**
  * The indexer feed relayed over the same socket (additive: the price frames above are unchanged, an old client ignores the new ones).
  * Browser -> server   {"t":"feed","on":true,"tr":[wallet, seat..],"mk":[market..]}  full wanted set: trade rows of these traders OR on these markets (<= FEED_MAX_FILTER each); marks and beats always; "on":false = paused (a hidden tab)
- * Server -> browser   {"t":"bt","asOf":ms,"slot":n|null,"passAgeMs":ms|null,"ws":"up"|"down"|"off"}   the indexer's beat (every 5 s): proof the relay is connected to the indexer and how old its chain view is
- *                     {"t":"mk","d":[[market,markE6,markAgeMs|null],..]}   changed marks (all of them when the client turns the feed on)
+ * Server -> browser   {"t":"bt","asOf":ms,"slot":n|null,"passAgeMs":ms|null,"ws":"up"|"down"|"off","dex":"<key>"?}   the indexer's beat (every 5 s): proof the relay is connected to the indexer and how old its chain view is; dex = the deployment that indexer serves (a page of another one never counts this feed as live)
+ *                     {"t":"mk","d":[[market,markE6|null,markAgeMs|null],..]}   changed marks (null = no mark any more) (all of them when the client turns the feed on)
  *                     {"t":"tr","k":"trade"|"market","d":{row}}           one trade or market row, as /lean/trades and /lean/markets give it
  *                     {"t":"rs"}                                        the relay missed rows: read the lists again
  * No beat for FEED_HEARD_MS (lib/feed/limits.ts) = the page is not live and polls by itself. Never an input to anything signed.
  */
 export const FEED_MAX_FILTER = 8;
 export interface FeedSub { on: boolean; tr: string[]; mk: string[] }
-export type FeedBeat = { asOf: number; slot: number | null; passAgeMs: number | null; ws: "up" | "down" | "off" | null };
-export type FeedMarkRow = [string, string, number | null];
+export type FeedBeat = { asOf: number; slot: number | null; passAgeMs: number | null; ws: "up" | "down" | "off" | null; dex?: string | null };
+export type FeedMarkRow = [market: string, markE6: string | null, ageMs: number | null];
 
 export type ClientMsg = { t: "sub"; k: string[] };
 export function parseFeedSub(raw: string): FeedSub | null {
@@ -63,7 +63,7 @@ export function parseFeedSub(raw: string): FeedSub | null {
   return { on: m.on, tr: list(m.tr), mk: list(m.mk) };
 }
 export type ServerMsg =
-  | { t: "bt"; asOf: number; slot: number | null; passAgeMs: number | null; ws: "up" | "down" | "off" | null }
+  | { t: "bt"; asOf: number; slot: number | null; passAgeMs: number | null; ws: "up" | "down" | "off" | null; dex?: string | null }
   | { t: "mk"; d: FeedMarkRow[] }
   | { t: "tr"; k: "trade" | "market"; d: Record<string, unknown> }
   | { t: "rs" }
@@ -100,8 +100,8 @@ export function parseServerMsg(raw: string): ServerMsg | null {
   }
   if (m.t === "err") return { t: "err", r: String(m.r ?? "") };
   const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
-  if (m.t === "bt") return { t: "bt", asOf: num(m.asOf) ?? 0, slot: num(m.slot), passAgeMs: num(m.passAgeMs), ws: m.ws === "up" || m.ws === "down" || m.ws === "off" ? m.ws : null };
-  if (m.t === "mk" && Array.isArray(m.d)) return { t: "mk", d: m.d.filter((r): r is FeedMarkRow => Array.isArray(r) && typeof r[0] === "string" && typeof r[1] === "string" && /^\d+$/.test(r[1]) && (r[2] === null || typeof r[2] === "number")).map((r) => [r[0], r[1], r[2] === null ? null : r[2]] as FeedMarkRow) };
+  if (m.t === "bt") return { t: "bt", asOf: num(m.asOf) ?? 0, slot: num(m.slot), passAgeMs: num(m.passAgeMs), ws: m.ws === "up" || m.ws === "down" || m.ws === "off" ? m.ws : null, ...(typeof m.dex === "string" && m.dex ? { dex: m.dex } : {}) };
+  if (m.t === "mk" && Array.isArray(m.d)) return { t: "mk", d: m.d.filter((r): r is FeedMarkRow => Array.isArray(r) && typeof r[0] === "string" && (r[1] === null || (typeof r[1] === "string" && /^\d+$/.test(r[1]))) && (r[2] === null || typeof r[2] === "number")).map((r) => [r[0], r[1], r[2] === null ? null : r[2]] as FeedMarkRow) };
   if (m.t === "tr" && (m.k === "trade" || m.k === "market") && m.d && typeof m.d === "object" && !Array.isArray(m.d)) return { t: "tr", k: m.k, d: m.d as Record<string, unknown> };
   if (m.t === "rs") return { t: "rs" };
   return null;

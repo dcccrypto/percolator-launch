@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket as WS } from "ws";
 import { FEED_MAX_FILTER, parseFeedSub, parseServerMsg } from "@/lib/live/protocol";
-import { IndexerRelay, SseParser } from "@/lib/live/relay";
+import { IDLE_MS, IndexerRelay, SseParser, dexOf } from "@/lib/live/relay";
 import { startLiveServer, type LiveServer } from "@/lib/live/server";
 import { LiveClient } from "@/lib/live/client";
 import type { IndexerFeedEvent } from "@/lib/engine/indexer-feed";
@@ -21,7 +21,7 @@ describe("protocol: feed frames", () => {
   it("server frames parse; garbage inside them is dropped; the price frames are unchanged", () => {
     expect(parseServerMsg(JSON.stringify({ t: "bt", asOf: 5, slot: 9, passAgeMs: 100, ws: "up" }))).toEqual({ t: "bt", asOf: 5, slot: 9, passAgeMs: 100, ws: "up" });
     expect(parseServerMsg(JSON.stringify({ t: "bt", asOf: 5, slot: -1, passAgeMs: "x", ws: "maybe" }))).toEqual({ t: "bt", asOf: 5, slot: null, passAgeMs: null, ws: null });
-    expect(parseServerMsg(JSON.stringify({ t: "mk", d: [["M", "123", 4], ["N", "9", null], ["bad", "1.5", 1], ["x", 5, 1], "no"] }))).toEqual({ t: "mk", d: [["M", "123", 4], ["N", "9", null]] });
+    expect(parseServerMsg(JSON.stringify({ t: "mk", d: [["M", "123", 4], ["N", "9", null], ["Z", null, null], ["bad", "1.5", 1], ["x", 5, 1], "no"] }))).toEqual({ t: "mk", d: [["M", "123", 4], ["N", "9", null], ["Z", null, null]] });
     expect(parseServerMsg(JSON.stringify({ t: "tr", k: "trade", d: { a: 1 } }))).toEqual({ t: "tr", k: "trade", d: { a: 1 } });
     expect(parseServerMsg(JSON.stringify({ t: "tr", k: "other", d: {} }))).toBeNull(); expect(parseServerMsg(JSON.stringify({ t: "tr", k: "trade", d: [] }))).toBeNull();
     expect(parseServerMsg(JSON.stringify({ t: "rs" }))).toEqual({ t: "rs" });
@@ -54,15 +54,30 @@ describe("IndexerRelay", () => {
     const r = new IndexerRelay("http://idx/", { beat: (b) => got.push(`beat:${b.slot}:${b.ws}`), marks: (m) => got.push(`marks:${m.map((x) => x.join("/")).join(",")}`), row: (k, row) => got.push(`${k}:${row.n}`), reset: () => got.push("reset") }, { fetch: fx.f, retryMinMs: 20, retryMaxMs: 40 });
     r.start(); await sleep(20);
     expect(fx.calls[0].url).toBe("http://idx/lean/stream");
-    fx.write(sse("hello", { id: "1.1" }, "1.1") + sse("beat", { asOf: 1, slot: 7, passAgeMs: 5, ws: "up" }) + sse("marks", { asOf: 1, m: [["A", "10", 3], ["B", "x", 1], ["C", "5", null]] }) + sse("trade", { n: 1 }, "2.1") + sse("market", { n: 2 }, "2.2") + sse("reset", { why: "far" }, "9.9"));
+    fx.write(sse("hello", { id: "1.1" }, "1.1") + sse("beat", { asOf: 1, slot: 7, passAgeMs: 5, ws: "up" }) + sse("marks", { asOf: 1, m: [["A", "10", 3], ["B", "x", 1], ["C", "5", null], ["D", null, null]] }) + sse("trade", { n: 1 }, "2.1") + sse("market", { n: 2 }, "2.2") + sse("reset", { why: "far" }, "9.9"));
     await sleep(30);
-    expect(got).toEqual(["beat:7:up", "marks:A/10/3,C/5/", "trade:1", "market:2", "reset"]);
+    expect(got).toEqual(["beat:7:up", "marks:A/10/3,C/5/,D//", "trade:1", "market:2", "reset"]);
     expect(r.marks.get("A")).toEqual(["A", "10", 3]); expect(r.connected).toBe(true); expect(r.beat?.slot).toBe(7);
     fx.end(); await sleep(5);
-    expect(r.connected).toBe(false); expect(r.beat).toBeNull(); // nothing is relayed, and no stale beat is kept, while it is not connected
+    expect(r.connected).toBe(false); expect(r.beat).toBeNull(); expect(r.marks.size).toBe(0); // nothing is relayed, and no stale beat is kept, while it is not connected
     await sleep(60);
     expect(fx.calls.length).toBeGreaterThanOrEqual(2); expect(fx.calls[1].headers["last-event-id"]).toBe("9.9"); expect(fx.calls[1].url).toContain("lastEventId=9.9");
     r.stop();
+  });
+  it("a connection that stays silent is given up (the socket may be half open)", async () => {
+    vi.useFakeTimers(); try {
+      const fx = feedFetch(), r = new IndexerRelay("http://idx", { beat() {}, marks() {}, row() {}, reset() {} }, { fetch: fx.f, retryMinMs: 20 }); r.start(); await vi.advanceTimersByTimeAsync(10);
+      fx.write(sse("beat", { asOf: 1, slot: 7, passAgeMs: 5, ws: "up" })); await vi.advanceTimersByTimeAsync(IDLE_MS - 1_000); expect(r.connected).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_100); expect(fx.calls).toHaveLength(2); r.stop();
+    } finally { vi.useRealTimers(); }
+  });
+  it("every beat names the deployment the indexer serves, asked from its own records on each connection", async () => {
+    const f = (async (u: string) => ({ ok: true, json: async () => ({ events: u.includes("full") ? [{ detail: { dex: "D1" } }] : [] }) })) as unknown as typeof fetch;
+    expect(await dexOf("http://full/", f)).toBe("D1"); expect(await dexOf("http://new", f)).toBeNull();
+    const fx = feedFetch(), got: unknown[] = []; let asked = 0;
+    const r = new IndexerRelay("http://idx", { beat: (b) => got.push(b.dex), marks() {}, row() {}, reset() {} }, { fetch: fx.f, retryMinMs: 10, identify: async () => `D${++asked}` });
+    r.start(); await sleep(20); fx.write(sse("beat", { ws: "up" })); await sleep(20); fx.end(); await sleep(50); fx.write(sse("beat", { ws: "up" })); await sleep(20);
+    expect(got).toEqual(["D1", "D2"]); r.stop();
   });
   it("a refused connection is retried and is never reported as connected", async () => {
     let n = 0; const f = (async () => { n++; return { ok: false, status: 503, body: null } as unknown as Response; }) as unknown as typeof fetch;
@@ -87,7 +102,7 @@ describe("the live server relays the indexer feed over the one socket", () => {
     b.ws.send(JSON.stringify({ t: "feed", on: true, tr: [], mk: ["MKT2"] }));
     c.ws.send(JSON.stringify({ t: "feed", on: true, tr: ["carol"], mk: [] }));
     await sleep(60);
-    for (const x of [a, b, c]) { expect(x.got.find((m) => m.t === "bt")).toMatchObject({ slot: 7, ws: "up" }); expect(x.got.find((m) => m.t === "mk")?.d).toEqual([["A", "10", 3]]); } // a client that turns the feed on is complete at once
+    for (const x of [a, b, c]) { expect(x.got.find((m) => m.t === "bt")).toMatchObject({ slot: 7, ws: "up" }); const [mk] = x.got.find((m) => m.t === "mk")!.d; expect(mk.slice(0, 2)).toEqual(["A", "10"]); expect(mk[2]).toBeGreaterThanOrEqual(3 + 25); /* the time it was held here counts */ } // a client that turns the feed on is complete at once
     expect(off.got.some((m) => m.t === "bt" || m.t === "mk")).toBe(false); // never turned on: no feed frames
     fx.write(sse("trade", { trader: "alice", slab_address: "MKT1", n: 1 }, "1.0") + sse("trade", { trader: "bob", slab_address: "MKT2", n: 2 }, "2.0") + sse("trade", { trader: "dave", slab_address: "MKT9", n: 3 }, "3.0") + sse("market", { n: 4 }, "3.1") + sse("beat", { asOf: 2, slot: 8, passAgeMs: 6, ws: "up" }));
     await sleep(60);
@@ -131,5 +146,13 @@ describe("LiveClient as a feed reader (one browser socket)", () => {
     c.subscribe("BTC", () => {}); expect(FakeWS.all).toHaveLength(1); expect(ws.sent.at(-1)).toEqual({ t: "sub", k: ["BTC"] }); // prices ride the same socket
     hidden = true; c.visibility(); expect(ws.sent.some((m) => m.t === "feed" && m.on === false)).toBe(true);
     ws.drop(); expect(st.at(-1)).toBe(false); stop();
+  });
+  it("the feed started again (a shown tab or a new socket) emits one reset, once the server answers; the first start emits none; frames after it was switched off are ignored", () => {
+    let hidden = false; const c = new LiveClient({ url: () => "wss://live.test", WS: FakeWS as any, hidden: () => hidden, random: () => 0.5 });
+    const ev: string[] = [], st: boolean[] = []; const beat = { t: "bt", asOf: 1, slot: 2, passAgeMs: 3, ws: "up", dex: "D" };
+    const stop = c.feed({ ev: (e) => ev.push(e.kind), st: (o) => st.push(o) }); let ws = FakeWS.all[0]; ws.open(); ws.push(beat); expect(ev.splice(0)).toEqual(["beat"]);
+    hidden = true; c.visibility(); ws.push(beat); expect(ev).toEqual([]); expect(st.at(-1)).toBe(false);
+    hidden = false; c.visibility(); expect(st.at(-1)).toBe(true); expect(ev).toEqual([]); ws.push(beat); ws.push(beat); expect(ev.splice(0)).toEqual(["reset", "beat", "beat"]);
+    ws.drop(); vi.advanceTimersByTime(2_000); ws = FakeWS.all[1]; ws.open(); ws.push({ t: "rs" }); ws.push(beat); expect(ev).toEqual(["reset", "beat"]); stop();
   });
 });

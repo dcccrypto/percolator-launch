@@ -8,8 +8,8 @@
  */
 export type IndexerFeedEvent =
   | { kind: "trade" | "market"; row: Record<string, unknown> }
-  | { kind: "marks"; asOf: number; marks: { market: string; markE6: string; ageMs: number | null }[] }
-  | { kind: "beat"; asOf: number; slot: number | null; passAgeMs: number | null; ws: "up" | "down" | "off" | null }
+  | { kind: "marks"; asOf: number; marks: { market: string; /** null = the indexer has no mark for this market (any more) */ markE6: string | null; ageMs: number | null }[] }
+  | { kind: "beat"; asOf: number; slot: number | null; passAgeMs: number | null; ws: "up" | "down" | "off" | null; /** the deployment the relayed indexer serves (live server only) */ dex?: string | null }
   | { kind: "hello" }
   | { kind: "reset" };
 
@@ -58,7 +58,7 @@ function connect(f: Feed): void {
   });
   src.addEventListener("marks", (e) => {
     const j = parse(e.data); if (!j || !Array.isArray(j.m)) return;
-    const marks = (j.m as unknown[]).filter((x): x is [string, string, number | null] => Array.isArray(x) && typeof x[0] === "string" && typeof x[1] === "string" && /^\d+$/.test(x[1])).map((x) => ({ market: x[0], markE6: x[1], ageMs: Number.isFinite(x[2]) ? (x[2] as number) : null }));
+    const marks = (j.m as unknown[]).filter((x): x is [string, string | null, number | null] => Array.isArray(x) && typeof x[0] === "string" && (x[1] === null || (typeof x[1] === "string" && /^\d+$/.test(x[1])))).map((x) => ({ market: x[0], markE6: x[1], ageMs: Number.isFinite(x[2]) ? (x[2] as number) : null }));
     emit({ kind: "marks", asOf: Number(j.asOf) || 0, marks });
   });
   src.addEventListener("hello", (e) => { if (e.lastEventId) f.lastId = e.lastEventId; const j = parse(e.data); emit({ kind: "hello" }); if (j?.reset) emit({ kind: "reset" }); });

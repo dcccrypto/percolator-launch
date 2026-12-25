@@ -8,10 +8,12 @@
  *   LIVE_PORT (8837)  LIVE_BIND (127.0.0.1)  LIVE_FLUSH_MS (100)  LIVE_ORIGINS (comma list of allowed Origins, empty = any)
  *   LIVE_POOL_RPC_URL / LIVE_POOL_WS_URL   mainnet RPC for pools. Free default: api.mainnet-beta.solana.com. Helius Business: https://mainnet.helius-rpc.com/?api-key=... and wss://mainnet.helius-rpc.com/?api-key=...
  *   LIVE_MAX_POOLS (40)
+ *   LIVE_INDEXER_URL   the Lean indexer whose push stream is relayed (unset = prices only). LIVE_INDEXER_DEX   its deployment, only needed while the indexer has no portfolio on record
  * Keys are read from the environment and never logged.
  */
 import { Connection } from "@solana/web3.js";
 import { startLiveServer, parseSources } from "../lib/live/server";
+import { dexOf } from "../lib/live/relay";
 import { ADAPTERS, startExchange, type Sym } from "../lib/live/sources/exchange";
 import { startPyth } from "../lib/live/sources/pyth";
 import { PoolSource, pickPool, type PoolDex } from "../lib/live/sources/pool";
@@ -31,6 +33,8 @@ const server = await startLiveServer({
   flushMs: env.LIVE_FLUSH_MS ? Number(env.LIVE_FLUSH_MS) : undefined,
   // the indexer whose /lean/stream is read ONCE here and relayed to every browser over the same socket (lib/live/protocol.ts); unset = price frames only
   indexerUrl: env.LIVE_INDEXER_URL || undefined,
+  // which deployment that indexer serves: asked from the indexer itself; LIVE_INDEXER_DEX is the answer for one that has no records yet
+  indexerDex: async () => (await dexOf(env.LIVE_INDEXER_URL!)) ?? (env.LIVE_INDEXER_DEX || null),
   origins: (env.LIVE_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   makePool: (hub) => (conn ? new PoolSource({
     hub, conn, maxPools: Number(env.LIVE_MAX_POOLS ?? 40), log,
