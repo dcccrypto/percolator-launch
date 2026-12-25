@@ -69,7 +69,7 @@ export function runPlan(d: AddonFlowDeps, label: string, plan: () => Promise<Eng
   d.onStatus?.(label);
   return sendWithRetry({
     // a press's wallet checks itself, and says what changed
-    adapter: adapterFor(d.ctx) as never, connection: d.ctx.conn, wallet: d.press ? d.wallet : untilStopped(d.wallet, d.stopped), plan, sender: d.sender, sleep: d.sleep, attempts,
+    adapter: adapterFor(d.ctx) as never, connection: d.ctx.conn, wallet: d.press ? d.wallet : untilStopped(d.wallet, d.stopped), plan, sender: d.sender, sleep: d.sleep, attempts, check: d.press ? () => d.press!.check() : undefined,
   });
 }
 export const mergePlans = (label: string, ...ps: EnginePlan[]): EnginePlan => ({

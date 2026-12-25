@@ -289,6 +289,12 @@ const OLD_PLAYGROUND_HOSTS = new Set([
   "www.percolator-playground.vercel.app",
 ]);
 const PLAYGROUND_CANONICAL_ORIGIN = "https://play.percolator.trade";
+/** the same page on another host of ours. Set part by part: as one text, a path that starts with "//" would name the host itself */
+function onHost(origin: string, at: { pathname: string; search: string }): URL {
+  const to = new URL(origin);
+  to.pathname = at.pathname.replace(/^[/\\]+/, "/"); to.search = at.search;
+  return to;
+}
 // Fetched from the old host by things that are not browser sessions and must
 // keep resolving there: Sim-USDC on-chain metadata URI (wallets/explorers),
 // well-known files, and the cookie-less server-to-server routes the gate also
@@ -364,10 +370,7 @@ export async function middleware(request: NextRequest) {
   // Old playground host → canonical host. FIRST, so it runs before the waitlist
   // gate: old-host visitors must not be handed a gate redirect/cookie there.
   if (OLD_PLAYGROUND_HOSTS.has(host) && !isOldHostPassthrough(request.nextUrl.pathname, request.method)) {
-    const target = new URL(
-      request.nextUrl.pathname + request.nextUrl.search,
-      PLAYGROUND_CANONICAL_ORIGIN,
-    );
+    const target = onHost(PLAYGROUND_CANONICAL_ORIGIN, request.nextUrl);
     const res = NextResponse.redirect(target, { status: 308 });
     res.headers.set("Cache-Control", "no-store");
     return res;
@@ -375,10 +378,7 @@ export async function middleware(request: NextRequest) {
 
   // Apex/www redirect: percolatorlaunch.com → percolator.trade (path-preserving 301)
   if (REDIRECT_HOSTS.has(host)) {
-    const target = new URL(
-      request.nextUrl.pathname + request.nextUrl.search,
-      "https://percolator.trade",
-    );
+    const target = onHost("https://percolator.trade", request.nextUrl);
     return NextResponse.redirect(target, { status: 301 });
   }
 

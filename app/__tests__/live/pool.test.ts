@@ -55,6 +55,14 @@ describe("PoolSource", () => {
     await sleep(40); src.sweep(new Set([`mint:${M1}`])); await sleep(20); expect(src.size()).toBe(1); expect(f.subs.size).toBe(1);
     await sleep(40); src.sweep(new Set()); await sleep(20); expect(src.size()).toBe(0); expect(f.subs.size).toBe(0);
   });
+  it("one token is one place and one set of subscriptions, whichever of its units are asked for, and each unit has its own price", async () => {
+    const f = fakeConn(); const { hub, src } = make(f, { maxPools: 1, resolve: async () => ({ pool: POOL, dex: "raydium-clmm" }) }); const k = (s = "") => `mint:${M1}${s}`, px = () => [k(), k("@3"), k("@6")].map((x) => hub.current(x)?.price ?? null);
+    expect(src.ensure(k("@6"))).toBe(true); await sleep(50); expect(px()).toEqual([null, null, 1_000_000]);
+    expect(src.knows(k())).toBe(true); expect(src.ensure(k("@3"))).toBe(true); expect(src.ensure(k())).toBe(true); await sleep(50);
+    expect(src.size()).toBe(1); expect(f.subs.size).toBe(1); expect(px()).toEqual([1, 1_000, 1_000_000]); f.push(1_250_000); await sleep(50); expect(px()).toEqual([1.25, 1_250, 1_250_000]);
+    expect(src.full()).toBe(true); expect(src.ensure(`mint:${M2}`)).toBe(false);
+    await sleep(5); src.sweep(new Set([k("@3")])); expect(src.size()).toBe(1); expect(src.release(M1)).toBe(true); expect(src.release(M1)).toBe(false); expect(px()).toEqual([null, null, null]); expect(src.ensure(`mint:${M2}`)).toBe(true); await src.stop();
+  });
   it("a client may subscribe the moment it asks: the key is known to the hub before the pool is found, and the price follows", async () => {
     const f = fakeConn(); const hub = new PriceHub(); let release: (v: { pool: string; dex: "pumpswap" }) => void = () => {};
     const src = new PoolSource({ hub, conn: f.conn, solUsdE6: () => 1n, resolve: () => new Promise((r) => { release = r as typeof release; }), coalesceMs: 10 }); src.start();

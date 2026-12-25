@@ -47,7 +47,7 @@ export default function LeanWallet() {
             {faucet.enabled ? (
               <Panel title="Devnet test funds" testid="lean-wallet-faucet">
                 <div className="flex flex-wrap items-center gap-3">
-                  <Button size="sm" variant="glow" data-testid="lean-wallet-faucet-claim" loading={faucet.busy} disabled={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>
+                  <Button size="sm" variant="glow" data-testid="lean-wallet-faucet-claim" loading={faucet.busy} disabled={faucet.busy} onClick={() => void faucet.claim().then(() => Promise.all([a.refresh(), sol.mutate()]))}>Get test USDC and SOL</Button>
                   {faucet.msg && <span data-testid="lean-wallet-faucet-msg" className="text-[12px] text-[var(--text-secondary)]">{faucet.msg}</span>}
                 </div>
               </Panel>

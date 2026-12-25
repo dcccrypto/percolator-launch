@@ -69,7 +69,7 @@ const LIST_TTL_MS = 10_000, LIST_KEY = "percolator:lean:feeds:v1";
 let listCache: { at: number; data: Promise<FeedList | null> } | null = null;
 let lastGood: FeedList | null = null;
 export const resetFeedCache = (): void => { listCache = null; lastGood = null; };
-const stored = (): FeedList | null => { try { return JSON.parse(window.localStorage.getItem(LIST_KEY) ?? "null") as FeedList | null; } catch { return null; } };
+const stored = (): FeedList | null => { try { return parseFeeds(JSON.parse(window.localStorage.getItem(LIST_KEY) ?? "null") as Record<string, unknown> | null); } catch { return null; } };
 
 /** the answer of GET /api/lean/feeds; null = not one */
 export function parseFeeds(j: Record<string, unknown> | null | undefined): FeedList | null {

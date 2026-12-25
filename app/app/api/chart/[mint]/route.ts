@@ -284,7 +284,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mint
 
     // `before` joins the key — otherwise page 2 would read (and pollute) page
     // 1's cache entry.
-    const cacheKey = `${pool}:${timeframe}:${aggregate}:${limit}:${before ?? "-"}`;
+    // the candles are of ONE side of the pool: its other token has prices of its own
+    const cacheKey = `${pool}:${canonicalMint}:${timeframe}:${aggregate}:${limit}:${before ?? "-"}`;
     const cached = candleCache.get(cacheKey);
     const age = cached ? Date.now() - cached.at : Infinity;
     const ttl = before ? HISTORICAL_CANDLE_TTL_MS : CANDLE_CACHE_TTL_MS;

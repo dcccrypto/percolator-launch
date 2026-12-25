@@ -15,8 +15,8 @@ const bars = vi.hoisted(() => ({ rows: [] as unknown[], asked: [] as unknown[] }
 vi.mock("@/hooks/useTokenChart", () => ({ useTokenChart: (m: unknown) => { bars.asked.push(m); return { candles: m ? bars.rows : [] }; } }));
 
 const item = (o: Partial<MarketItem> = {}): MarketItem => ({
-  address: Keypair.generate().publicKey, label: "BTC", asset: "BTC", markPrice: 50_000_000_000n, status: 0, riskCfg: Keypair.generate().publicKey, relayCfg: null, limits: null, position: null, nowSlot: 1n,
-  funding: { kind: "relay", rateE6: 800n } as never, limitsInput: { market: { oiLong: 2_000_000n, oiShort: 1_000_000n } } as never, ...o,
+  address: Keypair.generate().publicKey, label: "BTC", asset: "BTC", markPrice: 50_000_000_000n, status: 0, riskCfg: Keypair.generate().publicKey, relayCfg: null, position: null, nowSlot: 1n,
+  funding: { kind: "relay", rateE6: 800n } as never, limitsInput: { market: { oiLong: 2_000_000n, oiShort: 2_000_000n } } as never, limits: { maxLevX100: 1_000n, usersLong: 2_000_000n, usersShort: 1_000_000n } as never, ...o,
 });
 const text = (id: string) => screen.getByTestId(id).textContent;
 afterEach(() => { cleanup(); day.stats = null; day.volume = null; });
@@ -43,7 +43,7 @@ describe("market figures", () => {
     expect(text("lean-oi")).toBe("$100,000 / $50,000"); expect(text("lean-funding")).toBe("+0.0100% / +0.080%");
   });
   it("not known is a dash; nothing traded is a real zero", () => {
-    const { rerender } = render(<MarketBar it={item({ limitsInput: null, funding: { kind: "none", rule: "" } })} list={[]} nameOf={() => "X"} />);
+    const { rerender } = render(<MarketBar it={item({ limitsInput: null, limits: null, funding: { kind: "none", rule: "" } })} list={[]} nameOf={() => "X"} />);
     for (const id of ["lean-index", "lean-volume", "lean-oi"]) expect(text(id)).toBe("–");
     expect(text("lean-funding")).toBe("– / –");
     day.volume = 0; rerender(<MarketBar it={item()} list={[]} nameOf={() => "X"} />);

@@ -64,8 +64,8 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
         <StatGrid cols={4}>
           <Stat label="Mark" testid="lean-analytics-mark" value={<MarkPx it={it} />} />
           <Stat label="Funding 8h" testid="lean-analytics-funding" value={fundingText(it)} hint="Positive: longs pay shorts" />
-          <Stat label="Open interest long" testid="lean-analytics-oi-long" value={li ? `${tokenQtyText(li.oiLong, tokensPer(it), 3)} (${oiNote(li.oiLong)})` : "–"} />
-          <Stat label="Open interest short" testid="lean-analytics-oi-short" value={li ? `${tokenQtyText(li.oiShort, tokensPer(it), 3)} (${oiNote(li.oiShort)})` : "–"} />
+          <Stat label="Open interest long" testid="lean-analytics-oi-long" value={lim ? `${tokenQtyText(lim.usersLong, tokensPer(it), 3)} (${oiNote(lim.usersLong)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
+          <Stat label="Open interest short" testid="lean-analytics-oi-short" value={lim ? `${tokenQtyText(lim.usersShort, tokensPer(it), 3)} (${oiNote(lim.usersShort)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
           <Stat label="Max leverage" testid="lean-analytics-maxlev" value={maxLevText(it)} />
           <Stat label="Margins IM / MM" testid="lean-analytics-margins" value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"} />
           <Stat label="Trade fee" testid="lean-analytics-fee" value={it.margins ? pct(it.margins.tradeFeeBps) : "–"} />

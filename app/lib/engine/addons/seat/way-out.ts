@@ -5,7 +5,7 @@
  * Ages are counted in slots and not by this computer's clock, which may be wrong.
  */
 import type { PublicKey } from "@solana/web3.js";
-import { STATUS, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
+import { STATUS, companions, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
 import { ALL, PUSH_LIFE, type Seat } from "./orders";
 import type { HealthInput } from "../../leg-health";
 import type { SeatView } from "./read";
@@ -78,9 +78,11 @@ export function standOf(a: Known, known = true): Stand {
   const m = a.market, old = m && m.status === STATUS.ACTIVE && a.slot !== null && a.slot > m.lastOracleSlot ? a.slot - m.lastOracleSlot : 0n;
   return { seat: a.seat, slot: a.slot, pyth: a.pyth, listed: a.listed, status: m ? m.status : known ? null : STATUS.ACTIVE, dead: m && old > m.maxStaleness ? old : null, position: a.position ?? null, owed: !a.position && !!a.portfolio && owesGain(a.portfolio, a.markets, a.slot ?? 0n) };
 }
+/** Is the market on one of Pyth's prices? The programs hold a market on a token's own feed to one step size of its own, and nothing else has it. Without the market's state: the deployment's own ones are */
+export const pythPriced = (m: Pick<Market, "maxMoveBps"> | null | undefined, it?: { official?: unknown }): boolean => (m?.maxMoveBps !== undefined ? !companions.riskController.isUserMarket(m) : !!it?.official);
 /** the seat on a market's own page. `slot`: the price servers' */
 export function waysHere(v: Pick<SeatView, "seat" | "account" | "slot" | "core">, it: { address?: PublicKey; coreState?: Market; official?: unknown }, slot: bigint | null): ReturnType<typeof waysOut> {
   const h = v.account.healthState, market = v.core?.market ?? it.coreState, at = [v.slot, slot, h?.slot].reduce<bigint | null>((a, b) => (b && (a === null || b > a) ? b : a), null);
   const markets = market && v.core?.key ? new Map([[v.core.key.toBase58(), market]]) : h?.markets ?? new Map<string, Market>();
-  return waysOut(standOf({ seat: v.seat, portfolio: v.core?.portfolio ?? h?.portfolio, market, markets, slot: at, pyth: !!it.official, listed: true, position: v.account.positions[0] }, false));
+  return waysOut(standOf({ seat: v.seat, portfolio: v.core?.portfolio ?? h?.portfolio, market, markets, slot: at, pyth: pythPriced(market, it), listed: true, position: v.account.positions[0] }, false));
 }

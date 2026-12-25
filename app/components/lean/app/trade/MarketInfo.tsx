@@ -68,7 +68,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
         <summary className="cursor-pointer select-none text-[var(--text)]">Advanced: rules and price source</summary>
         <div className="mt-3">
           <StatGrid cols={2}>
-            <Stat label="Open interest L / S" value={input ? `${tokenQtyText(input.market.oiLong, per, 3)} / ${tokenQtyText(input.market.oiShort, per, 3)}` : "–"} />
+            <Stat label="Open interest L / S" value={limits ? `${tokenQtyText(limits.usersLong, per, 3)} / ${tokenQtyText(limits.usersShort, per, 3)}` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
             <Stat label="Margin initial / maint." value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"} hint="What a position needs when it is opened, and what it needs to stay open" />
           </StatGrid>
         </div>

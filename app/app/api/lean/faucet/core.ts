@@ -12,6 +12,7 @@ import { createAssociatedTokenAccountIdempotentInstruction, createMintToInstruct
 import { readFileSync } from "node:fs";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
 import { LEAN_GENESIS, isDevnetCluster, leanCluster, normalizeLeanCluster } from "@/lib/engine/cluster";
+import { leanDeploymentInline } from "@/lib/engine/config";
 
 export const FAUCET_ENV = "LEAN_FAUCET_KEYPAIR_FILE";
 export const FAUCET_DEFAULT_UNITS = 1_000n;
@@ -244,6 +245,12 @@ export type FaucetResult =
   | { ok: true; signature: string; amount: string; usdc: string; solLamports: string; solNote?: string }
   | { ok: false; status: number; error: string };
 
+/** the one token this faucet gives: LEAN_FAUCET_MINT, else the test USDC of the deployment that this app is built for */
+export function faucetMint(): string | null {
+  const set = process.env.LEAN_FAUCET_MINT?.trim(); if (set) return set;
+  try { const m = JSON.parse(leanDeploymentInline() ?? "null") as { mint?: unknown; quoteMint?: unknown } | null, k = m?.mint ?? m?.quoteMint; return typeof k === "string" ? k : null; } catch { return null; }
+}
+
 export async function claim(
   conn: Connection, key: Keypair, walletStr: string, mintStr: string,
   send: (conn: Connection, tx: Transaction, key: Keypair) => Promise<string>, now = Date.now(),
@@ -252,14 +259,14 @@ export async function claim(
   let wallet: PublicKey, mint: PublicKey;
   try { wallet = new PublicKey(walletStr); mint = new PublicKey(mintStr); } catch { return { ok: false, status: 400, error: "bad wallet or mint address" }; }
   if (!clusterAllowsFaucet() || !(await isDevnet(conn))) return { ok: false, status: 503, error: "faucet is off" };
+  // ONE token, whichever way it is given: the caller names it, and anybody can make a token whose minter is this faucet
+  const only = faucetMint();
+  if (!only) console.error("[lean-faucet] no token is configured (LEAN_FAUCET_MINT, or the mint in NEXT_PUBLIC_LEAN_DEPLOYMENT): nothing is given out");
+  if (only !== mint.toBase58()) return { ok: false, status: 400, error: "this faucet does not serve that token" };
   const m = await getMint(conn, mint, "confirmed").catch(() => null);
   if (!m) return { ok: false, status: 400, error: "this faucet does not serve that token" };
   const minting = !!m.mintAuthority && m.mintAuthority.equals(key.publicKey);
   const w = wallet.toBase58();
-  if (!minting) { // transfer mode serves ONE configured mint (LEAN_FAUCET_MINT, required): the client names the mint, so without the pin any token the faucet wallet holds could be drained
-    const only = process.env.LEAN_FAUCET_MINT?.trim();
-    if (!only || only !== mint.toBase58()) return { ok: false, status: 400, error: "this faucet does not serve that token" };
-  }
   if (!reserve(w, now)) return { ok: false, status: 429, error: "already claimed in the last 24 hours" };
   const amount = faucetUnits() * 10n ** BigInt(m.decimals);
   let built = false;

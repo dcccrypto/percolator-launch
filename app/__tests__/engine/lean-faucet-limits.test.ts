@@ -31,7 +31,7 @@ const grant = (tag: string | null, ageMs: number, extra: Partial<SigInfo> = {}):
 const MIN = 60_000, HOUR = 3_600_000;
 
 describe("durable faucet limits", () => {
-  beforeEach(() => { resetFaucetLimiter(); resetGlobalCap(); resetIpCap(); delete process.env.LEAN_FAUCET_MAX_PER_HOUR; delete process.env.LEAN_FAUCET_MAX_PER_IP_24H; });
+  beforeEach(() => { process.env.LEAN_FAUCET_MINT = mint.toBase58(); resetFaucetLimiter(); resetGlobalCap(); resetIpCap(); delete process.env.LEAN_FAUCET_MAX_PER_HOUR; delete process.env.LEAN_FAUCET_MAX_PER_IP_24H; });
 
   it("the memo tag is salted by the faucet key and never contains the address", () => {
     const t = callerTag("203.0.113.7", key);

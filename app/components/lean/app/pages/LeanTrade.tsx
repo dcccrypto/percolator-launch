@@ -24,6 +24,7 @@ import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { useLivePrices } from "@/hooks/lean/addons/useLivePrice";
 import { SeatMoney, SeatTicket } from "../../addons/SeatTicket";
+import { waysHere } from "@/lib/engine/addons/seat/way-out";
 import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { closeNote, isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
@@ -191,7 +192,8 @@ const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<type
   };
   const body: Record<Tab, ReactNode> = {
     // without the price servers a close is asked with the wallet: the ticket explains that, so the row does not offer it
-    positions: <PositionsTable quiet {...(it.bySeat && !d.lane.away && (!d.view?.seat.asked || d.view.seat.forced) ? { closer: { key, off: d.busy !== null, busy: d.busy === "close", run: () => void d.close(it.markPrice) } } : {})} />,
+    // only where a signed order can close it: a market that has ended, or a position cut down to nothing, is left by the ticket's own button
+    positions: <PositionsTable quiet {...(it.bySeat && !d.lane.away && (!d.view?.seat.asked || d.view.seat.forced) && !(d.view && waysHere(d.view, it, d.lane.slot).steps.includes("clear")) ? { closer: { key, off: d.busy !== null, busy: d.busy === "close", run: () => void d.close(it.markPrice) } } : {})} />,
     trades: <HistoryTable market={key} title="Recent trades" testid="lean-market-trades" limit={12} />,
     mine: wallet ? <HistoryTable trader={wallet} title="Your trades" testid="lean-history" limit={25} names={names} /> : null,
     liquidations: <LiquidationsTable market={key} names={names} />,
@@ -246,9 +248,12 @@ const Pad: FC<{ children: ReactNode }> = ({ children }) => <div className="mx-au
 /** where orders go to the price servers the ticket says when the price is too far off: they know better than the feed account, and a line up here that comes and goes moves the buttons */
 const noted = (x: MarketItem): MarketItem => (x.bySeat && x.priceCheck === "far" ? { ...x, priceCheck: undefined } : x);
 
+/** as it stands when it cannot be decoded: then it is no address either, and the page says so */
+const decoded = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
+
 export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const params = useParams<{ slab?: string }>();
-  const market = marketProp ?? (params?.slab ? decodeURIComponent(params.slab) : undefined);
+  const market = marketProp ?? (params?.slab ? decoded(params.slab) : undefined);
   const app = useLeanApp();
   const m = useOrderedMarkets(true);
   const names = useMarketNames();
@@ -287,6 +292,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
         {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address."><Link className="underline" href="/markets">Browse markets</Link></Empty></Pad>
           : it === undefined ? <TradeFrame />
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
+          : it && looking && it.trading?.stage === "no-risk" && it.markPrice === 0n && !it.riskCfg ? <Pad><Empty testid="lean-trade-opening" title="Your market is open. It shows up here within a few seconds." /></Pad>
           : it === null && looking ? <Pad><Empty testid="lean-trade-looking" title="Looking for this market. A new one shows up within a few seconds." /></Pad>
           : it === null ? <Pad><Empty testid="lean-trade-not-found" title={want ? "Market not found." : listPartial(m.items) ? "Markets could not be loaded right now. Retrying." : "No markets yet."}><Link className="underline" href={want ? "/markets" : "/create"}>{want ? "Browse markets" : "Launch the first one"}</Link></Empty></Pad>
           : (

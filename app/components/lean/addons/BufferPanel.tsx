@@ -15,7 +15,7 @@ import { slotsToText } from "@/lib/engine/slot-time";
 import type { EnginePlan } from "@/lib/engine/types";
 import { parseUnits } from "@/lib/engine/units";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
-import { addProblem, bufferState, bufferWait, planBufferAdd, planBufferAsk, planBufferKeep, planBufferTake, readBuffer, readBuffers, type StakeView } from "@/lib/engine/addons/buffer";
+import { addProblem, bufferState, bufferWait, planBufferAdd, planBufferAsk, planBufferClose, planBufferKeep, planBufferTake, readBuffer, readBuffers, type StakeView } from "@/lib/engine/addons/buffer";
 import { usd } from "@/components/lean/app/ui";
 
 /** one read for all markets on the page (SWR shares it by its key), more often while a waiting time runs */
@@ -38,6 +38,12 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
       {mine.map((s) => {
         const at = { receipt: s.address, owner: wallet, dex: s.pool.pool.dex }, st = bufferState(s), off = disabled || busy !== null, k = s.address.toBase58();
         const keep = <Button size="sm" variant="secondary" data-testid="buffer-keep" disabled={off} loading={busy === `keep${k}`} onClick={() => void press("keep", s, () => planBufferKeep(ctx, at), "It stays in.")}>Keep it in</Button>;
+        if (s.worth === 0n) return (
+          <div key={k} data-testid="buffer-row" data-state="empty" className="mt-2">
+            <p className="text-[13px]">Losses of traders have used up this buffer: your part of it is worth nothing now. <span className="text-[12px] text-[var(--text-secondary)]">The SOL that your receipt holds can still come back.</span></p>
+            <Button size="sm" variant="secondary" className="mt-2" data-testid="buffer-close" disabled={off} loading={busy === `close${k}`} onClick={() => void press("close", s, () => planBufferClose(ctx, at), "Closed. Its SOL is in your wallet.")}>Get the SOL back</Button>
+          </div>
+        );
         return (
           <div key={k} data-testid="buffer-row" data-state={st.at} className="mt-2">
             <p className="text-[13px]"><span data-testid="buffer-worth" className="font-medium tabular-nums">{usd(s.worth)}</span> <span className="text-[12px] text-[var(--text-secondary)]">{
@@ -61,12 +67,12 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
 export const BufferStakes: FC<{ ctx: AddonsContext | null; wallet: PublicKey | null; nameOf: (market: string) => string; except?: ReadonlySet<string> }> = ({ ctx, wallet, nameOf, except }) => {
   const r = useBuffers(ctx, wallet), at = [...new Set((r.data?.rows ?? []).map((s) => s.pool.market.toBase58()))].filter((k) => !except?.has(k));
   // a market that was just left stays, so that the answer of the press can be read
-  const seen = useRef(new Set<string>()); at.forEach((k) => seen.current.add(k));
-  const unread = r.data ? r.data.unread : r.error ? 1 : 0, rows = [...seen.current].filter((k) => !except?.has(k));
+  const me = wallet?.toBase58() ?? "", seen = useRef({ of: me, keys: new Set<string>() }); if (seen.current.of !== me) seen.current = { of: me, keys: new Set() }; at.forEach((k) => seen.current.keys.add(k));
+  const unread = r.data ? r.data.unread : r.error ? 1 : 0, rows = [...seen.current.keys].filter((k) => !except?.has(k));
   if (!ctx || !wallet || (!rows.length && !unread)) return null;
   return (
     <div data-testid="buffer-stakes">
-      {rows.map((k) => <BufferPanel key={k} ctx={ctx} wallet={wallet} market={new PublicKey(k)} title={`${nameOf(k)}: your money in the loss buffer`} />)}
+      {rows.map((k) => <BufferPanel key={`${me}:${k}`} ctx={ctx} wallet={wallet} market={new PublicKey(k)} title={`${nameOf(k)}: your money in the loss buffer`} />)}
       {unread > 0 && <p data-testid="buffer-stakes-unread" className="mt-3 text-[12px] text-[var(--warning)]">{r.data ? "Some money of yours in loss buffers" : "Your money in loss buffers"} could not be read. It retries on its own.</p>}
     </div>
   );

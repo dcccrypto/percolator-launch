@@ -8,7 +8,7 @@
  */
 import { PublicKey, type Transaction } from "@solana/web3.js";
 import { broadcastSignedTx, buildBatchTx, getFreshBlockhash, getPriorityFee, isBlockhashExpiredError, presimulateOrThrow, signAllCompat, LIGHTHOUSE_PROGRAM_ID } from "@/lib/tx";
-import { isRefusedAfterSigning } from "@/lib/error-text";
+import { isRefusedAfterSigning, markRefusedAfterSigning } from "@/lib/error-text";
 import { BATCH_TX_COMPUTE_UNITS, refuseEnd } from "../../send";
 import { PressChanged } from "../../press";
 import { invalidateReads } from "../../poll";
@@ -38,7 +38,7 @@ function sameInstructions(ours: Transaction, signed: Transaction): boolean {
   return a.length === b.length && a.every((x, i) => x.programId.equals(b[i].programId) && Buffer.from(x.data).equals(Buffer.from(b[i].data)) && x.keys.length === b[i].keys.length && x.keys.every((k, j) => k.pubkey.equals(b[i].keys[j].pubkey)));
 }
 
-export interface SignedBatch { send(i: number): Promise<string>; plans: EnginePlan[] }
+export interface SignedBatch { send(i: number): Promise<string>; plans: EnginePlan[]; /** sent without the node's own test (a wallet's guard is in it): then "block hash not found" does not say that it never went out */ blind?(i: number): boolean }
 /** one approval for all of `plans`. The first is simulated before the wallet opens (the others need it on chain first); each is preflighted again when it is sent. */
 export async function signTogether(d: OpenDeps, plans: EnginePlan[]): Promise<SignedBatch> {
   plans.forEach(refuseEnd);
@@ -54,13 +54,14 @@ export async function signTogether(d: OpenDeps, plans: EnginePlan[]): Promise<Si
   const signed = await signAllCompat(d.wallet, txs);
   if (signed.length !== plans.length || !signed.every((t, i) => sameInstructions(ours[i], t))) throw new Error("The wallet returned different transactions from the ones shown. Nothing was sent.");
   signed.forEach((t, i) => { if (plans[i].signers.length) t.partialSign(...plans[i].signers); });
+  const blind = (i: number) => signed[i].instructions.some((x) => x.programId.toBase58() === LIGHTHOUSE_PROGRAM_ID);
   return {
-    plans,
+    plans, blind,
     send: async (i) => {
       d.press?.check();
       if (d.stopped?.()) throw new Error("Stopped. Nothing more was sent.");
       invalidateReads();
-      try { return await broadcastSignedTx(conn, signed[i], { skipPreflight: signed[i].instructions.some((x) => x.programId.toBase58() === LIGHTHOUSE_PROGRAM_ID) }); }
+      try { return await broadcastSignedTx(conn, signed[i], { skipPreflight: blind(i) }); }
       finally { invalidateReads(); }
     },
   };
@@ -73,8 +74,9 @@ export async function sendStep(d: OpenDeps, b: SignedBatch, i: number, label: st
     for (let n = 1; ; n++) {
       try { return await b.send(i); } catch (e) {
         // no signature on the error = refused before it was broadcast
-        if (e instanceof PressChanged || (e as { signature?: string }).signature || isRefusedAfterSigning(e) || n >= LAG_TRIES || (isBlockhashExpiredError(e) && n >= 3)) throw e;
+        if (e instanceof PressChanged || (e as { signature?: string }).signature || isRefusedAfterSigning(e) || n >= LAG_TRIES || (isBlockhashExpiredError(e) && n >= 3) || d.stopped?.()) throw e;
         await sleep(LAG_MS);
+        if (d.stopped?.()) throw e;
       }
     }
   };
@@ -96,6 +98,7 @@ export const signAndSendFirst = (d: OpenDeps, rest: EnginePlan[], keep: (b: Sign
   for (let n = 1; ; n++) {
     const b = await signTogether(d, [plan, ...rest]);
     try { const sig = await b.send(0); keep(b); return sig; } catch (e) {
+      if (isBlockhashExpiredError(e) && b.blind?.(0)) throw markRefusedAfterSigning(e as Error);
       if (n >= 2 || (e as { signature?: string }).signature || !isBlockhashExpiredError(e)) throw e;
     }
   }

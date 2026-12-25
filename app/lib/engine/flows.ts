@@ -26,7 +26,7 @@ export interface FlowDeps {
 const say = (d: FlowDeps, m: string) => d.onStatus?.(m);
 const run = (d: FlowDeps, label: string, plan: () => Promise<EnginePlan>) => {
   say(d, label);
-  return sendWithRetry({ adapter: d.adapter, connection: d.connection, wallet: d.wallet, plan, sender: d.sender, sleep: d.sleep });
+  return sendWithRetry({ adapter: d.adapter, connection: d.connection, wallet: d.wallet, plan, sender: d.sender, sleep: d.sleep, check: d.press ? () => d.press!.check() : undefined });
 };
 const merge = (label: string, ...ps: EnginePlan[]): EnginePlan => ({
   label, instructions: ps.flatMap((p) => p.instructions), signers: ps.flatMap((p) => p.signers), created: ps.find((p) => p.created)?.created,

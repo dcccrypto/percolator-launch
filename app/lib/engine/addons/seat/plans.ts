@@ -114,9 +114,9 @@ export async function planLeave(a: Base & { amount?: bigint }): Promise<EnginePl
   const empty = help.claims ? help.pays !== null : after.ok && !after.portfolio.legs.length && after.portfolio.capital === free.amount;
   // with a position the pool wants more left behind than Core does
   const [now, rules] = open ? await Promise.all([readSeatView(ctx, pool, wallet), readLimitsInput(ctx, pool.cfg, seat.portfolio)]) : [null, null];
-  const most = now && rules ? freeOf(now.account, rules.input)! : free.amount, top = most < free.amount ? most : free.amount;
+  const most = now && rules ? freeOf(now.account, rules.input, now.core)! : free.amount, top = most < free.amount ? most : free.amount;
   const amount = a.amount ?? top, closes = a.amount === undefined && !open && empty;
-  if (amount <= 0n && !closes && !help.claims) throw new Error(open ? "Nothing can be withdrawn right now: your money here is the margin of your position." : GAIN_WAITS);
+  if (amount <= 0n && !closes && !help.claims) throw new Error(!open ? GAIN_WAITS : [...s.markets.values()].some((m) => m.status === STATUS.ACTIVE && s.slot > m.lastOracleSlot + m.maxStaleness) ? "Nothing can be withdrawn while this market's price is too old: with a position open, the program first needs a fresh price." : "Nothing can be withdrawn right now: your money here is the margin of your position.");
   if (amount > top) throw new Error("That is more than you can take out right now.");
   const dest = getAssociatedTokenAddressSync(dex.quoteMint, wallet), taken = seat.asked && !open ? await dropWhenDue(a, address, seat) : null;
   return {

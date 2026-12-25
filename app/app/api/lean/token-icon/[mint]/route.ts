@@ -7,35 +7,48 @@ import { resolveTokenLogo } from "@/lib/token-logo";
 export const dynamic = "force-dynamic";
 
 const HOUR = 3_600_000, KEEP_MS = 24 * HOUR, MISS_MS = 10 * 60_000, MAX_KEPT_BYTES = 40_000_000, MAX_ENTRIES = 500;
-const kept = new Map<string, { at: number; image: TokenImage | null }>();
+const kept = new Map<string, { at: number; image: TokenImage }>();
 const asked = new Map<string, Promise<TokenImage | null>>();
 let bytes = 0;
+/** tokens without a picture: apart, so that made-up addresses push no picture out */
+const missed = new Map<string, number>(), MAX_MISSED = 2_000;
+/** the second source shares its small allowance with the charts: this many questions a minute, whoever asks */
+const SECOND_PER_MIN = 10; let second: number[] = [];
+const maySecond = (now = Date.now()): boolean => { second = second.filter((t) => now - t < 60_000); return second.length < SECOND_PER_MIN && second.push(now) > 0; };
+export function __resetIconsForTest() { kept.clear(); missed.clear(); asked.clear(); bytes = 0; second = []; }
 
-function keep(mint: string, image: TokenImage | null) {
-  bytes -= kept.get(mint)?.image?.body.length ?? 0;
+function keep(mint: string, image: TokenImage) {
+  bytes -= kept.get(mint)?.image.body.length ?? 0;
   kept.delete(mint);
   kept.set(mint, { at: Date.now(), image });
-  bytes += image?.body.length ?? 0;
+  bytes += image.body.length;
   for (const [k, v] of kept) {
     if (bytes <= MAX_KEPT_BYTES && kept.size <= MAX_ENTRIES) break;
-    bytes -= v.image?.body.length ?? 0; kept.delete(k);
+    bytes -= v.image.body.length; kept.delete(k);
   }
 }
 
-async function find(mint: string): Promise<TokenImage | null> {
+/** undefined: not looked everywhere, so not known */
+async function find(mint: string): Promise<TokenImage | null | undefined> {
   const url = await tokenIconUrl(mint).catch(() => null);
   const first = url ? await fetchImage(url) : null;
   if (first) return first;
+  if (!maySecond()) return undefined;
   const other = await resolveTokenLogo(mint);
   return other ? fetchImage(other) : null;
 }
 
 function iconFor(mint: string): Promise<TokenImage | null> {
   const hit = kept.get(mint);
-  if (hit && Date.now() - hit.at < (hit.image ? KEEP_MS : MISS_MS)) return Promise.resolve(hit.image);
+  if (hit && Date.now() - hit.at < KEEP_MS) return Promise.resolve(hit.image);
+  if (!hit && Date.now() - (missed.get(mint) ?? -Infinity) < MISS_MS) return Promise.resolve(null);
   let p = asked.get(mint);
   if (!p) {
-    p = find(mint).then((image) => { keep(mint, image ?? hit?.image ?? null); return image ?? hit?.image ?? null; }).finally(() => asked.delete(mint));
+    p = find(mint).then((image) => {
+      const now = image ?? hit?.image ?? null;
+      if (now) keep(mint, now); else if (image === null) { missed.delete(mint); missed.set(mint, Date.now()); if (missed.size > MAX_MISSED) missed.delete(missed.keys().next().value!); }
+      return now;
+    }).finally(() => asked.delete(mint));
     asked.set(mint, p);
   }
   return p;

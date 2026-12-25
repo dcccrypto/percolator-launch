@@ -25,6 +25,7 @@ import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_
 import { describeEntryPrice } from "@/lib/entry-price-display";
 import { sinceEntry } from "@/lib/engine/entry";
 import { sinceRead, useLivePrices, type Live } from "@/hooks/lean/addons/useLivePrice";
+import { nowFreeOf } from "@/lib/engine/addons/seat/free";
 import { seatBook, seatEntry } from "@/lib/engine/addons/seat/entry";
 import { pnlParts, type PnlParts } from "@/lib/engine/addons/seat/pnl";
 import { HealthCell, LiqCell, PnlBreakdown, pnlText, pnlTone, signedPct } from "./PositionCells";
@@ -76,8 +77,9 @@ export const maxLevText = (it: MarketItem): string => {
   if (it.margins && it.margins.imBps > 0n) return `${Math.floor(10_000 / Number(it.margins.imBps))}x`;
   return "–";
 };
+/** what traders hold on each side. The pool takes the other side of the difference: with it in, both would always be the same */
 export const openInterestSides = (it: MarketItem): { long: bigint; short: bigint } | null =>
-  it.limitsInput ? { long: (it.limitsInput.market.oiLong * it.markPrice) / 1_000_000n, short: (it.limitsInput.market.oiShort * it.markPrice) / 1_000_000n } : null;
+  it.limits ? { long: (it.limits.usersLong * it.markPrice) / 1_000_000n, short: (it.limits.usersShort * it.markPrice) / 1_000_000n } : null;
 /** traded in the last 24 h; "–" when the history could not be read */
 export const volumeText = (v: number | null): string => (v === null ? "–" : `$${Math.round(v).toLocaleString("en-US")}`);
 export { openInterestNotional };
@@ -159,7 +161,7 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
   // equity counts too: a gain of a closed position is settled first and can then be taken out
   const most = !acct ? 0n : acct.equity > acct.capital ? acct.equity : acct.capital, over = withdraw !== null && !!acct && withdraw > most;
   // what can leave now, by the last read: open positions keep their initial margin, and a gain that is not booked yet does not leave. The button stays on: the read may be late
-  const nowFree = !acct ? 0n : least(acct.capital + (acct.bookedFlat ?? 0n), acct.capital + acct.lockedMargin + (acct.bookedFlat ?? 0n) - acct.totalInitialMargin), tooMuch = withdraw !== null && !!acct && withdraw > nowFree;
+  const nowFree = nowFreeOf(acct), tooMuch = withdraw !== null && !!acct && withdraw > nowFree;
   return (
     <Panel title="Trading account" testid="lean-account">
       <StatGrid cols={compact ? 2 : 4}>
@@ -242,7 +244,6 @@ const PNL_HEAD = "Of the open position. Tap a figure for its parts; the words un
 const UNSETTLED_HINT = "Not yet moved into your collateral. Your entry price is not known yet, so this is not the whole result.";
 export { pnlText, pnlTone };
 
-const least = (a: bigint, b: bigint): bigint => { const v = a < b ? a : b; return v > 0n ? v : 0n; };
 
 /** the positions that are at risk while the account figure looks fine, in plain words (one line each) */
 export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typeof useLeanAccount>["account"] }> = ({ rows, account }) => {
@@ -270,7 +271,7 @@ const PnlCell: FC<{ r: PositionRow }> = ({ r }) => {
 
 /** below sm each position row becomes a small card: label above value, health and liquidation price on their own lines (the table needs 760 px) */
 const mobCell = "max-sm:block max-sm:p-0! max-sm:text-left! max-sm:before:mb-0.5 max-sm:before:block max-sm:before:text-[10px] max-sm:before:uppercase max-sm:before:tracking-wide max-sm:before:text-[var(--text-dim)] max-sm:before:content-[attr(data-label)]";
-export const PositionsTable: FC<{ only?: string; /** the ticket beside it says what happened */ quiet?: boolean; /** closes the position in this market of signed orders, here on its own page */ closer?: { key: string; off: boolean; busy: boolean; run: () => void }; testid?: string }> = ({ only, quiet, closer, testid = "lean-positions" }) => {
+export const PositionsTable: FC<{ only?: string; /** the ticket beside it says what happened */ quiet?: boolean; /** closes the position in this market of signed orders, here on its own page */ closer?: { key: string; off: boolean; busy: boolean; run: () => void }; testid?: string; /** what an empty table says where it is not the whole answer */ none?: string }> = ({ only, quiet, closer, testid = "lean-positions", none }) => {
   const { rows, markets, account } = usePositions();
   const shown = rows?.filter((r) => !only || r.key === only);
   // a read that failed is not "you have nothing"
@@ -280,7 +281,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
   if (!account.wallet) return <Panel title="Positions" testid={testid}><p className="text-[13px] text-[var(--text-secondary)]">Connect a wallet to see your positions.</p></Panel>;
   return (
     <Panel title="Positions" testid={testid} pad={false}>
-      {!shown ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">Loading…</p> : shown.length === 0 && unread ? unreadLine : shown.length === 0 ? <p data-testid="lean-no-positions" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">No open positions.</p> : (
+      {!shown ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">Loading…</p> : shown.length === 0 && unread ? unreadLine : shown.length === 0 ? <p data-testid="lean-no-positions" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">{none ?? "No open positions."}</p> : (
         <>
         <HiddenRiskNotice rows={shown} account={account.account} />
         {unread && unreadLine}

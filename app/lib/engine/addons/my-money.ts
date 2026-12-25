@@ -27,7 +27,7 @@ export async function inOurMoney(ctx: AddonsContext, dexes: readonly PublicKey[]
   return (d) => !alien.has(d.toBase58());
 }
 
-export type Left = companions.poolOrders.FoundSeat & { worth: bigint; position?: Pick<EnginePosition, "side" | "notional" | "closeSize"> } & ReturnType<typeof waysOut>;
+export type Left = companions.poolOrders.FoundSeat & { worth: bigint; position?: Pick<EnginePosition, "side" | "notional" | "closeSize">; /** its signed size */ held?: bigint } & ReturnType<typeof waysOut>;
 /** the seats of pools that no market on the page trades with (`shown`: their risk configs), with the steps that get the money out. One that cannot be read is left out and counted */
 export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: ReadonlySet<string>): Promise<{ left: Left[]; unread: number }> {
   let unread = 0;
@@ -40,13 +40,13 @@ export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: Rea
       const { lean } = inDexOf(ctx, s.pool.dex), [r, pyth, now] = await Promise.all([lean.client.snapshot([s.portfolio]), s.asked && onPyth(ctx, s.pool.market), s.asked ? ctx.conn.getSlot("confirmed") : 0]);
       const portfolio = r.portfolio(s.portfolio); if (!portfolio.owner.equals(s.address)) return [];
       const a = lean.accountOf(s.portfolio, portfolio, r.markets, r.slot), position = a.positions[0], slot = BigInt(now) > r.slot ? BigInt(now) : r.slot;
-      return [{ ...s, worth: a.equity, position, ...waysOut(standOf({ seat: s, portfolio, markets: r.markets, market: r.markets.get(s.pool.market.toBase58()), slot, pyth, listed: false, position })) }];
+      return [{ ...s, worth: a.equity, position, held: !position ? 0n : position.side === "long" ? position.size : -position.size, ...waysOut(standOf({ seat: s, portfolio, markets: r.markets, market: r.markets.get(s.pool.market.toBase58()), slot, pyth, listed: false, position })) }];
     } catch { unread++; return []; }
   }));
   return { left: left.flat(), unread };
 }
 
-/** the loss buffers with money of `owner` in them */
+/** the loss buffers `owner` has a part of. One that losses have used up is worth nothing and still has the rent of its receipt in it */
 export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: Unread = () => {}): Promise<StakeView[]> {
   const { insuranceModule, percolator: core } = ctx.lean.deployment.programs, conn = scanning(ctx.conn), rows = await discoverReceipts(conn, insuranceModule, { owner });
   const pools = await many(ctx, rows.map((r) => r.data.pool)), at = rows.flatMap((r, i) => {
@@ -54,7 +54,7 @@ export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: 
   });
   const ours = await inOurMoney(ctx, at.map((x) => x.dex));
   const out = await Promise.all(at.filter((x) => ours(x.dex)).map(async (x) => { try { return [(await readStake(conn, { core, dex: x.dex, insuranceModule }, x.address)).stake]; } catch (e) { if (!/account not found/.test(String((e as Error)?.message))) unread(); return []; } }));
-  return out.flat().filter((s) => s.receipt.shares > 0n && s.worth > 0n);
+  return out.flat().filter((s) => s.receipt.shares > 0n);
 }
 
 /** a pool whose liquidity belongs to `owner` */

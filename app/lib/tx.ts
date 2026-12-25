@@ -832,7 +832,10 @@ export async function pollConfirmation(
           new Promise<never>((_, rej) => { readTimer = setTimeout(() => rej(new Error("post-deadline status read timed out")), POST_DEADLINE_READ_MS); }),
         ]).finally(() => clearTimeout(readTimer))
       ).value[0];
-      if (status?.err) throw new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
+      if (status?.err) {
+        const failed = new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
+        throw resentOrUnclear.has(signature) ? markRefusedAfterSigning(failed) : failed; // THE RULE (notTaken), as above
+      }
       if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) return;
     } catch (e) {
       if (e instanceof Error && e.message.startsWith("Transaction failed:")) throw e;
@@ -968,6 +971,9 @@ export async function sendTx({
   // by the R2-S7 landed check; kept apart from `lastSignature` ("was sent atomically by the wallet"),
   // which gates the PERC-8388 no-rebuild SAFETY branch below.
   let preSendSignature: string | undefined;
+  /** the transaction of this attempt. Every way out of here that says "it landed" goes through `landed`: the next press must then not sign the very same bytes again */
+  let built: Transaction | undefined;
+  const landed = (signature: string): string => { if (built) rememberLanded(built); return signature; };
 
   // P0b self-heal. Planned from the ORIGINAL instructions on EVERY attempt:
   // a repair that someone else (the keeper) landed meanwhile makes its engine
@@ -1115,7 +1121,7 @@ export async function sendTx({
         (ix) => ix.programId.toBase58() !== LIGHTHOUSE_PROGRAM_ID
       );
 
-      const tx = new Transaction();
+      const tx = (built = new Transaction());
       // v17 wrapper installs a custom 128KB heap allocator and aborts ("Access
       // violation in heap section") on its first heap allocation unless the tx
       // requests the full heap frame. Must be the FIRST instruction. (issue #176)
@@ -1346,7 +1352,7 @@ export async function sendTx({
               (prevStatus.confirmationStatus === "confirmed" ||
                 prevStatus.confirmationStatus === "finalized")
             ) {
-              return landedCheckSig; // Already landed — no retry needed
+              return landed(landedCheckSig); // Already landed — no retry needed
             }
           } catch {
             // RPC error checking status: decided below (a definite pre-broadcast rejection may still be retried)
@@ -1359,14 +1365,14 @@ export async function sendTx({
         if (broadcast === "attempted") {
           const sig = preSendSignature ?? lastSignature;
           const outcome = sig && sentBlockhash ? await awaitAmbiguousOutcome(connection, sig, sentBlockhash) : "unknown";
-          if (outcome === "landed" && sig) return sig;
+          if (outcome === "landed" && sig) return landed(sig);
           // Not proven gone: confirm it like any sent tx. Thrown straight away, the blockhash text read "nothing was
           // sent" and was retried as transient, and a fast "unknown" (one failed status read) reached the 30 s
           // watchers while the tx could still land. pollConfirmation lands it, reports its on-chain failure, or
           // times out "may still land" with its signature.
           if (outcome !== "not-landed" && sig) {
             await pollConfirmation(connection, sig, onProgress);
-            return sig;
+            return landed(sig);
           }
           throw markRefusedAfterSigning(lastError); // it was unclear, so a new signature is the user's decision (notTaken), also when it is gone
         }
@@ -1387,7 +1393,7 @@ export async function sendTx({
             });
             const s = retryStatus.value[0];
             if (s && !s.err && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) {
-              return lastSignature;
+              return landed(lastSignature);
             }
           } catch { /* fall through to throw */ }
           throw lastError;

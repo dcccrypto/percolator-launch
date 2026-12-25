@@ -94,7 +94,7 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
   const oi = openInterestSides(it), f = it.funding.kind === "relay" ? it.funding.rateE6 : 0n;
   const index = it.mint ? "Price in the token's own pools" : "Index price on public exchanges";
   return (
-    <div data-testid="lean-market-header" className="sticky top-0 z-30 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2 lg:px-6 xl:flex-row xl:items-center xl:gap-5 xl:py-3">
+    <div data-testid="lean-market-header" className="sticky top-14 z-30 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2 lg:px-6 xl:flex-row xl:items-center xl:gap-5 xl:py-3">
       <div className="flex min-w-0 items-center gap-3 md:gap-5 xl:shrink-0">
         <MarketSelect it={it} list={list} nameOf={nameOf} />
         <span className="flex flex-col leading-tight">
@@ -115,7 +115,7 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
         {it.mint ? <Fact label="24h DEX volume" testid="lean-token-volume" hint="Traded in the token's own pool in the last 24 hours, not on this market">{volumeText(day?.volume24h ?? null)}</Fact> : null}
         {it.mint && volumeOf(it) === null ? null : <Fact label="24h volume" testid="lean-volume" hint="Traded on this market in the last 24 hours">{volumeText(volumeOf(it))}</Fact>}
         <Fact first label="Funding 1h / 8h" testid="lean-funding" hint="Paid continuously. Positive: longs pay shorts" color={f > 0n ? "var(--short)" : f < 0n ? "var(--long)" : undefined}>{fundingText(it, 1)} / {fundingText(it)}</Fact>
-        <Fact first label="Open interest L / S" testid="lean-oi" hint="Open longs / open shorts, in USDC">{oi === null ? "–" : <><span className="text-[var(--long)]">{usd(oi.long, 0)}</span> / <span className="text-[var(--short)]">{usd(oi.short, 0)}</span></>}</Fact>
+        <Fact first label="Open interest L / S" testid="lean-oi" hint="What traders hold long / short, in USDC. The market's liquidity takes the other side of the difference">{oi === null ? "–" : <><span className="text-[var(--long)]">{usd(oi.long, 0)}</span> / <span className="text-[var(--short)]">{usd(oi.short, 0)}</span></>}</Fact>
         <Fact label="Max leverage" hint="Grows with the liquidity behind this market">{maxLevText(it)}</Fact>
         <Fact wide label="Market" hint={it.address.toBase58()}>{shortKey(it.address)}</Fact>
       </div>

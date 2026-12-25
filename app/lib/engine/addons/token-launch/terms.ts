@@ -1,7 +1,7 @@
 /** The terms every market of a user's token has. The program refuses most others (FeedRelay 982, 983) and the market list the rest (token-costs.ts), so the page offers no choice here; what the creator chooses is the spread, the liquidity and the buffer. */
 import { companions } from "@percolator/lean";
 import { CORE_MAX_OI, FUNDING_CFG } from "../launcher/plans";
-import { TOKEN_COSTS } from "../launcher/token-costs";
+import { TOKEN_COSTS, spreadProblem } from "../launcher/token-costs";
 import { MIN_LIQUIDITY } from "../views/enable";
 import { MAX_SPREAD_BPS, MIN_SPREAD_BPS } from "@/lib/feeds/rules";
 
@@ -45,8 +45,7 @@ const usd = (a: bigint) => (Number(a) / 1e6).toLocaleString("en-US", { maximumFr
 /** what is wrong with the creator's choices, in the words the page shows; empty = fine */
 export function choiceProblems(c: TokenChoices, usdc?: bigint | null, /** the loss buffer is in already */ buffered = false): string[] {
   const out: string[] = [];
-  if (c.spreadBps < SPREAD.min) out.push(`The spread must be at least ${Number(SPREAD.min) / 100}%. With less, whoever watches the token's pools takes your liquidity.`);
-  if (c.spreadBps > SPREAD.max) out.push(`The spread can be at most ${Number(SPREAD.max) / 100}%.`);
+  const wide = spreadProblem(c.spreadBps); if (wide) out.push(wide);
   if (c.maxLevX100 !== undefined && (c.maxLevX100 < 200n || c.maxLevX100 > 1_000_000n / TOKEN_TERMS.imBps)) out.push(`The highest leverage must be between 2× and ${Number(1_000_000n / TOKEN_TERMS.imBps) / 100}×.`);
   if (c.lpAmount < MIN_LIQUIDITY) out.push("Choose how much liquidity to put in.");
   const buf = buffered ? 0n : c.bufAmount;

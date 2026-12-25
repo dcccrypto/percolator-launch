@@ -1,7 +1,7 @@
 "use client";
 
 /** Devnet "Get test USDC": asks GET /api/lean/faucet whether the server faucet is on; claim() POSTs the wallet and the quote mint. */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isDevnetCluster, leanCluster } from "@/lib/engine/cluster";
 
 /** the faucet is a devnet feature: a build for any other cluster never asks the server, whatever the server says */
@@ -23,14 +23,18 @@ export function useLeanFaucet(wallet: string | null, mint: string | null, fetche
     fetcher("/api/lean/faucet").then((r) => r.json()).then((j: { enabled?: boolean }) => { if (live) setEnabled(j.enabled === true); }).catch(() => { if (live) setEnabled(false); });
     return () => { live = false; };
   }, [fetcher]);
+  // what was given to one wallet is not said to the next
+  const who = useRef(wallet), asking = useRef(new Set<string>()); who.current = wallet;
+  useEffect(() => { setMsg(null); setBusy(!!wallet && asking.current.has(wallet)); }, [wallet]);
   const claim = useCallback(async () => {
-    if (!wallet || !mint || busy || !devnetBuild()) return;
-    setBusy(true); setMsg(null);
+    if (!wallet || !mint || asking.current.has(wallet) || !devnetBuild()) return;
+    asking.current.add(wallet); setBusy(true); setMsg(null);
+    const say = (text: string) => { if (who.current === wallet) setMsg(text); };
     try {
       const r = await fetcher("/api/lean/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wallet, mint }) });
       const j = (await r.json()) as { error?: string; solLamports?: string; solNote?: string };
-      setMsg(r.ok ? faucetOkMessage(j) : j.error ?? "The faucet refused.");
-    } catch { setMsg("The faucet could not be reached."); } finally { setBusy(false); }
-  }, [wallet, mint, busy, fetcher]);
+      say(r.ok ? faucetOkMessage(j) : j.error ?? "The faucet refused.");
+    } catch { say("The faucet could not be reached."); } finally { asking.current.delete(wallet); if (who.current === wallet) setBusy(false); }
+  }, [wallet, mint, fetcher]);
   return { enabled, busy, msg, claim };
 }

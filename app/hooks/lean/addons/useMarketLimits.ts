@@ -8,7 +8,7 @@ import { VISITOR_FILE_AGE_MS } from "@/lib/engine/snapshot";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { formatUnits } from "@/lib/engine/units";
 import { tokenLimitText, tokensPer } from "@/lib/engine/per-token";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -119,7 +119,9 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     if (!swr.data) return;
     for (const [k, t] of moved.current) if (k.startsWith(`${me58}/`) && heldShown(swr.data.items, t.cfg) !== t.was) moved.current.delete(k);
   }, [swr.data, me58]);
-  const [lpResults, setLpResults] = useState<LpResult[]>([]);
+  // what became of a press is said to the wallet that made it, and to no other
+  const [allResults, setLpResults] = useState<(LpResult & { of: string })[]>([]), lpResults = useMemo(() => allResults.filter((r) => r.of === me58), [allResults, me58]);
+  useEffect(() => { setStatus(null); setStatusTx(null); setActionError(null); }, [me58]);
   const [pressCount, setPressCount] = useState(0);
   const seq = useRef(0);
   const [parts, setParts] = useState<Record<string, readonly bigint[]>>({});
@@ -169,7 +171,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a, settle) => {
       if (inflight.current) { settle?.("failed"); return; }
-      const push = (outcome: PressOutcome, market = "") => setLpResults((r) => [{ id: ++seq.current, cfg: a.cfgAddress.toBase58(), market, amount: a.amount, outcome, at: Date.now() }, ...r].slice(0, 20));
+      const push = (outcome: PressOutcome, market = "") => setLpResults((r) => [{ of: me58, id: ++seq.current, cfg: a.cfgAddress.toBase58(), market, amount: a.amount, outcome, at: Date.now() }, ...r].slice(0, 20));
       if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { push({ kind: "refused", code: null, text: "Connect a wallet first." }); settle?.("failed"); return; }
       inflight.current = true; setBusy("withdraw liquidity"); setActionError(null);
       const p = press();

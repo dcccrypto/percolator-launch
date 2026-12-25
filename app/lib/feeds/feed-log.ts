@@ -136,8 +136,9 @@ async function pass(conn: Conn, ids: Ids, s: State, now: number, budget: { pages
 /** after a read of all accounts: is the list whole, and must the log be read again from its start now? */
 function settle(s: State, unexplained: boolean, now: number): boolean {
   s.scannedAt = now;
+  // every feed there is has its memo: what is left of the log can only be old copies and what others wrote there, however much that is
+  if (!unexplained) { s.complete = true; s.rereads = 0; s.gaps = []; return false; }
   if (s.gaps.length) return false; // still on the way to the end of the log
-  if (!unexplained) { s.complete = true; s.rereads = 0; return false; }
   const extra = s.rereads - REREADS;
   if (extra >= 0) {
     if (!s.complete) console.error("[lean-feeds] a feed of the set has no memo in the log; the list is served without it");

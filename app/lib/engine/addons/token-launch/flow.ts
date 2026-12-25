@@ -16,6 +16,7 @@ import { invalidateReads } from "../../poll";
 import { defaultDials, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
 import { BufferSpoilt, planFeedRent, planMarket, planPrice, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
 import { prewarmTxLanding } from "@/lib/tx";
+import { isRefusedAfterSigning } from "@/lib/error-text";
 import { capFits, choiceProblems, maxOiFor, TOKEN_TERMS, U, type TokenChoices } from "./terms";
 import { dropPending, dropRent, keepPending, keepRent, rentUntil, pendingLaunches, readTokenLaunch, relayOf, relaySeedOf, TOKEN_LAUNCH_SOL, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
 
@@ -116,6 +117,8 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
       if ((await settle(d, { ...note, until }).catch(() => "unknown")) === "landed") return { record: record.publicKey, market: market.publicKey, relay, signature: "", batch };
       throw new LaunchPaused(UNKNOWN_FIRST, { cause: e });
     }
+    // "the network did not take it" is a node's word after the wallet has signed: the note, and the only key to the market in it, stays until the chain is past the last block that could take it in
+    if (isRefusedAfterSigning(e)) { keepPending(d.store, env.cfgKey, creator, { ...note, until: await lastBlock(conn).catch(() => null) }); throw e; }
     dropPending(d.store, env.cfgKey, creator, note.record);
     throw e;
   }
@@ -161,9 +164,10 @@ const plain = (e: unknown): never => { if (e instanceof BufferSpoilt) throw new 
 /** a running feed for this token, with a price a market can start on. Pays the rent when `o` says it is missing */
 async function readyFeed(d: TokenLaunchDeps, env: TokenLaunchEnv, mint: string, o: FeedOffer, signatures: string[]): Promise<{ offer: FeedOffer; read: FeedRead }> {
   if (o.status === "unfunded" && o.lamports > 0) {
-    const feed = new PublicKey(o.feed), plan = planFeedRent(d.wallet.publicKey, feed, o.lamports), until = rentUntil(d.store, feed);
+    const feed = new PublicKey(o.feed), plan = planFeedRent(d.wallet.publicKey, feed, o.lamports), height = await d.ctx.conn.getBlockHeight("finalized"), until = rentUntil(d.store, feed);
     // a payment that may still land is not sent again, here or after a reload: the server looks at the feed's address until the rent is there
-    if (until === null || (await d.ctx.conn.getBlockHeight("finalized")) > until) {
+    if (until === null || height > until) {
+      keepRent(d.store, feed, height + 3 * BLOCKS); // at once: another tab may be here at this very moment. The real end follows
       await whileOpen(d.ctx.conn, (u) => keepRent(d.store, feed, u), () => runPlan(d, "Paying for the price feed…", async () => plan)).then((x) => signatures.push(x.signature), (e) => { if (!mayStillLand(e)) { dropRent(d.store, feed); throw e; } });
     }
   }
@@ -201,7 +205,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   const bad = problems(usdc);
   if (bad.length) throw new Error(bad.join(" "));
 
-  const margins = { imBps: TOKEN_TERMS.imBps, mmBps: TOKEN_TERMS.mmBps, tradeFeeBps: TOKEN_TERMS.tradeFeeBps };
+  const margins = { imBps: TOKEN_TERMS.imBps, mmBps: TOKEN_TERMS.mmBps, tradeFeeBps: TOKEN_TERMS.tradeFeeBps, maxMoveBps: TOKEN_TERMS.maxMoveBps };
   const chosen = { spreadBps: a.choices.spreadBps, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: a.choices.maxLevX100 }) };
   const openPlan = (market: PublicKey, rec: PublicKey) => planOpen(ctx, { creator, market, record: rec, dials: defaultDials(margins, creator, chosen), lpAmount: a.choices.lpAmount });
   if (st.stage === "none") {

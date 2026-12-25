@@ -88,15 +88,20 @@ export async function readSeats(ctx: AddonsContext, pools: readonly { cfg: Publi
       const portfolio = parsePortfolio(Buffer.from(pi.data)), m = mi?.owner.equals(core) ? parseMarket(Buffer.from(mi.data)) : null;
       // a market that is gone has no positions left; an account that still names one could not be shown right
       if (!portfolio.owner.equals(address) || (!m && portfolio.legs.length)) throw new Error("seat: portfolio");
-      out.set(cfg.toBase58(), { address, seat, account: seatAccount(ctx, seat.portfolio, portfolio, new Map(m ? [[market.toBase58(), m]] : []), slot), at: at_ });
+      out.set(cfg.toBase58(), { address, seat, account: seatAccount(ctx, seat.portfolio, portfolio, new Map(m ? [[market.toBase58(), m]] : []), slot), at: at_, slot, ...(m ? { core: { portfolio, key: market, market: m, slot } } : {}) });
     });
   }
   return out;
 }
 /** after a transaction: is the position still there? (a close that the program ended without a fill) */
 export async function stillHolds(/** seen from the pool's own dex */ ctx: AddonsContext, p: Pool, wallet: PublicKey, signature: string): Promise<boolean> {
-  const slot = await ctx.conn.getSignatureStatus(signature).then((r) => r.value?.slot, () => undefined);
-  return !!(await readSeatView(ctx, p, wallet, slot ? BigInt(slot) : undefined))?.account.positions.length;
+  let slot: number | undefined;
+  for (let i = 0; i < 5 && !slot; i++) { if (i) await new Promise((r) => setTimeout(r, 400)); slot = await ctx.conn.getSignatureStatus(signature, { searchTransactionHistory: true }).then((r) => r.value?.slot, () => undefined); }
+  // a node that does not know the transaction yet would show the seat from before it
+  if (!slot) throw new Error(UNREAD);
+  return !!(await readSeatView(ctx, p, wallet, BigInt(slot)))?.account.positions.length;
 }
+/** the latest slot anything here knows of: a price server that has not answered yet says nothing about whether a key has run out, the read of the seat does */
+export const slotOf = (v: Pick<SeatView, "slot" | "core">, servers: bigint | null | undefined): bigint => [v.slot, v.core?.slot, servers].reduce<bigint>((a, b) => (b && b > a ? b : a), 0n);
 /** the key of this browser may trade for the seat, and still for more than an hour */
 export const keyWorks = (s: Seat, key: PublicKey | null | undefined, slot: bigint): boolean => !!key && mayTrade(s, key, slot + 9_000n);

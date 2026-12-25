@@ -64,11 +64,13 @@ export function seatBook(v: Pick<SeatView, "address" | "seat" | "account">): Boo
   const b = bookOf(v.address.toBase58());
   return heldOf(v) !== 0n && fits(b, v) ? b : null;
 }
-/** a fill of this browser on top of the state `v` it was signed for; `b`: the book of that state */
-export function noteFill(v: Pick<SeatView, "address" | "seat" | "account" | "core">, f: SideFill, b: Book | null = bookOf(v.address.toBase58())): void {
+/** how old the market's price in `v` may be to stand for the one at the fill */
+const MARK_AT_FILL_MS = 2_000;
+/** A fill of this browser on top of the state `v` it was signed for; `b`: the book of that state; `sent`: when the order went out. The price and the counter in `v` belong to the fill only when they were read about then; else the cost of the fill is not told apart from the price's own move */
+export function noteFill(v: Pick<SeatView, "address" | "seat" | "account" | "core" | "at">, f: SideFill, b: Book | null = bookOf(v.address.toBase58()), sent = Date.now()): void {
   const held = heldOf(v);
   if (held !== 0n && !fits(b, v)) return; // what was open before is not known here: nor is the average after it
-  const m = v.core?.market, after = held + (f.buys ? f.qty : -f.qty), at = m ? { mark: m.markPrice, k: after > 0n ? m.kLong : m.kShort } : {};
+  const m = v.at !== undefined && sent - v.at > MARK_AT_FILL_MS ? undefined : v.core?.market, after = held + (f.buys ? f.qty : -f.qty), at = m ? { mark: m.markPrice, k: after > 0n ? m.kLong : m.kShort } : {};
   put(v.address.toBase58(), { seq: v.seat.seq + 1n, ...addFill(held === 0n ? { held, cost: 0n } : b!, { ...f, ...at }) });
 }
 
@@ -118,11 +120,16 @@ export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: stri
  * names the seat's portfolio in its log, because one transaction can close several. `broke`: it owed more than it had, so there is no price.
  */
 export async function closedUnder(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat">): Promise<Closed | null> {
-  const last = (await conn.getSignaturesForAddress(v.address, { limit: 5 }, "confirmed")).find((s) => !s.err); if (!last) return null;
-  const t = await conn.getTransaction(last.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }), me = mark8(v.seat.portfolio);
-  for (const l of linesOf(program, t?.meta?.logMessages ?? [])) {
-    const x = closedBy(l, me);
-    if (x) return { sig: last.signature, broke: x.how === 2, ...(x.how === 3 ? { two: true } : {}), px: x.px, qty: x.qty };
+  const list = (await conn.getSignaturesForAddress(v.address, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err), me = mark8(v.seat.portfolio);
+  for (let i = 0; i < list.length; i += i ? 5 : 1) { // the newest alone first: it nearly always tells
+    const part = await Promise.all(list.slice(i, i + (i ? 5 : 1)).map((s) => conn.getTransaction(s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 })));
+    for (const [j, t] of part.entries()) {
+      const lines = linesOf(program, t?.meta?.logMessages ?? []), x = lines.map((l) => closedBy(l, me)).find((c) => c !== null);
+      if (x) return { sig: list[i + j].signature, broke: x.how === 2, ...(x.how === 3 ? { two: true } : {}), px: x.px, qty: x.qty };
+      // anybody can name the seat in a transaction of their own, and that is no news of it: only what the owner signed, or a fill, came after the close
+      const m = t?.transaction?.message, signers = m ? m.staticAccountKeys.slice(0, m.header.numRequiredSignatures) : [];
+      if (!t || fillEvent(lines) || signers.some((k) => k.equals(v.seat.wallet))) return null;
+    }
   }
   return null;
 }

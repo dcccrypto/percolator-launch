@@ -36,6 +36,7 @@ const makeConn = () => ({
 }) as unknown as Connection;
 
 beforeEach(() => {
+  process.env.LEAN_FAUCET_MINT = mint.toBase58();
   resetFaucetLimiter();
   resetGlobalCap();
   resetIpCap();
@@ -43,7 +44,7 @@ beforeEach(() => {
   delete process.env.LEAN_FAUCET_MAX_PER_HOUR;
   delete process.env.LEAN_FAUCET_MAX_PER_IP_24H;
 });
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); delete process.env.LEAN_FAUCET_MINT; });
 
 describe("untrusted input, image proxy bypass, faucet abuse", () => {
   it("one IP sending 60 concurrent faucet requests must NOT exhaust the global hourly cap and lock out all other users", async () => {

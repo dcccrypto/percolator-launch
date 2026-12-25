@@ -13,6 +13,8 @@ import { usePress } from "@/hooks/lean/usePress";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
+import { errorCodeOf } from "@/lib/engine/send";
+import type { EnginePlan } from "@/lib/engine/types";
 import { canSignTogether, sendStep, signTogether } from "@/lib/engine/addons/launcher/open";
 import { NOTHING_TO_CLAIM, planClaim, readEarnings, type Earnings } from "@/lib/engine/addons/launcher/earnings";
 import { usd } from "@/components/lean/app/ui";
@@ -37,21 +39,26 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
     const deps = { ctx, ...bind().deps(w, wallet) }, records = list.map((e) => e.record);
     // what was paid is what the records say was paid, not what the screen showed before the press
     const paidBy = async () => { invalidateReads(); return readEarnings(ctx, records); };
-    let before: Map<string, Earnings> | null = null, due = [...list], done = 0, error: unknown = null;
+    let before: Map<string, Earnings> | null = null, due = [...list], done = 0, error: unknown = null, /** markets that had their answer, a refusal or an error too */ tried = 0;
     const empty = (e: unknown) => e instanceof Error && e.message === NOTHING_TO_CLAIM; // somebody else paid it out meanwhile
     try {
       before = await paidBy();
       due = list.filter((e) => (before!.get(e.market.toBase58())?.claimable ?? e.claimable) > 0n);
       if (due.length > 1 && canSignTogether(deps.wallet)) {
-        const plans = [];
-        for (const e of due) { try { plans.push(await planClaim(ctx, { record: e.record, payer: wallet })); } catch (x) { if (!empty(x)) throw x; } }
-        due = due.slice(0, plans.length);
+        const plans: EnginePlan[] = [], planned: Earnings[] = [];
+        for (const e of due) { try { plans.push(await planClaim(ctx, { record: e.record, payer: wallet })); planned.push(e); } catch (x) { if (!empty(x)) throw x; } }
+        due = planned;
         if (plans.length) {
           const batch = await signTogether(deps, plans);
-          for (let i = 0; i < plans.length; i++) { await sendStep(deps, batch, i, "Claiming…"); done++; }
+          for (let i = 0; i < plans.length; i++) {
+            // the others are signed too: one that the program refuses (the keeper paid it out a moment before) does not hold them up
+            try { await sendStep(deps, batch, i, "Claiming…"); done++; } catch (x) { if (errorCodeOf(x) === null) { tried++; throw x; } error = x; }
+            tried++;
+          }
+          if (error) { const now = await paidBy().catch(() => null); if (now && due.every((e) => !now.get(e.market.toBase58())?.claimable)) error = null; }
         }
       } else {
-        for (const e of due) { try { await runPlan(deps, "Waiting for your wallet…", () => planClaim(ctx, { record: e.record, payer: wallet })); } catch (x) { if (!empty(x)) throw x; } done++; }
+        for (const e of due) { tried++; try { await runPlan(deps, "Waiting for your wallet…", () => planClaim(ctx, { record: e.record, payer: wallet })); done++; } catch (x) { if (!empty(x)) throw x; } }
       }
     } catch (e) { error = e; }
     let paid = 0n, fresh: Map<string, Earnings> | undefined;
@@ -62,9 +69,9 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
       if (paid > 0n || !done) break;
       await new Promise((r) => setTimeout(r, 1_200)); // the app's RPC repeats an answer for a second
     }
-    const rest = due.length - done - 1;
+    const rest = due.length - tried;
     setSaid(error
-      ? { of, bad: true, text: [paid > 0n ? `${money(paid)} arrived.` : "", friendlyRpcError(error), rest > 0 ? `Not sent: ${rest} other market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
+      ? { of, bad: true, text: [paid > 0n ? `${money(paid)} arrived.` : "", friendlyRpcError(error), rest > 0 ? `Not sent: ${rest}${tried ? " other" : ""} market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
       : { of, bad: false, text: paid > 0n ? `${money(paid)} is in your wallet.` : done ? "Claimed. The amount shows in a moment." : "Nothing was waiting any more: it had been paid to you already." });
     // the screen takes the very read the message is about: a claim is never said to have arrived over totals that still show it waiting
     pressed.current = false; setBusy(null); invalidateReads(); await after(fresh).catch(() => {});

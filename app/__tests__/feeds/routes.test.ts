@@ -131,6 +131,7 @@ describe("the two reads are off unless the feature is on", () => {
 
 describe("a feed log still being read", () => {
   it("the list answers 503 'still loading', which the app does not take for an empty list", async () => {
+    expect((await post(w.add().mint)).status).toBe(200); resetFeedLog(); // there is a feed, and its memo is not among what can be read
     h.chain.conn.getSignaturesForAddress = (async () => Array.from({ length: 1_000 }, (_, i) => ({ signature: `j${i}`, memo: "x", err: null, blockTime: Math.floor(NOW / 1000) - 600 }))) as never;
     const [status, body] = await answer(await get());
     expect(status).toBe(503);

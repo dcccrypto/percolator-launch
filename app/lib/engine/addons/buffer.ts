@@ -4,7 +4,7 @@
  */
 import { Keypair, type PublicKey } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { MODULE_INS_RECEIPT_SIZE, insCloseReceipt, poolCancelIxs, poolDepositIxs, poolRequestIxs, poolWithdrawIxs, quoteDeposit, quotePayout, readPool, readStake, type PoolPrograms, type PoolView, type StakeView } from "@percolator/lean";
+import { MODULE_INS_RECEIPT_SIZE, insCloseReceipt, poolCancelIxs, poolCloseIxs, poolDepositIxs, poolRequestIxs, poolWithdrawIxs, quoteDeposit, quotePayout, readPool, readStake, type PoolPrograms, type PoolView, type StakeView } from "@percolator/lean";
 import type { EnginePlan } from "../types";
 import { rentFor } from "../rent";
 import { slotsToText } from "../slot-time";
@@ -49,6 +49,8 @@ type At = { receipt: PublicKey; owner: PublicKey; dex?: PublicKey };
 const there = (ctx: AddonsContext, a: At): AddonsContext => (a.dex ? inDexOf(ctx, a.dex) : ctx);
 export const planBufferAsk = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "ask for the loss buffer back", signers: [], instructions: await poolRequestIxs(ctx.conn, keys(there(ctx, a)), a) });
 export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "keep the loss buffer in", signers: [], instructions: await poolCancelIxs(ctx.conn, keys(there(ctx, a)), a) });
+/** losses have used up the buffer: the shares are given up, and the rent of the receipt comes back */
+export const planBufferClose = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "close the empty loss buffer receipt", signers: [], instructions: await poolCloseIxs(ctx.conn, keys(there(ctx, a)), a) });
 /** 1 %: how much less than on the button a withdrawal may pay when a loss has come in between */
 const lessOne = (v: bigint): bigint => { const m = v - v / 100n; return m > 0n ? m : 1n; };
 export const paysLess = (now: bigint, shown: bigint): string => `A trader's loss was paid from the buffer meanwhile: your part pays ${usdText(now)} now, not ${usdText(shown)}. Nothing was sent. Look at the new amount and press again.`;

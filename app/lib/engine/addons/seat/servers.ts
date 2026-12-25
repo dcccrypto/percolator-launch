@@ -156,7 +156,8 @@ export class Lane {
     const alive = this.lines.filter((l) => l.up).length, k = pool.toBase58();
     const saidBy = (l: Line) => { const s = l.up ? l.pools.get(k) : undefined; return s && this.now() - s.at < PRICE_LIVES_MS ? [s] : []; }, said = this.lines.flatMap(saidBy);
     const unknown = this.lines.filter((l) => l.up && !saidBy(l).length && this.now() - l.unknownAt < UNKNOWN_MS).length >= NEED;
-    const low = (f: (s: Said) => bigint) => (said.length >= NEED ? sorted(said.map(f))[0] : null);
+    // what two servers stand behind: of three the middle one, of two the lower. One server alone can neither close a market nor open it wider
+    const low = (f: (s: Said) => bigint) => (said.length >= NEED ? sorted(said.map(f))[said.length - NEED] : null);
     const down = this.lines.filter((l) => !l.up && this.now() - l.downAt >= AWAY_MS).length;
     // two of three gone for 3 s: with only one left nothing can be filled
     return { alive, away: unknown || this.lines.length - down < NEED, ...(unknown ? { unknown } : {}), slot: this.slot(), prices: this.pricesNow(pool), capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };

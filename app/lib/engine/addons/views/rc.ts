@@ -5,7 +5,7 @@
  */
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import { PublicKey, type Connection, type TransactionInstruction } from "@solana/web3.js";
-import { LeanClient, parseMarket, parsePortfolio, companions, readMarketCreator, readRiskCfg, type Market, type Portfolio } from "@percolator/lean";
+import { LeanClient, SIDE, parseMarket, parsePortfolio, companions, readMarketCreator, readRiskCfg, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
 import { PressChanged, positionChanged, sameSize } from "../../press";
@@ -511,7 +511,11 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
   if (!acct) throw new Error("no trading account: nothing to close");
   const cfg = parseOwnedRiskCfg(ahead.ctx, await ahead.ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"));
   const plan = (ctx: AddonsContext, qty?: bigint) => planRcExit(ctx, { owner, account: acct.address, cfgAddress: a.cfgAddress, qty });
-  const legQty = async (conn: AddonsContext["conn"] = d.ctx.conn) => { const i = await conn.getAccountInfo(acct.address, "confirmed"); return (i && legOf(parsePortfolio(Buffer.from(i.data)), cfg.market)?.rawBasis) || 0n; };
+  /** the position, below zero for a short: a position of the same size on the other side is another one */
+  const legQty = async (conn: AddonsContext["conn"] = d.ctx.conn) => { const i = await conn.getAccountInfo(acct.address, "confirmed"), l = i && legOf(parsePortfolio(Buffer.from(i.data)), cfg.market); return !l ? 0n : l.side === SIDE.LONG ? l.rawBasis : -l.rawBasis; };
+  let was: bigint | null = null, changed: PressChanged | null = null;
+  /** what is left may only be less of the position that was pressed for */
+  const still = async () => { const now = await legQty(); if (was === null || now === 0n || ((now > 0n) === (was > 0n) && (was > 0n ? now <= was : now >= was))) return; changed = new PressChanged(positionChanged(was, now), now); throw changed; };
   const pause = () => (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(400);
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
@@ -522,7 +526,7 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
   const partClosed = () => new Error("Part of your position was closed. The market's liquidity cannot take the rest right now: try again after the next price update.");
   try {
     try {
-      const before = await legQty(ahead.ctx.conn);
+      const before = await legQty(ahead.ctx.conn); was = before;
       if (d.press?.held !== undefined) d.press.holds((await readLimitsInput(ahead.ctx, a.cfgAddress, acct.address)).input.taker?.signed ?? 0n);
       // the FIRST plan builds from the press's batch; a re-plan (refused price) reads afresh
       const r = await retryReduceOnStale(true, () => runPlan(d, "Closing…", async () => {
@@ -541,8 +545,9 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
     }
     // the rest, or the pieces: each is tested before its prompt, so only one that will go through asks the wallet
     const out = await RXF.exitWithSplitFallback({
-      legQty: () => legQty(), pause,
+      legQty: () => legQty().then((q) => (q < 0n ? -q : q)), pause,
       build: async (qty) => {
+        await still();
         try { const p = await plan(d.ctx, qty === RX.MAXQ ? undefined : qty); noPrice = null; return { ixs: p.instructions, steps: p.steps, rest: p.rest }; } catch (e) { noPrice = e instanceof NoPriceError ? e : null; throw e; }
       },
       send: async (instructions) => {
@@ -552,6 +557,7 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
         }
       },
     });
+    if (changed) throw changed;
     if (out.flat && last) return { signature: last };
     if (last) throw noPrice ?? partClosed();
     throw refused;

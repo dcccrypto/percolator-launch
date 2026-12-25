@@ -481,11 +481,19 @@ describe("a log that is not read to its end yet", () => {
   it("wakes nothing either", async () => {
     const { mint } = w.add();
     await registerFeed(deps(), mint, "a");
-    const creation = c.sigs[0]!, junk = Array.from({ length: 999 }, (_, i) => ({ ...creation, signature: `j${i}`, memo: "x" }));
-    c.conn.getSignaturesForAddress = (async () => [creation, ...junk]) as never; // never ends
+    const junk = Array.from({ length: 1_000 }, (_, i) => ({ ...c.sigs[0]!, signature: `j${i}`, memo: "x" }));
+    c.conn.getSignaturesForAddress = (async () => junk) as never; // never ends, and the feed's own memo is not among what was read
     restart(); t += 2 * HOUR;
     expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "unavailable", error: expect.stringContaining("still loading") });
     expect(c.sent).toHaveLength(1);
+  });
+  it("a log that never ends holds nothing up once every feed has its memo", async () => {
+    const { mint } = w.add();
+    await registerFeed(deps(), mint, "a");
+    const creation = c.sigs[0]!, junk = Array.from({ length: 999 }, (_, i) => ({ ...creation, signature: `j${i}`, memo: "x" }));
+    c.conn.getSignaturesForAddress = (async () => [creation, ...junk]) as never;
+    restart(); t += 2 * HOUR;
+    expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event.m)).toEqual([mint]);
   });
   it("a pass that fails keeps what it read", async () => {
     const { mint } = w.add();

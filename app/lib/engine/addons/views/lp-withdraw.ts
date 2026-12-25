@@ -11,7 +11,7 @@
  */
 import { ComputeBudgetProgram, PublicKey, SystemProgram, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { STATUS, parseMarket, parsePortfolio, refreshPortfolio, companions } from "@percolator/lean";
+import { STATUS, claimResolved, claimable, clearDeadLeg, parseMarket, parsePortfolio, refreshPortfolio, resolveMarket, simulateRefresh, companions, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { errorCodeOf, sendPlan, ENGINE_TX_COMPUTE_UNITS } from "../../send";
 import { untilStopped } from "@/lib/engine/stopped";
@@ -51,6 +51,26 @@ export interface LiquidityState {
   book: LiquidityBook | null;
   destToken: PublicKey; destExists: boolean; destBalance: bigint;
   cfg: RiskCfg;
+  /** what else the withdrawal does in a market that has ended */ ends: Ends;
+}
+/** `clear`: the pool's own last position goes, and the margin behind it is free; `resolve`: nobody else has one, so the market can be settled; `claim`: the place of a gain that is then paid */
+interface Ends { clear: boolean; resolve: boolean; claim: number | null }
+/**
+ * The liquidity as the withdrawal finds it. Its own first step brings the account up to date, so a loss that is not settled yet is off the balance here already; and in a market that winds
+ * down it takes the pool's dead position away, which nobody else has a reason to do.
+ */
+function settledBook(address: PublicKey, was: Portfolio, market: Market | null): { book: LiquidityBook; ends: Ends } {
+  const r = market && was.legs.length && was.legs.every((l) => l.marketId === market.marketId) ? simulateRefresh(was, new Map([[was.legs[0]!.market.toBase58(), market]]), market.lastOracleSlot) : null, now = r?.ok ? r.portfolio : was;
+  const own = market ? now.legs.find((l) => l.marketId === market.marketId) : undefined, clear = !!r?.ok && market!.status === STATUS.WINDDOWN && !!own && own.rawBasis > 0n, after = r?.ok ? [...r.markets.values()][0]! : market;
+  const resolve = !!r?.ok && after!.status === STATUS.WINDDOWN && !!own && own.posPnl > 0n && after!.activeLegs === (clear ? 1n : 0n);
+  const paid = !!own && own.rawBasis === 0n && own.posPnl > 0n && market!.status === STATUS.RESOLVED, freed = clear ? own!.lockedMm : 0n;
+  return {
+    ends: { clear, resolve, claim: resolve || paid ? own!.index : null },
+    book: {
+      address, capital: now.capital + freed + (paid ? claimable(market!, own!.posPnl) : 0n), lockedMm: now.totalLockedMm - freed, positions: now.legs.filter((l) => l.sideName !== "flat").length - (clear ? 1 : 0),
+      pendingPnl: paid ? 0n : now.legs.reduce((s, l) => s + l.posPnl, 0n), markets: was.legs.map((l) => l.market),
+    },
+  };
 }
 
 /** `ctx`: any dex of our programs; the pool's own is taken from its cfg, so liquidity from before the markets moved comes out like any other. Read the cfg, the market, the liquidity, the wallet's USDC account and the wallet's own (SOL) account in ONE batch. Call `invalidateReads()` first when the answer must be newer than the page's shared reads. */
@@ -63,15 +83,12 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
   let market: ReturnType<typeof parseMarket> | null = null;
   if (mktInfo && mktInfo.owner.equals(p)) { try { market = parseMarket(Buffer.from(mktInfo.data)); } catch { market = null; } if (market && market.marketId !== cfg.marketId) market = null; } // only lamports at the address, or closed in place (magic gone), or another market opened there later: not this pool's market
   const pf = lpInfo ? parsePortfolio(Buffer.from(lpInfo.data)) : null;
-  const book: LiquidityBook | null = pf && {
-    address: cfg.lpPortfolio, capital: pf.capital, lockedMm: pf.totalLockedMm, positions: pf.legs.filter((l) => l.sideName !== "flat").length,
-    pendingPnl: pf.legs.reduce((s, l) => s + l.posPnl, 0n), markets: pf.legs.map((l) => l.market),
-  };
+  const { book, ends } = pf ? settledBook(cfg.lpPortfolio, pf, market) : { book: null, ends: { clear: false, resolve: false, claim: null } };
   const status = market ? market.status : null;
   return {
     market: cfg.market, cfgAddress: a.cfgAddress, lpAuth: cfg.lpAuth, status, statusName: market ? market.statusName : "not found",
     recordsOpen: cfg.rcLong + cfg.rcShort, locked: lpLockedByRecords(cfg, status), book,
-    destToken: dest, destExists: !!destInfo && destInfo.data.length >= 72 && !destInfo.owner.equals(SystemProgram.programId), destBalance: tokenBalanceOf(destInfo ?? null), cfg,
+    destToken: dest, destExists: !!destInfo && destInfo.data.length >= 72 && !destInfo.owner.equals(SystemProgram.programId), destBalance: tokenBalanceOf(destInfo ?? null), cfg, ends,
   };
 }
 
@@ -96,6 +113,9 @@ export async function planLpWithdraw(from: AddonsContext, a: { owner: PublicKey;
     instructions: [
       createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint),
       ...(book.markets.length ? [refreshPortfolio(p, { dex, portfolio: book.address, markets: book.markets })] : []),
+      ...(st.ends.clear ? [clearDeadLeg(p, { market: cfg.market, portfolio: book.address })] : []),
+      ...(st.ends.resolve ? [resolveMarket(p, { market: cfg.market })] : []),
+      ...(st.ends.claim !== null ? [claimResolved(p, { market: cfg.market, portfolio: book.address, place: st.ends.claim })] : []),
       RC.lpWithdraw(prog, {
         cfg: st.cfgAddress, percolator: p, dex, lpPortfolio: cfg.lpPortfolio, rcPda, lpAuth: a.owner, destTok: dest,
         mint, vault: v.vault, tokenProgram: TOKEN_PROGRAM_ID, market: cfg.market, amount: a.amount,

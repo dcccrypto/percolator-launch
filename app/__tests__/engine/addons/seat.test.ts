@@ -209,7 +209,9 @@ describe("one order from press to end", () => {
     const l = landed(w), fake = { ...l, getTransaction: async (s: string) => { const t = (await l.getTransaction(s))!; return { ...t, meta: { err: null, logMessages: logs(other) } }; } };
     let p = run(w, { ...chain(() => 8n, () => 101), ...fake }); await answer(w, done); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
     const w2 = open(), l2 = landed(w2), second = { ...l2, getTransaction: async (s: string) => { const t = (await l2.getTransaction(s))!, m = t.transaction.message; return { ...t, transaction: { message: { ...m, staticAccountKeys: [...m.staticAccountKeys, other], compiledInstructions: [{ programIdIndex: 1, data: Buffer.alloc(8), accountKeyIndexes: [] }, ...m.compiledInstructions] } } }; } };
-    p = run(w2, { ...chain(() => 8n, () => 101), ...second }); await answer(w2, done); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
+    p = run(w2, { ...chain(() => 8n, () => 101), ...second }); await answer(w2, done);
+    // the program itself says a fill took the number, and the order it read was not this one
+    await expect(p).resolves.toMatchObject({ kind: "refused", why: "number" });
   });
   it("a server that lies about the price or names another transaction: the chain's own price and size are said; without the transaction nothing is", async () => {
     const lie: [number, Record<string, unknown>] = [0, { t: "done", sig: "X", px: "1", qty: "999", exit: false, slot: "101" }];

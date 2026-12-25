@@ -11,8 +11,10 @@ import { isOffered } from "./offer";
 import { livePxText, tokensPer } from "./per-token";
 import type { MarketHead } from "./snapshot";
 
-export const openInterestNotional = (it: MarketItem): bigint | null =>
-  it.limitsInput ? ((it.limitsInput.market.oiLong + it.limitsInput.market.oiShort) * it.markPrice) / 1_000_000n : null;
+/** what is open on this market, in quote atoms. Every long has a short against it (the pool's own is one of them), so it is one side and not the sum of both */
+export const openInterestNotional = (it: MarketItem): bigint | null => {
+  const m = it.limitsInput?.market; return m ? ((m.oiLong > m.oiShort ? m.oiLong : m.oiShort) * it.markPrice) / 1_000_000n : null;
+};
 
 const RANK = { live: 0, pending: 1, ended: 2 } as const;
 /** the markets on offer: tradable, setting up, ended; in each the most active first (traded in 24 h plus what is open now) */

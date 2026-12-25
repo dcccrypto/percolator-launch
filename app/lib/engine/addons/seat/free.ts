@@ -3,7 +3,8 @@
  * `staysCovered`, 1025), as after an opening; Core alone would let it go to its own limit. Without a position all of it can go.
  */
 import type { EngineAccount } from "../../types";
-import { companions } from "@percolator/lean";
+import { companions, simulateRefresh, withdrawable, type Market } from "@percolator/lean";
+import type { SeatView } from "./read";
 import { levInForce, type LimitsInput } from "../views/limits";
 
 /** kept behind on top, in bps of that margin: the price moves a little between this figure and the transaction, and one at the very edge would be refused */
@@ -16,11 +17,24 @@ export function mustStay(i: Pick<LimitsInput, "cfg" | "market" | "nowSlot">, siz
   const imr = companions.riskController.baseImr(i.market.imBps, levInForce(i.cfg, i.cfg.ceilX100, i.nowSlot));
   return cdiv(cdiv(size * i.market.markPrice, 1_000_000n) * imr, BPS);
 }
-/** null: there is a position and the pool's rules are not read yet */
-export function freeOf(a: Pick<EngineAccount, "capital" | "lockedMargin" | "equity" | "positions">, i: Pick<LimitsInput, "cfg" | "market" | "nowSlot"> | null | undefined): bigint | null {
+/** null: there is a position and the pool's rules are not read yet. `core`: the chain's own state of the seat; without it a gain that Core would pay out is left out */
+export function freeOf(a: Pick<EngineAccount, "capital" | "lockedMargin" | "equity" | "positions">, i: Pick<LimitsInput, "cfg" | "market" | "nowSlot"> | null | undefined, core?: SeatView["core"]): bigint | null {
   const p = a.positions[0]; if (!p) return a.capital;
   if (!i) return null;
+  if (core) {
+    // the withdrawal brings the account up to date first: settled losses are gone, a gain that the market can pay is in, and with a price that is too old nothing goes out at all
+    const slot = core.slot > i.nowSlot ? core.slot : i.nowSlot, markets = new Map<string, Market>([[core.key.toBase58(), core.market]]);
+    const most = withdrawable(core.portfolio, markets, slot).amount, r = simulateRefresh(core.portfolio, markets, slot); if (!r.ok || most === 0n) return 0n;
+    const left = r.portfolio.capital + r.portfolio.totalLockedMm - cdiv(mustStay({ ...i, market: core.market }, p.size) * (BPS + STAY_BPS), BPS), out = min(most, left);
+    return out > 0n ? out : 0n;
+  }
   // a loss that is not settled yet counts, a gain does not
   const money = min(a.capital + a.lockedMargin, a.equity), stay = cdiv(mustStay(i, p.size) * (BPS + STAY_BPS), BPS), free = min(a.capital, money - stay);
+  return free > 0n ? free : 0n;
+}
+/** the same for the one trading account over all markets: open positions keep their initial margin, a loss counts though it is not settled, a gain that is not booked yet does not leave */
+export function nowFreeOf(a: Pick<EngineAccount, "capital" | "lockedMargin" | "equity" | "totalInitialMargin" | "bookedFlat"> | null | undefined): bigint {
+  if (!a) return 0n;
+  const flat = a.bookedFlat ?? 0n, free = min(a.capital + flat, min(a.capital + a.lockedMargin + flat, a.equity) - a.totalInitialMargin);
   return free > 0n ? free : 0n;
 }

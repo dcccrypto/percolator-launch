@@ -57,7 +57,12 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
     if (!used(s)) return { kind: "refused", why: "late", text: LATE };
     let found: Awaited<ReturnType<typeof fillOf>> = null;
     for (let i = 0; i < 10 && !found; i++) { if (i) await (d.sleep ?? wait)(400); found = await fillOf(d.ctx.conn, o, d.pool.program, out.fill.sig).catch(() => null); } // a node has a new transaction a moment late
-    if (!found) return { kind: "unsure", text: UNSURE };
+    if (!found) {
+      const by = await whoUsed(d.ctx.conn, o, d.pool.program, seat.seat.portfolio, s.seq, s.at, out.fill.sig).catch(() => null); // that server was wrong, and something else took the number?
+      if (by === "other") return { kind: "refused", why: "number", text: codeText(1045) };
+      if (!by) return { kind: "unsure", text: UNSURE };
+      found = by;
+    }
     const fill = { ...out.fill, ...found };
     stage?.({ at: "confirmed", fill });
     return { kind: "filled", fill };

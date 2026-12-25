@@ -76,10 +76,12 @@ export class EngineRefusal extends Error {
 export async function sendWithRetry(a: {
   adapter: EngineAdapter; connection: Connection; wallet: WalletLike; plan: () => Promise<EnginePlan>;
   attempts?: number; delayMs?: number; sleep?: (ms: number) => Promise<void>; sender?: typeof sendPlan;
+  /** throws when the press is over (another wallet, another page): asked before every plan */ check?: () => void;
 }): Promise<{ signature: string; plan: EnginePlan }> {
   const n = a.attempts ?? 6, send = a.sender ?? sendPlan, sleep = a.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let last: unknown, flow = "transaction";
   for (let i = 0; i < n; i++) {
+    a.check?.();
     const plan = await a.plan();
     flow = plan.label;
     try {

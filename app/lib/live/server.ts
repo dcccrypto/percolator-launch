@@ -5,8 +5,8 @@
 import { createServer, type Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import type { AddressInfo } from "node:net";
-import { PriceHub } from "./hub";
-import { FLUSH_MS, HB_MS, MAJOR_KEYS, MAX_KEYS_PER_CLIENT, parseClientMsg, parseFeedSub, STALE_MS, isMintKey, type FeedSub, type ServerMsg } from "./protocol";
+import { PriceHub, type HubClient } from "./hub";
+import { FLUSH_MS, HB_MS, MAJOR_KEYS, MAX_KEYS_PER_CLIENT, parseClientMsg, parseFeedSub, parseMintKey, STALE_MS, isMintKey, type FeedSub, type ServerMsg } from "./protocol";
 import { IndexerRelay } from "./relay";
 import { ConnectionLimiter, RateLimiter, clientKey, createUpgradeGate } from "../chart/ws-guards";
 import { PoolSource, POOL_SRC } from "./sources/pool";
@@ -77,6 +77,22 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
     reset: () => fan({ t: "rs" }),
   }, { log, fetch: cfg.relayFetch, identify: cfg.indexerDex }) : null;
   relay?.start();
+  /** who sits behind each client, for the share of the pool places (below) */
+  const whoOf = new Map<HubClient, string>();
+  const mintsOf = (keys: Iterable<string>): string[] => [...keys].flatMap((k) => parseMintKey(k)?.mint ?? []);
+  /**
+   * Every place is taken: the address that holds the most tokens gives one up, one that nobody else watches, if it stays ahead of the newcomer (whose own number is what the message
+   * that is being read asks for and already has). So nobody can keep the places by holding them, and two visitors with the same number do not take turns pushing each other out.
+   */
+  const makeRoom = (pool: PoolSource, client: HubClient, who: string, asked: readonly string[]): void => {
+    const by = new Map<string, Set<string>>(), holders = new Map<string, Set<string>>();
+    for (const [c, w] of whoOf) for (const m of mintsOf(c === client ? asked : c.keys)) { by.set(w, (by.get(w) ?? new Set()).add(m)); holders.set(m, (holders.get(m) ?? new Set()).add(w)); }
+    const mine = by.get(who)?.size ?? 0;
+    for (const [w, mints] of [...by].sort((a, b) => b[1].size - a[1].size)) {
+      if (w === who || mints.size < mine + 2) continue;
+      for (const m of mints) if (holders.get(m)!.size === 1 && pool.release(m)) return;
+    }
+  };
   const wss = new WebSocketServer({
     server: http, maxPayload: 4_096, perMessageDeflate: false,
     verifyClient: createUpgradeGate({ upgrades: new RateLimiter(60, 60_000), connections: new ConnectionLimiter() }),
@@ -98,6 +114,7 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
       }
     };
     const send = (frame: string): boolean => { if (ws.readyState !== WebSocket.OPEN) return false; if (ws.bufferedAmount > 64 * 1024) { ws.terminate(); return false; } ws.send(frame); return true; };
+    whoOf.set(client, who);
     ws.on("message", (raw) => {
       if (!msgs.allow(who, Date.now())) { ws.terminate(); return; } // a page changes its set a few times at load; a flood is cut, and a real client reconnects with its full set
       const text = raw.toString();
@@ -115,11 +132,14 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
       }
       const m = parseClientMsg(text);
       if (!m) return;
-      if (pool) for (const k of m.k.slice(0, MAX_KEYS_PER_CLIENT)) if (isMintKey(k)) { if (pool.knows(k) || newMints.allow(who, Date.now())) pool.ensure(k); } // before the subscription: it makes the key one the hub knows
+      const keys = m.k.slice(0, MAX_KEYS_PER_CLIENT);
+      // before the subscription: it makes the key one the hub knows
+      if (pool) keys.forEach((k) => { if (!isMintKey(k) || (!pool.knows(k) && !newMints.allow(who, Date.now()))) return; if (!pool.knows(k) && pool.full()) makeRoom(pool, client, who, keys.filter((x) => pool.knows(x))); pool.ensure(k); });
       hub.setSubscription(client, m.k);
     });
-    ws.on("close", () => { hub.removeClient(client); feedSubs.delete(client); });
-    ws.on("error", () => { hub.removeClient(client); feedSubs.delete(client); });
+    const gone = () => { hub.removeClient(client); feedSubs.delete(client); whoOf.delete(client); };
+    ws.on("close", gone);
+    ws.on("error", gone);
   });
   const flush = setInterval(() => hub.flush(), cfg.flushMs ?? FLUSH_MS);
   const hb = setInterval(() => hub.heartbeat(), HB_MS);

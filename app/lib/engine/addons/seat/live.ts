@@ -48,14 +48,15 @@ export function tellPool(k: string, i: LimitsInput | null): void {
   const had = pools.get(k);
   if (!i || (had && had.nowSlot >= i.nowSlot)) return;
   pools.set(k, i);
-  if (!had || had.lpSigned !== i.lpSigned || had.lpEquity !== i.lpEquity || had.market.oiLong !== i.market.oiLong || had.market.oiShort !== i.market.oiShort) tellAll();
+  if (!had || had.lpSigned !== i.lpSigned || had.lpEquity !== i.lpEquity || had.market.oiLong !== i.market.oiLong || had.market.oiShort !== i.market.oiShort || had.market.markPrice !== i.market.markPrice) tellAll();
 }
 /** the newer pool state of the two, with the wallet's newest position in it */
-function poolNow(it: MarketItem, k: string, held: bigint | null): Pick<MarketItem, "limitsInput" | "limits"> | null {
+function poolNow(it: MarketItem, k: string, held: bigint | null): (Pick<MarketItem, "limitsInput" | "limits"> & Partial<Pick<MarketItem, "markPrice" | "coreState">>) | null {
   const read = pools.get(k), from = read && (!it.limitsInput || read.nowSlot > it.limitsInput.nowSlot) ? read : it.limitsInput;
   if (!from) return null;
   const limitsInput = withCap(withTaker(from, held ?? from.taker?.signed ?? 0n), it.tokenPrice);
-  return limitsInput === it.limitsInput ? null : { limitsInput, limits: limitsView(limitsInput) };
+  // the price on chain is part of that newer state: one figure for the whole page
+  return limitsInput === it.limitsInput ? null : { limitsInput, limits: limitsView(limitsInput), ...(from === read ? { markPrice: from.market.markPrice, ...(it.coreState ? { coreState: { ...it.coreState, ...from.market } } : {}) } : {}) };
 }
 
 /** any part of the page may have made it: the entry prices changed */

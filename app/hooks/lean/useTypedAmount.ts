@@ -66,7 +66,7 @@ export function useTypedAmount(box: string, of = "", emptyActs = false): TypedAm
   useEffect(() => { if (!of) return; let gone = false; for (const [k, t] of slots) if (t.box === box && t.of !== of && !t.press && !t.wait) { slots.delete(k); gone = true; } if (gone) tell(); }, [box, of]);
   const now = useCallback((): Typed => slots.get(id) ?? { ...NOTHING, box, of }, [id, box, of]);
   const type = useCallback((text: string | null) => put({ ...now(), text, n: ++edits, other: undefined, resting: undefined, touched: true }), [now]);
-  const convert = useCallback((text: string, usd: boolean) => { const t = now(); put({ ...t, text: t.other?.usd === usd ? t.other.text : text, usd, other: t.text === null ? undefined : { text: t.text, usd: t.usd }, resting: undefined, touched: true }); }, [now]);
+  const convert = useCallback((text: string, usd: boolean) => { const t = now(); put({ ...t, text: t.other?.usd === usd ? t.other.text : text, usd, other: t.text === null ? undefined : { text: t.text, usd: t.usd }, resting: undefined, touched: t.touched || text.trim() !== "" || undefined }); }, [now]);
   const sending = useCallback((shown?: string): Settle => {
     const t = now(), press = ++presses;
     if (t.press) return () => {}; // this box already has a press out: the new one is not going to be sent, and must not open the lock of the first

@@ -159,6 +159,7 @@ describe("the faucet is impossible to enable with a mainnet cluster or manifest"
 
   it("devnet build: enabled with the key (as before)", async () => {
     setCluster("devnet");
+    vi.stubEnv("LEAN_FAUCET_MINT", mint.toBase58()); // the faucet gives this token only, whatever a request names
     expect(clusterAllowsFaucet()).toBe(true);
     expect(await faucetEnabled(devnetRpc(), key)).toBe(true);
     expect((await claim(devnetRpc(), key, wallet, mint.toBase58(), send, 1000)).ok).toBe(true);
