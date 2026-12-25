@@ -44,6 +44,7 @@ export interface RestingView {
   preview: (w: Wish) => ReturnType<typeof previewOf>;
   /** the mark the rules count from, and the smallest order */
   mark: bigint; minUsd: bigint | null;
+  /** the market (its address): the typed prices are kept for it */ of: string;
 }
 
 export function useResting(ctx: AddonsContext | null, it: (Pick<MarketItem, "riskCfg" | "bySeat" | "markPrice"> & { asset?: string | null }) | null, d: SeatDesk): RestingView {
@@ -153,5 +154,5 @@ export function useResting(ctx: AddonsContext | null, it: (Pick<MarketItem, "ris
     for (const o of orders) if (isLive(o) && (o.kind === "stop" || o.kind === "take") && key) void cancel(o.id);
   }, [hasPos]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { orders, count, away, needsSign, cannotSet, busy, notes, lines, place, placeAttached, cancel, cancelOnChain, cancelAllWallet, signToSee, preview, mark: it?.markPrice ?? 0n, minUsd };
+  return { orders, count, away, needsSign, cannotSet, busy, notes, lines, place, placeAttached, cancel, cancelOnChain, cancelAllWallet, signToSee, preview, mark: it?.markPrice ?? 0n, minUsd, of: at58 ?? "" };
 }

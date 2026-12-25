@@ -1,7 +1,8 @@
 "use client";
 
 /** Stop loss and take profit for an open position: two prices, how much to close, how much worse a price is accepted. Nothing is sent until "Set"; each field says at once why it would be refused. */
-import { useId, useState, type FC } from "react";
+import { useEffect, useId, useState, type FC } from "react";
+import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { inputCls, mono, price, qty } from "@/components/lean/app/ui";
@@ -21,9 +22,12 @@ const bpsOf = (t: string, fallback: bigint): bigint | null => { if (!t.trim()) r
 
 export const TpSlDialog: FC<{ rest: RestingView; position: TpSlPosition; asset: string; onClose: () => void; /** prices typed in already (the preview page) */ initial?: { stop?: string; take?: string } }> = ({ rest, position, asset, onClose, initial }) => {
   const id = useId(), long = position.holding === "long", verb = long ? "Sell" : "Buy";
-  const [stop, setStop] = useState(initial?.stop ?? ""), [take, setTake] = useState(initial?.take ?? ""), [share, setShare] = useState<(typeof SHARES)[number]>(100);
+  const stopBox = useTypedAmount("tpsl-stop", rest.of), takeBox = useTypedAmount("tpsl-take", rest.of), stop = stopBox.text ?? "", take = takeBox.text ?? "", [share, setShare] = useState<(typeof SHARES)[number]>(100);
   const [stopRoom, setStopRoom] = useState("5"), [takeRoom, setTakeRoom] = useState("1"), [any, setAny] = useState(false);
   const [busy, setBusy] = useState(false), [said, setSaid] = useState<Said[] | null>(null);
+  // prices typed in already (the preview page)
+  useEffect(() => { if (initial?.stop) stopBox.type(initial.stop); if (initial?.take) takeBox.type(initial.take); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (stopBox.text || takeBox.text) setSaid(null); }, [stopBox.text, takeBox.text]);
   const q: bigint | "all" = share === 100 ? "all" : (position.size * BigInt(share)) / 100n;
 
   type Field = { t: bigint | null; error?: string; w?: Wish; worst?: bigint };
@@ -39,14 +43,14 @@ export const TpSlDialog: FC<{ rest: RestingView; position: TpSlPosition; asset: 
   const ready = [s, k].filter((x) => x && !x.error).length > 0 && ![s, k].some((x) => x?.error) && !rest.cannotSet;
 
   const set = async () => {
-    setBusy(true); const out: Said[] = [];
+    setBusy(true); const out: Said[] = [], dS = stopBox.sending(), dT = takeBox.sending();
     try { for (const [name, f] of [["Stop loss", s], ["Take profit", k]] as const) if (f && f.w) { const r = await rest.place(f.w); out.push({ ...r, text: `${name}: ${r.text}` }); } }
-    finally { setBusy(false); setSaid(out); }
+    finally { setBusy(false); setSaid(out); const good = out.length > 0 && out.every((x) => x.tone !== "bad"); dS(good ? "landed" : "failed"); dT(good ? "landed" : "failed"); }
   };
-  const row = (kind: "stop" | "take", text: string, setText: (v: string) => void, f: ReturnType<typeof field>, room: string, setRoom: (v: string) => void) => (
+  const row = (kind: "stop" | "take", box: typeof stopBox, f: ReturnType<typeof field>, room: string, setRoom: (v: string) => void) => (
     <div data-testid={`tpsl-${kind}`} className="space-y-1.5">
       <label htmlFor={`${id}-${kind}`} className="text-[10px] uppercase tracking-[0.15em] text-[var(--text)]">{kind === "stop" ? "Stop loss price" : "Take profit price"}</label>
-      <input id={`${id}-${kind}`} data-testid={`tpsl-${kind}-input`} className={`${inputCls} text-right text-[14px] max-sm:min-h-11`} style={mono} inputMode="decimal" autoComplete="off" placeholder={kind === "stop" ? (long ? "below the price now" : "above the price now") : (long ? "above the price now" : "below the price now")} value={text} onChange={(e) => { setText(e.target.value); setSaid(null); }} />
+      <input id={`${id}-${kind}`} data-testid={`tpsl-${kind}-input`} className={`${inputCls} text-right text-[14px] max-sm:min-h-11`} style={mono} inputMode="decimal" autoComplete="off" placeholder={kind === "stop" ? (long ? "below the price now" : "above the price now") : (long ? "above the price now" : "below the price now")} value={box.text ?? ""} readOnly={box.locked} onChange={(e) => box.type(e.target.value)} />
       {f && f.t && <p data-testid={`tpsl-${kind}-away`} className="text-[11px] tabular-nums text-[var(--text-secondary)]">{[away(f.t, position.entry, "your entry"), away(f.t, rest.mark, "the price now")].filter(Boolean).join(" · ")}</p>}
       {f?.error && <p data-testid={`tpsl-${kind}-error`} role="alert" className="text-[12px] text-[var(--short)]">{f.error}</p>}
       <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
@@ -64,10 +68,10 @@ export const TpSlDialog: FC<{ rest: RestingView; position: TpSlPosition; asset: 
           <h2 id={`${id}-title`} className="text-[15px] font-semibold text-[var(--text)]">Stop loss and take profit</h2>
           <p className="mt-1 text-[12px] text-[var(--text-secondary)]">Your {position.holding} of {qty(position.size)} {asset}{position.entry ? `, entry ${price(position.entry)}` : ""}. Price now {price(rest.mark)}.</p>
         </div>
-        {row("stop", stop, setStop, s, stopRoom, setStopRoom)}
+        {row("stop", stopBox, s, stopRoom, setStopRoom)}
         <label className="flex items-center gap-2 text-[12px] text-[var(--text)] max-sm:min-h-11"><input data-testid="tpsl-any" type="checkbox" checked={any} onChange={(e) => setAny(e.target.checked)} className="h-4 w-4" />{verb} at any price (the stop, not the take profit)</label>
         <StopNote />
-        {row("take", take, setTake, k, takeRoom, setTakeRoom)}
+        {row("take", takeBox, k, takeRoom, setTakeRoom)}
         <div role="group" aria-label="How much to close" className="flex gap-1" data-testid="tpsl-share">
           {SHARES.map((p) => <button key={p} type="button" data-testid={`tpsl-share-${p}`} aria-pressed={share === p} onClick={() => setShare(p)} className={`flex-1 border py-2 text-[12px] font-medium pointer-coarse:min-h-11 max-sm:min-h-11 ${share === p ? "border-[var(--accent)] text-[var(--text)]" : "border-[var(--border)] text-[var(--text-secondary)]"}`}>{p === 100 ? "All" : `${p} %`}</button>)}
         </div>

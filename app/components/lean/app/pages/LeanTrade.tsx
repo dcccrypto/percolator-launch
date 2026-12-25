@@ -233,8 +233,8 @@ const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<type
   };
   const body: Record<Tab, ReactNode> = {
     // without the price servers a close is asked with the wallet: the ticket explains that, so the row does not offer it
-    positions: <PositionsTable quiet {...(it.bySeat && !d.lane.away && !d.view?.seat.asked ? { closer: { key, off: d.busy !== null, busy: d.busy === "close", run: () => void d.close(it.markPrice), ...(rest && d.view?.account.positions[0] ? { extra: <TpSlButton rest={rest} asset={it.asset ?? "units"} position={{ holding: d.view.account.positions[0].side, size: d.view.account.positions[0].size, entry }} /> } : {}) } } : {})} />,
-    orders: rest ? <OpenOrdersPanel rest={rest} asset={it.asset ?? "units"} connected={!!wallet} /> : null,
+    positions: <PositionsTable quiet {...(it.bySeat && !d.lane.away && !d.view?.seat.asked ? { closer: { key, off: d.busy !== null, busy: d.busy === "close", run: () => void d.close(it.markPrice), ...(rest && d.view?.account.positions[0] ? { extra: <TpSlButton rest={rest} asset={it.asset ?? ""} position={{ holding: d.view.account.positions[0].side, size: d.view.account.positions[0].size, entry }} /> } : {}) } } : {})} />,
+    orders: rest ? <OpenOrdersPanel rest={rest} asset={it.asset ?? ""} connected={!!wallet} /> : null,
     trades: <HistoryTable market={key} title="Recent trades" testid="lean-market-trades" limit={12} />,
     mine: wallet ? <HistoryTable trader={wallet} title="Your trades" testid="lean-history" limit={25} names={names} /> : null,
     liquidations: <LiquidationsTable market={key} names={names} />,

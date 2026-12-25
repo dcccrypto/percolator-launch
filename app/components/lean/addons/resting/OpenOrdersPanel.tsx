@@ -19,7 +19,7 @@ export const OrderRow: FC<{ o: Shown; rest: RestingView; asset: string; mine: bo
   return (
     <tr role="row" data-testid="rest-row" data-id={o.id} data-kind={o.kind} data-tone={o.tone} data-held={o.held} className="border-t border-[var(--border)] align-top max-sm:grid max-sm:grid-cols-2 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-4 max-sm:py-3">
       <td role="cell" data-label="Order" className={`${tdCls} ${mobCell}`}><span data-testid="rest-kind" className="font-medium text-[var(--text)]">{name}</span><div className="text-[11px]" style={{ color: o.buys ? "var(--long)" : "var(--short)" }}>{o.buys ? "Buy" : "Sell"}</div></td>
-      <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{o.qty === "all" ? "All" : `${qty(o.qty)} ${asset}`}</td>
+      <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{o.qty === "all" ? "All" : `${qty(o.qty)} ${asset}`.trim()}</td>
       <td role="cell" data-label={isLimit ? "Limit" : "Trigger"} className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="rest-where">{where}</td>
       <td role="cell" data-label={o.buys ? "Pays at most" : "Gets at least"} className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="rest-worst">{isLimit ? "–" : price(o.worst)}</td>
       <td role="cell" data-label="State" className={`${tdCls} ${mobCell} max-sm:col-span-2`}>

@@ -29,7 +29,7 @@ export function fixtureView(state: string, say: (s: string) => void = () => {}, 
   const ok = async (text: string): Promise<Said> => { say(text); return { tone: "good", text }; };
   return {
     orders: f.orders, count: f.orders.filter((o) => o.tone === "live" || o.tone === "busy").length, away: !!f.away, needsSign: !!f.needsSign, cannotSet: f.away ? "The price servers are away. Stops and limits cannot be set now." : null,
-    busy: null, notes: f.notes ?? {}, lines: linesOf(f.orders), mark, minUsd: 5n * E6,
+    busy: null, notes: f.notes ?? {}, lines: linesOf(f.orders), mark, minUsd: 5n * E6, of: addr.toBase58(),
     place: () => ok("Set. Held by 3 of 3 servers."), placeAttached: async () => [], cancel: () => ok("Cancelled on all 3 servers. Final."), cancelOnChain: () => ok("Cancelled on the chain. Final."),
     cancelAllWallet: () => ok("Cancelled on the chain. Final."), signToSee: () => ok("Here are your orders."),
     preview: (w) => preview(desk, w, 5n * E6),
