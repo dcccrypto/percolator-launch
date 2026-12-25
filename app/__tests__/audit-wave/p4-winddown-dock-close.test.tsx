@@ -23,7 +23,8 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
 vi.mock("@/components/lean/app/trade/LeanChart", () => ({ LeanChart: () => <div data-testid="mock-chart" /> }));
 vi.mock("@/components/lean/app/trade/MarketBar", () => ({ MarketBar: () => <div data-testid="mock-bar" /> }));
-vi.mock("@/hooks/lean/addons/useLivePrice", () => ({
+vi.mock("@/hooks/lean/addons/useLivePrice", async (o) => ({
+  ...(await o<object>()),
   useLivePrices: () => () => ({ px: 100_000_000n, state: "live" as const }),
   useLivePrice: () => ({ px: 100_000_000n, state: "live" as const }),
   sinceRead: () => 0n,

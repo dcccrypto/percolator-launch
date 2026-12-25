@@ -38,7 +38,8 @@ vi.mock("@/hooks/lean/useIndexStats", async (orig) => ({ ...(await orig<object>(
   useIndexStats: () => ({ forMarket: () => null, volumeOf: () => null }),
 }));
 vi.mock("@/hooks/lean/useEntryPrices", () => ({ useEntryPrices: () => () => null }));
-vi.mock("@/hooks/lean/addons/useLivePrice", () => ({
+vi.mock("@/hooks/lean/addons/useLivePrice", async (o) => ({
+  ...(await o<object>()),
   useLivePrices: () => (it: { markPrice: bigint }) => ({ px: it.markPrice, state: "none" }),
   useLivePrice: (it: { markPrice: bigint }) => ({ px: it.markPrice, state: "none" }),
   sinceRead: () => 0n,

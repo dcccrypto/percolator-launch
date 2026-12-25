@@ -22,11 +22,11 @@ export function useHashTab<T extends string>(keys: readonly T[], fallback: T): [
 
 export const AccountStats: FC<{ testid?: string; /** with the money in the markets where the wallet has an account of its own; without: the one trading account only */ all?: boolean }> = ({ testid = "lean-summary", all }) => {
   const { rows, account, markets } = usePositions();
-  const seats = all ? (markets.items ?? []).flatMap((x) => (x.seat ? [{ account: x.seat.account, at: x.address.toBase58() }] : [])) : [], unread = !!all && !!markets.items?.some((x) => x.walletUnknown);
+  const seats = all ? (markets.items ?? []).flatMap((x) => (x.seat ? [x.seat] : [])) : [], unread = !!all && !!markets.items?.some((x) => x.walletUnknown);
   const own = account.account, sum = (f: (a: { equity: bigint; capital: bigint }) => bigint) => [...(own ? [own] : []), ...seats.map((x) => x.account)].reduce((s, a) => s + f(a), 0n);
   // a total with a part missing is not a total
   // at the same price as the rows below: what the live price has moved since the chain's own
-  const liveAt = (at: string) => rows?.find((r) => r.key === at)?.live, inSeats = seats.reduce((s, x) => s + seatWorth(x.account, liveAt(x.at)), 0n);
+  const inSeats = seats.reduce((s, x) => s + seatWorth(x.account, rows?.find((r) => r.item?.seat === x)?.live), 0n);
   const acct = own === undefined || (all && !markets.items) ? undefined : unread ? null : own || seats.length ? { equity: (own?.equity ?? 0n) + inSeats, capital: sum((a) => a.capital) } : null;
   // the same figure as in the rows: since entry when every entry is known, else what the chain has not settled yet, under its own name
   const known = !!rows && rows.every((r) => r.since), of = (r: NonNullable<typeof rows>[number]) => (known ? r.since!.pnl : r.pnl);
