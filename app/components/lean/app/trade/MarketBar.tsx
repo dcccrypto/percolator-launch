@@ -8,10 +8,11 @@ import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { formatMarkPrice } from "@/lib/format";
-import { markUsd, useIndexStats } from "@/hooks/lean/useIndexStats";
+import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { useTokenDay } from "@/hooks/lean/useTokenDay";
 import { OfficialMark, StatusBadge, fundingText, maxLevText, openInterestNotional, openInterestSides, volumeText } from "../shared";
 import { Change } from "./Change";
+import { LiveHeadline } from "./LiveMark";
 import { mono, price, shortKey, usd } from "../ui";
 
 const Fact: FC<{ label: string; hint?: string; testid?: string; color?: string; /** among the first on a phone, where the strip scrolls sideways */ first?: boolean; /** left out between phone and wide screens, where it would start a second row */ wide?: boolean; children: ReactNode }> = ({ label, hint, testid, color, first, wide, children }) => (
@@ -84,7 +85,7 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
     <div data-testid="lean-market-header" className="sticky top-0 z-30 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2 lg:px-6 xl:flex-row xl:items-center xl:gap-5 xl:py-3">
       <div className="flex min-w-0 items-center gap-3 md:gap-5 xl:shrink-0">
         <MarketSelect it={it} list={list} nameOf={nameOf} />
-        <span data-testid="lean-mark" title="Mark price: what positions are valued at" className="text-base font-bold tabular-nums text-[var(--text)] md:text-2xl" style={mono}>{formatMarkPrice(markUsd(it))}</span>
+        <LiveHeadline it={it} />
         <span title={index}><Change pill pct={s?.change24h} /></span>
         {marketGroup(it) !== "live" || it.halted || openBlockLine(it) ? <span className="ml-auto shrink-0 xl:hidden"><StatusBadge it={it} /></span> : null}
       </div>

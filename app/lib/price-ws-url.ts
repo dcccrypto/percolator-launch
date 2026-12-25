@@ -58,6 +58,12 @@ export function normalizePriceWsUrl(
   return null;
 }
 
+/**
+ * The live price stream (lib/live/client.ts), a socket of its own. LIVE_PRICE_WS_URL is fixed at build time (next.config.ts), for the page and for the CSP (middleware.ts) alike.
+ * "" = no stream: the pages show the chain's mark, as before.
+ */
+export const getLiveWsUrl = (): string => normalizePriceWsUrl(process.env.LIVE_PRICE_WS_URL) ?? "";
+
 /** Server, per request. `env` is passed in so tests (and the middleware) say exactly what they read. */
 export function resolveServerPriceWsUrl(env: Record<string, string | undefined>): string {
   const opts = { allowLocalWs: env.NODE_ENV !== "production" };

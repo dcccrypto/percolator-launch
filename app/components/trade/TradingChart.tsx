@@ -160,6 +160,8 @@ export interface LeanChartSource {
   /** the market's mark in USD: a history that does not agree with it is not drawn */
   markUsd: number;
   liqUsd: number | null;
+  /** the live price, for a line of its own: calls back on every change, with null when there is none; returns the way to stop */
+  live?: (on: (usd: number | null) => void) => () => void;
 }
 
 const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: LeanChartSource }> = ({
@@ -1206,6 +1208,17 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
     // The liq line was just (re)synced — refresh the off-screen chip to match.
     recomputeLiqEdge();
   }, [seriesEpoch, liqLinePrice, entryLinePrice, recomputeLiqEdge]);
+
+  // Lean: the "Live" line. Drawn only while the stream is live and taken off the moment it is not, so no old price stands as a current one; the candles and the Mark line never see it
+  const leanLive = lean?.live;
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!leanLive || !series) return;
+    const line: { current: ReturnType<ISeriesApi<"Candlestick">["createPriceLine"]> | null } = { current: null };
+    const draw = (usd: number | null) => syncOverlayPriceLine(seriesRef.current === series ? series : null, line, usd, () => ({ color: chartThemeRef.current.upColor, lineWidth: 1 as const, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: "Live" }));
+    const off = leanLive(draw);
+    return () => { off(); draw(null); };
+  }, [seriesEpoch, leanLive]);
 
   // Phase 2: Live tick -> chart. Subscribes directly to the price store
   // (bypassing React state/useLivePrice() entirely, per the reference doc's

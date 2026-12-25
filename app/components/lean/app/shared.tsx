@@ -33,6 +33,7 @@ import { isOffered } from "@/lib/engine/offer";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { Change } from "./trade/Change";
+import { LivePnl, LivePx } from "./trade/LiveMark";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { BoxNote } from "@/components/lean/BoxNote";
@@ -112,7 +113,7 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
         <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.mint ? ` · mint ${shortMint(it.mint)}` : ""}{it.flags?.length ? ` · ${flagWords(it.flags).join(", ")}` : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
         <MarketWarnings it={it} />
       </div>
-      <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}>{it.mint ? formatMarkPrice(Number(it.markPrice) / 1e6) : price(it.markPrice)}</div>
+      <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}><LivePx it={it}>{it.mint ? formatMarkPrice(Number(it.markPrice) / 1e6) : price(it.markPrice)}</LivePx></div>
       {!compact && <div className="hidden text-right md:block"><Change pct={forMarket(it)?.change24h} /></div>}
       {!compact && <div data-testid="lean-row-volume" className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{volumeText(volumeOf(it))}</div>}
       {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono} title="Funding per 8 hours; positive = longs pay shorts">{fundingText(it)}</div>}
@@ -293,8 +294,8 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
                   </td>
                   <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : qty(r.size)}<div className="text-[11px] text-[var(--text-dim)]">{usd(r.notional)}</div></td>
                   <td role="cell" data-label="Entry" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-entry" title={ENTRY_HINT}>{entryDisplay.text}{entryDisplay.known && <div className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">from trades</div>}</td>
-                  <td role="cell" data-label="Mark" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-mark">{r.item ? price(r.item.markPrice) : "–"}</td>
-                  <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell}`} title={r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
+                  <td role="cell" data-label="Mark" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-mark">{r.item ? <LivePx it={r.item} named>{price(r.item.markPrice)}</LivePx> : "–"}</td>
+                  <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell}`} title={r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} />{r.item && <LivePnl it={r.item} side={r.side} size={r.size} entry={r.entry} />}</td>
                   <td role="cell" data-label={LIQ_PRICE_HEADER} className={`${tdCls} text-right ${mobCell}`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
                     {cell ? (<><div style={mono}>{cell.main}</div>{cell.sub && <div className="text-[11px] text-[var(--text-dim)]">{cell.sub}</div>}</>) : "–"}
                   </td>

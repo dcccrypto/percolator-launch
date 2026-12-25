@@ -1,11 +1,12 @@
 "use client";
 
 /** The app's trading chart on a Lean market: index candles of the same asset, or the token's own pool history, in the background, the market's own mark and liquidation price as lines. */
-import { useEffect, useMemo, type FC } from "react";
+import { useEffect, useMemo, useRef, type FC } from "react";
 import dynamic from "next/dynamic";
 import { applyOnChainPoll, setLotExp } from "@/lib/priceStore/priceStore";
 import { isIndexSymbol } from "@/lib/engine/index/candles";
 import { markUsd } from "@/hooks/lean/useIndexStats";
+import { liveKeyFor, watchLive } from "@/hooks/useLiveMark";
 import { useLeanAccount } from "../LeanAppProvider";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 
@@ -21,6 +22,9 @@ export const LeanChart: FC<{ it: MarketItem }> = ({ it }) => {
   const symbol = !it.mint && isIndexSymbol(it.asset) ? it.asset : null;
   // a launched token has traded before its market did: its own history is behind the mark from the first minute
   const token = useMemo(() => (it.mint && it.unitExp !== undefined ? { mint: it.mint, symbol: it.displaySymbol ?? "the token", units: 10 ** (-6 - it.unitExp) } : undefined), [it.mint, it.unitExp, it.displaySymbol]);
-  const lean = useMemo(() => ({ symbol, token, markUsd: markUsd({ markPrice: mark }), liqUsd: liqPrice === null ? null : Number(liqPrice) / 1e6 }), [symbol, token, mark, liqPrice]);
+  // the live price is a line of its own and never enters the price store: order code reads that store, and a stream that stops must leave nothing behind (the line goes, the mark stays)
+  const liveKey = liveKeyFor(it), markNow = useRef(mark); markNow.current = mark;
+  const live = useMemo(() => (liveKey ? { live: (on: (usd: number | null) => void) => watchLive(liveKey, () => markUsd({ markPrice: markNow.current }), on) } : {}), [liveKey]);
+  const lean = useMemo(() => ({ ...live, symbol, token, markUsd: markUsd({ markPrice: mark }), liqUsd: liqPrice === null ? null : Number(liqPrice) / 1e6 }), [live, symbol, token, mark, liqPrice]);
   return <TradingChart key={slab} slabAddress={slab} lean={lean} />;
 };

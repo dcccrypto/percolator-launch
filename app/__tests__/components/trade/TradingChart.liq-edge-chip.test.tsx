@@ -33,6 +33,7 @@ const harness = vi.hoisted(() => {
     setVisibleLogicalRange: vi.fn(),
     coordinateToLogical: vi.fn(() => null as number | null),
     height: vi.fn(() => 26),
+    width: vi.fn(() => 800),
   };
   const pane = { setPreserveEmptyPane: vi.fn() };
   // Real (jsdom) element — useChartZoomControls attaches native
@@ -242,5 +243,36 @@ describe('TradingChart off-screen liquidation chip (#3094)', () => {
     mount();
     await waitFor(() => expect(harness.series.priceToCoordinate).toHaveBeenCalled());
     expect(chip()).toBeNull();
+  });
+});
+
+describe('Lean: the line of the live price', () => {
+  it('is drawn while there is a live price, moves with it, goes when it stops, and never touches a candle or the Mark line', async () => {
+    vi.clearAllMocks();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ prices: [] }) })));
+    harness.byTf['15m'] = harness.mk(200, 100);
+    const lines: { title: string; price: number; on: boolean }[] = [];
+    const series = harness.series as unknown as Record<string, unknown>;
+    series.createPriceLine = vi.fn((o: { title: string; price: number }) => {
+      const l = { title: o.title, price: o.price, on: true, applyOptions(p: { price?: number }) { if (p.price !== undefined) l.price = p.price; } };
+      lines.push(l);
+      return l;
+    });
+    series.removePriceLine = vi.fn((l: { on: boolean }) => { l.on = false; });
+    let tell: (usd: number | null) => void = () => {};
+    const stop = vi.fn();
+    const lean = { symbol: null, markUsd: 100, liqUsd: null, live: (on: typeof tell) => { tell = on; on(null); return stop; } };
+    const shown = (title: string) => lines.filter((l) => l.on && l.title === title).map((l) => l.price);
+    const r = render(<TradingChart slabAddress="TestSlab1111111111111111111111111111111111" lean={lean} />);
+    await waitFor(() => expect(shown('Mark')).toHaveLength(1));
+    const mark = shown('Mark'), bars = harness.series.update.mock.calls.length;
+    expect(shown('Live')).toEqual([]);
+    tell(101); expect(shown('Live')).toEqual([101]);
+    tell(102); expect(shown('Live')).toEqual([102]);
+    tell(null); expect(shown('Live')).toEqual([]);
+    tell(103); expect(shown('Live')).toEqual([103]);
+    expect(shown('Mark')).toEqual(mark);
+    expect(harness.series.update.mock.calls.length).toBe(bars);
+    r.unmount(); expect(stop).toHaveBeenCalled();
   });
 });

@@ -86,6 +86,8 @@ const nextConfig = {
     // Sentry release = full commit SHA (Vercel, else local git). Public, no secret.
     NEXT_PUBLIC_SENTRY_RELEASE: sentryRelease(),
     NEXT_PUBLIC_BUILD_DEPLOYMENT: process.env.VERCEL_DEPLOYMENT_ID ?? "",
+    // the live display price (lib/price-ws-url.ts getLiveWsUrl): public address of the stream; "" = off
+    LIVE_PRICE_WS_URL: process.env.LIVE_PRICE_WS_URL ?? "",
   },
   // Browser source maps only when this build will upload them to Sentry (scripts/sentry-sourcemaps.mjs
   // uploads then deletes them from .next/static, so they are never served).
