@@ -43,14 +43,14 @@ const CLOSES: ReadonlySet<Step> = new Set<Step>(["close", "again", "all", "end"]
 type Of = { ctx: AddonsContext | null; wallet: PublicKey | null; /** null = the markets are not read yet */ items: readonly MarketItem[] | null };
 const shownOf = (items: Of["items"]) => new Set((items ?? []).flatMap((x) => (x.riskCfg ? [x.riskCfg.toBase58()] : [])));
 /** one way to ask for a wallet's money: `what` is only read once the page's own markets are there, because what they show is left out */
-const useMoney = <T,>(what: string, { ctx, wallet, items }: Of, read: (ctx: AddonsContext, wallet: PublicKey, shown: Set<string>) => Promise<T>) => {
+const useMoney = <T,>(what: string, { ctx, wallet, items }: Of, read: (ctx: AddonsContext, wallet: PublicKey, shown: Set<string>) => Promise<T>, /** this answer stays true: it is not asked for again */ settled: (x: T) => boolean = () => false) => {
   const shown = shownOf(items);
-  return useSWR(ctx?.dep.risk && wallet && items ? [what, wallet.toBase58(), [...shown].sort().join()] : null, () => read(ctx!, wallet!, shown), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
+  return useSWR(ctx?.dep.risk && wallet && items ? [what, wallet.toBase58(), [...shown].sort().join()] : null, () => read(ctx!, wallet!, shown), { refreshInterval: (x) => (x !== undefined && settled(x) ? 0 : LEAN_SLOW_POLL_MS), revalidateOnFocus: false });
 };
 
 /** NEXT_PUBLIC_LEAN_MOVED=1, set for a while after the markets moved to another dex: who still has money in the earlier ones, in a seat, a pool or a loss buffer, is told where it is */
 export const EarlierMoney: FC<Of> = (p) => {
-  const on = process.env.NEXT_PUBLIC_LEAN_MOVED === "1", r = useMoney("earlier-money", on ? p : { ctx: null, wallet: null, items: null }, readElsewhere);
+  const on = process.env.NEXT_PUBLIC_LEAN_MOVED === "1", r = useMoney("earlier-money", on ? p : { ctx: null, wallet: null, items: null }, readElsewhere, (x) => !x.sum && !x.unread); // nothing comes into markets that everybody has left
   // less than a cent reads "$0.00": it stays in the lists, but nobody is sent there for it
   const all = r.data?.sum ?? 0n, sum = all < 10_000n ? 0n : all, unread = !!r.data?.unread || (!!r.error && !r.data);
   if (!sum && !unread) return null;

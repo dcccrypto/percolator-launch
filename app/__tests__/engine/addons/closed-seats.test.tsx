@@ -96,3 +96,13 @@ it("the list of seats may be an old copy: what a press did is shown from the sea
   s.asked = true; s.askSlot = 7n; h.priced = 7n; show([]);
   await waitFor(() => expect(screen.getByTestId("closed-seat-closing")).toBeTruthy()); expect(screen.queryByTestId("closed-seat-close")).toBeNull(); expect(screen.getAllByTestId("closed-seat")).toHaveLength(1);
 });
+it("a wallet with nothing in the earlier markets is asked about once, not every minute; one that could not be read is asked about again", async () => {
+  vi.stubEnv("NEXT_PUBLIC_LEAN_MOVED", "1"); vi.useFakeTimers(); const asked = vi.spyOn(conn, "getProgramAccounts");
+  try {
+    const note = () => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><EarlierMoney ctx={ctx} wallet={wallet} items={[]} /></SWRConfig>);
+    note(); await vi.advanceTimersByTimeAsync(1_000); const once = asked.mock.calls.length; expect(once).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(300_000); expect(asked.mock.calls.length).toBe(once); cleanup();
+    h.lists = true; note(); await vi.advanceTimersByTimeAsync(1_000); const failed = asked.mock.calls.length; h.lists = false;
+    await vi.advanceTimersByTimeAsync(61_000); expect(asked.mock.calls.length).toBeGreaterThan(failed); expect(screen.queryByTestId("earlier-money")).toBeNull(); // and the line goes once it is known
+  } finally { vi.useRealTimers(); vi.unstubAllEnvs(); asked.mockRestore(); }
+});
