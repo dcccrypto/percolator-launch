@@ -2,11 +2,13 @@
 
 /** Market limits (funding + leverage): reads for every market that has a relay or a risk cfg, plus the permissionless keeper-style actions. */
 import { LEAN_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
+import { useFeedOwnKick } from "@/hooks/lean/useFeed";
+import { usePolled } from "@/hooks/lean/usePolled";
+import { VISITOR_FILE_AGE_MS } from "@/lib/engine/snapshot";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { formatUnits } from "@/lib/engine/units";
 import { tokenLimitText, tokensPer } from "@/lib/engine/per-token";
 import { useCallback, useEffect, useRef, useState } from "react";
-import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -54,6 +56,12 @@ export interface MarketLimitsData {
   dismissLpResult: (id: number) => void;
   /** counts finished presses: a panel that reads its own balances adds it to its read key */
   pressCount: number;
+  /** the age of the list when it is over its limit, else null */
+  overdue?: (now: number) => number | null;
+  /** the list has had nothing to show for too long: for how long, else null */
+  waiting?: (now: number) => number | null;
+  /** `items` is at least as new as this: when its chain read started, less the age a visitor's file may have */
+  readAt?: () => number | null;
 }
 
 /**
@@ -85,9 +93,18 @@ const readAll = async (ctx: AddonsContext, owner: PublicKey | null): Promise<Mar
   return { items, incomplete: listIncomplete(items), unchecked: !!owner && feedUnchecked(items, owner.toBase58()), uncheckedKey: uncheckedKey(items), closedKey: closedMarketsOf(items).map((c) => `${c.market.toBase58()}:${c.holds ? 1 : 0}`).join(",") };
 };
 
-export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS, /** reads the wallet's account again after an action, so the panel beside the ticket is not 10 s behind it */ after?: () => Promise<void>): MarketLimitsData {
+/** a part of the read failed and was swallowed (the page shows what could be read): such a list is read again at the old interval, never kept for the long one */
+const partialRead = (r: MarketRead): boolean => r.incomplete || r.unchecked || r.uncheckedKey !== "" || r.items.some((x) => !!x.walletUnknown || !!x.positionUnknown || (!!x.riskCfg && !x.limitsInput));
+
+export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS, poll: { ticket: boolean; maySlow: boolean } = { ticket: true, maySlow: false }, /** reads the wallet's account again after an action, so the panel beside the ticket is not 10 s behind it */ after?: () => Promise<void>): MarketLimitsData {
   const wallet = useWalletCompat();
-  const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readAll(ctx!, owner), { ...LEAN_POLL_OPTS, refreshInterval: refreshMs });
+  const me = owner?.toBase58() ?? null;
+  // an order is sized and its limit is priced from this list: it keeps `refreshMs` unless the caller says that no order can be placed on this page and the wallet holds nothing (LeanAppProvider)
+  // A wallet's money on a user's market is in a seat, which its trading account says nothing about and the feed has no event for (the seat's program account trades, not the wallet): with a seat the list keeps its interval
+  const [seated, setSeated] = useState(!!owner);
+  const swr = usePolled<MarketRead>(["market-limits", me], ctx ? `market-limits:${me}` : null, () => readAll(ctx!, owner), LEAN_POLL_OPTS, { oldMs: refreshMs, ticket: poll.ticket, maySlow: poll.maySlow && !seated, partial: partialRead, dataAgeMs: owner ? 0 : VISITOR_FILE_AGE_MS });
+  const hasSeat = !!owner && (!swr.data || swr.data.items.some((x) => !!x.seat || !!x.position));
+  if (hasSeat !== seated) setSeated(hasSeat); // known one render later, like the account's own rule (useLeanData)
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [statusTx, setStatusTx] = useState<string | null>(null);
@@ -107,6 +124,8 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const seq = useRef(0);
   const [parts, setParts] = useState<Record<string, readonly bigint[]>>({});
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
+  // the wallet's own fill, close or liquidation: the position and the Close button on the list are read from the chain again
+  useFeedOwnKick(me, () => { invalidateReads(); swr.kick(); });
   const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>, settle?: Settle, done: string | ((r: unknown) => string) = `${name}: done`, /** made at the click */ p: Press = press(), /** the press was stopped because the position reads so */ onMoved?: (now: bigint) => void): Promise<void> => {
     if (inflight.current) { settle?.("failed"); return; }
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); settle?.("failed"); return; }
@@ -129,7 +148,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       reducing && shown !== undefined ? (now: bigint) => { moved.current.set(k, { cfg, was: shown, now }); } : undefined] as const;
   };
   return {
-    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, statusTx, actionError,
+    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, statusTx, actionError, overdue: swr.overdue, waiting: swr.waiting, readAt: swr.readAt,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg), undefined, (r) => ((r as { landed?: boolean }).landed ? "Funding updated" : "No update was due yet. It goes through when the price or the funding is due.")),
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
     // every order that opens anything shows its price limit first (tradeGate); one pressed without a limit was shown as a reduction, and must never open, whatever became of the position since

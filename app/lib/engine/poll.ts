@@ -38,6 +38,10 @@ export function invalidateReads(): void { epoch++; }
 /** the count of invalidations so far (snapshot.ts ends its cold-start replay when this moves) */
 export const readEpoch = (): number => epoch;
 
+let dedupeEpoch = 0;
+/** forget only the answers shared for 2 s, not the program-wide scans: for a reader of one account that must see the chain as it is now */
+export function invalidateDeduped(): void { dedupeEpoch++; }
+
 interface Entry<T> { at: number; epoch: number; p: Promise<T> }
 /**
  * Run `fn` once for `key` while a result younger than `ttlMs` exists (or is in flight); a rejected read is dropped at once.
@@ -74,9 +78,9 @@ export function dedupeConnection<T extends object>(conn: T, windowMs = 2_000): T
       if (typeof prop !== "string" || !DEDUPED.has(prop)) return v.bind(t);
       return (...args: unknown[]) => {
         if (prop === "getMultipleAccountsInfo" && Array.isArray(args[0]) && args[0].length === 0) return Promise.resolve([]); // nothing to read: not a request (measured ~10 a minute on an idle page)
-        const key = `${prop}:${argKey(args)}`, now = Date.now(), hit = memo.get(key);
-        if (hit && hit.epoch === epoch && now - hit.at < windowMs) return hit.p;
-        const e: Entry<unknown> = { at: now, epoch, p: undefined as unknown as Promise<unknown> };
+        const key = `${prop}:${argKey(args)}`, now = Date.now(), hit = memo.get(key), epochs = epoch + dedupeEpoch; // both only grow
+        if (hit && hit.epoch === epochs && now - hit.at < windowMs) return hit.p;
+        const e: Entry<unknown> = { at: now, epoch: epochs, p: undefined as unknown as Promise<unknown> };
         e.p = (v as (...a: unknown[]) => Promise<unknown>).apply(t, args).catch((err) => { if (memo.get(key) === e) memo.delete(key); throw err; });
         memo.set(key, e);
         if (memo.size > 200) for (const [k, x] of memo) if (now - x.at >= windowMs) memo.delete(k);

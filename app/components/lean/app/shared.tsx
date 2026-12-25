@@ -34,6 +34,7 @@ import { useLeanAccount, useLeanApp, useLeanAppFaucet, useLeanMarkets } from "./
 import { offeredInOrder, openInterestNotional } from "@/lib/engine/market-heads";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
+import { LivePx } from "./trade/LiveMark";
 import { Change } from "./trade/Change";
 import { MarketImg, MarketName, marketFacts } from "./TokenImg";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, shortKey, tdCls, thCls, usd } from "./ui";
@@ -109,7 +110,7 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
         <MarketWarnings it={it} />
         </div>
       </div>
-      <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}>{tokenPxText(it.markPrice, tokensPer(it))}</div>
+      <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}><LivePx it={it} /></div>
       {!compact && <div className="hidden text-right md:block"><Change pct={forMarket(it)?.change24h} /></div>}
       {!compact && <div data-testid="lean-row-volume" className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{volumeText(volumeOf(it))}</div>}
       {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono} title="Funding per 8 hours; positive = longs pay shorts">{fundingText(it)}</div>}

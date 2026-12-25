@@ -117,6 +117,8 @@ export interface EngineInfo {
   quoteDecimals: number;
   cluster: string | null;
   programs: Record<string, PublicKey>;
+  /** the exchange account all markets of this deployment belong to (Lean only) */
+  dex?: PublicKey;
 }
 
 export class EngineUnsupportedError extends Error {

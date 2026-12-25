@@ -24,7 +24,7 @@ import { orderServersConnectSrc } from "@/lib/order-servers-csp";
 import { isBetaGateBlockedPath, isBetaGateEnabled } from "@/lib/v22/beta-gate-flag";
 import { sentryConnectSrc } from "@/lib/obs/sentry-csp";
 import { priceWsConnectSrc } from "@/lib/price-ws-csp";
-import { resolveServerPriceWsUrl } from "@/lib/price-ws-url";
+import { resolveServerLiveWsUrl, resolveServerPriceWsUrl } from "@/lib/price-ws-url";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { Redis } from "@upstash/redis";
@@ -643,7 +643,9 @@ function addSecurityHeaders(response: NextResponse, nonce?: string, opts: { skip
   // The configured price-WS origin itself (exact host only; lib/price-ws-csp.ts), resolved per request the same way
   // /api/runtime-config resolves it for the browser (PRICE_WS_URL, else NEXT_PUBLIC_WS_URL; lib/price-ws-url.ts).
   // Built from the same predicate's output (lib/price-ws-csp.ts): served ⇔ allowed. Production: wss:// only.
-  const priceWs = priceWsConnectSrc(resolveServerPriceWsUrl(process.env), { allowLocalWs: process.env.NODE_ENV !== "production" });
+  const priceWs = priceWsConnectSrc(resolveServerPriceWsUrl(process.env), { allowLocalWs: process.env.NODE_ENV !== "production" })
+    // the live price stream (lib/live): exactly its configured origin, by the same predicate (lib/price-ws-url.ts resolveServerLiveWsUrl)
+    + priceWsConnectSrc(resolveServerLiveWsUrl(process.env), { allowLocalWs: process.env.NODE_ENV !== "production" });
   // the Lean history indexer (HistoryPanel): exactly its configured origin (lib/lean-indexer-csp.ts)
   const leanIdx = leanIndexerConnectSrc(process.env.NEXT_PUBLIC_LEAN_INDEXER_URL);
   // the three price servers of the launch pools: exactly the configured addresses (lib/order-servers-csp.ts)

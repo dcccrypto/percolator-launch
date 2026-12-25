@@ -6,7 +6,8 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 
 const me = Keypair.generate().publicKey, cfgA = Keypair.generate().publicKey;
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }));
-vi.mock("swr", () => ({ default: () => ({ data: [], error: undefined, mutate: async () => [] }) }));
+const cache = new Map();
+vi.mock("swr", () => ({ default: () => ({ data: [], error: undefined, mutate: async () => [] }), useSWRConfig: () => ({ cache }) })); // the reads' times are kept per SWR cache (usePolled)
 const press = vi.fn();
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), withdrawPress: (...a: unknown[]) => press(...a) }));
 const opening = vi.fn();

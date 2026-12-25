@@ -4,7 +4,7 @@
  * The trade page's chart on a Lean market: TradingView Advanced Charts when this build has the library, a plain chart otherwise. Candles are the DEX (or index) price,
  * per token, with the forming bar at the live price; the mark, and the trader's entry, liquidation and close-now prices, are lines. It loads after the page's numbers.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type FC } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FC } from "react";
 import dynamic from "next/dynamic";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { useChartTheme } from "@/hooks/useChartTheme";
@@ -20,6 +20,8 @@ import { selectChartEngine, tvLibraryVersion } from "@/lib/tv/config";
 import { leanLines } from "@/lib/tv/lean/lines";
 import { PriceFeed, candleKind, createLeanProvider, type ChartMarket, type HistoryState } from "@/lib/tv/lean/provider";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
+import { VISITOR_FILE_AGE_MS } from "@/lib/engine/snapshot";
+import { ListReadAt } from "../displayMarks";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { ChartKey } from "./chart/ChartKey";
 
@@ -27,7 +29,7 @@ const Skeleton: FC = () => <div data-testid="chart-skeleton" className="h-full m
 const TvPanel = dynamic(() => import("./chart/LeanTvPanel").then((m) => m.LeanTvPanel), { ssr: false, loading: () => <Skeleton /> });
 const PlainChart = dynamic(() => import("./chart/LeanPlainChart").then((m) => m.LeanPlainChart), { ssr: false, loading: () => <Skeleton /> });
 
-/** the feed account's price is repeated as live this long after the page read it (reads come every 30 s) */
+/** the feed account's price is repeated as live this long after its read started (reads come every 30 s) */
 const READ_HOLDS_MS = 45_000;
 
 /** true once the browser has had a quiet moment: the page's numbers are on screen before the chart's own files are asked for */
@@ -50,16 +52,16 @@ function useLivePrices(it: MarketItem, feed: PriceFeed, per: bigint, intoCandles
   const t = it.tokenPrice, fresh = t && t.price > 0n && t.ageSlots !== null && t.ageSlots <= FEED_AGE ? t.price : null;
   const freshRef = useRef(fresh);
   freshRef.current = fresh;
-  // "fresh" was judged when the page last read it. A hidden tab reads nothing, so the age is also counted from here: an old read is not repeated as the price now
-  const read = useRef({ t, at: Date.now() });
-  if (read.current.t !== t) read.current = { t, at: Date.now() };
+  // "fresh" was judged when the list was read. A hidden tab reads nothing, a list from another page may have been read minutes ago (then its time is not given at all): the age
+  // counts from the read, so an old one is not repeated as the price now. A visitor's list also carries the age of its file, which is allowed on top
+  const readAt = useContext(ListReadAt), holds = READ_HOLDS_MS + (useLeanAccount().wallet === null ? VISITOR_FILE_AGE_MS : 0);
   // the servers' price, else the fresh feed account's, else none: a price that stopped is never left standing as the price now
   const put = useCallback((now: readonly bigint[]) => {
     served.current = pricesKnown(now);
     if (!intoCandles) return;
-    const px = served.current ? priceNow(now, 0n) : Date.now() - read.current.at < READ_HOLDS_MS ? freshRef.current : null;
+    const at = readAt(), px = served.current ? priceNow(now, 0n) : at !== null && Date.now() - at < holds ? freshRef.current : null;
     feed.set(px === null ? null : tokenUsd(px, per));
-  }, [feed, per, intoCandles]);
+  }, [feed, per, intoCandles, readAt, holds]);
   useEffect(() => {
     if (!urls || !cfg) return;
     const lane = laneFor(urls);
@@ -98,8 +100,9 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   const feed = useMemo(() => new PriceFeed(), [market, per]); // eslint-disable-line react-hooks/exhaustive-deps
   // candles that are the mark's own take nothing from the price servers
   const prices = useLivePrices(it, feed, per, kind !== "mark");
-  // where neither a pool nor an index has this market's price, the candles are the mark's own
-  useEffect(() => { if (kind === "mark" && it.markPrice > 0n) feed.set(tokenUsd(it.markPrice, per)); }, [kind, it.markPrice, per, feed]);
+  // where neither a pool nor an index has this market's price, the candles are the mark's own (from a list whose age is known: `it` is another object once the list is read)
+  const readAt = useContext(ListReadAt);
+  useEffect(() => { if (kind === "mark" && it.markPrice > 0n && readAt() !== null) feed.set(tokenUsd(it.markPrice, per)); }, [kind, it, per, feed, readAt]);
 
   // "not updating" from the same age at which the page itself says the mark is not moving (LeanTrade's lean-stale notice)
   const stale = isMarketStale(it) || (it.funding.kind === "relay" && it.funding.dtSlots > 750n);

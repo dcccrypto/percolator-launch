@@ -86,7 +86,7 @@ export class LeanAdapter implements EngineAdapter {
     const mint = await getMint(this.conn, this.deployment.quoteMint, "confirmed");
     this.infoCache = {
       kind: "lean", quoteMint: this.deployment.quoteMint, quoteDecimals: mint.decimals, cluster: this.deployment.cluster,
-      programs: (({ percolator, oracleAdapter, insuranceModule }) => ({ percolator, oracleAdapter, insuranceModule }))(this.deployment.programs),
+      programs: (({ percolator, oracleAdapter, insuranceModule }) => ({ percolator, oracleAdapter, insuranceModule }))(this.deployment.programs), dex: this.deployment.dex,
     };
     return this.infoCache;
   }

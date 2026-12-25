@@ -5,15 +5,17 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { resetTradingViewLoaderForTests } from "@/lib/tv/loadLibrary";
+import { ListReadAt } from "@/components/lean/app/displayMarks";
+import { VISITOR_FILE_AGE_MS } from "@/lib/engine/snapshot";
 
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ addons: { ctx: { dep: {} } } }),
-  useLeanAccount: () => ({ account: { positions: [] } }),
+  useLeanAccount: () => ({ wallet, account: { positions: [] } }),
 }));
 vi.mock("@/components/lean/app/trade/chart/LeanPlainChart", () => ({ LeanPlainChart: () => <div data-testid="plain-chart" /> }));
 vi.mock("@/hooks/useIsLargeScreen", () => ({ useIsLargeScreen: () => true }));
 vi.mock("@/lib/tv/config", async (orig) => ({ ...(await orig<typeof import("@/lib/tv/config")>()), tvLibraryVersion: () => version }));
-let version = "v32.2.0";
+let version = "v32.2.0", wallet: object | null = {};
 
 const shapes: { price: number; text: string }[] = [];
 const built: Record<string, unknown>[] = [];
@@ -47,7 +49,7 @@ const market = (more: Partial<MarketItem> = {}): MarketItem => ({
 const { LeanChart } = await import("@/components/lean/app/trade/LeanChart");
 
 beforeEach(() => {
-  version = "v32.2.0"; shapes.length = 0; alive.clear(); built.length = 0; localStorage.clear(); resetTradingViewLoaderForTests();
+  version = "v32.2.0"; wallet = {}; shapes.length = 0; alive.clear(); built.length = 0; localStorage.clear(); resetTradingViewLoaderForTests();
   window.TradingView = { widget: FakeWidget as never };
 });
 afterEach(() => { cleanup(); delete window.TradingView; vi.restoreAllMocks(); });
@@ -96,18 +98,36 @@ describe("LeanChart", () => {
     shapes.length = 0; alive.clear();
     await waitFor(() => expect(shapes.map((s) => s.text)).toEqual([""]), wait);
   });
-  it("the feed account's price stops counting as live when the page has not read it for a while", async () => {
-    const { PriceFeed } = await import("@/lib/tv/lean/provider");
-    const set = vi.spyOn(PriceFeed.prototype, "set");
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    // the same read, never renewed: what a hidden tab has
-    const it_ = market({ tokenPrice: { price: 34_600_000n, ageSlots: 1n } } as never);
-    render(<LeanChart it={it_} />);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(set).toHaveBeenLastCalledWith(0.0346);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(set).toHaveBeenLastCalledWith(null);
-    vi.useRealTimers();
+  describe("a price from the page's list is live only while the read behind it is young", () => {
+    const seen = async (readAt: () => number | null, more: object = {}) => {
+      const { PriceFeed } = await import("@/lib/tv/lean/provider");
+      const set = vi.spyOn(PriceFeed.prototype, "set");
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const r = render(<ListReadAt.Provider value={readAt}><LeanChart it={market({ tokenPrice: { price: 34_600_000n, ageSlots: 1n }, ...more } as never)} /></ListReadAt.Provider>);
+      await vi.advanceTimersByTimeAsync(10_000);
+      return { set, r };
+    };
+    afterEach(() => { vi.useRealTimers(); });
+    it("the same read, never renewed (a hidden tab): it stops counting; a new read counts again, also with the same price", async () => {
+      let at = Date.now(); const { set } = await seen(() => at);
+      expect(set).toHaveBeenLastCalledWith(0.0346);
+      await vi.advanceTimersByTimeAsync(60_000); expect(set).toHaveBeenLastCalledWith(null);
+      at = Date.now(); await vi.advanceTimersByTimeAsync(3_000); expect(set).toHaveBeenLastCalledWith(0.0346);
+    });
+    it("a list from the page before, read minutes ago or at a time not known, is never the price now", async () => {
+      for (const readAt of [() => null, () => Date.now() - 200_000]) { const { set, r } = await seen(readAt); expect(set).toHaveBeenLastCalledWith(null); expect(set).not.toHaveBeenCalledWith(0.0346); r.unmount(); vi.restoreAllMocks(); vi.useRealTimers(); }
+    });
+    it("a visitor's list may be as old as its file on top; a wallet's may not", async () => {
+      const old = VISITOR_FILE_AGE_MS + 5_000;
+      wallet = null; const a = await seen(() => Date.now() - old); expect(a.set).toHaveBeenLastCalledWith(0.0346); a.r.unmount(); vi.restoreAllMocks(); vi.useRealTimers();
+      wallet = {}; const b = await seen(() => Date.now() - Math.max(old, 50_000)); expect(b.set).toHaveBeenLastCalledWith(null);
+    });
+    it("a market drawn from its own mark starts no candle from a list whose age is not known, and does once the list is read", async () => {
+      let at: number | null = null; const readAt = () => at, own = { mint: null, asset: "HAIR" };
+      const { set, r } = await seen(readAt, own); expect(set).not.toHaveBeenCalledWith(0.0346);
+      at = Date.now(); r.rerender(<ListReadAt.Provider value={readAt}><LeanChart it={market({ ...own } as never)} /></ListReadAt.Provider>);
+      await vi.advanceTimersByTimeAsync(100); expect(set).toHaveBeenCalledWith(0.0346);
+    });
   });
   it("a switch to the light theme makes the chart anew, with its level lines", async () => {
     render(<LeanChart it={market()} />);

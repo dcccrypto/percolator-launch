@@ -15,6 +15,8 @@ export function fileConnection(snap: Snapshot): Connection {
   const none = (async () => { throw new Error("not in the page file"); }) as unknown as typeof fetch;
   return ownReads(new Connection("https://page-file.invalid", { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: replayFetch(none, () => snap, () => true) as never }), snap.feeds ?? null);
 }
+/** a list to look at: it says nothing about the wallet, and nothing can be sent on it */
+export const lookOnly = (items: MarketItem[]): MarketItem[] => sameRead(items, items.map(({ seat: _seat, ...it }) => ({ ...it, position: null, walletUnknown: true })));
 /** null = there is no file, or it does not hold everything: then the page waits for its own reads, as before */
 export async function firstLook(manifest?: unknown): Promise<MarketItem[] | null> {
   try {
@@ -22,7 +24,7 @@ export async function firstLook(manifest?: unknown): Promise<MarketItem[] | null
     const conn = fileConnection(snap), add = await createAddonsContext(conn, await createEngineAdapter(conn, manifest), manifest);
     if (!add) return null;
     const items = visibleItems(await readMarketItems(add.ctx, null), null);
-    return listIncomplete(items) ? null : sameRead(items, items.map(({ seat: _seat, ...it }) => ({ ...it, position: null, walletUnknown: true })));
+    return listIncomplete(items) ? null : lookOnly(items);
   } catch { return null; }
 }
 /** the same, started when the code arrives and not when the page is drawn: a third of a second earlier */

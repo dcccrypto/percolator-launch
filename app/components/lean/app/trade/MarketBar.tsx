@@ -10,6 +10,7 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { formatMarkPrice } from "@/lib/format";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { useTokenDay } from "@/hooks/lean/useTokenDay";
+import { LivePx } from "./LiveMark";
 import { OfficialMark, StatusBadge, fundingText, maxLevText, openInterestNotional, openInterestSides, volumeText } from "../shared";
 import { Change } from "./Change";
 import { MarketImg, MarketName, marketFacts } from "../TokenImg";
@@ -70,7 +71,7 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
                       {x.asset && list.filter((y) => y.asset === x.asset).length > 1 ? <span data-testid="lean-market-option-facts" className="block text-[10px] leading-tight text-[var(--text-dim)]">{marketFacts(x)}</span> : null}
                     </span>
                   </span>
-                  <span className="text-right tabular-nums text-[var(--text)]">{tokenPxText(x.markPrice, tokensPer(x))}</span>
+                  <span className="text-right tabular-nums text-[var(--text)]"><LivePx it={x} active={open} /></span>
                   <span className="text-right"><Change pct={forMarket(x)?.change24h} /></span>
                   <span className="text-right tabular-nums text-[var(--text-secondary)]">{oi === null ? "–" : usd(oi, 0)}</span>
                 </button>

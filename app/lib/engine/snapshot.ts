@@ -146,6 +146,8 @@ export const snapshotUsable = (now: number = Date.now()): boolean => !disarmed &
 // ------------------------------------------------------------------------------------------------ visitors (no wallet)
 /** reads made within this time of the last file use that file */
 export const ROLL_MS = 15_000;
+/** how old the data of a visitor's read may be when the read starts: the file's own age when it was asked for, and the time that copy is used again */
+export const VISITOR_FILE_AGE_MS = MAX_TOTAL_AGE_MS + ROLL_MS;
 /** a read waits this long for the file, then asks the network */
 const ROLL_WAIT_MS = 4_000;
 /** after a failed request for the file the page uses the network for this long */
@@ -179,7 +181,7 @@ async function visitorSnapshot(): Promise<Snapshot | null> {
         const r = await fetch(url, { signal: AbortSignal.timeout(8_000) });
         const snap = r.ok ? parseSnapshot(await r.json()) : null;
         if (!snap || fileAge(r, snap) >= MAX_TOTAL_AGE_MS) { rollFailedAt = Date.now(); return null; }
-        if (visitor) roll = { snap, got: Date.now(), url, epoch };
+        if (visitor) roll = { snap, got: now, url, epoch }; // from when it was ASKED for: a file that arrives slowly has aged meanwhile
         return snap;
       } catch { rollFailedAt = Date.now(); return null; } finally { rollBusy = null; }
     })();
