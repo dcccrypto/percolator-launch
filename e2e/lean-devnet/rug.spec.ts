@@ -35,9 +35,9 @@ test("the pool is pulled, the price crashes, the pushers go away: openings wait 
     pool(4.47, 1 / 4.47); await stop(90_000); await state("5-crash"); await page.waitForTimeout(25_000); await state("6-crash-25s");
     // the price here still stands where it was: the first press asks, nothing is sent, and the second agrees to the price in the button
     const held = async () => Number((await said(page, "seat-position")).replace(/[^0-9.]/g, "")), all = async () => Number((await said(page, "seat-close")).replace(/[^0-9.]/g, "")), was = await held(); expect(await all()).toBeLessThan(20);
-    await id(page, "seat-close-25").click(); await expect(id(page, "seat-far")).toBeVisible(); await page.waitForTimeout(2_000); expect(Math.abs((await held()) / was - 1)).toBeLessThan(0.03); await state("6b-asked"); console.log(`ASK  ${await said(page, "seat-far")}`);
+    await expect(page.getByTestId("seat-close-25")).toHaveCount(0); /* worth under a dollar now: the servers would refuse it */ await id(page, "seat-close-50").click(); await expect(id(page, "seat-far")).toBeVisible(); await page.waitForTimeout(2_000); expect(Math.abs((await held()) / was - 1)).toBeLessThan(0.03); await state("6b-asked"); console.log(`ASK  ${await said(page, "seat-far")}`);
     // the row changes with the fill itself, and what the chain then says is the same
-    await close("seat-far-yes"); const soon = await held(); await state("7-closed-in-the-crash"); expect(soon / was).toBeGreaterThan(0.72); expect(soon / was).toBeLessThan(0.78); await page.waitForTimeout(4_000); expect(Math.abs((await held()) / soon - 1)).toBeLessThan(0.03);
+    await close("seat-far-yes"); const soon = await held(); await state("7-closed-in-the-crash"); expect(soon / was).toBeGreaterThan(0.47); expect(soon / was).toBeLessThan(0.53); await page.waitForTimeout(4_000); expect(Math.abs((await held()) / soon - 1)).toBeLessThan(0.03);
     pool(1, 1); await free(240_000); await state("8-back-again");
     // two of three pushers gone: no new price is agreed on chain
     pushers("stop", "pusher-1", "pusher-2"); await stop(150_000); await state("9-pushers-away"); await close("seat-close"); await state("10-closed-without-pushers");

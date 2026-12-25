@@ -45,3 +45,7 @@ export function expectedFill(a: Ask): Expected | null {
 export const pct = (bps: bigint): string => `${(Number(bps) / 100).toFixed(2)}%`;
 /** "1.40% above the price now"; nothing to say when it is the price now */
 export const offText = (e: Pick<Expected, "offBps">, buys: boolean): string => (e.offBps === 0n ? "the price now" : `${pct(abs(e.offBps))} ${(e.offBps > 0n) === buys ? "above" : "below"} the price now`);
+
+/** the servers close a part from a fifth of the smallest order on (each fill costs them money), and all of a position always (orders-server rules.ts `big`) */
+export const PART = 5n;
+export const partTooSmall = (worth: bigint | null, minUsd: bigint | null | undefined): boolean => worth !== null && !!minUsd && worth < minUsd / PART;

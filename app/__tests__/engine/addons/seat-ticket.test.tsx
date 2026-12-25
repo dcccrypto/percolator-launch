@@ -104,6 +104,10 @@ describe("said before the press, for openings only", () => {
     for (const l of [lane({ prices: [off, off, off] }), lane({ capUsd: 0n })]) { show(desk({ view: seat({ side: "long", size: 100n * U }), lane: l }), item(), false); type("seat-size-input", "10"); expect(screen.queryByTestId("seat-stop")).toBeNull(); fireEvent.click(btn("seat-submit")); expect(sent.at(-1)!.w).toMatchObject({ buys: false, reduceOnly: true }); cleanup(); __forgetTypedForTest(); }
     expect(sent).toHaveLength(2);
   });
+  it("closing a part that is too small is said before the press; all of the position never is", () => {
+    const sells = (usd: string, held: bigint) => { show(desk({ view: seat({ side: "long", size: held }), lane: lane({}) }), item(), false); type("seat-size-input", usd); const t = screen.queryByTestId("seat-stop")?.textContent ?? null; cleanup(); __forgetTypedForTest(); return t; };
+    expect(sells("0.5", U)).toMatch(/^The smallest part you can close is \$1.*All of it can always be closed/); expect(sells("2", U)).toBeNull(); expect(sells("0.5", U / 200n)).toBeNull();
+  });
   it("the room is the smaller of the pool's and what the token's pools allow", () => {
     show(desk()); const a = screen.getByTestId("seat-room").textContent; cleanup(); show(desk({ lane: lane({ capUsd: 40n * U }) })); expect(screen.getByTestId("seat-room").textContent).toBe("$40"); expect(a).not.toBe("$40");
   });
@@ -114,6 +118,13 @@ describe("close", () => {
   it("all of it, or a part, without the wallet; with the servers away the wallet closes on the chain", () => {
     render(<SeatClose it={item()} d={desk({ view: long })} />); fireEvent.click(btn("seat-close")); fireEvent.click(btn("seat-close-25")); expect(closed).toEqual([[P], [P, 25]]); cleanup();
     render(<SeatClose it={item()} d={desk({ view: long, lane: { alive: 1, away: true, slot: null, prices: [], capUsd: null, minUsd: null } })} />); expect(screen.getByTestId("seat-away").textContent).toBe(SERVERS_AWAY); expect(screen.queryByTestId("seat-close-25")).toBeNull(); fireEvent.click(btn("seat-ask-close")); expect(closed.at(-1)).toEqual(["ask"]);
+  });
+  it("a part the servers would refuse as too small is not offered; all of it always is", () => {
+    const worth = (usd: bigint, minUsd: bigint | null) => { cleanup(); render(<SeatClose it={item()} d={desk({ view: seat({ side: "long", size: (usd * U * U) / P }), lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: null, minUsd } })} />); return ["seat-close-25", "seat-close-50", "seat-close"].filter((x) => screen.queryByTestId(x)); };
+    expect(worth(30n, 5n * U)).toEqual(["seat-close-25", "seat-close-50", "seat-close"]);
+    expect(worth(3n, 5n * U)).toEqual(["seat-close-50", "seat-close"]);
+    expect(worth(1n, 5n * U)).toEqual(["seat-close"]);
+    expect(worth(1n, null)).toHaveLength(3);
   });
   it("asked: it says so and offers no second close; no position: nothing", () => {
     render(<SeatClose it={item()} d={desk({ view: seat({ side: "long", size: U, asked: true }) })} />); expect(screen.getByTestId("seat-asked").textContent).toMatch(/usually in 10 to 20 seconds/); expect(screen.queryByTestId("seat-close")).toBeNull(); expect(screen.queryByTestId("seat-drop")).toBeNull(); cleanup();
