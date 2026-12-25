@@ -45,7 +45,6 @@ export const LeanTvChart: FC<{
   const [ready, setReady] = useState(false);
   const latest = useRef({ props, lines, theme });
   latest.current = { props, lines, theme };
-  const appliedTheme = useRef<SiteThemeName | null>(null);
 
   useEffect(() => {
     let dead = false, widget: TvWidget | null = null;
@@ -64,7 +63,6 @@ export const LeanTvChart: FC<{
       const saveLoad = new LocalStorageSaveLoadAdapter(storage), saved = await loadSlabLayout(saveLoad, slab), container = box.current;
       if (dead || !container) return;
       const themeName = siteTheme();
-      appliedTheme.current = themeName;
       const datafeed = createTvDatafeed(provider, {
         onResetRequested: () => { try { widgetRef.current?.activeChart().resetData(); } catch { /* chart gone */ } },
         onBarsLoaded: () => latest.current.props.onDataError?.(null),
@@ -112,7 +110,8 @@ export const LeanTvChart: FC<{
       setReady(false);
       latest.current.props.onLiqEdge?.(null, null);
     };
-  }, [slab, mode, provider]); // eslint-disable-line react-hooks/exhaustive-deps
+  // theme.bg: a light/dark switch makes the chart anew. The library's own change of theme leaves its side and bottom bars in the old colour
+  }, [slab, mode, provider, theme.bg]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (ready) drawn.current?.sync(lines); }, [ready, lines]);
 
@@ -134,13 +133,9 @@ export const LeanTvChart: FC<{
     return () => clearInterval(id);
   }, [ready, lookLiq]);
 
+  // colours that are not the site's light or dark as a whole (the up and down colours) follow without a new chart
   useEffect(() => {
-    const w = widgetRef.current;
-    if (!ready || !w) return;
-    const name = siteTheme(), apply = () => { try { w.applyOverrides(chartOverrides(theme)); } catch { /* widget gone */ } };
-    if (appliedTheme.current === name) { apply(); return; }
-    appliedTheme.current = name;
-    w.changeTheme(name).then(apply, apply);
+    if (ready) try { widgetRef.current?.applyOverrides(chartOverrides(theme)); } catch { /* widget gone */ }
   }, [theme, ready]);
 
   return <div ref={box} data-testid="tv-chart" data-ready={ready || undefined} className={className} style={{ background: "var(--panel-bg)" }} />;
