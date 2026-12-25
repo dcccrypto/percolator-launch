@@ -37,6 +37,11 @@ const TICKET_TRIES = 5;
 /** this many rejected transactions in a row: nothing is sent for PAUSE_MS, then one is tried at a time until one succeeds */
 export const MAX_REJECTIONS = 3;
 export const PAUSE_MS = 10 * 60_000;
+/**
+ * A refusal in preflight costs no fee, and a node that is behind gives one for a transaction that is good. It takes this many different feeds in a row (one creator
+ * pressing again is one), and the pause is short.
+ */
+export const REFUSED_PAUSE_MS = 30_000;
 const HOUR = 3_600_000;
 const NOT_WORKING = "Starting price feeds is not working right now. Try again in 10 minutes.";
 const BUSY = "Many price feeds are being started right now. Try again in half a minute.";
@@ -100,8 +105,12 @@ const mine = new Map<string, { at: number; failed?: boolean }>();
 /** tickets this instance used or is using, as "hour:n": the chain may not show them yet */
 const held = new Set<string>();
 const inflight = new Map<string, Promise<RegisterResult>>();
-let pending = 0, rejections = 0, pausedUntil = 0;
-export function resetRegistrar(): void { made.length = 0; warmed.length = 0; mine.clear(); held.clear(); inflight.clear(); pending = 0; rejections = 0; pausedUntil = 0; }
+let pending = 0, rejections = 0, pausedUntil = 0, refusedUntil = 0;
+/** feeds whose transaction was refused before it was sent, since the last one that was sent */
+const refused = new Set<string>();
+export function resetRegistrar(): void { made.length = 0; warmed.length = 0; mine.clear(); held.clear(); inflight.clear(); refused.clear(); pending = 0; rejections = 0; pausedUntil = 0; refusedUntil = 0; }
+/** what this caller was charged in `list`. "unknown" (no address could be read) is not one caller: everybody would share its limit */
+const ofCaller = <T extends { ip: string }>(list: T[], ip: string): T[] => (ip === "unknown" ? [] : list.filter((x) => x.ip === ip));
 const hourOf = (at: number): number => Math.floor(at / HOUR);
 
 const warmed: { at: number; ip: string; mint: string }[] = [];
@@ -109,23 +118,28 @@ const warmed: { at: number; ip: string; mint: string }[] = [];
 export async function warmFeed(d: Deps, event: FeedEvent, ip: string): Promise<boolean> {
   const now = (d.now ?? Date.now)(), cfg = d.cfg ?? RULES.devnet;
   while (warmed.length && now - warmed[0]!.at >= HOUR) warmed.shift();
-  if (warmed.length >= WARM_PER_HOUR || warmed.filter((w) => w.ip === ip).length >= WARM_PER_IP || warmed.some((w) => w.mint === event.m && now - w.at < WARM_EVERY_MS)) return false;
-  warmed.push({ at: now, ip, mint: event.m }); // in the same synchronous step as the check
+  if (warmed.length >= WARM_PER_HOUR || ofCaller(warmed, ip).length >= WARM_PER_IP || warmed.some((w) => w.mint === event.m && now - w.at < WARM_EVERY_MS)) return false;
+  const note = { at: now, ip, mint: event.m };
+  warmed.push(note); // in the same synchronous step as the check
+  let sending = false;
   try {
     // notes are the first thing to stop when the key runs low: wakes keep the floor to themselves
     if ((await d.conn.getBalance(d.admin.publicKey, "confirmed")) < 2 * cfg.minAdminLamports) return false;
+    sending = true;
     await d.send(d.conn, warmFeedTx(d.ids.program, d.ids.set, d.admin.publicKey, event), [d.admin]);
     return true;
   } catch (e) {
+    if ((!sending || failure(e) === "unsent" || failure(e) === "refused") && warmed.includes(note)) warmed.splice(warmed.indexOf(note), 1); // nothing was sent: nothing is charged
     console.error(`[lean-feeds] warm note failed: ${(e as Error)?.name ?? "error"}`);
     return false;
   }
 }
 /**
- * How a start ended. `rejected` = the chain or its simulation refused the transaction: nothing was made, the charge is given back. `raced` = refused because another
- * server was first; that says nothing about whether starting works. `unknown` = it may still land.
+ * How a start ended. `rejected` = it landed and failed. `refused` = the node's preflight refused it. `unsent` = it never left (no blockhash, no connection).
+ * In these three nothing was made and the charge is given back. `raced` = refused because another server was first; that says nothing about whether starting works.
+ * `unknown` = it may still land.
  */
-type Outcome = "sent" | "rejected" | "raced" | "unknown";
+type Outcome = "sent" | "rejected" | "refused" | "unsent" | "raced" | "unknown";
 /** charge one start; call the result when it is over */
 function start(at: number, ip: string, feed: string, n: number): (o: Outcome, now: number) => void {
   const charge = { at, ip }, ticket = `${hourOf(at)}:${n}`;
@@ -134,17 +148,20 @@ function start(at: number, ip: string, feed: string, n: number): (o: Outcome, no
   made.push(charge); held.add(ticket); mine.set(feed, { at }); pending++;
   return (o, now) => {
     pending--;
-    if (o === "sent") rejections = 0;
+    if (o === "sent") { rejections = 0; refused.clear(); }
     if (o === "unknown") mine.set(feed, { at, failed: true });
-    if (o === "rejected" || o === "raced") { made.splice(made.indexOf(charge), 1); mine.delete(feed); held.delete(ticket); }
+    else if (o !== "sent") { made.splice(made.indexOf(charge), 1); mine.delete(feed); held.delete(ticket); }
     if (o === "rejected" && ++rejections >= MAX_REJECTIONS) pausedUntil = now + PAUSE_MS;
+    if (o === "refused" && refused.add(feed).size >= MAX_REJECTIONS) refusedUntil = now + REFUSED_PAUSE_MS;
   };
 }
 /** what a failed send says about the transaction */
 function failure(e: unknown): Outcome {
   const x = e as { name?: string; message?: string } | undefined;
-  // the second is web3.js when the node refuses it before sending it on (preflight)
-  return x?.name === "ServerSignatureExecutionError" || /Transaction simulation failed/.test(x?.message ?? "") ? "rejected" : "unknown";
+  if (x?.name === "ServerSignatureExecutionError") return "rejected";
+  // web3.js when the node refuses it before sending it on (preflight)
+  if (/Transaction simulation failed/.test(x?.message ?? "") && !/already been processed/i.test(x?.message ?? "")) return "refused";
+  return x?.name === "ServerTxNotSentError" ? "unsent" : "unknown";
 }
 
 async function accountsOf(conn: Connection, keys: PublicKey[]): Promise<boolean[]> {
@@ -187,8 +204,9 @@ async function awakeFeeds(d: Deps, cfg: RuleConfig, now: number, except: string)
 /** null = this visitor may start a feed now */
 function personal(cfg: RuleConfig, ip: string, now: number): RegisterResult | null {
   if (rejections >= MAX_REJECTIONS && (now < pausedUntil || pending > 0)) return unavailable(NOT_WORKING);
+  if (refused.size >= MAX_REJECTIONS && (now < refusedUntil || pending > 0)) return unavailable(BUSY);
   while (made.length && now - made[0]!.at >= HOUR) made.shift();
-  const own = made.filter((m) => m.ip === ip);
+  const own = ofCaller(made, ip);
   if (own.length < cfg.perIpPerHour) return null;
   return { status: "limited", error: `You can start ${cfg.perIpPerHour} price feeds an hour. Try again later.`, retryAfterSec: Math.max(1, Math.ceil((own[0]!.at + HOUR - now) / 1000)) };
 }
@@ -240,7 +258,7 @@ async function startFeed(d: Deps, cfg: RuleConfig, s: Start): Promise<Started> {
     } catch (error) {
       outcome = failure(error);
       if (await s.landed?.().catch(() => false)) { outcome = "unknown"; return { done: true }; }
-      if (outcome === "rejected") {
+      if (outcome === "rejected" || outcome === "refused") {
         const raced = await accountsOf(conn, [deriveTicket(admin.publicKey, ids.set, hour, n), ...marks]).then((a) => a.some(Boolean), () => false);
         if (raced) { outcome = "raced"; if (tries < TICKET_TRIES) continue; }
       }
