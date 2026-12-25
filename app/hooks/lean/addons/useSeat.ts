@@ -18,7 +18,7 @@ import { afterFill } from "@/lib/engine/addons/seat/after-fill";
 import { dropAhead, liveSeat, liveSeats, newer, quickSeat, onLive, seatKey, tellAll, tellPool, tellSeat } from "@/lib/engine/addons/seat/live";
 import { limitsOfSeat } from "@/lib/engine/addons/views/rc";
 import { bookOf, closedUnder, heldOf, noteFill, put, wasCut, type Closed } from "@/lib/engine/addons/seat/entry";
-import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
+import { planAskClose, planClear, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { closeFrom, laneFor, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
 import { chainMayClose, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
@@ -57,6 +57,7 @@ export interface SeatDesk {
   askClose: () => Promise<boolean>;
   settleClose: () => Promise<boolean>;
   dropClose: () => Promise<boolean>;
+  /** a position that was cut down to nothing goes away (plans.ts, nothingLeft) */ clear: () => Promise<boolean>;
 }
 
 export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & Partial<Pick<MarketItem, "limitsInput" | "coreState">> & { asset?: string | null; unitExp?: number } | null, after: () => Promise<unknown>): SeatDesk {
@@ -221,6 +222,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     askClose: () => act("ask", async (p) => { await send(p, "Waiting for your wallet…", async () => { p.holds(heldOf(await freshSeat())); return planAskClose(base()); }); return { tone: "good", text: ASKED }; }, undefined, true),
     settleClose: () => act("settle", async (p) => { await send(p, "Waiting for your wallet…", () => planSettleClose(base())); return { tone: "good", text: "Closed." }; }),
     dropClose: () => act("drop", async (p) => { await send(p, "Waiting for your wallet…", () => planDropClose(base())); return { tone: "good", text: "The close is cancelled. Your position is unchanged." }; }),
+    clear: () => act("clear", async (p) => { await send(p, "Waiting for your wallet…", () => planClear(base())); return { tone: "good", text: "Cleared away." }; }),
   };
 }
 const afterPaint = (f: () => void) => { if (typeof requestAnimationFrame === "undefined") f(); else requestAnimationFrame(() => setTimeout(f, 0)); };

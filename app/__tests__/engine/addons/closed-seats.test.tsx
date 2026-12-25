@@ -7,7 +7,7 @@ import { Keypair } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ refuse: null as string | null, seats: [] as unknown[], accounts: new Map<string, unknown>(), sent: [] as unknown[], dexes: [] as unknown[] }));
 vi.mock("@percolator/lean", async (orig) => { const o = await orig<{ companions: { poolOrders: object } }>(); return { ...o, companions: { ...o.companions, poolOrders: { ...o.companions.poolOrders, findSeats: async () => h.seats } } }; });
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
-vi.mock("@/lib/engine/addons/seat/plans", () => { const p = (label: string) => async (a: { pool: unknown }) => { h.sent.push(label === "withdraw" ? a.pool : label); return { label, instructions: [], signers: [] }; }; return { askOver: (s: { over?: boolean }, slot: unknown) => !!s.over && slot === 7n, inDexOf: (c: { lean: object }, dex: unknown) => ({ ...c, lean: { getAccount: async (k: { toBase58(): string }) => { h.dexes.push(dex); const a = h.accounts.get(k.toBase58()); if (a instanceof Error) throw a; return a; } } }), planLeave: p("withdraw"), planAskClose: p("ask"), planSettleClose: p("settle") }; });
+vi.mock("@/lib/engine/addons/seat/plans", () => { const p = (label: string) => async (a: { pool: unknown }) => { h.sent.push(label === "withdraw" ? a.pool : label); return { label, instructions: [], signers: [] }; }; return { askOver: (s: { over?: boolean }, slot: unknown) => !!s.over && slot === 7n, inDexOf: (c: { lean: object }, dex: unknown) => ({ ...c, lean: { getAccount: async (k: { toBase58(): string }) => { h.dexes.push(dex); const a = h.accounts.get(k.toBase58()); if (a instanceof Error) throw a; return a; } } }), planLeave: p("withdraw"), planAskClose: p("ask"), planSettleClose: p("settle"), planClear: p("clear"), nothingLeft: (x?: { closeSize?: bigint }) => x?.closeSize === 0n }; });
 vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<unknown>) => { const done = {  plan: await plan(), signature: "S" }; if (h.refuse) throw new Error(h.refuse); return done; } }));
 import { ClosedSeats, EarlierMoney } from "@/components/lean/addons/ClosedSeats";
 
@@ -44,6 +44,10 @@ it("a position there is closed first: asked, waited for, finished by the wallet 
     await vi.advanceTimersByTimeAsync(4_000); expect(screen.queryByTestId("closed-seat-close")).toBeNull(); expect(screen.getByTestId("closed-seat-take").textContent).toBe("Withdraw all");
     fireEvent.click(screen.getByTestId("closed-seat-take")); await vi.advanceTimersByTimeAsync(10); expect(h.sent.at(-1)).toBe(s.pool);
   } finally { vi.useRealTimers(); }
+});
+it("a position that was cut down to nothing is cleared, not closed", async () => {
+  const s = add(7n, 1) as { portfolio: { toBase58(): string } }; h.accounts.set(s.portfolio.toBase58(), { ...(h.accounts.get(s.portfolio.toBase58()) as object), positions: [{ side: "long", notional: 0n, closeSize: 0n }] });
+  show([]); fireEvent.click(await screen.findByTestId("closed-seat-clear")); await waitFor(() => expect(h.sent).toEqual(["clear"])); expect(screen.queryByTestId("closed-seat-close")).toBeNull();
 });
 it("the markets page names it only after a move, and only to who has some", async () => {
   const note = () => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><EarlierMoney ctx={ctx} wallet={wallet} items={[]} /></SWRConfig>);

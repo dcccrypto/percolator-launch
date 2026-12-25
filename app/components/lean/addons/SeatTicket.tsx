@@ -23,8 +23,8 @@ import { forced } from "@/lib/engine/addons/seat/orders";
 import { closeLine } from "@/lib/engine/addons/seat/read";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { PART, expectedFill, offText, partTooSmall, pct, priceNow, pricedInput } from "@/lib/engine/addons/seat/cost";
-import { askOver, loses } from "@/lib/engine/addons/seat/plans";
-import { APART, ASKED, FORCED, MARK_OLD_SLOTS, markOld, NO_CAP, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
+import { askOver, loses, nothingLeft } from "@/lib/engine/addons/seat/plans";
+import { APART, ASKED, FORCED, MARK_OLD_SLOTS, markOld, NO_CAP, NOTHING_LEFT, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { leverRange, marketLeverage, opening, qtyForLever, roomLeft, whyNoMore, type Lever, type LeverRange } from "@/lib/engine/addons/seat/leverage";
 import { afterOrder } from "@/lib/engine/after-order";
 import { seatBook } from "@/lib/engine/addons/seat/entry";
@@ -234,6 +234,11 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
   const per = tokensPer(it), px = (v: bigint) => tokenPxText(v, per);
   const pos = d.view?.account.positions[0], s = d.view?.seat;
   if (!pos || !s) return null;
+  if (nothingLeft(pos)) return (
+    <div className="mt-2" data-testid="seat-nothing-left">
+      <Notice tone="warn">{NOTHING_LEFT}<Button size="sm" className="mt-2 block" variant="secondary" data-testid="seat-clear" disabled={d.busy !== null} loading={d.busy === "clear"} onClick={() => void d.clear()}>Clear it away</Button></Notice>
+    </div>
+  );
   const buys = pos.side === "short", base = basePrice(d.lane.prices, it.markPrice, buys), worst = exitWorst(base, buys), off = d.busy !== null;
   const gap = closeGapBps(d.lane.prices, it.markPrice, buys), far = gap >= CLOSE_ASK_BPS, way = buys ? "above" : "below", worth = (share: number) => (pos.size * BigInt(share) * base) / 100_000_000n;
   const winners = !!it.limitsInput?.book?.closeWinners;

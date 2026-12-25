@@ -35,7 +35,7 @@ const view = (held: boolean) => ({ address: at, seat: { asked: false, askTime: 0
 let sent: unknown[][];
 const desk = (held: boolean, prices: bigint[]) => ({ view: view(held), readError: null, lane: { alive: 3, away: false, slot: 1000n, prices, capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null, far: null, dropFar: () => {},
   trade: async (w: unknown) => { sent.push(["trade", w]); return true; }, close: async (...a: unknown[]) => { sent.push(["close", ...a]); return true; }, enter: async (a: bigint) => { sent.push(["enter", a]); return true; }, leave: async (a: bigint) => { sent.push(["leave", a]); return true; },
-  askClose: async () => true, removeKey: async () => true, settleClose: async () => true, dropClose: async () => true });
+  askClose: async () => true, removeKey: async () => true, settleClose: async () => true, dropClose: async () => true, clear: async () => true });
 const market = (held: boolean) => ({ address: at, label: "BONK", asset: "1000BONK", displaySymbol: "1000BONK", mint: MINT, unitExp: -9, markPrice: P, bySeat: true, seat: view(held), limitsInput: fixtureLimits, limits: limitsView(fixtureLimits), margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n },
   riskCfg: Keypair.generate().publicKey, relayCfg: null, position: held ? { side: "long", notional: P } : null, status: 0, funding: { kind: "none", rule: "" }, trading: tradingStateOf({ cfg: { rxLong: me, rxShort: me, lpAuth: me }, lpEquity: 1000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } } as never), nowSlot: 1000n, oracle: { dtSlots: 1n, maxStalenessSlots: 1000n } }) as unknown as MarketItem;
 const id = (x: string) => screen.getByTestId(x) as HTMLInputElement & HTMLButtonElement;

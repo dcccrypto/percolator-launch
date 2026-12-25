@@ -25,6 +25,8 @@ const BY_CODE: Record<number, string> = {
   130: "The price has just jumped, and the market's own price is still catching up. That takes a few minutes at most. Nothing happened, try again then.",
   1031: "The market's liquidity cannot take this order right now. A smaller one can go through.",
 };
+/** a position that was cut down to nothing (plans.ts, nothingLeft) */
+export const NOTHING_LEFT = "Nothing is left of this position. An account on the other side lost more than it had, and that cut yours down to zero. The rest of your money here is yours.";
 export const REFUSED = "The price servers did not take this order. Nothing happened.";
 /** a server's "no" */
 const BY_WORD: Record<string, string> = {

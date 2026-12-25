@@ -24,7 +24,7 @@ let sent: Sent[], money: { what: string; amount?: bigint; done?: Settle }[], clo
 const seat = (o: { side?: "long" | "short"; size?: bigint; asked?: boolean } = {}) => ({ address: at, seat: { asked: !!o.asked, askTime: BigInt(Math.floor(Date.now() / 1000)), askSlot: 990n, keys: [], portfolio: at }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: o.size ? [{ side: o.side ?? "long", size: o.size, notional: (o.size * P) / U, pnl: 0n }] : [] } });
 const desk = (o: object = {}) => ({ view: seat(), readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null,
   trade: async (w: Sent["w"], first: Sent["first"], done: Settle) => { sent.push({ w, first, done }); return true; }, enter: async (amount: bigint, _: boolean, done: Settle) => { money.push({ what: "in", amount, done }); return true; }, leave: async (amount: bigint | undefined, done: Settle) => { money.push({ what: "out", amount, done }); return true; },
-  close: async (...a: unknown[]) => { closed.push(a); return true; }, askClose: async () => { closed.push(["ask"]); return true; }, removeKey: async () => true, settleClose: async () => true, dropClose: async () => true, ...o }) as unknown as SeatDesk;
+  close: async (...a: unknown[]) => { closed.push(a); return true; }, askClose: async () => { closed.push(["ask"]); return true; }, removeKey: async () => true, settleClose: async () => true, dropClose: async () => true, clear: async () => { closed.push(["clear"]); return true; }, ...o }) as unknown as SeatDesk;
 const show = (d: SeatDesk, it0 = item(), buys = true) => render(<SeatTicket it={it0} d={d} buys={buys} setBuys={() => {}} />);
 const box = (id: string) => screen.getByTestId(id) as HTMLInputElement, btn = (id: string) => screen.getByTestId(id) as HTMLButtonElement, type = (id: string, value: string) => fireEvent.change(box(id), { target: { value } });
 const end = async (s: Settle | undefined, o: Outcome) => { await act(async () => { s!(o); }); };
@@ -184,6 +184,12 @@ describe("said before a signature", () => {
   it("a deposit that puts this browser back on the list says so; with a position only what is free can leave", () => {
     render(<SeatMoney it={item()} d={desk({ mayTrade: false })} />); expect(screen.queryByTestId("seat-deposit-allows")).toBeNull(); type("seat-amount", "5"); expect(screen.getByTestId("seat-deposit-allows")).toBeTruthy(); cleanup(); __forgetTypedForTest();
     render(<SeatMoney it={item()} d={desk({ view: seat({ side: "long", size: U }) })} />); expect(btn("seat-withdraw").textContent).toBe("Withdraw free"); type("seat-amount", "5"); expect(screen.queryByTestId("seat-deposit-allows")).toBeNull();
+  });
+  it("a position that was cut down to nothing is cleared with the wallet; no close is offered, asked or not", () => {
+    for (const asked of [false, true]) {
+      const v = seat({ side: "long", size: U, asked }), none = { ...v, account: { ...v.account, positions: v.account.positions.map((x) => ({ ...x, closeSize: 0n })) } };
+      render(<SeatClose it={item()} d={desk({ view: none })} />); expect(screen.queryByTestId("seat-close")).toBeNull(); expect(screen.queryByTestId("seat-asked")).toBeNull(); fireEvent.click(btn("seat-clear")); expect(closed.at(-1)).toEqual(["clear"]); cleanup();
+    }
   });
   it("a close that no price was agreed for in time can be asked again or cancelled, and is not called pending", () => {
     const at = (askSlot: bigint) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, askSlot } } }); }; // the servers are at slot 1000

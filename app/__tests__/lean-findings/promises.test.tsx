@@ -47,7 +47,7 @@ describe("takes more than shown / false program promises", () => {
       mayTrade: false, knows: true, myKey: null, busy: null, status: null,
       trade: async (_w: unknown, first?: { amount: bigint }) => { sent.push({ amount: first?.amount }); return true; },
       enter: async () => true, leave: async () => true, close: async () => true, askClose: async () => true,
-      removeKey: async () => true, settleClose: async () => true, dropClose: async () => true,
+      removeKey: async () => true, settleClose: async () => true, dropClose: async () => true, clear: async () => true,
       far: null, dropFar: () => {}, byWallet: false, under: null,
     } as unknown as SeatDesk;
 

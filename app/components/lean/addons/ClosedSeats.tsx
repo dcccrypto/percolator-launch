@@ -16,12 +16,12 @@ import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { EnginePlan, EnginePosition } from "@/lib/engine/types";
-import { askOver, inDexOf, planAskClose, planLeave, planSettleClose } from "@/lib/engine/addons/seat/plans";
+import { askOver, inDexOf, nothingLeft, planAskClose, planClear, planLeave, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { ASKED, codeText } from "@/lib/engine/addons/seat/words";
 import Link from "next/link";
 import { Notice, Panel, mono, shortKey, usd } from "@/components/lean/app/ui";
 
-type Left = companions.poolOrders.FoundSeat & { worth: bigint; free: boolean; /** its asked close ran out: it has to be asked again */ over: boolean; position?: Pick<EnginePosition, "side" | "notional"> };
+type Left = companions.poolOrders.FoundSeat & { worth: bigint; free: boolean; /** its asked close ran out: it has to be asked again */ over: boolean; position?: Pick<EnginePosition, "side" | "notional" | "closeSize"> };
 /** ms after the close was asked: the keeper fills it at the next price, usually within 20 s; then the wallet may do it too, until the ask runs out (`over`, about a minute) */
 const SELF_MS = 25_000, LOOK_MS = 3_000;
 /** a refusal of the pool's own program in plain words: "finish the close: risk.notYet (1052)" means only that no price was agreed after the close was asked */
@@ -73,7 +73,7 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
         <span className="text-[var(--text-secondary)]">Market <span style={mono}>{shortKey(s.pool.market)}</span>{s.position ? <span data-testid="closed-seat-position" className="ml-2">{s.position.side} {usd(s.position.notional)}</span> : null}</span>
         <span data-testid="closed-seat-worth" className="tabular-nums" style={mono}>{usd(s.worth)}</span>
         <span className="flex gap-2">
-          {s.free ? null : since === null || s.over ? button("closed-seat-close", "Close position", ask, { variant: "primary" })
+          {s.free ? null : nothingLeft(s.position) ? button("closed-seat-clear", "Clear the position", () => void act(s, () => planClear(base), "Cleared away. Now withdraw."), { variant: "primary" }) : since === null || s.over ? button("closed-seat-close", "Close position", ask, { variant: "primary" })
             : since > SELF_MS ? button("closed-seat-finish", "Finish the close", () => void act(s, () => planSettleClose(base), "Your position is closed. Now withdraw."), { variant: "primary" })
               : button("closed-seat-closing", "Closing…", () => {}, { disabled: true })}
           {button("closed-seat-take", s.free ? "Withdraw all" : "Withdraw free", () => void act(s, () => planLeave(base), "Withdrawn to your wallet."), s.free ? { variant: "primary" } : {})}
