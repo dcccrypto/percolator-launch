@@ -59,12 +59,12 @@ describe("place: what the trader is told", () => {
   });
   it("held by one: says it needs 2 to fire and that the servers pass it on (the other two are silent, or busy)", async () => {
     const w = world([{}, { order: "silent" }, { order: { code: "busy", why: "this server is starting" } }]), d = await w.desk(), p = placeResting(d, stopWish);
-    await new Promise((x) => setTimeout(x, 5)); w.timeout();
+    await new Promise((x) => setTimeout(x, 40)); w.timeout();
     const r = await p; expect(r.tone).toBe("warn"); expect(r.text).toMatch(/^Held by 1 of 3: it needs 2 to fire, the servers are passing it on/);
   });
   it("held by two: enough to fire, the third is told", () => { expect(placeText({ held: [0, 2], refused: [], silent: [1] }).text).toMatch(/^Set\. Held by 2 of 3 servers\. That is enough to fire it/); });
   it("nobody answers: nothing was set, and it says so", async () => {
-    const w = world([{ order: "silent" }, { order: "silent" }, { order: "silent" }]), d = await w.desk(), p = placeResting(d, stopWish); await new Promise((x) => setTimeout(x, 5)); w.timeout();
+    const w = world([{ order: "silent" }, { order: "silent" }, { order: "silent" }]), d = await w.desk(), p = placeResting(d, stopWish); await new Promise((x) => setTimeout(x, 40)); w.timeout();
     expect(await p).toMatchObject({ tone: "bad", text: expect.stringMatching(/^No price server answered\. Nothing was set/) });
   });
   it("no server is up at all: nothing is sent, nothing is set", async () => {
@@ -104,7 +104,7 @@ describe("cancel: what the trader is told, and which servers", () => {
     [["late", "late", "late"], /^Too late/, null, ""],
     [["no", "no", "silent"], /^No server took the cancel/, null, ""],
   ] as const)("answers %j", async (answers, text, final, by) => {
-    const w = world(answers.map((cancel) => ({ cancel }))), d = await w.desk(), p = cancelOne(d, await merged()); await new Promise((x) => setTimeout(x, 5)); w.timeout();
+    const w = world(answers.map((cancel) => ({ cancel }))), d = await w.desk(), p = cancelOne(d, await merged()); await new Promise((x) => setTimeout(x, 40)); w.timeout();
     const r = await p; typeof text === "string" ? expect(r.text).toBe(text) : expect(r.text).toMatch(text); expect(r.final ?? null).toBe(final);
     if (by === "servers 1 and 2") expect(r.by).toMatch(/^servers? /); expect(r.tone).toBe(final ? "good" : "warn");
   });
