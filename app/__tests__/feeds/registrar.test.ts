@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, SendTransactionError } from "@solana/web3.js";
 import { resetCollectCache } from "@/lib/feeds/collect";
 import { readFeedLog, resetFeedLog } from "@/lib/feeds/feed-log";
-import { deriveFeedKey, readAdmin, registerFeed as ask, resetRegistrar, type Deps } from "@/lib/feeds/registrar";
+import { deriveFeedKey, readAdmin, registerFeed as ask, resetRegistrar, WARM_EVERY_MS, WARM_PER_IP, warmFeed, type Deps } from "@/lib/feeds/registrar";
 import { createFeedTx, deriveFeedLog, policyHash, wakeFeedTx } from "@/lib/feeds/pushfeed";
 import { RULES, type RuleConfig } from "@/lib/feeds/rules";
 import { feedEventsInMemo, FLAGS, memoText, type FeedEvent } from "@/lib/feeds/user-policy";
@@ -538,5 +538,43 @@ describe("guards", () => {
     expect(readAdmin({ LEAN_FEED_ADMIN_KEYPAIR: JSON.stringify(Array(65).fill(1)) } as never)).toBeNull();
     expect(load).not.toHaveBeenCalled();
     vi.restoreAllMocks();
+  });
+});
+
+describe("warming the price servers", () => {
+  const quoteOf = async (mint: string): Promise<FeedEvent> => {
+    let seen: FeedEvent | undefined;
+    await ask(deps({ warm: (e) => { seen = e; } }), mint, "1.1.1.1", true);
+    return seen!;
+  };
+  it("only a quote for a token with no feed hands out what the feed would be made of", async () => {
+    const { mint, pools } = w.add();
+    expect((await quoteOf(mint)).p.map((p) => p[1])).toEqual(pools);
+    const warm = vi.fn();
+    expect((await registerFeed(deps({ warm }), mint, "1.1.1.1")).status).toBe("created");
+    await ask(deps({ warm }), mint, "1.1.1.1", true); // the feed exists now
+    expect(warm).not.toHaveBeenCalled();
+  });
+  it("sends one admin-signed note naming the log, which the log's reader skips", async () => {
+    const { mint } = w.add();
+    const event = await quoteOf(mint);
+    expect(await warmFeed(deps(), event, "1.1.1.1")).toBe(true);
+    expect(c.sent[0]!.signers.map((s) => s.publicKey.toBase58())).toEqual([c.admin.publicKey.toBase58()]);
+    expect(c.sigs[0]!.address).toBe(logKey());
+    expect(JSON.parse(c.sigs[0]!.memo!.replace(/^\[\d+\] /, ""))).toEqual({ ...event, op: "warm" });
+    expect(feedEventsInMemo(c.sigs[0]!.memo)).toEqual([]);
+    expect(await readFeedLog(c.conn, deps().ids, 0, t)).toEqual([]);
+  });
+  it("is not sent twice for a token while it is warm, nor past a visitor's share, nor from a low admin key", async () => {
+    const event = await quoteOf(w.add().mint);
+    expect(await warmFeed(deps(), event, "a")).toBe(true);
+    expect(await warmFeed(deps(), event, "b")).toBe(false);
+    t += WARM_EVERY_MS;
+    expect(await warmFeed(deps(), event, "b")).toBe(true);
+    for (let i = 1; i < WARM_PER_IP; i++) expect(await warmFeed(deps(), await quoteOf(w.add().mint), "a")).toBe(true);
+    const next = await quoteOf(w.add().mint);
+    expect(await warmFeed(deps(), next, "a")).toBe(false);
+    c.balance = 0;
+    expect(await warmFeed(deps(), next, "c")).toBe(false);
   });
 });

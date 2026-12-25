@@ -15,7 +15,7 @@ import { collectFacts, feedSymbol, type Fetch } from "./collect";
 import { judge, proposedSpreadBps, RULES, type RuleConfig } from "./rules";
 import { displaySymbol, type Flag, type FeedEvent, type Tier } from "./user-policy";
 import { rentFor } from "@/lib/engine/rent";
-import { createFeedTx, deriveHourMark, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, type FeedRecord, type Ticket } from "./pushfeed";
+import { createFeedTx, deriveHourMark, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, warmFeedTx, type FeedRecord, type Ticket } from "./pushfeed";
 import { feedAccounts, feedLogComplete, readFeedLog, rememberFeed, seenFeeds, unreadFeeds, type Ids, type LogFeed } from "./feed-log";
 
 export const ADMIN_ENV = "LEAN_FEED_ADMIN_KEYPAIR";
@@ -25,6 +25,11 @@ export const SET_ENV = "LEAN_PUSHFEED_SET";
 /** a feed with no quorum for this long is not being pushed */
 export const STALE_SLOTS = 150n;
 export const WAKE_EVERY_MS = 5 * 60_000;
+export const WARM_ENV = "LEAN_FEED_WARM";
+/** the pushers read a warmed token's pools for this long; and the notes an hour this instance sends, in all and for one visitor. Each costs the admin key one fee */
+export const WARM_EVERY_MS = 90_000;
+export const WARM_PER_HOUR = 30;
+export const WARM_PER_IP = 10;
 /** pushers that all stop leave every feed as it was: for this many slots (about an hour) a feed still holds its place if it was pushed along with the newest one */
 export const STALL_SLOTS = 9_000n;
 /** another server took the ticket first: try this many times */
@@ -84,6 +89,8 @@ export const NOT_HERE = "not available on this deployment";
 export interface Deps {
   conn: Connection; admin: Keypair; ids: Ids; send: (conn: Connection, tx: Transaction, signers: Signer[]) => Promise<string>;
   fetch?: Fetch; cfg?: RuleConfig; now?: () => number;
+  /** told what a new feed would be made of when somebody only asks (a quote). Off unless the deployment sets WARM_ENV */
+  warm?: (event: FeedEvent) => void;
 }
 
 /** starts (creations and wakes) charged to an IP. Per server instance: the limits that hold for all of them together are the tickets and the capacity */
@@ -94,8 +101,25 @@ const mine = new Map<string, { at: number; failed?: boolean }>();
 const held = new Set<string>();
 const inflight = new Map<string, Promise<RegisterResult>>();
 let pending = 0, rejections = 0, pausedUntil = 0;
-export function resetRegistrar(): void { made.length = 0; mine.clear(); held.clear(); inflight.clear(); pending = 0; rejections = 0; pausedUntil = 0; }
+export function resetRegistrar(): void { made.length = 0; warmed.length = 0; mine.clear(); held.clear(); inflight.clear(); pending = 0; rejections = 0; pausedUntil = 0; }
 const hourOf = (at: number): number => Math.floor(at / HOUR);
+
+const warmed: { at: number; ip: string; mint: string }[] = [];
+/** tell the pushers about a token somebody is looking at. false = nothing was sent. A failure costs speed only, so it is never reported to the visitor */
+export async function warmFeed(d: Deps, event: FeedEvent, ip: string): Promise<boolean> {
+  const now = (d.now ?? Date.now)(), cfg = d.cfg ?? RULES.devnet;
+  while (warmed.length && now - warmed[0]!.at >= HOUR) warmed.shift();
+  if (warmed.length >= WARM_PER_HOUR || warmed.filter((w) => w.ip === ip).length >= WARM_PER_IP || warmed.some((w) => w.mint === event.m && now - w.at < WARM_EVERY_MS)) return false;
+  warmed.push({ at: now, ip, mint: event.m }); // in the same synchronous step as the check
+  try {
+    if ((await d.conn.getBalance(d.admin.publicKey, "confirmed")) < cfg.minAdminLamports) return false;
+    await d.send(d.conn, warmFeedTx(d.ids.program, d.ids.set, d.admin.publicKey, event), [d.admin]);
+    return true;
+  } catch (e) {
+    console.error(`[lean-feeds] warm note failed: ${(e as Error)?.name ?? "error"}`);
+    return false;
+  }
+}
 /**
  * How a start ended. `rejected` = the chain or its simulation refused the transaction: nothing was made, the charge is given back. `raced` = refused because another
  * server was first; that says nothing about whether starting works. `unknown` = it may still land.
@@ -264,6 +288,7 @@ async function register(d: Deps, mint: string, ip: string, quote: boolean): Prom
   };
   // the caller pays for the account: nothing is sent, or charged to anybody's limit, before the rent is there
   const missing = (await rentFor(conn, FEED_SIZE)) - (account?.lamports ?? 0);
+  if (quote) d.warm?.(event);
   if (quote || missing > 0) return { status: "unfunded", lamports: Math.max(0, missing), ...view(event), ...terms };
   // somebody already over a limit costs no further reads; the check that counts is the one at the charge
   const early = personal(cfg, ip, now);
