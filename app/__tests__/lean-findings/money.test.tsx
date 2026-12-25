@@ -48,7 +48,7 @@ vi.mock("@/hooks/lean/addons/useLivePrice", () => ({
 import { MarketInfo } from "@/components/lean/app/trade/MarketInfo";
 import LeanAnalytics from "@/components/lean/app/pages/LeanAnalytics";
 import LeanDashboard from "@/components/lean/app/pages/LeanDashboard";
-import { limitsView, limitsLines, type LimitsInput } from "@/lib/engine/addons/views/limits";
+import { EXIT_WINDOW_TEXT, limitsView, limitsLines, type LimitsInput } from "@/lib/engine/addons/views/limits";
 import { fixtureLimits } from "../engine/addons/limits-fixture";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 
@@ -109,6 +109,16 @@ describe("money shown wrong", () => {
     expect(roomText).toContain("$50");
     expect(roomText).not.toContain("$1,800");
     expect(limitsText).toContain("Busy-market fee");
+
+    // a market whose fills the pool answers for: said beforehand that others can close a position, and nothing about finding another trader
+    expect(screen.getByTestId("info-others-close").textContent).toContain("closed without its owner");
+    expect(limitsText).toContain("You can close at any time, without a spread or a fee.");
+    expect(limitsText).not.toContain(EXIT_WINDOW_TEXT);
+    cleanup();
+    const { book: _b, ...plain } = baseInput;
+    render(<MarketInfo it={{ ...it0, limits: limitsView(plain), limitsInput: plain } as MarketItem} m={{ busy: null } as never} />);
+    expect(screen.queryByTestId("info-others-close")).toBeNull();
+    expect(screen.getByTestId("lean-limits").textContent).toContain(EXIT_WINDOW_TEXT);
   });
 
   it("LeanAnalytics PriceLine must show per-token prices on 1,000-token (unitExp=-9) markets and 12.5% closeLine MM", () => {

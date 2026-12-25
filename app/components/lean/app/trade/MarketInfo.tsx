@@ -13,6 +13,7 @@ import { limitsLines, limitsView, withCap, xs, EXIT_WINDOW_TEXT } from "@/lib/en
 import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
 import { marketLeverage } from "@/lib/engine/addons/seat/leverage";
 import { closeLine } from "@/lib/engine/addons/seat/read";
+import { CLOSING, OTHERS_CLOSE } from "@/lib/engine/addons/seat/words";
 import { tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { BufferAdd } from "../../addons/BufferPanel";
@@ -58,6 +59,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
         <Answer q="Protection" testid="info-protection">
           {line !== null ? <>A position is closed while its money is still {pct(line)} of its size, before it can owe more than it has.{forced ? ` A position closed this way pays a ${pct(forced)} fee.` : ""}</> : "–"}
           {it.record && <Sub>If one ever does owe more, the market&apos;s loss buffer pays first. If the buffer runs out, the market closes and everyone is settled.</Sub>}
+          {input?.book && <Sub><span data-testid="info-others-close">{OTHERS_CLOSE}</span></Sub>}
           {it.smoothed && <Sub>The price used for closing positions moves a limited step at a time, so a short spike cannot close yours.</Sub>}
         </Answer>
       </dl>
@@ -70,7 +72,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
             <Stat label="Margin initial / maint." value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"} hint="What a position needs when it is opened, and what it needs to stay open" />
           </StatGrid>
         </div>
-        {limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(limits, it.markPrice, per, it.asset ?? "units").map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{EXIT_WINDOW_TEXT}</p>}
+        {limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(limits, it.markPrice, per, it.asset ?? "units").map((l) => (input?.book && l === EXIT_WINDOW_TEXT ? CLOSING : l)).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{it.bySeat ? CLOSING : EXIT_WINDOW_TEXT}</p>}
         {priceSourceLine(it) && <p data-testid="lean-price-source" className="mt-3">{priceSourceLine(it)}</p>}
         {it.smoothed && <p data-testid="lean-smoothing" className="mt-1">{smoothingLine(it) ?? "Long-tail class: the mark follows a smoothed price (it moves at most a set step per update) so a short spike cannot liquidate you."}</p>}
         {it.funding.kind === "relay" && <p className="mt-1">{fundingLandedLine(it.funding)}</p>}

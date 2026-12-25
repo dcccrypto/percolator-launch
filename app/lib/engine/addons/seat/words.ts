@@ -43,8 +43,11 @@ const BY_WORD: Record<string, string> = {
 /** the servers take no more orders of this seat for an hour, a close neither (IFACE "spoil"); the wallet's way on the chain is open */
 export const SPOILT = "Too many of your orders failed on their own terms, so the price servers take no more of them for an hour. You can close with your wallet.";
 /** a close that the pool asked for (op 21) */
-export const FORCED = "This market lost too much. Your position is being closed at the token's price now, at most 10% worse than the market's price. The gain is yours.";
+export const FORCED = "This market lost too much. Your position is being closed at the token's price now, at most 10% worse than the market's price. What is left is yours.";
 export const ASKED = "Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds.";
+/** said on the market's page, before it happens (ops 21 and 23; op 22 is the margin line above it) */
+export const OTHERS_CLOSE = "In two more cases a position can be closed without its owner, all of it or a part: when the market's liquidity lost too much or is small for what is open (at most 10% worse than the market's price), and when one side grows to more than half of that liquidity (against the other side, within 1%). There is no fee, and what is left is the owner's.";
+export const CLOSING = "You can close at any time, without a spread or a fee. When the price is old or has just jumped, it can take a few minutes, and closing all of it works sooner than a part.";
 /** the seat fell under its margin and somebody had it closed (op 22), or one side was too large and two seats were closed against each other (op 23). `line`: bps */
 export const underText = (u: { broke: boolean; two?: boolean; px: bigint; qty?: bigint }, line: bigint | null, per = 1n, asset = ""): string =>
   u.two ? `One side of this market grew to more than half of its liquidity. So ${n6(tokenQty(u.qty ?? 0n, per), 6)}${asset ? ` ${asset}` : ""} of your position was closed against a trader of the other side, at ${tokenPxText(u.px, per)} and without a fee.`
