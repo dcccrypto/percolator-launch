@@ -260,7 +260,7 @@ async function whyNoOpen(ctx: AddonsContext, cfgAddress: PublicKey): Promise<str
 }
 
 /** the market's last price and its age in slots when it is older than Core allows, else null */
-async function oldPrice(ctx: AddonsContext, market: PublicKey): Promise<{ mark: bigint; slots: bigint; at: string } | null> {
+export async function oldPrice(ctx: AddonsContext, market: PublicKey): Promise<{ mark: bigint; slots: bigint; at: string } | null> {
   const [info, slot] = await Promise.all([ctx.conn.getAccountInfo(market, "confirmed"), ctx.conn.getSlot("confirmed")]);
   if (!info) return null;
   const m = parseMarket(Buffer.from(info.data)), slots = BigInt(slot) - m.lastOracleSlot;

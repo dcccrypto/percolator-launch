@@ -17,7 +17,7 @@ import { bySeat, readPool, readSeatView, type SeatView } from "@/lib/engine/addo
 import { afterFill } from "@/lib/engine/addons/seat/after-fill";
 import { __forgetEntriesForTest, lookBack, noteFill, seatEntry } from "@/lib/engine/addons/seat/entry";
 import { freeOf, mustStay } from "@/lib/engine/addons/seat/free";
-import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
+import { askOver, planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { ALL, deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { expectedFill } from "@/lib/engine/addons/seat/cost";
 import { closeAll, seatOrder, type Wish } from "@/lib/engine/addons/seat/flow";
@@ -65,8 +65,8 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
         const real = await view(), ks = (x: SeatView) => { const m = x.core!.market; return `${m.markPrice}/${m.kLong}/${m.kShort}`; }, still = ks(real) === ks(v), a = mine.account, b = real.account;
         expect([mine.seat.seq, a.positions[0]?.side, a.positions[0]?.size]).toEqual([real.seat.seq, b.positions[0]?.side, b.positions[0]?.size]);
         say(`    from the fill in ${took.toFixed(1)} ms: worth ${a.equity} / chain ${b.equity}, free ${a.capital} / ${b.capital}, liquidation ${a.positions[0]?.health?.liqPrice} / ${b.positions[0]?.health?.liqPrice}, ${still ? "price and funding stood still" : "price or funding moved in between"}`);
-        // the gain of a closed position is free on the chain at once when the pool's loss is booked in the same trade, which the page cannot know: until the next read it then says less, never more
-        const booked = !b.positions[0] && b.capital > a.capital && b.capital === b.equity ? b.capital : a.capital;
+        // the gain of what was closed is free on the chain at once when the pool's loss is booked in the same trade, which the page cannot know: until the next read it then says less, never more, and by no more than that gain
+        const due = a.positions[0] ? a.positions[0].bookedPnl : a.equity - a.capital, booked = b.capital > a.capital && b.capital - a.capital <= due ? b.capital : a.capital;
         if (still) expect([a.equity, booked, a.lockedMargin, a.totalMaintenanceMargin, a.positions[0]?.health?.liqPrice]).toEqual([b.equity, b.capital, b.lockedMargin, b.totalMaintenanceMargin, b.positions[0]?.health?.liqPrice]);
         const entry = seatEntry(real); if (b.positions[0]) expect(entry).not.toBeNull();
         __forgetEntriesForTest(real.address.toBase58()); let found = false; const t2 = Date.now(); while (!(found = await lookBack(conn, pool.program, real)) && Date.now() - t2 < 8_000) await later(300); expect(found).toBe(true); expect(seatEntry(real)).toBe(entry); say(`    entry ${entry}, found again on the chain after ${Date.now() - t2} ms`);
@@ -75,8 +75,11 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
       const seen: bigint[] = [], watch = setInterval(() => seen.push(...lane.state(cfg).prices), 50); unwatch = () => clearInterval(watch);
       const expected = async (v: SeatView, w: Wish) => { const s = lane.state(cfg), p = v.account.positions[0], held = !p ? 0n : p.side === "long" ? p.size : -p.size, i = (await readLimitsInput(ctx, cfg, null)).input;
         seen.length = 0; return { e: expectedFill({ limits: i, prices: s.prices, mark: i.market.markPrice, capUsd: s.capUsd, held, buys: w.buys, qty: w.qty === ALL ? (held < 0n ? -held : held) : w.qty, feeBps: v.core?.market.tradeFeeBps ?? 0n }), mark: i.market.markPrice, prices: s.prices }; };
-      const asShown = async (x: Awaited<ReturnType<typeof expected>>, w: Wish, f: { px: bigint }) => { const after = (await readLimitsInput(ctx, cfg, null)).input.market.markPrice /* the keeper can move it during an order */, all = [x.mark, after, ...x.prices, ...seen], lo = all.reduce((a, b) => (b < a ? b : a)), hi = all.reduce((a, b) => (b > a ? b : a)), e = x.e!; expect(e).not.toBeNull();
-        const off = f.px > e.px ? f.px - e.px : e.px - f.px, moved = hi - lo; say(`    shown ${e.px} (${e.totalBps} bps: spread ${e.spreadBps}, crowding ${e.crowdBps}, fee ${e.feeBps}), filled ${f.px}: ${(off * 10_000n) / e.px} bps apart, prices moved ${(moved * 10_000n) / e.now} bps`);
+      const asShown = async (x: Awaited<ReturnType<typeof expected>>, w: Wish, f: { px: bigint }) => { const after = (await readLimitsInput(ctx, cfg, null)).input.market.markPrice /* the keeper can move it during an order */, e = x.e!; expect(e).not.toBeNull();
+        const off = f.px > e.px ? f.px - e.px : e.px - f.px, span = () => { const all = [x.mark, after, ...x.prices, ...seen]; return all.reduce((a, b) => (b > a ? b : a)) - all.reduce((a, b) => (b < a ? b : a)); };
+        // the servers sign at their newest price; this side can hear of it only after the fill
+        for (let i = 0; i < 10 && off * 100n > span() * 104n + e.px / 100n + 200n; i++) await later(200);
+        const moved = span(); say(`    shown ${e.px} (${e.totalBps} bps: spread ${e.spreadBps}, crowding ${e.crowdBps}, fee ${e.feeBps}), filled ${f.px}: ${(off * 10_000n) / e.px} bps apart, prices moved ${(moved * 10_000n) / e.now} bps`);
         expect(off * 100n).toBeLessThanOrEqual(moved * 104n + e.px / 100n + 200n); }; // to a basis point, the move itself carried through spread and crowding
       const trade = async (w: Wish) => { for (let i = 0; ; i++) { const v = await view(), shown = await expected(v, w), t0 = performance.now(); let ms = 0; const e = await seatOrder(td, { address: v.address, seat: v.seat }, w, (x) => { if (x.at === "filled") ms = performance.now() - t0; });
         if (e.kind === "filled") { say(`  ${w.buys ? "buy" : "sell"}${w.reduceOnly ? " (reduce)" : ""}: filled ${e.fill.qty} at ${e.fill.px} in ${Math.round(ms)} ms`); await asShown(shown, w, e.fill); await sameAsChain(v, w.buys, e.fill); return e.fill; } say(`  ${e.kind}: ${e.text}`); if (i >= 6) throw new Error(e.text); await later(3_000); } };
@@ -93,7 +96,8 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
       // the servers are not asked for this one
       await sendIt("ask for a close", () => planAskClose(base)); expect((await view()).seat.asked).toBe(true);
       const v = await view(); await expect(seatOrder(td, { address: v.address, seat: v.seat }, closeAll(false, up))).resolves.toMatchObject({ kind: "refused", why: "asked" });
-      for (let i = 0; i < 15 && (await view()).seat.asked; i++) { await later(3_000); await runPlan(t.d, "finish the close", () => planSettleClose(base)).then((r) => cost("finish the close", r.signature)).catch((e) => say(`  not yet: ${(e as Error).message.slice(0, 120)}`)); }
+      // as on the page: an ask that ran out, when the price servers skipped a turn or two, is asked again
+      for (let i = 0; i < 60; i++) { const s = (await view()).seat; if (!s.asked) break; await later(3_000); if (askOver(s, BigInt(await conn.getSlot("confirmed")))) { await sendIt("ask again", () => planAskClose(base)); continue; } await runPlan(t.d, "finish the close", () => planSettleClose(base)).then((r) => cost("finish the close", r.signature)).catch((e) => say(`  not yet: ${(e as Error).message.slice(0, 120)}`)); }
       const settled = !(await view()).seat.asked; // looked at last, so that a close that never fills still shows whether the rest works
       if (!settled) { await sendIt("cancel the close", () => planDropClose(base)); await trade(closeAll(false, up)); }
       expect(await held()).toBe(0n);
@@ -111,10 +115,11 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
         for (let i = 0; ; i++) {
           const v = await view(), s = lane.state(cfg), limits = (await readLimitsInput(ctx, cfg, null)).input, mark = limits.market.markPrice, settled = v.account.capital + v.account.lockedMargin;
           const l: Lever = { limits, mark, base: basePrice(s.prices, mark, buys), capUsd: s.capUsd, held: 0n, buys, money: v.account.equity < settled ? v.account.equity : settled, feeBps: v.core!.market.tradeFeeBps }, r = leverRange(l), half = qtyForLever(l, r.max / 2, r.most);
-          const over = await seatOrder(td, { address: v.address, seat: v.seat }, { buys, qty: (r.most * 104n) / 100n, worst: buys ? up : down }); expect(over).toMatchObject({ kind: "refused" });
+          // once only: the servers shut a seat out for a while whose orders keep failing on their own terms ("spoil")
+          const over = i ? null : await seatOrder(td, { address: v.address, seat: v.seat }, { buys, qty: (r.most * 104n) / 100n, worst: buys ? up : down }); if (over) expect(over).toMatchObject({ kind: "refused" });
           const e = await seatOrder(td, { address: v.address, seat: v.seat }, { buys, qty: r.most, worst: buys ? up : down });
-          say(`  ${buys ? "long" : "short"} with ${l.money}: slider to ${r.max}x = ${r.most} contracts (half: ${half}); 104 % ${over.kind === "refused" ? over.why : ""}, the largest ${e.kind}`);
-          if (e.kind !== "filled" && i < 3) { await later(3_000); continue; } // the price moved more than what is kept back
+          say(`  ${buys ? "long" : "short"} with ${l.money}: slider to ${r.max}x = ${r.most} contracts (half: ${half}); 104 % ${over?.kind === "refused" ? over.why : "not tried again"}, the largest ${e.kind}`);
+          if (e.kind !== "filled" && i < 5) { say(`    ${e.kind}: ${e.text}`); await later(3_000); continue; } // the price moved more than what is kept back
           expect(e.kind).toBe("filled"); const now = await view(), p = now.account.positions[0]!; expect(p.size).toBe(r.most);
           const lev = Number((p.size * now.core!.market.markPrice) / now.account.equity) / Number(U); expect(Math.abs(lev - r.max)).toBeLessThan(0.15); break;
         }

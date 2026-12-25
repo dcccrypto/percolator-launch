@@ -6,7 +6,7 @@ import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, ge
 import type { AddonsContext } from "../context";
 import type { EnginePlan } from "../../types";
 import { LeanAdapter, memoryHints } from "../../lean";
-import { feedProofOf, planRcExit, readLimitsInput } from "../views/rc";
+import { feedProofOf, oldPrice, planRcExit, readLimitsInput } from "../views/rc";
 import { freeOf } from "./free";
 import * as O from "./orders";
 import { keyWorks, readSeat, readSeatView } from "./read";
@@ -104,15 +104,15 @@ export async function planDropClose(a: Base): Promise<EnginePlan> {
   if (!seat.asked) throw new Error("There is no close to cancel: it has been filled or cancelled.");
   return { label: "cancel the close", signers: [], instructions: [O.dropClose(a.pool, { seat: address, signer: a.wallet })] };
 }
-/** Fills the asked close at the price the market's own feed agreed on after it. Anybody may send it; the keeper does. The market's price update goes first: where no keeper looks after the market any more, its price is too old for Core (106). */
+/** Fills the asked close at the price the market's own feed agreed on after it. Anybody may send it; the keeper does. Where no keeper looks after the market any more, its own price is too old for Core (106): then the price update goes first. Only then, since the relay refuses it (300) on a feed that is old for it and still young enough for the close. */
 export async function planSettleClose(a: Base): Promise<EnginePlan> {
   const { ctx, pool } = a, { address, seat } = await mustSeat(a);
   if (!seat.asked) throw new Error("There is no close to finish: it has been filled or cancelled.");
   const proof = await feedProofOf(ctx, pool.market);
   if (typeof proof !== "object") throw new Error("This market's price source could not be read. Try again in a moment.");
-  const infos = await ctx.conn.getMultipleAccountsInfo([seat.portfolio, pool.lpPortfolio], "confirmed");
+  const [infos, old] = await Promise.all([ctx.conn.getMultipleAccountsInfo([seat.portfolio, pool.lpPortfolio], "confirmed"), proof.crank ? oldPrice(ctx, pool.market) : null]);
   const fresh = [seat.portfolio, pool.lpPortfolio].filter((_, i) => infos[i] && marketsOf(parsePortfolio(Buffer.from(infos[i]!.data))).length > 0).map((k) => O.fresh(pool, k));
-  return { label: "finish the close", signers: [], instructions: [...(proof.crank ? [proof.crank] : []), ...fresh, O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
+  return { label: "finish the close", signers: [], instructions: [...(proof.crank && old ? [proof.crank] : []), ...fresh, O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
 }
 /** A position that was cut down to nothing, when an account on the other side went broke with more than it had: no order can end it, neither a signed one nor an asked close (1023). Core's own clearing does. */
 export const nothingLeft = (p: { closeSize?: bigint } | null | undefined): boolean => p?.closeSize === 0n;
