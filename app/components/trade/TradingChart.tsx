@@ -162,10 +162,14 @@ export interface LeanChartSource {
   liqUsd: number | null;
 }
 
-const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: LeanChartSource }> = ({
+/** a stop loss, take profit or limit order that is waiting: one dashed line with its label ("SL 27.00", "TP 36.00", "LIM 28.50"), gone when the order ends */
+export interface RestingLine { id: string; price: number; label: string; kind: "stop" | "take" | "limit" }
+
+const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: LeanChartSource; restingLines?: RestingLine[] }> = ({
   slabAddress,
   mintAddress: mintProp,
   lean,
+  restingLines,
 }) => {
   const isLean = lean !== undefined;
   const mintAddress = isLean ? lean.symbol ?? lean.token?.mint : mintProp, units = lean && !lean.symbol ? lean.token?.units ?? 1 : 1;
@@ -236,6 +240,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
   const prevTickPriceRef = useRef<number | null>(null);
   const liqLineRef = useRef<ReturnType<ISeriesApi<"Candlestick">["createPriceLine"]> | null>(null);
   const entryLineRef = useRef<ReturnType<ISeriesApi<"Candlestick">["createPriceLine"]> | null>(null);
+  const restLinesRef = useRef(new Map<string, ReturnType<ISeriesApi<"Candlestick">["createPriceLine"]>>());
   // When the liquidation price falls outside the visible price range (e.g. a
   // far-above-entry liq on a low-leverage / heavily-collateralized short), the
   // Liq price LINE is drawn off the top/bottom of the canvas with nothing to
@@ -723,6 +728,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
       priceLineRef.current = null;
       liqLineRef.current = null;
       entryLineRef.current = null;
+      restLinesRef.current.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -853,6 +859,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
     priceLineRef.current = null;
     liqLineRef.current = null;
     entryLineRef.current = null;
+    restLinesRef.current.clear();
     prevTickPriceRef.current = null;
 
     // Adaptive price-scale precision. lightweight-charts defaults every
@@ -1206,6 +1213,19 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
     // The liq line was just (re)synced — refresh the off-screen chip to match.
     recomputeLiqEdge();
   }, [seriesEpoch, liqLinePrice, entryLinePrice, recomputeLiqEdge]);
+
+  // Waiting stop loss / take profit / limit orders: one dashed line each, removed when the order ends
+  const restingKey = (restingLines ?? []).map((l) => `${l.id}|${l.price}|${l.label}|${l.kind}`).join(";");
+  useEffect(() => {
+    const series = seriesRef.current, lines = restLinesRef.current, want = new Map((restingLines ?? []).map((l) => [l.id, l]));
+    for (const id of [...lines.keys()]) if (!want.has(id)) { const ref = { current: lines.get(id) ?? null }; syncOverlayPriceLine(series, ref, null, () => ({})); lines.delete(id); }
+    for (const l of want.values()) {
+      const ref = { current: lines.get(l.id) ?? null };
+      syncOverlayPriceLine(series, ref, l.price, () => ({ color: l.kind === "stop" ? chartThemeRef.current.downColor : l.kind === "take" ? chartThemeRef.current.upColor : chartThemeRef.current.entryLine, lineWidth: 1 as const, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: l.label }));
+      if (ref.current) { lines.set(l.id, ref.current); if (ref.current.options().title !== l.label) ref.current.applyOptions({ title: l.label }); } else lines.delete(l.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seriesEpoch, restingKey]);
 
   // Phase 2: Live tick -> chart. Subscribes directly to the price store
   // (bypassing React state/useLivePrice() entirely, per the reference doc's

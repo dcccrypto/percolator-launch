@@ -4,7 +4,7 @@
  * The order box of a market whose pool is traded through the price servers. The first trade is one approval (account here, this browser's key, money), then the order fills; every later
  * order needs no wallet window. When the servers are away the wallet can still close, on the chain.
  */
-import { useEffect, useRef, type FC } from "react";
+import { useEffect, useRef, useState, type FC } from "react";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button } from "@/components/ui/Button";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
@@ -14,6 +14,8 @@ import { capLine, openBlockLine, priceAgeText } from "@/lib/engine/addons/views/
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
+import type { RestingView } from "@/hooks/lean/addons/useResting";
+import { LimitSection, ModeSwitch, useAttach } from "./resting/TicketResting";
 import { BoxNote } from "@/components/lean/BoxNote";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { CLOSE_ASK_BPS, basePrice, closeGapBps, pricesKnown, tooFarApart } from "@/lib/engine/addons/seat/servers";
@@ -33,7 +35,8 @@ const px = (v: bigint): string => formatMarkPrice(Number(v) / 1e6);
 const label = "text-[10px] uppercase tracking-[0.15em] text-[var(--text)]";
 const FIRST_DEPOSIT = 100_000_000n;
 
-export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void }> = ({ it, d, buys, setBuys }) => {
+export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void; /** stops, take profits and limit orders; without it the box is a market order only */ rest?: RestingView }> = ({ it, d, buys, setBuys, rest }) => {
+  const [mode, setMode] = useState<"market" | "limit">("market"), attach = useAttach(rest, buys);
   const a = useLeanAccount(), faucet = useLeanAppFaucet(), connected = !!a.wallet;
   const box = useTypedAmount("order", it.address.toBase58()), cashBox = useTypedAmount("seat-first", it.address.toBase58()), inUsd = box.usd, money = cashBox.text;
   // a token's own unit says little (1000NEET), so the box starts in dollars; whoever changes that keeps their choice
@@ -75,7 +78,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const cost = q && gate.block ? null : expectedFill({ limits: it.limitsInput, prices: d.lane.prices, mark: it.markPrice, capUsd, held, buys, qty: q ? q : least, feeBps: it.margins?.tradeFeeBps ?? 0n }), from = q ? "" : "from ";
   const busy = d.busy !== null || a.actions.busy !== null, asked = !!view?.seat.asked;
   const canSend = connected && view !== undefined && !(view && !d.knows) && !busy && !box.resting && !(noSeat && cashBox.resting) && !stop && !away && !asked && !!q && q > 0n && (noSeat ? !!paying && paying > 0n && !short : equity > 0n || !opens);
-  const send = () => { if (canSend && q) void d.trade({ buys, qty: q, worst, reduceOnly: !opens }, d.mayTrade ? undefined : noSeat ? { amount: paying ?? 0n, done: cashBox.sending(formatUnits(start, 6, 2)) } : { amount: 0n }, box.sending()); };
+  const send = () => { if (canSend && q) { const extra = opens ? attach.wanted() : null; void d.trade({ buys, qty: q, worst, reduceOnly: !opens }, d.mayTrade ? undefined : noSeat ? { amount: paying ?? 0n, done: cashBox.sending(formatUnits(start, 6, 2)) } : { amount: 0n }, box.sending()).then((filled) => { if (filled && extra) attach.after(extra); }); } };
   const setQty = (v: bigint) => box.type(inUsd ? formatUnits((v * base) / 1_000_000n, 6, 2) : formatUnits(v, 6, 6));
   const verb = buys ? "Buy" : "Sell", amount = notional ? usd(notional) : "";
 
@@ -88,8 +91,16 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
     );
   };
 
+  if (rest && mode === "limit") return (
+    <section data-testid="seat-ticket" aria-label="Order" className="border border-[var(--border)] bg-[var(--panel-bg)] p-3.5">
+      <ModeSwitch mode={mode} setMode={setMode} />
+      <div className="mb-3 flex gap-1" role="group" aria-label="Side">{side(true)}{side(false)}</div>
+      <LimitSection rest={rest} buys={buys} asset={asset} />
+    </section>
+  );
   return (
     <section data-testid="seat-ticket" aria-label="Order" className="border border-[var(--border)] bg-[var(--panel-bg)] p-3.5">
+      {rest && <ModeSwitch mode={mode} setMode={setMode} />}
       <div className="mb-3 flex gap-1" role="group" aria-label="Side">{side(true)}{side(false)}</div>
 
       {connected && noSeat && (
@@ -135,6 +146,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
         {room !== null ? <div className="flex justify-between" title="How much more this side can take now: it follows the market's liquidity and how deep the token's own pools are"><dt>{buys ? "Room to buy" : "Room to sell"}</dt><dd data-testid="seat-room" className="tabular-nums" style={mono}>{usd(room, 0)}</dd></div> : null}
       </dl>
 
+      {(held === 0n || held > 0n === buys) && attach.fold}
       {!connected ? <div className="mt-3 [&_button]:w-full"><ConnectButton /></div> : (
         <>
           {view !== undefined && d.knows && !d.mayTrade && !away && <p data-testid="seat-consent" className="mt-3 text-[12px] text-[var(--text-secondary)]">{CONSENT}<Loses d={d} /></p>}
@@ -150,6 +162,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
       {/* below the buttons: it comes and goes with the price, and must not move them under a finger */}
       {stop && <p data-testid="seat-stop" className="mt-3 text-[12px] text-[var(--warning)]">{stop}</p>}
       {d.status && <SeatStatusLine d={d} />}
+      {attach.said}
     </section>
   );
 };
