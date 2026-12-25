@@ -2,7 +2,8 @@
  * Core pays the gains of a market all or not at all, out of losses that are booked, and a loss is booked only when somebody refreshes the account that has it. The keeper does that all the
  * time. In a market that nobody looks after any more it is left to whoever wants their gain: anybody may send it, and the steps that get a person's money out take it along.
  */
-import type { PublicKey } from "@solana/web3.js";
+import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { writeOff } from "../views/broke";
 import { clearDeadLeg, companions, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext } from "../context";
 import { scanning } from "../../scan";
@@ -38,5 +39,12 @@ export function whoOwes(others: readonly Other[], book: Portfolio, markets: Mark
   }
   return { who, markets: now };
 }
-/** books the loss of an account, and in a market that is ending takes its position out as well */
-export const bookLoss = (pool: Pool, address: PublicKey, clear = false) => [PO.fresh(pool, address), ...(clear ? [clearDeadLeg(pool.percolator, { market: pool.market, portfolio: address })] : [])];
+/** books the loss of an account */
+export const bookLoss = (pool: Pool, address: PublicKey) => [PO.fresh(pool, address)];
+/** the same in a market that is ending, where the position goes as well. `markets`: as they are after it. null: Core would refuse it */
+export function takeOut(pool: Pool, o: Other, markets: Markets, slot: bigint): { ixs: TransactionInstruction[]; markets: Markets } | null {
+  const off = writeOff(pool.percolator, { dex: pool.dex, address: o.address, market: pool.market, book: o.book, markets, slot }); if (off) return { ixs: [off.ix], markets: off.markets };
+  const r = simulateRefresh(o.book, markets, slot), id = pool.market.toBase58(); if (!r.ok) return null;
+  const m = r.markets.get(id)!, held = o.book.legs.some((l) => l.market.equals(pool.market) && l.rawBasis > 0n);
+  return { ixs: [PO.fresh(pool, o.address), ...(held ? [clearDeadLeg(pool.percolator, { market: pool.market, portfolio: o.address })] : [])], markets: held ? new Map([...r.markets, [id, { ...m, activeLegs: m.activeLegs - 1n }]]) : r.markets };
+}

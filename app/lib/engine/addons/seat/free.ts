@@ -3,7 +3,7 @@
  * `staysCovered`, 1025), as after an opening; Core alone would let it go to its own limit. Without a position all of it can go.
  */
 import type { EngineAccount } from "../../types";
-import { companions, simulateRefresh, withdrawable, type Market } from "@percolator/lean";
+import { STATUS, claimable, companions, simulateRefresh, withdrawable, type Market } from "@percolator/lean";
 import type { SeatView } from "./read";
 import { levInForce, type LimitsInput } from "../views/limits";
 
@@ -17,9 +17,14 @@ export function mustStay(i: Pick<LimitsInput, "cfg" | "market" | "nowSlot">, siz
   const imr = companions.riskController.baseImr(i.market.imBps, levInForce(i.cfg, i.cfg.ceilX100, i.nowSlot));
   return cdiv(cdiv(size * i.market.markPrice, 1_000_000n) * imr, BPS);
 }
+/** without a position, as the withdrawal (plans.ts planLeave) works it out: a gain that the market can pay comes with it, and in a market that is settled it is claimed on the way */
+function freeFlat(core: NonNullable<SeatView["core"]>): bigint {
+  const gain = core.market.status === STATUS.RESOLVED ? core.portfolio.legs.find((l) => l.market.equals(core.key) && l.posPnl > 0n)?.posPnl : undefined;
+  return gain ? core.portfolio.capital + claimable(core.market, gain) : withdrawable(core.portfolio, new Map([[core.key.toBase58(), core.market]]), core.slot).amount;
+}
 /** null: there is a position and the pool's rules are not read yet. `core`: the chain's own state of the seat; without it a gain that Core would pay out is left out */
 export function freeOf(a: Pick<EngineAccount, "capital" | "lockedMargin" | "equity" | "positions">, i: Pick<LimitsInput, "cfg" | "market" | "nowSlot"> | null | undefined, core?: SeatView["core"]): bigint | null {
-  const p = a.positions[0]; if (!p) return a.capital;
+  const p = a.positions[0]; if (!p) return core ? freeFlat(core) : a.capital;
   if (!i) return null;
   if (core) {
     // the withdrawal brings the account up to date first: settled losses are gone, a gain that the market can pay is in, and with a price that is too old nothing goes out at all

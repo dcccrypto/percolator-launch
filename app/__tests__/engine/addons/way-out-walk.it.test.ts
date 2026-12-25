@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * The promise of way-out.ts on the REAL programs: whatever state a seat is in, a person who only presses what the page offers gets everything out. Seats are put into random states (open, partly
- * closed, a close asked, one asked by the pool, both at once, a pool with money for a part only, flat with a gain that is not paid, a side cut to nothing, no price any more, the market winding down, resolved), with and without somebody
+ * closed, a close asked, one asked by the pool, both at once, a pool with money for a part only, flat with a gain that is not paid, a side cut to nothing, somebody who owes more than they have, no price any more, the market winding down, resolved), with and without somebody
  * else looking after the market, then left by the steps of `readLeft` (the portfolio's list) or `waysHere` (the market's page) and by nothing else, until the seat is closed.
  * Needs the SDK's checkout and the program files; no chain runs:
  *   LEAN_SDK=<percolator-sdk/lean> LEAN_ELF_DIR=<dir> LEAN_ADDON_ELF_DIR=<dir> LEAN_ORDERS_ELF_DIR=<dir> [WALKS=60] [SEED=1] npx vitest run __tests__/engine/addons/way-out-walk.it.test.ts
@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import nacl from "tweetnacl";
-import { MktOff, clearDeadLeg, closeMarket, companions, liquidatePortfolio, resolveMarket, startWindDown, type Market, type Portfolio } from "@percolator/lean";
+import { MktOff, clearDeadLeg, closeMarket, companions, liquidatePortfolio, resolveMarket, simulateRefresh, startWindDown, type Market, type Portfolio } from "@percolator/lean";
 /** the network, and nothing else, is replaced: what the page plans goes through its own runPlan and sendPlan */
 const net = vi.hoisted(() => ({ send: null as null | ((ixs: unknown[], signers: unknown[]) => { ok: boolean; code?: unknown }) }));
 vi.mock("@/lib/tx", async (o) => ({ ...(await o<object>()), sendTx: async (a: { instructions: unknown[]; signers?: unknown[] }) => { const r = net.send!(a.instructions, a.signers ?? []); if (!r.ok) throw new Error(`custom program error: 0x${Number(r.code).toString(16)}`); return "sig"; } }));
@@ -73,6 +73,13 @@ async function walk(seed: number) {
     // the pool itself asks for the close of a winner, after it lost a lot
     force: async () => { const v = await seat(); if (v.forced || !size() || kind !== "user" || status() !== 0) return "-"; const b = w.data(pool.cfg); b.writeBigUInt64LE(20_000n * U, 392); w.setData(pool.cfg, pool.program, b); tick(); const r = w.send([po.closeWinner(pool, { seat: v.address, portfolio: account.publicKey })]); forced ||= r.ok; return r.ok; },
     against,
+    // somebody owes more than they have, and nobody has closed them yet: the person themselves, or the one on the other side
+    broke: () => {
+      const who = [theirs.publicKey, account.publicKey].filter((k) => w.exists(k) && legOf(w.portfolio(k), x.market)?.rawBasis), k = R.pick(who); if (!k || !feed || status() !== 0) return "-";
+      const l = legOf(w.portfolio(k), x.market)!, d = w.data(k), owes = () => { const m = simulateRefresh(w.portfolio(k), new Map([[x.market.toBase58(), market()]]), w.slot); return !m.ok && m.code === 107; }; d.writeBigUInt64LE(0n, 104); w.setData(k, core, d);
+      for (let i = 0; i < 60 && !owes(); i++) { const at = market().markPrice; price = l.sideName === "short" ? (at * 1008n) / 1000n : (at * 992n) / 1000n; tick(30n); }
+      return !owes() ? "-" : k.equals(account.publicKey) ? true : "the other one";
+    },
     // the closing of a broke account has taken all contracts of both sides
     cut: () => { if (!size() || status() !== 0) return "-"; const d = w.data(x.market); for (const at of [MktOff.oiLong, MktOff.oiShort]) d.writeBigUInt64LE(0n, at); w.setData(x.market, core, d); tick(); return true; },
     dead: () => { feed = false; w.warp(BigInt(R.pick([50, 5_000, 220_000]))); },
@@ -98,7 +105,7 @@ async function walk(seed: number) {
     if (status() === 0 && v.asked && feed) w.send([po.fresh(pool, account.publicKey), po.fresh(pool, pool.lpPortfolio), po.settleClose(pool, { seat: v.address, portfolio: account.publicKey, relayCfg: x.relayCfg, price: x.source })]);
     if (status() === 1) { sweep(); w.send([resolveMarket(core, { market: x.market })]); }
   };
-  const names = Object.keys(life), plans = [["open", "up"], ["open", "down"], ["open", "rest"], ["open", "ask"], ["open", "force"], ["open", "cut"], ["open", "up", "wind"], ["open", "down", "dead"], ["open", "up", "all"], ["rest"], ["open", "up", "all", "wind", "resolve", "gone"], ["rest", "wind", "resolve", "gone"], ["open", "down", "all", "wind", "resolve", "gone"], ["open", "ask", "dead"], ["open", "dead"], ["open", "up", "ask", "dead"], ["open", "force", "dead"], ["open", "part", "dead"], ["open", "against", "ask"], ["open", "against", "ask"], ["open", "against", "force"], ["open", "force", "ask"], ["open", "ask", "force"]];
+  const names = Object.keys(life), plans = [["open", "up"], ["open", "down"], ["open", "rest"], ["open", "ask"], ["open", "force"], ["open", "cut"], ["open", "up", "wind"], ["open", "down", "dead"], ["open", "up", "all"], ["rest"], ["open", "up", "all", "wind", "resolve", "gone"], ["rest", "wind", "resolve", "gone"], ["open", "down", "all", "wind", "resolve", "gone"], ["open", "ask", "dead"], ["open", "dead"], ["open", "broke", "wind"], ["open", "broke", "dead"], ["open", "against", "broke", "wind"], ["open", "broke"], ["open", "up", "ask", "dead"], ["open", "force", "dead"], ["open", "part", "dead"], ["open", "against", "ask"], ["open", "against", "ask"], ["open", "against", "force"], ["open", "force", "ask"], ["open", "ask", "force"]];
   for (const n of [...R.pick(plans), ...Array.from({ length: R.int(6) }, () => R.pick(names))]) log.push(`${n}: ${(await life[n]!()) ?? "ok"}`);
   // ---- out, by what the page offers and by nothing else
   // some people know only the market's page, where it is a listed one, some only the list of the portfolio, some use both
@@ -141,9 +148,10 @@ describe.skipIf(!SDK)("everybody gets out by what the page offers", () => {
     for (let i = 0; i < WALKS; i++) {
       const r = await walk(SEED + i).catch((e: Error) => ({ error: `seed ${SEED + i}: ${e.message.slice(0, 300)} ${(e.stack ?? "").split("\n").filter((l) => /way-out-walk|test\/e2e/.test(l)).join(" ").slice(0, 500)}` }));
       if ("error" in r) { bad.push(r.error); continue; }
-      add(r.gone ? "out" : "STUCK"); add(`status ${r.before.status}`); if (r.before.open) add("with a position"); if (r.before.asked) add(r.before.open ? "a close asked" : "asked and flat"); r.met.forEach((m) => add(`met ${m}`));
+      // known, and nobody's money: Core takes a broke position that has nothing left to trade out of a market that trades on only at a young price, so without one the empty account stays (its rent)
+      const rent = !r.gone && r.worth <= 0n && r.left === 0n && r.before.status === 0 && r.met.includes("broke") && r.met.includes("cut"); add(r.gone ? "out" : rent ? "only the rent left behind" : "STUCK"); add(`status ${r.before.status}`); if (r.before.open) add("with a position"); if (r.before.asked) add(r.before.open ? "a close asked" : "asked and flat"); r.met.forEach((m) => add(`met ${m}`));
       r.used.forEach((u) => add(`step ${u}`)); r.refused.forEach((u) => add(`said ${u.slice(0, 110)}`));
-      const line = `${r.gone ? "out" : `STUCK, left ${r.left}, worth ${r.worth}`}: ${r.log.join(" | ")}`; say(line); if (!r.gone) bad.push(line);
+      const line = `${r.gone ? "out" : `STUCK, left ${r.left}, worth ${r.worth}`}: ${r.log.join(" | ")}`; say(line); if (!r.gone && !rent) bad.push(line);
       // a button that is offered is not one that the program refuses. Only a Pyth price can be the wrong one: the program takes the first after 12 s and no other. And a pool without money takes over nothing (107)
       const no = r.refused.filter((u) => /REFUSED/.test(u) && !(r.kind === "verified" && /^finish: REFUSED 1052/.test(u)) && !(r.met.includes("against") && /^finish: REFUSED 107/.test(u))); if (no.length) bad.push(`${no[0]} in ${line}`);
     }

@@ -28,6 +28,8 @@ export interface LimitsInput {
   market: LimitsMarket;
   /** LP portfolio equity as Core counts it: capital + totalLockedMm */
   lpEquity: bigint;
+  /** the market owes the pool a gain, which is not in `lpEquity` */
+  lpGain?: boolean;
   /** LP effective position, POS_SCALE units, signed (+ long) */
   lpSigned: bigint;
   nowSlot: bigint;

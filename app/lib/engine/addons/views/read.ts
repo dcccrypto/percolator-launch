@@ -238,7 +238,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     const name = user ? userLabel(tickerOf(user.displaySymbol, user.unitExp), user.mint, user.flags) : null;
     const asset = sym ? sym.replace(/-?PERP$/i, "") || sym : name ?? assetOf(k);
     // the setup state matters for markets with no setup of ours to wait for only when they carry a risk cfg; a failed cfg read leaves it unknown (the chain still decides)
-    const trading = sym && !rcAddr ? undefined : rcAddr && !lim ? undefined : tradingStateOf({ cfg: lim?.cfg ?? null, lpEquity: lim?.lpEquity ?? 0n });
+    const trading = sym && !rcAddr ? undefined : rcAddr && !lim ? undefined : tradingStateOf({ cfg: lim?.cfg ?? null, lpEquity: lim?.lpEquity ?? 0n, lpGain: lim?.lpGain });
     let margins: MarketMargins | undefined;
     let coreState: Market | undefined;
     try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm, markPrice: m.markPrice, maxMoveBps: m.maxMoveBps }; coreState = m; } catch { margins = undefined; coreState = undefined; }
@@ -320,5 +320,5 @@ export const listPartial = (items: readonly MarketItem[] | undefined): boolean =
 export const closedMarketsOf = (items: readonly MarketItem[] | undefined): ClosedMarket[] => (items ? closedBy.get(items as MarketItem[]) ?? [] : []);
 
 /** the market holds liquidity: it must stay listed (and open) whatever its state. Unknown (a failed read) counts as holding. */
-export const holdsLiquidity = (it: Pick<MarketItem, "trading" | "riskCfg">): boolean => !!it.riskCfg && (!it.trading || it.trading.lpEquity > 0n);
+export const holdsLiquidity = (it: Pick<MarketItem, "trading" | "riskCfg">): boolean => !!it.riskCfg && (!it.trading || it.trading.lpEquity > 0n || !!it.trading.lpGain);
 export { previewOrder, maxOrderQty };

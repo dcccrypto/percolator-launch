@@ -85,7 +85,7 @@ type Known = { seat: Stand["seat"]; portfolio: Portfolio | undefined; market: Ma
 /** that state, out of what was read. `market` missing: closed and gone, or (`known` false) only not read yet */
 export function standOf(a: Known, known = true): Stand {
   const m = a.market, old = m && m.status === STATUS.ACTIVE && a.slot !== null && a.slot > m.lastOracleSlot ? a.slot - m.lastOracleSlot : 0n;
-  return { seat: a.seat, slot: a.slot, pyth: a.pyth, listed: a.listed, status: m ? m.status : known ? null : STATUS.ACTIVE, dead: m && old > m.maxStaleness ? old : null, position: a.position ?? null, owed: !a.position && !!a.portfolio && owesGain(a.portfolio, a.markets, a.slot ?? 0n) };
+  return { seat: a.seat, slot: a.slot, pyth: a.pyth, listed: a.listed, status: m ? m.status : known ? null : STATUS.ACTIVE, dead: m && old > m.maxStaleness ? old : null, position: a.position ?? null, owed: !a.position && !!a.portfolio && m?.status !== STATUS.RESOLVED /* the withdrawal claims it */ && owesGain(a.portfolio, a.markets, a.slot ?? 0n) };
 }
 /** Is the market on one of Pyth's prices? The programs hold a market on a token's own feed to one step size of its own, and nothing else has it. Without the market's state: the deployment's own ones are */
 export const pythPriced = (m: Pick<Market, "maxMoveBps"> | null | undefined, it?: { official?: unknown }): boolean => (m?.maxMoveBps !== undefined ? !companions.riskController.isUserMarket(m) : !!it?.official);

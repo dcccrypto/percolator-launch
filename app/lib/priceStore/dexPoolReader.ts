@@ -35,6 +35,7 @@ export type DecimalsCache = Map<string, { base: number; quote: number }>;
 export interface PoolReadEntry {
   poolAddress: string;
   dexType: DexType;
+  /** a name for the log; the token's mint when the price of that token is wanted, whichever side of the pool it is */
   label: string;
 }
 
@@ -43,6 +44,8 @@ export interface PriceReadResult {
   source: string;
   skipped?: boolean;
   skipReason?: string;
+  /** the same price in USD for one whole token, not cut to millionths: also there when `priceE6` is too coarse to say it (0) */
+  usd?: number;
 }
 
 const MAX_RETRIES = 4;
@@ -58,30 +61,46 @@ const USD_STABLE_MINTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Raydium CLMM returns mint1-per-mint0 with the mints ordered by pubkey, so
- * only a USD-stable mint1 gives a USD price (keeper: raydiumPriceIsNotUsd).
- */
-export function raydiumPriceIsNotUsd(quoteMint: PublicKey): boolean {
-  return !USD_STABLE_MINTS.has(quoteMint.toBase58());
-}
-
-/**
- * PumpSwap and Meteora return the price in the quote token and only WSOL is
+ * A pool gives the price in its other token and only WSOL is
  * converted to USD. Any other non-stable quote (COLLECT/CARDS, Murphy/DOGE)
  * would be shown as USD in quote-token units (keeper: quoteIsNotUsdOrWsol).
  */
 export function quoteIsNotUsdOrWsol(quoteMint: PublicKey): boolean {
-  return !quoteMint.equals(WSOL_MINT) && raydiumPriceIsNotUsd(quoteMint);
+  return !quoteMint.equals(WSOL_MINT) && !USD_STABLE_MINTS.has(quoteMint.toBase58());
 }
 
 function notUsdSkip(dex: string, quoteMint: PublicKey, source: string): PriceReadResult {
-  const allowed = dex === "Raydium CLMM" ? "a USD stable" : "WSOL or a USD stable";
   return {
     priceE6: 0n,
     source,
     skipped: true,
-    skipReason: `${dex}: quote mint ${quoteMint.toBase58()} is not ${allowed}, so this pool's price is not USD`,
+    skipReason: `${dex}: quote mint ${quoteMint.toBase58()} is not WSOL or a USD stable, so this pool's price is not USD`,
   };
+}
+
+/** PumpSwap `virtual_quote_reserves` (signed, not in the vault): the pool prices against the vault plus this. Pools that were never extended have none (keeper: decodePumpSwap) */
+function virtualQuote(d: Uint8Array): bigint {
+  if (d.length < 261) return 0n;
+  const v = new DataView(d.buffer, d.byteOffset, d.byteLength);
+  return v.getBigUint64(245, true) | (v.getBigInt64(253, true) << 64n);
+}
+const u128At = (d: Uint8Array, at: number): bigint => { const v = new DataView(d.buffer, d.byteOffset, d.byteLength); return v.getBigUint64(at, true) | (v.getBigUint64(at + 8, true) << 64n); };
+
+/**
+ * Raydium CLMM. The two tokens lie in the order of their addresses, so the one that is wanted can be either, and what it is priced in is the other. A pool that is closed for swaps, or has
+ * nothing at its price, has none: anybody can move it for nothing (keeper: decodeClmm, poolSpot).
+ */
+function clmmPrice(d: Uint8Array, entry: PoolReadEntry, source: string, solPriceE6: bigint | undefined): PriceReadResult {
+  const { baseMint: a, quoteMint: b } = parseDexPool("raydium-clmm", new PublicKey(entry.poolAddress), d), turned = entry.label === b.toBase58(), quote = turned ? a : b;
+  const skip = (skipReason: string): PriceReadResult => ({ priceE6: 0n, source, skipped: true, skipReason: `Raydium CLMM: ${skipReason}` });
+  if (quoteIsNotUsdOrWsol(quote)) return notUsdSkip("Raydium CLMM", quote, source);
+  const root = u128At(d, 253); if (root === 0n) return skip("sqrtPriceX64=0 (pool not initialised or live)");
+  if (u128At(d, 237) === 0n) return skip("no liquidity at its price");
+  if (d.length > 389 && d[389]! & 16) return skip("swaps are disabled");
+  const sol = quote.equals(WSOL_MINT); if (sol && solPriceE6 === undefined) return skip("pool is WSOL-quoted but no SOL/USD price was available");
+  const bPerA = (Number(root) / 2 ** 64) ** 2 * 10 ** (d[233]! - d[234]!), usd = (turned ? 1 / bPerA : bPerA) * (sol ? Number(solPriceE6) / 1e6 : 1);
+  const priceE6 = !sol && !turned ? computeDexSpotPriceE6("raydium-clmm", d) : BigInt(Math.floor(usd * 1e6));
+  return { priceE6, source, usd, ...(priceE6 === 0n ? { skipped: true, skipReason: "Raydium CLMM: less than a millionth of a dollar" } : {}) };
 }
 
 function is429(err: unknown): boolean {
@@ -128,7 +147,7 @@ export type AccountReader = (pk: PublicKey) => Promise<AccountData | null>;
  * pump.fun pools) — callers should resolve it from a SOL/USD reference
  * market (e.g. the SOL raydium-clmm entry) before calling this for a
  * pumpswap entry. A WSOL-quoted pool with no `solPriceE6` supplied is
- * skipped (not thrown). Ignored for raydium-clmm / meteora-dlmm.
+ * skipped (not thrown). Ignored for pools quoted in a USD stable.
  */
 export async function readPoolPriceE6(
   mainnetConn: Connection,
@@ -182,13 +201,7 @@ export async function priceFromAccounts(
   }
 
   if (entry.dexType === "raydium-clmm") {
-    const { quoteMint } = parseDexPool("raydium-clmm", poolPk, data);
-    if (raydiumPriceIsNotUsd(quoteMint)) return notUsdSkip("Raydium CLMM", quoteMint, source);
-    const priceE6 = computeDexSpotPriceE6("raydium-clmm", data);
-    if (priceE6 === 0n) {
-      return { priceE6: 0n, source, skipped: true, skipReason: "Raydium CLMM: sqrtPriceX64=0 (pool not initialised or live)" };
-    }
-    return { priceE6, source };
+    return clmmPrice(data, entry, source, solPriceE6);
   }
 
   if (entry.dexType === "meteora-dlmm") {
@@ -275,6 +288,12 @@ export async function priceFromAccounts(
     if (baseAmount === 0n) {
       return { priceE6: 0n, source, skipped: true, skipReason: "PumpSwap: base vault amount=0 (pool not seeded / not live)" };
     }
+    // the SDK divides what lies in the vaults: it is given the reserve that the pool itself prices with
+    const quoteAmount = new DataView(quoteVaultData.buffer).getBigUint64(64, true) + virtualQuote(data);
+    if (quoteAmount <= 0n || quoteAmount >= 1n << 64n) {
+      return { priceE6: 0n, source, skipped: true, skipReason: "PumpSwap: no quote reserve (pool not seeded / not live)" };
+    }
+    new DataView(quoteVaultData.buffer).setBigUint64(64, quoteAmount, true);
 
     // Cache mint decimals after the first successful read (same pattern as
     // Meteora above) — pump.fun base tokens are almost always 6dp and WSOL is
@@ -322,10 +341,11 @@ export async function priceFromAccounts(
     } catch (err) {
       return { priceE6: 0n, source, skipped: true, skipReason: `PumpSwap: ${err instanceof Error ? err.message : String(err)}` };
     }
+    const usd = (Number(quoteAmount) / 10 ** dec.quote / (Number(baseAmount) / 10 ** dec.base)) * (isWsolQuoted ? Number(solPriceE6) / 1e6 : 1);
     if (priceE6 === 0n) {
-      return { priceE6: 0n, source, skipped: true, skipReason: "PumpSwap: computed price=0n" };
+      return { priceE6: 0n, source, usd, skipped: true, skipReason: "PumpSwap: computed price=0n" };
     }
-    return { priceE6, source };
+    return { priceE6, source, usd };
   }
 
   return { priceE6: 0n, source, skipped: true, skipReason: `unsupported dexType: ${String(entry.dexType)}` };

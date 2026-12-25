@@ -5,7 +5,7 @@
  */
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import { PublicKey, type Connection, type TransactionInstruction } from "@solana/web3.js";
-import { LeanClient, SIDE, parseMarket, parsePortfolio, companions, readMarketCreator, readRiskCfg, type Market, type Portfolio } from "@percolator/lean";
+import { LeanClient, SIDE, STATUS, parseMarket, parsePortfolio, companions, readMarketCreator, readRiskCfg, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
 import { PressChanged, positionChanged, sameSize } from "../../press";
@@ -16,6 +16,7 @@ import type { LimitsInput } from "./limits";
 import { quoteFor, opensPosition, HALTED_LINE } from "./quote";
 import { prefetchedConnection } from "./batch";
 import { oldPriceLine, slotsAge } from "./market-stale";
+import { writeOff } from "./broke";
 import { formatUnits } from "../../units";
 import { costBlock } from "../launcher/token-costs";
 import type { RelayCfg } from "./types";
@@ -165,12 +166,13 @@ export function limitsFrom(ctx: AddonsContext, a: { cfg: RiskCfg; cfgBytes: Uint
   const cfg: RiskCfg = { ...rawCfg, rcLong: RC.effCeil(rawCfg.rcLong, m.oiLong, m.rawBasisLong), rcShort: RC.effCeil(rawCfg.rcShort, m.oiShort, m.rawBasisShort) };
   let lpLock: LimitsInput["lpLock"] = null;
   try { const l = RC.lpModel(m, rawCfg, lp, cfg.market); lpLock = { ok: l.ok, wUnits: l.W, eq: l.eq, req: l.req }; } catch { lpLock = null; }
-  const lpEquity = lp.capital + lp.totalLockedMm, lpSigned = signedOf(lp, m, cfg.market);
+  const lpEquity = lp.capital + lp.totalLockedMm, lpSigned = signedOf(lp, m, cfg.market), leg = lp.legs.find((l) => l.market.equals(cfg.market)), sideK = leg?.sideName === "short" ? m.kShort : m.kLong;
+  const lpGain = !!leg && (leg.posPnl > 0n || (leg.rawBasis > 0n && sideK > leg.entryK));
   // gains that the market still owes the pool count before winners are closed (the program's G-2)
   const owed = lp.legs.find((l) => l.rawBasis > 0n && l.market.equals(cfg.market))?.posPnl ?? 0n;
   const book = rawCfg.version === companions.riskController.RC_CFG_ORDERS && RC.isUserMarket(m) ? companions.poolOrders.lossBook(cfgBytes, { maxMoveBps: m.maxMoveBps, mark: m.markPrice, slot, equity: lpEquity, owed, position: lpSigned }) : null;
   return {
-    cfg, nowSlot: slot, lpEquity, lpSigned, taker, lpLock, ...(book ? { book: { loss: book.loss, closeWinners: book.closeWinners } } : {}),
+    cfg, nowSlot: slot, lpEquity, lpGain, lpSigned, taker, lpLock, ...(book ? { book: { loss: book.loss, closeWinners: book.closeWinners } } : {}),
     market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, tradeFeeBps: m.tradeFeeBps, liqFeeBps: m.liqFeeBps, fundingCfg: m.fundingCfg, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort },
   };
 }
@@ -298,12 +300,20 @@ function unpaidLoss(m: Market, p: Portfolio, market: PublicKey): bigint {
   const loss = (l.rawBasis * (l.entryK - k) + 9_999_999_999n) / 10_000_000_000n, pays = l.posPnl + p.capital + l.lockedMm;
   return loss > pays ? loss - pays : 0n;
 }
-/** the loss of the holder's leg that nobody has paid; position and market out of one read. 0 in a market that has ended already: nothing can end there */
-async function deadLegDebt(ctx: AddonsContext, account: PublicKey, market: PublicKey): Promise<bigint> {
+/**
+ * The loss of the holder's leg that nobody has paid, in a market that trades on; all out of one read. In one that is ending (`ends`: by the steps in front of this one) nothing can end any
+ * more: a holder who owes more than they have leaves by `writeOff` there, and not by the refresh and the clearing, which Core refuses.
+ */
+async function deadLeg(ctx: AddonsContext, core: PublicKey, account: PublicKey, market: PublicKey, ends: boolean): Promise<{ debt: bigint; off: TransactionInstruction | null }> {
   const [p, m] = await ctx.conn.getMultipleAccountsInfo([account, market], "confirmed");
   if (!p || !m) throw new Error("Your position could not be read, so nothing was sent. Try again in a moment.");
-  const mk = parseMarket(Buffer.from(m.data));
-  return mk.status === 0 ? unpaidLoss(mk, parsePortfolio(Buffer.from(p.data)), market) : 0n;
+  const read = parseMarket(Buffer.from(m.data)), book = parsePortfolio(Buffer.from(p.data)), mk = ends ? { ...read, status: STATUS.WINDDOWN } : read;
+  if (mk.status === STATUS.ACTIVE) return { debt: unpaidLoss(mk, book, market), off: null };
+  if (mk.status !== STATUS.WINDDOWN || unpaidLoss(mk, book, market) === 0n) return { debt: 0n, off: null };
+  const rest = book.legs.map((l) => l.market).filter((k) => !k.equals(market)), infos = rest.length ? await ctx.conn.getMultipleAccountsInfo(rest, "confirmed") : [];
+  const markets = new Map([[market.toBase58(), mk], ...rest.flatMap((k, i) => (infos[i] ? [[k.toBase58(), parseMarket(Buffer.from(infos[i]!.data))] as const] : []))]);
+  if (markets.size <= rest.length) return { debt: 0n, off: null }; // one could not be read: the program decides
+  return { debt: 0n, off: writeOff(core, { dex: book.dex, address: account, market, book, markets, slot: BigInt(await ctx.conn.getSlot("confirmed")) })?.ix ?? null };
 }
 
 /**
@@ -322,9 +332,10 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
   });
   if (!r.ixs.length) throw new Error("no position to close on this market");
   const ends = r.steps.some((x) => x.op === "windDown"); if (ends && !a.mayEnd) throw await noPrice();
-  const debt = !ends && r.steps.some((x) => x.op === "clear") ? await deadLegDebt(ctx, a.account, keys.market) : 0n;
+  const { debt, off } = r.steps.some((x) => x.op === "clear") ? await deadLeg(ctx, keys.percolator, a.account, keys.market, ends) : { debt: 0n, off: null };
   if (debt > 0n) throw new Error(clearWaitsLine(debt));
-  return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions: r.ixs, steps: r.steps, rest: r.rest };
+  const instructions = !off ? r.ixs : r.ixs.flatMap((ix, i) => (r.steps[i]!.op === "refresh" ? [] : r.steps[i]!.op === "clear" ? [off] : [ix]));
+  return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions, steps: r.steps, rest: r.rest };
 }
 
 /** The program refused an order that takes a position back while the price is old: the age, what to try, and what became of the position. Null: the price is not old, or the position itself changed (1023). */

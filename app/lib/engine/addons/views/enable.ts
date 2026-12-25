@@ -99,13 +99,15 @@ export interface TradingState {
   stage: TradingStage;
   /** LP portfolio equity (capital + locked margin), quote atoms */
   lpEquity: bigint;
+  /** the market owes the LP a gain on top of it: money of the LP also with an equity of 0 */
+  lpGain?: boolean;
   /** who may withdraw the LP's money (the cfg's lpAuth); null before InitRisk */
   lpAuth: PublicKey | null;
 }
 /** less than this is no liquidity: anybody can send dust to a market's liquidity account, and dust must not make an emptied market read as open */
 export const MIN_LIQUIDITY = 1_000_000n; // 1 USDC
-export const tradingStateOf = (a: { cfg: Pick<RiskCfg, "lpAuth"> | null; lpEquity: bigint }): TradingState =>
-  !a.cfg ? { stage: "no-risk", lpEquity: 0n, lpAuth: null } : { stage: a.lpEquity >= MIN_LIQUIDITY ? "ready" : "no-liquidity", lpEquity: a.lpEquity, lpAuth: a.cfg.lpAuth };
+export const tradingStateOf = (a: { cfg: Pick<RiskCfg, "lpAuth"> | null; lpEquity: bigint; lpGain?: boolean }): TradingState =>
+  !a.cfg ? { stage: "no-risk", lpEquity: 0n, lpAuth: null } : { stage: a.lpEquity >= MIN_LIQUIDITY ? "ready" : "no-liquidity", lpEquity: a.lpEquity, ...(a.lpGain ? { lpGain: true } : {}), lpAuth: a.cfg.lpAuth };
 /** why Buy / Sell are off (null = on). `undefined` = a market that has no setup of ours to wait for (base deployment markets). */
 export const tradeBlockReason = (t: TradingState | null | undefined): string | null => (!t || t.stage === "ready" ? null : t.stage === "no-risk" ? "This market is not open for trading yet." : "This market has no liquidity right now.");
 export const stageLine = (t: TradingState): string => {

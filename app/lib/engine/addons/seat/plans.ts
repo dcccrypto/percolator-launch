@@ -1,7 +1,7 @@
 /** The transactions of a seat that the wallet signs: open and pay in, take out, and the close that works without price servers. Every plan reads the seat afresh, so a repeat never does a step twice. */
 import { rentFor } from "../../rent";
 import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
-import { PORTFOLIO_SIZE, STATUS, claimResolved, claimable, clearDeadLeg, createProgramAccount, marketsOf, parseMarket, parsePortfolio, resolveMarket, simulateRefresh, withdrawable, type Market, type Portfolio, companions } from "@percolator/lean";
+import { PORTFOLIO_SIZE, STATUS, claimResolved, claimable, createProgramAccount, marketsOf, parseMarket, parsePortfolio, resolveMarket, simulateRefresh, withdrawable, type Market, type Portfolio, companions } from "@percolator/lean";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import type { AddonsContext } from "../context";
 import type { EnginePlan } from "../../types";
@@ -12,7 +12,7 @@ import { freeOf } from "./free";
 import * as O from "./orders";
 import { keyWorks, readSeat, readSeatView } from "./read";
 import { askOver, mayAll, owesGain, ownWish, paysOut, type Step } from "./way-out";
-import { bookLoss, othersIn, unpaid, whoOwes } from "./losers";
+import { bookLoss, othersIn, takeOut, unpaid, whoOwes } from "./losers";
 import { FORCED, GAIN_WAITS, LATER_EMPTY, NO_NEW_PRICE, PRICE_IS_BACK, codeText } from "./words";
 
 /** 7 days of 0.4 s */
@@ -83,14 +83,20 @@ async function releaseGain(ctx: AddonsContext, pool: O.Pool, account: PublicKey,
   // a list that cannot be read holds nothing up: what is free goes out without it
   const others = () => othersIn(ctx, pool, account).catch(() => []);
   if (first.status === STATUS.WINDDOWN) {
-    const goes = !!r?.ok && held!.rawBasis > 0n; if (goes) ixs.push(clearDeadLeg(core, { market: pool.market, portfolio: pool.lpPortfolio }));
-    if (m.activeLegs === (goes ? 1n : 0n)) return { ixs: [...ixs, resolveMarket(core, { market: pool.market }), claim], markets: was, claims: true, pays: null };
-    if (unpaid(book, pooled, slot)) {
-      const inIt = (await others()).filter((o) => o.book.legs.some((l) => l.market.equals(pool.market) && l.rawBasis > 0n)), some = inIt.slice(0, AT_ONCE); ixs.push(...some.flatMap((o) => bookLoss(pool, o.address, true)));
-      if (some.length && m.activeLegs === BigInt(some.length) + (goes ? 1n : 0n)) return { ixs: [...ixs, resolveMarket(core, { market: pool.market }), claim], markets: was, claims: true, pays: null };
-      if (some.length) return { ixs, markets: was, claims: false, pays: 0n, more: true };
+    const out = lp && held ? takeOut(pool, { address: pool.lpPortfolio, book: lp }, s!.markets, slot) : null, steps = [...(out?.ixs ?? [])]; let now: ReadonlyMap<string, Market> = out ? new Map([...was, ...out.markets]) : was;
+    const empty = () => now.get(id)!.activeLegs === 0n, ended = () => ({ ixs: [...steps, resolveMarket(core, { market: pool.market }), claim], markets: was, claims: true, pays: null });
+    if (empty()) return ended();
+    if (unpaid(book, now, slot)) {
+      let n = 0;
+      for (const o of await others()) {
+        if (n === AT_ONCE) break; if (!o.book.legs.some((l) => l.market.equals(pool.market) && l.rawBasis > 0n)) continue;
+        const x = takeOut(pool, o, now, slot); if (x) { n++; steps.push(...x.ixs); now = x.markets; }
+      }
+      if (n) return empty() ? ended() : { ixs: steps, markets: was, claims: false, pays: 0n, more: true };
     }
-  } else if (unpaid(book, pooled, slot)) {
+    return steps.length ? { ixs: steps, markets: now, claims: false, pays: 0n } : nothing;
+  }
+  if (unpaid(book, pooled, slot)) {
     const o = whoOwes(await others(), book, pooled, slot, AT_ONCE);
     if (o.who.length) return { ixs: [...ixs, ...o.who.flatMap((x) => bookLoss(pool, x.address))], markets: o.markets, claims: false, pays: 0n, ...(unpaid(book, o.markets, slot) ? { more: true } : {}) };
   }
