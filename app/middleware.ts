@@ -20,10 +20,11 @@
 // NOTE: `proxy.ts` must export a `proxy` (or default) function; a route-segment
 // `export const runtime = ...` is NOT allowed (proxy is always Node.js).
 import { leanIndexerConnectSrc } from "@/lib/lean-indexer-csp";
+import { orderServersConnectSrc } from "@/lib/order-servers-csp";
 import { isBetaGateBlockedPath, isBetaGateEnabled } from "@/lib/v22/beta-gate-flag";
 import { sentryConnectSrc } from "@/lib/obs/sentry-csp";
 import { priceWsConnectSrc } from "@/lib/price-ws-csp";
-import { resolveServerPriceWsUrl } from "@/lib/price-ws-url";
+import { resolveServerLiveWsUrl, resolveServerPriceWsUrl } from "@/lib/price-ws-url";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { Redis } from "@upstash/redis";
@@ -114,11 +115,14 @@ function getUpstashLimiters(): { general: Ratelimit | null; rpc: Ratelimit | nul
 // via UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN env vars.
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const rpcRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+/** token pictures: a market list asks for one per row, so they have their own count and do not use up the page's other calls */
+const iconRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+const ICON_RATE_LIMIT_MAX = 600;
 
-function _getInMemoryRateLimit(ip: string, isRpc: boolean): { allowed: boolean; remaining: number; reset: number } {
+function _getInMemoryRateLimit(ip: string, isRpc: boolean, isIcon = false): { allowed: boolean; remaining: number; reset: number } {
   const now = Date.now();
-  const map = isRpc ? rpcRateLimitMap : rateLimitMap;
-  const max = isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+  const map = isIcon ? iconRateLimitMap : isRpc ? rpcRateLimitMap : rateLimitMap;
+  const max = isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
   let entry = map.get(ip);
   if (!entry || now > entry.resetAt) {
@@ -285,6 +289,12 @@ const OLD_PLAYGROUND_HOSTS = new Set([
   "www.percolator-playground.vercel.app",
 ]);
 const PLAYGROUND_CANONICAL_ORIGIN = "https://play.percolator.trade";
+/** the same page on another host of ours. Set part by part: as one text, a path that starts with "//" would name the host itself */
+function onHost(origin: string, at: { pathname: string; search: string }): URL {
+  const to = new URL(origin);
+  to.pathname = at.pathname.replace(/^[/\\]+/, "/"); to.search = at.search;
+  return to;
+}
 // Fetched from the old host by things that are not browser sessions and must
 // keep resolving there: Sim-USDC on-chain metadata URI (wallets/explorers),
 // well-known files, and the cookie-less server-to-server routes the gate also
@@ -360,10 +370,7 @@ export async function middleware(request: NextRequest) {
   // Old playground host → canonical host. FIRST, so it runs before the waitlist
   // gate: old-host visitors must not be handed a gate redirect/cookie there.
   if (OLD_PLAYGROUND_HOSTS.has(host) && !isOldHostPassthrough(request.nextUrl.pathname, request.method)) {
-    const target = new URL(
-      request.nextUrl.pathname + request.nextUrl.search,
-      PLAYGROUND_CANONICAL_ORIGIN,
-    );
+    const target = onHost(PLAYGROUND_CANONICAL_ORIGIN, request.nextUrl);
     const res = NextResponse.redirect(target, { status: 308 });
     res.headers.set("Cache-Control", "no-store");
     return res;
@@ -371,10 +378,7 @@ export async function middleware(request: NextRequest) {
 
   // Apex/www redirect: percolatorlaunch.com → percolator.trade (path-preserving 301)
   if (REDIRECT_HOSTS.has(host)) {
-    const target = new URL(
-      request.nextUrl.pathname + request.nextUrl.search,
-      "https://percolator.trade",
-    );
+    const target = onHost("https://percolator.trade", request.nextUrl);
     return NextResponse.redirect(target, { status: 301 });
   }
 
@@ -550,8 +554,9 @@ export async function middleware(request: NextRequest) {
 
   if (isApi) {
     const isRpc = request.nextUrl.pathname === "/api/rpc";
-    const { allowed, remaining, reset } = await getRateLimit(ip, isRpc);
-    const limit = isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+    const isIcon = request.nextUrl.pathname.startsWith("/api/lean/token-icon/");
+    const { allowed, remaining, reset } = isIcon ? _getInMemoryRateLimit(ip, false, true) : await getRateLimit(ip, isRpc);
+    const limit = isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
     // FIX(GH#1245): gate on `allowed` (the authoritative boolean) rather than
     // `remaining <= 0`.  The old guard blocked the last *allowed* request
@@ -638,9 +643,13 @@ function addSecurityHeaders(response: NextResponse, nonce?: string, opts: { skip
   // The configured price-WS origin itself (exact host only; lib/price-ws-csp.ts), resolved per request the same way
   // /api/runtime-config resolves it for the browser (PRICE_WS_URL, else NEXT_PUBLIC_WS_URL; lib/price-ws-url.ts).
   // Built from the same predicate's output (lib/price-ws-csp.ts): served ⇔ allowed. Production: wss:// only.
-  const priceWs = priceWsConnectSrc(resolveServerPriceWsUrl(process.env), { allowLocalWs: process.env.NODE_ENV !== "production" });
+  const priceWs = priceWsConnectSrc(resolveServerPriceWsUrl(process.env), { allowLocalWs: process.env.NODE_ENV !== "production" })
+    // the live price stream (lib/live): exactly its configured origin, by the same predicate (lib/price-ws-url.ts resolveServerLiveWsUrl)
+    + priceWsConnectSrc(resolveServerLiveWsUrl(process.env), { allowLocalWs: process.env.NODE_ENV !== "production" });
   // the Lean history indexer (HistoryPanel): exactly its configured origin (lib/lean-indexer-csp.ts)
   const leanIdx = leanIndexerConnectSrc(process.env.NEXT_PUBLIC_LEAN_INDEXER_URL);
+  // the three price servers of the launch pools: exactly the configured addresses (lib/order-servers-csp.ts)
+  const orderServers = orderServersConnectSrc(process.env.NEXT_PUBLIC_LEAN_ORDER_SERVERS);
   // Sentry browser ingest (exact DSN host; "" when no DSN is configured, so the CSP is unchanged then)
   const sentryIngest = sentryConnectSrc(process.env.NEXT_PUBLIC_SENTRY_DSN);
   const csp = [
@@ -664,7 +673,7 @@ function addSecurityHeaders(response: NextResponse, nonce?: string, opts: { skip
     // challenges.cloudflare.com is appended for the Turnstile widget's
     // XHR back-channel (telemetry + challenge-state checks). Same
     // origin as the script load.
-    `connect-src 'self' https://privy.percolator.trade wss://privy.percolator.trade ${devLocalWs}${priceWs}${leanIdx}${sentryIngest}https://*.solana.com wss://*.solana.com https://*.supabase.co wss://*.supabase.co https://*.vercel-insights.com https://api.coingecko.com https://api.geckoterminal.com https://*.helius-rpc.com wss://*.helius-rpc.com https://api.dexscreener.com https://*.up.railway.app wss://*.up.railway.app https://lite.jup.ag https://token.jup.ag https://tokens.jup.ag https://auth.privy.io https://embedded-wallets.privy.io https://*.privy.systems https://*.rpc.privy.systems https://explorer-api.walletconnect.com wss://relay.walletconnect.com wss://relay.walletconnect.org wss://www.walletlink.org https://challenges.cloudflare.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://cloudflareinsights.com blob:`,
+    `connect-src 'self' https://privy.percolator.trade wss://privy.percolator.trade ${devLocalWs}${priceWs}${leanIdx}${orderServers}${sentryIngest}https://*.solana.com wss://*.solana.com https://*.supabase.co wss://*.supabase.co https://*.vercel-insights.com https://api.coingecko.com https://api.geckoterminal.com https://*.helius-rpc.com wss://*.helius-rpc.com https://api.dexscreener.com https://*.up.railway.app wss://*.up.railway.app https://lite.jup.ag https://token.jup.ag https://tokens.jup.ag https://auth.privy.io https://embedded-wallets.privy.io https://*.privy.systems https://*.rpc.privy.systems https://explorer-api.walletconnect.com wss://relay.walletconnect.com wss://relay.walletconnect.org wss://www.walletlink.org https://challenges.cloudflare.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://cloudflareinsights.com blob:`,
     // Removed https://*.vercel.app wildcard (issue #635) — no legitimate use case for embedding
     // arbitrary Vercel-hosted content in iframes. frame-src controls outbound iframe embedding.
     // challenges.cloudflare.com is the iframe origin the Turnstile widget

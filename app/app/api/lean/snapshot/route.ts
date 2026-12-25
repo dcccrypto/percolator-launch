@@ -1,6 +1,6 @@
 /**
  * GET /api/lean/snapshot -> the Lean app's first reads, recorded (lib/engine/snapshot.ts). Lean builds only.
- * Public. `?page=create|earn` adds what those pages read; anything else is the market list. The CDN keeps an answer for 10 s and serves a stale one for 20 s more while a
+ * Public. `?page=create` adds what that page reads; anything else is the market list. The CDN keeps an answer for 10 s and serves a stale one for 20 s more while a
  * new one is built, so any number of visitors cost about one set of RPC calls per 10 s and page. One build at a time per instance. A read the RPC refuses is asked again for a while; when
  * the build fails or is late, the last good file is served while a page still accepts it, then 503 (never cached; the page falls back to its own reads).
  */
@@ -9,6 +9,9 @@ import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/eng
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
 import { MAX_TOTAL_AGE_MS, snapshotPage, type Snapshot } from "@/lib/engine/snapshot";
 import { getServerConnection } from "@/lib/server-rpc";
+import { clusterAllowsFaucet } from "@/app/api/lean/faucet/core";
+import { feedListJson } from "@/lib/feeds/list-json";
+import { readIds } from "@/lib/feeds/registrar";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 20;
@@ -54,12 +57,12 @@ async function manifestOf(origin: string): Promise<unknown> {
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   if (!isLeanEngine()) return NextResponse.json({ error: "not a Lean build" }, { status: 404 });
-  const now = Date.now(), page = snapshotPage(`/${req.nextUrl.searchParams.get("page") ?? ""}`), key = page ?? "", had = last.get(key);
+  const took: Record<string, number> = {}, now = Date.now(), page = snapshotPage(`/${req.nextUrl.searchParams.get("page") ?? ""}`), key = page ?? "", had = last.get(key);
   try {
     if (had && now - had.at < MEMO_MS) return had.snap.partial ? reply(had.snap, SHORT) : reply(had.snap);
     let p = inflight.get(key);
     if (!p) {
-      p = queue.then(async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page, deadline: now + WAIT_RPC_MS, base: youngest() }));
+      p = queue.then(async () => { took.wait = Date.now() - now; const manifest = await manifestOf(req.nextUrl.origin); took.manifest = Date.now() - now; took.known = last.has(key) ? 1 : 0; return buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest, page, deadline: now + WAIT_RPC_MS, feeds: feedsNow, base: youngest(), ahead: Object.keys(last.get(key)?.snap.entries ?? {}), took: (part, ms) => { took[part] = ms; } }); });
       const done = p.catch(() => {}); // never an unhandled rejection
       queue = queue.then(() => Promise.race([done, new Promise((r) => setTimeout(r, QUEUE_MS))]));
       inflight.set(key, p);
@@ -68,7 +71,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("late")), ANSWER_MS); });
     const snap = await Promise.race([p, late]).finally(() => clearTimeout(timer));
-    if (!snap.partial) return reply(snap);
+    if (!snap.partial) { const r = reply(snap); took.all = Date.now() - now; r.headers.set("Server-Timing", Object.entries(took).map(([k, v]) => `${k};dur=${v}`).join(", ")); return r; } // where the time of a new file went
     const whole = last.get(key)?.snap; // a file with holes makes every visitor ask for the rest: the last complete one instead, or this one for a short time only
     return reply(fresh(whole) && !whole!.partial ? whole! : snap, SHORT);
   } catch {
@@ -78,6 +81,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
 }
 
+/** which markets are token markets; a deployment without them has no list */
+const feedsNow = async () => { const ids = readIds(); return ids && clusterAllowsFaucet() ? feedListJson(getServerConnection(), ids) : null; };
 /** the newest complete file of any page, if it is young enough to lend its answers */
 const youngest = (): Snapshot | null => [...last.values()].map((l) => l.snap).filter((s) => !s.partial && Date.now() - s.at < BASE_MS).sort((a, b) => b.at - a.at)[0] ?? null;
 /** a page still accepts it */

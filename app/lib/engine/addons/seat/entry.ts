@@ -1,0 +1,202 @@
+/**
+ * Entry prices of the positions in seats. The chain keeps none, so this browser adds up the fills: each one it made itself, and for a position it did not see from the start (another
+ * device, an emptied browser) the fills in the seat's own transactions. A price is given only while the size that was added up is the size on chain and the seat's order number says
+ * that nothing happened in between; else there is none. Display only.
+ */
+import { Ed25519Program, type Connection, type PublicKey } from "@solana/web3.js";
+import { ORDER_SIZE, fillEvent, orderMessage, parseOrder, type Order } from "./orders";
+import type { SeatView } from "./read";
+import { readU64LE } from "@/lib/u64le";
+
+/** `held`: signed contracts; `cost`: sum of size x price of what is open; `seq`: the seat's number after the last fill.
+ *  `mark`, `k`: the same sums of the market's price and of the side's running counter (price moves and funding) at each fill, for the split of the result (pnl.ts); only known for fills of this browser */
+export interface Lots { held: bigint; cost: bigint; mark?: bigint; k?: bigint }
+export interface Book extends Lots { seq: bigint }
+export interface SideFill { buys: boolean; qty: bigint; px: bigint; /** the market's price when it was signed, and the counter of the side held afterwards */ mark?: bigint; k?: bigint }
+const abs = (x: bigint) => (x < 0n ? -x : x);
+
+/** one fill on top: adding averages, reducing keeps the average, turning round starts again at this price */
+export function addFill(b: Lots, f: SideFill): Lots {
+  const d = f.buys ? f.qty : -f.qty, held = b.held + d;
+  if (held === 0n) return { held, cost: 0n };
+  const grows = b.held === 0n || b.held > 0n === d > 0n, turns = !grows && f.qty >= abs(b.held);
+  const sum = (old: bigint | undefined, v: bigint | undefined): bigint | undefined => {
+    if (turns) return v === undefined ? undefined : abs(held) * v;
+    const had = b.held === 0n ? 0n : old;
+    if (had === undefined) return undefined;
+    if (grows) return v === undefined ? undefined : had + f.qty * v;
+    return had - (had * f.qty) / abs(b.held);
+  };
+  const mark = sum(b.mark, f.mark), k = sum(b.k, f.k);
+  return { held, cost: sum(b.cost, f.px)!, ...(mark !== undefined && k !== undefined ? { mark, k } : {}) };
+}
+
+const books = new Map<string, Book | null>(), keyOf = (seat: string) => `percolator:seat-entry:${seat}`;
+const store = (): Storage | null => { try { return typeof window !== "undefined" ? window.localStorage : null; } catch { return null; } };
+export function bookOf(seat: string): Book | null {
+  if (!books.has(seat)) { let b: Book | null = null; try { const j = JSON.parse(store()?.getItem(keyOf(seat)) ?? "null") as Record<string, string> | null; if (j) b = { seq: BigInt(j.seq), held: BigInt(j.held), cost: BigInt(j.cost), ...(j.mark && j.k ? { mark: BigInt(j.mark), k: BigInt(j.k) } : {}) }; } catch { b = null; } books.set(seat, b); }
+  return books.get(seat)!;
+}
+export function put(seat: string, b: Book | null) { books.set(seat, b); try { if (!b) store()?.removeItem(keyOf(seat)); else store()?.setItem(keyOf(seat), JSON.stringify({ seq: `${b.seq}`, held: `${b.held}`, cost: `${b.cost}`, ...(b.mark !== undefined && b.k !== undefined ? { mark: `${b.mark}`, k: `${b.k}` } : {}) })); } catch { /* private window: this page still knows */ } }
+export const __forgetEntriesForTest = (seat?: string) => { if (seat) { books.delete(seat); unpriced.delete(seat); } else { books.clear(); unpriced.clear(); } };
+
+export const heldOf = (v: Pick<SeatView, "account">): bigint => { const p = v.account.positions[0]; return !p ? 0n : p.side === "long" ? p.size : -p.size; };
+const cuts = new Set<string>();
+/** Did somebody else close a part of this position (op 23)? It is smaller than the book says, at the same number: every order of one's own moves the number on. Stays said until the seat changes again */
+export function wasCut(v: Pick<SeatView, "address" | "seat" | "account">): boolean {
+  const held = heldOf(v), at = v.address.toBase58(), key = `${at}:${v.seat.seq}:${held}`, b = bookOf(at);
+  if (held !== 0n && b && b.seq === v.seat.seq && b.held > 0n === held > 0n && abs(b.held) > abs(held)) cuts.add(key);
+  return cuts.has(key);
+}
+/** does the book describe this very state? A number one further with the same size is a key that was changed or a close that was asked: every fill changes the size */
+function fits(b: Book | null, v: Pick<SeatView, "address" | "seat" | "account">): b is Book {
+  if (!b || b.held !== heldOf(v)) return false;
+  if (v.seat.seq === b.seq + 1n) put(v.address.toBase58(), { ...b, seq: v.seat.seq });
+  return v.seat.seq === b.seq || v.seat.seq === b.seq + 1n;
+}
+/** the average price of the open position, 6 decimals; null = not known */
+export function seatEntry(v: Pick<SeatView, "address" | "seat" | "account">): bigint | null {
+  const held = heldOf(v), b = bookOf(v.address.toBase58());
+  return held !== 0n && fits(b, v) ? b.cost / abs(held) : null;
+}
+/** how far from the fill a market's price may have been read to stand for the one at the fill: before it, and (with the time the fill itself takes) after it */
+const MARK_AT_FILL_MS = 2_000, MARK_AFTER_FILL_MS = 3_000;
+/** fills whose own market price was not known when they were noted: the first read of the chain that shows such a fill has it, when it comes soon enough */
+const unpriced = new Map<string, { seq: bigint; was: Lots; f: SideFill; sent: number }>();
+const marketOf = (m: { markPrice: bigint; kLong: bigint; kShort: bigint }, after: bigint) => ({ mark: m.markPrice, k: after > 0n ? m.kLong : m.kShort });
+/** the book of the open position, when it describes this very state */
+export function seatBook(v: Pick<SeatView, "address" | "seat" | "account"> & Partial<Pick<SeatView, "core" | "at" | "ahead">>): Book | null {
+  const at = v.address.toBase58(), late = unpriced.get(at), held = heldOf(v);
+  if (late && !v.ahead && v.core && v.at !== undefined && v.seat.seq >= late.seq) {
+    unpriced.delete(at);
+    const b = bookOf(at);
+    if (v.seat.seq === late.seq && b?.seq === late.seq && b.held === held && held !== 0n && v.at - late.sent <= MARK_AFTER_FILL_MS) put(at, { seq: b.seq, ...addFill(late.was, { ...late.f, ...marketOf(v.core.market, held) }) });
+  }
+  const b = bookOf(at);
+  return held !== 0n && fits(b, v) ? b : null;
+}
+/** A fill of this browser on top of the state `v` it was signed for; `b`: the book of that state; `sent`: when the order went out. The price and the counter in `v` belong to the fill only when they were read about then; else the cost of the fill is not told apart from the price's own move */
+export function noteFill(v: Pick<SeatView, "address" | "seat" | "account" | "core" | "at">, f: SideFill, b: Book | null = bookOf(v.address.toBase58()), sent = Date.now()): void {
+  const held = heldOf(v);
+  if (held !== 0n && !fits(b, v)) return; // what was open before is not known here: nor is the average after it
+  const m = v.at !== undefined && sent - v.at > MARK_AT_FILL_MS ? undefined : v.core?.market, after = held + (f.buys ? f.qty : -f.qty), was: Lots = held === 0n ? { held, cost: 0n } : b!, id = v.address.toBase58();
+  if (m) unpriced.delete(id); else unpriced.set(id, { seq: v.seat.seq + 1n, was, f, sent });
+  put(id, { seq: v.seat.seq + 1n, ...addFill(was, { ...f, ...(m ? marketOf(m, after) : {}) }) });
+}
+
+/** a close that this seat's owner did not send */
+export interface Closed { sig: string; broke: boolean; /** against a seat of the other side */ two?: boolean; px: bigint; qty: bigint }
+
+/** transactions looked through for a position that this browser did not open */
+export const LOOK_BACK = 40;
+/** instructions besides a fill that take one number of the seat (a key, a close that was asked, by the owner or for the pool), and where the program looks for the seat in each of them. Anybody can name a seat further back in a transaction on their own: that takes no number of it */
+const SEAT_AT: Record<number, number> = { 12: 0, 15: 0, 21: 3 };
+/** op 21 writes this line in its own part of the log when it marks a seat that had asked for nothing. One that takes over the owner's wish takes no number */
+const MARKED = /^Program log: 0xab, 0x1, /;
+/** The program's word on a seat that others closed: `[172, how, price, contracts, first 8 bytes of the seat's portfolio]`, one line a seat. how: 1 for its margin, 2 it was broke, 3 (op 23,
+ *  `CloseTwo`) against a seat of the other side, all of it or a part. 1 and 2 use one number of the seat, 3 none */
+const closedBy = (l: string, me: bigint) => { const m = /^Program log: 0xac, 0x([123]), (0x[0-9a-f]+), (0x[0-9a-f]+), (0x[0-9a-f]+)$/.exec(l); return m && BigInt(m[4]) === me ? { how: Number(m[1]), px: BigInt(m[2]), qty: BigInt(m[3]) } : null; };
+const mark8 = (portfolio: PublicKey): bigint => readU64LE(portfolio.toBytes(), 0);
+/** the log lines that `program` wrote itself: anybody can send a transaction that names the seat and prints what looks like a fill. `nth`: only those of its nth instruction in the transaction, from 0 */
+export function linesOf(program: PublicKey, logs: readonly string[], nth?: number): string[] {
+  const id = program.toBase58(), stack: string[] = [], out: string[] = []; let run = -1;
+  for (const l of logs) {
+    if (l === "Log truncated") break; // shorter lines can still follow a cut, and whose they are is not known any more
+    const m = /^Program (\w+) (?:(invoke) \[\d+\]|(success)|(failed): .*)$/.exec(l);
+    if (m?.[2]) { if (!stack.length && m[1] === id) run++; stack.push(m[1]); } else if (m && m[1] === stack.at(-1)) stack.pop(); else if (stack.at(-1) === id && (nth === undefined || nth === run)) out.push(l);
+  }
+  return out;
+}
+/** The fill in a transaction of this seat, or how many of its numbers something else took. A fill's side comes from the order that was signed; a close settled on chain has none and always makes the position smaller. `portfolio`: also count a close for its margin (op 22), and say what was closed against another seat (op 23), which uses no number */
+export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: string, seat: PublicKey, program: PublicKey, portfolio?: PublicKey): Promise<{ seq: bigint; px: bigint; qty: bigint; buys: boolean | null; /** the signed order, hex */ order?: string; exit?: boolean } | { others: number; two?: { px: bigint; qty: bigint } }> {
+  const t = await conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+  if (!t) throw new Error("not there yet");
+  const lines = t.meta?.err ? [] : linesOf(program, t.meta?.logMessages ?? []), e = fillEvent(lines), keys = t.transaction.message.staticAccountKeys;
+  const by = !e && portfolio ? lines.map((l) => closedBy(l, mark8(portfolio))).filter((x) => x !== null) : [], two = by.find((x) => x.how === 3);
+  if (!e) {
+    // the program's own instructions, and of them those that name this seat where the program looks for it
+    const ours = t.transaction.message.compiledInstructions.filter((i) => keys[i.programIdIndex]?.equals(program));
+    const took = ours.filter((i, n) => { const at = SEAT_AT[i.data[0]!]; return at !== undefined && !!keys[i.accountKeyIndexes[at]!]?.equals(seat) && (i.data[0] !== 21 || linesOf(program, t.meta?.logMessages ?? [], n).some((l) => MARKED.test(l))); });
+    return { ...(two ? { two: { px: two.px, qty: two.qty } } : {}), others: t.meta?.err ? 0 : by.filter((x) => x.how !== 3).length + took.length };
+  }
+  const i = t.transaction.message.compiledInstructions[0]; // the program takes the signed order from the first instruction, so no other one counts
+  if (i && keys[i.programIdIndex]?.equals(Ed25519Program.programId)) {
+    try { const d = Buffer.from(i.data), order = d.subarray(d.length - ORDER_SIZE), o = parseOrder(order); if (o.seat.equals(seat) && o.seq === e.seq) return { ...e, buys: o.buys, order: order.toString("hex") }; } catch { /* another signature */ }
+  }
+  return { ...e, buys: null };
+}
+/**
+ * Was the last thing that happened to this seat that somebody else closed it: for its margin (op 22), or against a seat of the other side (op 23, `two`: maybe only a part)? The program
+ * names the seat's portfolio in its log, because one transaction can close several. `broke`: it owed more than it had, so there is no price.
+ */
+export async function closedUnder(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat">): Promise<Closed | null> {
+  const list = (await conn.getSignaturesForAddress(v.address, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err), me = mark8(v.seat.portfolio);
+  for (let i = 0; i < list.length; i += i ? 5 : 1) { // the newest alone first: it nearly always tells
+    const part = await Promise.all(list.slice(i, i + (i ? 5 : 1)).map((s) => conn.getTransaction(s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 })));
+    for (const [j, t] of part.entries()) {
+      const lines = linesOf(program, t?.meta?.logMessages ?? []), x = lines.map((l) => closedBy(l, me)).find((c) => c !== null);
+      if (x) return { sig: list[i + j].signature, broke: x.how === 2, ...(x.how === 3 ? { two: true } : {}), px: x.px, qty: x.qty };
+      // anybody can name the seat in a transaction of their own, and that is no news of it: only what the owner signed, or a fill, came after the close
+      const m = t?.transaction?.message, signers = m ? m.staticAccountKeys.slice(0, m.header.numRequiredSignatures) : [];
+      if (!t || fillEvent(lines) || signers.some((k) => k.equals(v.seat.wallet))) return null;
+    }
+  }
+  return null;
+}
+/** The fill of exactly this order, when the servers' answer to it was lost: `sig` if one of them named the transaction, else the seat's newest ones. Null = not found (or it was another device's order) */
+export async function fillOf(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, o: Order, program: PublicKey, sig?: string): Promise<{ sig: string; px: bigint; qty: bigint; exit: boolean } | null> {
+  const mine = orderMessage(o).toString("hex");
+  const look = async (s: string) => { const f = await fillIn(conn, s, o.seat, program).catch(() => null); return f && "px" in f && f.order === mine ? { sig: s, px: f.px, qty: f.qty, exit: f.exit === true } : null; };
+  const named = sig ? await look(sig) : null; if (named) return named;
+  const list = await conn.getSignaturesForAddress(o.seat, { limit: 5 }, "confirmed").catch(() => []);
+  return (await Promise.all(list.filter((s) => !s.err && s.signature !== sig).map((s) => look(s.signature)))).find((f) => f !== null) ?? null;
+}
+/** the most transactions looked through for the one that used a number */
+const WHOSE_BACK = 20;
+/**
+ * The number of `o` is used (the seat stands at `seq`): by this very order, or by something else? "Something else" is said only when every number from now back to that one is accounted
+ * for by the seat's own transactions up to `at`, the slot of the read that gave `seq`: a newer one says nothing about that number, and could stand in for a fill that the node leaves out.
+ * Null: not known yet. A node lists a new transaction late, and a fill whose log is cut names no number.
+ */
+export async function whoUsed(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, o: Order, program: PublicKey, portfolio: PublicKey, seq: bigint, at: bigint, sig?: string): Promise<{ sig: string; px: bigint; qty: bigint; exit: boolean } | "other" | null> {
+  const mine = await fillOf(conn, o, program, sig); if (mine) return mine;
+  const list = (await conn.getSignaturesForAddress(o.seat, { limit: WHOSE_BACK }, "confirmed").catch(() => [])).filter((s) => !s.err && BigInt(s.slot) <= at); let left = seq;
+  for (let i = 0; i < list.length; i += 5) {
+    const part = await Promise.all(list.slice(i, i + 5).map((s) => fillIn(conn, s.signature, o.seat, program, portfolio).catch(() => null)));
+    for (const f of part) {
+      if (!f) return null;
+      if ("others" in f) left -= BigInt(f.others); else if (f.seq + 1n !== left) return null; else left = f.seq;
+      if (left <= o.seq) return "seq" in f && f.order === orderMessage(o).toString("hex") ? { sig: list[i + part.indexOf(f)].signature, px: f.px, qty: f.qty, exit: f.exit === true } : "other";
+    }
+  }
+  return null;
+}
+/**
+ * Adds up a position from the seat's own transactions, newest first, back to where it was opened. False = not found within LOOK_BACK, or something is missing: a node lists a new
+ * transaction late, and older fills could add up to the same size at another price. The seat's number tells: from the newest fill listed to now every number must be accounted for.
+ */
+export async function lookBack(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat" | "account" | "slot">): Promise<boolean> {
+  const now = heldOf(v); let held = now, left = v.seat.seq; const fills: SideFill[] = [];
+  if (now === 0n || fits(bookOf(v.address.toBase58()), v)) return true;
+  const list = (await conn.getSignaturesForAddress(v.address, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err);
+  for (let i = 0; i < list.length && held !== 0n; i += 5) {
+    const part = await Promise.all(list.slice(i, i + 5).map((s) => fillIn(conn, s.signature, v.address, program, v.seat.portfolio)));
+    for (const [j, f] of part.entries()) {
+      if (held === 0n) continue;
+      if ("others" in f) {
+        if (v.slot !== undefined && BigInt(list[i + j].slot) > v.slot) continue; // after this read: not in its number, nor in its position
+        if (f.two) { fills.push({ buys: held < 0n, ...f.two }); held -= held < 0n ? f.two.qty : -f.two.qty; }
+        left -= BigInt(f.others); continue;
+      }
+      if (f.seq + 1n !== left) return false;
+      left = f.seq;
+      const buys = f.buys ?? held < 0n; // a settled close was against the position, so before it there was more of it
+      fills.push({ buys, qty: f.qty, px: f.px }); held -= buys ? f.qty : -f.qty;
+    }
+  }
+  if (held !== 0n) return false;
+  const b = fills.reverse().reduce(addFill, { held: 0n, cost: 0n });
+  if (b.held !== now) return false;
+  put(v.address.toBase58(), { seq: v.seat.seq, ...b });
+  return true;
+}

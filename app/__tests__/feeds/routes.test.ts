@@ -24,7 +24,9 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-const post = (mint: unknown, origin = "http://app.test") => POST(new NextRequest("http://app.test/api/lean/feeds", { method: "POST", headers: { origin, host: "app.test" }, body: JSON.stringify({ mint }) }));
+const send = (body: object, origin = "http://app.test") => POST(new NextRequest("http://app.test/api/lean/feeds", { method: "POST", headers: { origin, host: "app.test" }, body: JSON.stringify(body) }));
+/** a caller whose wallet has sent the rent */
+const post = (mint: unknown, origin?: string) => { if (typeof mint === "string" && mint.length > 30) h.chain.fund(mint); return send({ mint }, origin); };
 const get = (q = "") => GET(new NextRequest(`http://app.test/api/lean/feeds${q}`));
 
 describe("routes", () => {
@@ -32,12 +34,21 @@ describe("routes", () => {
     const { mint } = w.add();
     const r = await post(mint);
     expect(r.status).toBe(200);
-    expect(Object.keys(await r.json()).sort()).toEqual(["displaySymbol", "feed", "flags", "mint", "oiCapUsd", "signature", "status", "symbol", "tier", "unitExp"]);
+    expect(Object.keys(await r.json()).sort()).toEqual(["displaySymbol", "feed", "flags", "mint", "oiCapUsd", "priceUsd", "signature", "spreadBps", "status", "symbol", "tier", "unitExp"]);
     const list = await (await get()).json();
     expect(list).toMatchObject({ program: h.chain.program.toBase58(), set: h.chain.set.toBase58() });
     expect(list.unread).toEqual([]);
     expect(Object.keys(list.feeds[0]).sort()).toEqual(["createdAt", "displaySymbol", "feed", "flags", "mint", "symbol", "tier", "unitExp"]);
     expect((await (await get(`?mint=${h.chain.set.toBase58()}`)).json()).feeds).toEqual([]);
+  });
+  it("402 with the address and the lamports until the rent is there; a quote is a 200 and starts nothing", async () => {
+    const { mint } = w.add(), r = await send({ mint }), q = await send({ mint, quote: true });
+    expect([r.status, q.status]).toEqual([402, 200]);
+    const body = await r.json();
+    expect(body).toMatchObject({ status: "unfunded", lamports: 4_899_840, oiCapUsd: 20_000, spreadBps: 100 });
+    expect(await q.json()).toEqual(body);
+    expect(JSON.stringify(body)).not.toContain(JSON.stringify([...h.chain.admin.secretKey]).slice(1, 40));
+    expect(h.chain.sent).toHaveLength(0);
   });
   it("422 refused, 403 other origin, 400 bad mint, 503 when the outside is down", async () => {
     const thin = w.add({ pools: [{ liq: 100 }] });
@@ -65,7 +76,7 @@ describe("routes", () => {
   it("token search answers { results }", async () => {
     w.add({ symbol: "ABC" });
     const body = await (await TOKENS(new NextRequest("http://app.test/api/lean/tokens?q=abc"))).json();
-    expect(Object.keys(body.results[0]).sort()).toEqual(["ageHours", "check", "decimals", "holders", "icon", "liquidityUsd", "mint", "name", "priceUsd", "symbol"]);
+    expect(Object.keys(body.results[0]).sort()).toEqual(["ageHours", "check", "decimals", "holders", "icon", "liquidityUsd", "mint", "name", "pools", "priceUsd", "symbol", "topHoldersPct"]);
   });
 });
 
@@ -120,6 +131,7 @@ describe("the two reads are off unless the feature is on", () => {
 
 describe("a feed log still being read", () => {
   it("the list answers 503 'still loading', which the app does not take for an empty list", async () => {
+    expect((await post(w.add().mint)).status).toBe(200); resetFeedLog(); // there is a feed, and its memo is not among what can be read
     h.chain.conn.getSignaturesForAddress = (async () => Array.from({ length: 1_000 }, (_, i) => ({ signature: `j${i}`, memo: "x", err: null, blockTime: Math.floor(NOW / 1000) - 600 }))) as never;
     const [status, body] = await answer(await get());
     expect(status).toBe(503);

@@ -101,8 +101,8 @@ importers:
         specifier: ^1.9.7
         version: 1.9.7
       '@percolator/lean':
-        specifier: file:vendor/percolator-lean-0.1.0-alpha.0-f74ca7a.tgz
-        version: file:app/vendor/percolator-lean-0.1.0-alpha.0-f74ca7a.tgz(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@5.9.3)(utf-8-validate@5.0.10)
+        specifier: file:vendor/percolator-lean-0.2.0-beta.0-870cb2d.tgz
+        version: file:app/vendor/percolator-lean-0.2.0-beta.0-870cb2d.tgz(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@5.9.3)(utf-8-validate@5.0.10)
       '@percolatorct/sdk':
         specifier: 8.0.0
         version: 8.0.0(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@5.9.3)(utf-8-validate@5.0.10)
@@ -1582,9 +1582,9 @@ packages:
     resolution: {integrity: sha512-IHnV6A+zxU7XwmKFinmYjUcwlyK9+xkG3/s9KcQhI9BjQKycrJ1JRO+FbNYPwZiPKW3je/DR0k7w8/gLa5eaxQ==}
     deprecated: 'Switch to "qr" (new package name) for security updates: npm install qr'
 
-  '@percolator/lean@file:app/vendor/percolator-lean-0.1.0-alpha.0-f74ca7a.tgz':
-    resolution: {integrity: sha512-VxqYMzsAY5cJcUc6c6vy3q68oyOOnlTGJS1n3gpQqErlHsyAefLhAIYV5kInPDmGVJAaSclrU1gWys4eZRV4FQ==, tarball: file:app/vendor/percolator-lean-0.1.0-alpha.0-f74ca7a.tgz}
-    version: 0.1.0-beta.0
+  '@percolator/lean@file:app/vendor/percolator-lean-0.2.0-beta.0-870cb2d.tgz':
+    resolution: {integrity: sha512-2VvvoRk7V6d+xhL7XHIq9KnhHulXBwp8hK7lrEjVcOzqH1H4bPWKBAkxoCbIPMwxL+lV5YeZFa2kz7FQJnytXQ==, tarball: file:app/vendor/percolator-lean-0.2.0-beta.0-870cb2d.tgz}
+    version: 0.2.0-beta.0
     engines: {node: '>=20.19.0'}
 
   '@percolatorct/sdk@8.0.0':
@@ -10298,7 +10298,7 @@ snapshots:
 
   '@paulmillr/qr@0.2.1': {}
 
-  '@percolator/lean@file:app/vendor/percolator-lean-0.1.0-alpha.0-f74ca7a.tgz(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@5.9.3)(utf-8-validate@5.0.10)':
+  '@percolator/lean@file:app/vendor/percolator-lean-0.2.0-beta.0-870cb2d.tgz(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@5.9.3)(utf-8-validate@5.0.10)':
     dependencies:
       '@noble/hashes': 1.8.0
       '@solana/spl-token': 0.3.11(@solana/web3.js@1.99.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10))(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@5.9.3)(utf-8-validate@5.0.10)

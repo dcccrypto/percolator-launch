@@ -1,6 +1,7 @@
 "use client";
 
 /** the landing page's market list on the Lean engine: the six busiest tradable markets, in the compact market-row style */
+import Link from "next/link";
 import { MarketHeaderRow, MarketRow, useOrderedMarkets } from "../shared";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
@@ -21,7 +22,7 @@ export default function LeanHomeMarkets() {
         m.error || m.addonsError ? <p data-testid="lean-home-markets-error" className="border-t border-[var(--border)] px-4 py-6 text-[13px] text-[var(--text-secondary)]">Markets are not reachable right now. They load again on their own.</p>
           : <div data-testid="lean-home-markets-loading" className="space-y-px">{[0, 1, 2].map((i) => <div key={i} className="h-[52px] animate-pulse border-t border-[var(--border)]" />)}</div>
       ) : top.length === 0 ? (
-        <p data-testid="lean-home-markets-empty" className="border-t border-[var(--border)] px-4 py-6 text-[13px] text-[var(--text-secondary)]">No market is trading yet.</p>
+        <p data-testid="lean-home-markets-empty" className="border-t border-[var(--border)] px-4 py-6 text-[13px] text-[var(--text-secondary)]">No market is trading yet. <Link className="underline" href="/create">Launch the first one</Link>.</p>
       ) : top.map((it) => <MarketRow key={it.address.toBase58()} it={it} name={m.nameOf(it)} compact />)}
     </div>
   );

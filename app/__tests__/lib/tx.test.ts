@@ -5,6 +5,7 @@
 // jsdom's realm-separated Uint8Array ("b must be a Uint8Array") — the same
 // test-environment artifact __tests__/setup.ts documents for tweetnacl.
 // Nothing in this file touches the DOM.
+import { withTransientRetry } from "@/lib/errorMessages";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Keypair, SendTransactionError, Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
@@ -789,7 +790,7 @@ describe("sendTx — #3565 Low: the internal re-sign never follows an AMBIGUOUS 
     expect(typeof timedOutSignature(err)).toBe("string");
   });
 
-  it("skipPreflight: no status while the blockhash is still valid -> waits; once it has expired with still no status -> re-signs", async () => {
+  it("skipPreflight: no status while the blockhash is still valid -> waits; once it has expired with still no status -> says so, never re-signs by itself", async () => {
     netState.network = "devnet";
     let validChecks = 0;
     const conn = {
@@ -799,10 +800,10 @@ describe("sendTx — #3565 Low: the internal re-sign never follows an AMBIGUOUS 
       isBlockhashValid: vi.fn(async () => ({ value: ++validChecks < 3 })),
     } as any;
     const wallet = kpWallet();
-    const sig = await sendTx({ connection: conn, wallet, instructions: [], skipPreflight: true });
+    const err = await withTransientRetry(() => sendTx({ connection: conn, wallet, instructions: [], skipPreflight: true }), { maxRetries: 2, delayMs: 1 }).catch((e: Error) => e);
     expect(validChecks).toBe(3); // waited through two "still valid" checks before deciding
-    expect(wallet.signTransaction).toHaveBeenCalledTimes(2);
-    expect(sig).toBe(SENT2);
+    expect((err as Error).message).toMatch(/Blockhash not found/);
+    expect(wallet.signTransaction).toHaveBeenCalledTimes(1); // the user presses again (notTaken)
   });
 
   it("skipPreflight: pending (processed) for the whole wait -> unknown -> confirmed like a sent tx: \"may still land\", not \"nothing was sent\", no re-sign", async () => {
@@ -931,7 +932,7 @@ describe("sendTx: a send whose outcome is unknown is confirmed, never reported a
     await expect(sendTx({ connection: c, wallet, instructions: [] })).rejects.toThrow();
     expect(c.getSignatureStatuses).not.toHaveBeenCalled();
     expect(wallet.signTransaction).toHaveBeenCalledTimes(1);
-  });
+  }, 20_000); // a rate limit is sent again for 12 s first
 
   it("CONTROL: a tx that cannot be serialized (unsigned) never reaches the RPC", async () => {
     const c = conn(new Error("unused"), [confirmed]);

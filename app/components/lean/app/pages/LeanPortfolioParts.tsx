@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useState, type FC } from "react";
 import { Panel, Stat, StatGrid, usd } from "../ui";
 import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL } from "@/lib/engine/leg-health-copy";
-import { usePositions } from "../shared";
+import { sinceRead } from "@/hooks/lean/addons/useLivePrice";
+import { pnlText, pnlTone, usePositions } from "../shared";
 
 export function useHashTab<T extends string>(keys: readonly T[], fallback: T): [T, (k: T) => void] {
   const [tab, setTab] = useState<T>(fallback);
@@ -19,17 +20,24 @@ export function useHashTab<T extends string>(keys: readonly T[], fallback: T): [
   return [tab, set];
 }
 
-export const AccountStats: FC<{ testid?: string }> = ({ testid = "lean-summary" }) => {
-  const { rows, account } = usePositions();
-  const acct = account.account;
-  const pnl = rows ? rows.reduce<bigint | null>((s, r) => (s === null || r.pnl === null ? null : s + r.pnl), 0n) : null;
+export const AccountStats: FC<{ testid?: string; /** with the money in the markets where the wallet has an account of its own; without: the one trading account only */ all?: boolean }> = ({ testid = "lean-summary", all }) => {
+  const { rows, account, markets } = usePositions();
+  const seats = all ? (markets.items ?? []).flatMap((x) => (x.seat ? [x.seat.account] : [])) : [], unread = !!all && !!markets.items?.some((x) => x.walletUnknown);
+  const own = account.account, sum = (f: (a: { equity: bigint; capital: bigint }) => bigint) => [...(own ? [own] : []), ...seats].reduce((s, a) => s + f(a), 0n);
+  // a total with a part missing is not a total
+  // at the same price as the rows below: what the live price has moved since the chain's own
+  const moved = (rows ?? []).reduce((s, r) => (all && r.item?.seat && r.core && r.live ? s + sinceRead(r.core, r.live) : s), 0n);
+  const acct = own === undefined || (all && !markets.items) ? undefined : unread ? null : own || seats.length ? { equity: sum((a) => a.equity) + moved, capital: sum((a) => a.capital) } : null;
+  // the same figure as in the rows: since entry when every entry is known, else what the chain has not settled yet, under its own name
+  const known = !!rows && rows.every((r) => r.since), of = (r: NonNullable<typeof rows>[number]) => (known ? r.since!.pnl : r.pnl);
+  const pnl = rows ? rows.reduce<bigint | null>((s, r) => { const v = of(r); return s === null || v === null ? null : s + v; }, 0n) : null;
   return (
     <Panel title="Account summary" testid={testid}>
       <StatGrid>
         <Stat label={ACCOUNT_EQUITY_LABEL} testid="lean-summary-equity" value={acct === undefined ? "…" : acct ? usd(acct.equity) : "–"} hint={ACCOUNT_EQUITY_HINT} />
-        <Stat label="Collateral" testid="lean-summary-collateral" value={acct === undefined ? "…" : acct ? usd(acct.capital) : "no account yet"} hint="Free collateral in your trading account" />
-        <Stat label="Unrealised PnL" testid="lean-summary-pnl" tone={pnl === null || pnl === 0n ? null : pnl > 0n ? "long" : "short"} value={pnl === null ? "–" : usd(pnl, 2)} hint="Sum over open positions; – when a position's PnL is not readable" />
-        <Stat label="Open positions" testid="lean-summary-positions" value={rows ? String(rows.length) : "…"} />
+        <Stat label="Collateral" testid="lean-summary-collateral" value={acct === undefined ? "…" : acct ? usd(acct.capital) : unread ? "–" : "no account yet"} hint={seats.length ? "Not behind a position. What a market lets you take out can be less" : "Free collateral in your trading account"} />
+        <Stat label={known ? "Unrealised PnL" : "Unsettled PnL"} testid="lean-summary-pnl" tone={pnl === null || !pnlTone(pnl) ? null : pnl > 0n ? "long" : "short"} value={pnl === null ? "–" : pnlText(pnl)} hint={known ? (rows!.some((r) => r.parts) ? "Open positions at the price now, after what the fills cost. A position's own figure says whether funding is in" : "Open positions at the mark price against your entries, before fees and funding") : "Not yet moved into your collateral; – when a position's PnL is not readable"} />
+        <Stat label="Open positions" testid="lean-summary-positions" value={!rows ? "…" : unread && !rows.length ? "–" : String(rows.length)} />
       </StatGrid>
     </Panel>
   );

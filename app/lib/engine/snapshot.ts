@@ -19,7 +19,7 @@
 /** the file the page asks for */
 export const SNAPSHOT_PATH = "/api/lean/snapshot";
 /** pages that read more than the market list have a file of their own, which also holds the market list */
-export const SNAPSHOT_PAGES = ["create", "earn"] as const;
+export const SNAPSHOT_PAGES = ["create"] as const;
 export type SnapshotPage = (typeof SNAPSHOT_PAGES)[number];
 export const snapshotPage = (pathname: string): SnapshotPage | null => SNAPSHOT_PAGES.find((p) => `${pathname}/`.startsWith(`/${p}/`)) ?? null;
 export const snapshotUrl = (pathname: string): string => { const p = snapshotPage(pathname); return p ? `${SNAPSHOT_PATH}?page=${p}` : SNAPSHOT_PATH; };
@@ -38,7 +38,14 @@ export interface Snapshot {
   entries: Record<string, unknown>;
   /** the RPC refused some of the page's own reads: the page asks for those itself, and a complete file is better while it is fresh enough */
   partial?: true;
+  /** the list of price feeds (GET /api/lean/feeds) of the same moment: which of the markets are token markets, and their names */
+  feeds?: Record<string, unknown>;
+  /** name and price on chain of the markets that trade, for the trade page's frame while the app starts (market-heads.ts), and the market /trade opens on. To look at only */
+  heads?: Record<string, MarketHead>;
+  first?: string;
 }
+/** n = the name as the page writes it, p = one token's price as the page writes it ("" = too old to show) */
+export interface MarketHead { n: string; p: string }
 
 const sortKeys = (v: unknown): unknown => {
   if (Array.isArray(v)) return v.map(sortKeys);
@@ -108,6 +115,9 @@ interface BootGlobal { snap?: Promise<unknown>; manifest?: Promise<unknown> }
 const BOOT = "__LEAN_BOOT__";
 const boot = (): BootGlobal | undefined => (typeof window === "undefined" ? undefined : (window as unknown as Record<string, BootGlobal | undefined>)[BOOT]);
 
+/** the page file the <head> script asked for, for looking at only (first-look.ts); null = none, or its reads are too old */
+export async function bootFile(): Promise<Snapshot | null> { const s = parseSnapshot(await Promise.resolve(boot()?.snap).catch(() => null)); return s && Date.now() - s.at < MAX_TOTAL_AGE_MS ? s : null; }
+
 let current: Snapshot | null = null;
 let receivedAt = 0;
 let disarmed = false;
@@ -136,6 +146,8 @@ export const snapshotUsable = (now: number = Date.now()): boolean => !disarmed &
 // ------------------------------------------------------------------------------------------------ visitors (no wallet)
 /** reads made within this time of the last file use that file */
 export const ROLL_MS = 15_000;
+/** how old the data of a visitor's read may be when the read starts: the file's own age when it was asked for, and the time that copy is used again */
+export const VISITOR_FILE_AGE_MS = MAX_TOTAL_AGE_MS + ROLL_MS;
 /** a read waits this long for the file, then asks the network */
 const ROLL_WAIT_MS = 4_000;
 /** after a failed request for the file the page uses the network for this long */
@@ -169,7 +181,7 @@ async function visitorSnapshot(): Promise<Snapshot | null> {
         const r = await fetch(url, { signal: AbortSignal.timeout(8_000) });
         const snap = r.ok ? parseSnapshot(await r.json()) : null;
         if (!snap || fileAge(r, snap) >= MAX_TOTAL_AGE_MS) { rollFailedAt = Date.now(); return null; }
-        if (visitor) roll = { snap, got: Date.now(), url, epoch };
+        if (visitor) roll = { snap, got: now, url, epoch }; // from when it was ASKED for: a file that arrives slowly has aged meanwhile
         return snap;
       } catch { rollFailedAt = Date.now(); return null; } finally { rollBusy = null; }
     })();
@@ -227,8 +239,16 @@ export async function takeBootManifest(): Promise<unknown | null> {
 /** a JS string literal that is also safe inside an inline <script> (no "</script>", no "<!--") */
 const js = (v: string): string => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 
+/**
+ * Part of the <head> script: writes the market's name and price into the trade page's frame (components/lean/app/trade/TradeFrame.tsx: [data-early]) when the page file arrives; the frame may
+ * come later (the HTML is streamed), so it looks again for a few seconds. Text only (textContent). A file older than a page accepts writes nothing.
+ */
+const PAINT = `b.paint=function(){var s=b.file,m=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname),h,e,i;if(!s||!s.heads||!m||!(Date.now()-s.at<${MAX_TOTAL_AGE_MS}))return 1;`
+  + `h=s.heads[m[1]||s.first];if(!h||typeof h.n!=="string"||typeof h.p!=="string")return 1;e=document.querySelectorAll("[data-early]");for(i=0;i<e.length;i++)e[i].textContent=e[i].getAttribute("data-early")==="p"?h.p:h.n;if(e.length&&!m[1])b.said=s.first;return e.length};`
+  + `b.snap.then(function(j){var n=0;b.file=j;(function t(){try{if(!b.paint()&&n++<100)setTimeout(t,30)}catch(e){}})()});`;
+
 /** the inline <head> script: starts both fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies. */
 export function bootScript(manifestUrl: string | undefined): string {
   const m = manifestUrl ? `,manifest:fetch(${js(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
-  return `try{window.${BOOT}={snap:fetch(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:"")).then(function(r){return r.ok?r.json():null}).catch(function(){return null})${m}}}catch(e){}`;
+  return `try{var b=window.${BOOT}={snap:fetch(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:"")).then(function(r){return r.ok?r.json():null}).catch(function(){return null})${m}};${PAINT}}catch(e){}`;
 }

@@ -1,0 +1,134 @@
+import { friendlyRpcError } from "../../friendly-error";
+import { tokenPxText, tokenQty } from "../../per-token";
+/** What a trader is told when an order against a pool does not fill: the program's codes 1040 to 1054 and the price servers' own (pool-order IFACE v1). */
+export const WRONG = "Something is wrong with this order. Nothing happened.";
+const BY_CODE: Record<number, string> = {
+  1040: WRONG, 1041: WRONG, 1043: WRONG, 1047: WRONG, 1053: WRONG,
+  1042: "You asked for a close. Wait for it, or cancel it after 20 seconds.",
+  1044: "This device may no longer trade. Sign once with your wallet.",
+  1045: "Another device was faster. Look at your position and try again.",
+  1046: "Too slow. Nothing happened, try again.",
+  1048: "The price is moving fast. Openings wait a moment.",
+  1050: "The token's last trade and its pool are too far apart right now. Openings wait until they meet again. Nothing happened.",
+  1049: "The price passed your limit. Nothing happened.",
+  1051: "This market is full. Try a smaller order.",
+  1052: "Not yet. Wait a few seconds and try again.",
+  1022: "The market could not take this order right now. Nothing happened.",
+  1023: "This order would not make your position smaller. Nothing happened.",
+  1024: "This market is full. Try a smaller order.",
+  1025: "Too much leverage for this market. Try a smaller order or deposit more.",
+  1026: "New positions are not open yet on this market.",
+  106: "This market has had no fresh price for a while, and until it has one nothing can fill at a worse price than the one shown. Nothing happened, try again in a moment.",
+  // Core's own margin checks: the trader's or, also for a close after a large move, the pool's (docs/risk-known-limits.md, 9)
+  107: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through, or closing all of it.",
+  108: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through.",
+  // Core takes no fill further than its price band from the mark (docs/pool-orders.md): the mark follows a jump in small steps
+  130: "The price has just jumped, and the market's own price is still catching up. That takes a few minutes at most. Nothing happened, try again then.",
+  1031: "The market's liquidity cannot take this order right now. A smaller one can go through.",
+};
+/** a position that was cut down to nothing (plans.ts, nothingLeft) */
+export const NOTHING_LEFT = "Nothing is left of this position. An account on the other side lost more than it had, and that cut yours down to zero. The rest of your money here is yours.";
+/** the market has ended with a position in it (Core: winding down or later): no order is taken any more, everybody leaves at the last price */
+export const ENDED = "This market has ended. No order is taken any more: take your position out at the market's last price, then withdraw.";
+/** a gain that the market has not paid yet */
+export const GAIN_WAITS = "Nothing can be withdrawn right now: the market still owes you your gain. It is paid as others settle their losses.";
+export const OWED = "The market still owes you a gain. It is paid as others settle their losses: withdraw again later, it stays yours.";
+/** nobody has priced the market for longer than Core allows */
+/** a close that ran out stays on the seat until its owner takes it back or asks again, and the program pays nothing out before that (1042) */
+export const NOT_IN_TIME = "No price was agreed in time, so this close did not fill. Your position is unchanged.", ASK_STAYS = "Ask again, or cancel it: until then nothing can be withdrawn here.";
+export const NO_PRICE_ENDS = "This market has had no price for a long time, so no close can fill. You can end the market: everybody in it then leaves at its last price, and you can withdraw.";
+/** the same, on a market that others trade in, before the day is over */
+export const noPriceYet = (left: string): string => `No close can fill while the market has no price. If none comes, you can end the market in about ${left}: everybody in it then leaves at its last price.`;
+/** "End the market" was pressed and the market can have a price again */
+export const PRICE_IS_BACK = "This market can get a price again, so it was not ended and nothing was sent. Close your position instead: ask for the close again.";
+/** a price that is young enough to fill the asked close is not there */
+export const NO_NEW_PRICE = "No new price has come since you asked, so nothing can fill yet. Nothing was sent. Try again in a few seconds.";
+/** the wallet finished an asked close, and the program ended the ask without a fill */
+export const NOT_SEEN = "Sent and confirmed. The network has not shown your account since: look at it again in a moment.";
+export const NOT_FILLED = "The close did not fill: the token's price is too far from the market's right now. Your position is unchanged. Close it again in a moment.";
+/** more than the market's liquidity could take: the program closes what it can and keeps the rest asked for */
+export const PART_CLOSED = "A part of your position is closed, as much as this market's liquidity can take now. The rest is still asked for and goes as soon as it can.";
+/** the pool closed its part, and the owner had not asked for more */
+export const PART_ONLY = "Only a part of your position is closed. Close the rest again.";
+export const STILL_ASKED = "Nothing could fill at this price. Your close is still asked for. Try again in a few seconds.";
+/** what "finish the close" came to. `was`: the size at the press; `now`: what the chain shows after it, null: it has not shown it */
+export function closeSaid(was: bigint | undefined, now: { held: bigint; asked: boolean } | null): { bad: boolean; text: string } {
+  if (!now) return { bad: false, text: NOT_SEEN };
+  if (now.held === 0n) return { bad: false, text: "Closed." };
+  const size = (v: bigint) => (v < 0n ? -v : v), part = was !== undefined && size(now.held) < size(was);
+  return part ? { bad: !now.asked, text: now.asked ? PART_CLOSED : PART_ONLY } : { bad: true, text: now.asked ? STILL_ASKED : NOT_FILLED };
+}
+/** the pool's close is still on the seat: the money is out, the empty account goes later */
+export const LATER_EMPTY = "Your money is out. The empty account can be closed in about a minute, and its deposit comes back then.";
+/** what a withdrawal came to. `claims`: a gain came into the account with it; `more`: others' losses were booked for it, and there are more */
+export const leftText = (p: { claims?: boolean; more?: boolean; amount?: bigint }): string => p.claims ? "Your gain is in your account here now. Withdraw once more." : p.more ? `${p.amount ? "Withdrawn to your wallet. " : ""}The market still owes you a gain, and part of what others owe is settled now. Withdraw once more.` : "Withdrawn to your wallet.";
+/** "finish the close" was refused by Core for want of margin (107, 108): a close pays no fee and needs none of the trader's, so it is the pool's */
+export const NO_ROOM = "This market's liquidity cannot take your position right now, so nothing was sent. Your close is still asked for: try again in a moment.";
+export const whyNotFilled = (e: unknown): string => (/\((107|108)\)/.test(e instanceof Error ? e.message : String(e)) ? NO_ROOM : whyNot(e));
+/** a device was taken off the seat, and the program took the asked close back with it */
+export const CLOSE_GONE = "Your asked close was taken back with it: ask for it again.";
+/** a close is still asked, but there is nothing left to close */
+export const ASKED_FLAT = "A close is still asked here, but nothing is left to close. It is taken back when you withdraw, from half a minute after you asked.";
+export const REFUSED = "The price servers did not take this order. Nothing happened.";
+/** a server's "no" */
+const BY_WORD: Record<string, string> = {
+  form: WRONG, seat: WRONG,
+  pool: "The price servers do not know this market yet. After a launch that takes a moment. Nothing happened, try again.",
+  old: "The price servers have just started. Press again.",
+  over: BY_CODE[1046], long: WRONG, number: BY_CODE[1045], key: BY_CODE[1044], asked: BY_CODE[1042],
+  far: BY_CODE[1050], worst: BY_CODE[1049],
+  busy: "The price servers are busy. Press again in a moment.",
+  small: "This order is too small for the price servers. Try a larger size. A full close can be any size.",
+  price: "There is no live price right now. Try again in a moment.",
+  twice: "Two orders went out at once, from another tab or device. Look at your position and try again.",
+  flat: "You have no position that this order would close. Nothing happened.",
+  paused: "Trading is paused for safety: closing works.",
+  spoil: "Several of your orders failed on their own terms. You can open new positions again tomorrow, and close what you have now.",
+};
+/** the servers take no more orders of this seat for an hour, a close neither (IFACE "spoil"); the wallet's way on the chain is open */
+export const SPOILT = "Too many of your orders failed on their own terms, so the price servers take no more of them for an hour. You can close with your wallet.";
+/** a close that the pool asked for (op 21) */
+export const FORCED = "This market lost too much. Your position is being closed at the token's price now, at most 10% worse than the market's price. What is left is yours.";
+/** beside FORCED, while the owner has not asked for all of it */
+export const FORCED_ALL = "The market may close only a part of it. If you want to be out completely, ask for all of it: it then leaves at the next agreed price.";
+export const ASKED = "Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds. More than this market's liquidity can take at once goes in parts.";
+/** said on the market's page, before it happens (ops 21 and 23; op 22 is the margin line above it) */
+export const OTHERS_CLOSE = "A position under 10% margin at the market's own price is closed even if the token's price has already come back. In two more cases a position can be closed without its owner, all of it or a part: when the market's liquidity lost too much or is small for what is open (at most 10% worse than the market's price), and when one side grows to more than half of that liquidity (against the other side, within 1%). There is no fee, and what is left is the owner's.";
+export const CLOSING = "You can close at any time, without a spread or a fee. When the price is old or has just jumped, it can take a few minutes, and closing all of it works sooner than a part.";
+/** the seat fell under its margin and somebody had it closed (op 22), or one side was too large and two seats were closed against each other (op 23). `line`: bps */
+export const underText = (u: { broke: boolean; two?: boolean; px: bigint; qty?: bigint }, line: bigint | null, per = 1n, asset = ""): string =>
+  u.two ? `One side of this market grew to more than half of its liquidity. So ${n6(tokenQty(u.qty ?? 0n, per), 6)}${asset ? ` ${asset}` : ""} of your position was closed against a trader of the other side, at ${tokenPxText(u.px, per)} and without a fee.`
+  : u.broke ? "Your position lost more than the money you had here, so it was closed. You owe nothing." : `Your margin fell below ${line === null ? "what this market needs" : `${Number(line) / 100}%`}, so your position was closed at ${tokenPxText(u.px, per)}. What is left is yours.`;
+export const codeText = (code: number): string => BY_CODE[code] ?? `The market refused this order (${code}). Nothing happened.`;
+/** a refusal of the pool's own program in plain words: "finish the close: risk.notYet (1052)" */
+export const whyNot = (e: unknown): string => { const code = /\((10[45]\d)\)/.exec(e instanceof Error ? e.message : String(e)); return code ? codeText(Number(code[1])) : friendlyRpcError(e); };
+export const noText = (word: string): string => BY_WORD[word] ?? REFUSED;
+
+/** the reason alone, while it is not yet sure that nothing happened */
+export const heldText = (text: string): string => `${/^.*?\.(?= |$)/.exec(text)?.[0] ?? text} Checking that nothing was filled, a few seconds…`;
+
+export const CONSENT = "Allow this browser to trade for you? It can open and close positions in this market. It can never withdraw.";
+export const APART = "The token's last trade and its pool are too far apart right now. Openings wait until they meet again. You can still close.";
+/** the same bound, but the price on chain is only old: the token moved while nobody updated the market. `age`: in words */
+/** older than the program takes for an opening, wherever the token's price is */
+export const markStopped = (age: string): string => `This market's own price was last updated ${age} ago. Openings wait for the next update. You can still close.`;
+export const markOld = (age: string): string => `This market's own price was last updated ${age} ago and is too far from the token's price now. Openings wait for the next update. You can still close.`;
+/** from this age on (slots, about 5 minutes) the price on chain counts as old, on the chart too */
+export const MARK_OLD_SLOTS = 750n;
+export const NO_CAP = "The limit of this market is still being measured from the token's pools. Openings start in a moment. You can still close.";
+export const SERVERS_AWAY = "Fast trading is down. You can close with your wallet.";
+/** nothing can be filled now: why, and what is left to do */
+export const awayText = (unknown: boolean | undefined, holds: boolean): string =>
+  unknown ? `The price servers are still picking up this market. After a launch that takes a moment, and trading starts by itself.${holds ? " You can close with your wallet." : ""}` : holds ? SERVERS_AWAY : "Fast trading is down, so nothing can be opened right now.";
+export const UNSURE = "The answer got lost. Look at your position before you press again.";
+/** a withdrawal beside a position that the program refused (1025): its words for an order would say something else */
+export const STAYS = "The price moved, so a little more has to stay behind your position. Nothing was withdrawn. Press again, or take out less.";
+export const AGAIN = "That was too slow and nothing filled. Sending it once more…";
+/** a price server says that the order filled; the price is the chain's to say */
+export const SENT_FILLED = "A price server says it filled. Checking the price on the chain…";
+export const LATE = "Nothing happened: no price server filled the order in time. Try again.";
+
+const n6 = (v: bigint, d: number) => (Number(v) / 1e6).toLocaleString("en-US", { maximumSignificantDigits: d });
+/** "Long 0.02 BTC at 49,476.49"; an order that made the position smaller: "Closed 0.02 BTC at …" */
+/** `per`: the size and the price are said per token, whatever the market counts in */
+export const filledText = (f: { px: bigint; qty: bigint; exit: boolean }, buys: boolean, asset: string, per = 1n) => `${f.exit ? "Closed" : buys ? "Long" : "Short"} ${n6(tokenQty(f.qty, per), 6)}${asset ? ` ${asset}` : ""} at ${tokenPxText(f.px, per).replace(/^\$/, "")}`;
