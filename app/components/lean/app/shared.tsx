@@ -302,7 +302,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
                   <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : tokenQtyText(r.size, per)}<div className="text-[11px] text-[var(--text-dim)]">{usd(r.notional)}</div></td>
                   <td role="cell" data-label="Entry" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-entry" title={ENTRY_HINT}>{entryDisplay.text}{entryDisplay.known && <div className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">from trades</div>}</td>
                   <td role="cell" data-label="Mark" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-mark">{r.item ? tokenPxText(r.item.markPrice, per) : "–"}</td>
-                  <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell}`} title={r.parts ? undefined : r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
+                  <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell} max-sm:has-[[open]]:col-span-3`} title={r.parts ? undefined : r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
                   <td role="cell" data-label={LIQ_PRICE_HEADER} className={`${tdCls} text-right ${mobCell}`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
                     {h ? <LiqCell h={h} per={per} /> : "–"}
                   </td>

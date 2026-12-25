@@ -39,7 +39,7 @@ export const PnlBreakdown: FC<{ p: PnlParts }> = ({ p }) => (
       <Line testid="pnl-funding" name="Funding" v={p.funding} />
       <Line testid="pnl-net" name="Net" v={p.net} strong />
     </dl>
-    <p className="mt-1">For the part still open. Closing costs no fee and no spread.{p.funding === null ? " Funding, if any, is in your money but cannot be split out here: this position was not opened in this browser, or a liquidation has cut its side." : ""}</p>
+    <p className="mt-1" title={p.funding === null ? "This position was not opened in this browser, or a liquidation has cut its side" : undefined}>Open part only. Closing is free.{p.funding === null ? " Funding can't be split out here; it is in your money." : ""}</p>
   </More>
 );
 
