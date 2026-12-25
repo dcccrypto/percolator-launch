@@ -37,6 +37,6 @@ export const toUnits = (tokens: bigint, per: bigint): bigint => tokens / per;
 /** a size for reading: "1,250,000" tokens. Not for an input box (no separators are read back) */
 export function tokenQtyText(q: bigint | null | undefined, per: bigint, dp = 4): string {
   if (q == null) return "–";
-  const t = tokenQty(q < 0n ? -q : q, per), [whole, part] = formatUnits(t, 6, t >= 1_000_000_000n ? 2 : dp).split(".");
+  const t = tokenQty(q < 0n ? -q : q, per), [whole, part] = formatUnits(t, 6, t >= 1_000_000_000n ? 2 : t < 1_000_000n && dp < 6 ? 6 : dp).split(".");
   return `${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${part ? `.${part}` : ""}`;
 }

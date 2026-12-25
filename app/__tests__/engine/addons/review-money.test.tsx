@@ -1,0 +1,74 @@
+// @vitest-environment happy-dom
+/** Cases an independent read of the money figures found (25 Dec): turning a position round, room counted at the mark, the pool's own position, an unknown fee, funding on a list read, small sizes. */
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { Keypair } from "@solana/web3.js";
+const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000_000n as bigint | null }));
+vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({ ...acc, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
+vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
+import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
+import { SeatTicket } from "@/components/lean/addons/SeatTicket";
+import { leverRange, opening, whyNoMore, type Lever } from "@/lib/engine/addons/seat/leverage";
+import { tokenQtyText } from "@/lib/engine/per-token";
+import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { fixtureLimits } from "./limits-fixture";
+
+const U = 1_000_000n, F = fixtureLimits, P = F.market.markPrice, at = Keypair.generate().publicKey;
+const limits = { ...F, cfg: { ...F.cfg, ceilX100: 500n, lLaunch: 500n, spreadBps: 100n }, market: { ...F.market, imBps: 2_000n, mmBps: 1_000n } };
+const item = (o: object = {}) => ({ address: at, label: "NEET", asset: "NEET", markPrice: P, limitsInput: limits, limits: { spreadBps: 100n, roomBuy: 100n * U, roomSell: 100n * U, usersLong: 0n, usersShort: 0n, maxLevX100: 500n }, margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n }, position: null, status: 0, funding: { kind: "none" }, trading: { stage: "ready" }, ...o }) as unknown as MarketItem;
+let sent: { qty: bigint; buys: boolean }[];
+const view = (o: { side?: "long" | "short"; size?: bigint; money?: bigint } = {}) => ({ address: at, seat: { asked: false, askTime: 0n, askSlot: 0n, keys: [], portfolio: at }, account: { equity: o.money ?? 100n * U, capital: o.money ?? 100n * U, lockedMargin: 0n, positions: o.size ? [{ side: o.side ?? "long", size: o.size, notional: (o.size * P) / U, pnl: 0n }] : [] } });
+const desk = (o: object = {}, prices = [P, P, P], capUsd = 10_000n * U) => ({ view: view(), readError: null, lane: { alive: 3, away: false, slot: 1000n, prices, capUsd, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null, trade: async (w: { qty: bigint; buys: boolean }) => { sent.push(w); return true; }, close: async () => true, ...o }) as unknown as SeatDesk;
+const show = (d = desk(), it0 = item(), buys = true) => render(<SeatTicket it={it0} d={d} buys={buys} setBuys={() => {}} />);
+const el = (id: string) => screen.getByTestId(id) as HTMLInputElement, text = (id: string) => screen.queryByTestId(id)?.textContent ?? null;
+const press = () => { fireEvent.click(el("seat-size-max")); fireEvent.click(el("seat-submit")); return sent[0]!; };
+beforeEach(() => { sent = []; acc.wallet = Keypair.generate().publicKey; acc.tokenBalance = 5_000n * U; });
+afterEach(() => { cleanup(); __forgetTypedForTest(); });
+
+describe("turning a position round", () => {
+  it("the most offered is one the program takes: the close is paid at its price, the new side needs its margin; the figures are shown", () => {
+    show(desk({ view: view({ side: "long", size: U }) }), item(), false);
+    expect(screen.queryByTestId("seat-lever")).toBeNull(); // closing has no leverage
+    const { qty } = press(), px = (P * 9_900n) / 10_000n, opened = qty - U;
+    expect(opened).toBeGreaterThan(U);
+    const left = 100n * U - (opened * px * 10n) / (U * 10_000n) - (qty * (P - px)) / U;
+    expect(left).toBeGreaterThanOrEqual((opened * P) / U / 5n);
+    expect(el("seat-lever")).toBeTruthy(); expect(text("seat-margin")).toMatch(/\$\d/); expect(text("seat-liq")).not.toBe("–"); expect(text("seat-stop")).toBeNull();
+  });
+});
+
+describe("the room is the program's: all of a side after the fill, at the mark", () => {
+  it("servers below the mark, a sell at the cap: no more than the cap at the mark", () => {
+    const low = (P * 9_910n) / 10_000n;
+    show(desk({ view: view({ money: 1_000n * U }) }, [low, low, low], 500n * U), item(), false);
+    const { qty } = press(); expect((qty * P) / U).toBeLessThanOrEqual(500n * U); expect((qty * P) / U).toBeGreaterThan(490n * U);
+  });
+  it("what the pool itself holds on that side does not take up the room: the order closes it", () => {
+    const pool = { ...limits, lpSigned: 5n * U, market: { ...limits.market, oiLong: 5n * U, oiShort: 5n * U }, cfg: { ...limits.cfg, rcShort: 5n * U } };
+    show(desk({ view: view({ money: 1_000n * U }) }, [P, P, P], 1_000n * U), item({ limitsInput: pool }));
+    const { qty } = press(); expect((qty * P) / U).toBeGreaterThan(990n * U); expect(text("seat-stop")).toBeNull();
+  });
+});
+
+describe("nothing unknown is shown as nothing", () => {
+  it("without the market's fee there is no cost, no leverage and no opening", () => {
+    show(desk(), item({ margins: undefined })); fireEvent.change(el("seat-size-input"), { target: { value: "50" } });
+    expect([text("seat-cost"), text("seat-cost-parts"), text("seat-expected")]).toEqual(["–", "–", "–"]); expect(screen.queryByTestId("seat-lever")).toBeNull();
+    expect(text("seat-stop")).toBe("Loading this market's fee, wait a few seconds."); expect(el("seat-submit").disabled).toBe(true);
+  });
+  it("an order the program would refuse is stopped, not sent with dashes", () => {
+    show(); fireEvent.click(el("seat-size-max")); const max = Number(el("seat-size-input").value);
+    fireEvent.change(el("seat-size-input"), { target: { value: String((max * 1.009).toFixed(2)) } });
+    expect(text("seat-stop")).toMatch(/most you can open/); expect(el("seat-submit").disabled).toBe(true);
+  });
+  it("a size below one token keeps its digits", () => { expect([tokenQtyText(50n, 1n), tokenQtyText(1_234_567n, 1n)]).toEqual(["0.00005", "1.2345"]); });
+});
+
+describe("the program's own size limit and the words", () => {
+  const lever = (o: Partial<Lever> = {}): Lever => ({ limits, mark: P, base: P, capUsd: null, held: 0n, buys: true, money: 100n * U, feeBps: 10n, ...o });
+  it("Core's largest open interest is not passed", () => { const r = leverRange(lever({ room: 2n * U })); expect(r.most).toBe(2n * U); expect(opening(lever({ room: 2n * U }), 2n * U + 1n)).toBeNull(); });
+  it("a holder at the limit is not told the money is too little for any position", () => {
+    const l = lever({ held: 6n * U }); expect(leverRange(l).most).toBe(0n); expect(whyNoMore(l, 0n)).toBe("Your position already uses all the leverage your money allows. Add money to make it larger.");
+  });
+});

@@ -221,7 +221,8 @@ export function usePositions(): { rows: PositionRow[] | undefined; markets: Retu
     const out: PositionRow[] = [];
     const entryOf = (l: EnginePosition | null, mark: bigint | null, it?: MarketItem): Pick<PositionRow, "entry" | "since" | "parts"> => {
       const held = !l ? 0n : l.side === "long" ? l.size : -l.size, entry = it?.seat ? seatEntry(it.seat) : l?.marketAddress ? entryPrice(l.marketAddress) : null;
-      const book = l && it?.seat ? seatBook(it.seat) : null, parts = book && mark !== null ? pnlParts(book, it!.seat!.core?.market, mark, it!.margins?.tradeFeeBps ?? 0n) : null;
+      // a list read carries the market apart from the seat; without the market's fee there are no parts to show
+      const book = l && it?.seat && it.margins ? seatBook(it.seat) : null, parts = book && mark !== null ? pnlParts(book, it!.seat!.core?.market ?? it!.coreState, mark, it!.margins!.tradeFeeBps) : null;
       if (parts) return { entry, parts, since: { pnl: parts.net, bps: parts.paid > 0n ? (parts.net * 10_000n) / parts.paid : 0n } };
       return { entry, since: entry !== null && mark !== null ? sinceEntry(held, entry, mark) : null };
     };

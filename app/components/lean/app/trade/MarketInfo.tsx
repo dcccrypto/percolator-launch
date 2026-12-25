@@ -37,7 +37,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
   const worth = (units: bigint) => usd((units * it.markPrice) / 1_000_000n, 0);
   const lever = input ? marketLeverage(input) : null;
   const line = it.margins ? (it.bySeat ? closeLine(it.margins, !!input?.book) : it.margins.mmBps) : null;
-  const fee = it.margins?.tradeFeeBps, spread = it.limits?.spreadBps;
+  const fee = it.margins?.tradeFeeBps, spread = it.limits?.spreadBps, forced = it.coreState?.liqFeeBps;
   return (
     <div data-testid="lean-market-info" className="p-4">
       {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} /></div>}
@@ -52,11 +52,11 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
           {lever ? <>Up to {xs(lever.x100)}<Sub>{lever.why}</Sub></> : "–"}
         </Answer>
         <Answer q="What it costs" testid="info-cost">
-          {fee !== undefined && spread !== undefined ? <>To open: {pct(spread)} spread + {pct(fee)} fee. To close: nothing.<Sub>The spread grows when your side holds more than half of what the market can take. The order box shows the exact cost before you press.</Sub></> : "–"}
+          {fee !== undefined && spread !== undefined ? <>To open: {pct(spread)} spread + {pct(fee)} fee. To close: no fee, no spread.<Sub>The spread grows when your side holds more than half of what the market can take. The order box shows the exact cost before you press.</Sub></> : "–"}
           <span data-testid="lean-funding-line" className="mt-1 block text-[12px] text-[var(--text-secondary)]" title="Paid all the time between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</span>
         </Answer>
         <Answer q="Protection" testid="info-protection">
-          {line !== null ? <>A position is closed while its money is still {pct(line)} of its size, before it can owe more than it has.</> : "–"}
+          {line !== null ? <>A position is closed while its money is still {pct(line)} of its size, before it can owe more than it has.{forced ? ` A position closed this way pays a ${pct(forced)} fee.` : ""}</> : "–"}
           {it.record && <Sub>If one ever does owe more, the market&apos;s loss buffer pays first. If the buffer runs out, the market closes and everyone is settled.</Sub>}
           {it.smoothed && <Sub>The price used for closing positions moves a limited step at a time, so a short spike cannot close yours.</Sub>}
         </Answer>

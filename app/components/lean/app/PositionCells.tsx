@@ -34,12 +34,12 @@ export const PnlBreakdown: FC<{ p: PnlParts }> = ({ p }) => (
     <div className="text-[11px]">{p.paid > 0n ? signedPct((p.net * 10_000n) / p.paid) : ""} <span className="text-[var(--text-dim)]">{p.funding === null ? "before funding" : "net"}</span></div></div>}>
     <dl className="ml-auto max-w-[15rem] space-y-0.5 text-left">
       <Line testid="pnl-move" name={p.entryCost === null ? "Price since your fill" : "Price move"} v={p.priceMove} />
-      {p.entryCost !== null && <Line testid="pnl-entry" name="Spread + crowding at entry" v={-p.entryCost} />}
+      {p.entryCost !== null && <Line testid="pnl-entry" name="Entry vs price then" v={-p.entryCost} />}
       <Line testid="pnl-fee" name="Fee to open" v={-p.fee} />
       <Line testid="pnl-funding" name="Funding" v={p.funding} />
       <Line testid="pnl-net" name="Net" v={p.net} strong />
     </dl>
-    <p className="mt-1" title={p.funding === null ? "This position was not opened in this browser, or a liquidation has cut its side" : undefined}>Open part only. Closing is free.{p.funding === null ? " Funding can't be split out here; it is in your money." : ""}</p>
+    <p className="mt-1" title={p.funding === null ? "This position was not opened in this browser, or a liquidation has cut its side" : undefined}>Open part only. Closing has no fee or spread; it fills at the worse of the market's and the servers' price.{p.funding === null ? " Funding can't be split out here; it is in your money." : ""}</p>
   </More>
 );
 

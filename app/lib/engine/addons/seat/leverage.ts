@@ -17,23 +17,27 @@ export const HEADROOM_BPS = 50n;
 export interface Lever {
   limits: LimitsInput; /** the market's own price */ mark: bigint; /** the worse of the servers' prices and the mark (seat/servers basePrice) */ base: bigint; capUsd: bigint | null | undefined;
   /** contracts already held on the SAME side as the order (0 for none) */ held: bigint; buys: boolean; /** money in this market that the program counts */ money: bigint; feeBps: bigint;
+  /** contracts held on the OTHER side, which the order closes before it opens */ turns?: bigint; /** contracts Core still lets this side grow by (its own limit, `maxOi`) */ room?: bigint;
 }
 export interface Opening { /** fee and distance from the mark, quote atoms */ cost: bigint; /** money left behind the position */ left: bigint; /** the whole position at the mark */ value: bigint; /** value / left, x100 */ levX100: bigint }
 
-const signed = (l: Lever) => (l.buys ? l.held : -l.held);
+const signed = (l: Lever) => (l.turns ? (l.buys ? -l.turns : l.turns) : l.buys ? l.held : -l.held);
 const priced = (l: Lever): LimitsInput => pricedInput(l.limits, l.base, l.capUsd, signed(l))!;
 
-/** an order of `qty` more contracts: what it leaves behind; null = the program would refuse it */
-export function opening(l: Lever, qty: bigint): Opening | null {
-  if (qty <= 0n || l.money <= 0n || l.mark <= 0n || l.base <= 0n) return null;
-  const input = priced(l), at = previewOrder(input, { buys: l.buys, qty, equity: HUGE });
+/** an order that opens `qty` contracts (after closing `turns`): what it leaves behind; null = the program would refuse it. `keep`: held back from the money and the room for a price that moves */
+export function opening(l: Lever, qty: bigint, keep = HEADROOM_BPS): Opening | null {
+  if (qty <= 0n || l.money <= 0n || l.mark <= 0n || l.base <= 0n || (l.room !== undefined && qty > l.room)) return null;
+  const total = (l.turns ?? 0n) + qty, input = priced(l), at = previewOrder(input, { buys: l.buys, qty: total, equity: HUGE });
   if (!at.ok) return null;
+  // the program counts the room at the mark, and the price used here can be the lower of the two
+  const dear = max(l.mark, l.base);
+  if (!previewOrder(pricedInput(l.limits, dear, l.capUsd, signed(l))!, { buys: l.buys, qty: total + (qty * keep) / BPS, equity: HUGE }).ok) return null;
   const px = at.execPrice, gap = l.buys ? px - l.mark : l.mark - px;
-  const cost = cdiv(qty * px * l.feeBps, U * BPS) + (gap > 0n ? cdiv(qty * gap, U) : 0n), left = l.money - cost;
+  const cost = cdiv(qty * px * l.feeBps, U * BPS) + (gap > 0n ? cdiv(total * gap, U) : 0n), left = l.money - cost;
   if (left <= 0n) return null;
   // margin is counted at the mark; previewOrder counts it at `base`, which for a sell can be the lower of the two
-  const spare = (left * (BPS - HEADROOM_BPS)) / BPS, equity = l.mark > l.base ? (spare * l.base) / l.mark : spare;
-  if (!previewOrder(input, { buys: l.buys, qty, equity }).ok) return null;
+  const spare = (left * (BPS - keep)) / BPS, equity = l.mark > l.base ? (spare * l.base) / l.mark : spare;
+  if (!previewOrder(input, { buys: l.buys, qty: total, equity }).ok) return null;
   const value = cdiv((l.held + qty) * l.mark, U);
   return { cost, left, value, levX100: (value * 100n) / left };
 }
@@ -77,16 +81,16 @@ const dollars = (atoms: bigint) => `$${(atoms / U).toLocaleString("en-US")}`;
  */
 export function whyNoMore(l: Lever, most: bigint): string {
   const input = priced(l), v = limitsView(input), c = input.cfg, m = input.market;
-  // what refuses one step more, money aside
-  const next = most + max(most / 200n, 1n), side = previewOrder(input, { buys: l.buys, qty: next, equity: HUGE });
+  // what refuses a step beyond what is held back (HEADROOM_BPS), money aside
+  const turns = l.turns ?? 0n, next = most + max(most / 100n, 1n), side = previewOrder(input, { buys: l.buys, qty: turns + next, equity: HUGE });
   if (!side.ok) {
     if (v.ageGateSlotsLeft > 0n) return `New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`;
     const room = ((l.buys ? v.roomBuy : v.roomSell) * l.mark) / U;
     return room < U ? "This side of the market is full right now. More room opens as others close or as liquidity grows." : `This market can only take about ${dollars(room)} more on this side right now. It takes more as liquidity grows.`;
   }
-  if (most === 0n) return "This is too little money for any position here. Add more.";
+  if (most === 0n) return l.held > 0n ? "Your position already uses all the leverage your money allows. Add money to make it larger." : turns > 0n ? "After closing, there is too little money to open the other side. Add more." : "This is too little money for any position here. Add more.";
   // the margin refuses it: the market's limit, or more because the side is crowded
-  const at = previewOrder(input, { buys: l.buys, qty: most, equity: HUGE });
+  const at = previewOrder(input, { buys: l.buys, qty: turns + most, equity: HUGE });
   if (at.ok && at.imrBps > max(v.baseImrBps, m.imBps)) return "This side is crowded, so a larger position needs more of your money behind it.";
   return marketLeverage(input).why;
 }
