@@ -95,8 +95,13 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const inflight = useRef(false);
   // every press is bound to the wallet and the page on screen at the click, and to the position shown where it is about one (lib/engine/press.ts)
   const press = usePress(wallet.publicKey?.toBase58() ?? null);
-  // A press was told that the position is no longer the one shown. Until the list shows another, the next press is bound to what was read: else a list that is slow to read would refuse every one
-  const moved = useRef(new Map<string, { was: bigint; now: bigint }>());
+  // A reducing press that was told the position is not the one shown: the next reducing press of the same wallet on the same market, while the list still shows the old size, is
+  // bound to what was read (else a list that is slow to read would refuse every one). Used once, dropped when the list shows another size. An order that opens is bound to the screen.
+  const moved = useRef(new Map<string, { cfg: PublicKey; was: bigint; now: bigint }>()), me58 = wallet.publicKey?.toBase58() ?? "";
+  useEffect(() => {
+    if (!swr.data) return;
+    for (const [k, t] of moved.current) if (k.startsWith(`${me58}/`) && heldShown(swr.data.items, t.cfg) !== t.was) moved.current.delete(k);
+  }, [swr.data, me58]);
   const [lpResults, setLpResults] = useState<LpResult[]>([]);
   const [pressCount, setPressCount] = useState(0);
   const seq = useRef(0);
@@ -117,9 +122,11 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     } finally { inflight.current = false; setBusy(null); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
   }, [ctx, wallet, swr, after, press]);
   /** a press on a position: what it is bound to, and what to keep where it turns out to have moved */
-  const onPosition = (cfg: PublicKey, follows: boolean, shown = heldShown(swr.data?.items, cfg)) => {
-    const k = cfg.toBase58(), told = moved.current.get(k);
-    return [press(told && told.was === shown ? told.now : shown, follows), (now: bigint) => { if (shown !== undefined) moved.current.set(k, { was: shown, now }); }] as const;
+  const onPosition = (cfg: PublicKey, reducing: boolean, shown = heldShown(swr.data?.items, cfg)) => {
+    const k = `${me58}/${cfg.toBase58()}`, told = reducing ? moved.current.get(k) : undefined;
+    if (told) moved.current.delete(k);
+    return [press(told && told.was === shown ? told.now : shown, reducing),
+      reducing && shown !== undefined ? (now: bigint) => { moved.current.set(k, { cfg, was: shown, now }); } : undefined] as const;
   };
   return {
     items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, statusTx, actionError,

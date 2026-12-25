@@ -6,7 +6,7 @@
 import type { Connection, PublicKey } from "@solana/web3.js";
 import type { WalletLike } from "@/lib/tx";
 import type { EngineAccount, EngineAdapter, EnginePlan } from "./types";
-import { PressChanged, positionChanged, type Press } from "./press";
+import { PressChanged, positionChanged, sameSize, type Press } from "./press";
 import { sendWithRetry, sendPlan } from "./send";
 import { invalidateReads } from "./poll";
 
@@ -100,7 +100,7 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
       // a repeated send goes only for the very position the first was made for
       if (tried++ > 0 && d.press) {
         const now = (await d.adapter.findAccount(owner))?.positions.find((p) => p.marketId === a.marketId && p.rawSize > 0n);
-        if (now?.rawSize !== held.rawSize || now.side !== held.side) throw new PressChanged(positionChanged(signedOf(held), signedOf(now)), signedOf(now));
+        if (now?.rawSize !== held.rawSize || now.side !== held.side || !sameSize(signedOf(now), signedOf(held))) throw new PressChanged(positionChanged(signedOf(held), signedOf(now)), signedOf(now));
       }
       return d.adapter.planClose({ owner, account: acct!.address, marketId: a.marketId, size: closeSize, maxSlippageBps: a.maxSlippageBps });
     });
