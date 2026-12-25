@@ -19,7 +19,7 @@ const BY_CODE: Record<number, string> = {
   1026: "New positions are not open yet on this market.",
   106: "This market has had no fresh price for a while, and until it has one nothing can fill at a worse price than the one shown. Nothing happened, try again in a moment.",
   // Core's own margin checks: the trader's or, also for a close after a large move, the pool's (docs/risk-known-limits.md, 9)
-  107: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through.",
+  107: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through, or closing all of it.",
   108: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through.",
   // Core takes no fill further than its price band from the mark (docs/pool-orders.md): the mark follows a jump in small steps
   130: "The price has just jumped, and the market's own price is still catching up. That takes a few minutes at most. Nothing happened, try again then.",
@@ -43,11 +43,12 @@ const BY_WORD: Record<string, string> = {
 /** the servers take no more orders of this seat for an hour, a close neither (IFACE "spoil"); the wallet's way on the chain is open */
 export const SPOILT = "Too many of your orders failed on their own terms, so the price servers take no more of them for an hour. You can close with your wallet.";
 /** a close that the pool asked for (op 21) */
-export const FORCED = "This market lost too much. Your position is being closed at the market's price; the gain is yours.";
+export const FORCED = "This market lost too much. Your position is being closed at the token's price now, at most 10% worse than the market's price. The gain is yours.";
 export const ASKED = "Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds.";
-/** the seat fell under its margin and somebody had it closed (op 22). `line`: bps */
-export const underText = (u: { broke: boolean; px: bigint }, line: bigint | null, per = 1n): string =>
-  u.broke ? "Your position lost more than the money you had here, so it was closed. You owe nothing." : `Your margin fell below ${line === null ? "what this market needs" : `${Number(line) / 100}%`}, so your position was closed at ${tokenPxText(u.px, per)}. What is left is yours.`;
+/** the seat fell under its margin and somebody had it closed (op 22), or one side was too large and two seats were closed against each other (op 23). `line`: bps */
+export const underText = (u: { broke: boolean; two?: boolean; px: bigint; qty?: bigint }, line: bigint | null, per = 1n, asset = ""): string =>
+  u.two ? `One side of this market grew to more than half of its liquidity. So ${n6(tokenQty(u.qty ?? 0n, per), 6)}${asset ? ` ${asset}` : ""} of your position was closed against a trader of the other side, at ${tokenPxText(u.px, per)} and without a fee.`
+  : u.broke ? "Your position lost more than the money you had here, so it was closed. You owe nothing." : `Your margin fell below ${line === null ? "what this market needs" : `${Number(line) / 100}%`}, so your position was closed at ${tokenPxText(u.px, per)}. What is left is yours.`;
 export const codeText = (code: number): string => BY_CODE[code] ?? `The market refused this order (${code}). Nothing happened.`;
 export const noText = (word: string): string => BY_WORD[word] ?? REFUSED;
 

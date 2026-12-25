@@ -17,7 +17,7 @@ import { keyWorks, poolOf, readPool, readSeatView, type PoolRead, type SeatView 
 import { afterFill } from "@/lib/engine/addons/seat/after-fill";
 import { dropAhead, liveSeat, liveSeats, newer, quickSeat, onLive, seatKey, tellAll, tellPool, tellSeat } from "@/lib/engine/addons/seat/live";
 import { limitsOfSeat } from "@/lib/engine/addons/views/rc";
-import { bookOf, closedUnder, heldOf, noteFill, put } from "@/lib/engine/addons/seat/entry";
+import { bookOf, closedUnder, heldOf, noteFill, put, wasCut, type Closed } from "@/lib/engine/addons/seat/entry";
 import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { closeFrom, laneFor, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
 import { chainMayClose, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
@@ -51,7 +51,7 @@ export interface SeatDesk {
   dropFar: () => void;
   /** the price servers take no close of this seat for a while: the wallet does it */ byWallet: boolean;
   /** the last close was refused, and not because of its own price: the wallet can ask the chain for it too */ stuck?: boolean;
-  /** the position was closed for its margin, and nothing has happened here since */ under: { sig: string; broke: boolean; px: bigint; qty: bigint } | null;
+  /** somebody else closed the position, or a part of it, and nothing has happened here since */ under: Closed | null;
   leave: (amount?: bigint, done?: Settle) => Promise<boolean>;
   removeKey: (key: PublicKey) => Promise<boolean>;
   askClose: () => Promise<boolean>;
@@ -77,8 +77,8 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const view = !at ? undefined : now && (!read.data || newer(now, read.data)) ? now : read.data;
   useEffect(() => { if (place && read.data !== undefined) tellSeat(place, read.data); }, [place, read.data]);
 
-  // an empty seat that has traded: did it end by itself? Asked once for each state of the seat
-  const under = useSWR(pool.data && view && view.seat.seq > 0n && !view.ahead && !view.account.positions.length ? ["seat-under", at58, `${view.seat.seq}`] : null, () => closedUnder(ctx!.conn, ctx!.dep.risk!.program, view!), { revalidateOnFocus: false, revalidateIfStale: false, revalidateOnReconnect: false });
+  // an empty seat that has traded, or a position that got smaller with no order of its own: did somebody else close it? Asked once for each state of the seat
+  const under = useSWR(pool.data && view && view.seat.seq > 0n && !view.ahead && (!view.account.positions.length || wasCut(view)) ? ["seat-under", at58, `${view.seat.seq}`, `${heldOf(view)}`] : null, () => closedUnder(ctx!.conn, ctx!.dep.risk!.program, view!), { revalidateOnFocus: false, revalidateIfStale: false, revalidateOnReconnect: false });
 
   const lane = useMemo(() => (urls ? laneFor(urls) : null), [urls]);
   const [state, setState] = useState<LaneState>(idle);

@@ -41,6 +41,13 @@ export function put(seat: string, b: Book | null) { books.set(seat, b); try { if
 export const __forgetEntriesForTest = (seat?: string) => (seat ? books.delete(seat) : books.clear());
 
 export const heldOf = (v: Pick<SeatView, "account">): bigint => { const p = v.account.positions[0]; return !p ? 0n : p.side === "long" ? p.size : -p.size; };
+const cuts = new Set<string>();
+/** Did somebody else close a part of this position (op 23)? It is smaller than the book says, at the same number: every order of one's own moves the number on. Stays said until the seat changes again */
+export function wasCut(v: Pick<SeatView, "address" | "seat" | "account">): boolean {
+  const held = heldOf(v), at = v.address.toBase58(), key = `${at}:${v.seat.seq}:${held}`, b = bookOf(at);
+  if (held !== 0n && b && b.seq === v.seat.seq && b.held > 0n === held > 0n && abs(b.held) > abs(held)) cuts.add(key);
+  return cuts.has(key);
+}
 /** does the book describe this very state? A number one further with the same size is a key that was changed or a close that was asked: every fill changes the size */
 function fits(b: Book | null, v: Pick<SeatView, "address" | "seat" | "account">): b is Book {
   if (!b || b.held !== heldOf(v)) return false;
@@ -65,10 +72,17 @@ export function noteFill(v: Pick<SeatView, "address" | "seat" | "account" | "cor
   put(v.address.toBase58(), { seq: v.seat.seq + 1n, ...addFill(held === 0n ? { held, cost: 0n } : b!, { ...f, ...at }) });
 }
 
+/** a close that this seat's owner did not send */
+export interface Closed { sig: string; broke: boolean; /** against a seat of the other side */ two?: boolean; px: bigint; qty: bigint }
+
 /** transactions looked through for a position that this browser did not open */
 export const LOOK_BACK = 40;
 /** instructions besides a fill that take one number of the seat: a key, a close that was asked, by the owner or for the pool. (Op 22 leaves no position, so nothing is added up across it) */
 const TAKES_ONE = [12, 15, 21];
+/** The program's word on a seat that others closed: `[172, how, price, contracts, first 8 bytes of the seat's portfolio]`, one line a seat. how: 1 for its margin, 2 it was broke, 3 (op 23,
+ *  `CloseTwo`) against a seat of the other side, all of it or a part. None of them uses the seat's number */
+const closedBy = (l: string, me: bigint) => { const m = /^Program log: 0xac, 0x([123]), (0x[0-9a-f]+), (0x[0-9a-f]+), (0x[0-9a-f]+)$/.exec(l); return m && BigInt(m[4]) === me ? { how: Number(m[1]), px: BigInt(m[2]), qty: BigInt(m[3]) } : null; };
+const mark8 = (portfolio: PublicKey): bigint => readU64LE(portfolio.toBytes(), 0);
 /** the log lines that `program` wrote itself: anybody can send a transaction that names the seat and prints what looks like a fill */
 export function linesOf(program: PublicKey, logs: readonly string[]): string[] {
   const id = program.toBase58(), stack: string[] = [], out: string[] = [];
@@ -78,12 +92,13 @@ export function linesOf(program: PublicKey, logs: readonly string[]): string[] {
   }
   return out;
 }
-/** The fill in a transaction of this seat, or how many of its numbers something else took. A fill's side comes from the order that was signed; a close settled on chain has none and always makes the position smaller */
-export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: string, seat: PublicKey, program: PublicKey): Promise<{ seq: bigint; px: bigint; qty: bigint; buys: boolean | null; /** the signed order, hex */ order?: string; exit?: boolean } | { others: number }> {
+/** The fill in a transaction of this seat, or how many of its numbers something else took. A fill's side comes from the order that was signed; a close settled on chain has none and always makes the position smaller. `portfolio`: also say what was closed against another seat (op 23), which uses no number */
+export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: string, seat: PublicKey, program: PublicKey, portfolio?: PublicKey): Promise<{ seq: bigint; px: bigint; qty: bigint; buys: boolean | null; /** the signed order, hex */ order?: string; exit?: boolean } | { others: number; two?: { px: bigint; qty: bigint } }> {
   const t = await conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
   if (!t) throw new Error("not there yet");
-  const e = t.meta?.err ? null : fillEvent(linesOf(program, t.meta?.logMessages ?? [])), keys = t.transaction.message.staticAccountKeys;
-  if (!e) return { others: t.meta?.err ? 0 : t.transaction.message.compiledInstructions.filter((i) => keys[i.programIdIndex]?.equals(program) && TAKES_ONE.includes(i.data[0]) && i.accountKeyIndexes.some((k) => keys[k]?.equals(seat))).length };
+  const lines = t.meta?.err ? [] : linesOf(program, t.meta?.logMessages ?? []), e = fillEvent(lines), keys = t.transaction.message.staticAccountKeys;
+  const two = !e && portfolio ? lines.map((l) => closedBy(l, mark8(portfolio))).find((x) => x?.how === 3) : null;
+  if (!e) return { ...(two ? { two: { px: two.px, qty: two.qty } } : {}), others: t.meta?.err ? 0 : t.transaction.message.compiledInstructions.filter((i) => keys[i.programIdIndex]?.equals(program) && TAKES_ONE.includes(i.data[0]) && i.accountKeyIndexes.some((k) => keys[k]?.equals(seat))).length };
   const i = t.transaction.message.compiledInstructions[0]; // the program takes the signed order from the first instruction, so no other one counts
   if (i && keys[i.programIdIndex]?.equals(Ed25519Program.programId)) {
     try { const d = Buffer.from(i.data), order = d.subarray(d.length - ORDER_SIZE), o = parseOrder(order); if (o.seat.equals(seat) && o.seq === e.seq) return { ...e, buys: o.buys, order: order.toString("hex") }; } catch { /* another signature */ }
@@ -91,15 +106,15 @@ export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: stri
   return { ...e, buys: null };
 }
 /**
- * Was the last thing that happened to this seat that it was closed for its margin (op 22)? The program names the seat's portfolio in its log, because one transaction can close several.
- * `broke`: it owed more than it had, so there is no price.
+ * Was the last thing that happened to this seat that somebody else closed it: for its margin (op 22), or against a seat of the other side (op 23, `two`: maybe only a part)? The program
+ * names the seat's portfolio in its log, because one transaction can close several. `broke`: it owed more than it had, so there is no price.
  */
-export async function closedUnder(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat">): Promise<{ sig: string; broke: boolean; px: bigint; qty: bigint } | null> {
+export async function closedUnder(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat">): Promise<Closed | null> {
   const last = (await conn.getSignaturesForAddress(v.address, { limit: 5 }, "confirmed")).find((s) => !s.err); if (!last) return null;
-  const t = await conn.getTransaction(last.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }), me = readU64LE(v.seat.portfolio.toBytes(), 0);
+  const t = await conn.getTransaction(last.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }), me = mark8(v.seat.portfolio);
   for (const l of linesOf(program, t?.meta?.logMessages ?? [])) {
-    const m = /^Program log: 0xac, (0x[12]), (0x[0-9a-f]+), (0x[0-9a-f]+), (0x[0-9a-f]+)$/.exec(l);
-    if (m && BigInt(m[4]) === me) return { sig: last.signature, broke: m[1] === "0x2", px: BigInt(m[2]), qty: BigInt(m[3]) };
+    const x = closedBy(l, me);
+    if (x) return { sig: last.signature, broke: x.how === 2, ...(x.how === 3 ? { two: true } : {}), px: x.px, qty: x.qty };
   }
   return null;
 }
@@ -120,10 +135,13 @@ export async function lookBack(conn: Pick<Connection, "getTransaction" | "getSig
   if (now === 0n || fits(bookOf(v.address.toBase58()), v)) return true;
   const list = (await conn.getSignaturesForAddress(v.address, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err);
   for (let i = 0; i < list.length && held !== 0n; i += 5) {
-    const part = await Promise.all(list.slice(i, i + 5).map((s) => fillIn(conn, s.signature, v.address, program)));
+    const part = await Promise.all(list.slice(i, i + 5).map((s) => fillIn(conn, s.signature, v.address, program, v.seat.portfolio)));
     for (const f of part) {
       if (held === 0n) continue;
-      if ("others" in f) { left -= BigInt(f.others); continue; }
+      if ("others" in f) {
+        if (f.two) { fills.push({ buys: held < 0n, ...f.two }); held -= held < 0n ? f.two.qty : -f.two.qty; }
+        left -= BigInt(f.others); continue;
+      }
       if (f.seq + 1n !== left) return false;
       left = f.seq;
       const buys = f.buys ?? held < 0n; // a settled close was against the position, so before it there was more of it

@@ -2,7 +2,7 @@
 /** Entry prices of seat positions and the newest-state rule: a price is shown only when every fill is accounted for, and a fill never waits for the list. */
 import { beforeEach, describe, expect, it } from "vitest";
 import { Ed25519Program, Keypair } from "@solana/web3.js";
-import { __forgetEntriesForTest, addFill, closedUnder, fillIn, fillOf, lookBack, noteFill, seatEntry, type SideFill } from "@/lib/engine/addons/seat/entry";
+import { __forgetEntriesForTest, addFill, closedUnder, fillIn, fillOf, lookBack, noteFill, put, seatEntry, wasCut, type SideFill } from "@/lib/engine/addons/seat/entry";
 import { fixtureLimits } from "./limits-fixture";
 import { dropAhead, liveSeat, liveSeats, newer, seatKey, tellSeat, withLiveSeats } from "@/lib/engine/addons/seat/live";
 import { companions } from "@percolator/lean";
@@ -11,9 +11,9 @@ import { filledText, underText } from "@/lib/engine/addons/seat/words";
 import { closeLine, type SeatView } from "@/lib/engine/addons/seat/read";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 
-const k = () => Keypair.generate().publicKey, program = k(), cfg = k(), me = k();
+const k = () => Keypair.generate().publicKey, program = k(), cfg = k(), me = k(), portfolio = k();
 let address = k();
-const view = (seq: bigint, held: bigint, o: Partial<SeatView> = {}) => ({ address, seat: { seq }, account: { positions: held ? [{ side: held > 0n ? "long" : "short", size: held < 0n ? -held : held, notional: 7n }] : [] }, at: 1, ...o }) as unknown as SeatView;
+const view = (seq: bigint, held: bigint, o: Partial<SeatView> = {}) => ({ address, seat: { seq, portfolio }, account: { positions: held ? [{ side: held > 0n ? "long" : "short", size: held < 0n ? -held : held, notional: 7n }] : [] }, at: 1, ...o }) as unknown as SeatView;
 const f = (buys: boolean, qty: bigint, px: bigint): SideFill => ({ buys, qty, px });
 beforeEach(() => { address = k(); });
 
@@ -36,13 +36,13 @@ describe("adding up", () => {
   });
 });
 
-type Tx = { seq?: bigint; px?: bigint; qty?: bigint; buys?: boolean; op?: number; err?: boolean };
+type Tx = { /** op 23: this much was closed against another seat */ two?: bigint; seq?: bigint; px?: bigint; qty?: bigint; buys?: boolean; op?: number; err?: boolean };
 const chain = (txs: Tx[]) => ({
   getSignaturesForAddress: async () => txs.map((t, i) => ({ signature: String(i), err: t.err ? {} : null })),
   getTransaction: async (s: string) => {
     const t = txs[Number(s)], keys = [Ed25519Program.programId, program, address], hex = (x: bigint) => `0x${x.toString(16)}`;
     const order = t.buys === undefined ? null : Buffer.concat([Buffer.alloc(112), orderMessage({ seat: address, seq: t.seq!, qty: t.qty!, worst: 1n, buys: t.buys, madeSlot: 1n, lastSlot: 2n })]);
-    return { meta: { err: null, logMessages: t.seq === undefined ? [] : [`Program ${program.toBase58()} invoke [1]`, `Program log: 0xaa, ${hex(t.seq)}, ${hex(t.px!)}, ${hex(t.qty!)}, 0x${t.buys === undefined ? 1 : 0}`, `Program ${program.toBase58()} success`] },
+    return { meta: { err: null, logMessages: t.two !== undefined ? [`Program ${program.toBase58()} invoke [1]`, `Program log: 0xac, 0x3, ${hex(t.px!)}, ${hex(t.two)}, 0x7`, `Program log: 0xac, 0x3, ${hex(t.px!)}, ${hex(t.two)}, 0x${portfolio.toBuffer().readBigUInt64LE(0).toString(16)}`, `Program ${program.toBase58()} success`] : t.seq === undefined ? [] : [`Program ${program.toBase58()} invoke [1]`, `Program log: 0xaa, ${hex(t.seq)}, ${hex(t.px!)}, ${hex(t.qty!)}, 0x${t.buys === undefined ? 1 : 0}`, `Program ${program.toBase58()} success`] },
       transaction: { message: { staticAccountKeys: keys, compiledInstructions: [...(order ? [{ programIdIndex: 0, data: order, accountKeyIndexes: [] }] : []), { programIdIndex: 1, data: Buffer.from([t.op ?? 14]), accountKeyIndexes: [2] }] } } };
   },
 }) as unknown as Parameters<typeof lookBack>[0];
@@ -51,6 +51,17 @@ describe("from the chain alone", () => {
   it("adds up back to where the position was opened, with a key change, a settled close and a deposit in between", async () => {
     const c = chain([{ op: 13 }, { seq: 12n, px: 400n, qty: 5n }, { op: 15 }, { op: 12 }, { seq: 9n, px: 200n, qty: 10n, buys: true }, { seq: 8n, px: 100n, qty: 10n, buys: true }, { seq: 7n, px: 9n, qty: 99n, buys: false }]);
     expect(await lookBack(c, program, view(13n, 15n))).toBe(true); expect(seatEntry(view(13n, 15n))).toBe(150n);
+  });
+  it("a part that was closed against another trader (op 23, no number used) keeps the average of what is left", async () => {
+    const buys: Tx[] = [{ seq: 9n, px: 200n, qty: 60n, buys: true }, { seq: 8n, px: 100n, qty: 40n, buys: true }], cut: Tx = { op: 23, two: 40n, px: 300n };
+    // the last purchase is as large as what is left: without the cut it would look like the whole story, at 200
+    expect(await lookBack(chain([cut, ...buys]), program, view(10n, 60n))).toBe(true); expect(seatEntry(view(10n, 60n))).toBe(160n);
+    expect(await lookBack(chain([{ seq: 10n, px: 260n, qty: 60n, buys: true }, cut, ...buys]), program, view(11n, 120n))).toBe(true); expect(seatEntry(view(11n, 120n))).toBe(210n);
+  });
+  it("a position that got smaller at the same number was cut by somebody else; one's own close moves the number", () => {
+    __forgetEntriesForTest(); noteFill(view(7n, 0n), f(true, 10n, 100n));
+    expect([wasCut(view(8n, 10n)), wasCut(view(9n, 6n)), wasCut(view(8n, 0n)), wasCut(view(8n, -6n)), wasCut(view(8n, 6n))]).toEqual([false, false, false, false, true]);
+    put(address.toBase58(), null); expect(wasCut(view(8n, 6n))).toBe(true); // still said after the entry was added up again
   });
   it("a node that lists the newest fill late gives no price, even when the older fills add up to the same size", async () => {
     const old: Tx[] = [{ seq: 9n, px: 100n, qty: 10n, buys: false }];
@@ -76,10 +87,12 @@ describe("a seat that was closed for its margin", () => {
     const other = `Program log: 0xac, 0x1, 0x5, 0x6, ${first8(k())}`, mine = `Program log: 0xac, 0x1, 0x64, 0x7, ${first8(pfl)}`;
     expect(await closedUnder(conn(program, other, mine), program, v)).toEqual({ sig: "S", broke: false, px: 100n, qty: 7n });
     expect(await closedUnder(conn(program, `Program log: 0xac, 0x2, 0x0, 0x7, ${first8(pfl)}`), program, v)).toMatchObject({ broke: true });
+    expect(await closedUnder(conn(program, `Program log: 0xac, 0x3, 0x64, 0x7, ${first8(pfl)}`), program, v)).toEqual({ sig: "S", broke: false, two: true, px: 100n, qty: 7n });
     for (const c of [conn(program, other), conn(k(), mine), conn(program)]) expect(await closedUnder(c, program, v)).toBeNull();
   });
   it("is said with the line and the price", () => {
     expect(underText({ broke: false, px: 3_390_000n }, 1250n)).toMatch(/^Your margin fell below 12\.5%, so your position was closed at \$3\.39/); expect(underText({ broke: true, px: 0n }, 1250n)).toMatch(/You owe nothing/);
+    expect(underText({ broke: false, two: true, px: 3_390_000n, qty: 2_500_000n }, 1250n, 1n, "X")).toBe("One side of this market grew to more than half of its liquidity. So 2.5 X of your position was closed against a trader of the other side, at $3.39 and without a fee.");
     expect([closeLine({ imBps: 2000n, mmBps: 1000n }, true), closeLine({ imBps: 2000n, mmBps: 1000n }, false)]).toEqual([1250n, 1000n]);
     const { poolOrders: O, riskController: RC } = companions; // the SDK tells a user's market by itself
     for (const imBps of [500n, 1003n, 2000n]) for (const mmBps of [500n, 1000n]) for (const maxMoveBps of [RC.USER_MOVE_BPS, 100n]) { const m = { imBps, mmBps, maxMoveBps }; expect(closeLine(m, RC.isUserMarket(m))).toBe(O.closeLine(m)); }
