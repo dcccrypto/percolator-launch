@@ -21,6 +21,9 @@ export function placeFor(s: O.Seat, key: PublicKey): { place: number; replaces?:
   return { place: first.place, replaces: first.key };
 }
 
+/** the device that loses its place when this browser is allowed too; null = there is room, or this browser has a place already */
+export const loses = (s: O.Seat, mine: PublicKey | null): PublicKey | null => placeFor(s, mine ?? PublicKey.default).replaces ?? null;
+
 /** what a new seat locks up; all of it comes back when the seat is closed */
 export async function seatRent(ctx: AddonsContext): Promise<{ seat: number; portfolio: number }> {
   const [seat, portfolio] = await Promise.all([O.SEAT_SIZE, PORTFOLIO_SIZE].map((n) => rentFor(ctx.conn, n)));
@@ -75,11 +78,13 @@ export async function planLeave(a: Base & { amount?: bigint }): Promise<EnginePl
   };
 }
 
-/** The wish to close, on the chain. `worst` 0 = at whatever the price is. */
+/** no price is taken for a wish this old (PUSH_LIFE, one minute): it has to be asked again */
+export const askOver = (s: Pick<O.Seat, "asked" | "askSlot">, slot: bigint | null | undefined): boolean => s.asked && !!slot && slot > s.askSlot + O.PUSH_LIFE;
+/** The wish to close, on the chain. Without `worst`: at whatever the price is. One that ran out is taken back in the same transaction. */
 export async function planAskClose(a: Base & { worst?: bigint }): Promise<EnginePlan> {
-  const { address, seat } = await mustSeat(a);
-  if (seat.asked) throw new Error("You asked for a close already.");
-  return { label: "ask for a close", signers: [], instructions: [O.askClose(a.pool, { seat: address, signer: a.wallet, qty: O.ALL, worst: a.worst })] };
+  const { address, seat } = await mustSeat(a), over = seat.asked && askOver(seat, BigInt(await a.ctx.conn.getSlot("confirmed")));
+  if (seat.asked && !over) throw new Error("You asked for a close already.");
+  return { label: "ask for a close", signers: [], instructions: [...(over ? [O.dropClose(a.pool, { seat: address, signer: a.wallet })] : []), O.askClose(a.pool, { seat: address, signer: a.wallet, qty: O.ALL, worst: a.worst })] };
 }
 export async function planDropClose(a: Base): Promise<EnginePlan> {
   const { address, seat } = await mustSeat(a);

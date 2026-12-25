@@ -9,6 +9,7 @@ import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, Connec
 import { AccountStats, useHashTab } from "./LeanPortfolioParts";
 import { feedUnchecked, listIncomplete } from "@/lib/engine/addons/views/read";
 import { SeatsPanel } from "../../addons/SeatsPanel";
+import { ClosedSeats } from "../../addons/ClosedSeats";
 import { BufferStakes } from "../../addons/BufferPanel";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 
@@ -61,7 +62,7 @@ export default function LeanPortfolio() {
               ))}
             </div>
             {a.error && !a.account ? <Notice tone="error" testid="lean-portfolio-error">{a.error} It retries on its own.</Notice> : null}
-            {tab === "overview" && (<>{bySeat ? <SeatsPanel /> : null}<BufferStakes ctx={app.addons.ctx} wallet={a.wallet ?? null} nameOf={names} />{!bySeat || a.account ? <><AccountStats /><AccountPanel /></> : null}<PositionsTable /></>)}
+            {tab === "overview" && (<>{bySeat ? <SeatsPanel /> : null}<ClosedSeats ctx={app.addons.ctx} wallet={a.wallet ?? null} items={markets.items ?? null} /><BufferStakes ctx={app.addons.ctx} wallet={a.wallet ?? null} nameOf={names} />{!bySeat || a.account ? <><AccountStats /><AccountPanel /></> : null}<PositionsTable /></>)}
             {tab === "positions" && <PositionsTable />}
             {tab === "history" && (
               <>

@@ -180,7 +180,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   }
   // in a pool that takes signed orders the wallet's position is the one of its seat there, never one of its trading account
   let seats = new Map<string, SeatView>(), seatsUnknown = false;
-  const seated = [...rcParsed.values()].filter((x) => bySeat(x.cfg)).map((x) => x.address);
+  const seated = [...rcParsed.values()].filter((x) => bySeat(x.cfg)).map((x) => ({ cfg: x.address, market: x.cfg.market }));
   if (seated.length) {
     if (owner) { try { seats = await readSeats(ctx0, seated, owner); } catch { seatsUnknown = true; } }
     for (const [cfg, v] of seats) want.push(v.seat.portfolio, RC.deriveTakerRec(ctx.dep.risk!.program, new PublicKey(cfg), v.seat.portfolio)[0]);

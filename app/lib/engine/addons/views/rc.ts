@@ -155,7 +155,7 @@ export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey,
     taker = { signed: signedOf(pi2 ? parsePortfolio(Buffer.from(pi2.data)) : null, m, cfg.market), recSigned: rs };
   }
   const lpEquity = lp.capital + lp.totalLockedMm, lpSigned = signedOf(lp, m, cfg.market);
-  const book = rawCfg.version === companions.riskController.RC_CFG_ORDERS && RC.isUserMarket(m) ? companions.poolOrders.lossBook(cfgBytes, { mark: m.markPrice, slot: BigInt(slot), equity: lpEquity, position: lpSigned }) : undefined;
+  const book = companions.poolOrders.lossBook(cfgBytes, { maxMoveBps: m.maxMoveBps, mark: m.markPrice, slot: BigInt(slot), equity: lpEquity, position: lpSigned }); // null: a pool without one
   return {
     marketAddress: cfg.market,
     input: {

@@ -21,7 +21,7 @@ const item = (o: object = {}) => ({ address: at, label: "NEET", asset: "NEET", m
   funding: { kind: "none" }, trading: { stage: "ready" }, ...o }) as unknown as MarketItem;
 type Sent = { w: Parameters<SeatDesk["trade"]>[0]; first?: Parameters<SeatDesk["trade"]>[1]; done?: Settle };
 let sent: Sent[], money: { what: string; amount?: bigint; done?: Settle }[], closed: unknown[][];
-const seat = (o: { side?: "long" | "short"; size?: bigint; asked?: boolean } = {}) => ({ address: at, seat: { asked: !!o.asked, askTime: BigInt(Math.floor(Date.now() / 1000)), keys: [], portfolio: at }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: o.size ? [{ side: o.side ?? "long", size: o.size, notional: (o.size * P) / U, pnl: 0n }] : [] } });
+const seat = (o: { side?: "long" | "short"; size?: bigint; asked?: boolean } = {}) => ({ address: at, seat: { asked: !!o.asked, askTime: BigInt(Math.floor(Date.now() / 1000)), askSlot: 990n, keys: [], portfolio: at }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: o.size ? [{ side: o.side ?? "long", size: o.size, notional: (o.size * P) / U, pnl: 0n }] : [] } });
 const desk = (o: object = {}) => ({ view: seat(), readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null,
   trade: async (w: Sent["w"], first: Sent["first"], done: Settle) => { sent.push({ w, first, done }); return true; }, enter: async (amount: bigint, _: boolean, done: Settle) => { money.push({ what: "in", amount, done }); return true; }, leave: async (amount: bigint | undefined, done: Settle) => { money.push({ what: "out", amount, done }); return true; },
   close: async (...a: unknown[]) => { closed.push(a); return true; }, askClose: async () => { closed.push(["ask"]); return true; }, removeKey: async () => true, settleClose: async () => true, dropClose: async () => true, ...o }) as unknown as SeatDesk;
@@ -104,3 +104,22 @@ describe("close", () => {
   });
 });
 void PublicKey;
+
+describe("said before a signature", () => {
+  const keyed = (n: number, o: object = {}) => { const v = seat(); return { ...v, slot: 1000n, seat: { ...v.seat, askSlot: 900n, keys: Array.from({ length: n }, (_, i) => ({ place: i, key: k(), end: BigInt(5000 - i) })), ...o } }; };
+  it("a fifth device names the one whose place it takes; with room, or with a place of its own, nothing is said", () => {
+    const four = keyed(4), last = four.seat.keys[3]!.key.toBase58();
+    show(desk({ view: four, mayTrade: false })); expect(screen.getByTestId("seat-loses").textContent).toContain(last.slice(0, 4)); cleanup();
+    show(desk({ view: keyed(3), mayTrade: false })); expect(screen.queryByTestId("seat-loses")).toBeNull(); cleanup();
+    show(desk({ view: four, mayTrade: false, myKey: four.seat.keys[0]!.key })); expect(screen.queryByTestId("seat-loses")).toBeNull();
+  });
+  it("a deposit that puts this browser back on the list says so; with a position only what is free can leave", () => {
+    render(<SeatMoney d={desk({ mayTrade: false })} />); expect(screen.queryByTestId("seat-deposit-allows")).toBeNull(); type("seat-amount", "5"); expect(screen.getByTestId("seat-deposit-allows")).toBeTruthy(); cleanup(); __forgetTypedForTest();
+    render(<SeatMoney d={desk({ view: seat({ side: "long", size: U }) })} />); expect(btn("seat-withdraw").textContent).toBe("Withdraw free"); type("seat-amount", "5"); expect(screen.queryByTestId("seat-deposit-allows")).toBeNull();
+  });
+  it("a close that no price was agreed for in time can be asked again or cancelled, and is not called pending", () => {
+    const at = (askSlot: bigint) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, askSlot } } }); }; // the servers are at slot 1000
+    render(<SeatClose it={item()} d={at(850n)} />); expect(screen.getByTestId("seat-asked")).toBeTruthy(); cleanup();
+    render(<SeatClose it={item()} d={at(849n)} />); expect(screen.queryByTestId("seat-asked")).toBeNull(); expect(screen.getByTestId("seat-ask-over").textContent).toMatch(/position is unchanged/); fireEvent.click(btn("seat-ask-again")); expect(closed).toEqual([["ask"]]); expect(btn("seat-drop")).toBeTruthy();
+  });
+});

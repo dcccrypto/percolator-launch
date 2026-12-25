@@ -60,17 +60,24 @@ export async function readSeatView(ctx: AddonsContext, p: Pool, wallet: PublicKe
   return { address, seat, at, slot, core: { portfolio, key: p.market, market, slot }, account: ctx.lean.accountOf(known, portfolio, new Map([[p.market.toBase58(), market]]), slot) };
 }
 const UNREAD = "Your account in this market could not be read. Try again in a moment.";
-/** the wallet's seats in all of these pools, by risk config */
-export async function readSeats(ctx: AddonsContext, pools: readonly PublicKey[], wallet: PublicKey): Promise<Map<string, SeatView>> {
-  const out = new Map<string, SeatView>(), at_ = Date.now(), program = ctx.dep.risk!.program, at = pools.map((cfg) => ({ cfg, address: deriveSeat(program, cfg, wallet)[0] }));
+/** the wallet's seats in all of these pools, by risk config: two requests for up to 50 of them, however many markets there are */
+export async function readSeats(ctx: AddonsContext, pools: readonly { cfg: PublicKey; market: PublicKey }[], wallet: PublicKey): Promise<Map<string, SeatView>> {
+  const out = new Map<string, SeatView>(), at_ = Date.now(), program = ctx.dep.risk!.program, core = ctx.lean.deployment.programs.percolator, at = pools.map((p) => ({ ...p, address: deriveSeat(program, p.cfg, wallet)[0] }));
+  const found: { cfg: PublicKey; market: PublicKey; address: PublicKey; seat: Seat }[] = [];
   for (let i = 0; i < at.length; i += 100) {
     const part = at.slice(i, i + 100), infos = await ctx.conn.getMultipleAccountsInfo(part.map((x) => x.address), "confirmed");
-    await Promise.all(part.map(async ({ cfg, address }, k) => {
-      const seat = seatIn({ program, cfg }, wallet, address, infos[k]); if (!seat) return;
-      const account = await ctx.lean.getAccount(seat.portfolio);
-      if (!account || !account.owner.equals(address)) throw new Error("seat: portfolio");
-      out.set(cfg.toBase58(), { address, seat, account, at: at_ });
-    }));
+    part.forEach((p, k) => { const seat = seatIn({ program, cfg: p.cfg }, wallet, p.address, infos[k]); if (seat) found.push({ ...p, seat }); });
+  }
+  for (let i = 0; i < found.length; i += 50) {
+    const part = found.slice(i, i + 50), r = await ctx.conn.getMultipleAccountsInfoAndContext(part.flatMap((p) => [p.seat.portfolio, p.market]), "confirmed"), slot = BigInt(r.context.slot);
+    part.forEach(({ cfg, market, address, seat }, k) => {
+      const [pi, mi] = [r.value[2 * k], r.value[2 * k + 1]];
+      if (!pi || !pi.owner.equals(core)) throw new Error("seat: portfolio");
+      const portfolio = parsePortfolio(Buffer.from(pi.data)), m = mi?.owner.equals(core) ? parseMarket(Buffer.from(mi.data)) : null;
+      // a market that is gone has no positions left; an account that still names one could not be shown right
+      if (!portfolio.owner.equals(address) || (!m && portfolio.legs.length)) throw new Error("seat: portfolio");
+      out.set(cfg.toBase58(), { address, seat, account: ctx.lean.accountOf(seat.portfolio, portfolio, new Map(m ? [[market.toBase58(), m]] : []), slot), at: at_ });
+    });
   }
   return out;
 }
