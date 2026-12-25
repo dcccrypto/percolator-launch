@@ -242,10 +242,12 @@ async function whyNoOpen(ctx: AddonsContext, cfgAddress: PublicKey): Promise<str
   return RC.REFUSAL_TEXT.far;
 }
 
-export const ENDS_MARKET_LINE = "There is no fresh price, so your position cannot be closed at the market's price now. Wait for a price, or end the market: trading on it then stops for everyone.";
+export const ENDS_MARKET_LINE = "There is no fresh price, so your position cannot be closed at the market's price now. Wait for a price, or end the market: trading on it then stops for everyone, for good.";
+export const PRICE_UPDATE_FAILED_LINE = "The price update did not go through, so press Close once more first.";
+export const PART_CLOSED_LINE = "Part of your position is closed. For the rest:";
 /** the price is too old, and what is left could only leave by ending the market for everybody: never done unless the user says so */
 export class EndsMarketError extends Error {
-  constructor(partClosed = false) { super(`${partClosed ? "Part of your position is closed. For the rest: " : ""}${ENDS_MARKET_LINE}`); this.name = "EndsMarketError"; }
+  constructor(readonly updateFailed = false, readonly partClosed = false) { super(`${partClosed ? `${PART_CLOSED_LINE} ` : ""}${ENDS_MARKET_LINE}`); this.name = "EndsMarketError"; }
 }
 
 /**
@@ -433,10 +435,10 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
   const pause = () => (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(400);
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
-    const relay = await discoverRelayCfg(d.ctx, cfg.market);
-    try { if (relay) await crankRelayFlow(d, relay.address); } catch { /* the retry reports the real refusal */ }
+    // a scan the network refuses must not hide the way out either
+    try { const relay = await discoverRelayCfg(d.ctx, cfg.market); if (relay) await crankRelayFlow(d, relay.address); } catch { updateFailed = true; /* the retry reports the real refusal */ }
   };
-  let planned = 0, last = "", refused: unknown = null, ends = false;
+  let planned = 0, last = "", refused: unknown = null, ends = false, updateFailed = false;
   const partClosed = () => new Error("Part of your position was closed. The market's liquidity cannot take the rest right now: try again after the next price update.");
   try {
     try {
@@ -463,11 +465,12 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
           refused = x; return { landed: false, code: x.code };
         }
       },
-    }).catch((e) => { if (last && e instanceof EndsMarketError) throw new EndsMarketError(true); throw e; });
+    });
     if (out.flat && last) return { signature: last };
-    if (last) throw ends ? new EndsMarketError(true) : partClosed();
+    if (last) throw ends ? new EndsMarketError() : partClosed();
     throw refused;
   } catch (e) {
+    if (e instanceof EndsMarketError) throw new EndsMarketError(updateFailed, last !== "");
     const plain = e instanceof EngineRefusal ? plainRcRefusal(e.code) : null;
     if (e instanceof EngineRefusal && plain) throw new EngineRefusal(e.code, plain, e.flow, e);
     throw e;

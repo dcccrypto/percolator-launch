@@ -60,6 +60,19 @@ describe("a close that could only end the market", () => {
   });
 });
 
+describe("the price update before the question", () => {
+  it("a scan the network refuses does not hide the question, which then says that the update failed", async () => {
+    exitSpy.mockResolvedValue(ending);
+    const d = deps(() => {}); (d.ctx.conn as unknown as { getProgramAccounts: unknown }).getProgramAccounts = async () => { throw new Error("429 : Too many requests"); };
+    await expect(closeRcPositionFlow(d, { cfgAddress: cfg })).rejects.toMatchObject({ name: "EndsMarketError", updateFailed: true }); expect(sent).toEqual([]);
+  });
+  it("a market without a price feed to press has no failed update", async () => {
+    exitSpy.mockResolvedValue(ending);
+    const d = deps(() => {}); (d.ctx.conn as unknown as { getProgramAccounts: unknown }).getProgramAccounts = async () => [];
+    await expect(closeRcPositionFlow(d, { cfgAddress: cfg })).rejects.toMatchObject({ name: "EndsMarketError", updateFailed: false, partClosed: false });
+  });
+});
+
 describe("a close that leaves a rest", () => {
   it("goes on with a second order, built only after the node shows the first fill", async () => {
     exitSpy.mockResolvedValueOnce(order(TRADE, 40n)).mockResolvedValue(order(2));
@@ -76,7 +89,7 @@ describe("a close that leaves a rest", () => {
   it("says that a part is closed when the rest could only leave by ending the market, and does not end it", async () => {
     exitSpy.mockResolvedValueOnce(order(TRADE, 40n)).mockResolvedValue(ending);
     const e = await closeRcPositionFlow(deps(() => { leg = 40n; }), { cfgAddress: cfg }).catch((x) => x);
-    expect(e).toBeInstanceOf(EndsMarketError); expect(e.message).toMatch(/^Part of your position is closed\./);
+    expect(e).toBeInstanceOf(EndsMarketError); expect(e.message).toMatch(/^Part of your position is closed\./); expect(e.partClosed).toBe(true);
     expect(sent).toEqual([TRADE]);
   });
 });
