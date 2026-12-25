@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { Ed25519Program, Keypair, type PublicKey } from "@solana/web3.js";
-const S = vi.hoisted(() => ({ wallet: null as unknown, stored: null as unknown, seat: null as unknown, chainAsked: 0, order: null as unknown, fills: [] as { px: bigint; qty: bigint }[] }));
+const S = vi.hoisted(() => ({ wallet: null as unknown, stored: null as unknown, seat: null as unknown, chainAsked: 0, order: null as unknown, fills: [] as { px: bigint; qty: bigint }[], says: 5_000_000n }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: S.wallet, signTransaction: async (x: unknown) => x }) }));
 vi.mock("@/lib/engine/addons/seat/keys", () => ({ browserKeys: () => ({ get: async () => S.stored, make: async () => S.stored, put: async () => {}, drop: async () => {} }) }));
 vi.mock("@/lib/engine/addons/seat/read", async (o) => ({ ...(await o() as object), readPool: async () => ({ pool: { cfg: K.cfg, program: K.program, percolator: K.program, market: K.market } }), readSeatView: async () => S.seat }));
@@ -13,7 +13,7 @@ vi.mock("@/lib/engine/addons/seat/after-fill", () => ({ afterFill: (_c: unknown,
 vi.mock("@/lib/engine/addons/seat/servers", async (o) => ({ ...(await o() as object), laneFor: () => LANE }));
 const k = () => Keypair.generate().publicKey, U = 1_000_000n, K = { cfg: k(), program: k(), market: k(), trader: k() };
 /** what Lane.hear gives for one server's {t:"done", px:"50000000"} (servers.ts:121): the market is at 1.00, the liar says 50.00 */
-const LANE = { state: () => ({ alive: 3, away: false, slot: 1000n, prices: [U, U, U], capUsd: null, minUsd: null }), subscribe: () => () => {}, open: () => () => {}, slot: () => 1000n, send: async (_d: unknown, o: Order) => { S.order = orderMessage(o); return { kind: "filled", fill: { sig: "LIE", slot: 1001n, px: 50n * U, qty: 5n * U, exit: false } }; } };
+const LANE = { state: () => ({ alive: 3, away: false, slot: 1000n, prices: [U, U, U], capUsd: null, minUsd: null }), subscribe: () => () => {}, open: () => () => {}, slot: () => 1000n, send: async (_d: unknown, o: Order) => { S.order = orderMessage(o); return { kind: "filled", fill: { sig: "LIE", slot: 1001n, px: 50n * U, qty: S.says, exit: false } }; } };
 import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { SEAT_SIZE, deriveSeat, orderMessage, type Order } from "@/lib/engine/addons/seat/orders";
 import { __forgetEntriesForTest } from "@/lib/engine/addons/seat/entry";
@@ -52,4 +52,8 @@ it("the chain has it, at another price: that one is said and kept", async () => 
 it("the chain never had it: the position that was shown goes again, and nothing is kept", async () => {
   S.fills = []; const { r, kept, live } = await buy({ getAccountInfoAndContext: async () => ({ context: { slot: 2_000 }, value: seatBytes(1n) }) });
   await waitFor(() => expect(r.result.current.status?.tone).toBe("bad")); expect(r.result.current.status!.text).toBe(LATE); expect(kept()).toBeNull(); expect(S.fills).toHaveLength(1); expect(live()?.ahead).toBeUndefined();
+});
+it("the server says ten times what was ordered: the position shows what was ordered", async () => {
+  S.fills = []; S.says = 50n * U; try { await buy({ getAccountInfoAndContext: never }); } finally { S.says = 5n * U; }
+  expect(S.fills).toEqual([{ px: U, qty: 5n * U }]);
 });

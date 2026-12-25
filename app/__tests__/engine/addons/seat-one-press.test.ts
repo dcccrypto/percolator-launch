@@ -70,3 +70,9 @@ describe("one server's `failed`", () => {
     await two; expect(filled).toEqual([7n]);
   });
 });
+
+/** The order goes out a second time, with the next number, only while the person's position is still the one it was pressed for. */
+it.each([[true, 2], [false, 1]])("number used meanwhile, the position is the same: %s -> sent %i time(s)", async (same, times) => {
+  const go = vi.fn(async (v: { seat: { seq: bigint } }) => (v.seat.seq === 7n ? { used: true as const } : {}));
+  await quickly({ known: { seat: { seq: 7n } }, read: async () => ({ seat: { seq: 8n } }), same: () => same, go }); expect(go).toHaveBeenCalledTimes(times);
+});

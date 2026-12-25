@@ -2,7 +2,7 @@
 /** The markets move to another dex (NEXT_PUBLIC_LEAN_MOVED). What of a wallet's money in the earlier dex does the app still find? */
 import { expect, it } from "vitest";
 import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
-import { INS_POOL_SIZE, MAGIC, MODULE_INS_RECEIPT_SIZE, MktOff, DEX_SIZE, deriveInsPool, companions } from "@percolator/lean";
+import { INS_POOL_SIZE, MAGIC, MODULE_INS_RECEIPT_SIZE, MktOff, DEX_SIZE, DexOff, deriveInsPool, parseDex, companions } from "@percolator/lean";
 import * as SDK from "@percolator/lean";
 import { readBuffers } from "@/lib/engine/addons/buffer";
 import { readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
@@ -41,3 +41,8 @@ it("INVARIANT: the creator's liquidity in an earlier dex can be read for a withd
   expect(r).toBe(500n * U);
 });
 void companions; void DEX_SIZE;
+it("a buffer in a dex of somebody's own token is not money: it is left out, and nothing is said to be unread", async () => {
+  const theirs = k(), now = k(), c = chain(theirs), d = Buffer.alloc(DEX_SIZE); d.writeUInt32LE(MAGIC.DEX, 0); k().toBuffer().copy(d, DexOff.quoteMint); c.accounts.set(theirs.toBase58(), { owner: core, data: d }); let unread = 0;
+  expect(parseDex(d).quoteMint.equals(quoteMint)).toBe(false); expect(await readBuffers(ctxOf(c.conn, now), owner, () => { unread++; })).toEqual([]); expect(unread).toBe(0);
+  quoteMint.toBuffer().copy(d, DexOff.quoteMint); expect(await readBuffers(ctxOf(c.conn, now), owner)).toHaveLength(1);
+});
