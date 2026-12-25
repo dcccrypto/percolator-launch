@@ -80,8 +80,10 @@ describe("long 10, 50 % pressed twice", () => {
     fireEvent.click(btn("lean-close-50")); await act(async () => { await vi.advanceTimersByTimeAsync(60); }); h.unclear = false;
     await act(async () => { await vi.advanceTimersByTimeAsync(UNCLEAR_MS - 200); }); expect(off()).toEqual([true, true, false]);
     await act(async () => { await vi.advanceTimersByTimeAsync(400); }); expect(off()).toEqual([false, false, false]);
+    // the page still shows 10: the first press says the position is another one, the next takes half of what is left
+    fireEvent.click(btn("lean-close-50")); await act(async () => { await vi.advanceTimersByTimeAsync(60); }); expect(sold()).toEqual([5]); expect(screen.getByTestId("lean-trade-status").textContent).toContain("it is smaller now");
     fireEvent.click(btn("lean-close-50")); await act(async () => { await vi.advanceTimersByTimeAsync(60); }); expect(sold()).toEqual([5, 2.5]); vi.useRealTimers();
   });
   it("declined: on again at once, and the next press takes the same half", async () => { await open(); h.slow = true; h.declined = true; await press(50); h.declined = false; expect(off()).toEqual([false, false, false]); await press(50); expect(sold()).toEqual([5, 5]); expect(h.chain).toBe(5_000_000n); });
 });
-it("the page shows 10, but 4 are left (closed in another tab): 25 % is 1, not 2.5", async () => { await open(); h.chain = 4n * U; h.slow = true; await press(25); expect(sold()).toEqual([1]); });
+it("the page shows 10, but 4 are left (closed in another tab): nothing goes, it says so; pressed again, 25 % is 1", async () => { await open(); h.chain = 4n * U; h.slow = true; await press(25); expect(sold()).toEqual([]); expect(screen.getByTestId("lean-trade-status").textContent).toContain("it is smaller now"); await press(25); expect(sold()).toEqual([1]); });

@@ -19,8 +19,7 @@ import {
 import type { EngineAccount, EngineAdapter, EngineInfo, EngineMarket } from "@/lib/engine/types";
 import { errorCodeOf } from "@/lib/engine/send";
 import { rateLimitRetryFetch } from "@/lib/engine/rpc";
-import { untilStopped } from "@/lib/engine/stopped";
-import { useStopper } from "./useStopper";
+import { usePress } from "./usePress";
 import { outcomeOf, type Settle } from "./useTypedAmount";
 
 export function useLeanConnection(): Connection {
@@ -106,7 +105,7 @@ export interface LeanActions {
   error: string | null;
   deposit: (amount: bigint, settle?: Settle) => Promise<void>;
   withdraw: (amount?: bigint, settle?: Settle) => Promise<void>;
-  close: (marketId: string) => Promise<void>;
+  close: (marketId: string, /** the position on the screen, signed: the press is bound to it */ shown?: bigint) => Promise<void>;
   closeAccount: () => Promise<void>;
 }
 
@@ -118,13 +117,17 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const inflight = useRef(false), pressed = useStopper(wallet.publicKey?.toBase58() ?? null);
-  const run = useCallback(async (name: string, fn: (d: FlowDeps) => Promise<unknown>, settle?: Settle): Promise<void> => {
+  const inflight = useRef(false);
+  // every press is bound to the wallet and the page on screen at the click (lib/engine/press.ts)
+  const press = usePress(wallet.publicKey?.toBase58() ?? null);
+  const run = useCallback(async (name: string, fn: (d: FlowDeps) => Promise<unknown>, settle?: Settle, shown?: bigint): Promise<void> => {
+    const p = press(shown, shown !== undefined);
     if (inflight.current) { settle?.("failed"); return; }
     if (!adapter || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setError("Connect a wallet first."); settle?.("failed"); return; }
     inflight.current = true; setBusy(name); setError(null); setStatus(null); // the last action's words never show under the next one
     try {
-      const out = await fn({ adapter, connection, wallet: untilStopped({ ...wallet, publicKey: wallet.publicKey }, pressed()), onStatus: setStatus });
+      const d = p.deps(wallet, wallet.publicKey);
+      const out = await fn({ adapter, connection, wallet: d.wallet, press: p, onStatus: setStatus });
       // close / withdraw end by reading the account back from the chain (their own check that the send landed): show that read now, not after the full refresh below
       const seen = (out as { account?: unknown } | null | undefined)?.account;
       if (seen && seedAccount && isEngineAccount(seen)) seedAccount(seen); // (seedAccount shows it only under its own owner)
@@ -136,13 +139,13 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
       if (code !== null) setStatus(`${name}: refused (${adapter.describeError(code)})`);
       settle?.(outcomeOf(e));
     } finally { inflight.current = false; setBusy(null); await refresh().catch(() => {}); }
-  }, [adapter, connection, wallet, refresh, seedAccount, pressed]);
+  }, [adapter, connection, wallet, refresh, seedAccount, press]);
 
   return {
     busy, status, error,
     deposit: (amount, settle) => run("deposit", (d) => depositFlow(d, amount), settle),
     withdraw: (amount, settle) => run("withdraw", (d) => withdrawFlow(d, amount), settle),
-    close: (marketId) => run("close", (d) => closeFlow(d, { marketId })),
+    close: (marketId, shown) => run("close", (d) => closeFlow(d, { marketId }), undefined, shown),
     closeAccount: () => run("close account", (d) => closeAccountFlow(d)),
   };
 }
