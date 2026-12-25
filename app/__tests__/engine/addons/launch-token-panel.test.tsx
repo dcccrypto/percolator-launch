@@ -116,6 +116,11 @@ describe("the press", () => {
     expect(text("done-spread")).toContain("2%"); expect(text("done-fee")).toContain("0.1%");
     expect((screen.getByTestId("done-link") as HTMLInputElement).value.endsWith(`/trade/${market}`)).toBe(true);
   });
+  it("every wallet prompt is named with its reason before the press, and a running launch shows its clock", async () => {
+    funded = false; await picked(); expect(screen.getByTestId("launch-why").querySelectorAll("li")).toHaveLength(2); expect(text("launch-why")).toContain("Pay for BONK's price feed"); expect(text("launch-why")).toContain("three transactions"); cleanup();
+    funded = true; h.flow.mockReturnValue(new Promise(() => {})); await picked(); expect(screen.getByTestId("launch-why").querySelectorAll("li")).toHaveLength(1);
+    fireEvent.click(submit()); await tick(3_100); expect(text("launch-elapsed")).toContain("Working: 3 s");
+  });
   it("sends what the page shows; the boxes keep it when the launch stops, and the next press sends the same", async () => {
     h.flow.mockRejectedValueOnce(new LaunchPaused("Stopped. The price feed is paid for: press Launch to go on.")); await picked(); fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "2500" } }); fireEvent.click(submit()); await tick(20);
     const sent = h.flow.mock.calls[0]![1] as { mint: string; choices: object }; expect(sent).toMatchObject({ mint: good, choices: { spreadBps: 200n, lpAmount: 2_500n * U, bufAmount: 200n * U } }); expect(text("launch-error")).toMatch(/paid for/);

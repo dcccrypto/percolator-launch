@@ -26,6 +26,26 @@ const amount = (a: bigint) => formatUnits(a, 6, 6);
 
 type StepKey = Exclude<TokenStage, "check" | "ready">;
 const ORDER: StepKey[] = ["feed", "market", "price", "open"];
+/** seconds since a launch started running: a wait with a clock on it is not taken for a stuck page */
+function useElapsed(on: boolean): number {
+  const [s, setS] = useState(0);
+  useEffect(() => {
+    if (!on) { setS(0); return; }
+    const from = Date.now(), t = setInterval(() => setS(Math.floor((Date.now() - from) / 1000)), 1_000);
+    return () => clearInterval(t);
+  }, [on]);
+  return s;
+}
+
+/** every wallet prompt of a launch, in order, and why it is there */
+const Approvals: FC<{ newFeed: boolean; together: boolean; rent: string; symbol: string }> = ({ newFeed, together, rent, symbol }) => (
+  <ol data-testid="launch-why" className="list-decimal space-y-1 pl-4 text-[12px] text-[var(--text-secondary)]">
+    {newFeed ? <li><span className="text-[var(--text)]">Pay for {symbol}&apos;s price feed</span> ({rent}, once per token). The price servers start only when it is paid, and the rest needs their price.</li> : null}
+    {together ? <li><span className="text-[var(--text)]">Open the market</span>: one approval signs three transactions (create it; set its price and loss buffer; add your liquidity).</li>
+      : <><li>Create the market.</li><li>Set its price and put in the loss buffer.</li><li>Add your liquidity and open. Your wallet signs one at a time, so it asks for each.</li></>}
+  </ol>
+);
+
 interface Step { key: StepKey; text: string; cost: ReactNode; note?: string }
 /** the four steps with their costs; during a launch also where it is */
 const Steps: FC<{ steps: Step[]; at: TokenStage | null; note: string | null }> = ({ steps, at, note }) => {
@@ -86,8 +106,9 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const newFeed = terms?.status === "unfunded", together = !!wallet.signAllTransactions, approvals = (newFeed ? 1 : 0) + (together ? 1 : 3);
   const canLaunch = !!wallet.publicKey && !!token && T.offer?.phase === "ready" && problems.length === 0 && (!mustTick || ticked) && !T.busy;
 
+  const elapsed = useElapsed(T.busy);
   const note = !T.busy ? null
-    : T.stage === "feed" ? (T.feed ? `${Math.min(T.feed.reported, PUSHERS)} of ${PUSHERS} price servers have reported; ${QUORUM} must agree. About half a minute.` : T.status ?? "Asking for the price feed…")
+    : T.stage === "feed" ? (T.feed ? `${Math.min(T.feed.reported, PUSHERS)} of ${PUSHERS} price servers have reported; ${QUORUM} must agree. Each reads the token's pools twice, at least 10 seconds apart, so this takes up to a minute.` : T.status ?? "Asking for the price feed…")
     : T.status ?? "Approve in your wallet.";
   const steps: Step[] = [
     { key: "feed", text: `Price feed for ${symbol}`, cost: !terms ? "–" : newFeed ? sol(terms.lamports) : "running already", note: "Three servers read the token's own pools. Paid once per token." },
@@ -136,6 +157,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           <section className={`${box} flex flex-col gap-3`}>
             <div className="flex items-baseline justify-between gap-3"><h2 className={cap}>Launch</h2><span data-testid="launch-approvals" className="text-[12px] text-[var(--text-secondary)]">{approvals} wallet approval{approvals === 1 ? "" : "s"}</span></div>
             <Steps steps={steps} at={T.busy ? T.stage : null} note={note} />
+            {T.busy ? <p data-testid="launch-elapsed" className="text-[12px] tabular-nums text-[var(--text-secondary)]">Working: {elapsed} s. If the page closes, press Launch again: nothing is paid twice.</p>
+              : <Approvals newFeed={newFeed} together={together} rent={terms?.status === "unfunded" ? sol(terms.lamports) : ""} symbol={token.symbol} />}
             {!T.busy && T.offer?.phase === "ready" && problems.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-[12px] text-[var(--warning)]">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
             {!T.busy && short ? faucet : null}
             {!wallet.publicKey ? <div className="[&_button]:w-full"><ConnectButton /></div>
@@ -146,7 +169,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
         </div>
       )}
       {!token && T.error && <p data-testid="launch-error" role="alert" className="text-[13px] text-[var(--warning)]">{T.error}</p>}
-      {!token && T.busy && <section className={box}><Steps steps={steps.map((s) => ({ ...s, text: s.key === "feed" ? "Price feed" : s.text }))} at={T.stage} note={note} /></section>}
+      {!token && T.busy && <section className={box}><Steps steps={steps.map((s) => ({ ...s, text: s.key === "feed" ? "Price feed" : s.text }))} at={T.stage} note={note} /><p data-testid="launch-elapsed" className="mt-2 text-[12px] tabular-nums text-[var(--text-secondary)]">Working: {elapsed} s.</p></section>}
     </div>
   );
 };
