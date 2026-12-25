@@ -33,6 +33,7 @@ import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
 import { TradeFrame } from "../trade/TradeFrame";
 import { opensOn, tradesNow } from "@/lib/engine/market-heads";
+import { saidEarly } from "@/lib/engine/early-paint";
 import { AfterOrderLines } from "../trade/AfterOrderLines";
 import { PositionStrip } from "../trade/PositionStrip";
 import { MarketInfo } from "../trade/MarketInfo";
@@ -261,7 +262,8 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const it = useMemo(() => {
     if (!m.items) return undefined;
     if (want) return m.items.find((x) => x.address.toBase58() === want) ?? (m.isEarly ? undefined : null); // a market of one's own that is not open yet is not in the page's file
-    return opensOn(m.ordered) ?? (m.isEarly ? undefined : null);
+    const said = saidEarly();
+    return m.ordered.find((x) => x.address.toBase58() === said && tradesNow(x)) ?? opensOn(m.ordered) ?? (m.isEarly ? undefined : null);
   }, [m.items, m.ordered, m.isEarly, want]);
   const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);

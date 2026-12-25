@@ -242,7 +242,7 @@ const js = (v: string): string => JSON.stringify(v).replace(/</g, "\\u003c").rep
  * come later (the HTML is streamed), so it looks again for a few seconds. Text only (textContent). A file older than a page accepts writes nothing.
  */
 const PAINT = `b.paint=function(){var s=b.file,m=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname),h,e,i;if(!s||!s.heads||!m||!(Date.now()-s.at<${MAX_TOTAL_AGE_MS}))return 1;`
-  + `h=s.heads[m[1]||s.first];if(!h||typeof h.n!=="string"||typeof h.p!=="string")return 1;e=document.querySelectorAll("[data-early]");for(i=0;i<e.length;i++)e[i].textContent=e[i].getAttribute("data-early")==="p"?h.p:h.n;return e.length};`
+  + `h=s.heads[m[1]||s.first];if(!h||typeof h.n!=="string"||typeof h.p!=="string")return 1;e=document.querySelectorAll("[data-early]");for(i=0;i<e.length;i++)e[i].textContent=e[i].getAttribute("data-early")==="p"?h.p:h.n;if(e.length&&!m[1])b.said=s.first;return e.length};`
   + `b.snap.then(function(j){var n=0;b.file=j;(function t(){try{if(!b.paint()&&n++<100)setTimeout(t,30)}catch(e){}})()});`;
 
 /** the inline <head> script: starts both fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies. */

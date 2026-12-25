@@ -16,6 +16,13 @@ export const tickerOf = (displaySymbol: string, unitExp: number): string => {
 
 /** one token's price in dollars, for showing only. `px` = quote atoms per market unit */
 export const tokenUsd = (px: bigint, per: bigint): number => Number(px) / 1e6 / Number(per);
+/** the price that moves on the page: one digit more than elsewhere under a dollar, or a quiet token looks frozen, and always as many, or the figure jumps about */
+export function livePxText(px: bigint, per: bigint): string {
+  const v = tokenUsd(px, per);
+  if (!(v > 0)) return formatMarkPrice(null, "–");
+  if (v >= 1) { const n = v >= 1_000 ? 2 : 4; return `$${v.toLocaleString(undefined, { minimumFractionDigits: n, maximumFractionDigits: n })}`; }
+  return `$${v.toLocaleString(undefined, { maximumSignificantDigits: 5, ...(px >= 10_000n ? { minimumSignificantDigits: 5 } : {}) })}`;
+}
 export const tokenPxText = (px: bigint | null | undefined, per: bigint, fallback = "–"): string => formatMarkPrice(px == null ? null : tokenUsd(px, per), fallback);
 
 /**

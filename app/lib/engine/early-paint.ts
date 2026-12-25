@@ -3,3 +3,8 @@ export function paintEarly(el: Element | null): void {
   if (!el || typeof window === "undefined") return;
   try { (window as unknown as { __LEAN_BOOT__?: { paint?: () => void } }).__LEAN_BOOT__?.paint?.(); } catch { /* a frame without a price is what there was before */ }
 }
+/** the market the frame of /trade (no address) named: the page opens on the same one, although its own list may be in another order by then (24 h volume comes from elsewhere) */
+export function saidEarly(): string | undefined {
+  const b = typeof window === "undefined" ? undefined : (window as unknown as { __LEAN_BOOT__?: { said?: string; file?: { at?: number } } }).__LEAN_BOOT__;
+  return b?.said && Date.now() - (b.file?.at ?? 0) < 60_000 ? b.said : undefined;
+}

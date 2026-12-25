@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { bootScript, MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
+import { saidEarly } from "@/lib/engine/early-paint";
 import { TradeFrame } from "@/components/lean/app/trade/TradeFrame";
 
 const A = "EBvBpGpaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", B = "9J2sSfqZzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
@@ -25,6 +26,7 @@ describe("the first price", () => {
     expect(said()).toEqual(["", ""]);
     await vi.advanceTimersByTimeAsync(60);
     expect(said()).toEqual(["three", "$0.0012345"]);
+    expect(saidEarly()).toBeUndefined(); // an address in the URL says it all
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     let root!: ReturnType<typeof hydrateRoot>;
     await act(async () => { root = hydrateRoot(box, <TradeFrame />); });
@@ -41,6 +43,9 @@ describe("the first price", () => {
     act(() => root.render(<TradeFrame />));
     expect(said()).toEqual(["<b>BONK</b>", ""]);
     expect(box.querySelector("b")).toBeNull();
+    expect(saidEarly()).toBe(B); // and the page opens on that one
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(saidEarly()).toBeUndefined();
     act(() => root.unmount());
   });
   it.each([

@@ -8,7 +8,7 @@ import { marketGroup } from "./addons/views/market-order";
 import { isMarketStale } from "./addons/views/market-stale";
 import { openBlockLine } from "./addons/views/user-price";
 import { isOffered } from "./offer";
-import { tokenPxText, tokensPer } from "./per-token";
+import { livePxText, tokensPer } from "./per-token";
 import type { MarketHead } from "./snapshot";
 
 export const openInterestNotional = (it: MarketItem): bigint | null =>
@@ -36,6 +36,6 @@ export const opensOn = (ordered: readonly MarketItem[]): MarketItem | undefined 
 /** for a visitor without a wallet. A price that is too old to trade on is left out: the page says so in words, a frame cannot */
 export function marketHeads(read: MarketItem[], tokenMarkets: boolean): { heads: Record<string, MarketHead>; first?: string } {
   const items = visibleItems(read, null), first = opensOn(offeredInOrder(items, { tokenMarkets }));
-  const heads = Object.fromEntries(items.filter((it) => marketGroup(it) === "live").map((it) => [it.address.toBase58(), { n: marketName(it, items), p: it.markPrice > 0n && !isMarketStale(it) ? tokenPxText(it.markPrice, tokensPer(it)) : "" }]));
+  const heads = Object.fromEntries(items.filter((it) => marketGroup(it) === "live").map((it) => [it.address.toBase58(), { n: marketName(it, items), p: it.markPrice > 0n && !isMarketStale(it) ? livePxText(it.markPrice, tokensPer(it)) : "" }]));
   return { heads, ...(first ? { first: first.address.toBase58() } : {}) };
 }

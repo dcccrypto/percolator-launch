@@ -14,7 +14,7 @@ import { OfficialMark, StatusBadge, fundingText, maxLevText, openInterestNotiona
 import { Change } from "./Change";
 import { MarketImg, MarketName, marketFacts } from "../TokenImg";
 import { mono, shortKey, usd } from "../ui";
-import { tokenPxText, tokenUsd, tokensPer } from "@/lib/engine/per-token";
+import { livePxText, tokenPxText, tokenUsd, tokensPer } from "@/lib/engine/per-token";
 import { useLivePrice } from "@/hooks/lean/addons/useLivePrice";
 import { useStoppedFor } from "@/hooks/lean/addons/useStoppedFor";
 
@@ -97,7 +97,7 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
       <div className="flex min-w-0 items-center gap-3 md:gap-5 xl:shrink-0">
         <MarketSelect it={it} list={list} nameOf={nameOf} />
         <span className="flex flex-col leading-tight">
-          <span data-testid="lean-mark" data-live={live.state} title={on ? "The price now, from the price servers: orders fill from it" : "Mark price: what positions are valued at"} className="text-base font-bold tabular-nums text-[var(--text)] md:text-2xl" style={mono}>{tokenPxText(live.px, per)}</span>
+          <span data-testid="lean-mark" data-live={live.state} title={on ? "The price now, from the price servers: orders fill from it" : "Mark price: what positions are valued at"} className="text-base font-bold tabular-nums text-[var(--text)] md:text-2xl" style={mono}>{livePxText(live.px, per)}</span>
           {on ? <span data-testid="lean-live" className="flex items-center gap-1 text-[10px] text-[var(--text-dim)]"><i aria-hidden="true" className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--long)]" />live</span>
             : live.state === "stopped" ? <span data-testid="lean-live-stopped" role="status" className="text-[10px] text-[var(--warning)]">Live price stopped{since >= 5 ? ` ${since}s ago` : ""}. This is the price on chain.</span> : null}
         </span>
