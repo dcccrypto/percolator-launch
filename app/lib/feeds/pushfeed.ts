@@ -7,7 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
-import { readU64LE } from "@/lib/u64le";
+import { readU64LE, writeU64LE } from "@/lib/u64le";
 import { expandUserPolicy, FEED_LOG_SEED, MEMO_PROGRAM, memoText, type FeedEvent, type WakeEvent } from "./user-policy";
 
 export const FEED_SIZE = 576;
@@ -73,7 +73,7 @@ export interface CreateArgs { ticket: Ticket; program: PublicKey; set: PublicKey
  */
 export function createFeedTx(a: CreateArgs): Transaction {
   const feed = a.feed.publicKey;
-  const data = Buffer.alloc(48); data[0] = 2; data.writeInt8(a.event.u, 1); policyHash(a.event).copy(data, 8); data.writeBigUInt64LE(a.capUsd, 40);
+  const data = Buffer.alloc(48); data[0] = 2; data.writeInt8(a.event.u, 1); policyHash(a.event).copy(data, 8); writeU64LE(data, a.capUsd, 40);
   const tx = new Transaction();
   tx.feePayer = a.admin;
   return tx.add(

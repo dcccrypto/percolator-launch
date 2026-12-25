@@ -6,6 +6,7 @@ import { Keypair, type PublicKey } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { MODULE_INS_RECEIPT_SIZE, findStakes, insCloseReceipt, poolCancelIxs, poolDepositIxs, poolRequestIxs, poolWithdrawIxs, quoteDeposit, quotePayout, readPool, type PoolPrograms, type PoolView, type StakeView } from "@percolator/lean";
 import type { EnginePlan } from "../types";
+import { rentFor } from "../rent";
 import { slotsToText } from "../slot-time";
 import type { AddonsContext } from "./context";
 
@@ -43,7 +44,7 @@ export const bufferWait = (s: StakeView): string => { const asked = s.pool.slot 
 export async function planBufferAdd(ctx: AddonsContext, a: { market: PublicKey; owner: PublicKey; amount: bigint; receipt?: PublicKey }): Promise<EnginePlan> {
   const fresh = a.receipt ? null : Keypair.generate(), { mint } = await ctx.lean.client.vaultAccounts();
   return { label: "add to the loss buffer", signers: fresh ? [fresh] : [], instructions: await poolDepositIxs(ctx.conn, keys(ctx),
-    { market: a.market, kind: "buffer", amount: a.amount, owner: a.owner, sourceToken: getAssociatedTokenAddressSync(mint, a.owner), receipt: a.receipt ?? fresh!.publicKey }, () => ctx.conn.getMinimumBalanceForRentExemption(MODULE_INS_RECEIPT_SIZE)) };
+    { market: a.market, kind: "buffer", amount: a.amount, owner: a.owner, sourceToken: getAssociatedTokenAddressSync(mint, a.owner), receipt: a.receipt ?? fresh!.publicKey }, () => rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)) };
 }
 type At = { receipt: PublicKey; owner: PublicKey };
 export const planBufferAsk = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "ask for the loss buffer back", signers: [], instructions: await poolRequestIxs(ctx.conn, keys(ctx), a) });
