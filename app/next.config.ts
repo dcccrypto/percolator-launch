@@ -149,6 +149,8 @@ const nextConfig = {
         headers: [
           // Clickjacking protection — SAMEORIGIN allows Privy embedded wallet iframes
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          // An address that is given to a few people only (a test build): no search engine may list it
+          ...(process.env.LEAN_UNLISTED === "1" ? [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] : []),
           // MIME sniffing protection
           { key: "X-Content-Type-Options", value: "nosniff" },
           // Referrer control

@@ -27,7 +27,7 @@ const BASE: RuleConfig = {
   minQuoteSideUsd: 5_000, oiFraction: 0.1, oiMaxUsd: 100_000, perIpPerHour: 5, globalPerHour: 10, wakesPerHour: 5, maxFeeds: 200, minAdminLamports: 200_000_000,
 };
 export const RULES: Record<"devnet" | "mainnet", RuleConfig> = {
-  devnet: BASE,
+  devnet: { ...BASE, globalPerHour: 25, wakesPerHour: 12 }, // launch day: at most 50 feeds without a market are awake
   mainnet: { ...BASE, oiFraction: 0.05 }, // proposal; the council sets the mainnet number
 };
 /** PushFeed MAX_PRICE: a price above this many atoms is never counted on chain */
