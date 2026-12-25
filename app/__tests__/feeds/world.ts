@@ -17,9 +17,12 @@ export const programOf = (dex: string): string => Object.entries(POOL_PROGRAMS).
 export function mintData(decimals = 6, mintable = false, freezable = false): Buffer {
   const d = Buffer.alloc(82); d[44] = decimals; d[45] = 1; d.writeUInt32LE(mintable ? 1 : 0, 0); d.writeUInt32LE(freezable ? 1 : 0, 46); return d;
 }
+/** where a pool states the liquidity at its price */
+const LIQUIDITY: Record<string, number> = { wp: 49, rl: 237, m2: 360 };
 export function poolData(dex: string, a: string, b: string): Buffer {
   const p = POOL_PROGRAMS[programOf(dex)]!;
-  const d = Buffer.alloc(p.size ?? p.mints[1] + 64);
+  const d = Buffer.alloc(p.sizes.at(-1)!); d.set(p.kind ?? [6]);
+  if (dex in LIQUIDITY) d[LIQUIDITY[dex]!] = 1;
   new PublicKey(a).toBuffer().copy(d, p.mints[0]); new PublicKey(b).toBuffer().copy(d, p.mints[1]);
   return d;
 }

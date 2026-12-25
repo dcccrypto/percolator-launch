@@ -189,6 +189,11 @@ describe("durable faucet limits", () => {
     expect(await readHistory(small, key, NOW)).toHaveLength(30);
     expect(await readHistory({ getSignaturesForAddress: async () => { throw new Error("x"); } } as unknown as Connection, key, NOW)).toBeNull();
   });
+  it("history: thousands of cheap transactions to the faucet's address do not hide the last hour's grants from its limits", async () => {
+    const flood = (ageMs: number) => { let n = 0; return { getSignaturesForAddress: async () => Array.from({ length: 1000 }, () => ({ err: null, memo: null, blockTime: Math.floor((NOW - ageMs) / 1000), signature: `x${n++}` })) } as unknown as Connection; };
+    expect(await readHistory(flood(1_000), key, NOW)).toBe("flooded"); expect(await readHistory(flood(59 * MIN), key, NOW)).toBe("flooded");
+    expect(await readHistory(flood(2 * HOUR), key, NOW)).toHaveLength(3_000); // the last hour was seen
+  });
 
   it("a claim refused as busy does not use up the caller's daily grants", async () => {
     const busy = Array.from({ length: 60 }, () => grant(null, 10 * MIN));

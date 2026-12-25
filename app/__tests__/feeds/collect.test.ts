@@ -20,6 +20,20 @@ describe("pool identity comes from the chain", () => {
     expect(read(poolData(dex, mint, SOL_MINT), key())).toBeNull();
     expect(read(Buffer.alloc(8))).toBeNull();
   });
+  /** [dex, what is wrong, how] */
+  const DEAD: [string, string, (d: Buffer) => Buffer][] = [
+    ["r4", "swaps off (status 1)", (d) => { d[0] = 1; return d; }], ["r4", "a status that only starts with 6", (d) => { d[3] = 1; return d; }],
+    ["rc", "no pool account", (d) => { d.fill(0, 0, 8); return d; }], ["rc", "swaps off", (d) => { d[329] = 4; return d; }],
+    ["ps", "150 bytes and no pool", (d) => Buffer.from(d.subarray(0, 150)).fill(0, 0, 8)], ["ps", "a size no pool has", (d) => Buffer.from(d.subarray(0, 299))],
+    ["rl", "swaps off", (d) => { d[389] = 16; return d; }], ["rl", "no liquidity at the price", (d) => { d[237] = 0; return d; }],
+    ["wp", "no liquidity at the price", (d) => { d[49] = 0; return d; }], ["wp", "another account of the program", (d) => { d[0] = 1; return d; }],
+    ["md", "swaps off", (d) => { d[82] = 1; return d; }], ["m2", "swaps off", (d) => { d[481] = 1; return d; }],
+    ["m2", "no liquidity at the price", (d) => { d[360] = 0; return d; }], ["m2", "priced by another rule", (d) => { d[484] = 2; return d; }],
+  ];
+  it.each(DEAD)("%s that a price server cannot read is no pool: %s", (dex, _what, spoil) => {
+    const mint = key(), read = (data: Buffer) => poolDex({ owner: programOf(dex), data }, mint, SOL_MINT);
+    expect(read(poolData(dex, mint, SOL_MINT))).toBe(dex); expect(read(spoil(poolData(dex, mint, SOL_MINT)))).toBeNull();
+  });
   it("drops a pool DexScreener names that the chain does not confirm", async () => {
     const t = w.add({ pools: [
       { liq: 900_000, account: { owner: key(), data: poolData("wp", key(), QUOTES.SOL.mint) } },

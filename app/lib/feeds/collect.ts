@@ -39,16 +39,27 @@ const POOLS_CHECKED = 30;
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 /** pool program -> offsets of its two mints in the pool account (and the exact account size where the program has one pool size) */
-export const POOL_PROGRAMS: Record<string, { dex: DexCode; mints: [number, number]; size?: number }> = {
-  whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { dex: "wp", mints: [101, 181], size: 653 },
-  CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C: { dex: "rc", mints: [168, 200], size: 637 },
-  "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8": { dex: "r4", mints: [400, 432], size: 752 },
-  CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: { dex: "rl", mints: [73, 105], size: 1544 },
-  pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA: { dex: "ps", mints: [43, 75] },
-  LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: { dex: "md", mints: [88, 120], size: 904 },
-  cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG: { dex: "m2", mints: [168, 200], size: 1112 },
+/** Anchor account names: the owner program tells the two that share one apart */
+const POOL_STATE = [247, 237, 227, 245, 215, 195, 222, 70], POOL = [241, 154, 109, 4, 17, 177, 109, 188], WHIRLPOOL = [63, 149, 209, 12, 225, 128, 99, 9], LB_PAIR = [33, 11, 49, 98, 181, 101, 177, 13];
+/** some byte of the number at `o` is set */
+const over0 = (d: Buffer, o: number, n = 16): boolean => d.subarray(o, o + n).some((x) => x !== 0);
+/**
+ * The pools a price server can read (keeper pushfeed/sources/pool.ts, which decides it): kind of account, exact sizes, and `open` = swaps are on and there is liquidity at the
+ * price. A pool that fails here would give a paid-for feed that never gets a price, or a price that moves for nothing.
+ */
+export const POOL_PROGRAMS: Record<string, { dex: DexCode; mints: [number, number]; sizes: number[]; kind?: number[]; open?: (d: Buffer) => boolean }> = {
+  whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { dex: "wp", mints: [101, 181], sizes: [653], kind: WHIRLPOOL, open: (d) => over0(d, 49) },
+  CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C: { dex: "rc", mints: [168, 200], sizes: [637], kind: POOL_STATE, open: (d) => !(d[329]! & 4) },
+  // no account name: owner and size. Status 6 = swaps only; the order-book ones keep part of the money elsewhere
+  "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8": { dex: "r4", mints: [400, 432], sizes: [752], open: (d) => d[0] === 6 && !over0(d, 1, 7) },
+  CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: { dex: "rl", mints: [73, 105], sizes: [1544], kind: POOL_STATE, open: (d) => !(d[389]! & 16) && over0(d, 237) },
+  // four sizes: pools made before the program grew keep theirs
+  pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA: { dex: "ps", mints: [43, 75], sizes: [211, 243, 300, 301], kind: POOL },
+  LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: { dex: "md", mints: [88, 120], sizes: [904], kind: LB_PAIR, open: (d) => d[82] === 0 },
+  // byte 484, how fees are taken: from 2 on the pool is priced by another rule
+  cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG: { dex: "m2", mints: [168, 200], sizes: [1112], kind: POOL, open: (d) => d[481] === 0 && d[484]! <= 1 && over0(d, 360) },
 };
-/** enough of any pool to reach the last offset read above, and of a mint to read all its Token-2022 extensions (the longest is its name and links) */
+/** all of any pool above, and enough of a mint to read all its Token-2022 extensions (the longest is its name and links) */
 export const SLICE = 2_048;
 
 export type Fetch = typeof fetch;
@@ -229,12 +240,11 @@ export function mintTraps(d: Buffer): string[] {
   return [...out];
 }
 
-/** the dex of a pool account that really is a pool of `mint` against `quoteMint`; null otherwise */
+/** the dex of a pool account that really is a working pool of `mint` against `quoteMint`; null otherwise */
 export function poolDex(a: Account | null, mint: string, quoteMint: string): DexCode | null {
   const p = a ? POOL_PROGRAMS[a.owner] : undefined;
   if (!a || !p) return null;
-  // `data` is a slice: an exact size can be checked only when the pool is smaller than the slice
-  if (a.data.length < p.mints[1] + 32 || (p.size && a.data.length !== Math.min(p.size, SLICE))) return null;
+  if (!p.sizes.includes(a.data.length) || p.kind?.some((x, i) => a.data[i] !== x) || (p.open && !p.open(a.data))) return null;
   const [x, y] = p.mints.map((o) => new PublicKey(a.data.subarray(o, o + 32)).toBase58());
   return (x === mint && y === quoteMint) || (y === mint && x === quoteMint) ? p.dex : null;
 }

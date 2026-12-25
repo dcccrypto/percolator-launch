@@ -178,18 +178,23 @@ export function grantOfMemo(memo: string | null | undefined, key: Keypair): { te
 }
 export interface SigInfo { err: unknown; memo?: string | null; blockTime?: number | null }
 export interface DurableVerdict { ok: boolean; status?: number; error?: string }
-/** the faucet's recent signatures, newest first: up to 3 pages of 1000, stopping once a page reaches back past the 24 h window; null when the read fails */
-export async function readHistory(conn: Connection, key: Keypair, nowMs: number): Promise<SigInfo[] | null> {
+/**
+ * The faucet's recent signatures, newest first: up to 3 pages of 1000, stopping once a page reaches back past the 24 h window; null when the read fails. Anybody can send the
+ * faucet's address cheap transactions, so a walk that ends before it has seen the last hour counts nothing: "flooded", and the claim waits. One that ends between an hour and a
+ * day back still holds the hourly limit, which is the one that bounds what the faucet gives away; refusing then would let 3,000 cheap transactions shut it for a day.
+ */
+export async function readHistory(conn: Connection, key: Keypair, nowMs: number): Promise<SigInfo[] | "flooded" | null> {
   const all: SigInfo[] = []; let before: string | undefined;
   try {
     for (let page = 0; page < 3; page++) {
       const r = (await conn.getSignaturesForAddress(key.publicKey, before ? { limit: 1000, before } : { limit: 1000 }, "confirmed")) as (SigInfo & { signature?: string })[];
       all.push(...r);
       const last = r[r.length - 1];
-      if (r.length < 1000 || !last?.signature || typeof last.blockTime !== "number" || nowMs - last.blockTime * 1000 > IP_WINDOW_MS) break;
+      if (r.length < 1000 || !last?.signature || typeof last.blockTime !== "number" || nowMs - last.blockTime * 1000 > IP_WINDOW_MS) return all;
       before = last.signature;
     }
-    return all;
+    const end = all[all.length - 1]!.blockTime!;
+    return nowMs - end * 1000 > HOUR_MS ? all : "flooded";
   } catch { return null; }
 }
 /** pure: the verdict from the faucet's recent signatures (newest first) */
@@ -271,6 +276,7 @@ export async function claim(
         return { ok: false, status: 429, error: `This wallet already holds ${(held / 10n ** BigInt(m.decimals)).toLocaleString("en-US")} test USDC. Spend some of it, then claim again when it is below ${(amount / 2n / 10n ** BigInt(m.decimals)).toLocaleString("en-US")}.` };
       }
       const sigs = await readHistory(conn, key, now);
+      if (sigs === "flooded") { release(w); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
       if (sigs) {
         const v = durableVerdict(sigs, tag, now, { perHour: maxPerHour(), perCallerDay: maxPerIpDay() }, key);
         if (!v.ok) { release(w); return { ok: false, status: v.status!, error: v.error! }; }
