@@ -130,11 +130,12 @@ export async function fillOf(conn: Pick<Connection, "getTransaction" | "getSigna
 const WHOSE_BACK = 20;
 /**
  * The number of `o` is used (the seat stands at `seq`): by this very order, or by something else? "Something else" is said only when every number from now back to that one is accounted
- * for by the seat's own transactions. Null: not known yet. A node lists a new transaction late, and a fill whose log is cut names no number.
+ * for by the seat's own transactions up to `at`, the slot of the read that gave `seq`: a newer one says nothing about that number, and could stand in for a fill that the node leaves out.
+ * Null: not known yet. A node lists a new transaction late, and a fill whose log is cut names no number.
  */
-export async function whoUsed(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, o: Order, program: PublicKey, portfolio: PublicKey, seq: bigint, sig?: string): Promise<{ sig: string; px: bigint; qty: bigint; exit: boolean } | "other" | null> {
+export async function whoUsed(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, o: Order, program: PublicKey, portfolio: PublicKey, seq: bigint, at: bigint, sig?: string): Promise<{ sig: string; px: bigint; qty: bigint; exit: boolean } | "other" | null> {
   const mine = await fillOf(conn, o, program, sig); if (mine) return mine;
-  const list = (await conn.getSignaturesForAddress(o.seat, { limit: WHOSE_BACK }, "confirmed").catch(() => [])).filter((s) => !s.err); let left = seq;
+  const list = (await conn.getSignaturesForAddress(o.seat, { limit: WHOSE_BACK }, "confirmed").catch(() => [])).filter((s) => !s.err && BigInt(s.slot) <= at); let left = seq;
   for (let i = 0; i < list.length; i += 5) {
     const part = await Promise.all(list.slice(i, i + 5).map((s) => fillIn(conn, s.signature, o.seat, program, portfolio).catch(() => null)));
     for (const f of part) {
@@ -149,15 +150,16 @@ export async function whoUsed(conn: Pick<Connection, "getTransaction" | "getSign
  * Adds up a position from the seat's own transactions, newest first, back to where it was opened. False = not found within LOOK_BACK, or something is missing: a node lists a new
  * transaction late, and older fills could add up to the same size at another price. The seat's number tells: from the newest fill listed to now every number must be accounted for.
  */
-export async function lookBack(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat" | "account">): Promise<boolean> {
+export async function lookBack(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat" | "account" | "slot">): Promise<boolean> {
   const now = heldOf(v); let held = now, left = v.seat.seq; const fills: SideFill[] = [];
   if (now === 0n || fits(bookOf(v.address.toBase58()), v)) return true;
   const list = (await conn.getSignaturesForAddress(v.address, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err);
   for (let i = 0; i < list.length && held !== 0n; i += 5) {
     const part = await Promise.all(list.slice(i, i + 5).map((s) => fillIn(conn, s.signature, v.address, program, v.seat.portfolio)));
-    for (const f of part) {
+    for (const [j, f] of part.entries()) {
       if (held === 0n) continue;
       if ("others" in f) {
+        if (v.slot !== undefined && BigInt(list[i + j].slot) > v.slot) continue; // after this read: not in its number, nor in its position
         if (f.two) { fills.push({ buys: held < 0n, ...f.two }); held -= held < 0n ? f.two.qty : -f.two.qty; }
         left -= BigInt(f.others); continue;
       }

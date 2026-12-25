@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { choiceProblems, DEFAULT_BUFFER, DEFAULT_LIQUIDITY, SPREAD, TOKEN_LAUNCH_SOL, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { choiceProblems, DEFAULT_BUFFER, offeredLiquidity, SPREAD, TOKEN_LAUNCH_SOL, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
 import { readSplit } from "@/lib/engine/addons/launcher/earnings";
 import { box, cap, LaunchSettings } from "./LaunchSettings";
@@ -111,7 +111,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     if (typeof window === "undefined") return;
     if (pushed.current) { pushed.current = false; window.history.back(); } else window.history.replaceState(null, "", window.location.pathname);
   };
-  const [lp, setLp] = useState(amount(DEFAULT_LIQUIDITY)), [buf, setBuf] = useState(amount(DEFAULT_BUFFER)), [spread, setSpread] = useState<number | null>(null), [ticked, setTicked] = useState(false);
+  const [lpTyped, setLp] = useState<string | null>(null), lp = lpTyped ?? amount(offeredLiquidity(token?.liquidityUsd ?? null)), [buf, setBuf] = useState(amount(DEFAULT_BUFFER)), [spread, setSpread] = useState<number | null>(null), [ticked, setTicked] = useState(false);
   const [maxLev, setMaxLev] = useState<bigint | undefined>(undefined);
   const split = useSWR(ctx.dep?.launcher ? ["fee-split", String(ctx.dep.launcher.cfg)] : null, () => readSplit(ctx), { revalidateOnFocus: false }).data ?? null;
   useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); }, [token?.mint]);

@@ -7,7 +7,7 @@
 import { FC, type ReactNode } from "react";
 import { poolRoom } from "@/lib/engine/addons/views/limits";
 import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
-import { CAP_SHARE_BPS, SPREAD, TOKEN_TERMS } from "@/lib/engine/addons/token-launch";
+import { CAP_SHARE_BPS, CREATOR_PUSH_SHARE, PUSH_PAYS_SHARE, SPREAD, TOKEN_TERMS } from "@/lib/engine/addons/token-launch";
 import { launchDials, leverageFor, leverageSteps, LEVERAGE_CHOICES, openMoney } from "@/lib/engine/addons/token-launch/explain";
 import type { FeeSplit } from "@/lib/engine/addons/launcher/earnings";
 import { slotsToText } from "@/lib/engine/slot-time";
@@ -27,8 +27,6 @@ const lev = (x100: bigint) => `${Number(x100) / 100}×`;
 export const LIQUIDITY_CHOICES = [500, 1_000, 5_000, 20_000];
 /** the example the earnings are shown for, quote atoms: it fits the size limit of the default market */
 export const EXAMPLE_OPEN = 1_000n * U;
-/** above this share of the token's pool depth, pushing its price there can pay somebody who trades the market (simulations of 25 Dec, a pool fee of 1 %) */
-export const PUSH_PAYS_SHARE = 0.017;
 
 const Fact: FC<{ k: string; testid: string; tip?: string; children: ReactNode }> = ({ k, testid, tip, children }) => (
   <div data-testid={testid} title={tip} className="min-w-0"><dt className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">{k}</dt><dd className="mt-0.5 text-[14px] tabular-nums text-[var(--text)]">{children}</dd></div>
@@ -67,7 +65,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
             className={`${chip} ${lpAtoms === BigInt(v) * U ? "border-[var(--accent)] text-[var(--text)]" : "border-[var(--border)] text-[var(--text-secondary)]"}`}>{dollars(v)}</button>
         ))}
       </div>
-      {depthUsd !== null && Number(lpAtoms / U) > depthUsd * PUSH_PAYS_SHARE && <p data-testid="launch-thin" className="mt-2 text-[12px] text-[var(--warning)]">This is a lot of money behind a thin token: its pools hold {dollars(Math.floor(depthUsd))}. Somebody can gain by pushing the price there and take part of your liquidity. In our simulations that took over $10,000 from $25,000 in a week.</p>}
+      {depthUsd !== null && Number(lpAtoms / U) > depthUsd * PUSH_PAYS_SHARE && <p data-testid="launch-thin" className="mt-2 text-[12px] text-[var(--warning)]">With this much behind this token, somebody who pushes its price in the DEX can earn from your liquidity: its pools hold {dollars(depthUsd)}. Up to about {dollars(depthUsd * PUSH_PAYS_SHARE)} that does not pay for a stranger; the coin&apos;s own creator can do it from about {dollars(depthUsd * CREATOR_PUSH_SHARE)}.</p>}
       <p className="mt-2 text-[12px] text-[var(--text-secondary)]">Your liquidity is the other side of every trade. What traders lose is yours; what they win is paid from it, and you can lose all of it. You can take it out only while nobody holds a position. A trader with a few dollars can keep all of it in for as long as they like, and you cannot end that alone today.</p>
 
       <dl data-testid="launch-terms" className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">

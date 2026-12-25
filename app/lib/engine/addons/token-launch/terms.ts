@@ -28,6 +28,17 @@ export const capUsdOf = (maxOi: bigint, price: bigint): bigint => (maxOi * price
 
 export const SPREAD = { min: BigInt(MIN_SPREAD_BPS), max: BigInt(MAX_SPREAD_BPS) } as const;
 export const DEFAULT_LIQUIDITY = 1_000n * U, DEFAULT_BUFFER = 200n * U, MIN_BUFFER = 50n * U;
+/**
+ * Shares of the dollars in the token's own pools. With more liquidity than this behind a market, pushing the price in those pools can earn more from it than it costs: a stranger, who
+ * pays their fee of 1 %, and the coin's own creator, who gets most of it back (economics-1225, half of the size at which the best plan starts to pay).
+ */
+export const PUSH_PAYS_SHARE = 0.0086, CREATOR_PUSH_SHARE = 0.0021;
+/** what the page offers: 1,000 dollars, less where that would be over the stranger's line; whole tens of dollars */
+export function offeredLiquidity(depthUsd: number | null): bigint {
+  if (depthUsd === null || !(depthUsd >= 0)) return DEFAULT_LIQUIDITY;
+  const line = BigInt(Math.floor((Math.min(depthUsd, 1e9) * PUSH_PAYS_SHARE) / 10)) * 10n * U;
+  return line >= DEFAULT_LIQUIDITY ? DEFAULT_LIQUIDITY : line > MIN_LIQUIDITY ? line : MIN_LIQUIDITY;
+}
 
 export interface TokenChoices { spreadBps: bigint; lpAmount: bigint; bufAmount: bigint; /** the highest leverage the creator allows, x100; not set = automatic */ maxLevX100?: bigint }
 const usd = (a: bigint) => (Number(a) / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 });

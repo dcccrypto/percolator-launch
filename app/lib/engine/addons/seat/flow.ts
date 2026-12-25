@@ -21,7 +21,7 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * the seat as the chain has it at or after `slot`; null when the network does not get that far in time. `from`: no older answer than this: the app's RPC proxy gives the same answer for
  * a second when the same thing is asked again, so every request names the slot it wants
  */
-async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, from: bigint, enough: (s: Seat) => boolean, tries: number): Promise<Seat | null> {
+async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, from: bigint, enough: (s: Seat) => boolean, tries: number): Promise<(Seat & { /** the slot it was read at */ at: bigint }) | null> {
   for (let i = 0; i < tries; i++) {
     if (i) await (d.sleep ?? wait)(400);
     try {
@@ -29,7 +29,7 @@ async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, from: bi
       if (BigInt(r.context.slot) >= from) from = BigInt(r.context.slot) + 1n;
       if (!r.value) continue;
       const s = parseSeat(d.pool, d.wallet, address, r.value);
-      if (enough(s) || BigInt(r.context.slot) >= slot) return s;
+      if (enough(s) || BigInt(r.context.slot) >= slot) return { ...s, at: BigInt(r.context.slot) };
     } catch { /* asked again */ }
   }
   return null;
@@ -69,7 +69,7 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   if (used(s)) {
     // the answer was lost, not the order: the chain knows at which price it filled. That something else used the number is said only when the chain shows what
     let f: Awaited<ReturnType<typeof whoUsed>> = null;
-    for (let i = 0; i < 6 && !f; i++) { if (i) await (d.sleep ?? wait)(400); f = await whoUsed(d.ctx.conn, o, d.pool.program, seat.seat.portfolio, s.seq, named).catch(() => null); }
+    for (let i = 0; i < 6 && !f; i++) { if (i) await (d.sleep ?? wait)(400); f = await whoUsed(d.ctx.conn, o, d.pool.program, seat.seat.portfolio, s.seq, s.at, named).catch(() => null); }
     if (f === "other") return out.kind === "refused" && out.why === "number" ? { kind: "refused", why: "number", text: codeText(1045) } : { kind: "unsure", text: UNSURE };
     if (!f) return { kind: "unsure", text: UNSURE };
     const fill = { ...f, slot: 0n }; stage?.({ at: "filled", fill }); stage?.({ at: "confirmed", fill }); return { kind: "filled", fill };

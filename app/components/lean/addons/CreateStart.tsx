@@ -63,7 +63,7 @@ export const CreateStart: FC<CreateStartProps> = ({ onPick, hasMarket, latest, s
         <section className={box} data-testid="start-needs">
           <h2 className={cap}>What you put in</h2>
           <ul className="mt-3 space-y-2 text-[13px] text-[var(--text-secondary)]">
-            <li><span className="text-[var(--text)]">Liquidity</span>: your choice, {dollars(Number(DEFAULT_LIQUIDITY) / U)} to start with. You can take it back while nobody has an open position.</li>
+            <li><span className="text-[var(--text)]">Liquidity</span>: your choice, {dollars(Number(DEFAULT_LIQUIDITY) / U)} to start with, less for a token with small pools. You can take it back while nobody has an open position.</li>
             <li><span className="text-[var(--text)]">Loss buffer</span>: at least {dollars(Number(MIN_BUFFER) / U)}, {dollars(Number(DEFAULT_BUFFER) / U)} to start with{split ? `; it can leave ${slotsToText(split.bufDelay > split.bufCooldown ? split.bufDelay : split.bufCooldown)} after you ask` : ""}.</li>
             <li><span className="text-[var(--text)]">SOL</span>: about {(TOKEN_LAUNCH_SOL / 1e9).toFixed(3)} for accounts and fees, a little more for a token nobody listed before.</li>
             <li>This is devnet: the USDC is test money and the launch page hands it out.</li>
