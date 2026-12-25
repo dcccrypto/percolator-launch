@@ -34,11 +34,20 @@ describe("opening", () => {
 });
 
 describe("closing", () => {
-  it("fills at the price itself: no spread and no crowd fee, however full the side is; only the fee", () => {
-    for (const oi of [1n, 18n]) { const e = expectedFill(ask({ limits: market(oi * U), held: U, buys: false }))!; expect(e).toMatchObject({ px: P, offBps: 0n, spreadBps: 0n, crowdBps: 0n, totalBps: 10n, opens: false }); expect(offText(e, false)).toBe("the price now"); }
+  it("fills at the price itself: no spread and no crowd fee, however full the side is; and no fee", () => {
+    for (const oi of [1n, 18n]) { const e = expectedFill(ask({ limits: market(oi * U), held: U, buys: false }))!; expect(e).toMatchObject({ px: P, offBps: 0n, spreadBps: 0n, crowdBps: 0n, totalBps: 0n, opens: false }); expect(offText(e, false)).toBe("the price now"); }
   });
   it("says how far off it is when the market's price has not caught up", () => {
     const e = expectedFill(ask({ held: U, buys: false, prices: [102n * U, 102n * U, 102n * U] }))!; expect(e.px).toBe(P); expect(offText(e, false)).toBe("1.96% below the price now");
     const b = expectedFill(ask({ held: -U, buys: true, prices: [98n * U, 98n * U, 98n * U] }))!; expect(offText(b, true)).toBe("2.04% above the price now");
+  });
+});
+
+describe("the fee is the opening's alone: the chain charges nothing for a close", () => {
+  it("closing all or part, long or short: no fee", () => {
+    for (const held of [5n * U, -5n * U]) for (const qty of [U, 5n * U]) expect(expectedFill(ask({ held, buys: held < 0n, qty }))).toMatchObject({ opens: false, feeBps: 0n, offBps: 0n, totalBps: 0n, usd: 0n });
+  });
+  it("an order that turns a position round pays on the part that opens", () => {
+    const e = expectedFill(ask({ held: -U, buys: true, qty: 4n * U }))!; expect(e.opens).toBe(true); expect(e.feeBps).toBe(7n); // 10 bps on 3 of 4
   });
 });

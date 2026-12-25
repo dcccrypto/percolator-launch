@@ -75,10 +75,10 @@ describe("what it costs is said before the press", () => {
     fireEvent.click(btn("seat-submit")); expect(Number(sent[0]!.w.worst) / 1e6).toBeGreaterThan(about); cleanup(); __forgetTypedForTest();
     show(desk(), crowd(17n * U), false); expect(text("seat-expected")).toBe("from $99.00"); expect(screen.getByText("You get about")).toBeTruthy(); // the other side is not crowded
   });
-  it("an order that would be refused names no price; one that closes says the fee alone", () => {
+  it("an order that would be refused names no price; one that closes costs no spread and no fee", () => {
     show(desk(), crowd(0n)); type("seat-size-input", "2100"); expect([text("seat-expected"), text("seat-cost")]).toEqual(["–", "–"]); cleanup(); __forgetTypedForTest();
-    const view = seat({ side: "long", size: 10n * U }); show(desk({ view }), crowd(17n * U), false); type("seat-size-input", "100"); expect(screen.getByText("Cost to close")).toBeTruthy(); expect([text("seat-expected"), text("seat-cost")]).toEqual(["$100.00", "0.10% · $0.10"]);
-    expect(text("seat-close-about")).toBe("Closes at about $100.00, the price now. No spread, fee 0.10%."); expect(text("seat-close-worst")).toBe("at least $97.00");
+    const view = seat({ side: "long", size: 10n * U }); show(desk({ view }), crowd(17n * U), false); type("seat-size-input", "100"); expect(screen.getByText("Cost to close")).toBeTruthy(); expect([text("seat-expected"), text("seat-cost")]).toEqual(["$100.00", "0.00% · $0.00"]);
+    expect(text("seat-close-about")).toBe("Closes at about $100.00, the price now. No spread, no fee."); expect(text("seat-close-worst")).toBe("at least $97.00");
   });
 });
 
