@@ -18,6 +18,7 @@ import { MOST_REST_SLOTS, SLIPPAGE_BPS, type Holding, type Shown, type Wish } fr
 import { RestingBook, linesOf, type ChartLine, cancelOne, isLive, liveNumbers, placeResting, preview as previewOf, readLists, type Said, type Signer, type RestDesk } from "@/lib/engine/addons/seat/resting-desk";
 import { planCancelResting } from "@/lib/engine/addons/seat/plans-resting";
 import { formatUnits } from "@/lib/engine/units";
+import { awayText } from "@/lib/engine/addons/seat/words";
 
 export type { Said };
 export type { ChartLine };
@@ -96,7 +97,7 @@ export function useResting(ctx: AddonsContext | null, it: (Pick<MarketItem, "ris
   const orders = useMemo(() => (seat ? book.rows(seat, slot) : []), [version, seat?.restBase, seat?.restUsed, slot]); // eslint-disable-line react-hooks/exhaustive-deps
   const count = orders.filter(isLive).length, lines = useMemo(() => linesOf(orders), [orders]);
 
-  const cannotSet = !d.view ? "Open an account in this market first." : !lane || away ? "The price servers are away. Stops and limits cannot be set now." : !d.mayTrade ? "Allow this browser to trade first: your next trade does that with one wallet approval." : null;
+  const cannotSet = !d.view ? "Open an account in this market first." : d.lane.unknown ? awayText(true, false) : !lane || away ? "The price servers are away. Stops and limits cannot be set now." : !d.mayTrade ? "Allow this browser to trade first: your next trade does that with one wallet approval." : null;
   L.current.cannot = cannotSet;
   const minUsd = d.lane.minUsd;
   const preview: RestingView["preview"] = (w) => {
