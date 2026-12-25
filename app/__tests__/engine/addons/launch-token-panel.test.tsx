@@ -97,6 +97,15 @@ describe("before the press", () => {
 });
 
 describe("the press", () => {
+  it("the highest leverage and the spread the creator picks are what the launch sends; the earnings example follows the spread", async () => {
+    h.flow.mockReturnValue(new Promise(() => {})); await picked({ usdcBalance: 10_000n * U });
+    expect(text("launch-ladder")).toContain("3× from $5,000, 5× from $20,000");
+    fireEvent.change(screen.getByTestId("launch-maxlev"), { target: { value: "300" } }); expect(text("launch-ladder")).toContain("3× from $5,000."); expect(text("launch-ladder")).not.toContain("5×");
+    fireEvent.click(screen.getByTestId("launch-lp-5000")); expect(text("launch-leverage")).toContain("3× at first");
+    fireEvent.change(screen.getByTestId("launch-spread"), { target: { value: "150" } });
+    fireEvent.click(submit()); await tick(20);
+    expect((h.flow.mock.calls[0]![1] as { choices: object }).choices).toEqual({ spreadBps: 150n, lpAmount: 5_000n * U, bufAmount: 200n * U, maxLevX100: 300n });
+  });
   it("sends what the page shows; the boxes keep it when the launch stops, and the next press sends the same", async () => {
     h.flow.mockRejectedValueOnce(new LaunchPaused("Stopped. The price feed is paid for: press Launch to go on.")); await picked(); fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "2500" } }); fireEvent.click(submit()); await tick(20);
     const sent = h.flow.mock.calls[0]![1] as { mint: string; choices: object }; expect(sent).toMatchObject({ mint: good, choices: { spreadBps: 200n, lpAmount: 2_500n * U, bufAmount: 200n * U } }); expect(text("launch-error")).toMatch(/paid for/);

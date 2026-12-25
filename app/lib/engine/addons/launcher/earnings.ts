@@ -95,3 +95,14 @@ export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; paye
     ],
   };
 }
+
+export interface FeeSplit { protocolBps: bigint; bufferBps: bigint; /** how long after asking the loss buffer can leave, slots */ bufDelay: bigint; bufCooldown: bigint }
+/** the split every market launched now gets, from the launcher's config on chain */
+export async function readSplit(ctx: AddonsContext): Promise<FeeSplit | null> {
+  const l = ctx.dep.launcher;
+  if (!l) return null;
+  const a = await ctx.conn.getAccountInfo(l.cfg, "confirmed");
+  if (!a || !a.owner.equals(l.program)) return null;
+  const c = L.parseLauncherCfg(Buffer.from(a.data));
+  return { protocolBps: c.protocolBps, bufferBps: c.bufferBps, bufDelay: c.bufDelay, bufCooldown: c.bufCooldown };
+}

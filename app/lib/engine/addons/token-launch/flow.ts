@@ -77,7 +77,7 @@ interface Made { record: PublicKey; relay: Keypair; signature: string; /** the s
 async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLaunchArgs, feed: PublicKey, maxOi: bigint, openPlan: (market: PublicKey, record: PublicKey) => Promise<EnginePlan>): Promise<Made> {
   const { conn } = d.ctx, creator = d.wallet.publicKey, record = Keypair.generate(), market = Keypair.generate(), relay = Keypair.generate();
   const note: PendingLaunch = { record: record.publicKey.toBase58(), market: market.publicKey.toBase58(), mint: a.mint, symbol: a.symbol, relay: relaySeedOf(relay), at: (d.now ?? Date.now)(), until: null,
-    chose: { spreadBps: `${a.choices.spreadBps}`, lpAmount: `${a.choices.lpAmount}`, bufAmount: `${a.choices.bufAmount}` } };
+    chose: { spreadBps: `${a.choices.spreadBps}`, lpAmount: `${a.choices.lpAmount}`, bufAmount: `${a.choices.bufAmount}`, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: `${a.choices.maxLevX100}` }) } };
   const plan = await readAgain(d, () => planMarket(d.ctx, env, { creator, record, market, relay: relay.publicKey, maxOi }));
   let batch: SignedBatch | undefined;
   const sender: AddonFlowDeps["sender"] = !canSignTogether(d.wallet) ? d.sender : async (x) => {
@@ -172,7 +172,8 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   if (bad.length) throw new Error(bad.join(" "));
 
   const margins = { imBps: TOKEN_TERMS.imBps, mmBps: TOKEN_TERMS.mmBps, tradeFeeBps: TOKEN_TERMS.tradeFeeBps };
-  const openPlan = (market: PublicKey, rec: PublicKey) => planOpen(ctx, { creator, market, record: rec, dials: defaultDials(margins, creator, { spreadBps: a.choices.spreadBps }), lpAmount: a.choices.lpAmount });
+  const chosen = { spreadBps: a.choices.spreadBps, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: a.choices.maxLevX100 }) };
+  const openPlan = (market: PublicKey, rec: PublicKey) => planOpen(ctx, { creator, market, record: rec, dials: defaultDials(margins, creator, chosen), lpAmount: a.choices.lpAmount });
   if (st.stage === "none") {
     for (const p of pendingLaunches(d.store, env.cfgKey, creator)) if ((await settle(d, p)) === "unknown") throw new LaunchPaused(UNKNOWN_FIRST);
     const quote = offer(await d.feed(a.mint, true)), need = TOKEN_LAUNCH_SOL + (quote.status === "unfunded" ? quote.lamports : 0);
@@ -212,7 +213,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     }
   }
   on("open");
-  const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, spreadBps: a.choices.spreadBps }, { priced: true }).catch(async (e) => {
+  const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, ...chosen }, { priced: true }).catch(async (e) => {
     // another tab opened it while this one was at it: the chain opens a market once, so nothing was paid here
     const now = await readEnableChain(ctx, market, creator).catch(() => null);
     if (now?.stage === "ready") return { signatures: [], state: now };

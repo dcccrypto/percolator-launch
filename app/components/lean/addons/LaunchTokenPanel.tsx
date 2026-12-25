@@ -5,32 +5,23 @@
  * creator chooses the spread, the liquidity and the loss buffer. One list shows the steps, what each costs before the press, and where the launch is after it.
  */
 import { FC, useEffect, useState, type ReactNode } from "react";
+import useSWR from "swr";
 import Link from "next/link";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { PublicKey } from "@solana/web3.js";
-import { defaultDials } from "@/lib/engine/addons/views/enable";
-import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
-import { poolRoom } from "@/lib/engine/addons/views/limits";
-import { CAP_SHARE_BPS, choiceProblems, DEFAULT_BUFFER, DEFAULT_LIQUIDITY, SPREAD, TOKEN_TERMS, TOKEN_LAUNCH_SOL, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { choiceProblems, DEFAULT_BUFFER, DEFAULT_LIQUIDITY, SPREAD, TOKEN_LAUNCH_SOL, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { readSplit } from "@/lib/engine/addons/launcher/earnings";
+import { box, cap, LaunchSettings } from "./LaunchSettings";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { flagWords, needsMintCheck, PUSHERS, QUORUM, type TokenResult } from "@/lib/feeds/client";
 import { MintChip, TokenFactsLine, TokenIcon, TokenPicker } from "./TokenPicker";
 
-const box = "rounded-[4px] border border-[var(--border)] bg-[var(--panel-bg)] p-4 sm:p-5";
-const input = "mt-1 min-h-11 w-full rounded-[2px] border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-right text-[14px] tabular-nums text-[var(--text)] focus:border-[var(--accent)]/50 focus:outline-none";
-const cap = "text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--text-secondary)]";
-const dollars = (n: number) => `$${Math.floor(n).toLocaleString("en-US")}`;
 const usdc = (a: bigint) => Number(formatUnits(a, 6, 2)).toLocaleString("en-US");
 const sol = (lamports: number) => `${(lamports / 1e9).toFixed(3)} SOL`;
 const amount = (a: bigint) => formatUnits(a, 6, 6);
-
-const Fact: FC<{ k: string; testid?: string; tip?: string; children: ReactNode }> = ({ k, testid, tip, children }) => (
-  <div data-testid={testid} title={tip} className="min-w-0"><dt className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">{k}</dt><dd className="mt-0.5 truncate text-[14px] tabular-nums text-[var(--text)]">{children}</dd></div>
-);
 
 type StepKey = Exclude<TokenStage, "check" | "ready">;
 const ORDER: StepKey[] = ["feed", "market", "price", "open"];
@@ -67,17 +58,16 @@ export interface LaunchTokenPanelProps {
   onOpened?: () => void;
 }
 
-/** what every new market on a token starts with (the launch sends the same dials) */
-const DIALS = defaultDials(TOKEN_TERMS, PublicKey.default);
-
 export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, faucet, mint, marketsOn, unopened = [], onOpened }) => {
   const wallet = useWalletCompat();
   const [token, setToken] = useState<TokenResult | null>(null);
   const T = useTokenLaunch(ctx, token, onOpened), terms = T.offer?.terms ?? null;
   const [lp, setLp] = useState(amount(DEFAULT_LIQUIDITY)), [buf, setBuf] = useState(amount(DEFAULT_BUFFER)), [spread, setSpread] = useState<number | null>(null), [ticked, setTicked] = useState(false);
-  useEffect(() => { setSpread(null); setTicked(false); }, [token?.mint]);
+  const [maxLev, setMaxLev] = useState<bigint | undefined>(undefined);
+  const split = useSWR(token && ctx.dep.launcher ? ["fee-split", String(ctx.dep.launcher.cfg)] : null, () => readSplit(ctx), { revalidateOnFocus: false }).data ?? null;
+  useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); }, [token?.mint]);
   const spreadBps = spread ?? terms?.spreadBps ?? Number(SPREAD.min);
-  const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n };
+  const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }) };
   const problems = choiceProblems(choices, wallet.publicKey ? usdcBalance : undefined), short = wallet.publicKey && usdcBalance !== undefined && usdcBalance !== null && usdcBalance < choices.lpAmount + choices.bufAmount;
   const flags = terms?.flags ?? token?.check.flags ?? [], mustTick = needsMintCheck(flags);
   const symbol = token?.symbol || "this token", there = token && marketsOn ? marketsOn(token.mint) : [];
@@ -114,7 +104,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     <div data-testid="launch-panel" className="flex flex-col gap-4">
       {!T.busy && half.slice(0, 3).map((u) => (
         <section key={u.record} data-testid={`launch-unfinished-${u.record}`} className="flex flex-wrap items-center justify-between gap-3 border border-[var(--warning)]/40 bg-[var(--warning)]/[0.05] px-4 py-3">
-          <p className="text-[13px] text-[var(--text)]">Your {u.symbol} market is not open yet. <span className="text-[var(--text-secondary)]">{u.unsure ? "It is not known yet whether it reached the network." : `Finishing puts in ${usdc(toFinish(u).lpAmount)} USDC of liquidity${u.buffered ? "" : ` and ${usdc(toFinish(u).bufAmount)} USDC as the loss buffer`}, with a spread of ${Number(toFinish(u).spreadBps) / 100}%.`}</span></p>
+          <p className="text-[13px] text-[var(--text)]">Your {u.symbol} market is not open yet. <span className="text-[var(--text-secondary)]">{u.unsure ? "It is not known yet whether it reached the network." : `Finishing puts in ${usdc(toFinish(u).lpAmount)} USDC of liquidity${u.buffered ? "" : ` and ${usdc(toFinish(u).bufAmount)} USDC as the loss buffer`}, with a spread of ${Number(toFinish(u).spreadBps) / 100}%${toFinish(u).maxLevX100 === undefined ? "" : ` and leverage never above ${Number(toFinish(u).maxLevX100) / 100}×`}.`}</span></p>
           <Button size="sm" variant="primary" data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => void T.launch(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record })}>Finish launch</Button>
         </section>
       ))}
@@ -143,34 +133,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
 
       {token && T.offer?.phase !== "refused" && (
         <div className="grid gap-4 lg:grid-cols-2">
-          <section className={box}>
-            <h2 className={cap}>Market</h2>
-            <dl data-testid="launch-terms" className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
-              <Fact k="Size limit" testid="launch-cap" tip="Most positions on each side: a fifth of the liquidity you put in, and never more than the token's own pools can carry.">{terms ? `${dollars(Math.min((terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000, Number(poolRoom(choices.lpAmount)) / 1e6))} a side` : "…"}</Fact>
-              <Fact k="Leverage" testid="launch-leverage" tip={`It rises to ${Number(DIALS.lev[2]) / 100}× as the market's liquidity grows`}>{Number(DIALS.lLaunch) / 100}× at first</Fact>
-              <Fact k="Trading fee" tip="Fixed at launch">{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Fact>
-            </dl>
-            <div className="mt-4 grid gap-3 text-[12px] text-[var(--text-secondary)] sm:grid-cols-3">
-              <label>Spread (%)
-                <select data-testid="launch-spread" className={input} value={spreadBps} disabled={T.busy} onChange={(e) => setSpread(Number(e.target.value))}>
-                  {[100, 150, 200, 250, 300].map((b) => <option key={b} value={b}>{(b / 100).toFixed(1)}</option>)}
-                </select>
-              </label>
-              <label>Liquidity (USDC)<input data-testid="launch-lp" className={input} inputMode="decimal" autoComplete="off" value={lp} disabled={T.busy} onChange={(e) => setLp(e.target.value)} /></label>
-              <label>Loss buffer (USDC)<input data-testid="launch-buffer" className={input} inputMode="decimal" autoComplete="off" value={buf} disabled={T.busy} onChange={(e) => setBuf(e.target.value)} /></label>
-            </div>
-            <details data-testid="launch-know" className="mt-4 text-[12px] text-[var(--text-secondary)]">
-              <summary className="cursor-pointer select-none text-[var(--text)]">What you put in, and what can happen to it</summary>
-              <ul className="mt-2 list-disc space-y-1.5 pl-4">
-                <li>Liquidity is the other side of every trade. It earns the spread and fees, and loses when traders win. {beforeDepositLine}</li>
-                <li>Small tokens are risky for liquidity. In our tests someone who could move the token&apos;s price emptied a pool in under an hour. Put in only what you can lose.</li>
-                <li>To limit that, each side can hold positions worth a fifth of your liquidity, and less after a loss. When a fifth of it is lost in a short time, winning positions may be closed at the next price.</li>
-                <li>The loss buffer pays when a trader owes more than they have. If it runs out, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
-                <li>The spread protects your liquidity from people who watch the token's pools. That is why it cannot be under {Number(SPREAD.min) / 100}%.</li>
-                <li>The market's price moves at most 10% a minute. When the token moves faster, new positions wait until the price has caught up. After a very large move a big position may have to be closed in parts.</li>
-              </ul>
-            </details>
-          </section>
+          <LaunchSettings terms={terms} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy} />
 
           <section className={`${box} flex flex-col gap-3`}>
             <div className="flex items-baseline justify-between gap-3"><h2 className={cap}>Launch</h2><span data-testid="launch-approvals" className="text-[12px] text-[var(--text-secondary)]">{approvals} wallet approval{approvals === 1 ? "" : "s"}</span></div>
