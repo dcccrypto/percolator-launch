@@ -6,7 +6,7 @@ import { MktOff, PflOff, LegOff, companions } from "@percolator/lean";
 import { rcCfgBytes, portfolioBytes, marketBytes } from "./rc-bytes";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 import { EngineRefusal, sendPlan, noteCore } from "@/lib/engine/send";
-import { closeRcPositionFlow, planRcExit, rcTradeFlow, NoPriceError, CLEAR_WAITS_LINE } from "@/lib/engine/addons/views/rc";
+import { closeRcPositionFlow, planRcExit, rcTradeFlow, NoPriceError, clearWaitsLine } from "@/lib/engine/addons/views/rc";
 import { EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
 
 const k = () => Keypair.generate().publicKey, U = 1_000_000n, RC = companions.riskController;
@@ -95,18 +95,15 @@ describe("closing on a price that is too old", () => {
 
 /** Core charges a dead leg's unpaid loss to the market's buffer, and an empty buffer ends the market: found by the council on percolator-launch#4145 */
 describe("a position that auto-deleveraging left with nothing to trade", () => {
-  const LOSS = 12n * U;
-  it.each([0n, 5_000n])("price age %s: the clear is sent only when the buffer keeps something", async (age) => {
-    for (const [buffer, goes] of [[0n, false], [2n * U, false], [LOSS, false], [LOSS + 1n, false], [LOSS + U, true], [200n * U, true]] as const) {
-      sent = []; w = { mine: 5n * U, covered: 0n, pool: 0n, poolSide: SHORT, age, dead: { loss: LOSS, buffer } };
-      expect(await said(flow())).toBe(goes ? "sent" : CLEAR_WAITS_LINE);
-      expect(sent.map((t) => t.at(-1)!.op)).toEqual(goes ? [13] : []);
+  const dead = (loss: bigint, buffer: bigint, age: bigint, status = 0) => { sent = []; w = { mine: 5n * U, covered: 0n, pool: 0n, poolSide: SHORT, age, dead: { loss, buffer, status } }; };
+  it.each([0n, 5_000n])("price age %s: with a loss that nobody has paid nothing is sent, whatever the buffer holds", async (age) => {
+    for (const loss of [1n, 12n * U]) for (const buffer of [0n, 2n * U, 12n * U, 200n * U]) {
+      dead(loss, buffer, age); expect(await said(flow())).toBe(clearWaitsLine(loss)); expect(sent).toEqual([]);
     }
+    expect(clearWaitsLine(12_345_678n)).toMatch(/Its loss is \$12\.34 more than your collateral/);
   });
-  it("one that owes nothing, or in a market that has ended already, is cleared whatever the buffer holds", async () => {
-    w = { ...w, covered: 0n, dead: { loss: -U, buffer: 0n } }; expect(await said(flow())).toBe("sent");
-    w = { mine: 5n * U, covered: 0n, pool: 0n, poolSide: SHORT, age: 0n, dead: { loss: LOSS, buffer: 0n, status: 1 } }; expect(await said(flow())).toBe("sent");
-    expect(sent.map((t) => t.at(-1)!.op)).toEqual([13, 13]);
+  it("one that owes nothing, or in a market that has ended already, is cleared", async () => {
+    for (const x of [[0n, 0n, 0n], [-U, 0n, 5_000n], [12n * U, 0n, 0n, 1]] as const) { dead(...x); expect(await said(flow())).toBe("sent"); expect(sent.map((t) => t.at(-1)!.op)).toEqual([13]); }
   });
 });
 

@@ -15,6 +15,7 @@ import type { LimitsInput } from "./limits";
 import { quoteFor, opensPosition, HALTED_LINE } from "./quote";
 import { prefetchedConnection } from "./batch";
 import { oldPriceLine, slotsAge } from "./market-stale";
+import { formatUnits } from "../../units";
 import type { RelayCfg } from "./types";
 
 const { feedRelay: F, riskController: RC, riskExit: RX, riskExitFallback: RXF } = companions;
@@ -281,10 +282,11 @@ export class NoPriceError extends Error {
     this.name = "NoPriceError";
   }
 }
-/** Core's ClearDeadLeg charges what the holder cannot pay to the market's safety buffer, and an emptied buffer ends the market for everybody (Kernels.lean settleAndRefreshLeg) */
-export const CLEAR_WAITS_LINE = "This position has nothing left to trade, so there is nothing to close. Taking it off the list now would use up the market's safety buffer and end the market, so nothing was sent. Wait until the buffer is filled again.";
-/** what must be left in the buffer after a clear, in USDC atoms: another loss may be charged to it before this one lands */
-const BUFFER_REST = 1_000_000n;
+/**
+ * A leg that auto-deleveraging left with nothing to trade leaves by Core's ClearDeadLeg (op 13). A loss that its holder cannot pay would go to the market's safety buffer, and an
+ * emptied buffer ends the market for everybody. The launched Core refuses the settling step in front of it then (107, whatever the buffer holds); this app does not send it at all.
+ */
+export const clearWaitsLine = (debt: bigint): string => `This position has nothing left to trade, so there is nothing to close. Its loss is $${formatUnits(debt, 6, 2)} more than your collateral. Nothing was sent: wait until it is liquidated, or deposit a little more than that and press Close again.`;
 /** What Core would charge to the buffer when it settles this leg: the loss since its entry index, less its own gains, the free collateral and this leg's own locked margin, never another market's (Kernels.lean settleFirewallLoss) */
 function unpaidLoss(m: Market, p: Portfolio, market: PublicKey): bigint {
   const l = legOf(p, market), k = l?.sideName === "short" ? m.kShort : m.kLong;
@@ -292,19 +294,17 @@ function unpaidLoss(m: Market, p: Portfolio, market: PublicKey): bigint {
   const loss = (l.rawBasis * (l.entryK - k) + 9_999_999_999n) / 10_000_000_000n, pays = l.posPnl + p.capital + l.lockedMm;
   return loss > pays ? loss - pays : 0n;
 }
-/** is this market still active after the holder's dead leg was cleared? Position and market out of one read */
-async function clearKeepsMarket(ctx: AddonsContext, account: PublicKey, market: PublicKey): Promise<boolean> {
+/** the loss of the holder's leg that nobody has paid; position and market out of one read. 0 in a market that has ended already: nothing can end there */
+async function deadLegDebt(ctx: AddonsContext, account: PublicKey, market: PublicKey): Promise<bigint> {
   const [p, m] = await ctx.conn.getMultipleAccountsInfo([account, market], "confirmed");
   if (!p || !m) throw new Error("Your position could not be read, so nothing was sent. Try again in a moment.");
   const mk = parseMarket(Buffer.from(m.data));
-  if (mk.status !== 0) return true; // it has ended already
-  const debt = unpaidLoss(mk, parsePortfolio(Buffer.from(p.data)), market);
-  return debt === 0n || mk.buffer >= debt + BUFFER_REST;
+  return mk.status === 0 ? unpaidLoss(mk, parsePortfolio(Buffer.from(p.data)), market) : 0n;
 }
 
 /**
  * Close the wallet's position (all, or `qty` contracts) the way the market's state asks for: the SDK's exit planner picks it (reduce-only order, or Core's own clearing).
- * `rest`: contracts these instructions leave open. No plan from here ends a market that is active: not by Core's StartWindDown (op 14), not by a ClearDeadLeg (op 13) that would empty the buffer.
+ * `rest`: contracts these instructions leave open. No plan from here ends a market that is active: not by Core's StartWindDown (op 14), not by a ClearDeadLeg (op 13) that charges a loss to the buffer.
  */
 export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; qty?: bigint }): Promise<EnginePlan & { steps: companions.riskExit.ExitStep[]; rest: bigint }> {
   const { keys } = await poolKeys(ctx, a.cfgAddress);
@@ -318,7 +318,8 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
   });
   if (!r.ixs.length) throw new Error("no position to close on this market");
   if (r.steps.some((x) => x.op === "windDown")) throw await noPrice();
-  if (r.steps.some((x) => x.op === "clear") && !(await clearKeepsMarket(ctx, a.account, keys.market))) throw new Error(CLEAR_WAITS_LINE);
+  const debt = r.steps.some((x) => x.op === "clear") ? await deadLegDebt(ctx, a.account, keys.market) : 0n;
+  if (debt > 0n) throw new Error(clearWaitsLine(debt));
   return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions: r.ixs, steps: r.steps, rest: r.rest };
 }
 
