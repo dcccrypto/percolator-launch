@@ -21,6 +21,8 @@ const BY_CODE: Record<number, string> = {
   // Core's own margin checks: the trader's or, also for a close after a large move, the pool's (docs/risk-known-limits.md, 9)
   107: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through.",
   108: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through.",
+  // Core takes no fill further than its price band from the mark (docs/pool-orders.md): the mark follows a jump in small steps
+  130: "The price has just jumped, and the market's own price is still catching up. That takes a few minutes at most. Nothing happened, try again then.",
   1031: "The market's liquidity cannot take this order right now. A smaller one can go through.",
 };
 export const REFUSED = "The price servers did not take this order. Nothing happened.";

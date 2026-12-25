@@ -6,7 +6,7 @@ import nacl from "tweetnacl";
 import { AWAY_MS, Lane, basePrice, closeFrom, closeGapBps, tooFarApart, type Desk, type Socket } from "@/lib/engine/addons/seat/servers";
 import { ALL, ORDER_SIZE, deriveSeat, orderMessage, parseOrder, parseSeat, type Order, type Pool } from "@/lib/engine/addons/seat/orders";
 import { quickSeat, tellSeat } from "@/lib/engine/addons/seat/live";
-import { closeAll, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage } from "@/lib/engine/addons/seat/flow";
+import { chainMayClose, closeAll, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage } from "@/lib/engine/addons/seat/flow";
 import { placeFor } from "@/lib/engine/addons/seat/plans";
 import { orderServersOf } from "@/lib/engine/order-servers";
 import { orderServersConnectSrc } from "@/lib/order-servers-csp";
@@ -152,6 +152,12 @@ describe("the line to the price servers", () => {
   });
 });
 
+it("a refused close may be asked on the chain, unless the reason is its own, or holds there too", () => {
+  const no = (why: string) => chainMayClose({ kind: "refused", why, text: "" });
+  expect(["none", "price", "old", "busy", "spoil", "pool", "flat", "far", "106", "107", "late"].every(no)).toBe(true);
+  expect(["worst", "1049", "number", "1045", "twice", "asked", "1042", "key", "1044", "130"].some(no)).toBe(false);
+  expect(codeText(130)).toMatch(/still catching up/);
+});
 describe("the price a trader is shown", () => {
   it("one lying server of three moves it no further than an honest one", () => {
     for (const lie of [1n, 10n ** 12n]) { const v = [100n, 102n, lie].sort((a, b) => Number(a - b)); for (const buys of [true, false]) { const p = basePrice(v, 101n, buys); expect(p >= 100n && p <= 102n).toBe(true); } }
