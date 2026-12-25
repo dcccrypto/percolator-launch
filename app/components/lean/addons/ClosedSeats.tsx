@@ -7,43 +7,26 @@
 import { useEffect, useRef, useState, type FC } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
-import { companions } from "@percolator/lean";
 import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { usePress } from "@/hooks/lean/usePress";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import type { EnginePosition } from "@/lib/engine/types";
-import { inDexOf, onPyth, planOf } from "@/lib/engine/addons/seat/plans";
+import { inDexOf } from "@/lib/engine/addons/in-dex";
+import { poolsElsewhere, readElsewhere, readLeft, type Left } from "@/lib/engine/addons/my-money";
+import { planOf } from "@/lib/engine/addons/seat/plans";
 import { stillHolds } from "@/lib/engine/addons/seat/read";
-import { standOf, waysOut, type Step } from "@/lib/engine/addons/seat/way-out";
+import type { Step } from "@/lib/engine/addons/seat/way-out";
 import { ASKED, NOT_FILLED, NO_PRICE_ENDS, OWED, whyNot } from "@/lib/engine/addons/seat/words";
 import Link from "next/link";
 import { Notice, Panel, mono, shortKey, usd } from "@/components/lean/app/ui";
 
-type Left = companions.poolOrders.FoundSeat & { worth: bigint; position?: Pick<EnginePosition, "side" | "notional" | "closeSize"> } & ReturnType<typeof waysOut>;
+export { readLeft };
 /** how often a close that was asked is looked at */
 const LOOK_MS = 3_000;
 /** the state is read again this long after a press: from the ask on `LOOK_MS` takes over */
 const AFTER_PRESS = [1_500, 4_000, 8_000, 14_000, 22_000];
-/** the seats of pools that no market on the page trades with. One whose money cannot be read is left out and counted */
-export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: ReadonlySet<string>): Promise<{ left: Left[]; unread: number }> {
-  let unread = 0;
-  const found = (await companions.poolOrders.findSeats(ctx.conn, ctx.dep.risk!.program, wallet, () => { unread++; })).filter((s) => !shown.has(s.rcfg.toBase58()));
-  const left = await Promise.all(found.map(async (f) => {
-    try {
-      // the scan that found it can be 15 s old (the app's RPC keeps the answer); what it says of a close must be from now
-      const fresh = await companions.poolOrders.readSeat(ctx.conn, f.pool, wallet); if (!fresh) return [];
-      const s = { ...f, ...fresh };
-      const { lean } = inDexOf(ctx, s.pool.dex), [r, pyth, now] = await Promise.all([lean.client.snapshot([s.portfolio]), s.asked && onPyth(ctx, s.pool.market), s.asked ? ctx.conn.getSlot("confirmed") : 0]);
-      const portfolio = r.portfolio(s.portfolio); if (!portfolio.owner.equals(s.address)) return [];
-      const a = lean.accountOf(s.portfolio, portfolio, r.markets, r.slot), position = a.positions[0], slot = BigInt(now) > r.slot ? BigInt(now) : r.slot;
-      return [{ ...s, worth: a.equity, position, ...waysOut(standOf({ seat: s, portfolio, markets: r.markets, market: r.markets.get(s.pool.market.toBase58()), slot, pyth, listed: false, position })) }];
-    } catch { unread++; return []; }
-  }));
-  return { left: left.flat(), unread };
-}
 /** each way out has its button here, in the order of way-out.ts; the first is the one to press */
 const BUTTON: Record<Step, { id: string; label: string; said: string }> = {
   close: { id: "close", label: "Close position", said: ASKED }, again: { id: "close", label: "Close position", said: ASKED },
@@ -54,27 +37,32 @@ const BUTTON: Record<Step, { id: string; label: string; said: string }> = {
 };
 
 type Of = { ctx: AddonsContext | null; wallet: PublicKey | null; /** null = the markets are not read yet */ items: readonly MarketItem[] | null };
-function useLeft({ ctx, wallet, items }: Of) {
-  const shown = new Set((items ?? []).flatMap((x) => (x.riskCfg ? [x.riskCfg.toBase58()] : [])));
-  return useSWR(ctx?.dep.risk && wallet && items ? ["closed-seats", wallet.toBase58(), [...shown].sort().join()] : null, () => readLeft(ctx!, wallet!, shown), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
-}
+const shownOf = (items: Of["items"]) => new Set((items ?? []).flatMap((x) => (x.riskCfg ? [x.riskCfg.toBase58()] : [])));
+/** one way to ask for a wallet's money: `what` is only read once the page's own markets are there, because what they show is left out */
+const useMoney = <T,>(what: string, { ctx, wallet, items }: Of, read: (ctx: AddonsContext, wallet: PublicKey, shown: Set<string>) => Promise<T>) => {
+  const shown = shownOf(items);
+  return useSWR(ctx?.dep.risk && wallet && items ? [what, wallet.toBase58(), [...shown].sort().join()] : null, () => read(ctx!, wallet!, shown), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
+};
 
-/** NEXT_PUBLIC_LEAN_MOVED=1, set for a while after the markets moved to another dex: who still has money in the earlier ones is told where it is */
+/** NEXT_PUBLIC_LEAN_MOVED=1, set for a while after the markets moved to another dex: who still has money in the earlier ones, in a seat, a pool or a loss buffer, is told where it is */
 export const EarlierMoney: FC<Of> = (p) => {
-  const on = process.env.NEXT_PUBLIC_LEAN_MOVED === "1", left = useLeft(on ? p : { ctx: null, wallet: null, items: null }).data?.left ?? [];
-  if (!left.length) return null;
-  return <Notice tone="warn" testid="earlier-money">The markets have moved. You still have {usd(left.reduce((s, x) => s + (x.worth > 0n ? x.worth : 0n), 0n))} in earlier ones. <Link className="underline" href="/portfolio">Take it out</Link></Notice>;
+  const on = process.env.NEXT_PUBLIC_LEAN_MOVED === "1", r = useMoney("earlier-money", on ? p : { ctx: null, wallet: null, items: null }, readElsewhere);
+  const sum = r.data?.sum ?? 0n, unread = !!r.data?.unread || (!!r.error && !r.data);
+  if (!sum && !unread) return null;
+  const out = <Link className="underline" href="/portfolio">{sum ? "Take it out" : "Look again"}</Link>;
+  return <Notice tone="warn" testid="earlier-money">The markets have moved. {sum ? <>You still have {usd(sum)} in earlier ones{unread ? ", and more that could not be read right now" : ""}. </> : "Whether you still have money in earlier ones could not be read right now. "}{out}</Notice>;
 };
 
 export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
   const w = useWalletCompat(), [busy, setBusy] = useState<string | null>(null), [said, setSaid] = useState<{ bad: boolean; text: string } | null>(null), pressed = useRef(false);
   const bind = usePress(w.publicKey?.toBase58() ?? null);
-  const r = useLeft({ ctx, wallet, items });
+  const r = useMoney("closed-seats", { ctx, wallet, items }, readLeft), pools = useMoney("pools-elsewhere", { ctx, wallet, items }, async (c, w) => { let unread = 0; const rows = await poolsElsewhere(c, w, () => { unread++; }); return { rows, unread }; });
   const rows = r.data?.left ?? [], closing = rows.some((s) => s.wait === "fill" || s.wait === "ask");
   // a close that was asked is looked at until it is filled
   const again = r.mutate;
   useEffect(() => { if (!closing) return; const t = setInterval(() => { invalidateReads(); void again(); }, LOOK_MS); return () => clearInterval(t); }, [closing, again]);
-  if (!ctx || !wallet || (!rows.length && !r.data?.unread && !said)) return null;
+  const mine = (pools.data?.rows ?? []).filter((p) => !p.empty), unread = (r.data ? r.data.unread : r.error ? 1 : 0) + (pools.data ? pools.data.unread : pools.error ? 1 : 0);
+  if (!ctx || !wallet || (!rows.length && !mine.length && !unread && !said)) return null;
   const act = async (s: Left, step: Step) => {
     if (pressed.current) return; pressed.current = true; setBusy(s.address.toBase58()); setSaid(null);
     try {
@@ -104,7 +92,14 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
   return (
     <Panel title="Money in markets that are not listed any more" testid="closed-seats" pad={false}>
       {rows.map(row)}
-      {!!r.data?.unread && <p data-testid="closed-seats-unread" className="border-t border-[var(--border)] px-4 py-3 text-[12px] text-[var(--warning)]">{r.data.unread === 1 ? "One account" : `${r.data.unread} accounts`} of yours could not be read right now. It retries on its own.</p>}
+      {mine.map((p) => (
+        <div key={p.cfg.toBase58()} data-testid="closed-pool" data-market={p.market.toBase58()} className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3 text-[13px]">
+          <span className="text-[var(--text-secondary)]">Market <span style={mono}>{shortKey(p.market)}</span><span className="ml-2">your liquidity</span></span>
+          <span data-testid="closed-pool-worth" className="tabular-nums" style={mono}>{usd(p.capital)}</span>
+          <Link className="underline" href="/my-markets">Withdraw it on My markets</Link>
+        </div>
+      ))}
+      {unread > 0 && <p data-testid="closed-seats-unread" className="border-t border-[var(--border)] px-4 py-3 text-[12px] text-[var(--warning)]">{unread === 1 ? "One account" : `${unread} accounts`} of yours could not be read right now. It retries on its own.</p>}
       {said && <p data-testid="closed-seats-said" role="status" className={`px-4 py-3 text-[12px] ${said.bad ? "text-[var(--short)]" : "text-[var(--long)]"}`}>{said.text}</p>}
     </Panel>
   );

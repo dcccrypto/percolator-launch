@@ -4,26 +4,31 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { SWRConfig } from "swr";
 import { Keypair } from "@solana/web3.js";
 
-const h = vi.hoisted(() => ({ refuse: null as string | null, seats: [] as unknown[], scan: null as unknown[] | null, accounts: new Map<string, unknown>(), sent: [] as unknown[], dexes: [] as unknown[], slot: 7, priced: 0n, stays: false }));
+const h = vi.hoisted(() => ({ refuse: null as string | null, seats: [] as unknown[], scan: null as unknown[] | null, accounts: new Map<string, unknown>(), sent: [] as unknown[], dexes: [] as unknown[], slot: 7, priced: 0n, stays: false, lists: false }));
 vi.mock("@percolator/lean", async (orig) => { const o = await orig<{ companions: { poolOrders: object } }>(); return { ...o, companions: { ...o.companions, poolOrders: { ...o.companions.poolOrders, findSeats: async () => h.scan ?? h.seats, readSeat: async (_c: unknown, p: unknown) => h.seats.find((x) => (x as { pool: unknown }).pool === p) ?? null } } }; });
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 vi.mock("@/lib/engine/addons/seat/plans", () => {
   const p = (label: string) => async (a: { pool: unknown }) => { h.sent.push(label === "take" || label === "part" ? a.pool : label); return { label, instructions: [], signers: [] }; };
+  return { onPyth: async () => false, planOf: Object.fromEntries(["close", "again", "all", "finish", "cancel", "clear", "end", "take", "part"].map((x) => [x, p(x)])) };
+});
+vi.mock("@/lib/engine/addons/in-dex", () => {
   // the account as the chain has it, read in the dex it is in; `open`: with a position
   const lean = { client: { snapshot: async ([k]: { toBase58(): string }[]) => { const a = h.accounts.get(k!.toBase58()); if (a instanceof Error) throw a; const x = a as { owner: unknown; status?: number; market: string }; return { slot: 7n, markets: new Map(x.status === undefined ? [] : [[x.market, { status: x.status, lastOracleSlot: h.priced, maxStaleness: 4_500n }]]), portfolio: () => ({ owner: x.owner, legs: [] }) }; } }, accountOf: (k: { toBase58(): string }) => h.accounts.get(k.toBase58()) };
-  return { onPyth: async () => false, planOf: Object.fromEntries(["close", "again", "all", "finish", "cancel", "clear", "end", "take", "part"].map((x) => [x, p(x)])), inDexOf: (c: object, dex: unknown) => { h.dexes.push(dex); return { ...c, lean }; } };
+  return { inDexOf: (c: object, dex: unknown) => { h.dexes.push(dex); return { ...c, lean }; } };
 });
 vi.mock("@/lib/engine/addons/seat/read", async (orig) => ({ ...(await orig<object>()), stillHolds: async () => h.stays }));
 vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<unknown>) => { const done = {  plan: await plan(), signature: "S" }; if (h.refuse) throw new Error(h.refuse); return done; } }));
 import { ClosedSeats, EarlierMoney } from "@/components/lean/addons/ClosedSeats";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), U = 1_000_000n;
-const ctx = { conn: { getSlot: async () => h.slot }, dep: { risk: { program: key() } }, lean: { getAccount: async () => { throw new Error("read as an account of this page's own dex"); } } } as never;
+/** nothing but seats: pools and buffers have their own rows */
+const conn = { getSlot: async () => h.slot, getProgramAccounts: async () => { if (h.lists) throw new Error("busy"); return []; }, getMultipleAccountsInfo: async (k: unknown[]) => k.map(() => null) };
+const ctx = { conn, dep: { risk: { program: key() } }, lean: { deployment: { dex: key(), quoteMint: key(), programs: { percolator: key(), insuranceModule: key() } }, getAccount: async () => { throw new Error("read as an account of this page's own dex"); } } } as never;
 type Row = { asked: boolean; forced: boolean; askSlot: bigint; askQty: bigint; portfolio: { toBase58(): string }; pool: { market: { toBase58(): string }; dex: unknown } };
 const add = (worth: bigint | Error, positions = 0, status = 0) => { const s = { address: key(), rcfg: key(), portfolio: key(), pool: { market: key(), dex: key() }, asked: false, forced: false, askSlot: 0n, askQty: 0n }; h.seats.push(s); h.accounts.set(s.portfolio.toBase58(), worth instanceof Error ? worth : { owner: s.address, equity: worth * U, market: s.pool.market.toBase58(), ...(positions ? { status } : {}), positions: Array(positions).fill({ side: "long", notional: 40n * U, closeSize: 1n }) }); return s; };
 const patch = (s: Row, o: object) => h.accounts.set(s.portfolio.toBase58(), { ...(h.accounts.get(s.portfolio.toBase58()) as object), ...o });
 const show = (items: unknown[] | null) => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><ClosedSeats ctx={ctx} wallet={wallet} items={items as never} /></SWRConfig>);
-beforeEach(() => { h.seats = []; h.scan = null; h.accounts.clear(); h.sent = []; h.dexes = []; h.refuse = null; h.slot = 7; h.priced = 0n; h.stays = false; }); afterEach(cleanup);
+beforeEach(() => { h.seats = []; h.scan = null; h.accounts.clear(); h.sent = []; h.dexes = []; h.refuse = null; h.slot = 7; h.priced = 0n; h.stays = false; h.lists = false; }); afterEach(cleanup);
 
 it("shows only what no market on the page holds, and takes it out", async () => {
   const listed = add(5n), gone = add(42n); show([{ riskCfg: listed.rcfg }, { riskCfg: null }]);
@@ -77,6 +82,15 @@ it("the markets page names it only after a move, and only to who has some", asyn
   try { note(); await waitFor(() => expect(screen.getByTestId("earlier-money").textContent).toContain("$12.00")); cleanup(); h.seats = []; note(); await new Promise((r) => setTimeout(r, 30)); expect(screen.queryByTestId("earlier-money")).toBeNull(); } finally { vi.unstubAllEnvs(); }
 });
 
+it("money that could not be looked for is said, never shown as none", async () => {
+  h.lists = true; const wrap = (x: React.ReactNode) => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{x}</SWRConfig>);
+  show([]); expect((await screen.findByTestId("closed-seats-unread")).textContent).toBe("One account of yours could not be read right now. It retries on its own."); cleanup();
+  vi.stubEnv("NEXT_PUBLIC_LEAN_MOVED", "1");
+  try {
+    wrap(<EarlierMoney ctx={ctx} wallet={wallet} items={[]} />); expect((await screen.findByTestId("earlier-money")).textContent).toContain("Whether you still have money in earlier ones could not be read right now."); cleanup();
+    add(12n); wrap(<EarlierMoney ctx={ctx} wallet={wallet} items={[]} />); expect((await screen.findByTestId("earlier-money")).textContent).toContain("You still have $12.00 in earlier ones, and more that could not be read right now.");
+  } finally { vi.unstubAllEnvs(); }
+});
 it("the list of seats may be an old copy: what a press did is shown from the seat itself, and a seat that is gone is not shown", async () => {
   const s = add(7n, 1), gone = add(3n); h.scan = [{ ...s }, { ...gone }]; h.seats = [s];
   s.asked = true; s.askSlot = 7n; h.priced = 7n; show([]);

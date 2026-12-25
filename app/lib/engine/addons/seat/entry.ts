@@ -77,19 +77,21 @@ export interface Closed { sig: string; broke: boolean; /** against a seat of the
 
 /** transactions looked through for a position that this browser did not open */
 export const LOOK_BACK = 40;
-/** instructions besides a fill that take one number of the seat: a key, a close that was asked, by the owner or for the pool. Op 22 names many seats and says in its log which ones it closed */
-const TAKES_ONE = [12, 15, 21];
+/** instructions besides a fill that take one number of the seat (a key, a close that was asked, by the owner or for the pool), and where the program looks for the seat in each of them. Anybody can name a seat further back in a transaction on their own: that takes no number of it */
+const SEAT_AT: Record<number, number> = { 12: 0, 15: 0, 21: 3 };
+/** op 21 writes this line in its own part of the log when it marks a seat that had asked for nothing. One that takes over the owner's wish takes no number */
+const MARKED = /^Program log: 0xab, 0x1, /;
 /** The program's word on a seat that others closed: `[172, how, price, contracts, first 8 bytes of the seat's portfolio]`, one line a seat. how: 1 for its margin, 2 it was broke, 3 (op 23,
  *  `CloseTwo`) against a seat of the other side, all of it or a part. 1 and 2 use one number of the seat, 3 none */
 const closedBy = (l: string, me: bigint) => { const m = /^Program log: 0xac, 0x([123]), (0x[0-9a-f]+), (0x[0-9a-f]+), (0x[0-9a-f]+)$/.exec(l); return m && BigInt(m[4]) === me ? { how: Number(m[1]), px: BigInt(m[2]), qty: BigInt(m[3]) } : null; };
 const mark8 = (portfolio: PublicKey): bigint => readU64LE(portfolio.toBytes(), 0);
-/** the log lines that `program` wrote itself: anybody can send a transaction that names the seat and prints what looks like a fill */
-export function linesOf(program: PublicKey, logs: readonly string[]): string[] {
-  const id = program.toBase58(), stack: string[] = [], out: string[] = [];
+/** the log lines that `program` wrote itself: anybody can send a transaction that names the seat and prints what looks like a fill. `nth`: only those of its nth instruction in the transaction, from 0 */
+export function linesOf(program: PublicKey, logs: readonly string[], nth?: number): string[] {
+  const id = program.toBase58(), stack: string[] = [], out: string[] = []; let run = -1;
   for (const l of logs) {
     if (l === "Log truncated") break; // shorter lines can still follow a cut, and whose they are is not known any more
     const m = /^Program (\w+) (?:(invoke) \[\d+\]|(success)|(failed): .*)$/.exec(l);
-    if (m?.[2]) stack.push(m[1]); else if (m && m[1] === stack.at(-1)) stack.pop(); else if (stack.at(-1) === id) out.push(l);
+    if (m?.[2]) { if (!stack.length && m[1] === id) run++; stack.push(m[1]); } else if (m && m[1] === stack.at(-1)) stack.pop(); else if (stack.at(-1) === id && (nth === undefined || nth === run)) out.push(l);
   }
   return out;
 }
@@ -99,7 +101,12 @@ export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: stri
   if (!t) throw new Error("not there yet");
   const lines = t.meta?.err ? [] : linesOf(program, t.meta?.logMessages ?? []), e = fillEvent(lines), keys = t.transaction.message.staticAccountKeys;
   const by = !e && portfolio ? lines.map((l) => closedBy(l, mark8(portfolio))).filter((x) => x !== null) : [], two = by.find((x) => x.how === 3);
-  if (!e) return { ...(two ? { two: { px: two.px, qty: two.qty } } : {}), others: t.meta?.err ? 0 : by.filter((x) => x.how !== 3).length + t.transaction.message.compiledInstructions.filter((i) => keys[i.programIdIndex]?.equals(program) && TAKES_ONE.includes(i.data[0]) && i.accountKeyIndexes.some((k) => keys[k]?.equals(seat))).length };
+  if (!e) {
+    // the program's own instructions, and of them those that name this seat where the program looks for it
+    const ours = t.transaction.message.compiledInstructions.filter((i) => keys[i.programIdIndex]?.equals(program));
+    const took = ours.filter((i, n) => { const at = SEAT_AT[i.data[0]!]; return at !== undefined && !!keys[i.accountKeyIndexes[at]!]?.equals(seat) && (i.data[0] !== 21 || linesOf(program, t.meta?.logMessages ?? [], n).some((l) => MARKED.test(l))); });
+    return { ...(two ? { two: { px: two.px, qty: two.qty } } : {}), others: t.meta?.err ? 0 : by.filter((x) => x.how !== 3).length + took.length };
+  }
   const i = t.transaction.message.compiledInstructions[0]; // the program takes the signed order from the first instruction, so no other one counts
   if (i && keys[i.programIdIndex]?.equals(Ed25519Program.programId)) {
     try { const d = Buffer.from(i.data), order = d.subarray(d.length - ORDER_SIZE), o = parseOrder(order); if (o.seat.equals(seat) && o.seq === e.seq) return { ...e, buys: o.buys, order: order.toString("hex") }; } catch { /* another signature */ }

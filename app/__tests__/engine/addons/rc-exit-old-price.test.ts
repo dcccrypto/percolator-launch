@@ -113,7 +113,7 @@ describe("the send step", () => {
   it("signs no transaction with Core's op 14 in it, whatever follows the first byte", async () => {
     expect(await send(ix(k(), 14))).toMatch(/end the market for everyone/); // before Core's address is known every op 14 counts
     noteCore(core);
-    for (const l of [[ix(core, 14)], [ix(core, 14, 0)], [ix(core, 10), ix(core, 14, 9, 9), ix(core, 13)]]) expect(await send(...l)).toBe("This would end the market for everyone. The app does not do that. Nothing was sent.");
+    for (const l of [[ix(core, 14)], [ix(core, 14, 0)], [ix(core, 10), ix(core, 14, 9, 9), ix(core, 13)]]) expect(await send(...l)).toBe("This would end the market for everyone. The app does not do that here. Nothing was sent.");
     for (const l of [[ix(k(), 14, 1)], [ix(core, 13)], [ix(core, 1, 14)]]) expect(await send(...l)).not.toMatch(/end the market/);
   });
 });

@@ -44,3 +44,8 @@ export async function scanAccounts(conn: Conn, program: PublicKey, filters: GetP
   for (const r of rows) known.set(r.pubkey.toBase58(), r);
   return rows;
 }
+
+/** the same connection for code that is not ours (the SDK's finders): its lists go through `scanAccounts` too, so one that comes back short loses nothing that was seen before */
+export const scanning = <T extends Conn>(conn: T): T => Object.create(conn, {
+  getProgramAccounts: { value: (program: PublicKey, o?: { filters?: GetProgramAccountsFilter[] }) => scanAccounts(conn, program, o?.filters ?? []) },
+}) as T;

@@ -12,7 +12,7 @@ import { rememberAccount } from "@/lib/engine/scan";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { browserLaunchStore } from "@/lib/engine/addons/launcher";
 import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
-import { choicesOf, launchTokenFlow, LaunchPaused, TOKEN_TERMS, TokenRefused, unfinishedHere, type PendingStore, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { choicesOf, forgetLaunch, launchTokenFlow, LaunchPaused, TOKEN_TERMS, TokenRefused, unfinishedHere, type PendingStore, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { BusyError, requestFeed, type FeedOffer, type FeedRead, type TokenResult } from "@/lib/feeds/client";
 
 /** a question the server could not answer is asked again by itself after these waits */
@@ -26,6 +26,7 @@ export interface TokenLaunch {
   /** the market that the last press opened */ opened: string | null; reset: () => void;
   unfinished: Unfinished[];
   launch: (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string }) => Promise<void>;
+  /** a launch whose fate is not known is not waited for any longer */ forget: (record: string) => void;
 }
 
 let shared: PendingStore | null = null;
@@ -64,6 +65,10 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
     if (list && here.current === me) setUnfinished({ who: me, list: list.map((x) => ({ record: x.launch.record, market: x.launch.market, mint: x.launch.mint, symbol: x.launch.symbol, unsure: x.unsure, chose: choicesOf(x.launch), buffered: !!x.state.buffered })) });
   }, [ctx, me, store]);
   useEffect(() => { void look(); }, [look]);
+  // a launch whose fate is not known is asked about until the chain has settled it: some minutes at most
+  const unsure = unfinished?.who === me && unfinished.list.some((x) => x.unsure);
+  useEffect(() => { if (!unsure) return; const t = setInterval(() => { if (!document.hidden && !inflight.current) void look(); }, 10_000); return () => clearInterval(t); }, [unsure, look]);
+  const forget = useCallback((record: string) => { if (!ctx || !me || inflight.current) return; forgetLaunch({ ctx, store, creator: new PublicKey(me) }, record); void look(); }, [ctx, me, store, look]);
 
   const { mutate } = useSWRConfig();
   const launch = useCallback(async (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string }) => {
@@ -91,6 +96,6 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
   const mine = run?.who === me ? run : null;
   return {
     offer, askAgain, busy: !!mine?.busy, stage: mine?.stage ?? null, feed: mine?.feed ?? null, status: mine?.status ?? null, error: mine?.error ?? null, paused: !!mine?.paused, opened: mine?.opened ?? null,
-    reset: useCallback(() => { if (!inflight.current) setRun(null); }, []), unfinished: unfinished?.who === me ? unfinished.list : [], launch,
+    reset: useCallback(() => { if (!inflight.current) setRun(null); }, []), unfinished: unfinished?.who === me ? unfinished.list : [], launch, forget,
   };
 }

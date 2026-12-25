@@ -7,11 +7,13 @@
  *   LEAN_SDK=<percolator-sdk/lean> LEAN_ELF_DIR=<dir> LEAN_ADDON_ELF_DIR=<dir> LEAN_ORDERS_ELF_DIR=<dir> [WALKS=60] [SEED=1] npx vitest run __tests__/engine/addons/way-out-walk.it.test.ts
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Keypair, type PublicKey, type Connection } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import nacl from "tweetnacl";
-import { MktOff, clearDeadLeg, companions, deploymentFromManifest, liquidatePortfolio, resolveMarket, startWindDown, type Market, type Portfolio } from "@percolator/lean";
-import { LeanAdapter, memoryHints } from "@/lib/engine/lean";
-import type { AddonsContext } from "@/lib/engine/addons/context";
+import { MktOff, clearDeadLeg, closeMarket, companions, liquidatePortfolio, resolveMarket, startWindDown, type Market, type Portfolio } from "@percolator/lean";
+/** the network, and nothing else, is replaced: what the page plans goes through its own runPlan and sendPlan */
+const net = vi.hoisted(() => ({ send: null as null | ((ixs: unknown[], signers: unknown[]) => { ok: boolean; code?: unknown }) }));
+vi.mock("@/lib/tx", async (o) => ({ ...(await o<object>()), sendTx: async (a: { instructions: unknown[]; signers?: unknown[] }) => { const r = net.send!(a.instructions, a.signers ?? []); if (!r.ok) throw new Error(`custom program error: 0x${Number(r.code).toString(16)}`); return "sig"; } }));
+import { runPlan } from "@/lib/engine/addons/context";
 import { readLeft } from "@/components/lean/addons/ClosedSeats";
 import { planOf } from "@/lib/engine/addons/seat/plans";
 import { readSeatView, stillHolds } from "@/lib/engine/addons/seat/read";
@@ -19,6 +21,7 @@ import { nothingLeft, waysHere, type Step } from "@/lib/engine/addons/seat/way-o
 import { whyNot } from "@/lib/engine/addons/seat/words";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { invalidateReads } from "@/lib/engine/poll";
+import { deliver, realWorld, walletOf } from "./real-world";
 
 const SDK = process.env.LEAN_SDK, WALKS = Number(process.env.WALKS ?? 60), SEED = Number(process.env.SEED ?? 1), U = 1_000_000n, PRICE = 100n * U + 37n;
 const po = companions.poolOrders;
@@ -30,18 +33,7 @@ const rng = (seed: number) => {
   return { int: (n: number) => Math.floor(f() * n), chance: (p: number) => f() < p, pick: <T,>(l: readonly T[]): T => l[Math.floor(f() * l.length)]! };
 };
 
-async function world(kind: "user" | "verified") {
-  const at = (f: string) => import(/* @vite-ignore */ `${SDK}/test/e2e/${f}.ts`) as Promise<Any>;
-  const [{ LaunchWorld, ORDERS_DIR }, { OrderDesk }, { stackManifest }] = await Promise.all([at("launch-world"), at("order-desk"), at("manifest")]);
-  const w: Any = new LaunchWorld(undefined, ORDERS_DIR), x: Any = kind === "verified" ? w.verified() : w.userMarket(), wallet = Keypair.generate();
-  w.fund(wallet.publicKey); vi.spyOn(Date, "now").mockImplementation(() => Number(w.time) * 1000);
-  for (let i = 0; i < 5; i++) w.tick(x, PRICE);
-  const desk: Any = new OrderDesk(w, x); desk.price = PRICE;
-  const conn = desk.node(Object.assign(w.connection(), { getSignatureStatus: async () => ({ value: { slot: Number(w.slot) } }) })) as Connection;
-  const manifest = stackManifest(w, { COIN: x }), lean = new LeanAdapter(conn, deploymentFromManifest(manifest), memoryHints());
-  const ctx = { conn, lean, dep: { risk: { program: w.addons.riskController }, feedRelay: w.addons.feedRelay, orderServers: desk.urls } } as unknown as AddonsContext;
-  return { w, x, wallet, desk, conn, ctx, kind };
-}
+async function world(kind: "user" | "verified") { const s = await realWorld(kind, PRICE); vi.spyOn(Date, "now").mockImplementation(() => Number(s.w.time) * 1000); return s; }
 type W = Awaited<ReturnType<typeof world>>;
 const legOf = (p: Portfolio, market: PublicKey) => p.legs.find((l) => l.market.toBase58() === market.toBase58());
 
@@ -73,6 +65,13 @@ async function walk(seed: number) {
     cut: () => { if (!size() || status() !== 0) return "-"; const d = w.data(x.market); for (const at of [MktOff.oiLong, MktOff.oiShort]) d.writeBigUInt64LE(0n, at); w.setData(x.market, core, d); tick(); return true; },
     dead: () => { feed = false; w.warp(BigInt(R.pick([50, 5_000, 220_000]))); },
     wind: () => { if (status() !== 0) return "-"; feed = false; w.warp(market().maxStaleness + 10n); return w.send([startWindDown(core, { market: x.market })]).ok; },
+    // everybody is out and the market's account is closed: only the seat is left
+    gone: () => {
+      if (status() !== 2) return "-"; sweep(); if (w.send([closeMarket(core, { market: x.market, rentTo: x.creator.publicKey })]).ok) return true;
+      // money of the pool still lies in it, so Core keeps the account. Without a position left in it, what a person holds does not depend on it: taken away by the test itself
+      if ([pool.lpPortfolio as PublicKey, account.publicKey].some((k) => legOf(w.portfolio(k), x.market))) return false;
+      (w as Any).svm.setAccount({ address: x.market.toBase58(), programAddress: PublicKey.default.toBase58(), data: Buffer.alloc(0), executable: false, lamports: 0n, space: 0n }); return true;
+    },
     resolve: () => { if (status() === 0) return "-"; sweep(); return w.send([resolveMarket(core, { market: x.market })]).ok; },
   };
   /** somebody else, who looks after the market: the keeper of a live one, or whoever wants his own money out of one that has ended */
@@ -86,32 +85,36 @@ async function walk(seed: number) {
     if (status() === 0 && v.asked && feed) w.send([po.fresh(pool, account.publicKey), po.fresh(pool, pool.lpPortfolio), po.settleClose(pool, { seat: v.address, portfolio: account.publicKey, relayCfg: x.relayCfg, price: x.source })]);
     if (status() === 1) { sweep(); w.send([resolveMarket(core, { market: x.market })]); }
   };
-  const names = Object.keys(life), plans = [["open", "up"], ["open", "down"], ["open", "rest"], ["open", "ask"], ["open", "force"], ["open", "cut"], ["open", "up", "wind"], ["open", "down", "dead"], ["open", "up", "all"], ["rest"]];
+  const names = Object.keys(life), plans = [["open", "up"], ["open", "down"], ["open", "rest"], ["open", "ask"], ["open", "force"], ["open", "cut"], ["open", "up", "wind"], ["open", "down", "dead"], ["open", "up", "all"], ["rest"], ["open", "up", "all", "wind", "resolve", "gone"], ["rest", "wind", "resolve", "gone"], ["open", "down", "all", "wind", "resolve", "gone"], ["open", "ask", "dead"], ["open", "dead"], ["open", "up", "ask", "dead"], ["open", "force", "dead"], ["open", "part", "dead"]];
   for (const n of [...R.pick(plans), ...Array.from({ length: R.int(6) }, () => R.pick(names))]) log.push(`${n}: ${(await life[n]!()) ?? "ok"}`);
   // ---- out, by what the page offers and by nothing else
-  const end = w.slot + 260_000n, used = new Set<string>(), refused: string[] = []; let gone = false, worth = 0n;
+  // some people know only the market's page, where it is a listed one, some only the list of the portfolio, some use both
+  const via = R.pick(["page", "list", "both"]), end = w.slot + 500_000n;
+  log.push(`by ${via}`); const used = new Set<string>(), refused: string[] = []; let gone = false, worth = 0n;
   const met = new Set<string>(log.flatMap((l) => { const [n, v] = l.split(": "); return (v === "true" && n !== "open") || n === "dead" ? [n!] : []; }));
   const before = { status: status(), open: size() > 0n, asked: (await seat()).asked };
   for (let i = 0; !gone && i < 400 && w.slot < end; i++) {
-    invalidateReads(); let steps: Step[], wait: string | null;
-    const here = before.status !== null && R.chance(0.5) && w.exists(x.market);
-    if (here) { const v = (await readSeatView(ctx, pool, me))!; worth = v.account.equity; if (nothingLeft(v.account.positions[0])) met.add("nothing left of it"); ({ steps, wait } = waysHere(v, { address: x.market, coreState: market(), official: kind === "verified" }, null)); }
+    invalidateReads(); let steps: Step[], wait: string | null, endIn: bigint | undefined;
+    const here = w.exists(x.market) && (via === "both" ? R.chance(0.5) : via === "page");
+    if (here) { const v = (await readSeatView(ctx, pool, me))!; worth = v.account.equity; if (nothingLeft(v.account.positions[0])) met.add("nothing left of it"); ({ steps, wait, endIn } = waysHere(v, { address: x.market, coreState: market(), official: kind === "verified" }, null)); }
     else { const { left, unread } = await readLeft(ctx, me, new Set()); if (unread) throw new Error(`${log.join(" | ")}: could not be read`); worth = left[0]!.worth; ({ steps, wait } = left[0]!); }
     if (wait === "gain") met.add("a gain not paid yet"); if (wait === "ask") met.add("a close asked, nothing to close");
     // mostly the first button, sometimes another one
     const step = !steps.length ? null : steps.includes("end") && R.chance(0.5) ? "end" : R.chance(0.8) ? steps[0]! : R.pick(steps);
     if (step) {
-      used.add(step); let plan, why: string | null = null;
-      try { plan = await planOf[step]({ ctx, pool, wallet: me }); } catch (e) { why = whyNot(e); }
-      if (plan) {
-        const r = w.send(plan.instructions, plan.instructions.some((q) => q.keys.some((k) => k.isSigner && k.pubkey.toBase58() === me.toBase58())) ? [wallet, ...plan.signers] : plan.signers);
-        if (!r.ok) why = `REFUSED ${r.code}`; else if (step === "finish" && (await stillHolds(ctx, pool, me, ""))) why = "not filled";
-      }
+      used.add(step); let why: string | null = null;
+      const programs: string[] = []; net.send = deliver(w, [wallet], (code) => programs.push(`REFUSED ${code}`));
+      try {
+        await runPlan({ ctx, wallet: walletOf(me), sleep: async () => {} }, step, () => planOf[step]({ ctx, pool, wallet: me }));
+        if (step === "finish" && (await stillHolds(ctx, pool, me, ""))) why = "not filled";
+      } catch (e) { why = programs.length ? `${programs.at(-1)}` : whyNot(e); }
       log.push(`${here ? "page" : "list"} ${step}${why ? `: ${why}` : ""}`); if (why) refused.push(`${step}: ${why}`);
       gone = !w.exists(po.deriveSeat(pool.program, pool.cfg, me)[0]);
       if (!why) continue; // the next press at once, as an impatient person would
     } else log.push(`wait ${wait}`);
-    if (!feed || status() !== 0) { w.warp(BigInt(R.pick([5, 40, 200]))); } else for (let i = 1 + R.int(6); i > 0; i--) tick();
+    if (endIn) met.add("listed, no price: told when it can be ended");
+    if (endIn && R.chance(0.3)) w.warp(endIn); // waits as long as the page says
+    else if (!feed || status() !== 0) { w.warp(BigInt(R.pick([5, 40, 200]))); } else for (let i = 1 + R.int(6); i > 0; i--) tick();
     if (R.chance(0.5)) await others();
   }
   return { seed, kind, gone, worth, before, met: [...met], used: [...used], refused, log, left: gone ? 0n : book().capital };

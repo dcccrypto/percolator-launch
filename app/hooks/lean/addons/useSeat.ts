@@ -12,17 +12,17 @@ import type { EnginePlan } from "@/lib/engine/types";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { browserKeys, type KeyStore, type TradeKey } from "@/lib/engine/addons/seat/keys";
-import { deriveSeat, type Pool } from "@/lib/engine/addons/seat/orders";
+import { ALL, deriveSeat, type Pool } from "@/lib/engine/addons/seat/orders";
 import { keyWorks, poolOf, readPool, readSeatView, stillHolds, type PoolRead, type SeatView } from "@/lib/engine/addons/seat/read";
 import { afterFill } from "@/lib/engine/addons/seat/after-fill";
 import { dropAhead, liveSeat, liveSeats, newer, quickSeat, onLive, seatKey, tellAll, tellPool, tellSeat } from "@/lib/engine/addons/seat/live";
 import { limitsOfSeat } from "@/lib/engine/addons/views/rc";
-import { bookOf, closedUnder, heldOf, noteFill, put, wasCut, type Closed } from "@/lib/engine/addons/seat/entry";
+import { bookOf, closedUnder, heldOf, noteFill, wasCut, type Closed } from "@/lib/engine/addons/seat/entry";
 import { planAskClose, planDropClose, planEnter, planLeave, planOf, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
-import { closeFrom, laneFor, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
+import { closeFrom, laneFor, middle, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
 import { chainMayClose, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
-import { STAYS, AGAIN, ASKED, NOT_FILLED, SPOILT, awayText, filledText, whyNot } from "@/lib/engine/addons/seat/words";
+import { STAYS, AGAIN, ASKED, NOT_FILLED, SENT_FILLED, SPOILT, awayText, filledText, whyNot } from "@/lib/engine/addons/seat/words";
 import { tokensPer } from "@/lib/engine/per-token";
 import { usePress } from "@/hooks/lean/usePress";
 import { PressChanged, positionChanged, sameSize, type Press } from "@/lib/engine/press";
@@ -57,7 +57,8 @@ export interface SeatDesk {
   askClose: () => Promise<boolean>;
   settleClose: () => Promise<boolean>;
   dropClose: () => Promise<boolean>;
-  /** a position that no order can end goes away. `mayEnd`: the market without a price ends first (way-out.ts) */ clear: (mayEnd?: boolean) => Promise<boolean>;
+  /** a position that no order can end goes away */ clear: () => Promise<boolean>;
+  /** ends a market without a price for everybody, and leaves it (plans.ts planEnd) */ end: () => Promise<boolean>;
 }
 
 export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & Partial<Pick<MarketItem, "limitsInput" | "coreState">> & { asset?: string | null; unitExp?: number } | null, after: () => Promise<unknown>): SeatDesk {
@@ -153,30 +154,34 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const fill = async (p: Press, v: SeatView, w: Wish, clock: OrderClock, done?: Settle, /** a read that was still on its way when the order went out */ later?: () => SeatView | null, /** this is the second try */ again = false): Promise<SeatStatus> => {
     p.holds(heldOf(v)); // signed for the position that was on the screen, and no other
     clock.mark("read");
-    const t = clock.from(), asset = it?.asset ?? "", per = tokensPer(it); let ms: number | undefined, told: bigint | null = null; const before = bookOf(at58!);
-    const good = (at: "filled" | "confirmed", f: Fill): SeatStatus => ({ tone: "good", stage: at, text: filledText(f, w.buys, asset, per), tx: f.sig, ...(ms !== undefined ? { ms } : {}) });
+    const t = clock.from(), asset = it?.asset ?? "", per = tokensPer(it); let ms: number | undefined, told = false; const before = bookOf(at58!);
+    const good = (f: Fill): SeatStatus => ({ tone: "good", stage: "confirmed", text: filledText(f, w.buys, asset, per), tx: f.sig, ...(ms !== undefined ? { ms } : {}) });
     const end = await seatOrder({ ...base(), lane: lane!, keys: keysOf(), check: p.check }, v, w, (s) => {
       if (s.at === "held") return say({ tone: "busy", stage: "held", text: s.text });
       if (s.at !== "confirmed") clock.mark(s.at, s.at === "filling" ? s.steps : undefined);
       if (s.at === "sent" || s.at === "filling") return say({ tone: "busy", stage: s.at, text: s.at === "sent" ? "Sent to the price servers" : "Filling…" });
       if (s.at === "filled") {
-        ms = Math.round(performance.now() - t); told = s.fill.px;
+        // One server says so, and one may be wrong: the position shows at once, at the price that two of them agree on, but no price of this fill is said or kept until the chain has given it
+        ms = Math.round(performance.now() - t); told = true;
         const r = later?.(); if (r && r.seat.seq === v.seat.seq) v = r; // the state right before the fill
-        noteFill(v, { ...s.fill, buys: w.buys }, before);
-        const next = afterFill(ctx!, v, w.buys, s.fill);
+        const held = heldOf(v), most = w.qty === ALL ? (held < 0n ? -held : held) : w.qty, seen = lane!.state(cfg!).prices, px = seen.length ? middle(seen) : v.core?.market.markPrice;
+        const next = px ? afterFill(ctx!, v, w.buys, { px, qty: s.fill.qty < most ? s.fill.qty : most }) : null;
         if (next && place) tellSeat(place, next);
         done?.("landed"); landed.current = true; setBusy(null); afterPaint(() => clock.end());
-      } else if (s.fill.px !== told) { noteFill(v, { ...s.fill, buys: w.buys }, before); tellAll(); }
-      say(good(s.at, s.fill));
+        return say({ tone: "busy", stage: "filled", text: SENT_FILLED, tx: s.fill.sig, ms });
+      }
+      noteFill(v, { ...s.fill, buys: w.buys }, before);
+      const next = afterFill(ctx!, v, w.buys, s.fill); if (next && place) tellSeat(place, next);
+      tellAll(); say(good(s.fill));
     });
-    if (!again && told === null && p.changed() === null) {
+    if (!again && !told && p.changed() === null) {
       const now = await onceMore(end, v, freshSeat, (was, x) => heldOf(was) === heldOf(x));
       if (now && p.changed() === null) { say({ tone: "busy", stage: "held", text: AGAIN }); return fill(p, now, w, clock, done, undefined, true); }
     }
     if (w.reduceOnly && here()) setStuck(chainMayClose(end));
     if (end.kind === "refused" && end.why === "spoil" && w.reduceOnly) { if (here()) setByWallet(true); return { tone: "bad", text: SPOILT }; }
-    if (end.kind !== "filled" && told !== null && place) { put(at58!, before); dropAhead(place); }
-    return end.kind === "filled" ? good("confirmed", end.fill) : { tone: "bad", text: end.text, ...(end.kind === "unsure" ? { unsure: true as const } : end.why === "number" ? { used: true as const } : {}) };
+    if (end.kind !== "filled" && told && place) dropAhead(place);
+    return end.kind === "filled" ? good(end.fill) : { tone: "bad", text: end.text, ...(end.kind === "unsure" ? { unsure: true as const } : end.why === "number" ? { used: true as const } : {}) };
   };
   const quickFill = async (p: Press, wish: (v: SeatView) => Wish | null, clock: OrderClock, done?: Settle): Promise<SeatStatus> => {
     const seat = quickSeat(place, Date.now()), key = seat && (await keysOf().get(at58!));
@@ -222,7 +227,8 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     askClose: () => act("ask", async (p) => { await send(p, "Waiting for your wallet…", async () => { p.holds(heldOf(await freshSeat())); return planAskClose(base()); }); return { tone: "good", text: ASKED }; }, undefined, true),
     settleClose: () => act("settle", async (p) => { const { signature } = await sendTx(p, "Waiting for your wallet…", () => planSettleClose(base())); return (await stillHolds(ctx!, base().pool, me!, signature).catch(() => false)) ? { tone: "bad", text: NOT_FILLED } : { tone: "good", text: "Closed." }; }),
     dropClose: () => act("drop", async (p) => { await send(p, "One moment, then your wallet asks…", () => planDropClose(base())); return { tone: "good", text: "The close is cancelled. Your position is unchanged." }; }),
-    clear: (mayEnd) => act("clear", async (p) => { await send(p, "Waiting for your wallet…", () => (mayEnd ? planOf.end : planOf.clear)(base())); return { tone: "good", text: "Cleared away. Now withdraw." }; }),
+    clear: () => act("clear", async (p) => { await send(p, "Waiting for your wallet…", () => planOf.clear(base())); return { tone: "good", text: "Cleared away. Now withdraw." }; }),
+    end: () => act("end", async (p) => { await send(p, "Waiting for your wallet…", () => planOf.end(base())); return { tone: "good", text: "The market has ended and your position is out. Now withdraw." }; }),
   };
 }
 const afterPaint = (f: () => void) => { if (typeof requestAnimationFrame === "undefined") f(); else requestAnimationFrame(() => setTimeout(f, 0)); };

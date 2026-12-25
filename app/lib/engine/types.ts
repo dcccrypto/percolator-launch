@@ -14,6 +14,7 @@
  * POS_SCALE (1e6) units of the base asset; prices are quote atoms per whole base unit (e6 for a 6-decimal quote).
  */
 import type { AccountFigure, LegHealth } from "./leg-health-types";
+import type { EndPress } from "./send";
 // type-only (erased at build): the raw state shape the Lean health function reads; no engine package is loaded by it
 import type { HealthInput } from "./leg-health";
 import type { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
@@ -109,6 +110,8 @@ export interface EnginePlan {
   signers: Keypair[];
   /** address of the account the plan creates, if any */
   created?: PublicKey;
+  /** the press that may end this one market for everybody (send.ts refuseEnd) */
+  ends?: EndPress;
 }
 
 export interface EngineInfo {

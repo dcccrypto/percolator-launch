@@ -12,6 +12,7 @@ import { equityForOpening, opensPosition, tradeGate } from "@/lib/engine/addons/
 import { maxOrderQty } from "@/lib/engine/addons/views/limits";
 import { capLine, openBlockLine, priceAgeText } from "@/lib/engine/addons/views/user-price";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
+import { slotsToText } from "@/lib/engine/slot-time";
 import { slotsAge } from "@/lib/engine/addons/views/market-stale";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { sinceRead, type Live } from "@/hooks/lean/addons/useLivePrice";
@@ -25,7 +26,7 @@ import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { PART, expectedFill, offText, partTooSmall, pct, priceNow, pricedInput } from "@/lib/engine/addons/seat/cost";
 import { loses } from "@/lib/engine/addons/seat/plans";
 import { nothingLeft, waysHere } from "@/lib/engine/addons/seat/way-out";
-import { APART, ASKED, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, MARK_OLD_SLOTS, markOld, NO_CAP, NO_PRICE_ENDS, NOTHING_LEFT, OWED, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
+import { APART, ASKED, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, MARK_OLD_SLOTS, markOld, NO_CAP, NO_PRICE_ENDS, NOTHING_LEFT, noPriceYet, OWED, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { leverRange, marketLeverage, opening, qtyForLever, roomLeft, whyNoMore, type Lever, type LeverRange } from "@/lib/engine/addons/seat/leverage";
 import { afterOrder } from "@/lib/engine/after-order";
 import { seatBook } from "@/lib/engine/addons/seat/entry";
@@ -208,7 +209,7 @@ export const SeatStatusLine: FC<{ d: Pick<SeatDesk, "status"> }> = ({ d }) => d.
   <div data-testid="seat-status" data-kind={d.status.tone} data-stage={d.status.stage} role="status" aria-live="polite" className="mt-3 rounded-sm border px-3 py-2 text-[12px]"
     style={{ borderColor: d.status.tone === "bad" ? "color-mix(in srgb, var(--short) 40%, transparent)" : "var(--border)", color: d.status.tone === "bad" ? "var(--short)" : d.status.tone === "good" ? "var(--long)" : "var(--text-secondary)" }}>
     {d.status.text}{d.status.tx ? <> · <a data-testid="seat-status-tx" className="underline" href={explorerTx(d.status.tx)} target="_blank" rel="noreferrer">View</a></> : null}
-    {d.status.stage === "filled" || d.status.stage === "confirmed" ? <span data-testid="seat-status-sure" className="mt-0.5 block text-[11px] text-[var(--text-secondary)]">{d.status.stage === "confirmed" ? "confirmed" : "filled"}{d.status.ms !== undefined ? ` in ${(d.status.ms / 1000).toFixed(1)} s` : ""}</span> : null}
+    {d.status.stage === "filled" || d.status.stage === "confirmed" ? <span data-testid="seat-status-sure" className="mt-0.5 block text-[11px] text-[var(--text-secondary)]">{d.status.stage === "confirmed" ? "confirmed" : "answered"}{d.status.ms !== undefined ? ` in ${(d.status.ms / 1000).toFixed(1)} s` : ""}</span> : null}
   </div>
 ) : null;
 
@@ -236,7 +237,7 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
   const pos = d.view?.account.positions[0], s = d.view?.seat;
   if (!pos || !s) return null;
   // what can be done here is way-out.ts's to say. "clear": no order ends this position, Core's own clearing does
-  const { steps } = waysHere(d.view!, it, d.lane.slot), ended = !nothingLeft(pos);
+  const { steps, endIn } = waysHere(d.view!, it, d.lane.slot), ended = !nothingLeft(pos);
   if (steps.includes("clear")) return (
     <div className="mt-2" data-testid={ended ? "seat-ended" : "seat-nothing-left"}>
       <Notice tone="warn">{ended ? ENDED : NOTHING_LEFT}<Button size="sm" className="mt-2 block" variant="secondary" data-testid="seat-clear" disabled={d.busy !== null} loading={d.busy === "clear"} onClick={() => void d.clear()}>{ended ? "Take it out" : "Clear it away"}</Button></Notice>
@@ -251,6 +252,7 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
   const book = it.margins && d.view ? seatBook(d.view) : null, market = d.view?.core?.market ?? it.coreState;
   const so = book && it.margins ? pnlParts(book, market, it.markPrice, it.margins.tradeFeeBps) : null;
   const comes = so && cost ? so.net + ((held > 0n ? 1n : -1n) * pos.size * (cost.px - (market?.markPrice ?? it.markPrice))) / 1_000_000n : null;
+  const noPrice = endIn !== undefined && <p data-testid="seat-end-in" className="mt-2 text-[12px] text-[var(--warning)]">{noPriceYet(slotsToText(endIn))}</p>;
   let asked: ReactNode = null;
   if (s.asked) {
     if (steps.includes("again")) return (
@@ -259,9 +261,10 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
           {steps.includes("end") ? NO_PRICE_ENDS : "No price was agreed in time, so this close did not fill. Your position is unchanged."}
           <span className="mt-2 flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" data-testid="seat-ask-again" disabled={off} loading={d.busy === "ask"} onClick={() => void d.askClose()}>Ask again</Button>
-            {steps.includes("end") && <Button size="sm" variant="secondary" data-testid="seat-end" disabled={off} loading={d.busy === "clear"} onClick={() => void d.clear(true)}>End the market and leave</Button>}
+            {steps.includes("end") && <Button size="sm" variant="secondary" data-testid="seat-end" disabled={off} loading={d.busy === "end"} onClick={() => void d.end()}>End the market and leave</Button>}
             {steps.includes("cancel") && <Button size="sm" variant="secondary" data-testid="seat-drop" disabled={off} loading={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>}
           </span>
+          {noPrice}
         </Notice>
       </div>
     );
@@ -295,6 +298,7 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
       {!byWallet && cost && <p data-testid="seat-close-about" className="mt-1 text-right text-[11px] tabular-nums text-[var(--text-secondary)]">Closes at about {px(cost.px)}, {offText(cost, buys)}. No spread, no fee.</p>}
       {!byWallet && comes !== null && <p data-testid="seat-close-result" className="mt-0.5 text-right text-[11px] tabular-nums text-[var(--text-secondary)]">All of it: about <span style={{ color: pnlTone(comes) }}>{pnlText(comes)}</span> {so!.funding === null ? "before funding" : "net"}</p>}
       {!byWallet && <p data-testid="seat-close-worst" className={`mt-1 text-right text-[11px] tabular-nums ${far ? "text-[var(--warning)]" : "text-[var(--text-dim)]"}`}>{buys ? "at most" : "at least"} {tokenLimitText(worst, buys, per)}{far ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>}
+      {!s.asked && noPrice}
       {d.stuck && !byWallet && !s.asked && (
         <div data-testid="seat-stuck" className="mt-2 text-[12px] text-[var(--text-secondary)]">
           The price servers did not close it. Your wallet can ask the network instead: it closes all of it at the next agreed price, usually in 10 to 20 seconds.

@@ -35,6 +35,10 @@ export const GAIN_WAITS = "Nothing can be withdrawn right now: the market still 
 export const OWED = "The market still owes you a gain. It is paid as others settle their losses: withdraw again later, it stays yours.";
 /** nobody has priced the market for longer than Core allows */
 export const NO_PRICE_ENDS = "This market has had no price for a long time, so no close can fill. You can end the market: everybody in it then leaves at its last price, and you can withdraw.";
+/** the same, on a market that others trade in, before the day is over */
+export const noPriceYet = (left: string): string => `No close can fill while the market has no price. If none comes, you can end the market in about ${left}: everybody in it then leaves at its last price.`;
+/** "End the market" was pressed and the market can have a price again */
+export const PRICE_IS_BACK = "This market can get a price again, so it was not ended and nothing was sent. Close your position instead: ask for the close again.";
 /** a price that is young enough to fill the asked close is not there */
 export const NO_NEW_PRICE = "No new price has come since you asked, so nothing can fill yet. Nothing was sent. Try again in a few seconds.";
 /** the wallet finished an asked close, and the program ended the ask without a fill */
@@ -94,6 +98,8 @@ export const UNSURE = "The answer got lost. Look at your position before you pre
 /** a withdrawal beside a position that the program refused (1025): its words for an order would say something else */
 export const STAYS = "The price moved, so a little more has to stay behind your position. Nothing was withdrawn. Press again, or take out less.";
 export const AGAIN = "That was too slow and nothing filled. Sending it once more…";
+/** a price server says that the order filled; the price is the chain's to say */
+export const SENT_FILLED = "A price server says it filled. Checking the price on the chain…";
 export const LATE = "Nothing happened: no price server filled the order in time. Try again.";
 
 const n6 = (v: bigint, d: number) => (Number(v) / 1e6).toLocaleString("en-US", { maximumSignificantDigits: d });

@@ -1,17 +1,18 @@
 /** The transactions of a seat that the wallet signs: open and pay in, take out, and the close that works without price servers. Every plan reads the seat afresh, so a repeat never does a step twice. */
 import { rentFor } from "../../rent";
-import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, type TransactionInstruction } from "@solana/web3.js";
-import { PORTFOLIO_SIZE, STATUS, claimResolved, claimable, clearDeadLeg, createProgramAccount, marketsOf, parsePortfolio, resolveMarket, simulateRefresh, withdrawable, type Market, type Portfolio, companions } from "@percolator/lean";
+import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
+import { PORTFOLIO_SIZE, STATUS, claimResolved, claimable, clearDeadLeg, createProgramAccount, marketsOf, parseMarket, parsePortfolio, resolveMarket, simulateRefresh, withdrawable, type Market, type Portfolio, companions } from "@percolator/lean";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import type { AddonsContext } from "../context";
 import type { EnginePlan } from "../../types";
-import { LeanAdapter, memoryHints } from "../../lean";
-import { feedProofOf, oldPrice, planRcExit, readLimitsInput } from "../views/rc";
+import { endPress } from "../../send";
+import { inDexOf } from "../in-dex";
+import { feedProofOf, oldPrice, planCrankRelay, planRcExit, readLimitsInput } from "../views/rc";
 import { freeOf } from "./free";
 import * as O from "./orders";
 import { keyWorks, readSeat, readSeatView } from "./read";
 import { askOver, mayAll, owesGain, type Step } from "./way-out";
-import { FORCED, GAIN_WAITS, NO_NEW_PRICE, codeText } from "./words";
+import { FORCED, GAIN_WAITS, NO_NEW_PRICE, PRICE_IS_BACK, codeText } from "./words";
 
 /** 7 days of 0.4 s */
 export const KEY_SLOTS = 1_512_000n;
@@ -63,11 +64,7 @@ export async function planRemoveKey(a: Base & { key: PublicKey }): Promise<Engin
   return { label: "remove a device", signers: [], instructions: [O.setKey(a.pool, { wallet: a.wallet, place: k.place })] };
 }
 
-/** The same programs seen from the dex a pool is in: a seat from before the markets moved to another dex is read, closed and paid out from its own vault. */
-export function inDexOf(ctx: AddonsContext, dex: PublicKey): AddonsContext {
-  const d = ctx.lean.deployment;
-  return dex.equals(d.dex) ? ctx : { ...ctx, lean: new LeanAdapter(ctx.conn, { ...d, dex, markets: {} }, memoryHints()) };
-}
+export { inDexOf };
 
 /**
  * What anybody may send so that a market pays the gain it still owes a seat without a position. Core pays a market's gains all or not at all, out of losses that are settled, and the
@@ -160,13 +157,32 @@ export async function planSettleClose(a: Base): Promise<EnginePlan> {
   const fresh = [seat.portfolio, pool.lpPortfolio].filter((_, i) => infos[i] && marketsOf(parsePortfolio(Buffer.from(infos[i]!.data))).length > 0).map((k) => O.fresh(pool, k));
   return { label: "finish the close", signers: [], instructions: [...(proof.crank && old ? [proof.crank] : []), ...fresh, O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
 }
-/** A position that no order can end (way-out.ts "clear"): Core's own clearing does. `mayEnd`: the market has no price any more, and it ends for everybody first ("end") */
-export async function planClear(a: Base & { mayEnd?: boolean }): Promise<EnginePlan> {
-  const { seat } = await mustSeat(a), p = await planRcExit(inDexOf(a.ctx, a.pool.dex), { owner: a.wallet, account: seat.portfolio, cfgAddress: a.pool.cfg, ...(a.mayEnd ? { mayEnd: true } : {}) });
+/** A position that no order can end (way-out.ts "clear"): Core's own clearing does. It never ends a market */
+export async function planClear(a: Base): Promise<EnginePlan> {
+  const { seat } = await mustSeat(a), p = await planRcExit(inDexOf(a.ctx, a.pool.dex), { owner: a.wallet, account: seat.portfolio, cfgAddress: a.pool.cfg });
   return { ...p, label: "clear the position away" };
+}
+/** Would the market take a price now? Asked of the chain with the price update that anybody may send, unsigned. A relay that holds an update back answers without an error, so what counts is whether the market's own price is newer after it */
+async function priceComes(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<boolean> {
+  const proof = await feedProofOf(ctx, market); if (!proof) return false;
+  const { instructions } = await planCrankRelay(ctx, { cfg: proof.relayCfg }), before = await ctx.conn.getAccountInfo(market, "confirmed"), tx = new Transaction().add(...instructions);
+  tx.feePayer = wallet; tx.recentBlockhash = PublicKey.default.toBase58();
+  const { value } = await ctx.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed", accounts: { encoding: "base64", addresses: [market.toBase58()] } });
+  const after = value.accounts?.[0]?.data?.[0];
+  return !value.err && !!before && !!after && parseMarket(Buffer.from(after, "base64")).lastOracleSlot > parseMarket(Buffer.from(before.data)).lastOracleSlot;
+}
+/**
+ * "End the market and leave": nobody prices the market any more, so no close can fill. It ends for everybody, and the position goes at its last price. The only plan of this app that ends a
+ * market (send.ts refuseEnd), and only for somebody with a position in it, while Core itself calls the price too old and no new one can be had: all of it asked at the press.
+ */
+export async function planEnd(a: Base): Promise<EnginePlan> {
+  const ctx = inDexOf(a.ctx, a.pool.dex), { seat } = await mustSeat(a), old = await oldPrice(ctx, a.pool.market);
+  if (!old || await priceComes(ctx, a.pool.market, a.wallet)) throw new Error(PRICE_IS_BACK);
+  const p = await planRcExit(ctx, { owner: a.wallet, account: seat.portfolio, cfgAddress: a.pool.cfg, mayEnd: true });
+  return { ...p, label: "end the market and leave", ends: endPress(a.pool.market) };
 }
 /** the transaction of each step that way-out.ts offers */
 export const planOf: Record<Step, (a: Base) => Promise<EnginePlan>> = {
-  close: planAskClose, again: planAskClose, all: planAskClose, finish: planSettleClose, cancel: planDropClose, clear: planClear, end: (a) => planClear({ ...a, mayEnd: true }), take: planLeave, part: planLeave,
+  close: planAskClose, again: planAskClose, all: planAskClose, finish: planSettleClose, cancel: planDropClose, clear: planClear, end: planEnd, take: planLeave, part: planLeave,
 };
 export type FeedProof = companions.riskController.FeedProof;

@@ -136,9 +136,9 @@ export const isMint = isKey;
 const finite = (v: unknown): number | null => { const n = typeof v === "string" ? Number(v) : v; return typeof n === "number" && Number.isFinite(n) ? n : null; };
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
-export const jupSearch = (query: string, f: Fetch = fetch): Promise<JupToken[]> => cached(`jup:${query}`, async () => {
+export const jupSearch = (query: string, f: Fetch = fetch): Promise<JupToken[]> => cached(`jup:q:${query}`, async () => {
   const rows = await jupAsk(query, f);
-  if (rows.length <= 20) for (const t of rows) void cached(`jup:${t.id}`, async () => [t], CACHE_MS, STALE_MS); // the pictures of what was found are asked for next, each by its mint
+  if (rows.length <= 20) for (const t of rows) void cached(`jup:m:${t.id}`, async () => [t], CACHE_MS, STALE_MS); // the pictures of what was found are asked for next, each by its mint
   return rows;
 }, CACHE_MS, STALE_MS);
 /** the tokens traded most today (Jupiter), the same rows as a search */
@@ -163,7 +163,7 @@ async function jupRows(path: string, f: Fetch): Promise<JupToken[]> {
  * arrive wait and go together in the next one.
  */
 const waiting = new Map<Fetch, { mints: Set<string>; rows: Promise<JupToken[]> }>(), flying = new Map<Fetch, Promise<unknown>>();
-const jupByMint = (mint: string, f: Fetch): Promise<JupToken[]> => cached(`jup:${mint}`, () => {
+const jupByMint = (mint: string, f: Fetch): Promise<JupToken[]> => cached(`jup:m:${mint}`, () => {
   let w = waiting.get(f);
   if (!w || w.mints.size >= 100) {
     const mints = new Set<string>(), before = flying.get(f);

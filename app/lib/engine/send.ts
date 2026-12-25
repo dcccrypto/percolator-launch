@@ -15,7 +15,8 @@ export const ENGINE_TX_COMPUTE_UNITS = 1_000_000;
 export const BATCH_TX_COMPUTE_UNITS = 120_000;
 
 /**
- * Core's StartWindDown (op 14) ends a market for everyone, for good. No press in this app may do that, so no transaction with one in it is ever signed.
+ * Core's StartWindDown (op 14) ends a market for everyone, for good. One press may do that: "End the market and leave" (seat/plans.ts planEnd), for the market it was pressed on, once.
+ * Its plan carries that press (`EnginePlan.ends`); a transaction with an op 14 from anywhere else is never signed.
  * Core looks at the first byte only (what follows is ignored); another program's op 14 is something else.
  */
 export const endsMarket = (ix: { programId: PublicKey; data: Uint8Array }): boolean => ix.data[0] === 14 && (cores.size === 0 || cores.has(ix.programId.toBase58()));
@@ -23,8 +24,20 @@ export const endsMarket = (ix: { programId: PublicKey; data: Uint8Array }): bool
 const cores = new Set<string>();
 export const noteCore = (program: PublicKey): void => { cores.add(program.toBase58()); };
 
+/** the press that may end `market`, good for one transaction */
+export class EndPress { constructor(readonly market: PublicKey) {} }
+const pressed = new WeakSet<EndPress>();
+/** only planEnd makes one (a row in send-end.test.ts looks through the app's files for others) */
+export const endPress = (market: PublicKey): EndPress => { const p = new EndPress(market); pressed.add(p); return p; };
+/** every way to a signature asks this first: here, and launcher/open.ts for transactions signed together */
+export function refuseEnd(plan: Pick<EnginePlan, "instructions" | "ends">): void {
+  const ends = plan.instructions.filter(endsMarket); if (!ends.length) return;
+  const p = plan.ends, mine = !!p && pressed.delete(p);
+  if (!mine || ends.length !== 1 || !ends[0]!.keys[0]?.pubkey.equals(p.market)) throw new Error("This would end the market for everyone. The app does not do that here. Nothing was sent.");
+}
+
 export async function sendPlan(a: { connection: Connection; wallet: WalletLike; plan: EnginePlan; computeUnits?: number; /** extra send attempts after a failed one (sendTx re-signs on a blockhash expiry); a flow that must prompt once passes 0 */ maxRetries?: number }): Promise<string> {
-  if (a.plan.instructions.some(endsMarket)) throw new Error("This would end the market for everyone. The app does not do that. Nothing was sent.");
+  refuseEnd(a.plan);
   invalidateReads(); // a read shared with the polls must never be older than the user's own send
   try {
     return await sendTx({ connection: a.connection, wallet: a.wallet, instructions: a.plan.instructions, signers: a.plan.signers, computeUnitsFromSim: { cap: a.computeUnits ?? ENGINE_TX_COMPUTE_UNITS }, ...(a.maxRetries !== undefined ? { maxRetries: a.maxRetries } : {}) });

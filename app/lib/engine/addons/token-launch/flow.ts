@@ -17,7 +17,7 @@ import { defaultDials, openTradingFlow, planOpen, plainSetupRefusal, readEnableC
 import { BufferSpoilt, planFeedRent, planMarket, planPrice, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
 import { prewarmTxLanding } from "@/lib/tx";
 import { capFits, choiceProblems, maxOiFor, TOKEN_TERMS, U, type TokenChoices } from "./terms";
-import { dropPending, keepPending, pendingLaunches, readTokenLaunch, relayOf, relaySeedOf, TOKEN_LAUNCH_SOL, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
+import { dropPending, dropRent, keepPending, keepRent, rentUntil, pendingLaunches, readTokenLaunch, relayOf, relaySeedOf, TOKEN_LAUNCH_SOL, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
 
 export type TokenStage = "check" | "feed" | "market" | "price" | "open" | "ready";
 export interface TokenLaunchDeps extends OpenDeps {
@@ -56,11 +56,27 @@ const PLAIN: Record<number, string> = {
 
 const sleepOf = (d: TokenLaunchDeps) => d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 const offer = (r: FeedReply): FeedOffer => { if (r.status === "refused") throw new TokenRefused(r.reasons); return r; };
+const BLOCKS = 150, LOOK_ALIVE_MS = 20_000;
+/** the last block that can take in what is signed from now on */
+const lastBlock = async (conn: TokenLaunchDeps["ctx"]["conn"]): Promise<number> => (typeof conn.getLatestBlockhash === "function" ? (await conn.getLatestBlockhash("confirmed")).lastValidBlockHeight : (await conn.getBlockHeight("confirmed")) + BLOCKS);
+/** Runs `f` (an approval), and keeps writing down until when what it sends could land. So a note has an end also when the page is closed in the middle; the room is for a page in the background, whose timers sleep */
+async function whileOpen<T>(conn: TokenLaunchDeps["ctx"]["conn"], write: (until: number) => void, f: () => Promise<T>): Promise<T> {
+  let on = true; const tick = () => void lastBlock(conn).then((b) => { if (on) write(b + BLOCKS); }, () => {}), t = setInterval(tick, LOOK_ALIVE_MS); (t as { unref?: () => void }).unref?.(); tick();
+  try { return await f(); } finally { on = false; clearInterval(t); }
+}
+/** a note without an end (its page was gone before the first look): nothing signed there is newer than now */
+async function endOf(d: Pick<TokenLaunchDeps, "ctx" | "store">, creator: PublicKey, p: PendingLaunch): Promise<number> {
+  if (p.until !== null) return p.until;
+  const until = (await lastBlock(d.ctx.conn)) + BLOCKS; keepPending(d.store, d.ctx.dep.launcher!.cfg, creator, { ...p, until }); return until;
+}
+/** the creator does not want to wait for a launch whose fate is not known: it is forgotten here. Should it land after all, its market ends by itself, and only its rent is spent */
+export const forgetLaunch = (d: Pick<TokenLaunchDeps, "ctx" | "store"> & { creator: PublicKey }, record: string): void => dropPending(d.store, d.ctx.dep.launcher!.cfg, d.creator, record);
+
 /** did a first transaction whose fate is unknown land? "gone" only when the chain is past the last block that could include it and the record is still not there */
 async function settle(d: TokenLaunchDeps, p: PendingLaunch): Promise<"landed" | "gone" | "unknown"> {
   const height = await d.ctx.conn.getBlockHeight("finalized");
   if ((await readTokenLaunch(d.ctx, d.wallet.publicKey, new PublicKey(p.record))).stage !== "none") return "landed";
-  return p.until !== null && height > p.until ? "gone" : "unknown";
+  return height > (await endOf(d, d.wallet.publicKey, p)) ? "gone" : "unknown";
 }
 
 /** launches of this wallet that this browser started and that are not open, newest first; the ones that never reached the chain are forgotten */
@@ -69,7 +85,7 @@ export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store"> &
   for (const launch of pendingLaunches(d.store, cfg, d.creator)) {
     const height = await d.ctx.conn.getBlockHeight("finalized"), state = await readTokenLaunch(d.ctx, d.creator, new PublicKey(launch.record));
     const open = state.stage === "priced" && (await readEnableChain(d.ctx, state.market!, d.creator)).stage !== "no-risk";
-    if (open || state.stage === "closed" || (state.stage === "none" && launch.until !== null && height > launch.until)) dropPending(d.store, cfg, d.creator, launch.record);
+    if (open || state.stage === "closed" || (state.stage === "none" && height > (await endOf(d, d.creator, launch)))) dropPending(d.store, cfg, d.creator, launch.record);
     else out.push({ launch, state, unsure: state.stage === "none" });
   }
   return out;
@@ -90,7 +106,7 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
   // written down BEFORE the wallet opens: a page closed while the transaction is on its way must not make a second market
   keepPending(d.store, env.cfgKey, creator, note);
   try {
-    const { signature } = await runPlan({ ...d, sender }, "Creating the market…", async () => plan);
+    const { signature } = await whileOpen(conn, (until) => keepPending(d.store, env.cfgKey, creator, { ...note, until }), () => runPlan({ ...d, sender }, "Creating the market…", async () => plan));
     return { record: record.publicKey, market: market.publicKey, relay, signature, batch };
   } catch (e) {
     if (mayStillLand(e)) {
@@ -145,11 +161,13 @@ const plain = (e: unknown): never => { if (e instanceof BufferSpoilt) throw new 
 /** a running feed for this token, with a price a market can start on. Pays the rent when `o` says it is missing */
 async function readyFeed(d: TokenLaunchDeps, env: TokenLaunchEnv, mint: string, o: FeedOffer, signatures: string[]): Promise<{ offer: FeedOffer; read: FeedRead }> {
   if (o.status === "unfunded" && o.lamports > 0) {
-    const plan = planFeedRent(d.wallet.publicKey, new PublicKey(o.feed), o.lamports);
-    // a payment that may still land is not sent again here: the server looks at the feed's address until the rent is there
-    await runPlan(d, "Paying for the price feed…", async () => plan).then((x) => signatures.push(x.signature), (e) => { if (!mayStillLand(e)) throw e; });
+    const feed = new PublicKey(o.feed), plan = planFeedRent(d.wallet.publicKey, feed, o.lamports), until = rentUntil(d.store, feed);
+    // a payment that may still land is not sent again, here or after a reload: the server looks at the feed's address until the rent is there
+    if (until === null || (await d.ctx.conn.getBlockHeight("finalized")) > until) {
+      await whileOpen(d.ctx.conn, (u) => keepRent(d.store, feed, u), () => runPlan(d, "Paying for the price feed…", async () => plan)).then((x) => signatures.push(x.signature), (e) => { if (!mayStillLand(e)) { dropRent(d.store, feed); throw e; } });
+    }
   }
-  const got = await startFeed(d, mint);
+  const got = await startFeed(d, mint); dropRent(d.store, new PublicKey(got.feed));
   rentsAhead(d.ctx); // while the price is on its way
   return { offer: got, read: await waitForPrice(d, new PublicKey(got.feed), env.pushFeed) };
 }

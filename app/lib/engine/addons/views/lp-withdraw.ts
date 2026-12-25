@@ -19,6 +19,7 @@ import { PressChanged } from "../../press";
 import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, type WalletLike } from "@/lib/tx";
 import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-raw-signer";
 import { invalidateReads } from "../../poll";
+import { inDexOf } from "../in-dex";
 import type { EnginePlan } from "../../types";
 import { formatUnits } from "../../units";
 import { parseOwnedRiskCfg } from "./rc";
@@ -52,11 +53,11 @@ export interface LiquidityState {
   cfg: RiskCfg;
 }
 
-/** Read the cfg, the market, the liquidity, the wallet's USDC account and the wallet's own (SOL) account in ONE batch. Call `invalidateReads()` first when the answer must be newer than the page's shared reads. */
+/** `ctx`: any dex of our programs; the pool's own is taken from its cfg, so liquidity from before the markets moved comes out like any other. Read the cfg, the market, the liquidity, the wallet's USDC account and the wallet's own (SOL) account in ONE batch. Call `invalidateReads()` first when the answer must be newer than the page's shared reads. */
 export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<LiquidityState> {
   const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg");
-  const p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
-  RC.assertCfgBound(cfg, { percolator: p, dex, market: cfg.market, marketId: cfg.marketId });
+  const p = ctx.lean.deployment.programs.percolator;
+  RC.assertCfgBound(cfg, { percolator: p, dex: cfg.dex, market: cfg.market, marketId: cfg.marketId });
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.wallet);
   const [mktInfo, lpInfo, destInfo] = await ctx.conn.getMultipleAccountsInfo([cfg.market, cfg.lpPortfolio, dest], "confirmed");
   let market: ReturnType<typeof parseMarket> | null = null;
@@ -80,7 +81,8 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
  */
 /** a reason the plan cannot be built that the app itself established (not a network failure): its words are shown as they are */
 export class PlanRefusal extends Error {}
-export async function planLpWithdraw(ctx: AddonsContext, a: { owner: PublicKey; st: LiquidityState; amount: bigint }): Promise<EnginePlan> {
+export async function planLpWithdraw(from: AddonsContext, a: { owner: PublicKey; st: LiquidityState; amount: bigint }): Promise<EnginePlan> {
+  const ctx = inDexOf(from, a.st.cfg.dex);
   const prog = ctx.dep.risk?.program;
   if (!prog) throw new PlanRefusal("This deployment has no risk controller program.");
   const { st } = a, cfg = st.cfg, book = st.book;

@@ -4,19 +4,17 @@
  */
 import { Keypair, type PublicKey } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { MODULE_INS_RECEIPT_SIZE, findStakes, insCloseReceipt, poolCancelIxs, poolDepositIxs, poolRequestIxs, poolWithdrawIxs, quoteDeposit, quotePayout, readPool, type PoolPrograms, type PoolView, type StakeView } from "@percolator/lean";
+import { MODULE_INS_RECEIPT_SIZE, insCloseReceipt, poolCancelIxs, poolDepositIxs, poolRequestIxs, poolWithdrawIxs, quoteDeposit, quotePayout, readPool, readStake, type PoolPrograms, type PoolView, type StakeView } from "@percolator/lean";
 import type { EnginePlan } from "../types";
 import { rentFor } from "../rent";
 import { slotsToText } from "../slot-time";
 import type { AddonsContext } from "./context";
+import { inDexOf } from "./in-dex";
 
 export type { PoolView, StakeView };
 const keys = (ctx: AddonsContext): PoolPrograms => { const d = ctx.lean.deployment; return { core: d.programs.percolator, dex: d.dex, insuranceModule: d.programs.insuranceModule }; };
 
-/** every buffer the wallet has money in, by market */
-export async function readBuffers(ctx: AddonsContext, owner: PublicKey): Promise<StakeView[]> {
-  return (await findStakes(ctx.conn, keys(ctx), { owner, kind: "buffer" })).filter((s) => s.receipt.shares > 0n && s.worth > 0n);
-}
+export { readBuffers } from "./my-money";
 
 /** what the market has as a buffer, whoever put it in */
 export const readBuffer = async (ctx: AddonsContext, market: PublicKey): Promise<PoolView> => (await readPool(ctx.conn, keys(ctx), { market, kind: "buffer" })).pool;
@@ -29,13 +27,13 @@ export function addProblem(p: PoolView, amount: bigint | null, wallet: bigint | 
   try { quoteDeposit(p, amount); return null; } catch { return "This buffer cannot take that amount now."; }
 }
 
-export type BufferState = { at: "in" } | { at: "waiting"; left: string } | { at: "ready"; pays: bigint };
+export type BufferState = { at: "in" } | { at: "waiting"; left: string } | { at: "ready"; pays: bigint; /** what the shares gained after the money was asked for: it is not paid with it */ gainLeft?: bigint };
 export function bufferState(s: StakeView): BufferState {
   if (!s.request) return { at: "in" };
   const free = s.request.unlockSlot > s.cooldownUntil ? s.request.unlockSlot : s.cooldownUntil;
   if (s.pool.slot < free) return { at: "waiting", left: slotsToText(free - s.pool.slot) };
-  let pays = 0n; try { pays = quotePayout(s).payout; } catch { /* nothing can be paid now: the button is off */ }
-  return { at: "ready", pays };
+  let pays = 0n, more = 0n; try { const q = quotePayout(s); pays = q.payout; more = q.worth - q.payout; } catch { /* nothing can be paid now: the button is off */ }
+  return { at: "ready", pays, ...(more > 0n ? { gainLeft: more } : {}) };
 }
 /** how long it takes from now until the money can leave */
 export const bufferWait = (s: StakeView): string => { const asked = s.pool.slot + s.pool.withdrawDelaySlots; return slotsToText((asked > s.cooldownUntil ? asked : s.cooldownUntil) - s.pool.slot); };
@@ -46,14 +44,24 @@ export async function planBufferAdd(ctx: AddonsContext, a: { market: PublicKey; 
   return { label: "add to the loss buffer", signers: fresh ? [fresh] : [], instructions: await poolDepositIxs(ctx.conn, keys(ctx),
     { market: a.market, kind: "buffer", amount: a.amount, owner: a.owner, sourceToken: getAssociatedTokenAddressSync(mint, a.owner), receipt: a.receipt ?? fresh!.publicKey }, () => rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)) };
 }
-type At = { receipt: PublicKey; owner: PublicKey };
-export const planBufferAsk = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "ask for the loss buffer back", signers: [], instructions: await poolRequestIxs(ctx.conn, keys(ctx), a) });
-export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "keep the loss buffer in", signers: [], instructions: await poolCancelIxs(ctx.conn, keys(ctx), a) });
-/** all that was asked for, and the empty receipt's rent when nothing stays */
-export async function planBufferTake(ctx: AddonsContext, a: At & { all: boolean }): Promise<EnginePlan> {
-  const k = keys(ctx), { mint } = await ctx.lean.client.vaultAccounts(), dest = getAssociatedTokenAddressSync(mint, a.owner);
+/** `dex`: the one the buffer's market is in, when it is not the page's (a market from before a move) */
+type At = { receipt: PublicKey; owner: PublicKey; dex?: PublicKey };
+const there = (ctx: AddonsContext, a: At): AddonsContext => (a.dex ? inDexOf(ctx, a.dex) : ctx);
+export const planBufferAsk = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "ask for the loss buffer back", signers: [], instructions: await poolRequestIxs(ctx.conn, keys(there(ctx, a)), a) });
+export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "keep the loss buffer in", signers: [], instructions: await poolCancelIxs(ctx.conn, keys(there(ctx, a)), a) });
+/** 1 %: how much less than on the button a withdrawal may pay when a loss has come in between */
+const lessOne = (v: bigint): bigint => { const m = v - v / 100n; return m > 0n ? m : 1n; };
+export const paysLess = (now: bigint, shown: bigint): string => `A trader's loss was paid from the buffer meanwhile: your part pays ${usdText(now)} now, not ${usdText(shown)}. Nothing was sent. Look at the new amount and press again.`;
+const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/**
+ * All that was asked for, and the empty receipt's rent when nothing stays. What it pays is read again at the press: the program fixes the most it pays when the money is asked for, so after a
+ * gain it is less than the shares are worth (`gainLeft`), and that is no reason to refuse. `shown`: the amount on the button; for clearly less than that nothing is sent.
+ */
+export async function planBufferTake(ctx: AddonsContext, a: At & { shown?: bigint }): Promise<EnginePlan> {
+  const c = there(ctx, a), k = keys(c), { mint } = await c.lean.client.vaultAccounts(), dest = getAssociatedTokenAddressSync(mint, a.owner), { stake } = await readStake(c.conn, k, a.receipt), { payout } = quotePayout(stake);
+  if (a.shown !== undefined && payout < lessOne(a.shown)) throw new Error(paysLess(payout, a.shown));
   return { label: "take the loss buffer out", signers: [], instructions: [
-    createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), ...(await poolWithdrawIxs(ctx.conn, k, { receipt: a.receipt, owner: a.owner, destToken: dest })),
-    ...(a.all ? [insCloseReceipt(k.insuranceModule, a)] : []),
+    createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), ...(await poolWithdrawIxs(c.conn, k, { receipt: a.receipt, owner: a.owner, destToken: dest, minPayout: lessOne(payout) })),
+    ...(stake.request?.shares === stake.receipt.shares ? [insCloseReceipt(k.insuranceModule, a)] : []),
   ] };
 }

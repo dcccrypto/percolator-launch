@@ -27,7 +27,7 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
 /* ------------------------------------------------------------------ launches in flight, so that a reload can finish them
  * `relay` is the key of the market's empty price account. It has one use, signing the price step; after that the account belongs to the program and the key opens nothing.
  * It holds no money and no right before it either: the program accepts only the fixed terms of a user market (982, 983). It is forgotten as soon as the market has its price. */
-export interface PendingLaunch { record: string; market: string; mint: string; symbol: string; relay: number[]; at: number; /** the last block that can still include the first transaction; null = not known */ until: number | null; /** what the creator chose, atoms as text: finishing it later must not use other numbers */ chose?: { spreadBps: string; lpAmount: string; bufAmount: string; maxLevX100?: string } }
+export interface PendingLaunch { record: string; market: string; mint: string; symbol: string; relay: number[]; at: number; /** the last block that can still include the first transaction, moved on while its approval is open (flow.ts whileOpen); null = not known yet */ until: number | null; /** what the creator chose, atoms as text: finishing it later must not use other numbers */ chose?: { spreadBps: string; lpAmount: string; bufAmount: string; maxLevX100?: string } }
 export interface PendingStore { get(k: string): string | null; set(k: string, v: string): void; remove(k: string): void }
 const keyOf = (cfg: PublicKey, wallet: PublicKey) => `percolator:token-launch:v1:${cfg.toBase58()}:${wallet.toBase58()}`;
 const isPending = (x: unknown): x is PendingLaunch => { const p = x as PendingLaunch; return !!p && [p.record, p.market, p.mint].every((k) => { try { return new PublicKey(k).toBase58() === k; } catch { return false; } }) && typeof p.at === "number" && Array.isArray(p.relay) && p.relay.length === 32; };
@@ -50,3 +50,9 @@ export function dropPending(store: PendingStore, cfg: PublicKey, wallet: PublicK
 
 /** rent of the market's seven accounts and the fees, with room for a busy network. The feed's own rent comes on top when it has none yet */
 export const TOKEN_LAUNCH_SOL = LAUNCH_SOL_LAMPORTS;
+
+/** the rent of a token's price feed is on its way (or waits for the wallet): until this block it is not paid a second time */
+const rentKey = (feed: PublicKey) => `percolator:feed-rent:v1:${feed.toBase58()}`;
+export const rentUntil = (store: PendingStore, feed: PublicKey): number | null => { const v = Number(store.get(rentKey(feed)) ?? NaN); return Number.isFinite(v) ? v : null; };
+export const keepRent = (store: PendingStore, feed: PublicKey, until: number): void => store.set(rentKey(feed), String(until));
+export const dropRent = (store: PendingStore, feed: PublicKey): void => store.remove(rentKey(feed));

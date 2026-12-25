@@ -10,7 +10,8 @@ import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { closedMarketsOf, feedUnchecked, listIncomplete, holdsLiquidity, type ClosedMarket, type MarketItem } from "@/lib/engine/addons/views/read";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { MarketNotes } from "../../addons/UserTokenNotes";
-import { BufferPanel } from "../../addons/BufferPanel";
+import type { PublicKey } from "@solana/web3.js";
+import { BufferPanel, BufferStakes } from "../../addons/BufferPanel";
 import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
 import { EarningsTotal, MarketEarnings, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
@@ -27,12 +28,13 @@ const WithdrawPanel = ({ w, cfg, wallet }: { w: Withdraw; cfg: ClosedMarket["ris
   w.ctx && cfg ? <LiquidityWithdrawPanel ctx={w.ctx} cfgAddress={cfg} wallet={wallet} busy={w.busy} status={w.lm.status} onWithdraw={w.lm.lpWithdraw} pressCount={w.lm.pressCount} results={w.lm.lpResults} onDismiss={w.lm.dismissLpResult} /> : null;
 
 /** a market whose account is gone (closed): the network may still pay what the settlement accounts and the LP hold; the test run before sending says whether it does */
-function ClosedMarketCard({ c, wallet, w }: { c: ClosedMarket; wallet: NonNullable<ReturnType<typeof useWalletCompat>["publicKey"]>; w: Withdraw }) {
+function ClosedMarketCard({ c, wallet, w, fees }: { c: ClosedMarket; wallet: NonNullable<ReturnType<typeof useWalletCompat>["publicKey"]>; w: Withdraw; fees?: React.ReactNode }) {
   const id = c.market.toBase58();
   return (
     <Panel testid={`lean-my-closed-${id}`}>
-      <h3 className="text-[15px] font-medium text-[var(--text)]">Market {shortKey(id)}: not found on the network</h3>
-      <p className="mt-1 text-[12px] text-[var(--text-secondary)]">This market's account can no longer be found (it has probably been closed). The network may still pay out liquidity left in it; press Withdraw and the test run says whether it does.</p>
+      <h3 className="text-[15px] font-medium text-[var(--text)]">Market {shortKey(id)}: {c.earlier ? "from before the markets moved" : "not found on the network"}</h3>
+      <p className="mt-1 text-[12px] text-[var(--text-secondary)]">{c.earlier ? "It is not listed here any more. Your money in it is still yours: take it out here." : <>This market's account can no longer be found (it has probably been closed). The network may still pay out liquidity left in it; press Withdraw and the test run says whether it does.</>}</p>
+      {fees}
       {c.lpAuth && c.lpAuth.equals(wallet) ? <WithdrawPanel w={w} cfg={c.riskCfg} wallet={wallet} /> : null}
       {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={c.market} disabled={w.busy} /> : null}
     </Panel>
@@ -95,10 +97,12 @@ export default function LeanMyMarkets() {
   const closedHolding = closedMine.filter((c) => c.holds), closedEmpty = closedMine.filter((c) => !c.holds);
   const wd: Withdraw = { ctx: app.addons.ctx, lm, busy };
   // fees of the markets this wallet launched: an ended market can still hold some
-  const earnings = useEarnings(app.addons.ctx, mine.flatMap((it) => (isCreator(it, wallet) && it.record ? [it.record] : [])));
+  const earnings = useEarnings(app.addons.ctx, [...mine.flatMap((it) => (isCreator(it, wallet) && it.record ? [it.record] : [])), ...closedMine.flatMap((c) => (c.record ? [c.record] : []))]);
   const claiming = useClaim(app.addons.ctx, wallet, (fresh) => (fresh ? earnings.mutate((old) => new Map([...(old ?? []), ...fresh]), { revalidate: false }) : earnings.mutate()));
   const earned = [...(earnings.data?.values() ?? [])].filter((e) => !!wallet && e.creator.equals(wallet));
-  const fees = (it: MarketItem) => <MarketEarnings e={earned.find((e) => e.market.equals(it.address))} c={claiming} disabled={busy} />;
+  const feesOf = (market: PublicKey) => <MarketEarnings e={earned.find((e) => e.market.equals(market))} c={claiming} disabled={busy} />, fees = (it: MarketItem) => feesOf(it.address);
+  // a card shows the wallet's buffer in its own market; the others come below
+  const carded = new Set([...active, ...holding, ...(showEnded ? ended : [])].map((it) => it.address.toBase58()).concat(closedHolding.map((c) => c.market.toBase58())));
   // the answer of a press stays until dismissed, also when the market it was about is no longer listed (its last atoms are out)
   const panelCfgs = new Set<string>(!wallet ? [] : [...active, ...holding].filter((it) => holdsLiquidity(it) && isLpAuth(it, wallet)).map((it) => it.riskCfg!.toBase58()).concat(closedHolding.filter((c) => c.riskCfg && c.lpAuth && c.lpAuth.equals(wallet!)).map((c) => c.riskCfg!.toBase58())));
   const orphans = lm.lpResults.filter((r) => !panelCfgs.has(r.cfg));
@@ -131,16 +135,17 @@ export default function LeanMyMarkets() {
                 {active.length === 0 ? <Notice testid="lean-my-markets-none-active">None of your markets is active.</Notice> : null}
                 {active.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} onEnable={onEnable} w={wd} fees={fees(it)} />)}
                 {holding.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} w={wd} fees={fees(it)} />)}
-                {closedHolding.map((c) => <ClosedMarketCard key={c.market.toBase58()} c={c} wallet={wallet} w={wd} />)}
+                {closedHolding.map((c) => <ClosedMarketCard key={c.market.toBase58()} c={c} wallet={wallet} w={wd} fees={feesOf(c.market)} />)}
               </div>
             ) : null}
+            {m.items ? <BufferStakes ctx={app.addons.ctx} wallet={wallet} nameOf={(k) => `Market ${shortKey(k)}`} except={carded} /> : null}
             {ended.length + closedEmpty.length > 0 ? (
               <div data-testid="lean-my-markets-ended">
                 <button data-testid="lean-my-markets-ended-toggle" aria-expanded={showEnded} onClick={() => setShowEnded((v) => !v)}
                   className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)] hover:text-[var(--text)]">
                   {showEnded ? "Hide" : "Show"} ended markets ({ended.length + closedEmpty.length})
                 </button>
-                {showEnded ? <div className="mt-3 flex flex-col gap-3">{ended.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} w={wd} fees={fees(it)} />)}{closedEmpty.map((c) => <p key={c.market.toBase58()} data-testid={`lean-my-closed-empty-${c.market.toBase58()}`} className="text-[12px] text-[var(--text-secondary)]">Market {shortKey(c.market.toBase58())}: not found on the network (probably closed); nothing is left in its accounts.</p>)}</div> : null}
+                {showEnded ? <div className="mt-3 flex flex-col gap-3">{ended.map((it) => <MyMarketCard key={it.address.toBase58()} it={it} name={m.nameOf(it)} busy={busy} wallet={wallet} w={wd} fees={fees(it)} />)}{closedEmpty.map((c) => <p key={c.market.toBase58()} data-testid={`lean-my-closed-empty-${c.market.toBase58()}`} className="text-[12px] text-[var(--text-secondary)]">Market {shortKey(c.market.toBase58())}: {c.earlier ? "from before the markets moved" : "not found on the network (probably closed)"}; nothing is left in its accounts.</p>)}</div> : null}
               </div>
             ) : null}
           </>

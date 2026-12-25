@@ -48,7 +48,13 @@ export const askOver = (s: Pick<Seat, "asked" | "askSlot">, slot: bigint | null 
 /** a close by the pool ends only what the pool holds of the other side. Its owner may ask once, at any price, for all of it: else somebody on the other side could keep them in. The controller before c31 marks its own close with 2^63 - 1 and takes no second wish (1042) */
 export const mayAll = (s: Stand["seat"]): boolean => s.asked && s.forced && s.askQty !== ALL && s.askQty !== (1n << 63n) - 1n;
 
-export function waysOut(x: Stand): { steps: Step[]; wait: Wait } {
+/** `endIn`: slots until "end" is offered on a market whose price is gone; left out while the price is young, and once it is offered */
+export interface Ways { steps: Step[]; wait: Wait; endIn?: bigint }
+export function waysOut(x: Stand): Ways {
+  const w = ways(x), gone = !!x.position && x.status === STATUS.ACTIVE && !nothingLeft(x.position) && x.dead !== null;
+  return gone && x.listed && x.dead! <= END_SLOTS ? { ...w, endIn: END_SLOTS + 1n - x.dead! } : w;
+}
+function ways(x: Stand): Omit<Ways, "endIn"> {
   const { seat, slot } = x, age = seat.asked ? (slot === null ? -1n : slot - seat.askSlot) : null, droppable = age !== null && age > (seat.forced ? PUSH_LIFE : DROP_SLOTS);
   // an ask that has nothing to close is taken back in the same transaction as the money
   if (!x.position) return age !== null && !droppable ? { steps: [], wait: "ask" } : { steps: ["take"], wait: x.owed ? "gain" : null };
