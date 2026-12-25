@@ -93,6 +93,8 @@ export interface EngineAccount {
   equity: bigint;
   totalMaintenanceMargin: bigint;
   totalInitialMargin: bigint;
+  /** booked result of positions that are closed: a withdrawal settles it into `capital` first */
+  bookedFlat?: bigint;
   positions: EnginePosition[];
   /** the account figure and the positions that are at risk while it looks fine (Lean only). `equity` above is the account-wide figure. */
   health?: { account: AccountFigure; hidden: LegHealth[] };

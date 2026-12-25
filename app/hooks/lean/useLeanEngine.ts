@@ -108,6 +108,9 @@ export interface LeanActions {
   closeAccount: () => Promise<void>;
 }
 
+/** what the page says after each action */
+const DONE: Record<string, string> = { deposit: "Deposited", withdraw: "Withdrawn", close: "Position closed", "close account": "Account closed" };
+
 export function useLeanActions(adapter: EngineAdapter | null, connection: Connection, refresh: () => Promise<void>, seedAccount?: (a: EngineAccount) => void): LeanActions {
   const wallet = useWalletCompat();
   const [busy, setBusy] = useState<string | null>(null);
@@ -123,7 +126,7 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
       // close / withdraw end by reading the account back from the chain (their own check that the send landed): show that read now, not after the full refresh below
       const seen = (out as { account?: unknown } | null | undefined)?.account;
       if (seen && seedAccount && isEngineAccount(seen)) seedAccount(seen); // (seedAccount shows it only under its own owner)
-      setStatus(`${name}: done`);
+      setStatus(DONE[name] ?? `${name}: done`);
       settle?.("landed");
     } catch (e) {
       const code = errorCodeOf(e);

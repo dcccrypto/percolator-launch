@@ -29,7 +29,7 @@ describe("useLeanActions seeds the account from a flow's own read", () => {
     await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
     expect(order.slice(0, 2)).toEqual(["seed", "refresh-start"]);
     expect(seed).toHaveBeenCalledWith(account);
-    expect(result.current.status).toBe("close: done");
+    expect(result.current.status).toBe("Position closed");
     await act(async () => { release(); await p; });
   });
   it("a flow with no account in its result (deposit) seeds nothing; a failed flow seeds nothing and still refreshes", async () => {

@@ -4,6 +4,7 @@
 import { LEAN_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { formatUnits } from "@/lib/engine/units";
+import { limitPriceText } from "@/lib/format";
 import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -16,7 +17,7 @@ import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { openTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
 import { withdrawPress, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
-import { outcomeOf, type Settle } from "@/hooks/lean/useTypedAmount";
+import { outcomeOf, UNCLEAR_MS, type Settle } from "@/hooks/lean/useTypedAmount";
 
 /** the answer of one press of Withdraw, kept until the person dismisses it (it must outlive the market's card: taking out the last atoms of an ended market removes the card) */
 export interface LpResult { id: number; cfg: string; market: string; amount: bigint; outcome: PressOutcome; at: number }
@@ -36,6 +37,10 @@ export interface MarketLimitsData {
   updateLimits: (riskCfg: PublicKey) => Promise<void>;
   /** buy / sell `qty` (POS_SCALE units) on a risk-controlled market with the wallet's trading account (one wallet prompt). `settle` hears how it ended, before the buttons are free again (useTypedAmount). */
   trade: (riskCfg: PublicKey, buys: boolean, qty: bigint, limitPx?: bigint, settle?: Settle) => Promise<void>;
+  /** close `percent` % of the position (`shown`: the position on the screen, signed). The part is taken from the position as it is at the press. */
+  closePart: (riskCfg: PublicKey, shown: bigint, percent: bigint) => Promise<void>;
+  /** a part was closed (or may still be) and the page still shows the position from before: another press would take a second part of it unseen */
+  partBusy: (riskCfg: PublicKey, shown: bigint) => boolean;
   /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
   closePosition: (riskCfg: PublicKey) => Promise<void>;
   /** finish opening a launched market: risk controller and liquidity (one wallet prompt; what is missing is read from the chain) */
@@ -87,15 +92,16 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const [lpResults, setLpResults] = useState<LpResult[]>([]);
   const [pressCount, setPressCount] = useState(0);
   const seq = useRef(0);
+  const [parts, setParts] = useState<Record<string, readonly bigint[]>>({});
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
-  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>, settle?: Settle, done = `${name}: done`): Promise<void> => {
+  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>, settle?: Settle, done: string | ((r: unknown) => string) = `${name}: done`): Promise<void> => {
     if (inflight.current) { settle?.("failed"); return; }
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); settle?.("failed"); return; }
     inflight.current = true; setBusy(name); setActionError(null); setStatus(null); setStatusTx(null);
     try {
       const by = wallet.publicKey.toBase58();
       const r = await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus, stopped: () => presser.current !== by });
-      setStatus(done); setStatusTx((r as { signature?: string } | undefined)?.signature ?? null);
+      setStatus(typeof done === "string" ? done : done(r)); setStatusTx((r as { signature?: string } | undefined)?.signature ?? null);
       settle?.("landed");
     } catch (e) {
       setActionError(friendlyRpcError(e));
@@ -104,13 +110,23 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   }, [ctx, wallet, swr, after]);
   return {
     items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, statusTx, actionError,
-    updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
+    updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg), undefined, (r) => ((r as { landed?: boolean }).landed ? "Funding updated" : "No update was due yet. It goes through when the price or the funding is due.")),
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
     // every order that opens anything shows its price limit first (tradeGate); one pressed without a limit was shown as a reduction, and must never open, whatever became of the position since
     trade: (cfgAddress, buys, qty, limitPx, settle) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, reduceOnly: !limitPx, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) }), settle,
       // an order without a limit only reduces, and the program takes what is left of the position: its size is not known here
-      limitPx ? `${buys ? "Bought" : "Sold"} ${formatUnits(qty, 6, 6)} ${itemOf(swr.data?.items, cfgAddress)?.asset ?? ""}`.trim() : "Position reduced"),
-    enableTrading: (a, settle) => run("enable trading", (d) => openTradingFlow(d, a), settle),
+      (r) => { const px = (r as { limitPx?: bigint } | undefined)?.limitPx; return px ? `${[buys ? "Bought" : "Sold", formatUnits(qty, 6, 6), itemOf(swr.data?.items, cfgAddress)?.asset].filter(Boolean).join(" ")} at ${limitPriceText(px, buys)} or better` : "Position reduced"; }),
+    partBusy: (cfgAddress, shown) => !!parts[cfgAddress.toBase58()]?.includes(shown),
+    closePart: (cfgAddress, shown, percent) => {
+      const k = cfgAddress.toBase58(); let read = shown;
+      return run("close part", (d) => rcTradeFlow(d, { cfgAddress, buys: shown < 0n, qty: 0n, percent, reduceOnly: true, onHeld: (x) => { read = x; }, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) }), (o) => {
+        if (o === "failed") return;
+        const before = [shown, read]; setParts((p) => ({ ...p, [k]: before }));
+        // by then a transaction that was unclear can no longer land
+        setTimeout(() => setParts((p) => (p[k] === before ? { ...p, [k]: [] } : p)), UNCLEAR_MS);
+      }, `Closed ${percent} % of the position`);
+    },
+    enableTrading: (a, settle) => run("enable trading", (d) => openTradingFlow(d, a), settle, "Trading is open"),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a, settle) => {
       if (inflight.current) { settle?.("failed"); return; }

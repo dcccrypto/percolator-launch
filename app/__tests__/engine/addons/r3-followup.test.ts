@@ -37,8 +37,10 @@ describe("F1/F2: rcTradeFlow decides the limit from the fresh read with the rule
     r = await run(at(null), { buys: true, qty: 2n * U });
     expect(r.sent[0].limitPx).toBe(quoteFor(at(null), true, 2n * U)!.limitPx);
   });
-  it("partial reduce and exact close: no limit", async () => {
+  it("partial reduce and exact close: no limit unless one was on the screen (the order was shown as an opening one)", async () => {
     let r = await run(at(5n * U), { buys: false, qty: 2n * U, limitPx: 1n });
+    expect(r.err).toBeNull(); expect(r.sent[0].limitPx).toBe(1n);
+    r = await run(at(5n * U), { buys: false, qty: 2n * U });
     expect(r.err).toBeNull(); expect(r.sent[0].limitPx).toBeUndefined();
     r = await run(at(5n * U), { buys: false, qty: 5n * U });
     expect(r.err).toBeNull(); expect(r.sent[0].limitPx).toBeUndefined();

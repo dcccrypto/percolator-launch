@@ -158,6 +158,8 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
   const free = acct ? acct.capital : null;
   // equity counts too: a gain of a closed position is settled first and can then be taken out
   const most = !acct ? 0n : acct.equity > acct.capital ? acct.equity : acct.capital, over = withdraw !== null && !!acct && withdraw > most;
+  // what can leave now, by the last read: open positions keep their initial margin, and a gain that is not booked yet does not leave. The button stays on: the read may be late
+  const nowFree = !acct ? 0n : least(acct.capital + (acct.bookedFlat ?? 0n), acct.capital + acct.lockedMargin + (acct.bookedFlat ?? 0n) - acct.totalInitialMargin), tooMuch = withdraw !== null && !!acct && withdraw > nowFree;
   return (
     <Panel title="Trading account" testid="lean-account">
       <StatGrid cols={compact ? 2 : 4}>
@@ -186,7 +188,7 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
             onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined, wdBox.sending())}>{wd.trim() ? "Withdraw" : "Withdraw all"}</Button>
         </div>
       </div>
-      {over && <p data-testid="lean-withdraw-over" role="status" className="mt-2 text-[12px] text-[var(--warning)]">You can withdraw up to {usd(most)}.</p>}
+      {(over || tooMuch) && <p data-testid="lean-withdraw-over" role="status" className="mt-2 text-[12px] text-[var(--warning)]">{acct && acct.positions.length > 0 ? `About ${usd(nowFree)} can leave now. Your open positions keep the rest.` : `You can withdraw up to ${usd(nowFree)}.`}</p>}
       {short && <p data-testid="lean-deposit-short" role="status" className="mt-2 text-[12px] text-[var(--warning)]">You only have {usd(a.tokenBalance ?? 0n)} in your wallet.</p>}
       <BoxNote boxes={[depBox, wdBox]} busy={busy} testid="lean-withdraw-wait" />
       <div className="mt-3"><ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-status" /></div>
@@ -218,7 +220,11 @@ export function usePositions(): { rows: PositionRow[] | undefined; markets: Retu
       if (leg) used.add(leg);
       out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null, ...entryOf(leg, it.markPrice, it) });
     }
-    for (const l of legs) if (!used.has(l)) out.push({ key: l.marketId, item: null, name: l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null, ...entryOf(l, null) });
+    // the account shows a position the market list does not (its read of this wallet failed or is older): the market is still known, so it can be closed there
+    for (const l of legs) if (!used.has(l)) {
+      const item = markets.items.find((x) => x.address.toBase58() === l.marketAddress) ?? null;
+      out.push({ key: item ? l.marketAddress! : l.marketId, item, name: item ? markets.nameOf(item) : l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null, ...entryOf(l, item?.markPrice ?? null) });
+    }
     return out;
   }, [markets.items, account.account, markets, entryPrice]);
   return { rows, markets, account };
@@ -233,6 +239,7 @@ export const pnlText = (v: bigint): string => usd(cents(v));
 export const pnlTone = (v: bigint): string | undefined => { const c = cents(v); return c === 0n ? undefined : c > 0n ? "var(--long)" : "var(--short)"; };
 const signedPct = (bps: bigint): string => `${bps > 0n ? "+" : ""}${(Number(bps) / 100).toFixed(2)}%`;
 
+const least = (a: bigint, b: bigint): bigint => { const v = a < b ? a : b; return v > 0n ? v : 0n; };
 const STATUS_COLOR: Record<LegHealth["status"], string> = { liquidatable: "var(--short)", near: "var(--warning)", ok: "var(--long)", unknown: "var(--text-dim)" };
 
 /** the positions that are at risk while the account figure looks fine, in plain words (one line each) */

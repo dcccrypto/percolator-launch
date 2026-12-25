@@ -6,9 +6,11 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ flow: (async () => ({ signature: "SIG" })) as () => Promise<unknown>, items: [] as unknown[] }));
 const me = Keypair.generate().publicKey, cfg = Keypair.generate().publicKey;
 vi.mock("@/hooks/useWalletCompat", () => { const w = { publicKey: null as unknown, connected: true, signTransaction: async (x: unknown) => x }; return { useWalletCompat: () => { w.publicKey ??= me; return w; } }; });
-vi.mock("@/lib/engine/addons/views/rc", async (orig) => ({ ...(await orig<object>()), rcTradeFlow: () => h.flow(), closeRcPositionFlow: () => h.flow() }));
+vi.mock("@/lib/engine/addons/views/rc", async (orig) => ({ ...(await orig<object>()), rcTradeFlow: vi.fn(async (_: unknown, a: { limitPx?: bigint }) => ({ ...(await h.flow() as object), limitPx: a.limitPx })), closeRcPositionFlow: () => h.flow(), crankRelayFlow: () => h.flow() }));
 vi.mock("@/lib/engine/addons/views/read", async (orig) => ({ ...(await orig<object>()), readMarketItems: async () => h.items, visibleItems: (x: unknown[]) => x, listIncomplete: () => false, feedUnchecked: () => false, closedMarketsOf: () => [], uncheckedKey: () => "" }));
+import { rcTradeFlow } from "@/lib/engine/addons/views/rc";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
+import { limitPriceText } from "@/lib/format";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { ActionStatus, price } from "@/components/lean/app/ui";
 
@@ -17,8 +19,14 @@ beforeEach(() => { h.flow = async () => ({ signature: "SIG" }); h.items = [{ add
 afterEach(cleanup);
 describe("after an order", () => {
   it("says what was bought or sold and links the transaction", async () => {
-    const { result: r } = await hook(); await act(() => r.current.trade(cfg, true, 1_500_000n, 5n)); expect([r.current.status, r.current.statusTx]).toEqual(["Bought 1.5 SOL", "SIG"]);
-    await act(() => r.current.trade(cfg, false, 10_000_000n, 5n)); expect(r.current.status).toBe("Sold 10 SOL");
+    const { result: r } = await hook(); await act(() => r.current.trade(cfg, true, 1_500_000n, 81_166_378n)); expect([r.current.status, r.current.statusTx]).toEqual(["Bought 1.5 SOL at $81.1664 or better", "SIG"]);
+    await act(() => r.current.trade(cfg, false, 10_000_000n, 48_676_150_000n)); expect(r.current.status).toBe("Sold 10 SOL at $48,676.15 or better");
+  });
+  it("an order that turned out to be a pure reduction (sent without the limit on the screen) names neither size nor price", async () => { const { result: r } = await hook(); vi.mocked(rcTradeFlow).mockResolvedValueOnce({ signature: "SIG" }); await act(() => r.current.trade(cfg, false, 1n, 5n)); expect(r.current.status).toBe("Position reduced"); });
+  it.each([[true, 81_166_340n, "$81.1664"], [true, 81_166_400n, "$81.1664"], [false, 81_166_390n, "$81.1663"], [true, 48_676_151_000n, "$48,676.16"], [false, 48_676_159_000n, "$48,676.15"], [true, 401n, "$0.000401"]] as const)("the price it names is never stricter than the one that was signed (buy %s, %s: %s)", (buys, atoms, text) => { expect(limitPriceText(atoms, buys)).toBe(text); });
+  it("a price update that was not due is not told as done", async () => {
+    const { result: r } = await hook(); h.flow = async () => ({ signature: "SIG", landed: false }); await act(() => r.current.updateFunding(cfg)); expect(r.current.status).toMatch(/^No update was due/);
+    h.flow = async () => ({ signature: "SIG", landed: true }); await act(() => r.current.updateFunding(cfg)); expect(r.current.status).toBe("Funding updated");
   });
   it("an order that only reduces names no size: the program takes what is left", async () => { const { result: r } = await hook(); await act(() => r.current.trade(cfg, false, 1_500_000n, undefined)); expect(r.current.status).toBe("Position reduced"); });
   it("a close says so; a refused order after it shows neither the old words nor the old link", async () => {
