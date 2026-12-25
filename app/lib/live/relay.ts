@@ -72,7 +72,7 @@ export class IndexerRelay {
   private askDex(): void {
     if (this.asked || !this.o.identify) return; this.asked = true; const conn = this.abort;
     // an indexer that has just come back may refuse the question for a moment, and no page counts the feed as live until it is answered: ask again soon, then less often
-    const again = () => { if (this.abort === conn && this.connected) { this.dexWait = Math.min(this.max, this.dexWait * 2 || this.min); this.dexTimer = setTimeout(() => { this.asked = false; this.askDex(); }, this.dexWait); } };
+    const again = () => { if (this.abort === conn && this.connected) { this.dexWait = Math.min(this.max, this.dexWait * 2 || this.min / 2); this.dexTimer = setTimeout(() => { this.asked = false; this.askDex(); }, this.dexWait); } };
     this.o.identify().then((d) => { if (this.abort !== conn || !this.connected) return; this.dex = d; if (d && this.beat) { this.beat = { ...this.beat, dex: d }; const now = this.beatNow(); if (now) this.out.beat(now); } if (d === null) { this.log("[relay] the indexer cannot say which deployment it serves (LIVE_INDEXER_DEX names it): pages do not count this feed as live"); again(); } }, (e) => { this.log(`[relay] which deployment? ${String((e as Error)?.message ?? e).slice(0, 120)}`); again(); });
   }
 
