@@ -81,8 +81,8 @@ function useLivePrices(it: MarketItem, feed: PriceFeed, per: bigint, intoCandles
 
 const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it, d, entry }) => {
   const slab = it.address.toBase58(), per = tokensPer(it), theme = useChartTheme(), go = useAfterNumbers();
-  // the page's own name for the market (a flagged look-alike carries its mint in it), without the unit in front
-  const name = it.asset ?? it.displaySymbol ?? "Market", ticker = it.unitExp !== undefined ? tickerOf(name, it.unitExp) : name;
+  // the page's own name for the market: the token's ticker without the unit, a flagged look-alike with its mint in it
+  const ticker = it.asset ?? (it.displaySymbol ? tickerOf(it.displaySymbol, it.unitExp ?? -6) : "Market");
   const index = !it.mint && isIndexSymbol(it.asset) ? it.asset : undefined;
   const market = useMemo<ChartMarket>(() => ({ slab, ticker, ...(it.mint ? { mint: it.mint } : index ? { index } : {}) }), [slab, ticker, it.mint, index]);
   const kind = candleKind(market);

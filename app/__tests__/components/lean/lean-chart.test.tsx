@@ -84,7 +84,7 @@ describe("LeanChart", () => {
     await waitFor(() => expect(shapes.map((s) => s.text)).toEqual(["Mark (not updating)"]), wait);
   });
   it("a flagged look-alike keeps its mint in the chart's title", async () => {
-    render(<LeanChart it={market({ asset: "1000PENGU (Fake)" } as never)} />);
+    render(<LeanChart it={market({ asset: "PENGU (Fake)" } as never)} />);
     await waitFor(() => expect(built).toHaveLength(1), wait);
     const info = await (built[0]!.datafeed as { resolveSymbol(n: string, ok: (s: { description: string }) => void, no: (e: string) => void): void });
     const got = await new Promise<{ description: string }>((ok, no) => info.resolveSymbol("x", ok, no));
