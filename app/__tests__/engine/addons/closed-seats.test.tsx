@@ -11,7 +11,7 @@ vi.mock("@/lib/engine/addons/seat/plans", () => {
   const p = (label: string) => async (a: { pool: unknown }) => { h.sent.push(label === "take" || label === "part" ? a.pool : label); return { label, instructions: [], signers: [] }; };
   // the account as the chain has it, read in the dex it is in; `open`: with a position
   const lean = { client: { snapshot: async ([k]: { toBase58(): string }[]) => { const a = h.accounts.get(k!.toBase58()); if (a instanceof Error) throw a; const x = a as { owner: unknown; status?: number; market: string }; return { slot: 7n, markets: new Map(x.status === undefined ? [] : [[x.market, { status: x.status, lastOracleSlot: h.priced, maxStaleness: 4_500n }]]), portfolio: () => ({ owner: x.owner, legs: [] }) }; } }, accountOf: (k: { toBase58(): string }) => h.accounts.get(k.toBase58()) };
-  return { onPyth: async () => false, planOf: Object.fromEntries(["close", "again", "finish", "cancel", "clear", "end", "take", "part"].map((x) => [x, p(x)])), inDexOf: (c: object, dex: unknown) => { h.dexes.push(dex); return { ...c, lean }; } };
+  return { onPyth: async () => false, planOf: Object.fromEntries(["close", "again", "all", "finish", "cancel", "clear", "end", "take", "part"].map((x) => [x, p(x)])), inDexOf: (c: object, dex: unknown) => { h.dexes.push(dex); return { ...c, lean }; } };
 });
 vi.mock("@/lib/engine/addons/seat/read", async (orig) => ({ ...(await orig<object>()), stillHolds: async () => h.stays }));
 vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<unknown>) => { const done = {  plan: await plan(), signature: "S" }; if (h.refuse) throw new Error(h.refuse); return done; } }));
@@ -19,8 +19,8 @@ import { ClosedSeats, EarlierMoney } from "@/components/lean/addons/ClosedSeats"
 
 const key = () => Keypair.generate().publicKey, wallet = key(), U = 1_000_000n;
 const ctx = { conn: { getSlot: async () => h.slot }, dep: { risk: { program: key() } }, lean: { getAccount: async () => { throw new Error("read as an account of this page's own dex"); } } } as never;
-type Row = { asked: boolean; forced: boolean; askSlot: bigint; portfolio: { toBase58(): string }; pool: { market: { toBase58(): string }; dex: unknown } };
-const add = (worth: bigint | Error, positions = 0, status = 0) => { const s = { address: key(), rcfg: key(), portfolio: key(), pool: { market: key(), dex: key() }, asked: false, forced: false, askSlot: 0n }; h.seats.push(s); h.accounts.set(s.portfolio.toBase58(), worth instanceof Error ? worth : { owner: s.address, equity: worth * U, market: s.pool.market.toBase58(), ...(positions ? { status } : {}), positions: Array(positions).fill({ side: "long", notional: 40n * U, closeSize: 1n }) }); return s; };
+type Row = { asked: boolean; forced: boolean; askSlot: bigint; askQty: bigint; portfolio: { toBase58(): string }; pool: { market: { toBase58(): string }; dex: unknown } };
+const add = (worth: bigint | Error, positions = 0, status = 0) => { const s = { address: key(), rcfg: key(), portfolio: key(), pool: { market: key(), dex: key() }, asked: false, forced: false, askSlot: 0n, askQty: 0n }; h.seats.push(s); h.accounts.set(s.portfolio.toBase58(), worth instanceof Error ? worth : { owner: s.address, equity: worth * U, market: s.pool.market.toBase58(), ...(positions ? { status } : {}), positions: Array(positions).fill({ side: "long", notional: 40n * U, closeSize: 1n }) }); return s; };
 const patch = (s: Row, o: object) => h.accounts.set(s.portfolio.toBase58(), { ...(h.accounts.get(s.portfolio.toBase58()) as object), ...o });
 const show = (items: unknown[] | null) => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><ClosedSeats ctx={ctx} wallet={wallet} items={items as never} /></SWRConfig>);
 beforeEach(() => { h.seats = []; h.accounts.clear(); h.sent = []; h.dexes = []; h.refuse = null; h.slot = 7; h.priced = 0n; h.stays = false; }); afterEach(cleanup);
@@ -59,6 +59,9 @@ it("a position there is closed first: asked, waited for, finished by the wallet 
 it("a position that was cut down to nothing is cleared, not closed", async () => {
   const s = add(7n, 1); patch(s, { positions: [{ side: "long", notional: 0n, closeSize: 0n }] });
   show([]); fireEvent.click(await screen.findByTestId("closed-seat-clear")); await waitFor(() => expect(h.sent).toEqual(["clear"])); expect(screen.queryByTestId("closed-seat-close")).toBeNull();
+});
+it("the pool closes the position: all of it can be asked for", async () => {
+  const s = add(7n, 1); s.asked = true; s.forced = true; s.askSlot = 5n; show([]); fireEvent.click(await screen.findByTestId("closed-seat-all")); await waitFor(() => expect(h.sent).toEqual(["all"]));
 });
 it("a market that has ended: the way out goes through Core, no close is asked", async () => {
   add(7n, 1, 1); show([]); fireEvent.click(await screen.findByTestId("closed-seat-clear")); await waitFor(() => expect(h.sent).toEqual(["clear"])); expect(screen.queryByTestId("closed-seat-close")).toBeNull();

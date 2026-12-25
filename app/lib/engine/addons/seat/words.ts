@@ -60,6 +60,8 @@ const BY_WORD: Record<string, string> = {
 export const SPOILT = "Too many of your orders failed on their own terms, so the price servers take no more of them for an hour. You can close with your wallet.";
 /** a close that the pool asked for (op 21) */
 export const FORCED = "This market lost too much. Your position is being closed at the token's price now, at most 10% worse than the market's price. What is left is yours.";
+/** beside FORCED, while the owner has not asked for all of it */
+export const FORCED_ALL = "The market may close only a part of it. If you want to be out completely, ask for all of it: it then leaves at the next agreed price.";
 export const ASKED = "Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds.";
 /** said on the market's page, before it happens (ops 21 and 23; op 22 is the margin line above it) */
 export const OTHERS_CLOSE = "A position under 10% margin at the market's own price is closed even if the token's price has already come back. In two more cases a position can be closed without its owner, all of it or a part: when the market's liquidity lost too much or is small for what is open (at most 10% worse than the market's price), and when one side grows to more than half of that liquidity (against the other side, within 1%). There is no fee, and what is left is the owner's.";

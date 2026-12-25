@@ -25,7 +25,7 @@ import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { PART, expectedFill, offText, partTooSmall, pct, priceNow, pricedInput } from "@/lib/engine/addons/seat/cost";
 import { loses } from "@/lib/engine/addons/seat/plans";
 import { nothingLeft, waysHere } from "@/lib/engine/addons/seat/way-out";
-import { APART, ASKED, ASKED_FLAT, ENDED, FORCED, MARK_OLD_SLOTS, markOld, NO_CAP, NO_PRICE_ENDS, NOTHING_LEFT, OWED, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
+import { APART, ASKED, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, MARK_OLD_SLOTS, markOld, NO_CAP, NO_PRICE_ENDS, NOTHING_LEFT, OWED, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { leverRange, marketLeverage, opening, qtyForLever, roomLeft, whyNoMore, type Lever, type LeverRange } from "@/lib/engine/addons/seat/leverage";
 import { afterOrder } from "@/lib/engine/after-order";
 import { seatBook } from "@/lib/engine/addons/seat/entry";
@@ -268,8 +268,9 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
     asked = (
       <div className="mt-2" data-testid="seat-asked">
         <Notice tone="warn">
-          {forced(s) ? FORCED : ASKED}
+          {forced(s) ? FORCED : ASKED}{steps.includes("all") ? ` ${FORCED_ALL}` : ""}
           <span className="mt-2 flex flex-wrap gap-2">
+            {steps.includes("all") && <Button size="sm" variant="secondary" data-testid="seat-ask-all" disabled={off} loading={d.busy === "ask"} onClick={() => void d.askClose()}>Close all of it</Button>}
             {steps.includes("finish") && <Button size="sm" variant="secondary" data-testid="seat-settle" disabled={off} loading={d.busy === "settle"} onClick={() => void d.settleClose()}>Finish it myself</Button>}
             {steps.includes("cancel") && <Button size="sm" variant="secondary" data-testid="seat-drop" disabled={off} loading={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>}
           </span>

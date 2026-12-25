@@ -42,6 +42,7 @@ export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: Rea
 /** each way out has its button here, in the order of way-out.ts; the first is the one to press */
 const BUTTON: Record<Step, { id: string; label: string; said: string }> = {
   close: { id: "close", label: "Close position", said: ASKED }, again: { id: "close", label: "Close position", said: ASKED },
+  all: { id: "all", label: "Close all of it", said: ASKED },
   finish: { id: "finish", label: "Finish the close", said: "Your position is closed. Now withdraw." }, cancel: { id: "cancel", label: "Cancel the close", said: "The close is cancelled. Your position is unchanged." },
   clear: { id: "clear", label: "Clear the position", said: "Cleared away. Now withdraw." }, end: { id: "end", label: "End the market and leave", said: "The market has ended and your position is out. Now withdraw." },
   take: { id: "take", label: "Withdraw all", said: "Withdrawn to your wallet." }, part: { id: "take", label: "Withdraw free", said: "Withdrawn to your wallet." },

@@ -10,7 +10,7 @@ import { feedProofOf, oldPrice, planRcExit, readLimitsInput } from "../views/rc"
 import { freeOf } from "./free";
 import * as O from "./orders";
 import { keyWorks, readSeat, readSeatView } from "./read";
-import { askOver, owesGain, type Step } from "./way-out";
+import { askOver, mayAll, owesGain, type Step } from "./way-out";
 import { FORCED, GAIN_WAITS, NO_NEW_PRICE, codeText } from "./words";
 
 /** 7 days of 0.4 s */
@@ -136,11 +136,11 @@ export async function planLeave(a: Base & { amount?: bigint }): Promise<EnginePl
 
 /** is this market's price one of Pyth's (and not a token feed of ours)? Not known = no */
 export const onPyth = async (ctx: AddonsContext, market: PublicKey): Promise<boolean> => { const p = await feedProofOf(ctx, market).catch(() => undefined); return !!p && !p.crank; };
-/** The wish to close, on the chain. Without `worst`: at whatever the price is. One that ran out is taken back in the same transaction. */
+/** The wish to close, on the chain. Without `worst`: at whatever the price is. One that ran out is taken back in the same transaction. While the pool closes the position: all of it, at whatever the price is, and only once. */
 export async function planAskClose(a: Base & { worst?: bigint }): Promise<EnginePlan> {
-  const { address, seat } = await mustSeat(a), over = seat.asked && askOver(seat, BigInt(await a.ctx.conn.getSlot("confirmed")), await onPyth(a.ctx, a.pool.market));
-  if (seat.asked && !over) throw new Error(O.forced(seat) ? FORCED : "You asked for a close already.");
-  return { label: "ask for a close", signers: [], instructions: [...(over ? [await dropWhenDue(a, address, seat)] : []), O.askClose(a.pool, { seat: address, signer: a.wallet, qty: O.ALL, worst: a.worst })] };
+  const { address, seat } = await mustSeat(a), over = seat.asked && askOver(seat, BigInt(await a.ctx.conn.getSlot("confirmed")), await onPyth(a.ctx, a.pool.market)), all = !over && mayAll(seat);
+  if (seat.asked && !over && !all) throw new Error(O.forced(seat) ? FORCED : "You asked for a close already.");
+  return { label: "ask for a close", signers: [], instructions: [...(over ? [await dropWhenDue(a, address, seat)] : []), O.askClose(a.pool, { seat: address, signer: a.wallet, qty: O.ALL, ...(all ? {} : { worst: a.worst }) })] };
 }
 export async function planDropClose(a: Base): Promise<EnginePlan> {
   const { address, seat } = await mustSeat(a);
@@ -167,6 +167,6 @@ export async function planClear(a: Base & { mayEnd?: boolean }): Promise<EngineP
 }
 /** the transaction of each step that way-out.ts offers */
 export const planOf: Record<Step, (a: Base) => Promise<EnginePlan>> = {
-  close: planAskClose, again: planAskClose, finish: planSettleClose, cancel: planDropClose, clear: planClear, end: (a) => planClear({ ...a, mayEnd: true }), take: planLeave, part: planLeave,
+  close: planAskClose, again: planAskClose, all: planAskClose, finish: planSettleClose, cancel: planDropClose, clear: planClear, end: (a) => planClear({ ...a, mayEnd: true }), take: planLeave, part: planLeave,
 };
 export type FeedProof = companions.riskController.FeedProof;

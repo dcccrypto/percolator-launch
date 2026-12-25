@@ -13,7 +13,7 @@ import { __forgetTypedForTest, type Outcome, type Settle } from "@/hooks/lean/us
 import { SeatClose, SeatMoney, SeatTicket } from "@/components/lean/addons/SeatTicket";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { APART, FORCED, NO_CAP, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
+import { APART, FORCED, FORCED_ALL, NO_CAP, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
 import { fixtureLimits } from "./limits-fixture";
 
 const U = 1_000_000n, k = () => Keypair.generate().publicKey, me = k(), at = k(), P = fixtureLimits.market.markPrice;
@@ -144,6 +144,11 @@ describe("close", () => {
     expect(screen.getByTestId("seat-close")).toBeTruthy(); cleanup(); // its owner may be quicker than the pool, through the servers
     render(<SeatClose it={item()} d={{ ...at(40, true), byWallet: true }} />); expect(screen.queryByTestId("seat-ask-close")).toBeNull(); expect(screen.getByTestId("seat-asked")).toBeTruthy(); cleanup();
     render(<SeatClose it={item()} d={at(22, false)} />); expect(screen.queryByTestId("seat-drop")).toBeNull(); cleanup(); render(<SeatClose it={item()} d={at(31, false)} />); expect(screen.getByTestId("seat-drop")).toBeTruthy();
+  });
+  it("the pool closes it, and not all of it was asked for: the owner can ask for the rest, with and without price servers; after that it only waits", () => {
+    const at = (askQty: bigint) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, forced: true, askSlot: 995n, askQty } } }); };
+    for (const byWallet of [false, true]) { closed.length = 0; render(<SeatClose it={item()} d={{ ...at(0n), byWallet }} />); expect(screen.getByTestId("seat-asked").textContent).toContain(FORCED_ALL); fireEvent.click(btn("seat-ask-all")); expect(closed).toEqual([["ask"]]); cleanup(); }
+    render(<SeatClose it={item()} d={at((1n << 64n) - 1n)} />); expect(screen.getByTestId("seat-asked").textContent).not.toContain(FORCED_ALL); expect(screen.queryByTestId("seat-ask-all")).toBeNull();
   });
   it("the price servers take no close of this seat: the wallet's way is offered instead", () => {
     render(<SeatClose it={item()} d={desk({ view: seat({ side: "long", size: U }), byWallet: true })} />); expect(screen.queryByTestId("seat-close-25")).toBeNull(); fireEvent.click(btn("seat-ask-close")); expect(closed).toEqual([["ask"]]);

@@ -2,9 +2,9 @@
 /** The table of way-out.ts: for every state of a seat, what gets the money out next. The walk on the real programs (way-out-walk.it.test.ts) shows that it is enough. */
 import { describe, expect, it } from "vitest";
 import { DROP_SLOTS, END_SLOTS, FINISH_PYTH_SLOTS, FINISH_SLOTS, PYTH_LIFE_SLOTS, askOver, waysOut, type Stand } from "@/lib/engine/addons/seat/way-out";
-import { PUSH_LIFE } from "@/lib/engine/addons/seat/orders";
+import { ALL, PUSH_LIFE } from "@/lib/engine/addons/seat/orders";
 
-const at = (o: Partial<Omit<Stand, "seat">> & { age?: bigint; forced?: boolean } = {}): Stand => ({ seat: { asked: o.age !== undefined, forced: !!o.forced, askSlot: 1_000n }, slot: 1_000n + (o.age ?? 0n), pyth: false, status: 0, dead: null, listed: false, position: { closeSize: 5n }, owed: false, ...o });
+const at = (o: Partial<Omit<Stand, "seat">> & { age?: bigint; forced?: boolean; own?: bigint } = {}): Stand => ({ seat: { asked: o.age !== undefined, forced: !!o.forced, askSlot: 1_000n, askQty: o.own ?? ALL }, slot: 1_000n + (o.age ?? 0n), pyth: false, status: 0, dead: null, listed: false, position: { closeSize: 5n }, owed: false, ...o });
 const steps = (o: Parameters<typeof at>[0]) => waysOut(at(o)).steps, L = PUSH_LIFE;
 
 describe("a position", () => {
@@ -14,6 +14,11 @@ describe("a position", () => {
     expect(steps({ age: DROP_SLOTS + 1n })).toEqual(["finish", "cancel"]); expect(steps({ age: L })).toEqual(["finish", "cancel"]); expect(steps({ age: L + 1n })).toEqual(["again", "cancel"]);
   });
   it("one that the pool asked for: its owner cannot take it back before it ran out", () => { expect(steps({ age: L, forced: true })).toEqual(["finish"]); expect(steps({ age: L + 1n, forced: true })).toEqual(["again", "cancel"]); });
+  it("the pool closes it, and its owner has not asked for all of it: that is offered at once, one time. An own wish for a part counts as not all; the controller before c31 (2^63 - 1) takes no second one", () => {
+    for (const own of [0n, 3n]) { expect(waysOut(at({ age: 1n, forced: true, own }))).toEqual({ steps: ["all"], wait: "fill" }); expect(steps({ age: L, forced: true, own })).toEqual(["all", "finish"]); expect(steps({ age: L + 1n, forced: true, own })).toEqual(["again", "cancel"]); }
+    for (const own of [ALL, (1n << 63n) - 1n]) expect(steps({ age: 1n, forced: true, own })).toEqual([]);
+    expect(steps({ age: 1n, own: 3n })).toEqual([]);
+  });
   it("on a Pyth price it is finished sooner, and it runs out sooner", () => { expect(steps({ age: FINISH_PYTH_SLOTS, pyth: true })).toEqual(["finish"]); expect(steps({ age: PYTH_LIFE_SLOTS, pyth: true })).toEqual(["finish"]); expect(steps({ age: PYTH_LIFE_SLOTS + 1n, pyth: true })).toEqual(["again"]); });
   it("a market that ended, was closed, or left nothing of it: cleared, never an order", () => { for (const o of [{ status: 1 }, { status: 2 }, { status: null }, { position: { closeSize: 0n } }]) expect(steps(o)).toEqual(["clear", "part"]); expect(steps({ status: 1, age: 5n })).toEqual(["clear"]); });
   it("no price any more: ended only after a close was asked in vain; where others trade, only after a day", () => {

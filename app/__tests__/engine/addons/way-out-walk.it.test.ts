@@ -52,7 +52,7 @@ async function walk(seed: number) {
   w.send([...po.newSeatIxs(pool, { wallet: me, portfolio: account.publicKey }), ...(await w.client.deposit({ portfolio: account.publicKey, depositor: me, sourceToken: src, amount: money }))], [wallet, account]).must();
   const book = (): Portfolio => w.portfolio(account.publicKey), leg = () => legOf(book(), x.market), size = () => leg()?.rawBasis ?? 0n;
   const market = (): Market => w.market(x.market), seat = async () => (await po.readSeat(conn, pool, me))!, status = () => (w.exists(x.market) ? market().status : null);
-  let feed = true, price = PRICE, forced = false, helper = R.chance(0.4);
+  let feed = true, price = PRICE, forced = false, helper = R.chance(0.4); const foe = R.chance(0.4);
   const tick = (slots = 5n) => { if (!feed || status() !== 0) return w.warp(slots); w.warp(slots); w.post(x, price); w.crank(x); };
   /** a signed order, filled by two price servers */
   const orders = async (buys: boolean, qty: bigint, reduceOnly = false) => {
@@ -80,6 +80,8 @@ async function walk(seed: number) {
   const others = async () => {
     const v = await po.readSeat(conn, pool, me); if (!v) return;
     if (status() === 0 && w.send([liquidatePortfolio(core, { dex: pool.dex, portfolio: account.publicKey, markets: [x.market] })]).ok) log.push("liquidated by somebody");
+    // a stranger who marks the seat for the pool again and again: the owner's own wish has to survive it (council rw-closed-1225-r1, N1)
+    if (foe && kind === "user" && status() === 0) { const b = w.data(pool.cfg); b.writeBigUInt64LE(20_000n * U, 392); w.setData(pool.cfg, pool.program, b); if (w.send([po.closeWinner(pool, { seat: v.address, portfolio: account.publicKey })]).ok) log.push("marked by a stranger"); }
     if (!helper) return;
     if (status() === 0 && v.asked && feed) w.send([po.fresh(pool, account.publicKey), po.fresh(pool, pool.lpPortfolio), po.settleClose(pool, { seat: v.address, portfolio: account.publicKey, relayCfg: x.relayCfg, price: x.source })]);
     if (status() === 1) { sweep(); w.send([resolveMarket(core, { market: x.market })]); }
