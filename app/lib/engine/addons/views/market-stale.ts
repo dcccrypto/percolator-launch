@@ -24,5 +24,5 @@ export const STALE_TITLE = "No live price";
 export function staleLine(it: Pick<MarketItem, "funding" | "oracle">): string {
   const f = it.funding.kind === "relay" ? it.funding : it.oracle;
   const age = f ? ` (last update ${slotsAge(f.dtSlots)} ago)` : "";
-  return `${STALE_TITLE}: this market's price feed is not running right now${age}, so new positions are refused. You can still close an existing position. It trades again by itself when a price lands.`;
+  return `${STALE_TITLE}: this market's price feed is not running right now${age}, so new positions are refused. Closing usually still works. It trades again by itself when a price lands.`;
 }

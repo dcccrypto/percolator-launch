@@ -78,7 +78,7 @@ export default function LeanMarkets() {
             ))}
           </div>
         ) : null}
-        {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These have no live price right now. You can still close; trading resumes when a price lands.</p> : null}
+        {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These have no live price right now. Closing usually still works; trading resumes when a price lands.</p> : null}
         {m.ordered.some((it) => it.mint) ? <p className="text-[11px] text-[var(--text-dim)]">Anyone can launch a market on any token. Check the mint address, not the name.</p> : null}
       </DeploymentGate>
     </PageShell>

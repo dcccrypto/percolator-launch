@@ -67,7 +67,7 @@ export default function LeanTry() {
         <summary className="cursor-pointer">Good to know</summary>
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <li>Test network only. Balances and markets can be reset without notice. Beta software, not audited.</li>
-          <li>A market with no recent price pauses by itself. You can still close.</li>
+          <li>A market with no recent price pauses by itself. Closing usually still works.</li>
           <li>If the network is busy, wait a few seconds and press again. Your funds are not touched.</li>
           <li>More devnet SOL: <a className="underline" href="https://faucet.solana.com" target="_blank" rel="noreferrer">faucet.solana.com</a></li>
         </ul>
