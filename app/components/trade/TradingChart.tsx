@@ -2,7 +2,7 @@
 
 import { timeframeLabel } from "@/lib/chart-timeframe-label";
 import { lotExpOf, tokenUsdOfLotUsd } from "@/lib/v22/lot";
-import { FC, memo, useState, useRef, useEffect, useCallback, useContext, useMemo } from "react";
+import { FC, memo, useState, useRef, useEffect, useCallback, useMemo } from "react";
 import {
   createChart,
   IChartApi,
@@ -21,7 +21,6 @@ import { useLivePrice } from "@/hooks/useLivePrice";
 import { subscribeSlab, getSnapshot } from "@/lib/priceStore/priceStore";
 import { startPerfSpan } from "@/lib/perf/perfTiming";
 import { selectChartSource } from "@/lib/chart-source-select";
-import { indexMatchesMark } from "@/lib/engine/index/candles";
 import { useTokenChart } from "@/hooks/useTokenChart";
 import { usePercolatorCandles } from "@/hooks/usePercolatorCandles";
 import { useUserAccount } from "@/hooks/useUserAccount";
@@ -49,8 +48,7 @@ import { useChartDrawingTool } from "@/hooks/useChartDrawingTool";
 import { useChartDrawings } from "@/hooks/useChartDrawings";
 import { pollWhenVisible } from "@/lib/pollWhenVisible";
 import { useChartZoomControls } from "@/hooks/useChartZoomControls";
-import { openingRange, shouldFitViewport } from "@/lib/chart-fit";
-import { ChartEntry } from "./chart-entry";
+import { shouldFitViewport } from "@/lib/chart-fit";
 import { ChartZoomControls } from "./ChartZoomControls";
 import { ChartZoomOverlay } from "./ChartZoomOverlay";
 import {
@@ -70,7 +68,7 @@ import {
 import { assertNever } from "@/lib/exhaustive";
 import { syncOverlayPriceLine } from "@/lib/chart-overlay-price-line";
 import { liqEdgeFromCoordinate } from "@/lib/chart-liq-edge";
-import { formatMarkPrice, formatUsdFromNumber, chartPricePrecision } from "@/lib/format";
+import { formatUsdFromNumber, chartPricePrecision } from "@/lib/format";
 
 // Phase 2: added 15m timeframe
 type Timeframe = "1m" | "5m" | "15m" | "1h" | "4h" | "1d" | "7d" | "30d";
@@ -151,24 +149,10 @@ function LiveMarkPriceLabel() {
 // doesn't change except on an actual market switch) — the default shallow
 // (Object.is-per-prop) comparison React.memo uses is exactly correct here,
 // no custom comparator needed.
-/** A market of the Lean engine: there is no slab state, so its page hands the chart what it needs. The live mark comes through the price store as usual. */
-export interface LeanChartSource {
-  /** the major whose index history is this market's background (BTC, SOL, ETH); null = none, the chart grows from the live mark */
-  symbol: string | null;
-  /** a market on a token: the history of the token's own largest pool, times the tokens in one unit of the market */
-  token?: { mint: string; symbol: string; units: number };
-  /** the market's mark in USD: a history that does not agree with it is not drawn */
-  markUsd: number;
-  liqUsd: number | null;
-}
-
-const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: LeanChartSource }> = ({
+const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string }> = ({
   slabAddress,
-  mintAddress: mintProp,
-  lean,
+  mintAddress,
 }) => {
-  const isLean = lean !== undefined;
-  const mintAddress = isLean ? lean.symbol ?? lean.token?.mint : mintProp, units = lean && !lean.symbol ? lean.token?.units ?? 1 : 1;
   const { config, adlFactors, wrapperConfigV17 } = useSlabState();
   // Phase 2 (chart decoupling): TradingChart no longer calls useLivePrice()
   // reactively — it owns the ~1000-line indicator/drawing/series lifecycle,
@@ -207,7 +191,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
     deleteDrawing,
     clearAll: clearAllDrawings,
   } = useChartDrawings(slabAddress);
-  const [timeframe, setTimeframe] = useState<Timeframe>(isLean ? "15m" : "1d");
+  const [timeframe, setTimeframe] = useState<Timeframe>("1d");
   const [oraclePrices, setOraclePrices] = useState<PricePoint[]>([]);
 
   // Phase 2: liq price overlay
@@ -320,15 +304,14 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
   // the relaunch markets are priced from (pumpswap / meteora-dlmm). No Pyth:
   // there is no external price-feed tier.
   const {
-    candles: externalPerToken,
+    candles: externalCandles,
     status: externalStatus,
     poolAddress,
     // #2581: scroll-back paging. Only this (DEX/GeckoTerminal) source
     // supports `before_timestamp` paging today — see the range-change
     // effect below for why the other sources are excluded.
     loadOlder: loadOlderExternal,
-  } = useTokenChart(mintAddress ?? null, timeframe, isLean ? null : slabAddress, lean?.symbol ? "/api/lean/candles" : undefined);
-  const externalCandles = useMemo(() => (units === 1 ? externalPerToken : externalPerToken.map((c) => ({ ...c, open: c.open * units, high: c.high * units, low: c.low * units, close: c.close * units }))), [externalPerToken, units]);
+  } = useTokenChart(mintAddress ?? null, timeframe, slabAddress);
   // Read through a ref inside the chart-level range-change handler below —
   // that subscription is registered once per chart lifetime (keyed off
   // chartReady, not timeframe/mint), so it must not close over a stale
@@ -342,7 +325,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
   const {
     candles: percolatorCandlesRaw,
     status: percolatorStatus,
-  } = usePercolatorCandles(isLean ? null : slabAddress ?? null, timeframe);
+  } = usePercolatorCandles(slabAddress ?? null, timeframe);
 
   // Convert from {time: unix-seconds} to {timestamp: ms} shape used by the chart.
   // Memoed so identity is stable between renders that don't change the source
@@ -410,10 +393,6 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
     [externalFinite],
   );
 
-  // Lean: the index history stands in for this market only while it agrees with the market's own mark
-  const lastExternal = externalPriced[externalPriced.length - 1]?.close;
-  const indexOff = isLean && lastExternal !== undefined && !indexMatchesMark(lastExternal, lean.markUsd);
-
   const activeDataSource = selectChartSource({
     percolator: { status: percolatorStatus, pricedBars: percPriced.length },
     // `applicable` marks a source that can never answer for this market:
@@ -423,7 +402,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
     dex: {
       status: externalStatus,
       pricedBars: externalPriced.length,
-      applicable: mintAddress != null && !indexOff,
+      applicable: mintAddress != null,
     },
   });
 
@@ -442,7 +421,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
   // underneath it (ticks can arrive every ~300ms-2s; this preserves the
   // exact same 5s-gated behaviour, just sourced non-reactively).
   useEffect(() => {
-    if ((!config && !isLean) || !slabAddress) return;
+    if (!config || !slabAddress) return;
     // Only feed this fallback when it's actually the active source — same
     // gate as the 10s fallback poll effect below. Previously ungated: on
     // EVERY market (even ones with a real Percolator/DEX source) this
@@ -463,7 +442,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
         return [...prev, { timestamp: now, price: usd }].slice(-1000);
       });
     });
-  }, [config, isLean, slabAddress, hasPercolatorData, hasExternalData]);
+  }, [config, slabAddress, hasPercolatorData, hasExternalData]);
 
   // Fallback poll: when no Percolator/DEX candle source has data, the two
   // effects above are the ONLY way `oraclePrices` ever grows — a one-shot
@@ -482,7 +461,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
   // keeps building over time even when nothing else is available. No-ops the
   // moment a real candle source has data.
   useEffect(() => {
-    if (!slabAddress || isLean) return; // Lean: the page feeds the store with every read of the market
+    if (!slabAddress) return;
     if (hasPercolatorData || hasExternalData) return;
     // Wait for the real sources to SETTLE (not just "not successful yet")
     // before engaging — otherwise this adds the first oraclePrices point
@@ -518,7 +497,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
       cancelled = true;
       disposePoll();
     };
-  }, [slabAddress, isLean, hasPercolatorData, hasExternalData, percolatorStatus, externalStatus]);
+  }, [slabAddress, hasPercolatorData, hasExternalData, percolatorStatus, externalStatus]);
 
   // Derive data. Memoed because oraclePrices only changes on the 5s-gated
   // live-price effect (line ~287), so the filtered slice is reference-stable
@@ -585,9 +564,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
   // JSX return, as it originally was) because useChartZoomControls also
   // needs it, to suppress box-zoom-drag/double-click-reset while there's
   // nothing meaningful on screen to zoom to.
-  // Lean, a token's market: a few bars of our own draw as one huge block. Until its pool's history is here, or five bars, the price stands alone
-  const waitsForHistory = isLean && !!lean.token && !hasExternalData && !hasPercolatorData && candleData.length < 5;
-  const showEmptyOverlay = totalDataPoints === 0 || effectiveSparse || waitsForHistory;
+  const showEmptyOverlay = totalDataPoints === 0 || effectiveSparse;
 
   // Phase 2: volume has data (used to show empty state in volume pane)
   // #2321: guard on Number.isFinite, not just `> 0`. NaN > 0 is false so NaN was
@@ -1128,9 +1105,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
         nextFitData: activeSeriesData,
       })
     ) {
-      const range = isLean ? openingRange(activeSeriesData.length, chart.timeScale().width()) : null;
-      if (range) chart.timeScale().setVisibleLogicalRange(range);
-      else chart.timeScale().fitContent();
+      chart.timeScale().fitContent();
       fitKeyRef.current = fitKey;
     }
     fitDataRef.current = activeSeriesData;
@@ -1172,11 +1147,10 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
   // they can therefore differ from PositionPanel/PositionsDock (which prefer
   // the live price) by (live − on-chain mark).
   const liqLinePrice = (() => {
-    const n = isLean ? lean.liqUsd : liqPriceE6 != null && liqPriceE6 > 0n ? tokenUsdOfLotUsd(Number(liqPriceE6) / 1e6, lotExpOf(slabRaw)) : null;
+    const n = liqPriceE6 != null && liqPriceE6 > 0n ? tokenUsdOfLotUsd(Number(liqPriceE6) / 1e6, lotExpOf(slabRaw)) : null;
     return overlayPrefs.liq && n != null && Number.isFinite(n) && n > 0 ? n : null;
   })();
-  const leanEntry = useContext(ChartEntry);
-  const entryLinePrice = isLean ? (overlayPrefs.entry ? leanEntry : null) :
+  const entryLinePrice =
     overlayPrefs.entry && entryPriceNum != null && Number.isFinite(entryPriceNum) && entryPriceNum > 0
       ? tokenUsdOfLotUsd(entryPriceNum, lotExpOf(slabRaw))
       : null;
@@ -1303,10 +1277,6 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
   // broken on a fresh page load even though a request is in flight.
   const anySourceLoading = externalStatus === "loading" || percolatorStatus === "loading";
   const showLoadingOverlay = totalDataPoints === 0 && anySourceLoading;
-  // a Lean market's chart always says what its newest candle is, like every trading terminal; the crosshair shows any other one
-  const newest = isLean && isCandleStyle(chartStyle) ? candleData[candleData.length - 1] : undefined;
-  const legendBar = hoverBar ?? (newest ? { time: newest.timestamp, open: newest.open, high: newest.high, low: newest.low, close: newest.close, volume: newest.volume ?? 0, isCandle: true } : null);
-  const legendPrice = isLean ? formatMarkPrice : formatUsdFromNumber;
 
   return (
     <div className="flex h-full flex-col rounded-none border border-[var(--border)] bg-[var(--panel-bg)] p-3">
@@ -1314,14 +1284,13 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
           The DEX pool's last-close price used to live here too (e.g. "$84.20 DEX")
           but that contradicted the mark price shown in the market info bar above,
           and the only price on the chart should be the mark. */}
-      <div className={`mb-3 flex shrink-0 flex-wrap items-start justify-between gap-y-2 ${isLean ? "max-sm:items-center max-sm:justify-start max-sm:gap-x-2" : ""}`}>
+      <div className="mb-3 flex shrink-0 flex-wrap items-start justify-between gap-y-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             {/* no history loaded: a dash, not "+0.00%" */}
-            {/* a Lean market has its 24 h change in the bar above, from the same index: a second one here said something slightly different */}
-            {!isLean && <span data-testid="chart-change" className="text-xs" style={{ color: activeData.length < 2 ? "var(--text-muted)" : isUp ? "var(--long)" : "var(--short)" }}>
+            <span data-testid="chart-change" className="text-xs" style={{ color: activeData.length < 2 ? "var(--text-muted)" : isUp ? "var(--long)" : "var(--short)" }}>
               {activeData.length < 2 ? "–" : <>{isUp ? "+" : ""}{formatPriceChange(priceChange, currentPrice)} ({isUp ? "+" : ""}{priceChangePercent.toFixed(2)}%)</>}
-            </span>}
+            </span>
             {hasPercolatorData ? (
               <span
                 className="text-[9px] font-medium uppercase tracking-[0.08em] px-1.5 py-0.5 rounded-sm"
@@ -1334,9 +1303,9 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
               <span
                 className="text-[9px] font-medium uppercase tracking-[0.08em] px-1.5 py-0.5 rounded-sm"
                 style={{ background: "color-mix(in srgb, var(--accent) 10%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 30%, transparent)" }}
-                title={isLean ? `${lean.symbol ? `${lean.symbol}/USD index from public exchanges` : `Trades of ${lean.token?.symbol} in its largest pool (GeckoTerminal)`}. The Mark line is this market's own price.` : poolAddress ? `GeckoTerminal pool: ${poolAddress}` : "Source: GeckoTerminal"}
+                title={poolAddress ? `GeckoTerminal pool: ${poolAddress}` : "Source: GeckoTerminal"}
               >
-                {lean?.symbol ? "Index" : "DEX"}
+                DEX
               </span>
             ) : (
               mintAddress && externalStatus !== "idle" && (
@@ -1353,7 +1322,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
         </div>
 
         {/* Controls */}
-        <div className={`flex flex-wrap items-center gap-2 ${isLean ? "max-sm:contents" : ""}`}>
+        <div className="flex flex-wrap items-center gap-2">
           <ChartStyleMenu value={chartStyle} onChange={setChartStyle} />
           <ChartDisplayMenu prefs={overlayPrefs} onToggle={setOverlayPref} />
           <ChartIndicatorMenu
@@ -1367,7 +1336,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
               row (not overlaid on the canvas) so it can never collide with
               the price/time scale or the canvas-overlaid drawing toolbar,
               and wraps for free at mobile widths via this row's flex-wrap. */}
-          <div className={isLean ? "max-sm:hidden" : "contents"}>{/* a phone zooms with two fingers */}
+          <div className="contents">
             <ChartZoomControls
               onZoomIn={handleZoomIn}
               onZoomOut={handleZoomOut}
@@ -1495,7 +1464,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
               <>
                 <LiveMarkPriceLabel />
                 <div className="mt-1 text-[10px] uppercase tracking-[0.15em] text-[var(--text-dim)]">
-                  {waitsForHistory ? "Price history is on its way" : "Price chart building…"}
+                  Price chart building…
                 </div>
               </>
             ) : (
@@ -1555,30 +1524,30 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
             breathing room past the toolbar's outer edge (8px left + 38px
             wide = 46px right edge; left-12 = 48px would have been only
             2px of clearance). Hidden entirely when not hovering. */}
-        {legendBar && !showEmptyOverlay && (
+        {hoverBar && !showEmptyOverlay && (
           <div
             className="pointer-events-none absolute top-2 left-2 md:left-14 z-10 rounded-none border border-[var(--border)]/60 bg-[var(--bg)]/90 px-2 py-1 font-mono text-[10px] shadow-sm backdrop-blur-sm"
             aria-hidden="true"
           >
             <div className="flex items-center gap-3 whitespace-nowrap">
-              {legendBar.isCandle ? (
+              {hoverBar.isCandle ? (
                 <>
-                  <span className="text-[var(--text-dim)]">O <span className="text-[var(--text)]">{legendPrice(legendBar.open).slice(1)}</span></span>
-                  <span className="text-[var(--text-dim)]">H <span className="text-[var(--text)]">{legendPrice(legendBar.high).slice(1)}</span></span>
-                  <span className="text-[var(--text-dim)]">L <span className="text-[var(--text)]">{legendPrice(legendBar.low).slice(1)}</span></span>
-                  <span className="text-[var(--text-dim)]">C <span className="text-[var(--text)]" style={{ color: legendBar.close >= legendBar.open ? "var(--long)" : "var(--short)" }}>{legendPrice(legendBar.close).slice(1)}</span></span>
+                  <span className="text-[var(--text-dim)]">O <span className="text-[var(--text)]">{formatUsdFromNumber(hoverBar.open).slice(1)}</span></span>
+                  <span className="text-[var(--text-dim)]">H <span className="text-[var(--text)]">{formatUsdFromNumber(hoverBar.high).slice(1)}</span></span>
+                  <span className="text-[var(--text-dim)]">L <span className="text-[var(--text)]">{formatUsdFromNumber(hoverBar.low).slice(1)}</span></span>
+                  <span className="text-[var(--text-dim)]">C <span className="text-[var(--text)]" style={{ color: hoverBar.close >= hoverBar.open ? "var(--long)" : "var(--short)" }}>{formatUsdFromNumber(hoverBar.close).slice(1)}</span></span>
                 </>
               ) : (
-                <span className="text-[var(--text-dim)]">Price <span className="text-[var(--text)]">{legendPrice(legendBar.close).slice(1)}</span></span>
+                <span className="text-[var(--text-dim)]">Price <span className="text-[var(--text)]">{formatUsdFromNumber(hoverBar.close).slice(1)}</span></span>
               )}
-              {legendBar.volume > 0 && (
-                <span className="text-[var(--text-dim)] max-sm:hidden">V <span className="text-[var(--text)]">{legendBar.volume.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span></span>
+              {hoverBar.volume > 0 && (
+                <span className="text-[var(--text-dim)] max-sm:hidden">V <span className="text-[var(--text)]">{hoverBar.volume.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span></span>
               )}
             </div>
           </div>
         )}
 
-        {!isLean && (overlayPrefs.position || overlayPrefs.pnl) && (
+        {(overlayPrefs.position || overlayPrefs.pnl) && (
           <DraggableChartBadges>
             {overlayPrefs.position && <PositionSummary slabAddress={slabAddress} />}
             {overlayPrefs.pnl && <ChartPnlBadge slabAddress={slabAddress} />}
@@ -1607,7 +1576,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
           >
             <span className="uppercase tracking-[0.1em] text-[var(--short)]">Liq</span>
             <span className="text-[var(--short)]">{liqEdge === "above" ? "↑" : "↓"}</span>
-            <span className="text-[var(--text)]">{legendPrice(liqLinePrice)}</span>
+            <span className="text-[var(--text)]">{formatUsdFromNumber(liqLinePrice)}</span>
           </div>
         )}
       </div>
