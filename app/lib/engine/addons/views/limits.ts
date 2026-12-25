@@ -214,8 +214,8 @@ export const slotsToText = (s: bigint): string => {
 /** a position size in units: 2 decimals from one unit up, the real size (up to 6 decimals) below, so 0.0333 BTC is not shown as 0.03 */
 export const unitsText = (atoms: bigint): string => (atoms >= 1_000_000n ? (Number(atoms) / 1e6).toFixed(2) : (Number(atoms) / 1e6).toFixed(6).replace(/\.?0+$/, ""));
 
-/** the client text names wind-down as a way out; wind-down is the one way that works ONLY on an old price and ends the market for everybody, so the added sentence must not say that all of it needs a fresh price (round 3, O1) */
-export const EXIT_WINDOW_TEXT = `${RX.EXIT_WINDOW_TEXT} Closing or trading needs a recent price; wind-down is possible only on an old price, and it ends the market for everybody.`;
+/** the client text names wind-down as a way out; wind-down is the one way that works ONLY on an old price and ends the market for everybody, so the added sentence must not say that all of it needs a fresh price (round 3, O1). Round 4: nor that trading needs one (two holders can close against each other on an old price; an ended market needs none), so it claims only what Core refuses: a close against the pool on an open market with an old price (106) */
+export const EXIT_WINDOW_TEXT = `${RX.EXIT_WINDOW_TEXT} While the market is open, closing against the pool needs a recent price from this market; wind-down is possible only on an old price, and it ends the market for everybody.`;
 
 /** plain wording lines for the panel */
 export function limitsLines(v: LimitsView, mark: bigint): string[] {
