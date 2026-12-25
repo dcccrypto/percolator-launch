@@ -9,6 +9,7 @@ import { useMarketLimits, type MarketLimitsData } from "@/hooks/lean/addons/useM
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
+import { closeNote, isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { limitsLines, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
 import { tradeGate, defaultOrderSize, type RcQuote } from "@/lib/engine/addons/views/quote";
 import { groupMarkets, marketRank, startsOpen, marketSummary } from "@/lib/engine/addons/views/market-order";
@@ -114,7 +115,7 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
       {item.funding.kind === "relay" && item.funding.next.hold && <p className="text-[12px] text-[var(--text-muted)]">The next funding update would be held (nothing sent) until it is due.</p>}
       {item.limits && (
         <ul data-testid={`leverage-${id}`} className="mt-2 list-disc pl-5 text-[13px]">
-          {limitsLines(item.limits, item.markPrice).map((l) => <li key={l}>{l}</li>)}
+          {limitsLines(item.limits, item.markPrice, isMarketStale(item)).map((l) => <li key={l}>{l}</li>)}
         </ul>
       )}
       {item.riskCfgWarning && (
@@ -143,7 +144,7 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
           {sellQuote && <p data-testid={`trade-quote-sell-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">Sell: expected price about {priceText(sellQuote.px)}; refused if it fills below {priceText(sellQuote.limitPx)}.</p>}
           {!blocked && (buyGate.block || sellGate.block) && <p data-testid={`trade-no-quote-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{buyGate.block === sellGate.block ? buyGate.block : [buyGate.block && `Buy: ${buyGate.block}`, sellGate.block && `Sell: ${sellGate.block}`].filter(Boolean).join(" ")}</p>}
           {blocked && <p data-testid={`trade-blocked-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{blocked}</p>}
-          <p data-testid={`exit-window-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{EXIT_WINDOW_TEXT}</p>
+          <p data-testid={`exit-window-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{closeNote(item) ?? EXIT_WINDOW_TEXT}</p>
         </div>
       )}
     </section>

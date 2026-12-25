@@ -56,7 +56,7 @@ export const NO_POSITION_READ_LINE = "Loading your position, wait a few seconds.
  * The market's FeedRelay is halted (cfg byte 7, set by the guardian): no price update lands, so Core keeps the last mark and would still accept opens at it until
  * the oracle ages past maxStaleness. The app refuses opens and size increases at once; reducing and closing are never blocked.
  */
-export const HALTED_LINE = "This market's price feed is halted, so new positions and size increases are off. Reducing or closing your position still works.";
+export const HALTED_LINE = "This market's price feed is halted, so new positions and size increases are off.";
 
 /**
  * What Buy / Sell may do for this order. `walletUnknown` = the wallet has a trading account but its position could not be read (a reduction must not be

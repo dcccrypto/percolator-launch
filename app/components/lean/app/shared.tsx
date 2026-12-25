@@ -20,7 +20,7 @@ import { stageLine } from "@/lib/engine/addons/views/enable";
 import type { EnginePosition } from "@/lib/engine/types";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
 import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, LIQ_PRICE_HEADER, LIQ_PRICE_HINT, POSITION_HEALTH_HEADER, POSITION_HEALTH_HINT, healthFigures, hiddenRiskText, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
-import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
+import { closeNote, isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
@@ -248,7 +248,8 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} loading={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</Button>
                     ) : r.core && !r.core.foreign ? (
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} onClick={() => void account.actions.close(r.core!.marketId)}>Close</Button>
-                    ) : <span className="text-[11px] text-[var(--text-dim)]">wind-down only</span>}
+                    ) : <span className="text-[11px] text-[var(--text-dim)]">no close here</span>}
+                    {r.item && closeNote(r.item) && <div data-testid="lean-close-old-price" className="mt-1 text-[11px] text-[var(--warning)]">{closeNote(r.item)}</div>}
                   </td>
                 </tr>
               );})}

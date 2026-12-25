@@ -25,7 +25,7 @@ import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { checkHedge } from "@/lib/engine/leg-health";
 import { hedgeWarningText } from "@/lib/engine/leg-health-copy";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
-import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
+import { closeNote, isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { indexerUrl } from "@/components/lean/HistoryPanel";
@@ -156,6 +156,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
       {hedgeText && <p data-testid="lean-hedge-warning" className="mt-3 border border-[var(--warning)]/40 px-3 py-2 text-[12px] text-[var(--warning)]">{hedgeText}</p>}
       {noFree ? <p data-testid="lean-ticket-no-free" className="mt-3 text-[12px] text-[var(--warning)]">Your collateral is in use by other positions. Close one or deposit more.</p> : null}
       {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : null}
+      {it.position && closeNote(it) && <p data-testid="lean-close-old-price" className="mt-3 text-[12px] text-[var(--warning)]">{closeNote(it)}</p>}
       {!connected ? <div className="mt-3 [&_button]:w-full"><ConnectButton /></div> : (
         <>
           {!hasAccount && a.account !== undefined ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit below to start trading.</p> : null}
@@ -199,7 +200,7 @@ const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
       </p>
       <details className="mt-4 border-t border-[var(--border)]/40 pt-3 text-[12px] text-[var(--text-secondary)]">
         <summary className="cursor-pointer select-none text-[var(--text)]">Rules and price source</summary>
-        {it.limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(it.limits, it.markPrice).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{EXIT_WINDOW_TEXT}</p>}
+        {it.limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(it.limits, it.markPrice, isMarketStale(it)).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{isMarketStale(it) ? staleLine(it) : EXIT_WINDOW_TEXT}</p>}
         {priceSourceLine(it) && <p data-testid="lean-price-source" className="mt-3">{priceSourceLine(it)}</p>}
         {it.smoothed && <p data-testid="lean-smoothing" className="mt-1">{smoothingLine(it) ?? "Long-tail class: the mark follows a smoothed price (it moves at most a set step per update) so a short spike cannot liquidate you."}</p>}
         {it.funding.kind === "relay" && <p className="mt-1">{fundingLandedLine(it.funding)}</p>}
@@ -331,7 +332,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                 {isMarketStale(it)
                   ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
                   : <>
-                    {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market. Closes still work.</Notice>}
+                    {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market.</Notice>}
                     {it.funding.kind === "relay" && it.funding.dtSlots > 750n && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
                   </>}
                 {openBlockLine(it) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(it)}</Notice>}

@@ -1,9 +1,10 @@
 /**
- * A market whose oracle is older than its maxStaleness is PAUSED for the user: the program refuses opens (closes still work) until a price lands.
+ * A market whose oracle is older than its maxStaleness is PAUSED for the user: the program refuses opens until a price lands, and a close may be refused too.
  * Devnet serves a capped set of markets on the free RPC budget, so most markets sit in this state on purpose (22 Dec). The pages say so before the
  * user tries (this is the MarketItem twin of lib/engine/market-paused.ts, which serves the internal /lean page).
  * Unknown age or unknown limit (no FeedRelay funding view and no user-market oracle age, limit 0) is not stale: nothing is claimed.
  */
+import { formatUnits } from "../../units";
 import type { MarketItem } from "./read";
 
 export const SLOT_SECONDS = 0.4;
@@ -20,9 +21,14 @@ export function slotsAge(slots: bigint): string {
   return s < 120 ? `${s} s` : s < 7200 ? `${Math.round(s / 60)} min` : s < 172_800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86_400)} days`;
 }
 
+export const oldPriceLine = (mark: bigint, slots: bigint): string => `The last price, $${formatUnits(mark, 6, mark >= 1_000_000n ? 4 : 6)}, is ${slotsAge(slots)} old. A close is based on it, unless a newer one lands first.`;
+/** what stands at a Close button while the price is old, else null */
+export const closeNote = (it: Pick<MarketItem, "funding" | "status" | "oracle" | "markPrice"> | undefined): string | null =>
+  it && isMarketStale(it) ? oldPriceLine(it.markPrice, (it.funding.kind === "relay" ? it.funding : it.oracle!).dtSlots) : null;
+
 export const STALE_TITLE = "No live price";
 export function staleLine(it: Pick<MarketItem, "funding" | "oracle">): string {
   const f = it.funding.kind === "relay" ? it.funding : it.oracle;
   const age = f ? ` (last update ${slotsAge(f.dtSlots)} ago)` : "";
-  return `${STALE_TITLE}: this market's price feed is not running right now${age}, so new positions are refused. You can still close an existing position. It trades again by itself when a price lands.`;
+  return `${STALE_TITLE}${age}. New positions are refused until one lands, and a close may be refused too.`;
 }
