@@ -4,7 +4,7 @@
  * that nothing happened in between; else there is none. Display only.
  */
 import { Ed25519Program, type Connection, type PublicKey } from "@solana/web3.js";
-import { ORDER_SIZE, fillEvent, parseOrder } from "./orders";
+import { ORDER_SIZE, fillEvent, orderMessage, parseOrder, type Order } from "./orders";
 import type { SeatView } from "./read";
 
 /** `held`: signed contracts; `cost`: sum of size x price of what is open; `seq`: the seat's number after the last fill */
@@ -53,18 +53,26 @@ export const LOOK_BACK = 40;
 /** instructions besides a fill that take one number of the seat: a key, an asked close, a takeover */
 const TAKES_ONE = [12, 15, 18];
 /** The fill in a transaction of this seat, or how many of its numbers something else took. A fill's side comes from the order that was signed; a close settled on chain has none and always makes the position smaller */
-export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: string, seat: PublicKey, program?: PublicKey): Promise<{ seq: bigint; px: bigint; qty: bigint; buys: boolean | null } | { others: number }> {
+export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: string, seat: PublicKey, program?: PublicKey): Promise<{ seq: bigint; px: bigint; qty: bigint; buys: boolean | null; /** the signed order, hex */ order?: string; exit?: boolean } | { others: number }> {
   const t = await conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
   if (!t) throw new Error("not there yet");
   const e = t.meta?.err ? null : fillEvent(t.meta?.logMessages ?? []), keys = t.transaction.message.staticAccountKeys;
   if (!e) return { others: t.meta?.err || !program ? 0 : t.transaction.message.compiledInstructions.filter((i) => keys[i.programIdIndex]?.equals(program) && TAKES_ONE.includes(i.data[0]) && i.accountKeyIndexes.some((k) => keys[k]?.equals(seat))).length };
   for (const i of t.transaction.message.compiledInstructions) {
     if (!keys[i.programIdIndex]?.equals(Ed25519Program.programId)) continue;
-    try { const d = Buffer.from(i.data), o = parseOrder(d.subarray(d.length - ORDER_SIZE)); if (o.seat.equals(seat) && o.seq === e.seq) return { ...e, buys: o.buys }; } catch { /* another signature */ }
+    try { const d = Buffer.from(i.data), order = d.subarray(d.length - ORDER_SIZE), o = parseOrder(order); if (o.seat.equals(seat) && o.seq === e.seq) return { ...e, buys: o.buys, order: order.toString("hex") }; } catch { /* another signature */ }
   }
   return { ...e, buys: null };
 }
-/** 
+/** The fill of exactly this order, when the servers' answer to it was lost: `sig` if one of them named the transaction, else the seat's newest ones. Null = not found (or it was another device's order) */
+export async function fillOf(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, o: Order, sig?: string): Promise<{ sig: string; px: bigint; qty: bigint; exit: boolean } | null> {
+  const mine = orderMessage(o).toString("hex");
+  const look = async (s: string) => { const f = await fillIn(conn, s, o.seat).catch(() => null); return f && "px" in f && f.order === mine ? { sig: s, px: f.px, qty: f.qty, exit: f.exit === true } : null; };
+  const named = sig ? await look(sig) : null; if (named) return named;
+  const list = await conn.getSignaturesForAddress(o.seat, { limit: 5 }, "confirmed").catch(() => []);
+  return (await Promise.all(list.filter((s) => !s.err && s.signature !== sig).map((s) => look(s.signature)))).find((f) => f !== null) ?? null;
+}
+/**
  * Adds up a position from the seat's own transactions, newest first, back to where it was opened. False = not found within LOOK_BACK, or something is missing: a node lists a new
  * transaction late, and older fills could add up to the same size at another price. The seat's number tells: from the newest fill listed to now every number must be accounted for.
  */

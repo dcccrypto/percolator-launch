@@ -2,7 +2,7 @@
 /** Entry prices of seat positions and the newest-state rule: a price is shown only when every fill is accounted for, and a fill never waits for the list. */
 import { beforeEach, describe, expect, it } from "vitest";
 import { Ed25519Program, Keypair } from "@solana/web3.js";
-import { __forgetEntriesForTest, addFill, fillIn, lookBack, noteFill, seatEntry, type SideFill } from "@/lib/engine/addons/seat/entry";
+import { __forgetEntriesForTest, addFill, fillIn, fillOf, lookBack, noteFill, seatEntry, type SideFill } from "@/lib/engine/addons/seat/entry";
 import { dropAhead, liveSeat, liveSeats, newer, seatKey, tellSeat, withLiveSeats } from "@/lib/engine/addons/seat/live";
 import { orderMessage } from "@/lib/engine/addons/seat/orders";
 import { filledText } from "@/lib/engine/addons/seat/words";
@@ -57,7 +57,12 @@ describe("from the chain alone", () => {
   });
   it("a history that is cut finds nothing; the fill of a transaction carries its side", async () => {
     expect(await lookBack(chain([{ seq: 9n, px: 100n, qty: 4n, buys: true }]), program, view(10n, 10n))).toBe(false);
-    expect(await fillIn(chain([{ seq: 9n, px: 100n, qty: 4n, buys: true }]), "0", address)).toEqual({ seq: 9n, px: 100n, qty: 4n, exit: false, buys: true });
+    expect(await fillIn(chain([{ seq: 9n, px: 100n, qty: 4n, buys: true }]), "0", address)).toEqual({ seq: 9n, px: 100n, qty: 4n, exit: false, buys: true, order: orderMessage({ seat: address, seq: 9n, qty: 4n, worst: 1n, buys: true, madeSlot: 1n, lastSlot: 2n }).toString("hex") });
+  });
+  it("the fill of an order whose answer was lost: by the transaction that was named, or among the seat's newest; another device's order with that number is not mine", async () => {
+    const o = { seat: address, seq: 9n, qty: 4n, worst: 1n, buys: true, madeSlot: 1n, lastSlot: 2n }, c = chain([{ op: 13 }, { seq: 9n, px: 100n, qty: 4n, buys: true }, { seq: 8n, px: 7n, qty: 1n, buys: true }]);
+    for (const named of ["1", undefined, "0"]) expect(await fillOf(c as never, o, named)).toEqual({ sig: "1", px: 100n, qty: 4n, exit: false });
+    expect(await fillOf(c as never, { ...o, worst: 2n })).toBeNull(); expect(await fillOf(c as never, { ...o, seq: 10n })).toBeNull();
   });
 });
 

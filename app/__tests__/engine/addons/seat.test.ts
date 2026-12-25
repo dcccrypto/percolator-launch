@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** The order side of a pool with price servers: what counts as an answer, what is said when there is none, and that nothing is called "nothing happened" before the chain says so. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Ed25519Program, Keypair, PublicKey } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import { AWAY_MS, Lane, basePrice, tooFarApart, type Desk, type Socket } from "@/lib/engine/addons/seat/servers";
 import { ALL, ORDER_SIZE, deriveSeat, orderMessage, parseOrder, parseSeat, type Order, type Pool } from "@/lib/engine/addons/seat/orders";
@@ -139,6 +139,14 @@ describe("one order from press to end", () => {
   });
   it("no answer, but the chain filled it: never 'nothing happened'", async () => {
     const w = open(), p = run(w, chain(() => 8n, () => 130)); await answer(w, [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
+  });
+  it("the answer is lost but the chain names this very order: it is said as the fill it is", async () => {
+    const w = open(), c = chain(() => 8n, () => 130), stages: string[] = []; let sent = "";
+    const conn = { ...c, getSignaturesForAddress: async () => [{ signature: "S", err: null }], getTransaction: async () => ({ meta: { err: null, logMessages: ["Program log: 0xaa, 0x7, 0x9, 0x5, 0x0"] },
+      transaction: { message: { staticAccountKeys: [Ed25519Program.programId], compiledInstructions: [{ programIdIndex: 0, data: Buffer.concat([Buffer.alloc(112), Buffer.from(sent, "base64")]), accountKeyIndexes: [] }] } } }) };
+    const p = run(w, conn, seat(), keys(key), (s) => stages.push(s.at)); await settle(); sent = String((w.last(0).orders()[0] as unknown as { order: string }).order);
+    await answer(w, [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]);
+    await expect(p).resolves.toEqual({ kind: "filled", fill: { sig: "S", slot: 0n, px: 9n, qty: 5n, exit: false } }); expect(stages).toEqual(["sent", "filled", "confirmed"]);
   });
   it("no answer and the last slot is over: it says so; a network that lags behind is waited for", async () => {
     const w = open(); let slot = 120; const p = run(w, chain(() => 7n, () => (slot += 2), 2)); await answer(w, [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "late", text: LATE }); expect(slot).toBeGreaterThanOrEqual(126);

@@ -5,7 +5,7 @@
 import type { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
 import type { KeyStore } from "./keys";
-import { fillIn } from "./entry";
+import { fillIn, fillOf } from "./entry";
 import { ALL, mayTrade, parseSeat, type Order, type Pool, type Seat } from "./orders";
 import { LIFE, type Fill, type Lane } from "./servers";
 import { LATE, SERVERS_AWAY, UNSURE, codeText, noText } from "./words";
@@ -42,7 +42,8 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   if (seat.seat.asked) return { kind: "refused", why: "asked", text: noText("asked") };
   if (!key || !mayTrade(seat.seat, key.publicKey, slot)) return { kind: "refused", why: "key", text: noText("key") };
   const o: Order = { seat: seat.address, seq: seat.seat.seq, qty: w.qty, worst: w.worst, buys: w.buys, reduceOnly: !!w.reduceOnly, madeSlot: slot, lastSlot: slot + LIFE };
-  const out = await d.lane.send(desk, o, key, (s, sig) => stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}) }));
+  let named: string | undefined;
+  const out = await d.lane.send(desk, o, key, (s, sig) => { named = sig ?? named; stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}) }); });
   if (out.kind === "away") return { kind: "refused", why: "away", text: SERVERS_AWAY };
   const used = (s: Seat) => s.seq > o.seq;
   if (out.kind === "filled") {
@@ -58,6 +59,11 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   // "nothing happened" is said only when the chain says so: an unanswered order when its last slot is over, a refused one as the chain stands
   const s = await seatFrom(d, seat.address, out.kind === "late" ? o.lastSlot + 1n : 0n, slot, used, out.kind === "late" ? 40 : 5);
   if (!s) return { kind: "unsure", text: UNSURE };
+  if (used(s)) {
+    // the answer was lost, not the order: the chain knows at which price it filled
+    const f = await fillOf(d.ctx.conn, o, named).catch(() => null);
+    if (f) { const fill = { ...f, slot: 0n }; stage?.({ at: "filled", fill }); stage?.({ at: "confirmed", fill }); return { kind: "filled", fill }; }
+  }
   if (used(s)) return out.kind === "refused" && (out.why === "number" || out.why === "1045") ? { kind: "refused", why: "number", text: codeText(1045) } : { kind: "unsure", text: UNSURE };
   if (out.kind === "late") return { kind: "refused", why: "late", text: LATE };
   return { kind: "refused", why: out.why, text: out.why === "number" ? "Your last order has not run out yet. Press again in a few seconds." : out.text };

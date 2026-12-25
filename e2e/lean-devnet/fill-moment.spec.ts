@@ -73,7 +73,7 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
 
     // one order in slow motion
     mode = "hold sent"; await ready("50"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "sent"); await shot(page, "1-pressed");
-    mode = "hold done"; const go = held.splice(0), done: (() => void)[] = []; go.forEach((f) => f());
+    mode = "hold done"; const go = held.splice(0), done: (() => void)[] = []; go.forEach((f) => f()); await page.waitForTimeout(300);
     // what was held may already have the fill in it: then "filling" was passed; it is pictured with the next order
     if ((await id(page, "seat-status").getAttribute("data-stage")) !== "filling") { await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 20_000 }); await ready("50"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "filling", { timeout: 20_000 }); }
     await shot(page, "2-filling"); mode = "through"; done.push(...held.splice(0));
