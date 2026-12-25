@@ -31,10 +31,14 @@ function resultOf(t: TokenFacts, cfg: RuleConfig, now: number) {
 
 /** how many of today's most traded tokens are checked, and how many of those that pass are kept (a launch hides the ones that have a market already) */
 export const QUALIFY_CHECKED = 16, QUALIFY_KEPT = 12;
-/** tokens traded a lot today that can have a market right now, judged by the same rule as a search and a launch */
-export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = Date.now()) {
+/**
+ * tokens traded a lot today that can have a market right now, judged by the same rule as a search and a launch. `partial` on the answer = not every token could be
+ * checked (an outside service failed), so tokens may be missing that pass: it is not to be kept as long as a whole look
+ */
+export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = Date.now()): Promise<ReturnType<typeof resultOf>[] & { partial?: boolean }> {
   const found = (await jupTrending(f)).filter((t) => !([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(t.id)).slice(0, QUALIFY_CHECKED);
   if (!found.length) return [];
   const facts = await collectFacts(found.map((t) => t.id), f, found, true);
-  return facts.map((t) => resultOf(t, cfg, now)).filter((r) => r.check.status === "ok").slice(0, QUALIFY_KEPT);
+  const passed = facts.map((t) => resultOf(t, cfg, now)).filter((r) => r.check.status === "ok").slice(0, QUALIFY_KEPT);
+  return facts.some((t) => t.unchecked) ? Object.defineProperty(passed, "partial", { value: true }) : passed;
 }
