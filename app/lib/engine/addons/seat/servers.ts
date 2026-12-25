@@ -5,6 +5,7 @@
 import type { PublicKey } from "@solana/web3.js";
 import { ORDER_GAP, orderMessage, type Order } from "./orders";
 import type { TradeKey } from "./keys";
+import { goOnText, stopOf, stopSaid, type StopSaid } from "./stop";
 import { REFUSED, codeText, noText } from "./words";
 
 export interface Socket { readyState: number; send(s: string): void; close(): void; onopen: (() => void) | null; onmessage: ((e: { data: unknown }) => void) | null; onclose: (() => void) | null; onerror: ((e: unknown) => void) | null }
@@ -13,7 +14,7 @@ export interface Desk { pool: PublicKey; seat: PublicKey; portfolio: PublicKey |
 export interface Fill { sig: string; slot: bigint; px: bigint; qty: bigint; exit: boolean }
 export type Outcome = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "late"; /** what two servers said while it could still fill */ why?: string } | { kind: "away" };
 /** what the servers say now about one pool; null = fewer than two of them have said it */
-export interface LaneState { alive: number; /** nothing can be filled now */ away: boolean; /** and that is because they do not know the pool (yet): a market made a moment ago */ unknown?: boolean; slot: bigint | null; prices: bigint[]; capUsd: bigint | null; minUsd: bigint | null }
+export interface LaneState { alive: number; /** nothing can be filled now */ away: boolean; /** and that is because they do not know the pool (yet): a market made a moment ago */ unknown?: boolean; slot: bigint | null; prices: bigint[]; capUsd: bigint | null; minUsd: bigint | null; /** the pool has lost much (stop.ts); null = they have no such rule */ stop?: StopSaid | null }
 
 export const AWAY_MS = 3_000, HELLO_MS = 1_000, PRICE_LIVES_MS = 10_000, NEED = 2;
 /** a server that did not know a pool is asked again every HELLO_MS; its last answer counts this long */
@@ -28,7 +29,7 @@ export const LIFE = 25n;
 const SILENT_MS = 20_000;
 const isNumber = (w: string | undefined) => w === "number" || w === "1045";
 
-interface Said { slot: bigint | null; price: bigint; capUsd: bigint; minUsd: bigint; at: number; /** how old the price was at the server when it said so; 0 = it does not say */ old: number }
+interface Said { slot: bigint | null; price: bigint; capUsd: bigint; minUsd: bigint; at: number; /** how old the price was at the server when it said so; 0 = it does not say */ old: number; stop: StopSaid | null }
 interface Line { url: string; ws: Socket | null; up: boolean; downAt: number; tries: number; slot: bigint | null; slotAt: number; pools: Map<string, Said>; /** when it last answered a greeting with "I do not serve that pool" (it does not say which) */ unknownAt: number }
 /** `held`: two servers refuse it with this word, but it may still fill */
 type Hear = (s: "sent" | "filling" | "held", sig?: string, steps?: unknown) => void;
@@ -48,6 +49,8 @@ export class Lane {
   /** pools whose price is only shown: greeted in turn with what GREET_MAX leaves */
   private shown = new Map<string, { pool: PublicKey; users: number; since: number }>();
   private turn = 0;
+  /** who waits for the answers to an owner's go-on, by pool */
+  private words = new Map<string, (from: number, open: boolean, why?: string) => void>();
   private running = new Map<string, Running>();
   private hears = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -113,7 +116,8 @@ export class Lane {
     let x: Record<string, unknown>; try { x = JSON.parse(text) as Record<string, unknown>; } catch { return; } if (!x || typeof x !== "object") return;
     const l = this.lines[from], slot = big(x.slot);
     if ((x.t === "slot" || x.t === "ready") && slot !== null) { l.slot = slot; l.slotAt = this.now(); this.expire(); }
-    if (x.t === "ready" && typeof x.pool === "string") { const price = big(x.price) ?? 0n; l.pools.set(x.pool, { slot, price, capUsd: big(x.capUsd) ?? 0n, minUsd: big(x.minUsd) ?? 0n, at: this.now(), old: typeof x.ageMs === "number" && x.ageMs > 0 ? x.ageMs : 0 }); }
+    if (x.t === "ready" && typeof x.pool === "string") { const price = big(x.price) ?? 0n; l.pools.set(x.pool, { slot, price, capUsd: big(x.capUsd) ?? 0n, minUsd: big(x.minUsd) ?? 0n, at: this.now(), old: typeof x.ageMs === "number" && x.ageMs > 0 ? x.ageMs : 0, stop: stopSaid(x.stop) }); }
+    if (x.t === "goon" && typeof x.pool === "string") this.words.get(x.pool)?.(from, x.open === true, typeof x.why === "string" ? x.why : undefined);
     if (x.t === "no" && x.id === "" && x.code === "pool") l.unknownAt = this.now();
     const r = typeof x.id === "string" ? this.running.get(x.id) : undefined;
     if (r && (x.job === undefined || x.job === r.job)) {
@@ -149,7 +153,21 @@ export class Lane {
     const low = (f: (s: Said) => bigint) => (said.length >= NEED ? sorted(said.map(f))[0] : null), prices = sorted(said.flatMap((s) => (s.price > 0n && fresh(s, this.now()) ? [s.price] : [])));
     const down = this.lines.filter((l) => !l.up && this.now() - l.downAt >= AWAY_MS).length;
     // two of three gone for 3 s: with only one left nothing can be filled
-    return { alive, away: unknown || this.lines.length - down < NEED, ...(unknown ? { unknown } : {}), slot: this.slot(), prices: prices.length >= NEED ? prices : [], capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };
+    return { alive, away: unknown || this.lines.length - down < NEED, ...(unknown ? { unknown } : {}), slot: this.slot(), prices: prices.length >= NEED ? prices : [], capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd), stop: stopOf(said.flatMap((s) => (s.stop ? [s.stop] : []))) };
+  }
+
+  /** The owner of a stopped pool says go on. True when two servers are open again, so that orders can fill; else what they said against it. */
+  async goOn(pool: PublicKey, lostPct: number, sign: (text: Uint8Array) => Promise<Uint8Array>): Promise<{ open: boolean; why?: string }> {
+    const slot = this.slot(), k = pool.toBase58(); if (slot === null) return { open: false, why: "The price servers do not answer. Try again in a moment." };
+    const g = { pool, shown: Math.round(lostPct * 10), slot }, sig = Buffer.from(await sign(new TextEncoder().encode(goOnText(g)))).toString("base64");
+    return new Promise((ok) => {
+      const open = new Set<number>(), no = new Map<number, string>(); let timer: ReturnType<typeof setTimeout> | undefined;
+      const end = (r: { open: boolean; why?: string }) => { if (this.words.get(k) !== hear) return; this.words.delete(k); clearTimeout(timer); this.tick(); ok(r); };
+      const why = () => { const v = [...no.values()][0]; return v ? `The price servers said no: ${v}.` : "The price servers do not answer. Try again in a moment."; };
+      const hear = (from: number, is: boolean, w?: string) => { if (is && !w) { open.add(from); no.delete(from); } else no.set(from, w ?? "no reason given"); if (open.size >= NEED) end({ open: true }); else if (no.size > this.lines.length - NEED) end({ open: false, why: why() }); };
+      this.words.set(k, hear); timer = setTimeout(() => end({ open: false, why: why() }), 5_000);
+      if (this.lines.filter((l) => this.say(l, { t: "goon", pool: k, shown: g.shown, slot: `${g.slot}`, sig })).length < NEED) end({ open: false, why: why() });
+    });
   }
 
   /** Signs and sends one order; ends when it filled, when all three servers say that they never signed it and never will, or when it can no longer land. */
