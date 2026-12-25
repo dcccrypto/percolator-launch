@@ -27,6 +27,8 @@ const lev = (x100: bigint) => `${Number(x100) / 100}×`;
 export const LIQUIDITY_CHOICES = [500, 1_000, 5_000, 20_000];
 /** the example the earnings are shown for, quote atoms: it fits the size limit of the default market */
 export const EXAMPLE_OPEN = 1_000n * U;
+/** above this share of the token's pool depth, pushing its price there can pay somebody who trades the market (simulations of 25 Dec, a pool fee of 1 %) */
+export const PUSH_PAYS_SHARE = 0.017;
 
 const Fact: FC<{ k: string; testid: string; tip?: string; children: ReactNode }> = ({ k, testid, tip, children }) => (
   <div data-testid={testid} title={tip} className="min-w-0"><dt className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">{k}</dt><dd className="mt-0.5 text-[14px] tabular-nums text-[var(--text)]">{children}</dd></div>
@@ -37,6 +39,7 @@ const Line: FC<{ k: ReactNode; v: ReactNode; strong?: boolean }> = ({ k, v, stro
 
 export interface LaunchSettingsProps {
   terms: FeedOffer | null;
+  /** dollars in the token's own pools */ depthUsd: number | null;
   lp: string; setLp: (v: string) => void;
   buf: string; setBuf: (v: string) => void;
   spreadBps: number; setSpread: (v: number) => void;
@@ -45,7 +48,7 @@ export interface LaunchSettingsProps {
   busy: boolean;
 }
 
-export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy }) => {
+export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy }) => {
   const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), reach = leverageFor(lpAtoms, dials), later = steps.filter((s) => s.from > lpAtoms);
   const side = terms ? Math.min((terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000, Number(poolRoom(lpAtoms)) / 1e6) : null;
   const money = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split) : null;
@@ -64,6 +67,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf,
             className={`${chip} ${lpAtoms === BigInt(v) * U ? "border-[var(--accent)] text-[var(--text)]" : "border-[var(--border)] text-[var(--text-secondary)]"}`}>{dollars(v)}</button>
         ))}
       </div>
+      {depthUsd !== null && Number(lpAtoms / U) > depthUsd * PUSH_PAYS_SHARE && <p data-testid="launch-thin" className="mt-2 text-[12px] text-[var(--warning)]">This is a lot of money behind a thin token: its pools hold {dollars(Math.floor(depthUsd))}. Somebody can gain by pushing the price there and take part of your liquidity. In our simulations that took over $10,000 from $25,000 in a week.</p>}
       <p className="mt-2 text-[12px] text-[var(--text-secondary)]">Your liquidity is the other side of every trade. What traders lose is yours; what they win is paid from it, and you can lose all of it. You can take it out only while nobody holds a position. A trader with a few dollars can keep all of it in for as long as they like, and you cannot end that alone today.</p>
 
       <dl data-testid="launch-terms" className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
@@ -94,7 +98,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf,
           </dl>
         ) : <p className="mt-2 text-[12px] text-[var(--text-secondary)]">Reading the fee split…</p>}
         <p className="mt-2 text-[11px] text-[var(--text-secondary)]">Most of it is the spread; your share of the trading fee is small. Then the price decides: winning traders are paid from your liquidity.</p>
-        <p data-testid="launch-worst" className="mt-1.5 text-[11px] text-[var(--warning)]">In our tests at 1% a creator made about $10 for every $1,000 traded, on average. On ordinary tokens none of 60 test runs, up to a week long, ended in a loss. On wild or young ones about 1 in 3 or 4 did, the worst $236 down on $1,000 of liquidity. Do not put much money behind a thin token: somebody can push its price on its DEX. How much people will trade is not known: this is no income promise.</p>
+        <p data-testid="launch-worst" className="mt-1.5 text-[11px] text-[var(--warning)]">In our tests at 1%, with nobody pushing the token&apos;s price, a creator made about $10 for every $1,000 traded, on average. On ordinary tokens none of 60 test runs, up to a week long, ended in a loss. On wild or young ones about 1 in 3 or 4 did, the worst $236 down on $1,000 of liquidity. Somebody can push a thin token&apos;s price on its DEX, and then even $1,000 is not safe: do not put much behind one. How much people will trade is not known: this is no income promise.</p>
       </div>
 
       <details data-testid="launch-advanced" className="mt-4 text-[12px] text-[var(--text-secondary)]">

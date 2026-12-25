@@ -158,12 +158,12 @@ describe("the press", () => {
 
 describe("a launch finished without this browser's numbers", () => {
   const unopened = () => [{ record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }];
-  it("sends the protective spread and leverage cap, says so, and the finished page claims nothing it has not read", async () => {
+  it("sends the cautious spread and leverage cap, says so, and the finished page claims nothing it has not read", async () => {
     const u = unopened(); h.flow.mockResolvedValueOnce({ market: u[0]!.market, record: u[0]!.record, state: {}, signatures: [] });
     await open({ unopened: u }); await tick(20);
     expect(screen.getByTestId(`launch-unfinished-${u[0]!.record}`).textContent).toContain("leverage never above 2×");
     fireEvent.click(screen.getByTestId("launch-finish")); await tick(50);
-    expect((h.flow.mock.calls[0]![1] as { choices: object }).choices).toMatchObject({ spreadBps: 300n, maxLevX100: 200n });
+    expect((h.flow.mock.calls[0]![1] as { choices: object }).choices).toMatchObject({ spreadBps: 200n, maxLevX100: 200n });
     expect(text("done-spread")).toContain("…"); expect(text("done-leverage")).toContain("…"); expect(text("done-liquidity")).toContain("…");
   });
   it("shows what the chain says the market got", async () => {
@@ -185,5 +185,11 @@ describe("the browser's Back button during a launch", () => {
     const back = vi.spyOn(window.history, "back");
     fireEvent.click(screen.getByTestId("launch-again")); await tick(20);
     expect(back).not.toHaveBeenCalled(); back.mockRestore();
+  });
+  it("warns when the liquidity is large for the token's pools, where somebody can gain by pushing its price", async () => {
+    await picked(); const put = (v: string) => fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: v } });
+    put("1000"); expect(screen.queryByTestId("launch-thin")).toBeNull(); // the pools hold $80,000: up to $1,360
+    put("5000"); expect(text("launch-thin")).toContain("its pools hold $80,000");
+    expect(text("launch-worst")).toContain("with nobody pushing the token");
   });
 });
