@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { limitsView, maxOrderQty, poolRoom, previewOrder, sideMost, type LimitsInput } from "@/lib/engine/addons/views/limits";
 import { POOL_LOST_LINE, tradeGate } from "@/lib/engine/addons/views/quote";
-import { pricedInput } from "@/components/lean/addons/SeatTicket";
+import { pricedInput } from "@/lib/engine/addons/seat/cost";
 import { fixtureLimits } from "./limits-fixture";
 
 const U = 1_000_000n, rich = 10n ** 30n, calm: LimitsInput = { ...fixtureLimits, lpEquity: 1_000n * U, book: { loss: 0n, closeWinners: false } }; // price 100, so 1 contract = $100

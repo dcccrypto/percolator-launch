@@ -63,6 +63,25 @@ describe("the size box keeps what was typed", () => {
   it("more than is free, or more than the wallet has, cannot be pressed", () => { render(<SeatMoney d={desk()} />); type("seat-amount", "501"); expect(btn("seat-withdraw").disabled).toBe(true); expect(btn("seat-deposit").disabled).toBe(false); type("seat-amount", "5001"); expect(btn("seat-deposit").disabled).toBe(true); });
 });
 
+describe("what it costs is said before the press", () => {
+  const crowd = (oi: bigint) => { const L = fixtureLimits; return item({ limitsInput: { ...L, cfg: { ...L.cfg, spreadBps: 100n, rcLong: oi }, lpSigned: -oi, market: { ...L.market, imBps: 2_000n, mmBps: 1_000n, oiLong: oi, oiShort: oi }, book: { loss: 0n, closeWinners: false } } }); };
+  const text = (id: string) => screen.getByTestId(id).textContent;
+  it("an empty market: the spread and the fee; with an empty box already, as the least it can be", () => {
+    show(desk(), crowd(0n)); expect([text("seat-price"), text("seat-expected"), text("seat-cost"), text("seat-cost-parts")]).toEqual(["$100.00", "from $101.00", "from 1.10%", "1.00 + 0.00 + 0.10%"]);
+    type("seat-size-input", "100"); expect([text("seat-expected"), text("seat-cost"), text("seat-cost-parts")]).toEqual(["$101.00", "1.10% · $1.10", "1.00 + 0.00 + 0.10%"]);
+  });
+  it("a crowded side: the dearer price before anybody types, and the order is sent with a limit beyond it", () => {
+    show(desk(), crowd(17n * U)); expect(Number(text("seat-cost")!.replace(/[^0-9.]/g, ""))).toBeGreaterThan(1.5); type("seat-size-input", "100"); const about = Number(text("seat-expected")!.slice(1)); expect(about).toBeGreaterThan(101.5);
+    fireEvent.click(btn("seat-submit")); expect(Number(sent[0]!.w.worst) / 1e6).toBeGreaterThan(about); cleanup(); __forgetTypedForTest();
+    show(desk(), crowd(17n * U), false); expect(text("seat-expected")).toBe("from $99.00"); expect(screen.getByText("You get about")).toBeTruthy(); // the other side is not crowded
+  });
+  it("an order that would be refused names no price; one that closes says the fee alone", () => {
+    show(desk(), crowd(0n)); type("seat-size-input", "2100"); expect([text("seat-expected"), text("seat-cost")]).toEqual(["–", "–"]); cleanup(); __forgetTypedForTest();
+    const view = seat({ side: "long", size: 10n * U }); show(desk({ view }), crowd(17n * U), false); type("seat-size-input", "100"); expect(screen.getByText("Cost to close")).toBeTruthy(); expect([text("seat-expected"), text("seat-cost")]).toEqual(["$100.00", "0.10% · $0.10"]);
+    expect(text("seat-close-about")).toBe("Closes at about $100.00, the price now. No spread, fee 0.10%."); expect(text("seat-close-worst")).toBe("at least $97.00");
+  });
+});
+
 describe("said before the press, for openings only", () => {
   const stops = (d: SeatDesk, it0 = item()) => { show(d, it0); type("seat-size-input", "50"); const t = screen.queryByTestId("seat-stop")?.textContent ?? null; expect(btn("seat-submit").disabled).toBe(t !== null); cleanup(); __forgetTypedForTest(); return t; };
   const lane = (o: object) => ({ alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U, ...o });

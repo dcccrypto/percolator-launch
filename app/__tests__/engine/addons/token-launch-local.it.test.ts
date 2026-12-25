@@ -17,8 +17,9 @@ import { bySeat, readPool, readSeatView, type SeatView } from "@/lib/engine/addo
 import { afterFill } from "@/lib/engine/addons/seat/after-fill";
 import { __forgetEntriesForTest, lookBack, noteFill, seatEntry } from "@/lib/engine/addons/seat/entry";
 import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
+import { ALL, deriveSeat } from "@/lib/engine/addons/seat/orders";
+import { expectedFill } from "@/lib/engine/addons/seat/cost";
 import { closeAll, seatOrder, type Wish } from "@/lib/engine/addons/seat/flow";
-import { deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { Lane } from "@/lib/engine/addons/seat/servers";
 import type { TradeKey } from "@/lib/engine/addons/seat/keys";
 import nacl from "tweetnacl";
@@ -50,7 +51,7 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
     const lane = new Lane(ORDERS, (u) => new WebSocket(u) as never), td = { ...base, lane, keys: { get: async () => key, make: async () => key, put: async () => {}, drop: async () => {} } };
     const view = async () => { invalidateReads(); return (await readSeatView(ctx, pool, t.kp.publicKey))!; }, held = async () => (await view()).account.positions[0]?.size ?? 0n;
     const sendIt = async (what: string, plan: () => Promise<EnginePlan>) => { const r = await runPlan(t.d, what, plan); await cost(what, r.signature); };
-    const shut = lane.open({ pool: cfg, seat: deriveSeat(pool.program, cfg, t.kp.publicKey)[0], portfolio: null });
+    const shut = lane.open({ pool: cfg, seat: deriveSeat(pool.program, cfg, t.kp.publicKey)[0], portfolio: null }); let unwatch = () => {};
     try {
       for (let i = 0; lane.state(cfg).prices.length < 2 && i < 60; i++) await later(500);
       say(`  servers: ${JSON.stringify(lane.state(cfg), (_, v) => (typeof v === "bigint" ? `${v}` : v))}`);
@@ -66,8 +67,15 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
         const entry = seatEntry(real); if (b.positions[0]) expect(entry).not.toBeNull();
         __forgetEntriesForTest(real.address.toBase58()); let found = false; const t2 = Date.now(); while (!(found = await lookBack(conn, pool.program, real)) && Date.now() - t2 < 8_000) await later(300); expect(found).toBe(true); expect(seatEntry(real)).toBe(entry); say(`    entry ${entry}, found again on the chain after ${Date.now() - t2} ms`);
       };
-      const trade = async (w: Wish) => { for (let i = 0; ; i++) { const v = await view(), t0 = performance.now(); let ms = 0; const e = await seatOrder(td, { address: v.address, seat: v.seat }, w, (x) => { if (x.at === "filled") ms = performance.now() - t0; });
-        if (e.kind === "filled") { say(`  ${w.buys ? "buy" : "sell"}${w.reduceOnly ? " (reduce)" : ""}: filled ${e.fill.qty} at ${e.fill.px} in ${Math.round(ms)} ms`); await sameAsChain(v, w.buys, e.fill); return e.fill; } say(`  ${e.kind}: ${e.text}`); if (i >= 6) throw new Error(e.text); await later(3_000); } };
+      // what the ticket says before the press is what the fill is, but for how far the prices moved in between: the servers' prices are looked at all the time
+      const seen: bigint[] = [], watch = setInterval(() => seen.push(...lane.state(cfg).prices), 50); unwatch = () => clearInterval(watch);
+      const expected = async (v: SeatView, w: Wish) => { const s = lane.state(cfg), p = v.account.positions[0], held = !p ? 0n : p.side === "long" ? p.size : -p.size, i = (await readLimitsInput(ctx, cfg, null)).input;
+        seen.length = 0; return { e: expectedFill({ limits: i, prices: s.prices, mark: i.market.markPrice, capUsd: s.capUsd, held, buys: w.buys, qty: w.qty === ALL ? (held < 0n ? -held : held) : w.qty, feeBps: v.core?.market.tradeFeeBps ?? 0n }), mark: i.market.markPrice, prices: s.prices }; };
+      const asShown = (x: Awaited<ReturnType<typeof expected>>, w: Wish, f: { px: bigint }) => { const all = [x.mark, ...x.prices, ...seen], lo = all.reduce((a, b) => (b < a ? b : a)), hi = all.reduce((a, b) => (b > a ? b : a)), e = x.e!; expect(e).not.toBeNull();
+        const off = f.px > e.px ? f.px - e.px : e.px - f.px, moved = hi - lo; say(`    shown ${e.px} (${e.totalBps} bps: spread ${e.spreadBps}, crowding ${e.crowdBps}, fee ${e.feeBps}), filled ${f.px}: ${(off * 10_000n) / e.px} bps apart, prices moved ${(moved * 10_000n) / e.now} bps`);
+        expect(off * 100n).toBeLessThanOrEqual(moved * 104n + e.px / 100n + 200n); }; // to a basis point, the move itself carried through spread and crowding
+      const trade = async (w: Wish) => { for (let i = 0; ; i++) { const v = await view(), shown = await expected(v, w), t0 = performance.now(); let ms = 0; const e = await seatOrder(td, { address: v.address, seat: v.seat }, w, (x) => { if (x.at === "filled") ms = performance.now() - t0; });
+        if (e.kind === "filled") { say(`  ${w.buys ? "buy" : "sell"}${w.reduceOnly ? " (reduce)" : ""}: filled ${e.fill.qty} at ${e.fill.px} in ${Math.round(ms)} ms`); asShown(shown, w, e.fill); await sameAsChain(v, w.buys, e.fill); return e.fill; } say(`  ${e.kind}: ${e.text}`); if (i >= 6) throw new Error(e.text); await later(3_000); } };
       const up = (price * 110n) / 100n, down = (price * 90n) / 100n;
       const f = await trade({ buys: true, qty, worst: up }); expect(f).toMatchObject({ qty, exit: false }); expect(await held()).toBe(qty);
       await trade({ buys: false, qty: qty / 4n, worst: down, reduceOnly: true }); expect(await held()).toBe(qty - qty / 4n);
@@ -89,7 +97,7 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
       await sendIt("withdraw all", () => planLeave(base)); expect(await readSeatView(ctx, pool, t.kp.publicKey)).toBeNull();
       const end = await t.bal(); say(`  out with ${end} of ${1_000n * U}; ${sol0 - await t.lamports()} lamports of fees in all`); expect(end > 985n * U && end <= 1_005n * U).toBe(true);
       expect(settled, "a close asked on the chain fills without the price servers").toBe(true);
-    } finally { shut(); }
+    } finally { unwatch(); shut(); }
   }
 
   it.concurrent.each(TOKENS)("%s: launch in at most 2 approvals, trade, close, and nothing twice", async (mint) => {
