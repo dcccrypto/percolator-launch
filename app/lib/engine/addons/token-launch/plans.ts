@@ -62,18 +62,24 @@ export async function planMarket(ctx: AddonsContext, env: TokenLaunchEnv, a: Mar
   };
 }
 
+/** the market's loss buffer pool is there. Anybody may make it once the market is (its address and terms are fixed by the market), and making it again is refused */
+export async function hasBuffer(ctx: AddonsContext, env: TokenLaunchEnv, market: PublicKey): Promise<boolean> {
+  const info = await ctx.conn.getAccountInfo(L.deriveBufferPool(env.insuranceModule, market, env.cfg.bufCooldown, env.cfg.bufDelay)[0], "confirmed");
+  return !!info && info.owner.equals(env.insuranceModule) && info.data.length > 0;
+}
+
 export interface PricePlanArgs { creator: PublicKey; relay: Keypair; market: PublicKey; feed: PublicKey; bufAmount: bigint }
 export async function planPrice(ctx: AddonsContext, env: TokenLaunchEnv, a: PricePlanArgs): Promise<EnginePlan> {
   const relay = a.relay.publicKey, [oracleAuth, pdaBump] = F.deriveRelayPda(env.feedRelay, relay), receipt = Keypair.generate();
   const [pool] = L.deriveBufferPool(env.insuranceModule, a.market, env.cfg.bufCooldown, env.cfg.bufDelay);
-  const [need, had, recRent] = await Promise.all([rentFor(ctx.conn, F.RELAY_CFG_SIZE), ctx.conn.getAccountInfo(relay, "confirmed"), rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)]);
+  const [need, had, made, recRent] = await Promise.all([rentFor(ctx.conn, F.RELAY_CFG_SIZE), ctx.conn.getAccountInfo(relay, "confirmed"), hasBuffer(ctx, env, a.market), rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)]);
   return {
     label: "set its price and loss buffer", signers: [a.relay, receipt], created: relay,
     instructions: [
       ...allocateAt({ payer: a.creator, at: relay, space: F.RELAY_CFG_SIZE, owner: env.feedRelay, lamports: Math.max(0, need - (had?.lamports ?? 0)) }),
       // the guardian is the registrar: a creator who could halt the price of their own market is refused (982)
       F.initRelay(env.feedRelay, { cfg: relay, percolator: env.percolator, source: a.feed, guardian: env.registrar, feedOrMarket: a.market, root: env.relayRoot, params: { ...TOKEN_RELAY, feedId: env.pushSet.toBuffer(), pdaBump } }),
-      insInitPool(env.insuranceModule, { payer: a.creator, market: a.market, dex: env.dex, quoteMint: env.quoteMint, percolatorProgram: env.percolator, cooldownSlots: env.cfg.bufCooldown, withdrawDelaySlots: env.cfg.bufDelay, poolKind: 1 }),
+      ...(made ? [] : [insInitPool(env.insuranceModule, { payer: a.creator, market: a.market, dex: env.dex, quoteMint: env.quoteMint, percolatorProgram: env.percolator, cooldownSlots: env.cfg.bufCooldown, withdrawDelaySlots: env.cfg.bufDelay, poolKind: 1 })]),
       SystemProgram.createAccount({ fromPubkey: a.creator, newAccountPubkey: receipt.publicKey, lamports: recRent, space: MODULE_INS_RECEIPT_SIZE, programId: env.insuranceModule }),
       insDeposit(env.insuranceModule, {
         dex: env.dex, mint: env.quoteMint, vault: env.vault, pool, receipt: receipt.publicKey, owner: a.creator, market: a.market, percolatorProgram: env.percolator,

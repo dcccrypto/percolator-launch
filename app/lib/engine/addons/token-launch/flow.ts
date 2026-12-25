@@ -13,7 +13,7 @@ import { EngineRefusal, lookTwice, readAgain, runPlan, type AddonFlowDeps } from
 import { canSignTogether, sendStep, signAndSendFirst, type OpenDeps, type SignedBatch } from "../launcher/open";
 import { mayStillLand } from "../launcher/flows";
 import { defaultDials, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
-import { planFeedRent, planMarket, planPrice, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
+import { hasBuffer, planFeedRent, planMarket, planPrice, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
 import { capFits, choiceProblems, maxOiFor, TOKEN_TERMS, U, type TokenChoices } from "./terms";
 import { dropPending, keepPending, pendingLaunches, readTokenLaunch, relayOf, relaySeedOf, TOKEN_LAUNCH_SOL, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
 
@@ -42,6 +42,7 @@ export const ENDED_BUFFERED = "This market ended before it opened. Your loss buf
 export const ROSE = "The token's price has risen so much that this market's size limit no longer fits, so it cannot be opened now. None of your USDC went in. Launch a new one: the price feed is already paid for.";
 export const PRICE_LATE = "The price servers have not agreed on a price for this token yet, so no market was made. The price feed is paid for: press Launch again in a few minutes.";
 export const PRICE_GONE = "The token's price is not fresh right now. Your market is there and nothing more was sent. Press Finish launch in a minute.";
+export const BUFFER_MADE = "Somebody else made this market's loss buffer account a moment before you. Nothing is lost and none of your USDC went in: press Finish launch.";
 export const ELSEWHERE = "This launch was started in another browser and stopped before the market had a price. Finish it there, or launch again here: only the rent of its accounts is spent, none of your USDC.";
 const STOPPED = "Stopped. The price feed is paid for: press Launch to go on.";
 /** the refusals a creator can meet in the price step, in plain words */
@@ -198,6 +199,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     signatures.push(await step.then((x) => x.signature, async (e) => {
       // another tab may have done this very step: the chain says so
       if ((await readTokenLaunch(ctx, creator, record!).catch(() => null))?.stage === "priced") return "";
+      if (batch && !mayStillLand(e) && (await hasBuffer(ctx, env, market).catch(() => false))) throw new LaunchPaused(BUFFER_MADE, { cause: e });
       return plain(e);
     }));
     if (batch) {

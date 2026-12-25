@@ -4,7 +4,10 @@
  * thrown inside the flow: nothing after it runs, and what was sent stays on the chain. The rule everywhere: the creator's USDC goes in once, or not at all.
  */
 import { describe, it, expect, beforeAll } from "vitest";
-import { Connection, PublicKey, Transaction } from "@solana/web3.js";
+import { Connection, PublicKey, SystemProgram, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
+import { insInitPool } from "@percolator/lean";
+import { BUFFER_MADE } from "@/lib/engine/addons/token-launch/flow";
+import { tokenLaunchEnv } from "@/lib/engine/addons/token-launch/plans";
 import { DEFAULT_BUFFER, launchTokenFlow, readTokenLaunch, U, unfinishedHere, ELSEWHERE, UNKNOWN_FIRST, pendingLaunches, type TokenLaunchDeps, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { memoryLaunchStore } from "@/lib/engine/addons/launcher";
 import { HERE, later, localChain, say, type LocalChain, type LocalUser } from "./local-chain";
@@ -55,6 +58,25 @@ describe.skipIf(!HERE)("a launch that stops on the way", () => {
     const record = new PublicKey((await left(u))[0]!.launch.record);
     await expect(launchTokenFlow(x.d, args(record))).rejects.toThrow("not started here by this wallet"); expect(x.approvals).toEqual([]);
   }, 60_000);
+
+  it.concurrent("a stranger is quicker with the accounts anybody may make: some lamports at the relay's address, the market's buffer pool", async () => {
+    const strike = async (u: LocalUser) => {
+      const st = (await left(u))[0]!.state, env = await tokenLaunchEnv(c.ctx);
+      await sendAndConfirmTransaction(c.conn, new Transaction().add(SystemProgram.transfer({ fromPubkey: c.funder.publicKey, toPubkey: st.relay!, lamports: await c.conn.getMinimumBalanceForRentExemption(0) }),
+        insInitPool(env.insuranceModule, { payer: c.funder.publicKey, market: st.market!, dex: env.dex, quoteMint: env.quoteMint, percolatorProgram: env.percolator, cooldownSlots: env.cfg.bufCooldown, withdrawDelaySlots: env.cfg.bufDelay, poolKind: 1 })), [c.funder], { commitment: "confirmed" });
+    };
+    // between two visits
+    const u = await c.user(); await expect(launchTokenFlow(closedAt(u, "price"), args())).rejects.toThrow(Closed); await strike(u);
+    await finished(u, (await launchTokenFlow(u.d, args(new PublicKey((await left(u))[0]!.launch.record)))).record);
+    // within one press: the market is in, the signed price step is about to go out
+    const v = await c.user(), conn = c.ctx.conn; let sent = 0;
+    const slow = new Proxy(conn, { get: (o, k) => { const f = Reflect.get(o, k, o) as unknown; if (typeof f !== "function") return f;
+      if (k === "sendRawTransaction") return async (...a: Parameters<Connection["sendRawTransaction"]>) => { if (++sent === 2) await strike(v); return conn.sendRawTransaction(...a); };
+      return (f as (...a: unknown[]) => unknown).bind(o); } });
+    const e = await launchTokenFlow({ ...v.d, ctx: { ...c.ctx, conn: slow } }, args()).then(() => null, (x: Error) => x); say(`stranger within the press: ${e?.message}`);
+    expect(e?.message).toBe(BUFFER_MADE); expect(await v.bal()).toBe(HAS);
+    await finished(v, (await launchTokenFlow(v.d, args(new PublicKey((await left(v))[0]!.launch.record)))).record);
+  }, 150_000);
 
   it.concurrent("the wallet says no: at the first window nothing is left behind; at a later one the launch waits to be finished", async () => {
     const u = await c.user(), no = async () => { throw new Error("User rejected the request."); };
