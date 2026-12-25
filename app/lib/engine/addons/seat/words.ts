@@ -32,8 +32,9 @@ const BY_WORD: Record<string, string> = {
   over: BY_CODE[1046], long: WRONG, number: BY_CODE[1045], key: BY_CODE[1044], asked: BY_CODE[1042],
   far: BY_CODE[1050], worst: BY_CODE[1049],
   busy: "The price servers are busy. Press again in a moment.",
-  small: "This order is too small for the price servers. Try a larger size.",
+  small: "This order is too small for the price servers. Try a larger size. A full close can be any size.",
   price: "There is no live price right now. Try again in a moment.",
+  twice: "Two orders went out at once, from another tab or device. Look at your position and try again.",
   flat: "You have no position that this order would close. Nothing happened.",
   spoil: "Several of your orders failed on their own terms. You can open new positions again tomorrow, and close what you have now.",
 };

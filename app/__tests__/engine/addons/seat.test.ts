@@ -247,7 +247,9 @@ describe("one order from press to end", () => {
     await answer(w, [0, { t: "failed", error: 1049 }]); expect(said.map((s) => s.at)).toEqual(["sent"]); await answer(w, [2, { t: "failed", error: 1049 }]); await settle();
     expect(said.at(-1)).toEqual({ at: "held", text: "The price passed your limit. Checking that nothing was filled, a few seconds…" }); await answer(w, ...past); await expect(p).resolves.toEqual({ kind: "refused", why: "1049", text: codeText(1049) }); expect(slot).toBeGreaterThan(125);
     for (const c of [1022, 1042, 1048, 106, 1031, 9999]) expect(heldText(codeText(c))).not.toMatch(/Nothing happened/);
-    for (const c of ["old", "price", "small", "spoil", "far", "zzz"]) expect(heldText(noText(c))).not.toMatch(/Nothing happened|again/);
+    for (const c of ["old", "price", "small", "spoil", "far", "twice", "zzz"]) expect(heldText(noText(c))).not.toMatch(/Nothing happened|again/);
+    // every word of the servers (orders-server/rules.ts, Code) has a sentence of its own; "failed" comes with the program's number
+    for (const c of ["form", "old", "over", "long", "number", "seat", "key", "asked", "pool", "small", "price", "spoil", "busy", "far", "worst", "flat", "twice"]) expect(noText(c), c).not.toBe(REFUSED);
   });
   it("the program's refusals in plain words", async () => {
     for (const c of [1044, 1046, 1048, 1049, 1050, 1051]) { const w = open(), p = run(w, chain(() => 7n, () => 130)); await answer(w, [2, { t: "failed", sig: "S", error: c }], [1, { t: "failed", sig: "S", error: c }], [0, { t: "failed", sig: "S", error: c }], ...past); await expect(p).resolves.toEqual({ kind: "refused", why: String(c), text: codeText(c) }); expect(codeText(c)).not.toMatch(/\d{4}/); }
