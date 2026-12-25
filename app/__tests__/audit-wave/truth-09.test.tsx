@@ -29,17 +29,13 @@ describe("aw-app-truth-1225-09: AccountStats mixes mark equity with live net PnL
     // Seat: $100 deposit, LONG 1 @ entry $101, chain mark $100, live price $105, funding -$0.50
     // Chain mark equity = $100 - $1 spread - $0.50 funding = $98.50
     // Live net PnL (parts.net) = +$5.00 move - $1.00 spread - $0.50 funding = +$3.50 (live equity = $103.50!)
+    const leg = { side: "long", size: 1_000_000n, notional: 100_000_000n }, item = { seat: { account: { equity: 98_500_000n, capital: 88_500_000n, positions: [leg] } }, walletUnknown: false };
     mockUsePositions.mockReturnValue({
       account: { account: null },
-      markets: {
-        items: [{
-          seat: { account: { equity: 98_500_000n, capital: 88_500_000n } },
-          walletUnknown: false,
-        }],
-      },
+      markets: { items: [item] },
       rows: [{
         key: "mkt1",
-        item: { seat: {} }, core: { side: "long", size: 1_000_000n, notional: 100_000_000n },
+        item, core: leg,
         pnl: -1_500_000n,
         live: { px: 105_000_000n, state: "live" },
         since: { pnl: 3_500_000n, bps: 346n },
