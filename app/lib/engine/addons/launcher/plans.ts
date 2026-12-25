@@ -12,6 +12,7 @@ import type { EnginePlan } from "../../types";
 import type { PythFeed } from "../deployment";
 import type { AddonsContext } from "../context";
 import { rentFor } from "../../rent";
+import { FUNDING_FADE_SLOTS, MAX_FUNDING_BPS } from "./token-costs";
 import { maxTradeFeeFor } from "../views/enable";
 import type { Flag, Tier } from "@/lib/feeds/client";
 
@@ -61,8 +62,11 @@ export function maxOiFromNotional(notionalAtoms: bigint | null | undefined, pric
   return (notionalAtoms * 1_000_000n) / price;
 }
 
-/** funding moves at most 5 bps per 8 h from one side to the other */
-export const FUNDING_CFG = fundingCfg(5n);
+/**
+ * Funding moves at most 5 bps per 8 h from one side to the other, and fades after the last trade: every price update takes (slots since the one before) / FUNDING_FADE_SLOTS off what is
+ * left. Without that (0) one small trade sets who pays until somebody else trades (percolator-lean#20). FUNDING_FADE_SLOTS says why it is that many.
+ */
+export const FUNDING_CFG = fundingCfg(MAX_FUNDING_BPS, FUNDING_FADE_SLOTS);
 /** the feed's terms: a price up to 60 s old, a confidence up to 0.5% */
 export const RELAY_DEFAULTS = { maxSourceAge: L.CANON.maxAgeSecs, maxConfBps: L.CANON.minConfBps, ewmaAlphaBps: 0n, ewmaMaxDevBps: 500n, multBps: 10_000n } as const;
 /** InitRelay refuses minFundDt > maxStaleness / 2; the spec default is 10 slots */

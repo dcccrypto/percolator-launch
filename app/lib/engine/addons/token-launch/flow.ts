@@ -42,6 +42,9 @@ export class TokenRefused extends Error { override name = "TokenRefused"; constr
 
 export const UNKNOWN_FIRST = "It is not known yet whether your last launch reached the network, so nothing new was sent. Wait a minute, then press again.";
 export const ENDED = "This market ended before it opened: without a price anybody may close it after about half an hour. None of your USDC went in. You can launch a new one.";
+/** started before the terms of a new market changed (its funding would never fade): finished, it would be in no list and take no order */
+export const OLD_TERMS = "This launch was started with older terms, and a market with them is not shown any more. Nothing more was sent, and none of your USDC went in. You can launch a new one.";
+export const OLD_TERMS_BUFFERED = "This launch was started with older terms, and a market with them is not shown any more. Nothing more was sent. Your loss buffer is still in it: ask for it back in your portfolio. You can launch a new one.";
 export const ENDED_BUFFERED = "This market ended before it opened. Your loss buffer is still in it: ask for it back in your portfolio. You can launch a new one.";
 export const ROSE = "The token's price has risen so much that this market's size limit no longer fits, so it cannot be opened now. None of your USDC went in. Launch a new one: the price feed is already paid for.";
 export const PRICE_LATE = "The price servers have not agreed on a price for this token yet, so no market was made. The price feed is paid for: press Launch again in a few minutes.";
@@ -221,6 +224,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   }
   // opened meanwhile in another tab or on another device: nothing left to pay for
   if (st.stage === "priced") { const now = await readAgain(d, () => readEnableChain(ctx, st.market!, creator)); if (now.stage === "ready") return finish(now); }
+  if (st.oldTerms) { forget(); throw new Error(st.buffered ? OLD_TERMS_BUFFERED : OLD_TERMS); }
   let relay = note ? relayOf(note) : null, batch: SignedBatch | undefined;
   if (st.stage === "market" && !relay?.publicKey.equals(st.relay!)) throw new Error(ELSEWHERE);
 

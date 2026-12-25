@@ -3,12 +3,13 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { STATUS, companions, parseMarket } from "@percolator/lean";
 import type { AddonsContext } from "../context";
 import { LAUNCH_SOL_LAMPORTS } from "../launcher/open";
+import { marketCostsMore } from "../launcher/token-costs";
 import type { TokenChoices } from "./terms";
 
 const { launcher: L, feedRelay: F } = companions;
 /** nothing | the market exists without a price | it has a price and its buffer, and is not open | open for trading | it ended before it opened */
 export type TokenLaunchStage = "none" | "market" | "priced" | "closed";
-export interface TokenLaunchState { stage: TokenLaunchStage; market?: PublicKey; maxOi?: bigint; /** the feed its relay reads (from "priced" on) */ feed?: PublicKey; relay?: PublicKey; /** its price step landed, and with it the loss buffer went in */ buffered?: boolean }
+export interface TokenLaunchState { stage: TokenLaunchStage; market?: PublicKey; maxOi?: bigint; /** the feed its relay reads (from "priced" on) */ feed?: PublicKey; relay?: PublicKey; /** its price step landed, and with it the loss buffer went in */ buffered?: boolean; /** made with terms this app does not show a market with: nobody would find it */ oldTerms?: boolean }
 
 export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, record: PublicKey): Promise<TokenLaunchState> {
   const l = ctx.dep.launcher!, prog = ctx.dep.feedRelay!, ri = await ctx.conn.getAccountInfo(record, "confirmed");
@@ -20,7 +21,7 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
   try { m = mi ? parseMarket(Buffer.from(mi.data)) : null; } catch { m = null; }
   const buffered = !!ci && ci.owner.equals(prog);
   if (!m || m.status !== STATUS.ACTIVE) return { stage: "closed", market: rec.market, buffered };
-  const base = { market: rec.market, maxOi: m.maxOi, relay, buffered };
+  const base = { market: rec.market, maxOi: m.maxOi, relay, buffered, ...(marketCostsMore(m, null) ? { oldTerms: true } : {}) };
   return ci && buffered ? { ...base, stage: "priced", feed: F.parseRelayCfg(Buffer.from(ci.data)).sourceAccount } : { ...base, stage: "market" };
 }
 

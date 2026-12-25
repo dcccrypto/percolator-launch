@@ -20,7 +20,7 @@ import { isRefusedAfterSigning } from "@/lib/error-text";
 import { atomicSendMayHaveBroadcast, isNotBroadcast } from "@/lib/tx";
 import { formatUnits } from "../../units";
 import { MIN_SPREAD_BPS } from "@/lib/feeds/rules";
-import { POOL_COSTS, spreadProblem } from "../launcher/token-costs";
+import { FUNDING_STAYS, POOL_COSTS, fundingStays, spreadProblem } from "../launcher/token-costs";
 
 const { riskController: RC } = companions;
 type RiskCfg = companions.riskController.RiskCfg;
@@ -162,6 +162,8 @@ export function planWireSize(plan: EnginePlan, feePayer: PublicKey): number {
 export interface EnableChain extends TradingState {
   /** the market is winding down, resolved or closed: nobody can trade on it again */
   closed?: boolean;
+  /** its funding never fades (token-costs.ts): no liquidity goes in from here */
+  stays?: boolean;
   cfg: RiskCfg | null; cfgAddress: PublicKey | null;
   market: MarketMargins;
   /** the wallet's quote tokens (its associated token account), atoms */
@@ -184,7 +186,7 @@ export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wal
   const li = found ? await ctx.conn.getAccountInfo(found.cfg.lpPortfolio, "confirmed") : null, lp = li ? parsePortfolio(Buffer.from(li.data)) : null;
   // the controller and its funded LP account appear in one transaction: one without the other is a late answer, not an empty market
   if (found && !lp) throw new Error(LP_NOT_SHOWN);
-  return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), closed: m.status !== STATUS.ACTIVE, cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };
+  return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), closed: m.status !== STATUS.ACTIVE, ...(fundingStays(m) ? { stays: true } : {}), cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };
 }
 
 /** `record`: the market's Launcher MarketRecord (MarketItem.record); InitRisk of a launched market is refused without it (notAuthority 1039) */
@@ -255,6 +257,7 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
   if (!d.wallet.publicKey.equals(a.creator)) throw new Error("Only the market's creator can open it: this wallet did not create the market.");
   const read = deps.read ?? readEnableChain, st = await readAgain(d, () => read(d.ctx, a.market, a.creator));
   if (st.closed) throw new Error(MARKET_CLOSED);
+  if (st.stays && st.stage !== "ready") throw new Error(FUNDING_STAYS); // neither opened nor filled up again
   if (st.stage === "ready") return { signatures: [], state: st };
   if (st.cfg && !st.cfg.lpAuth.equals(a.creator)) throw new Error(`This market's liquidity belongs to another wallet (${st.cfg.lpAuth.toBase58().slice(0, 6)}…), so this app will not add any.`);
   if (st.cfg && !a.refill) throw new Error(OPENED_BEFORE);
