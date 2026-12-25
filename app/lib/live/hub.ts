@@ -58,6 +58,8 @@ export class PriceHub {
   }
   /** the source's connection dropped: what it last said is no longer current, so nothing from it is published until it says something new */
   reset(src: string): void { for (const k of this.keys.values()) { const s = k.src.get(src); if (s) { s.price = null; s.aliveAt = 0; s.eventAt = 0; } k.dirty = true; } }
+  /** `src` is there but has no price for this key any more (its pool ran dry or was closed): the last one must not stay up */
+  clear(key: string, src: string): void { const k = this.keys.get(key), s = k?.src.get(src); if (k && s) { s.price = null; s.eventAt = 0; k.dirty = true; } }
   /** every key that lists `src` */
   aliveSource(src: string): void { for (const key of this.keys.keys()) if (this.keys.get(key)!.order.includes(src)) this.alive(key, src); }
 

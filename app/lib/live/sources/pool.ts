@@ -145,18 +145,19 @@ export class PoolSource {
         if (w.dead) return;
         // the SOL price is not there just now: a quiet pool tells nobody when it is back, so it is asked for again
         if (r.skipped && sol === undefined) this.schedule(w, this.o.retryMs);
-        // clmm has no decimals to scale: its e6 price is multiplied instead (the digits it lost are lost)
-        const e6 = w.dex === "raydium-clmm" ? r.priceE6 * 10n ** BigInt(scale) : r.priceE6;
-        if (!r.skipped && e6 > 0n) this.publish(w, Number(e6) / 1e6, scale);
+        // clmm has its decimals in the pool and not from the cache, so its price is always for one token. `usd` has all the digits, also of a token under a millionth of a dollar
+        const usd = r.usd ?? (r.skipped ? 0 : Number(r.priceE6) / 1e6);
+        if (usd > 0) this.publish(w, usd, w.dex === "raydium-clmm" ? 0 : scale); else this.unprice(w);
       } while (w.again);
-    } catch (e) { this.o.log(`[live] pool ${w.mint.slice(0, 9)} read failed: ${e instanceof Error ? e.message : e}`); this.schedule(w, this.o.retryMs); }
+    } catch (e) { this.unprice(w); this.o.log(`[live] pool ${w.mint.slice(0, 9)} read failed: ${e instanceof Error ? e.message : e}`); this.schedule(w, this.o.retryMs); }
     finally { w.busy = false; }
   }
   /** the four extra programs (pools-more.ts): the pool account and the accounts its price needs (vaults, open orders) come through the same cache and subscriptions as the others */
   private async repriceMore(w: Watch, sol: bigint | undefined): Promise<void> {
     const dex = w.dex as MoreDex;
     const pool = await this.account(w, new PublicKey(w.pool));
-    if (!pool || w.dead) return;
+    if (w.dead) return;
+    if (!pool) { this.unprice(w); return; }
     if (pool.owner.toBase58() !== MORE_PROGRAMS[dex]) throw new Error(`pool owner is not the ${dex} program`);
     const d = new Uint8Array(pool.data), parsed = (w.more = parseMore(dex, d));
     const deps = await Promise.all(parsed.deps.map((pk) => this.account(w, pk)));
@@ -165,13 +166,16 @@ export class PoolSource {
       if (!w.decs) { const [a, b] = await Promise.all([parsed.mintA, parsed.mintB].map((m) => this.o.conn.getAccountInfo(m, "confirmed"))); if (!a || !b || a.data.length < 45 || b.data.length < 45) throw new Error("mint not found"); w.decs = { a: a.data[44]!, b: b.data[44]! }; }
     }
     const b = priceBperA(dex, d, deps.map((x) => (x ? new Uint8Array(x.data) : null)), w.decs);
-    if (b === null || w.dead) return;
+    if (w.dead) return;
+    if (b === null) { this.unprice(w); return; }
     const r = priceOf(parsed, w.mint, b, sol === undefined ? undefined : Number(sol) / 1e6);
-    if (!r.ok) { if (sol === undefined) this.schedule(w, this.o.retryMs); this.o.log(`[live] pool ${w.mint.slice(0, 9)} not priced: ${r.why}`); return; }
+    if (!r.ok) { this.unprice(w); if (sol === undefined) this.schedule(w, this.o.retryMs); this.o.log(`[live] pool ${w.mint.slice(0, 9)} not priced: ${r.why}`); return; }
     this.publish(w, r.usd, 0);
   }
   /** `price` is for 10^`at` tokens; every unit somebody asked for hears it */
   private publish(w: Watch, price: number, at: Scale): void { this.stats.updates++; for (const x of w.scales) this.o.hub.update(mintKey(w.mint, x), POOL_SRC, x >= at ? price * 10 ** (x - at) : price / 10 ** (at - x)); }
+  /** no price can be read now (dry, closed, no SOL price): the last one is not shown as live any more, however alive the connection is */
+  private unprice(w: Watch): void { if (!w.dead) for (const x of w.scales) this.o.hub.clear(mintKey(w.mint, x), POOL_SRC); }
   /**
    * A micro-priced token's price in e6 per token has too few digits (BONK: 19 of 1,000,000). The reader's own trick (it already does it for SOL-quoted pools) is to price with the base
    * token's decimals raised: the answer is then e6 of a unit of 10^scale tokens, the unit the market itself trades in. DLMM and PumpSwap read decimals from this cache, so it is filled here.
