@@ -81,8 +81,9 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
   const whoOf = new Map<HubClient, string>();
   const mintsOf = (keys: Iterable<string>): string[] => [...keys].flatMap((k) => parseMintKey(k)?.mint ?? []);
   /**
-   * Every place is taken: the address that holds the most tokens gives one up, one that nobody else watches, if it stays ahead of the newcomer (whose own number is what the message
-   * that is being read asks for and already has). So nobody can keep the places by holding them, and two visitors with the same number do not take turns pushing each other out.
+   * Every place is taken: a token goes whose watchers ALL hold more than the newcomer would (whose own number is what the message that is being read asks for and already has): the one with
+   * the fewest watchers, then of the address that holds most. So nobody can keep the places by holding them, alone or with other addresses that watch the same tokens, and two visitors
+   * with the same number do not take turns pushing each other out.
    */
   const makeRoom = (pool: PoolSource, client: HubClient, who: string, asked: readonly string[]): void => {
     const by = new Map<string, Set<string>>(), holders = new Map<string, Set<string>>();
@@ -90,10 +91,9 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
     // a place that nobody watches any more is the first to go: whoever took it has left
     const left = pool.places().find((m) => !holders.has(m)); if (left && pool.release(left)) return;
     const mine = by.get(who)?.size ?? 0;
-    for (const [w, mints] of [...by].sort((a, b) => b[1].size - a[1].size)) {
-      if (w === who || mints.size < mine + 2) continue;
-      for (const m of mints) if (holders.get(m)!.size === 1 && pool.release(m)) return;
-    }
+    const has = (w: string): number => by.get(w)!.size, most = (ws: Set<string>): number => Math.max(...[...ws].map(has));
+    const open = [...holders].filter(([, ws]) => [...ws].every((w) => w !== who && has(w) >= mine + 2)).sort(([, a], [, b]) => a.size - b.size || most(b) - most(a));
+    for (const [m] of open) if (pool.release(m)) return;
   };
   const wss = new WebSocketServer({
     server: http, maxPayload: 4_096, perMessageDeflate: false,

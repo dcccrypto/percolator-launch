@@ -49,6 +49,7 @@ export class PoolSource {
   /** by mint */
   private watches = new Map<string, Watch>();
   private pending = new Map<string, Set<Scale>>();
+  private stopped = false;
   private lastSlot = 0;
   private slotSub: number | null = null;
   private o: Required<Omit<PoolSourceOptions, "hub" | "conn" | "solUsdE6" | "resolve">> & PoolSourceOptions;
@@ -56,6 +57,7 @@ export class PoolSource {
   constructor(o: PoolSourceOptions) { this.o = { maxPools: 40, idleMs: 60_000, coalesceMs: 50, retryMs: 2_000, log: () => {}, ...o }; }
 
   start(): void {
+    this.stopped = false;
     this.slotSub = this.o.conn.onSlotChange(() => {
       const now = Date.now(), gap = this.lastSlot ? now - this.lastSlot : 0;
       this.lastSlot = now;
@@ -64,6 +66,8 @@ export class PoolSource {
     });
   }
   async stop(): Promise<void> {
+    this.stopped = true;
+    for (const [mint, scales] of [...this.pending]) this.forget(mint, scales); // one that is still being found never takes a place
     if (this.slotSub !== null) await this.o.conn.removeSlotChangeListener(this.slotSub).catch(() => {});
     for (const w of [...this.watches.values()]) await this.drop(w);
   }
@@ -101,6 +105,7 @@ export class PoolSource {
   }
   private async open(mint: string, scales: Set<Scale>): Promise<void> {
     const found = await this.o.resolve(mint);
+    if (this.stopped || this.pending.get(mint) !== scales) return;
     if (!found) throw new Error("no supported pool");
     const w: Watch = { mint, scales, more: null, decs: null, pool: found.pool, dex: found.dex, cache: new Map(), subs: new Map(), timer: null, touched: Date.now(), busy: false, again: false, dead: false, decimals: new Map() };
     this.watches.set(mint, w); this.pending.delete(mint);
@@ -138,6 +143,8 @@ export class PoolSource {
         const scale = largest(w.scales), decimals = await this.scaleDecimals(w, scale);
         const r = await priceFromAccounts(this.o.conn, { poolAddress: w.pool, dexType: w.dex, label: w.mint }, decimals, sol, (pk) => this.account(w, pk));
         if (w.dead) return;
+        // the SOL price is not there just now: a quiet pool tells nobody when it is back, so it is asked for again
+        if (r.skipped && sol === undefined) this.schedule(w, this.o.retryMs);
         // clmm has no decimals to scale: its e6 price is multiplied instead (the digits it lost are lost)
         const e6 = w.dex === "raydium-clmm" ? r.priceE6 * 10n ** BigInt(scale) : r.priceE6;
         if (!r.skipped && e6 > 0n) this.publish(w, Number(e6) / 1e6, scale);
@@ -160,7 +167,7 @@ export class PoolSource {
     const b = priceBperA(dex, d, deps.map((x) => (x ? new Uint8Array(x.data) : null)), w.decs);
     if (b === null || w.dead) return;
     const r = priceOf(parsed, w.mint, b, sol === undefined ? undefined : Number(sol) / 1e6);
-    if (!r.ok) { this.o.log(`[live] pool ${w.mint.slice(0, 9)} not priced: ${r.why}`); return; }
+    if (!r.ok) { if (sol === undefined) this.schedule(w, this.o.retryMs); this.o.log(`[live] pool ${w.mint.slice(0, 9)} not priced: ${r.why}`); return; }
     this.publish(w, r.usd, 0);
   }
   /** `price` is for 10^`at` tokens; every unit somebody asked for hears it */
