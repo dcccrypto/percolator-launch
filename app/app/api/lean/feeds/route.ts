@@ -9,7 +9,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { getServerConnection, sendAndConfirmServerTx } from "@/lib/server-rpc";
 import { getClientIp } from "@/lib/get-client-ip";
-import { clusterAllowsFaucet, isDevnet, sameOrigin } from "@/app/api/lean/faucet/core";
+import { clusterAllowsFaucet, clusterSeen, clusterSeenOnce, NO_NETWORK, sameOrigin } from "@/app/api/lean/faucet/core";
 import { isMint } from "@/lib/feeds/collect";
 import { feedListJson } from "@/lib/feeds/list-json";
 import { NOT_HERE, readAdmin, readIds, registerFeed, WARM_ENV, warmFeed, type Deps } from "@/lib/feeds/registrar";
@@ -25,8 +25,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   if (!ids || !clusterAllowsFaucet()) return NextResponse.json({ program: "", set: "", feeds: [], off: true }, { headers: { "Cache-Control": "public, max-age=60" } });
   const mint = req.nextUrl.searchParams.get("mint");
   try {
-    const conn = getServerConnection();
-    if (!(await isDevnet(conn))) return fail(503, { error: NOT_HERE });
+    const conn = getServerConnection(), seen = await clusterSeenOnce(conn); // every page asks for the list: one question about the chain
+    if (seen !== "devnet") return fail(503, { error: seen === "other" ? NOT_HERE : NO_NETWORK });
     const list = await feedListJson(conn, ids, mint);
     // a part of the list must not be taken for all of it: the app keeps the last list it had
     if (!list) return fail(503, { error: "The list of price feeds is still loading. Try again shortly.", incomplete: true });
@@ -44,8 +44,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   try { const b = (await req.json()) as { mint?: unknown; quote?: unknown }; mint = b.mint; quote = b.quote === true; } catch { return fail(400, { error: "bad request" }); }
   if (!isMint(mint)) return fail(400, { error: "a token mint address is required" });
   try {
-    const conn = getServerConnection();
-    if (!(await isDevnet(conn))) return fail(503, { error: NOT_HERE });
+    const conn = getServerConnection(), seen = await clusterSeen(conn); // this one signs: looked at afresh
+    if (seen !== "devnet") return fail(503, { error: seen === "other" ? NOT_HERE : NO_NETWORK });
     const ip = getClientIp(req), deps: Deps = { conn, admin, ids, send: (c, tx, s) => sendAndConfirmServerTx(c, tx, s, { skipPreflight: false }) };
     // after the answer, so the quote is no slower
     if (process.env[WARM_ENV] === "1") deps.warm = (event) => after(() => warmFeed(deps, event, ip));

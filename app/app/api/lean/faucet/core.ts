@@ -107,7 +107,8 @@ export async function isDevnet(conn: Connection): Promise<boolean> {
 
 /** what an endpoint's chain was seen to be. A chain does not change its hash, so every page that asks shares one question */
 const seenBy = new Map<string, Promise<ClusterSeen>>();
-function clusterSeenOnce(conn: Connection): Promise<ClusterSeen> {
+export const NO_NETWORK = "The network did not answer. Try again shortly.";
+export function clusterSeenOnce(conn: Connection): Promise<ClusterSeen> {
   const url = (conn as { rpcEndpoint?: unknown }).rpcEndpoint;
   if (typeof url !== "string") return clusterSeen(conn);
   let p = seenBy.get(url);
