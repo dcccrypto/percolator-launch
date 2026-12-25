@@ -43,6 +43,13 @@ describe("lpWithdraw results", () => {
     expect(press).not.toHaveBeenCalled();
     expect(result.current.lpResults[0].outcome).toMatchObject({ kind: "refused" });
   });
+  it("the amount box hears how its press ended: sent, refused, declined, unclear, thrown", async () => {
+    const heard: string[] = [], { result } = renderHook(() => useMarketLimits(ctx, me));
+    press.mockResolvedValueOnce({ kind: "sent", signature: "s".repeat(64), amount: 5n, src: 0, cfgAddress: cfgA, market: PublicKey.default, at: 1 }).mockResolvedValueOnce({ kind: "refused", code: 1037, text: "x" })
+      .mockResolvedValueOnce({ kind: "failed", text: "declined", maybeSent: false }).mockResolvedValueOnce({ kind: "failed", text: "x", maybeSent: true }).mockRejectedValueOnce(new Error("boom"));
+    for (let i = 0; i < 5; i++) await act(async () => { await result.current.lpWithdraw({ cfgAddress: cfgA, src: 0, amount: 5n }, (o) => heard.push(o)); });
+    expect(heard).toEqual(["landed", "failed", "failed", "unknown", "unknown"]);
+  });
 });
 
 describe("a press that waits for a busy RPC", () => {
