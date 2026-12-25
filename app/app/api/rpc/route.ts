@@ -177,6 +177,8 @@ const ALLOWED_RPC_METHODS = new Set([
   // v2.2 QA NB-2: the client proves the cluster once per session before it builds a transaction (lib/v22/devnet-guard.ts).
   "getGenesisHash",
   "getSlot",
+  // how long a slot takes on this network: the programs count every delay in slots
+  "getRecentPerformanceSamples",
   "getBlockHeight",
   "getEpochInfo",
   // Account queries
@@ -218,6 +220,7 @@ const CACHEABLE_METHODS: Record<string, number> = {
   getVersion: 60_000,
   getGenesisHash: 3_600_000,
   getSlot: 2_000,
+  getRecentPerformanceSamples: 600_000,
   getBlockHeight: 2_000,
   getEpochInfo: 10_000,
   // Account-data reads drive live balances/positions in a trading UI. Kept low

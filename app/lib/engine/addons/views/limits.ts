@@ -1,22 +1,12 @@
 /**
- * Leverage / capacity view for a market with a RiskController cfg. Mirrors the program's runtime (Companions/RiskController.lean
- * liveTarget / lInForce / nEff / postFillGate) using the vendored model functions; the chain decides, this PREDICTS what an order
- * will be allowed. Scope of `previewOrder`: a taker with no position yet (or adding on the same side), one leg, no other margin in use.
- *
- * RC v8 (cfg 552 B): the cfg's rcLong / rcShort and the TakerRec `mag` of a version-2 record are RAW basis; `readLimitsInput` (rc.ts) converts them to effective
- * units with the client's `effCeil` (as `wLive` does) before they get here, so this model works in effective units throughout. It replays the v2 gate and is
- * INDICATIVE for v8 (it does not model the receivers or the stress lock beyond `lpLock`): the chain decides.
- *
- * KNOWN LIMITS (RiskController v2 ELF a70153fc is NOT council-passed; lite council round 3 = FAIL 5.6, ~/audit2/council/lean-risk-r3/RESULT.md).
- * `previewOrder` returns kind "exit" for a covered reduction because the program's own gate never refuses it, but a close can still be refused:
- *  1. ADL drift (finding 1, veto): on a side that has had ADL, Core's effective-quantity rounding can lift a holder's live leg above its coverage
- *     record. A FULL close with an excess of 2 or more atoms is then classed as a hand-off and refused 1031 when it would grow the LP's W.
- *     The preview does not model this (it sees the record, not Core's rounding).
- *  2. Refusals inside Core on covered exits (finding 2 and 3): 106 oracle too old (an outsider's W-neutral hand-off leaves the LP flat, so the close
- *     runs as Core mode 2 and needs a fresh price) and 107 margin (the RC charges spread on exits; a 1-unit buy-back between MM and IM fails Core's check).
- * So the panel only says that the leverage and capacity limits do not apply to reducing, and lists the rare refusal codes.
+ * Leverage / capacity view for a market with a RiskController cfg. Mirrors the program's runtime with the SDK's model functions; the chain decides, this PREDICTS
+ * what an order will be allowed. Scope of `previewOrder`: a taker with no position yet (or adding on the same side), one position, no other margin in use.
+ * The cfg's rcLong / rcShort and a record's `mag` are raw basis on chain; `readLimitsInput` (rc.ts) converts them to contracts (`effCeil`) before they get here.
+ * `previewOrder` calls a covered reduction "exit" because the program's own gate never refuses it. Core can still refuse one (106 old price, 107 / 108 when the
+ * liquidity cannot take the position over): the panel says so.
  */
-import { ADL_ONE, companions } from "@percolator/lean";
+import { slotsToText } from "@/lib/engine/slot-time";
+import { companions } from "@percolator/lean";
 
 const { riskController: RC, riskExit: RX } = companions;
 const { baseImr, dynImr, nCap, tierOf, utilFee, wOf } = RC;
@@ -29,7 +19,7 @@ const cdiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
 const babs = (x: bigint) => (x < 0n ? -x : x);
 
 export interface LimitsMarket {
-  markPrice: bigint; imBps: bigint; mmBps: bigint; minMm: bigint; status: number; oiLong: bigint; oiShort: bigint; adlLong: bigint; adlShort: bigint;
+  markPrice: bigint; imBps: bigint; mmBps: bigint; minMm: bigint; status: number; oiLong: bigint; oiShort: bigint; /** units held on each side; more than the open interest = a liquidation has cut that side */ rawBasisLong: bigint; rawBasisShort: bigint;
 }
 export interface LimitsInput {
   cfg: RiskCfg;
@@ -41,10 +31,8 @@ export interface LimitsInput {
   nowSlot: bigint;
   /** the wallet's position on this market (signed POS_SCALE units) and its coverage record (what it opened THROUGH the RC and still holds, signed) */
   taker?: { signed: bigint; recSigned: bigint };
-  /** v8b LP lock (`lpModel`): whether the LP's settled equity covers its worst case, and the receivers' state; null when the receivers are not set up */
+  /** the LP lock (`lpModel`): whether the LP's settled equity covers its worst case; null when it could not be worked out */
   lpLock?: { ok: boolean; wUnits: bigint; eq: bigint; req: bigint } | null;
-  /** capital in the two receiver portfolios (quote atoms); absent when the receivers are not set up */
-  rxCapital?: { long: bigint; short: bigint } | null;
 }
 
 export const STATUS_ACTIVE = 0;
@@ -55,7 +43,7 @@ export const reportFresh = (c: RiskCfg, now: bigint) => c.repSlot !== 0n && now 
 /** stress 0..3 from Core state (RiskController.stressOf) */
 export function stressLevel(c: RiskCfg, m: LimitsMarket, now: bigint): number {
   if (m.status !== STATUS_ACTIVE) return 3;
-  if (m.adlLong < ADL_ONE || m.adlShort < ADL_ONE) return 2;
+  if (m.oiLong < m.rawBasisLong || m.oiShort < m.rawBasisShort) return 2;
   if (c.badDebtSlot !== 0n && now < c.badDebtSlot + c.epochSlots) return 1;
   return 0;
 }
@@ -102,7 +90,7 @@ export interface LimitsView {
   wUnits: bigint;
   /** v2: units of the wallet's position that are covered by its record (the RC's own gate does not refuse reducing them; see KNOWN LIMITS), and units opened elsewhere whose hand-off to the LP may be refused */
   alwaysExitUnits: bigint; handoffUnits: bigint;
-  /** v8b LP lock state (null = not known: receivers not set up / not read) */
+  /** v8b LP lock state (null = not known) */
   lpLock: boolean | null;
 }
 
@@ -203,17 +191,11 @@ export function maxOrderQty(i: LimitsInput, o: { buys: boolean; equity: bigint }
 
 const usd = (atoms: bigint) => `$${(atoms / 1_000_000n).toLocaleString("en-US")}`;
 export const xs = (x100: bigint) => `${x100 / 100n}${x100 % 100n ? `.${(x100 % 100n).toString().padStart(2, "0").replace(/0$/, "")}` : ""}x`;
-export const slotsToText = (s: bigint): string => {
-  const secs = Number(s) * 0.4;
-  if (secs < 90) return `${Math.round(secs)} s`;
-  if (secs < 5400) return `${Math.round(secs / 60)} min`;
-  return `${(secs / 3600).toFixed(1)} h`;
-};
 
-/** panel copy on closing (PROD-022): the exit promise of the RC v8 client, verbatim */
 /** a position size in units: 2 decimals from one unit up, the real size (up to 6 decimals) below, so 0.0333 BTC is not shown as 0.03 */
 export const unitsText = (atoms: bigint): string => (atoms >= 1_000_000n ? (Number(atoms) / 1e6).toFixed(2) : (Number(atoms) / 1e6).toFixed(6).replace(/\.?0+$/, ""));
 
+/** the client's own words on closing, verbatim */
 export const EXIT_WINDOW_TEXT = RX.EXIT_WINDOW_TEXT;
 
 /** plain wording lines for the panel */
@@ -224,7 +206,7 @@ export function limitsLines(v: LimitsView, mark: bigint): string[] {
   if (v.ageGateSlotsLeft > 0n) out.push(`New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`);
   out.push(EXIT_WINDOW_TEXT);
   if (v.lpLock === false) out.push("The liquidity provider's cover is thin right now: new orders may be refused until it recovers.");
-  if (v.alwaysExitUnits > 0n) out.push(`Your position here: you can close up to ${unitsText(v.alwaysExitUnits)} units at any time.`);
+  if (v.alwaysExitUnits > 0n) out.push(`Your position here: up to ${unitsText(v.alwaysExitUnits)} units close at the market's price, without a spread.`);
   if (v.handoffUnits > 0n) out.push(`${unitsText(v.handoffUnits)} units of your position were opened elsewhere: closing them here may be refused while the market is full.`);
   if (v.utilBuyBps > 0n || v.utilSellBps > 0n) out.push(`Busy-market fee: ${v.utilBuyBps} bps on buys, ${v.utilSellBps} bps on sells.`);
   return out;

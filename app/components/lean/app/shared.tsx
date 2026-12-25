@@ -4,6 +4,8 @@
  * Building blocks shared by the Lean pages: market list rows, the trading-account panel (faucet, deposit, withdraw), the positions table and the
  * trade-history table. Every number comes from lib/engine (adapter reads, add-on views) or the indexer; nothing here builds an instruction.
  */
+import { EndMarketAsk } from "@/components/lean/EndMarketAsk";
+import { perEightHours } from "@/lib/engine/slot-time";
 import { useMemo, useState, type FC } from "react";
 import Link from "next/link";
 import type { PublicKey } from "@solana/web3.js";
@@ -35,7 +37,7 @@ export const STATUS_TEXT: Record<MarketGroup, string> = { live: "Trading", pendi
 
 export function statusOf(it: MarketItem): { group: MarketGroup; text: string } {
   const group = marketGroup(it);
-  if (group === "pending" && it.trading) return { group, text: "Setting up" };
+  if (group === "pending" && it.trading) return { group, text: it.trading.stage === "no-liquidity" ? "No liquidity" : "Setting up" };
   // a market with no live price is "Paused" (the same word as the Markets filter); "Closes only" is for a market the operator halted, or a user token's that opening is paused on
   if (group === "live" && (it.halted || openBlockLine(it))) return { group, text: it.halted && isMarketStale(it) ? "Paused" : "Closes only" };
   return { group, text: STATUS_TEXT[group] };
@@ -54,7 +56,7 @@ export const StatusBadge: FC<{ it: MarketItem }> = ({ it }) => {
 /** funding per 8 h as a signed percent (positive: longs pay shorts); "–" when the market has no live funding */
 export function fundingText(it: MarketItem, hours: 1 | 8 = 8): string {
   if (it.funding.kind !== "relay") return "–";
-  const r = it.funding.rateE6, a = (r < 0n ? -r : r) / (hours === 1 ? 8n : 1n);
+  const r = perEightHours(it.funding.rateE6), a = (r < 0n ? -r : r) / (hours === 1 ? 8n : 1n);
   return `${a === 0n ? "" : r > 0n ? "+" : "-"}${pctOfE6(a, hours === 1 ? 4 : 3)}`;
 }
 
@@ -70,7 +72,7 @@ export const volumeText = (v: number | null): string => (v === null ? "–" : `$
 export const openInterestNotional = (it: MarketItem): bigint | null =>
   it.limitsInput ? ((it.limitsInput.market.oiLong + it.limitsInput.market.oiShort) * it.markPrice) / 1_000_000n : null;
 
-/** the market list in the order a trader wants it: tradable first (largest open interest first), then setting up, then ended */
+/** the market list in the order a trader wants it: the deployment's own first, then users' markets; in each: tradable (largest open interest first), setting up, ended */
 export function useOrderedMarkets() {
   const m = useLeanMarkets();
   const ordered = useMemo(() => {
@@ -78,7 +80,9 @@ export function useOrderedMarkets() {
     const rank = { live: 0, pending: 1, ended: 2 } as const;
     return [...items].sort((a, b) => {
       const ga = rank[marketGroup(a)], gb = rank[marketGroup(b)];
+      if (!!a.official !== !!b.official) return a.official ? -1 : 1; // also one that does not trade right now: it never stands under Launched by users
       if (ga !== gb) return ga - gb;
+      if (a.official) return 0; // the deployment's own order (BTC, SOL, ETH)
       const oa = openInterestNotional(a) ?? 0n, ob = openInterestNotional(b) ?? 0n;
       return oa === ob ? 0 : oa > ob ? -1 : 1;
     });
@@ -86,13 +90,16 @@ export function useOrderedMarkets() {
   return { ...m, ordered, nameOf: (it: MarketItem) => marketName(it, m.items) };
 }
 
+/** marks the markets of the deployment itself; anybody can launch another one on the same asset */
+export const OfficialMark: FC = () => <span data-testid="market-official" title="Run by Percolator. Every other market was launched by a user" className="ml-2 inline-block rounded-sm border border-[var(--accent)]/40 px-1 align-middle text-[9px] font-medium uppercase tracking-[0.1em] text-[var(--accent-text)]">Official</span>;
+
 export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> = ({ it, name, compact }) => {
   const oi = openInterestNotional(it), { forMarket, volumeOf } = useIndexStats();
   return (
     <Link href={`/trade/${it.address.toBase58()}`} data-testid="lean-market-row" data-market={it.address.toBase58()} data-group={marketGroup(it)}
       className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 border-t border-[var(--border)] px-4 py-3 transition-colors hover:bg-[var(--accent)]/[0.04] ${compact ? "" : "md:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]"}`}>
       <div className="min-w-0">
-        <div className="truncate text-[14px] font-semibold text-[var(--text)]">{name}</div>
+        <div className="truncate text-[14px] font-semibold text-[var(--text)]">{name}{it.official && <OfficialMark />}</div>
         <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.mint ? ` · mint ${shortMint(it.mint)}` : ""}{it.flags?.length ? ` · ${flagWords(it.flags).join(", ")}` : ""}{it.smoothed ? " · smoothed price" : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
         <MarketWarnings it={it} />
       </div>
@@ -131,10 +138,15 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
   const depBox = useTypedAmount("deposit"), wdBox = useTypedAmount("withdraw", "", true), dep = depBox.text ?? "", wd = wdBox.text ?? "";
   if (!a.wallet) return <Panel title="Trading account" testid="lean-account"><ConnectPrompt what="deposit and trade" /></Panel>;
   const deposit = parseUnits(dep, a.quoteDecimals), withdraw = parseUnits(wd, a.quoteDecimals);
+  const short = deposit !== null && a.tokenBalance != null && deposit > a.tokenBalance;
   // one wallet action at a time across panels: a trade pending in the ticket also holds deposit / withdraw
   const busy = a.actions.busy !== null || marketsBusy;
   const acct = a.account;
   const free = acct ? acct.capital : null;
+  // equity counts too: a gain of a closed position is settled first and can then be taken out
+  const most = !acct ? 0n : acct.equity > acct.capital ? acct.equity : acct.capital, over = withdraw !== null && !!acct && withdraw > most;
+  // what can leave now, by the last read: open positions keep their initial margin, and a gain that is not booked yet does not leave. The button stays on: the read may be late
+  const nowFree = !acct ? 0n : least(acct.capital + (acct.bookedFlat ?? 0n), acct.capital + acct.lockedMargin + (acct.bookedFlat ?? 0n) - acct.totalInitialMargin), tooMuch = withdraw !== null && !!acct && withdraw > nowFree;
   return (
     <Panel title="Trading account" testid="lean-account">
       <StatGrid cols={compact ? 2 : 4}>
@@ -154,15 +166,17 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
       <div className={`mt-4 grid gap-3 ${compact ? "" : "md:grid-cols-2"}`}>
         <div className="flex gap-2">
           <input data-testid="lean-deposit-input" className={inputCls} inputMode="decimal" aria-label="Deposit (USDC)" placeholder="USDC" value={dep} readOnly={depBox.locked} onChange={(e) => depBox.type(e.target.value)} />
-          <Button size="md" variant="primary" data-testid="lean-deposit-submit" disabled={depBox.resting || busy || acct === undefined || !deposit || deposit <= 0n} loading={a.actions.busy === "deposit"}
+          <Button size="md" variant="primary" data-testid="lean-deposit-submit" disabled={depBox.resting || busy || acct === undefined || !deposit || deposit <= 0n || short} loading={a.actions.busy === "deposit"}
             onClick={() => deposit && void a.actions.deposit(deposit, depBox.sending())}>Deposit</Button>
         </div>
         <div className="flex gap-2">
           <input data-testid="lean-withdraw-input" className={inputCls} inputMode="decimal" aria-label="Withdraw (USDC)" title="Any amount that leaves your account above initial margin. Leave empty to withdraw everything free." placeholder={free != null && free > 0n ? `max ${usd(free)}` : "USDC"} value={wd} readOnly={wdBox.locked} onChange={(e) => wdBox.type(e.target.value)} />
-          <Button size="md" variant="secondary" data-testid="lean-withdraw-submit" disabled={busy || wdBox.resting || !acct || (wd.trim() !== "" && !withdraw)} loading={a.actions.busy === "withdraw"}
+          <Button size="md" variant="secondary" data-testid="lean-withdraw-submit" disabled={busy || wdBox.resting || !acct || over || (wd.trim() === "" ? acct.capital <= 0n && acct.equity <= 0n : !withdraw)} loading={a.actions.busy === "withdraw"}
             onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined, wdBox.sending())}>{wd.trim() ? "Withdraw" : "Withdraw all"}</Button>
         </div>
       </div>
+      {(over || tooMuch) && <p data-testid="lean-withdraw-over" role="status" className="mt-2 text-[12px] text-[var(--warning)]">{acct && acct.positions.length > 0 ? `About ${usd(nowFree)} can leave now. Your open positions keep the rest.` : `You can withdraw up to ${usd(nowFree)}.`}</p>}
+      {short && <p data-testid="lean-deposit-short" role="status" className="mt-2 text-[12px] text-[var(--warning)]">You only have {usd(a.tokenBalance ?? 0n)} in your wallet.</p>}
       <BoxNote boxes={[depBox, wdBox]} busy={busy} testid="lean-withdraw-wait" />
       <div className="mt-3"><ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-status" /></div>
     </Panel>
@@ -188,12 +202,17 @@ export function usePositions(): { rows: PositionRow[] | undefined; markets: Retu
       if (leg) used.add(leg);
       out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null });
     }
-    for (const l of legs) if (!used.has(l)) out.push({ key: l.marketId, item: null, name: l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null });
+    // the account shows a position the market list does not (its read of this wallet failed or is older): the market is still known, so it can be closed there
+    for (const l of legs) if (!used.has(l)) {
+      const item = markets.items.find((x) => x.address.toBase58() === l.marketAddress) ?? null;
+      out.push({ key: item ? l.marketAddress! : l.marketId, item, name: item ? markets.nameOf(item) : l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null });
+    }
     return out;
   }, [markets.items, account.account, markets]);
   return { rows, markets, account };
 }
 
+const least = (a: bigint, b: bigint): bigint => { const v = a < b ? a : b; return v > 0n ? v : 0n; };
 const STATUS_COLOR: Record<LegHealth["status"], string> = { liquidatable: "var(--short)", near: "var(--warning)", ok: "var(--long)", unknown: "var(--text-dim)" };
 
 /** the positions that are at risk while the account figure looks fine, in plain words (one line each) */
@@ -206,7 +225,7 @@ export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typ
     <div data-testid="lean-hidden-risk" data-level={worst ? "now" : "near"} className="px-4 pb-3">
       <Notice tone={worst ? "error" : "warn"}>
         <strong>{worst ? "A position can be liquidated even though your account looks fine." : "One position is closer to liquidation than your account total shows."}</strong>
-        <ul className="mt-1 list-disc space-y-1 pl-5">{hidden.map((h) => <li key={h.legIndex} data-testid="lean-hidden-risk-line">{hiddenRiskText(h, nameOf(h), account.health!.account)}</li>)}</ul>
+        <ul className="mt-1 list-disc space-y-1 pl-5">{hidden.map((h) => <li key={h.legIndex} data-testid="lean-hidden-risk-line">{hiddenRiskText(h, nameOf(h))}</li>)}</ul>
       </Notice>
     </div>
   );
@@ -214,7 +233,7 @@ export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typ
 
 /** below sm each position row becomes a small card: label above value, health and liquidation price on their own lines (the table needs 760 px) */
 const mobCell = "max-sm:block max-sm:p-0! max-sm:text-left! max-sm:before:mb-0.5 max-sm:before:block max-sm:before:text-[10px] max-sm:before:uppercase max-sm:before:tracking-wide max-sm:before:text-[var(--text-dim)] max-sm:before:content-[attr(data-label)]";
-export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, testid = "lean-positions" }) => {
+export const PositionsTable: FC<{ only?: string; /** the ticket beside it says what happened */ quiet?: boolean; testid?: string }> = ({ only, quiet, testid = "lean-positions" }) => {
   const { rows, markets, account } = usePositions();
   const shown = rows?.filter((r) => !only || r.key === only);
   const busy = markets.busy !== null || account.actions.busy !== null;
@@ -232,7 +251,7 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
                 const h = r.health, cell = h ? liqPriceCell(h) : null;
                 return (
                 <tr key={r.key} role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)] max-sm:grid max-sm:grid-cols-3 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-4 max-sm:py-3">
-                  <td role="cell" data-label="Market" className={`${tdCls} ${mobCell}`}>{r.item ? <Link className="hover:text-[var(--accent)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}{r.item ? <MarketNotes it={r.item} /> : null}</td>
+                  <td role="cell" data-label="Market" className={`${tdCls} ${mobCell}`}>{r.item ? <Link className="hover:text-[var(--accent-text)]" href={`/trade/${r.key}`}>{r.name}</Link> : r.name}{r.item ? <MarketNotes it={r.item} /> : null}</td>
                   <td role="cell" data-label="Side" className={`${tdCls} ${mobCell}`} style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</td>
                   <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : qty(r.size)}</td>
                   <td role="cell" data-label="Notional" className={`${tdCls} text-right ${mobCell}`} style={mono}>{usd(r.notional)}</td>
@@ -241,12 +260,12 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
                     {h ? (<><div className="text-[12px] font-semibold" style={{ color: STATUS_COLOR[h.status] }}>{statusLabel(h)}</div><div className="text-[11px] text-[var(--text-dim)]" style={mono}>{healthFigures(h)}</div></>) : r.mm === null ? "–" : <span className="text-[11px] text-[var(--text-dim)]">needs {usd(r.mm)}</span>}
                   </td>
                   <td role="cell" data-label={LIQ_PRICE_HEADER} className={`${tdCls} text-right ${mobCell} max-sm:col-span-2`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
-                    {cell ? (<><div style={mono}>{cell.main}</div>{cell.sub && <div className="text-[11px] text-[var(--text-dim)]">{cell.sub}</div>}{cell.together && <div className="text-[11px] text-[var(--text-dim)]">{cell.together}</div>}</>) : "–"}
+                    {cell ? (<><div style={mono}>{cell.main}</div>{cell.sub && <div className="text-[11px] text-[var(--text-dim)]">{cell.sub}</div>}</>) : "–"}
                   </td>
                   <td role="cell" className={`${tdCls} text-right ${mobCell} max-sm:col-span-1 max-sm:self-end max-sm:before:hidden`}>
                     {r.item?.riskCfg ? (
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} loading={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</Button>
-                    ) : r.core && !r.core.foreign ? (
+                    ) : r.core && !r.core.foreign && !r.core.noMatcher ? (
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} onClick={() => void account.actions.close(r.core!.marketId)}>Close</Button>
                     ) : <span className="text-[11px] text-[var(--text-dim)]">wind-down only</span>}
                   </td>
@@ -257,7 +276,7 @@ export const PositionsTable: FC<{ only?: string; testid?: string }> = ({ only, t
         </div>
         </>
       )}
-      <div className="px-4 pb-3"><ActionStatus status={markets.status} error={markets.actionError} testid="lean-trade-status" /></div>
+      {!quiet && <div className="px-4 pb-3"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /><EndMarketAsk m={markets} nameOf={(k) => shown?.find((r) => r.item?.riskCfg?.equals(k))?.name} /></div>}
     </Panel>
   );
 };
@@ -309,14 +328,14 @@ export const HistoryTable: FC<{ trader?: string | null; market?: string | null; 
               {rows.map((t, i) => (
                 <tr key={`${t.tx_signature ?? i}-${t.leg_index}-${i}`} data-testid={`${testid}-row`} data-kind={t.kind} data-liq={t.is_liquidation ? "1" : "0"} className="border-t border-[var(--border)]">
                   <td className={`${tdCls} text-[var(--text-secondary)]`} title={t.created_at}>{ago(t.created_at)}</td>
-                  {!market && <td className={tdCls}><Link className="hover:text-[var(--accent)]" href={`/trade/${t.slab_address}`}>{names?.(t.slab_address) ?? shortKey(t.slab_address)}</Link></td>}
-                  {!trader && <td className={tdCls} style={mono}>{t.trader ? <Link className="hover:text-[var(--accent)]" href={`/trader/${t.trader}`}>{shortKey(t.trader)}</Link> : "–"}</td>}
+                  {!market && <td className={tdCls}><Link className="hover:text-[var(--accent-text)]" href={`/trade/${t.slab_address}`}>{names?.(t.slab_address) ?? shortKey(t.slab_address)}</Link></td>}
+                  {!trader && <td className={tdCls} style={mono}>{t.trader ? <Link className="hover:text-[var(--accent-text)]" href={`/trader/${t.trader}`}>{shortKey(t.trader)}</Link> : "–"}</td>}
                   <td className={tdCls} style={{ color: t.side === "long" ? "var(--long)" : t.side === "short" ? "var(--short)" : undefined }}>
                     {t.kind === "wind_down_close" ? "closed by wind-down" : t.is_liquidation ? `liquidated (${t.side ?? "?"})` : t.side ?? "–"}
                   </td>
                   <td className={`${tdCls} text-right`} style={mono}>{t.size === null ? "–" : qty(BigInt(t.size))}</td>
                   <td className={`${tdCls} text-right`} style={mono}>{t.price === null ? "–" : `$${t.price.toLocaleString(undefined, { maximumFractionDigits: 4 })}`}</td>
-                  <td className={`${tdCls} text-right`}>{t.tx_signature ? <a className="text-[var(--text-secondary)] hover:text-[var(--accent)]" href={explorerTx(t.tx_signature)} target="_blank" rel="noreferrer">{t.tx_signature.slice(0, 6)}…</a> : "–"}</td>
+                  <td className={`${tdCls} text-right`}>{t.tx_signature ? <a className="text-[var(--text-secondary)] hover:text-[var(--accent-text)]" href={explorerTx(t.tx_signature)} target="_blank" rel="noreferrer">{t.tx_signature.slice(0, 6)}…</a> : "–"}</td>
                 </tr>
               ))}
             </tbody>
@@ -338,9 +357,9 @@ export const LiquidationsTable: FC<{ market?: string | null; portfolio?: string 
             {l.rows.map((r) => (
               <tr key={r.signature} data-testid={`${testid}-row`} className="border-t border-[var(--border)]">
                 <td className={`${tdCls} text-[var(--text-secondary)]`}>{ago(r.at)}</td>
-                {!market && <td className={tdCls}>{r.market ? <Link className="hover:text-[var(--accent)]" href={`/trade/${r.market}`}>{names?.(r.market) ?? shortKey(r.market)}</Link> : "–"}</td>}
+                {!market && <td className={tdCls}>{r.market ? <Link className="hover:text-[var(--accent-text)]" href={`/trade/${r.market}`}>{names?.(r.market) ?? shortKey(r.market)}</Link> : "–"}</td>}
                 <td className={tdCls} style={mono}>{r.portfolios[0] ? shortKey(r.portfolios[0]) : "–"}</td>
-                <td className={`${tdCls} text-right`}><a className="text-[var(--text-secondary)] hover:text-[var(--accent)]" href={explorerTx(r.signature)} target="_blank" rel="noreferrer">{r.signature.slice(0, 6)}…</a></td>
+                <td className={`${tdCls} text-right`}><a className="text-[var(--text-secondary)] hover:text-[var(--accent-text)]" href={explorerTx(r.signature)} target="_blank" rel="noreferrer">{r.signature.slice(0, 6)}…</a></td>
               </tr>
             ))}
           </tbody>

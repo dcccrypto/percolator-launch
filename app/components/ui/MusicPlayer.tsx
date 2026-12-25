@@ -48,8 +48,11 @@ const VolDownIcon = () => (
  *  /create: the player sits at `bottom-[72px] right-3` (and `md:bottom-3`
  *  above 768px) — the same band the wizard card's own action button (CONTINUE
  *  / HOLD TO LAUNCH) scrolls into, so the two buttons became one unclickable
- *  pile. Same failure mode as /trade. */
-const HIDE_ON_MOBILE_ROUTES = ["/trade", "/stake", "/create"];
+ *  pile. Same failure mode as /trade.
+ *
+ *  /portfolio: it sat on the "Withdraw all" button. /markets, /analytics: on the
+ *  tables' last column. */
+const HIDE_ON_MOBILE_ROUTES = ["/trade", "/stake", "/create", "/portfolio", "/markets", "/analytics"];
 
 /**
  * Routes where the floating player should move to top-right instead of

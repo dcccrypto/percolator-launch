@@ -1,8 +1,8 @@
 /** Everything the Market limits panel shows, read from chain: one item per market that has a funding or leverage story. */
 import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
-import { companions, parseMarket, parsePortfolio, classifyRiskCfgs, type MktState, type RiskCfgSurvey } from "@percolator/lean";
-import { toMktState, foreignMarketLabel } from "../../lean";
+import { companions, parseMarket, parsePortfolio, type Market } from "@percolator/lean";
+import { foreignMarketLabel } from "../../lean";
 import { userPriceCheck, oiCapAbove, type PriceCheck } from "./user-price";
 import { cycleConnection } from "./batch";
 import { launcherRecordRows, userMarketsOf } from "../launcher/reads";
@@ -26,14 +26,10 @@ export interface MarketItem {
   halted?: boolean;
   limits: LimitsView | null;
   limitsInput: LimitsInput | null;
-  /** the risk cfg this market trades on: the creator's on a launcher market, never another party's (see riskCfgWarning); null = none usable */
+  /** the market's risk controller (one per market and creator, at an address made from the two); null = none yet */
   riskCfg: PublicKey | null;
   /** who can withdraw from that cfg's accounts (its liquidity authority), whatever the launcher's verified flag says: that flag only decides what is offered to others for trading */
   lpAuth?: PublicKey | null;
-  /** plain sentence when another party also created a risk controller for this market (or only others did); null otherwise */
-  riskCfgWarning?: string | null;
-  /** the cfgs that are NOT used, with the reason */
-  riskCfgOthers?: { address: PublicKey; lpAuth: PublicKey; reason: string }[];
   /** the wallet's position on this market (base deployment markets by label, any other market from the risk controller's record) */
   position: { side: "long" | "short"; notional: bigint } | null;
   /** the wallet has a trading account but reading it failed: its position is unknown, so Buy / Sell must not guess whether an order reduces or opens */
@@ -43,14 +39,16 @@ export interface MarketItem {
   creator?: PublicKey | null;
   /** the Launcher MarketRecord of this market (null = not a launcher market): RC v8c InitRisk takes it as its 8th account to prove the creator controls the market's fee recipient */
   record?: PublicKey | null;
-  /** where the creator's trading setup stands (risk controller, receivers, liquidity); absent for markets with no setup of ours to wait for */
+  /** where the opening stands (risk controller, liquidity); absent for markets with no setup of ours to wait for */
   trading?: TradingState;
   /** listed in the deployment's base manifest (has a symbol) with no risk controller of ours: the core ticket trades it, there is no setup to wait for */
   baseListed?: boolean;
+  /** listed in the deployment's own manifest (BTC, SOL, ETH): shown first and marked, so a market anybody launched on the same asset is not taken for it */
+  official?: boolean;
   /** the Core market's margins and fee (the setup's dials scale with them) */
   margins?: MarketMargins;
   /** the Core market account as the health function reads it (margins, K, open interest, pool); absent when the read failed */
-  coreState?: MktState;
+  coreState?: Market;
   /** Core market status word (0 = active, else wind-down / resolved / closed); absent = unknown, treated as active */
   status?: number;
   /** the asset the market's price relay follows (the deployment's Pyth feed symbol, e.g. "BTC"); null = unknown feed or no relay */
@@ -74,11 +72,11 @@ export interface MarketItem {
 }
 export const USER_PRICE_SOURCE = "this token's own PushFeed feed (at least 2 of 3 independent price pushers, reading on-chain pools and Jupiter)";
 
-/** a market's display name: the asset ticker as a perp ("BTC-PERP"), with a short address when several markets follow the same asset; the raw label otherwise */
-export function marketName(it: Pick<MarketItem, "address" | "label" | "asset">, all?: readonly Pick<MarketItem, "asset">[]): string {
+/** a market's display name: the asset ticker as a perp ("BTC-PERP"), with a short address when several markets follow the same asset and this is not the official one; the raw label otherwise */
+export function marketName(it: Pick<MarketItem, "address" | "label" | "asset" | "official">, all?: readonly Pick<MarketItem, "asset">[]): string {
   if (!it.asset) return it.label;
   const k = it.address.toBase58();
-  const dup = all ? all.filter((x) => x.asset === it.asset).length > 1 : true;
+  const dup = it.official ? false : all ? all.filter((x) => x.asset === it.asset).length > 1 : true;
   return dup ? `${it.asset}-PERP · ${k.slice(0, 4)}` : `${it.asset}-PERP`;
 }
 
@@ -154,33 +152,24 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   const relayBy = new Map(relays.map((r) => [r.cfg.market.toBase58(), r]));
   const feedSym = new Map(Object.entries(ctx.dep.pyth?.feeds ?? {}).map(([sym, f]) => [f.feedId.toLowerCase(), sym] as const));
   const assetOf = (k: string): string | null => { const id = relayBy.get(k)?.cfg.sourceFeedId; try { return id ? feedSym.get(Buffer.from(id).toString("hex").toLowerCase()) ?? null : null; } catch { return null; } };
+  // the one controller a market can have: made by its creator, at the address of (market, creator). Anything else that names the market is not looked at
   const rcBy = new Map<string, PublicKey>();
-  const rcParsed: { address: PublicKey; cfg: ReturnType<typeof RC.parseRiskCfg> }[] = [];
-  const bound: { address: PublicKey; cfg: ReturnType<typeof RC.parseRiskCfg> }[] = [];
+  const rcParsed = new Map<string, { address: PublicKey; cfg: ReturnType<typeof RC.parseRiskCfg> }>();
+  const listed = ctx.dep.risk?.cfgs ?? [];
   for (const a of rcs) {
     try {
-      const c = RC.parseRiskCfg(a.data!);
-      RC.assertCfgBound(c, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: c.market }); // untrusted cfg = hidden
-      bound.push({ address: a.address, cfg: c });
+      const c = RC.parseRiskCfg(a.data!), m = c.market.toBase58(), creator = records.get(m)?.creator;
+      RC.assertCfgBound(c, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: c.market, marketId: c.marketId }); // the market's number of now is compared where its limits are read
+      if (!(creator && RC.deriveRiskCfg(ctx.dep.risk!.program, c.market, creator)[0].equals(a.address)) && !listed.some((x) => x.equals(a.address))) continue;
+      rcBy.set(m, a.address); rcParsed.set(m, { address: a.address, cfg: c });
       cycle.seed(a.address, { data: a.data!, executable: false, lamports: 0, owner: a.owner });
-    } catch { /* not a cfg of this deployment */ }
-  }
-  // Any wallet can create a second cfg for a market: the creator's (launcher record) is the one to trade on, the others are listed and warned about, never selected
-  const surveys = new Map<string, RiskCfgSurvey>();
-  const boundBy = new Map<string, typeof bound>();
-  for (const b of bound) { const m = b.cfg.market.toBase58(); boundBy.set(m, [...(boundBy.get(m) ?? []), b]); }
-  for (const [m, cfgs] of boundBy) {
-    const market = new PublicKey(m), creator = records.get(m)?.creator; // the record names the creator whether or not it is activated yet
-    const s = classifyRiskCfgs({ market, cfgs, record: creator ? { creator, market } : null, trusted: ctx.dep.risk?.cfgs }); // no launcher record: only a cfg the deployment lists is selectable (audit B-1)
-    surveys.set(m, s);
-    if (s.selected) { rcBy.set(m, s.selected.address); rcParsed.push({ address: s.selected.address, cfg: s.selected.cfg }); }
+    } catch { /* not a cfg of this deployment (or prepared and not set up yet) */ }
   }
   const keys = [...new Set([...labels.keys(), ...relayBy.keys(), ...rcBy.keys(), ...creators.keys(), ...held])];
   // everything the per-market reads below will ask for, in one batched read
   const want: PublicKey[] = [...keys, ...[...users.values()].map((u) => u.feed.feed)].map((k) => new PublicKey(k));
-  for (const { address, cfg } of rcParsed) {
+  for (const { address, cfg } of rcParsed.values()) {
     want.push(cfg.lpPortfolio);
-    if (!cfg.rxLong.equals(PublicKey.default) && !cfg.rxShort.equals(PublicKey.default)) want.push(cfg.rxLong, cfg.rxShort);
     if (acct?.address && ctx.dep.risk) want.push(acct.address, RC.deriveTakerRec(ctx.dep.risk.program, address, acct.address)[0]);
   }
   await cycle.prefetch(want); // a failed batch fails the read (retried with backoff), never one request per account
@@ -192,16 +181,12 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     try { f = await readFundingInput(ctx, address, relayBy.get(k) ?? null); } catch (e) {
       // a closed market is left out of the list and handed on (closedMarketsOf) with the cfg that may still hold liquidity; the other markets are still listed. A failed RPC read still fails the read.
       if (e instanceof MarketGone) {
-        const sel = surveys.get(k)?.selected;
-        // does a closed market still hold money in any of the three accounts? (read in the same batch as the rest; unknown counts as holding, no cfg as empty)
+        const sel = rcParsed.get(k);
+        // does a closed market still hold liquidity? (read in the same batch as the rest; unknown counts as holding, no controller as empty)
         let holds = false;
         if (sel) {
           holds = true;
-          try {
-            const keys = [sel.cfg.lpPortfolio, sel.cfg.rxLong, sel.cfg.rxShort].filter((x) => !x.equals(PublicKey.default));
-            const infos = await ctx.conn.getMultipleAccountsInfo(keys, "confirmed");
-            holds = infos.some((i) => { if (!i) return false; try { return parsePortfolio(Buffer.from(i.data)).capital > 0n; } catch { return true; } });
-          } catch { holds = true; }
+          try { const i = await ctx.conn.getAccountInfo(sel.cfg.lpPortfolio, "confirmed"); holds = !!i && parsePortfolio(Buffer.from(i.data)).capital > 0n; } catch { holds = true; }
         }
         closed.push({ market: address, creator: creators.get(k) ?? records.get(k)?.creator ?? null, riskCfg: sel?.address ?? null, lpAuth: sel?.cfg.lpAuth ?? null, holds });
         continue;
@@ -220,17 +205,15 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     const name = user ? userLabel(user.displaySymbol, user.mint, user.flags) : null;
     const asset = sym ? sym.replace(/-?PERP$/i, "") || sym : name ?? assetOf(k);
     // the setup state matters for markets with no setup of ours to wait for only when they carry a risk cfg; a failed cfg read leaves it unknown (the chain still decides)
-    const trading = sym && !rcAddr ? undefined : rcAddr && !lim ? undefined : tradingStateOf({ cfg: lim?.cfg ?? null, lpEquity: lim?.lpEquity ?? 0n, rx: lim?.rxCapital ?? null });
+    const trading = sym && !rcAddr ? undefined : rcAddr && !lim ? undefined : tradingStateOf({ cfg: lim?.cfg ?? null, lpEquity: lim?.lpEquity ?? 0n });
     let margins: MarketMargins | undefined;
-    let coreState: MktState | undefined;
-    try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm, markPrice: m.markPrice }; coreState = toMktState(address, m); } catch { margins = undefined; coreState = undefined; }
+    let coreState: Market | undefined;
+    try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm, markPrice: m.markPrice }; coreState = m; } catch { margins = undefined; coreState = undefined; }
     out.push({
       address, label: sym ?? name ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted: relayCfgHalted(relayBy.get(k)?.cfg ?? null, address),
-      limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: surveys.get(k)?.selected?.cfg.lpAuth ?? null,
-      riskCfgWarning: surveys.get(k)?.warning ?? null,
-      riskCfgOthers: (surveys.get(k)?.nonCanonical ?? []).map((c) => ({ address: c.address, lpAuth: c.cfg.lpAuth, reason: c.reason })),
-      position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, margins, coreState, status: f.market.status,
+      limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: rcParsed.get(k)?.cfg.lpAuth ?? null,
+      position: pos, walletUnknown, nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
       ...(unlisted ? { unlisted, held: held.has(k), positionUnknown: !!acct?.address && !!rcAddr && !lim } : {}),
       ...(priceCheck ? { priceCheck } : {}), ...(u && oiCapAbove(u.maxOi, f.market.markPrice, u.feed.tier) ? { oiCapAbove: true } : {}),
       asset, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
@@ -249,7 +232,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   return out;
 }
 /** a market that was listed (launcher record / cfg) whose account is gone or no longer a market, with the cfg that may still hold the wallet's liquidity */
-export interface ClosedMarket { market: PublicKey; creator: PublicKey | null; riskCfg: PublicKey | null; lpAuth: PublicKey | null; /** one of the three accounts still holds money (true when that could not be read) */ holds: boolean }
+export interface ClosedMarket { market: PublicKey; creator: PublicKey | null; riskCfg: PublicKey | null; lpAuth: PublicKey | null; /** it still holds money (true when that could not be read) */ holds: boolean }
 const closedBy = new WeakMap<MarketItem[], ClosedMarket[]>();
 /** lists whose read of the market list or the launcher records FAILED (swallowed so the page still shows what it could read): an empty or short list of such a read proves nothing */
 const incompleteBy = new WeakSet<MarketItem[]>();
@@ -259,11 +242,13 @@ export const feedUnchecked = (items: readonly MarketItem[] | undefined, marketOr
 /** the markets (and creators) of this list that could not be checked, as one string: SWR must see a read that differs only in this (useMarketLimits) */
 export const uncheckedKey = (items: MarketItem[]): string => [...(uncheckedBy.get(items) ?? [])].join(",");
 /**
- * What this wallet is shown: an unlisted market only when the wallet has a position in it (to close) or its liquidity (to withdraw). It is left out as "not
+ * What this wallet is shown: an unlisted market, or one that is not open yet, only when the wallet has a position in it (to close) or its liquidity (to withdraw). It is left out as "not
  * yours" only when the reads SHOW no position: with the account or the taker record unread it is recorded as unchecked, so a page never says "not found".
  */
 export function visibleItems(items: MarketItem[], owner: PublicKey | null): MarketItem[] {
-  const seen = items.filter((x) => !x.unlisted || !!x.position || !!x.held || (!!owner && !!x.lpAuth?.equals(owner)));
+  // a market that is not open is its creator's business only: nobody else is shown one they cannot trade
+  const hidden = (x: MarketItem) => x.unlisted || (!!x.trading && x.trading.stage !== "ready" && !(owner && x.creator?.equals(owner)));
+  const seen = items.filter((x) => !hidden(x) || !!x.position || !!x.held || (!!owner && !!x.lpAuth?.equals(owner)));
   if (seen.length === items.length) return items;
   const out = sameRead(items, seen);
   const unread = items.filter((x) => x.positionUnknown && !seen.includes(x)).map((x) => x.address.toBase58());
@@ -284,6 +269,6 @@ export const listIncomplete = (items: readonly MarketItem[] | undefined): boolea
 export const listPartial = (items: readonly MarketItem[] | undefined): boolean => listIncomplete(items) || (!!items && uncheckedKey(items as MarketItem[]) !== "");
 export const closedMarketsOf = (items: readonly MarketItem[] | undefined): ClosedMarket[] => (items ? closedBy.get(items as MarketItem[]) ?? [] : []);
 
-/** the three accounts hold money: the market must stay listed (and open) whatever its state. Unknown (the read of the accounts failed) counts as holding. */
-export const holdsLiquidity = (it: Pick<MarketItem, "trading" | "riskCfg">): boolean => !!it.riskCfg && (!it.trading || it.trading.lpEquity > 0n || it.trading.rx.long > 0n || it.trading.rx.short > 0n);
+/** the market holds liquidity: it must stay listed (and open) whatever its state. Unknown (a failed read) counts as holding. */
+export const holdsLiquidity = (it: Pick<MarketItem, "trading" | "riskCfg">): boolean => !!it.riskCfg && (!it.trading || it.trading.lpEquity > 0n);
 export { previewOrder, maxOrderQty };

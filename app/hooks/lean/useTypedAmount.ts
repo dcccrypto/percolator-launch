@@ -18,13 +18,12 @@
  * keeps the box locked for the next wallet too, until its answer is known: copies per wallet made a landed amount come back.
  */
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { partlyFilled } from "@/lib/engine/flows";
 
 export type Outcome = "landed" | "failed" | "unknown";
 export type Settle = (o: Outcome) => void;
 /** what a failed action means for the amount that was typed */
 export const outcomeOf = (e: unknown): Outcome =>
-  partlyFilled(e) ? "landed" : /may still land|did not say whether|confirmation timeout|has not shown it yet/i.test(e instanceof Error ? e.message : String(e)) ? "unknown" : "failed";
+  /may still land|did not say whether|confirmation timeout|has not shown it yet/i.test(e instanceof Error ? e.message : String(e)) ? "unknown" : "failed";
 
 /** one box of one market (or other owner). `n` changes with every edit; `press` = the press that is out;
  * `wait` = the unclear press this box still waits for; `touched` = somebody typed or pressed here and it has not gone through yet */

@@ -17,11 +17,12 @@ import { sendIxs } from "@percolator/lean";
 import { createEngineAdapter } from "@/lib/engine/loader";
 import { __setEngineForTest } from "@/lib/engine/config";
 import {
-  depositFlow, openFlow, closeFlow, withdrawFlow, closeAccountFlow, sizeForNotional, vaultDepositFlow, vaultRequestWithdrawFlow, vaultWithdrawFlow,
+  depositFlow, closeFlow, withdrawFlow, closeAccountFlow, vaultDepositFlow, vaultRequestWithdrawFlow, vaultWithdrawFlow,
   type FlowDeps,
 } from "@/lib/engine/flows";
 import { EngineRefusal } from "@/lib/engine/send";
 import { rateLimitRetryFetch } from "@/lib/engine/rpc";
+import type { LeanAdapter } from "@/lib/engine/lean";
 import type { EngineAdapter } from "@/lib/engine/types";
 
 const RPC = process.env.LEAN_IT_RPC, MANIFEST = process.env.LEAN_IT_MANIFEST, FUNDER = process.env.LEAN_IT_FUNDER;
@@ -45,6 +46,12 @@ describe.skipIf(!enabled)("lean journey through lib/engine (local surfpool + dep
   const wallet = {
     publicKey: user.publicKey,
     signTransaction: async (tx: Transaction) => { tx.partialSign(user); signed.push(tx.instructions.map((i) => i.programId.toBase58().slice(0, 4)).join(",")); return tx; },
+  };
+
+  /** the app has no open of its own on the matcher: the position the close steps need is opened with the SDK client */
+  const open = async (symbol: string, side: "long" | "short", notional: bigint, mark: bigint) => {
+    const account = (await adapter.findAccount(user.publicKey))!.address;
+    await retry(async () => sendIxs(conn, user, await (adapter as LeanAdapter).client.openPosition({ portfolio: account, taker: user.publicKey, symbol, side, qty: (notional * 1_000_000n) / mark })));
   };
 
   beforeAll(async () => {
@@ -88,10 +95,7 @@ describe.skipIf(!enabled)("lean journey through lib/engine (local surfpool + dep
 
   it("J3 open a ~$20 ETH long: position shows with side, size, notional ~ $20 and a PnL field; capital shrinks only by fees/margin", async () => {
     const mk = (await adapter.getMarkets()).find((m) => m.symbol === "ETH")!;
-    const want = sizeForNotional(usd(20), mk.markPrice);
-    const r = await openFlow(deps, { marketId: "ETH", side: "long", size: want });
-    note(`J3 fills=${r.signatures.length} filled=${r.filled}/${r.wanted}`);
-    expect(r.filled * 100n).toBeGreaterThanOrEqual(want * 97n);
+    await open("ETH", "long", usd(20), mk.markPrice);
     const acct = (await adapter.findAccount(user.publicKey))!;
     const p = acct.positions.find((x) => x.symbol === "ETH")!;
     expect(p.side).toBe("long");
@@ -105,7 +109,7 @@ describe.skipIf(!enabled)("lean journey through lib/engine (local surfpool + dep
 
   it("J4 a SHORT BTC position gains when the oracle moves down (PnL sign + size shown), and the PnL shown matches what the close pays", async () => {
     const mk = (await adapter.getMarkets()).find((m) => m.symbol === "BTC")!;
-    await openFlow(deps, { marketId: "BTC", side: "short", size: sizeForNotional(usd(20), mk.markPrice) });
+    await open("BTC", "short", usd(20), mk.markPrice);
     let acct = (await adapter.findAccount(user.publicKey))!;
     const btc0 = acct.positions.find((x) => x.symbol === "BTC")!;
     expect(btc0.side).toBe("short");

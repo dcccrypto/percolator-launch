@@ -2,6 +2,7 @@
  * The app's dependencies for lib/v22/trade-refresh.ts: the gate simulation (wrapper heap + 1.4M limit), the stale-peer
  * scan (the same owner/market scan the Earn exit uses) and the refusal error. Flag-gated by the callers.
  */
+import { isRefusedAfterSigning } from "@/lib/error-text";
 import type { Connection, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { simulateForGate, SimulationRefusal } from "@/lib/tx";
 import { parsePortfolio, portfolioScanFilters } from "./layout";
@@ -114,7 +115,7 @@ export async function sendWithRefreshRetry<T>(plan: () => Promise<TransactionIns
     try {
       return await send(ixs);
     } catch (e) {
-      if (attempt >= REFRESH_RACE_RETRIES || !isRefreshRace(e)) throw e;
+      if (attempt >= REFRESH_RACE_RETRIES || isRefusedAfterSigning(e) || !isRefreshRace(e)) throw e;
       await sleep(700); // one slot, then re-plan
     }
   }

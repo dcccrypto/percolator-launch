@@ -56,7 +56,7 @@ function Profile({ wallet }: { wallet: string }) {
           <p data-testid="lean-trader-created-empty" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">No markets launched by this wallet.</p>
         ) : created.map((it) => (
           <div key={it.address.toBase58()} data-testid="lean-trader-created-row" className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3">
-            <Link className="text-[14px] font-semibold text-[var(--text)] hover:text-[var(--accent)]" href={`/trade/${it.address.toBase58()}`}>{m.nameOf(it)}</Link>
+            <Link className="text-[14px] font-semibold text-[var(--text)] hover:text-[var(--accent-text)]" href={`/trade/${it.address.toBase58()}`}>{m.nameOf(it)}</Link>
             <div className="min-w-0 flex-1"><MarketNotes it={it} /></div>
             <StatusBadge it={it} />
           </div>

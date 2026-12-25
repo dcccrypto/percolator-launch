@@ -48,6 +48,7 @@ vi.mock("@/components/lean/app/shared", async (orig) => {
   return { ...real, HistoryTable: Stub("stub-history"), LiquidationsTable: Stub("stub-liq"), PositionsTable: Stub("stub-positions"), AccountPanel: Stub("stub-account") };
 });
 
+import { statusOf } from "@/components/lean/app/shared";
 import { withStaleMarkets } from "@/components/lean/app/LeanAppProvider";
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
 import LeanHomeMarkets from "@/components/lean/app/pages/LeanHomeMarkets";
@@ -67,7 +68,7 @@ describe("isMarketStale", () => {
     expect(slotsAge(1500n)).toBe("10 min");
     expect(slotsAge(245_000n)).toBe("27 h");
     expect(staleLine(mk(1, 245_000n + 1000n))).toContain("27 h ago");
-    expect(staleLine(mk(1, STALE))).toContain("You can still close");
+    expect(staleLine(mk(1, STALE))).toContain("Closing usually still works");
   });
 });
 
@@ -122,6 +123,21 @@ describe("pages", () => {
     const opts = Array.from(screen.getByTestId("lean-market-select").querySelectorAll("[data-testid=lean-market-option]")).map((o) => o.getAttribute("data-value"));
     expect(new Set(opts)).toEqual(new Set([K(2).toBase58(), K(3).toBase58(), K(4).toBase58()]));
   });
+  it("official markets come first in the deployment's order, then the line Launched by users, whatever is traded on those", () => {
+    state.items = [mk(1, FRESH), { ...mk(2, FRESH), official: true }, { ...mk(3, FRESH), official: true }, mk(4, FRESH)];
+    render(<LeanMarkets />);
+    const rows = Array.from(screen.getByTestId("lean-markets-table").querySelectorAll("[data-testid=lean-market-row],[data-testid=lean-markets-users]")).map((e) => e.getAttribute("data-market") ?? "users");
+    expect(rows.slice(0, 3)).toEqual([K(2).toBase58(), K(3).toBase58(), "users"]);
+    expect(new Set(rows.slice(3))).toEqual(new Set([K(1).toBase58(), K(4).toBase58()]));
+  });
+  it("an official market that does not trade right now still stands above the line Launched by users", () => {
+    state.items = [mk(1, FRESH), { ...mk(2, FRESH, unset), official: true }, { ...mk(3, FRESH), official: true }];
+    render(<LeanMarkets />);
+    fireEvent.click(screen.getByTestId("lean-markets-filter-all"));
+    const rows = Array.from(screen.getByTestId("lean-markets-table").querySelectorAll("[data-testid=lean-market-row],[data-testid=lean-markets-users]")).map((e) => e.getAttribute("data-market") ?? "users");
+    expect(new Set(rows.slice(0, 2))).toEqual(new Set([K(2).toBase58(), K(3).toBase58()]));
+    expect(rows.slice(2)).toEqual(["users", K(1).toBase58()]);
+  });
   it("a paused market the wallet holds a position in stays under Trading on /markets and on home", () => {
     const held = { ...mk(4, STALE), position: { side: "short" as const, notional: 5n * U } };
     state.items = [mk(1, STALE), mk(2, FRESH), held];
@@ -146,5 +162,10 @@ describe("status badge words", () => {
     state.items[0] = { ...state.items[0], halted: true };
     render(<LeanHomeMarkets />);
     expect(screen.getByTestId("market-status").textContent).toBe("Closes only");
+  });
+  it("a market whose liquidity was all taken out reads No liquidity, not Setting up", () => {
+    const base = mk(1, FRESH);
+    const words = (stage: "no-risk" | "no-liquidity") => statusOf({ ...base, trading: { stage, lpEquity: 0n, lpAuth: null } }).text;
+    expect([words("no-liquidity"), words("no-risk")]).toEqual(["No liquidity", "Setting up"]);
   });
 });

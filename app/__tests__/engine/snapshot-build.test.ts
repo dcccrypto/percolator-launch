@@ -5,15 +5,13 @@ import { Connection, PublicKey } from "@solana/web3.js";
 
 const PROG = new PublicKey("11111111111111111111111111111111");
 vi.mock("@/lib/engine/loader", () => ({ createEngineAdapter: async () => ({ info: async () => {}, getVault: async () => null }) }));
-vi.mock("@/lib/engine/addons/loader", () => ({ createAddonsContext: async (conn: Connection) => ({ ctx: { conn, dep: {} } }) }));
+vi.mock("@/lib/engine/addons/loader", () => ({ createAddonsContext: async (conn: Connection) => ({ ctx: { conn, dep: { launcher: {} } } }) }));
 vi.mock("@/lib/engine/addons/views/read", async () => {
   const { rentFor } = await vi.importActual<typeof import("@/lib/engine/rent")>("@/lib/engine/rent");
   const { sharedRead } = await vi.importActual<typeof import("@/lib/engine/poll")>("@/lib/engine/poll");
   return { listIncomplete: () => false, readMarketItems: async (ctx: { conn: Connection }) => { await rentFor(ctx.conn, 272); return sharedRead("gpa:test", 60_000, () => ctx.conn.getProgramAccounts(PROG)); } };
 });
-vi.mock("@/lib/engine/addons/earn/tranche", () => ({ readTranches: async () => [] }));
-vi.mock("@/lib/engine/addons/earn/stake", () => ({ stakeMarkets: () => [] }));
-vi.mock("@/lib/engine/addons/btranche/tranche", () => ({ readCards: (ctx: { conn: Connection }) => ctx.conn.getAccountInfo(PROG) }));
+vi.mock("@/lib/engine/addons/launcher", () => ({ listLauncherMarkets: (ctx: { conn: Connection }) => ctx.conn.getAccountInfo(PROG), launchEnv: async () => {}, listKnownFeeds: () => [], readFeedState: async () => {} }));
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
 import { mergeAccountReads, retryRefusedReads } from "@/lib/engine/snapshot-fetch";
 
@@ -89,7 +87,7 @@ it("reads with other settings are not mixed, more than 100 go out in parts, and 
 });
 
 it("a file that lost one of the page's own reads says so; without the market list there is no file", async () => {
-  const build = (refused: string) => buildSnapshot({ page: "earn", deadline: 0, manifest: {}, connect: (wrap) => new Connection("http://rpc.test", { disableRetryOnRateLimit: true, fetch: wrap((async (_u: unknown, i?: RequestInit) => {
+  const build = (refused: string) => buildSnapshot({ page: "create", deadline: 0, manifest: {}, connect: (wrap) => new Connection("http://rpc.test", { disableRetryOnRateLimit: true, fetch: wrap((async (_u: unknown, i?: RequestInit) => {
     const q = JSON.parse(String(i?.body)) as { id: string; method: string };
     if (q.method === refused) return new Response("{}", { status: 429 });
     return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: q.method === "getAccountInfo" ? { context: { slot: 1 }, value: null } : [] }), { headers: { "content-type": "application/json" } });
@@ -105,12 +103,12 @@ it("what a file made a moment ago holds is not asked again, and the new file is 
   const connect = (wrap: (f: typeof fetch) => typeof fetch) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never });
   const base = await buildSnapshot({ connect, manifest: {}, now: () => 1_000 });
   asked.length = 0;
-  const earn = await buildSnapshot({ connect, manifest: {}, page: "earn", base, now: () => 5_000 });
+  const more = await buildSnapshot({ connect, manifest: {}, page: "create", base, now: () => 5_000 });
   expect(asked).toEqual(["getAccountInfo"]);
-  expect(Object.keys(earn.entries)).toEqual(expect.arrayContaining(Object.keys(base.entries)));
-  expect([earn.at, earn.partial]).toEqual([1_000, undefined]);
+  expect(Object.keys(more.entries)).toEqual(expect.arrayContaining(Object.keys(base.entries)));
+  expect([more.at, more.partial]).toEqual([1_000, undefined]);
 });
 it("a read that throws (no answer at all) counts as lost too", async () => {
   const rpc = (async (_u: unknown, i?: RequestInit) => { const q = JSON.parse(String(i?.body)) as { id: string; method: string }; if (q.method === "getAccountInfo") throw new Error("socket closed"); return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: [] }), { headers: { "content-type": "application/json" } }); }) as unknown as typeof fetch;
-  expect((await buildSnapshot({ page: "earn", manifest: {}, connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never }) })).partial).toBe(true);
+  expect((await buildSnapshot({ page: "create", manifest: {}, connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never }) })).partial).toBe(true);
 });

@@ -114,7 +114,7 @@ function Overview() {
       <Panel title="All markets" testid="lean-analytics-totals">
         <StatGrid cols={6}>
           <Stat label="Open interest" testid="lean-analytics-total-oi" value={m.items ? usd(oi, 0) : "…"} />
-          <Stat label="Volume 24h" testid="lean-analytics-total-volume" value={idx(money(totalVol))} hint="Over the latest 1,000 fills in the indexer" />
+          <Stat label="Volume 24h" testid="lean-analytics-total-volume" value={idx(money(totalVol))} hint="From the latest 1,000 trades" />
           <Stat label="Trades 24h" testid="lean-analytics-total-trades" value={idx(totalN)} />
           <Stat label="Trading" testid="lean-analytics-n-live" value={m.items ? count("live") : "…"} />
           <Stat label="Setting up" testid="lean-analytics-n-setup" value={m.items ? settingUp : "…"} />
@@ -136,7 +136,7 @@ function Overview() {
                     const a = it.address.toBase58(), s = stats.get(a);
                     return (
                       <tr key={a} data-testid="lean-analytics-row" data-market={a} className="border-t border-[var(--border)]">
-                        <td className={tdCls}><Link className="hover:text-[var(--accent)]" href={`/analytics/${a}`}>{m.nameOf(it)}</Link><MarketNotes it={it} /></td>
+                        <td className={tdCls}><Link className="hover:text-[var(--accent-text)]" href={`/analytics/${a}`}>{m.nameOf(it)}</Link><MarketNotes it={it} /></td>
                         <td className={`${tdCls} text-right`} style={mono}>{price(it.markPrice)}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{(() => { const o = openInterestNotional(it); return o === null ? "–" : usd(o, 0); })()}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{!t.rows ? "–" : money(s?.vol ?? 0)}</td>

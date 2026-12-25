@@ -1,9 +1,8 @@
 "use client";
 
-/** /portfolio on the Lean engine: the account hub. Hash tabs: #overview, #positions, #history, #earn, #markets. */
+/** /portfolio on the Lean engine: the account hub. Hash tabs: #overview, #positions, #history, #markets. */
 import Link from "next/link";
 import { Button, ButtonLink } from "@/components/ui/Button";
-import { formatUnits } from "@/lib/engine/units";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBadge, isCreator, useMarketNames, useOrderedMarkets } from "../shared";
 import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, ConnectPrompt, mono, shortKey, usd } from "../ui";
@@ -11,31 +10,9 @@ import { AccountStats, useHashTab } from "./LeanPortfolioParts";
 import { feedUnchecked, listIncomplete } from "@/lib/engine/addons/views/read";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 
-const TABS = [["overview", "Overview"], ["positions", "Positions"], ["history", "History"], ["earn", "Earn"], ["markets", "My markets"]] as const;
+const TABS = [["overview", "Overview"], ["positions", "Positions"], ["history", "History"], ["markets", "My markets"]] as const;
 type Tab = (typeof TABS)[number][0];
 const KEYS = TABS.map((t) => t[0]);
-
-function EarnTab() {
-  const a = useLeanAccount();
-  const v = a.vault;
-  const r = v?.receipt;
-  return (
-    <Panel title="Liquidity vault" testid="lean-portfolio-earn" right={<ButtonLink href="/earn" size="sm" variant="secondary" data-testid="lean-portfolio-earn-link">Open Earn</ButtonLink>}>
-      {v === undefined ? <p className="text-[13px] text-[var(--text-secondary)]">Loading…</p> : v === null ? <p data-testid="lean-portfolio-earn-none" className="text-[13px] text-[var(--text-secondary)]">No liquidity vault on this deployment.</p> : !r || (r.shares === 0n && r.pendingWithdrawShares === 0n) ? (
-        <p data-testid="lean-portfolio-earn-none" className="text-[13px] text-[var(--text-secondary)]">You have no liquidity in the vault. <Link className="underline" href="/earn">Add liquidity on Earn</Link>. Liquidity can lose value; read the <Link className="underline" href="/earn/risk">risk disclosures</Link> first.</p>
-      ) : (
-        <>
-          <StatGrid cols={3}>
-            <Stat label="Your value" testid="lean-portfolio-vault-value" value={usd(r.value)} />
-            <Stat label="Your shares" testid="lean-portfolio-vault-shares" value={formatUnits(r.shares, 6, 4)} />
-            <Stat label="Queued withdrawal (shares)" testid="lean-portfolio-vault-queued" value={r.pendingWithdrawShares > 0n ? formatUnits(r.pendingWithdrawShares, 6, 4) : "none"} tone={r.pendingWithdrawShares > 0n ? "warn" : null} hint={r.pendingWithdrawShares > 0n ? "Can be completed on Earn once the withdrawal delay has passed" : undefined} />
-          </StatGrid>
-          <p className="mt-3 text-[11px] text-[var(--text-dim)]">Vault total {usd(v.nav)}. Share price {usd(v.sharePriceE6)}. Manage or withdraw on Earn.</p>
-        </>
-      )}
-    </Panel>
-  );
-}
 
 function MyMarketsTab() {
   const a = useLeanAccount();
@@ -55,7 +32,7 @@ function MyMarketsTab() {
             <MarketNotes it={it} />
           </div>
           <StatusBadge it={it} />
-          <Link className="text-[12px] underline text-[var(--text-secondary)] hover:text-[var(--accent)]" href={`/trade/${it.address.toBase58()}`}>Trade</Link>
+          <Link className="text-[12px] underline text-[var(--text-secondary)] hover:text-[var(--accent-text)]" href={`/trade/${it.address.toBase58()}`}>Trade</Link>
         </div>
       ))}
     </Panel>
@@ -77,7 +54,7 @@ export default function LeanPortfolio() {
             <div className="flex flex-wrap gap-1 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] p-1 self-start" role="tablist" aria-label="Portfolio sections">
               {TABS.map(([k, label]) => (
                 <button key={k} role="tab" aria-selected={tab === k} data-testid={`lean-portfolio-tab-${k}`} onClick={() => setTab(k)}
-                  className={`rounded-sm px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] ${tab === k ? "bg-[var(--accent)]/15 text-[var(--accent)]" : "text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>{label}</button>
+                  className={`rounded-sm px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] ${tab === k ? "bg-[var(--accent)]/15 text-[var(--accent-text)]" : "text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>{label}</button>
               ))}
             </div>
             {a.error && !a.account ? <Notice tone="error" testid="lean-portfolio-error">{a.error} It retries on its own.</Notice> : null}
@@ -93,7 +70,6 @@ export default function LeanPortfolio() {
                 )}
               </>
             )}
-            {tab === "earn" && <EarnTab />}
             {tab === "markets" && <MyMarketsTab />}
           </>
         )}

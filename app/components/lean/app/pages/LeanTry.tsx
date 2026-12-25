@@ -58,7 +58,7 @@ export default function LeanTry() {
         <p className="text-[13px] text-[var(--text-secondary)]">Connect your wallet and claim test USDC, plus a little devnet SOL for fees.</p>
       </Panel>
       <Panel title="3. Make a trade" testid="lean-try-trade" right={<ButtonLink href="/markets" size="sm" variant="glow">Pick a market</ButtonLink>}>
-        <p className="text-[13px] text-[var(--text-secondary)]">Deposit, choose long or short, open. Close and withdraw any time.</p>
+        <p className="text-[13px] text-[var(--text-secondary)]">Deposit, open a long or a short, close it, withdraw.</p>
       </Panel>
       <Panel title="4. Launch your own market" testid="lean-try-launch" right={<ButtonLink href="/create" size="sm" variant="glow">Launch</ButtonLink>}>
         <p className="text-[13px] text-[var(--text-secondary)]">Pick a token and set the dials. It opens for trading in about a minute.</p>
@@ -67,7 +67,7 @@ export default function LeanTry() {
         <summary className="cursor-pointer">Good to know</summary>
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <li>Test network only. Balances and markets can be reset without notice. Beta software, not audited.</li>
-          <li>A market with no recent price pauses by itself. You can still close.</li>
+          <li>A market with no recent price pauses by itself. Closing usually still works.</li>
           <li>If the network is busy, wait a few seconds and press again. Your funds are not touched.</li>
           <li>More devnet SOL: <a className="underline" href="https://faucet.solana.com" target="_blank" rel="noreferrer">faucet.solana.com</a></li>
         </ul>

@@ -1,5 +1,5 @@
 import { isLeanEngine } from "./engine/config";
-import { errorText } from "@/lib/error-text";
+import { errorText, markRefusedAfterSigning } from "@/lib/error-text";
 import { Connection, PublicKey as PublicKeyCtor, Transaction, TransactionInstruction, ComputeBudgetProgram, SendTransactionError, SystemProgram, TransactionExpiredBlockheightExceededError, VersionedTransaction } from "@solana/web3.js";
 import { assertDevnetConnection } from "@/lib/v22/devnet-guard";
 import { noteBlockhash } from "@/lib/v22/sign-guard";
@@ -21,6 +21,7 @@ import {
   type SeniorDrawRepairResult,
 } from "@/lib/limits/senior-draw-repair";
 import type { AccountMeta } from "@solana/web3.js";
+import { isRateLimitText } from "@/lib/errorMessages";
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { resolveDevnetProgramIds } from "@/lib/program-ids";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
@@ -56,7 +57,7 @@ export interface SendTxParams {
   instructions: TransactionInstruction[];
   computeUnits?: number;
   signers?: Signer[];
-  /** Max retries on blockhash expiry (default 2) */
+  /** Max retries on blockhash expiry (default 2). 0 also means one send only: no re-send after a rate limit. */
   maxRetries?: number;
   /** Optional callback for confirmation progress (elapsed time in ms) */
   onProgress?: (elapsedMs: number) => void;
@@ -776,7 +777,8 @@ export async function pollConfirmation(
       if (status) {
         statusUnknown = false;
         if (status.err) {
-          throw new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
+          const failed = new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
+          throw resentOrUnclear.has(signature) ? markRefusedAfterSigning(failed) : failed; // THE RULE (notTaken): keeps its reason, but no loop repeats it
         }
         if (
           status.confirmationStatus === "confirmed" ||
@@ -1225,7 +1227,8 @@ export async function sendTx({
           // failures in a generic "Unexpected error" whose real detail lives
           // in nested cause/logs — rethrowing sendErr verbatim discarded it.
           // The original error rides along as `cause` for debugging.
-          throw new Error(sendMsg, { cause: sendErr });
+          const err = new Error(sendMsg, { cause: sendErr });
+          throw isRateLimitText(sendMsg) ? markRefusedAfterSigning(err) : err; // the user approved it: only they open the wallet again
         }
       } else if (wallet.signTransaction) {
         // Fallback: signTransaction + sendRawTransaction (legacy path)
@@ -1266,10 +1269,7 @@ export async function sendTx({
         try {
           broadcast = "attempted";
           sentBlockhash = signed.recentBlockhash ?? undefined;
-          lastSignature = await connection.sendRawTransaction(wire, {
-            skipPreflight: skipPreflight ?? false,
-            maxRetries: 5,
-          });
+          lastSignature = await sendSignedBytes(connection, wire, { skipPreflight: skipPreflight ?? false, once: maxRetries === 0, abortSignal });
         } catch (sendErr) {
           // The RPC's preflight refused an expired / unknown blockhash: it never forwards such a tx, so a re-sign is safe.
           if (!skipPreflight && isBlockhashExpiredError(sendErr)) broadcast = "rejected-preflight";
@@ -1368,7 +1368,7 @@ export async function sendTx({
             await pollConfirmation(connection, sig, onProgress);
             return sig;
           }
-          if (outcome !== "not-landed") throw lastError; // no signature to confirm
+          throw markRefusedAfterSigning(lastError); // it was unclear, so a new signature is the user's decision (notTaken), also when it is gone
         }
 
         // The landed / ambiguous-outcome checks above also run on the last attempt; only a re-sign needs one left.
@@ -1428,6 +1428,67 @@ export function sendMayHaveBroadcast(err: unknown): boolean {
   if (isBlockhashExpiredError(err)) return false; // sendTx's #3570 branch owns the skipPreflight case
   if (err instanceof SendTransactionError) return !NODE_REFUSAL.test(msg);
   return !/^4(?!08)\d\d\b/.test(msg); // web3.js's non-2xx text is "<status> <statusText>: <body>"
+}
+
+/** signatures of transactions that were sent again, or whose sending ended unclear: see THE RULE at notTaken */
+const resentOrUnclear = new Set<string>();
+
+/** Waits before the same signed bytes are sent again after a rate limit: 12 s in all, longer than the proxy's own 10 s window and well inside the blockhash's life. */
+const RATE_LIMIT_RESEND_MS = [1_000, 2_000, 4_000, 5_000];
+/** no re-send starts later than this after the first send, however slowly the refusals come */
+const RATE_LIMIT_RESEND_WITHIN_MS = 15_000;
+/**
+ * THE RULE (council send-429 r1-r3): once signed bytes went out again, or it is unclear what became of them, the app never opens the wallet again
+ * by itself. The user presses again. It is kept here, at the exit of every send, and not in the retry loops: each loop repeats only errors it
+ * recognises by code or text (stale price, expired blockhash, ...), so after a re-send every refusal leaves as this ONE error, whose text and causes
+ * carry none of those. Unclear outcomes leave as "may still land" (pollConfirmation), which no loop repeats either. One that was taken after all and
+ * then FAILED on chain keeps its reason for the user and carries the mark every loop looks for first (isRefusedAfterSigning).
+ * __tests__/lib/wallet-rule.test.ts runs every sender against every answer and fails when a new one appears that is not in its table.
+ */
+export function notTaken(refusal: unknown): Error {
+  const err = markRefusedAfterSigning(new Error("429 Too Many Requests: the network did not take this transaction"));
+  Object.defineProperty(err, "refusal", { value: refusal, enumerable: false }); // for logs only; not `cause`, which the loops' code readers walk
+  return err;
+}
+
+/**
+ * Sends signed bytes; an HTTP 429 (refused before it was forwarded, see sendMayHaveBroadcast) sends the SAME bytes again, so
+ * a busy RPC does not cost the user a second signature. One signature lands at most once.
+ * One send only for a flow that promises that (`once`: sendTx with maxRetries 0, as the liquidity withdrawal and the market
+ * creation of a sequential launch do), and without preflight (wallets that add Lighthouse checks): there an expired
+ * transaction would be taken in and read as "may still land". Stop pressed during a wait ends it: nothing was sent.
+ * Throws the first answer as it is; after a rate limit only `notTaken`, or the error of a send that may have gone out (the caller confirms it).
+ */
+export async function sendSignedBytes(
+  connection: Connection, wire: Uint8Array,
+  o: { skipPreflight: boolean; once?: boolean; abortSignal?: AbortSignal },
+): Promise<string> {
+  const start = Date.now();
+  for (let i = 0; ; i++) {
+    try {
+      const sent = await connection.sendRawTransaction(wire, { skipPreflight: o.skipPreflight, maxRetries: 5 });
+      if (i > 0) resentOrUnclear.add(sent);
+      return sent;
+    } catch (e) {
+      const limited = !(e instanceof SendTransactionError) && /^429\b/.test(errorText(e).trim());
+      if (!limited) {
+        const signature = bs58.encode(wire.subarray(1, 65)); // the fee payer's, first in the wire
+        if (i > 0 || sendMayHaveBroadcast(e)) resentOrUnclear.add(signature);
+        if (i === 0 || sendMayHaveBroadcast(e)) throw e;
+        // Refused after a re-send. "Blockhash not found" is no proof that it expired: a node that lags does not know a new blockhash either.
+        const seen = await connection.getSignatureStatuses([signature], { searchTransactionHistory: true }).then((r) => r.value[0], () => null);
+        if (seen) return signature; // a node has it after all: the caller confirms it, or reports its failure on chain
+        throw notTaken(e);
+      }
+      const wait = o.once || o.skipPreflight || o.abortSignal?.aborted ? undefined : RATE_LIMIT_RESEND_MS[i];
+      if (wait === undefined || Date.now() - start + wait > RATE_LIMIT_RESEND_WITHIN_MS) throw notTaken(e);
+      await new Promise<void>((r) => {
+        const t = setTimeout(r, wait);
+        o.abortSignal?.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true });
+      });
+      if (o.abortSignal?.aborted) throw notTaken(e);
+    }
+  }
 }
 
 const NOT_BROADCAST = Symbol.for("percolator.notBroadcast");
@@ -1722,10 +1783,7 @@ export async function broadcastSignedTx(
   let signature: string;
   const wire = signedTx.serialize(); // a serialize error never left the browser
   try {
-    signature = await connection.sendRawTransaction(wire, {
-      skipPreflight: opts.skipPreflight ?? false,
-      maxRetries: 5,
-    });
+    signature = await sendSignedBytes(connection, wire, { skipPreflight: opts.skipPreflight ?? false });
   } catch (sendErr) {
     // Same semantics as sendTx's legacy send path: a send that may be on the wire is confirmed (the poll below
     // attaches the signature to any failure); a definite refusal throws the filtered extracted message, original

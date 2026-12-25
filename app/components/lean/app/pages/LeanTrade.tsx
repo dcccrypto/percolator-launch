@@ -13,27 +13,27 @@ import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import { tradeGate, defaultOrderSize, fitDefaultToWallet, equityForOpening } from "@/lib/engine/addons/views/quote";
+import { opensPosition, tradeGate, equityForOpening } from "@/lib/engine/addons/views/quote";
 import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
+import { limitPriceText } from "@/lib/format";
 import { limitsLines, maxOrderQty, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
 import { feedUnchecked, listIncomplete, listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { flagWords, unitText } from "@/lib/feeds/client";
 import { MintChip } from "../../addons/TokenPicker";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
-import { checkHedge } from "@/lib/engine/leg-health";
-import { hedgeWarningText } from "@/lib/engine/leg-health-copy";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { indexerUrl } from "@/components/lean/HistoryPanel";
+import { EndMarketAsk } from "@/components/lean/EndMarketAsk";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
-import { useChoice, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
+import { useChoice, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 
 type Markets = ReturnType<typeof useOrderedMarkets>;
 
@@ -69,37 +69,23 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
   const equity = equityForOpening(fullEquity, a.account ? a.account.capital + a.account.lockedMargin : null, a.account?.totalInitialMargin ?? 0n, !!it.position);
   const maxFor = (e: bigint) => { try { return it.limitsInput && e > 0n ? maxOrderQty(it.limitsInput, { buys, equity: e }) : null; } catch { return null; } };
   const max = useMemo(() => maxFor(equity), [it.limitsInput, buys, equity]); // eslint-disable-line react-hooks/exhaustive-deps
-  // the start size is the market default, or about half of what the collateral is predicted to open when the default is more (fitDefaultToWallet), and NEVER larger than
-  // what the full equity gave before the margin held in other markets was taken off: the smaller of the two. A start value only: a typed size is never changed and nothing here disables a button.
   const noFree = !it.position && otherIm > 0n && fullEquity > 0n && equity === 0n;
-  const baseMax = useMemo(() => maxFor(fullEquity), [it.limitsInput, buys, fullEquity]); // eslint-disable-line react-hooks/exhaustive-deps
-  const startSize = useMemo(() => {
-    const def = defaultOrderSize(it.limitsInput);
-    const old = fitDefaultToWallet(def, baseMax);
-    const fitted = fitDefaultToWallet(def, max);
-    const o = parseUnits(old, 6), f = parseUnits(fitted, 6);
-    return o !== null && f !== null && f > o ? old : fitted;
-  }, [it.limitsInput, baseMax, max]);
-  const startQty = parseUnits(startSize, 6);
-  const size = typed ?? (inUsd && startQty !== null ? formatUnits((startQty * it.markPrice) / 1_000_000n, 6, 2) : startSize);
+  // the box starts empty: one press must not open a position nobody chose. The quick sizes are one press away
+  const size = typed ?? "";
   const entered = parseUnits(size, 6);
   const q = inUsd ? (entered !== null && it.markPrice > 0n ? (entered * 1_000_000n) / it.markPrice : null) : entered;
   const connected = !!a.wallet;
   const hasAccount = !!a.account;
   const busy = m.busy !== null || a.actions.busy !== null;
   const blocked = tradeBlockReason(it.trading) ?? (marketGroup(it) === "ended" ? "This market has ended (wind-down or resolved): you cannot open here. Positions are closed by the wind-down." : null);
-  const gate = tradeGate(it.limitsInput, buys, q, it.walletUnknown, !!it.riskCfg && !!it.position, !!it.halted, openBlockLine(it));
+  const gate = tradeGate(it.limitsInput, buys, q, it.walletUnknown, !!it.riskCfg && !!it.position, !!it.halted, openBlockLine(it), it.asset ?? "");
+  // more than this wallet can open: said before the press, in words only. The button stays on: right after a trade this read can still
+  // show no position, and an order that closes it must never be held back. 1 % slack, because `max` moves a little with every price
+  const tooBig = !!q && max !== null && max > 0n && !gate.block && q * 100n > max * 101n && opensPosition(it.limitsInput?.taker?.signed ?? 0n, buys, q);
   const notional = q ? (q * it.markPrice) / 1_000_000n : null;
   const asset = it.asset ?? "units";
   const feeBps = it.margins?.tradeFeeBps, spreadBps = it.limits?.spreadBps;
   const canSend = connected && hasAccount && !busy && !box.resting && !blocked && !gate.block && !!it.riskCfg && !!q && q > 0n;
-  // does this order protect the position(s) it looks like a hedge for? Projected on the account's own state with the program's rule (lib/engine/leg-health.ts)
-  const hedge = useMemo(() => {
-    const st = a.account?.healthState;
-    if (!st || !it.coreState || !q || q <= 0n || feeBps === undefined) return null;
-    try { return checkHedge(st, { market: it.address.toBase58(), side: buys ? "long" : "short", qty: q, execPrice: gate.quote?.px, tradeFeeBps: feeBps }, it.coreState); } catch { return null; }
-  }, [a.account?.healthState, it.coreState, it.address, q, buys, feeBps, gate.quote?.px]);
-  const hedgeText = hedge ? hedgeWarningText(hedge, (k) => m.items?.find((x) => x.address.toBase58() === k) ? m.nameOf(m.items.find((x) => x.address.toBase58() === k)!) : `${k.slice(0, 4)}…${k.slice(-4)}`, m.nameOf(it)) : null;
   const m1 = it.markPrice;
   // USD entry is a way to type the size: the order itself is always the asset quantity
   const flip = () => box.convert(q && q > 0n ? (inUsd ? formatUnits(q, 6, 6) : formatUnits((q * m1) / 1_000_000n, 6, 2)) : "", !inUsd);
@@ -109,7 +95,8 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
   const levOf = (n: bigint) => (equity > 0n ? Number((n * 100n) / equity) / 100 : 0);
   const maxLev = Math.floor(levOf(maxNotional) * 10) / 10, lev = notional !== null ? levOf(notional) : 0;
   const setLev = (x: number) => { const v = m1 > 0n ? (equity * BigInt(Math.round(x * 100)) * 10_000n) / m1 : 0n; setQty(max !== null && (v > max || x >= maxLev) ? max : v); };
-  const send = () => { if (!canSend) return; void m.trade(it.riskCfg!, buys, q!, gate.quote?.limitPx, box.sending(size)); };
+  const send = () => { if (!canSend) return; void m.trade(it.riskCfg!, buys, q!, gate.quote?.limitPx, box.sending()); };
+  const held = it.limitsInput?.taker?.signed ?? 0n;
   const side = (long: boolean) => {
     const c = long ? "var(--long)" : "var(--short)", on = buys === long;
     return (
@@ -131,7 +118,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
         <button type="button" data-testid="lean-size-unit" aria-label={`Size in ${inUsd ? "USD" : asset}. Switch to ${inUsd ? asset : "USD"}`} disabled={box.locked} onClick={flip}
           className="w-16 shrink-0 truncate border border-[var(--border)] bg-[var(--bg-elevated)] px-1 text-[10px] font-medium uppercase tracking-[0.1em] text-[var(--text-secondary)] transition-colors hover:text-[var(--text)]">{inUsd ? "USD" : asset} <span aria-hidden="true">⇄</span></button>
       </div>
-      <div className="mt-1 text-right text-[11px] tabular-nums text-[var(--text-secondary)]" style={mono} data-testid="lean-size-notional">{notional === null ? "Enter a size" : inUsd ? `≈ ${qty(q, 6)} ${asset}` : `≈ ${usd(notional)}`}</div>
+      <div className="mt-1 text-right text-[11px] tabular-nums text-[var(--text-secondary)]" style={mono} data-testid="lean-size-notional">{notional === null ? (size.includes(",") ? "Use a dot for decimals, like 1.5" : "Enter a size") : inUsd ? `≈ ${qty(q, 6)} ${asset}` : `≈ ${usd(notional)}`}</div>
       <div className="mt-2 flex gap-1">
         {[10n, 25n, 50n, 90n].map((p) => (
           <button key={String(p)} type="button" data-testid={`lean-size-pct-${p}`} disabled={!max || box.locked} className="flex-1 border border-[var(--border)]/50 py-1 text-[10px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)]/40 hover:text-[var(--text)] disabled:opacity-40 pointer-coarse:min-h-9"
@@ -142,35 +129,39 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
       <div className="mt-3 border-t border-[var(--border)]/40 pt-3">
         <div className="flex items-center justify-between">
           <label htmlFor="lean-leverage" className="text-[10px] uppercase tracking-[0.15em] text-[var(--text)]" title="Order value divided by the collateral it can use">Leverage</label>
-          <span data-testid="lean-leverage" className="text-[12px] tabular-nums text-[var(--text)]" style={mono}>{equity > 0n ? `${lev.toFixed(1)}x` : "–"} <span className="text-[var(--text-dim)]">/ {maxLevText(it)}</span></span>
+          <span data-testid="lean-leverage" className="text-[12px] tabular-nums text-[var(--text)]" style={mono}>{equity > 0n ? (lev > 100 ? ">100x" : `${lev.toFixed(1)}x`) : "–"} <span className="text-[var(--text-dim)]">/ {maxLevText(it)}</span></span>
         </div>
         <input id="lean-leverage" data-testid="lean-leverage-slider" type="range" min={0} max={maxLev || 1} step={0.1} value={Math.min(lev, maxLev || 1)} disabled={maxLev <= 0 || box.locked} aria-valuetext={`${lev.toFixed(1)}x`}
           onChange={(e) => setLev(Number(e.target.value))} className="mt-2 h-6 w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-40" style={{ accentColor: "var(--accent)" }} />
       </div>
 
       <dl className="mt-1 space-y-1 text-[11px] text-[var(--text-secondary)]">
-        {gate.quote && <div data-testid="lean-quote" className="flex justify-between" title={`The order is refused if it would fill ${buys ? "above" : "below"} the limit`}><dt>Est. fill <span className="text-[var(--text-dim)]">/ limit</span></dt><dd className="tabular-nums text-[var(--text)]" style={mono}>{price(gate.quote.px, 4)} <span className="text-[var(--text-dim)]">/ {price(gate.quote.limitPx, 4)}</span></dd></div>}
+        {gate.quote && <div data-testid="lean-quote" className="flex justify-between" title={`The order is refused if it would fill ${buys ? "above" : "below"} the limit`}><dt>Est. fill <span className="text-[var(--text-dim)]">/ limit</span></dt><dd className="tabular-nums text-[var(--text)]" style={mono}>{price(gate.quote.px)} <span className="text-[var(--text-dim)]">/ {limitPriceText(gate.quote.limitPx, buys)}</span></dd></div>}
         {feeBps !== undefined && spreadBps !== undefined && <div data-testid="lean-cost-line" className="flex justify-between" title="The spread pays whoever backs the market; the fee goes to the market's fee account."><dt>Fee / spread</dt><dd className="tabular-nums" style={mono}>{(Number(feeBps) / 100).toFixed(2)}% / {(Number(spreadBps) / 100).toFixed(2)}%</dd></div>}
       </dl>
 
-      {hedgeText && <p data-testid="lean-hedge-warning" className="mt-3 border border-[var(--warning)]/40 px-3 py-2 text-[12px] text-[var(--warning)]">{hedgeText}</p>}
       {noFree ? <p data-testid="lean-ticket-no-free" className="mt-3 text-[12px] text-[var(--warning)]">Your collateral is in use by other positions. Close one or deposit more.</p> : null}
-      {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : null}
+      {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : connected && hasAccount && tooBig ? <p data-testid="lean-ticket-too-big" className="mt-3 text-[12px] text-[var(--warning)]">The most you can open now is about {qty(max)} {asset}.</p> : null}
       {!connected ? <div className="mt-3 [&_button]:w-full"><ConnectButton /></div> : (
         <>
-          {!hasAccount && a.account !== undefined ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit below to start trading.</p> : null}
+          {a.account !== undefined && (!a.account || (a.account.equity <= 0n && a.account.positions.length === 0)) ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit below to start trading.</p> : null}
           <Button className="mt-3" fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="lean-open-submit" disabled={!canSend} loading={m.busy === "buy" || m.busy === "sell"} onClick={send}
-            style={canSend ? { background: buys ? "var(--long)" : "var(--short)", borderColor: "transparent", color: buys ? "#04130d" : "#fff" } : undefined}>
+            style={canSend ? { background: buys ? "var(--long)" : "var(--short)", borderColor: "transparent", color: buys ? "var(--on-long)" : "#fff" } : undefined}>
             {buys ? "Long" : "Short"} {q && q > 0n ? qty(q, 6) : ""} {it.asset ?? ""}
           </Button>
         </>
       )}
       {it.position && it.riskCfg && (
-        <Button className="mt-2" fullWidth variant="secondary" data-testid="lean-close-position" disabled={busy} loading={m.busy === "close position"} onClick={() => void m.closePosition(it.riskCfg!)}>
-          Close {it.position.side} ({usd(it.position.notional)})
-        </Button>
+        <div className="mt-2 flex gap-1">
+          {held !== 0n && [25n, 50n].map((p) => (
+            <Button key={String(p)} variant="secondary" data-testid={`lean-close-${p}`} aria-label={`Close ${p}% of the position`} disabled={busy || m.partBusy(it.riskCfg!, held)} onClick={() => void m.closePart(it.riskCfg!, held, p)}>{String(p)}%</Button>
+          ))}
+          <Button className="flex-1" fullWidth variant="secondary" data-testid="lean-close-position" disabled={busy} loading={m.busy === "close position"} onClick={() => void m.closePosition(it.riskCfg!)}>
+            Close {it.position.side} ({usd(it.position.notional)})
+          </Button>
+        </div>
       )}
-      {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} error={m.actionError} testid="lean-trade-status" /></div>}
+      {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} tx={m.statusTx} error={m.actionError} testid="lean-trade-status" /><EndMarketAsk m={m} on={it.riskCfg} /></div>}
     </section>
   );
 };
@@ -189,8 +180,7 @@ const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
         <Stat label="Room to buy" value={it.limits ? usd((it.limits.roomBuy * it.markPrice) / 1_000_000n, 0) : "–"} hint="How much more this market can take on the long side" />
         <Stat label="Room to sell" value={it.limits ? usd((it.limits.roomSell * it.markPrice) / 1_000_000n, 0) : "–"} hint="How much more this market can take on the short side" />
       </StatGrid>
-      <p data-testid="lean-funding-line" className="mt-4 text-[13px] text-[var(--text)]" title="Paid every 8 hours between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</p>
-      {it.riskCfgWarning && <div className="mt-3"><Notice tone="warn">{it.riskCfgWarning}</Notice></div>}
+      <p data-testid="lean-funding-line" className="mt-4 text-[13px] text-[var(--text)]" title="Paid all the time between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</p>
       <p className="mt-3 flex flex-wrap items-center gap-3 text-[12px] text-[var(--text-secondary)]">
         <span style={mono}>{shortKey(it.address, 6)}</span>
         {it.creator ? <span>created by <Link className="underline" href={`/trader/${it.creator.toBase58()}`}>{shortKey(it.creator)}</Link></span> : null}
@@ -229,7 +219,7 @@ const Dock: FC<{ it: MarketItem; m: Markets; names: ReturnType<typeof useMarketN
     setTab(next); document.getElementById(`lean-tab-${next}`)?.focus();
   };
   const body: Record<Tab, ReactNode> = {
-    positions: <PositionsTable />,
+    positions: <PositionsTable quiet />,
     trades: <HistoryTable market={key} title="Recent trades" testid="lean-market-trades" limit={12} />,
     mine: wallet ? <HistoryTable trader={wallet} title="Your trades" testid="lean-history" limit={25} names={names} /> : null,
     liquidations: <LiquidationsTable market={key} names={names} />,
@@ -246,7 +236,7 @@ const Dock: FC<{ it: MarketItem; m: Markets; names: ReturnType<typeof useMarketN
           </button>
         ))}
         </div>
-        {it.position && <span data-testid="lean-my-position" className="ml-auto shrink-0 px-4 text-[11px] tabular-nums" style={{ ...mono, color: it.position.side === "long" ? "var(--long)" : "var(--short)" }}>{it.position.side} {usd(it.position.notional)}</span>}
+        {it.position && <span data-testid="lean-my-position" className="ml-auto shrink-0 px-4 text-[11px] tabular-nums max-sm:sr-only" style={{ ...mono, color: it.position.side === "long" ? "var(--long)" : "var(--short)" }}>{it.position.side} {usd(it.position.notional)}</span>}
         {!it.position && <span data-testid="lean-my-position" className="sr-only">–</span>}
       </div>
       {tabs.map(([k]) => (
@@ -270,7 +260,7 @@ const OrderBar: FC<{ onPick: (buys: boolean) => void }> = ({ onPick }) => {
   const go = (b: boolean) => { onPick(b); document.getElementById("order")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
   return (
     <div data-testid="lean-order-bar" className="fixed inset-x-0 bottom-[calc(57px+env(safe-area-inset-bottom))] z-40 flex gap-2 border-t border-[var(--border)] bg-[var(--bg)] p-2 md:bottom-0 lg:hidden">
-      <button type="button" onClick={() => go(true)} className="min-h-11 flex-1 text-[13px] font-bold uppercase tracking-[0.1em]" style={{ background: "var(--long)", color: "#04130d" }}>Long</button>
+      <button type="button" onClick={() => go(true)} className="min-h-11 flex-1 text-[13px] font-bold uppercase tracking-[0.1em]" style={{ background: "var(--long)", color: "var(--on-long)" }}>Long</button>
       <button type="button" onClick={() => go(false)} className="min-h-11 flex-1 text-[13px] font-bold uppercase tracking-[0.1em]" style={{ background: "var(--short)", color: "#fff" }}>Short</button>
     </div>
   );
@@ -318,7 +308,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
     <div data-testid="lean-trade-page" data-engine="lean" className="mx-auto min-h-[calc(100dvh-48px)] max-w-[1920px] pb-24 md:pb-6">
       {/* the market's name and price sit in the bar; the page still needs one heading for screen readers */}
       <h1 className="sr-only">{`${name} perpetual`}</h1>
-      <DeploymentGate error={app.error} ready={!!app.adapter}>
+      <DeploymentGate error={app.error} ready={!!app.adapter} loading={<TradeSkeleton />}>
         {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address."><Link className="underline" href="/markets">Browse markets</Link></Empty></Pad>
           : it === undefined ? <TradeSkeleton />
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
@@ -331,7 +321,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                 {isMarketStale(it)
                   ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
                   : <>
-                    {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market. Closes still work.</Notice>}
+                    {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market. Closing usually still works.</Notice>}
                     {it.funding.kind === "relay" && it.funding.dtSlots > 750n && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
                   </>}
                 {openBlockLine(it) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(it)}</Notice>}

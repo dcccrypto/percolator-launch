@@ -13,7 +13,7 @@ const launch = vi.fn(async () => null);
 const feedKey = Keypair.generate().publicKey;
 const L = {
   markets: [], feeds: [{ label: "BTC / USD", symbol: "BTC", feed: feedKey, feedType: 0, feedId: Buffer.alloc(32, 1), shard: 0 }],
-  cfg: { minTradeFeeBps: 0n, protocolBps: 1000n, bufferBps: 1000n, lpBps: 1000n }, gate: null,
+  cfg: { minTradeFeeBps: 0n, protocolBps: 1000n, bufferBps: 1000n, lpBps: 1000n },
   marks: { BTC: 100_000_000_000n }, publishTimes: { BTC: Math.floor(Date.now() / 1000) },
   refresh: async () => {}, error: null, busy: false, status: null, pending: null, last: null, waiting: null, cancelWait: () => {}, watchFeed: () => {}, launch, resume: async () => null,
 };
@@ -33,10 +33,10 @@ describe("CreateMarketPanel: the OI cap in USDC", () => {
     expect(r.queryByTestId("launcher-problems")?.textContent ?? "").toBe("");
     fireEvent.click(btn);
     expect(launch).toHaveBeenCalledTimes(1);
-    const inp = (launch.mock.calls[0] as unknown as [{ maxOi: bigint; initPrice: bigint }])[0];
-    const notionalUsdcAtoms = (inp.maxOi * inp.initPrice) / 1_000_000n; // Core: initNot = ceil(maxOi * initPrice / POS_SCALE)
+    const inp = (launch.mock.calls[0] as unknown as [{ maxOi: bigint; feedPrice: bigint }])[0];
+    const notionalUsdcAtoms = (inp.maxOi * inp.feedPrice) / 1_000_000n; // Core: initNot = ceil(maxOi * feedPrice / POS_SCALE)
     expect(notionalUsdcAtoms).toBe(10_000n * 1_000_000n);               // FAILS: 1e15 atoms = 1,000,000,000 USDC
-  });
+  }, 30_000); // loads the whole panel: 4 s alone, more on a busy machine
 });
 
 describe("maxOiFromNotional", () => {
@@ -55,7 +55,7 @@ describe("review notes: Core MAX_OI and the BetaGate figure", () => {
     const { validateLaunch, maxOiFromNotional } = await import("@/lib/engine/addons/launcher/plans");
     const maxOi = maxOiFromNotional(10_000_000_000n, 100n); // $10,000 at $0.0001
     expect(maxOi! > 10_000_000_000_000n).toBe(true);
-    const errs = validateLaunch({ feed: {} as never, initPrice: 100n, maxOi, maxStaleness: 600n, imBps: 1000n, mmBps: 500n, maxMoveBps: 50n, tradeFeeBps: 10n, liqFeeBps: 50n }, { minTradeFeeBps: 0n });
+    const errs = validateLaunch({ feed: {} as never, feedPrice: 100n, maxOi, maxStaleness: 600n, imBps: 1000n, mmBps: 500n, maxMoveBps: 50n, tradeFeeBps: 10n, liqFeeBps: 50n }, { minTradeFeeBps: 0n });
     expect(errs.join(" ")).toMatch(/above what the market can hold/);
   });
 });

@@ -1,8 +1,8 @@
 /** the market bar and the list rows show real figures, and "–" only for what is not known */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
-import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { marketName, type MarketItem } from "@/lib/engine/addons/views/read";
 
 const day = vi.hoisted(() => ({ stats: null as null | { last: number; change24h: number; high24h: number; low24h: number }, volume: null as number | null }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {} }) }));
@@ -36,5 +36,17 @@ describe("market figures", () => {
     day.stats = { last: 1, change24h: -2, high24h: 1, low24h: 1 }; day.volume = 70.7;
     render(<MarketRow it={item()} name="BTC-PERP" />);
     expect(text("lean-row-volume")).toBe("$71"); expect(screen.getByText("-2.00%")).toBeTruthy();
+  });
+  it("official markets are marked and keep the plain name; one launched by a user on the same asset carries its address", () => {
+    const [mine, other] = [item({ official: true }), item()];
+    expect(marketName(mine, [mine, other])).toBe("BTC-PERP");
+    expect(marketName(other, [mine, other])).toBe(`BTC-PERP · ${other.address.toBase58().slice(0, 4)}`);
+    render(<><MarketRow it={mine} name="BTC-PERP" /><MarketRow it={other} name="BTC-PERP · x" /></>);
+    expect(screen.getAllByTestId("lean-market-row").map((r) => within(r).queryByTestId("market-official") !== null)).toEqual([true, false]);
+  });
+  it("on a phone funding and open interest come first in the strip, before it has to be scrolled", () => {
+    render(<MarketBar it={item()} list={[]} nameOf={() => "X"} />);
+    const first = (id: string) => screen.getByTestId(id).parentElement!.className.includes("order-first");
+    expect([first("lean-funding"), first("lean-oi"), first("lean-index"), first("lean-volume")]).toEqual([true, true, false, false]);
   });
 });

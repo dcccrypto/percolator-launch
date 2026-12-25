@@ -1,20 +1,18 @@
 // @vitest-environment happy-dom
-/** Create panel with any token: picker ok / refused, the live steps (waiting, live, timeout + retry), and the mint tick on a flagged token. */
+/** Create panel with any token: picker ok / refused, the live steps (waiting, live, timeout + retry), the mint tick on a flagged token. A token's own feed cannot launch a market yet. */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
-import { act, cleanup, fireEvent, render, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 import { CreateMarketPanel } from "@/components/lean/addons/CreateMarketPanel";
 import { SEARCH_AGAIN_MS } from "@/components/lean/addons/TokenPicker";
 import { FEED_AGAIN_MS } from "@/hooks/lean/addons/useUserFeed";
 import { feedCatchUp, feedIsLive, readFeedAccount, resetFeedCache } from "@/lib/feeds/client";
-import { memoryLaunchStore, saveLaunch } from "@/lib/engine/addons/launcher/store";
-import { newLaunchSession, userLaunchFeed, USER_LAUNCH } from "@/lib/engine/addons/launcher/plans";
 
 const launch = vi.fn(async () => null);
 const L = {
   markets: [], feeds: [{ label: "BTC / USD", symbol: "BTC", feed: Keypair.generate().publicKey, feedType: 1, feedId: Buffer.alloc(32, 1), shard: 0 }],
-  cfg: { minTradeFeeBps: 0n, protocolBps: 1000n, bufferBps: 1000n, lpBps: 1000n }, gate: null, marks: { BTC: 100_000_000_000n }, publishTimes: { BTC: Math.floor(Date.now() / 1000) },
+  cfg: { minTradeFeeBps: 0n, protocolBps: 1000n, bufferBps: 1000n }, gate: null, marks: { BTC: 100_000_000_000n }, publishTimes: { BTC: Math.floor(Date.now() / 1000) },
   refresh: async () => {}, error: null, busy: false, status: null, pending: null, last: null, waiting: null, cancelWait: () => {}, watchFeed: () => {}, launch, resume: async () => null,
 };
 vi.mock("@/hooks/lean/addons/useLauncher", () => ({ useLauncher: () => L }));
@@ -55,6 +53,9 @@ const panel = async () => {
   return r;
 };
 const submit = (r: Awaited<ReturnType<typeof panel>>) => r.getByTestId("launcher-submit") as HTMLButtonElement;
+const NOT_OPEN = "Markets run on BTC, SOL and ETH for now. Other tokens are not open yet.";
+/** everything the panel lists under the button */
+const problems = (r: Awaited<ReturnType<typeof panel>>) => [...r.getByTestId("launcher-problems").querySelectorAll("li")].map((li) => li.textContent);
 beforeEach(() => { vi.useFakeTimers(); resetFeedCache(); searches.length = 0; flags = []; chain = null; launch.mockClear(); api.mockClear(); vi.stubGlobal("fetch", api); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -76,7 +77,7 @@ describe("token picker", () => {
     expect((r.getByTestId(`token-pick-${bad}`) as HTMLButtonElement).disabled).toBe(true);
     expect((r.getByTestId(`token-pick-${good}`) as HTMLButtonElement).disabled).toBe(false);
   });
-  it("waits with the count of price sources, then shows the live price with its unit and launches on it", async () => {
+  it("waits with the count of price sources, then shows the live price with its unit; Launch stays off and says why", async () => {
     const r = await panel();
     chain = { price: 0n, posts: 1 };
     fireEvent.click(r.getByTestId(`token-pick-${good}`));
@@ -88,12 +89,12 @@ describe("token picker", () => {
     expect(r.getByTestId("launcher-token-steps").textContent).toContain("Price is live: $23.41 per 1M BONK");
     expect(r.getByTestId("launcher-unit").textContent).toContain("1,000,000 BONK");
     expect((r.getByTestId("launcher-oi") as HTMLInputElement).value).toBe("5000.5"); // never above the token's cap
+    expect(problems(r)).toEqual([NOT_OPEN]);
+    expect(submit(r).disabled).toBe(true);
     fireEvent.click(submit(r));
-    const sent = (launch.mock.calls[0] as unknown as [{ initPrice: bigint; oracleClass: number; imBps: bigint; maxMoveBps: bigint; feed: { kind: string } }])[0];
-    expect(sent).toMatchObject({ initPrice: 23_410_000n, oracleClass: 0, imBps: 2000n, maxMoveBps: 100n });
-    expect(sent.feed.kind).toBe("pushfeed");
+    expect(launch).not.toHaveBeenCalled();
   });
-  it("a feed that slept while its token moved: Launch waits while the price walks to the market, and says how long", async () => {
+  it("a feed that slept while its token moved: the price walks to the market, and the panel says how long", async () => {
     const r = await panel();
     chain = { price: 11_500_000n, posts: 3 }; // the market is at 23.00
     fireEvent.click(r.getByTestId(`token-pick-${good}`));
@@ -107,7 +108,7 @@ describe("token picker", () => {
     expect(steps().getAttribute("data-phase")).toBe("catching-up");
     chain = { price: 21_900_000n, posts: 3 }; // 4.8 % below
     await tick(2_000);
-    expect(steps().getAttribute("data-phase")).toBe("live"); expect(submit(r).disabled).toBe(false);
+    expect(steps().getAttribute("data-phase")).toBe("live"); expect(problems(r)).toEqual([NOT_OPEN]); // nothing waits for the price any more
   });
   it("while catching up the market price is asked for again every 30 s; one it cannot refresh holds nothing up after 5 minutes", async () => {
     const r = await panel(), searches = () => api.mock.calls.filter(([u]) => String(u).includes(`q=${good}`)).length;
@@ -140,21 +141,21 @@ describe("token picker", () => {
     expect(r.getByTestId("launcher-token-steps").getAttribute("data-phase")).toBe("live");
     expect(api.mock.calls.filter((c) => (c[1] as RequestInit)?.method === "POST")).toHaveLength(2);
   });
-  it("a live price that cannot be read any more stops being launchable after 15 s, not after one failed read, and comes back", async () => {
+  it("a live price that cannot be read any more stops counting after 15 s, not after one failed read, and comes back", async () => {
     const r = await panel();
     chain = { price: 23_410_000n, posts: 2 };
     fireEvent.click(r.getByTestId(`token-pick-${good}`));
     await tick(2_100);
-    expect(submit(r).disabled).toBe(false);
+    expect(problems(r)).toEqual([NOT_OPEN]);
     const read = conn.getAccountInfoAndContext.getMockImplementation()!;
     conn.getAccountInfoAndContext.mockImplementation(async () => { throw new Error("429"); });
     await tick(10_000);
-    expect(submit(r).disabled).toBe(false);
+    expect(problems(r)).toEqual([NOT_OPEN]);
     await tick(8_000);
-    expect(submit(r).disabled).toBe(true);
+    expect(problems(r)).toEqual(["Waiting for the token's price."]);
     conn.getAccountInfoAndContext.mockImplementation(read);
     await tick(2_100);
-    expect(submit(r).disabled).toBe(false);
+    expect(problems(r)).toEqual([NOT_OPEN]);
   });
   it("a server that never answers is not a dead spinner", async () => {
     const r = await panel();
@@ -163,7 +164,7 @@ describe("token picker", () => {
     await tick(91_000);
     expect(r.getByTestId("launcher-token-problem").textContent).toMatch(/has not answered/);
   });
-  it("a copycat needs the mint ticked before it can be launched", async () => {
+  it("a flagged token asks for the exact mint to be ticked", async () => {
     flags = ["copycat"];
     const r = await panel();
     chain = { price: 23_410_000n, posts: 3 };
@@ -172,7 +173,8 @@ describe("token picker", () => {
     expect(submit(r).disabled).toBe(true);
     expect(r.getByTestId("launcher-mint-tick").parentElement!.textContent).toContain(good);
     fireEvent.click(r.getByTestId("launcher-mint-tick"));
-    expect(submit(r).disabled).toBe(false);
+    expect((r.getByTestId("launcher-mint-tick") as HTMLInputElement).checked).toBe(true);
+    expect(submit(r).disabled).toBe(true); // ticking does not open a token's own feed
   });
   it("the tick is for one token: picking another flagged one asks again", async () => {
     flags = ["copycat"];
@@ -209,27 +211,9 @@ describe("a live price", () => {
   });
 });
 
-describe("finishing a user token's launch", () => {
-  it("asks for the feed again first (wakes a sleeping one)", async () => {
-    const { useLauncher } = await vi.importActual<typeof import("@/hooks/lean/addons/useLauncher")>("@/hooks/lean/addons/useLauncher");
-    const cfg = Keypair.generate().publicKey, store = memoryLaunchStore();
-    const inputs = { feed: userLaunchFeed({ feed, mint: good, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags: [], oiCapUsd: 5000 }), initPrice: 1n, ...USER_LAUNCH, maxOi: 1n };
-    const s = newLaunchSession(inputs, me.key as never); s.done[0] = true;
-    saveLaunch(store, cfg, s);
-    const ctx = { dep: { launcher: { cfg, program: cfg } }, conn: {}, lean: {} } as never;
-    const h = renderHook(() => useLauncher(ctx, null, 1_000_000, store));
-    await tick(100);
-    expect(h.result.current.pending).not.toBeNull();
-    api.mockClear();
-    await act(async () => { await h.result.current.resume(); });
-    expect(api.mock.calls.filter((c) => c[0] === "/api/lean/feeds" && (c[1] as RequestInit)?.method === "POST").map((c) => JSON.parse((c[1] as RequestInit).body as string))).toEqual([{ mint: good }]);
-    h.unmount();
-  });
-});
-
 describe("a launch that may still land", () => {
   it("Launch is off and the page says what to do, without claiming the market exists", async () => {
-    Object.assign(L, { unsettled: true, pending: { inputs: { feed: { kind: "pushfeed" } } }, error: "Confirmation timeout: may still land." });
+    Object.assign(L, { unsettled: true, pending: { inputs: { feed: { kind: "pushfeed", symbol: "GOOD" }, imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n } }, error: "Confirmation timeout: may still land." });
     try {
       const r = await panel();
       chain = { price: 23_410_000n, posts: 2 };

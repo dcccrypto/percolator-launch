@@ -3,7 +3,7 @@
  * `listable`: canonical cfg, verified, registry legs live, the Core market's identity (all of it read from ONE getAccountInfo(market)), mark live and on
  * the source. A market made straight through Core (no record), a record under a non-canonical cfg, or one whose mark left the feed is never listed.
  */
-import { PublicKey } from "@solana/web3.js";
+import { PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import bs58 from "bs58";
 import { parseMarket, parseAdapterConfig, deriveOracleAuth, FEED_TYPE, companions } from "@percolator/lean";
 import { listFeeds, userLabel, type FeedInfo, type FeedList } from "@/lib/feeds/client";
@@ -22,7 +22,7 @@ export interface LauncherMarketView {
   /** record.verified: 0 = created, not activated; 1 = verified (Toly OracleAdapter); 2 = verified (FeedRelay) */
   verifiedLevel: number; verified: boolean;
   status: string; markPrice: bigint; tradeFeeBps: bigint;
-  protocolBps: bigint; bufferBps: bigint; lpBps: bigint; creatorBps: bigint;
+  protocolBps: bigint; bufferBps: bigint; creatorBps: bigint;
   oracleClass: number; feedLabel: string; launchSlot: bigint;
   /** the oracle cfg the record pins: Toly OracleAdapter cfg (class 0) or the FeedRelay cfg (class 1) */
   oracleCfg: PublicKey;
@@ -52,7 +52,7 @@ export function userMarketFeed(ctx: AddonsContext, rec: Rec, list: FeedList, ada
     const a = parseAdapterConfig(Buffer.from(adapter.data)), m = parseMarket(Buffer.from(market.data));
     const [auth, bump] = deriveOracleAuth(prog, rec.adapterCfg);
     if (!a.market.equals(rec.market) || !a.percolator.equals(core) || a.pdaBump !== bump || a.feedType !== FEED_TYPE.CUSTOM || a.hasQuote || a.hybridAfterHours) return null;
-    if (a.feedOwner.toBase58() !== list.program || a.fundingBpsPerStep !== 0n) return null;
+    if (a.feedOwner.toBase58() !== list.program || a.fundingBps !== 0n) return null;
     if (a.maxFeedAge < T.minFeedAge || a.maxFeedAge > T.maxFeedAge || a.maxConfBps < T.minConfBps || a.maxConfBps > T.maxConfBps) return null;
     if (a.ewmaAlphaBps < T.alphaMin || a.ewmaAlphaBps > T.alphaMax || a.ewmaMaxDevBps > T.maxDevBps || a.ewmaAlphaBps * a.ewmaMaxDevBps < m.maxMoveBps * 10_000n) return null;
     if (m.maxMoveBps < T.minMoveBps || m.maxMoveBps > T.maxMoveBps || m.maxStaleness < T.staleMin || m.maxStaleness > T.staleMax) return null;
@@ -113,16 +113,23 @@ export function answerRecordScansFrom<T extends object>(conn: T, program: Public
   });
 }
 
+/** the price account a FeedRelay or OracleAdapter cfg names (same place in both) */
+const feedOf = (cfg: Buffer): PublicKey[] => (cfg.length >= 104 ? [new PublicKey(cfg.subarray(72, 104))] : []);
+const registryOf = (cfg: Buffer): PublicKey[] => { try { return [L.parseLauncherCfg(cfg).feedRegistry]; } catch { return []; } };
 export async function listLauncherMarkets(ctx0: AddonsContext): Promise<LauncherMarketView[]> {
   const l = ctx0.dep.launcher;
   if (!l) return [];
-  const cyc = cycleConnection(ctx0.conn);
+  const cyc = cycleConnection(ctx0.conn, { list: true });
   const rows = await launcherRecordRows(cyc, l.program);
   const ctx: AddonsContext = { ...ctx0, conn: answerRecordScansFrom(cyc, l.program, rows) }; // one batching connection for this read: shared cfg / registry / market reads are made once
   const cands = rows.flatMap((r) => { try { return [{ key: r.pubkey, rec: L.parseMarketRecord(r.account.data as Buffer) }]; } catch { return []; } })
     .filter((c) => c.rec.cfg.equals(l.cfg)); // other cfgs are never ours: skip the 12-arg read for them
   if (!cands.length) return [];
-  await cyc.prefetch(cands.flatMap((c) => [c.rec.market, c.rec.adapterCfg])); // a failed batch fails the read (retried with backoff), never one request per market
+  // everything the SDK reads per market, in as few calls as fit. A failed batch fails the read (retried with backoff), never one request per market
+  await cyc.prefetch([SYSVAR_CLOCK_PUBKEY, l.cfg, ...cands.flatMap((c) => [c.key, c.rec.market, c.rec.adapterCfg])]);
+  const legs = await Promise.all(cands.map(async (c) => { const a = await cyc.getAccountInfo(c.rec.adapterCfg, "confirmed"); return a ? feedOf(a.data as Buffer) : []; }));
+  const lc = await cyc.getAccountInfo(l.cfg, "confirmed");
+  await cyc.prefetch([...(lc ? registryOf(lc.data as Buffer) : []), ...legs.flat()]);
   const client = companionClient(ctx);
   const known = new Map<string, string>(Object.entries(ctx.dep.pyth?.feeds ?? {}).map(([sym, f]) => [f.pda.toBase58(), sym]));
   const out: LauncherMarketView[] = [];
@@ -144,7 +151,7 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
     out.push({
       market: r.market, record: c.key, creator: r.creator, marketId: r.marketId, verifiedLevel: r.verified, verified: stale ? false : hit.verdict.verified, ...(stale ? { waiting: "price feed older than 60 s" } : {}),
       status: m.statusName.toLowerCase(), markPrice: m.markPrice, tradeFeeBps: m.tradeFeeBps,
-      protocolBps: r.protocolBps, bufferBps: r.bufferBps, lpBps: r.lpBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps - r.lpBps,
+      protocolBps: r.protocolBps, bufferBps: r.bufferBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps,
       oracleClass: r.oracleClass, feedLabel, launchSlot: r.launchSlot, oracleCfg: r.adapterCfg,
     });
   }
@@ -160,7 +167,7 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
       priceCheck: userPriceCheck(m.markPrice, account, c.program, nowSlot), oiCapAbove: oiCapAbove(c.maxOi, m.markPrice, c.feed.tier),
       market: r.market, record: c.key, creator: r.creator, marketId: r.marketId, verifiedLevel: 0, verified: false, user: c.feed,
       status: m.statusName.toLowerCase(), markPrice: m.markPrice, tradeFeeBps: m.tradeFeeBps,
-      protocolBps: r.protocolBps, bufferBps: r.bufferBps, lpBps: r.lpBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps - r.lpBps,
+      protocolBps: r.protocolBps, bufferBps: r.bufferBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps,
       oracleClass: r.oracleClass, feedLabel: `${userLabel(c.feed.displaySymbol, c.feed.mint, c.feed.flags)} price feed`, launchSlot: r.launchSlot, oracleCfg: r.adapterCfg,
     });
   }

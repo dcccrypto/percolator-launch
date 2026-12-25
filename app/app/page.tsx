@@ -43,6 +43,15 @@ const PROOF_POINTS = [
   },
 ];
 
+/** the Lean engine: every line is true for its programs (no seeded insurance, no admin key on a market, three feeds) */
+const LEAN_PROOF_POINTS = [
+  { index: "01", title: "Each market pays for itself", body: "A market pays only from its own money. If its losing side cannot pay, winners there may get only part of their gain." },
+  { index: "02", title: "Margins fixed at launch", body: "A market's margins and trading fee are set at launch. Its creator can still change the leverage limit, the market's size and the extra fee when it is busy, within program limits." },
+  { index: "03", title: "Launch a market yourself", body: "Open your own leveraged market on BTC, SOL or ETH. No listing committee, no gatekeeper." },
+  PROOF_POINTS[3],
+];
+const LEAN_PICK = "Trade any live market, launch your own on BTC, SOL or ETH, or stake in a market's loss buffer.";
+
 const HOW_IT_WORKS = [
   {
     step: "01",
@@ -52,12 +61,13 @@ const HOW_IT_WORKS = [
   {
     step: "02",
     title: "Pick a market",
-    body: "Trade any live market, launch your own for a Solana token that already trades on a Solana exchange, or deposit into a market's Earn vault for a share of its trading fees.",
+    body: isLeanEngine() ? "Trade BTC, SOL or ETH, launch your own market on one of them, or deposit into a market's loss buffer for a share of its fees." : "Trade any live market, launch your own for a Solana token that already trades on a Solana exchange, or deposit into a market's Earn vault for a share of its trading fees.",
   },
   {
     step: "03",
     title: "Go long or short",
-    body: `Real market prices, open liquidation rules, up to ${MAX_LEVERAGE_X}x leverage.`,
+    // on the Lean engine each market has its own limit, and it moves with that market's liquidity: no single number is true for all
+    body: isLeanEngine() ? "Real market prices, open liquidation rules. Each market shows its leverage limit." : `Real market prices, open liquidation rules, up to ${MAX_LEVERAGE_X}x leverage.`,
   },
 ];
 
@@ -96,7 +106,7 @@ export default function Home() {
           <p className="mt-6 max-w-[52ch] text-[15px] sm:max-w-[78ch] leading-relaxed text-[var(--text-secondary)]">
             {/* ux-1209 F11: one sentence of value, what you can do here. */}
             {lean
-              ? <>Go long or short on the majors (BTC, SOL, ETH) with up to {MAX_LEVERAGE_X}x leverage, or launch a market yourself.</>
+              ? <>Go long or short on the majors (BTC, SOL, ETH) with leverage, or launch a market yourself.</>
               : <>Go long or short on any Solana token that already trades on a Solana exchange, with up to {MAX_LEVERAGE_X}x leverage, or
             launch its market yourself.</>}
           </p>
@@ -218,7 +228,7 @@ export default function Home() {
                 label: "Why it's different",
                 content: (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    {PROOF_POINTS.map((p) => (
+                    {(lean ? LEAN_PROOF_POINTS : PROOF_POINTS).map((p) => (
                       <div key={p.index} className="rounded-md border border-[var(--border)] p-4">
                         <div className="mb-3 font-mono text-[11px] text-[var(--text-secondary)]">{p.index}</div>
                         <h3 className="mb-2 text-[13px] font-semibold leading-snug text-[var(--text)]">{p.title}</h3>
@@ -237,7 +247,7 @@ export default function Home() {
                       <div key={s.step} className="border-t border-[var(--border)] pt-4">
                         <div className="mb-2 font-mono text-[11px] text-[var(--accent-text)]">{s.step}</div>
                         <h3 className="mb-1.5 text-[14px] font-semibold text-[var(--text)]">{s.title}</h3>
-                        <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">{s.body}</p>
+                        <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">{lean && s.step === "02" ? LEAN_PICK : s.body}</p>
                       </div>
                     ))}
                   </div>
@@ -250,7 +260,7 @@ export default function Home() {
         <ScrollReveal delay={0.15}>
           <div className="mt-14 flex flex-col items-start gap-4 border-t border-[var(--border)] pt-8 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-[13px] text-[var(--text-secondary)]">
-              Browse every live market, or launch one for a token that doesn&apos;t have one yet.
+              {lean ? "Browse every live market, or launch your own." : <>Browse every live market, or launch one for a token that doesn&apos;t have one yet.</>}
             </p>
             <div className="flex shrink-0 items-center gap-4">
               <ButtonLink href="/markets" variant="secondary" size="md">

@@ -27,7 +27,6 @@ export interface EngineCapabilities {
   account: boolean; // create / read the trading account (Lean: Portfolio)
   depositWithdraw: boolean;
   trade: boolean; // open / close a position
-  lpVault: boolean; // PercolatorVault deposit / withdraw
   createMarket: boolean; // waits on the launcher companion on Lean
   /** the rust adapter sets this: flows run through the legacy slab hooks, not through this interface */
   legacyHooks: boolean;
@@ -73,6 +72,8 @@ export interface EnginePosition {
   pnl: bigint;
   /** maintenance margin cached by the program at the leg's last refresh */
   maintenanceMargin: bigint;
+  /** the deployment has no matcher program: this position cannot be closed with a trade from here */
+  noMatcher?: boolean;
   /** a market outside the deployment's list (made through the launcher): shown and counted, but closed from its market card, not by symbol */
   foreign?: boolean;
   /** this position's OWN health by the program's per-position rule, with its liquidation price (Lean only; see lib/engine/leg-health.ts) */
@@ -92,31 +93,13 @@ export interface EngineAccount {
   equity: bigint;
   totalMaintenanceMargin: bigint;
   totalInitialMargin: bigint;
+  /** booked result of positions that are closed: a withdrawal settles it into `capital` first */
+  bookedFlat?: bigint;
   positions: EnginePosition[];
   /** the account figure and the positions that are at risk while it looks fine (Lean only). `equity` above is the account-wide figure. */
   health?: { account: AccountFigure; hidden: LegHealth[] };
   /** raw state the health was computed from, kept so the order preview can project an order onto it (Lean only) */
   healthState?: HealthInput;
-}
-
-export interface EngineVault {
-  address: PublicKey;
-  /** total vault NAV, quote atoms */
-  nav: bigint;
-  totalShares: bigint;
-  /** NAV per share, scaled 1e6 (0 when there are no shares) */
-  sharePriceE6: bigint;
-  /** withdraw delay the vault enforces, slots (0 if none) */
-  withdrawDelaySlots: bigint;
-  /** the wallet's receipt, if any */
-  receipt: null | {
-    address: PublicKey;
-    shares: bigint;
-    pendingWithdrawShares: bigint;
-    withdrawUnlockSlot: bigint;
-    /** shares * share price, quote atoms */
-    value: bigint;
-  };
 }
 
 /** An unsigned transaction body. `signers` are fresh keypairs created for this plan (their keys sign too). */
@@ -126,8 +109,6 @@ export interface EnginePlan {
   signers: Keypair[];
   /** address of the account the plan creates, if any */
   created?: PublicKey;
-  /** the worst price (quote atoms per whole base unit) a trade plan accepts; absent for plans that are not a priced trade */
-  limitPrice?: bigint;
 }
 
 export interface EngineInfo {
@@ -145,17 +126,6 @@ export class EngineUnsupportedError extends Error {
   }
 }
 
-export interface OpenArgs {
-  owner: PublicKey;
-  account: PublicKey;
-  marketId: string;
-  side: Side;
-  /** POS_SCALE units to add in THIS fill (the flow loops until the wanted size is reached) */
-  size: bigint;
-  maxSlippageBps?: bigint;
-  /** worst price this fill accepts; absent = the adapter's mark +/- maxSlippageBps. openFlow pins it to the FIRST fill's limit (audit M-3) */
-  limitPrice?: bigint;
-}
 export interface CloseArgs {
   owner: PublicKey;
   account: PublicKey;
@@ -189,18 +159,12 @@ export interface EngineAdapter {
   /** amount omitted = everything withdrawable */
   planWithdraw(a: { owner: PublicKey; account: PublicKey; destToken: PublicKey; amount?: bigint }): Promise<EnginePlan>;
   /** ONE fill; the matcher may clamp it, so the flow reads the account back and repeats */
-  planOpen(a: OpenArgs): Promise<EnginePlan>;
   planClose(a: CloseArgs): Promise<EnginePlan>;
   /** bookings of flat legs so the capital is withdrawable; [] when nothing to do */
   planRealizeFlat(a: { owner: PublicKey; account: PublicKey }): Promise<EnginePlan | null>;
   planCloseAccount(a: { owner: PublicKey; account: PublicKey }): Promise<EnginePlan>;
 
   // ---- LP vault
-  getVault(owner?: PublicKey): Promise<EngineVault | null>;
-  planVaultDeposit(a: { owner: PublicKey; sourceToken: PublicKey; amount: bigint; minSharesOut?: bigint }): Promise<EnginePlan>;
-  planVaultRequestWithdraw(a: { owner: PublicKey; shares?: bigint }): Promise<EnginePlan>;
-  planVaultWithdraw(a: { owner: PublicKey; destToken: PublicKey; shares?: bigint }): Promise<EnginePlan>;
-  planVaultCancelWithdraw(a: { owner: PublicKey }): Promise<EnginePlan>;
 
   /** transient refusals worth re-planning and re-sending (oracle same-slot / stale / stale leg) */
   isTransientError(code: number | null): boolean;

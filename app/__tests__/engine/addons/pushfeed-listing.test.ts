@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
-import { AdapterOff, ADAPTER_CFG_SIZE, MktOff, MARKET_SIZE, MAGIC, PORTFOLIO_SIZE, deriveOracleAuth, companions } from "@percolator/lean";
+import { AdapterOff, ADAPTER_CFG_SIZE, MktOff, MARKET_SIZE, MAGIC, deriveOracleAuth, companions } from "@percolator/lean";
 import { readMarketItems, marketName, listIncomplete, feedUnchecked, visibleItems } from "@/lib/engine/addons/views/read";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine } from "@/lib/engine/addons/views/price-source";
@@ -11,8 +11,9 @@ import { listLauncherMarkets, launcherUnchecked } from "@/lib/engine/addons/laun
 import { uncheckedKey } from "@/lib/engine/addons/views/read";
 import { openBlockLine, marketWarnings, oiCapAbove } from "@/lib/engine/addons/views/user-price";
 import { tradeGate } from "@/lib/engine/addons/views/quote";
-import { USER_LAUNCH, USER_ADAPTER } from "@/lib/engine/addons/launcher/plans";
+import { USER_LAUNCH } from "@/lib/engine/addons/launcher/plans";
 import { fixtureLimits } from "./limits-fixture";
+import { rcCfgBytes, portfolioBytes } from "./rc-bytes";
 import { invalidateReads } from "@/lib/engine/poll";
 import { resetFeedCache } from "@/lib/feeds/client";
 import { withStaleMarkets } from "@/components/lean/app/LeanAppProvider";
@@ -20,7 +21,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 
 const { launcher: L, riskController: RC } = companions;
 const k = () => Keypair.generate().publicKey;
-const P = { percolator: k(), oracleAdapter: k(), dex: k(), launcher: k(), cfg: k(), creator: k(), pushfeed: k(), rc: k(), quote: k() };
+const P = { percolator: k(), oracleAdapter: k(), dex: k(), launcher: k(), cfg: k(), creator: k(), lpAuth: k(), pushfeed: k(), rc: k(), quote: k() };
 const mint = k().toBase58(), feedKey = k();
 const listed = { feed: feedKey.toBase58(), mint, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags: ["copycat"] };
 
@@ -35,6 +36,8 @@ const feedAccount = (o: Terms) => {
   const b = Buffer.alloc(512); b.write("FEED", 0); b.write("PFDA", 32); u64(b, 8, o.price ?? 23_000_000n); u64(b, 24, o.priceSlot ?? 4_990n); b[37] = o.paused ? 1 : 0;
   return b;
 };
+/** the adapter terms the create form used to pin for a user token (the keeper's own numbers) */
+const USER_ADAPTER = { maxFeedAge: 150n, maxConfBps: 102n, ewmaAlphaBps: 5000n, ewmaMaxDevBps: 500n };
 const formTerms = { im: USER_LAUNCH.imBps, mm: USER_LAUNCH.mmBps, maxMove: USER_LAUNCH.maxMoveBps, staleness: USER_LAUNCH.maxStaleness, maxAge: USER_ADAPTER.maxFeedAge, conf: USER_ADAPTER.maxConfBps, alpha: USER_ADAPTER.ewmaAlphaBps, maxDev: USER_ADAPTER.ewmaMaxDevBps };
 /** one launcher record with its market and adapter cfg, by default a healthy user market */
 const world = (o: Terms = {}) => {
@@ -42,21 +45,22 @@ const world = (o: Terms = {}) => {
   const m = Buffer.alloc(MARKET_SIZE); m.writeUInt32LE(MAGIC.MARKET, MktOff.magic); (o.dex ?? P.dex).toBuffer().copy(m, MktOff.dex); (o.auth ?? deriveOracleAuth(P.oracleAdapter, adp)[0]).toBuffer().copy(m, MktOff.oracleAuth);
   u64(m, MktOff.markPrice, o.mark ?? 23_000_000n); u64(m, MktOff.maxOi, o.maxOi ?? 100_000_000n); u64(m, MktOff.lastOracleSlot, o.lastSlot ?? 4_900n); u64(m, MktOff.maxStaleness, o.staleness ?? 1500n); u64(m, MktOff.maxMoveBps, o.maxMove ?? USER_LAUNCH.maxMoveBps);
   u64(m, MktOff.imBps, o.im ?? 2000n); u64(m, MktOff.mmBps, o.mm ?? 1000n); u64(m, MktOff.tradeFeeBps, 10n);
+  u64(m, MktOff.marketId, 1n); // the number the pool's cfg names (rcCfgBytes)
   add(o.marketOwner ?? P.percolator, m, market);
   const a = Buffer.alloc(ADAPTER_CFG_SIZE); a.writeUInt32LE(MAGIC.ADAPTER, AdapterOff.magic); P.percolator.toBuffer().copy(a, AdapterOff.percProg); (o.boundTo ?? market).toBuffer().copy(a, AdapterOff.market); a[AdapterOff.flags] = o.flags ?? 0; a[AdapterOff.pdaBump] = deriveOracleAuth(P.oracleAdapter, adp)[1] - (o.bumpOff ?? 0); a[AdapterOff.feedType] = o.feedType ?? 0;
   (o.feed ?? feedKey).toBuffer().copy(a, AdapterOff.feedAccount); (o.feedOwner ?? P.pushfeed).toBuffer().copy(a, AdapterOff.feedOwner);
-  u64(a, AdapterOff.maxFeedAge, o.maxAge ?? 150n); u64(a, AdapterOff.maxConfBps, o.conf ?? 102n); u64(a, AdapterOff.fundingBpsPerStep, o.funding ?? 0n); u64(a, AdapterOff.ewmaAlphaBps, o.alpha ?? 5000n); u64(a, AdapterOff.ewmaMaxDevBps, o.maxDev ?? 500n);
+  u64(a, AdapterOff.maxFeedAge, o.maxAge ?? 150n); u64(a, AdapterOff.maxConfBps, o.conf ?? 102n); u64(a, AdapterOff.fundingBps, o.funding ?? 0n); u64(a, AdapterOff.ewmaAlphaBps, o.alpha ?? 5000n); u64(a, AdapterOff.ewmaMaxDevBps, o.maxDev ?? 500n);
   add(o.adapterOwner ?? P.oracleAdapter, a, adp);
   if (!o.noFeed && !rows.some((x) => x.key.equals(o.feed ?? feedKey))) add(o.feedAccountOwner ?? P.pushfeed, feedAccount(o), o.feed ?? feedKey);
   const r = Buffer.alloc(L.MARKET_RECORD_SIZE); r.writeUInt32LE(0x524d4c50, 0); r[5] = o.verified ?? 0; P.cfg.toBuffer().copy(r, 8); market.toBuffer().copy(r, 40); P.creator.toBuffer().copy(r, 72); adp.toBuffer().copy(r, 176);
   const record = add(P.launcher, r);
   if (o.riskCfg) {
-    const c = Buffer.alloc(RC.RC_CFG_SIZE); c.writeUInt32LE(0x43524c50, 0); c[7] = 6; P.percolator.toBuffer().copy(c, 8); P.dex.toBuffer().copy(c, 40); market.toBuffer().copy(c, 72); k().toBuffer().copy(c, 104);
+    const lp = k(), c = rcCfgBytes({ percolator: P.percolator, dex: P.dex, market, lpPortfolio: lp, lpAuth: P.lpAuth });
     if (o.lp) { // the LP's portfolio and non-zero dials, so the limits read (and with it the taker record) works
-      const pf = Buffer.alloc(PORTFOLIO_SIZE); pf.writeUInt32LE(MAGIC.PORTFOLIO, 0); add(P.percolator, pf, new PublicKey(c.subarray(104, 136)));
-      for (const [at, v] of [[232, 1n], [240, 10_000n], [248, 5_000n], [256, 200n], [264, 20n], [272, 200n], [280, 2000n], [288, 5_000_000_000n], [296, 20_000_000_000n], [304, 100_000_000_000n], [312, 500n], [320, 1000n], [328, 2000n], [336, 12n], [344, 500n], [360, 200n], [368, 100n], [424, 216_000n], [432, 200_000_000n], [456, 500n]] as const) u64(c, at, v);
+      add(P.percolator, portfolioBytes({ dex: P.dex, owner: P.creator }), lp);
+      for (const [at, v] of [[240, 10_000n], [248, 5_000n], [256, 200n], [264, 20n], [272, 200n], [280, 2000n], [288, 5_000_000_000n], [296, 20_000_000_000n], [304, 100_000_000_000n], [312, 500n], [320, 1000n], [328, 2000n], [336, 12n], [344, 500n], [360, 200n], [368, 100n], [424, 216_000n], [432, 200_000_000n], [456, 500n]] as const) u64(c, at, v);
     }
-    P.creator.toBuffer().copy(c, 136); P.creator.toBuffer().copy(c, 168); P.creator.toBuffer().copy(c, 200); add(P.rc, c);
+    add(P.rc, c, RC.deriveRiskCfg(P.rc, market, P.creator)[0]);
   }
   return { market, record };
 };
@@ -75,7 +79,8 @@ const ctx = (findAccount: () => Promise<Wallet> = async () => null) => {
 const api = vi.fn();
 const up = () => api.mockImplementation(async () => new Response(JSON.stringify({ program: P.pushfeed.toBase58(), set: "s", feeds: [listed] })));
 const down = () => api.mockRejectedValue(new Error("ECONNREFUSED"));
-const items = async () => { invalidateReads(); return visibleItems(await readMarketItems(ctx(), null), null); };
+/** the list as the markets' creator is shown it: a market that is not open yet is nobody else's business (visibleItems). The creator is not the cfg's liquidity wallet here, so an unlisted market stays hidden */
+const items = async () => { invalidateReads(); return visibleItems(await readMarketItems(ctx(), null), P.creator); };
 beforeEach(() => { rows = []; resetFeedCache(); api.mockReset(); up(); vi.stubGlobal("fetch", api); });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -90,6 +95,8 @@ describe("market list", () => {
     expect(marketName(it0, [it0])).toBe(`1MBONK (${mint.slice(0, 4)})-PERP`);
     expect(priceSourceLine(it0)).toMatch(/PushFeed/);
     expect(isMarketStale(it0)).toBe(false);
+    invalidateReads(); const all = await readMarketItems(ctx(), null);
+    expect([visibleItems(all, null), visibleItems(all, k())]).toEqual([[], []]); // not open yet: the creator's only
   });
   it("its price age comes from the market: older than maxStaleness is paused", async () => {
     world({ lastSlot: 3_000n });
@@ -138,7 +145,7 @@ describe("market list", () => {
     invalidateReads(); const all = await readMarketItems(ctx(), null);
     expect(all.map((x) => x.unlisted)).toEqual([true]);
     expect(visibleItems(all, k())).toEqual([]);
-    expect(visibleItems(all, P.creator)).toEqual(all);
+    expect(visibleItems(all, P.lpAuth)).toEqual(all);
     const held = [{ ...all[0], position: { side: "long" as const, notional: 1n } }];
     expect(visibleItems(held, null)).toEqual(held);
   });
@@ -155,6 +162,17 @@ describe("market list", () => {
 });
 
 describe("launcher list", () => {
+  it("costs the same few requests however many markets there are, each on a feed of its own", async () => {
+    const cost = async (n: number) => {
+      rows = []; for (let i = 0; i < n; i++) world({ feed: k() });
+      invalidateReads(); resetFeedCache();
+      const c = ctx(), conn = c.conn as unknown as Record<string, (...a: unknown[]) => unknown>; let calls = 0;
+      for (const m of ["getAccountInfo", "getMultipleAccountsInfo"]) { const real = conn[m]!; conn[m] = (...a) => { calls++; return real(...a); }; }
+      await listLauncherMarkets(c); return calls;
+    };
+    const few = await cost(2);
+    expect(await cost(12)).toBe(few); expect(few).toBeLessThanOrEqual(5);
+  });
   it("shows the user market as a user token, not as verified", async () => {
     const w = world();
     invalidateReads();

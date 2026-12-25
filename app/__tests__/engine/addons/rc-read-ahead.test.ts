@@ -6,48 +6,53 @@ import { join } from "node:path";
 import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
 import { companions, deploymentFromManifest } from "@percolator/lean";
 import { LeanAdapter } from "@/lib/engine/lean";
-import { readAhead, rcTradeFlow, closeRcPositionFlow, RC_CFG_SIZE, __clearCfgShapesForTest } from "@/lib/engine/addons/views/rc";
+import { readAhead, rcTradeFlow, __clearCfgShapesForTest } from "@/lib/engine/addons/views/rc";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
-import { EngineRefusal } from "@/lib/engine/send";
-import { FixtureConnection, loadFixture } from "../helpers/fixture-connection";
+import { rcCfgBytes, portfolioBytes, marketBytes } from "./rc-bytes";
+import { withClock } from "../helpers/clock";
 
 const RC = companions.riskController;
 const k = () => Keypair.generate().publicKey;
-const deployment = deploymentFromManifest(JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "manifest.public.json"), "utf8")));
-const fx = loadFixture("opened");
-const rcProg = k(), cfgAddr = k(), mkt = k(), lp = k(), rxL = k(), rxS = k();
+// the public manifest was written before the rewrite: this SDK only needs to be told the rule set
+const deployment = deploymentFromManifest({ ...JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "manifest.public.json"), "utf8")), coreRules: "rewrite-v1", propAmm: Keypair.generate().publicKey.toBase58() });
+const SLOT = 239;
+const rcProg = k(), cfgAddr = k(), mkt = k(), lp = k();
+const percolator = deployment.programs.percolator, dex = deployment.dex;
+const cfgBytes = () => rcCfgBytes({ percolator, dex, market: mkt, lpPortfolio: lp });
 
-const cfgBytes = (m = mkt) => {
-  const b = Buffer.alloc(RC_CFG_SIZE); b.writeUInt32LE(0x43524c50, 0); b[7] = 6;
-  deployment.programs.percolator.toBuffer().copy(b, 8); deployment.dex.toBuffer().copy(b, 40); m.toBuffer().copy(b, 72); lp.toBuffer().copy(b, 104);
-  rxL.toBuffer().copy(b, 464); rxS.toBuffer().copy(b, 504);
-  return b;
-};
+const holderOwner = k(), holderKey = k(), otherKey = k();
+const holderBytes = () => portfolioBytes({ dex, owner: holderOwner, capital: 5n, places: [{ market: mkt, marketId: 1n }] });
 
-/** the fixture chain plus the RC cfg; counts every read the app makes, by method */
+/** an in-memory chain (the holder's account, another wallet's, the market, the LP, the RC cfg); counts every read the app makes, by method */
 function world(opts: { gmaFails?: boolean } = {}) {
-  const fc = new FixtureConnection(fx), calls: { m: string; keys: string[] }[] = [];
-  const extra = new Map<string, Buffer>([[cfgAddr.toBase58(), cfgBytes()]]);
-  const info = (b: Buffer, owner: PublicKey) => ({ data: b, lamports: 1, owner, executable: false, rentEpoch: 0 });
+  const calls: { m: string; keys: string[] }[] = [];
+  const accts = new Map<string, { data: Buffer; owner: PublicKey }>([
+    [cfgAddr.toBase58(), { data: cfgBytes(), owner: rcProg }],
+    [holderKey.toBase58(), { data: holderBytes(), owner: percolator }],
+    [otherKey.toBase58(), { data: portfolioBytes({ dex, owner: k() }), owner: percolator }],
+    [mkt.toBase58(), { data: marketBytes({ marketId: 1n, dex }), owner: percolator }],
+    [lp.toBase58(), { data: portfolioBytes({ dex, owner: k() }), owner: percolator }],
+  ]);
+  const extra = { set: (key: string, data: Buffer) => accts.set(key, { data, owner: accts.get(key)?.owner ?? percolator }) };
   const nulls = new Set<string>();
-  const lookup = async (key: PublicKey) => { if (nulls.has(key.toBase58())) return null; const e = extra.get(key.toBase58()); return e ? info(e, rcProg) : fc.getAccountInfo(key); };
+  const lookup = async (key: PublicKey) => { if (nulls.has(key.toBase58())) return null; const e = accts.get(key.toBase58()); return e ? { ...e, lamports: 1, executable: false, rentEpoch: 0 } : null; };
   const conn = {
     getAccountInfo: async (key: PublicKey) => { calls.push({ m: "getAccountInfo", keys: [key.toBase58()] }); return lookup(key); },
-    getMultipleAccountsInfo: async (ks: PublicKey[]) => { calls.push({ m: "getMultipleAccountsInfo", keys: ks.map((x) => x.toBase58()) }); if (opts.gmaFails) throw new Error("429"); return Promise.all(ks.map(lookup)); },
-    getSlot: async () => { calls.push({ m: "getSlot", keys: [] }); return fx.slot; },
+    getMultipleAccountsInfo: async (ks: PublicKey[]) => { calls.push({ m: "getMultipleAccountsInfo", keys: ks.map((x) => x.toBase58()) }); if (opts.gmaFails) throw new Error("429"); return Promise.all(ks.map(withClock(lookup, SLOT))); },
+    getSlot: async () => { calls.push({ m: "getSlot", keys: [] }); return SLOT; },
   } as unknown as Connection;
   // (the inner getAccountInfo calls of the batch must not be counted as separate requests)
   const lean = new LeanAdapter(conn, deployment);
   const ctx = { conn, lean, dep: { risk: { program: rcProg } } } as unknown as AddonsContext;
   return { ctx, calls, extra, lean, nulls };
 }
-const holder = async () => { const rows = await new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment).client.findPortfolios(); return rows.find((r) => r.data.legs.length > 0) ?? rows[0]; };
+const holder = async () => ({ address: holderKey, data: { owner: holderOwner } });
 const reqs = (calls: { m: string }[]) => calls.map((c) => c.m);
 
 beforeEach(() => __clearCfgShapesForTest());
 
 describe("readAhead", () => {
-  it("first press of a market: two round trips (cfg + account + record + slot, then market + LP + receivers); the next press: one", async () => {
+  it("first press of a market: two round trips (cfg + account + record + slot, then market + LP); the next press: one", async () => {
     const h = await holder(), { ctx, calls, lean } = world();
     lean.rememberAccount(h.data.owner, h.address);
     const a1 = await readAhead(ctx, cfgAddr, h.data.owner);
@@ -57,26 +62,26 @@ describe("readAhead", () => {
     expect(first.keys).toContain(cfgAddr.toBase58()); expect(first.keys).toContain(h.address.toBase58());
     expect(first.keys).toContain(RC.deriveTakerRec(rcProg, cfgAddr, h.address)[0].toBase58()); // the wallet's coverage record rides along
     expect(calls.some((c) => c.m === "getSlot")).toBe(true);
-    expect(calls.filter((c) => c.m === "getMultipleAccountsInfo")[1].keys.sort()).toEqual([mkt, lp, rxL, rxS].map((x) => x.toBase58()).sort());
+    expect(calls.filter((c) => c.m === "getMultipleAccountsInfo")[1].keys.sort()).toEqual([mkt, lp].map((x) => x.toBase58()).sort());
     calls.length = 0;
     const a2 = await readAhead(ctx, cfgAddr, h.data.owner);
     expect(reqs(calls).filter((m) => m === "getMultipleAccountsInfo")).toHaveLength(1);
-    expect(calls.find((c) => c.m === "getMultipleAccountsInfo")!.keys).toEqual(expect.arrayContaining([cfgAddr, h.address, mkt, lp, rxL, rxS].map((x) => x.toBase58())));
+    expect(calls.find((c) => c.m === "getMultipleAccountsInfo")!.keys).toEqual(expect.arrayContaining([cfgAddr, h.address, mkt, lp].map((x) => x.toBase58())));
     expect(a2.account?.equals(h.address)).toBe(true);
   });
-  it("what the flow then reads is answered from the batch: no further requests for the cfg, market, LP, receivers, slot or the account", async () => {
+  it("what the flow then reads is answered from the batch: no further requests for the cfg, market, LP, slot or the account", async () => {
     const h = await holder(), { ctx, calls, lean } = world();
     lean.rememberAccount(h.data.owner, h.address);
     await readAhead(ctx, cfgAddr, h.data.owner); calls.length = 0;
     calls.length = 0;
     const b = await readAhead(ctx, cfgAddr, h.data.owner); const n0 = calls.length; // the batch itself
     const c = b.ctx.conn;
-    await c.getAccountInfo(cfgAddr); await c.getAccountInfo(mkt); await c.getAccountInfo(lp); await c.getMultipleAccountsInfo([rxL, rxS]); await c.getSlot();
+    await c.getAccountInfo(cfgAddr); await c.getAccountInfo(mkt); await c.getAccountInfo(lp); await c.getMultipleAccountsInfo([mkt, lp]); await c.getSlot();
     await b.ctx.lean.client.getPortfolio(h.address);
     expect(calls.length).toBe(n0);
   });
   it("a hint that is not this wallet's account is not used (the same check findAccount makes)", async () => {
-    const h = await holder(), other = (await new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment).client.findPortfolios()).find((r) => !r.data.owner.equals(h.data.owner))!;
+    const h = await holder(), other = { address: otherKey };
     const { ctx, lean } = world();
     lean.rememberAccount(h.data.owner, other.address);
     expect((await readAhead(ctx, cfgAddr, h.data.owner)).account).toBeNull();
@@ -87,7 +92,7 @@ describe("readAhead", () => {
   });
   it("a portfolio of this owner on ANOTHER dex is not used (the dex check)", async () => {
     const h = await holder(), { ctx, extra, lean } = world();
-    const raw = Buffer.from((await new FixtureConnection(fx).getAccountInfo(h.address))!.data);
+    const raw = holderBytes();
     const at = raw.indexOf(deployment.dex.toBuffer()); expect(at).toBeGreaterThanOrEqual(0);
     k().toBuffer().copy(raw, at); extra.set(h.address.toBase58(), raw);
     lean.rememberAccount(h.data.owner, h.address);
@@ -132,7 +137,7 @@ describe("the flows use it", () => {
     const h = await holder(), { ctx, calls, lean } = world();
     lean.rememberAccount(h.data.owner, h.address);
     const seen: AddonsContext[] = [];
-    const read = vi.fn(async (c: AddonsContext) => { seen.push(c); return { marketAddress: mkt, input: { cfg: { market: mkt }, taker: { signed: 5n, recSigned: 5n }, market: { markPrice: 1n }, nowSlot: 1n, lpEquity: 0n, lpSigned: 0n, lpLock: null, rxCapital: null } as never }; });
+    const read = vi.fn(async (c: AddonsContext) => { seen.push(c); return { marketAddress: mkt, input: { cfg: { market: mkt }, taker: { signed: 5n, recSigned: 5n }, market: { markPrice: 1n }, nowSlot: 1n, lpEquity: 0n, lpSigned: 0n, lpLock: null } as never }; });
     const plan = vi.fn(async (c: AddonsContext) => { seen.push(c); return { label: "t", signers: [], instructions: [] }; });
     let sends = 0;
     const sender = vi.fn(async () => { if (sends++ === 0) throw Object.assign(new Error("custom program error: 0x7e"), {}); return "sig"; }); // 126 oracleSameSlot: transient
@@ -148,7 +153,7 @@ describe("the flows use it", () => {
     const h = await holder(), { ctx, lean } = world();
     lean.rememberAccount(h.data.owner, h.address);
     const seen: AddonsContext[] = [];
-    const read = vi.fn(async (c: AddonsContext) => { seen.push(c); return { marketAddress: mkt, input: { cfg: { market: mkt }, taker: { signed: 0n, recSigned: 0n }, market: { markPrice: 1n }, nowSlot: 1n, lpEquity: 0n, lpSigned: 0n, lpLock: null, rxCap: 0n } as never }; });
+    const read = vi.fn(async (c: AddonsContext) => { seen.push(c); return { marketAddress: mkt, input: { cfg: { market: mkt }, taker: { signed: 0n, recSigned: 0n }, market: { markPrice: 1n }, nowSlot: 1n, lpEquity: 0n, lpSigned: 0n, lpLock: null } as never }; });
     const plan = vi.fn(async (c: AddonsContext) => { seen.push(c); return { label: "t", signers: [], instructions: [] }; });
     const sender = vi.fn(async () => "sig");
     // relayCfg omitted = scan; the limit price is given so the open is not refused for lack of a quote; the halt scan may throw (no relay in this fixture): then the open is refused, so stub it out

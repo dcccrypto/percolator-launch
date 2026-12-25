@@ -946,6 +946,8 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
           const volumeSeries = chart.addSeries(HistogramSeries, {
             priceFormat: { type: "volume" },
             priceScaleId: "volume",
+            lastValueVisible: false, // the last bar's volume is not a price: no label or line on the price axis
+            priceLineVisible: false,
           });
           chart.priceScale("volume").applyOptions({
             scaleMargins: { top: 0.90, bottom: 0 },
@@ -1302,8 +1304,9 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
       <div className="mb-3 flex shrink-0 flex-wrap items-start justify-between gap-y-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="text-xs" style={{ color: isUp ? "var(--long)" : "var(--short)" }}>
-              {isUp ? "+" : ""}{formatPriceChange(priceChange, currentPrice)} ({isUp ? "+" : ""}{priceChangePercent.toFixed(2)}%)
+            {/* no history loaded: a dash, not "+0.00%" */}
+            <span data-testid="chart-change" className="text-xs" style={{ color: activeData.length < 2 ? "var(--text-muted)" : isUp ? "var(--long)" : "var(--short)" }}>
+              {activeData.length < 2 ? "–" : <>{isUp ? "+" : ""}{formatPriceChange(priceChange, currentPrice)} ({isUp ? "+" : ""}{priceChangePercent.toFixed(2)}%)</>}
             </span>
             {hasPercolatorData ? (
               <span

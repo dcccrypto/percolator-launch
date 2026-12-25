@@ -12,6 +12,7 @@ import { useLeanAdapter, useLeanData, useLeanActions, type LeanData, type LeanAc
 import { useAddons } from "@/hooks/lean/addons/useAddons";
 import { useMarketLimits, type MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import { useLeanFaucet } from "@/hooks/lean/useLeanFaucet";
+import { useSlotSeconds } from "@/hooks/lean/useSlotSeconds";
 import type { EngineAdapter, EngineInfo } from "@/lib/engine/types";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { AddonCapabilities } from "@/lib/engine/addons/deployment";
@@ -63,13 +64,14 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const data = useLeanData(adapter, connection, wallet);
   const actions = useLeanActions(adapter, connection, data.refresh, data.seedAccount);
   const account: LeanAccount = { ...data, actions, wallet, quoteDecimals: info?.quoteDecimals ?? 6 };
-  const m = useMarketLimits(addons.ctx, wallet);
+  const m = useMarketLimits(addons.ctx, wallet, undefined, data.refresh);
   const mine = useSyncExternalStore(onLaunched, justLaunched, () => NONE);
   const items = useMemo(() => {
     const read = withStaleMarkets(m.items);
     const add = read ? missingLaunched(read, mine, wallet, closedMarketsOf(read).map((c) => c.market)) : [];
     return read && add.length ? sameRead(read, [...add, ...read]) : read;
   }, [m.items, mine, wallet]);
+  useSlotSeconds(addons.ctx?.conn);
   const markets: LeanMarkets = { ...m, items, loaded: addons.loaded, addonsError: addons.error };
   return (
     <Ctx.Provider value={value}>

@@ -10,4 +10,4 @@ export function isMarketPaused(m: Pick<EngineMarket, "status" | "oracleAgeSlots"
 }
 
 export const PAUSED_LABEL = "Paused: no live price";
-export const PAUSED_HINT = "This market's price feed is not running right now, so new positions are refused. You can still close an existing position.";
+export const PAUSED_HINT = "This market's price feed is not running right now, so new positions are refused. Closing usually still works.";
