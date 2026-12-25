@@ -81,7 +81,7 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
       // the servers are not asked for this one
       await sendIt("ask for a close", () => planAskClose(base)); expect((await view()).seat.asked).toBe(true);
       const v = await view(); await expect(seatOrder(td, { address: v.address, seat: v.seat }, closeAll(false, up))).resolves.toMatchObject({ kind: "refused", why: "asked" });
-      for (let i = 0; i < 8 && (await view()).seat.asked; i++) { await later(3_000); await runPlan(t.d, "finish the close", () => planSettleClose(base)).then((r) => cost("finish the close", r.signature)).catch((e) => say(`  not yet: ${(e as Error).message.slice(0, 120)}`)); }
+      for (let i = 0; i < 15 && (await view()).seat.asked; i++) { await later(3_000); await runPlan(t.d, "finish the close", () => planSettleClose(base)).then((r) => cost("finish the close", r.signature)).catch((e) => say(`  not yet: ${(e as Error).message.slice(0, 120)}`)); }
       const settled = !(await view()).seat.asked; // looked at last, so that a close that never fills still shows whether the rest works
       if (!settled) { await sendIt("cancel the close", () => planDropClose(base)); await trade(closeAll(false, up)); }
       expect(await held()).toBe(0n);
