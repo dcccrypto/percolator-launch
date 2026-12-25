@@ -106,7 +106,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, lp, setLp, buf,
               {[100, 150, 200, 250, 300].map((b) => <option key={b} value={b}>{(b / 100).toFixed(1)}%{b === suggested ? " (suggested for this token)" : ""}</option>)}
             </select>
           </label>
-          <p>What a trader pays on top of the price when they open, never when they close. It goes into your liquidity, and it is your protection against people who see the token&apos;s pools move first, which is why it cannot be under {Number(SPREAD.min) / 100}%. Wider earns more per trade and draws fewer traders. It cannot be changed later.</p>
+          <p>What a trader pays on top of the price when they open, never when they close. It goes into your liquidity. It only partly protects you against people who see the token&apos;s pools move first, and it does not make a loss from a price jump less likely. It cannot be under {Number(SPREAD.min) / 100}%. Wider earns more per trade and may draw fewer traders. It cannot be changed later.</p>
           <label className="block">Highest leverage
             <select data-testid="launch-maxlev" className={input} value={maxLevX100 === undefined ? "" : String(maxLevX100)} disabled={busy} onChange={(e) => setMaxLev(e.target.value ? BigInt(e.target.value) : undefined)}>
               <option value="">Automatic, up to {lev(LEVERAGE_CHOICES[LEVERAGE_CHOICES.length - 1]!)}</option>
