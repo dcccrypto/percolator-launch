@@ -72,11 +72,14 @@ const readAll = async (ctx: AddonsContext, owner: PublicKey | null): Promise<Mar
   return { items, incomplete: listIncomplete(items), unchecked: !!owner && feedUnchecked(items, owner.toBase58()), uncheckedKey: uncheckedKey(items), closedKey: closedMarketsOf(items).map((c) => `${c.market.toBase58()}:${c.holds ? 1 : 0}`).join(",") };
 };
 
+/** a part of the read failed and was swallowed (the page shows what could be read): such a list is read again at the old interval, never kept for the long one */
+const partialRead = (r: MarketRead): boolean => r.incomplete || r.unchecked || r.uncheckedKey !== "" || r.items.some((x) => !!x.walletUnknown || !!x.positionUnknown || (!!x.riskCfg && !x.limitsInput));
+
 export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS, poll: { ticket: boolean; maySlow: boolean } = { ticket: true, maySlow: false }): MarketLimitsData {
   const wallet = useWalletCompat();
   const me = owner?.toBase58() ?? null;
   // an order is sized and its limit is priced from this list: it keeps `refreshMs` unless the caller says that no order can be placed on this page and the wallet holds nothing (LeanAppProvider)
-  const swr = usePolled<MarketRead>(["market-limits", me], ctx ? `market-limits:${me}` : null, () => readAll(ctx!, owner), LEAN_POLL_OPTS, { oldMs: refreshMs, ticket: poll.ticket, maySlow: poll.maySlow });
+  const swr = usePolled<MarketRead>(["market-limits", me], ctx ? `market-limits:${me}` : null, () => readAll(ctx!, owner), LEAN_POLL_OPTS, { oldMs: refreshMs, ticket: poll.ticket, maySlow: poll.maySlow, partial: partialRead });
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -90,7 +93,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const seq = useRef(0);
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
   // the wallet's own fill, close or liquidation: the position and the Close button on the list are read from the chain again
-  useFeedOwnKick(me, () => { void refresh().catch(() => {}); });
+  useFeedOwnKick(me, () => { invalidateReads(); swr.kick(); });
   const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>): Promise<boolean> => {
     if (inflight.current) return false;
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); return false; }

@@ -36,6 +36,9 @@ describe("isDue", () => {
     expect([due(s({ failed: true }), FAILED_GAP_MS - 1), due(s({ failed: true }), FAILED_GAP_MS)]).toEqual([false, true]);
     expect(isDue(s({ startedAt: 0 }), 9e9, 10_000, SAFETY_READ_MS, none)).toBe(false); expect(due(s(), -5)).toBe(true);
   });
+  it("a finished read whose answer was thrown away is made again at once, whatever the feed covers", () => {
+    const f = { quietSince: 50_000, droppedAt: 0 }; expect([due(s({ okAt: null }), 1_000, f), due(s({ okAt: 90_000 }), 1_000, f), due(s(), 1_000, f), due(s({ okAt: null, failed: true }), 1_000, f)]).toEqual([true, true, false, false]);
+  });
   it("an older read that ends late does not end the newer one", async () => {
     const b = new ReadBook(); let a!: () => void, c!: () => void;
     const p = b.run("k", () => new Promise<void>((r) => { a = r; })), q = b.run("k", () => new Promise<void>((r) => { c = r; }));

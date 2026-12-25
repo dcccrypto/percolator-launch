@@ -6,11 +6,14 @@
 export interface Surface { /** an order can be sized or priced from the market list here */ list: boolean; /** an amount here is limited by the account or the wallet balance */ account: boolean }
 const TICKET: Surface = { list: true, account: true };
 const DISPLAY: Surface = { list: false, account: false };
-/** the market list is only looked at, but the account or wallet balance limits an amount (portfolio: deposit and withdraw) or must follow money that arrives by itself (faucet) */
+/**
+ * the market list is only looked at, but the account or wallet balance limits an amount (portfolio: deposit and withdraw), must follow money that arrives by itself (faucet: deposits and
+ * transfers are not in the feed), or stands next to a Close button (dashboard: its positions table)
+ */
 const LIST_DISPLAY: Surface = { list: false, account: true };
 const RULES: readonly [RegExp, Surface][] = [
-  [/^\/$/, DISPLAY], [/^\/(markets|dashboard|leaderboard|developers)$/, DISPLAY], [/^\/analytics(\/[^/]+)?$/, DISPLAY], [/^\/trader\/[^/]+$/, DISPLAY],
-  [/^\/(portfolio|wallet|faucet)$/, LIST_DISPLAY],
+  [/^\/$/, DISPLAY], [/^\/(markets|leaderboard|developers)$/, DISPLAY], [/^\/analytics(\/[^/]+)?$/, DISPLAY], [/^\/trader\/[^/]+$/, DISPLAY],
+  [/^\/(portfolio|wallet|faucet|dashboard)$/, LIST_DISPLAY],
 ];
 export function surfaceOf(path: string | null | undefined): Surface {
   if (!path) return TICKET;

@@ -15,6 +15,8 @@ export const SAFETY_READ_MS = 300_000;
 export const CHAIN_READ_LIMIT_MS = SAFETY_READ_MS + 60_000;
 /** the same for a read that keeps its own (short) interval: a few missed reads, not six minutes */
 export const FAST_READ_LIMIT_MS = 120_000;
+/** a number an order or withdrawal is sized from: this much over its own interval (a slow read and two retries), then the page says how old it is */
+export const TICKET_LATE_MS = 30_000;
 /** the limit of a read with this interval; `slowMs` = the stretched interval it may use now (0 = it may not) */
 export const readLimitMs = (oldMs: number, slowMs: number): number => (slowMs > oldMs ? slowMs + 60_000 : Math.max(FAST_READ_LIMIT_MS, oldMs + 60_000));
 /** the feed must have been live without a break for this long before any read is stretched, so a feed that goes up and down stretches nothing */
@@ -29,6 +31,14 @@ export const OWN_EVENT_AGAIN_MS = [2_000, 6_000] as const;
 export const HELD_MARK_GAP_MS = 5_000;
 /** after one of the user's own events arrives, the chain is read again at once, and no more often than this */
 export const OWN_EVENT_MIN_GAP_MS = 400;
+/** whatever the feed says and however often: at least this long between the end of one read it asked for and the start of the next (per read, lib/feed/reads.ts) */
+export const FEED_READ_GAP_MS = 2_000;
+/** the same after a read that failed: the read's own retries run anyway, and a busy RPC is not asked more often because the feed is busy too */
+export const FEED_FAILED_GAP_MS = 10_000;
+/** a list read slowly before a ticket opened is still used when it is at most this much over the old interval: the time a normal read takes, which the old interval had on top as well */
+export const HOLD_SLACK_MS = 5_000;
+/** a read that leaned on a live feed gets this long after the feed went away for the read that replaces it, before the page calls it old */
+export const DROP_GRACE_MS = 20_000;
 
 /** polling interval of a read that the feed also covers: the safety interval while the feed is live, the old interval otherwise */
 export const gatedMs = (oldMs: number, live: boolean, safetyMs = SAFETY_READ_MS): number => (live ? Math.max(oldMs, safetyMs) : oldMs);

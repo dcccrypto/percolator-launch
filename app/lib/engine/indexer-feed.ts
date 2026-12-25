@@ -27,6 +27,8 @@ const defaultOpen = open;
 let visible = () => typeof document === "undefined" || document.visibilityState !== "hidden";
 /** reconnect waits, doubling up to this */
 export const RETRY_MIN_MS = 1_000, RETRY_MAX_MS = 30_000;
+/** a stream that was open for less than this did not work: the wait keeps growing */
+export const FEED_STABLE_MS = 10_000;
 
 /** tests only */
 export function _setFeedEnv(o: { open?: Opener; visible?: () => boolean }): void { if (o.open) open = o.open; if (o.visible) visible = o.visible; }
@@ -42,9 +44,11 @@ function connect(f: Feed): void {
   const src = open(u);
   f.src = src;
   const emit = (e: IndexerFeedEvent) => { for (const l of f.listeners) { try { l(e); } catch { /* a listener's bug must not stop the stream */ } } };
-  src.onopen = () => { f.backoff = RETRY_MIN_MS; setConnected(f, true); };
+  let openedAt: number | null = null;
+  src.onopen = () => { openedAt = Date.now(); setConnected(f, true); };
   src.onerror = () => {
     // the browser retries by itself while the source is CONNECTING; after a hard failure (closed) we retry with a backoff and the last id
+    if (openedAt !== null && Date.now() - openedAt >= FEED_STABLE_MS) f.backoff = RETRY_MIN_MS;
     setConnected(f, false);
     src.close(); if (f.src === src) f.src = null;
     if (f.retry || f.listeners.size + f.status.size === 0) return;

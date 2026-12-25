@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LiveClient, OFF_STATE } from "@/lib/live/client";
+import { LiveClient, OFF_STATE, STABLE_MS } from "@/lib/live/client";
 import { STALE_MS } from "@/lib/live/protocol";
 
 class FakeWS {
@@ -82,6 +82,11 @@ describe("LiveClient", () => {
     const c = make(); c.subscribe("BTC", () => {});
     for (let i = 0; i < 4; i++) { last().drop(); vi.advanceTimersByTime(12_000); }
     expect(FakeWS.all.length).toBe(5); expect(FakeWS.all.filter((w) => w.readyState === 0).length).toBe(1);
+  });
+  it("the wait before a new try goes back to short only after a socket that stayed open for STABLE_MS; one that opens and drops keeps it growing", () => {
+    const c = make(); c.subscribe("BTC", () => {}); const waited = (openFor: number) => { const n = FakeWS.all.length; last().open(); vi.advanceTimersByTime(openFor); last().drop(); let ms = 0; while (FakeWS.all.length === n) { vi.advanceTimersByTime(100); ms += 100; } return ms; };
+    expect([300, 300, 300, STABLE_MS - 1, 300].map(waited)).toEqual([500, 1_000, 2_000, 4_000, 8_000]);
+    expect([STABLE_MS, 300].map(waited)).toEqual([500, 1_000]);
   });
   it("a hidden tab asks for nothing at once and closes after a minute; showing it resumes with a fresh price needed", () => {
     const c = make(); c.subscribe("BTC", () => {}); const ws = last(); ws.open();

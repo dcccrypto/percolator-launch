@@ -60,9 +60,9 @@ export function useIndexerTrades(f: { trader?: string | null; market?: string | 
   useFeedWants({ trader: f.trader, market: f.market });
   const url = skip ? null : `${base}/lean/trades?${q}`;
   const swr = usePolled<IndexerTrade[]>(url, url, async () => tradeRowsOf((await fetchJson(url!)) as { trades?: unknown }),
-    { revalidateOnFocus: true, dedupingInterval: 5_000, keepPreviousData: true, shouldRetryOnError: true, errorRetryInterval: 10_000 },
+    { revalidateOnFocus: true, dedupingInterval: 5_000, keepPreviousData: true },
     { oldMs: refreshMs, slowMs: LIST_SAFETY_MS, maySlow: true, ticket: false, quietSince: () => rowsQuietSince({ trader: f.trader, market: f.market }) });
-  const { mutate, settled, reread } = swr, { cache } = useSWRConfig();
+  const { amend, settled, kick } = swr, { cache } = useSWRConfig();
   const pushed = useRef<{ url: string | null; rows: IndexerTrade[] }>({ url: null, rows: [] });
   useFeedRows((row: TradeRow, kind) => {
     if (skip || kind !== "trade") return;
@@ -77,10 +77,10 @@ export function useIndexerTrades(f: { trader?: string | null; market?: string | 
     settled(() => {
       const rows = box.rows.splice(0);
       if (pushed.current !== box) return;
-      if (cache.get(url)?.data === undefined) return reread();
-      void mutate((cur) => rows.reduce<IndexerTrade[] | undefined>((l, x) => withPushedRow(l, x, limit), cur), { revalidate: false });
+      if (cache.get(url)?.data === undefined) return kick();
+      amend((cur) => rows.reduce<IndexerTrade[] | undefined>((l, x) => withPushedRow(l, x, limit), cur));
     });
-  }, reread);
+  }, kick);
   return { rows: swr.data, error: swr.error && String(swr.error) !== "Error: hidden" ? "Trade history is not reachable right now. It refreshes on its own." : null, enabled: !!base };
 }
 
@@ -101,7 +101,7 @@ export function useIndexerEvents(f: { actor?: string | null; market?: string | n
     return (Array.isArray(j.events) ? j.events : []).filter((e): e is IndexerEvent => !!e && typeof (e as IndexerEvent).signature === "string" && typeof (e as IndexerEvent).kind === "string");
   }, { dedupingInterval: 5_000, keepPreviousData: true }, { oldMs: refreshMs, slowMs: LIST_SAFETY_MS, maySlow: true, ticket: false, quietSince: () => rowsQuietSince({ trader: f.actor, market: f.market }) });
   // events are not in the stream; a pushed trade row of this list's market (or actor) is the sign that the list changed: read it again, at most once per EVENTS_KICK_MS (the last row of a burst always gets its read)
-  const { reread } = swr, again = useRef(reread); again.current = reread;
+  const { kick: reread } = swr, again = useRef(reread); again.current = reread;
   const kick = useRef<ReturnType<typeof throttled> | null>(null);
   useEffect(() => { const k = throttled(EVENTS_KICK_MS, () => again.current()); kick.current = k; return () => { k.stop(); kick.current = null; }; }, []);
   useFeedRows((row: TradeRow, kind) => {

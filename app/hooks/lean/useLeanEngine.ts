@@ -4,7 +4,7 @@
  * React bindings for the Lean engine adapter. Only used when `getEngineKind() === "lean"` (app/lean page): the rust
  * path never mounts these, and `lib/engine/loader` is the only module that pulls @percolator/lean in.
  */
-import { LEAN_MARK_POLL_MS, LEAN_POLL_OPTS, LEAN_SLOW_POLL_OPTS, dedupeConnection, invalidateReads } from "@/lib/engine/poll";
+import { LEAN_MARK_POLL_MS, LEAN_POLL_OPTS, LEAN_SLOW_POLL_OPTS, dedupeConnection, invalidateDeduped, invalidateReads } from "@/lib/engine/poll";
 import { useFeedMarkKick, useFeedOwnKick } from "@/hooks/lean/useFeed";
 import { usePolled } from "@/hooks/lean/usePolled";
 import { oldest } from "@/lib/feed/limits";
@@ -104,14 +104,15 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
   }, LEAN_POLL_OPTS, { oldMs: refreshMs === LEAN_MARK_POLL_MS ? 30_000 : refreshMs, maySlow: idle, ticket: surface.account });
   const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), account.mutate(), bal.mutate()]); }, [markets, account, bal]);
   // the wallet's own fill, liquidation or close seen by the indexer (or a feed reset): read the chain for it now. This is a chain read, never the pushed row itself.
-  useFeedOwnKick(me, () => { void refresh().catch(() => {}); });
+  // kick() waits for a read in flight, so events that come faster than a read takes cannot keep the old numbers on screen
+  useFeedOwnKick(me, () => { invalidateReads(); markets.kick(); account.kick(); bal.kick(); });
   // equity, PnL, health and the liquidation price move with the mark of a market the wallet holds
-  useFeedMarkKick(account.data?.positions.flatMap((p) => (p.marketAddress ? [p.marketAddress] : [])) ?? [], () => account.settled(() => { invalidateReads(); void account.mutate(); }));
+  useFeedMarkKick(account.data?.positions.flatMap((p) => (p.marketAddress ? [p.marketAddress] : [])) ?? [], () => { invalidateDeduped(); account.kick(); });
   // the account a confirmed open/close/withdraw read back from the chain is shown at once; the refresh that follows revalidates everything, as before
-  const accountMutate = account.mutate;
+  const accountPut = account.put;
   // shown only under its own owner, judged by the wallet connected NOW (a wallet switched while the send confirmed must not be shown the old wallet's account; council r2 F1)
   const ownerRef = useRef(owner); ownerRef.current = owner;
-  const seedAccount = useCallback((a: EngineAccount) => { if (ownerRef.current && a.owner.equals(ownerRef.current)) void accountMutate(a, { revalidate: false }); }, [accountMutate]);
+  const seedAccount = useCallback((a: EngineAccount) => { if (ownerRef.current && a.owner.equals(ownerRef.current)) accountPut(a); }, [accountPut]);
   const err = markets.error ?? account.error;
   return { markets: markets.data, account: account.data, tokenBalance: bal.data, refresh, seedAccount, error: err ? friendlyRpcError(err) : null, idle, overdue: (t) => oldest(markets.overdue(t), account.overdue(t), bal.overdue(t)) };
 }

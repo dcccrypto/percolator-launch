@@ -31,13 +31,16 @@ export interface ClientDeps {
 /** a reader of the indexer feed relayed over this socket (protocol.ts "feed" frames): `ev` gets rows, marks, beats, resets; `st` whether the feed runs on an open socket; after every new start but the first a reset comes first: rows sent meanwhile are not repeated here */
 export interface FeedReader { ev: (e: IndexerFeedEvent) => void; st?: (open: boolean) => void }
 
+/** a socket that was open for less than this did not work: the wait before the next try keeps growing (every new start of the feed makes the page read its lists again) */
+export const STABLE_MS = 10_000;
+
 export class LiveClient {
   private feedReaders = new Set<FeedReader>();
   private feedFilter: { tr: string[]; mk: string[] } = { tr: [], mk: [] };
   private keys = new Map<string, Key>();
   private ws: WebSocket | null = null;
   private open = false;
-  private backoff = 500;
+  private backoff = 500; private openedAt = 0;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private tick: ReturnType<typeof setInterval> | null = null;
   private idleClose: ReturnType<typeof setTimeout> | null = null;
@@ -134,10 +137,11 @@ export class LiveClient {
     let w: WebSocket;
     try { w = new this.d.WS(url); } catch { this.scheduleRetry(); return; }
     this.ws = w; this.ensureTick(); // close() stops the tick: it must run again whenever a socket is in use, or a silent drop after a long hide would never turn grey
-    w.onopen = () => { if (this.ws !== w) return; this.open = true; this.backoff = 500; this.refreshWanted(); this.sendFeed(); };
+    w.onopen = () => { if (this.ws !== w) return; this.open = true; this.openedAt = this.d.now(); this.refreshWanted(); this.sendFeed(); };
     w.onmessage = (e) => { if (this.ws === w) this.onFrame(String(e.data)); };
     const down = () => {
       if (this.ws !== w) return;
+      if (this.open && this.d.now() - this.openedAt >= STABLE_MS) this.backoff = 500;
       this.ws = null; this.open = false; this.stats.reconnects++; this.setFeedOn(false);
       for (const k of this.keys.values()) k.needPx = true; // whatever comes after a drop must be a price received after it
       this.recompute(); this.scheduleRetry();

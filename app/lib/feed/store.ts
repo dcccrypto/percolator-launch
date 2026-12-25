@@ -45,8 +45,10 @@ let pageDex: string | null = null;
 export function isLive(s: FeedSnapshot = state, at: number = now()): boolean {
   if (!s.connected || s.heardAt === 0 || at - s.heardAt > FEED_HEARD_MS) return false;
   if (s.ws !== "up" || s.passAgeMs === null || s.passAgeMs + (at - s.heardAt) > FEED_PASS_MS) return false;
-  return pageDex === null || (s.dex === null ? s.transport !== "hub" : s.dex === pageDex); // the page's own stream is its own indexer by its url
+  return ownDex(s);
 }
+/** the feed speaks for this page's deployment (or the page does not know its own yet). The page's own stream is its own indexer by its url; a live server has to say so, in a beat */
+const ownDex = (s: FeedSnapshot): boolean => pageDex === null || (s.dex === null ? s.transport !== "hub" : s.dex === pageDex);
 let live = false, liveSince = 0, droppedAt = 0;
 const put = (patch: Partial<FeedSnapshot>): void => {
   const t = now(), before = live && isLive(state, t);
@@ -61,7 +63,12 @@ const put = (patch: Partial<FeedSnapshot>): void => {
 export const feedQuietSince = (at: number = now()): number | null => (isLive(state, at) && liveSince > 0 && at - liveSince >= SLOW_AFTER_MS ? liveSince : null);
 /** when a live period that let reads be stretched ended (0 = never) */
 export const feedDroppedAt = (): number => droppedAt;
-export function setPageDex(dex: string | null): void { if (pageDex !== dex) { const l = live; pageDex = dex; if (l !== isLive()) put({}); } }
+export function setPageDex(dex: string | null): void {
+  if (pageDex === dex) return;
+  const l = live; pageDex = dex;
+  if (state.heardAt > 0 && !ownDex(state)) { put({ marks: new Map() }); applyFeedEvent({ kind: "reset" }); return; } // what came so far was another deployment's: the lists are read again
+  if (l !== isLive()) put({});
+}
 
 export const getFeed = (): FeedSnapshot => state;
 export const subscribeFeed = (l: Listener): (() => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
@@ -91,13 +98,14 @@ export function applyFeedEvent(e: IndexerFeedEvent): void {
   const t = now();
   switch (e.kind) {
     case "hello": return;
-    case "beat": put({ heardAt: t, ws: e.ws, slot: e.slot, passAgeMs: e.passAgeMs, dex: e.dex ?? null }); return;
+    case "beat": { const dex = e.dex ?? null; put({ heardAt: t, ws: e.ws, slot: e.slot, passAgeMs: e.passAgeMs, dex, ...(ownDex({ ...state, dex }) ? {} : { marks: new Map() }) }); return; }
     case "marks": {
+      if (state.heardAt > 0 && !ownDex(state)) return; // another deployment's (marks that come before the first beat are not shown until one: overlay.ts needs a live feed)
       const marks = new Map(state.marks);
       for (const m of e.marks) { if (m.markE6 === null) { marks.delete(m.market); continue; } /* the indexer has no mark for it now */ try { marks.set(m.market, { markE6: BigInt(m.markE6), ageAtPushMs: m.ageMs, at: t }); } catch { /* a mark that is not an integer is dropped */ } }
       put({ marks }); return;
     }
-    case "trade": case "market": for (const l of [...tradeListeners]) { try { l(e.row, e.kind); } catch { /* a listener's bug must not stop the feed */ } } return;
+    case "trade": case "market": if (!ownDex(state)) return; /* another deployment's, or not known to be ours: the lists poll while the feed is not live */ for (const l of [...tradeListeners]) { try { l(e.row, e.kind); } catch { /* a listener's bug must not stop the feed */ } } return;
     case "reset": for (const l of [...resetListeners]) { try { l(); } catch { /* same */ } } return;
   }
 }
