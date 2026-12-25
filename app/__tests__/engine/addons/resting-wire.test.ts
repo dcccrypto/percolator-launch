@@ -29,10 +29,24 @@ const POOL = Keypair.generate().publicKey, SEAT = Keypair.generate().publicKey, 
 
 describe("resting wire (golden messages of the servers)", () => {
   it("an order: held by three", async () => {
-    const g = first("order", "held"), { lane } = servers((req, i) => (req.t === "order" ? [{ ...g, id: `${SEAT.toBase58()}/${9223372036854775808n}`, by: i }] : null)); await wait();
+    const g = first("order", "held"), { lane } = servers((req, i) => (req.t === "order" ? [{ ...g, job: undefined, id: `${SEAT.toBase58()}/${9223372036854775808n}`, by: i }] : null)); await wait();
     const r = await lane.place(POOL, { seat: SEAT, seq: 9223372036854775808n, qty: 1n, worst: 1n, buys: false, madeSlot: 1n, lastSlot: 100n, resting: true } as any, new Uint8Array(64), KEY, PFL);
     expect(r.held.sort()).toEqual([0, 1, 2]); expect(r.refused).toEqual([]);
   });
+  it("an order: an answer for the same number but another order does not count; the right job does", async () => {
+    const g = first("order", "held"), o = { seat: SEAT, seq: 9223372036854775808n, qty: 1n, worst: 1n, buys: false, madeSlot: 1n, lastSlot: 100n, resting: true } as any, id = `${SEAT.toBase58()}/${9223372036854775808n}`;
+    const stale = servers((req, i) => (req.t === "order" ? [{ ...g, id, job: `${id}/0000000000000000`, by: i }] : null)); await wait();
+    expect((await stale.lane.place(POOL, o, new Uint8Array(64), KEY, PFL)).held).toEqual([]);
+    const { orderHash } = await import("@/lib/engine/addons/seat/resting"); const job = `${id}/${Array.from(await orderHash(o), (v) => v.toString(16).padStart(2, "0")).join("")}`;
+    const right = servers((req, i) => (req.t === "order" ? [{ ...g, id, job, by: i }] : null)); await wait();
+    expect((await right.lane.place(POOL, o, new Uint8Array(64), KEY, PFL)).held.sort()).toEqual([0, 1, 2]);
+  });
+  it("an order: servers that say ready without rest: 1 are not asked and are told so", async () => {
+    const sent: number[] = [], { lane } = servers((req, i) => { if (req.t === "order") sent.push(i); return null; });
+    await wait(); const made = (lane as any).socks as Socket[]; made.forEach((s, i) => s.onmessage?.({ data: JSON.stringify({ t: "ready", ...(i === 0 ? {} : { rest: 1 }) }) }));
+    const r = await lane.place(POOL, { seat: SEAT, seq: 9223372036854775808n, qty: 1n, worst: 1n, buys: false, madeSlot: 1n, lastSlot: 100n, resting: true } as any, new Uint8Array(64), KEY, PFL);
+    expect(sent.sort()).toEqual([1, 2]); expect(r.refused.map((x) => x.code)).toContain("old"); expect(lane.old()).toEqual([0]);
+  }, 10_000);
   it("an order: refused with the servers' word", async () => {
     const g = first("order", "no", "form"), { lane } = servers((req) => (req.t === "order" ? [{ ...g, id: `${SEAT.toBase58()}/${9223372036854775808n}` }] : null)); await wait();
     const r = await lane.place(POOL, { seat: SEAT, seq: 9223372036854775808n, qty: 1n, worst: 1n, buys: false, madeSlot: 1n, lastSlot: 100n, resting: true } as any, new Uint8Array(64), KEY, PFL);

@@ -18,6 +18,8 @@ const REST_NO: Record<string, string> = {
   side: "Your position is on the other side now. A stop or take profit only closes what you hold. Nothing was set.",
   position: "You have no position to close. Nothing was set.",
   cancelled: "This order was cancelled already. Nothing was set.",
+  old: "These price servers cannot hold stops and limits yet. Nothing was set.",
+  limit: "You have 10 orders waiting here already. Cancel one first.",
   many: "You have 10 orders waiting here already. Cancel one first.",
   full: "You have 10 orders waiting here already. Cancel one first.",
 };
