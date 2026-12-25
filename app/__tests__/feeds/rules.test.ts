@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { judge, RULES, type PoolFact, type TokenFacts } from "@/lib/feeds/rules";
+import { followsOf } from "@/lib/feeds/collect";
 import { SOL_MINT } from "@/lib/feeds/user-policy";
 import { HOUR, NOW, key } from "./world";
 
@@ -151,5 +152,26 @@ describe("two pools must agree with each other, not only with Jupiter", () => {
     const v = run({ pools: [at(0.015, { liquidityUsd: 200_000, quoteSideUsd: 100_000 }), at(-0.015, { dex: "m2", pool: "far" }), at(0.01, { dex: "rl", pool: "near" })] });
     expect(v.pools.map((p) => p.pool)).toContain("near");
     expect(v.pools.map((p) => p.pool)).not.toContain("far");
+  });
+});
+
+/** markets are for tokens without a big-exchange feed (LONGTAIL-LAUNCH.md). Tags, tickers and prices as Jupiter gave them on 25 Dec 2026 */
+describe("wrapped and staked big coins, and dollars", () => {
+  const of = (symbol: string, priceUsd: number | null, tags: string[], verified = true) => followsOf({ symbol, priceUsd, tags, verified });
+  it("are known by Jupiter's tags, or by ticker and price together on a verified token", () => {
+    expect(of("cbBTC", 49_713, ["moonshot-verified", "verified", "community"])).toBe("Bitcoin");
+    expect(of("WBTC", 49_759, ["major", "strict", "verified"])).toBe("Bitcoin"); expect(of("TBTC", 49_548, ["verified", "community", "strict"])).toBe("Bitcoin");
+    expect(of("ETH", 1_578, ["strict", "verified", "major"])).toBe("Ether"); expect(of("JitoSOL", 81, ["lst", "verified"])).toBe("SOL"); expect(of("PYUSD", 1, ["stable", "verified"])).toBe("a dollar");
+    expect(of("BNB", 600, ["major", "verified"])).toBe("a big coin");
+  });
+  it("a joke token with such a name, an unverified one, and a normal token are not", () => {
+    expect(of("DOGEBTC", 0.004, ["verified", "meme"])).toBeNull(); expect(of("cbBTC", 49_713, [], false)).toBeNull(); expect(of("ETH", null, ["verified"])).toBeNull();
+    expect(of("Fartcoin", 0.0677, ["launchpad", "moonshot-verified", "verified", "meme", "community"])).toBeNull();
+  });
+  it("get one friendly sentence, however deep their pools are", () => {
+    const v = run({ symbol: "cbBTC", follows: "Bitcoin", pools: [pool({ liquidityUsd: 90_000_000 })] });
+    expect(v).toMatchObject({ status: "refused", tier: null, reasons: ["cbBTC follows the price of Bitcoin, which big exchanges already trade. Markets here are for tokens that no big exchange prices yet: pick another one."] });
+    expect(run({ symbol: "PYUSD", follows: "a dollar" }).reasons).toEqual(["PYUSD is made to stay at a dollar, so there is nothing to trade. Pick a token with a price of its own."]);
+    expect(run({ follows: null }).status).toBe("ok");
   });
 });

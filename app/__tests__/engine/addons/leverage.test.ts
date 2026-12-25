@@ -1,7 +1,7 @@
 /** Leverage on a seat: the largest order and the order for a chosen leverage, checked against a hand calculation of the program's margin test (money left after fee and spread >= margin at the mark). */
 import { describe, it, expect } from "vitest";
 import { maxOrderQty, type LimitsInput } from "@/lib/engine/addons/views/limits";
-import { HEADROOM_BPS, largestOpen, leverRange, opening, qtyForLever, tenths, whyNoMore, type Lever } from "@/lib/engine/addons/seat/leverage";
+import { HEADROOM_BPS, largestOpen, leverRange, opening, qtyForLever, roomLeft, tenths, whyNoMore, type Lever } from "@/lib/engine/addons/seat/leverage";
 import { fixtureLimits } from "./limits-fixture";
 
 const U = 1_000_000n, P = 100n * U, F = fixtureLimits;
@@ -67,5 +67,15 @@ describe("why there is no more", () => {
     const oi = 60n * U, crowded = { ...five, lpSigned: -oi, market: { ...five.market, oiLong: oi, oiShort: oi }, cfg: { ...five.cfg, rcLong: oi } };
     expect(why(crowded, { money: 500n * U })).toMatch(/crowded/);
     expect(why(five, { money: U / 100n })).toBe("This is too little money for any position here. Add more.");
+  });
+});
+
+describe("little room is not a leverage limit", () => {
+  it("the pool's room or Core's own holds the order back: how much is left, in dollars; else null", () => {
+    expect(roomLeft(lever(), largestOpen(lever()))).toBeNull(); // the money
+    const tight = lever({ room: 800_000n }), most = largestOpen(tight); // Core lets this side grow by 0.8 units at $100
+    expect(most).toBeLessThanOrEqual(800_000n); expect(roomLeft(tight, most)).toBe(80n * U); expect(whyNoMore(tight, most)).toBe("This market can only take about $80 more on this side right now. It takes more as liquidity grows.");
+    const rich = lever({ money: 1_000_000n * U }), top = largestOpen(rich), left = roomLeft(rich, top)!; // more money than the pool can take
+    expect(left).toBeGreaterThan(0n); expect((top * P) / U).toBeLessThanOrEqual(left); expect(whyNoMore(rich, top)).toContain(`$${(left / U).toLocaleString("en-US")} more on this side`);
   });
 });

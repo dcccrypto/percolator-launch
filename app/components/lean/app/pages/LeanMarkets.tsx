@@ -7,6 +7,7 @@ import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-
 import { justLaunched, onLaunched, withOwnNew } from "@/lib/engine/addons/launcher/just-launched";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { listPartial } from "@/lib/engine/addons/views/read";
+import { foldSameToken } from "@/lib/engine/addons/views/same-token";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { MarketRow, isCreator, useOrderedMarkets } from "../shared";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
@@ -43,6 +44,8 @@ export default function LeanMarkets() {
   const [sort, setSort] = useState<Sort | null>(null);
   const { forMarket, volumeOf } = useIndexStats();
   const rows = useMemo(() => sortMarkets(shown, sort, { change: (it) => forMarket(it)?.change24h ?? null, volume: volumeOf }), [shown, sort, forMarket, volumeOf]);
+  const tokens = useMemo(() => foldSameToken(rows, (it) => !!it.position || isCreator(it, wallet), pageGroup), [rows, wallet]);
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const loading = !m.items && !m.error && !m.addonsError;
 
   return (
@@ -70,12 +73,15 @@ export default function LeanMarkets() {
         ) : m.items ? (
           <div data-testid="lean-markets-table" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]">
             <SortHeader sort={sort} onSort={setSort} />
-            {rows.map((it, i) => (
+            {tokens.map(({ it, more }, i) => { const open = unfolded.has(it.address.toBase58()); return (
               <Fragment key={it.address.toBase58()}>
-                {!sort && !it.official && rows[i - 1]?.official && <div data-testid="lean-markets-users" className="border-t border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">Launched by users</div>}
+                {!sort && !it.official && tokens[i - 1]?.it.official && <div data-testid="lean-markets-users" className="border-t border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">Launched by users</div>}
                 <MarketRow it={it} name={m.nameOf(it)} />
+                {more.length > 0 && <button type="button" data-testid="lean-markets-more" aria-expanded={open} onClick={() => setUnfolded((s) => { const n = new Set(s), k = it.address.toBase58(); if (!n.delete(k)) n.add(k); return n; })}
+                  className="block w-full border-t border-[var(--border)]/40 px-4 py-2 text-left text-[11px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text)] pointer-coarse:min-h-11">{open ? "Hide" : "Show"} {more.length} more {more.length === 1 ? "market" : "markets"} on this token, with less liquidity</button>}
+                {open && more.map((x) => <MarketRow key={x.address.toBase58()} it={x} name={m.nameOf(x)} />)}
               </Fragment>
-            ))}
+            ); })}
           </div>
         ) : null}
         {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These have no live price right now. Trading resumes when a price lands.</p> : null}

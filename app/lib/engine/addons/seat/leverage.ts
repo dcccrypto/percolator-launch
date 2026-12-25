@@ -76,6 +76,16 @@ export function qtyForLever(l: Lever, lever: number, most: bigint): bigint {
 
 const dollars = (atoms: bigint) => `$${(atoms / U).toLocaleString("en-US")}`;
 
+/** what this side can still take, USDC atoms, when that is what holds the largest order back (`most`); null when it is the money or the leverage limit */
+export function roomLeft(l: Lever, most: bigint): bigint | null {
+  const next = most + max(most / 100n, 1n), turns = l.turns ?? 0n, core = l.room !== undefined && next > l.room;
+  if (!core && previewOrder(priced(l), { buys: l.buys, qty: turns + next, equity: HUGE }).ok) return null;
+  const v = limitsView(priced(l));
+  if (v.ageGateSlotsLeft > 0n) return null;
+  const pool = l.buys ? v.roomBuy : v.roomSell, qty = l.room !== undefined && l.room < pool ? l.room : pool;
+  return (qty * l.mark) / U;
+}
+
 /**
  * Why the slider stops where it does, in one or two plain sentences. `most` = the largest order for this money. Says what would have to change for more.
  */
@@ -83,9 +93,9 @@ export function whyNoMore(l: Lever, most: bigint): string {
   const input = priced(l), v = limitsView(input), c = input.cfg, m = input.market;
   // what refuses a step beyond what is held back (HEADROOM_BPS), money aside
   const turns = l.turns ?? 0n, next = most + max(most / 100n, 1n), side = previewOrder(input, { buys: l.buys, qty: turns + next, equity: HUGE });
-  if (!side.ok) {
-    if (v.ageGateSlotsLeft > 0n) return `New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`;
-    const room = ((l.buys ? v.roomBuy : v.roomSell) * l.mark) / U;
+  const room = roomLeft(l, most);
+  if (!side.ok && v.ageGateSlotsLeft > 0n) return `New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`;
+  if (room !== null) {
     return room < U ? "This side of the market is full right now. More room opens as others close or as liquidity grows." : `This market can only take about ${dollars(room)} more on this side right now. It takes more as liquidity grows.`;
   }
   if (most === 0n) return l.held > 0n ? "Your position already uses all the leverage your money allows. Add money to make it larger." : turns > 0n ? "After closing, there is too little money to open the other side. Add more." : "This is too little money for any position here. Add more.";

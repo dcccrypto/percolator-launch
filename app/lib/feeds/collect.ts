@@ -113,7 +113,19 @@ async function getJson(url: string, f: Fetch, init?: RequestInit, maxBytes = MAX
   }
 }
 
-export interface JupToken { id: string; symbol: string; name: string; icon: string | null; decimals: number; holderCount: number | null; isVerified: boolean; firstPoolMs: number | null; usdPrice: number | null; topHoldersPct: number | null; /** percent */ change24h?: number | null }
+export interface JupToken { id: string; symbol: string; name: string; icon: string | null; decimals: number; holderCount: number | null; isVerified: boolean; firstPoolMs: number | null; usdPrice: number | null; topHoldersPct: number | null; /** percent */ change24h?: number | null; /** the big coin (or the dollar) that this token follows, as far as Jupiter's tags and its ticker tell */ follows?: Follows | null }
+/**
+ * Wrapped and staked big coins, and dollars. Jupiter tags staked SOL, dollars and some of the majors; the rest (cbBTC, tBTC) is known by its ticker, on a verified token that costs what
+ * such a coin costs: a joke token with BTC in its name costs cents.
+ */
+export type Follows = "SOL" | "Bitcoin" | "Ether" | "a dollar" | "a big coin";
+export function followsOf(t: { symbol: string; tags: readonly string[]; verified: boolean; priceUsd: number | null }): Follows | null {
+  const has = (x: string) => t.tags.includes(x), dear = (t.priceUsd ?? 0) >= 100;
+  if (has("lst")) return "SOL";
+  if (has("stable")) return "a dollar";
+  if (dear && (has("major") || t.verified)) { if (/BTC$/i.test(t.symbol)) return "Bitcoin"; if (/ETH$/i.test(t.symbol)) return "Ether"; }
+  return has("major") ? "a big coin" : null;
+}
 const isKey = (s: unknown): s is string => { try { return typeof s === "string" && new PublicKey(s).toBase58() === s; } catch { return false; } };
 export const isMint = isKey;
 const finite = (v: unknown): number | null => { const n = typeof v === "string" ? Number(v) : v; return typeof n === "number" && Number.isFinite(n) ? n : null; };
@@ -130,6 +142,7 @@ async function jupAsk(query: string, f: Fetch): Promise<JupToken[]> {
     return {
       id: t.id as string, symbol: String(t.symbol ?? "").slice(0, 32), name: String(t.name ?? "").slice(0, 80), icon,
       decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null, topHoldersPct: finite(obj(t.audit).topHoldersPercentage), change24h: finite(obj(t.stats24h).priceChange),
+      follows: followsOf({ symbol: String(t.symbol ?? ""), tags: Array.isArray(t.tags) ? t.tags.map(String) : [], verified: t.isVerified === true, priceUsd: price }),
     };
   });
 }
@@ -302,7 +315,7 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
     return {
       mint, symbol: jup?.symbol ?? "", name: jup?.name ?? "", icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
       spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: jup?.usdPrice ?? null, firstPoolMs: jup?.firstPoolMs ?? null,
-      verified: jup?.isVerified ?? false, topHoldersPct: jup?.topHoldersPct ?? null, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
+      verified: jup?.isVerified ?? false, topHoldersPct: jup?.topHoldersPct ?? null, follows: jup?.follows ?? null, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
       unchecked: unchecked.has(mint), // after the lookups above: properties are evaluated in order
     };
   }));

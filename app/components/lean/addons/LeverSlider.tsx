@@ -8,7 +8,7 @@ import { useState, type FC } from "react";
 import { tenths } from "@/lib/engine/addons/seat/leverage";
 import { mono } from "@/components/lean/app/ui";
 
-export const LeverSlider: FC<{ min: number; max: number; /** leverage of the size in the box, x100; null = the box is empty */ now: bigint | null; /** the box holds more than the largest order */ over: boolean; disabled: boolean; why: () => string; onPick: (x: number) => void }> = ({ min, max, now, over, disabled, why, onPick }) => {
+export const LeverSlider: FC<{ min: number; max: number; /** leverage of the size in the box, x100; null = the box is empty */ now: bigint | null; /** the box holds more than the largest order */ over: boolean; disabled: boolean; /** what this side of the market can still take, as text, when that is what stops the slider: not a leverage limit, so it is not called a maximum */ room?: string | null; /** the market's own limit, x: another end of the slider is only what goes now */ market?: number; why: () => string; onPick: (x: number) => void }> = ({ min, max, room, market, now, over, disabled, why, onPick }) => {
   const [asked, setAsked] = useState(false);
   const none = max < min, x = now === null ? null : tenths(now);
   const at = over ? max : x === null ? min : Math.min(max, Math.max(min, x)), end = !none && (over || (x !== null && x >= max));
@@ -27,7 +27,7 @@ export const LeverSlider: FC<{ min: number; max: number; /** leverage of the siz
       <div className="flex items-center justify-between text-[11px] tabular-nums text-[var(--text-secondary)]">
         <span style={mono}>{none ? "" : `${min.toFixed(1)}x`}</span>
         <button type="button" data-testid="seat-lever-why-button" aria-expanded={asked || end || none} onClick={() => setAsked((v) => !v)} className="hover:text-[var(--text)] pointer-coarse:min-h-9" style={mono}>
-          {none ? "why not 1x?" : `max ${max.toFixed(1)}x · why?`}
+          {room ? `room left: ${room} · why?` : none ? "why not 1x?" : market !== undefined && max < market - 0.05 ? `${max.toFixed(1)}x right now · why?` : `max ${max.toFixed(1)}x · why?`}
         </button>
       </div>
       {(asked || end || none) && <p data-testid="seat-lever-why" className="mt-1 text-[11px] leading-snug text-[var(--text-secondary)]">{why()}</p>}

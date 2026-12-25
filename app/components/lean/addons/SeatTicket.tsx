@@ -24,7 +24,7 @@ import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { expectedFill, offText, pct, priceNow, pricedInput } from "@/lib/engine/addons/seat/cost";
 import { askOver, loses } from "@/lib/engine/addons/seat/plans";
 import { APART, ASKED, FORCED, NO_CAP, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
-import { leverRange, opening, qtyForLever, whyNoMore, type Lever, type LeverRange } from "@/lib/engine/addons/seat/leverage";
+import { leverRange, marketLeverage, opening, qtyForLever, roomLeft, whyNoMore, type Lever, type LeverRange } from "@/lib/engine/addons/seat/leverage";
 import { afterOrder } from "@/lib/engine/after-order";
 import { seatBook } from "@/lib/engine/addons/seat/entry";
 import { pnlParts } from "@/lib/engine/addons/seat/pnl";
@@ -165,7 +165,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
         ))}
       </div>
 
-      {lever && range && (adds || added > 0n) ? <LeverSlider min={range.min} max={range.max} now={after ? after.levX100 : null} over={over} disabled={box.locked} why={() => whyNoMore(lever, range.most)} onPick={choose} />
+      {lever && range && (adds || added > 0n) ? <LeverSlider min={range.min} max={range.max} now={after ? after.levX100 : null} over={over} disabled={box.locked} room={(() => { const r = roomLeft(lever, range.most); return r === null ? null : usd(r); })()} market={Number(marketLeverage(lever.limits).x100) / 100} why={() => whyNoMore(lever, range.most)} onPick={choose} />
         : adds && !lever && it.limits ? <p data-testid="seat-lever-none" className="mt-3 text-[11px] text-[var(--text-secondary)]">Leverage up to {xs(it.limitsInput && it.limits.maxLevX100 > 1_000_000n / it.limitsInput.market.imBps ? 1_000_000n / it.limitsInput.market.imBps : it.limits.maxLevX100)} on this market. {connected ? "Add money to choose it." : "Connect a wallet to choose it."}</p> : null}
 
       <dl className="mt-3 space-y-1 text-[11px] text-[var(--text-secondary)]">

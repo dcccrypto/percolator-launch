@@ -39,6 +39,11 @@ describe("the leverage slider", () => {
     // 12.5 %: (397 - 98.8) / (3.97 x 0.875) = about $85.8
     expect(num("seat-liq")).toBeGreaterThan(85); expect(num("seat-liq")).toBeLessThan(86.6);
   });
+  it("little room is said as room, not as a lower maximum", () => {
+    show(desk(), item({ coreState: { maxOi: 800_000n, oiLong: 0n, oiShort: 0n } }));
+    expect(text("seat-lever-why-button")).toBe("room left: $80 · why?"); expect(text("seat-lever-why")).toMatch(/can only take about \$80 more/);
+    cleanup(); show(); expect(text("seat-lever-why-button")).toBe("max 5.0x · why?");
+  });
   it("short: the price above", () => { show(desk(), item(), false); slide(3); expect(text("seat-lever-now")).toBe("3.0x"); expect(num("seat-liq")).toBeGreaterThan(120); expect(num("seat-liq")).toBeLessThan(122); });
   it("the largest order is one the program carries after its own costs, by the slider and by the max button, and the reason is shown there", () => {
     show(); fireEvent.click(el("seat-size-max")); expect(text("seat-lever-now")).toBe("5.0x"); expect(text("seat-lever-why")).toBe("5x is the most this market allows.");
