@@ -9,7 +9,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import type { EnginePlan } from "../../types";
 import type { FeedOffer, FeedRead, FeedReply } from "@/lib/feeds/client";
 import { BusyError, feedIsLive, feedProblem, readFeedAccount } from "@/lib/feeds/client";
-import { EngineRefusal, readAgain, runPlan, type AddonFlowDeps } from "../context";
+import { EngineRefusal, lookTwice, readAgain, runPlan, type AddonFlowDeps } from "../context";
 import { canSignTogether, sendStep, signAndSendFirst, type OpenDeps, type SignedBatch } from "../launcher/open";
 import { mayStillLand } from "../launcher/flows";
 import { defaultDials, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
@@ -162,8 +162,9 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   if (st.stage === "market" && !relay?.publicKey.equals(st.relay!)) throw new Error(ELSEWHERE);
 
   // the money check comes before the first approval: a market nobody can open is worse than none
-  const [usdc, sol] = await readAgain(d, () => Promise.all([readWalletQuote(ctx, creator), ctx.conn.getBalance(creator, "confirmed")]));
-  const bad = choiceProblems(a.choices, usdc, st.stage === "priced");
+  const problems = (usdc: bigint) => choiceProblems(a.choices, usdc, st.stage === "priced"), first = st.stage === "none";
+  const [usdc, sol] = await lookTwice(d, () => Promise.all([readWalletQuote(ctx, creator), ctx.conn.getBalance(creator, "confirmed")]), ([u, s]) => !problems(u).length && !(first && s < TOKEN_LAUNCH_SOL));
+  const bad = problems(usdc);
   if (bad.length) throw new Error(bad.join(" "));
 
   const margins = { imBps: TOKEN_TERMS.imBps, mmBps: TOKEN_TERMS.mmBps, tradeFeeBps: TOKEN_TERMS.tradeFeeBps };

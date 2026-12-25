@@ -12,6 +12,7 @@ import { sendWithRetry, sendPlan, errorCodeOf, EngineRefusal } from "../send";
 import { addonErrorName, failingProgramOf, nameCompanionInLine } from "./errors";
 import type { AddonDeployment } from "./deployment";
 import { isBusyError } from "../friendly-error";
+import { invalidateReads } from "../poll";
 
 export interface AddonsContext { conn: Connection; lean: LeanAdapter; dep: AddonDeployment }
 
@@ -37,6 +38,15 @@ export async function readAgain<T>(d: Pick<AddonFlowDeps, "onStatus" | "sleep" |
       if (d.stopped?.()) throw e;
     }
   }
+}
+
+/** A reading that would refuse the press is looked at once more: money that has just come in is not in an answer that the app's RPC proxy repeats for a second. */
+export async function lookTwice<T>(d: Pick<AddonFlowDeps, "onStatus" | "sleep" | "stopped">, read: () => Promise<T>, enough: (v: T) => boolean): Promise<T> {
+  const v = await readAgain(d, read);
+  if (enough(v)) return v;
+  await (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(1_500);
+  invalidateReads();
+  return readAgain(d, read);
 }
 
 /** the base adapter, but refusals from companion programs are named by their own tables */
