@@ -36,6 +36,18 @@ const watch = (page: Page) => page.evaluate(() => {
   requestAnimationFrame(look);
 });
 
+/** heights and texts of what stands above the button, so that a movement has a name */
+type Block = { id: string; h: number; text: string };
+const blocks = (page: Page): Promise<Block[]> => page.evaluate(() => {
+  const b = document.querySelector('[data-testid="seat-submit"]')!, out: { id: string; h: number; text: string }[] = [];
+  for (let e: Element | null = b; e && e !== document.body; e = e.parentElement) for (let x = e.previousElementSibling; x; x = x.previousElementSibling) {
+    const r = x.getBoundingClientRect(); if (r.height > 0) out.push({ id: x.getAttribute("data-testid") ?? `${x.tagName.toLowerCase()} ${(x.textContent ?? "").slice(0, 14)}`, h: Math.round(r.height), text: (x.textContent ?? "").slice(0, 260) });
+  }
+  out.push({ id: "scroll", h: -Math.round(window.scrollY), text: "" }); return out;
+});
+const changed = (a: Block[], b: Block[]) => [...a.filter((x) => !b.some((y) => y.id === x.id)).map((x) => `gone ${x.id} ${x.h}: ${x.text}`), ...b.filter((x) => !a.some((y) => y.id === x.id)).map((x) => `new ${x.id} ${x.h}: ${x.text}`),
+  ...a.flatMap((x) => { const y = b.find((z) => z.id === x.id); return y && y.h !== x.h ? [`${x.id} ${x.h} -> ${y.h}: ${x.text} -> ${y.text}`] : []; })];
+
 test("the row is complete when the fill lands", async ({ page, context }) => {
   test.setTimeout(4 * 60_000);
   const signer = new Signer(Keypair.generate()), conn = new Connection(RPC, "processed"), landed = new Map<string, number>(), out: Record<string, unknown>[] = [];
@@ -58,13 +70,13 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
 
   const ready = async (usd: string) => { await id(page, "seat-size-input").fill(usd); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); };
   const timed = async (what: string, press: () => Promise<void>) => {
-    await page.getByTestId("seat-submit").first().scrollIntoViewIfNeeded(); await page.waitForTimeout(400); await watch(page); const y = () => page.evaluate(() => { const b = document.querySelector('[data-testid="seat-submit"]')!.getBoundingClientRect(); return Math.round(b.top); }), top = await y(), t = Date.now(); await press();
+    await page.getByTestId("seat-submit").first().scrollIntoViewIfNeeded(); await page.waitForTimeout(400); await watch(page); const y = () => page.evaluate(() => { const b = document.querySelector('[data-testid="seat-submit"]')!.getBoundingClientRect(); return Math.round(b.top); }), above = await blocks(page), top = await y(), t = Date.now(); await press();
     await expect.poll(() => page.evaluate(() => !!(window as unknown as { __seen: unknown }).__seen), { timeout: 45_000, intervals: [50] }).toBe(true);
     const s = (await page.evaluate(() => (window as unknown as { __seen: { at: number; row: string; money: string; line: string; box: string; tx: string } }).__seen)), sig = /tx\/(\w+)/.exec(s.tx)?.[1] ?? "";
     await expect.poll(() => landed.has(sig), { timeout: 10_000 }).toBe(true); // this very order: others may trade at the same time
     const r = { what, pressToRowMs: s.at - t, landingToRowMs: s.at - landed.get(sig)!, ...s }; out.push(r); console.log(`OK   ${what}: press to row ${r.pressToRowMs} ms, landing to row ${r.landingToRowMs} ms | ${s.line} | ${s.row} | free ${s.money} | box "${s.box}"`);
     const times = await page.evaluate(() => (window as unknown as { percolatorOrders?: { total: number; steps: [string, number][] }[] }).percolatorOrders?.at(-1)); console.log(`     ${times?.total} ms: ${times?.steps.map(([n, ms]) => `${n} ${ms}`).join(", ")}`);
-    const moved = (await y()) - top; console.log(`     the button moved by ${moved} px`); if (what !== "first trade, with its deposit") expect(Math.abs(moved), "the page moves under the finger").toBeLessThanOrEqual(24);
+    const moved = (await y()) - top; console.log(`     the button moved by ${moved} px`); for (const l of changed(above, await blocks(page))) console.log(`       ${l}`); if (what !== "first trade, with its deposit") expect(Math.abs(moved), "the page moves under the finger").toBeLessThanOrEqual(24);
     expect(s.box).toBe(""); expect(r.landingToRowMs, "from landing to a complete row").toBeLessThan(300); return r;
   };
     await id(page, "seat-money").fill("500"); await ready("40");

@@ -165,7 +165,9 @@ export function limitsFrom(ctx: AddonsContext, a: { cfg: RiskCfg; cfgBytes: Uint
   let lpLock: LimitsInput["lpLock"] = null;
   try { const l = RC.lpModel(m, rawCfg, lp, cfg.market); lpLock = { ok: l.ok, wUnits: l.W, eq: l.eq, req: l.req }; } catch { lpLock = null; }
   const lpEquity = lp.capital + lp.totalLockedMm, lpSigned = signedOf(lp, m, cfg.market);
-  const book = rawCfg.version === companions.riskController.RC_CFG_ORDERS && RC.isUserMarket(m) ? companions.poolOrders.lossBook(cfgBytes, { maxMoveBps: m.maxMoveBps, mark: m.markPrice, slot, equity: lpEquity, position: lpSigned }) : null;
+  // gains that the market still owes the pool count before winners are closed (the program's G-2)
+  const owed = lp.legs.find((l) => l.rawBasis > 0n && l.market.equals(cfg.market))?.posPnl ?? 0n;
+  const book = rawCfg.version === companions.riskController.RC_CFG_ORDERS && RC.isUserMarket(m) ? companions.poolOrders.lossBook(cfgBytes, { maxMoveBps: m.maxMoveBps, mark: m.markPrice, slot, equity: lpEquity, owed, position: lpSigned }) : null;
   return {
     cfg, nowSlot: slot, lpEquity, lpSigned, taker, lpLock, ...(book ? { book: { loss: book.loss, closeWinners: book.closeWinners } } : {}),
     market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort },

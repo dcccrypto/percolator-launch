@@ -297,7 +297,8 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                   ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
                   : <>
                     {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market.</Notice>}
-                    {it.funding.kind === "relay" && it.funding.dtSlots > 750n && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
+                    {/* an order for the price servers brings its own price, and this line would go in the middle of the press */}
+                    {it.funding.kind === "relay" && it.funding.dtSlots > 750n && !(it.bySeat && !seat.lane.away) && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
                   </>}
                 {openBlockLine(noted(it)) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
                 {it.mint ? <div data-testid="lean-token-line" className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)]">token <MintChip mint={it.mint} />{it.flags?.length ? <span data-testid="lean-token-flags">{flagWords(it.flags).join(", ")}</span> : null}</div> : null}
