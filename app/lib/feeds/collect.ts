@@ -11,7 +11,8 @@ import { getGeckoConfig } from "@/lib/gecko-fetch";
 
 export const FETCH_TIMEOUT_MS = 5_000;
 export const MAX_BYTES = 3_000_000;
-const RETRY_429_MS = [1_200, 2_500];
+/** each wait is drawn a little shorter or longer: servers that were refused in the same moment (the pictures of a whole list) must not all come back in the same moment */
+const RETRY_429_MS = [1_200, 2_500], spread = (ms: number): number => ms * (0.7 + 0.6 * Math.random());
 export const CACHE_MS = 30_000;
 /** a failed refresh answers with the last good value up to this age */
 export const STALE_MS = 120_000;
@@ -67,6 +68,8 @@ export const SLICE = 2_048;
 export type Fetch = typeof fetch;
 /** an outside service did not answer usefully: "cannot check now", never a refusal */
 export class UpstreamError extends Error { override name = "UpstreamError"; }
+/** for a log: which service answered with which status. Any other error only by its name: its message can quote a request header */
+export const failedName = (e: unknown): string => (e instanceof UpstreamError && /^[a-z0-9.-]+: status \d{3}$/.test(e.message) ? e.message : e instanceof Error ? e.name : "error");
 
 interface Entry { at: number; value: Promise<unknown>; good?: { at: number; value: unknown } }
 const cache = new Map<string, Entry>();
@@ -96,7 +99,7 @@ async function getJson(url: string, f: Fetch, init?: RequestInit, maxBytes = MAX
   try {
     const once = () => f(url, { ...init, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
     let res = await once();
-    for (const ms of RETRY_429_MS) { if (res.status !== 429) break; await new Promise((r) => setTimeout(r, ms)); res = await once(); } // the keyless services allow about a request a second
+    for (const ms of RETRY_429_MS) { if (res.status !== 429) break; await new Promise((r) => setTimeout(r, spread(ms))); res = await once(); } // the keyless services allow about a request a second
     if (!res.ok) throw new Error(`status ${res.status}`);
     const reader = res.body?.getReader();
     if (!reader) throw new Error("no body");

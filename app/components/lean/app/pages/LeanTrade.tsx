@@ -31,6 +31,8 @@ import { indexerUrl } from "@/components/lean/HistoryPanel";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, usePositions, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
+import { TradeFrame } from "../trade/TradeFrame";
+import { opensOn, tradesNow } from "@/lib/engine/market-heads";
 import { AfterOrderLines } from "../trade/AfterOrderLines";
 import { PositionStrip } from "../trade/PositionStrip";
 import { MarketInfo } from "../trade/MarketInfo";
@@ -239,16 +241,9 @@ const OrderBar: FC<{ onPick: (buys: boolean) => void; market: string }> = ({ onP
 };
 
 const Pad: FC<{ children: ReactNode }> = ({ children }) => <div className="mx-auto max-w-[1100px] px-4 pt-10">{children}</div>;
-const TradeSkeleton: FC = () => (
-  <div data-testid="lean-trade-loading" className="animate-pulse px-2 pt-2 lg:px-6">
-    <div className="h-14 border border-[var(--border)] bg-[var(--panel-bg)]" />
-    <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1fr)_340px]"><div className="h-[clamp(400px,64dvh,860px)] border border-[var(--border)] bg-[var(--panel-bg)]" /><div className="hidden border border-[var(--border)] bg-[var(--panel-bg)] lg:block" /></div>
-  </div>
-);
 
 /** where orders go to the price servers the ticket says when the price is too far off: they know better than the feed account, and a line up here that comes and goes moves the buttons */
 const noted = (x: MarketItem): MarketItem => (x.bySeat && x.priceCheck === "far" ? { ...x, priceCheck: undefined } : x);
-const tradesNow = (x: MarketItem): boolean => marketGroup(x) === "live" && !isMarketStale(x) && !openBlockLine(x);
 
 export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const params = useParams<{ slab?: string }>();
@@ -266,7 +261,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const it = useMemo(() => {
     if (!m.items) return undefined;
     if (want) return m.items.find((x) => x.address.toBase58() === want) ?? (m.isEarly ? undefined : null); // a market of one's own that is not open yet is not in the page's file
-    return m.ordered.find(tradesNow) ?? m.ordered.find((x) => marketGroup(x) === "live") ?? m.ordered[0] ?? (m.isEarly ? undefined : null);
+    return opensOn(m.ordered) ?? (m.isEarly ? undefined : null);
   }, [m.items, m.ordered, m.isEarly, want]);
   const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
@@ -286,9 +281,9 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
     <div data-testid="lean-trade-page" data-engine="lean" className="mx-auto min-h-[calc(100dvh-48px)] max-w-[1920px] pb-24 md:pb-6">
       {/* the market's name and price sit in the bar; the page still needs one heading for screen readers */}
       <h1 className="sr-only">{`${name} perpetual`}</h1>
-      <DeploymentGate error={app.error} ready={!!app.adapter} loading={<TradeSkeleton />}>
+      <DeploymentGate error={app.error} ready={!!app.adapter} loading={<TradeFrame />}>
         {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address."><Link className="underline" href="/markets">Browse markets</Link></Empty></Pad>
-          : it === undefined ? <TradeSkeleton />
+          : it === undefined ? <TradeFrame />
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
           : it === null && looking ? <Pad><Empty testid="lean-trade-looking" title="Looking for this market. A new one shows up within a few seconds." /></Pad>
           : it === null ? <Pad><Empty testid="lean-trade-not-found" title={want ? "Market not found." : listPartial(m.items) ? "Markets could not be loaded right now. Retrying." : "No markets yet."}><Link className="underline" href={want ? "/markets" : "/create"}>{want ? "Browse markets" : "Launch the first one"}</Link></Empty></Pad>

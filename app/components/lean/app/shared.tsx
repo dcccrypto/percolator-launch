@@ -31,7 +31,7 @@ import { HealthCell, LiqCell, PnlBreakdown, pnlText, pnlTone, signedPct } from "
 import { useEntryPrices } from "@/hooks/lean/useEntryPrices";
 import { closeNote, isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanApp, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
-import { isOffered } from "@/lib/engine/offer";
+import { offeredInOrder, openInterestNotional } from "@/lib/engine/market-heads";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { Change } from "./trade/Change";
@@ -79,8 +79,7 @@ export const openInterestSides = (it: MarketItem): { long: bigint; short: bigint
   it.limitsInput ? { long: (it.limitsInput.market.oiLong * it.markPrice) / 1_000_000n, short: (it.limitsInput.market.oiShort * it.markPrice) / 1_000_000n } : null;
 /** traded in the last 24 h; "–" when the history could not be read */
 export const volumeText = (v: number | null): string => (v === null ? "–" : `$${Math.round(v).toLocaleString("en-US")}`);
-export const openInterestNotional = (it: MarketItem): bigint | null =>
-  it.limitsInput ? ((it.limitsInput.market.oiLong + it.limitsInput.market.oiShort) * it.markPrice) / 1_000_000n : null;
+export { openInterestNotional };
 
 /**
  * The market list in the order a trader wants it: tradable, setting up, ended; in each the most active first (traded in 24 h plus what is open now). Test markets of a deployment with
@@ -89,18 +88,7 @@ export const openInterestNotional = (it: MarketItem): bigint | null =>
 /** `early`: also what the page's file says while the live list is on its way (`isEarly`): for pages that show markets, not for those that say what a wallet has */
 export function useOrderedMarkets(early = false) {
   const read = useLeanMarkets(), isEarly = early && !read.items && !!read.early, m = isEarly ? { ...read, items: read.early } : read, app = useLeanApp(), { wallet } = useLeanAccount(), { volumeOf } = useIndexStats(), tokenMarkets = !!app.addons.caps?.tokenMarkets;
-  const ordered = useMemo(() => {
-    const items = (m.items ?? []).filter((it) => isOffered(it, { tokenMarkets, own: !!wallet && (!!it.creator?.equals(wallet) || !!it.lpAuth?.equals(wallet)) }));
-    const rank = { live: 0, pending: 1, ended: 2 } as const;
-    const active = new Map(items.map((it) => [it, Number(openInterestNotional(it) ?? 0n) / 1e6 + (volumeOf(it) ?? 0)]));
-    return items.sort((a, b) => {
-      const ga = rank[marketGroup(a)], gb = rank[marketGroup(b)];
-      if (!tokenMarkets && !!a.official !== !!b.official) return a.official ? -1 : 1; // also one that does not trade right now: it never stands under Launched by users
-      if (ga !== gb) return ga - gb;
-      if (!tokenMarkets && a.official) return 0; // the deployment's own order (BTC, SOL, ETH)
-      return active.get(b)! - active.get(a)!;
-    });
-  }, [m.items, tokenMarkets, wallet, volumeOf]);
+  const ordered = useMemo(() => offeredInOrder(m.items ?? [], { tokenMarkets, wallet, volumeOf }), [m.items, tokenMarkets, wallet, volumeOf]);
   return { ...m, isEarly, ordered, nameOf: (it: MarketItem) => marketName(it, m.items) };
 }
 

@@ -52,6 +52,7 @@ describe("token rules", () => {
     expect(run({ pools: [pool({ priceUsd: 0.0102 })] }).status).toBe("ok");
     expect(run({ pools: [pool({ priceUsd: 0.0098 })] }).status).toBe("ok");
     expect(run({ pools: [pool({ priceUsd: 0.01021 })] }).reasons[0]).toMatch(/disagree on the price by 2\.1%/);
+    expect(run({ pools: [pool({ priceUsd: 0.01021 })] }).liquidityUsd).toBeGreaterThan(0); // its depth is said as it is
     // the deepest pool is the one that must agree; a shallow outlier is only left out
     const v = run({ pools: [pool(), pool({ liquidityUsd: 30_000, priceUsd: 0.02, dex: "m2" })] });
     expect(v.status).toBe("ok");

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { collectFacts, decodeMint, MAX_BYTES, poolDex, resetCollectCache, SLICE, UpstreamError } from "@/lib/feeds/collect";
+import { collectFacts, decodeMint, MAX_BYTES, poolDex, resetCollectCache, SLICE, UpstreamError, failedName } from "@/lib/feeds/collect";
 import { searchTokens } from "@/lib/feeds/tokens";
 import { judge, RULES } from "@/lib/feeds/rules";
 import { QUOTES, SOL_MINT, USDC_MINT } from "@/lib/feeds/user-policy";
@@ -226,5 +226,13 @@ describe("the Jupiter key", () => {
     vi.stubEnv("JUPITER_API_KEY", "  k-123 \n");
     await collectFacts([w.add().mint], w.fetch);
     expect(w.requests[0]).toMatchObject({ url: expect.stringContaining("https://api.jup.ag/"), headers: { "x-api-key": "k-123" } });
+  });
+});
+
+describe("what a log may say about a failed service", () => {
+  it("the host and the status, and never another message", () => {
+    expect(failedName(new UpstreamError("lite-api.jup.ag: status 429"))).toBe("lite-api.jup.ag: status 429");
+    expect(failedName(new UpstreamError("lite-api.jup.ag: bad header SECRET"))).toBe("UpstreamError");
+    expect(failedName(new TypeError("SECRET"))).toBe("TypeError");
   });
 });

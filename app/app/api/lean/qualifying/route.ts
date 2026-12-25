@@ -5,6 +5,7 @@ import { clusterAllowsFaucet, isDevnet } from "@/app/api/lean/faucet/core";
 import { NOT_HERE, readAdmin, readIds } from "@/lib/feeds/registrar";
 import { RULES } from "@/lib/feeds/rules";
 import { qualifyingTokens } from "@/lib/feeds/tokens";
+import { failedName } from "@/lib/feeds/collect";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -22,7 +23,7 @@ export async function GET(): Promise<NextResponse> {
         if (!(await isDevnet(getServerConnection()))) return;
         kept = { at: Date.now(), results: await qualifyingTokens(RULES.devnet) };
       } catch (e) {
-        console.error(`[lean-qualifying] ${e instanceof Error ? e.name : "error"}`);
+        console.error(`[lean-qualifying] ${failedName(e)}`);
         kept = { at: Date.now(), results: kept?.results ?? null };
       } finally { looking = null; }
     })();
