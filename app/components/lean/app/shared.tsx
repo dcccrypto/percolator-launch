@@ -33,7 +33,8 @@ import { isOffered } from "@/lib/engine/offer";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { Change } from "./trade/Change";
-import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, price, qty, shortKey, tdCls, thCls, usd } from "./ui";
+import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, shortKey, tdCls, thCls, usd } from "./ui";
+import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { BoxNote } from "@/components/lean/BoxNote";
 
@@ -112,7 +113,7 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
         <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.mint ? ` · mint ${shortMint(it.mint)}` : ""}{it.flags?.length ? ` · ${flagWords(it.flags).join(", ")}` : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
         <MarketWarnings it={it} />
       </div>
-      <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}>{it.mint ? formatMarkPrice(Number(it.markPrice) / 1e6) : price(it.markPrice)}</div>
+      <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}>{tokenPxText(it.markPrice, tokensPer(it))}</div>
       {!compact && <div className="hidden text-right md:block"><Change pct={forMarket(it)?.change24h} /></div>}
       {!compact && <div data-testid="lean-row-volume" className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{volumeText(volumeOf(it))}</div>}
       {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono} title="Funding per 8 hours; positive = longs pay shorts">{fundingText(it)}</div>}
@@ -248,12 +249,13 @@ export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typ
   const hidden = account?.health?.hidden ?? [];
   if (!account?.health || hidden.length === 0) return null;
   const nameOf = (h: LegHealth) => rows.find((r) => r.health === h || r.core?.marketAddress === h.market)?.name ?? shortKey(h.market);
+  const perOf = (h: LegHealth) => tokensPer(rows.find((r) => r.health === h || r.core?.marketAddress === h.market)?.item);
   const worst = hidden.some((h) => h.liquidatable);
   return (
     <div data-testid="lean-hidden-risk" data-level={worst ? "now" : "near"} className="px-4 pb-3">
       <Notice tone={worst ? "error" : "warn"}>
         <strong>{worst ? "A position can be liquidated even though your account looks fine." : "One position is closer to liquidation than your account total shows."}</strong>
-        <ul className="mt-1 list-disc space-y-1 pl-5">{hidden.map((h) => <li key={h.legIndex} data-testid="lean-hidden-risk-line">{hiddenRiskText(h, nameOf(h))}</li>)}</ul>
+        <ul className="mt-1 list-disc space-y-1 pl-5">{hidden.map((h) => <li key={h.legIndex} data-testid="lean-hidden-risk-line">{hiddenRiskText(h, nameOf(h), perOf(h))}</li>)}</ul>
       </Notice>
     </div>
   );
@@ -282,8 +284,8 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
             <thead className="max-sm:hidden"><tr><th className={thCls}>Market</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`} title={ENTRY_HINT}>Entry</th><th className={`${thCls} text-right`}>Mark</th><th className={`${thCls} text-right`} title={PNL_HINT}>PnL</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={thCls}><span className="sr-only">Close</span></th></tr></thead>
             <tbody role="rowgroup" className="max-sm:block">
               {shown.map((r) => {
-                const h = r.health, cell = h ? liqPriceCell(h) : null;
-                const entryDisplay = describeEntryPrice({ entryE6: r.entry, source: r.entry === null ? "unknown" : "server", formatPrice: price, unknownText: "–" });
+                const h = r.health, per = tokensPer(r.item), cell = h ? liqPriceCell(h, per) : null;
+                const entryDisplay = describeEntryPrice({ entryE6: r.entry, source: r.entry === null ? "unknown" : "server", formatPrice: (v: bigint) => tokenPxText(v, per), unknownText: "–" });
                 return (
                 <tr key={r.key} role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)] max-sm:grid max-sm:grid-cols-3 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-4 max-sm:py-3">
                   <td role="cell" data-label="Market" className={`${tdCls} ${mobCell}`}>
@@ -291,9 +293,9 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
                     <div className="text-[11px]" style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</div>
                     {r.item ? <MarketNotes it={r.item} /> : null}
                   </td>
-                  <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : qty(r.size)}<div className="text-[11px] text-[var(--text-dim)]">{usd(r.notional)}</div></td>
+                  <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : tokenQtyText(r.size, per)}<div className="text-[11px] text-[var(--text-dim)]">{usd(r.notional)}</div></td>
                   <td role="cell" data-label="Entry" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-entry" title={ENTRY_HINT}>{entryDisplay.text}{entryDisplay.known && <div className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">from trades</div>}</td>
-                  <td role="cell" data-label="Mark" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-mark">{r.item ? price(r.item.markPrice) : "–"}</td>
+                  <td role="cell" data-label="Mark" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-mark">{r.item ? tokenPxText(r.item.markPrice, per) : "–"}</td>
                   <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell}`} title={r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
                   <td role="cell" data-label={LIQ_PRICE_HEADER} className={`${tdCls} text-right ${mobCell}`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
                     {cell ? (<><div style={mono}>{cell.main}</div>{cell.sub && <div className="text-[11px] text-[var(--text-dim)]">{cell.sub}</div>}</>) : "–"}
@@ -357,6 +359,9 @@ export function useLiquidations(f: { market?: string | null; portfolio?: string 
 
 export const HistoryTable: FC<{ trader?: string | null; market?: string | null; title?: string; testid?: string; limit?: number; names?: (address: string) => string }> = ({ trader, market, title = "Trade history", testid = "lean-history", limit = 50, names }) => {
   const h = useIndexerTrades({ trader, market, limit });
+  // a row names its market by address: its unit says how many tokens its size and price count. Not known yet = no number rather than a number in the wrong unit
+  const items = useLeanMarkets().items, tokenMarkets = !!useLeanApp().addons.caps?.tokenMarkets;
+  const perOf = (address: string): bigint | null => { const it = items?.find((x) => x.address.toBase58() === address); return it ? tokensPer(it) : items && !tokenMarkets ? 1n : null; };
   if (!h.enabled) return null;
   const rows: IndexerTrade[] | undefined = h.rows;
   return (
@@ -376,8 +381,8 @@ export const HistoryTable: FC<{ trader?: string | null; market?: string | null; 
                   <td className={tdCls} style={{ color: t.side === "long" ? "var(--long)" : t.side === "short" ? "var(--short)" : undefined }}>
                     {t.kind === "wind_down_close" ? "closed by wind-down" : t.is_liquidation ? `liquidated (${t.side ?? "?"})` : t.side ?? "–"}
                   </td>
-                  <td className={`${tdCls} text-right`} style={mono}>{t.size === null ? "–" : qty(BigInt(t.size))}</td>
-                  <td className={`${tdCls} text-right`} style={mono}>{t.price === null ? "–" : `$${t.price.toLocaleString(undefined, { maximumFractionDigits: 4 })}`}</td>
+                  <td className={`${tdCls} text-right`} style={mono}>{t.size === null || perOf(t.slab_address) === null ? "–" : tokenQtyText(BigInt(t.size), perOf(t.slab_address)!)}</td>
+                  <td className={`${tdCls} text-right`} style={mono}>{t.price === null || perOf(t.slab_address) === null ? "–" : formatMarkPrice(t.price / Number(perOf(t.slab_address)!))}</td>
                   <td className={`${tdCls} text-right`}>{t.tx_signature ? <a className="text-[var(--text-secondary)] hover:text-[var(--accent-text)]" href={explorerTx(t.tx_signature)} target="_blank" rel="noreferrer">{t.tx_signature.slice(0, 6)}…</a> : "–"}</td>
                 </tr>
               ))}

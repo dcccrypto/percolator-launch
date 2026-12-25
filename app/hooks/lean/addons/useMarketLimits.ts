@@ -4,7 +4,7 @@
 import { LEAN_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { formatUnits } from "@/lib/engine/units";
-import { limitPriceText } from "@/lib/format";
+import { tokenLimitText, tokensPer } from "@/lib/engine/per-token";
 import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
@@ -133,7 +133,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     // every order that opens anything shows its price limit first (tradeGate); one pressed without a limit was shown as a reduction, and must never open, whatever became of the position since
     trade: (cfgAddress, buys, qty, limitPx, settle) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, reduceOnly: !limitPx, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) }), settle,
       // an order without a limit only reduces, and the program takes what is left of the position: its size is not known here
-      (r) => { const px = (r as { limitPx?: bigint } | undefined)?.limitPx; return px ? `${[buys ? "Bought" : "Sold", formatUnits(qty, 6, 6), itemOf(swr.data?.items, cfgAddress)?.asset].filter(Boolean).join(" ")} at ${limitPriceText(px, buys)} or better` : "Position reduced"; }),
+      (r) => { const px = (r as { limitPx?: bigint } | undefined)?.limitPx, it = itemOf(swr.data?.items, cfgAddress), per = tokensPer(it); return px ? `${[buys ? "Bought" : "Sold", formatUnits(qty * per, 6, 6), it?.asset].filter(Boolean).join(" ")} at ${tokenLimitText(px, buys, per)} or better` : "Position reduced"; }),
     partBusy: (cfgAddress, shown) => !!parts[cfgAddress.toBase58()]?.includes(shown),
     closePart: (cfgAddress, shown, percent) => {
       const k = cfgAddress.toBase58(); let read = shown;

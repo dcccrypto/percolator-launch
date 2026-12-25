@@ -31,7 +31,7 @@ describe("EndMarketAsk", () => {
     await click("close");
     expect(screen.getByTestId("said").textContent).toBe(""); // the question carries its own words
     for (const q of screen.getAllByTestId("lean-end-ask")) expect(q.textContent).toMatch(/end the market: trading on it then stops for everyone, for good/);
-    expect(asks()).toEqual(["End SOL-PERP and close", "End SOL-PERP and close"]);
+    expect(asks()).toEqual(["End SOL and close", "End SOL and close"]);
     await act(async () => { fireEvent.click(screen.getAllByTestId("lean-end-market")[0]!); await new Promise((r) => setTimeout(r, 30)); });
     expect(h.calls).toEqual([undefined, true]);
     expect(asks()).toEqual([]);
@@ -45,7 +45,7 @@ describe("EndMarketAsk", () => {
   it("is not shown on the page of another market, nor to another wallet", async () => {
     const ui = () => <SWRConfig value={{ provider: () => new Map() }}><Page /></SWRConfig>;
     const r = await shown(ui()); await click("close");
-    h.on = other; r.rerender(ui()); expect(asks()).toEqual(["End SOL-PERP and close"]); // the list names it
+    h.on = other; r.rerender(ui()); expect(asks()).toEqual(["End SOL and close"]); // the list names it
     h.on = cfg; h.me = Keypair.generate().publicKey; r.rerender(ui()); expect(asks()).toEqual([]);
   });
 });

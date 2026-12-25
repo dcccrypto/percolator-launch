@@ -1,4 +1,4 @@
-import { formatMarkPrice } from "@/lib/format";
+import { tokenPxText, tokenQty } from "../../per-token";
 /** What a trader is told when an order against a pool does not fill: the program's codes 1040 to 1054 and the price servers' own (pool-order IFACE v1). */
 export const WRONG = "Something is wrong with this order. Nothing happened.";
 const BY_CODE: Record<number, string> = {
@@ -44,8 +44,8 @@ export const SPOILT = "Too many of your orders failed on their own terms, so the
 export const FORCED = "This market lost too much. Your position is being closed at the market's price; the gain is yours.";
 export const ASKED = "Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds.";
 /** the seat fell under its margin and somebody had it closed (op 22). `line`: bps */
-export const underText = (u: { broke: boolean; px: bigint }, line: bigint | null): string =>
-  u.broke ? "Your position lost more than the money you had here, so it was closed. You owe nothing." : `Your margin fell below ${line === null ? "what this market needs" : `${Number(line) / 100}%`}, so your position was closed at ${formatMarkPrice(Number(u.px) / 1e6)}. What is left is yours.`;
+export const underText = (u: { broke: boolean; px: bigint }, line: bigint | null, per = 1n): string =>
+  u.broke ? "Your position lost more than the money you had here, so it was closed. You owe nothing." : `Your margin fell below ${line === null ? "what this market needs" : `${Number(line) / 100}%`}, so your position was closed at ${tokenPxText(u.px, per)}. What is left is yours.`;
 export const codeText = (code: number): string => BY_CODE[code] ?? `The market refused this order (${code}). Nothing happened.`;
 export const noText = (word: string): string => BY_WORD[word] ?? REFUSED;
 
@@ -65,4 +65,5 @@ export const LATE = "Nothing happened: no price server filled the order in time.
 
 const n6 = (v: bigint, d: number) => (Number(v) / 1e6).toLocaleString("en-US", { maximumSignificantDigits: d });
 /** "Long 0.02 BTC at 49,476.49"; an order that made the position smaller: "Closed 0.02 BTC at …" */
-export const filledText = (f: { px: bigint; qty: bigint; exit: boolean }, buys: boolean, asset: string) => `${f.exit ? "Closed" : buys ? "Long" : "Short"} ${n6(f.qty, 6)}${asset ? ` ${asset}` : ""} at ${formatMarkPrice(Number(f.px) / 1e6).replace(/^\$/, "")}`;
+/** `per`: the size and the price are said per token, whatever the market counts in */
+export const filledText = (f: { px: bigint; qty: bigint; exit: boolean }, buys: boolean, asset: string, per = 1n) => `${f.exit ? "Closed" : buys ? "Long" : "Short"} ${n6(tokenQty(f.qty, per), 6)}${asset ? ` ${asset}` : ""} at ${tokenPxText(f.px, per).replace(/^\$/, "")}`;

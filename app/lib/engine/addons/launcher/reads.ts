@@ -3,6 +3,7 @@
  * `listable`: canonical cfg, verified, registry legs live, the Core market's identity (all of it read from ONE getAccountInfo(market)), mark live and on
  * the source. A market made straight through Core (no record), a record under a non-canonical cfg, or one whose mark left the feed is never listed.
  */
+import { tickerOf } from "../../per-token";
 import { PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import bs58 from "bs58";
 import { parseMarket, companions } from "@percolator/lean";
@@ -159,7 +160,7 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
       market: r.market, record: c.key, creator: r.creator, marketId: r.marketId, verifiedLevel: 0, verified: false, user: c.feed,
       status: m.statusName.toLowerCase(), markPrice: m.markPrice, tradeFeeBps: m.tradeFeeBps,
       protocolBps: r.protocolBps, bufferBps: r.bufferBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps,
-      oracleClass: r.oracleClass, feedLabel: `${userLabel(c.feed.displaySymbol, c.feed.mint, c.feed.flags)} price feed`, launchSlot: r.launchSlot, oracleCfg: r.adapterCfg,
+      oracleClass: r.oracleClass, feedLabel: `${userLabel(tickerOf(c.feed.displaySymbol, c.feed.unitExp), c.feed.mint, c.feed.flags)} price feed`, launchSlot: r.launchSlot, oracleCfg: r.adapterCfg,
     });
   }
   out.sort((a, b) => (a.marketId < b.marketId ? -1 : a.marketId > b.marketId ? 1 : 0));

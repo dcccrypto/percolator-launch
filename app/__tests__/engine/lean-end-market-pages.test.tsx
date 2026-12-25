@@ -38,7 +38,7 @@ type Page = "ticket" | "table";
 const App = ({ page }: { page: Page }) => {
   const m = useMarketLimits({} as never, h.me as PublicKey), C = h.Ctx as React.Context<unknown>;
   return (
-    <C.Provider value={{ ...m, loaded: true, addonsError: null, nameOf: () => "SOL-PERP" }}>
+    <C.Provider value={{ ...m, loaded: true, addonsError: null, nameOf: () => "SOL" }}>
       <button data-testid="wd" onClick={() => void m.lpWithdraw({ cfgAddress: cfg, amount: 0n })} /><button data-testid="reread" onClick={() => void m.refresh()} />
       <div data-testid="page">{page === "ticket" ? <LeanTrade /> : <PositionsTable />}</div>
     </C.Provider>
@@ -58,7 +58,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe.each<Page>(["ticket", "table"])("a close that would end the market, pressed on the %s", (page) => {
   it("asks there, in words, by name; yes sends it", async () => {
     await start(page);
-    expect(within(screen.getByTestId(PLACE[page])).getAllByTestId("lean-end-market")).toHaveLength(1); expect(words()).toBe(ends().length); for (const b of ends()) expect(b.textContent).toBe("End SOL-PERP and close");
+    expect(within(screen.getByTestId(PLACE[page])).getAllByTestId("lean-end-market")).toHaveLength(1); expect(words()).toBe(ends().length); for (const b of ends()) expect(b.textContent).toBe("End SOL and close");
     await click("lean-end-market"); expect(h.calls).toEqual([undefined, true]); expect(ends()).toEqual([]);
   });
   it("is gone after another press, also a refused liquidity withdrawal", async () => {
@@ -71,7 +71,7 @@ describe("the question", () => {
     expect(ends().length).toBeGreaterThan(0); for (const b of ends()) expect(b.disabled).toBe(true); expect((screen.getAllByTestId(CLOSE[page])[0] as HTMLButtonElement).disabled).toBe(true);
   });
   it("names the market also when the list does not show the position any more", async () => {
-    await start("table"); h.items = [item(false)]; await click("reread"); expect(ends().map((b) => b.textContent)).toEqual(["End SOL-PERP and close"]); expect(words()).toBe(1);
+    await start("table"); h.items = [item(false)]; await click("reread"); expect(ends().map((b) => b.textContent)).toEqual(["End SOL and close"]); expect(words()).toBe(1);
   });
   it("says to press Close once more when the price update failed, and only then", async () => {
     await start("table"); expect(screen.getByTestId("lean-end-ask").textContent).not.toMatch(/did not go through/);
@@ -85,11 +85,11 @@ describe("the question", () => {
   const over = () => { const t = [...new Set(screen.queryAllByTestId("lean-end-over").map((x) => x.textContent))]; return t.length ? t.join("|") : null; };
   it.each<[Page, string]>([["ticket", "1500"], ["table", "0"]])("goes on the %s when a read shows the price back, and says so; an old price keeps it", async (page, age) => {
     await start(page); await now(1_501n); expect(words()).toBeGreaterThan(0); expect(over()).toBeNull();
-    await now(BigInt(age)); expect(ends()).toEqual([]); expect(words()).toBe(0); expect(over()).toBe("SOL-PERP: The price is back. Press Close again.");
+    await now(BigInt(age)); expect(ends()).toEqual([]); expect(words()).toBe(0); expect(over()).toBe("SOL: The price is back. Press Close again.");
     await now(1_501n); expect(ends().length).toBeGreaterThan(0); expect(over()).toBeNull();
   });
   it("goes when somebody else has ended the market", async () => {
-    await start("table"); await now(9_999n, { status: 1 }); expect(ends()).toEqual([]); expect(over()).toBe("SOL-PERP: This market has ended. Press Close again.");
+    await start("table"); await now(9_999n, { status: 1 }); expect(ends()).toEqual([]); expect(over()).toBe("SOL: This market has ended. Press Close again.");
   });
   it("leaves nothing behind once the price is back and the position is gone", async () => {
     await start("table"); await now(0n, { position: null }); expect(ends()).toEqual([]); expect(over()).toBeNull(); expect(words()).toBe(0);

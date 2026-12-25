@@ -16,7 +16,8 @@ import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { StatusBadge, isCreator, isLpAuth, openInterestNotional, useOrderedMarkets } from "../shared";
-import { ActionStatus, ConnectPrompt, DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, price, shortKey, usd } from "../ui";
+import { ActionStatus, ConnectPrompt, DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, shortKey, usd } from "../ui";
+import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
 
 /** what the withdraw panel needs from the page (null ctx = nothing to withdraw with yet) */
 type Withdraw = { ctx: AddonsContext | null; lm: MarketLimitsData; busy: boolean };
@@ -56,7 +57,7 @@ function MyMarketCard({ it, name, busy, wallet, onEnable, w }: { it: MarketItem;
       <MarketNotes it={it} />
       <div className="mt-3">
         <StatGrid cols={4}>
-          <Stat label="Mark" value={price(it.markPrice)} testid={`lean-my-market-mark-${id}`} />
+          <Stat label="Mark" value={tokenPxText(it.markPrice, tokensPer(it))} testid={`lean-my-market-mark-${id}`} />
           <Stat label="Open interest" value={oi == null ? "–" : usd(oi, 0)} testid={`lean-my-market-oi-${id}`} />
           <Stat label="Your position" value={it.position ? `${it.position.side} ${usd(it.position.notional, 0)}` : it.walletUnknown ? "unknown" : "none"} tone={it.position ? (it.position.side === "long" ? "long" : "short") : null} testid={`lean-my-market-position-${id}`} />
           <Stat label="Address" value={shortKey(id)} />

@@ -7,7 +7,8 @@ import type { EngineAccount } from "@/lib/engine/types";
 import { afterOrder } from "@/lib/engine/after-order";
 import { opensPosition } from "@/lib/engine/addons/views/quote";
 import { closeLine } from "@/lib/engine/addons/seat/read";
-import { mono, price, usd } from "../ui";
+import { mono, usd } from "../ui";
+import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
 
 export const AfterOrderLines: FC<{ it: MarketItem; account: EngineAccount | null | undefined; buys: boolean; qty: bigint | null; px: bigint | undefined }> = ({ it, account, buys, qty, px }) => {
   const m = it.limitsInput?.market;
@@ -19,7 +20,7 @@ export const AfterOrderLines: FC<{ it: MarketItem; account: EngineAccount | null
   return (
     <>
       <div data-testid="lean-after-cost" className="flex justify-between" title="The spread and the trading fee of this order, against the mark price"><dt>Order cost</dt><dd className="tabular-nums" style={mono}>≈ {usd(r.cost)}</dd></div>
-      {account && r.liq !== null && <div data-testid="lean-after-liq" className="flex justify-between" title="Where the whole position could be liquidated after this order, without funding. An estimate"><dt>Est. liq. price</dt><dd className="tabular-nums text-[var(--text)]" style={mono}>{r.liq === "none" ? "none" : price(r.liq)}</dd></div>}
+      {account && r.liq !== null && <div data-testid="lean-after-liq" className="flex justify-between" title="Where the whole position could be liquidated after this order, without funding. An estimate"><dt>Est. liq. price</dt><dd className="tabular-nums text-[var(--text)]" style={mono}>{r.liq === "none" ? "none" : tokenPxText(r.liq, tokensPer(it))}</dd></div>}
     </>
   );
 };
