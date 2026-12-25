@@ -55,14 +55,14 @@ export function quoteFor(input: LimitsInput | null | undefined, buys: boolean, q
 
 export const NO_PRICES_LINE = "Loading prices, wait a few seconds. Buy, Sell and Close are off until they load.";
 /** the same line for a market where the wallet's position is known (Close position stays on) */
-export const NO_PRICES_LINE_CLOSE_ON = "Loading prices, wait a few seconds. Buy and Sell are off until they load. Close position still works.";
+export const NO_PRICES_LINE_CLOSE_ON = "Loading prices, wait a few seconds. Buy and Sell are off until they load, Close position stays on.";
 export const noPricesLine = (closeOn: boolean) => (closeOn ? NO_PRICES_LINE_CLOSE_ON : NO_PRICES_LINE);
 export const NO_POSITION_READ_LINE = "Loading your position, wait a few seconds. Buy, Sell and Close are off until it loads.";
 /**
  * The market's FeedRelay is halted (cfg byte 7, set by the guardian): no price update lands, so Core keeps the last mark and would still accept opens at it until
  * the oracle ages past maxStaleness. The app refuses opens and size increases at once; reducing and closing are never blocked.
  */
-export const HALTED_LINE = "This market's price feed is halted, so new positions and size increases are off. Closing usually still works.";
+export const HALTED_LINE = "This market's price feed is halted, so new positions and size increases are off.";
 
 /**
  * What Buy / Sell may do for this order. `walletUnknown` = the wallet has a trading account but its position could not be read (a reduction must not be

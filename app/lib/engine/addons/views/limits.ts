@@ -219,7 +219,8 @@ export const xs = (x100: bigint) => `${x100 / 100n}${x100 % 100n ? `.${(x100 % 1
 /** a position size in units: 2 decimals from one unit up, the real size (up to 6 decimals) below, so 0.0333 BTC is not shown as 0.03 */
 export const unitsText = (atoms: bigint): string => (atoms >= 1_000_000n ? (Number(atoms) / 1e6).toFixed(2) : (Number(atoms) / 1e6).toFixed(6).replace(/\.?0+$/, ""));
 
-export const EXIT_WINDOW_TEXT = `${RX.EXIT_WINDOW_TEXT} While there is no fresh price, the pool may take only a part of it, or none.`;
+/** the client's own promise, without the wind-down it ends with: this app offers none */
+export const EXIT_WINDOW_TEXT = `${RX.EXIT_WINDOW_TEXT.replace(", trade peer-to-peer, or use wind-down.", " or trade peer-to-peer.")} While there is no fresh price, the pool may take only a part of it, or none.`;
 
 /** plain wording lines for the panel */
 export function limitsLines(v: LimitsView, mark: bigint, /** tokens in one unit of the market */ per = 1n, asset = "units"): string[] {

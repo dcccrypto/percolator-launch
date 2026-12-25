@@ -25,11 +25,10 @@ import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { useLivePrices } from "@/hooks/lean/addons/useLivePrice";
 import { SeatMoney, SeatTicket } from "../../addons/SeatTicket";
 import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
-import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
+import { closeNote, isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { indexerUrl } from "@/components/lean/HistoryPanel";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, usePositions, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
-import { EndMarketAsk } from "@/components/lean/EndMarketAsk";
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
 import { AfterOrderLines } from "../trade/AfterOrderLines";
@@ -165,8 +164,8 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
           </Button>
         </div>
       )}
+      {it.position && it.riskCfg && closeNote(it) && <p data-testid="lean-close-old-price" className="mt-2 text-[12px] text-[var(--warning)]">{closeNote(it)}</p>}
       {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} tx={m.statusTx} error={m.actionError} testid="lean-trade-status" /></div>}
-      <EndMarketAsk m={m} busy={busy} on={it.riskCfg} />
     </section>
   );
 };
@@ -300,7 +299,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                 {isMarketStale(it)
                   ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
                   : <>
-                    {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market. Closing usually still works.</Notice>}
+                    {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market.</Notice>}
                     {it.funding.kind === "relay" && it.funding.dtSlots > 750n && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
                   </>}
                 {openBlockLine(noted(it)) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}

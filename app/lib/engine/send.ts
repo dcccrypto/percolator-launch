@@ -3,7 +3,7 @@
  * handles (Privy re-signing, Lighthouse injection, blockhash expiry, ambiguous-outcome handling) apply unchanged;
  * fresh-account keypairs go in `signers`.
  */
-import type { Connection } from "@solana/web3.js";
+import type { Connection, PublicKey } from "@solana/web3.js";
 import { sendTx, type WalletLike } from "@/lib/tx";
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import type { EngineAdapter, EnginePlan } from "./types";
@@ -14,7 +14,17 @@ export const ENGINE_TX_COMPUTE_UNITS = 1_000_000;
 /** Transactions signed together with one before them cannot be simulated yet: five times the most any of them has used (22k, percolator-lean#80 and devnet). */
 export const BATCH_TX_COMPUTE_UNITS = 120_000;
 
+/**
+ * Core's StartWindDown (op 14) ends a market for everyone, for good. No press in this app may do that, so no transaction with one in it is ever signed.
+ * Core looks at the first byte only (what follows is ignored); another program's op 14 is something else.
+ */
+export const endsMarket = (ix: { programId: PublicKey; data: Uint8Array }): boolean => ix.data[0] === 14 && (cores.size === 0 || cores.has(ix.programId.toBase58()));
+/** Core's addresses in the deployments this page has loaded (LeanAdapter says them); while none is known every op 14 counts */
+const cores = new Set<string>();
+export const noteCore = (program: PublicKey): void => { cores.add(program.toBase58()); };
+
 export async function sendPlan(a: { connection: Connection; wallet: WalletLike; plan: EnginePlan; computeUnits?: number; /** extra send attempts after a failed one (sendTx re-signs on a blockhash expiry); a flow that must prompt once passes 0 */ maxRetries?: number }): Promise<string> {
+  if (a.plan.instructions.some(endsMarket)) throw new Error("This would end the market for everyone. The app does not do that. Nothing was sent.");
   invalidateReads(); // a read shared with the polls must never be older than the user's own send
   try {
     return await sendTx({ connection: a.connection, wallet: a.wallet, instructions: a.plan.instructions, signers: a.plan.signers, computeUnitsFromSim: { cap: a.computeUnits ?? ENGINE_TX_COMPUTE_UNITS }, ...(a.maxRetries !== undefined ? { maxRetries: a.maxRetries } : {}) });

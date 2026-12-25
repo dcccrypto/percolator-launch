@@ -4,7 +4,6 @@
  * Building blocks shared by the Lean pages: market list rows, the trading-account panel (faucet, deposit, withdraw), the positions table and the
  * trade-history table. Every number comes from lib/engine (adapter reads, add-on views) or the indexer; nothing here builds an instruction.
  */
-import { EndMarketAsk } from "@/components/lean/EndMarketAsk";
 import { perEightHours } from "@/lib/engine/slot-time";
 import { useMemo, useState, type FC } from "react";
 import Link from "next/link";
@@ -30,7 +29,7 @@ import { seatBook, seatEntry } from "@/lib/engine/addons/seat/entry";
 import { pnlParts, type PnlParts } from "@/lib/engine/addons/seat/pnl";
 import { HealthCell, LiqCell, PnlBreakdown, pnlText, pnlTone, signedPct } from "./PositionCells";
 import { useEntryPrices } from "@/hooks/lean/useEntryPrices";
-import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
+import { closeNote, isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanApp, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
 import { isOffered } from "@/lib/engine/offer";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
@@ -324,7 +323,8 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} loading={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</Button>
                     ) : r.core && !r.core.foreign && !r.core.noMatcher ? (
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} onClick={() => void account.actions.close(r.core!.marketId)}>Close</Button>
-                    ) : <span className="text-[11px] text-[var(--text-dim)]">wind-down only</span>}
+                    ) : <span className="text-[11px] text-[var(--text-dim)]">no close here</span>}
+                    {r.item?.riskCfg && !r.item.bySeat && closeNote(r.item) && <div data-testid="lean-close-old-price" className="mt-1 text-[11px] text-[var(--warning)]">{closeNote(r.item)}</div>}
                   </td>
                 </tr>
               );})}
@@ -333,7 +333,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
         </div>
         </>
       )}
-      {!quiet && <div className="px-4 pb-3"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /><EndMarketAsk m={markets} busy={busy} /></div>}
+      {!quiet && <div className="px-4 pb-3"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /></div>}
     </Panel>
   );
 };
