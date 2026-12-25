@@ -82,6 +82,23 @@ describe("an empty answer of the free history source", () => {
   });
 });
 
+describe("history that was missing at first", () => {
+  it("makes the chart read everything again once it is there, and only once", async () => {
+    vi.useFakeTimers();
+    const full = [candle(900, 0.0345), candle(1800, 0.0346)];
+    const { provider } = make({ pages: [[], [], [], full] });
+    const page = await provider.getBars(first);
+    expect(page.bars).toEqual([]);
+    const onBar = vi.fn(), onReset = vi.fn();
+    provider.subscribeBars("S", "15", { onBar, onReset }, null, "dex");
+    await vi.advanceTimersByTimeAsync(POLL_MS.dex);
+    expect(onReset).toHaveBeenCalledTimes(1);
+    expect(onBar).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(POLL_MS.dex);
+    expect(onReset).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the forming bar", () => {
   it("follows the price, and a new bar opens where the last closed: no step after a pause", () => {
     const a = bar(900, 1, 1.2, 0.9, 1.1);

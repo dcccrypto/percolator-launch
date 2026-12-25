@@ -103,6 +103,8 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
   const last = new Map<ProviderResolution, ProviderBar>();
   /** the history was for another unit or token: none of it is drawn */
   let refused = false, lastClose: number | null = null;
+  /** resolutions whose first page came back without any history (the free source's rate limit outlasted the retries) */
+  const bare = new Set<ProviderResolution>();
   const reference = () => { const mark = d.mark?.() ?? null; return kind === "index" ? mark ?? feed.latest() : feed.latest() ?? mark; };
 
   const read = async (res: ProviderResolution, before: number | null): Promise<ProviderBar[]> => {
@@ -141,6 +143,7 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
         const tail = bars.at(-1);
         if (tail && !historyFits(m, tail.close, reference())) { refused = true; bars = []; }
         d.onHistory?.(!refused);
+        if (!refused && !bars.length && historyUrl(m, res, null)) bare.add(res); else bare.delete(res);
         const price = feed.latest();
         // no history at all: one bar at the price now, so the chart starts instead of saying "no data"
         if (!bars.length && price !== null) bars = [foldPrice(null, price, now(), res)];
@@ -165,6 +168,8 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
         if (stopped || refused || hidden()) return;
         const bars = await read(res, null).catch(() => [] as ProviderBar[]);
         if (stopped || !bars.length || !historyFits(m, bars.at(-1)!.close, reference())) return;
+        // the history that was missing is there now: the whole chart is read again, not only its newest bars
+        if (bare.delete(res)) { handlers.onReset?.(); return; }
         for (const b of bars.slice(-3)) {
           const bar = mergeBar(current(), b, tickedAt === b.timeSec);
           if (bar) push(bar);
