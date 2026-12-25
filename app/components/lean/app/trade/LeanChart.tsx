@@ -18,6 +18,8 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { FEED_AGE } from "@/lib/engine/addons/views/user-price";
 import { selectChartEngine, tvLibraryVersion } from "@/lib/tv/config";
 import { leanLines } from "@/lib/tv/lean/lines";
+import { restingLines } from "@/lib/tv/lean/resting-lines";
+import type { ChartLine } from "@/lib/engine/addons/seat/resting-desk";
 import { PriceFeed, candleKind, createLeanProvider, type ChartMarket, type HistoryState } from "@/lib/tv/lean/provider";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
@@ -85,7 +87,7 @@ function useLivePrices(it: MarketItem, feed: PriceFeed, per: bigint, intoCandles
   return prices;
 }
 
-const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it, d, entry }) => {
+const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null; waiting: readonly ChartLine[] }> = ({ it, d, entry, waiting }) => {
   const slab = it.address.toBase58(), per = tokensPer(it), theme = useChartTheme(), go = useAfterNumbers();
   // the page's own name for the market: the token's ticker without the unit, a flagged look-alike with its mint in it
   const ticker = it.asset ?? (it.displaySymbol ? tickerOf(it.displaySymbol, it.unitExp ?? -6) : "Market");
@@ -120,7 +122,7 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
     close = expectedFill({ limits: it.limitsInput, prices, mark: it.markPrice, capUsd: null, held: buys ? -pos.size : pos.size, buys, qty: pos.size, feeBps: it.margins?.tradeFeeBps ?? 0n })?.px ?? null;
   }
   const held = pos ? entry : null;
-  const lines = useMemo(() => leanLines({ mark: it.markPrice, stale, entry: held, liq, close }, per, kind, theme), [it.markPrice, stale, held, liq, close, per, kind, theme]);
+  const lines = useMemo(() => ({ ...leanLines({ mark: it.markPrice, stale, entry: held, liq, close }, per, kind, theme), ...restingLines(waiting, per, theme) }), [it.markPrice, stale, held, liq, close, per, kind, theme, waiting]);
 
   const [engine, setEngine] = useState(() => selectChartEngine({ libraryVersion: tvLibraryVersion(), envEngine: process.env.NEXT_PUBLIC_CHART_ENGINE, query: chartQueryParam() }));
   const fallBack = useCallback((reason: string) => { console.warn(`[chart] TradingView unavailable (${reason}), plain chart shown`); setEngine("lwc"); }, []);
@@ -139,4 +141,5 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
 };
 
 /** `entry`: the position's average fill price, atoms per market unit; null = not known. Keyed: every market gets its own chart, saved layout and feed */
-export const LeanChart: FC<{ it: MarketItem; d?: SeatDesk; entry?: bigint | null }> = ({ it, d, entry = null }) => <Chart key={it.address.toBase58()} it={it} d={d} entry={entry} />;
+const NONE: readonly ChartLine[] = [];
+export const LeanChart: FC<{ it: MarketItem; d?: SeatDesk; entry?: bigint | null; /** stops, take profits and limits that are waiting: drawn as lines */ restingLines?: readonly ChartLine[] }> = ({ it, d, entry = null, restingLines = NONE }) => <Chart key={it.address.toBase58()} it={it} d={d} entry={entry} waiting={restingLines} />;

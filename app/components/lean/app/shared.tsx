@@ -5,7 +5,7 @@
  * trade-history table. Every number comes from lib/engine (adapter reads, add-on views) or the indexer; nothing here builds an instruction.
  */
 import { perEightHours } from "@/lib/engine/slot-time";
-import { useMemo, useState, type FC } from "react";
+import { useMemo, useState, type FC, type ReactNode } from "react";
 import Link from "next/link";
 import type { PublicKey } from "@solana/web3.js";
 import { Button } from "@/components/ui/Button";
@@ -280,7 +280,7 @@ const PnlCell: FC<{ r: PositionRow }> = ({ r }) => {
 
 /** below sm each position row becomes a small card: label above value, health and liquidation price on their own lines (the table needs 760 px) */
 const mobCell = "max-sm:block max-sm:p-0! max-sm:text-left! max-sm:before:mb-0.5 max-sm:before:block max-sm:before:text-[10px] max-sm:before:uppercase max-sm:before:tracking-wide max-sm:before:text-[var(--text-dim)] max-sm:before:content-[attr(data-label)]";
-export const PositionsTable: FC<{ only?: string; /** the ticket beside it says what happened */ quiet?: boolean; /** closes the position in this market of signed orders, here on its own page */ closer?: { key: string; off: boolean; busy: boolean; run: () => void }; testid?: string }> = ({ only, quiet, closer, testid = "lean-positions" }) => {
+export const PositionsTable: FC<{ only?: string; /** the ticket beside it says what happened */ quiet?: boolean; /** closes the position in this market of signed orders, here on its own page */ closer?: { key: string; off: boolean; busy: boolean; run: () => void; /** beside Close: TP/SL */ extra?: ReactNode }; testid?: string }> = ({ only, quiet, closer, testid = "lean-positions" }) => {
   const { rows, markets, account } = usePositions();
   const shown = rows?.filter((r) => !only || r.key === only);
   const busy = markets.busy !== null || account.actions.busy !== null;
@@ -316,7 +316,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
                   </td>
                   <td role="cell" className={`${tdCls} text-right ${mobCell} max-sm:col-span-1 max-sm:self-end max-sm:before:hidden`}>
                     {closer?.key === r.key ? (
-                      <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={closer.off} loading={closer.busy} onClick={closer.run}>Close</Button>
+                      <span className="inline-flex flex-wrap justify-end gap-2 max-sm:justify-start">{closer.extra}<Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={closer.off} loading={closer.busy} onClick={closer.run}>Close</Button></span>
                     ) : r.item?.bySeat ? (
                       <Link data-testid="lean-position-manage" className="text-[12px] underline hover:text-[var(--accent)]" href={`/trade/${r.key}`}>Close or change</Link>
                     ) : r.item?.riskCfg ? (

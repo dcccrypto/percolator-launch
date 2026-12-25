@@ -26,7 +26,7 @@ import { AGAIN, ASKED, SPOILT, awayText, filledText } from "@/lib/engine/addons/
 import { tokensPer } from "@/lib/engine/per-token";
 
 let store: KeyStore | null = null;
-const keysOf = () => (store ??= browserKeys());
+export const keysOf = () => (store ??= browserKeys());
 const idle: LaneState = { alive: 0, away: false, slot: null, prices: [], capUsd: null, minUsd: null };
 
 export type SeatStatus = { tone: "busy" | "good" | "bad"; text: string; stage?: Stage["at"]; ms?: number; /** the transaction behind it */ tx?: string; /** the order's number was already used when it got there */ used?: true; /** the answer got lost: it may have happened */ unsure?: true };

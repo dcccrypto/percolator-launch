@@ -26,6 +26,9 @@ import { useLivePrices } from "@/hooks/lean/addons/useLivePrice";
 import { SeatMoney, SeatTicket } from "../../addons/SeatTicket";
 import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { closeNote, isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
+import { useResting, type RestingView } from "@/hooks/lean/addons/useResting";
+import { OpenOrdersPanel } from "../../addons/resting/OpenOrdersPanel";
+import { TpSlButton } from "../../addons/resting/TpSlDialog";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { indexerUrl } from "@/components/lean/HistoryPanel";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, usePositions, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
@@ -170,15 +173,15 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
   );
 };
 
-const TABS = [["positions", "Positions"], ["trades", "Trades"], ["mine", "Your trades"], ["liquidations", "Liquidations"], ["info", "Market info"]] as const;
+const TABS = [["positions", "Positions"], ["orders", "Orders"], ["trades", "Trades"], ["mine", "Your trades"], ["liquidations", "Liquidations"], ["info", "Market info"]] as const;
 type Tab = (typeof TABS)[number][0];
 /** the panel under the chart. Every tab stays mounted (hidden) so switching is instant and nothing refetches */
-const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<typeof useMarketNames>; wallet: string | null; /** the position at the price now */ size?: bigint }> = ({ it, d, m, names, wallet, size }) => {
+const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<typeof useMarketNames>; wallet: string | null; /** the position at the price now */ size?: bigint; rest?: RestingView; entry?: bigint | null }> = ({ it, d, m, names, wallet, size, rest, entry = null }) => {
   const key = it.address.toBase58();
   const settingUp = !!it.trading && it.trading.stage !== "ready";
   const [tab, setTab] = useState<Tab>(settingUp ? "info" : "positions");
   const count = m.items?.filter((x) => x.position).length ?? 0, indexer = !!indexerUrl();
-  const tabs = TABS.filter(([k]) => (k !== "mine" || wallet) && (indexer || (k !== "mine" && k !== "trades")));
+  const tabs = TABS.filter(([k]) => (k !== "mine" || wallet) && (k !== "orders" || !!rest) && (indexer || (k !== "mine" && k !== "trades")));
   const cur = tabs.some(([k]) => k === tab) ? tab : "positions";
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -188,7 +191,9 @@ const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<type
   };
   const body: Record<Tab, ReactNode> = {
     // without the price servers a close is asked with the wallet: the ticket explains that, so the row does not offer it
-    positions: <PositionsTable quiet {...(it.bySeat && !d.lane.away && (!d.view?.seat.asked || d.view.seat.forced) ? { closer: { key, off: d.busy !== null, busy: d.busy === "close", run: () => void d.close(it.markPrice) } } : {})} />,
+    positions: <PositionsTable quiet {...(it.bySeat && !d.lane.away && (!d.view?.seat.asked || d.view.seat.forced) ? { closer: { key, off: d.busy !== null, busy: d.busy === "close", run: () => void d.close(it.markPrice), ...(rest && d.view?.account.positions[0] ? { extra: <TpSlButton rest={rest} asset={it.asset ?? ""} position={{ holding: d.view.account.positions[0].side, size: d.view.account.positions[0].size, entry }} /> } : {}) } } : {})} />,
+    orders: rest ? <OpenOrdersPanel rest={rest} asset={it.asset ?? ""} connected={!!wallet} /> : null,
+
     trades: <HistoryTable market={key} title="Recent trades" testid="lean-market-trades" limit={12} />,
     mine: wallet ? <HistoryTable trader={wallet} title="Your trades" testid="lean-history" limit={25} names={names} /> : null,
     liquidations: <LiquidationsTable market={key} names={names} />,
@@ -201,7 +206,7 @@ const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<type
         {tabs.map(([k, label]) => (
           <button key={k} type="button" role="tab" id={`lean-tab-${k}`} data-testid={`lean-tab-${k}`} aria-selected={cur === k} aria-controls={`lean-panel-${k}`} tabIndex={cur === k ? 0 : -1} onClick={() => setTab(k)}
             className={`shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-[11px] font-medium transition-colors ${cur === k ? "border-[var(--accent)] text-[var(--text)]" : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>
-            {label}{k === "positions" && count > 0 ? ` (${count})` : ""}
+            {label}{k === "positions" && count > 0 ? ` (${count})` : ""}{k === "orders" && rest ? ` (${rest.count})` : ""}
           </button>
         ))}
         </div>
@@ -273,6 +278,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const [side, setSide] = useChoice<"long" | "short">("order", seen ?? "", "long"), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
   const acct = useLeanAccount(), seat = useSeat(app.addons.ctx, it ?? null, () => Promise.all([m.refresh(), acct.refresh()]));
   const row = usePositions().rows?.find((r) => r.key === it?.address.toBase58()), entry = row?.entry ?? null;
+  const rest = useResting(app.addons.ctx, it ?? null, seat);
   // a market made a moment ago is in the list before its pool is (just-launched.ts): it is looked for until the pool is there too
   const looking = useLookFor(want && (it === null || it?.trading?.stage === "no-risk") ? want : null, m.refresh);
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
@@ -307,14 +313,14 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                 <MarketWarnings it={noted(it)} />
               </div>
               <div className="flex flex-col gap-2 px-2 pt-2 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[clamp(480px,64dvh,860px)_auto] lg:gap-3 lg:px-6">
-                <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:h-full"><LeanChart it={it} d={seat} entry={entry} /></div>
+                <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:h-full"><LeanChart it={it} d={seat} entry={entry} {...(it.bySeat ? { restingLines: rest.lines } : {})} /></div>
                 {/* the order ticket follows the chart on a phone; from lg it is the right-hand column over both rows */}
                 <div id="order" data-testid="lean-trade-side" className="flex min-w-0 scroll-mt-28 flex-col gap-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:gap-3">
                   {it.bySeat
-                    ? <><SeatTicket key={it.address.toBase58()} it={it} d={seat} buys={buys} setBuys={setBuys} /><SeatMoney d={seat} live={now} /></>
+                    ? <><SeatTicket key={it.address.toBase58()} it={it} d={seat} buys={buys} setBuys={setBuys} rest={rest} /><SeatMoney d={seat} live={now} /></>
                     : <><Ticket it={it} m={m} buys={buys} setBuys={setBuys} />{w.publicKey && <AccountPanel compact />}</>}
                 </div>
-                <div className="min-w-0 lg:col-start-1 lg:row-start-2"><Dock it={it} size={row?.notional} d={seat} m={m} names={names} wallet={w.publicKey?.toBase58() ?? null} /></div>
+                <div className="min-w-0 lg:col-start-1 lg:row-start-2"><Dock it={it} size={row?.notional} d={seat} m={m} names={names} wallet={w.publicKey?.toBase58() ?? null} {...(it.bySeat ? { rest, entry } : {})} /></div>
               </div>
               <div className="px-4 lg:px-6"><BetaFootnote /></div>
               <OrderBar onPick={setBuys} market={it.address.toBase58()} />

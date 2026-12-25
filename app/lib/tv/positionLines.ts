@@ -29,7 +29,9 @@ export interface LineSpec {
   text: string;
 }
 
-export type DesiredLines = Partial<Record<LineKind, LineSpec>>;
+/** a waiting stop loss, take profit or limit order: one line each, named `rest:` and its id (lib/tv/lean/resting-lines.ts) */
+export type RestKey = `rest:${string}`;
+export type DesiredLines = Partial<Record<LineKind, LineSpec>> & Record<RestKey, LineSpec>;
 
 const valid = (p: number | null | undefined): p is number => p != null && Number.isFinite(p) && p > 0;
 
@@ -105,7 +107,7 @@ interface Live {
  * line is one setPoints, a recoloured one is one setProperties.
  */
 export class PositionLines {
-  private readonly lines = new Map<LineKind, Live>();
+  private readonly lines = new Map<string, Live>();
   private latest: DesiredLines = {};
   private disposed = false;
 
@@ -128,8 +130,9 @@ export class PositionLines {
     this.latest = desired;
     const chart = this.safeChart();
     if (!chart) return;
-    for (const kind of LINE_KINDS) {
-      const want = desired[kind];
+    const wanted = desired as Record<string, LineSpec | undefined>;
+    for (const kind of new Set<string>([...LINE_KINDS, ...Object.keys(wanted), ...this.lines.keys()])) {
+      const want = wanted[kind];
       const have = this.lines.get(kind);
       if (!want) {
         if (have) this.remove(kind, have, chart);
@@ -147,7 +150,7 @@ export class PositionLines {
     }
   }
 
-  private create(kind: LineKind, spec: LineSpec, chart: TvChartApi): void {
+  private create(kind: string, spec: LineSpec, chart: TvChartApi): void {
     const live: Live = { id: null, creating: null, spec };
     this.lines.set(kind, live);
     let made: Promise<TvEntityId>;
@@ -174,7 +177,7 @@ export class PositionLines {
     live.creating = made.then(
         (id) => {
           live.creating = null;
-          if (this.disposed || this.lines.get(kind) !== live || !this.latest[kind]) {
+          if (this.disposed || this.lines.get(kind) !== live || !(this.latest as Record<string, LineSpec | undefined>)[kind]) {
             try {
               chart.removeEntity(id);
             } catch {
@@ -195,7 +198,7 @@ export class PositionLines {
       );
   }
 
-  private update(kind: LineKind, live: Live, want: LineSpec, chart: TvChartApi): void {
+  private update(kind: string, live: Live, want: LineSpec, chart: TvChartApi): void {
     if (live.id == null) return;
     const prev = live.spec;
     let shape: ReturnType<TvChartApi["getShapeById"]>;
@@ -220,7 +223,7 @@ export class PositionLines {
     }
   }
 
-  private remove(kind: LineKind, live: Live, chart: TvChartApi): void {
+  private remove(kind: string, live: Live, chart: TvChartApi): void {
     this.lines.delete(kind);
     if (live.id != null) {
       try {
