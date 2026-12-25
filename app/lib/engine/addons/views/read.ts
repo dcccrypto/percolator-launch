@@ -223,7 +223,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     let coreState: Market | undefined;
     try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm, markPrice: m.markPrice }; coreState = m; } catch { margins = undefined; coreState = undefined; }
     const halted = relayCfgHalted(relayBy.get(k)?.cfg ?? null, address);
-    const priced = u && coreState ? tokenPrice({ markPrice: coreState.markPrice, maxMoveBps: coreState.maxMoveBps, lastOracleSlot: coreState.lastOracleSlot, oi: coreState.oiLong > coreState.oiShort ? coreState.oiLong : coreState.oiShort, spreadBps: lim?.cfg.spreadBps ?? BigInt(MIN_SPREAD_BPS), halted }, await ctx.conn.getAccountInfo(new PublicKey(u.feed.feed), "confirmed"), u.program, f.nowSlot) : undefined;
+    const priced = u && coreState ? tokenPrice({ markPrice: coreState.markPrice, maxMoveBps: coreState.maxMoveBps, lastOracleSlot: coreState.lastOracleSlot, oi: coreState.oiLong > coreState.oiShort ? coreState.oiLong : coreState.oiShort, spreadBps: lim?.cfg.spreadBps ?? BigInt(MIN_SPREAD_BPS), halted, signed: seat !== undefined }, await ctx.conn.getAccountInfo(new PublicKey(u.feed.feed), "confirmed"), u.program, f.nowSlot) : undefined;
     out.push({
       address, label: sym ?? name ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted,

@@ -4,7 +4,7 @@
  * The order box of a market whose pool is traded through the price servers. The first trade is one approval (account here, this browser's key, money), then the order fills; every later
  * order needs no wallet window. When the servers are away the wallet can still close, on the chain.
  */
-import { useEffect, type FC } from "react";
+import { useEffect, useRef, type FC } from "react";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button } from "@/components/ui/Button";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
@@ -16,7 +16,7 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { BoxNote } from "@/components/lean/BoxNote";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
-import { basePrice, tooFarApart } from "@/lib/engine/addons/seat/servers";
+import { CLOSE_ASK_BPS, basePrice, closeGapBps, pricesKnown, tooFarApart } from "@/lib/engine/addons/seat/servers";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { APART, NO_CAP, CONSENT, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
 import { formatMarkPrice } from "@/lib/format";
@@ -57,7 +57,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const size = box.text ?? "", entered = parseUnits(size, 6);
   const q = entered === null ? null : inUsd ? (base > 0n ? (entered * 1_000_000n) / base : null) : entered, notional = q ? (q * base) / 1_000_000n : null;
 
-  const opens = !!q && opensPosition(held, buys, q), gate = tradeGate(input, buys, q, connected && view === undefined, held !== 0n, !!it.halted, openBlockLine(it), it.asset ?? "");
+  const opens = !!q && opensPosition(held, buys, q), gate = tradeGate(input, buys, q, connected && view === undefined, held !== 0n, !!it.halted, openBlockLine(it.priceCheck === "far" && pricesKnown(d.lane.prices) ? { ...it, priceCheck: undefined } : it), it.asset ?? "");
   const sideOi = it.limitsInput ? (buys ? it.limitsInput.market.oiLong : it.limitsInput.market.oiShort) : 0n;
   // the smaller of what the pool can take and what the token's own pools allow
   const free = it.limits ? ((buys ? it.limits.roomBuy : it.limits.roomSell) * base) / 1_000_000n : null, usedUsd = (sideOi * base) / 1_000_000n, under = capUsd == null ? null : capUsd > usedUsd ? capUsd - usedUsd : 0n;
@@ -156,11 +156,29 @@ export const SeatStatusLine: FC<{ d: Pick<SeatDesk, "status"> }> = ({ d }) => d.
   </div>
 ) : null;
 
+/** the token's pool is far from the price on the page: what a close pays now, and a second press. The price in the button is the one that is agreed to */
+const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bigint; buys: boolean; d: SeatDesk }> = ({ share, base, mark, worth, buys, d }) => {
+  const at = useRef<HTMLDivElement>(null), off = d.busy !== null;
+  useEffect(() => { at.current?.scrollIntoView?.({ block: "nearest" }); }, []); // the row's Close can be a screen away
+  return (
+    <div ref={at} className="mb-2" data-testid="seat-far" role="alert">
+      <Notice tone="warn">
+        The token&apos;s own pool is at {px(base)}, {buys ? "above" : "below"} the {px(mark)} shown here, which has not caught up. Closing {share === 100 ? "everything" : `${share}%`} now fills near {px(base)}, about {usd(worth)}.
+        <span className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" data-testid="seat-far-yes" disabled={off} onClick={() => void d.close(mark, share, base)}>Close near {px(base)}</Button>
+          <Button size="sm" variant="secondary" data-testid="seat-far-no" disabled={off} onClick={d.dropFar}>Keep it</Button>
+        </span>
+      </Notice>
+    </div>
+  );
+};
+
 /** close: at once through the servers, else on the chain with the wallet */
 export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice">; d: SeatDesk }> = ({ it, d }) => {
   const pos = d.view?.account.positions[0], s = d.view?.seat;
   if (!pos || !s) return null;
-  const buys = pos.side === "short", worst = exitWorst(basePrice(d.lane.prices, it.markPrice, buys), buys), off = d.busy !== null;
+  const buys = pos.side === "short", base = basePrice(d.lane.prices, it.markPrice, buys), worst = exitWorst(base, buys), off = d.busy !== null;
+  const gap = closeGapBps(d.lane.prices, it.markPrice, buys), far = gap >= CLOSE_ASK_BPS, way = buys ? "above" : "below", worth = (share: number) => (pos.size * BigInt(share) * base) / 100_000_000n;
   if (s.asked) {
     const age = Math.max(0, Math.round(Date.now() / 1000 - Number(s.askTime)));
     return (
@@ -178,13 +196,14 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice">; d: SeatDesk }> =
   return (
     <div className="mt-2">
       {d.lane.away && <div className="mb-2"><Notice tone="warn" testid="seat-away">{SERVERS_AWAY}</Notice></div>}
+      {d.far && gap >= 100n && !d.lane.away && <FarClose share={d.far.share} base={base} mark={it.markPrice} worth={worth(d.far.share)} buys={buys} d={d} />}
       <div className="flex gap-1">
         {!d.lane.away && ([25, 50] as const).map((s) => <Button key={s} variant="secondary" data-testid={`seat-close-${s}`} aria-label={`Close ${s}% of the position`} disabled={off} onClick={() => void d.close(it.markPrice, s)}>{s}%</Button>)}
         <Button className="min-w-0 flex-1 px-2! whitespace-nowrap" variant="secondary" data-testid={d.lane.away ? "seat-ask-close" : "seat-close"} disabled={off} loading={d.busy === "close" || d.busy === "ask"} onClick={() => void (d.lane.away ? d.askClose() : d.close(it.markPrice))}>
-          {d.lane.away ? "Close with your wallet" : `Close all ${usd(pos.notional, 0)}`}
+          {d.lane.away ? "Close with your wallet" : `Close all ${usd(far ? worth(100) : pos.notional, 0)}`}
         </Button>
       </div>
-      {!d.lane.away && <p className="mt-1 text-right text-[11px] tabular-nums text-[var(--text-dim)]">{buys ? "at most" : "at least"} {px(worst)}, no spread</p>}
+      {!d.lane.away && <p data-testid="seat-close-worst" className={`mt-1 text-right text-[11px] tabular-nums ${far ? "text-[var(--warning)]" : "text-[var(--text-dim)]"}`}>{buys ? "at most" : "at least"} {px(worst)}, no spread{far ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>}
     </div>
   );
 };

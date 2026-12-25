@@ -130,8 +130,23 @@ export function basePrice(prices: readonly bigint[], mark: bigint, buys: boolean
   return buys ? (px > mark ? px : mark) : px < mark ? px : mark;
 }
 
+/** how much worse than the mark a close would fill now, bps; 0 = not worse. After a crash the token's pool, and so the servers' price, is far ahead of the market's price */
+export function closeGapBps(prices: readonly bigint[], mark: bigint, buys: boolean): bigint {
+  if (mark <= 0n) return 0n;
+  const px = basePrice(prices, mark, buys);
+  return ((buys ? px - mark : mark - px) * 10_000n) / mark;
+}
+/** from here on a close is asked about first: everything beside the button counts at the mark */
+export const CLOSE_ASK_BPS = 300n;
+/** the price a close's limit counts from: the one that stood on the page at the press, or the one the trader has just agreed to. Null = ask first */
+export function closeFrom(prices: readonly bigint[], mark: bigint, buys: boolean, sure?: bigint): bigint | null {
+  return sure ?? (closeGapBps(prices, mark, buys) >= CLOSE_ASK_BPS ? null : basePrice(prices, mark, buys));
+}
+
 /** the program's own bound (RiskController gapBps): an opening needs the chain's price within the pool's spread, at most 1 %, of both signed prices */
 export const GAP_MAX_BPS = ORDER_GAP;
+/** the servers' own prices are here: they, not the feed account, say whether the mark is near enough for an opening */
+export const pricesKnown = (prices: readonly bigint[]): boolean => prices.length >= NEED;
 /** true = no two servers could sign an opening the program takes now. Not a fast market: the chain's price also follows the token's last trade, which carries the pool's fee */
 export function tooFarApart(prices: readonly bigint[], mark: bigint, spreadBps: bigint): boolean {
   if (prices.length < NEED || mark <= 0n) return false;

@@ -90,5 +90,17 @@ describe("close", () => {
     render(<SeatClose it={item()} d={desk({ view: seat({ side: "long", size: U, asked: true }) })} />); expect(screen.getByTestId("seat-asked").textContent).toMatch(/usually in 10 to 20 seconds/); expect(screen.queryByTestId("seat-close")).toBeNull(); expect(screen.queryByTestId("seat-drop")).toBeNull(); cleanup();
     const { container } = render(<SeatClose it={item()} d={desk()} />); expect(container.innerHTML).toBe("");
   });
+  it("the feed account may still be catching up: the servers' own prices say whether an opening is near enough", () => {
+    show(desk(), item({ priceCheck: "far" })); type("seat-size-input", "50"); expect(btn("seat-submit").disabled).toBe(false); cleanup(); __forgetTypedForTest();
+    for (const [it0, prices] of [[item({ priceCheck: "far" }), []], [item({ priceCheck: "old" }), [P, P, P]], [item(), [P * 2n, P * 2n, P * 2n]]] as const) { show(desk({ lane: { alive: 3, away: false, slot: 1000n, prices, capUsd: 10_000n * U, minUsd: 5n * U } }), it0); type("seat-size-input", "50"); expect(btn("seat-submit").disabled).toBe(true); cleanup(); __forgetTypedForTest(); }
+  });
+  it("the token's pool has crashed: every number says so, and the second press agrees to that price", () => {
+    const L = P / 20n, lane = { alive: 3, away: false, slot: 1000n, prices: [L, L, L], capUsd: 10_000n * U, minUsd: 5n * U }, view = seat({ side: "long", size: (100n * U * U) / P }); let dropped = 0;
+    render(<SeatClose it={item()} d={desk({ view, lane, far: null })} />); expect(btn("seat-close").textContent).toBe("Close all $5"); expect(screen.getByTestId("seat-close-worst").textContent).toMatch(/pool is 95% below the price shown/); expect(screen.queryByTestId("seat-far")).toBeNull(); cleanup();
+    render(<SeatClose it={item()} d={desk({ view, lane, far: { share: 25 }, dropFar: () => { dropped++; } })} />); expect(screen.getByTestId("seat-far").textContent).toMatch(/Closing 25% now fills near .*about \$1\.2/);
+    fireEvent.click(btn("seat-far-yes")); expect(closed).toEqual([[P, 25, L]]); fireEvent.click(btn("seat-far-no")); expect(dropped).toBe(1); cleanup();
+    // the price has caught up in the meantime: nothing is left to ask
+    render(<SeatClose it={item()} d={desk({ view, far: { share: 25 } })} />); expect(screen.queryByTestId("seat-far")).toBeNull(); expect(btn("seat-close").textContent).toBe("Close all $100");
+  });
 });
 void PublicKey;

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Ed25519Program, Keypair, PublicKey } from "@solana/web3.js";
 import nacl from "tweetnacl";
-import { AWAY_MS, Lane, basePrice, tooFarApart, type Desk, type Socket } from "@/lib/engine/addons/seat/servers";
+import { AWAY_MS, Lane, basePrice, closeFrom, closeGapBps, tooFarApart, type Desk, type Socket } from "@/lib/engine/addons/seat/servers";
 import { ALL, ORDER_SIZE, deriveSeat, orderMessage, parseOrder, parseSeat, type Order, type Pool } from "@/lib/engine/addons/seat/orders";
 import { closeAll, closeShare, exitWorst, seatOrder, type Stage } from "@/lib/engine/addons/seat/flow";
 import { placeFor } from "@/lib/engine/addons/seat/plans";
@@ -45,6 +45,15 @@ const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
+
+describe("a close far from the price on the page", () => {
+  const M = 1_000_000n, at = (x: bigint) => [x, x, x];
+  it("asks from 3 % worse on, both sides; a better price, no servers' price or a yes never asks", () => {
+    expect(closeFrom(at(970_100n), M, false)).toBe(970_100n); expect(closeFrom(at(970_000n), M, false)).toBeNull(); expect(closeFrom(at(1_030_000n), M, true)).toBeNull(); expect(closeFrom(at(1_029_900n), M, true)).toBe(1_029_900n);
+    expect(closeFrom(at(2n * M), M, false)).toBe(M); expect(closeFrom(at(M / 2n), M, true)).toBe(M); expect(closeFrom([1n], M, false)).toBe(M); expect(closeFrom(at(50_000n), M, false, 50_000n)).toBe(50_000n);
+  });
+  it("one server alone cannot make it ask or hide it", () => { expect(closeGapBps([1n, M, M], M, false)).toBe(0n); expect(closeGapBps([50_000n, 50_000n, M], M, false)).toBe(9_500n); expect(closeGapBps(at(M), 0n, false)).toBe(0n); });
+});
 
 describe("the line to the price servers", () => {
   it("says hello to all three and shows a price only when two servers have one", () => {

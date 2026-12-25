@@ -18,10 +18,10 @@ export interface TokenPrice {
   /** most open interest per side in which new positions are taken, quote atoms */ capUsd: bigint;
   /** why a new position would be refused; undefined = it would be taken */ check?: PriceCheck;
 }
-export interface MarkNow { markPrice: bigint; maxMoveBps: bigint; lastOracleSlot: bigint; /** the larger side, contracts */ oi: bigint; spreadBps: bigint; halted: boolean }
+export interface MarkNow { markPrice: bigint; maxMoveBps: bigint; lastOracleSlot: bigint; /** the larger side, contracts */ oi: bigint; spreadBps: bigint; halted: boolean; /** the pool takes signed orders only (seat/orders.ts) */ signed?: boolean }
 
 /**
- * Every opening order of this app carries ONE price update in front of it, so the mark that counts is the one after that update: it goes to the price the market follows, by at most
+ * Every opening order that the wallet sends carries ONE price update in front of it, so the mark that counts is the one after that update: it goes to the price the market follows, by at most
  * maxMoveBps, however long ago the last one was; half of that in the very next slot, nothing in the same slot (FeedRelay stepBps, Core priceBounds).
  */
 export function markAfterUpdate(m: Pick<MarkNow, "markPrice" | "maxMoveBps" | "lastOracleSlot">, target: bigint, nowSlot: bigint): bigint {
@@ -35,7 +35,10 @@ export function tokenPrice(m: MarkNow, account: { owner: PublicKey; data: Uint8A
   const f = account && account.owner.toBase58() === program ? readFeedAccount(account.data, nowSlot) : null;
   if (!f || f.price === 0n) return { price: 0n, ageSlots: null, capUsd: f?.capUsd ?? 0n, check: m.halted ? "halted" : "no-price" };
   const ageSlots = nowSlot > f.publishSlot ? nowSlot - f.publishSlot : 0n;
-  const check = RC.openRefusal({ price: f.price, old: ageSlots > FEED_AGE, halted: m.halted || f.paused, capUsd: f.capUsd }, markAfterUpdate(m, f.limPrice, nowSlot), m.spreadBps, m.oi) ?? undefined;
+  // a signed order brings no price update, and its own rule is wider: the mark as it stands within ORDER_GAP of the price (PoolOrders openGate)
+  const mark = m.signed ? m.markPrice : markAfterUpdate(m, f.limPrice, nowSlot), off = f.price > mark ? f.price - mark : mark - f.price;
+  const price = m.signed && off <= (mark * companions.poolOrders.ORDER_GAP) / 10_000n ? mark : f.price;
+  const check = RC.openRefusal({ price, old: ageSlots > FEED_AGE, halted: m.halted || f.paused, capUsd: f.capUsd }, mark, m.spreadBps, m.oi) ?? undefined;
   return { price: f.price, ageSlots, capUsd: f.capUsd, ...(check ? { check } : {}) };
 }
 

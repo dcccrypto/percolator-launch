@@ -17,6 +17,7 @@ const BY_CODE: Record<number, string> = {
   1024: "This market is full. Try a smaller order.",
   1025: "Too much leverage for this market. Try a smaller order or deposit more.",
   1026: "New positions are not open yet on this market.",
+  106: "This market has had no fresh price for a while, and until it has one nothing can fill at a worse price than the one shown. Nothing happened, try again in a moment.",
   // Core's own margin checks: the trader's or, also for a close after a large move, the pool's (docs/risk-known-limits.md, 9)
   107: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through.",
   108: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through.",

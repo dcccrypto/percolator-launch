@@ -18,7 +18,7 @@ import { afterFill } from "@/lib/engine/addons/seat/after-fill";
 import { dropAhead, liveSeat, liveSeats, newer, onLive, seatKey, tellAll, tellSeat } from "@/lib/engine/addons/seat/live";
 import { bookOf, noteFill, put } from "@/lib/engine/addons/seat/entry";
 import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
-import { basePrice, laneFor, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
+import { closeFrom, laneFor, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
 import { closeShare, exitWorst, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { SERVERS_AWAY, filledText } from "@/lib/engine/addons/seat/words";
 
@@ -41,7 +41,9 @@ export interface SeatDesk {
   /** the order; `first`: what the wallet signs before it (money and this browser's key). True = filled */
   trade: (w: Wish, first?: { amount: bigint; done?: Settle }, done?: Settle) => Promise<boolean>;
   /** `share`: percent of the position, 100 = all of it */
-  close: (mark: bigint, share?: 25 | 50 | 100) => Promise<boolean>;
+  close: (mark: bigint, share?: 25 | 50 | 100, /** the price the trader has just agreed to */ sure?: bigint) => Promise<boolean>;
+  /** a close that would fill far from the price on the page: nothing is sent until the trader agrees to a price */ far: { share: 25 | 50 | 100 } | null;
+  dropFar: () => void;
   leave: (amount?: bigint, done?: Settle) => Promise<boolean>;
   removeKey: (key: PublicKey) => Promise<boolean>;
   askClose: () => Promise<boolean>;
@@ -77,10 +79,10 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   useEffect(() => { let on = true; setKey(undefined); if (at58) void keysOf().get(at58).then((k) => { if (on) setKey(k); }); return () => { on = false; }; }, [at58]);
   const mayTrade = !!view && keyWorks(view.seat, key?.publicKey, state.slot ?? 0n);
 
-  const [busy, setBusy] = useState<string | null>(null), [status, setStatus] = useState<SeatStatus | null>(null);
+  const [busy, setBusy] = useState<string | null>(null), [status, setStatus] = useState<SeatStatus | null>(null), [far, setFar] = useState<SeatDesk["far"]>(null);
   // `landed`: the order of the press before is filled and only the chain's word is missing. The next press waits for that instead of being lost
   const inflight = useRef(false), landed = useRef(false), run = useRef<Promise<unknown>>(Promise.resolve()), presser = useRef<string | null>(null), me58 = me?.toBase58() ?? null;
-  useEffect(() => { presser.current = me58; setStatus(null); return () => { presser.current = null; }; }, [me58, at58]);
+  useEffect(() => { presser.current = me58; setStatus(null); setFar(null); return () => { presser.current = null; }; }, [me58, at58]);
 
   const act = useCallback(async (name: string, f: () => Promise<SeatStatus>, done?: Settle): Promise<boolean> => {
     if (!ctx || !pool.data || !me || !at || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setStatus({ tone: "bad", text: "Connect a wallet first." }); done?.("failed"); return false; }
@@ -143,15 +145,21 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       const v = first ? await pay(first.amount, true).then((x) => { cash("landed"); return x; }, (e) => { cash(outcomeOf(e)); throw e; }) : await freshSeat();
       return fill(v, w, done);
     }, done).finally(() => cash("failed")); },
-    close: (mark, share = 100) => act("close", async () => {
+    far, dropFar: () => setFar(null),
+    close: async (mark, share = 100, sure) => {
+      const from = closeFrom(lane && cfg ? lane.state(cfg).prices : [], mark, view?.account.positions[0]?.side === "short", sure);
+      if (from === null) { setStatus(null); setFar({ share }); return false; }
+      setFar(null);
+      return act("close", async () => {
       if (!lane || lane.state(cfg!).away) return { tone: "bad", text: SERVERS_AWAY };
       let v = await freshSeat(); const p = v.account.positions[0];
       if (!p) return { tone: "bad", text: "You have no position here." };
       const k = await keysOf().get(at58!);
       if (!keyWorks(v.seat, k?.publicKey, lane.slot() ?? 0n)) v = await pay(0n, true);
       const buys = p.side === "short";
-      return fill(v, closeShare(p, share, exitWorst(basePrice(lane.state(cfg!).prices, mark, buys), buys)));
-    }),
+      return fill(v, closeShare(p, share, exitWorst(from, buys)));
+      });
+    },
     leave: (amount, done) => act("withdraw", async () => { const p = await send("Waiting for your wallet…", () => planLeave({ ...base(), amount })); if (p.closes) await keysOf().drop(at58!); return { tone: "good", text: "Withdrawn to your wallet." }; }, done),
     removeKey: (k) => act("remove", async () => { await send("Waiting for your wallet…", () => planRemoveKey({ ...base(), key: k })); if (key?.publicKey.equals(k)) { await keysOf().drop(at58!); setKey(null); } return { tone: "good", text: "Removed. That device can no longer trade." }; }),
     askClose: () => act("ask", async () => { await send("Waiting for your wallet…", () => planAskClose(base())); return { tone: "good", text: "Close asked. It fills at the next price that is agreed, usually in 10 to 20 seconds." }; }),
