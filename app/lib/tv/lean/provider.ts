@@ -144,7 +144,7 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
     const r = await get(url);
     if (!r.ok) throw new Error(`price history HTTP ${r.status}`);
     const j = (await r.json()) as { candles?: { timestamp: number; open: number; high: number; low: number; close: number; volume: number }[] };
-    const bars = normalizeBars((j.candles ?? []).map((c) => ({ timeSec: Math.floor(c.timestamp / 1000), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume })));
+    const bars = normalizeBars((j.candles ?? []).map((c) => ({ timeSec: Math.floor(c.timestamp / 1000), open: c.open, high: c.high, low: c.low, close: c.close, volume: Math.round(c.volume) })));
     return before === null ? bars : bars.filter((b) => b.timeSec < before);
   };
   /** an empty answer is mostly a rate limit of the free history source: asked again before it is believed */
@@ -168,7 +168,7 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
       // whatever symbol a saved layout names, this chart is of this market: the order ticket beside it cannot follow a symbol change
       // the axis digits are fixed here, before any bar: the mark is known even when nothing else is
       const ref = livePrice() ?? lastClose ?? mark();
-      return { slab: m.slab, symbol: m.ticker, description: `${m.ticker} · ${what}`, referencePrice: ref, hasVolume: shows !== "mark", priceScale: 10 ** axisDecimals(ref), exchange: shows === "dex" ? "DEX" : shows === "index" ? "Index" : "Percolator" };
+      return { slab: m.slab, symbol: m.ticker, description: `${m.ticker} · ${what}`, referencePrice: ref, hasVolume: shows !== "mark", volumeDecimals: 0, priceScale: 10 ** axisDecimals(ref), exchange: shows === "dex" ? "DEX" : shows === "index" ? "Index" : "Percolator" };
     },
     async searchSymbols() { return []; },
     async getBars(req): Promise<BarsPage> {

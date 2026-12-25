@@ -129,6 +129,12 @@ describe("close", () => {
   it("the price servers take no close of this seat: the wallet's way is offered instead", () => {
     render(<SeatClose it={item()} d={desk({ view: seat({ side: "long", size: U }), byWallet: true })} />); expect(screen.queryByTestId("seat-close-25")).toBeNull(); fireEvent.click(btn("seat-ask-close")); expect(closed).toEqual([["ask"]]);
   });
+  it("a close the servers refused: the wallet's way stands under the button that did not work, and goes once the close is asked", () => {
+    const view = seat({ side: "long", size: U });
+    render(<SeatClose it={item()} d={desk({ view })} />); expect(screen.queryByTestId("seat-stuck")).toBeNull(); cleanup();
+    render(<SeatClose it={item()} d={desk({ view, stuck: true })} />); expect(screen.getByTestId("seat-close")).toBeTruthy(); fireEvent.click(btn("seat-ask-close")); expect(closed).toEqual([["ask"]]); cleanup();
+    render(<SeatClose it={item()} d={desk({ view: { ...view, seat: { ...view.seat, asked: true } }, stuck: true })} />); expect(screen.queryByTestId("seat-stuck")).toBeNull();
+  });
   it("a position that was closed for its margin is not just gone", () => {
     const under = { sig: "S", broke: false, px: P, qty: U }; show(desk({ under })); expect(screen.getByTestId("seat-under").textContent).toMatch(/margin fell below 10%/); cleanup();
     show(desk({ under, view: seat({ side: "long", size: U }) })); expect(screen.queryByTestId("seat-under")).toBeNull();

@@ -14,7 +14,7 @@ import { liqEdgeFromRange, type LiqEdge } from "@/lib/tv/liqEdge";
 import { loadTradingView, TvLoadError } from "@/lib/tv/loadLibrary";
 import { PositionLines, type DesiredLines } from "@/lib/tv/positionLines";
 import { LocalStorageSaveLoadAdapter, createSettingsAdapter, loadSlabLayout, safeStorage, saveSlabLayout, type KeyValueStorage } from "@/lib/tv/saveLoadAdapter";
-import { chartOverrides, type SiteThemeName } from "@/lib/tv/theme";
+import { leanChartOverrides, type SiteThemeName } from "@/lib/tv/theme";
 import type { TvResolution, TvWidget } from "@/lib/tv/types";
 import { DEFAULT_INTERVAL, buildWidgetOptions, chartTimezone, type TvLayoutMode } from "@/lib/tv/widgetOptions";
 
@@ -84,7 +84,7 @@ export const LeanTvChart: FC<{
       if (dead) return;
       if (!ok) { fail("ready-timeout"); return; }
       const chart = w.activeChart();
-      try { w.applyOverrides(chartOverrides(latest.current.theme)); } catch { /* colours only */ }
+      try { w.applyOverrides(leanChartOverrides(latest.current.theme)); } catch { /* colours only */ }
       const save = () => { w.save().then((state) => saveSlabLayout(saveLoad, slab, chart.symbol(), chart.resolution(), state), () => { /* not saved this time */ }); };
       w.subscribe("onAutoSaveNeeded", save);
       undo.push(() => { try { w.unsubscribe("onAutoSaveNeeded", save); } catch { /* widget gone */ } });
@@ -135,7 +135,7 @@ export const LeanTvChart: FC<{
 
   // colours that are not the site's light or dark as a whole (the up and down colours) follow without a new chart
   useEffect(() => {
-    if (ready) try { widgetRef.current?.applyOverrides(chartOverrides(theme)); } catch { /* widget gone */ }
+    if (ready) try { widgetRef.current?.applyOverrides(leanChartOverrides(theme)); } catch { /* widget gone */ }
   }, [theme, ready]);
 
   return <div ref={box} data-testid="tv-chart" data-ready={ready || undefined} className={className} style={{ background: "var(--panel-bg)" }} />;

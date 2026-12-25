@@ -23,7 +23,8 @@ export const CLOSE_COLOR = "#F59E0B";
 /** a close price this near the mark is the mark: no second line on top of it */
 export const CLOSE_SHOWN_BPS = 20n;
 
-export const MARK_TEXT = "Mark (Percolator)";
+/** no words on the line: the price line of the last candle runs through them when the two are close. The key above the chart and the purple tag on the axis name it */
+export const MARK_TEXT = "";
 export const MARK_STALE_TEXT = "Mark (not updating)";
 
 export function leanLines(v: LeanLevels, per: bigint, kind: CandleKind, theme: ChartTheme): DesiredLines {

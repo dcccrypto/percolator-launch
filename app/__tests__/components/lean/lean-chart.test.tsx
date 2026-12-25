@@ -71,13 +71,13 @@ describe("LeanChart", () => {
   it("draws the mark and the entry per token on a market that counts in 1,000", async () => {
     const it_ = market({ bySeat: true, seat: { account: { positions: [{ side: "long", size: 1_000_000n, health: { liqPrice: 20_000_000n } }] } } } as never);
     render(<LeanChart it={it_} entry={35_000_000n} />);
-    await waitFor(() => expect(shapes.map((s) => s.text).sort()).toEqual(["Mark (Percolator)", "Your entry", "Your liquidation"]), wait);
-    expect(Object.fromEntries(shapes.map((s) => [s.text, s.price]))).toEqual({ "Mark (Percolator)": 0.0346, "Your entry": 0.035, "Your liquidation": 0.02 });
+    await waitFor(() => expect(shapes.map((s) => s.text).sort()).toEqual(["", "Your entry", "Your liquidation"]), wait);
+    expect(Object.fromEntries(shapes.map((s) => [s.text, s.price]))).toEqual({ "": 0.0346, "Your entry": 0.035, "Your liquidation": 0.02 });
   });
   it("no position, no entry line, even while an old entry is still handed in", async () => {
     render(<LeanChart it={market()} entry={35_000_000n} />);
     await waitFor(() => expect(shapes.length).toBeGreaterThan(0), wait);
-    expect(shapes.map((s) => s.text)).toEqual(["Mark (Percolator)"]);
+    expect(shapes.map((s) => s.text)).toEqual([""]);
   });
   it("a mark the page calls not moving is labelled so on the chart too", async () => {
     render(<LeanChart it={market({ funding: { kind: "relay", dtSlots: 1_500n } } as never)} />);
@@ -94,7 +94,7 @@ describe("LeanChart", () => {
     render(<LeanChart it={market()} />);
     await waitFor(() => expect(shapes.length).toBe(1), wait);
     shapes.length = 0; alive.clear();
-    await waitFor(() => expect(shapes.map((s) => s.text)).toEqual(["Mark (Percolator)"]), wait);
+    await waitFor(() => expect(shapes.map((s) => s.text)).toEqual([""]), wait);
   });
   it("the feed account's price stops counting as live when the page has not read it for a while", async () => {
     const { PriceFeed } = await import("@/lib/tv/lean/provider");
@@ -115,7 +115,7 @@ describe("LeanChart", () => {
     shapes.length = 0; alive.clear();
     document.documentElement.setAttribute("data-theme", "light");
     await waitFor(() => expect(built.map((o) => o.theme)).toEqual(["dark", "light"]), wait);
-    await waitFor(() => expect(shapes.map((s) => s.text)).toEqual(["Mark (Percolator)"]), wait);
+    await waitFor(() => expect(shapes.map((s) => s.text)).toEqual([""]), wait);
     document.documentElement.removeAttribute("data-theme");
   });
   it("without the library the plain chart is shown", async () => {

@@ -283,6 +283,12 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
       {!byWallet && cost && <p data-testid="seat-close-about" className="mt-1 text-right text-[11px] tabular-nums text-[var(--text-secondary)]">Closes at about {px(cost.px)}, {offText(cost, buys)}. No spread, no fee.</p>}
       {!byWallet && comes !== null && <p data-testid="seat-close-result" className="mt-0.5 text-right text-[11px] tabular-nums text-[var(--text-secondary)]">All of it: about <span style={{ color: pnlTone(comes) }}>{pnlText(comes)}</span> {so!.funding === null ? "before funding" : "net"}</p>}
       {!byWallet && <p data-testid="seat-close-worst" className={`mt-1 text-right text-[11px] tabular-nums ${far ? "text-[var(--warning)]" : "text-[var(--text-dim)]"}`}>{buys ? "at most" : "at least"} {tokenLimitText(worst, buys, per)}{far ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>}
+      {d.stuck && !byWallet && !s.asked && (
+        <div data-testid="seat-stuck" className="mt-2 text-[12px] text-[var(--text-secondary)]">
+          The price servers did not close it. Your wallet can ask the network instead: it closes all of it at the next agreed price, usually in 10 to 20 seconds.
+          <Button size="sm" className="mt-2 block" variant="secondary" data-testid="seat-ask-close" disabled={off} loading={d.busy === "ask"} onClick={() => void d.askClose()}>Close with your wallet</Button>
+        </div>
+      )}
     </div>
   );
 };

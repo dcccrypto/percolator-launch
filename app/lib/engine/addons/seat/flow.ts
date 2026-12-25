@@ -92,6 +92,10 @@ export async function quickly<S extends { seat: { seq: bigint } }, R extends { u
 
 /** the ends that mean "too late": the chain is past the order's last slot and its number is still free, so that order can never fill. It is signed once more, with the same number: at most one of the two fills */
 const TOO_LATE = new Set(["1046", "over", "late"]);
+/** the refusals of a close that say something about the order itself: the price passed its own limit, the position or the number is another one by now, a close is asked already, the browser may not trade */
+const OWN = new Set(["worst", "1049", "number", "1045", "twice", "flat", "1023", "asked", "1042", "key", "1044"]);
+/** the servers did not take a close, and not for a reason of its own: the chain takes it at the next agreed price (askClose), whatever keeps the servers from it */
+export const chainMayClose = (end: End): boolean => end.kind === "refused" && !OWN.has(end.why);
 /** the seat to sign the second try on; null = there is none to make. `same`: is it still what the trader pressed for? */
 export async function onceMore<S extends { seat: { seq: bigint } }>(end: End, was: S, read: () => Promise<S>, same: (was: S, now: S) => boolean): Promise<S | null> {
   if (end.kind !== "refused" || !TOO_LATE.has(end.why)) return null;

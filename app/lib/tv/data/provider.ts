@@ -55,6 +55,8 @@ export interface ChartSymbolMeta {
   referencePrice: number | null;
   /** False -> the chart hides the volume plot. */
   hasVolume: boolean;
+  /** decimals of the volume; unset = 2 */
+  volumeDecimals?: number;
   logoUrl?: string;
   /** 10^decimals of the price axis; unset = from referencePrice (the e6 mark grid). */
   priceScale?: number;

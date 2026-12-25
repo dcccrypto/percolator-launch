@@ -66,7 +66,7 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
     <div data-testid="launch-done" data-market={market} className="flex flex-col gap-4">
       <section className={box}>
         <div className="flex flex-wrap items-center gap-3">
-          <TokenIcon token={l.token ?? { icon: null, symbol: l.symbol }} size={48} />
+          <TokenIcon token={l.token ?? { symbol: l.symbol }} size={48} />
           <div className="min-w-0">
             <p className="text-[11px] uppercase tracking-[0.16em] text-[var(--long)]">✓ Open for trading</p>
             <h2 className="truncate text-[22px] font-medium text-[var(--text)]" style={{ fontFamily: "var(--font-display)" }}>Your {l.symbol} market is open</h2>

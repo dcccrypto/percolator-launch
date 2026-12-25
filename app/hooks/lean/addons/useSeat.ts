@@ -20,7 +20,7 @@ import { limitsOfSeat } from "@/lib/engine/addons/views/rc";
 import { bookOf, closedUnder, heldOf, noteFill, put } from "@/lib/engine/addons/seat/entry";
 import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { closeFrom, laneFor, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
-import { closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
+import { chainMayClose, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
 import { AGAIN, ASKED, SPOILT, awayText, filledText } from "@/lib/engine/addons/seat/words";
 import { tokensPer } from "@/lib/engine/per-token";
@@ -48,6 +48,7 @@ export interface SeatDesk {
   /** a close that would fill far from the price on the page: nothing is sent until the trader agrees to a price */ far: { share: 25 | 50 | 100 } | null;
   dropFar: () => void;
   /** the price servers take no close of this seat for a while: the wallet does it */ byWallet: boolean;
+  /** the last close was refused, and not because of its own price: the wallet can ask the chain for it too */ stuck?: boolean;
   /** the position was closed for its margin, and nothing has happened here since */ under: { sig: string; broke: boolean; px: bigint; qty: bigint } | null;
   leave: (amount?: bigint, done?: Settle) => Promise<boolean>;
   removeKey: (key: PublicKey) => Promise<boolean>;
@@ -94,12 +95,12 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   useEffect(() => { let on = true; setKey(undefined); if (at58) void keysOf().get(at58).then((k) => { if (on) setKey(k); }); return () => { on = false; }; }, [at58]);
   const mayTrade = !!view && keyWorks(view.seat, key?.publicKey, state.slot ?? 0n);
 
-  const [busy, setBusy] = useState<string | null>(null), [status, setStatus] = useState<SeatStatus | null>(null), [far, setFar] = useState<SeatDesk["far"]>(null), [byWallet, setByWallet] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null), [status, setStatus] = useState<SeatStatus | null>(null), [far, setFar] = useState<SeatDesk["far"]>(null), [byWallet, setByWallet] = useState(false), [stuck, setStuck] = useState(false);
   // `landed`: the order of the press before is filled and only the chain's word is missing. The next press waits for that instead of being lost
   const inflight = useRef(false), landed = useRef(false), run = useRef<Promise<unknown>>(Promise.resolve()), presser = useRef<string | null>(null), who = useRef<string | null>(null), me58 = me?.toBase58() ?? null;
   // a press belongs to the wallet and the market it was made on. `here`: both are still on the screen; the wallet is asked, and the page speaks, only then
   const mine = me58 && at58 ? `${me58}/${at58}` : null, here = () => mine !== null && presser.current === mine;
-  useEffect(() => { presser.current = mine; setStatus(null); setFar(null); setByWallet(false); return () => { presser.current = null; }; }, [mine]);
+  useEffect(() => { presser.current = mine; setStatus(null); setFar(null); setByWallet(false); setStuck(false); return () => { presser.current = null; }; }, [mine]);
   useEffect(() => { who.current = me58; }, [me58]);
   /** may this browser still sign it? An opening only for the page it was pressed on. A close that was pressed goes out from wherever the user went next, with the same wallet */
   const stands = (w: Wish) => here() || (!!w.reduceOnly && me58 !== null && who.current === me58);
@@ -167,6 +168,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       const now = await onceMore(end, v, freshSeat, (was, x) => heldOf(was) === heldOf(x));
       if (now && stands(w)) { say({ tone: "busy", stage: "held", text: AGAIN }); return fill(now, w, clock, done, undefined, true); }
     }
+    if (w.reduceOnly && here()) setStuck(chainMayClose(end));
     if (end.kind === "refused" && end.why === "spoil" && w.reduceOnly) { if (here()) setByWallet(true); return { tone: "bad", text: SPOILT }; }
     if (end.kind !== "filled" && told !== null && place) { put(at58!, before); dropAhead(place); }
     return end.kind === "filled" ? good("confirmed", end.fill) : { tone: "bad", text: end.text, ...(end.kind === "unsure" ? { unsure: true as const } : end.why === "number" ? { used: true as const } : {}) };
@@ -190,7 +192,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       const v = await pay(first.amount, true).then((x) => { cash("landed"); return x; }, (e) => { cash(outcomeOf(e)); throw e; });
       return fill(v, w, clock.again(), done);
     }, done).finally(() => cash("failed")); },
-    far, dropFar: () => setFar(null), byWallet, under: under.data ?? null,
+    far, dropFar: () => setFar(null), byWallet, stuck, under: under.data ?? null,
     close: async (mark, share = 100, sure) => {
       const from = closeFrom(lane && cfg ? lane.state(cfg).prices : [], mark, view?.account.positions[0]?.side === "short", sure);
       if (from === null) { setStatus(null); setFar({ share }); return false; }

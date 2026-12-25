@@ -229,6 +229,34 @@ describe("what is signed differs from what was shown", () => {
     expect(seatMocks.seatOrder).toHaveBeenCalledTimes(1);
   });
 
+  it("a close that was pressed goes out although the page was left; an opening does not, and neither goes out for another wallet", async () => {
+    const hold = makeSeatView(cfgA, walletA, 5n, 100n * U), itemA = { riskCfg: cfgA, bySeat: true as const, seat: hold, asset: "TOKA" }, itemB = { riskCfg: cfgB, bySeat: true as const, seat: null, asset: "TOKB" };
+    const press = async (how: "close" | "open", then: "market" | "wallet") => {
+      cleanup(); seatMocks.seatOrder.mockClear(); wState.pk = walletA; tellSeat(seatKey(cfgA, walletA), hold); seatMocks.readSeatView.mockResolvedValue(hold);
+      seatMocks.seatOrder.mockResolvedValue({ kind: "filled", fill: { sig: "s", slot: 1002n, px: 100n * U, qty: U, exit: how === "close" } });
+      const { result, rerender } = renderHook(({ it0 }) => useSeat(ctx, it0, async () => {}), { initialProps: { it0: itemA as typeof itemA | typeof itemB } });
+      await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+      let free!: (k: unknown) => void; seatMocks.keyGet.mockImplementationOnce(() => new Promise((r) => { free = r; }));
+      let pending!: Promise<boolean>; act(() => { pending = how === "close" ? result.current.close(100n * U) : result.current.trade({ buys: true, qty: U, worst: 103n * U }); });
+      if (then === "wallet") wState.pk = walletB;
+      rerender({ it0: then === "wallet" ? itemA : itemB });
+      await act(async () => { free({ publicKey: keyPub, kept: true, sign: async () => new Uint8Array(64) }); await pending; });
+      return seatMocks.seatOrder.mock.calls.length;
+    };
+    const ctx = makeCtx();
+    expect([await press("close", "market"), await press("open", "market"), await press("close", "wallet"), await press("open", "wallet")]).toEqual([1, 0, 0, 0]);
+  });
+
+  it("a close of all of it goes again when a fill from another tab came in between: what is left is closed too", async () => {
+    const before = makeSeatView(cfgA, walletA, 15n, 100n * U); tellSeat(seatKey(cfgA, walletA), before);
+    seatMocks.readSeatView.mockResolvedValue(makeSeatView(cfgA, walletA, 16n, 50n * U));
+    seatMocks.seatOrder.mockResolvedValueOnce({ kind: "refused", why: "number", text: "Another device was faster." }).mockResolvedValueOnce({ kind: "filled", fill: { sig: "s", slot: 1005n, px: 100n * U, qty: 50n * U, exit: true } });
+    const ctx = makeCtx(), itemA = { riskCfg: cfgA, bySeat: true as const, seat: before, asset: "TOKA" };
+    const { result } = renderHook(() => useSeat(ctx, itemA, async () => {})); await act(async () => { await Promise.resolve(); });
+    await act(async () => { await result.current.close(100n * U, 100); });
+    expect(seatMocks.seatOrder).toHaveBeenCalledTimes(2);
+  });
+
   it("useLeanActions.deposit must NOT prompt Wallet A after user switched to Wallet B while findAccount was pending", async () => {
     wState.pk = walletA;
     let releaseFind!: (acc: unknown) => void;

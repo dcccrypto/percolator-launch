@@ -63,7 +63,7 @@ export function toSymbolInfo(meta: ChartSymbolMeta): TvSymbolInfo {
     daily_multipliers: ["1"],
     has_weekly_and_monthly: false,
     supported_resolutions: TV_SUPPORTED_RESOLUTIONS,
-    volume_precision: 2,
+    volume_precision: meta.volumeDecimals ?? 2,
     visible_plots_set: meta.hasVolume ? "ohlcv" : "ohlc",
     data_status: "streaming",
   };

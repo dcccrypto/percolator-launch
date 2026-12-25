@@ -7,7 +7,7 @@ import type { CandleKind, HistoryState } from "@/lib/tv/lean/provider";
 
 export const CANDLE_NAMES: Record<CandleKind, string> = { dex: "DEX price", index: "Index price", mark: "Mark price" };
 const ABOUT: Record<CandleKind, string> = {
-  dex: "Candles are the price the token trades at in its own pools. The purple line is Percolator's mark: your position is valued, and liquidated, at the mark. The two can differ.",
+  dex: "Candles are the price the token trades at in its own pools. The purple line is Percolator's mark: your position is valued, and liquidated, at the mark. The two can differ. The bars below are the dollars traded in the token's pool; the number at Volume is that of the candle you point at, else of the newest, which has only just begun.",
   index: "Candles are the price on public exchanges. The purple line is Percolator's mark: your position is valued, and liquidated, at the mark. The two can differ.",
   mark: "Candles are Percolator's mark, the price your position is valued and liquidated at.",
 };
