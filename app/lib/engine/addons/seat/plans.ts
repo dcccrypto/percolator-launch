@@ -96,7 +96,7 @@ async function dropWhenDue(a: Base, address: PublicKey, seat: O.Seat, tries = 20
   for (let i = 0; ; i++) {
     const clock = (await a.ctx.conn.getAccountInfo(SYSVAR_CLOCK_PUBKEY, "confirmed").catch(() => null))?.data;
     if (!clock || clock.length < 40) break;
-    const d = Buffer.from(clock); if (O.forced(seat) ? d.readBigUInt64LE(0) > seat.askSlot + O.PUSH_LIFE : d.readBigInt64LE(32) > seat.askTime + DROP_AFTER) break;
+    const d = new DataView(clock.buffer, clock.byteOffset, clock.byteLength); if (O.forced(seat) ? d.getBigUint64(0, true) > seat.askSlot + O.PUSH_LIFE : d.getBigInt64(32, true) > seat.askTime + DROP_AFTER) break;
     if (i >= tries) throw new Error(codeText(1052));
     await new Promise((r) => setTimeout(r, 1_000));
   }
