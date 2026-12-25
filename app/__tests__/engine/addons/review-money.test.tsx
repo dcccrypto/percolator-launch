@@ -38,6 +38,20 @@ describe("turning a position round", () => {
   });
 });
 
+describe("what the old page showed and is back", () => {
+  it("what closing everything comes to, and where the liquidation price moves to when adding", async () => {
+    const { put, __forgetEntriesForTest } = await import("@/lib/engine/addons/seat/entry");
+    const seatView = view({ side: "long", size: U }), market = { markPrice: (P * 110n) / 100n, kLong: 1n << 62n, kShort: 1n << 62n, oiLong: U, oiShort: U, rawBasisLong: U, rawBasisShort: U };
+    const held = { ...seatView, seat: { ...seatView.seat, seq: 3n }, core: { market }, account: { ...seatView.account, positions: [{ ...seatView.account.positions[0]!, health: { liqPrice: null } }] } };
+    put(at.toBase58(), { seq: 3n, held: U, cost: U * P });
+    show(desk({ view: held }, [market.markPrice, market.markPrice, market.markPrice]), item({ markPrice: market.markPrice }));
+    // bought at $100, the price is $110: $10 less the $0.10 fee; the position was not opened with the side's counter known
+    expect(text("seat-close-result")).toBe("All of it: about $9.90 before funding");
+    fireEvent.change(el("seat-size-input"), { target: { value: "100" } }); expect(text("seat-liq")).toMatch(/^none → /);
+    __forgetEntriesForTest();
+  });
+});
+
 describe("the room is the program's: all of a side after the fill, at the mark", () => {
   it("servers below the mark, a sell at the cap: no more than the cap at the mark", () => {
     const low = (P * 9_910n) / 10_000n;

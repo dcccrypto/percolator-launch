@@ -16,8 +16,9 @@ describe("funding on a list read", () => {
     const market = { markPrice: P, kLong: K - 2n * U * 10_000n, kShort: K, oiLong: U, oiShort: U, rawBasisLong: U, rawBasisShort: U };
     put(seatAt.toBase58(), { seq: 3n, held: U, cost: U * P, mark: U * P, k: U * K });
     st.items = [{ address: addr, label: "NEET", asset: "NEET", markPrice: P, bySeat: true, margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n }, coreState: market, position: { side: "long", notional: P }, funding: { kind: "none" }, status: 0,
-      seat: { address: seatAt, seat: { seq: 3n }, account: { positions: [{ side: "long", size: U, notional: P, pnl: 0n, marketId: "1", health: null }] } } }];
+      seat: { address: seatAt, seat: { seq: 3n }, account: { equity: 50n * U, positions: [{ side: "long", size: U, notional: P, pnl: 0n, marketId: "1", health: null }] } } }];
     render(<PositionsTable />);
     expect(screen.getByTestId("pnl-funding").textContent).toBe("-$2.00"); expect(screen.getByTestId("lean-pnl-parts").textContent).toContain("net");
+    expect(screen.getByTestId("lean-position-lever").textContent).toBe(" · 2.0x"); // $100 of position on $50
   });
 });

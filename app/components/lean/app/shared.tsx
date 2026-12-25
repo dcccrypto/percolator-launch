@@ -207,7 +207,7 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
 
 /* ------------------------------------------------------------------ positions */
 
-export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null; /** average fill price, when the fills add up to the position */ entry: bigint | null; /** profit since entry at the mark; with `parts`, their net */ since: { pnl: bigint; bps: bigint } | null; /** a seat's result in its parts */ parts?: PnlParts | null }
+export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null; /** average fill price, when the fills add up to the position */ entry: bigint | null; /** profit since entry at the mark; with `parts`, their net */ since: { pnl: bigint; bps: bigint } | null; /** a seat's result in its parts */ parts?: PnlParts | null; /** a seat's leverage, in tenths */ leverX10?: number }
 
 /** the wallet's open positions: each market item that has one (with PnL from the trading account's leg when it is found) */
 export function usePositions(): { rows: PositionRow[] | undefined; markets: ReturnType<typeof useOrderedMarkets>; account: ReturnType<typeof useLeanAccount> } {
@@ -230,7 +230,8 @@ export function usePositions(): { rows: PositionRow[] | undefined; markets: Retu
       if (!it.position) continue;
       const leg = it.bySeat ? it.seat?.account.positions[0] ?? null : legs.find((l) => l.marketId === foreignMarketLabel(it.address) || l.marketId === it.label) ?? null;
       if (leg) used.add(leg);
-      out.push({ key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null, ...entryOf(leg, it.markPrice, it) });
+      const money = it.bySeat ? it.seat?.account.equity : undefined, worth = leg?.notional ?? it.position.notional;
+      out.push({ ...(money !== undefined && money > 0n ? { leverX10: Number((worth * 10n + money / 2n) / money) } : {}), key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: leg?.notional ?? it.position.notional, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null, ...entryOf(leg, it.markPrice, it) });
     }
     // the account shows a position the market list does not (its read of this wallet failed or is older): the market is still known, so it can be closed there
     for (const l of legs) if (!used.has(l)) {
@@ -300,7 +301,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
                     <div className="text-[11px]" style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</div>
                     {r.item ? <MarketNotes it={r.item} /> : null}
                   </td>
-                  <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : tokenQtyText(r.size, per)}<div className="text-[11px] text-[var(--text-dim)]">{usd(r.notional)}</div></td>
+                  <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : tokenQtyText(r.size, per)}<div className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">{usd(r.notional)}{r.leverX10 !== undefined && <span data-testid="lean-position-lever" title="The position's value over your money behind it in this market"> · {(r.leverX10 / 10).toFixed(1)}x</span>}</div></td>
                   <td role="cell" data-label="Entry" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-entry" title={ENTRY_HINT}>{entryDisplay.text}{entryDisplay.known && <div className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">from trades</div>}</td>
                   <td role="cell" data-label="Mark" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-mark">{r.item ? tokenPxText(r.item.markPrice, per) : "–"}</td>
                   <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell} max-sm:has-[[open]]:col-span-3`} title={r.parts ? undefined : r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
