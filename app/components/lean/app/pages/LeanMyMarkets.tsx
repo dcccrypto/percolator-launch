@@ -11,6 +11,7 @@ import { closedMarketsOf, feedUnchecked, listIncomplete, holdsLiquidity, type Cl
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 import { BufferPanel } from "../../addons/BufferPanel";
+import { PoolStop } from "../../addons/PoolStop";
 import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
 import { EarningsTotal, MarketEarnings, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
@@ -66,6 +67,7 @@ function MyMarketCard({ it, name, busy, wallet, onEnable, w, fees }: { /** the c
         </StatGrid>
       </div>
       {it.trading ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-3 text-[12px] text-[var(--text-secondary)]">{stageLine(it.trading)}</p> : null}
+      {wallet && group !== "ended" && it.bySeat && it.riskCfg && isLpAuth(it, wallet) ? <PoolStop pool={it.riskCfg} id={id} /> : null}
       {fees}
       {w && wallet && holdsLiquidity(it) && isLpAuth(it, wallet) ? <WithdrawPanel w={w} cfg={it.riskCfg} wallet={wallet} /> : null}
       {w?.ctx && wallet ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} disabled={w.busy} /> : null}
