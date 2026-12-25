@@ -163,7 +163,8 @@ export const MarketLimitsList: FC<{ data: Pick<MarketLimitsData, "items" | "erro
   return (
     <div data-testid="limits-panel" className="flex flex-col gap-3">
       <h2 className="text-[16px] font-semibold">Markets you can trade</h2>
-      {(data.actionError || data.status) && <div data-testid="limits-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}<EndMarketAsk m={data} nameOf={(k) => data.items?.find((x) => x.riskCfg?.equals(k))?.label} /></div>}
+      {(data.actionError || data.status) && <div data-testid="limits-status" data-kind={data.actionError ? "error" : "ok"} className={box} role="status">{data.actionError ?? data.status}</div>}
+      <EndMarketAsk m={data} busy={data.busy !== null} />
       {data.items.length === 0 && <p className="text-[13px]">No market to show yet.</p>}
       {data.items.length > 0 && groups.live.length === 0 && <p data-testid="limits-none-live" className="text-[13px]">No market is open for trading right now.</p>}
       <div data-testid="limits-group-live" className="flex flex-col gap-3">{groups.live.map((it, i) => card(it, i))}</div>

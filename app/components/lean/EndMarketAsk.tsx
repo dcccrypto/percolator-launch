@@ -2,14 +2,21 @@
 import type { FC } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
+import { ENDS_MARKET_LINE } from "@/lib/engine/addons/views/rc";
 import { Button } from "@/components/ui/Button";
 
 /**
- * Under the words that a close would end the market for everyone (EndsMarketError): the only place that says yes to it. `on`: the market of the page (its risk cfg), so a question
- * about one market is never shown on the page of another; `nameOf`: for a list of several, the button names the market it ends.
+ * The question whether a close may end the market for everyone, and the only place that says yes to it. Words, name and button are one piece: the button is never on the screen
+ * without what it does. `on`: the page is about one market (its risk cfg), and a question about another is not shown there; without it the page lists several. `busy`: what holds
+ * the page's Close holds this too.
  */
-export const EndMarketAsk: FC<{ m: Pick<MarketLimitsData, "endsMarket" | "busy" | "closePosition"> } & ({ on: PublicKey | null | undefined; nameOf?: never } | { on?: never; nameOf: (riskCfg: PublicKey) => string | undefined })> = ({ m, on, nameOf }) => {
-  const cfg = m.endsMarket;
-  if (!cfg || (!nameOf && !on?.equals(cfg))) return null;
-  return <Button className="mt-2" size="sm" variant="destructive" data-testid="lean-end-market" disabled={!!m.busy} onClick={() => void m.closePosition(cfg, true)}>End {nameOf?.(cfg) ?? "the market"} and close</Button>;
+export const EndMarketAsk: FC<{ m: Pick<MarketLimitsData, "endsMarket" | "closePosition">; busy: boolean; on?: PublicKey | null }> = ({ m, busy, on }) => {
+  const q = m.endsMarket;
+  if (!q || (on !== undefined && !on?.equals(q.cfg))) return null;
+  return (
+    <div data-testid="lean-end-ask" role="alert" className="mt-2 text-[13px]">
+      <p className="text-[var(--warning)]">{q.name}: {ENDS_MARKET_LINE}</p>
+      <Button className="mt-2" size="sm" variant="destructive" data-testid="lean-end-market" disabled={busy} onClick={() => void m.closePosition(q.cfg, true)}>End {q.name} and close</Button>
+    </div>
+  );
 };

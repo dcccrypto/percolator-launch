@@ -58,7 +58,7 @@ export default function LeanTry() {
         <p className="text-[13px] text-[var(--text-secondary)]">Connect your wallet and claim test USDC, plus a little devnet SOL for fees.</p>
       </Panel>
       <Panel title="3. Make a trade" testid="lean-try-trade" right={<ButtonLink href="/markets" size="sm" variant="glow">Pick a market</ButtonLink>}>
-        <p className="text-[13px] text-[var(--text-secondary)]">Deposit, choose long or short, open. Close and withdraw any time.</p>
+        <p className="text-[13px] text-[var(--text-secondary)]">Deposit, choose long or short, open. Then close, and withdraw.</p>
       </Panel>
       <Panel title="4. Launch your own market" testid="lean-try-launch" right={<ButtonLink href="/create" size="sm" variant="glow">Launch</ButtonLink>}>
         <p className="text-[13px] text-[var(--text-secondary)]">Pick a token and set the dials. It opens for trading in about a minute.</p>

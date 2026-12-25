@@ -247,7 +247,7 @@ export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; acc
   };
 }
 
-export const ENDS_MARKET_LINE = "There is no fresh price, so your position cannot be closed at the market's price now. Wait for a price, or end the market: trading on it then stops for everyone.";
+export const ENDS_MARKET_LINE = "There is no fresh price, so your position cannot be closed at the market's price now. Wait for a price, or end the market: trading on it then stops for everyone, for good.";
 /** the price is too old, and the position could only leave by ending the market for everybody: never done unless the user says so */
 export class EndsMarketError extends Error {
   constructor() { super(ENDS_MARKET_LINE); this.name = "EndsMarketError"; }
@@ -425,8 +425,8 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   const send = () => runPlan(w.d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...order, limitPx, reduceOnly, refreshOthers: !reduceOnly || w.seen() }));
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
-    const relay = await discoverRelayCfg(d.ctx, input.cfg.market);
     try {
+      const relay = await discoverRelayCfg(d.ctx, input.cfg.market); // a scan the network refuses must not hide the real answer either
       if (relay) await crankRelayFlow(d, relay.address); // a price update (permissionless)
       else await runPlan(d, "Refreshing leverage limits…", async () => planCrankRc(d.ctx, { cfg: input.cfg, cfgAddress: a.cfgAddress }));
     } catch { /* e.g. too soon: the retry below reports the real refusal */ }
@@ -454,8 +454,7 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
   const send = () => runPlan(w.d, "Closing…", async () => { const p = await planRcExit(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...a, refreshOthers: w.seen() }); exitCase = p.exitCase; return p; });
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
-    const relay = await discoverRelayCfg(d.ctx, cfg.market);
-    try { if (relay) await crankRelayFlow(d, relay.address); } catch { /* the retry reports the real refusal */ }
+    try { const relay = await discoverRelayCfg(d.ctx, cfg.market); if (relay) await crankRelayFlow(d, relay.address); } catch { /* the retry reports the real refusal */ }
   };
   try {
     const { signature } = await retryReduceOnStale(true, send, refresh);
