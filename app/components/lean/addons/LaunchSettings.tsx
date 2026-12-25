@@ -26,7 +26,7 @@ const lev = (x100: bigint) => `${Number(x100) / 100}×`;
 export const LIQUIDITY_CHOICES = [500, 1_000, 5_000, 20_000];
 /** the example the earnings are shown for, quote atoms: it fits the size limit of the default market */
 export const EXAMPLE_OPEN = 1_000n * U;
-/** the most one sudden one-way price jump cost a market's liquidity in the economics runs of 25 Dec (lanes/economics-1225/RESULT-first.md), percent */
+/** the most one sudden one-way price jump cost a market's liquidity in the market simulations of 25 Dec, percent */
 export const WORST_JUMP_PCT = 22;
 
 const Fact: FC<{ k: string; testid: string; tip?: string; children: ReactNode }> = ({ k, testid, tip, children }) => (
