@@ -5,7 +5,7 @@
  * Four rules hold for every read, whatever asked for it:
  *  (a) data without a read time (`okAt`) is not loaded: `accepted` and `wrote` are the only ways to get one, and the page shows nothing without it;
  *  (b) an event of the feed only sets `asked`. That is one flag per key, so it can add one read, after the one in flight has ended, never over it;
- *  (c) the long interval and the long age limit are for a number that `isStretched` says is covered: its read was taken, was complete, and began after the feed started to cover it;
+ *  (c) the long interval and the long age limit are for a number that `isStretched` says is covered: its read was taken, was complete, and its data is from after the feed started to cover it;
  *  (d) one read per key at a time, and it runs to its own end: a due time, an event or a page change never starts another over it (only the user's own action does). `run` ends a read that does not
  *      come back within READ_MAX_MS, as a failure. So a slow answer is always shown, and every read ends as an answer or as an error. After a failure the next try waits longer each time.
  */
@@ -19,7 +19,7 @@ export interface ReadStamp {
   failed: boolean;
   /** how many reads failed since the last good one */
   fails?: number;
-  /** start and end of the read that produced the data on screen; null = no data yet */
+  /** start and end of the read that produced the data on screen; null = no data yet. The end is never the age of the data: an answer can be as old as the start, or older (`dataAgeMs`) */
   okAt: number | null; okDoneAt: number | null;
   /** the data on screen came from a read of which a part failed */
   partial?: boolean;
@@ -44,13 +44,13 @@ export const DUE_TICK_MS = 1_000;
 
 export interface FeedState { /** the feed has covered this read without a gap since then; null = it does not */ quietSince: number | null; /** when the last long live period ended (0 = never) */ droppedAt: number }
 const taken = (s: ReadStamp): boolean => s.okAt !== null && s.okAt >= s.startedAt;
-/** the feed stands in for reads of the number on screen: rule (c) */
-export const isStretched = (s: ReadStamp, feed: FeedState): boolean => feed.quietSince !== null && s.okAt !== null && s.okAt >= feed.quietSince && !s.partial;
+/** the feed stands in for reads of the number on screen: rule (c). `dataAgeMs`: how old the data of a read may be when the read starts */
+export const isStretched = (s: ReadStamp, feed: FeedState, dataAgeMs = 0): boolean => feed.quietSince !== null && s.okAt !== null && s.okAt - dataAgeMs >= feed.quietSince && !s.partial;
 /** how old the number on screen may be before the page says so; `slowMs` = 0 when its read may not be stretched here */
-export function limitOf(s: ReadStamp, now: number, oldMs: number, slowMs: number, feed: FeedState, ticket: boolean): number {
+export function limitOf(s: ReadStamp, now: number, oldMs: number, slowMs: number, feed: FeedState, ticket: boolean, dataAgeMs = 0): number {
   if (ticket) return oldMs + TICKET_LATE_MS;
   const justDropped = !s.partial && s.okAt !== null && s.okAt < feed.droppedAt && now - feed.droppedAt < DROP_GRACE_MS;
-  return readLimitMs(oldMs, isStretched(s, feed) || justDropped ? slowMs : 0);
+  return readLimitMs(oldMs, isStretched(s, feed, dataAgeMs) || justDropped ? slowMs : 0);
 }
 
 /** the read the feed asked for may start now: never while one is in flight (`end` and the page's every-second look come back to it) */
@@ -58,7 +58,7 @@ export const isAskDue = (s: ReadStamp, now: number): boolean =>
   !!s.asked && !s.inflight && s.startedAt > 0 && Math.abs(now - (s.fedAt ?? 0)) >= FEED_READ_GAP_MS && (!s.failed || rested(s, now));
 
 /** `heldAt`: since when the page holds the number back as too old for a ticket (null = it does not) */
-export function isDue(s: ReadStamp, now: number, oldMs: number, slowMs: number, feed: FeedState, heldAt: number | null = null): boolean {
+export function isDue(s: ReadStamp, now: number, oldMs: number, slowMs: number, feed: FeedState, heldAt: number | null = null, dataAgeMs = 0): boolean {
   if (s.startedAt === 0) return false; // SWR makes the first read itself
   if (s.inflight) return false; // rule (d)
   const age = now - s.startedAt;
@@ -67,7 +67,7 @@ export function isDue(s: ReadStamp, now: number, oldMs: number, slowMs: number, 
   if (s.failed) return rested(s, now);
   if (!taken(s) && age >= DUE_TICK_MS) return true; // the answer was thrown away (another wallet was on screen, or the data was written meanwhile)
   if (s.startedAt < feed.droppedAt && age >= DUE_TICK_MS) return true; // what was on screen leaned on a feed that is gone: read now
-  return age >= gatedMs(oldMs, taken(s) && isStretched(s, feed), slowMs) - DUE_TICK_MS / 2;
+  return age >= gatedMs(oldMs, taken(s) && isStretched(s, feed, dataAgeMs), slowMs) - DUE_TICK_MS / 2;
 }
 
 type Listener = () => void;

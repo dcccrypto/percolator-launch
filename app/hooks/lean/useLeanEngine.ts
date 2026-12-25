@@ -9,6 +9,7 @@ import { useFeedMarkKick, useFeedOwnKick } from "@/hooks/lean/useFeed";
 import { usePolled } from "@/hooks/lean/usePolled";
 import { oldest } from "@/lib/feed/limits";
 import type { Surface } from "@/lib/feed/surfaces";
+import { VISITOR_FILE_AGE_MS } from "@/lib/engine/snapshot";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Connection, PublicKey } from "@solana/web3.js";
@@ -97,7 +98,7 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
   if (idle !== idleNow) setIdleNow(idle); // the account decides its own interval: known one render later
   // A visitor without a wallet only looks at the list: 30 s. With a wallet connected the marks matter for a trade, so the caller's refreshMs (10 s) applies.
   const listKey = owner ? "wallet" : "visitor";
-  const markets = usePolled<EngineMarket[]>(["lean-markets", listKey], adapter ? `lean-markets:${listKey}` : null, () => adapter!.getMarkets(), LEAN_POLL_OPTS, { oldMs: owner ? refreshMs : Math.max(refreshMs, 30_000), maySlow: idle, ticket: surface.list });
+  const markets = usePolled<EngineMarket[]>(["lean-markets", listKey], adapter ? `lean-markets:${listKey}` : null, () => adapter!.getMarkets(), LEAN_POLL_OPTS, { oldMs: owner ? refreshMs : Math.max(refreshMs, 30_000), maySlow: idle, ticket: surface.list, dataAgeMs: owner ? 0 : VISITOR_FILE_AGE_MS });
   // the wallet's token balance only moves with its own actions (which refresh at once)
   const bal = usePolled<bigint | null>(["lean-balance", me], adapter ? `lean-balance:${me}` : null, async () => {
     if (!owner) return null;

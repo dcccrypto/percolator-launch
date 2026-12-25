@@ -35,7 +35,7 @@ export function useFeedRows(onRow: (row: TradeRow, kind: "trade" | "market") => 
 }
 /**
  * `kick` runs when a row of the wallet arrives (its own fill, liquidation or close) or the feed says `reset`, at most once per OWN_EVENT_MIN_GAP_MS, and again OWN_EVENT_AGAIN_MS after the
- * last one: the RPC that answers can be a moment behind the indexer that pushed.
+ * last one: the RPC that answers can be a moment behind the indexer that pushed. Without a wallet only `reset` counts, once: the polling goes on at the old interval until its files are new enough.
  */
 export function useFeedOwnKick(trader: string | null | undefined, kick: () => void): void {
   useOpen();
@@ -43,10 +43,9 @@ export function useFeedOwnKick(trader: string | null | undefined, kick: () => vo
   const me = trader || null;
   useEffect(() => want("trader", me, true), [me]);
   useEffect(() => {
-    if (!me) return;
     let again: ReturnType<typeof setTimeout>[] = [];
-    const k = throttled(OWN_EVENT_MIN_GAP_MS, () => { fn.current(); again.forEach(clearTimeout); again = OWN_EVENT_AGAIN_MS.map((ms) => setTimeout(() => fn.current(), ms)); });
-    const off1 = onFeedRow((row, kind) => { if (kind === "trade" && row.trader === me) k.go(); });
+    const k = throttled(OWN_EVENT_MIN_GAP_MS, () => { fn.current(); again.forEach(clearTimeout); again = !me ? [] : OWN_EVENT_AGAIN_MS.map((ms) => setTimeout(() => fn.current(), ms)); });
+    const off1 = onFeedRow((row, kind) => { if (me && kind === "trade" && row.trader === me) k.go(); });
     const off2 = onFeedReset(k.go);
     return () => { off1(); off2(); k.stop(); again.forEach(clearTimeout); };
   }, [me]);

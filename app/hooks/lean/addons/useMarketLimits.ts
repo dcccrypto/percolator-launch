@@ -4,6 +4,7 @@
 import { LEAN_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
 import { useFeedOwnKick } from "@/hooks/lean/useFeed";
 import { usePolled } from "@/hooks/lean/usePolled";
+import { VISITOR_FILE_AGE_MS } from "@/lib/engine/snapshot";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PublicKey } from "@solana/web3.js";
@@ -47,7 +48,7 @@ export interface MarketLimitsData {
   overdue?: (now: number) => number | null;
   /** the list has had nothing to show for too long: for how long, else null */
   waiting?: (now: number) => number | null;
-  /** when the chain read behind `items` ended */
+  /** `items` is at least as new as this: when its chain read started, less the age a visitor's file may have */
   readAt?: () => number | null;
 }
 
@@ -81,7 +82,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const wallet = useWalletCompat();
   const me = owner?.toBase58() ?? null;
   // an order is sized and its limit is priced from this list: it keeps `refreshMs` unless the caller says that no order can be placed on this page and the wallet holds nothing (LeanAppProvider)
-  const swr = usePolled<MarketRead>(["market-limits", me], ctx ? `market-limits:${me}` : null, () => readAll(ctx!, owner), LEAN_POLL_OPTS, { oldMs: refreshMs, ticket: poll.ticket, maySlow: poll.maySlow, partial: partialRead });
+  const swr = usePolled<MarketRead>(["market-limits", me], ctx ? `market-limits:${me}` : null, () => readAll(ctx!, owner), LEAN_POLL_OPTS, { oldMs: refreshMs, ticket: poll.ticket, maySlow: poll.maySlow, partial: partialRead, dataAgeMs: owner ? 0 : VISITOR_FILE_AGE_MS });
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);

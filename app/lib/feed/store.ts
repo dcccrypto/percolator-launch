@@ -34,7 +34,7 @@ const tradeListeners = new Set<(row: TradeRow, kind: "trade" | "market") => void
 const resetListeners = new Set<() => void>();
 let now: () => number = () => Date.now(); // looked up at each call: a test that replaces Date is seen
 export const _setStoreClock = (f: () => number): void => { now = f; };
-export const _resetStore = (): void => { state = blank(); listeners.clear(); tradeListeners.clear(); resetListeners.clear(); live = false; liveSince = 0; droppedAt = 0; pageDex = null; };
+export const _resetStore = (): void => { state = blank(); listeners.clear(); tradeListeners.clear(); resetListeners.clear(); live = false; liveSince = 0; droppedAt = 0; resetAt = 0; pageDex = null; };
 
 /** the deployment this page shows; a live server that relays another one's indexer (or does not say which) is not "live" for this page */
 let pageDex: string | null = null;
@@ -61,6 +61,9 @@ const put = (patch: Partial<FeedSnapshot>): void => {
 };
 /** since when the feed has been live without a break, once that is SLOW_AFTER_MS or more; null = no read may be stretched */
 export const feedQuietSince = (at: number = now()): number | null => (isLive(state, at) && liveSince > 0 && at - liveSince >= SLOW_AFTER_MS ? liveSince : null);
+/** when the feed last said that events may have been missed (0 = never): what was read before then is not covered, although the feed stayed live */
+let resetAt = 0;
+export const feedResetAt = (): number => resetAt;
 /** when a live period that let reads be stretched ended (0 = never) */
 export const feedDroppedAt = (): number => droppedAt;
 export function setPageDex(dex: string | null): void {
@@ -106,6 +109,6 @@ export function applyFeedEvent(e: IndexerFeedEvent): void {
       put({ marks }); return;
     }
     case "trade": case "market": if (!ownDex(state)) return; /* another deployment's, or not known to be ours: the lists poll while the feed is not live */ for (const l of [...tradeListeners]) { try { l(e.row, e.kind); } catch { /* a listener's bug must not stop the feed */ } } return;
-    case "reset": for (const l of [...resetListeners]) { try { l(); } catch { /* same */ } } return;
+    case "reset": resetAt = t; for (const l of [...resetListeners]) { try { l(); } catch { /* same */ } } return;
   }
 }

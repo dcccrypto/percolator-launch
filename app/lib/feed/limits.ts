@@ -37,7 +37,12 @@ export const FEED_READ_GAP_MS = 2_000;
 export const FEED_FAILED_GAP_MS = 10_000;
 /** a list read slowly before a ticket opened is still used when it is at most this much over the old interval: the time a normal read takes, which the old interval had on top as well */
 export const HOLD_SLACK_MS = 5_000;
-/** the chart draws the chain's mark into its last candle only if the list was read at most this long ago: the list's 30 s and what a ticket allows on top */
+/**
+ * An answer can show the chain as it was this long before the read started: two hooks share one answer for 2 s, and the RPC can be behind the indexer that pushed (the last of OWN_EVENT_AGAIN_MS
+ * rests on the same figure). It decides what the feed is trusted for (overlay, coverage); it is not added to the age the page reports.
+ */
+export const READ_LAG_MS = 6_000;
+/** the chart draws the chain's mark into its last candle only if the read of the list started at most this long ago: the list's 30 s and what a ticket allows on top */
 export const CHART_MARK_MS = 30_000 + TICKET_LATE_MS;
 /** a read that leaned on a live feed gets this long after the feed went away for the read that replaces it, before the page calls it old */
 export const DROP_GRACE_MS = 20_000;

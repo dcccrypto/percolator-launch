@@ -11,8 +11,8 @@
  */
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import useSWR, { useSWRConfig, type SWRConfiguration, type SWRResponse } from "swr";
-import { HOLD_SLACK_MS, SAFETY_READ_MS, TICKET_LATE_MS } from "@/lib/feed/limits";
-import { feedDroppedAt, feedQuietSince } from "@/lib/feed/store";
+import { HOLD_SLACK_MS, READ_LAG_MS, SAFETY_READ_MS, TICKET_LATE_MS } from "@/lib/feed/limits";
+import { feedDroppedAt, feedQuietSince, feedResetAt } from "@/lib/feed/store";
 import { DUE_TICK_MS, bookOf, isAskDue, isDue, limitOf, type FeedState, type ReadBook } from "@/lib/feed/reads";
 
 export interface PollOpts<T = unknown> {
@@ -26,6 +26,8 @@ export interface PollOpts<T = unknown> {
   quietSince?: () => number | null;
   /** a part of this answer could not be read: it is never stretched */
   partial?: (v: T) => boolean;
+  /** how old the data can be when a read STARTS, because it comes from a file the server made earlier (a visitor's reads, lib/engine/snapshot.ts; nobody can sign there); default 0 */
+  dataAgeMs?: number;
 }
 export interface Polled<T> extends Pick<SWRResponse<T>, "data" | "error"> {
   /** the USER's own action or refresh: read now, also over a read in flight (that one may be older than the action). Never call it for an event of the feed: that is `kick` */
@@ -42,7 +44,7 @@ export interface Polled<T> extends Pick<SWRResponse<T>, "data" | "error"> {
   overdue: (now: number) => number | null;
   /** nothing is on screen (no number yet, or one held back) for longer than TICKET_LATE_MS: for how long, else null */
   waiting: (now: number) => number | null;
-  /** when the read behind the data on screen ended; null = no data yet */
+  /** the data on screen is at least as new as this: when its read started, less `dataAgeMs`; null = no data yet. Never when the read ended: what moved while it ran may be missing */
   readAt: () => number | null;
 }
 const active = (): boolean => (typeof document === "undefined" || document.visibilityState !== "hidden") && (typeof navigator === "undefined" || navigator.onLine !== false);
@@ -52,6 +54,7 @@ export function usePolled<T>(key: unknown, id: string | null, fetcher: () => Pro
   const { cache } = useSWRConfig();
   const book: ReadBook = bookOf(cache as object);
   const ticket = poll.ticket ?? true, slowMs = !ticket && poll.maySlow ? poll.slowMs ?? SAFETY_READ_MS : 0;
+  const fileMs = poll.dataAgeMs ?? 0;
   const swr = useSWR<T>(id === null ? null : (key as string), () => book.run(id!, fetcher, poll.partial), {
     ...swrOpts, refreshInterval: 0, shouldRetryOnError: false, onSuccess: () => { if (id !== null) book.accepted(id); },
   });
@@ -74,14 +77,14 @@ export function usePolled<T>(key: unknown, id: string | null, fetcher: () => Pro
   from.current.blankAt = id !== null && withheld ? from.current.blankAt ?? Date.now() : null;
 
   const now = useRef(poll); now.current = poll;
-  const quiet = (): number | null => { const q = slowMs ? (now.current.quietSince ?? feedQuietSince)() : null; return q === null ? null : Math.max(q, from.current.at); };
+  const quiet = (): number | null => { const q = slowMs ? (now.current.quietSince ?? feedQuietSince)() : null; return q === null ? null : Math.max(q, from.current.at, feedResetAt()); };
   const feed = (): FeedState => ({ quietSince: quiet(), droppedAt: feedDroppedAt() });
   const look = useRef<() => void>(() => {});
   look.current = () => {
     if (id === null || shown.current !== id || !active()) return;
     const s = book.get(id), t = Date.now(), heldAt = isHeld() ? held.current.at : null;
     if (heldAt !== null && s.startedAt < heldAt && !s.inflight) book.fresh(id);
-    if (isAskDue(s, t) || isDue(s, t, now.current.oldMs, slowMs, feed(), heldAt)) void swrMutate();
+    if (isAskDue(s, t) || isDue(s, t, now.current.oldMs, slowMs && slowMs - fileMs, feed(), heldAt, fileMs + READ_LAG_MS)) void swrMutate();
   };
   useEffect(() => { if (id === null) return; const go = () => look.current(); go(); const t = setInterval(go, DUE_TICK_MS); return () => clearInterval(t); }, [id, ticket, slowMs]);
 
@@ -101,9 +104,11 @@ export function usePolled<T>(key: unknown, id: string | null, fetcher: () => Pro
   const overdue = (t: number): number | null => {
     if (id === null || withheld) return null; // nothing on screen
     const s = book.get(id); if (s.okAt === null) return null;
-    return t - s.okAt > limitOf(s, t, poll.oldMs, slowMs, feed(), ticket) ? t - s.okAt : null;
+    // a number from a file cannot be signed on, and is older than a ticket's limit in normal use: it has the limit of a display page. A reset gives the read that answers it the same grace as a feed that went away
+    const f = feed(), age = t - s.okAt + fileMs;
+    return age > limitOf(s, t, poll.oldMs, slowMs, { ...f, droppedAt: Math.max(f.droppedAt, feedResetAt()) }, ticket && !fileMs, fileMs + READ_LAG_MS) ? age : null;
   };
   const waiting = (t: number): number | null => { const b = from.current.blankAt; return b !== null && t - b > TICKET_LATE_MS ? t - b : null; };
-  const readAt = (): number | null => (id === null || withheld ? null : book.get(id).okDoneAt);
+  const readAt = (): number | null => { const at = id === null || withheld ? null : book.get(id).okAt; return at === null ? null : at - fileMs; };
   return { data: withheld ? undefined : swr.data, error: swr.error, mutate, kick, put, amend, settled, overdue, waiting, readAt };
 }
