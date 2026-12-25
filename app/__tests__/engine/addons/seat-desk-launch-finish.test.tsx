@@ -4,11 +4,11 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { SWRConfig } from "swr";
 import { Keypair } from "@solana/web3.js";
 
-const S = vi.hoisted(() => ({ wallet: null as unknown, stored: null as unknown, seat: null as unknown, orders: [] as unknown[], unfinished: [] as unknown[], launched: [] as unknown[][], terms: null as unknown }));
+const S = vi.hoisted(() => ({ wallet: null as unknown, stored: null as unknown, seat: null as unknown, orders: [] as unknown[], unfinished: [] as unknown[], launched: [] as unknown[][], terms: null as unknown, slowPool: 0 }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: S.wallet, signTransaction: async (x: unknown) => x, signAllTransactions: async (x: unknown) => x }) }));
 vi.mock("@/lib/engine/addons/seat/keys", () => ({ browserKeys: () => ({ get: async () => S.stored, make: async () => S.stored, put: async () => {}, drop: async () => {} }) }));
 vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o() as object), runPlan: async (_d: unknown, _l: string, plan: () => Promise<unknown>) => ({ plan: await plan(), signature: "S" }) }));
-vi.mock("@/lib/engine/addons/seat/read", async (o) => ({ ...(await o() as object), readPool: async () => ({ pool: { cfg: K.cfg, program: K.program, percolator: K.program, market: K.market } }), readSeat: async () => ({ address: K.at, seat: (S.seat as { seat: unknown }).seat }), readSeatView: async () => S.seat }));
+vi.mock("@/lib/engine/addons/seat/read", async (o) => ({ ...(await o() as object), readPool: async () => (S.slowPool-- > 0 ? new Promise(() => {}) : { pool: { cfg: K.cfg, program: K.program, percolator: K.program, market: K.market } }), readSeat: async () => ({ address: K.at, seat: (S.seat as { seat: unknown }).seat }), readSeatView: async () => S.seat }));
 vi.mock("@/lib/engine/addons/seat/servers", async (o) => ({ ...(await o() as object), laneFor: () => LANE }));
 vi.mock("@/lib/engine/addons/seat/flow", async (o) => ({ ...(await o() as object), seatOrder: async (_d: unknown, _v: unknown, w: unknown) => { S.orders.push(w); return { kind: "refused", why: "x", text: "stand-in" }; } }));
 vi.mock("@/hooks/lean/addons/useTokenLaunch", () => ({ useTokenLaunch: () => ({ offer: null, askAgain() {}, busy: false, stage: null, feed: null, status: null, error: null, paused: false, opened: null, reset() {}, unfinished: S.unfinished, launch: async (...a: unknown[]) => { S.launched.push(a); } }) }));
@@ -32,6 +32,18 @@ describe("two tabs of one browser", () => {
     S.stored = { publicKey: K.trader, kept: true, sign: async () => new Uint8Array(64) }; // the other tab made it; both share IndexedDB
     for (let i = 0; i < 3; i++) await act(async () => { await r.result.current.close(U, 100); });
     expect(S.orders.length).toBeGreaterThan(0);
+  });
+});
+
+describe("a press before the market's own accounts are read", () => {
+  it("reads them and goes on; it does not ask a connected wallet to connect", async () => {
+    S.wallet = k(); S.stored = { publicKey: K.trader, kept: true, sign: async () => new Uint8Array(64) }; S.orders.length = 0; S.slowPool = 1; // the page's own read hangs
+    const seat = S.seat = { address: K.at, slot: 5n, at: Date.now(), seat: { wallet: S.wallet, seq: 1n, asked: false, portfolio: k(), keys: [{ place: 0, key: K.trader, end: 1n << 40n }] }, account: { positions: [{ side: "long", size: 5n * U, notional: 5n * U }] } };
+    const ctx = { dep: { risk: { program: K.program }, orderServers: ["ws://a", "ws://b", "ws://c"] }, conn: { getSlot: async () => 1000, getSignatureStatus: async () => ({ value: { slot: 1 } }) }, lean: {} } as never, after = async () => {}, cfg = k();
+    const r = renderHook(() => useSeat(ctx, { riskCfg: cfg, bySeat: true, seat } as never, after), { wrapper: ({ children }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig> });
+    await waitFor(() => { expect(r.result.current.view).toBeTruthy(); expect(r.result.current.knows).toBe(true); });
+    await act(async () => { await r.result.current.close(U, 100); });
+    expect(r.result.current.status?.text).toBe("stand-in"); expect(S.orders).toHaveLength(1);
   });
 });
 

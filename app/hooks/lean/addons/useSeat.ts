@@ -12,7 +12,7 @@ import type { EnginePlan } from "@/lib/engine/types";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { browserKeys, type KeyStore, type TradeKey } from "@/lib/engine/addons/seat/keys";
-import { deriveSeat } from "@/lib/engine/addons/seat/orders";
+import { deriveSeat, type Pool } from "@/lib/engine/addons/seat/orders";
 import { keyWorks, readPool, readSeatView, type SeatView } from "@/lib/engine/addons/seat/read";
 import { afterFill } from "@/lib/engine/addons/seat/after-fill";
 import { dropAhead, liveSeat, liveSeats, newer, quickSeat, onLive, seatKey, tellAll, tellSeat } from "@/lib/engine/addons/seat/live";
@@ -57,6 +57,9 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const at = useMemo(() => (ctx && cfg && me ? deriveSeat(ctx.dep.risk!.program, cfg, me)[0] : null), [ctx, cfg?.toBase58(), me?.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
   const at58 = at?.toBase58() ?? null;
   const pool = useSWR(ctx && cfg ? ["seat-pool", cfg.toBase58()] : null, async () => (await readPool(ctx!, cfg!)).pool, { revalidateOnFocus: false, revalidateIfStale: false });
+  // The seat is often known before the pool's own accounts are read (from the list, or the page before): a press then reads them itself (act). By market: a press that is still going belongs to the one it was made on
+  const pools = useRef(new Map<string, Pool>()), cfg58 = cfg?.toBase58() ?? null;
+  if (pool.data && cfg58) pools.current.set(cfg58, pool.data);
   const read = useSWR(pool.data && at58 ? ["seat", at58] : null, () => readSeatView(ctx!, pool.data!, me!), { refreshInterval: 5_000, dedupingInterval: 500, ...(it?.seat !== undefined ? { fallbackData: it.seat } : {}) });
   // the newest that is known, wherever it came from: this read, the list, or a fill that was heard a moment ago
   const place = cfg && me ? seatKey(cfg, me) : null, now = liveSeat(place); useSyncExternalStore(onLive, liveSeats, liveSeats);
@@ -86,18 +89,21 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   useEffect(() => { presser.current = me58; setStatus(null); setFar(null); return () => { presser.current = null; }; }, [me58, at58]);
 
   const act = useCallback(async (name: string, f: () => Promise<SeatStatus>, done?: Settle): Promise<boolean> => {
-    if (!ctx || !pool.data || !me || !at || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setStatus({ tone: "bad", text: "Connect a wallet first." }); done?.("failed"); return false; }
+    if (!me || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setStatus({ tone: "bad", text: "Connect a wallet first." }); done?.("failed"); return false; }
+    if (!ctx || !at || !cfg) { setStatus({ tone: "bad", text: "This market is still loading. Press again in a moment." }); done?.("failed"); return false; }
     while (inflight.current) { if (!landed.current) { done?.("failed"); return false; } setBusy(name); await run.current; }
     let over = () => {}; run.current = new Promise<void>((r) => { over = r; });
     inflight.current = true; landed.current = false; setBusy(name); setStatus(null);
-    try { const s = await f(); setStatus(s); done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed"); return s.tone === "good"; }
+    try {
+      if (!pools.current.has(cfg58!)) { const { pool: p } = await readPool(ctx, cfg); pools.current.set(cfg58!, p); }
+      const s = await f(); setStatus(s); done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed"); return s.tone === "good"; }
     catch (e) { setStatus({ tone: "bad", text: friendlyRpcError(e) }); done?.(outcomeOf(e)); return false; }
     finally { inflight.current = false; if (!landed.current) setBusy(null); over(); invalidateReads(); await Promise.all([read.mutate(), after()]).catch(() => {}); }
-  }, [ctx, pool.data, me58, at58, wallet, read, after]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ctx, cfg58, me58, at58, wallet, read, after]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sendTx = async <P extends EnginePlan>(label: string, plan: () => Promise<P>) => { const r = await runPlan({ ctx: ctx!, wallet: { ...wallet, publicKey: me! }, onStatus: (text) => setStatus({ tone: "busy", text }), stopped: () => presser.current !== me58 }, label, plan); return { plan: r.plan as P, signature: r.signature }; };
   const send = async <P extends EnginePlan>(label: string, plan: () => Promise<P>) => (await sendTx(label, plan)).plan;
-  const base = () => ({ ctx: ctx!, pool: pool.data!, wallet: me! });
+  const base = () => ({ ctx: ctx!, pool: pools.current.get(cfg58!)!, wallet: me! });
   /** the wallet's one approval: seat, key and money. The key is kept before the wallet opens, so an answer that gets lost does not lose the key */
   const pay = async (amount: bigint, allow: boolean) => {
     let k = allow ? await keysOf().get(at58!) : null;
@@ -115,7 +121,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const freshSeat = async (from?: bigint): Promise<SeatView> => {
     for (let i = 0; i < 10; i++) {
       if (i) await new Promise((r) => setTimeout(r, 400));
-      const v = await readSeatView(ctx!, pool.data!, me!, from).catch(() => null), known = liveSeat(place);
+      const v = await readSeatView(ctx!, pools.current.get(cfg58!)!, me!, from).catch(() => null), known = liveSeat(place);
       if (v) return known && newer(known, v) ? known : v;
     }
     throw new Error("Your account here was made, but the network does not show it yet. Wait a moment and press again.");
