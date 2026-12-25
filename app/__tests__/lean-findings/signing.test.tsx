@@ -332,6 +332,22 @@ describe("what is signed differs from what was shown", () => {
     expect(sent).not.toHaveBeenCalled();
   });
 
+  it("the press costs the fast order nothing: with the seat just read, the order goes out with no chain read between the click and it", async () => {
+    const ctx = makeCtx(), cfg = Keypair.generate().publicKey;
+    const seen = makeSeatView(cfg, walletA, 5n, 100n * U);
+    seatMocks.readSeatView.mockResolvedValue(seen);
+    let readsBefore = -1;
+    seatMocks.seatOrder.mockImplementation(async () => { readsBefore = seatMocks.readSeatView.mock.calls.length; return { kind: "filled", fill: { sig: "s", slot: 1002n, px: 100n * U, qty: 50n * U, exit: true } }; });
+    const { result } = renderHook(() => useSeat(ctx, { riskCfg: cfg, bySeat: true as const, seat: seen, asset: "TOKD" }, async () => {}));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    const reads = seatMocks.readSeatView.mock.calls.length;
+
+    await act(async () => { await result.current.close(100n * U, 50); });
+
+    expect(seatMocks.seatOrder).toHaveBeenCalledTimes(1);
+    expect(readsBefore).toBe(reads);
+  });
+
   it("withdrawPress must NOT prompt Wallet A when caller's stopped() flips true during simulation", async () => {
     // Build minimal real accounts for readLiquidity + planLpWithdraw + simulatePlan using the SDK's real layout
     const { companions } = await import("@percolator/lean");

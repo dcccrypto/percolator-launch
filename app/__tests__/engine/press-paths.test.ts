@@ -44,7 +44,8 @@ const SENDERS: Record<string, string> = {
 const PRIMITIVE = /(?<![\w])(?:sendTx|signAllCompat|broadcastSignedTx|sendRawTransaction|sendTransaction|signTransaction|signAllTransactions|signAndSendTransaction)\s*\(|\blane\.send\(/;
 
 describe("every signing path uses the press", () => {
-  const ui = [...walk("hooks/lean"), ...walk("components/lean")];
+  // the Lean folders, and any other page, component or hook that reaches into the engine
+  const ui = [...walk("hooks/lean"), ...walk("components/lean"), ...["app", "components", "hooks"].flatMap(walk).filter((f) => !/^(hooks|components)\/lean\//.test(f) && /from "@\/lib\/engine\//.test(code(f)))];
   it("finds the flows and the pages that start them", () => {
     for (const n of ["rcTradeFlow", "closeRcPositionFlow", "withdrawPress", "openTradingFlow", "launchTokenFlow", "depositFlow", "closeFlow", "seatOrder", "crankRelayFlow"]) expect(FLOWS).toContain(n);
     expect(ui.filter((f) => FLOWS.some((n) => new RegExp(`(?<![\\w.])${n}\\(`).test(code(f)))).length).toBeGreaterThanOrEqual(6);
