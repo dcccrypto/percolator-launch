@@ -17,7 +17,8 @@ import { bySeat, readPool, readSeatView, type SeatView } from "@/lib/engine/addo
 import { afterFill } from "@/lib/engine/addons/seat/after-fill";
 import { __forgetEntriesForTest, lookBack, noteFill, seatEntry } from "@/lib/engine/addons/seat/entry";
 import { freeOf, mustStay } from "@/lib/engine/addons/seat/free";
-import { askOver, planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
+import { askOver } from "@/lib/engine/addons/seat/way-out";
+import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { ALL, deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { expectedFill } from "@/lib/engine/addons/seat/cost";
 import { closeAll, seatOrder, type Wish } from "@/lib/engine/addons/seat/flow";

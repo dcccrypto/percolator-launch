@@ -27,7 +27,7 @@ test(`money in an earlier market, ${process.env.LONGTAIL_PART}`, async ({ page, 
   await expect(page.getByTestId("lean-account")).toHaveCount(0); const t = Date.now(); let asks = 0;
   // the pool's seat keeper closes it; where none looks after the earlier markets the wallet does. "Not yet" (no price agreed since the ask) is pressed again; an ask that ran out is asked again
   const take = id(page, "closed-seat-take"), finish = id(page, "closed-seat-finish"), ask = id(page, "closed-seat-close"); let own = 0;
-  while (await take.innerText() !== "Withdraw all") {
+  while (!(await take.isVisible()) || (await take.innerText()) !== "Withdraw all") { // no withdrawal is offered while a close is asked
     expect(Date.now() - t, "closed within four minutes").toBeLessThan(240_000);
     if (await finish.isVisible() && await finish.isEnabled()) { await finish.click().catch(() => {}); own++; const said = id(page, "closed-seats-said"); await said.waitFor({ timeout: 20_000 }).catch(() => {}); if (await said.isVisible()) { const x = await said.innerText(); console.log(`OK   finish pressed after ${Math.round((Date.now() - t) / 1000)} s: ${x}`); expect(x).not.toMatch(/\d{4}|risk\./); } }
     else if (await ask.isVisible() && await ask.isEnabled()) { await ask.click().catch(() => {}); if (!asks++) { await expect(id(page, "closed-seat-closing")).toBeVisible({ timeout: 20_000 }); await page.screenshot({ path: path.join(OUT, `${w}-3-closing.png`) }); } }
