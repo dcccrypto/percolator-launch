@@ -106,6 +106,16 @@ describe("the press", () => {
     fireEvent.click(submit()); await tick(20);
     expect((h.flow.mock.calls[0]![1] as { choices: object }).choices).toEqual({ spreadBps: 150n, lpAmount: 5_000n * U, bufAmount: 200n * U, maxLevX100: 300n });
   });
+  it("the finished page names the market and what is in it, and gives its link", async () => {
+    const market = key().toBase58(); h.flow.mockResolvedValueOnce({ market, record: key().toBase58(), state: {}, signatures: [] });
+    await picked(); fireEvent.click(submit()); await tick(50);
+    expect(screen.getByTestId("launch-done").textContent).toContain("Your BONK market is open");
+    expect(text("done-mint")).toContain(good.slice(0, 4)); expect(text("done-market")).toContain(market.slice(0, 4));
+    expect(text("done-liquidity")).toContain("$1,000"); expect(text("done-buffer")).toContain("$200"); expect(text("done-size")).toContain("$200 a side");
+    expect(text("done-leverage")).toContain("2×"); expect(text("done-leverage")).toContain("3× from $5,000");
+    expect(text("done-spread")).toContain("2%"); expect(text("done-fee")).toContain("0.1%");
+    expect((screen.getByTestId("done-link") as HTMLInputElement).value.endsWith(`/trade/${market}`)).toBe(true);
+  });
   it("sends what the page shows; the boxes keep it when the launch stops, and the next press sends the same", async () => {
     h.flow.mockRejectedValueOnce(new LaunchPaused("Stopped. The price feed is paid for: press Launch to go on.")); await picked(); fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "2500" } }); fireEvent.click(submit()); await tick(20);
     const sent = h.flow.mock.calls[0]![1] as { mint: string; choices: object }; expect(sent).toMatchObject({ mint: good, choices: { spreadBps: 200n, lpAmount: 2_500n * U, bufAmount: 200n * U } }); expect(text("launch-error")).toMatch(/paid for/);

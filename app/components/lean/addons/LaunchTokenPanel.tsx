@@ -7,8 +7,9 @@
 import { FC, useEffect, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import Link from "next/link";
+import { LaunchDone, type Launched } from "./LaunchDone";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
-import { Button, ButtonLink } from "@/components/ui/Button";
+import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -70,6 +71,13 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }) };
   const problems = choiceProblems(choices, wallet.publicKey ? usdcBalance : undefined), short = wallet.publicKey && usdcBalance !== undefined && usdcBalance !== null && usdcBalance < choices.lpAmount + choices.bufAmount;
   const flags = terms?.flags ?? token?.check.flags ?? [], mustTick = needsMintCheck(flags);
+  const [sent, setSent] = useState<Launched | null>(null);
+  /** a press: what goes out is kept for the page that follows it */
+  const press = (c: TokenChoices, of: { mint: string; symbol: string; resume?: string }) => {
+    const picked = token?.mint === of.mint ? token : null;
+    setSent({ mint: of.mint, symbol: of.symbol, token: picked, choices: c, oiCapUsd: picked ? terms?.oiCapUsd ?? null : null });
+    void T.launch(c, of);
+  };
   const symbol = token?.symbol || "this token", there = token && marketsOn ? marketsOn(token.mint) : [];
   // the ones this browser started, then those the chain shows; the same market once
   const half = [...T.unfinished, ...unopened.filter((u) => !T.unfinished.some((x) => x.record === u.record) && u.market !== T.opened).map((u) => ({ ...u, unsure: false, chose: null, buffered: true }))];
@@ -88,24 +96,14 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     { key: "open", text: "Add your liquidity and open", cost: `${usdc(choices.lpAmount)} USDC` },
   ];
 
-  if (T.opened) return (
-    <div data-testid="launch-done" data-market={T.opened} className={`${box} flex flex-col items-start gap-3`}>
-      <h2 className="text-[20px] font-medium text-[var(--text)]" style={{ fontFamily: "var(--font-display)" }}>Your market is open</h2>
-      <p className="text-[13px] text-[var(--text-secondary)]">Anyone can trade it now. You earn from the spread and the fees, and your liquidity takes the other side of every trade.</p>
-      <div className="flex flex-wrap gap-2">
-        <ButtonLink href={`/trade/${T.opened}`} variant="primary"><span data-testid="launch-trade">Trade it</span></ButtonLink>
-        <ButtonLink href="/my-markets" variant="secondary">My markets</ButtonLink>
-        <Button variant="secondary" data-testid="launch-again" onClick={() => { T.reset(); setToken(null); }}>Launch another</Button>
-      </div>
-    </div>
-  );
+  if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={split} onAgain={() => { T.reset(); setToken(null); setSent(null); }} />;
 
   return (
     <div data-testid="launch-panel" className="flex flex-col gap-4">
       {!T.busy && half.slice(0, 3).map((u) => (
         <section key={u.record} data-testid={`launch-unfinished-${u.record}`} className="flex flex-wrap items-center justify-between gap-3 border border-[var(--warning)]/40 bg-[var(--warning)]/[0.05] px-4 py-3">
           <p className="text-[13px] text-[var(--text)]">Your {u.symbol} market is not open yet. <span className="text-[var(--text-secondary)]">{u.unsure ? "It is not known yet whether it reached the network." : `Finishing puts in ${usdc(toFinish(u).lpAmount)} USDC of liquidity${u.buffered ? "" : ` and ${usdc(toFinish(u).bufAmount)} USDC as the loss buffer`}, with a spread of ${Number(toFinish(u).spreadBps) / 100}%${toFinish(u).maxLevX100 === undefined ? "" : ` and leverage never above ${Number(toFinish(u).maxLevX100) / 100}×`}.`}</span></p>
-          <Button size="sm" variant="primary" data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => void T.launch(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record })}>Finish launch</Button>
+          <Button size="sm" variant="primary" data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => press(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record })}>Finish launch</Button>
         </section>
       ))}
 
@@ -141,7 +139,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
             {!T.busy && T.offer?.phase === "ready" && problems.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-[12px] text-[var(--warning)]">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
             {!T.busy && short ? faucet : null}
             {!wallet.publicKey ? <div className="[&_button]:w-full"><ConnectButton /></div>
-              : <Button data-testid="launch-submit" size="lg" fullWidth variant="primary" disabled={!canLaunch} loading={T.busy} onClick={() => token && void T.launch(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol} market</Button>}
+              : <Button data-testid="launch-submit" size="lg" fullWidth variant="primary" disabled={!canLaunch} loading={T.busy} onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol} market</Button>}
             {T.error && <p data-testid="launch-error" data-paused={T.paused} role="alert" className={`break-words text-[13px] ${T.paused ? "text-[var(--warning)]" : "text-[var(--short)]"}`}>{T.error}</p>}
             <p data-testid="launch-testnet" className="text-[12px] text-[var(--text-dim)]">This is Solana devnet. The prices are real, the money is test money.</p>
           </section>
