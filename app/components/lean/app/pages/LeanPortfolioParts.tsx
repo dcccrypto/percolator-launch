@@ -32,7 +32,7 @@ export const AccountStats: FC<{ testid?: string; /** with the money in the marke
     <Panel title="Account summary" testid={testid}>
       <StatGrid>
         <Stat label={ACCOUNT_EQUITY_LABEL} testid="lean-summary-equity" value={acct === undefined ? "…" : acct ? usd(acct.equity) : "–"} hint={ACCOUNT_EQUITY_HINT} />
-        <Stat label="Collateral" testid="lean-summary-collateral" value={acct === undefined ? "…" : acct ? usd(acct.capital) : unread ? "–" : "no account yet"} hint={seats.length ? "Free collateral in your accounts" : "Free collateral in your trading account"} />
+        <Stat label="Collateral" testid="lean-summary-collateral" value={acct === undefined ? "…" : acct ? usd(acct.capital) : unread ? "–" : "no account yet"} hint={seats.length ? "Not behind a position. What a market lets you take out can be less" : "Free collateral in your trading account"} />
         <Stat label={known ? "Unrealised PnL" : "Unsettled PnL"} testid="lean-summary-pnl" tone={pnl === null || !pnlTone(pnl) ? null : pnl > 0n ? "long" : "short"} value={pnl === null ? "–" : pnlText(pnl)} hint={known ? "Open positions at the mark price against your entries, before fees and funding" : "Not yet moved into your collateral; – when a position's PnL is not readable"} />
         <Stat label="Open positions" testid="lean-summary-positions" value={!rows ? "…" : unread && !rows.length ? "–" : String(rows.length)} />
       </StatGrid>

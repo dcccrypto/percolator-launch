@@ -22,7 +22,7 @@ import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planS
 import { closeFrom, laneFor, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
 import { chainMayClose, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
-import { AGAIN, ASKED, SPOILT, awayText, filledText } from "@/lib/engine/addons/seat/words";
+import { STAYS, AGAIN, ASKED, SPOILT, awayText, filledText } from "@/lib/engine/addons/seat/words";
 import { tokensPer } from "@/lib/engine/per-token";
 import { usePress } from "@/hooks/lean/usePress";
 import { PressChanged, positionChanged, sameSize, type Press } from "@/lib/engine/press";
@@ -215,7 +215,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       return fill(p, await pay(p, 0n, true), w, clock.again());
       }, undefined, true);
     },
-    leave: (amount, done) => act("withdraw", async (p) => { const plan = await send(p, "Waiting for your wallet…", () => planLeave({ ...base(), amount })); if (plan.closes) await keysOf().drop(at58!); return { tone: "good", text: "Withdrawn to your wallet." }; }, done),
+    leave: (amount, done) => act("withdraw", async (p) => { const plan = await send(p, "Waiting for your wallet…", () => planLeave({ ...base(), amount })).catch((e: unknown) => { if (e instanceof Error && /\b1025\b|leverage limit/.test(e.message)) e.message = STAYS; throw e; }); if (plan.closes) await keysOf().drop(at58!); return { tone: "good", text: "Withdrawn to your wallet." }; }, done),
     removeKey: (k) => act("remove", async (p) => { await send(p, "Waiting for your wallet…", () => planRemoveKey({ ...base(), key: k })); if (key?.publicKey.equals(k)) { await keysOf().drop(at58!); if (here()) setKey(null); } return { tone: "good", text: "Removed. That device can no longer trade." }; }),
     // it closes all of it, so only of the position that was on the screen: read again for every plan, a repeated one too
     askClose: () => act("ask", async (p) => { await send(p, "Waiting for your wallet…", async () => { p.holds(heldOf(await freshSeat())); return planAskClose(base()); }); return { tone: "good", text: ASKED }; }, undefined, true),

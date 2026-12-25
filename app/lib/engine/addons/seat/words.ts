@@ -63,6 +63,8 @@ export const SERVERS_AWAY = "Fast trading is down. You can close with your walle
 export const awayText = (unknown: boolean | undefined, holds: boolean): string =>
   unknown ? `The price servers are still picking up this market. After a launch that takes a moment, and trading starts by itself.${holds ? " You can close with your wallet." : ""}` : holds ? SERVERS_AWAY : "Fast trading is down, so nothing can be opened right now.";
 export const UNSURE = "The answer got lost. Look at your position before you press again.";
+/** a withdrawal beside a position that the program refused (1025): its words for an order would say something else */
+export const STAYS = "The price moved, so a little more has to stay behind your position. Nothing was withdrawn. Press again, or take out less.";
 export const AGAIN = "That was too slow and nothing filled. Sending it once more…";
 export const LATE = "Nothing happened: no price server filled the order in time. Try again.";
 

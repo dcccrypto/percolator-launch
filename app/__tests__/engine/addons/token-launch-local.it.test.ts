@@ -16,6 +16,7 @@ import type { EnginePlan } from "@/lib/engine/types";
 import { bySeat, readPool, readSeatView, type SeatView } from "@/lib/engine/addons/seat/read";
 import { afterFill } from "@/lib/engine/addons/seat/after-fill";
 import { __forgetEntriesForTest, lookBack, noteFill, seatEntry } from "@/lib/engine/addons/seat/entry";
+import { freeOf, mustStay } from "@/lib/engine/addons/seat/free";
 import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { ALL, deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { expectedFill } from "@/lib/engine/addons/seat/cost";
@@ -94,6 +95,14 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
       const settled = !(await view()).seat.asked; // looked at last, so that a close that never fills still shows whether the rest works
       if (!settled) { await sendIt("cancel the close", () => planDropClose(base)); await trade(closeAll(false, up)); }
       expect(await held()).toBe(0n);
+      // beside a position the margin at the market's leverage has to stay: what the page calls free goes out, more is refused by the program itself (1025)
+      {
+        await trade({ buys: true, qty, worst: up }); const v = await view(), rules = (await readLimitsInput(ctx, cfg, null)).input, free = freeOf(v.account, rules)!;
+        expect(free).toBeGreaterThan(0n); let more!: Awaited<ReturnType<typeof planLeave>>; await sendIt("withdraw free", async () => (more = await planLeave(base))); const w = await view(), left = w.account.equity, stay = mustStay(rules, w.account.positions[0].size);
+        say(`  free ${free}: left ${left} behind a position that needs ${stay}`); expect(left).toBeGreaterThanOrEqual(stay); expect(left).toBeLessThan((stay * 103n) / 100n); await expect(planLeave({ ...base, amount: stay / 10n })).rejects.toThrow(/more than you can take out/);
+        const ix = more.instructions.find((x) => x.programId.equals(pool.program) && x.data[0] === 13)!; ix.data.writeBigUInt64LE(stay / 10n, 8);
+        await expect(runPlan(t.d, "too much", async () => more)).rejects.toThrow(/1025|leverage limit/); await trade(closeAll(true, down)); await sendIt("pay in again", () => planEnter({ ...base, amount: free }));
+      }
       // the end of the leverage slider is an order that the program takes, on both sides: with $20 here the margin binds, not the room
       { const v = await view(); await sendIt("leave 20", () => planLeave({ ...base, amount: v.account.capital - 20n * U })); }
       for (const buys of [true, false]) {

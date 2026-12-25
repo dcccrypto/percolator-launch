@@ -27,6 +27,7 @@ import { APART, ASKED, FORCED, NO_CAP, CONSENT, awayText, underText } from "@/li
 import { leverRange, marketLeverage, opening, qtyForLever, roomLeft, whyNoMore, type Lever, type LeverRange } from "@/lib/engine/addons/seat/leverage";
 import { afterOrder } from "@/lib/engine/after-order";
 import { seatBook } from "@/lib/engine/addons/seat/entry";
+import { freeOf } from "@/lib/engine/addons/seat/free";
 import { pnlParts } from "@/lib/engine/addons/seat/pnl";
 import { xs } from "@/lib/engine/addons/views/limits";
 import { LeverSlider } from "./LeverSlider";
@@ -298,19 +299,19 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
 const Loses: FC<{ d: SeatDesk }> = ({ d }) => { const k = d.view ? loses(d.view.seat, d.myKey) : null; return k ? <span data-testid="seat-loses"> Four devices may trade already, so {shortKey(k)} loses its place.</span> : null; };
 
 /** the money in this market: in, out, and which devices may trade with it */
-export const SeatMoney: FC<{ d: SeatDesk; /** the price now: what the money is worth is counted at it */ live?: Live }> = ({ d, live }) => {
+export const SeatMoney: FC<{ d: SeatDesk; it: Pick<MarketItem, "limitsInput">; /** the price now: what the money is worth is counted at it */ live?: Live }> = ({ d, it, live }) => {
   const v = d.view, a = useLeanAccount(), box = useTypedAmount("seat-money", v?.address.toBase58() ?? "", true), text = box.text ?? "";
   if (!a.wallet || !v) return null;
   const amount = parseUnits(text, 6), over = amount !== null && a.tokenBalance != null && amount > a.tokenBalance, off = d.busy !== null, pos = v.account.positions[0];
   const still = off || box.resting;
-  const tooMuch = amount !== null && amount > v.account.capital;
+  const free = freeOf(v.account, it.limitsInput), tooMuch = amount !== null && free !== null && amount > free;
   const gain = pos && live ? sinceRead(pos, live) : 0n, worth = v.account.equity + gain > 0n ? v.account.equity + gain : 0n, posNow = pos ? pos.notional + (pos.side === "long" ? gain : -gain) : 0n;
   return (
     <section data-testid="seat-money-panel" aria-label="Your money in this market" className="border border-[var(--border)] bg-[var(--panel-bg)] p-3.5">
       <h2 className={label}>Your money in this market</h2>
       <dl className="mt-2 grid grid-cols-2 gap-2 text-[12px]">
         <div><dt className="text-[10px] uppercase tracking-wide text-[var(--text-dim)]">Worth now</dt><dd data-testid="seat-equity" className="tabular-nums text-[var(--text)]" style={mono}>{usd(worth)}</dd></div>
-        <div><dt className="text-[10px] uppercase tracking-wide text-[var(--text-dim)]">Free</dt><dd data-testid="seat-free" className="tabular-nums text-[var(--text)]" style={mono}>{usd(v.account.capital)}</dd></div>
+        <div><dt className="text-[10px] uppercase tracking-wide text-[var(--text-dim)]">Free</dt><dd data-testid="seat-free" className="tabular-nums text-[var(--text)]" style={mono} title={pos ? "What you can take out now. The rest stays behind your position, as much as this market asks for at its leverage limit" : undefined}>{free === null ? "–" : usd(free)}</dd></div>
         {pos && <div className="col-span-2"><dt className="text-[10px] uppercase tracking-wide text-[var(--text-dim)]">Position</dt><dd data-testid="seat-position" data-side={pos.side} className="tabular-nums" style={{ ...mono, color: pos.side === "long" ? "var(--long)" : "var(--short)" }}>{pos.side} {usd(posNow)}</dd></div>}
       </dl>
       <div className="mt-3 flex gap-2">
@@ -321,6 +322,7 @@ export const SeatMoney: FC<{ d: SeatDesk; /** the price now: what the money is w
       {d.knows && !d.mayTrade && !!amount && !over && <p data-testid="seat-deposit-allows" className="mt-1 text-[12px] text-[var(--text-secondary)]">A deposit also allows this browser to trade here for 7 days.<Loses d={d} /></p>}
       <BoxNote boxes={[box]} busy={off} testid="seat-money-wait" />
       {v.seat.asked && <p data-testid="seat-money-closing" className="mt-1 text-[12px] text-[var(--text-secondary)]">You can withdraw once the close is done.</p>}
+      {pos && tooMuch && <p data-testid="seat-money-free" className="mt-1 text-[12px] text-[var(--text-secondary)]">At most {usd(free!)} can be taken out while your position is open.</p>}
       {over && <p className="mt-1 text-[12px] text-[var(--warning)]">Your wallet has {usd(a.tokenBalance ?? 0n)}.</p>}
       <details className="mt-3 text-[12px] text-[var(--text-secondary)]" data-testid="seat-devices">
         <summary className="cursor-pointer select-none">Devices that may trade ({v.seat.keys.length})</summary>

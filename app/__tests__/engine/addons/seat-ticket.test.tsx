@@ -56,15 +56,19 @@ describe("the size box keeps what was typed", () => {
     await act(async () => { await new Promise((x) => setTimeout(x, 750)); }); type("seat-size-input", "70"); fireEvent.click(btn("seat-submit")); await end(sent[2]!.done, "unknown"); expect(box("seat-size-input").value).toBe(""); expect(btn("seat-submit").disabled).toBe(true);
   });
   it("a partial withdrawal that was declined does not turn into Withdraw all; unclear: locked with a reason", async () => {
-    render(<SeatMoney d={desk()} />); expect(btn("seat-withdraw").textContent).toBe("Withdraw all"); type("seat-amount", "25"); fireEvent.click(btn("seat-withdraw")); expect(money[0]).toMatchObject({ what: "out", amount: 25n * U });
+    render(<SeatMoney it={item()} d={desk()} />); expect(btn("seat-withdraw").textContent).toBe("Withdraw all"); type("seat-amount", "25"); fireEvent.click(btn("seat-withdraw")); expect(money[0]).toMatchObject({ what: "out", amount: 25n * U });
     await end(money[0]!.done, "failed"); expect(box("seat-amount").value).toBe("25"); expect(btn("seat-withdraw").textContent).toBe("Withdraw"); fireEvent.click(btn("seat-withdraw")); await end(money[1]!.done, "unknown");
     expect([box("seat-amount").value, box("seat-amount").readOnly, btn("seat-withdraw").disabled, btn("seat-deposit").disabled]).toEqual(["25", true, true, true]); expect(screen.getByTestId("seat-money-wait")).toBeTruthy();
   });
   it("while a close is open nothing is paid out, and the page says so", () => {
-    render(<SeatMoney d={desk({ view: seat({ side: "long", size: U, asked: true }) })} />); expect(btn("seat-withdraw").disabled).toBe(true); expect(screen.getByTestId("seat-money-closing")).toBeTruthy(); cleanup();
-    render(<SeatMoney d={desk({ view: seat({ side: "long", size: U }) })} />); expect(btn("seat-withdraw").disabled).toBe(false); expect(screen.queryByTestId("seat-money-closing")).toBeNull();
+    render(<SeatMoney it={item()} d={desk({ view: seat({ side: "long", size: U, asked: true }) })} />); expect(btn("seat-withdraw").disabled).toBe(true); expect(screen.getByTestId("seat-money-closing")).toBeTruthy(); cleanup();
+    render(<SeatMoney it={item()} d={desk({ view: seat({ side: "long", size: U }) })} />); expect(btn("seat-withdraw").disabled).toBe(false); expect(screen.queryByTestId("seat-money-closing")).toBeNull();
   });
-  it("more than is free, or more than the wallet has, cannot be pressed", () => { render(<SeatMoney d={desk()} />); type("seat-amount", "501"); expect(btn("seat-withdraw").disabled).toBe(true); expect(btn("seat-deposit").disabled).toBe(false); type("seat-amount", "5001"); expect(btn("seat-deposit").disabled).toBe(true); });
+  it("with a position the margin at the market's leverage stays behind: Free says what can go, and more than that is not sent", () => {
+    render(<SeatMoney it={item()} d={desk({ view: seat({ side: "long", size: 4n * U }) })} />); expect(screen.getByTestId("seat-free").textContent).toBe("$298.00"); // $500, $400 long at 2x: $200 and a hundredth stay
+    type("seat-amount", "299"); expect(btn("seat-withdraw").disabled).toBe(true); expect(screen.getByTestId("seat-money-free").textContent).toMatch(/At most \$298\.00/); type("seat-amount", "298"); expect(btn("seat-withdraw").disabled).toBe(false); expect(screen.queryByTestId("seat-money-free")).toBeNull();
+  });
+  it("more than is free, or more than the wallet has, cannot be pressed", () => { render(<SeatMoney it={item()} d={desk()} />); type("seat-amount", "501"); expect(btn("seat-withdraw").disabled).toBe(true); expect(btn("seat-deposit").disabled).toBe(false); type("seat-amount", "5001"); expect(btn("seat-deposit").disabled).toBe(true); });
 });
 
 describe("what it costs is said before the press", () => {
@@ -174,8 +178,8 @@ describe("said before a signature", () => {
     show(desk({ view: four, mayTrade: false, myKey: four.seat.keys[0]!.key })); expect(screen.queryByTestId("seat-loses")).toBeNull();
   });
   it("a deposit that puts this browser back on the list says so; with a position only what is free can leave", () => {
-    render(<SeatMoney d={desk({ mayTrade: false })} />); expect(screen.queryByTestId("seat-deposit-allows")).toBeNull(); type("seat-amount", "5"); expect(screen.getByTestId("seat-deposit-allows")).toBeTruthy(); cleanup(); __forgetTypedForTest();
-    render(<SeatMoney d={desk({ view: seat({ side: "long", size: U }) })} />); expect(btn("seat-withdraw").textContent).toBe("Withdraw free"); type("seat-amount", "5"); expect(screen.queryByTestId("seat-deposit-allows")).toBeNull();
+    render(<SeatMoney it={item()} d={desk({ mayTrade: false })} />); expect(screen.queryByTestId("seat-deposit-allows")).toBeNull(); type("seat-amount", "5"); expect(screen.getByTestId("seat-deposit-allows")).toBeTruthy(); cleanup(); __forgetTypedForTest();
+    render(<SeatMoney it={item()} d={desk({ view: seat({ side: "long", size: U }) })} />); expect(btn("seat-withdraw").textContent).toBe("Withdraw free"); type("seat-amount", "5"); expect(screen.queryByTestId("seat-deposit-allows")).toBeNull();
   });
   it("a close that no price was agreed for in time can be asked again or cancelled, and is not called pending", () => {
     const at = (askSlot: bigint) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, askSlot } } }); }; // the servers are at slot 1000

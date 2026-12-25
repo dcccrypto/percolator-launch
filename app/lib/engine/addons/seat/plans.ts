@@ -5,9 +5,10 @@ import { PORTFOLIO_SIZE, companions, createProgramAccount, marketsOf, parsePortf
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-token";
 import type { AddonsContext } from "../context";
 import type { EnginePlan } from "../../types";
-import { feedProofOf } from "../views/rc";
+import { feedProofOf, readLimitsInput } from "../views/rc";
+import { freeOf } from "./free";
 import * as O from "./orders";
-import { keyWorks, readSeat } from "./read";
+import { keyWorks, readSeat, readSeatView } from "./read";
 import { FORCED } from "./words";
 
 /** 7 days of 0.4 s */
@@ -65,9 +66,13 @@ export async function planLeave(a: Base & { amount?: bigint }): Promise<EnginePl
   const { ctx, pool, wallet } = a, { seat } = await mustSeat(a), c = ctx.lean.client;
   const [free, book, dex] = await Promise.all([c.getWithdrawable(seat.portfolio), c.getPortfolio(seat.portfolio), c.getDex()]);
   if (!book) throw new Error("Your account in this market could not be read. Try again in a moment.");
-  const amount = a.amount ?? free.amount, open = book.legs.some((l) => l.rawBasis > 0n), closes = a.amount === undefined && !open && !seat.asked;
+  const open = book.legs.some((l) => l.rawBasis > 0n);
+  // with a position the pool wants more left behind than Core does
+  const [now, rules] = open ? await Promise.all([readSeatView(ctx, pool, wallet), readLimitsInput(ctx, pool.cfg, seat.portfolio)]) : [null, null];
+  const most = now && rules ? freeOf(now.account, rules.input)! : free.amount, top = most < free.amount ? most : free.amount;
+  const amount = a.amount ?? top, closes = a.amount === undefined && !open && !seat.asked;
   if (amount <= 0n && !closes) throw new Error("Nothing can be withdrawn right now: your money here is the margin of your position.");
-  if (amount > free.amount) throw new Error("That is more than you can take out right now.");
+  if (amount > top) throw new Error("That is more than you can take out right now.");
   const dest = await ctx.lean.quoteTokenAccount(wallet);
   return {
     label: "withdraw", signers: [], amount, closes,
