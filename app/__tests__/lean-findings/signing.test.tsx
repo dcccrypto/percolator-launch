@@ -33,6 +33,7 @@ const seatMocks = vi.hoisted(() => ({
   readSeatView: vi.fn(),
   readPool: vi.fn(),
   planEnter: vi.fn(),
+  planAskClose: vi.fn(async () => ({ label: "close with your wallet", instructions: [], signers: [] })),
   seatOrder: vi.fn(),
   sendTx: vi.fn(),
   keyGet: vi.fn(),
@@ -63,6 +64,7 @@ vi.mock("@/lib/engine/addons/seat/read", async (orig) => ({
 vi.mock("@/lib/engine/addons/seat/plans", async (orig) => ({
   ...(await orig<typeof import("@/lib/engine/addons/seat/plans")>()),
   planEnter: (...a: unknown[]) => seatMocks.planEnter(...a),
+  planAskClose: () => seatMocks.planAskClose(),
 }));
 vi.mock("@/lib/engine/addons/seat/flow", async (orig) => ({
   ...(await orig<typeof import("@/lib/engine/addons/seat/flow")>()),
@@ -79,6 +81,7 @@ vi.mock("@/lib/engine/addons/seat/servers", async (orig) => ({
 }));
 
 import { useSeat } from "@/hooks/lean/addons/useSeat";
+import { useWatchWallet } from "@/hooks/lean/usePress";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
 import { useLeanActions } from "@/hooks/lean/useLeanEngine";
 import { withdrawPress } from "@/lib/engine/addons/views/lp-withdraw";
@@ -247,14 +250,15 @@ describe("what is signed differs from what was shown", () => {
     expect([await press("close", "market"), await press("open", "market"), await press("close", "wallet"), await press("open", "wallet")]).toEqual([1, 0, 0, 0]);
   });
 
-  it("a close of all of it goes again when a fill from another tab came in between: what is left is closed too", async () => {
+  it("a close of all of it does not go again by itself when the position is not what it was: it says so", async () => {
     const before = makeSeatView(cfgA, walletA, 15n, 100n * U); tellSeat(seatKey(cfgA, walletA), before);
     seatMocks.readSeatView.mockResolvedValue(makeSeatView(cfgA, walletA, 16n, 50n * U));
     seatMocks.seatOrder.mockResolvedValueOnce({ kind: "refused", why: "number", text: "Another device was faster." }).mockResolvedValueOnce({ kind: "filled", fill: { sig: "s", slot: 1005n, px: 100n * U, qty: 50n * U, exit: true } });
     const ctx = makeCtx(), itemA = { riskCfg: cfgA, bySeat: true as const, seat: before, asset: "TOKA" };
     const { result } = renderHook(() => useSeat(ctx, itemA, async () => {})); await act(async () => { await Promise.resolve(); });
     await act(async () => { await result.current.close(100n * U, 100); });
-    expect(seatMocks.seatOrder).toHaveBeenCalledTimes(2);
+    expect(seatMocks.seatOrder).toHaveBeenCalledTimes(1);
+    expect(result.current.status?.text).toMatch(/it is smaller now/);
   });
 
   it("useLeanActions.deposit must NOT prompt Wallet A after user switched to Wallet B while findAccount was pending", async () => {
@@ -285,6 +289,86 @@ describe("what is signed differs from what was shown", () => {
     });
 
     // Expected: wallet A's signTransaction must NOT be called after switching to wallet B!
+    expect(wState.signTransaction).not.toHaveBeenCalled();
+  });
+
+  it("Close 50 % pressed on a page that still shows the whole position, after another tab halved it: the FIRST order is not sent", async () => {
+    const ctx = makeCtx(), cfg = Keypair.generate().publicKey; // a market this page has not read before
+    const shown = { ...makeSeatView(cfg, walletA, 5n, 100n * U), at: Date.now() - 60_000 }; // read a while ago: nothing is sent from memory
+    const halved = makeSeatView(cfg, walletA, 6n, 50n * U);
+    seatMocks.readSeatView.mockResolvedValueOnce(shown).mockResolvedValue(halved);
+    seatMocks.seatOrder.mockResolvedValue({ kind: "filled", fill: { sig: "second", slot: 1005n, px: 100n * U, qty: 25n * U, exit: true } });
+
+    const item = { riskCfg: cfg, bySeat: true as const, seat: shown, asset: "TOKC" };
+    const { result } = renderHook(() => useSeat(ctx, item, async () => {}));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(result.current.view?.account.positions[0]?.size).toBe(100n * U);
+
+    await act(async () => { await result.current.close(100n * U, 50); });
+
+    expect(seatMocks.seatOrder).not.toHaveBeenCalled();
+    expect(result.current.status?.text).toMatch(/it is smaller now/);
+  });
+
+  it("the wallet is switched while it is open: what it signed is not sent on", async () => {
+    const sent = vi.fn();
+    let approve = () => {};
+    wState.signTransaction.mockImplementationOnce((tx: unknown) => new Promise((r) => { approve = () => r(tx); }));
+    seatMocks.sendTx.mockImplementation(async ({ wallet }: { wallet: { signTransaction: (tx: Transaction) => Promise<Transaction> } }) => {
+      await wallet.signTransaction(new Transaction());
+      sent();
+      return "sig";
+    });
+    const adapter = {
+      findAccount: async () => ({ address: Keypair.generate().publicKey, owner: walletA, capital: 0n, positions: [] }),
+      quoteTokenAccount: async () => Keypair.generate().publicKey,
+      planDeposit: async () => ({ label: "deposit", instructions: [], signers: [] }),
+      isTransientError: () => false, explainError: (e: unknown) => String(e), describeError: () => "",
+    } as never;
+    const { result, rerender } = renderHook(() => useLeanActions(adapter, {} as never, async () => {}));
+    let pending!: Promise<void>;
+    await act(async () => { pending = result.current.deposit(50n * U); await new Promise((r) => setTimeout(r, 10)); });
+    wState.pk = walletB;
+    rerender(); // while the wallet is still open
+    await act(async () => { approve(); await pending; });
+
+    expect(wState.signTransaction).toHaveBeenCalledTimes(1);
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("the press costs the fast order nothing: with the seat just read, the order goes out without waiting for any read of the chain", async () => {
+    const ctx = makeCtx(), cfg = Keypair.generate().publicKey;
+    const seen = makeSeatView(cfg, walletA, 5n, 100n * U);
+    seatMocks.readSeatView.mockResolvedValue(seen);
+    seatMocks.seatOrder.mockReset(); // an answer another test queued and did not use would be given first
+    seatMocks.seatOrder.mockResolvedValue({ kind: "filled", fill: { sig: "s", slot: 1002n, px: 100n * U, qty: 50n * U, exit: true } });
+    const { result } = renderHook(() => useSeat(ctx, { riskCfg: cfg, bySeat: true as const, seat: seen, asset: "TOKD" }, async () => {}));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    seatMocks.readSeatView.mockImplementation(() => new Promise(() => {})); // from the click on, the chain never answers
+
+    act(() => { void result.current.close(100n * U, 50); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+
+    expect(seatMocks.seatOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it("Close with your wallet, then another page and another wallet: the first wallet is not asked", async () => {
+    const ctx = makeCtx(), cfg = Keypair.generate().publicKey;
+    const seen = makeSeatView(cfg, walletA, 5n, 100n * U);
+    let answer!: (v: SeatView) => void;
+    seatMocks.readSeatView.mockReset().mockResolvedValue(seen);
+    const provider = renderHook(() => useWatchWallet(wState.pk?.toBase58() ?? null)); // the app's provider stays when a page goes
+    const page = renderHook(() => useSeat(ctx, { riskCfg: cfg, bySeat: true as const, seat: seen, asset: "TOKE" }, async () => {}));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    seatMocks.readSeatView.mockImplementation(() => new Promise((r) => { answer = r; }));
+
+    let pending!: Promise<boolean>;
+    await act(async () => { pending = page.result.current.askClose(); await new Promise((r) => setTimeout(r, 20)); });
+    page.unmount();
+    wState.pk = walletB;
+    provider.rerender();
+    await act(async () => { answer(seen); await pending; });
+
     expect(wState.signTransaction).not.toHaveBeenCalled();
   });
 

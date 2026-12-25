@@ -6,6 +6,7 @@
 import type { Connection, PublicKey } from "@solana/web3.js";
 import type { WalletLike } from "@/lib/tx";
 import type { EngineAccount, EngineAdapter, EnginePlan } from "./types";
+import { PressChanged, positionChanged, sameSize, type Press } from "./press";
 import { sendWithRetry, sendPlan } from "./send";
 import { invalidateReads } from "./poll";
 
@@ -17,6 +18,8 @@ export interface FlowDeps {
   onStatus?: (message: string) => void;
   sender?: typeof sendPlan;
   sleep?: (ms: number) => Promise<void>;
+  /** the press this flow was started by (./press.ts); its wallet is `wallet` */
+  press?: Press;
 }
 
 const say = (d: FlowDeps, m: string) => d.onStatus?.(m);
@@ -74,6 +77,8 @@ export async function depositFlow(d: FlowDeps, amount: bigint): Promise<DepositR
 }
 
 
+const signedOf = (p?: { side: string; size: bigint }): bigint => (!p ? 0n : p.side === "long" ? p.size : -p.size);
+
 /** Close the whole position on a market (several fills if the matcher clamps), then settle any flat-leg PnL so the capital is withdrawable. */
 export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageBps?: bigint; maxFills?: number }): Promise<{ signatures: string[]; account: EngineAccount | null }> {
   const owner = d.wallet.publicKey;
@@ -82,6 +87,7 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
   const signatures: string[] = [];
   for (let i = 0; i < (a.maxFills ?? 16); i++) {
     const held = acct.positions.find((p) => p.marketId === a.marketId && p.rawSize > 0n);
+    if (!signatures.length) d.press?.holds(signedOf(held)); // what was on the screen at the press
     if (!held) break;
     // Core's NETTED trade works in EFFECTIVE (ADL-scaled) units and opens any surplus over the leg's close cap as a fresh opposite position:
     // send the close cap (closeSize), never the raw basis. A leg with cap 0 (ADL dust) cannot be reduced by a trade.
@@ -89,7 +95,15 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
     const closeSize = held.closeSize;
     if (closeSize === undefined) throw new Error(`cannot work out a safe size to close ${a.marketId}: this engine did not report the position's close cap`);
     if (closeSize <= 0n) throw new Error(`the ${a.marketId} position cannot be closed with a trade: after auto-deleveraging its effective size rounds to 0`);
-    const { signature } = await run(d, `Closing ${a.marketId} (fill ${i + 1})…`, () => d.adapter.planClose({ owner, account: acct!.address, marketId: a.marketId, size: closeSize, maxSlippageBps: a.maxSlippageBps }));
+    let tried = 0;
+    const { signature } = await run(d, `Closing ${a.marketId} (fill ${i + 1})…`, async () => {
+      // a repeated send goes only for the very position the first was made for
+      if (tried++ > 0 && d.press) {
+        const now = (await d.adapter.findAccount(owner))?.positions.find((p) => p.marketId === a.marketId && p.rawSize > 0n);
+        if (now?.rawSize !== held.rawSize || now.side !== held.side || !sameSize(signedOf(now), signedOf(held))) throw new PressChanged(positionChanged(signedOf(held), signedOf(now)), signedOf(now));
+      }
+      return d.adapter.planClose({ owner, account: acct!.address, marketId: a.marketId, size: closeSize, maxSlippageBps: a.maxSlippageBps });
+    });
     signatures.push(signature);
     const now = await readAfter(d, acct.address);
     if (!now) throw new Error(CLOSE_NOT_SHOWN);

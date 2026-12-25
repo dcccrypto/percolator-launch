@@ -15,6 +15,7 @@ import { STATUS, parseMarket, parsePortfolio, refreshPortfolio, companions } fro
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { errorCodeOf, sendPlan, ENGINE_TX_COMPUTE_UNITS } from "../../send";
 import { untilStopped } from "@/lib/engine/stopped";
+import { PressChanged } from "../../press";
 import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, type WalletLike } from "@/lib/tx";
 import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-raw-signer";
 import { invalidateReads } from "../../poll";
@@ -203,6 +204,8 @@ const ref = (step: string, code?: number | null) => `(ref ${step}${code != null 
  * The neutral sentence says what is certain ("Nothing was sent" / "may still have gone through") and a short ref. `maybeSent` is true only when the send may have been broadcast.
  */
 export function explainFailure(f: Failure, ctx: Pick<AddonsContext, "lean" | "dep">): PressOutcome {
+  // stopped by the press itself, before anything left: its own words say what changed
+  if (f.at === "send" && f.err instanceof PressChanged) return { kind: "failed", text: f.err.message, maybeSent: false };
   if (f.at === "read" || f.at === "plan") return { kind: "refused", code: null, text: `${NOT_SENT} ${ref(f.at === "read" ? "READ" : "PLAN")}` };
   if (f.at === "test" && f.rpcFailed) return { kind: "refused", code: null, text: `${NOT_SENT} ${ref("TEST-NOANSWER")}` };
   // sendTx's own verdict that the transaction may have landed wins over anything found in a cause
@@ -278,7 +281,9 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
   if (!r.ok) return explainFailure({ at: "test", rpcFailed: r.rpcFailed, code: r.code, logs: r.logs, errText: r.errText, plan }, ctx);
   if (r.after < st.destBalance + a.amount) return { kind: "refused", code: null, text: `The test run did not show ${usdc(a.amount)} arriving in your USDC account (it showed ${r.after >= st.destBalance ? `${usdc(r.after - st.destBalance)}` : "a lower balance than before"}), possibly because your wallet balance changed while the network checked. Nothing was sent. Press Withdraw again.` };
   d.onStatus?.(`Approve it in your wallet: ${usdc(a.amount)} comes to you.`);
-  const { wallet, rec } = guardWallet(untilStopped(d.wallet, d.stopped));
+  // the page may be gone or another wallet connected since the press: then nothing is asked and nothing sent
+  if (d.press?.changed()) return { kind: "refused", code: null, text: `${d.press.changed()} Nothing was sent.` };
+  const { wallet, rec } = guardWallet(d.press ? d.wallet : untilStopped(d.wallet, d.stopped));
   try {
     // the SAME plan that was simulated, sent once: no re-plan and no automatic second send, whatever the refusal (a retried withdrawal would ask the wallet again)
     const signature = await (d.sender ?? sendPlan)({ connection: ctx.conn, wallet, plan, maxRetries: 0 });

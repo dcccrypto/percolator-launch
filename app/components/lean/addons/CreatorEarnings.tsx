@@ -9,6 +9,7 @@ import useSWR from "swr";
 import { PublicKey } from "@solana/web3.js";
 import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { usePress } from "@/hooks/lean/usePress";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
@@ -29,10 +30,11 @@ export function useEarnings(ctx: AddonsContext | null, records: readonly PublicK
 /** claims one market or several with one approval; `said` is the answer of the last press */
 export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, after: (fresh?: ReadonlyMap<string, Earnings>) => Promise<unknown>) {
   const w = useWalletCompat(), [busy, setBusy] = useState<string | null>(null), [said, setSaid] = useState<{ of: string; bad: boolean; text: string } | null>(null), pressed = useRef(false);
+  const bind = usePress(w.publicKey?.toBase58() ?? null);
   const claim = async (of: string, list: readonly Earnings[]) => {
     if (pressed.current || !ctx || !wallet || !list.length) return;
     pressed.current = true; setBusy(of); setSaid(null);
-    const deps = { ctx, wallet: { ...w, publicKey: wallet } }, records = list.map((e) => e.record);
+    const deps = { ctx, ...bind().deps(w, wallet) }, records = list.map((e) => e.record);
     // what was paid is what the records say was paid, not what the screen showed before the press
     const paidBy = async () => { invalidateReads(); return readEarnings(ctx, records); };
     let before: Map<string, Earnings> | null = null, due = [...list], done = 0, error: unknown = null;
