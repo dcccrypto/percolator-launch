@@ -1,0 +1,229 @@
+[
+ {
+  "to": "order",
+  "msg": {
+   "t": "held",
+   "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775808",
+   "by": 0,
+   "state": "waiting"
+  }
+ },
+ {
+  "to": "order",
+  "msg": {
+   "t": "held",
+   "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775808",
+   "by": 1,
+   "state": "waiting"
+  }
+ },
+ {
+  "to": "order",
+  "msg": {
+   "t": "no",
+   "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775809",
+   "code": "key",
+   "why": "this key may not trade for the seat",
+   "by": 2
+  }
+ },
+ {
+  "to": "order",
+  "msg": {
+   "t": "no",
+   "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775810",
+   "code": "form",
+   "why": "an order with a trigger only reduces: a stop loss and a take profit close, they never open",
+   "by": 2
+  }
+ },
+ {
+  "to": "order",
+  "msg": {
+   "t": "no",
+   "id": "",
+   "code": "form",
+   "why": "not an order"
+  }
+ },
+ {
+  "to": "list",
+  "msg": {
+   "t": "orders",
+   "pool": "9JUWGPUsLqPnHPwvRtyTvUfKcL6LNC5NUTiLhi53e9a3",
+   "seat": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1",
+   "slot": "1000",
+   "by": 1,
+   "orders": [
+    {
+     "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775808",
+     "number": "9223372036854775808",
+     "order": "UExPUkRFUjH5Ha8nyWztCCpEBCO1+nrP/BYcS6akp+Z4NLZtdY904AAAAAAAAACA//////////8AtMQEAAAAAAYAAAAAAAAA3gMAAAAAAABAQg8AAAAAAIBKXQUAAAAA",
+     "sig": "GFjvWNEDL1aSXx6v9GftDIHmliQWjhZfzzV5Bkd+kJ/N471KM2yh8Zcg6fJwOtCmAnZfO8zYscKZUv8Ph7YdCA==",
+     "key": "HHxRiVDwPgJLwKmghGAnYJN7QXfGXSv8EpTfX5yDLQL4",
+     "portfolio": "2QDm6FaALBn3ir4yEknoqG7KDR6PHgtSR9oZnVxKkMes",
+     "state": "waiting",
+     "armedBy": [],
+     "at": 0
+    }
+   ]
+  }
+ },
+ {
+  "to": "list",
+  "msg": {
+   "t": "orders",
+   "pool": "9JUWGPUsLqPnHPwvRtyTvUfKcL6LNC5NUTiLhi53e9a3",
+   "seat": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1",
+   "slot": "1000",
+   "by": 1,
+   "orders": [
+    {
+     "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775808",
+     "number": "9223372036854775808",
+     "order": "UExPUkRFUjH5Ha8nyWztCCpEBCO1+nrP/BYcS6akp+Z4NLZtdY904AAAAAAAAACA//////////8AtMQEAAAAAAYAAAAAAAAA3gMAAAAAAABAQg8AAAAAAIBKXQUAAAAA",
+     "sig": "GFjvWNEDL1aSXx6v9GftDIHmliQWjhZfzzV5Bkd+kJ/N471KM2yh8Zcg6fJwOtCmAnZfO8zYscKZUv8Ph7YdCA==",
+     "key": "HHxRiVDwPgJLwKmghGAnYJN7QXfGXSv8EpTfX5yDLQL4",
+     "portfolio": "2QDm6FaALBn3ir4yEknoqG7KDR6PHgtSR9oZnVxKkMes",
+     "state": "waiting",
+     "armedBy": [],
+     "at": 0
+    }
+   ]
+  }
+ },
+ {
+  "to": "list",
+  "msg": {
+   "t": "no",
+   "id": "",
+   "code": "key",
+   "why": "not signed by a key of the seat, or too old",
+   "by": 1
+  }
+ },
+ {
+  "to": "list",
+  "msg": {
+   "t": "no",
+   "id": "",
+   "code": "key",
+   "why": "not signed by a key of the seat, or too old",
+   "by": 1
+  }
+ },
+ {
+  "to": "cancel",
+  "msg": {
+   "t": "cancelled",
+   "pool": "9JUWGPUsLqPnHPwvRtyTvUfKcL6LNC5NUTiLhi53e9a3",
+   "answers": [
+    {
+     "state": "stopped",
+     "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775808"
+    }
+   ],
+   "by": 2
+  }
+ },
+ {
+  "to": "order",
+  "msg": {
+   "t": "no",
+   "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775808",
+   "code": "cancelled",
+   "why": "this order was cancelled",
+   "by": 1
+  }
+ },
+ {
+  "to": "cancel",
+  "msg": {
+   "t": "no",
+   "id": "",
+   "code": "key",
+   "why": "this cancel is not signed by a key of the seat",
+   "by": 0
+  }
+ },
+ {
+  "to": "list",
+  "msg": {
+   "t": "orders",
+   "pool": "9JUWGPUsLqPnHPwvRtyTvUfKcL6LNC5NUTiLhi53e9a3",
+   "seat": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1",
+   "slot": "1000",
+   "by": 0,
+   "orders": [
+    {
+     "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775808",
+     "number": "9223372036854775808",
+     "order": "UExPUkRFUjH5Ha8nyWztCCpEBCO1+nrP/BYcS6akp+Z4NLZtdY904AAAAAAAAACA//////////8AtMQEAAAAAAYAAAAAAAAA3gMAAAAAAABAQg8AAAAAAIBKXQUAAAAA",
+     "sig": "GFjvWNEDL1aSXx6v9GftDIHmliQWjhZfzzV5Bkd+kJ/N471KM2yh8Zcg6fJwOtCmAnZfO8zYscKZUv8Ph7YdCA==",
+     "key": "HHxRiVDwPgJLwKmghGAnYJN7QXfGXSv8EpTfX5yDLQL4",
+     "portfolio": "2QDm6FaALBn3ir4yEknoqG7KDR6PHgtSR9oZnVxKkMes",
+     "state": "cancelled",
+     "why": "cancelled",
+     "armedBy": [],
+     "at": 0,
+     "endedAt": 0
+    }
+   ]
+  }
+ },
+ {
+  "to": "order",
+  "msg": {
+   "t": "held",
+   "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775808",
+   "by": 0,
+   "state": "waiting"
+  }
+ },
+ {
+  "to": "order",
+  "msg": {
+   "t": "held",
+   "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775809",
+   "by": 1,
+   "state": "waiting"
+  }
+ },
+ {
+  "to": "order",
+  "msg": {
+   "t": "held",
+   "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775808",
+   "by": 0,
+   "state": "waiting"
+  }
+ },
+ {
+  "to": "order",
+  "msg": {
+   "t": "held",
+   "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775808",
+   "by": 0,
+   "state": "waiting"
+  }
+ },
+ {
+  "to": "order",
+  "msg": {
+   "t": "held",
+   "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775809",
+   "by": 0,
+   "state": "waiting"
+  }
+ },
+ {
+  "to": "order",
+  "msg": {
+   "t": "no",
+   "id": "HmSmdwFHXe2v4yGwU2Sf5i2rkLZw5pusp82gvhyJQmM1/9223372036854775808",
+   "code": "seat",
+   "why": "no such account",
+   "by": 0
+  }
+ }
+]
