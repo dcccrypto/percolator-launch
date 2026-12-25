@@ -3,7 +3,8 @@
 // aw2-app-crowd-1225-06: callers whose address cannot be read do not share one hourly limit.
 import { describe, it, expect, beforeEach } from "vitest";
 import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
-import { registerFeed, resetRegistrar, deriveFeedKey, MAX_REJECTIONS, PAUSE_MS } from "@/lib/feeds/registrar";
+import { registerFeed, warmFeed, resetRegistrar, deriveFeedKey, FEED_REST_MS, WARM_EVERY_MS, MAX_REJECTIONS, PAUSE_MS } from "@/lib/feeds/registrar";
+import type { FeedEvent } from "@/lib/feeds/user-policy";
 import { resetFeedLog, readFeedLog, feedLogComplete } from "@/lib/feeds/feed-log";
 import { resetCollectCache } from "@/lib/feeds/collect";
 import { FEED_SIZE, TICKET_SIZE } from "@/lib/feeds/pushfeed";
@@ -205,5 +206,31 @@ describe("aw2-crowd-05 & 06: Feed registrar 10-min global circuit breaker on 3 l
     // EXPECTED: "unknown" must not pool all visitors into one per-IP cap (just as faucet/route.ts:27 converts "unknown" -> null).
     // ACTUAL: status === "limited" ("You can start 5 price feeds an hour. Try again later.") for every visitor #6..300!
     expect(r6.status).toBe("created");
+  });
+
+  // a count that is given back must not mean "send again at once"
+  it("presses within a few seconds send nothing more; after that it is tried again", async () => {
+    const m = Keypair.generate().publicKey.toBase58();
+    let now = 1_700_000_000_000, sends = 0;
+    const env = makeEnv([m], { preflightLagFails: () => true, nowMs: now });
+    const d = { conn: env.conn, admin, ids, fetch: env.fetch, now: () => now, send: async (c: Connection, tx: never) => { sends++; return env.send(c, tx); } };
+    for (let i = 0; i < 20; i++) expect((await registerFeed(d, m, "203.0.113.1")).status).toBe("unavailable");
+    expect(sends).toBe(1);
+    now += FEED_REST_MS;
+    await registerFeed(d, m, "203.0.113.1");
+    expect(sends).toBe(2);
+  });
+
+  it("a warm note that was refused is not sent again for the same token at once", async () => {
+    const m = Keypair.generate().publicKey.toBase58();
+    let now = 1_700_000_000_000, sends = 0, event: FeedEvent | undefined;
+    const env = makeEnv([m], { preflightLagFails: () => false, nowMs: now });
+    await registerFeed({ conn: env.conn, admin, ids, fetch: env.fetch, now: () => now, send: env.send, warm: (e) => { event = e; } }, m, "203.0.113.1", true);
+    const d = { conn: { getBalance: async () => 10_000_000_000 } as unknown as Connection, admin, ids, now: () => now, send: async () => { sends++; throw new Error("Transaction simulation failed: insufficient funds"); } };
+    for (let i = 0; i < 20; i++) expect(await warmFeed(d, event!, "203.0.113.1")).toBe(false);
+    expect(sends).toBe(1);
+    now += WARM_EVERY_MS;
+    await warmFeed(d, event!, "203.0.113.1");
+    expect(sends).toBe(2);
   });
 });

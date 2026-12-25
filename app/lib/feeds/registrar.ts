@@ -42,6 +42,8 @@ export const PAUSE_MS = 10 * 60_000;
  * pressing again is one), and the pause is short.
  */
 export const REFUSED_PAUSE_MS = 30_000;
+/** nothing left the server for a feed: its count is given back, so this is what holds somebody who presses again and again */
+export const FEED_REST_MS = 5_000;
 const HOUR = 3_600_000;
 const NOT_WORKING = "Starting price feeds is not working right now. Try again in 10 minutes.";
 const BUSY = "Many price feeds are being started right now. Try again in half a minute.";
@@ -108,7 +110,11 @@ const inflight = new Map<string, Promise<RegisterResult>>();
 let pending = 0, rejections = 0, pausedUntil = 0, refusedUntil = 0;
 /** feeds whose transaction was refused before it was sent, since the last one that was sent */
 const refused = new Set<string>();
-export function resetRegistrar(): void { made.length = 0; warmed.length = 0; mine.clear(); held.clear(); inflight.clear(); refused.clear(); pending = 0; rejections = 0; pausedUntil = 0; refusedUntil = 0; }
+/** until when a feed (or, for a warm note, a mint) is left alone after a send that never left */
+const resting = new Map<string, number>();
+const rests = (key: string, now: number): boolean => (resting.get(key) ?? 0) > now;
+function rest(key: string, until: number, now: number): void { for (const [k, t] of resting) if (t <= now) resting.delete(k); resting.set(key, until); }
+export function resetRegistrar(): void { resting.clear(); made.length = 0; warmed.length = 0; mine.clear(); held.clear(); inflight.clear(); refused.clear(); pending = 0; rejections = 0; pausedUntil = 0; refusedUntil = 0; }
 /** what this caller was charged in `list`. "unknown" (no address could be read) is not one caller: everybody would share its limit */
 const ofCaller = <T extends { ip: string }>(list: T[], ip: string): T[] => (ip === "unknown" ? [] : list.filter((x) => x.ip === ip));
 const hourOf = (at: number): number => Math.floor(at / HOUR);
@@ -118,7 +124,7 @@ const warmed: { at: number; ip: string; mint: string }[] = [];
 export async function warmFeed(d: Deps, event: FeedEvent, ip: string): Promise<boolean> {
   const now = (d.now ?? Date.now)(), cfg = d.cfg ?? RULES.devnet;
   while (warmed.length && now - warmed[0]!.at >= HOUR) warmed.shift();
-  if (warmed.length >= WARM_PER_HOUR || ofCaller(warmed, ip).length >= WARM_PER_IP || warmed.some((w) => w.mint === event.m && now - w.at < WARM_EVERY_MS)) return false;
+  if (warmed.length >= WARM_PER_HOUR || ofCaller(warmed, ip).length >= WARM_PER_IP || warmed.some((w) => w.mint === event.m && now - w.at < WARM_EVERY_MS) || rests(`warm:${event.m}`, now)) return false;
   const note = { at: now, ip, mint: event.m };
   warmed.push(note); // in the same synchronous step as the check
   let sending = false;
@@ -129,7 +135,7 @@ export async function warmFeed(d: Deps, event: FeedEvent, ip: string): Promise<b
     await d.send(d.conn, warmFeedTx(d.ids.program, d.ids.set, d.admin.publicKey, event), [d.admin]);
     return true;
   } catch (e) {
-    if ((!sending || failure(e) === "unsent" || failure(e) === "refused") && warmed.includes(note)) warmed.splice(warmed.indexOf(note), 1); // nothing was sent: nothing is charged
+    if ((!sending || failure(e) === "unsent" || failure(e) === "refused") && warmed.includes(note)) { warmed.splice(warmed.indexOf(note), 1); rest(`warm:${event.m}`, now + WARM_EVERY_MS, now); } // nothing was sent: nothing is charged, but this mint waits its turn
     console.error(`[lean-feeds] warm note failed: ${(e as Error)?.name ?? "error"}`);
     return false;
   }
@@ -149,6 +155,7 @@ function start(at: number, ip: string, feed: string, n: number): (o: Outcome, no
   return (o, now) => {
     pending--;
     if (o === "sent") { rejections = 0; refused.clear(); }
+    if (o === "refused" || o === "unsent") rest(feed, now + FEED_REST_MS, now);
     if (o === "unknown") mine.set(feed, { at, failed: true });
     else if (o !== "sent") { made.splice(made.indexOf(charge), 1); mine.delete(feed); held.delete(ticket); }
     if (o === "rejected" && ++rejections >= MAX_REJECTIONS) pausedUntil = now + PAUSE_MS;
@@ -245,6 +252,7 @@ async function startFeed(d: Deps, cfg: RuleConfig, s: Start): Promise<Started> {
     // other mints ran while we were reading: count again now, and charge in the same synchronous step as the last check
     const at = clock(), hour = hourOf(at);
     if (await s.done?.(at)) return { done: true };
+    if (rests(s.feed, at)) return { no: unavailable(BUSY) };
     // the tickets before the feeds: a start seen in the first is then in the second too
     const taken = await accountsOf(conn, Array.from({ length: cfg.globalPerHour }, (_, n) => deriveTicket(admin.publicKey, ids.set, hour, n)));
     const n = ticketFor(cfg, s.ip, taken, await awakeFeeds(d, cfg, at, s.feed), at, s.first);
