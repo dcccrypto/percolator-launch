@@ -221,7 +221,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     // it closes all of it, so only of the position that was on the screen: read again for every plan, a repeated one too
     askClose: () => act("ask", async (p) => { await send(p, "Waiting for your wallet…", async () => { p.holds(heldOf(await freshSeat())); return planAskClose(base()); }); return { tone: "good", text: ASKED }; }, undefined, true),
     settleClose: () => act("settle", async (p) => { const { signature } = await sendTx(p, "Waiting for your wallet…", () => planSettleClose(base())); return (await stillHolds(ctx!, base().pool, me!, signature).catch(() => false)) ? { tone: "bad", text: NOT_FILLED } : { tone: "good", text: "Closed." }; }),
-    dropClose: () => act("drop", async (p) => { await send(p, "Waiting for your wallet…", () => planDropClose(base())); return { tone: "good", text: "The close is cancelled. Your position is unchanged." }; }),
+    dropClose: () => act("drop", async (p) => { await send(p, "One moment, then your wallet asks…", () => planDropClose(base())); return { tone: "good", text: "The close is cancelled. Your position is unchanged." }; }),
     clear: (mayEnd) => act("clear", async (p) => { await send(p, "Waiting for your wallet…", () => (mayEnd ? planOf.end : planOf.clear)(base())); return { tone: "good", text: "Cleared away. Now withdraw." }; }),
   };
 }

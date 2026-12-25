@@ -1,6 +1,6 @@
 /** The transactions of a seat that the wallet signs: open and pay in, take out, and the close that works without price servers. Every plan reads the seat afresh, so a repeat never does a step twice. */
 import { rentFor } from "../../rent";
-import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, type TransactionInstruction } from "@solana/web3.js";
 import { PORTFOLIO_SIZE, STATUS, claimResolved, claimable, clearDeadLeg, createProgramAccount, marketsOf, parsePortfolio, resolveMarket, simulateRefresh, withdrawable, type Market, type Portfolio, companions } from "@percolator/lean";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import type { AddonsContext } from "../context";
@@ -11,7 +11,7 @@ import { freeOf } from "./free";
 import * as O from "./orders";
 import { keyWorks, readSeat, readSeatView } from "./read";
 import { askOver, owesGain, type Step } from "./way-out";
-import { FORCED, GAIN_WAITS, NO_NEW_PRICE } from "./words";
+import { FORCED, GAIN_WAITS, NO_NEW_PRICE, codeText } from "./words";
 
 /** 7 days of 0.4 s */
 export const KEY_SLOTS = 1_512_000n;
@@ -86,6 +86,22 @@ async function releaseGain(ctx: AddonsContext, pool: O.Pool, account: PublicKey,
   }
   return ixs.length ? { ixs, markets: r?.ok ? new Map([...was, [id, m]]) : was, claims: false, pays: 0n } : nothing;
 }
+/** seconds by the program's clock until an ask may be taken back; one that the pool asked: PUSH_LIFE slots */
+export const DROP_AFTER = 20n;
+/**
+ * The transaction's step that takes an asked close back. The page counts slots, and where they are faster than usual it offers this before the program allows it (1052). So the chain's own clock
+ * is asked first, and what is missing is waited for here: the wallet is never asked to sign what would be refused. Without a readable clock the program decides.
+ */
+async function dropWhenDue(a: Base, address: PublicKey, seat: O.Seat, tries = 20): Promise<TransactionInstruction> {
+  for (let i = 0; ; i++) {
+    const clock = (await a.ctx.conn.getAccountInfo(SYSVAR_CLOCK_PUBKEY, "confirmed").catch(() => null))?.data;
+    if (!clock || clock.length < 40) break;
+    const d = Buffer.from(clock); if (O.forced(seat) ? d.readBigUInt64LE(0) > seat.askSlot + O.PUSH_LIFE : d.readBigInt64LE(32) > seat.askTime + DROP_AFTER) break;
+    if (i >= tries) throw new Error(codeText(1052));
+    await new Promise((r) => setTimeout(r, 1_000));
+  }
+  return O.dropClose(a.pool, { seat: address, signer: a.wallet });
+}
 /**
  * Money out to the wallet. Without `amount`: all that is free; with nothing left behind the seat goes too and its rent comes back. A close that is still asked with nothing left to close is taken
  * back first: until then the program pays nothing out (1042). `claims`: a gain comes into the account with it, for the next withdrawal.
@@ -105,11 +121,11 @@ export async function planLeave(a: Base & { amount?: bigint }): Promise<EnginePl
   const amount = a.amount ?? top, closes = a.amount === undefined && !open && empty;
   if (amount <= 0n && !closes && !help.claims) throw new Error(open ? "Nothing can be withdrawn right now: your money here is the margin of your position." : GAIN_WAITS);
   if (amount > top) throw new Error("That is more than you can take out right now.");
-  const dest = getAssociatedTokenAddressSync(dex.quoteMint, wallet);
+  const dest = getAssociatedTokenAddressSync(dex.quoteMint, wallet), taken = seat.asked && !open ? await dropWhenDue(a, address, seat) : null;
   return {
     label: "withdraw", signers: [], amount, closes, claims: help.claims && help.pays === null,
     instructions: [
-      ...(seat.asked && !open ? [O.dropClose(pool, { seat: address, signer: wallet })] : []),
+      ...(taken ? [taken] : []),
       ...help.ixs,
       createAssociatedTokenAccountIdempotentInstruction(wallet, dest, wallet, dex.quoteMint),
       ...(amount > 0n ? O.seatWithdraw(pool, { wallet, portfolio: seat.portfolio, holds: book.legs.length > 0 && !help.claims, dest, mint: dex.quoteMint, vault: dex.vault, tokenProgram: TOKEN_PROGRAM_ID, amount }) : []),
@@ -124,12 +140,12 @@ export const onPyth = async (ctx: AddonsContext, market: PublicKey): Promise<boo
 export async function planAskClose(a: Base & { worst?: bigint }): Promise<EnginePlan> {
   const { address, seat } = await mustSeat(a), over = seat.asked && askOver(seat, BigInt(await a.ctx.conn.getSlot("confirmed")), await onPyth(a.ctx, a.pool.market));
   if (seat.asked && !over) throw new Error(O.forced(seat) ? FORCED : "You asked for a close already.");
-  return { label: "ask for a close", signers: [], instructions: [...(over ? [O.dropClose(a.pool, { seat: address, signer: a.wallet })] : []), O.askClose(a.pool, { seat: address, signer: a.wallet, qty: O.ALL, worst: a.worst })] };
+  return { label: "ask for a close", signers: [], instructions: [...(over ? [await dropWhenDue(a, address, seat)] : []), O.askClose(a.pool, { seat: address, signer: a.wallet, qty: O.ALL, worst: a.worst })] };
 }
 export async function planDropClose(a: Base): Promise<EnginePlan> {
   const { address, seat } = await mustSeat(a);
   if (!seat.asked) throw new Error("There is no close to cancel: it has been filled or cancelled.");
-  return { label: "cancel the close", signers: [], instructions: [O.dropClose(a.pool, { seat: address, signer: a.wallet })] };
+  return { label: "cancel the close", signers: [], instructions: [await dropWhenDue(a, address, seat)] };
 }
 /** Fills the asked close at the price the market's own feed agreed on after it. Anybody may send it; the keeper does. Where no keeper looks after the market any more, its own price is too old for Core (106): then the price update goes first. Only then, since the relay refuses it (300) on a feed that is old for it and still young enough for the close. */
 export async function planSettleClose(a: Base): Promise<EnginePlan> {
