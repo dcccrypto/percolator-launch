@@ -20,9 +20,9 @@ export const PHONE_SIZES: ReadonlyArray<{ label: string; res: TvResolution }> = 
 ];
 const button = "flex h-7 items-center justify-center border border-[var(--border)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text)] pointer-coarse:h-9";
 
-interface Props { slab: string; provider: ChartDataProvider; lines: DesiredLines; head: ReactNode; foot: ReactNode; onFailure(reason: string): void }
+interface Props { slab: string; provider: ChartDataProvider; lines: DesiredLines; head: ReactNode; foot: ReactNode; /** only the mark can be shown: the chart is made anew so that its title says so */ atMark: boolean; onFailure(reason: string): void }
 
-const Sheet: FC<Props & { onClose(): void }> = ({ slab, provider, lines, onClose, onFailure }) => {
+const Sheet: FC<Props & { onClose(): void }> = ({ slab, provider, lines, head, atMark, onClose, onFailure }) => {
   const [off, setOff] = useState<{ edge: LiqEdge; price: number | null }>({ edge: null, price: null });
   useLockBodyScroll();
   useEffect(() => {
@@ -33,10 +33,10 @@ const Sheet: FC<Props & { onClose(): void }> = ({ slab, provider, lines, onClose
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label="Full-screen chart" data-testid="chart-sheet" className="fixed inset-0 z-[100] flex h-[100dvh] flex-col bg-[var(--panel-bg)]">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-2 py-1.5">
-        <LiqEdgeChip edge={off.edge} price={off.price} />
+        <div className="flex min-w-0 items-center gap-2">{head}<LiqEdgeChip edge={off.edge} price={off.price} /></div>
         <button type="button" onClick={onClose} aria-label="Close full-screen chart" className={`${button} ml-auto px-3 text-xs`}>Close</button>
       </div>
-      <div className="min-h-0 flex-1"><LeanTvChart slab={slab} provider={provider} lines={lines} mode="fullscreen" onLiqEdge={(edge, price) => setOff({ edge, price })} onFailure={onFailure} className="h-full w-full" /></div>
+      <div className="min-h-0 flex-1"><LeanTvChart key={String(atMark)} slab={slab} provider={provider} lines={lines} mode="fullscreen" onLiqEdge={(edge, price) => setOff({ edge, price })} onFailure={onFailure} className="h-full w-full" /></div>
     </div>,
     document.body,
   );
@@ -50,7 +50,7 @@ export const LeanTvPanel: FC<Props> = (p) => {
   const [off, setOff] = useState<{ edge: LiqEdge; price: number | null }>({ edge: null, price: null });
   const [failed, setFailed] = useState(false);
   const handle = useRef<LeanTvHandle | null>(null);
-  useEffect(() => setReady(false), [mode, round]);
+  useEffect(() => setReady(false), [mode, round, p.atMark]);
   const close = () => { setFull(false); setRound((r) => r + 1); };
   const sheet = full && mode === "compact";
   return (
@@ -71,7 +71,7 @@ export const LeanTvPanel: FC<Props> = (p) => {
       </div>
       <div className="relative min-h-0 flex-1 overflow-hidden [contain:paint]">
         {sheet ? <div className="h-[clamp(380px,56svh,620px)] w-full" /> : (
-          <LeanTvChart key={`${mode}:${round}`} slab={p.slab} provider={p.provider} lines={p.lines} mode={mode} handleRef={handle} onFailure={p.onFailure}
+          <LeanTvChart key={`${mode}:${round}:${p.atMark}`} slab={p.slab} provider={p.provider} lines={p.lines} mode={mode} handleRef={handle} onFailure={p.onFailure}
             onReady={() => setReady(true)} onInterval={setSize} onLiqEdge={(edge, price) => setOff({ edge, price })} onDataError={(e) => setFailed(e !== null)}
             className="h-[clamp(380px,56svh,620px)] w-full lg:h-full" />
         )}

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DARK_THEME, LIGHT_THEME } from "@/hooks/useChartTheme";
 import { tokensPer } from "@/lib/engine/per-token";
 import { CLOSE_COLOR, MARK_STALE_TEXT, MARK_TEXT, leanLines, type LeanLevels } from "@/lib/tv/lean/lines";
+import { PositionLines } from "@/lib/tv/positionLines";
 import { ACCENT } from "@/lib/tv/theme";
 
 const none: LeanLevels = { mark: 34_600_000n, stale: false, entry: null, liq: null, close: null };
@@ -35,5 +36,32 @@ describe("leanLines", () => {
   });
   it("no position, no lines of one", () => {
     expect(Object.keys(leanLines(none, 1n, "dex", DARK_THEME))).toEqual(["mark"]);
+  });
+});
+
+describe("a level line that cannot be moved for a moment", () => {
+  it("stays the only one: no second, out-of-date line next to it", async () => {
+    const alive = new Map<string, number>();
+    let busy = false, n = 0;
+    const chart = {
+      createShape: (p: { price: number }) => { const id = `l${++n}`; alive.set(id, p.price); return Promise.resolve(id); },
+      // TradingView between two bar sizes: the drawing is there, moving it throws
+      getShapeById: (id: string) => { if (!alive.has(id)) throw new Error("gone"); return { setPoints: (ps: { price: number }[]) => { if (busy) throw new Error("no bars"); alive.set(id, ps[0]!.price); }, setProperties: () => {} }; },
+      removeEntity: (id: string) => { alive.delete(id); },
+    };
+    const lines = new PositionLines(() => chart as never, () => 1000);
+    const liq = (price: number) => ({ liq: { price, color: "#f00", style: 0 as const, width: 2 as const, text: "Your liquidation" } });
+    lines.sync(liq(0.00336));
+    await Promise.resolve();
+    busy = true;
+    lines.sync(liq(0.00334));
+    busy = false;
+    lines.sync(liq(0.00334));
+    await Promise.resolve();
+    expect([...alive.values()]).toEqual([0.00334]);
+    // one that is really gone is drawn again at once
+    alive.clear();
+    lines.sync(liq(0.00334));
+    expect([...alive.values()]).toEqual([0.00334]);
   });
 });

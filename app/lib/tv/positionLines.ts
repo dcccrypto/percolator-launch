@@ -198,8 +198,17 @@ export class PositionLines {
   private update(kind: LineKind, live: Live, want: LineSpec, chart: TvChartApi): void {
     if (live.id == null) return;
     const prev = live.spec;
+    let shape: ReturnType<TvChartApi["getShapeById"]>;
     try {
-      const shape = chart.getShapeById(live.id);
+      shape = chart.getShapeById(live.id);
+    } catch {
+      // The drawing vanished (layout reload, "remove drawings", symbol change): draw it again now.
+      if (this.lines.get(kind) !== live) return;
+      this.lines.delete(kind);
+      this.create(kind, want, chart);
+      return;
+    }
+    try {
       if (prev.price !== want.price) shape.setPoints([{ time: this.nowSec(), price: want.price }]);
       if (prev.color !== want.color || prev.style !== want.style || prev.width !== want.width || prev.text !== want.text) {
         // text included: the Mark label switches between "Mark" and "Mark (smoothed)" as the Live line comes and goes (review #4030 N1).
@@ -207,10 +216,7 @@ export class PositionLines {
       }
       live.spec = want;
     } catch {
-      // The drawing vanished (layout reload, "remove drawings", symbol change): draw it again now.
-      if (this.lines.get(kind) !== live) return;
-      this.lines.delete(kind);
-      this.create(kind, want, chart);
+      // It is there but cannot be moved now (no bars for a moment while the bar size changes): kept with its old values, the next sync moves it. Never a second one.
     }
   }
 

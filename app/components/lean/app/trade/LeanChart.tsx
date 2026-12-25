@@ -44,22 +44,38 @@ function useLivePrices(it: MarketItem, feed: PriceFeed, per: bigint, intoCandles
   const urls = useLeanApp().addons.ctx?.dep.orderServers, cfg = it.bySeat ? it.riskCfg : undefined, cfg58 = cfg?.toBase58() ?? null;
   const [prices, setPrices] = useState<readonly bigint[]>([]);
   const served = useRef(false);
+  const t = it.tokenPrice, fresh = t && t.price > 0n && t.ageSlots !== null && t.ageSlots <= FEED_AGE ? t.price : null;
+  const freshRef = useRef(fresh);
+  freshRef.current = fresh;
+  // the servers' price, else the fresh feed account's, else none: a price that stopped is never left standing as the price now
+  const put = useCallback((now: readonly bigint[]) => {
+    served.current = pricesKnown(now);
+    if (!intoCandles) return;
+    const px = served.current ? priceNow(now, 0n) : freshRef.current;
+    feed.set(px === null ? null : tokenUsd(px, per));
+  }, [feed, per, intoCandles]);
   useEffect(() => {
     if (!urls || !cfg) return;
     const lane = laneFor(urls);
     const look = () => {
       const now = lane.state(cfg).prices;
-      served.current = pricesKnown(now);
-      if (served.current && intoCandles) feed.set(tokenUsd(priceNow(now, 0n), per));
+      put(now);
       setPrices((was) => (was.join() === now.join() ? was : now));
     };
     // no seat and no portfolio: only the pool's price is asked for, with or without a wallet
     const stop = lane.subscribe(look), shut = lane.open({ pool: cfg, seat: cfg, portfolio: null });
     look();
-    return () => { stop(); shut(); served.current = false; };
-  }, [urls, cfg58, feed, per, intoCandles]); // eslint-disable-line react-hooks/exhaustive-deps
-  const t = it.tokenPrice, fresh = t && t.price > 0n && t.ageSlots !== null && t.ageSlots <= FEED_AGE ? t.price : null;
-  useEffect(() => { if (intoCandles && !served.current && fresh !== null) feed.set(tokenUsd(fresh, per)); }, [fresh, feed, per, intoCandles]);
+    // servers that go quiet say nothing: looked at again, so that silence is noticed
+    const again = setInterval(look, 2_000);
+    return () => { clearInterval(again); stop(); shut(); served.current = false; };
+  }, [urls, cfg58, put]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a live price is repeated while it lives: one that is not heard again stops counting (provider.ts)
+  useEffect(() => {
+    const feedAccount = () => { if (!served.current) put([]); };
+    feedAccount();
+    const again = setInterval(feedAccount, 2_000);
+    return () => clearInterval(again);
+  }, [fresh, put]);
   return prices;
 }
 
@@ -93,7 +109,7 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   // what a close pays now, by the same sum the ticket's Close button uses (SeatClose)
   let close: bigint | null = null;
   // none while the ticket offers none: no close through the servers now, or one already asked for
-  if (it.bySeat && pos && pricesKnown(prices) && !(d && (d.byWallet || d.lane.away || d.view?.seat.asked))) {
+  if (it.bySeat && pos && pricesKnown(prices) && !(d && (d.byWallet || d.lane.away)) && !(d?.view ?? it.seat)?.seat?.asked) {
     const buys = pos.side === "short";
     close = expectedFill({ limits: it.limitsInput, prices, mark: it.markPrice, capUsd: null, held: buys ? -pos.size : pos.size, buys, qty: pos.size, feeBps: it.margins?.tradeFeeBps ?? 0n })?.px ?? null;
   }
@@ -113,7 +129,7 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   ) : null;
   const plain = <PlainChart slab={slab} provider={provider} lines={lines} head={head} foot={foot} />;
   if (engine === "lwc") return plain;
-  return <ErrorBoundary label="Chart" fallback={plain}><TvPanel slab={slab} provider={provider} lines={lines} head={head} foot={foot} onFailure={fallBack} /></ErrorBoundary>;
+  return <ErrorBoundary label="Chart" fallback={plain}><TvPanel slab={slab} provider={provider} lines={lines} head={head} foot={foot} atMark={history === "at-mark"} onFailure={fallBack} /></ErrorBoundary>;
 };
 
 /** `entry`: the position's average fill price, atoms per market unit; null = not known. Keyed: every market gets its own chart, saved layout and feed */

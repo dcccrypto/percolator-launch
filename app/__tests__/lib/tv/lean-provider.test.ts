@@ -1,6 +1,6 @@
 /** The Lean chart's bars: the DEX (or index) price per token, a forming bar at the live price, no step or hole after a pause, and never another unit's history. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PAUSE_SECS, POLL_MS, PriceFeed, axisDecimals, createLeanProvider, foldPrice, historyFits, historyUrl, mergeBar, type ChartMarket, type LeanProviderDeps } from "@/lib/tv/lean/provider";
+import { MARK_FOLLOW_MS, PAUSE_SECS, POLL_MS, PriceFeed, axisDecimals, createLeanProvider, foldPrice, historyFits, historyUrl, mergeBar, type ChartMarket, type LeanProviderDeps } from "@/lib/tv/lean/provider";
 import type { ProviderBar } from "@/lib/tv/data/provider";
 
 const PENGU: ChartMarket = { slab: "S", ticker: "PENGU", mint: "M1" };
@@ -126,6 +126,38 @@ describe("with no live price", () => {
     const { provider, urls } = make({ pages: [[]] });
     await provider.getBars({ ...first, firstRequest: false, toSec: 900 });
     expect(urls).toHaveLength(1);
+  });
+});
+
+describe("a price that stopped is not the price now", () => {
+  it("does not judge a history, nor hold the close of a long bar", async () => {
+    vi.useFakeTimers();
+    const { provider, feed, at } = make({ market: SOL, pages: [[candle(3600, 141)], [candle(3600, 141)], [candle(3600, 130)]], mark: () => 140 });
+    feed.set(140);
+    at(3660);
+    const page = await provider.getBars({ ...first, resolution: "60" });
+    let close = 0;
+    provider.subscribeBars("S2", "60", { onBar: (b) => { close = b.close; } }, page.bars.at(-1)!, "external");
+    feed.set(140);
+    at(3660 + 600);
+    await vi.advanceTimersByTimeAsync(POLL_MS.index * 2);
+    expect(close).toBe(130);
+  });
+  it("a chart with only the mark says so, follows it, and is named for the pool again when a price comes", async () => {
+    vi.useFakeTimers();
+    let mark = 0.0346;
+    const onHistory = vi.fn();
+    const { provider } = make({ pages: [[]], mark: () => mark, onHistory });
+    const page = await provider.getBars(first);
+    expect(onHistory).toHaveBeenLastCalledWith("at-mark");
+    const info = await provider.resolveSymbol("S");
+    expect(info.description).toBe("PENGU · mark price, no pool price yet");
+    expect(info.exchange).toBe("Percolator");
+    let close = 0;
+    provider.subscribeBars("S", "15", { onBar: (b) => { close = b.close; } }, page.bars[0]!, "dex");
+    mark = 0.028;
+    await vi.advanceTimersByTimeAsync(MARK_FOLLOW_MS);
+    expect(close).toBe(0.028);
   });
 });
 

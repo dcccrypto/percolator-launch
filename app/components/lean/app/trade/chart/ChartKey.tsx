@@ -16,21 +16,23 @@ const WITHOUT: Record<HistoryState, string> = {
   shown: "",
   refused: " The earlier price history found for this token does not match this market, so it is not shown.",
   missing: " The earlier price history has not arrived yet. The chart fills in by itself when it does.",
+  "at-mark": " There is no price history and no live price right now, so the chart shows Percolator's mark until one arrives.",
 };
 
 export const ChartKey: FC<{ kind: CandleKind; history?: HistoryState }> = ({ kind, history = "shown" }) => {
   const [open, setOpen] = useState(false);
+  const shows: CandleKind = history === "at-mark" ? "mark" : kind;
   return (
     <div className="relative flex min-w-0 items-center gap-2 text-[10px] uppercase tracking-[0.1em] text-[var(--text-secondary)]">
       <button type="button" data-testid="chart-key" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex min-h-7 items-center gap-3 whitespace-nowrap">
-        <span className="flex items-center gap-1"><span aria-hidden="true" className="inline-block h-2.5 w-1.5" style={{ background: "var(--long)" }} /><span aria-hidden="true" className="-ml-0.5 inline-block h-2.5 w-1.5" style={{ background: "var(--short)" }} />{CANDLE_NAMES[kind]}</span>
+        <span className="flex items-center gap-1"><span aria-hidden="true" className="inline-block h-2.5 w-1.5" style={{ background: "var(--long)" }} /><span aria-hidden="true" className="-ml-0.5 inline-block h-2.5 w-1.5" style={{ background: "var(--short)" }} />{CANDLE_NAMES[shows]}</span>
         {kind !== "mark" && <span className="flex items-center gap-1"><span aria-hidden="true" className="inline-block h-0.5 w-3" style={{ background: ACCENT }} />Mark</span>}
         <span aria-hidden="true" className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[var(--border)] text-[8px] normal-case">i</span>
-        {history !== "shown" && <span data-testid="chart-no-history" className="normal-case tracking-normal text-[var(--warning)]">no history</span>}
+        {history !== "shown" && <span data-testid="chart-no-history" className="normal-case tracking-normal text-[var(--warning)]">{history === "at-mark" ? `no ${kind === "index" ? "index" : "DEX"} price` : history === "missing" ? "history delayed" : "no history"}</span>}
       </button>
       {open && (
         <div role="note" data-testid="chart-key-about" className="absolute left-0 top-full z-20 mt-1 w-[min(80vw,340px)] border border-[var(--border)] bg-[var(--bg-elevated)] p-2.5 text-[12px] normal-case leading-snug tracking-normal text-[var(--text)] shadow-xl">
-          {ABOUT[kind]}{WITHOUT[history]}
+          {ABOUT[shows]}{WITHOUT[history]}
         </div>
       )}
     </div>
