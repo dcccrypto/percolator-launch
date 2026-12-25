@@ -25,12 +25,17 @@ import { Notice, Panel, mono, shortKey, usd } from "@/components/lean/app/ui";
 type Left = companions.poolOrders.FoundSeat & { worth: bigint; position?: Pick<EnginePosition, "side" | "notional" | "closeSize"> } & ReturnType<typeof waysOut>;
 /** how often a close that was asked is looked at */
 const LOOK_MS = 3_000;
+/** the state is read again this long after a press: from the ask on `LOOK_MS` takes over */
+const AFTER_PRESS = [1_500, 4_000, 8_000, 14_000, 22_000];
 /** the seats of pools that no market on the page trades with. One whose money cannot be read is left out and counted */
 export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: ReadonlySet<string>): Promise<{ left: Left[]; unread: number }> {
   let unread = 0;
   const found = (await companions.poolOrders.findSeats(ctx.conn, ctx.dep.risk!.program, wallet, () => { unread++; })).filter((s) => !shown.has(s.rcfg.toBase58()));
-  const left = await Promise.all(found.map(async (s) => {
+  const left = await Promise.all(found.map(async (f) => {
     try {
+      // the scan that found it can be 15 s old (the app's RPC keeps the answer); what it says of a close must be from now
+      const fresh = await companions.poolOrders.readSeat(ctx.conn, f.pool, wallet); if (!fresh) return [];
+      const s = { ...f, ...fresh };
       const { lean } = inDexOf(ctx, s.pool.dex), [r, pyth, now] = await Promise.all([lean.client.snapshot([s.portfolio]), s.asked && onPyth(ctx, s.pool.market), s.asked ? ctx.conn.getSlot("confirmed") : 0]);
       const portfolio = r.portfolio(s.portfolio); if (!portfolio.owner.equals(s.address)) return [];
       const a = lean.accountOf(s.portfolio, portfolio, r.markets, r.slot), position = a.positions[0], slot = BigInt(now) > r.slot ? BigInt(now) : r.slot;
@@ -78,7 +83,7 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
       setSaid(not ? { bad: true, text: NOT_FILLED } : { bad: false, text: "claims" in plan && plan.claims ? "Your gain is in your account here now. Withdraw once more." : BUTTON[step].said });
     }
     catch (e) { setSaid({ bad: true, text: whyNot(e) }); }
-    finally { pressed.current = false; setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); setTimeout(() => { invalidateReads(); void r.mutate(); }, 1_500); } // the app's RPC repeats an answer for a second
+    finally { pressed.current = false; setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate(); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
   };
   const row = (s: Left) => {
     const id = s.address.toBase58();
