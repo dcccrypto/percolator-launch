@@ -217,7 +217,8 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     },
     leave: (amount, done) => act("withdraw", async (p) => { const plan = await send(p, "Waiting for your wallet…", () => planLeave({ ...base(), amount })); if (plan.closes) await keysOf().drop(at58!); return { tone: "good", text: "Withdrawn to your wallet." }; }, done),
     removeKey: (k) => act("remove", async (p) => { await send(p, "Waiting for your wallet…", () => planRemoveKey({ ...base(), key: k })); if (key?.publicKey.equals(k)) { await keysOf().drop(at58!); if (here()) setKey(null); } return { tone: "good", text: "Removed. That device can no longer trade." }; }),
-    askClose: () => act("ask", async (p) => { p.holds(heldOf(await freshSeat())); /* it closes all of it: of the position that was on the screen */ await send(p, "Waiting for your wallet…", () => planAskClose(base())); return { tone: "good", text: ASKED }; }, undefined, true),
+    // it closes all of it, so only of the position that was on the screen: read again for every plan, a repeated one too
+    askClose: () => act("ask", async (p) => { await send(p, "Waiting for your wallet…", async () => { p.holds(heldOf(await freshSeat())); return planAskClose(base()); }); return { tone: "good", text: ASKED }; }, undefined, true),
     settleClose: () => act("settle", async (p) => { await send(p, "Waiting for your wallet…", () => planSettleClose(base())); return { tone: "good", text: "Closed." }; }),
     dropClose: () => act("drop", async (p) => { await send(p, "Waiting for your wallet…", () => planDropClose(base())); return { tone: "good", text: "The close is cancelled. Your position is unchanged." }; }),
   };

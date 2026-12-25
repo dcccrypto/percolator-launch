@@ -13,7 +13,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { readMarketItems, visibleItems, feedUnchecked, listIncomplete, closedMarketsOf, uncheckedKey, type MarketItem } from "@/lib/engine/addons/views/read";
 import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow } from "@/lib/engine/addons/views/rc";
 import { usePress } from "@/hooks/lean/usePress";
-import type { Press } from "@/lib/engine/press";
+import { PressChanged, type Press } from "@/lib/engine/press";
 import { runPlan } from "@/lib/engine/addons/context";
 import { closeNote } from "@/lib/engine/addons/views/market-stale";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
@@ -95,12 +95,14 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const inflight = useRef(false);
   // every press is bound to the wallet and the page on screen at the click, and to the position shown where it is about one (lib/engine/press.ts)
   const press = usePress(wallet.publicKey?.toBase58() ?? null);
+  // A press was told that the position is no longer the one shown. Until the list shows another, the next press is bound to what was read: else a list that is slow to read would refuse every one
+  const moved = useRef(new Map<string, { was: bigint; now: bigint }>());
   const [lpResults, setLpResults] = useState<LpResult[]>([]);
   const [pressCount, setPressCount] = useState(0);
   const seq = useRef(0);
   const [parts, setParts] = useState<Record<string, readonly bigint[]>>({});
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
-  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>, settle?: Settle, done: string | ((r: unknown) => string) = `${name}: done`, /** made at the click */ p: Press = press()): Promise<void> => {
+  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>, settle?: Settle, done: string | ((r: unknown) => string) = `${name}: done`, /** made at the click */ p: Press = press(), /** the press was stopped because the position reads so */ onMoved?: (now: bigint) => void): Promise<void> => {
     if (inflight.current) { settle?.("failed"); return; }
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); settle?.("failed"); return; }
     inflight.current = true; setBusy(name); setActionError(null); setStatus(null); setStatusTx(null);
@@ -109,10 +111,16 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       setStatus(typeof done === "string" ? done : done(r)); setStatusTx((r as { signature?: string } | undefined)?.signature ?? null);
       settle?.("landed");
     } catch (e) {
+      if (e instanceof PressChanged && e.now !== undefined) onMoved?.(e.now);
       setActionError(friendlyRpcError(e));
       settle?.(outcomeOf(e));
     } finally { inflight.current = false; setBusy(null); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
   }, [ctx, wallet, swr, after, press]);
+  /** a press on a position: what it is bound to, and what to keep where it turns out to have moved */
+  const onPosition = (cfg: PublicKey, follows: boolean, shown = heldShown(swr.data?.items, cfg)) => {
+    const k = cfg.toBase58(), told = moved.current.get(k);
+    return [press(told && told.was === shown ? told.now : shown, follows), (now: bigint) => { if (shown !== undefined) moved.current.set(k, { was: shown, now }); }] as const;
+  };
   return {
     items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, statusTx, actionError,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg), undefined, (r) => ((r as { landed?: boolean }).landed ? "Funding updated" : "No update was due yet. It goes through when the price or the funding is due.")),
@@ -120,7 +128,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     // every order that opens anything shows its price limit first (tradeGate); one pressed without a limit was shown as a reduction, and must never open, whatever became of the position since
     trade: (cfgAddress, buys, qty, limitPx, settle) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, reduceOnly: !limitPx, ...toldOf(swr.data?.items, cfgAddress), relayCfg: relayCfgOf(swr.data?.items, cfgAddress) }), settle,
       // an order without a limit only reduces, and the program takes what is left of the position: its size is not known here
-      (r) => { const px = (r as { limitPx?: bigint } | undefined)?.limitPx, it = itemOf(swr.data?.items, cfgAddress), per = tokensPer(it); return px ? `${[buys ? "Bought" : "Sold", formatUnits(qty * per, 6, 6), it?.asset].filter(Boolean).join(" ")} at ${tokenLimitText(px, buys, per)} or better` : "Position reduced"; }, press(heldShown(swr.data?.items, cfgAddress), !limitPx)),
+      (r) => { const px = (r as { limitPx?: bigint } | undefined)?.limitPx, it = itemOf(swr.data?.items, cfgAddress), per = tokensPer(it); return px ? `${[buys ? "Bought" : "Sold", formatUnits(qty * per, 6, 6), it?.asset].filter(Boolean).join(" ")} at ${tokenLimitText(px, buys, per)} or better` : "Position reduced"; }, ...onPosition(cfgAddress, !limitPx)),
     partBusy: (cfgAddress, shown) => !!parts[cfgAddress.toBase58()]?.includes(shown),
     closePart: (cfgAddress, shown, percent) => {
       const k = cfgAddress.toBase58(); let read = shown;
@@ -129,7 +137,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
         const before = [shown, read]; setParts((p) => ({ ...p, [k]: before }));
         // by then a transaction that was unclear can no longer land
         setTimeout(() => setParts((p) => (p[k] === before ? { ...p, [k]: [] } : p)), UNCLEAR_MS);
-      }, `Closed ${percent} % of the position`, press(shown, true));
+      }, `Closed ${percent} % of the position`, ...onPosition(cfgAddress, true, shown));
     },
     enableTrading: (a, settle) => run("enable trading", (d) => openTradingFlow(d, a), settle, "Trading is open"),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
@@ -143,7 +151,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       catch (e) { push({ kind: "failed", text: `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`, maybeSent: true }); settle?.("unknown"); }
       finally { inflight.current = false; setBusy(null); setStatus(null); invalidateReads(); setPressCount((n) => n + 1); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
     },
-    closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress, ...toldOf(swr.data?.items, cfgAddress) }), undefined, "Position closed", press(heldShown(swr.data?.items, cfgAddress), true)),
+    closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress, ...toldOf(swr.data?.items, cfgAddress) }), undefined, "Position closed", ...onPosition(cfgAddress, true)),
     updateLimits: (cfgAddress) => run("update limits", async (d) => {
       const { input } = await readLimitsInput(d.ctx, cfgAddress);
       return runPlan(d, "Refreshing leverage limits…", async () => planCrankRc(d.ctx, { cfg: input.cfg, cfgAddress }));

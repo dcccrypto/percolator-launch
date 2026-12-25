@@ -447,7 +447,6 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   relayP?.catch(() => {}); // a reduction never awaits it: no unhandled rejection
   const { input } = await (io.read ?? readLimitsInput)(ahead.ctx, a.cfgAddress, acct.address);
   const held = input.taker?.signed ?? 0n, reducing = held !== 0n && (a.buys ? held < 0n : held > 0n);
-  d.press?.holds(held); // the order is for the position that was on the screen
   // the fresh read here decides what the order is: an order that opens ANY part (flat, same side, or a flip) always carries a price limit (the one shown, or one derived
   // from this read); an order that only reduces or closes carries the one that was shown, or none. No limit to be had for an opening order: nothing is sent.
   if (percent !== undefined) order.qty = partOf(held, percent);
@@ -455,6 +454,7 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   const opens = opensPosition(held, a.buys, order.qty);
   // pressed as a reduction, and there is nothing left to reduce (liquidated, ADL, closed in another tab): say so, no wallet prompt
   if (a.reduceOnly && !reducing) throw new Error(NOTHING_TO_REDUCE);
+  d.press?.holds(held); // the order is for the position that was on the screen
   if (!opens) await sayOldPrice(ahead.ctx, input.cfg.market, { told, per });
   // FeedRelay halt: Core would still take this open at the frozen mark until maxStaleness (Kernels.lean:956), so it is refused here. A failed relay read
   // refuses the open too (fails closed); a reduction, a close or a reduce-only order (the program clamps it to the close cap) never reaches this check.
@@ -473,7 +473,7 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   // a second send (a refused price, a stale leg) goes only for the very position the first was made for
   let tried = 0;
   const send = () => runPlan(d, a.buys ? "Buying…" : "Selling…", async () => {
-    if (tried++ > 0) { const again = (await (io.read ?? readLimitsInput)(d.ctx, a.cfgAddress, acct.address)).input.taker?.signed ?? 0n; if (!sameSize(held, again)) throw new PressChanged(positionChanged(held, again)); }
+    if (tried++ > 0 && d.press) { const again = (await (io.read ?? readLimitsInput)(d.ctx, a.cfgAddress, acct.address)).input.taker?.signed ?? 0n; if (!sameSize(held, again)) throw new PressChanged(positionChanged(held, again), again); }
     return (io.plan ?? planRcTrade)(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...order, limitPx, reduceOnly });
   });
   const refresh = async () => {

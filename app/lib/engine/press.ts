@@ -16,7 +16,10 @@ export interface Screen {
   market?: string | null;
 }
 
-export class PressChanged extends Error { constructor(what: string) { super(`${what} Nothing more was sent.`); this.name = "PressChanged"; } }
+export class PressChanged extends Error {
+  /** `now`: where the position is what changed, the signed size it has */
+  constructor(what: string, readonly now?: bigint) { super(`${what} Nothing more was sent.`); this.name = "PressChanged"; }
+}
 
 export const WENT = {
   wallet: "You switched wallets after you pressed.",
@@ -68,7 +71,7 @@ export function makePress(at: () => Screen, held?: bigint, follows = false): Pre
   const check = () => { const what = changed(); if (what) throw markNotBroadcast(new PressChanged(what)); };
   const press: Press = {
     held, changed, check,
-    holds: (now) => { check(); if (held !== undefined && !sameSize(held, now)) throw markNotBroadcast(new PressChanged(positionChanged(held, now))); },
+    holds: (now) => { check(); if (held !== undefined && !sameSize(held, now)) throw markNotBroadcast(new PressChanged(positionChanged(held, now), now)); },
     sign: <W extends Signing>(wallet: W): W => {
       const w = wallet as W & { publicKey?: unknown; signTransaction?: Sign; signAndSendTransaction?: Sign; signAllTransactions?: (txs: Transaction[]) => Promise<unknown> };
       /** asked before the wallet opens and, where the app sends what comes back, again before that */

@@ -7,6 +7,7 @@
  */
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FC, type ReactNode } from "react";
 import type { Connection, PublicKey } from "@solana/web3.js";
+import { useWatchWallet } from "@/hooks/lean/usePress";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useLeanAdapter, useLeanData, useLeanActions, type LeanData, type LeanActions } from "@/hooks/lean/useLeanEngine";
 import { useAddons } from "@/hooks/lean/addons/useAddons";
@@ -64,6 +65,7 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const value = useMemo(() => ({ adapter, info, error, connection, addons }), [adapter, info, error, connection, addons]);
   const w = useWalletCompat();
   const wallet = w.publicKey ?? null;
+  useWatchWallet(wallet?.toBase58() ?? null);
   // set while rendering, so it holds before any read of this render starts: with a wallet every read is live, and nothing a visitor's file gave is kept
   if (typeof window !== "undefined" && setVisitorReads(!wallet)) invalidateReads();
   const data = useLeanData(adapter, connection, wallet);

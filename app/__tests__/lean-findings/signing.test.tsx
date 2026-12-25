@@ -79,6 +79,7 @@ vi.mock("@/lib/engine/addons/seat/servers", async (orig) => ({
 }));
 
 import { useSeat } from "@/hooks/lean/addons/useSeat";
+import { useWatchWallet } from "@/hooks/lean/usePress";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
 import { useLeanActions } from "@/hooks/lean/useLeanEngine";
 import { withdrawPress } from "@/lib/engine/addons/views/lp-withdraw";
@@ -347,6 +348,26 @@ describe("what is signed differs from what was shown", () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
 
     expect(seatMocks.seatOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it("Close with your wallet, then another page and another wallet: the first wallet is not asked", async () => {
+    const ctx = makeCtx(), cfg = Keypair.generate().publicKey;
+    const seen = makeSeatView(cfg, walletA, 5n, 100n * U);
+    let answer!: (v: SeatView) => void;
+    seatMocks.readSeatView.mockReset().mockResolvedValue(seen);
+    const provider = renderHook(() => useWatchWallet(wState.pk?.toBase58() ?? null)); // the app's provider stays when a page goes
+    const page = renderHook(() => useSeat(ctx, { riskCfg: cfg, bySeat: true as const, seat: seen, asset: "TOKE" }, async () => {}));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    seatMocks.readSeatView.mockImplementation(() => new Promise((r) => { answer = r; }));
+
+    let pending!: Promise<boolean>;
+    await act(async () => { pending = page.result.current.askClose(); await new Promise((r) => setTimeout(r, 20)); });
+    page.unmount();
+    wState.pk = walletB;
+    provider.rerender();
+    await act(async () => { answer(seen); await pending; });
+
+    expect(wState.signTransaction).not.toHaveBeenCalled();
   });
 
   it("withdrawPress must NOT prompt Wallet A when caller's stopped() flips true during simulation", async () => {

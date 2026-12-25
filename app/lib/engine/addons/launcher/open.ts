@@ -10,6 +10,7 @@ import { PublicKey, type Transaction } from "@solana/web3.js";
 import { broadcastSignedTx, buildBatchTx, getFreshBlockhash, getPriorityFee, isBlockhashExpiredError, presimulateOrThrow, signAllCompat, LIGHTHOUSE_PROGRAM_ID } from "@/lib/tx";
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import { BATCH_TX_COMPUTE_UNITS } from "../../send";
+import { PressChanged } from "../../press";
 import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
 import { readAgain, runPlan, type AddonFlowDeps } from "../context";
@@ -71,7 +72,7 @@ export async function sendStep(d: OpenDeps, b: SignedBatch, i: number, label: st
     for (let n = 1; ; n++) {
       try { return await b.send(i); } catch (e) {
         // no signature on the error = refused before it was broadcast
-        if ((e as { signature?: string }).signature || isRefusedAfterSigning(e) || n >= LAG_TRIES || (isBlockhashExpiredError(e) && n >= 3)) throw e;
+        if (e instanceof PressChanged || (e as { signature?: string }).signature || isRefusedAfterSigning(e) || n >= LAG_TRIES || (isBlockhashExpiredError(e) && n >= 3)) throw e;
         await sleep(LAG_MS);
       }
     }
