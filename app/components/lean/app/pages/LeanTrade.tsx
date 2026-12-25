@@ -321,7 +321,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                 {isMarketStale(it)
                   ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
                   : <>
-                    {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market. Closes still work.</Notice>}
+                    {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market. Closing usually still works.</Notice>}
                     {it.funding.kind === "relay" && it.funding.dtSlots > 750n && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
                   </>}
                 {openBlockLine(it) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(it)}</Notice>}
