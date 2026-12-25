@@ -17,7 +17,6 @@
  * So the panel only says that the leverage and capacity limits do not apply to reducing, and lists the rare refusal codes.
  */
 import { ADL_ONE, companions } from "@percolator/lean";
-import type { OldPrice } from "./old-price";
 
 const { riskController: RC, riskExit: RX } = companions;
 const { baseImr, dynImr, nCap, tierOf, utilFee, wOf } = RC;
@@ -46,8 +45,8 @@ export interface LimitsInput {
   lpLock?: { ok: boolean; wUnits: bigint; eq: bigint; req: bigint } | null;
   /** capital in the two receiver portfolios (quote atoms); absent when the receivers are not set up */
   rxCapital?: { long: bigint; short: bigint } | null;
-  /** the price is too old: what the pool still takes of the wallet's position (absent = the price is not too old, or no position) */
-  old?: OldPrice;
+  /** the price is older than the market allows */
+  old?: boolean;
 }
 
 export const STATUS_ACTIVE = 0;

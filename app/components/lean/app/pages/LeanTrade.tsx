@@ -25,7 +25,7 @@ import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { checkHedge } from "@/lib/engine/leg-health";
 import { hedgeWarningText } from "@/lib/engine/leg-health-copy";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
-import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
+import { ageOf, isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { indexerUrl } from "@/components/lean/HistoryPanel";
@@ -33,7 +33,7 @@ import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, isCreato
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
 import { useChoice, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
-import { EndMarketAsk } from "@/components/lean/EndMarketAsk";
+import { CloseAnswerBox } from "@/components/lean/CloseAnswerBox";
 import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
 
 type Markets = ReturnType<typeof useOrderedMarkets>;
@@ -157,6 +157,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
       {hedgeText && <p data-testid="lean-hedge-warning" className="mt-3 border border-[var(--warning)]/40 px-3 py-2 text-[12px] text-[var(--warning)]">{hedgeText}</p>}
       {noFree ? <p data-testid="lean-ticket-no-free" className="mt-3 text-[12px] text-[var(--warning)]">Your collateral is in use by other positions. Close one or deposit more.</p> : null}
       {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : null}
+      {it.position && (it.position.side === "long") !== buys && isMarketStale(it) && <p data-testid="lean-ticket-old-price" className="mt-3 text-[12px] text-[var(--warning)]">This order closes at the last price, {price(it.markPrice, 4)}{ageOf(it)}. You see what goes and what it costs before you sign.</p>}
       {!connected ? <div className="mt-3 [&_button]:w-full"><ConnectButton /></div> : (
         <>
           {!hasAccount && a.account !== undefined ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit below to start trading.</p> : null}
@@ -172,7 +173,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
         </Button>
       )}
       {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} error={m.actionError} testid="lean-trade-status" /></div>}
-      <EndMarketAsk m={m} busy={busy} on={it.riskCfg} />
+      <CloseAnswerBox m={m} busy={busy} on={it.riskCfg} />
     </section>
   );
 };
@@ -210,6 +211,12 @@ const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
           {it.riskCfg && <Button size="sm" variant="secondary" data-testid="lean-update-limits" disabled={!w.publicKey || busy} onClick={() => void m.updateLimits(it.riskCfg!)}>Refresh limits</Button>}
         </div>
       </details>
+      {it.riskCfg && (
+        <details className="mt-3 text-[12px] text-[var(--text-secondary)]">
+          <summary className="cursor-pointer select-none text-[var(--text)]">Advanced</summary>
+          <Link className="mt-3 inline-block underline" data-testid="lean-end-link" href={`/trade/${it.address.toBase58()}/end`}>Emergency: end this market</Link>
+        </details>
+      )}
     </div>
   );
 };

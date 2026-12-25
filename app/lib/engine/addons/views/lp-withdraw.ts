@@ -263,12 +263,12 @@ export function explainFailure(f: Failure, facts: RefusalFacts, ctx: Pick<Addons
 
 // ------------------------------------------------------------------ simulation of the real transaction
 export type Simulated =
-  | { ok: true; after: bigint; unitsConsumed: number | null }
+  | { ok: true; after: bigint; unitsConsumed: number | null; /** the account `dest` after the run */ data: Buffer; logs: string[] }
   | { ok: false; code: number | null; logs: string[]; rpcFailed: boolean; errText?: string };
 
-/** Simulate `instructions` as the wallet would send them (heap frame + CU limit in front, sigVerify off, blockhash replaced) and read the wallet's USDC account after. sendTx also puts a priority-fee price line in front; that line is not simulated. */
-export async function simulatePlan(ctx: AddonsContext, a: { owner: PublicKey; instructions: TransactionInstruction[]; dest: PublicKey }): Promise<Simulated> {
-  const list = [ComputeBudgetProgram.requestHeapFrame({ bytes: 131072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: ENGINE_TX_COMPUTE_UNITS }), ...a.instructions];
+/** Simulate `instructions` as the wallet would send them (heap frame + CU limit in front, sigVerify off, blockhash replaced) and read the wallet's USDC account after. sendTx also puts a priority-fee price line in front; that line is simulated only when `microLamports` is given. */
+export async function simulatePlan(ctx: AddonsContext, a: { owner: PublicKey; instructions: TransactionInstruction[]; dest: PublicKey; microLamports?: number }): Promise<Simulated> {
+  const list = [ComputeBudgetProgram.requestHeapFrame({ bytes: 131072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: ENGINE_TX_COMPUTE_UNITS }), ...(a.microLamports === undefined ? [] : [ComputeBudgetProgram.setComputeUnitPrice({ microLamports: a.microLamports })]), ...a.instructions];
   let sim;
   try {
     const tx = new Transaction();
@@ -285,7 +285,8 @@ export async function simulatePlan(ctx: AddonsContext, a: { owner: PublicKey; in
   if (v.err) return { ok: false, code: errorCodeOf({ message: JSON.stringify(v.err), logs: v.logs ?? [] }), logs: v.logs ?? [], rpcFailed: false, errText: JSON.stringify(v.err) };
   const raw = v.accounts?.[0]?.data?.[0];
   if (!raw) return { ok: false, code: null, logs: v.logs ?? [], rpcFailed: true }; // no post-state: no verdict either
-  return { ok: true, after: tokenAmountOf(Buffer.from(raw, "base64")), unitsConsumed: typeof v.unitsConsumed === "number" ? v.unitsConsumed : null };
+  const data = Buffer.from(raw, "base64");
+  return { ok: true, after: tokenAmountOf(data), unitsConsumed: typeof v.unitsConsumed === "number" ? v.unitsConsumed : null, data, logs: v.logs ?? [] };
 }
 
 // ------------------------------------------------------------------ the press

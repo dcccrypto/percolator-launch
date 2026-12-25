@@ -11,6 +11,7 @@ import { companions, IX, SIDE, STATUS, MAGIC, MARKET_SIZE, MktOff } from "@perco
 import { planRcTrade, rcTradeFlow, closeRcPositionFlow, RC_CFG_SIZE } from "@/lib/engine/addons/views/rc";
 import { withRcFreshLegs, isRcTrade, ClosedMarketLegError, CLOSED_MARKET_LEG_TEXT } from "@/lib/engine/addons/views/rc-legs";
 import { fixtureLimits, fixtureCfg } from "./limits-fixture";
+import { portfolioBytes, marketBytes, testRun, LONG, SHORT } from "../helpers/close-chain";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 
 const { riskController: RC } = companions;
@@ -36,11 +37,14 @@ vi.mock("@percolator/lean", async (orig) => {
     companions: { ...o.companions, riskExit: { ...o.companions.riskExit, buildFullExit: (...a: unknown[]) => exitSpy("full", ...a), buildExit: (...a: unknown[]) => exitSpy("part", ...a) } } };
 });
 
-function mkCtx(o: { taker: Leg[]; lp?: Leg[]; status?: Map<string, number> }) {
+const portfolio = (a: PublicKey) => portfolioBytes({ dex: P.dex, owner, market: P.market, side: a.equals(P.lp) ? SHORT : LONG, raw: 5n });
+/** `runs`: the codes the test runs of a close are refused with, in turn (then accepted) */
+function mkCtx(o: { taker: Leg[]; lp?: Leg[]; status?: Map<string, number>; runs?: number[] }) {
   const reads: string[] = [];
   const ctx = {
     conn: {
-      getAccountInfo: async (a: PublicKey) => (a.equals(cfgAddr) ? { data: rcCfgBuf(), owner: P.rcProg } : null),
+      getAccountInfo: async (a: PublicKey) => (a.equals(cfgAddr) ? { data: rcCfgBuf(), owner: P.rcProg } : a.equals(P.market) ? { data: marketBytes({ dex: P.dex }), owner: P.percolator } : a.equals(account) || a.equals(P.lp) ? { data: portfolio(a), owner: P.percolator } : null),
+      getSlot: async () => 0, simulateTransaction: async () => testRun(o.runs?.shift() ?? null, portfolio(account)),
       getMultipleAccountsInfo: async (ks: PublicKey[]) => { reads.push(...ks.map((x) => x.toBase58())); return ks.map((x) => ({ data: marketBuf(o.status?.get(x.toBase58()) ?? STATUS.ACTIVE), owner: P.percolator })); },
     },
     lean: {
@@ -173,19 +177,18 @@ describe("close / reduce through the exit route", () => {
     expect(await withRcFreshLegs(ctx, list, { strict: false })).toBe(list);
     expect(reads).toEqual([]);
   });
-  it("closeRcPositionFlow sends the client's exit as is first, and with the refreshes after a 122 refusal", async () => {
+  it("closeRcPositionFlow tries the client's exit as is first, and with the refreshes once a test run is refused 122; that one is sent", async () => {
     exitSpy.mockResolvedValue({ steps: [{ op: "trade" }], ixs: [trade()], desc: ["x"], ec: 3 });
-    const { ctx } = mkCtx({ taker: [leg(A), leg(B), leg(P.market)] });
+    const { ctx } = mkCtx({ taker: [leg(A), leg(B), leg(P.market)], runs: [122] });
     (ctx.lean as unknown as { findAccount: unknown }).findAccount = async () => ({ address: account });
     const lens: number[] = [];
-    let sends = 0;
     const d = {
       ctx, wallet: { publicKey: owner } as never, sleep: async () => {},
-      sender: (async (a: { plan: { instructions: unknown[] } }) => { lens.push(a.plan.instructions.length); if (++sends === 1) throw Object.assign(new Error("custom program error: 0x7a"), { logs: [] }); return "sig"; }) as never,
+      sender: (async (a: { plan: { instructions: unknown[] } }) => { lens.push(a.plan.instructions.length); return "sig"; }) as never,
     };
     const r = await closeRcPositionFlow(d as unknown as AddonFlowDeps, { cfgAddress: cfgAddr });
     expect(r.signature).toBe("sig");
-    expect(lens).toEqual([1, 3]); // the trade alone, then 2 RefreshLeg + the trade
+    expect(lens).toEqual([3]); // 2 RefreshLeg + the trade; the trade alone was never sent
   });
   it("closeRcPositionFlow: a 106 retry does not add the refreshes (F1)", async () => {
     exitSpy.mockResolvedValue({ steps: [{ op: "trade" }], ixs: [trade()], desc: ["x"], ec: 0 });

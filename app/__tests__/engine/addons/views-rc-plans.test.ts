@@ -11,12 +11,13 @@ vi.mock("@percolator/lean", async (orig) => {
   return { ...o, companions: { ...o.companions, riskExit: { ...o.companions.riskExit, buildFullExit: (...a: unknown[]) => exitSpy("full", ...a), buildExit: (...a: unknown[]) => exitSpy("part", ...a) } } };
 });
 import { planCrankRelay, crankRelayFlow, planRcTrade, planRcExit, recSigned, RC_CFG_SIZE, RELAY_CFG_SIZE } from "@/lib/engine/addons/views/rc";
+import { portfolioBytes, marketBytes } from "../helpers/close-chain";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 
 const { riskController: RC, feedRelay: F } = companions;
 const k = () => Keypair.generate().publicKey;
 const P = { percolator: k(), dex: k(), market: k(), lp: k(), rxL: k(), rxS: k(), relayProg: k(), rcProg: k(), root: k(), source: k(), mint: k() };
-const cfgAddr = k(), relayCfg = k();
+const cfgAddr = k(), relayCfg = k(), holder = k();
 
 const rcCfgBuf = (rx = true) => {
   const b = Buffer.alloc(RC_CFG_SIZE); b.writeUInt32LE(0x43524c50, 0); b[7] = 6;
@@ -29,7 +30,7 @@ const relayBuf = (o: { version?: number; count?: bigint } = {}) => {
   b.writeBigUInt64LE(o.count ?? 0n, 320); return b;
 };
 const mkCtx = (accounts: Map<string, Buffer>, taker: unknown = { legs: [] }): AddonsContext => ({
-  conn: { getAccountInfo: async (a: PublicKey) => { const d = accounts.get(a.toBase58()); return d ? { data: d, owner: P.rcProg } : null; }, getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(() => ({ data: activeMarket(), owner: P.percolator })) },
+  conn: { getAccountInfo: async (a: PublicKey) => { const d = accounts.get(a.toBase58()) ?? (a.equals(P.market) ? marketBytes({ dex: P.dex }) : a.equals(P.lp) || a.equals(holder) ? portfolioBytes({ dex: P.dex, owner: P.lp, market: P.market, side: a.equals(holder) ? 1 : 2, raw: 5n }) : null); return d ? { data: d, owner: P.rcProg } : null; }, getSlot: async () => 0, getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(() => ({ data: activeMarket(), owner: P.percolator })) },
   lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex, quoteMint: P.mint }, client: { getPortfolio: async (key: PublicKey) => (key.equals(P.lp) ? { legs: [] } : taker), vaultAccounts: async () => ({ mint: P.mint, vault: k(), tokenProgram: k() }) } },
   dep: { feedRelay: P.relayProg, relayRoot: P.root, risk: { program: P.rcProg } },
 }) as never;
@@ -90,7 +91,7 @@ describe("RC v8 trade", () => {
 });
 
 describe("RC v8 exit (risk-exit buildFullExit / buildExit)", () => {
-  const owner = k(), account = k();
+  const owner = k(), account = holder;
   const ix = new TransactionInstruction({ programId: P.rcProg, keys: [], data: Buffer.from([1]) });
   it("full close passes the receivers, the RC PDA and the holder's top-up accounts; the plan carries the client's instructions", async () => {
     exitSpy.mockResolvedValueOnce({ steps: [{ op: "trade", buys: false, qty: 1n, closeAll: true, ec: 0 }], ixs: [ix], desc: ["x"], ec: 0 });

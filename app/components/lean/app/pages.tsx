@@ -17,6 +17,7 @@ const page = <P extends object>(at: string, load: () => Promise<{ default: React
 export const LeanHomeMarkets = dynamic(() => import("./pages/LeanHomeMarkets"), { ssr: false });
 export const LeanMarkets = page("markets", () => import("./pages/LeanMarkets"));
 export const LeanTrade = page<{ market?: string }>("trade", () => import("./pages/LeanTrade"));
+export const LeanEndMarket = dynamic(() => import("./pages/LeanEndMarket"), { ssr: false, loading: skeleton });
 export const LeanPortfolio = page("portfolio", () => import("./pages/LeanPortfolio"));
 export const LeanDashboard = page("dashboard", () => import("./pages/LeanDashboard"));
 export const LeanWallet = page("wallet", () => import("./pages/LeanWallet"));

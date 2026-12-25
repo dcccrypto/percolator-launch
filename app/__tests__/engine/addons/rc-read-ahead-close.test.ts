@@ -14,6 +14,7 @@ vi.mock("@percolator/lean", async (orig) => {
 import { LeanAdapter } from "@/lib/engine/lean";
 import { closeRcPositionFlow, RC_CFG_SIZE, __clearCfgShapesForTest } from "@/lib/engine/addons/views/rc";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
+import { marketBytes, portfolioBytes, testRun, SHORT } from "../helpers/close-chain";
 import { FixtureConnection, loadFixture } from "../helpers/fixture-connection";
 
 const k = () => Keypair.generate().publicKey;
@@ -26,8 +27,9 @@ beforeEach(() => { __clearCfgShapesForTest(); exitSpy.mockReset(); });
 describe("closeRcPositionFlow", () => {
   it("the first plan builds over the press's batch (one batched request, the cfg and portfolio not read again); a re-plan after a transient refusal builds over the live connection", async () => {
     const fc = new FixtureConnection(fx), calls: string[] = [];
-    const lookup = async (key: PublicKey) => key.equals(cfgAddr) ? { data: cfg(), lamports: 1, owner: rcProg, executable: false, rentEpoch: 0 } : fc.getAccountInfo(key);
-    const conn = { getAccountInfo: async (x: PublicKey) => { calls.push("gai"); return lookup(x); }, getMultipleAccountsInfo: async (ks: PublicKey[]) => { calls.push("gma"); return Promise.all(ks.map(lookup)); }, getSlot: async () => { calls.push("slot"); return 1; } } as unknown as Connection;
+    const of = (data: Buffer) => ({ data, lamports: 1, owner: deployment.programs.percolator, executable: false, rentEpoch: 0 });
+    const lookup = async (key: PublicKey) => key.equals(cfgAddr) ? { data: cfg(), lamports: 1, owner: rcProg, executable: false, rentEpoch: 0 } : key.equals(mkt) ? of(marketBytes({ dex: deployment.dex })) : key.equals(lp) ? of(portfolioBytes({ dex: deployment.dex, owner: k(), market: mkt, side: SHORT, raw: 5n })) : fc.getAccountInfo(key);
+    const conn = { getAccountInfo: async (x: PublicKey) => { calls.push("gai"); return lookup(x); }, getMultipleAccountsInfo: async (ks: PublicKey[]) => { calls.push("gma"); return Promise.all(ks.map(lookup)); }, getSlot: async () => { calls.push("slot"); return 1; }, simulateTransaction: async () => testRun(null, (await fc.getAccountInfo(row.address))!.data as Buffer) } as unknown as Connection;
     const lean = new LeanAdapter(conn, deployment);
     const row = (await new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment).client.findPortfolios())[0];
     lean.rememberAccount(row.data.owner, row.address);
