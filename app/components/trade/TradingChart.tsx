@@ -18,7 +18,7 @@ import {
 } from "lightweight-charts";
 import { useSlabState } from "@/components/providers/SlabProvider";
 import { useLivePrice } from "@/hooks/useLivePrice";
-import { subscribeSlab, getSnapshot } from "@/lib/priceStore/priceStore";
+import { subscribeSlab, getSnapshot, isLiveSource } from "@/lib/priceStore/priceStore";
 import { startPerfSpan } from "@/lib/perf/perfTiming";
 import { selectChartSource } from "@/lib/chart-source-select";
 import { indexMatchesMark } from "@/lib/engine/index/candles";
@@ -882,7 +882,8 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
       // Mark price line — initial value read non-reactively from the store
       // (this effect no longer depends on priceUsd; the "Live tick -> chart"
       // effect keeps this line fresh via applyOptions() afterward).
-      const initialPriceUsd = (() => { const sn = getSnapshot(slabAddress); return sn.priceUsd == null ? null : tokenUsdOfLotUsd(sn.priceUsd, sn.lotExp ?? 0); })();
+      // Lean: the line named Mark is the program's own mark (what positions are valued at), never the live stream's price
+      const initialPriceUsd = isLean ? lean.markUsd : (() => { const sn = getSnapshot(slabAddress); return sn.priceUsd == null ? null : tokenUsdOfLotUsd(sn.priceUsd, sn.lotExp ?? 0); })();
       // Finite-guard mirrors the Liq/Entry lines below: a NaN mark price would
       // pass `!= null` yet feed a non-finite price into createPriceLine.
       if (initialPriceUsd != null && Number.isFinite(initialPriceUsd)) {
@@ -1218,7 +1219,8 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
       const finishSpan = startPerfSpan("chart-tick-to-paint");
       const usd = tokenUsdOfLotUsd(snap.priceUsd, snap.lotExp ?? 0);
 
-      if (priceLineRef.current) {
+      // Lean: the Mark line is the chain's mark and moves with it (effect below), not with live ticks; live ticks paint the forming candle instead
+      if (priceLineRef.current && !isLean) {
         // Hyperliquid-style: the mark price tag on the right axis tints
         // long-green/short-red on each tick instead of sitting flat gray —
         // same semantic tokens as MarketInfoBar's MarkPrice flash, applied
@@ -1242,7 +1244,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
         if (chartDataKindRef.current === "ohlc" && lastBarRef.current) {
           const current = lastBarRef.current;
           const merged = mergeMarkPriceIntoBar(
-            activeDataSourceRef.current,
+            isLean && isLiveSource(slabAddress) ? "oracle" : activeDataSourceRef.current,
             current,
             usd,
           );
@@ -1253,7 +1255,7 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
         } else if (chartDataKindRef.current === "single" && lastPointRef.current) {
           const current = lastPointRef.current;
           const merged = mergeMarkPriceIntoPoint(
-            activeDataSourceRef.current,
+            isLean && isLiveSource(slabAddress) ? "oracle" : activeDataSourceRef.current,
             current,
             usd,
           );
@@ -1271,7 +1273,13 @@ const TradingChartInner: FC<{ slabAddress: string; mintAddress?: string; lean?: 
 
       finishSpan();
     });
-  }, [slabAddress, recomputeLiqEdge]);
+  }, [slabAddress, isLean, recomputeLiqEdge]);
+
+  // Lean: the line named Mark is the program's own mark and moves only when the chain's mark does (never with the live stream's ticks)
+  const leanMarkUsd = isLean ? lean.markUsd : null;
+  useEffect(() => {
+    if (leanMarkUsd !== null && Number.isFinite(leanMarkUsd)) priceLineRef.current?.applyOptions({ price: leanMarkUsd });
+  }, [leanMarkUsd]);
 
   // Header % change is ALWAYS trailing 24 h vs current — the industry
   // convention users expect, independent of what timeframe/zoom they picked.
