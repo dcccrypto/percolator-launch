@@ -31,7 +31,7 @@ export const PoolStop: FC<{ pool: PublicKey; /** the market's address, for the t
         <p className="mt-1 text-[12px] text-[var(--text-secondary)]">Measured from its best value of the last 7 days; money you or others paid in or took out does not count. {s.stopped
           ? "Traders can still close. It opens by itself if the liquidity wins most of it back. If the token's price was pushed up or down to take your money, it can happen again: you can lose about as much again before it stops the next time."
           : "The market now takes smaller positions, and at 10 % it takes no new ones."}</p>
-        <Button size="sm" variant="secondary" className="mt-2" data-testid={`pool-stop-go-${id}`} disabled={busy} loading={busy} onClick={() => void press()}>{s.stopped ? `Take new positions again, after a loss of ${lost}` : "Count the loss anew"}</Button>
+        <Button size="sm" variant="secondary" className="mt-2" data-testid={`pool-stop-go-${id}`} disabled={busy} loading={busy} onClick={() => void press()}>{s.stopped ? `Open again after losing ${lost}` : "Count the loss anew"}</Button>
       </> : null}
       {said ? <p data-testid={`pool-stop-said-${id}`} role="status" className={`mt-2 text-[12px] ${said.bad ? "text-[var(--warning)]" : "text-[var(--text-secondary)]"}`}>{said.text}</p> : null}
     </div>

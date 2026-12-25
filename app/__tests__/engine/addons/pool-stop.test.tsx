@@ -37,7 +37,7 @@ describe("a pool that has lost too much", () => {
     const s = show(); expect(screen.queryByTestId(`pool-stop-${P}`)).toBeNull(); ready(s, [lost(3, false), lost(3, false), lost(3, false)]); expect(screen.queryByTestId(`pool-stop-${P}`)).toBeNull(); ready(s, [undefined, undefined, undefined]); expect(screen.queryByTestId(`pool-stop-${P}`)).toBeNull();
   });
   it("the owner sees the loss, signs it, and two servers are enough", async () => {
-    const s = show(); ready(s, [lost(12.3), lost(12.3), lost(12.3)]); expect(screen.getByTestId(`pool-stop-lost-${P}`).textContent).toBe("12.3 %"); expect(go().textContent).toContain("after a loss of 12.3 %");
+    const s = show(); ready(s, [lost(12.3), lost(12.3), lost(12.3)]); expect(screen.getByTestId(`pool-stop-lost-${P}`).textContent).toBe("12.3 %"); expect(go().textContent).toContain("after losing 12.3 %");
     await act(async () => { fireEvent.click(go()); }); const g = goons(s); expect(g.map((x) => x.length)).toEqual([1, 1, 1]); const m = g[0]![0]!; expect(m).toMatchObject({ pool: k, shown: 123, slot: "5000" });
     expect(nacl.sign.detached.verify(u8(new TextEncoder().encode(goOnText({ pool, shown: 123, slot: 5000n }))), u8(Buffer.from(String(m.sig), "base64")), u8(own.publicKey.toBytes()))).toBe(true);
     act(() => s[0]!.say({ t: "goon", pool: k, open: true, by: 0 })); expect(screen.queryByTestId(`pool-stop-said-${P}`)).toBeNull(); await act(async () => { s[2]!.say({ t: "goon", pool: k, open: true, by: 2 }); });
