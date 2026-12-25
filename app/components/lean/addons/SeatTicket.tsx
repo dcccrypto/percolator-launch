@@ -15,7 +15,7 @@ import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { slotsToText } from "@/lib/engine/slot-time";
 import { isMarketStale, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { sinceRead, type Live } from "@/hooks/lean/addons/useLivePrice";
+import { seatWorth, sinceRead, type Live } from "@/hooks/lean/addons/useLivePrice";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { BoxNote } from "@/components/lean/BoxNote";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
@@ -324,7 +324,7 @@ export const SeatMoney: FC<{ d: SeatDesk; it: Pick<MarketItem, "limitsInput"> & 
   const still = off || box.resting;
   const { steps, wait } = waysHere(v, it, d.lane.slot), out = steps.includes("take") || steps.includes("part");
   const free = freeOf(v.account, it.limitsInput, v.core), tooMuch = amount !== null && free !== null && amount > free;
-  const gain = pos && live ? sinceRead(pos, live) : 0n, worth = v.account.equity + gain > 0n ? v.account.equity + gain : 0n, posNow = pos ? pos.notional + (pos.side === "long" ? gain : -gain) : 0n;
+  const gain = pos && live ? sinceRead(pos, live) : 0n, worth = seatWorth(v.account, live), posNow = pos ? pos.notional + (pos.side === "long" ? gain : -gain) : 0n;
   return (
     <section data-testid="seat-money-panel" aria-label="Your money in this market" className="border border-[var(--border)] bg-[var(--panel-bg)] p-3.5">
       <h2 className={label}>Your money in this market</h2>

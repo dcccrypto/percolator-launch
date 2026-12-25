@@ -88,7 +88,7 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
     return (
       <div key={id} data-testid="closed-seat" data-market={s.pool.market.toBase58()} className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3 text-[13px]">
         <span className="text-[var(--text-secondary)]">Market <span style={mono}>{shortKey(s.pool.market)}</span>{s.position ? <span data-testid="closed-seat-position" className="ml-2">{s.position.side} {usd(s.position.notional)}</span> : null}</span>
-        <span data-testid="closed-seat-worth" className="tabular-nums" style={mono}>{usd(s.worth)}</span>
+        <span data-testid="closed-seat-worth" className="tabular-nums" style={mono}>{usd(s.worth > 0n ? s.worth : 0n)}</span>
         <span className="flex flex-wrap gap-2">
           {(s.wait === "fill" || s.wait === "ask") && !s.steps.includes("finish") && <Button size="sm" variant="secondary" data-testid="closed-seat-closing" disabled>{s.wait === "fill" ? "Closing…" : "A moment…"}</Button>}
           {s.steps.map(button)}

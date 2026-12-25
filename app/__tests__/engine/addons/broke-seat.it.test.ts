@@ -63,6 +63,15 @@ describe.skipIf(!SDK)("a seat that owes more than it has", () => {
     expect(t.seated()).toBe(false); expect(t.market().status).toBe(STATUS.RESOLVED); expect(got).toBeGreaterThan(500n * U);
   }, 60_000);
 });
+describe.skipIf(!SDK)("what is done for others in front of a withdrawal never holds the person's own money", () => {
+  it("steps the chain would not take are left out, and an amount that is there goes without any", async () => {
+    const t = await world(), rival = Keypair.generate(); t.w.fund(rival.publicKey); await sitDown({ ...t, wallet: rival }, 550n * U, 10n * U); await sitDown(t, 550n * U, 9n * U, false); t.to(30n * U); t.end(); await t.go(planClear(t.base));
+    const own = (await t.view()).account.capital, sim = vi.spyOn(t.ctx.conn, "simulateTransaction").mockResolvedValue({ value: { err: "refused" } } as never);
+    const typed = await t.go(planLeave({ ...t.base, amount: 100n * U })); expect(sim).not.toHaveBeenCalled(); expect(typed).toMatchObject({ amount: 100n * U, helped: false }); expect(t.ops(typed)).not.toContain(OP.liquidate);
+    const p = await t.go(planLeave(t.base)); expect(sim).toHaveBeenCalledOnce(); expect(p).toMatchObject({ amount: own - 100n * U, closes: false, helped: false }); expect(t.ops(p)).not.toContain(OP.liquidate);
+    sim.mockResolvedValue({ value: { err: null } } as never); const rest = await t.go(planLeave(t.base)); expect(t.ops(rest)).toContain(OP.liquidate); expect(rest.helped).toBe(true);
+  }, 60_000);
+});
 describe.skipIf(!SDK)("a gain that lies beside the capital", () => {
   it("of a seat, once the market is settled: it is free, nothing is said to be waited for, and it can be typed", async () => {
     const t = await world(), account = await sitDown(t, 600n * U, 10n * U); t.to(140n * U); t.end(); await t.go(planClear(t.base));

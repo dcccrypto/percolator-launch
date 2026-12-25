@@ -5,14 +5,14 @@ import type { FC } from "react";
 import Link from "next/link";
 import { useLeanAccount, useLeanMarkets } from "@/components/lean/app/LeanAppProvider";
 import { Panel, mono, usd } from "@/components/lean/app/ui";
-import { sinceRead, useLivePrices } from "@/hooks/lean/addons/useLivePrice";
+import { seatWorth, sinceRead, useLivePrices } from "@/hooks/lean/addons/useLivePrice";
 import { marketName, type MarketItem } from "@/lib/engine/addons/views/read";
 
 export const SeatsPanel: FC = () => {
   const a = useLeanAccount(), m = useLeanMarkets();
   const mine = (m.items ?? []).filter((it) => !!it.seat), unread = (m.items ?? []).some((it) => it.bySeat && it.seat === undefined);
   const liveOf = useLivePrices(mine.filter((it) => !!it.position)), gain = (it: MarketItem) => sinceRead(it.seat!.account.positions[0], liveOf(it));
-  const worth = (it: MarketItem) => { const v = it.seat!.account.equity + gain(it); return v > 0n ? v : 0n; }, size = (it: MarketItem) => it.position!.notional + (it.position!.side === "long" ? 1n : -1n) * gain(it);
+  const worth = (it: MarketItem) => seatWorth(it.seat!.account, liveOf(it)), size = (it: MarketItem) => it.position!.notional + (it.position!.side === "long" ? 1n : -1n) * gain(it);
   const total = mine.reduce((s, it) => s + worth(it), 0n);
   return (
     <Panel title="Your money" testid="seats-panel" pad={false}>

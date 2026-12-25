@@ -1,6 +1,7 @@
 "use client";
 
 /** /wallet on the Lean engine: devnet SOL, test USDC, trading-account collateral, faucet, addresses */
+import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
 import { useState, type FC } from "react";
 import useSWR from "swr";
 import { Button } from "@/components/ui/Button";
@@ -38,7 +39,7 @@ export default function LeanWallet() {
                 <Stat label="SOL (devnet)" testid="lean-wallet-sol" value={solText} hint="SOL pays network fees" />
                 <Stat label="Test USDC in wallet" testid="lean-wallet-usdc" value={a.tokenBalance == null ? "…" : usd(a.tokenBalance)} />
                 {app.adapter?.seatsOnly
-                  ? <Stat label="In markets" testid="lean-wallet-in-markets" value={!items ? "…" : items.some((x) => x.walletUnknown) ? "–" : usd(items.reduce((s, x) => s + (x.seat?.account.equity ?? 0n), 0n))} hint="Each market holds its own money" />
+                  ? <Stat label="In markets" testid="lean-wallet-in-markets" value={!items ? "…" : items.some((x) => x.walletUnknown) ? "–" : usd(items.reduce((s, x) => s + (x.seat ? seatWorth(x.seat.account) : 0n), 0n))} hint="Each market holds its own money" />
                   : <Stat label="Trading-account collateral" testid="lean-wallet-collateral" value={a.account === undefined ? "…" : a.account ? usd(a.account.capital) : "no account yet"} />}
               </StatGrid>
               <p data-testid="lean-wallet-sol-note" className="mt-3 text-[11px] text-[var(--text-dim)]">SOL pays network fees for every transaction. Test USDC is what you trade with; {app.adapter?.seatsOnly ? "you deposit it on the page of the market you trade." : "move it into your trading account from Portfolio."}</p>

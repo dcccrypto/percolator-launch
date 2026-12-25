@@ -44,6 +44,10 @@ export function sinceRead(leg: { side: "long" | "short"; size: bigint; notional:
   const now = (leg.size * live.px) / 1_000_000n;
   return leg.side === "long" ? now - leg.notional : leg.notional - now;
 }
+/** what a seat is worth now. Each stands alone: one that owes more than it has is worth nothing, and takes nothing from the person's other money */
+export function seatWorth(a: { equity: bigint; positions: readonly { side: "long" | "short"; size: bigint; notional: bigint }[] }, live?: Live | null): bigint {
+  const v = a.equity + (live ? sinceRead(a.positions[0], live) : 0n); return v > 0n ? v : 0n;
+}
 /** distance from the live price to the liquidation price, bps; null = the price is already past it */
 export function liqAway(side: "long" | "short", liq: bigint, px: bigint): bigint | null {
   if (px <= 0n || (side === "long" ? px <= liq : px >= liq)) return null;

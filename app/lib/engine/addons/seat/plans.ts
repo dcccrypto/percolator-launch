@@ -1,11 +1,11 @@
 /** The transactions of a seat that the wallet signs: open and pay in, take out, and the close that works without price servers. Every plan reads the seat afresh, so a repeat never does a step twice. */
 import { rentFor } from "../../rent";
-import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import { PORTFOLIO_SIZE, STATUS, claimResolved, claimable, createProgramAccount, marketsOf, parseMarket, parsePortfolio, resolveMarket, simulateRefresh, withdrawable, type Market, type Portfolio, companions } from "@percolator/lean";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import type { AddonsContext } from "../context";
 import type { EnginePlan } from "../../types";
-import { endPress } from "../../send";
+import { ENGINE_TX_COMPUTE_UNITS, endPress } from "../../send";
 import { inDexOf } from "../in-dex";
 import { feedProofOf, oldPrice, planCrankRelay, planRcExit, readLimitsInput } from "../views/rc";
 import { freeOf } from "./free";
@@ -129,11 +129,18 @@ async function dropWhenDue(a: Base, address: PublicKey, seat: O.Seat, tries = 20
  * back first: until then the program pays nothing out (1042). While the pool closes the seat it does pay, and only the empty account stays until that has run out. `claims`: a gain comes
  * into the account with it, for the next withdrawal.
  */
-export async function planLeave(a: Base & { amount?: bigint }): Promise<EnginePlan & { amount: bigint; closes: boolean; claims: boolean; more: boolean }> {
+export async function planLeave(a: Base & { amount?: bigint }): Promise<Leave> {
+  const p = await leave(a, true); if (!p.helped) return p;
+  // what is done for others in front of it must never keep a person's own money: if the chain would not take it, the withdrawal goes without
+  return (await wouldLand(a.ctx, a.wallet, p.instructions).catch(() => true)) ? p : leave(a, false);
+}
+type Leave = EnginePlan & { amount: bigint; closes: boolean; claims: boolean; more: boolean; /** steps for a gain that is owed are in it */ helped: boolean };
+async function leave(a: Base & { amount?: bigint }, helps: boolean): Promise<Leave> {
   const { pool, wallet } = a, ctx = inDexOf(a.ctx, pool.dex), { address, seat } = await mustSeat(a), c = ctx.lean.client;
   const [s, dex] = await Promise.all([c.snapshot([seat.portfolio]), c.getDex()]);
   const book = s.portfolio(seat.portfolio), open = book.legs.some((l) => l.rawBasis > 0n), owed = !open && owesGain(book, s.markets, s.slot);
-  const help = owed ? await releaseGain(ctx, pool, seat.portfolio, book, s.markets, s.slot) : { ixs: [], markets: s.markets, claims: false, pays: 0n, more: false };
+  // an amount that is there already needs none of it
+  const help = owed && helps && (a.amount === undefined || a.amount > withdrawable(book, s.markets, s.slot).amount) ? await releaseGain(ctx, pool, seat.portfolio, book, s.markets, s.slot) : { ixs: [], markets: s.markets, claims: false, pays: 0n, more: false };
   // a claim empties the account's place in the market: then there is nothing left to refresh before the money goes out
   const free = help.claims ? { amount: book.capital + (help.pays ?? 0n) } : withdrawable(book, help.markets, s.slot), after = simulateRefresh(book, help.markets, s.slot);
   // a gain that stays unpaid keeps the account open: Core closes only an empty one, and the money that is free does not wait for it
@@ -149,7 +156,7 @@ export async function planLeave(a: Base & { amount?: bigint }): Promise<EnginePl
   if (amount > top) throw new Error("That is more than you can take out right now.");
   const dest = getAssociatedTokenAddressSync(dex.quoteMint, wallet), taken = seat.asked && !open && !held ? await dropWhenDue(a, address, seat) : null;
   return {
-    label: "withdraw", signers: [], amount, closes, claims: help.claims && help.pays === null, more: !!help.more,
+    label: "withdraw", signers: [], amount, closes, claims: help.claims && help.pays === null, more: !!help.more, helped: help.ixs.length > 0,
     instructions: [
       ...(taken ? [taken] : []),
       ...help.ixs,
@@ -198,6 +205,11 @@ export async function planSettleClose(a: Base): Promise<EnginePlan> {
 export async function planClear(a: Base): Promise<EnginePlan> {
   const { seat } = await mustSeat(a), p = await planRcExit(inDexOf(a.ctx, a.pool.dex), { owner: a.wallet, account: seat.portfolio, cfgAddress: a.pool.cfg });
   return { ...p, label: "clear the position away" };
+}
+/** Would the chain take these steps as they are, unsigned? */
+async function wouldLand(ctx: AddonsContext, wallet: PublicKey, instructions: TransactionInstruction[]): Promise<boolean> {
+  const tx = new Transaction().add(ComputeBudgetProgram.requestHeapFrame({ bytes: 131_072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: ENGINE_TX_COMPUTE_UNITS }), ...instructions); tx.feePayer = wallet; tx.recentBlockhash = PublicKey.default.toBase58();
+  return !(await ctx.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed" })).value.err;
 }
 /** Would the market take a price now? Asked of the chain with the price update that anybody may send, unsigned. A relay that holds an update back answers without an error, so what counts is whether the market's own price is newer after it */
 async function priceComes(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<boolean> {

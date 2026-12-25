@@ -292,13 +292,13 @@ export const feedUnchecked = (items: readonly MarketItem[] | undefined, marketOr
 /** the markets (and creators) of this list that could not be checked, as one string: SWR must see a read that differs only in this (useMarketLimits) */
 export const uncheckedKey = (items: MarketItem[]): string => [...(uncheckedBy.get(items) ?? [])].join(",");
 /**
- * What this wallet is shown: an unlisted market, or one that is not open yet, only when the wallet has a position in it (to close) or its liquidity (to withdraw). It is left out as "not
+ * What this wallet is shown: an unlisted market, or one that is not open (any more), only when the wallet has an account in it (a position to close, or money that lies there) or its liquidity (to withdraw). It is left out as "not
  * yours" only when the reads SHOW no position: with the account or the taker record unread it is recorded as unchecked, so a page never says "not found".
  */
 export function visibleItems(items: MarketItem[], owner: PublicKey | null): MarketItem[] {
   // a market that is not open is its creator's business only: nobody else is shown one they cannot trade
   const hidden = (x: MarketItem) => x.unlisted || (!!x.trading && x.trading.stage !== "ready" && !(owner && x.creator?.equals(owner)));
-  const seen = items.filter((x) => !hidden(x) || !!x.position || !!x.held || (!!owner && !!x.lpAuth?.equals(owner)));
+  const seen = items.filter((x) => !hidden(x) || !!x.position || !!x.held || !!x.seat || (!!owner && !!x.lpAuth?.equals(owner)));
   if (seen.length === items.length) return items;
   const out = sameRead(items, seen);
   const unread = items.filter((x) => x.positionUnknown && !seen.includes(x)).map((x) => x.address.toBase58());
