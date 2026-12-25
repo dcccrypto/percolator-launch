@@ -138,7 +138,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
 
   const elapsed = useElapsed(T.busy);
   const note = !T.busy ? null
-    : T.stage === "feed" ? (T.feed ? `${Math.min(T.feed.reported, PUSHERS)} of ${PUSHERS} price servers have reported; ${QUORUM} must agree. Each reads the token's pools twice, at least 10 seconds apart, so this takes up to a minute.` : T.status ?? "Asking for the price feed…")
+    : T.stage === "feed" ? (T.feed ? `${Math.min(T.feed.reported, PUSHERS)} of ${PUSHERS} price servers have reported; ${QUORUM} must agree. Each needs at least 10 seconds of readings of the token's pools, so this can take up to a minute.` : T.status ?? "Asking for the price feed…")
     : T.status ?? "Approve in your wallet.";
   const steps: Step[] = [
     { key: "feed", text: `Price feed for ${symbol}`, cost: !terms ? "–" : newFeed ? sol(terms.lamports) : "running already", note: "Three servers read the token's own pools. Paid once per token." },

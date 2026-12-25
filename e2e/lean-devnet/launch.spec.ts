@@ -30,7 +30,7 @@ test("a launch, step by step", async ({ page, context }) => {
   await page.waitForTimeout(1_000); await page.screenshot({ path: path.join(OUT, "end.png"), fullPage: true });
   const err = await id(page, "launch-error").innerText({ timeout: 500 }).catch(() => "");
   fs.writeFileSync(path.join(OUT, "launch.json"), JSON.stringify({ token: TOKEN, wallet: signer.kp.publicKey.toBase58(), chosen: chosen - t0, end: end - t0, rows: rows.map((r) => ({ ...r, at: Math.round(r.at - t0) })), said: all.map(([a, t]) => [a - t0, t]) }));
-  console.log(`TOTAL ${end - t0} ms, token chosen ${t0 - chosen} ms before, ${signer.approvals} wallet windows ${err}`);
+  console.log(`TOTAL ${(all.find(([, t]) => t.includes("BRING TRADERS"))?.[0] ?? end) - t0} ms, token chosen ${t0 - chosen} ms before, ${signer.approvals} wallet windows ${err}`);
   let i = 0; for (const r of rows.filter((x) => x.at >= t0 - 50 && x.at <= end).sort((a, b) => a.at - b.at)) console.log(`STEP ${++i} ${String(Math.round(r.at - t0)).padStart(6)} +${String(r.ms).padStart(5)}  ${r.what}`);
   expect(err).toBe("");
 });

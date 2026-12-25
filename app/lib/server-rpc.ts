@@ -166,8 +166,9 @@ export async function confirmServerSignature(
   const timeoutMs = opts.timeoutMs ?? 45_000;
   const deadline = Date.now() + timeoutMs;
 
-  while (Date.now() < deadline) {
-    await sleep(1500);
+  // a transaction is confirmed about a second after it was sent: the first looks are close together
+  for (let looks = 0; Date.now() < deadline; looks++) {
+    await sleep(looks < 4 ? 500 : 1500);
 
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) break;
