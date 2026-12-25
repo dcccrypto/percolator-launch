@@ -2,6 +2,7 @@
 
 /** Market limits: the real funding rate (what longs and shorts pay) and the leverage and room this market allows right now. Reads only; two keeper-style buttons. */
 import { EndMarketAsk } from "@/components/lean/EndMarketAsk";
+import { isMarketStale, staleLine } from "@/lib/engine/addons/views/market-stale";
 import { FC, useState } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import { defaultDials, validateEnable, stageLine, LP_DEPOSIT_PAUSED, LP_DEPOSIT_PAUSED_LINE, tradeBlockReason, DEFAULT_LP_DEPOSIT, RX_DEPOSIT, lTierOf, type EnableArgs } from "@/lib/engine/addons/views/enable";
@@ -144,7 +145,7 @@ export const MarketLimitsCard: FC<{ item: MarketItem; busy: boolean; connected: 
           {sellQuote && <p data-testid={`trade-quote-sell-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">Sell: expected price about {priceText(sellQuote.px)}; refused if it fills below {priceText(sellQuote.limitPx)}.</p>}
           {!blocked && (buyGate.block || sellGate.block) && <p data-testid={`trade-no-quote-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{buyGate.block === sellGate.block ? buyGate.block : [buyGate.block && `Buy: ${buyGate.block}`, sellGate.block && `Sell: ${sellGate.block}`].filter(Boolean).join(" ")}</p>}
           {blocked && <p data-testid={`trade-blocked-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{blocked}</p>}
-          <p data-testid={`exit-window-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{EXIT_WINDOW_TEXT}</p>
+          <p data-testid={`exit-window-${id}`} className="basis-full text-[12px] text-[var(--text-muted)]">{isMarketStale(item) ? staleLine(item) : EXIT_WINDOW_TEXT}</p>
         </div>
       )}
     </section>

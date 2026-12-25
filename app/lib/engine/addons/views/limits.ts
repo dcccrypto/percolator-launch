@@ -17,6 +17,7 @@
  * So the panel only says that the leverage and capacity limits do not apply to reducing, and lists the rare refusal codes.
  */
 import { ADL_ONE, companions } from "@percolator/lean";
+import type { OldPrice } from "./old-price";
 
 const { riskController: RC, riskExit: RX } = companions;
 const { baseImr, dynImr, nCap, tierOf, utilFee, wOf } = RC;
@@ -45,6 +46,8 @@ export interface LimitsInput {
   lpLock?: { ok: boolean; wUnits: bigint; eq: bigint; req: bigint } | null;
   /** capital in the two receiver portfolios (quote atoms); absent when the receivers are not set up */
   rxCapital?: { long: bigint; short: bigint } | null;
+  /** the price is too old: what the pool still takes of the wallet's position (absent = the price is not too old, or no position) */
+  old?: OldPrice;
 }
 
 export const STATUS_ACTIVE = 0;
@@ -214,16 +217,15 @@ export const slotsToText = (s: bigint): string => {
 /** a position size in units: 2 decimals from one unit up, the real size (up to 6 decimals) below, so 0.0333 BTC is not shown as 0.03 */
 export const unitsText = (atoms: bigint): string => (atoms >= 1_000_000n ? (Number(atoms) / 1e6).toFixed(2) : (Number(atoms) / 1e6).toFixed(6).replace(/\.?0+$/, ""));
 
-/** the client text names wind-down as a way out; wind-down is the one way that works ONLY on an old price and ends the market for everybody, so the added sentence must not say that all of it needs a fresh price (round 3, O1). Round 4: nor that trading needs one (two holders can close against each other on an old price; an ended market needs none), so it claims only what Core refuses: a close against the pool on an open market with an old price (106) */
-export const EXIT_WINDOW_TEXT = `${RX.EXIT_WINDOW_TEXT} While the market is open, closing against the pool needs a recent price from this market; wind-down is possible only on an old price, and it ends the market for everybody.`;
+export const EXIT_WINDOW_TEXT = RX.EXIT_WINDOW_TEXT;
 
-/** plain wording lines for the panel */
-export function limitsLines(v: LimitsView, mark: bigint): string[] {
+/** plain wording lines for the panel. `old`: the price is too old, so the promise on closing does not hold (staleLine says what does) */
+export function limitsLines(v: LimitsView, mark: bigint, old = false): string[] {
   const out = [`Up to ${xs(v.maxLevX100)} on this market right now (market maximum ${xs(v.marketMaxX100)}).`];
   if (v.maxLevX100 < v.targetX100) out.push(`The limit rises by 1x each epoch towards ${xs(v.targetX100)} as liquidity grows.`);
   out.push(`Room left: ${usd((v.roomBuy * mark) / 1_000_000n)} to buy, ${usd((v.roomSell * mark) / 1_000_000n)} to sell (market capacity ${usd(v.capacityNotional)}).`);
   if (v.ageGateSlotsLeft > 0n) out.push(`New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`);
-  out.push(EXIT_WINDOW_TEXT);
+  if (!old) out.push(EXIT_WINDOW_TEXT);
   if (v.lpLock === false) out.push("The liquidity provider's cover is thin right now: new orders may be refused until it recovers.");
   if (v.alwaysExitUnits > 0n) out.push(`Your position here: you can close up to ${unitsText(v.alwaysExitUnits)} units while there is a fresh price.`);
   if (v.handoffUnits > 0n) out.push(`${unitsText(v.handoffUnits)} units of your position were opened elsewhere: closing them here may be refused while the market is full.`);

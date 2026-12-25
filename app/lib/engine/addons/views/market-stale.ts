@@ -1,5 +1,5 @@
 /**
- * A market whose oracle is older than its maxStaleness is PAUSED for the user: the program refuses opens and closes at the mark until a price lands.
+ * A market whose oracle is older than its maxStaleness is PAUSED for the user: the program refuses opens until a price lands, and closes beyond what the pool takes at the last price (old-price.ts).
  * Devnet serves a capped set of markets on the free RPC budget, so most markets sit in this state on purpose (22 Dec). The pages say so before the
  * user tries (this is the MarketItem twin of lib/engine/market-paused.ts, which serves the internal /lean page).
  * Unknown age or unknown limit (no FeedRelay funding view and no user-market oracle age, limit 0) is not stale: nothing is claimed.
@@ -29,5 +29,5 @@ export const STALE_TITLE = "No live price";
 export function staleLine(it: Pick<MarketItem, "funding" | "oracle">): string {
   const f = it.funding.kind === "relay" ? it.funding : it.oracle;
   const age = f ? ` (last update ${slotsAge(f.dtSlots)} ago)` : "";
-  return `${STALE_TITLE}: this market's price feed is not running right now${age}, so new positions are refused, and an open position can be closed at the market's price only once a price lands. It trades again by itself then.`;
+  return `${STALE_TITLE}${age}. New positions are refused until one lands. A position can close at the last price if the pool can take it.`;
 }

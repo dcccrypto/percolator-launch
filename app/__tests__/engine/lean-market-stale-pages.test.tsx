@@ -67,7 +67,7 @@ describe("isMarketStale", () => {
     expect(slotsAge(1500n)).toBe("10 min");
     expect(slotsAge(245_000n)).toBe("27 h");
     expect(staleLine(mk(1, 245_000n + 1000n))).toContain("27 h ago");
-    expect(staleLine(mk(1, STALE))).toContain("only once a price lands");
+    expect(staleLine(mk(1, STALE))).toContain("New positions are refused until one lands. A position can close at the last price if the pool can take it.");
   });
 });
 

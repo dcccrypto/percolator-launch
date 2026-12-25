@@ -11,7 +11,7 @@ import { SWRConfig } from "swr";
 import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
 import { fixtureLimits } from "./addons/limits-fixture";
 
-const h = vi.hoisted(() => ({ calls: [] as unknown[], me: null as unknown, acctBusy: null as string | null, items: [] as unknown[], updateFailed: false, hang: false, n: 0, gap: false, Ctx: null as unknown }));
+const h = vi.hoisted(() => ({ calls: [] as unknown[], me: null as unknown, acctBusy: null as string | null, items: [] as unknown[], updateFailed: false, old: null as unknown, refused: false, yes: null as unknown, hang: false, n: 0, gap: false, Ctx: null as unknown }));
 const k = () => Keypair.generate().publicKey, U = 1_000_000n, cfg = k(), A = k();
 h.me = k();
 const ready = tradingStateOf({ cfg: { rxLong: k(), rxShort: k(), lpAuth: k() }, lpEquity: 1000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } });
@@ -24,13 +24,14 @@ vi.mock("@/lib/engine/addons/views/read", async (o) => ({ ...(await o<object>())
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (o) => ({ ...(await o<object>()), withdrawPress: async () => ({ kind: "refused", code: null, text: "Choose an amount above zero." }) }));
 vi.mock("@/lib/engine/addons/views/rc", async (o) => {
   const real = await o<typeof import("@/lib/engine/addons/views/rc")>();
-  return { ...real, closeRcPositionFlow: async (d: { onStatus?: (t: string) => void }, a: { endMarket?: boolean }) => { h.calls.push(a.endMarket); d.onStatus?.("Updating the price…"); if (!a.endMarket) throw new real.EndsMarketError(h.updateFailed); return { signature: "s" }; } };
+  return { ...real, closeRcPositionFlow: async (d: { onStatus?: (t: string) => void }, a: { endMarket?: boolean; oldPrice?: unknown }) => { h.calls.push(a.oldPrice ?? a.endMarket); h.yes = a; d.onStatus?.("Updating the price…"); if (h.old && !a.oldPrice) throw new OldPriceError(h.old as OldPrice); if (!a.endMarket && !a.oldPrice) throw new real.EndsMarketError(h.updateFailed, h.refused); return { signature: "s" }; } };
 });
 vi.mock("@/components/lean/app/LeanAppProvider", async (o) => ({ ...(await o<object>()), useLeanMarkets: () => useContext(h.Ctx as React.Context<never>), useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
   useLeanAccount: () => ({ wallet: h.me, account: { address: h.me, equity: 100n * U, capital: 100n * U, lockedMargin: 0n, positions: [] }, tokenBalance: 0n, vault: null, actions: { busy: h.acctBusy, status: null, error: null }, refresh: async () => {}, quoteDecimals: 6 }), useLeanAppFaucet: () => ({ enabled: false }) }));
 vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerEvents: () => ({ rows: [], error: null }), useIndexerTrades: () => ({ rows: [], error: null }) }));
 h.Ctx = createContext(null);
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
+import { OldPriceError, type OldPrice } from "@/lib/engine/addons/views/old-price";
 import { PositionsTable } from "@/components/lean/app/shared";
 import { MarketLimitsList } from "@/components/lean/addons/MarketLimitsPanel";
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
@@ -54,7 +55,7 @@ const ends = () => screen.queryAllByTestId("lean-end-market") as HTMLButtonEleme
 const PLACE: Record<Page, string> = { ticket: "lean-ticket", table: "lean-positions", list: "limits-panel" };
 const CLOSE: Record<Page, string> = { ticket: "lean-close-position", table: "lean-position-close", list: "list-close" };
 const start = async (page: Page) => { const r = render(ui(page)); await settle(); await click(CLOSE[page]); return r; };
-beforeEach(() => { vi.stubGlobal("fetch", async () => new Response("{}", { status: 503 })); h.calls = []; h.hang = h.gap = false; h.n = 0; h.acctBusy = null; h.updateFailed = false; h.items = [item(true)]; });
+beforeEach(() => { vi.stubGlobal("fetch", async () => new Response("{}", { status: 503 })); h.calls = []; h.hang = h.gap = false; h.n = 0; h.acctBusy = null; h.updateFailed = false; h.old = null; h.refused = false; h.items = [item(true)]; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe.each<Page>(["ticket", "table", "list"])("a close that would end the market, pressed on the %s", (page) => {
@@ -67,10 +68,35 @@ describe.each<Page>(["ticket", "table", "list"])("a close that would end the mar
     await start(page); await click("wd"); expect(ends()).toEqual([]); expect(words()).toBe(0);
   });
 });
+/** the pool takes the position, or a part of it, at the last price (percolator-launch#4138) */
+const old = (o: object = {}) => ({ mark: 100n * U, ageSlots: 5_000n, long: true, held: 5n * U, takes: 5n * U, spreadBps: 0n, ...o });
+describe.each<Page>(["ticket", "table", "list"])("a close on an old price that the pool takes, pressed on the %s", (page) => {
+  const asked = () => within(screen.getByTestId(PLACE[page])).getByTestId("lean-old-price-ask").textContent;
+  it("says the price, its age and the worst price; yes sends exactly that, and nobody is asked about the market", async () => {
+    h.old = old(); await start(page);
+    expect(asked()).toBe("SOL-PERP: The last price, $100, is 33 min old. You can close at $100 now, or wait for a new one. Worst price $99.Close at $100"); expect(ends()).toEqual([]);
+    h.calls = []; await click("lean-close-old-price"); expect(h.calls).toEqual([{ mark: 100n * U }]); expect(screen.queryByTestId("lean-old-price-ask")).toBeNull();
+  });
+  it("a position the pool did not open pays its spread: the price shown has it", async () => {
+    h.old = old({ spreadBps: 20n }); await start(page); expect(asked()).toBe("SOL-PERP: The last price, $100, is 33 min old. You can close at $99.8 now, or wait for a new one. Worst price $98.8.Close at $99.8");
+  });
+  it("offers the part the pool takes; a short pays at most the worst price", async () => {
+    h.old = old({ takes: 3n * U, long: false }); await start(page);
+    expect(asked()).toBe("SOL-PERP: The last price, $100, is 33 min old. The pool can take 3.00 of your 5.00 at $100 now. Worst price $101.Close 3.00 at $100"); expect(ends()).toEqual([]);
+    h.calls = []; await click("lean-close-old-price"); expect(h.calls).toEqual([{ mark: 100n * U, qty: 3n * U }]);
+  });
+});
 describe("the question", () => {
+  it("about an old price goes when a read shows a new one, and is held while the account has a wallet window open", async () => {
+    h.old = old(); const r = await start("table"); h.acctBusy = "withdraw"; r.rerender(ui("table")); await settle(); expect((screen.getByTestId("lean-close-old-price") as HTMLButtonElement).disabled).toBe(true);
+    await now(0n); expect(screen.queryByTestId("lean-old-price-ask")).toBeNull(); expect(over()).toBe("SOL-PERP: The price is back. Press Close again.");
+  });
   it.each<Page>(["ticket", "table"])("is held on the %s while the account has a wallet window open, as Close is", async (page) => {
     const r = await start(page); expect(ends()[0]!.disabled).toBe(false); h.acctBusy = "withdraw"; r.rerender(ui(page)); await settle();
     expect(ends().length).toBeGreaterThan(0); for (const b of ends()) expect(b.disabled).toBe(true); expect((screen.getAllByTestId(CLOSE[page])[0] as HTMLButtonElement).disabled).toBe(true);
+  });
+  it.each([true, false])("the yes says whether the chain had refused the pool's close (%s), or it would be asked for ever", async (refused) => {
+    h.refused = refused; await start("table"); await click("lean-end-market"); expect(h.yes).toMatchObject({ endMarket: true, refused });
   });
   it("names the market also when the list does not show the position any more", async () => {
     await start("table"); h.items = [item(false)]; await click("reread"); expect(ends().map((b) => b.textContent)).toEqual(["End SOL-PERP and close"]); expect(words()).toBe(1);

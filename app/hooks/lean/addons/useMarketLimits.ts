@@ -9,7 +9,8 @@ import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { readMarketItems, visibleItems, feedUnchecked, listIncomplete, listPartial, closedMarketsOf, uncheckedKey, marketName, type MarketItem } from "@/lib/engine/addons/views/read";
-import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow, EndsMarketError } from "@/lib/engine/addons/views/rc";
+import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow, EndsMarketError, type CloseYes } from "@/lib/engine/addons/views/rc";
+import { OldPriceError, type OldPrice } from "@/lib/engine/addons/views/old-price";
 import { runPlan } from "@/lib/engine/addons/context";
 import { endMoot } from "@/lib/engine/addons/views/market-stale";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
@@ -35,10 +36,10 @@ export interface MarketLimitsData {
   /** buy / sell `qty` (POS_SCALE units) on a risk-controlled market with the wallet's trading account (one wallet prompt). `settle` hears how it ended, before the buttons are free again (useTypedAmount). */
   trade: (riskCfg: PublicKey, buys: boolean, qty: bigint, limitPx?: bigint, settle?: Settle) => Promise<void>;
   /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
-  /** `endMarket`: only after the user said yes to `endsMarket` */
-  closePosition: (riskCfg: PublicKey, endMarket?: boolean) => Promise<void>;
-  /** the last close found no way out but ending this market for everyone: the page asks (EndMarketAsk, which carries the words). `name` as it was at the press; `updateFailed`: the price update the app tried did not go through; `over`: by the last read the question does not stand any more, and why */
-  endsMarket?: { cfg: PublicKey; name: string; updateFailed?: boolean; over?: "ended" | "back" | null } | null;
+  /** `yes`: only the user's answer to `endsMarket` */
+  closePosition: (riskCfg: PublicKey, yes?: CloseYes) => Promise<void>;
+  /** the last close found no fresh price: the page asks (EndMarketAsk, which carries the words). `old`: the pool takes (a part of) the position at the last price; without it the only way out is ending this market for everyone, `refused`: because the chain refused the pool's close. `name` as it was at the press; `updateFailed`: the price update the app tried did not go through; `over`: by the last read the question does not stand any more, and why */
+  endsMarket?: { cfg: PublicKey; name: string; updateFailed?: boolean; old?: OldPrice; refused?: boolean; over?: "ended" | "back" | null } | null;
   /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 2 wallet prompts, 3 for a market an older version left half-way; resumes from the chain's state) */
   enableTrading: (a: EnableArgs, settle?: Settle) => Promise<void>;
   /** one press of Withdraw (market liquidity or a settlement account): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
@@ -89,7 +90,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [ends, setEnds] = useState<{ cfg: PublicKey; name: string; updateFailed: boolean; by: string; seen: unknown } | null>(null);
+  const [ends, setEnds] = useState<{ cfg: PublicKey; name: string; updateFailed: boolean; old?: OldPrice; refused?: boolean; by: string; seen: unknown } | null>(null);
   const latest = useRef<unknown>(null); latest.current = swr.data;
   const inflight = useRef(false);
   const [lpResults, setLpResults] = useState<LpResult[]>([]);
@@ -105,7 +106,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       setStatus(`${name}: done`);
       settle?.("landed");
     } catch (e) {
-      if (closes && e instanceof EndsMarketError) { setStatus(null); setEnds({ cfg: closes, name: nameOf(swr.data?.items, closes), updateFailed: e.updateFailed && !heldBack(swr.data?.items, closes), by: wallet.publicKey.toBase58(), seen: latest.current }); }
+      if (closes && (e instanceof EndsMarketError || e instanceof OldPriceError)) { setStatus(null); setEnds({ cfg: closes, name: nameOf(swr.data?.items, closes), ...(e instanceof OldPriceError ? { old: e.old, updateFailed: false } : { refused: e.refused, updateFailed: e.updateFailed && !heldBack(swr.data?.items, closes) }), by: wallet.publicKey.toBase58(), seen: latest.current }); }
       else setActionError(friendlyRpcError(e));
       settle?.(outcomeOf(e));
     } finally { inflight.current = false; setBusy(null); await swr.mutate().catch(() => {}); }
@@ -127,7 +128,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       catch (e) { push({ kind: "failed", text: `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`, maybeSent: true }); settle?.("unknown"); }
       finally { inflight.current = false; setBusy(null); setStatus(null); invalidateReads(); setPressCount((n) => n + 1); await swr.mutate().catch(() => {}); }
     },
-    closePosition: (cfgAddress, endMarket) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress, endMarket }), undefined, cfgAddress),
+    closePosition: (cfgAddress, yes) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress, ...yes }), undefined, cfgAddress),
     updateLimits: (cfgAddress) => run("update limits", async (d) => {
       const { input } = await readLimitsInput(d.ctx, cfgAddress);
       return runPlan(d, "Refreshing leverage limits…", async () => planCrankRc(d.ctx, { cfg: input.cfg, cfgAddress }));

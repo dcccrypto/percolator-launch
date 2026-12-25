@@ -212,15 +212,6 @@ describe("leverage limits view = the RC model", () => {
     expect(v.alwaysExitUnits).toBe(40n * U); expect(v.handoffUnits).toBe(0n);
     expect(limitsLines(v, 100n * U).join(" ")).toContain(EXIT_WINDOW_TEXT); // PROD-022 exit promise, verbatim from the RC client (was REDUCE_COPY)
   });
-  it("the exit text does not say that wind-down needs a fresh price: it is the one way out that needs an OLD price and ends the market for everybody (round 3, O1)", () => {
-    expect(EXIT_WINDOW_TEXT).toContain("wind-down");
-    expect(EXIT_WINDOW_TEXT).not.toMatch(/all of this needs a fresh price/i);
-    expect(EXIT_WINDOW_TEXT).toMatch(/wind-down is possible only on an old price, and it ends the market for everybody\.$/);
-    // round 4 (N5): the other half is guarded too. Two holders can close against each other on an old price and an ended market needs no price,
-    // so the text says a price is needed only for "closing against the pool" while "the market is open", and never says that trading or peer-to-peer needs one
-    expect(EXIT_WINDOW_TEXT).toContain("While the market is open, closing against the pool needs a recent price from this market;");
-    expect(EXIT_WINDOW_TEXT).not.toMatch(/trading needs|peer-to-peer[^.]*needs a (recent|fresh) price|closing or trading/i);
-  });
   it("v2 hand-off: a position opened P2P (no record) closed into the LP may not grow W (1031); a covered close is still fine", () => {
     const i = inp({ cfg: { ceilX100: 500n }, oiLong: 60n * U, oiShort: 60n * U });
     i.taker = { signed: -60n * U, recSigned: 0n }; // P2P short, never opened through the RC

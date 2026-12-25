@@ -44,7 +44,7 @@ describe("LeanJourney paused markets", () => {
   it("opening is disabled and explained when the selected market is paused", () => {
     markets = [mk("OLD", 2800n)];
     render(<LeanJourney />);
-    expect(screen.getByTestId("lean-market-paused").textContent).toContain("only once a price lands");
+    expect(screen.getByTestId("lean-market-paused").textContent).toContain("A position can close at the last price if the pool can take it.");
     expect((screen.getByTestId("lean-open-submit") as HTMLButtonElement).disabled).toBe(true);
   });
   it("no paused note on a live market", () => {

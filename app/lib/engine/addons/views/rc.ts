@@ -13,6 +13,7 @@ import type { EnginePlan } from "../../types";
 import { readPremiumRaw, type FundingMarket } from "./funding";
 import type { LimitsInput } from "./limits";
 import { quoteFor, opensPosition, HALTED_LINE } from "./quote";
+import { readOldPrice, worstPrice, agreedTo, OldPriceError, type OldPrice, type OldPriceYes } from "./old-price";
 import { prefetchedConnection } from "./batch";
 import { withRcFreshLegs } from "./rc-legs";
 import type { RelayCfg } from "./types";
@@ -187,13 +188,14 @@ export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey,
     } catch { lpLock = null; }
   }
   // the wallet's own position on this market and its coverage record (what it opened THROUGH the RC; reducing that is not subject to the RC gate; see limits.ts KNOWN LIMITS)
-  let taker: LimitsInput["taker"];
+  let taker: LimitsInput["taker"], old: OldPrice | null = null;
   if (takerPortfolio) {
     const prog = ctx.dep.risk!.program, [recKey] = RC.deriveTakerRec(prog, cfgAddress, takerPortfolio);
     const [pi2, ri] = await Promise.all([ctx.conn.getAccountInfo(takerPortfolio, "confirmed"), ctx.conn.getAccountInfo(recKey, "confirmed")]);
     let signed = 0n, rs = 0n;
     if (pi2) {
-      const tl = legOf(parsePortfolio(Buffer.from(pi2.data)), cfg.market);
+      const holder = parsePortfolio(Buffer.from(pi2.data)), tl = legOf(holder, cfg.market);
+      old = readOldPrice(m, cfg.market, holder, lp, BigInt(slot), { spreadBps: cfg.spreadBps, rec: ri?.data });
       if (tl) { const adl = tl.side === SIDE.LONG ? m.adlLong : m.adlShort, eff = (tl.rawBasis * adl + ADL_ONE - 1n) / ADL_ONE; signed = tl.side === SIDE.LONG ? eff : -eff; }
     }
     if (ri && ri.data.length === RC.REC_SIZE) { try { rs = recSigned(RC.parseTakerRec(Buffer.from(ri.data)), m); } catch { /* not a record */ } }
@@ -202,7 +204,7 @@ export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey,
   return {
     marketAddress: cfg.market,
     input: {
-      cfg, nowSlot: BigInt(slot), lpEquity: lp.capital + lp.totalLockedMm, lpSigned, taker, lpLock, rxCapital,
+      cfg, nowSlot: BigInt(slot), lpEquity: lp.capital + lp.totalLockedMm, lpSigned, taker, lpLock, rxCapital, ...(old ? { old } : {}),
       market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, adlLong: m.adlLong, adlShort: m.adlShort },
     },
   };
@@ -247,20 +249,23 @@ export async function planRcTrade(ctx: AddonsContext, a: { owner: PublicKey; acc
   };
 }
 
-export const ENDS_MARKET_LINE = "There is no fresh price, so your position cannot be closed at the market's price now. Wait for a price, or end the market: trading on it then stops for everyone, for good.";
+export const ENDS_MARKET_LINE = "There is no fresh price, and the pool cannot take your position at the last one. Wait for a price, or end the market: trading on it then stops for everyone, for good.";
+export const PRICE_BACK_LINE = "The price is back. Press Close again.";
 export const PRICE_UPDATE_FAILED_LINE = "The price update did not go through, so press Close once more first.";
-/** the price is too old, and the position could only leave by ending the market for everybody: never done unless the user says so. `updateFailed`: the app tried to bring a price in and could not */
+/** the price is too old, and the position could only leave by ending the market for everybody: never done unless the user says so. `updateFailed`: the app tried to bring a price in and could not. `refused`: the pool should have taken it, but the chain refused */
 export class EndsMarketError extends Error {
-  constructor(readonly updateFailed = false) { super(ENDS_MARKET_LINE); this.name = "EndsMarketError"; }
+  constructor(readonly updateFailed = false, readonly refused = false) { super(ENDS_MARKET_LINE); this.name = "EndsMarketError"; }
 }
 
 /**
  * Close the wallet's position on an RC market through the client's exit builder (risk-exit `buildExit` / `buildFullExit`, exit cases 0/1/3/4/5): the
  * reduce-only trade(s), a Core ClearDeadLeg / StartWindDown where the market needs it, and for the 1-atom case the RC Split. `topUp` (default on) passes the
  * holder's token account and the Core vault so the RC's Split can deposit the receiver's shortfall from the holder's own wallet (sized on-chain). `qty` undefined = the whole position.
- * `endMarket`: the user agreed that this may end the market; without it such a plan is never handed out (EndsMarketError).
+ * On a price that is too old, the pool's own close comes first (old-price.ts): `oldPrice` is the person's yes to that price and size; without it OldPriceError says what they are.
+ * Only when the pool takes nothing is ending the market an answer. `endMarket`: the user agreed to that; without it such a plan is never handed out (EndsMarketError).
+ * `refused`: they agreed after the chain had refused the pool's close. `old` in the plan: it goes on an old price.
  */
-export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; qty?: bigint; topUp?: boolean; refreshOthers?: boolean; endMarket?: boolean }): Promise<EnginePlan & { steps: companions.riskExit.ExitStep[]; exitCase: number }> {
+export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; account: PublicKey; cfgAddress: PublicKey; qty?: bigint; topUp?: boolean; refreshOthers?: boolean; oldPrice?: OldPriceYes; endMarket?: boolean; refused?: boolean }): Promise<EnginePlan & { steps: companions.riskExit.ExitStep[]; exitCase: number; old?: OldPrice }> {
   const prog = ctx.dep.risk?.program;
   if (!prog) throw new Error("no RiskController program in this deployment");
   const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"));
@@ -270,12 +275,27 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
   const [rcPda] = RC.deriveRcPda(prog, a.cfgAddress);
   const topUp = a.topUp === false ? undefined : { vault: await ctx.lean.client.vaultAccounts(), sourceToken: getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.owner) };
   const ctxExit: companions.riskExit.ExitCtx = { program: prog, cfg: a.cfgAddress, percolator: p, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rxLong: cfg.rxLong, rxShort: cfg.rxShort, rcPda, holderPortfolio: a.account, holderOwner: a.owner, topUp };
-  const r = a.qty === undefined ? await RX.buildFullExit(ctx.conn, ctxExit) : await RX.buildExit(ctx.conn, ctxExit, a.qty);
+  const build = (slot?: bigint) => { const c = slot === undefined ? ctxExit : { ...ctxExit, slot }; return a.qty === undefined ? RX.buildFullExit(ctx.conn, c) : RX.buildExit(ctx.conn, c, a.qty); };
+  let r = await build(), old: OldPrice | undefined;
   if (!r.ixs.length) throw new Error("no position to close on this market");
-  if (!a.endMarket && r.steps.some((x) => x.op === "windDown")) throw new EndsMarketError();
+  if (r.steps.some((x) => x.op === "windDown")) { // the client's builder knows no other way on an old price
+    const [mi, hi, li, slot, ri] = await Promise.all([ctx.conn.getAccountInfo(cfg.market, "confirmed"), ctx.conn.getAccountInfo(a.account, "confirmed"), ctx.conn.getAccountInfo(cfg.lpPortfolio, "confirmed"), ctx.conn.getSlot("confirmed"), ctx.conn.getAccountInfo(RC.deriveTakerRec(prog, a.cfgAddress, a.account)[0], "confirmed")]);
+    const m = parseMarket(bytes(mi, "market"));
+    old = readOldPrice(m, cfg.market, parsePortfolio(bytes(hi, "trading account")), parsePortfolio(bytes(li, "LP portfolio")), BigInt(slot), { spreadBps: cfg.spreadBps, rec: ri?.data }) ?? undefined;
+    if (old && !(a.endMarket && a.refused)) {
+      if (old.held === 0n) r = await build(m.lastOracleSlot); // only dust is left: Core clears it at any price age, so the builder may plan as on a fresh price
+      else if (old.takes > 0n) {
+        if (!agreedTo(a.oldPrice, old)) throw new OldPriceError(old);
+        const yes = a.oldPrice!.qty ?? RX.MAXQ, qty = a.qty !== undefined && a.qty < yes ? a.qty : yes;
+        const p = await planRcTrade(ctx, { owner: a.owner, account: a.account, cfgAddress: a.cfgAddress, buys: !old.long, qty, limitPx: worstPrice(old), reduceOnly: true, refreshOthers: a.refreshOthers });
+        return { ...p, label: "close position", steps: [{ op: "trade", buys: !old.long, qty, closeAll: qty === RX.MAXQ, ec: 3 }], exitCase: 3, old };
+      }
+    }
+    if (!a.endMarket && r.steps.some((x) => x.op === "windDown")) throw new EndsMarketError();
+  } else if (a.oldPrice) throw new Error(PRICE_BACK_LINE); // agreed to the old price, and there is a new one
   // the client's exit carries the other markets on its RC trade but refreshes their legs only on the dead-leg route. A close at the mark needs none; on a retry
   // (`refreshOthers`) the refreshes go in front of each RC trade
-  return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions: a.refreshOthers ? await withRcFreshLegs(ctx, r.ixs, { strict: false }) : r.ixs, steps: r.steps, exitCase: r.ec };
+  return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions: a.refreshOthers ? await withRcFreshLegs(ctx, r.ixs, { strict: false }) : r.ixs, steps: r.steps, exitCase: r.ec, ...(old ? { old } : {}) };
 }
 
 /**
@@ -338,10 +358,10 @@ async function readAheadUnsafe(ctx: AddonsContext, cfgAddress: PublicKey, owner:
   return account ? { ctx: ahead, account } : { ctx, account: null };
 }
 
-function noting122(d: AddonFlowDeps): { d: AddonFlowDeps; seen: () => boolean } {
-  let seen = false;
+function noting122(d: AddonFlowDeps): { d: AddonFlowDeps; seen: () => boolean; old: () => boolean } {
+  let seen = false, old = false; // `old`: 106 (the price was too old)
   const base = d.sender ?? sendPlan;
-  return { d: { ...d, sender: async (a) => { try { return await base(a); } catch (e) { if (errorCodeOf(e) === 122) seen = true; throw e; } } }, seen: () => seen };
+  return { d: { ...d, sender: async (a) => { try { return await base(a); } catch (e) { const c = errorCodeOf(e); if (c === 122) seen = true; if (c === 106) old = true; throw e; } } }, seen: () => seen, old: () => old };
 }
 
 /** Plain names for the refusals a risk-controlled order can hit besides the RC's own table (decode only). */
@@ -373,12 +393,12 @@ export const plainRcSetupRefusal = (code: number | null, step: "init-risk" | "ot
 export const plainRcRefusal = (code: number | null): string | null => (code !== null && RC_REFUSAL_TEXT[code] ? `${RC_REFUSAL_TEXT[code]} (${code})` : null);
 
 /**
- * Policy for a REDUCING order: if Core refuses it with 106 (oracle too old), or the old price leaves only the end of the market, run `refresh` (a price / limits crank) and try ONCE more; any other
+ * Policy for a REDUCING order: if Core refuses it with 106 (oracle too old), or the pool cannot take all of it on the old price, run `refresh` (a price / limits crank) and try ONCE more; any other
  * refusal, or a non-reducing order, is reported as is. The final refusal keeps its code.
  */
 export async function retryReduceOnStale<T>(reducing: boolean, attempt: () => Promise<T>, refresh: () => Promise<void>): Promise<T> {
   try { return await attempt(); } catch (e) {
-    if (!reducing || !(e instanceof EndsMarketError || (e instanceof EngineRefusal && e.code === 106))) throw e;
+    if (!reducing || !(e instanceof EndsMarketError || (e instanceof OldPriceError && e.old.takes < e.old.held) || (e instanceof EngineRefusal && e.code === 106))) throw e;
     await refresh();
     return attempt();
   }
@@ -423,7 +443,14 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   // the FIRST plan builds from the press's batch (read a moment ago, same snapshot the order was decided on); any re-plan (a refused price, a stale leg) reads afresh
   // (an opening order with no known relay cfg runs a relay SCAN between the batch and the plan: then the batch is older than one round trip, so even the first plan reads fresh; council r2 F3)
   let planned = opens && !a.reduceOnly && relayCfg === undefined ? 1 : 0;
-  const send = () => runPlan(w.d, a.buys ? "Buying…" : "Selling…", () => (io.plan ?? planRcTrade)(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...order, limitPx, reduceOnly, refreshOthers: !reduceOnly || w.seen() }));
+  let old = input.old;
+  const send = () => runPlan(w.d, a.buys ? "Buying…" : "Selling…", async () => {
+    const first = planned++ === 0;
+    if (reducing && !first && (old || w.old())) old = (await (io.read ?? readLimitsInput)(d.ctx, a.cfgAddress, acct.address)).input.old;
+    // on an old price a reduction goes only as far as the pool takes it (old-price.ts), and with the worst price it may fill at
+    if (reducing && old && (a.qty < old.held ? a.qty : old.held) > old.takes) throw new OldPriceError(old);
+    return (io.plan ?? planRcTrade)(first ? ahead.ctx : d.ctx, { owner, account: acct.address, ...order, limitPx: reducing && reduceOnly && old ? worstPrice(old) : limitPx, reduceOnly, refreshOthers: !reduceOnly || w.seen() });
+  });
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     try {
@@ -442,17 +469,22 @@ export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; 
   }
 }
 
-/** Close (all or `qty` of) the wallet's position on an RC market: the client's exit route in one wallet prompt; a refusal 106 (oracle too old) gets one price crank and one retry. */
-export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; qty?: bigint; topUp?: boolean; endMarket?: boolean }): Promise<{ signature: string; exitCase: number }> {
+/** a yes to one of the two questions a close can end in: OldPriceError (`oldPrice`) and EndsMarketError (`endMarket`, `refused` as the question had it) */
+export interface CloseYes { oldPrice?: OldPriceYes; endMarket?: boolean; refused?: boolean }
+/**
+ * Close (all or `qty` of) the wallet's position on an RC market: the client's exit route in one wallet prompt; a refusal 106 (oracle too old) gets one price crank and one retry.
+ * On an old price it ends in a question, and never sends what was not agreed to: the pool may change between the question, the plan and the landing, and that leads to a new question.
+ */
+export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; qty?: bigint; topUp?: boolean } & CloseYes): Promise<{ signature: string; exitCase: number }> {
   const owner = d.wallet.publicKey;
   const ahead = await readAhead(d.ctx, a.cfgAddress, owner); // one batched read for the press (see readAhead)
   const acct = ahead.account ? { address: ahead.account } : await d.ctx.lean.findAccount(owner);
   if (!acct) throw new Error("no trading account: nothing to close");
   const cfg = parseOwnedRiskCfg(ahead.ctx, await ahead.ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"));
-  let exitCase = 9, updateFailed = false;
+  let exitCase = 9, updateFailed = false, onOld = false;
   const w = noting122(d); // the first plan goes without the other-market refreshes; one after a 122 refusal carries them
   let planned = 0; // the FIRST plan builds from the press's batch; a re-plan (refused price, stale leg) reads afresh
-  const send = () => runPlan(w.d, "Closing…", async () => { const p = await planRcExit(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...a, refreshOthers: w.seen() }); exitCase = p.exitCase; return p; });
+  const send = () => runPlan(w.d, "Closing…", async () => { const p = await planRcExit(planned++ === 0 ? ahead.ctx : d.ctx, { owner, account: acct.address, ...a, refreshOthers: w.seen() }); exitCase = p.exitCase; onOld = !!p.old && !p.steps.some((x) => x.op === "windDown"); return p; });
   const refresh = async () => {
     d.onStatus?.("Updating the price…");
     try { const relay = await discoverRelayCfg(d.ctx, cfg.market); if (relay) await crankRelayFlow(d, relay.address); } catch { updateFailed = true; /* the retry reports the real refusal */ }
@@ -462,6 +494,11 @@ export async function closeRcPositionFlow(d: AddonFlowDeps, a: { cfgAddress: Pub
     return { signature, exitCase };
   } catch (e) {
     if (e instanceof EndsMarketError) throw new EndsMarketError(updateFailed);
+    // the chain refused what the pool should have taken: no close is possible, as long as the price is still old (1023 the position changed, 122 another market's leg: said as they are)
+    if (onOld && e instanceof EngineRefusal && e.code !== null && ![1023, 122].includes(e.code)) {
+      const { qty, topUp, cfgAddress } = a;
+      if (await planRcExit(d.ctx, { owner, account: acct.address, cfgAddress, qty, topUp }).then((p) => !!p.old, (x) => x instanceof OldPriceError || x instanceof EndsMarketError)) throw new EndsMarketError(updateFailed, true);
+    }
     const plain = e instanceof EngineRefusal ? plainRcRefusal(e.code) : null;
     if (e instanceof EngineRefusal && plain) throw new EngineRefusal(e.code, plain, e.flow, e);
     throw e;
