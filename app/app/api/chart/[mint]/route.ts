@@ -42,6 +42,9 @@ import { PublicKey } from "@solana/web3.js";
 import { registeredPoolForSlab } from "@/lib/registered-pool";
 import { boundedSet } from "@/lib/bounded-map";
 import { geckoFetch, getGeckoConfig } from "@/lib/gecko-fetch";
+import { joinFlight } from "@/lib/join-flight";
+import { callerAllowance } from "@/lib/caller-allowance";
+import { getClientIp } from "@/lib/get-client-ip";
 
 export const dynamic = "force-dynamic";
 
@@ -93,6 +96,10 @@ const VALID_TIMEFRAMES = new Set(["minute", "hour", "day"]);
  *   the client's 60s poll), and keep the last good batch for 15min as a
  *   stale-if-error fallback so a 429 degrades to slightly-old candles
  *   instead of a blank chart.
+ * - requests that come while one is on its way get its answer: a crowd that
+ *   opens a new market is one lookup and one read, not one of each per visitor.
+ * - one caller may start at most a part of the quota with mints nobody has
+ *   asked about.
  * Per-instance only (serverless), but the CDN s-maxage covers cross-instance
  * reuse on the hosted deployment. */
 const POOL_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -114,6 +121,10 @@ const HISTORICAL_CANDLE_TTL_MS = Infinity;
 const CACHE_MAX_ENTRIES = 10_000;
 const poolCache = new Map<string, { pool: string | null; at: number }>();
 const candleCache = new Map<string, { candles: CandleData[]; at: number }>();
+const poolFlights = new Map<string, Promise<string | null>>();
+const candleFlights = new Map<string, Promise<CandleData[]>>();
+/** new mints a minute that one caller may have looked up */
+const coldMints = callerAllowance(20);
 
 /** [unixSeconds, open, high, low, close, volume] — GeckoTerminal's OHLCV row shape. */
 type GeckoOhlcvBar = [number, number, number, number, number, number];
@@ -148,13 +159,14 @@ function emptyResponse() {
  *
  * Returns null on any failure or when the token has no indexed pools.
  */
-async function resolveTopPool(mint: string): Promise<string | null> {
+async function resolveTopPool(mint: string, who: string): Promise<string | null> {
   const cached = poolCache.get(mint);
   if (cached) {
     const ttl = cached.pool ? POOL_CACHE_TTL_MS : POOL_MISS_TTL_MS;
     if (Date.now() - cached.at < ttl) return cached.pool;
   }
-  const pool = await resolveTopPoolUncached(mint);
+  if (!cached && !poolFlights.has(mint) && !coldMints.take(who)) return null;
+  const pool = await joinFlight(poolFlights, mint, () => resolveTopPoolUncached(mint));
   // A resolved pool is durable knowledge; a null may just be a 429 — the
   // short miss-TTL above keeps us from hammering GT while never pinning it.
   boundedSet(poolCache, mint, { pool: pool ?? cached?.pool ?? null, at: Date.now() }, CACHE_MAX_ENTRIES);
@@ -279,7 +291,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mint
         );
       }
     }
-    const pool = registered?.pool ?? (await resolveTopPool(canonicalMint));
+    const pool = registered?.pool ?? (await resolveTopPool(canonicalMint, getClientIp(req)));
     if (!pool) return emptyResponse();
 
     // `before` joins the key — otherwise page 2 would read (and pollute) page
@@ -303,7 +315,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mint
       );
     }
 
-    const candles = await fetchCandles(pool, canonicalMint, timeframe, aggregate, limit, before);
+    const candles = await joinFlight(candleFlights, cacheKey, () => fetchCandles(pool, canonicalMint, timeframe, aggregate, limit, before));
     if (candles.length > 0) {
       boundedSet(candleCache, cacheKey, { candles, at: Date.now() }, CACHE_MAX_ENTRIES);
       return NextResponse.json({ candles, poolAddress: pool, cached: false }, { headers: cacheHeaders });

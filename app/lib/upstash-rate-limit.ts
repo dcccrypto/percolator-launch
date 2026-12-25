@@ -29,6 +29,8 @@ export interface UpstashRateLimiterOptions {
   windowMs: number;
   /** Redis key prefix (e.g. "rl:devnet-fund"). Must be unique per limiter. */
   prefix: string;
+  /** Callers the in-memory fallback can hold at once (default 500). When it is full, a new caller is refused: give a route that a whole crowd uses room for all of it. */
+  maxKeys?: number;
 }
 
 export interface RateLimitResult {
@@ -52,7 +54,7 @@ export interface UpstashRateLimiter {
 export function createUpstashRateLimiter(
   options: UpstashRateLimiterOptions
 ): UpstashRateLimiter {
-  const { limit, windowMs, prefix } = options;
+  const { limit, windowMs, prefix, maxKeys = 500 } = options;
 
   // Lazy-init Upstash limiter (singleton per factory call)
   let _ratelimit: Ratelimit | null | undefined;
@@ -84,8 +86,9 @@ export function createUpstashRateLimiter(
   const localMap = new Map<string, number[]>();
   // Cap map size to prevent unbounded growth under distributed attacks.
   // Similar to memory-rate-limit.ts evictionThreshold (500).
-  const MAP_SIZE_CAP = 500;
-
+  const MAP_SIZE_CAP = maxKeys;
+  // when full, the whole map is read at most once a second, so a flood of new addresses does not make every request read all of it
+  let sweptAt = -Infinity, earliestExpiry = 0;
 
   function checkLocal(rateKey: string, cost: number): RateLimitResult {
     const now = Date.now();
@@ -115,27 +118,23 @@ export function createUpstashRateLimiter(
 
     // Preserve active rate-limit history: never evict active keys.
     if (timestamps.length === 0 && localMap.size >= MAP_SIZE_CAP) {
-      for (const [key, history] of localMap) {
-        const recent = history.filter((t) => t > windowStart);
+      if (now - sweptAt >= 1_000 || now < sweptAt) {
+        sweptAt = now;
+        earliestExpiry = now + windowMs;
+        for (const [key, history] of localMap) {
+          const recent = history.filter((t) => t > windowStart);
 
-        if (recent.length === 0) {
-          localMap.delete(key);
-        } else if (recent.length !== history.length) {
-          localMap.set(key, recent);
+          if (recent.length === 0) {
+            localMap.delete(key);
+          } else {
+            if (recent.length !== history.length) localMap.set(key, recent);
+            earliestExpiry = Math.min(earliestExpiry, recent[0]! + windowMs);
+          }
         }
       }
 
       // Capacity exhausted: fail closed for previously unseen keys.
       if (localMap.size >= MAP_SIZE_CAP) {
-        let earliestExpiry = now + windowMs;
-
-        for (const history of localMap.values()) {
-          earliestExpiry = Math.min(
-            earliestExpiry,
-            history[0] + windowMs
-          );
-        }
-
         return {
           allowed: false,
           remaining: 0,

@@ -120,6 +120,24 @@ export class ServerSignatureTimeoutError extends Error {
   }
 }
 
+/**
+ * Raised when a send failed before anything of the transaction could be on the wire (no blockhash, no signature, refused in preflight or for rate): it can never
+ * land. A caller that counted or reserved something for it gives that back. The message is the underlying error's.
+ */
+export class ServerTxNotSentError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "ServerTxNotSentError";
+  }
+}
+
+/** The node refused the transaction instead of sending it on. "Already processed" is the opposite: an earlier copy landed. */
+function refusedBeforeSending(e: unknown, preflight: boolean): boolean {
+  const m = e instanceof Error ? e.message : String(e);
+  if (/already been processed/i.test(m)) return false;
+  return /^429 /.test(m) || (preflight && (/Transaction simulation failed/.test(m) || isBlockhashMiss(e)));
+}
+
 const STATUS_REQUEST_TIMEOUT_MS = 5_000;
 const FINAL_STATUS_TIMEOUT_MS = 2_000;
 
@@ -252,22 +270,28 @@ export async function sendAndConfirmServerTx(
 
   let sig: string | undefined;
   for (let attempt = 0; attempt < maxSendAttempts && !sig; attempt++) {
-    const { blockhash } = await connection.getLatestBlockhash("finalized");
-    tx.recentBlockhash = blockhash;
-    tx.feePayer = tx.feePayer ?? signers[0].publicKey;
-    tx.signatures = [];
-    tx.sign(...signers);
+    let wire: Buffer;
     try {
-      sig = await connection.sendRawTransaction(tx.serialize(), { skipPreflight, maxRetries: 5 });
+      const { blockhash } = await connection.getLatestBlockhash("finalized");
+      tx.recentBlockhash = blockhash;
+      tx.feePayer = tx.feePayer ?? signers[0].publicKey;
+      tx.signatures = [];
+      tx.sign(...signers);
+      wire = tx.serialize();
+    } catch (e) {
+      throw new ServerTxNotSentError(e);
+    }
+    try {
+      sig = await connection.sendRawTransaction(wire, { skipPreflight, maxRetries: 5 });
     } catch (e) {
       if (isBlockhashMiss(e) && attempt < maxSendAttempts - 1) {
         await sleep(1200);
         continue;
       }
-      throw e;
+      throw refusedBeforeSending(e, !skipPreflight) ? new ServerTxNotSentError(e) : e;
     }
   }
-  if (!sig) throw new Error("sendAndConfirmServerTx: transaction was never broadcast");
+  if (!sig) throw new ServerTxNotSentError(new Error("sendAndConfirmServerTx: transaction was never broadcast"));
 
   return confirmServerSignature(connection, sig, { timeoutMs });
 }

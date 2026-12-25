@@ -52,7 +52,7 @@ export class SseParser {
 export class IndexerRelay {
   readonly marks = new Map<string, FeedMarkRow>();
   private readonly heardAt = new Map<string, number>();
-  private dex: string | null = null; private asked = false; private dexTimer: ReturnType<typeof setTimeout> | null = null;
+  private dex: string | null = null; private asked = false; private dexTimer: ReturnType<typeof setTimeout> | null = null; private dexWait = 0;
   beat: FeedBeat | null = null; private beatAt = 0;
   /** the last beat for a browser that comes now, as old as it is; null when the indexer has been silent for longer than a page would believe it */
   beatNow(): FeedBeat | null { const held = Date.now() - this.beatAt, b = this.beat; return !b || held > BEAT_HEARD_MS ? null : { ...b, passAgeMs: b.passAgeMs === null ? null : b.passAgeMs + Math.max(0, held) }; }
@@ -68,11 +68,12 @@ export class IndexerRelay {
   stop(): void { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; this.abort?.abort(); this.forget(); }
   /** the newest mark of a market with its age NOW: the age it came with plus the time it was held here */
   mark(market: string): FeedMarkRow | null { const r = this.marks.get(market); return r ? [r[0], r[1], r[2] === null ? null : r[2] + Math.max(0, Date.now() - (this.heardAt.get(market) ?? Date.now()))] : null; }
-  private forget(): void { this.connected = false; this.beat = null; this.marks.clear(); this.heardAt.clear(); this.dex = null; this.asked = false; if (this.dexTimer) clearTimeout(this.dexTimer); this.dexTimer = null; }
+  private forget(): void { this.connected = false; this.beat = null; this.marks.clear(); this.heardAt.clear(); this.dex = null; this.asked = false; this.dexWait = 0; if (this.dexTimer) clearTimeout(this.dexTimer); this.dexTimer = null; }
   private askDex(): void {
     if (this.asked || !this.o.identify) return; this.asked = true; const conn = this.abort;
-    const again = () => { if (this.abort === conn && this.connected) this.dexTimer = setTimeout(() => { this.asked = false; this.askDex(); }, 30_000); };
-    this.o.identify().then((d) => { if (this.abort !== conn || !this.connected) return; this.dex = d; if (d && this.beat) this.beat = { ...this.beat, dex: d }; if (d === null) { this.log("[relay] the indexer cannot say which deployment it serves (LIVE_INDEXER_DEX names it): pages do not count this feed as live"); again(); } }, (e) => { this.log(`[relay] which deployment? ${String((e as Error)?.message ?? e).slice(0, 120)}`); again(); });
+    // an indexer that has just come back may refuse the question for a moment, and no page counts the feed as live until it is answered: ask again soon, then less often
+    const again = () => { if (this.abort === conn && this.connected) { this.dexWait = Math.min(this.max, this.dexWait * 2 || this.min / 2); this.dexTimer = setTimeout(() => { this.asked = false; this.askDex(); }, this.dexWait); } };
+    this.o.identify().then((d) => { if (this.abort !== conn || !this.connected) return; this.dex = d; if (d && this.beat) { this.beat = { ...this.beat, dex: d }; const now = this.beatNow(); if (now) this.out.beat(now); } if (d === null) { this.log("[relay] the indexer cannot say which deployment it serves (LIVE_INDEXER_DEX names it): pages do not count this feed as live"); again(); } }, (e) => { this.log(`[relay] which deployment? ${String((e as Error)?.message ?? e).slice(0, 120)}`); again(); });
   }
 
   private async run(): Promise<void> {

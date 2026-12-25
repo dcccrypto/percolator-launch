@@ -155,6 +155,8 @@ const listed = (s: State): LogFeed[] =>
 export async function readFeedLog(conn: Conn, ids: Ids, maxAgeMs = LOG_TTL_MS, now = Date.now()): Promise<LogFeed[]> {
   const s = stateOf(ids);
   if (now - s.at >= maxAgeMs || !s.at) {
+    // 0 = as the chain is now: a read that was already on its way may have passed the newest feed before it existed
+    if (maxAgeMs === 0 && s.inflight) await s.inflight.catch(() => {});
     s.inflight ??= refresh(conn, ids, s, now).then(() => { s.at = now; }).finally(() => { s.inflight = undefined; });
     await s.inflight;
   }

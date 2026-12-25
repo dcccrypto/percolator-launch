@@ -1,7 +1,7 @@
 /** GET /api/lean/tokens?q=<text or mint> -> { results } : token search with "can it have a market, and why not". Read only, no wallet. Off like the feed list. */
 import { NextRequest, NextResponse } from "next/server";
 import { getServerConnection } from "@/lib/server-rpc";
-import { clusterAllowsFaucet, isDevnet } from "@/app/api/lean/faucet/core";
+import { clusterAllowsFaucet, clusterSeenOnce, NO_NETWORK } from "@/app/api/lean/faucet/core";
 import { NOT_HERE, readAdmin, readIds } from "@/lib/feeds/registrar";
 import { RULES } from "@/lib/feeds/rules";
 import { searchTokens } from "@/lib/feeds/tokens";
@@ -13,7 +13,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   if (!readIds() || !readAdmin() || !clusterAllowsFaucet()) return NextResponse.json({ error: NOT_HERE, off: true }, { status: 503 });
   const q = req.nextUrl.searchParams.get("q") ?? "";
   try {
-    if (!(await isDevnet(getServerConnection()))) return NextResponse.json({ error: NOT_HERE }, { status: 503 });
+    const seen = await clusterSeenOnce(getServerConnection()); // one question for everybody who types
+    if (seen !== "devnet") return NextResponse.json({ error: seen === "other" ? NOT_HERE : NO_NETWORK }, { status: 503 });
     const results = await searchTokens(q, RULES.devnet);
     return NextResponse.json({ results }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {

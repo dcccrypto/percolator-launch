@@ -140,8 +140,9 @@ export class Lane {
    * while it and the price in it are young and another server says nearly the same; fewer than two such words are no price.
    */
   pricesNow(pool: PublicKey): bigint[] {
-    const k = pool.toBase58(), t = this.now(), quiet = this.quiet();
-    const v = agreed(sorted(this.lines.flatMap((l) => { const s = l.up ? l.pools.get(k) : undefined; return s && s.price > 0n && t - s.at < quiet && s.old + (t - s.at) < Math.max(PRICE_OLD_MS, quiet) ? [s.price] : []; })));
+    // a seat's pool is asked for at every turn, however many pools are only shown: nothing is stretched for it. A price the server itself calls old never counts
+    const k = pool.toBase58(), t = this.now(), quiet = this.held(k) ? QUIET_MS : this.quiet();
+    const v = agreed(sorted(this.lines.flatMap((l) => { const s = l.up ? l.pools.get(k) : undefined; return s && s.price > 0n && s.old < PRICE_OLD_MS && t - s.at < quiet && s.old + (t - s.at) < Math.max(PRICE_OLD_MS, quiet) ? [s.price] : []; })));
     return v.length >= NEED ? v : [];
   }
   /** the price for the eye: the middle one of those. "stopped" as soon as there is none */

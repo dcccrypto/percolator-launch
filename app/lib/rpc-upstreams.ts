@@ -20,7 +20,8 @@
  *    one success resets it. When every upstream is cooling they are all tried anyway, soonest-ready first.
  *    A DEFINITE refusal (401/403/429, a quota code, a non-JSON 2xx) cools at once. An AMBIGUOUS one (timeout, network error, 408, 5xx)
  *    cools only on a second strike within {@link STRIKE_WINDOW_MS}, and never when the request was a heavy read (getProgramAccounts
- *    and friends): a client can make those slow on purpose, and must not be able to demote the primary for everyone that way.
+ *    and friends): a client can make those slow on purpose, and must not be able to demote the primary for everyone that way. One
+ *    that is down (no connection, 502, 503) is cooled by heavy reads too: no request does that.
  *    When every attempt was refused for RATE (429 / -32429 / -32005) the pool throws {@link UpstreamRateLimitedError}, so callers can
  *    answer HTTP 429 (web3.js's own back-off and `disableRetryOnRateLimit`, the app's "network busy" line) instead of a generic failure.
  *  - The method allowlist, batch limit and rate limit live in the route and apply before any upstream is chosen, so they are identical
@@ -197,13 +198,20 @@ class UpstreamFailure extends Error {
   readonly rateLimited: boolean;
   /** The upstream's own Retry-After (ms), when it sent one: the cooldown is at least this (capped). */
   readonly retryAfterMs: number;
-  constructor(ambiguous: boolean, rateLimited = false, retryAfterMs = 0) {
+  /** Nobody is serving there (the connection could not be made, or a gateway says so with 502 / 503): not the request's doing. */
+  readonly down: boolean;
+  constructor(ambiguous: boolean, rateLimited = false, retryAfterMs = 0, down = false) {
     super("upstream failure");
+    this.down = down;
     this.ambiguous = ambiguous;
     this.rateLimited = rateLimited;
     this.retryAfterMs = retryAfterMs;
   }
 }
+
+/** Network errors that mean the connection was never made. */
+const UNREACHABLE = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+const unreachable = (e: unknown): boolean => UNREACHABLE.has(String((e as { cause?: { code?: unknown } } | null)?.cause?.code));
 
 /** The request itself was refused (a 4xx that is not about us): not the upstream's fault, so no cooldown and no failover. */
 class RequestRefused extends Error {}
@@ -354,12 +362,13 @@ export class UpstreamPool {
 
   /**
    * Count a failure against `u`. A definite refusal cools at once. An ambiguous one is a first strike (no cooldown), and cools only if
-   * another ambiguous failure lands within STRIKE_WINDOW_MS; for a heavy read it is ignored entirely.
+   * another ambiguous failure lands within STRIKE_WINDOW_MS; for a heavy read it is ignored, unless the upstream is down (then the
+   * request is not the cause, and every heavy read would keep waiting on it first).
    */
-  private markFail(u: UpstreamSpec, how: { ambiguous: boolean; heavy?: boolean; retryAfterMs?: number } = { ambiguous: false }): void {
+  private markFail(u: UpstreamSpec, how: { ambiguous: boolean; heavy?: boolean; down?: boolean; retryAfterMs?: number } = { ambiguous: false }): void {
     const h = this.health.get(u.id) ?? { fails: 0, coolUntil: 0, strikeAt: 0 };
     if (how.ambiguous) {
-      if (how.heavy) return;
+      if (how.heavy && !how.down) return;
       const now = this.now();
       const gap = now - h.strikeAt;
       // #3895: a negative gap (clock stepped back) is not "within the window": it is a fresh first strike.
@@ -401,11 +410,11 @@ export class UpstreamPool {
         redirect: "error",
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
-    } catch {
-      throw new UpstreamFailure(true); // timeout, reset, DNS, redirect: the body may or may not have been processed
+    } catch (e) {
+      throw new UpstreamFailure(true, false, 0, unreachable(e)); // timeout, reset, DNS, redirect: the body may or may not have been processed
     }
     const status = typeof res.status === "number" ? res.status : 200;
-    if (COOLING_STATUS(status)) throw new UpstreamFailure(!DEFINITE_REJECT_STATUS(status), status === 429, status === 429 ? retryAfterMs(res, this.now()) : 0);
+    if (COOLING_STATUS(status)) throw new UpstreamFailure(!DEFINITE_REJECT_STATUS(status), status === 429, status === 429 ? retryAfterMs(res, this.now()) : 0, status === 502 || status === 503);
     let json: unknown;
     try {
       json = await res.json();
@@ -504,7 +513,7 @@ export class UpstreamPool {
       } catch (e) {
         if (e instanceof RequestRefused) break; // the request's own fault: no cooldown, no other upstream
         const ambiguous = e instanceof UpstreamFailure ? e.ambiguous : true;
-        this.markFail(u, { ambiguous, heavy, retryAfterMs: e instanceof UpstreamFailure ? e.retryAfterMs : 0 });
+        this.markFail(u, { ambiguous, heavy, down: e instanceof UpstreamFailure && e.down, retryAfterMs: e instanceof UpstreamFailure ? e.retryAfterMs : 0 });
         failures += 1;
         if (e instanceof UpstreamFailure && e.rateLimited) {
           rateLimited += 1;

@@ -12,7 +12,7 @@ import { BusyError, feedIsLive, feedProblem, readFeedAccount } from "@/lib/feeds
 import { EngineRefusal, lookTwice, readAgain, runPlan, type AddonFlowDeps } from "../context";
 import { canSignTogether, sendStep, signAndSendFirst, type OpenDeps, type SignedBatch } from "../launcher/open";
 import { mayStillLand } from "../launcher/flows";
-import { invalidateReads } from "../../poll";
+import { invalidateDeduped } from "../../poll";
 import { defaultDials, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
 import { BufferSpoilt, planFeedRent, planMarket, planPrice, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
 import type { Transaction } from "@solana/web3.js";
@@ -145,7 +145,7 @@ export async function waitForPrice(d: Pick<TokenLaunchDeps, "ctx" | "sleep" | "s
   const end = (d.now ?? Date.now)() + FIRST_PRICE_MS, sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   for (let last: string | null = null; ;) {
     try {
-      invalidateReads(); // the page shares equal reads for 2 s: this one is looked at more often
+      invalidateDeduped(); // the page shares equal reads for 2 s: this one is looked at more often. The page's long-kept scans stay
       const [info, slot] = await Promise.all([d.ctx.conn.getAccountInfo(feed, "confirmed"), d.ctx.conn.getSlot("confirmed")]);
       const r = info && info.owner.equals(program) ? readFeedAccount(info.data, BigInt(slot)) : null;
       d.onFeed?.(r);
