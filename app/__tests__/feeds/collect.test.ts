@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { activeBin, collectFacts, decodeMint, MAX_BYTES, poolDex, resetCollectCache, SLICE, UpstreamError } from "@/lib/feeds/collect";
+import { collectFacts, decodeMint, MAX_BYTES, poolDex, resetCollectCache, SLICE, UpstreamError } from "@/lib/feeds/collect";
 import { searchTokens } from "@/lib/feeds/tokens";
 import { judge, RULES } from "@/lib/feeds/rules";
 import { QUOTES, SOL_MINT, USDC_MINT } from "@/lib/feeds/user-policy";
@@ -33,18 +33,6 @@ describe("pool identity comes from the chain", () => {
   it.each(DEAD)("%s that a price server cannot read is no pool: %s", (dex, _what, spoil) => {
     const mint = key(), read = (data: Buffer) => poolDex({ owner: programOf(dex), data }, mint, SOL_MINT);
     expect(read(poolData(dex, mint, SOL_MINT))).toBe(dex); expect(read(spoil(poolData(dex, mint, SOL_MINT)))).toBeNull();
-  });
-  it("a DLMM pool with nothing in the bin of its price is no pool", async () => {
-    const t = w.add({ pools: [{ dex: "md", liq: 200_000, emptyBin: true }, { dex: "md", liq: 90_000 }, { liq: 80_000 }] }), of = async (ms: string[]) => (await collectFacts(ms, w.fetch))[0]!.pools.map((p) => p.pool);
-    expect((await of([t.mint])).sort()).toEqual(t.pools.slice(1).sort());
-    // a list of tokens only lists: the large accounts are read when one of them is asked for
-    expect((await of([t.mint, w.add().mint])).sort()).toEqual([...t.pools].sort());
-  });
-  it("finds the bin of a price, also left of zero", () => {
-    const pool = key(), at = (id: number) => { const d = Buffer.alloc(904); d.writeInt32LE(id, 76); return activeBin(pool, d); };
-    expect([0, 69, 70, -1, -70, -71].map((id) => at(id).at)).toEqual([0, 69, 0, 69, 0, 69].map((n) => 56 + n * 144));
-    expect(at(-1).address).toBe(at(-70).address); expect(at(0).address).toBe(at(69).address);
-    expect(new Set([at(-71), at(-70), at(0), at(70)].map((x) => x.address)).size).toBe(4);
   });
   it("drops a pool DexScreener names that the chain does not confirm", async () => {
     const t = w.add({ pools: [

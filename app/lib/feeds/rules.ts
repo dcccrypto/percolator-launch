@@ -65,12 +65,16 @@ const hours = (h: number): string => (h < 1 ? "less than an hour" : h < 2 ? "1 h
 export const counted = (p: Pick<PoolFact, "liquidityUsd" | "quoteSideUsd">): number => Math.max(0, Math.min(p.liquidityUsd, 2 * p.quoteSideUsd));
 const total = (pools: PoolFact[]): number => pools.reduce((s, p) => s + counted(p), 0);
 
+/** Meteora DLMM: the price is where one bin is, and with next to nothing in that bin anybody moves it for nothing. Whoever filled it can empty it later, and nothing that reads our prices looks into the bins */
+const UNREAD: DexCode = "md";
+
 export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
+  const pools = f.pools.filter((p) => p.dex !== UNREAD);
   const jup = f.jupPriceUsd, priced = jup !== null && jup > 0;
   const gap = (p: PoolFact) => Math.abs(p.priceUsd - jup!) / jup!;
   const close = (p: PoolFact) => !priced || gap(p) <= cfg.maxDisagreement + 1e-9;
   // pools with real money on the other side, deepest first; only those on the price count for the floor, the tier, the cap and the sources
-  const backed = f.pools.filter((p) => p.quoteSideUsd >= cfg.minQuoteSideUsd).sort((a, b) => counted(b) - counted(a));
+  const backed = pools.filter((p) => p.quoteSideUsd >= cfg.minQuoteSideUsd).sort((a, b) => counted(b) - counted(a));
   const usable = backed.filter(close);
   const liquidityUsd = total(usable);
   // up to 2 pools, deepest first, preferring a second one on another dex: one dex failing must not take both
@@ -81,7 +85,7 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   const second = others.find((p) => p.dex !== first!.dex) ?? others[0];
   const picked = first ? (second ? [first, second] : [first]) : [];
   // the age of the pools picked (of all of them when none can be, to say it too); Jupiter's first pool (which may be a launch curve) only when none of them is dated
-  const dated = (picked.length ? picked : f.pools).flatMap((p) => (p.createdAtMs ? [p.createdAtMs] : []));
+  const dated = (picked.length ? picked : pools).flatMap((p) => (p.createdAtMs ? [p.createdAtMs] : []));
   const born = dated.length ? Math.min(...dated) : f.firstPoolMs;
   const ageHours = born === null ? null : Math.max(0, (nowMs - born) / 3_600_000);
   const has: Record<Flag, boolean> = {
@@ -102,10 +106,11 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   if (f.spl.mintable && !f.verified) no("Its maker can still print more of this token and sell it into the price. Only verified tokens may keep that right.");
   if (f.spl.freezable && !f.verified) no("Its maker can freeze anybody's tokens, so holders may be unable to sell. Only verified tokens may keep that right.");
   if (!f.pools.length) { no("This token has no pool against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora, so there is no price to read."); return out; }
-  const raw = f.pools.reduce((s, p) => s + p.liquidityUsd, 0), deepest = backed[0];
-  const thin = (n: number) => no(`This token's pools hold ${usd(n)}${n < raw ? " that counts (at most twice their SOL, USDC or USDT side)" : ""}. A market needs at least ${usd(cfg.minLiquidityUsd)}, because a thin pool lets one person move the price.`);
+  if (!pools.length) { no("This token's only pools are Meteora DLMM pools. Their price can be moved for almost nothing, so a market cannot start from them yet."); return out; }
+  const raw = pools.reduce((s, p) => s + p.liquidityUsd, 0), deepest = backed[0];
+  const thin = (n: number) => no(`This token's pools hold ${usd(n)}${n < raw ? " that counts (at most twice their SOL, USDC or USDT side)" : ""}. A market needs at least ${usd(cfg.minLiquidityUsd)}, because a thin pool lets one person move the price.${pools.length < f.pools.length ? " Meteora DLMM pools do not count yet." : ""}`);
   if (!deepest) {
-    if (raw < cfg.minLiquidityUsd) thin(total(f.pools));
+    if (raw < cfg.minLiquidityUsd) thin(total(pools));
     else no(`No pool holds at least ${usd(cfg.minQuoteSideUsd)} of SOL or USDC on its other side, so one person could set the price.`);
   } else if (!close(deepest)) no(`The deepest pool and Jupiter disagree on the price by ${(gap(deepest) * 100).toFixed(1)}%. A market needs them within ${cfg.maxDisagreement * 100}%.`);
   else if (liquidityUsd < cfg.minLiquidityUsd) thin(liquidityUsd);

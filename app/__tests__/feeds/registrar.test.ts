@@ -24,7 +24,7 @@ describe("creating a feed", () => {
     expect(r).toMatchObject({ status: "created", feed, mint, symbol: "Bonk", displaySymbol: "1MBonk", unitExp: -12, tier: "standard", flags: [], oiCapUsd: 20_000, spreadBps: 200, priceUsd: 2e-6, signature: "sig0" });
     expect(c.sent[0]!.signers.map((s) => s.publicKey.toBase58())).toEqual([c.admin.publicKey.toBase58(), feed]);
     const [event] = feedEventsInMemo(c.sigs[0]!.memo) as FeedEvent[];
-    expect(event!.p).toEqual([["wp", pools[0], "SOL"], ["md", pools[1], "USDC"]]);
+    expect(event!.p).toEqual([["wp", pools[0], "SOL"], ["m2", pools[1], "USDC"]]);
     expect(c.accounts.get(feed)!.data.subarray(72, 104)).toEqual(policyHash(event!));
     resetFeedLog(); // another instance reads it from chain
     expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event.f)).toEqual([feed]);
