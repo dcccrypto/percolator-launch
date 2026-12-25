@@ -1,21 +1,18 @@
 "use client";
 
 /**
- * One line, shown only when the page cannot vouch for its numbers: the push feed is not live AND the last chain read of the lists is older than its limit
- * (reads failing, a throttled RPC, a sleeping laptop). It says how old the numbers are instead of letting them look current. Nothing is shown in the normal case.
+ * One line, shown only when a number on the page is older than its limit (reads failing, a throttled RPC, a sleeping laptop): it says how old, instead of letting the number look current.
+ * The oldest of the market list, the account and the balance decides. A live push feed does not hide it: the feed says that something changed, it does not make an old number new.
  */
 import { useEffect, useState } from "react";
-import { useFeedLive } from "@/hooks/lean/useFeed";
 import { CHAIN_READ_LIMIT_MS, ageOf, isCurrent } from "@/lib/feed/limits";
 
-/** `readAt`: when the page's lists were last read from the chain (ms since epoch), null = not yet */
-export function DataAgeStrip({ readAt }: { readAt: number | null }) {
-  const live = useFeedLive();
+/** `overdue`: the age of the oldest number that is over its own limit, or null. Or `readAt`: one read time (ms since epoch), held against CHAIN_READ_LIMIT_MS; null = not read yet */
+export function DataAgeStrip({ overdue, readAt = null }: { overdue?: (now: number) => number | null; readAt?: number | null }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 5_000); return () => clearInterval(t); }, []);
-  if (live || readAt === null) return null;
-  const age = ageOf(readAt, now);
-  if (isCurrent(age, CHAIN_READ_LIMIT_MS)) return null;
+  const age = overdue ? overdue(now) : readAt !== null && !isCurrent(ageOf(readAt, now), CHAIN_READ_LIMIT_MS) ? ageOf(readAt, now) : null;
+  if (age === null) return null;
   const mins = Math.max(1, Math.round(age / 60_000));
-  return <div role="status" data-testid="data-age-strip" className="mb-2 rounded-sm border border-[var(--border)] px-3 py-1.5 text-xs opacity-80">Prices and limits shown were last read {mins} min ago. Trading reads them again before it sends.</div>;
+  return <div role="status" data-testid="data-age-strip" className="mb-2 rounded-sm border border-[var(--border)] px-3 py-1.5 text-xs opacity-80">Some prices or balances on this page were last read {mins} min ago. They may have changed.</div>;
 }

@@ -55,13 +55,15 @@ describe("useIndexerTrades with the feed", () => {
     fetches = []; live(true);
     const b = renderHook(() => useIndexerTrades({ limit: 10 }, 15_000), { wrapper: wrap });
     await vi.waitFor(() => expect(b.result.current.rows).toBeDefined());
+    // the first read began before this stream was open: it is made once more, and only from then on is "nothing changed" known
+    for (let t = 0; t < 20_000; t += 5_000) await act(async () => { applyFeedEvent({ kind: "beat", asOf: Date.now(), slot: 1, passAgeMs: 1, ws: "up" }); await vi.advanceTimersByTimeAsync(5_000); });
     const n1 = fetches.length;
     // the indexer's beat arrives every 5 s: the feed stays live for almost two minutes
-    for (let t = 0; t < LIST_SAFETY_MS - 10_000; t += 5_000) await act(async () => { applyFeedEvent({ kind: "beat", asOf: Date.now(), slot: 1, passAgeMs: 1, ws: "up" }); await vi.advanceTimersByTimeAsync(5_000); });
+    for (let t = 0; t < LIST_SAFETY_MS - 20_000; t += 5_000) await act(async () => { applyFeedEvent({ kind: "beat", asOf: Date.now(), slot: 1, passAgeMs: 1, ws: "up" }); await vi.advanceTimersByTimeAsync(5_000); });
     expect(fetches.length).toBe(n1); // nothing for almost two minutes while the feed is live
     for (let t = 0; t < 20_000; t += 5_000) await act(async () => { applyFeedEvent({ kind: "beat", asOf: Date.now(), slot: 1, passAgeMs: 1, ws: "up" }); await vi.advanceTimersByTimeAsync(5_000); });
     expect(fetches.length).toBeGreaterThan(n1); // then the safety read
-  }, 20_000);
+  }, 40_000);
   it("when the feed dies the old interval is back", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     live(true);

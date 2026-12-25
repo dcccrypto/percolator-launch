@@ -2,10 +2,10 @@
 
 /** Market limits (funding + leverage): reads for every market that has a relay or a risk cfg, plus the permissionless keeper-style actions. */
 import { LEAN_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
-import { useGatedMs } from "@/hooks/lean/useFeed";
+import { useFeedOwnKick } from "@/hooks/lean/useFeed";
+import { usePolled } from "@/hooks/lean/usePolled";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback, useEffect, useRef, useState } from "react";
-import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -43,6 +43,10 @@ export interface MarketLimitsData {
   dismissLpResult: (id: number) => void;
   /** counts finished presses: a panel that reads its own balances adds it to its read key */
   pressCount: number;
+  /** the age of the list when it is over its limit, else null */
+  overdue?: (now: number) => number | null;
+  /** when the chain read behind `items` ended */
+  readAt?: () => number | null;
 }
 
 /**
@@ -68,10 +72,11 @@ const readAll = async (ctx: AddonsContext, owner: PublicKey | null): Promise<Mar
   return { items, incomplete: listIncomplete(items), unchecked: !!owner && feedUnchecked(items, owner.toBase58()), uncheckedKey: uncheckedKey(items), closedKey: closedMarketsOf(items).map((c) => `${c.market.toBase58()}:${c.holds ? 1 : 0}`).join(",") };
 };
 
-export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS): MarketLimitsData {
+export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS, poll: { ticket: boolean; maySlow: boolean } = { ticket: true, maySlow: false }): MarketLimitsData {
   const wallet = useWalletCompat();
-  const pollMs = useGatedMs(refreshMs); // the push feed is live: a slow safety read; not live: the old interval
-  const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readAll(ctx!, owner), { ...LEAN_POLL_OPTS, refreshInterval: pollMs });
+  const me = owner?.toBase58() ?? null;
+  // an order is sized and its limit is priced from this list: it keeps `refreshMs` unless the caller says that no order can be placed on this page and the wallet holds nothing (LeanAppProvider)
+  const swr = usePolled<MarketRead>(["market-limits", me], ctx ? `market-limits:${me}` : null, () => readAll(ctx!, owner), LEAN_POLL_OPTS, { oldMs: refreshMs, ticket: poll.ticket, maySlow: poll.maySlow });
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -84,6 +89,8 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   const [pressCount, setPressCount] = useState(0);
   const seq = useRef(0);
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
+  // the wallet's own fill, close or liquidation: the position and the Close button on the list are read from the chain again
+  useFeedOwnKick(me, () => { void refresh().catch(() => {}); });
   const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>): Promise<boolean> => {
     if (inflight.current) return false;
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); return false; }
@@ -99,7 +106,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     } finally { inflight.current = false; setBusy(null); await swr.mutate().catch(() => {}); }
   }, [ctx, wallet, swr]);
   return {
-    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError,
+    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError, overdue: swr.overdue, readAt: swr.readAt,
     updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
     // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
     trade: (cfgAddress, buys, qty, limitPx) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) })),

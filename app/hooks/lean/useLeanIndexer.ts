@@ -4,12 +4,12 @@
  * Read-only views over the public Lean indexer (NEXT_PUBLIC_LEAN_INDEXER_URL): trades (fills, liquidations, wind-down closes) and events.
  * Shared SWR keys, so the trade page, the portfolio and the leaderboard reuse one request. Rows are shape-checked (cleanRows); a bad row is dropped, never rendered.
  */
-import useSWR from "swr";
-import { useRef } from "react";
+import { useSWRConfig } from "swr";
+import { useEffect, useRef } from "react";
 import { cleanRows, indexerUrl, type HistoryTrade } from "@/components/lean/HistoryPanel";
-import { useFeedCovers, useFeedRows, useFeedWants } from "@/hooks/lean/useFeed";
-import { gatedMs } from "@/lib/feed/limits";
-import type { TradeRow } from "@/lib/feed/store";
+import { throttled, useFeedRows, useFeedWants } from "@/hooks/lean/useFeed";
+import { usePolled } from "@/hooks/lean/usePolled";
+import { rowsQuietSince, type TradeRow } from "@/lib/feed/store";
 
 /** while the push feed is live a list is read again this often, only as a safety net: new rows arrive by push (history) or by a debounced read (events) */
 export const LIST_SAFETY_MS = 120_000;
@@ -57,18 +57,30 @@ export function useIndexerTrades(f: { trader?: string | null; market?: string | 
   const limit = f.limit ?? 50;
   q.set("limit", String(limit));
   const skip = !base || f.trader === null || f.market === null;
-  const live = useFeedCovers({ trader: f.trader, market: f.market });
   useFeedWants({ trader: f.trader, market: f.market });
-  const swr = useSWR(skip ? null : `${base}/lean/trades?${q}`, async (u: string) => tradeRowsOf((await fetchJson(u)) as { trades?: unknown }),
-    { refreshInterval: gatedMs(refreshMs, live, LIST_SAFETY_MS), revalidateOnFocus: true, dedupingInterval: 5_000, keepPreviousData: true, shouldRetryOnError: true, errorRetryInterval: 10_000 });
-  const { mutate } = swr;
+  const url = skip ? null : `${base}/lean/trades?${q}`;
+  const swr = usePolled<IndexerTrade[]>(url, url, async () => tradeRowsOf((await fetchJson(url!)) as { trades?: unknown }),
+    { revalidateOnFocus: true, dedupingInterval: 5_000, keepPreviousData: true, shouldRetryOnError: true, errorRetryInterval: 10_000 },
+    { oldMs: refreshMs, slowMs: LIST_SAFETY_MS, maySlow: true, ticket: false, quietSince: () => rowsQuietSince({ trader: f.trader, market: f.market }) });
+  const { mutate, settled, reread } = swr, { cache } = useSWRConfig();
+  const pushed = useRef<{ url: string | null; rows: IndexerTrade[] }>({ url: null, rows: [] });
   useFeedRows((row: TradeRow, kind) => {
     if (skip || kind !== "trade") return;
     if (f.trader && row.trader !== f.trader) return;
     if (f.market && row.slab_address !== f.market) return;
     const [r] = tradeRowsOf({ trades: [row] });
-    if (r) void mutate((cur) => withPushedRow(cur, r, limit), { revalidate: false });
-  });
+    if (!r || !url) return;
+    if (pushed.current.url !== url) pushed.current = { url, rows: [] };
+    const box = pushed.current; box.rows.push(r);
+    if (box.rows.length > 1) return; // the rows before it are already waiting for the same read
+    // written once no read is in flight (SWR throws a read away when the list is written meanwhile); a list that has no data yet is read again instead
+    settled(() => {
+      const rows = box.rows.splice(0);
+      if (pushed.current !== box) return;
+      if (cache.get(url)?.data === undefined) return reread();
+      void mutate((cur) => rows.reduce<IndexerTrade[] | undefined>((l, x) => withPushedRow(l, x, limit), cur), { revalidate: false });
+    });
+  }, reread);
   return { rows: swr.data, error: swr.error && String(swr.error) !== "Error: hidden" ? "Trade history is not reachable right now. It refreshes on its own." : null, enabled: !!base };
 }
 
@@ -82,20 +94,21 @@ export function useIndexerEvents(f: { actor?: string | null; market?: string | n
   if (f.kind) q.set("kind", f.kind);
   q.set("limit", String(f.limit ?? 100));
   const skip = !base || f.actor === null || f.market === null;
-  const live = useFeedCovers({ trader: f.actor, market: f.market });
   useFeedWants({ trader: f.actor, market: f.market });
-  const swr = useSWR(skip ? null : `${base}/lean/events?${q}`, async (u: string) => {
-    const j = (await fetchJson(u)) as { events?: unknown };
+  const url = skip ? null : `${base}/lean/events?${q}`;
+  const swr = usePolled<IndexerEvent[]>(url, url, async () => {
+    const j = (await fetchJson(url!)) as { events?: unknown };
     return (Array.isArray(j.events) ? j.events : []).filter((e): e is IndexerEvent => !!e && typeof (e as IndexerEvent).signature === "string" && typeof (e as IndexerEvent).kind === "string");
-  }, { refreshInterval: gatedMs(refreshMs, live, LIST_SAFETY_MS), dedupingInterval: 5_000, keepPreviousData: true });
-  // events are not in the stream; a pushed trade row of this list's market (or actor) is the sign that the list changed: read it again, at most once per EVENTS_KICK_MS
-  const { mutate } = swr; const last = useRef(0);
+  }, { dedupingInterval: 5_000, keepPreviousData: true }, { oldMs: refreshMs, slowMs: LIST_SAFETY_MS, maySlow: true, ticket: false, quietSince: () => rowsQuietSince({ trader: f.actor, market: f.market }) });
+  // events are not in the stream; a pushed trade row of this list's market (or actor) is the sign that the list changed: read it again, at most once per EVENTS_KICK_MS (the last row of a burst always gets its read)
+  const { reread } = swr, again = useRef(reread); again.current = reread;
+  const kick = useRef<ReturnType<typeof throttled> | null>(null);
+  useEffect(() => { const k = throttled(EVENTS_KICK_MS, () => again.current()); kick.current = k; return () => { k.stop(); kick.current = null; }; }, []);
   useFeedRows((row: TradeRow, kind) => {
     if (skip || kind !== "trade") return;
     if (f.market && row.slab_address !== f.market) return;
     if (f.actor && row.trader !== f.actor) return;
-    const t = Date.now(); if (t - last.current < EVENTS_KICK_MS) return; last.current = t;
-    void mutate();
-  });
+    kick.current?.go();
+  }, reread);
   return { rows: swr.data, error: swr.error && String(swr.error) !== "Error: hidden" ? "Activity is not reachable right now." : null, enabled: !!base };
 }

@@ -11,6 +11,7 @@ import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer
 import { useLeanApp } from "../LeanAppProvider";
 import { HistoryTable, LiquidationsTable, StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useMarketNames, useOrderedMarkets } from "../shared";
 import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, mono, price, qty, shortKey, tdCls, thCls, usd } from "../ui";
+import { MarkPx } from "../displayMarks";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 
 const DAY = 24 * 3600 * 1000;
@@ -57,7 +58,7 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
     <>
       <Panel testid="lean-analytics-stats" title="Market" right={<StatusBadge it={it} />}>
         <StatGrid cols={4}>
-          <Stat label="Mark" testid="lean-analytics-mark" value={price(it.markPrice)} />
+          <Stat label="Mark" testid="lean-analytics-mark" value={<MarkPx it={it} />} />
           <Stat label="Funding 8h" testid="lean-analytics-funding" value={fundingText(it)} hint="Positive: longs pay shorts" />
           <Stat label="Open interest long" testid="lean-analytics-oi-long" value={li ? `${qty(li.oiLong, 3)} (${oiNote(li.oiLong)})` : "–"} />
           <Stat label="Open interest short" testid="lean-analytics-oi-short" value={li ? `${qty(li.oiShort, 3)} (${oiNote(li.oiShort)})` : "–"} />
@@ -137,7 +138,7 @@ function Overview() {
                     return (
                       <tr key={a} data-testid="lean-analytics-row" data-market={a} className="border-t border-[var(--border)]">
                         <td className={tdCls}><Link className="hover:text-[var(--accent)]" href={`/analytics/${a}`}>{m.nameOf(it)}</Link><MarketNotes it={it} /></td>
-                        <td className={`${tdCls} text-right`} style={mono}>{price(it.markPrice)}</td>
+                        <td className={`${tdCls} text-right`} style={mono}><MarkPx it={it} /></td>
                         <td className={`${tdCls} text-right`} style={mono}>{(() => { const o = openInterestNotional(it); return o === null ? "–" : usd(o, 0); })()}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{!t.rows ? "–" : money(s?.vol ?? 0)}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{!t.rows ? "–" : s?.n ?? 0}</td>

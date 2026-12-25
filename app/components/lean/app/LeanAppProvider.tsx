@@ -5,7 +5,8 @@
  * them across client navigation, plus one shared account and one shared markets instance (useLeanAccount / useLeanMarkets) so the action guards
  * span every panel.
  */
-import { createContext, useContext, useMemo, useSyncExternalStore, type FC, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FC, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useLeanAdapter, useLeanData, useLeanActions, type LeanData, type LeanActions } from "@/hooks/lean/useLeanEngine";
@@ -20,9 +21,10 @@ import { invalidateReads } from "@/lib/engine/poll";
 import { justLaunched, missingLaunched, onLaunched } from "@/lib/engine/addons/launcher/just-launched";
 import { closedMarketsOf, sameRead, type MarketItem } from "@/lib/engine/addons/views/read";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
-import { useFeed } from "@/hooks/lean/useFeed";
-import { isLive } from "@/lib/feed/store";
-import { overlayMarks } from "@/lib/feed/overlay";
+import { oldest } from "@/lib/feed/limits";
+import { setPageDex } from "@/lib/feed/store";
+import { surfaceOf } from "@/lib/feed/surfaces";
+import { ListReadAt } from "./displayMarks";
 import { DataAgeStrip } from "./DataAgeStrip";
 
 export interface LeanApp {
@@ -64,25 +66,29 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const wallet = w.publicKey ?? null;
   // set while rendering, so it holds before any read of this render starts: with a wallet every read is live, and nothing a visitor's file gave is kept
   if (typeof window !== "undefined" && setVisitorReads(!wallet)) invalidateReads();
-  const data = useLeanData(adapter, connection, wallet);
+  // which numbers an amount on this page depends on (lib/feed/surfaces.ts): those keep their own read interval whatever the push feed says
+  const surface = surfaceOf(usePathname());
+  const data = useLeanData(adapter, connection, wallet, undefined, surface);
   const actions = useLeanActions(adapter, connection, data.refresh, data.seedAccount);
   const account: LeanAccount = { ...data, actions, wallet, quoteDecimals: info?.quoteDecimals ?? 6 };
-  const m = useMarketLimits(addons.ctx, wallet);
+  const m = useMarketLimits(addons.ctx, wallet, undefined, { ticket: surface.list, maySlow: !!data.idle });
   const mine = useSyncExternalStore(onLaunched, justLaunched, () => NONE);
   const items = useMemo(() => {
     const read = withStaleMarkets(m.items);
     const add = read ? missingLaunched(read, mine, wallet, closedMarketsOf(read).map((c) => c.market)) : [];
     return read && add.length ? sameRead(read, [...add, ...read]) : read;
   }, [m.items, mine, wallet]);
-  // what is DISPLAYED takes the pushed mark while the feed is live (lib/feed/overlay.ts); the list the send paths read from (`m` inside useMarketLimits) is the chain's own
-  const feed = useFeed(), live = isLive(feed);
-  const readAt = useMemo(() => Date.now(), [m.items]);
-  const shown = useMemo(() => (items ? (overlayMarks(items, feed.marks, readAt, live) as MarketItem[]) : items), [items, feed.marks, readAt, live]);
-  const markets: LeanMarkets = { ...m, items: shown, loaded: addons.loaded, addonsError: addons.error };
+  // `items` is the chain's list and nothing else: orders are sized and priced from it. A pushed mark is only ever drawn as text (displayMarks.tsx), which needs to know how old the list is
+  const markets: LeanMarkets = { ...m, items, loaded: addons.loaded, addonsError: addons.error };
+  const dex = info?.dex?.toBase58() ?? null;
+  useEffect(() => setPageDex(dex), [dex]);
+  const reads = useRef({ data, m }); reads.current = { data, m };
+  const [listReadAt] = useState(() => () => reads.current.m.readAt?.() ?? null);
+  const [overdue] = useState(() => (t: number) => oldest(reads.current.data.overdue?.(t), reads.current.m.overdue?.(t)));
   return (
     <Ctx.Provider value={value}>
       <AccountCtx.Provider value={account}>
-        <MarketsCtx.Provider value={markets}><DataAgeStrip readAt={items ? readAt : null} />{children}</MarketsCtx.Provider>
+        <MarketsCtx.Provider value={markets}><ListReadAt.Provider value={listReadAt}><DataAgeStrip overdue={overdue} />{children}</ListReadAt.Provider></MarketsCtx.Provider>
       </AccountCtx.Provider>
     </Ctx.Provider>
   );

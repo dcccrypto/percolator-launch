@@ -11,10 +11,11 @@ import { formatMarkPrice } from "@/lib/format";
 import { markUsd } from "@/hooks/lean/useIndexStats";
 import { formatLive, useLiveMark } from "@/hooks/useLiveMark";
 import { price } from "../ui";
+import { useDisplayMark } from "../displayMarks";
 
 /** the headline price of the trade bar: live while live, the chain's mark in grey when the stream is paused, the chain's mark as before when there is no stream */
 export const LiveMarkText: FC<{ it: MarketItem }> = memo(function LiveMarkText({ it }) {
-  const m = useLiveMark(it, markUsd(it));
+  const m = useLiveMark(it, markUsd({ markPrice: useDisplayMark(it) }));
   const text = m.status === "live" ? formatLive(m.shown) : formatMarkPrice(m.chain);
   return (
     <span data-testid="lean-mark" data-live={m.status} title={m.status === "live" ? "Live price from the exchange. Positions are valued at the mark (see Mark)" : m.status === "stale" ? "The live price is paused; this is the mark: what positions are valued at" : "Mark price: what positions are valued at"}
@@ -28,7 +29,7 @@ export const LiveMarkText: FC<{ it: MarketItem }> = memo(function LiveMarkText({
 
 /** "live 104.2, trades at 103.9" when the two differ by more than a few basis points; "live paused 4s, trades at ..." when the stream stops. Null when there is no stream. */
 export const LiveNote: FC<{ it: MarketItem }> = memo(function LiveNote({ it }) {
-  const m = useLiveMark(it, markUsd(it));
+  const m = useLiveMark(it, markUsd({ markPrice: useDisplayMark(it) }));
   if (m.status === "off") return null;
   return (
     <span data-testid="lean-live-note" data-differs={m.differs || m.status === "stale" ? "1" : "0"} className={`inline-block min-w-[36ch] ${m.status === "stale" || m.differs ? "text-[var(--warn,var(--text))]" : "text-[var(--text-dim)]"}`}>
@@ -39,6 +40,6 @@ export const LiveNote: FC<{ it: MarketItem }> = memo(function LiveNote({ it }) {
 
 /** a price in a list row or the market picker: live for the majors (a few shared keys), the chain's mark for the rest and with no stream */
 export const LivePx: FC<{ it: MarketItem; dp?: number; active?: boolean }> = memo(function LivePx({ it, dp = 2, active = true }) {
-  const m = useLiveMark(it, markUsd(it), { tokens: false, active });
-  return <span data-live={m.status} className={m.status === "stale" ? "text-[var(--text-dim)]" : undefined}>{m.status === "live" ? formatLive(m.shown) : price(it.markPrice, dp)}</span>;
+  const mark = useDisplayMark(it), m = useLiveMark(it, markUsd({ markPrice: mark }), { tokens: false, active });
+  return <span data-live={m.status} className={m.status === "stale" ? "text-[var(--text-dim)]" : undefined}>{m.status === "live" ? formatLive(m.shown) : price(mark, dp)}</span>;
 });

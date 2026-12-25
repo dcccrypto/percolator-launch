@@ -13,14 +13,16 @@ import { rcTradeFlow, __clearCfgShapesForTest } from "@/lib/engine/addons/views/
 import type { AddonFlowDeps, AddonsContext } from "@/lib/engine/addons/context";
 import { rcCfgBytes, portfolioBytes, marketBytes } from "../engine/addons/rc-bytes";
 import { _resetStore, applyFeedEvent, isLive, setConnected } from "@/lib/feed/store";
+import { surfaceOf } from "@/lib/feed/surfaces";
 
 const ROOT = join(__dirname, "..", "..");
 const walk = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? (f === "node_modules" || f === ".next" ? [] : walk(p)) : /\.(ts|tsx)$/.test(f) ? [p] : []; });
-const FEED = /from\s+["'](@\/lib\/feed(?:\/[^"']*)?|@\/hooks\/lean\/useFeed|(?:\.{1,2}\/)+lib\/feed(?:\/[^"']*)?|\.\/useFeed|\.\.\/useFeed)["']/;
-/** the whole list of places that may use the feed: the polling hooks (interval and kick only), the display provider, the strip */
+const FEED = /["'`](?:[^"'`\n]*\/)?(?:lib\/feed(?:\/[^"'`\n]*)?|feed\/(?:store|overlay|connection|limits|wants|reads|surfaces)|useFeed|usePolled|displayMarks)(?:\.tsx?)?["'`]/;
+/** the whole list of places that may use the feed: the polling hooks (interval and kick only), the provider (surface, strip), and the leaves that draw a price as text */
 const ALLOWED = new Set([
-  "hooks/lean/useFeed.ts", "hooks/lean/useLeanEngine.ts", "hooks/lean/useLeanIndexer.ts", "hooks/lean/addons/useMarketLimits.ts",
-  "components/lean/app/LeanAppProvider.tsx", "components/lean/app/DataAgeStrip.tsx",
+  "hooks/lean/useFeed.ts", "hooks/lean/usePolled.ts", "hooks/lean/useLeanEngine.ts", "hooks/lean/useLeanIndexer.ts", "hooks/lean/addons/useMarketLimits.ts",
+  "components/lean/app/LeanAppProvider.tsx", "components/lean/app/DataAgeStrip.tsx", "components/lean/app/displayMarks.tsx",
+  "components/lean/app/trade/LiveMark.tsx", "components/lean/app/pages/LeanAnalytics.tsx",
 ]);
 
 describe("the feed is not an input to anything signed", () => {
@@ -34,13 +36,23 @@ describe("the feed is not an input to anything signed", () => {
     expect(money.length).toBeGreaterThan(40);
     expect(money.filter((f) => FEED.test(readFileSync(join(ROOT, f), "utf8")))).toEqual([]);
   });
-  it("the polling hooks use the feed for intervals and kicks only, never its marks or rows as data of their own", () => {
-    for (const f of ["hooks/lean/useLeanEngine.ts", "hooks/lean/addons/useMarketLimits.ts"]) {
+  it("a pushed mark is read in one place, as text: no hook, provider or page can reach the marks", () => {
+    for (const f of files.filter((x) => !x.startsWith("lib/feed/") && !["hooks/lean/useFeed.ts", "components/lean/app/displayMarks.tsx"].includes(x) && FEED.test(readFileSync(join(ROOT, x), "utf8")))) {
       const src = readFileSync(join(ROOT, f), "utf8");
-      expect(src).not.toMatch(/useFeed\(|useFeedRows|\.marks\b|overlayMarks|getFeed/);
+      expect(`${f}: ${/overlayMarks|getFeed|\.marks\b/.exec(src)?.[0] ?? "ok"}`).toBe(`${f}: ok`);
     }
-    // the display overlay lives in the provider only
-    expect(readFileSync(join(ROOT, "components/lean/app/LeanAppProvider.tsx"), "utf8")).toContain("overlayMarks");
+    // of the leaf file, only the components that draw text are used elsewhere
+    const users = files.filter((f) => /useDisplayMark|MarkPx/.test(readFileSync(join(ROOT, f), "utf8")));
+    expect(users.sort()).toEqual(["components/lean/app/displayMarks.tsx", "components/lean/app/pages/LeanAnalytics.tsx", "components/lean/app/trade/LiveMark.tsx"]);
+  });
+  it("the pattern sees every way to import it, and nothing else", () => {
+    for (const w of ['from "@/lib/feed/store"', 'import("@/lib/feed/store")', 'require("../../lib/feed")', "from '../feed/overlay'", 'from "./lean/useFeed"', 'from "./usePolled"', 'from "../displayMarks"', "import(`@/lib/feed/wants`)", 'from "./store"']) expect([w, FEED.test(w)]).toEqual([w, w !== 'from "./store"']);
+    for (const w of ['"@/lib/feeds/client"', '"@/lib/engine/indexer-feed"', '"./feedback"']) expect([w, FEED.test(w)]).toEqual([w, false]);
+  });
+  it("every page where an amount is typed or an order is placed keeps its own read intervals; an unknown page does too", () => {
+    for (const p of ["/trade", "/trade/abc", "/lean", "/earn", "/earn/abc", "/stake", "/create", "/my-markets", "/some-new-page", "/markets/x", "", null, undefined]) expect([p, surfaceOf(p)]).toEqual([p, { list: true, account: true }]);
+    for (const p of ["/portfolio", "/wallet", "/faucet"]) expect([p, surfaceOf(p)]).toEqual([p, { list: false, account: true }]);
+    for (const p of ["/", "/markets", "/markets/", "/dashboard", "/leaderboard", "/developers", "/analytics", "/analytics/abc", "/trader/abc"]) expect([p, surfaceOf(p)]).toEqual([p, { list: false, account: false }]);
   });
 });
 
