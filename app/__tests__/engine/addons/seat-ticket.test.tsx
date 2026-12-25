@@ -21,7 +21,7 @@ const item = (o: object = {}) => ({ address: at, label: "NEET", asset: "NEET", m
   funding: { kind: "none" }, trading: { stage: "ready" }, ...o }) as unknown as MarketItem;
 type Sent = { w: Parameters<SeatDesk["trade"]>[0]; first?: Parameters<SeatDesk["trade"]>[1]; done?: Settle };
 let sent: Sent[], money: { what: string; amount?: bigint; done?: Settle }[], closed: unknown[][];
-const seat = (o: { side?: "long" | "short"; size?: bigint; asked?: boolean } = {}) => ({ address: at, seat: { asked: !!o.asked, askTime: BigInt(Math.floor(Date.now() / 1000)), askSlot: 990n, keys: [], portfolio: at }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: o.size ? [{ side: o.side ?? "long", size: o.size, notional: (o.size * P) / U, pnl: 0n }] : [] } });
+const seat = (o: { side?: "long" | "short"; size?: bigint; asked?: boolean } = {}) => ({ address: at, seat: { asked: !!o.asked, askTime: BigInt(Math.floor(Date.now() / 1000)), askSlot: 990n, ownSlot: 990n, askQty: 1n << 63n, keys: [], portfolio: at }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: o.size ? [{ side: o.side ?? "long", size: o.size, notional: (o.size * P) / U, pnl: 0n }] : [] } });
 const desk = (o: object = {}) => ({ view: seat(), readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null,
   trade: async (w: Sent["w"], first: Sent["first"], done: Settle) => { sent.push({ w, first, done }); return true; }, enter: async (amount: bigint, _: boolean, done: Settle) => { money.push({ what: "in", amount, done }); return true; }, leave: async (amount: bigint | undefined, done: Settle) => { money.push({ what: "out", amount, done }); return true; },
   close: async (...a: unknown[]) => { closed.push(a); return true; }, askClose: async () => { closed.push(["ask"]); return true; }, removeKey: async () => true, settleClose: async () => true, dropClose: async () => true, clear: async () => { closed.push(["clear"]); return true; }, ...o }) as unknown as SeatDesk;
@@ -62,7 +62,9 @@ describe("the size box keeps what was typed", () => {
   });
   it("while a close is open nothing is paid out, and the page says so", () => {
     render(<SeatMoney it={item()} d={desk({ view: seat({ side: "long", size: U, asked: true }) })} />); expect(btn("seat-withdraw").disabled).toBe(true); expect(screen.getByTestId("seat-money-closing")).toBeTruthy(); cleanup();
-    render(<SeatMoney it={item()} d={desk({ view: seat({ side: "long", size: U }) })} />); expect(btn("seat-withdraw").disabled).toBe(false); expect(screen.queryByTestId("seat-money-closing")).toBeNull();
+    render(<SeatMoney it={item()} d={desk({ view: seat({ side: "long", size: U }) })} />); expect(btn("seat-withdraw").disabled).toBe(false); expect(screen.queryByTestId("seat-money-closing")).toBeNull(); cleanup();
+    // while the pool closes the seat it does pay, with the owner's own wish beside that too
+    for (const askQty of [0n, 1n << 63n]) { const v = seat({ side: "long", size: U, asked: true }); render(<SeatMoney it={item()} d={desk({ view: { ...v, seat: { ...v.seat, forced: true, askQty } } })} />); expect(btn("seat-withdraw").disabled).toBe(false); expect(screen.queryByTestId("seat-money-closing")).toBeNull(); cleanup(); }
   });
   it("with a position the margin at the market's leverage stays behind: Free says what can go, and more than that is not sent", () => {
     render(<SeatMoney it={item()} d={desk({ view: seat({ side: "long", size: 4n * U }) })} />); expect(screen.getByTestId("seat-free").textContent).toBe("$298.00"); // $500, $400 long at 2x: $200 and a hundredth stay
@@ -139,14 +141,14 @@ describe("close", () => {
     const { container } = render(<SeatClose it={item()} d={desk()} />); expect(container.innerHTML).toBe("");
   });
   it("the pool's own close: said as that, and nothing to cancel; the trader's own can be cancelled once the chain takes it", () => {
-    const at = (age: number, forced: boolean) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, forced, askSlot: 1000n - BigInt(Math.round(age * 2.5)) } } }); }; // the servers are at slot 1000; 0.4 s a slot
+    const at = (age: number, forced: boolean) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, forced, askQty: forced ? 0n : 1n << 63n, askSlot: 1000n - BigInt(Math.round(age * 2.5)), ownSlot: 1000n - BigInt(Math.round(age * 2.5)) } } }); }; // the servers are at slot 1000; 0.4 s a slot
     render(<SeatClose it={item()} d={at(40, true)} />); expect(screen.getByTestId("seat-asked").textContent).toContain(FORCED); expect(screen.queryByTestId("seat-drop")).toBeNull(); expect(screen.getByTestId("seat-settle")).toBeTruthy();
     expect(screen.getByTestId("seat-close")).toBeTruthy(); cleanup(); // its owner may be quicker than the pool, through the servers
     render(<SeatClose it={item()} d={{ ...at(40, true), byWallet: true }} />); expect(screen.queryByTestId("seat-ask-close")).toBeNull(); expect(screen.getByTestId("seat-asked")).toBeTruthy(); cleanup();
     render(<SeatClose it={item()} d={at(22, false)} />); expect(screen.queryByTestId("seat-drop")).toBeNull(); cleanup(); render(<SeatClose it={item()} d={at(31, false)} />); expect(screen.getByTestId("seat-drop")).toBeTruthy();
   });
   it("the pool closes it, and not all of it was asked for: the owner can ask for the rest, with and without price servers; after that it only waits", () => {
-    const at = (askQty: bigint) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, forced: true, askSlot: 995n, askQty } } }); };
+    const at = (askQty: bigint) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, forced: true, askSlot: 995n, ownSlot: 995n, askQty } } }); };
     for (const byWallet of [false, true]) { closed.length = 0; render(<SeatClose it={item()} d={{ ...at(0n), byWallet }} />); expect(screen.getByTestId("seat-asked").textContent).toContain(FORCED_ALL); fireEvent.click(btn("seat-ask-all")); expect(closed).toEqual([["ask"]]); cleanup(); }
     render(<SeatClose it={item()} d={at((1n << 64n) - 1n)} />); expect(screen.getByTestId("seat-asked").textContent).not.toContain(FORCED_ALL); expect(screen.queryByTestId("seat-ask-all")).toBeNull();
   });
@@ -197,8 +199,8 @@ describe("said before a signature", () => {
     }
   });
   it("a close that no price was agreed for in time can be asked again or cancelled, and is not called pending", () => {
-    const at = (askSlot: bigint) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, askSlot } } }); }; // the servers are at slot 1000
+    const at = (askSlot: bigint) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, askSlot, ownSlot: askSlot } } }); }; // the servers are at slot 1000
     render(<SeatClose it={item()} d={at(850n)} />); expect(screen.getByTestId("seat-asked")).toBeTruthy(); cleanup();
-    render(<SeatClose it={item()} d={at(849n)} />); expect(screen.queryByTestId("seat-asked")).toBeNull(); expect(screen.getByTestId("seat-ask-over").textContent).toMatch(/position is unchanged.*stands until you cancel it.*all of yours/); fireEvent.click(btn("seat-ask-again")); expect(closed).toEqual([["ask"]]); expect(btn("seat-drop")).toBeTruthy();
+    render(<SeatClose it={item()} d={at(849n)} />); expect(screen.queryByTestId("seat-asked")).toBeNull(); expect(screen.getByTestId("seat-ask-over").textContent).toMatch(/position is unchanged.*until then nothing can be withdrawn/); fireEvent.click(btn("seat-ask-again")); expect(closed).toEqual([["ask"]]); expect(btn("seat-drop")).toBeTruthy();
   });
 });

@@ -34,8 +34,8 @@ export const ENDED = "This market has ended. No order is taken any more: take yo
 export const GAIN_WAITS = "Nothing can be withdrawn right now: the market still owes you your gain. It is paid as others settle their losses.";
 export const OWED = "The market still owes you a gain. It is paid as others settle their losses: withdraw again later, it stays yours.";
 /** nobody has priced the market for longer than Core allows */
-/** a close that ran out in a market on a token's own feed stays asked on the chain until its owner takes it back, and if the pool has to close winners meanwhile, all of the position goes */
-export const NOT_IN_TIME = "No price was agreed in time, so this close did not fill. Your position is unchanged.", ASK_STAYS = "Your wish to close stands until you cancel it: if the pool has to close positions meanwhile, it may close all of yours.";
+/** a close that ran out stays on the seat until its owner takes it back or asks again, and the program pays nothing out before that (1042) */
+export const NOT_IN_TIME = "No price was agreed in time, so this close did not fill. Your position is unchanged.", ASK_STAYS = "Ask again, or cancel it: until then nothing can be withdrawn here.";
 export const NO_PRICE_ENDS = "This market has had no price for a long time, so no close can fill. You can end the market: everybody in it then leaves at its last price, and you can withdraw.";
 /** the same, on a market that others trade in, before the day is over */
 export const noPriceYet = (left: string): string => `No close can fill while the market has no price. If none comes, you can end the market in about ${left}: everybody in it then leaves at its last price.`;
@@ -46,6 +46,27 @@ export const NO_NEW_PRICE = "No new price has come since you asked, so nothing c
 /** the wallet finished an asked close, and the program ended the ask without a fill */
 export const NOT_SEEN = "Sent and confirmed. The network has not shown your account since: look at it again in a moment.";
 export const NOT_FILLED = "The close did not fill: the token's price is too far from the market's right now. Your position is unchanged. Close it again in a moment.";
+/** more than the market's liquidity could take: the program closes what it can and keeps the rest asked for */
+export const PART_CLOSED = "A part of your position is closed, as much as this market's liquidity can take now. The rest is still asked for and goes as soon as it can.";
+/** the pool closed its part, and the owner had not asked for more */
+export const PART_ONLY = "Only a part of your position is closed. Close the rest again.";
+export const STILL_ASKED = "Nothing could fill at this price. Your close is still asked for. Try again in a few seconds.";
+/** what "finish the close" came to. `was`: the size at the press; `now`: what the chain shows after it, null: it has not shown it */
+export function closeSaid(was: bigint | undefined, now: { held: bigint; asked: boolean } | null): { bad: boolean; text: string } {
+  if (!now) return { bad: false, text: NOT_SEEN };
+  if (now.held === 0n) return { bad: false, text: "Closed." };
+  const size = (v: bigint) => (v < 0n ? -v : v), part = was !== undefined && size(now.held) < size(was);
+  return part ? { bad: !now.asked, text: now.asked ? PART_CLOSED : PART_ONLY } : { bad: true, text: now.asked ? STILL_ASKED : NOT_FILLED };
+}
+/** the pool's close is still on the seat: the money is out, the empty account goes later */
+export const LATER_EMPTY = "Your money is out. The empty account can be closed in about a minute, and its deposit comes back then.";
+/** what a withdrawal came to. `claims`: a gain came into the account with it; `more`: others' losses were booked for it, and there are more */
+export const leftText = (p: { claims?: boolean; more?: boolean; amount?: bigint }): string => p.claims ? "Your gain is in your account here now. Withdraw once more." : p.more ? `${p.amount ? "Withdrawn to your wallet. " : ""}The market still owes you a gain, and part of what others owe is settled now. Withdraw once more.` : "Withdrawn to your wallet.";
+/** "finish the close" was refused by Core for want of margin (107, 108): a close pays no fee and needs none of the trader's, so it is the pool's */
+export const NO_ROOM = "This market's liquidity cannot take your position right now, so nothing was sent. Your close is still asked for: try again in a moment.";
+export const whyNotFilled = (e: unknown): string => (/\((107|108)\)/.test(e instanceof Error ? e.message : String(e)) ? NO_ROOM : whyNot(e));
+/** a device was taken off the seat, and the program took the asked close back with it */
+export const CLOSE_GONE = "Your asked close was taken back with it: ask for it again.";
 /** a close is still asked, but there is nothing left to close */
 export const ASKED_FLAT = "A close is still asked here, but nothing is left to close. It is taken back when you withdraw, from half a minute after you asked.";
 export const REFUSED = "The price servers did not take this order. Nothing happened.";
@@ -70,7 +91,7 @@ export const SPOILT = "Too many of your orders failed on their own terms, so the
 export const FORCED = "This market lost too much. Your position is being closed at the token's price now, at most 10% worse than the market's price. What is left is yours.";
 /** beside FORCED, while the owner has not asked for all of it */
 export const FORCED_ALL = "The market may close only a part of it. If you want to be out completely, ask for all of it: it then leaves at the next agreed price.";
-export const ASKED = "Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds.";
+export const ASKED = "Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds. More than this market's liquidity can take at once goes in parts.";
 /** said on the market's page, before it happens (ops 21 and 23; op 22 is the margin line above it) */
 export const OTHERS_CLOSE = "A position under 10% margin at the market's own price is closed even if the token's price has already come back. In two more cases a position can be closed without its owner, all of it or a part: when the market's liquidity lost too much or is small for what is open (at most 10% worse than the market's price), and when one side grows to more than half of that liquidity (against the other side, within 1%). There is no fee, and what is left is the owner's.";
 export const CLOSING = "You can close at any time, without a spread or a fee. When the price is old or has just jumped, it can take a few minutes, and closing all of it works sooner than a part.";

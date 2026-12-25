@@ -3,6 +3,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { companions, parseMarket, parsePortfolio, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext } from "../context";
 import type { EngineAccount } from "../../types";
+import { heldOf } from "./entry";
 import { SEAT_SIZE, deriveSeat, mayTrade, parseSeat, type Pool, type Seat } from "./orders";
 
 const RC = companions.riskController;
@@ -93,13 +94,13 @@ export async function readSeats(ctx: AddonsContext, pools: readonly { cfg: Publi
   }
   return out;
 }
-/** after a transaction: is the position still there? (a close that the program ended without a fill) */
-export async function stillHolds(/** seen from the pool's own dex */ ctx: AddonsContext, p: Pool, wallet: PublicKey, signature: string): Promise<boolean> {
+/** the seat after that transaction: its signed size, and whether a close is still asked for (the program can end one without a fill, or fill a part) */
+export async function seatAfter(/** seen from the pool's own dex */ ctx: AddonsContext, p: Pool, wallet: PublicKey, signature: string): Promise<{ held: bigint; asked: boolean }> {
   let slot: number | undefined;
   for (let i = 0; i < 5 && !slot; i++) { if (i) await new Promise((r) => setTimeout(r, 400)); slot = await ctx.conn.getSignatureStatus(signature, { searchTransactionHistory: true }).then((r) => r.value?.slot, () => undefined); }
   // a node that does not know the transaction yet would show the seat from before it
   if (!slot) throw new Error(UNREAD);
-  return !!(await readSeatView(ctx, p, wallet, BigInt(slot)))?.account.positions.length;
+  const v = await readSeatView(ctx, p, wallet, BigInt(slot)); return { held: v ? heldOf(v) : 0n, asked: !!v?.seat.asked };
 }
 /** the latest slot anything here knows of: a price server that has not answered yet says nothing about whether a key has run out, the read of the seat does */
 export const slotOf = (v: Pick<SeatView, "slot" | "core">, servers: bigint | null | undefined): bigint => [v.slot, v.core?.slot, servers].reduce<bigint>((a, b) => (b && b > a ? b : a), 0n);

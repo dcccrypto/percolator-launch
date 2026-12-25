@@ -6,7 +6,7 @@ import { fixtureLimits } from "./limits-fixture";
 
 const U = 1_000_000n, P = 100n * U, F = fixtureLimits;
 /** 5x: 20 % to open, spread 0.20 %, pool $10,000 */
-const five: LimitsInput = { ...F, cfg: { ...F.cfg, ceilX100: 500n, lLaunch: 500n }, market: { ...F.market, imBps: 2_000n, mmBps: 1_000n } };
+const five: LimitsInput = { ...F, cfg: { ...F.cfg, ceilX100: 500n, lLaunch: 500n }, market: { ...F.market, imBps: 2_000n, mmBps: 1_000n, minMm: U } };
 const lever = (o: Partial<Lever> = {}): Lever => ({ limits: five, mark: P, base: P, capUsd: null, held: 0n, buys: true, money: 100n * U, feeBps: 10n, ...o });
 /** the program's test, by hand: fee on the fill, the fill's distance from the mark, then the whole position's margin at the mark */
 const carries = (l: Lever, q: bigint, px: bigint) => {

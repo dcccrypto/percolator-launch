@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
-import { stillHolds } from "@/lib/engine/addons/seat/read";
+import { seatAfter } from "@/lib/engine/addons/seat/read";
 import { planAskClose, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { SDK, U, realWorld, sitDown } from "../engine/addons/real-world";
 
@@ -35,19 +35,19 @@ async function closedSeatFixture() {
   return { ctx, x, wallet, closeSlot, cachedConn };
 }
 
-describe.skipIf(!SDK)("F06: stillHolds reports 'position still open' after real close when getSignatureStatus returns null", () => {
+describe.skipIf(!SDK)("F06: seatAfter reports 'position still open' after real close when getSignatureStatus returns null", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("control: when getSignatureStatus returns closeSlot, stillHolds passes minContextSlot and returns false (closed)", async () => {
+  it("control: when getSignatureStatus returns closeSlot, seatAfter passes minContextSlot and returns false (closed)", async () => {
     const { ctx, x, wallet, closeSlot, cachedConn } = await closedSeatFixture();
     const ctrlCtx = { ...ctx, conn: Object.assign(Object.create(cachedConn), { getSignatureStatus: async () => ({ value: { slot: closeSlot } }) }) };
-    expect(await stillHolds(ctrlCtx, x.keys, wallet.publicKey, "settleSig")).toBe(false);
+    expect((await seatAfter(ctrlCtx, x.keys, wallet.publicKey, "settleSig")).held).toBe(0n);
   }, 60_000);
 
-  it("repro: when lagging RPC returns null for getSignatureStatus, stillHolds omits minContextSlot and falsely returns true", async () => {
+  it("repro: when lagging RPC returns null for getSignatureStatus, seatAfter omits minContextSlot and falsely returns true", async () => {
     const { ctx, x, wallet, cachedConn } = await closedSeatFixture();
     const reproCtx = { ...ctx, conn: Object.assign(Object.create(cachedConn), { getSignatureStatus: async () => ({ value: null }) }) };
     // not known is said as not known: never "your position is still open"
-    await expect(stillHolds(reproCtx, x.keys, wallet.publicKey, "settleSig")).rejects.toThrow(/could not be read/);
+    await expect(seatAfter(reproCtx, x.keys, wallet.publicKey, "settleSig")).rejects.toThrow(/could not be read/);
   }, 60_000);
 });

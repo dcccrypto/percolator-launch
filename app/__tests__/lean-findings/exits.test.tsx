@@ -59,7 +59,7 @@ const seatView = (o: { side?: "long" | "short"; size?: bigint; closeSize?: bigin
   seat: {
     asked: !!o.asked,
     askTime: o.askTime ?? BigInt(Math.floor(Date.now() / 1000)),
-    askSlot: o.askSlot ?? 900n,
+    askSlot: o.askSlot ?? 900n, ownSlot: o.askSlot ?? 900n, askQty: 1n << 63n,
     keys: [],
     portfolio: at,
   },
@@ -133,7 +133,7 @@ describe("a close is asked and nothing is left to close", () => {
 /** the account and its market as Core's bytes, read back and refreshed by the SDK's copy of Core */
 const leaving = async (o: { asked?: boolean; gain?: bigint; marketHas?: bigint; status?: number; capital?: bigint } = {}) => {
   const program = k(), dex = coreKey("dex"), market = k(), portfolio = k(), pool = { program, cfg: k(), percolator: k(), dex, market, lpPortfolio: k(), rcPda: k() }, gain = o.gain ?? 0n;
-  h.seatRead = { address: k(), seat: { asked: !!o.asked, askTime: 100n, askSlot: 100n, portfolio, keys: [] } };
+  h.seatRead = { address: k(), seat: { asked: !!o.asked, askTime: 100n, askSlot: 100n, ownSlot: 100n, askQty: 1n << 63n, portfolio, keys: [] } };
   const p = parsePortfolio(portfolioBytes({ owner: k(), capital: o.capital ?? 100n * U, legs: gain ? [{ market, marketId: 7n, side: 0, rawBasis: 0n, posPnl: gain, mm: 0n, im: 0n }] : [] }));
   const m = parseMarket(marketBytes({ marketId: 7n, mark: P, status: o.status ?? 0, realizedPool: o.marketHas ?? 0n, totalPosPnl: gain })), snap = { slot: SLOT, markets: new Map([[market.toBase58(), m]]), portfolio: () => p };
   const ctx = { conn: { getAccountInfo: async () => null }, dep: { risk: { program } }, lean: { deployment: { dex, programs: { percolator: pool.percolator } }, client: { snapshot: async () => snap, getDex: async () => h.dex } } } as never;

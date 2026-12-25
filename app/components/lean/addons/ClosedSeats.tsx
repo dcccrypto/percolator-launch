@@ -18,9 +18,9 @@ import { inDexOf } from "@/lib/engine/addons/in-dex";
 import { poolsElsewhere, readElsewhere, readLeft, type Left } from "@/lib/engine/addons/my-money";
 import { planOf } from "@/lib/engine/addons/seat/plans";
 import { heldOf } from "@/lib/engine/addons/seat/entry";
-import { readSeatView, stillHolds } from "@/lib/engine/addons/seat/read";
+import { readSeatView, seatAfter } from "@/lib/engine/addons/seat/read";
 import type { Step } from "@/lib/engine/addons/seat/way-out";
-import { ASKED, NOT_FILLED, NOT_SEEN, NO_PRICE_ENDS, OWED, whyNot } from "@/lib/engine/addons/seat/words";
+import { ASKED, closeSaid, NO_PRICE_ENDS, OWED, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import Link from "next/link";
 import { Notice, Panel, mono, shortKey, usd } from "@/components/lean/app/ui";
 
@@ -76,10 +76,10 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
       const ends = CLOSES.has(step), p = bind(ends ? s.held : undefined), here = () => inDexOf(ctx, s.pool.dex);
       const { plan, signature } = await runPlan({ ctx, ...p.deps(w, wallet) }, "Waiting for your wallet…", async () => { if (ends && s.held !== undefined) p.holds(await readSeatView(here(), s.pool, wallet).then((v) => (v ? heldOf(v) : 0n))); return planOf[step]({ ctx, pool: s.pool, wallet }); });
       // the program may end an asked close without a fill, and that is no error
-      const not = step === "finish" && (await stillHolds(here(), s.pool, wallet, signature).catch(() => null));
-      setSaid(not ? { bad: true, text: NOT_FILLED } : not === null ? { bad: false, text: NOT_SEEN } : { bad: false, text: "claims" in plan && plan.claims ? "Your gain is in your account here now. Withdraw once more." : BUTTON[step].said });
+      const end = step === "finish" ? closeSaid(s.held, await seatAfter(here(), s.pool, wallet, signature).catch(() => null)) : null;
+      setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : BUTTON[step].said });
     }
-    catch (e) { setSaid({ bad: true, text: whyNot(e) }); }
+    catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e) : whyNot(e) }); }
     finally { pressed.free(); setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate(); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
   };
   const row = (s: Left) => {

@@ -6,7 +6,7 @@ import { Keypair } from "@solana/web3.js";
 const key = () => Keypair.generate().publicKey;
 const h = vi.hoisted(() => ({ old: null as object | null, crank: { crank: true } as object | undefined }));
 vi.mock("@/lib/engine/addons/views/rc", async (orig) => ({ ...(await orig<object>()), oldPrice: async () => h.old, feedProofOf: async () => ({ relayCfg: key(), feed: key(), ...(h.crank ? { crank: h.crank } : {}) }) }));
-vi.mock("@/lib/engine/addons/seat/read", async (orig) => ({ ...(await orig<object>()), readSeat: async () => ({ address: key(), seat: { asked: true, askSlot: 1_000n, portfolio: key(), keys: [] } }) }));
+vi.mock("@/lib/engine/addons/seat/read", async (orig) => ({ ...(await orig<object>()), readSeat: async () => ({ address: key(), seat: { asked: true, forced: false, askSlot: 1_000n, ownSlot: 1_000n, askQty: 1n, portfolio: key(), keys: [] } }) }));
 import { companions } from "@percolator/lean";
 import { planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { NO_NEW_PRICE } from "@/lib/engine/addons/seat/words";

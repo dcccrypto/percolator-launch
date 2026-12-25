@@ -6,7 +6,7 @@
  */
 import type { PublicKey } from "@solana/web3.js";
 import { STATUS, companions, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
-import { ALL, PUSH_LIFE, type Seat } from "./orders";
+import { PUSH_LIFE, type Seat } from "./orders";
 import type { HealthInput } from "../../leg-health";
 import type { SeatView } from "./read";
 
@@ -23,8 +23,10 @@ export type Step =
 /** what the money still waits for: a price for the asked close; a moment, until a close with nothing left to close can be taken back; others, who have to settle their losses first */
 export type Wait = "fill" | "ask" | "gain" | null;
 
+/** what a seat says of its closes. There can be two at once, each with a clock of its own: the owner's (`askQty`, from `ownSlot` on) and the pool's (`forced`, from `askSlot` on) */
+export type Asked = Pick<Seat, "asked" | "forced" | "askSlot" | "ownSlot" | "askQty">;
 export interface Stand {
-  seat: Pick<Seat, "asked" | "forced" | "askSlot" | "askQty">;
+  seat: Asked;
   /** the chain's slot; null = not known, then a close that is asked is only waited for */ slot: bigint | null;
   /** the market's price is one of Pyth's */ pyth: boolean;
   /** Core's status; null = the market's account is gone */ status: number | null;
@@ -42,11 +44,18 @@ export const END_SLOTS = 216_000n;
 
 /** a position that was cut down to nothing, when an account on the other side went broke with more than it had: no order can end it, neither a signed one nor an asked close (1023) */
 export const nothingLeft = (p: { closeSize?: bigint } | null | undefined): boolean => p?.closeSize === 0n;
-/** no price is taken any more for a wish this old: it has to be asked again */
-export const askOver = (s: Pick<Seat, "asked" | "askSlot">, slot: bigint | null | undefined, pyth = false): boolean => s.asked && !!slot && slot > s.askSlot + (pyth ? PYTH_LIFE_SLOTS : PUSH_LIFE);
-
-/** a close by the pool ends only what the pool holds of the other side. Its owner may ask once, at any price, for all of it: else somebody on the other side could keep them in. The controller before c31 marks its own close with 2^63 - 1 and takes no second wish (1042) */
-export const mayAll = (s: Stand["seat"]): boolean => s.asked && s.forced && s.askQty !== ALL && s.askQty !== (1n << 63n) - 1n;
+/** The controller before c31 marks its own close with 2^63 - 1. It takes no wish beside that (1042) and pays nothing out meanwhile */
+const oldForced = (s: Asked): boolean => s.forced && s.askQty === (1n << 63n) - 1n;
+/** the owner has a wish of their own on the seat, alone or beside the pool's close */
+export const ownWish = (s: Asked): boolean => s.asked && !(s.forced && (s.askQty === 0n || oldForced(s)));
+/** the pool's close can still be filled. A slot that is not known counts as young */
+const poolAlive = (s: Asked, slot: bigint | null | undefined): boolean => s.asked && s.forced && (!slot || slot <= s.askSlot + PUSH_LIFE);
+/** nothing on the seat can be filled any more: it has to be asked again */
+export const askOver = (s: Asked, slot: bigint | null | undefined, pyth = false): boolean => s.asked && !!slot && !poolAlive(s, slot) && (!ownWish(s) || slot > s.ownSlot + (pyth ? PYTH_LIFE_SLOTS : PUSH_LIFE));
+/** a close by the pool ends only what the pool holds of the other side: its owner may ask for all of it beside that, one wish at a time. Else somebody on the other side could keep them in */
+export const mayAll = (s: Asked, slot?: bigint | null): boolean => poolAlive(s, slot) && !ownWish(s) && !oldForced(s);
+/** the program pays out while only the pool closes the seat, or it does so beside the owner's wish; while the owner's own wish stands alone it pays nothing (1042) */
+export const paysOut = (s: Asked): boolean => !s.asked || (s.forced && !oldForced(s));
 
 /** `endIn`: slots until "end" is offered on a market whose price is gone; left out while the price is young, and once it is offered */
 export interface Ways { steps: Step[]; wait: Wait; endIn?: bigint }
@@ -55,16 +64,16 @@ export function waysOut(x: Stand): Ways {
   return gone && x.listed && x.dead! <= END_SLOTS ? { ...w, endIn: END_SLOTS + 1n - x.dead! } : w;
 }
 function ways(x: Stand): Omit<Ways, "endIn"> {
-  const { seat, slot } = x, age = seat.asked ? (slot === null ? -1n : slot - seat.askSlot) : null, droppable = age !== null && age > (seat.forced ? PUSH_LIFE : DROP_SLOTS);
+  const { seat, slot } = x, own = ownWish(seat), age = seat.asked ? (slot === null ? -1n : slot - (own ? seat.ownSlot : seat.askSlot)) : null, droppable = age !== null && age > (own ? DROP_SLOTS : PUSH_LIFE);
   // an ask that has nothing to close is taken back in the same transaction as the money
-  if (!x.position) return age !== null && !droppable ? { steps: [], wait: "ask" } : { steps: ["take"], wait: x.owed ? "gain" : null };
-  const part: Step[] = age === null ? ["part"] : [];
+  if (!x.position) return age !== null && !droppable && !paysOut(seat) ? { steps: [], wait: "ask" } : { steps: ["take"], wait: x.owed ? "gain" : null };
+  const part: Step[] = paysOut(seat) ? ["part"] : [];
   if (x.status !== STATUS.ACTIVE || nothingLeft(x.position)) return { steps: ["clear", ...part], wait: null };
   // asked once in vain: only then is the price known to be dead and not just late
   if (age === null) return { steps: ["close", ...part], wait: null };
   const cancel: Step[] = droppable ? ["cancel"] : [];
-  if (askOver(seat, slot, x.pyth)) return { steps: ["again", ...(x.dead !== null && (!x.listed || x.dead > END_SLOTS) ? ["end" as const] : []), ...cancel], wait: null };
-  return { steps: [...(mayAll(seat) ? ["all" as const] : []), ...(age >= (x.pyth ? FINISH_PYTH_SLOTS : FINISH_SLOTS) ? ["finish" as const] : []), ...cancel], wait: "fill" };
+  if (askOver(seat, slot, x.pyth)) return { steps: ["again", ...(x.dead !== null && (!x.listed || x.dead > END_SLOTS) ? ["end" as const] : []), ...cancel, ...part], wait: null };
+  return { steps: [...(mayAll(seat, slot) ? ["all" as const] : []), ...(age >= (x.pyth ? FINISH_PYTH_SLOTS : FINISH_SLOTS) ? ["finish" as const] : []), ...cancel, ...part], wait: "fill" };
 }
 
 /** a gain that stays unpaid: Core pays the gains of a market all or not at all, out of the losses that others have settled */

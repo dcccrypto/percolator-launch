@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * The promise of way-out.ts on the REAL programs: whatever state a seat is in, a person who only presses what the page offers gets everything out. Seats are put into random states (open, partly
- * closed, a close asked, one asked by the pool, flat with a gain that is not paid, a side cut to nothing, no price any more, the market winding down, resolved), with and without somebody
+ * closed, a close asked, one asked by the pool, both at once, a pool with money for a part only, flat with a gain that is not paid, a side cut to nothing, no price any more, the market winding down, resolved), with and without somebody
  * else looking after the market, then left by the steps of `readLeft` (the portfolio's list) or `waysHere` (the market's page) and by nothing else, until the seat is closed.
  * Needs the SDK's checkout and the program files; no chain runs:
  *   LEAN_SDK=<percolator-sdk/lean> LEAN_ELF_DIR=<dir> LEAN_ADDON_ELF_DIR=<dir> LEAN_ORDERS_ELF_DIR=<dir> [WALKS=60] [SEED=1] npx vitest run __tests__/engine/addons/way-out-walk.it.test.ts
@@ -16,9 +16,10 @@ vi.mock("@/lib/tx", async (o) => ({ ...(await o<object>()), sendTx: async (a: { 
 import { runPlan } from "@/lib/engine/addons/context";
 import { readLeft } from "@/components/lean/addons/ClosedSeats";
 import { planOf } from "@/lib/engine/addons/seat/plans";
-import { readSeatView, stillHolds } from "@/lib/engine/addons/seat/read";
+import { heldOf } from "@/lib/engine/addons/seat/entry";
+import { readSeatView, seatAfter } from "@/lib/engine/addons/seat/read";
 import { nothingLeft, waysHere, type Step } from "@/lib/engine/addons/seat/way-out";
-import { whyNot } from "@/lib/engine/addons/seat/words";
+import { PART_CLOSED, PART_ONLY, closeSaid, whyNot } from "@/lib/engine/addons/seat/words";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { invalidateReads } from "@/lib/engine/poll";
 import { deliver, realWorld, walletOf } from "./real-world";
@@ -51,6 +52,16 @@ async function walk(seed: number) {
     tick(); desk.price = price; const v = await seat(), o = { seat: v.address, seq: v.seq, qty, worst: buys ? price * 2n : price / 2n, buys, reduceOnly, madeSlot: w.slot as bigint, lastSlot: (w.slot as bigint) + 40n }, bytes = po.orderMessage(o);
     const r = desk.fill({ order: bytes.toString("base64"), sig: Buffer.from(nacl.sign.detached(bytes, wallet.secretKey)).toString("base64"), key: me.toBase58(), portfolio: account.publicKey.toBase58() }); return r.ok || r.code;
   };
+  /** somebody on the other side with nearly as much: the pool holds next to nothing, and with little money of its own it can take over only a part */
+  const rival = Keypair.generate(), theirs = Keypair.generate(); let full: bigint | null = null; w.fund(rival.publicKey);
+  const poolHas = (v: bigint) => { const d = w.data(pool.lpPortfolio); d.writeBigUInt64LE(v, 104); w.setData(pool.lpPortfolio, core, d); };
+  const against = async () => {
+    const l = leg(); if (!l?.rawBasis || full !== null || !feed || status() !== 0 || w.exists(po.deriveSeat(pool.program, pool.cfg, rival.publicKey)[0])) return "-";
+    const cash = 5_000n * U, to = rival.publicKey; tick(); w.send([...po.newSeatIxs(pool, { wallet: to, portfolio: theirs.publicKey }), ...(await w.client.deposit({ portfolio: theirs.publicKey, depositor: to, sourceToken: w.tokenAccount(to, cash), amount: cash }))], [rival, theirs]).must();
+    const buys = l.sideName === "short", v = (await po.readSeat(conn, pool, to))!, o = { seat: v.address, seq: v.seq, qty: (l.rawBasis * 9n) / 10n, worst: buys ? price * 2n : price / 2n, buys, reduceOnly: false, madeSlot: w.slot as bigint, lastSlot: (w.slot as bigint) + 40n }, bytes = po.orderMessage(o);
+    const r = desk.fill({ order: bytes.toString("base64"), sig: Buffer.from(nacl.sign.detached(bytes, rival.secretKey)).toString("base64"), key: to.toBase58(), portfolio: theirs.publicKey.toBase58() }); if (!r.ok) return r.code;
+    const has = w.portfolio(pool.lpPortfolio).capital as bigint; full = has; poolHas(has < 2n * U ? has : 2n * U); return true;
+  };
   const move = (up: boolean, steps: number) => { for (let i = 0; i < steps; i++) { price = up ? (price * 1006n) / 1000n : (price * 994n) / 1000n; tick(3n); } };
   // ---- a life
   const life: Record<string, () => unknown> = {
@@ -58,9 +69,10 @@ async function walk(seed: number) {
     part: async () => { const l = leg(); if (!l?.rawBasis || !feed || status() !== 0) return "-"; return orders(l.sideName === "short", l.rawBasis / BigInt(2 + R.int(3)), true); },
     all: async () => { const l = leg(); if (!l?.rawBasis || !feed || status() !== 0) return "-"; return orders(l.sideName === "short", po.ALL, true); },
     up: () => move(true, 1 + R.int(20)), down: () => move(false, 1 + R.int(20)), rest: () => { for (let i = R.int(40); i > 0; i--) tick(); },
-    ask: async () => { const v = await seat(); if (v.asked || !size() || status() !== 0) return "-"; return w.send([po.askClose(pool, { seat: v.address, signer: me, qty: po.ALL })], [wallet]).ok; },
+    ask: async () => { const v = await seat(); if ((v.asked && !(v.forced && v.askQty === 0n)) || !size() || status() !== 0) return "-"; return w.send([po.askClose(pool, { seat: v.address, signer: me, qty: po.ALL })], [wallet]).ok; },
     // the pool itself asks for the close of a winner, after it lost a lot
-    force: async () => { const v = await seat(); if (v.asked || !size() || kind !== "user" || status() !== 0) return "-"; const b = w.data(pool.cfg); b.writeBigUInt64LE(20_000n * U, 392); w.setData(pool.cfg, pool.program, b); tick(); const r = w.send([po.closeWinner(pool, { seat: v.address, portfolio: account.publicKey })]); forced ||= r.ok; return r.ok; },
+    force: async () => { const v = await seat(); if (v.forced || !size() || kind !== "user" || status() !== 0) return "-"; const b = w.data(pool.cfg); b.writeBigUInt64LE(20_000n * U, 392); w.setData(pool.cfg, pool.program, b); tick(); const r = w.send([po.closeWinner(pool, { seat: v.address, portfolio: account.publicKey })]); forced ||= r.ok; return r.ok; },
+    against,
     // the closing of a broke account has taken all contracts of both sides
     cut: () => { if (!size() || status() !== 0) return "-"; const d = w.data(x.market); for (const at of [MktOff.oiLong, MktOff.oiShort]) d.writeBigUInt64LE(0n, at); w.setData(x.market, core, d); tick(); return true; },
     dead: () => { feed = false; w.warp(BigInt(R.pick([50, 5_000, 220_000]))); },
@@ -78,6 +90,7 @@ async function walk(seed: number) {
   function sweep() { for (const k of [pool.lpPortfolio as PublicKey, account.publicKey]) { const l = legOf(w.portfolio(k), x.market); if (l) w.send([po.fresh(pool, k), ...(l.rawBasis > 0n ? [clearDeadLeg(core, { market: x.market, portfolio: k })] : [])]); } }
   const others = async () => {
     const v = await po.readSeat(conn, pool, me); if (!v) return;
+    if (full !== null && R.chance(0.3)) { poolHas((w.portfolio(pool.lpPortfolio).capital as bigint) + full); full = 0n; log.push("the pool has money again"); }
     if (status() === 0 && w.send([liquidatePortfolio(core, { dex: pool.dex, portfolio: account.publicKey, markets: [x.market] })]).ok) log.push("liquidated by somebody");
     // a stranger who marks the seat for the pool again and again: the owner's own wish has to survive it (council rw-closed-1225-r1, N1)
     if (foe && kind === "user" && status() === 0) { const b = w.data(pool.cfg); b.writeBigUInt64LE(20_000n * U, 392); w.setData(pool.cfg, pool.program, b); if (w.send([po.closeWinner(pool, { seat: v.address, portfolio: account.publicKey })]).ok) log.push("marked by a stranger"); }
@@ -85,7 +98,7 @@ async function walk(seed: number) {
     if (status() === 0 && v.asked && feed) w.send([po.fresh(pool, account.publicKey), po.fresh(pool, pool.lpPortfolio), po.settleClose(pool, { seat: v.address, portfolio: account.publicKey, relayCfg: x.relayCfg, price: x.source })]);
     if (status() === 1) { sweep(); w.send([resolveMarket(core, { market: x.market })]); }
   };
-  const names = Object.keys(life), plans = [["open", "up"], ["open", "down"], ["open", "rest"], ["open", "ask"], ["open", "force"], ["open", "cut"], ["open", "up", "wind"], ["open", "down", "dead"], ["open", "up", "all"], ["rest"], ["open", "up", "all", "wind", "resolve", "gone"], ["rest", "wind", "resolve", "gone"], ["open", "down", "all", "wind", "resolve", "gone"], ["open", "ask", "dead"], ["open", "dead"], ["open", "up", "ask", "dead"], ["open", "force", "dead"], ["open", "part", "dead"]];
+  const names = Object.keys(life), plans = [["open", "up"], ["open", "down"], ["open", "rest"], ["open", "ask"], ["open", "force"], ["open", "cut"], ["open", "up", "wind"], ["open", "down", "dead"], ["open", "up", "all"], ["rest"], ["open", "up", "all", "wind", "resolve", "gone"], ["rest", "wind", "resolve", "gone"], ["open", "down", "all", "wind", "resolve", "gone"], ["open", "ask", "dead"], ["open", "dead"], ["open", "up", "ask", "dead"], ["open", "force", "dead"], ["open", "part", "dead"], ["open", "against", "ask"], ["open", "against", "ask"], ["open", "against", "force"], ["open", "force", "ask"], ["open", "ask", "force"]];
   for (const n of [...R.pick(plans), ...Array.from({ length: R.int(6) }, () => R.pick(names))]) log.push(`${n}: ${(await life[n]!()) ?? "ok"}`);
   // ---- out, by what the page offers and by nothing else
   // some people know only the market's page, where it is a listed one, some only the list of the portfolio, some use both
@@ -102,11 +115,11 @@ async function walk(seed: number) {
     // mostly the first button, sometimes another one
     const step = !steps.length ? null : steps.includes("end") && R.chance(0.5) ? "end" : R.chance(0.8) ? steps[0]! : R.pick(steps);
     if (step) {
-      used.add(step); let why: string | null = null;
+      used.add(step); let why: string | null = null; const had = await readSeatView(ctx, pool, me).then((v) => (v ? heldOf(v) : 0n), () => undefined);
       const programs: string[] = []; net.send = deliver(w, [wallet], (code) => programs.push(`REFUSED ${code}`));
       try {
         await runPlan({ ctx, wallet: walletOf(me), sleep: async () => {} }, step, () => planOf[step]({ ctx, pool, wallet: me }));
-        if (step === "finish" && (await stillHolds(ctx, pool, me, ""))) why = "not filled";
+        if (step === "finish") { const now = await seatAfter(ctx, pool, me, ""), x = closeSaid(had, now); if (now.held !== 0n) why = x.text === PART_CLOSED ? "a part, the rest asked" : x.text === PART_ONLY ? "a part only" : now.asked ? "not filled, still asked" : "not filled"; }
       } catch (e) { why = programs.length ? `${programs.at(-1)}` : whyNot(e); }
       log.push(`${here ? "page" : "list"} ${step}${why ? `: ${why}` : ""}`); if (why) refused.push(`${step}: ${why}`);
       gone = !w.exists(po.deriveSeat(pool.program, pool.cfg, me)[0]);
@@ -131,8 +144,8 @@ describe.skipIf(!SDK)("everybody gets out by what the page offers", () => {
       add(r.gone ? "out" : "STUCK"); add(`status ${r.before.status}`); if (r.before.open) add("with a position"); if (r.before.asked) add(r.before.open ? "a close asked" : "asked and flat"); r.met.forEach((m) => add(`met ${m}`));
       r.used.forEach((u) => add(`step ${u}`)); r.refused.forEach((u) => add(`said ${u.slice(0, 110)}`));
       const line = `${r.gone ? "out" : `STUCK, left ${r.left}, worth ${r.worth}`}: ${r.log.join(" | ")}`; say(line); if (!r.gone) bad.push(line);
-      // a button that is offered is not one that the program refuses. Only a Pyth price can be the wrong one: the program takes the first after 12 s and no other
-      const no = r.refused.filter((u) => /REFUSED/.test(u) && !(r.kind === "verified" && /^finish: REFUSED 1052/.test(u))); if (no.length) bad.push(`${no[0]} in ${line}`);
+      // a button that is offered is not one that the program refuses. Only a Pyth price can be the wrong one: the program takes the first after 12 s and no other. And a pool without money takes over nothing (107)
+      const no = r.refused.filter((u) => /REFUSED/.test(u) && !(r.kind === "verified" && /^finish: REFUSED 1052/.test(u)) && !(r.met.includes("against") && /^finish: REFUSED 107/.test(u))); if (no.length) bad.push(`${no[0]} in ${line}`);
     }
     say(Object.entries(count).sort().map(([k, n]) => `${String(n).padStart(5)}  ${k}`).join("\n"));
     expect(bad.map((b) => b.slice(0, 1_200)).slice(0, 12)).toEqual([]);

@@ -36,7 +36,7 @@ vi.mock("@/lib/engine/addons/context", () => ({
 vi.mock("@/lib/engine/addons/seat/plans", () => ({
   planOf: { take: vi.fn(async () => ({ label: "withdraw", instructions: [], signers: [] })) },
 }));
-vi.mock("@/lib/engine/addons/seat/read", () => ({ stillHolds: vi.fn(async () => false) }));
+vi.mock("@/lib/engine/addons/seat/read", () => ({ seatAfter: vi.fn(async () => ({ held: 0n, asked: false })) }));
 vi.mock("@/lib/engine/addons/in-dex", () => ({ inDexOf: (c: any) => c }));
 vi.mock("@/lib/engine/config", () => ({ isLeanEngine: () => mocks.leanEngine }));
 vi.mock("@/lib/config", () => ({ getNetwork: () => "devnet" }));
