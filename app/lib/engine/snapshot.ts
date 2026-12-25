@@ -40,7 +40,12 @@ export interface Snapshot {
   partial?: true;
   /** the list of price feeds (GET /api/lean/feeds) of the same moment: which of the markets are token markets, and their names */
   feeds?: Record<string, unknown>;
+  /** name and price on chain of the markets that trade, for the trade page's frame while the app starts (market-heads.ts), and the market /trade opens on. To look at only */
+  heads?: Record<string, MarketHead>;
+  first?: string;
 }
+/** n = the name as the page writes it, p = one token's price as the page writes it ("" = too old to show) */
+export interface MarketHead { n: string; p: string }
 
 const sortKeys = (v: unknown): unknown => {
   if (Array.isArray(v)) return v.map(sortKeys);
@@ -232,8 +237,16 @@ export async function takeBootManifest(): Promise<unknown | null> {
 /** a JS string literal that is also safe inside an inline <script> (no "</script>", no "<!--") */
 const js = (v: string): string => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 
+/**
+ * Part of the <head> script: writes the market's name and price into the trade page's frame (components/lean/app/trade/TradeFrame.tsx: [data-early]) when the page file arrives; the frame may
+ * come later (the HTML is streamed), so it looks again for a few seconds. Text only (textContent). A file older than a page accepts writes nothing.
+ */
+const PAINT = `b.paint=function(){var s=b.file,m=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname),h,e,i;if(!s||!s.heads||!m||!(Date.now()-s.at<${MAX_TOTAL_AGE_MS}))return 1;`
+  + `h=s.heads[m[1]||s.first];if(!h||typeof h.n!=="string"||typeof h.p!=="string")return 1;e=document.querySelectorAll("[data-early]");for(i=0;i<e.length;i++)e[i].textContent=e[i].getAttribute("data-early")==="p"?h.p:h.n;return e.length};`
+  + `b.snap.then(function(j){var n=0;b.file=j;(function t(){try{if(!b.paint()&&n++<100)setTimeout(t,30)}catch(e){}})()});`;
+
 /** the inline <head> script: starts both fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies. */
 export function bootScript(manifestUrl: string | undefined): string {
   const m = manifestUrl ? `,manifest:fetch(${js(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
-  return `try{window.${BOOT}={snap:fetch(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:"")).then(function(r){return r.ok?r.json():null}).catch(function(){return null})${m}}}catch(e){}`;
+  return `try{var b=window.${BOOT}={snap:fetch(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:"")).then(function(r){return r.ok?r.json():null}).catch(function(){return null})${m}};${PAINT}}catch(e){}`;
 }

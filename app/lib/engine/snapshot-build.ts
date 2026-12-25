@@ -11,6 +11,7 @@ import { recordingFetch, replayFetch, MAX_SNAPSHOT_BYTES, type Snapshot, type Sn
 import { mergeAccountReads, retryRefusedReads } from "./snapshot-fetch";
 import { invalidateReads, ownReads } from "./poll";
 import { resetRentCache } from "./rent";
+import { marketHeads } from "./market-heads";
 import type { AddonsContext } from "./addons/context";
 
 /** what a page reads on top of the market list, with no wallet: the page's own functions, so the keys match. A read that fails is left out (the page asks for it itself). */
@@ -40,9 +41,12 @@ export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => ty
   await adapter.info(); // the mint read the page makes first
   const add = await createAddonsContext(conn, adapter, a.manifest);
   // a read that swallowed a failure (a 429 on one scan) would leave holes in the file: such a snapshot is not published, the page does its own reads
-  if (add && listIncomplete(await readMarketItems(add.ctx, null))) throw new Error("incomplete read");
+  const items = add ? await readMarketItems(add.ctx, null) : null;
+  if (items && listIncomplete(items)) throw new Error("incomplete read");
   if (add && a.page) await PAGE_READS[a.page](add.ctx);
-  const snap: Snapshot = { v: 1, at, entries, ...(lost ? { partial: true as const } : {}), ...(feeds ? { feeds } : {}) };
+  let heads: Pick<Snapshot, "heads" | "first"> = {};
+  try { if (items && add) heads = marketHeads(items, !!add.caps?.tokenMarkets); } catch { /* a page without them shows its frame empty for a moment longer */ }
+  const snap: Snapshot = { v: 1, at, entries, ...(lost ? { partial: true as const } : {}), ...(feeds ? { feeds } : {}), ...heads };
   if (JSON.stringify(snap).length > MAX_SNAPSHOT_BYTES) throw new Error("snapshot too large");
   return snap;
 }
