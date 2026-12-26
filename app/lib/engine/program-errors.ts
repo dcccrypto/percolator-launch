@@ -97,6 +97,7 @@ export const PROGRAM_SENTENCES: Readonly<Record<number, string>> = {
   1133: say("This market is not open.", "Reload the page."),
   1134: say("The price is too small for this price move.", "Use a larger max price move."),
   1135: say("The market's price is too old for this step.", SOON),
+  1136: say("The market's liquidity accounts did not match.", RELOAD),
   // feed relay
   960: FEED_MISMATCH,
   961: say("Price updates for this market are halted for safety.", "Try again later. Closing a position still works."),
@@ -117,6 +118,7 @@ export const PROGRAM_SENTENCES: Readonly<Record<number, string>> = {
   981: BAD_SOURCE,
   982: say("The settings for this token were not accepted.", "Check the numbers and try again."),
   983: say("The token's price rose so much that this market's size limit no longer fits.", "Launch a new market."),
+  984: FEED_MISMATCH,
   // risk controller
   1020: MISMATCH, 1021: MISMATCH, 1022: MISMATCH,
   1023: say("The market did not accept this: a setting is out of range, or the order would not make your position smaller.", "Check the numbers and try again."),
