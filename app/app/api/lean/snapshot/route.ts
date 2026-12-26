@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/engine/config";
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
-import { MAX_TOTAL_AGE_MS, snapshotPage, type EarlyRow, type Snapshot } from "@/lib/engine/snapshot";
+import { MAX_TOTAL_AGE_MS, snapshotPage, type EarlyRow, type HeadFile, type Snapshot } from "@/lib/engine/snapshot";
 import { KEPT_MS, keptStore, readKept, writeKept } from "@/lib/engine/kept-server";
 import { worthKeeping } from "@/lib/engine/kept";
 import { getServerConnection } from "@/lib/server-rpc";
@@ -62,16 +62,36 @@ async function manifestOf(origin: string): Promise<unknown> {
 
 /** the newest first rows any build had: a file built without its list does not take them away */
 let kept: Pick<Snapshot, "at" | "rows" | "home"> | null = null;
+let keptHeads: Pick<Snapshot, "at" | "heads" | "more" | "first"> | null = null;
 export const GET = observed("/api/lean/snapshot", async (req: NextRequest) => {
+  const q = req.nextUrl.searchParams, wantRows = q.get("rows") === "1", wantHead = q.get("head");
   const res = await handleGet(req);
-  // ?rows=1: the list's first rows alone, a few KB, from the same file. A phone has them while the 1 MB file is still on its way
-  if (req.nextUrl.searchParams.get("rows") !== "1" || !res.ok) return res;
-  const { at, rows, home } = (await res.json()) as Snapshot;
-  if (rows?.length && (!kept || at >= kept.at)) kept = { at, rows, home };
+  // ?rows=1 the list's first rows alone, ?head=<market> one market for the trade page's frame: a few KB from the same file. A phone has them while the 1 MB file is still on its way
+  if ((!wantRows && wantHead === null) || !res.ok) return res;
+  const { at, rows, home, heads, more, first } = (await res.json()) as Snapshot;
   const headers = new Headers(res.headers); headers.delete("content-length");
-  if (!kept) headers.set("Cache-Control", "no-store");
-  return NextResponse.json({ v: 1, ...(kept ?? { at }) }, { headers });
+  if (wantRows) {
+    if (rows?.length && (!kept || at >= kept.at)) kept = { at, rows, home };
+    if (!kept) headers.set("Cache-Control", "no-store");
+    return NextResponse.json({ v: 1, ...(kept ?? { at }) }, { headers });
+  }
+  if (heads && (!keptHeads || at >= keptHeads.at)) keptHeads = { at, heads, more, first };
+  const k = wantHead || keptHeads?.first, one = k ? keptHeads?.heads?.[k] ?? keptHeads?.more?.[k] : undefined;
+  if (!one) headers.set("Cache-Control", "no-store");
+  return NextResponse.json({ v: 1, at: keptHeads?.at ?? at, ...(one ? { head: { k: k!, ...one, ...ownFigures(k!) } } : {}) } satisfies HeadFile, { headers });
 });
+/** our own 24 h change and line, when at hand (never waited for) */
+const ownFigures = (k: string): { c?: string; pts?: string } => {
+  const d = dayAtHand()?.[k];
+  if (!d) return {};
+  const vs = d.line.map((p) => p[1]), min = Math.min(...vs), max = Math.max(...vs), span = d.line[0]?.[0] || 1;
+  return {
+    ...(d.change24h === null ? {} : { c: pct(d.change24h) }),
+    ...(d.line.length > 1 ? { pts: d.line.map(([ago, v]) => `${(100 * (1 - ago / span)).toFixed(1)},${(max > min ? 36 - (32 * (v - min)) / (max - min) : 20).toFixed(1)}`).join(" ") } : {}),
+  };
+};
+const pct = (c: number): string => `${c >= 0 ? "+" : ""}${c.toFixed(2)}%`;
+
 async function handleGet(req: NextRequest): Promise<NextResponse> {
   if (!isLeanEngine()) return NextResponse.json({ error: "not a Lean build" }, { status: 404 });
   const took: Record<string, number> = {}, now = Date.now(), page = snapshotPage(`/${req.nextUrl.searchParams.get("page") ?? ""}`), key = page ?? "", had = last.get(key);
@@ -126,6 +146,6 @@ const reply = (snap: Snapshot, cache = "public, s-maxage=10, stale-while-revalid
 const withDay = (snap: Snapshot): Snapshot => {
   const day = snap.rows ? dayAtHand() : null;
   if (!day) return snap;
-  const change = (r: EarlyRow): EarlyRow => { const c = day[r.k]?.change24h; return c === null || c === undefined ? r : { ...r, c: `${c >= 0 ? "+" : ""}${c.toFixed(2)}%` }; };
+  const change = (r: EarlyRow): EarlyRow => { const c = day[r.k]?.change24h; return c === null || c === undefined ? r : { ...r, c: pct(c) }; };
   return { ...snap, rows: snap.rows!.map(change), home: snap.home?.map(change) };
 };
