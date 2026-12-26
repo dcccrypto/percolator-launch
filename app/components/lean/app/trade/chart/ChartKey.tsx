@@ -1,7 +1,7 @@
 "use client";
 
 /** What is on the chart, in two words each, and the sentence behind them one tap away. The candles and the mark are two different prices and are never to be read as one. */
-import { useState, type FC } from "react";
+import { useEffect, useRef, useState, type FC } from "react";
 import { ACCENT } from "@/lib/tv/theme";
 import { reach, ringIn } from "../../../kit/base";
 import type { CandleKind, HistoryState } from "@/lib/tv/lean/provider";
@@ -21,11 +21,17 @@ const WITHOUT: Record<HistoryState, string> = {
 };
 
 export const ChartKey: FC<{ kind: CandleKind; history?: HistoryState; /** the mark, as the page writes it */ mark?: string }> = ({ kind, history = "shown", mark }) => {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); }, key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); button.current?.focus(); } };
+    document.addEventListener("pointerdown", out); document.addEventListener("keydown", key, true);
+    return () => { document.removeEventListener("pointerdown", out); document.removeEventListener("keydown", key, true); };
+  }, [open]);
   const shows: CandleKind = history === "at-mark" ? "mark" : kind;
   return (
-    <div className="relative flex min-w-0 items-center text-label text-soft">
-      <button type="button" data-k="key" data-testid="chart-key" aria-expanded={open} aria-label={`${CANDLE_NAMES[shows]}${kind !== "mark" ? ` and mark${mark ? ` ${mark}` : ""}` : ""}: what they are`} onClick={() => setOpen((o) => !o)} className={`relative flex min-h-7 cursor-pointer items-center gap-3 whitespace-nowrap hover:text-ink ${reach} ${ringIn}`}>
+    <div ref={box} className="relative flex min-w-0 items-center text-label text-soft">
+      <button ref={button} type="button" data-k="key" data-testid="chart-key" aria-expanded={open} aria-label={`${CANDLE_NAMES[shows]}${kind !== "mark" ? ` and mark${mark ? ` ${mark}` : ""}` : ""}: what they are`} onClick={() => setOpen((o) => !o)} className={`relative flex min-h-7 cursor-pointer items-center gap-3 whitespace-nowrap hover:text-ink ${reach} ${ringIn}`}>
         <span className="flex items-center gap-1"><span aria-hidden="true" className="inline-block h-2.5 w-1.5" style={{ background: "var(--long)" }} /><span aria-hidden="true" className="-ml-0.5 inline-block h-2.5 w-1.5" style={{ background: "var(--short)" }} />{CANDLE_NAMES[shows]}</span>
         {kind !== "mark" && <span className="flex items-center gap-1"><span aria-hidden="true" className="inline-block h-0.5 w-3" style={{ background: ACCENT }} />Mark{mark ? <span className="fig text-ink">{mark}</span> : null}</span>}
         <span aria-hidden="true" className="grid size-[15px] place-items-center rounded-full border border-line-strong text-[10px] font-semibold leading-none">?</span>

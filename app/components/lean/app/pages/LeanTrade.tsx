@@ -34,6 +34,8 @@ import { setShellStatus } from "../../shell/status";
 /** a market that is not in the list yet is looked for: trade/page.ts */
 export { LOOK_EVERY_MS, LOOK_TRIES } from "../trade/page";
 
+/** over the frame that waits, so that nothing moves when it goes */
+const Over: FC<{ children: ReactNode }> = ({ children }) => <div className="pointer-events-none absolute inset-x-4 top-20 z-10 mx-auto max-w-[420px] bg-page">{children}</div>;
 const Pad: FC<{ children: ReactNode }> = ({ children }) => <div className="mx-auto w-full max-w-[1100px] overflow-y-auto px-4 pt-10">{children}</div>;
 
 /** where orders go to the price servers the ticket says when the price is too far off: they know better than the feed account, and a line up here that comes and goes moves the buttons */
@@ -85,7 +87,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   // without the price servers a close is asked with the wallet, and a market that has ended or a position cut down to nothing is left another way: the dialog explains it, one press does not
   const one = it.bySeat && !seat.lane.away && !seat.byWallet && (!seat.view || mayFast(seat.view.seat, slotHere(seat.view, seat.lane.slot))) && !(seat.view && waysHere(seat.view, it, seat.lane.slot).steps.includes("clear"));
   const here = one ? { off: seat.busy !== null, busy: seat.busy === "close", run: () => void seat.close(it.markPrice) } : null;
-  const bar = { it, list: live, all: m.ordered, wallet: w.publicKey ?? null, nameOf: m.nameOf }, notices = <Notices it={it} away={seat.lane.away} />;
+  const nameOf = (x: MarketItem) => (x === it ? name : m.nameOf(x)), bar = { it, list: live, all: m.ordered, wallet: w.publicKey ?? null, nameOf }, notices = <Notices it={it} away={seat.lane.away} />;
   const ticket = (
     <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">
       {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} />
@@ -96,7 +98,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   if (phone) return <Phone key={key} bar={bar} it={it} d={seat} p={positions} names={names} wallet={wallet} notices={notices} chart={chart} ticket={ticket} info={rules} buys={buys} setBuys={setBuys} />;
   return (
     <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_316px] gap-1 min-[90rem]:grid-cols-[232px_minmax(0,1fr)_316px]">
-      {wide ? <aside aria-label="Markets" className="min-h-0 overflow-hidden rounded-panel bg-panel"><Rail it={it} live={live} all={m.ordered} wallet={w.publicKey ?? null} nameOf={m.nameOf} /></aside> : null}
+      {wide ? <aside aria-label="Markets" className="min-h-0 overflow-hidden rounded-panel bg-panel"><Rail it={it} live={live} all={m.ordered} wallet={w.publicKey ?? null} nameOf={nameOf} /></aside> : null}
       <div ref={middle} className="flex min-h-0 min-w-0 flex-col">
         <MarketBar {...bar} beside={wide} onInfo={() => setInfo(true)} />
         <div className="h-1 shrink-0" />
@@ -118,10 +120,10 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
     <div data-testid="lean-trade-page" data-engine="lean" className={TERMINAL}>
       {/* the market's name and price sit in the bar; the page still needs one heading for screen readers */}
       <h1 className="sr-only">{`${name} perpetual`}</h1>
-      <DeploymentGate error={lookOnly && it ? null : app.error} ready={!!app.adapter || (lookOnly && !!it)} loading={unanswered ? <><Pad><Retrying error="" testid="lean-trade-retrying" /></Pad><TradeFrame /></> : <TradeFrame />}>
+      <DeploymentGate error={lookOnly && it ? null : app.error} ready={!!app.adapter || (lookOnly && !!it)} loading={unanswered ? <><Over><Retrying error="" testid="lean-trade-retrying" /></Over><TradeFrame /></> : <TradeFrame />}>
         {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address." action={<ButtonLink kind="act" href="/markets">Browse markets</ButtonLink>} /></Pad>
           : lookOnly && it ? <Pad><LookMarket it={it} name={m.nameOf(it)} m={m} /></Pad>
-          : it === undefined ? <>{m.error ? <Pad><Retrying error={m.error} testid="lean-trade-retrying" /></Pad> : null}<TradeFrame /></>
+          : it === undefined ? <>{m.error ? <Over><Retrying error={m.error} testid="lean-trade-retrying" /></Over> : null}<TradeFrame /></>
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
           : it && looking && it.trading?.stage === "no-risk" && it.markPrice === 0n && !it.riskCfg ? <Pad><Empty testid="lean-trade-opening" title="Your market is open. It shows up here within a few seconds." /></Pad>
           : it === null && looking ? <Pad><Empty testid="lean-trade-looking" title="Looking for this market. A new one shows up within a few seconds." /></Pad>

@@ -55,7 +55,7 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
       <div data-testid="lean-order-bar" className="grid shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2">
         <Button kind="long" size="l" full data-testid="phone-long" onClick={() => go(true)}>Long</Button><Button kind="short" size="l" full data-testid="phone-short" onClick={() => go(false)}>Short</Button>
       </div>
-      <Sheet open={open} onClose={() => setOpen(false)} title={`${bar.nameOf(it)}: ${buys ? "long" : "short"}`} keep testid="ticket-sheet"><div ref={box} className="-mx-4">{ticket}</div></Sheet>
+      <Sheet open={open} onClose={() => setOpen(false)} title={`${buys ? "Long" : "Short"} ${bar.nameOf(it)}`} keep testid="ticket-sheet"><div ref={box} className="-mx-4">{ticket}</div></Sheet>
       <Dialog open={closing} onClose={() => setClosing(false)} title="Close your position" testid="close-here">{closing ? (held ? <SeatClose it={it} d={d} /> : <p className="text-soft">This position is closed.</p>) : null}</Dialog>
     </>
   );

@@ -99,9 +99,9 @@ export function whyNoMore(l: Lever, most: bigint): string {
     return room < U ? "This side of the market is full right now. More room opens as others close or as liquidity grows." : `This market can only take about ${dollars(room)} more on this side right now. It takes more as liquidity grows.`;
   }
   if (most === 0n) return l.held > 0n ? "Your position already uses all the leverage your money allows. Add money to make it larger." : turns > 0n ? "After closing, there is too little money to open the other side. Add more." : "This is too little money for any position here. Add more.";
-  // the margin refuses it: the market's limit, or more because the side is crowded
+  // the margin refuses it: the market's limit, or more because the order is large for the pool (with what the side already holds)
   const at = previewOrder(input, { buys: l.buys, qty: turns + most, equity: HUGE });
-  if (at.ok && at.imrBps > max(v.baseImrBps, m.imBps)) return "This side is crowded, so a larger position needs more of your money behind it.";
+  if (at.ok && at.imrBps > max(v.baseImrBps, m.imBps)) return "With this order the side is large for the pool, so a larger position needs more of your money behind it.";
   return marketLeverage(input).why;
 }
 

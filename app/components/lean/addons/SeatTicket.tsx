@@ -22,6 +22,7 @@ import { marketLeverage, roomLeft, whyNoMore } from "@/lib/engine/addons/seat/le
 import { closeFacts, useSeatMoney, type CloseItem, type MoneyItem } from "./seat-ticket/close";
 import { useSeatOrder } from "./seat-ticket/order";
 import { poolSide } from "./seat-ticket/pool";
+import { nearCent, typedFault } from "./seat-ticket/typed";
 import { LeverSlider } from "./LeverSlider";
 import { SplitLine } from "@/components/lean/app/SplitLine";
 import { pnlText, pnlTone } from "@/components/lean/app/PositionCells";
@@ -33,7 +34,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const o = useSeatOrder({ it, d, buys });
   const { a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, start, money, short, max, size, q, notional, range, lever, adds, added, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, asText, setQty, choose, moneyBox, liq, go, sending, said, closing, lost, verb } = o;
   const [l, s] = [poolSide(it, d.lane, true), poolSide(it, d.lane, false)];
-  const press = () => { onSend?.(`${verb} ${asset}${notional ? ` · ${usd(notional)}` : ""}`); send(); };
+  const press = () => { onSend?.(`${verb} ${asset}${notional ? ` · ${usd(nearCent(notional))}` : ""}`); send(); };
   const limit = it.limits ? Number(it.limitsInput && it.limits.maxLevX100 > 1_000_000n / it.limitsInput.market.imBps ? 1_000_000n / it.limitsInput.market.imBps : it.limits.maxLevX100) / 100 : null;
 
   return (
@@ -44,7 +45,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
       {connected && noSeat && (
         <div>
           <Field id="seat-money" label="You put in" testid="seat-money" unit="USDC" note={`Wallet ${a.tokenBalance == null ? "…" : usd(a.tokenBalance)}`} value={money ?? formatUnits(start, 6, 2)} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={walletMoney > 0n ? () => moneyBox.type(formatUnits(walletMoney, 6, 2)) : undefined} maxTestid="seat-money-max"
-            error={short ? `You only have ${usd(walletMoney)} in your wallet.` : undefined} errorTestid="seat-money-short" />
+            error={typedFault(money) ?? (short ? `You only have ${usd(walletMoney)} in your wallet.` : undefined)} errorTestid="seat-money-short" />
           {faucet.enabled && (walletMoney === 0n || !!faucet.msg) && a.tokenBalance != null && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-soft">
               <Button size="s" kind="act" data-testid="seat-faucet" busy={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>{faucet.msg}
@@ -57,7 +58,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
         <Field id="seat-size" label="Position size" testid="seat-size-input" placeholder="0" value={size} readOnly={box.locked} onChange={box.type} room
           note={max !== null && max > 0n ? <>up to {inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`}</> : undefined} onMax={max !== null && max > 0n ? () => setQty(max) : undefined} maxTestid="seat-size-max"
           unit={inUsd ? "USD" : asset} unitTestid="seat-size-unit" unitLabel={`Size in ${inUsd ? "USD" : asset}. Switch to ${inUsd ? asset : "USD"}`} onUnit={() => box.convert(q && q > 0n ? (inUsd ? formatUnits(tokenQty(q, per), 6, 6) : formatUnits((q * base) / 1_000_000n, 6, 2)) : "", !inUsd)}
-          errorTestid="seat-size-other" hint={notional === null ? (size.includes(",") ? "Use a dot for decimals, like 1.5" : "Enter a size") : inUsd ? `≈ ${tokenQtyText(q, per)} ${asset}` : `≈ ${usd(notional)}`} />
+          errorTestid="seat-size-other" error={typedFault(size) ?? undefined} hint={notional === null ? "Enter a size" : inUsd ? `≈ ${tokenQtyText(q, per)} ${asset}` : `≈ ${usd(nearCent(notional))}`} />
         <Quick label="A share of the largest order" disabled={!max || box.locked} items={[10n, 25n, 50n, 90n].map((p) => ({ label: `${p}%`, testid: `seat-size-pct-${p}`, say: `${p}% of the largest order`, onPick: () => { if (max) setQty((max * p) / 100n); } }))} />
       </div>
 
@@ -231,7 +232,7 @@ export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what
         : <><h2 className="font-semibold">Your money in this market</h2><div className="mt-1.5 flex justify-between gap-3">{figures}</div></>}
       <div hidden={!shown} className={folded ? "border-t border-line px-[11px] pb-2.5 pt-2" : "pt-2"}>
         {pos && <div className="mb-2 flex items-baseline justify-between gap-2"><span className="text-soft">Position</span><span data-testid="seat-position" data-side={pos.side} className={`fig ${pos.side === "long" ? "text-long" : "text-short"}`}>{pos.side} {usd(posNow)}</span></div>}
-        <Field label="Amount" testid="seat-amount" unit="USDC" note={a.tokenBalance == null ? undefined : `Wallet ${usd(a.tokenBalance)}`} aria-label="Amount in USDC" placeholder="0.00" value={text} readOnly={box.locked} onChange={box.type} className={folded ? "bg-panel" : ""} error={over ? `Your wallet has ${usd(a.tokenBalance ?? 0n)}.` : undefined} />
+        <Field label="Amount" testid="seat-amount" unit="USDC" note={a.tokenBalance == null ? undefined : `Wallet ${usd(a.tokenBalance)}`} aria-label="Amount in USDC" placeholder="0.00" value={text} readOnly={box.locked} onChange={box.type} className={folded ? "bg-panel" : ""} error={typedFault(text) ?? (over ? `Your wallet has ${usd(a.tokenBalance ?? 0n)}.` : undefined)} />
         <div className="mt-1.5 grid grid-cols-2 gap-1">
           <Button full data-testid="seat-deposit" disabled={still || !amount || over} busy={d.busy === "deposit"} busyText="Confirm in wallet" onClick={() => amount && void d.enter(amount, d.knows && !d.mayTrade, box.sending())}>Deposit</Button>
           <Button full data-testid="seat-withdraw" disabled={still || /* the program pays nothing out while a close is open (1042) */ !out || /* all of the money is behind the position */ (!!pos && free === 0n) || (text.trim() !== "" && (!amount || tooMuch))} busy={d.busy === "withdraw"} busyText="Confirm in wallet" onClick={() => void d.leave(text.trim() ? amount ?? undefined : undefined, box.sending())}>{text.trim() ? "Withdraw" : pos ? "Withdraw free" : "Withdraw all"}</Button>

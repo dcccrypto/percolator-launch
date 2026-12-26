@@ -9,6 +9,7 @@ import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { useLivePrices } from "@/hooks/lean/addons/useLivePrice";
 import { useSeat } from "@/hooks/lean/addons/useSeat";
+import { useOldNames } from "@/hooks/lean/addons/useMarketNames";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
 import { opensOn, tradesNow } from "@/lib/engine/market-heads";
@@ -50,6 +51,7 @@ const useAfter = (on: boolean, ms: number): boolean => {
   return on && due;
 };
 
+const NO_NAMES: string[] = [];
 export function useTradePage(marketProp?: string) {
   // the address first: another market is another address on the same page (terminal/open-market.ts), which the page's own parameters do not follow
   const params = useParams<{ slab?: string }>(), path = usePathname();
@@ -84,7 +86,9 @@ export function useTradePage(marketProp?: string) {
   const looking = useLookFor(want && (it === null || it?.trading?.stage === "no-risk") ? want : null, m.refresh);
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
   const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want));
-  const name = it ? m.nameOf(it) : want ? shortKey(want) : "Trade";
+  // a market whose price feed is not listed carries only its address: its token still has a name (views/market-names.ts)
+  const at = it?.address.toBase58(), bare = !!it && !it.asset && !it.official && /^Market /.test(it.label), old = useOldNames(app.addons.ctx, bare && at ? [at] : NO_NAMES), known = bare && at ? old(at)?.name : undefined;
+  const name = it ? known ?? m.nameOf(it) : want ? shortKey(want) : "Trade";
   const liveOf = useLivePrices(it ? [it] : []), now = it ? liveOf(it) : undefined, title = it && now ? `${name} ${tokenPxText(now.px, tokensPer(it))} | Percolator` : null;
   useEffect(() => { if (title) document.title = title; }, [title]);
   return { app, m, names, w, valid, want, unanswered, it, lookOnly, buys, setBuys, seat, row, entry, looking, live, name, now };
