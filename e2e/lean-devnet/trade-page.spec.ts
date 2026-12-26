@@ -35,7 +35,7 @@ test("the trade page from the first look to the money out", async ({ page, conte
   await step(page, "a look without a wallet", async () => { await page.goto(`/trade/${MARKET}`); await expect(id(page, "lean-market-header")).toBeVisible({ timeout: 90_000 }); await page.waitForTimeout(3_000); await fits(page); return words(id(page, "lean-market-header")); });
   await step(page, "connect", async () => {
     await page.getByRole("button", { name: /connect/i }).first().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
-    await page.goto("/portfolio"); await id(page, "lean-faucet").click({ timeout: 60_000 }); await page.waitForTimeout(6_000); await page.goto(`/trade/${MARKET}`); await expect(id(page, "lean-market-header")).toBeVisible({ timeout: 90_000 });
+    await page.goto("/faucet"); await id(page, "lean-faucet-claim-btn").click({ timeout: 60_000 }); await expect(id(page, "lean-faucet-balance")).toContainText(/\$[1-9]/, { timeout: 60_000 }); await page.goto(`/trade/${MARKET}`); await expect(id(page, "lean-market-header")).toBeVisible({ timeout: 90_000 });
     await ticket(page); await expect(id(page, "seat-money")).toBeVisible({ timeout: 60_000 }); await expect(id(page, "seat-submit")).toBeDisabled(); expect(await words(id(page, "seat-submit"))).toBe("Enter an amount"); await fits(page); return words(id(page, "seat-ticket"));
   });
   const before = signer.approvals;
