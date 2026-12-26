@@ -252,6 +252,8 @@ const TICKET_TRIES = 6, MAX_LOOK = 90;
 /** tickets this instance is using, and until when it remembers them: the chain may not show them yet */
 const using = new Map<string, number>();
 interface Slot { seeds: string[]; rentLamports: number }
+/** async, so that a chain that cannot be asked is an answer of its own and leaves no other question without a hearer */
+const ticketRent = async (conn: Connection): Promise<number> => conn.getMinimumBalanceForRentExemption(TICKET_SIZE);
 const allocated = async (conn: Connection, key: Keypair, seeds: string[]): Promise<boolean[]> => (await conn.getMultipleAccountsInfo(seeds.map((s) => seedAddress(key.publicKey, s)), "confirmed")).map(isAllocated);
 /** the tickets for one grant, held from here on; "hour" or "caller" = none left; null = they could not be read (the other limits still hold, as above) */
 async function takeSlot(conn: Connection, key: Keypair, tag: string | null, now: number): Promise<Slot | "hour" | "caller" | null> {
@@ -259,7 +261,7 @@ async function takeSlot(conn: Connection, key: Keypair, tag: string | null, now:
   const hour = Array.from({ length: Math.min(max, MAX_LOOK) }, (_, i) => `fh:${Math.floor(now / HOUR_MS)}:${(from + i) % max}`);
   const mine = tag ? Array.from({ length: Math.min(maxPerIpDay(), 100) }, (_, i) => `fc:${tag}:${Math.floor(now / IP_WINDOW_MS)}:${i}`) : [];
   try {
-    const [a, b, rentLamports] = await Promise.all([allocated(conn, key, hour), mine.length ? allocated(conn, key, mine) : [], conn.getMinimumBalanceForRentExemption(TICKET_SIZE)]);
+    const [a, b, rentLamports] = await Promise.all([allocated(conn, key, hour), mine.length ? allocated(conn, key, mine) : [], ticketRent(conn)]);
     // from here to the end in one step: no other claim can pick the same
     for (const [s, until] of using) if (until <= now) using.delete(s);
     const freeHour = hour.filter((s, i) => !a[i] && !using.has(s)), own = mine.find((s, i) => !b[i] && !using.has(s));
