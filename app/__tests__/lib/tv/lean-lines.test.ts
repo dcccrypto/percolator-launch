@@ -76,4 +76,18 @@ describe("a level line that cannot be moved for a moment", () => {
     expect([...alive]).toEqual(["l1"]);
     alive.clear(); lines.sync(entry); await Promise.resolve(); expect([...alive]).toEqual(["l2"]); // really gone: drawn again
   });
+  it("right after a load it is not even listed: the one drawn instead stays, the one that comes back goes", async () => {
+    const alive = new Set<string>(); let away: string[] = [], n = 0;
+    const chart = {
+      createShape: () => { const id = `l${++n}`; alive.add(id); return Promise.resolve(id); },
+      getShapeById: (id: string) => { if (!alive.has(id)) throw new Error("no such drawing"); return { setPoints: () => {}, setProperties: () => {} }; },
+      getAllShapes: () => [...alive].map((id) => ({ id, name: "horizontal_line" })), removeEntity: (id: string) => { alive.delete(id); },
+    };
+    const lines = new PositionLines(() => chart as never, () => 1000), entry = { entry: { price: 0.07, color: "#fff", style: 2 as const, width: 1 as const, text: "Your entry" } };
+    lines.sync(entry); await Promise.resolve();
+    away = [...alive]; alive.clear(); lines.sync(entry); await Promise.resolve();
+    for (const id of away) alive.add(id);
+    expect(alive.size).toBe(2); lines.sync(entry); await Promise.resolve(); expect([...alive]).toEqual(["l2"]);
+    lines.sync({}); expect(alive.size).toBe(0);
+  });
 });

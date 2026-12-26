@@ -107,6 +107,8 @@ interface Live {
 export class PositionLines {
   private readonly lines = new Map<LineKind, Live>();
   private latest: DesiredLines = {};
+  /** Lines that were gone and drawn anew. Right after a load the library does not even list one that comes back a moment later: then the old one is taken away. */
+  private given: TvEntityId[] = [];
   private disposed = false;
 
   constructor(
@@ -128,6 +130,7 @@ export class PositionLines {
     this.latest = desired;
     const chart = this.safeChart();
     if (!chart) return;
+    if (this.given.length) this.given = this.given.filter((id) => !this.takeAway(chart, id));
     for (const kind of LINE_KINDS) {
       const want = desired[kind];
       const have = this.lines.get(kind);
@@ -206,6 +209,7 @@ export class PositionLines {
       if (this.listed(chart, live.id)) return;
       // The drawing vanished (layout reload, "remove drawings", symbol change): draw it again now.
       if (this.lines.get(kind) !== live) return;
+      this.given.push(live.id);
       this.lines.delete(kind);
       this.create(kind, want, chart);
       return;
@@ -225,6 +229,17 @@ export class PositionLines {
   private listed(chart: TvChartApi, id: TvEntityId): boolean {
     try {
       return chart.getAllShapes().some((s) => s.id === id);
+    } catch {
+      return false;
+    }
+  }
+
+  /** True when a line that came back is off the chart again. */
+  private takeAway(chart: TvChartApi, id: TvEntityId): boolean {
+    if (!this.listed(chart, id)) return false;
+    try {
+      chart.removeEntity(id);
+      return true;
     } catch {
       return false;
     }
